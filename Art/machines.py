@@ -344,6 +344,23 @@ def grab(m, x, y, z, width, depth):
     m.block((x,y,z-depth/2),(width,.038,.04),"steel")
 
 
+def slide(model, base, tip, width, color):
+    """The moving mesh's origin is its visible end, including at distant LOD.
+    Its parent supplies the pitch pivot; Unity derives travel from the pair."""
+    cradle = model.joint("Cradle", base)
+    shaft = model.joint("Emitter", tip)
+    a, b = cradle.pivot, shaft.pivot
+    def at(t):
+        return a.lerp(b, t)
+    cradle.pipe(at(-.045),at(.19),width*1.62,"trim",width*1.35,"steel",12)
+    shaft.pipe(a,at(.95),width,color,width*.78,n=12)
+    shaft.pipe(at(.32),at(.48),width*1.09,"armor",width,n=12)
+    shaft.pipe(at(.89),b,width*.99,"alloy",width*.94,"night",12)
+    for t in (.22,.48,.91):
+        shaft.pipe(at(t),at(t+.018),width*1.14,"trim",n=12)
+    return cradle
+
+
 def warden():
     m = FieldModel("Warden")
     stations = (-2.63,-1.13,.98,2.48)
@@ -402,14 +419,8 @@ def warden():
     t.block((.268,2.753,-.183),(.635,.424,.924),"panel",.11,top="hull")
     t.block((.664,2.737,-.127),(.302,.347,.674),"armor",.046,front="visor")
     t.block((-.12,2.813,-.221),(.214,.451,.452),"armor",.035,front="glass")
-    t.pipe((.267,2.855,-.538),(.267,2.855,-1.04),.103,"trim",.065,n=8)
-    t.pipe((.267,2.855,-.987),(.267,2.855,-1.95),.045,"coal",n=8)
+    slide(m,(.267,2.855,-.538),(.267,2.855,-2.2),.064,"coal")
     d = m.joint("Turret_Detail", t.pivot)
-    d.lathe((.267,2.855,-1.95),(.267,2.855,-2.2),[(0,.06),(.1,.075),(.9,.075),(1,.06)],"coal",12,smooth=False)
-    for z in (-2.02,-2.1):
-        d.block((.267,2.855,z),(.17,.05,.03),"night")
-    for z in (-1.18,-1.45):
-        d.lathe((.267,2.855,z),(.267,2.855,z-.06),[(0,.062),(1,.062)],"trim",10)
     d.pipe((.52,2.8,-.6),(.52,2.8,-1.12),.022,"coal",n=6)
     for s in SIDES:
         for i in range(3):
@@ -971,9 +982,8 @@ def tank():
     t.hull([(1.82,2.73,3.2,.55,0,-.18),(2.14,3.26,3.74,.76,0,-.26),
             (2.61,2.65,3.09,.55,0,-.1),(2.68,2.53,2.96,.51,0,-.1)],
            "armor","hull",{(1,i):"panel" for i in (1,2,6,7)})
-    # Single solid, faceted projection for the long silhouette in the field chart.
-    t.bar((0,2.23,-1.59),(0,2.38,-5.49),.279,.255,"armor",.057)
-    t.block((0,2.246,-2.04),(.71,.618,.72),"hull",.125,front="panel")
+    cradle = slide(m,(0,2.246,-1.98),(0,2.246,-5.49),.146,"armor")
+    cradle.block((0,2.246,-2.04),(.71,.618,.72),"hull",.125,front="panel")
     d = m.joint("Turret_Detail", t.pivot)
     d.rounded((0,2.699,.401),(.411,.068,.649),"panel",.021)
     for s in SIDES:
@@ -1036,7 +1046,7 @@ def ifv():
     roof_hatch(t,.313,3.207,.222,.459)
     t.rounded((-.785,2.976,-.368),(.536,.615,.933),"armor",.06,top="panel")
     t.block((-.785,3.042,-.843),(.431,.274,.044),"visor")
-    t.bar((.211,2.932,-.748),(.211,3.056,-2.996),.156,.156,"alloy",.035)
+    slide(m,(.211,2.932,-.748),(.211,2.932,-2.996),.084,"alloy")
     d = m.joint("Turret_Detail", t.pivot)
     for s in SIDES:
         grab(d,.172+s*.625,3.262,-.295,.375,.189)
@@ -1068,6 +1078,8 @@ def afv():
     t.rounded((0,2.767,.371),(.86,.274,.775),"armor",.051)
     t.rounded((0,3.126,.325),(1.179,.542,.245),"hull",.072,rotation(-16),side={(1,0):"visor"})
     t.block((0,3.129,.462),(.887,.209,.056),"team",.021,rotation(-16))
+    t.rounded((.48,2.83,.305),(.36,.31,.63),"panel",.04)
+    slide(m,(.48,2.83,.05),(.48,2.83,-1.62),.064,"coal")
     d = m.joint("Turret_Detail",t.pivot)
     for x in (-.44,-.228,0,.228,.44):
         d.block((x,3.096,.181),(.033,.348,.077),"alloy",rot=rotation(-16))
