@@ -454,7 +454,6 @@ namespace Siltline
                 Role.Engineer   => new BearingStyle(.65f,13,-12,5.2f),
                 Role.Guard      => new BearingStyle(.86f,15,  1,6.1f),
                 Role.AntiArmor  => new BearingStyle(1,   11, -3,5.5f),
-                Role.AirGuard   => new BearingStyle(.74f,23, 21,4.7f),
                 Role.Sniper     => new BearingStyle(.29f, 9,  2,7.8f),
                 Role.Specialist => new BearingStyle(.46f,18, -9,3.4f),
                 _               => new BearingStyle(.32f,17,  1,4.6f)

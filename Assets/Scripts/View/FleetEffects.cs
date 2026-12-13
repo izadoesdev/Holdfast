@@ -23,7 +23,7 @@ namespace Siltline
                             float age,float landed,float work,FieldView.VehicleRig rig)
         {
             if (pose.Dead ? landed>=SmokeSeconds : pose.Wear==0 && pose.Speed<.45f && work==0 &&
-                role is not (Role.Kestrel or Role.Kite or Role.Ambulance)) return;
+                role!=Role.Ambulance) return;
             fleet.Add(new Wake { Role=role, Point=point, Frame=frame, Speed=pose.Speed, Rig=rig,
                 Wear=pose.Wear, Lost=pose.Dead, Seed=seed, Age=age, Landed=landed, Work=work });
         }
@@ -49,18 +49,6 @@ namespace Siltline
                     if (v.Age<.3f && size<42) Embers(source,right,up,v.Age,v.Seed,1,1-v.Age/.3f);
                 }
                 if (size>36) continue;
-                if (v.Role is Role.Kestrel or Role.Kite)
-                {
-                    bool kite=v.Role==Role.Kite;
-                    for (int s=-1;s<=1;s+=2)
-                    {
-                        var lamp=kite ? v.Point+v.Frame*new Vector3(s*.258f,.2f,.295f) : v.Rig.WingLight(s);
-                        Beacon(lamp,right,up,kite ? .049f : .136f,offset+s*.16f,
-                            s<0 ? new Color(2.6f,.28f,.11f) : new Color(.23f,1.49f,1.14f));
-                    }
-                    if (!kite && v.Speed<10) Surface(v.Point,right,up,offset,1-v.Speed*.1f,true);
-                    continue;
-                }
                 if (v.Role==Role.Ambulance)
                 {
                     var roof=v.Point+v.Frame*new Vector3(0,2.695f,-1.4f);
@@ -80,7 +68,7 @@ namespace Siltline
                     bool digging=v.Role==Role.Mole;
                     var lamp=digging ? v.Rig.CabLight : v.Point+v.Frame*new Vector3(0,2.61f,-1.437f);
                     Beacon(lamp,right,up,.188f*v.Work,offset,new Color(3.4f,1.42f,.26f));
-                    if (digging) Surface(v.Rig.BucketEdge,right,up,offset,v.Work,false);
+                    if (digging) Surface(v.Rig.BucketEdge,right,up,offset,v.Work);
                 }
                 float strength=Mathf.Clamp01((v.Speed-.5f)*.19f);
                 if (strength<=0 || map.Bridge(v.Point.Ground())) continue;
@@ -97,27 +85,26 @@ namespace Siltline
             fleet.Clear();
         }
 
-        // A low hover fans out dust or river spray. At the excavator only
-        // the part of the scoop stroke close to the ground disturbs it.
-        void Surface(Vector3 source,Vector3 right,Vector3 up,float clock,float strength,bool hover)
+        // Only the part of the scoop stroke close to the ground disturbs it.
+        void Surface(Vector3 source,Vector3 right,Vector3 up,float clock,float strength)
         {
             var at=source.Ground();
             if (map.Bridge(at)) return;
-            float soil=hover ? map.Natural(at) : map.Elevation(at);
+            float soil=map.Elevation(at);
             bool spray=soil<0 && map.Shore(at)<1.28f;
             float height=spray ? .04f : soil;
-            if (!hover) strength*=1-Mathf.SmoothStep(0,1,(source.y-height-.12f)/.55f);
+            strength*=1-Mathf.SmoothStep(0,1,(source.y-height-.12f)/.55f);
             if (strength<=0) return;
             source.y=height;
             var tint=spray ? new Color(.67f,.82f,.89f) : new Color(.58f,.45f,.31f);
-            for (int i=0;i<(hover ? 12 : 6);i++)
+            for (int i=0;i<6;i++)
             {
-                float t=Mathf.Repeat(clock*(hover ? .81f : 1.38f)+i*.371f,1);
+                float t=Mathf.Repeat(clock*1.38f+i*.371f,1);
                 float a=i*2.4f+clock*.25f;
-                float radius=hover ? 2.8f+4*t : .14f+.75f*t;
-                float r=(.45f+t)*(hover ? 1.89f : .53f);
+                float radius=.14f+.75f*t;
+                float r=(.45f+t)*.53f;
                 var point=source+new Vector3(Mathf.Cos(a)*radius,.13f+r*.32f,Mathf.Sin(a)*radius);
-                tint.a=strength*t*(1-t)*(hover ? .56f : 1.62f);
+                tint.a=strength*t*(1-t)*1.62f;
                 Puff(point,right*r,up*(r*.62f),tint);
             }
         }

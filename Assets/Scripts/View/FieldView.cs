@@ -442,14 +442,14 @@ namespace Siltline
             int leader=0;
             if (g.Ready) while (leader+1<g.People.Length && g.People[leader].Condition is Condition.Unable or Condition.Dead) ++leader;
             var pos = g.Party < 0 ? Member(g,leader) : g.Position.World(game.Map.Elevation(g.Position));
-            return pos + Vector3.up*(g.Stats.Travel == Travel.Air ? .45f : 1.05f);
+            return pos + Vector3.up*1.05f;
         }
 
         public Vector3 Member(Group group,int member) => groups[group.Id][member].DisplayPoint;
         public int VisibleGroups => groups.Count;
         public static float Radius(Group group) => group.Role switch
         {
-            Role.Kite => 1.1f, Role.Kestrel => 8.4f, Role.Tank => 4.5f, Role.Warden or Role.IFV => 4.1f,
+            Role.Tank => 4.5f, Role.Warden or Role.IFV => 4.1f,
             Role.Mole => 3.9f, Role.Hauler => 4.3f, Role.AFV or Role.Ambulance or Role.Workshop => 3.3f, _ => .67f
         };
 
@@ -633,17 +633,11 @@ namespace Siltline
             var p=camera.WorldToViewportPoint(at);
             if (Profile.Roster[(int)role].Human)
                 return p.x>-.16f && p.x<1.16f && p.y>-.4f && p.y<1.25f;
-            // A vehicle nose or rotor can still fill the view after its ground
-            // anchor leaves the screen. Include both flight and landing height.
-            float radius=role switch
-            {
-                Role.Kestrel=>10, Role.Kite=>.7f, Role.Mole=>7.4f, _=>5.5f
-            };
-            float size=camera.orthographicSize;
-            float extent=radius/(2*size);
+            // A vehicle nose or boom can still fill the view after its anchor leaves the screen.
+            float radius=role==Role.Mole ? 7.4f : 5.5f;
+            float extent=radius/(2*camera.orthographicSize);
             float x=Mathf.Max(.16f,extent/camera.aspect);
-            float lift=role is Role.Kestrel or Role.Kite ? 4/size : 0;
-            return p.x>-x && p.x<1+x && p.y>-Mathf.Max(.4f,extent+lift) && p.y<1+Mathf.Max(.25f,extent);
+            return p.x>-x && p.x<1+x && p.y>-Mathf.Max(.4f,extent) && p.y<1+Mathf.Max(.25f,extent);
         }
 
         void Count(Motion pose)
