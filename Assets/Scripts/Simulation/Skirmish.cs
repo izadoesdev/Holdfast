@@ -38,7 +38,6 @@ namespace Siltline
         {
             Rules = rules;
             Map = new Battlefield(layout);
-            Map.Routes.PrepareFoot();
             var camp = layout.home;
             var other = Battlefield.Mirror(camp);
             Company = new Force(1,camp,"FOB Alder",-17);
@@ -587,8 +586,8 @@ namespace Siltline
             if (Winner != 0) return;
             ++Ticks;
             Timings.Clock = Ticks;
+            Map.Routes.NewTick();
             long start = Timings.Start(), t = start;
-            Map.Routes.NewTick(Ticks);
             PrepareMotion();
             t = Timings.Lap(Timings.Part.Motion,t);
             outbound.Advance(Ticks);

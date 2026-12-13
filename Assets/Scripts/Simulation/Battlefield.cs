@@ -344,9 +344,8 @@ namespace Siltline
 
         readonly List<Vector2> shelterPath = new List<Vector2>();
 
-        internal Vector2 Refuge(Person walker,out List<Vector2> detour)
+        internal Vector2 Refuge(Person walker)
         {
-            detour=null;
             var at=walker.Position;
             var result=at;
             var bend=at;
@@ -371,16 +370,12 @@ namespace Siltline
                 best=cost;
                 result=p;
             }
-            if (indirect<best && Routes.Spare && Routes.TryFootDetour(at,bend,shelterPath))
+            if (indirect<best && Routes.Spare && Routes.Plan(at,bend,Travel.Foot,shelterPath))
             {
                 float length=0;
                 var last=at;
                 foreach (var point in shelterPath) { length+=(point-last).magnitude; last=point; }
-                if (length<=14 && length*length<best)
-                {
-                    detour=shelterPath;
-                    return bend;
-                }
+                if (length<=14 && length*length<best) return bend;
             }
             return result;
         }

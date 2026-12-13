@@ -661,7 +661,6 @@ namespace Siltline
         // Metres of route left: to the next waypoint, then along the rest.
         float Remaining()
         {
-            if (pendingFoot) return (destination-Position).magnitude;
             if (tailCursor != cursor)
             {
                 tailCursor = cursor;
@@ -956,11 +955,23 @@ namespace Siltline
         {
             var nav = map.Routes;
             var mode = Team.Stats.Travel;
-            if (pendingFoot)
+            // A held-back route: plan it when the tick has room or the wait is
+            // up; meanwhile stand on the one-point path, turning to the goal.
+            if (pendingWait > 0)
             {
-                Velocity=Vector2.zero;
-                Facing=Rotate(Facing,Mathf.Clamp(Vector2.SignedAngle(Facing,footEnd-Position),-9,9));
-                return;
+                if (LastOrder != pendingOrder || cursor != 0 || steps.Count != 1) pendingWait = 0;
+                else if (nav.Spare || --pendingWait == 0)
+                {
+                    planNow = true;
+                    Route(map,destination,Duty);
+                    planNow = false;
+                }
+                else
+                {
+                    Velocity = Vector2.zero;
+                    if (face != Vector2.zero) Facing = Rotate(Facing,Mathf.Clamp(Vector2.SignedAngle(Facing,face),-9,9));
+                    return;
+                }
             }
             bool walking = Walking;
             int revision = walking ? nav.RevisionOf(mode) : plannedAt;
@@ -973,7 +984,6 @@ namespace Siltline
                     if (!nav.OpenSegment(from,steps[i],mode))
                     {
                         Route(map,destination,Duty);
-                        if (pendingFoot) return;
                         walking = Walking;
                         break;
                     }
@@ -1091,7 +1101,7 @@ namespace Siltline
                 else if (mode==Travel.Wheel && Driver?.Behind is { } parked && (!parked.Moving || parked.Still>=60))
                     PassVehicle(nav,parked.At,parked.Facing,tick);
                 else Replan(map);
-                if (!Walking || pendingFoot) return;
+                if (!Walking) return;
             }
             if (confined>=200 && Duty==Duty.SeekingShelter)
             {
@@ -1323,7 +1333,7 @@ namespace Siltline
         }
         internal void PassVehicle(Routes nav,Vector2 center,Vector2 axis,int tick,bool pedestrian=false)
         {
-            if (!Walking || pendingFoot || !nav.Spare || (!pedestrian && tick<detourAt)) return;
+            if (!Walking || !nav.Spare || (!pedestrian && tick<detourAt)) return;
             if (Team.Stats.Human && Battlefield.DistanceToLine(center,Position,steps[cursor])>3.25f) return;
             detourAt=tick+40;
             bypass ??= new(12);
