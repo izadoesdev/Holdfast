@@ -15,7 +15,8 @@ namespace Siltline
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Install()
         {
-            if (!(Application.isBatchMode && Flag("-siltline-smoke")) && !Flag("-siltline-bench")) return;
+            if (!(Application.isBatchMode && Flag("-siltline-smoke")) && !Flag("-siltline-bench") && !Flag("-siltline-hitch")) return;
+            BeginTrace();
             var probe = new GameObject("Player check");
             DontDestroyOnLoad(probe);
             probe.AddComponent<PlayerCheck>();
@@ -43,6 +44,12 @@ namespace Siltline
                 for (int i=0;i<25;i++) yield return null;
                 yield return Bench(field);
                 Debug.Log("Bench complete");
+                Application.Quit();
+                yield break;
+            }
+            if (Flag("-siltline-hitch"))
+            {
+                yield return Hitches(field);
                 Application.Quit();
                 yield break;
             }
@@ -302,6 +309,202 @@ namespace Siltline
             yield return Phase("district",field,() => field.Rig.Overview(),t => { });
             field.Act(Action.Speed);
             yield return Phase("field4x",field,() => field.Rig.Frame(Lead()),t => field.Rig.Center(Lead()));
+        }
+
+        // -siltline-hitch: the camera tour a player makes in the first minutes,
+        // in a window at real frame pacing (-batchmode draws nothing real, so it
+        // only proves the tour runs). Every frame over
+        // 25 ms is logged with the engine markers that ran in it (development
+        // builds), and each leg reports its count and worst frame. The tour
+        // crosses every level-of-detail threshold, opens the whole district,
+        // then brings every unit kind of both sides, the bases and a firefight
+        // into view for the first time. -hitch-trace <file> also records every
+        // graphics pipeline state used, for FieldWarmup's collection.
+        static UnityEngine.Rendering.GraphicsStateCollection trace;
+
+        static void BeginTrace()
+        {
+            if (Value("-hitch-trace")==null) return;
+            trace=new UnityEngine.Rendering.GraphicsStateCollection();
+            Debug.Log("HITCH trace started: "+trace.BeginTrace());
+        }
+
+        static readonly System.Collections.Generic.List<(string name,Unity.Profiling.ProfilerRecorder rec)> markers=new();
+
+        static void StartMarkers()
+        {
+            if (!Debug.isDebugBuild) return;
+            var handles=new System.Collections.Generic.List<Unity.Profiling.LowLevel.Unsafe.ProfilerRecorderHandle>();
+            Unity.Profiling.LowLevel.Unsafe.ProfilerRecorderHandle.GetAvailable(handles);
+            string[] keys={"GPUProgram","Pipeline","PSO","Shader.","Upload","Loading.","Compile","Gfx.WaitFor","Present","Culling",
+                "Skinn","Texture.","Mesh.","Camera.Render","Inl_","GC.Collect","Instantiate","Animation"};
+            string[] skip={"Semaphore","WaitForCompleted","WaitForJobGroup","Idle","FileSystem","RayTracing","Editor"};
+            foreach (var h in handles)
+            {
+                var d=Unity.Profiling.LowLevel.Unsafe.ProfilerRecorderHandle.GetDescription(h);
+                if (d.UnitType!=Unity.Profiling.ProfilerMarkerDataUnit.TimeNanoseconds) continue;
+                if (!keys.Any(k => d.Name.Contains(k)) || skip.Any(k => d.Name.Contains(k))) continue;
+                markers.Add((d.Name,new Unity.Profiling.ProfilerRecorder(h,1)));
+            }
+            foreach (var m in markers) m.rec.Start();
+            Debug.Log($"HITCH markers {markers.Count}: "+string.Join(", ",markers.Select(m => m.name)));
+        }
+
+        static IEnumerator Hitches(FieldGame field)
+        {
+            QualitySettings.vSyncCount=0;
+            Application.targetFrameRate=-1;
+            var game=field.Game;
+            var rig=field.Rig;
+            RenderTexture target=null;
+            if (Application.isBatchMode)
+            {
+                target=new RenderTexture(1440,900,24,RenderTextureFormat.ARGB32){ antiAliasing=2 };
+                rig.Lens.targetTexture=target;
+            }
+            StartMarkers();
+            var home=game.Map.Layout.home;
+            var river=new Vector2(game.Map.Layout.middle[108],108);
+            var all=new System.Collections.Generic.List<double>();
+            var slow=new System.Text.StringBuilder();
+            double previous=Time.realtimeSinceStartupAsDouble;
+            IEnumerator Leg(string name,int frames,System.Action setup,System.Action step=null)
+            {
+                setup?.Invoke();
+                previous=Time.realtimeSinceStartupAsDouble;
+                int over=0;
+                double worst=0, sum=0;
+                for (int i=0;i<frames;i++)
+                {
+                    step?.Invoke();
+                    Drive();
+                    yield return null;
+                    double now=Time.realtimeSinceStartupAsDouble, wall=(now-previous)*1000;
+                    previous=now;
+                    all.Add(wall);
+                    sum+=wall;
+                    worst=Math.Max(worst,wall);
+                    if (wall<=25) continue;
+                    ++over;
+                    var line=new System.Text.StringBuilder($"HITCH {name} frame {i} {wall:F1} ms span {rig.Span:F0} m");
+                    foreach (var m in markers.Where(m => m.rec.LastValue>1_000_000).OrderByDescending(m => m.rec.LastValue).Take(8))
+                        line.Append($" | {m.name} {m.rec.LastValue/1e6:F1}");
+                    Debug.Log(line.ToString());
+                }
+                slow.Append($" {name}:{over}/{worst:F0}");
+                Debug.Log($"HITCH leg {name}: {frames} frames, mean {sum/frames:F1} ms, {over} over 25 ms, worst {worst:F1} ms");
+            }
+            Vector2 Lead(Group g) => game.FriendlyMotion(g,0,1).Position;
+            // FieldGame stops the battle and the camera while its window is in
+            // the background; drive both here then, so the tour can run unfocused.
+            float zoom=0, owed=0;
+            void Drive()
+            {
+                bool focused=Application.isFocused;
+                if (zoom!=0 || !focused) rig.Steer(Mathf.Min(Time.deltaTime,1f/30),new CameraInput{ KeyZoom=zoom });
+                if (focused) return;
+                owed+=Time.deltaTime*(field.Fast ? 4 : 1);
+                for (;owed>=Skirmish.Step;owed-=Skirmish.Step) game.Tick();
+            }
+
+            yield return Leg("open",90,null);
+            // A slow wheel-like zoom out to the whole district and back, then jumps.
+            yield return Leg("zoom out",150,() => zoom=-1);
+            yield return Leg("zoom in",150,() => zoom=1);
+            zoom=0;
+            yield return Leg("outward",120,() => rig.Frame(home));
+            yield return Leg("district",150,() => rig.Overview());
+            yield return Leg("river",150,() => rig.Frame(river));
+            yield return Leg("home",120,() => rig.Frame(home));
+
+            // Mid-game: a forward base, barracks, motor pool and helipad, seven
+            // units across the district, then every kind of unit of both sides.
+            var company=game.StageBench();
+            game.Prebuild(Works.Helipad);
+            game.Prebuild(Works.Depot);
+            game.Prebuild(Works.Clinic);
+            var parade=Vector2.Lerp(home,river,.45f);
+            var roles=(Role[])Enum.GetValues(typeof(Role));
+            for (int i=0;i<roles.Length;i++)
+            foreach (int side in new[]{1,-1})
+            {
+                var at=parade+new Vector2((i%7-3)*6,(i/7)*8+(side<0?24:0));
+                try { game.StageCheck(side,roles[i],at); }
+                catch (Exception e) { Debug.Log($"HITCH could not stage {roles[i]} {side}: {e.Message}"); }
+            }
+            for (int i=0;i<20;i++) game.Tick();
+            Debug.Log($"HITCH staged {game.Groups.Count} groups at {game.Seconds:F0} s");
+            yield return Leg("company",150,() => rig.Frame(Lead(company[0])),() => rig.Center(Lead(company[0])));
+            yield return Leg("parade",200,() => rig.Frame(parade));
+            yield return Leg("parade close",200,() => rig.Inspect(parade,true));
+            yield return Leg("parade wide",200,() => rig.Overview());
+            yield return Leg("parade again",200,() => rig.Inspect(parade+new Vector2(0,12),false));
+            yield return Leg("chart",90,() => field.Act(Action.Chart));
+            field.Act(Action.Chart);
+            yield return Leg("placing",90,() => { field.Act(Action.Group,0); field.Act(Action.Blueprint,(int)Works.Barracks); });
+            field.Act(Action.Back);
+            yield return Leg("parade zoom out",150,() => zoom=-1);
+            yield return Leg("parade zoom in",150,() => zoom=1);
+            zoom=0;
+            field.Act(Action.Speed);
+            yield return Leg("4x",360,() => rig.Frame(parade));
+            yield return Leg("4x out",240,() => rig.Overview());
+            yield return Leg("4x in",240,() => rig.Frame(Lead(company[2])));
+            field.Act(Action.Speed);
+            // A Retina screen renders below full scale and upscales at the end.
+            var pipeline=(UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset)UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
+            float scale=pipeline.renderScale;
+            pipeline.renderScale=.67f;
+            yield return Leg("scaled out",150,() => zoom=-1);
+            yield return Leg("scaled in",150,() => zoom=1);
+            zoom=0;
+            pipeline.renderScale=scale;
+
+            all.Sort();
+            int n=all.Count, count=all.Count(t => t>25);
+            Debug.Log($"HITCH total {n} frames: p50 {all[n/2]:F1} ms p99 {all[n*99/100]:F1} max {all[n-1]:F1}; {count} over 25 ms, {all.Count(t => t>50)} over 50 ms;{slow}");
+            if (trace!=null)
+            {
+                trace.EndTrace();
+                string path=Value("-hitch-trace");
+                int traced=trace.variantCount;
+                // -hitch-merge a,b: earlier traces, so states one tour happened to miss stay.
+                foreach (var earlier in (Value("-hitch-merge") ?? "").Split(',',StringSplitOptions.RemoveEmptyEntries))
+                    Debug.Log($"HITCH merged {earlier}: {trace.Append(new UnityEngine.Rendering.GraphicsStateCollection(earlier))}");
+                int merged=trace.variantCount;
+                // Twice, so a twin of a twin (hard shadows and instanced) is there too.
+                Twins(trace);
+                Twins(trace);
+                Debug.Log($"HITCH trace saved {trace.SaveToFile(path)} to {path}: {traced} variants traced, {merged} merged, " +
+                    $"{trace.variantCount} with twins, {trace.totalGraphicsStateCount} states");
+            }
+            if (target) { rig.Lens.targetTexture=null; target.Release(); }
+            foreach (var m in markers) m.rec.Dispose();
+        }
+
+        // Some keywords follow the moment, not the material: the sun's shadows
+        // turn hard whenever no caster is in range (zoomed out), and a fading
+        // figure is drawn instanced or not by how many share its mesh. Add each
+        // traced variant's twin with the keyword switched, with the same states.
+        static void Twins(UnityEngine.Rendering.GraphicsStateCollection states)
+        {
+            var variants=new System.Collections.Generic.List<UnityEngine.Rendering.GraphicsStateCollection.ShaderVariant>();
+            states.GetVariants(variants);
+            foreach (var v in variants)
+            {
+                var names=v.keywords.Select(k => k.name).ToArray();
+                void Twin(string name)
+                {
+                    var key=v.shader.keywordSpace.FindKeyword(name);
+                    if (!key.isValid) return;
+                    var keys=names.Contains(name) ? v.keywords.Where(k => k.name!=name).ToArray() : v.keywords.Append(key).ToArray();
+                    if (states.ContainsVariant(v.shader,v.passId,keys)) return;
+                    states.AddVariant(v.shader,v.passId,keys);
+                    states.CopyGraphicsStatesForVariant(v.shader,v.passId,v.keywords,v.shader,v.passId,keys);
+                }
+                if (names.Contains("_MAIN_LIGHT_SHADOWS")) Twin("_SHADOWS_SOFT");
+                if (names.Contains("_SURFACE_TYPE_TRANSPARENT")) Twin("INSTANCING_ON");
+            }
         }
 
         static string Value(string name)

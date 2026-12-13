@@ -37,7 +37,7 @@ namespace Siltline.Editor
         }
 
         // unity run <project> -- -executeMethod Siltline.Editor.FieldChecks.Build
-        //     -buildOutput <path.app> [-il2cpp] [-development]
+        //     -buildOutput <path.app> [-il2cpp] [-development] [-gpu-timing] [-log-shaders]
         public static void Build()
         {
             var args=Environment.GetCommandLineArgs();
@@ -48,6 +48,8 @@ namespace Siltline.Editor
             PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone,
                 il2cpp ? ScriptingImplementation.IL2CPP : ScriptingImplementation.Mono2x);
             PlayerSettings.enableFrameTimingStats=Array.IndexOf(args,"-gpu-timing")>=0;
+            // -log-shaders: a development player logs every shader variant it first uses.
+            UnityEngine.Rendering.GraphicsSettings.logWhenShaderIsCompiled=Array.IndexOf(args,"-log-shaders")>=0;
             var scenes=Array.ConvertAll(Array.FindAll(EditorBuildSettings.scenes,s => s.enabled),s => s.path);
             var report=BuildPipeline.BuildPlayer(scenes,output,BuildTarget.StandaloneOSX,
                 Array.IndexOf(args,"-development")>=0 ? BuildOptions.Development : BuildOptions.None);
