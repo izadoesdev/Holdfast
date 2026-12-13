@@ -113,7 +113,7 @@ namespace Siltline
         {
             var s = observer.Team;
             if (!observer.Mobile || s.Isolated) return;
-            var look = new Look(observer);
+            var look = new Look(observer,Ticks);
             float closestFriend = 16*16;
             Person other = null, casualty = null, target = null, fallen=null;
             int count = 0;
@@ -384,7 +384,8 @@ namespace Siltline
                     foreach (var p in people)
                     {
                         if (p.Team.Side == f.Side || !p.Mobile || p.Team.Safe || p.Team.Isolated) continue;
-                        if (DistanceSquared(p.Position,site.Position) > 44*44) continue;
+                        float reach=Mathf.Min(p.Sight,80);
+                        if (DistanceSquared(p.Position,site.Position) > reach*reach) continue;
                         if (!Map.ClearView(p.Position,p.Team.Stats.Eye,site.Position,3.5f,null,null)) continue;
                         site.Reporting=true;
                         int at=Ticks;

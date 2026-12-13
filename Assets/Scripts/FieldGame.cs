@@ -70,6 +70,7 @@ namespace Siltline
         FieldMarks marks;
         Transform world;
         AudioSource tones;
+        FieldAudio sounds;
         AudioClip select, confirm, fail;
         float remainder, toastTime;
         bool draggingMap, frameMap, following, focusTransition, steering;
@@ -137,6 +138,8 @@ namespace Siltline
             Landscape.Daylight(sun);
             tones = gameObject.AddComponent<AudioSource>();
             tones.playOnAwake = false;
+            // Interface tones answer clicks even while the field is paused.
+            tones.ignoreListenerPause = true;
             select = Tone(550, 760, .075f);
             confirm = Tone(598, 908, .14f);
             fail = Tone(278, 165, .18f);
@@ -183,6 +186,7 @@ namespace Siltline
             // Keys held through the end screen wait for a fresh press.
             Rig.Halt();
             View = new FieldView(Game, world);
+            sounds = new FieldAudio(Game, world);
             marks = new FieldMarks(this, world);
             Selection.Clear();
             Picture.Clear();
@@ -468,6 +472,9 @@ namespace Siltline
                 if (g.Target >= 0 && g.ActiveOrder) OpenRoofs.Add(g.Target);
             }
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
+            // The field falls silent while it stands still.
+            AudioListener.pause = stopped;
+            sounds.Listen(Rig);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,Dragging && Mode==Tool.Build && Plan.Line ? Drawn() : null,BuildYaw,Invalid == null);
             FieldMs = Elapsed(ref started);
             marks.Render();
@@ -862,7 +869,10 @@ namespace Siltline
                 case Action.Pause:
                     Paused=!Paused;
                     break;
-                case Action.Sound: tones.mute = !tones.mute; break;
+                case Action.Sound:
+                    tones.mute = !tones.mute;
+                    AudioListener.volume = tones.mute ? 0 : 1;
+                    break;
                 case Action.Speed: Fast = !Fast; break;
                 case Action.Guide:
                     bool show = Menu != Panel.Guide;

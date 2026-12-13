@@ -3,15 +3,22 @@ using UnityEngine;
 
 namespace Siltline
 {
+    // What fired a round, for the sound of its report.
+    public enum Weapon { Rifle, Marksman, Machinegun, Cannon }
+
     public readonly struct Shot
     {
         public readonly Vector3 Muzzle, Impact;
         public readonly int Side, Tick;
         public readonly bool Hit;
+        // Whether any of our people can see who fired. A round from out of
+        // sight shows only where it lands and is heard only as it goes by.
+        public readonly bool Seen;
+        public readonly Weapon Weapon;
 
-        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit)
+        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon)
         {
-            Muzzle=muzzle; Impact=impact; Side=side; Tick=tick; Hit=hit;
+            Muzzle=muzzle; Impact=impact; Side=side; Tick=tick; Hit=hit; Seen=seen; Weapon=weapon;
         }
     }
 
@@ -46,21 +53,31 @@ namespace Siltline
         }
     }
 
-    // Both local targeting and the camera use the same sight cone, window
-    // apertures and terrain test. A command-post report is never a firing cue.
+    // Local targeting and the camera use the same window apertures and terrain
+    // test. People notice what is in front of them and what gives itself away:
+    // someone standing in the open is picked out at the full sight radius,
+    // someone crouched, prone or dug in only closer, and anyone firing from
+    // much further. The camera (overall) shows what is in plain sight of any of
+    // our people, all round them, and a hidden figure a little further out than
+    // they would pick it out themselves; their own targets and reports still
+    // come from what each of them notices. A command-post report is never a firing cue.
     internal readonly struct Look
     {
         public readonly Vector2 Eye;
         public readonly float Radius;
         readonly Person observer;
         readonly Structure window;
+        readonly int tick;
+        readonly bool overall;
 
-        public Look(Person p)
+        public Look(Person p,int tick,bool overall=false)
         {
             observer=p;
+            this.tick=tick;
+            this.overall=overall;
             window=p.Inside ? p.Building : null;
             Eye=p.Aperture;
-            Radius=p.Team.Stats.Travel==Travel.Air ? 52 : Mathf.Max(33,p.Range);
+            Radius=p.Sight;
             if (window!=null) Radius+=8+4*window.Fortification+2.4f*(window.Floor+p.Lift);
         }
 
@@ -68,16 +85,29 @@ namespace Siltline
         // sees nothing new until they rise into the window.
         public bool Sees(Battlefield map,Person p) =>
             (!observer.Ducked || p==observer.Target) &&
-            Sees(map,p.Aperture,p.Team.Stats.Eye+p.Lift,p.Inside ? p.Building : null);
+            Sees(map,p.Aperture,p.Team.Stats.Eye+p.Lift,p.Inside ? p.Building : null,
+                p==observer.Target ? 1 : Conspicuous(p));
 
-        public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null)
+        // How far off someone can be picked out, as a share of the sight radius.
+        float Conspicuous(Person p)
+        {
+            if (!p.Team.Stats.Human || p.Inside) return 1;
+            float share=p.Stance==Stance.Prone ? .42f : p.Stance==Stance.Crouch ? .7f : 1;
+            if (p.Sheltered) share*=.62f;
+            if (p.Velocity.sqrMagnitude>.25f) share=Mathf.Min(1,share*1.25f);
+            // The flash and the report give a firer away.
+            if (tick<p.FireUntil+40) share=Mathf.Max(share,.9f);
+            return overall ? Mathf.Lerp(share,1,.45f) : share;
+        }
+
+        public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1)
         {
             if (window!=null && observer.Duty!=Duty.Holding) return false;
             var delta=point-Eye;
             if (window!=null && Vector2.Dot(window.Facing(observer.Post),delta)<=0) return false;
-            float d=delta.sqrMagnitude;
-            if (d>Radius*Radius*(into==null ? 1 : .38f)) return false;
-            if (observer.Team.Stats.Travel!=Travel.Air && d>49 &&
+            float d=delta.sqrMagnitude, reach=Radius*share;
+            if (d>reach*reach*(into==null ? 1 : .38f)) return false;
+            if (!overall && observer.Team.Stats.Travel!=Travel.Air && d>49 &&
                 Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d)) return false;
             if (into!=null && Vector2.Dot(point-into.Center,delta)>0 && into.Floor<=0) return false;
             return map.ClearView(Eye,observer.Team.Stats.Eye+(window!=null ? window.Floor+observer.Lift : 0),
@@ -88,17 +118,27 @@ namespace Siltline
     internal sealed partial class Person
     {
         public Person NextInSector, Target, Witness;
+        // When the camera next looks for this person while they are out of sight.
+        internal int NextLook;
         public Stance Stance;
         public int FireUntil, ThrowUntil, DiveUntil, NextThrow, Grenades, NextRound, Burst, Bleeding;
         public bool Dragging;
         public bool Pinned => Strain>=.7f;
         public Vector2 Aperture => Inside ? Building.Window(Post) : Position;
+        // How far a person picks out someone standing in the open by day; vehicle
+        // optics and an aircraft's height see further.
+        public float Sight => Team.Stats.Travel==Travel.Air ? 120 : Profile.Armored(Team.Role) ? 115 :
+            Team.Role is Role.Scout or Role.Sniper ? 140 : 105;
+        // The longest shot each will take. Hits fall off steeply with distance
+        // (see Shoot), so fire beyond close range mostly keeps heads down.
         public float Range => Team.Role switch
         {
-            Role.Line => 40, Role.Scout => 55, Role.Guard => 50,
-            Role.Sniper => 64, Role.Specialist => 36,
-            Role.Warden or Role.Tank or Role.IFV or Role.AFV => 60,
-            Role.AntiArmor or Role.AirGuard => 40, Role.Medic or Role.Engineer => 32, _ => 0
+            Role.Line => 80, Role.Scout => 95, Role.Guard => 100,
+            Role.Sniper => 130, Role.Specialist => 70,
+            Role.Warden or Role.Tank or Role.IFV or Role.AFV => 110,
+            Role.AntiArmor or Role.AirGuard => 75,
+            // Medics and engineers carry rifles to defend themselves close in.
+            Role.Medic or Role.Engineer => 40, _ => 0
         };
         public bool CanShoot => Mobile && Target!=null && patient==null && Duty!=Duty.Working &&
             (!Inside || Duty==Duty.Holding) && Helper==null;
@@ -136,6 +176,8 @@ namespace Siltline
             if (Profile.Armored(p.Team.Role) && Team.Role==Role.AntiArmor) return distance*.2f;
             if (Profile.Armored(p.Team.Role) && !Profile.Armored(Team.Role) &&
                 (Grenades==0 || distance<64 || distance>576)) return float.MaxValue;
+            // Scouts watch and report: they open fire at range only once shot at.
+            if (Team.Role==Role.Scout && distance>45*45 && Strain<.1f && p!=Target) return float.MaxValue;
             // Prefer an existing contact and spread the section's attention.
             // Engage the escort before the evacuees it is bringing home.
             float priority=p.Team.Party>=0 ? 6 : p.Team.Role==Role.Medic ? 2 : 1;
@@ -206,7 +248,9 @@ namespace Siltline
 
         void React(Battlefield map,int tick)
         {
-            if (Seen.HasValue && tick-Seen.Value.At<8 && Seen.Value.Shape!=Role.Kite)
+            // A sighting far off is watched, not ducked from; fire is another matter (Suppress).
+            if (Seen.HasValue && tick-Seen.Value.At<8 && Seen.Value.Shape!=Role.Kite &&
+                (Seen.Value.Position-Position).sqrMagnitude<60*60)
             {
                 danger=Seen.Value.Position;
                 alarmUntil=tick+48;
@@ -328,20 +372,38 @@ namespace Siltline
                 Mathf.Min(Rows,1+(int)(center.y+radius)/Sector)-y);
         }
 
+        // In plain sight of any of our people (the camera's view, see Look). The
+        // last witness looks first, then the nearest few in reach: they are the
+        // likeliest to see, and a long sight radius must not cost a ray per person.
+        readonly List<(float distance,Person observer)> watchers=new List<(float,Person)>(32);
+        static readonly System.Comparison<(float distance,Person observer)> nearest=(a,b) => a.distance.CompareTo(b.distance);
+
         bool Visible(Person enemy)
         {
-            if (enemy.Witness!=null && enemy.Witness.Mobile && new Look(enemy.Witness).Sees(Map,enemy)) return true;
+            if (enemy.Witness!=null && enemy.Witness.Mobile && new Look(enemy.Witness,Ticks,true).Sees(Map,enemy)) return true;
             enemy.Witness=null;
+            watchers.Clear();
+            var at=enemy.Aperture;
             foreach (var team in blue)
             {
                 if (team.Isolated || team.Safe) continue;
                 foreach (var p in team.People)
-                    if (p.Mobile && new Look(p).Sees(Map,enemy)) { enemy.Witness=p; return true; }
+                {
+                    if (!p.Mobile) continue;
+                    float d=DistanceSquared(p.Aperture,at), reach=p.Sight+(p.Inside ? 30 : 0);
+                    if (d<reach*reach) watchers.Add((d,p));
+                }
             }
+            watchers.Sort(nearest);
+            for (int i=0;i<watchers.Count && i<6;i++)
+                if (new Look(watchers[i].observer,Ticks,true).Sees(Map,enemy)) { enemy.Witness=watchers[i].observer; return true; }
             return false;
         }
 
-        // Revalidate sight now, even between the observer's staggered checks.
+        // Revalidate sight now, even between the observer's staggered checks:
+        // anyone shown is checked every tick, so nobody lingers once out of
+        // sight; anyone hidden is looked for again every third tick, staggered,
+        // which costs at most a tenth of a second before they show.
         // Cache only for the current tick; the caller owns the sample buffer.
         public void VisibleEnemies(float fraction,List<VisibleEnemy> samples)
         {
@@ -352,7 +414,11 @@ namespace Siltline
                 foreach (var team in red)
                     if (!team.Isolated && !team.Safe)
                         foreach (var p in team.People)
-                            if (!p.Recovered && Visible(p)) visible.Add(p);
+                        {
+                            if (p.Recovered || p.Witness==null && Ticks<p.NextLook) continue;
+                            if (Visible(p)) visible.Add(p);
+                            else p.NextLook=Ticks+3;
+                        }
                 visibleAt=Ticks;
             }
             fraction=Mathf.Clamp01(fraction);
@@ -394,7 +460,7 @@ namespace Siltline
                 if (p.Inside && p.Strain>=.3f && Roll()<.45f) { p.NextRound=Ticks+14+(int)(Roll()*24); continue; }
                 var enemy=p.Target;
                 float distance=Vector2.Distance(p.Aperture,enemy.Aperture);
-                if (!enemy.Mobile || distance>p.Range || !new Look(p).Sees(Map,enemy))
+                if (!enemy.Mobile || distance>p.Range || !new Look(p,Ticks).Sees(Map,enemy))
                 { p.Acquire(null,Ticks); continue; }
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
                 if (p.Grenades>0 && distance>=8 && distance<=24 && Ticks>=p.NextThrow && Ticks>=p.Team.NextAreaEvent &&
@@ -424,12 +490,19 @@ namespace Siltline
         {
             bool heavy=Profile.Armored(p.Team.Role);
             bool guard=p.Team.Role==Role.Guard;
-            bool scout=p.Team.Role is Role.Scout or Role.Sniper;
-            if (p.Burst==0) p.Burst=heavy ? 3 : guard ? 7 : scout ? 1 : 2;
-            p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : 3) : (guard ? 50 : 33)+(int)(Roll()*22));
+            bool sniper=p.Team.Role==Role.Sniper;
+            bool scout=sniper || p.Team.Role==Role.Scout;
+            // Machine gunners fire long bursts close in and short ones at range.
+            if (p.Burst==0) p.Burst=heavy ? 3 : guard ? (distance>45 ? 3 : 7) : scout ? 1 : 2;
+            // Each burst at a distant target is aimed, so it comes more slowly.
+            int pause=(int)(((guard ? 50 : 33)+(int)(Roll()*22))*(1+Mathf.Max(0,distance-30)/50));
+            p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : 3) : pause);
             p.FireUntil=Ticks+12;
             float chance=heavy ? .22f : scout ? .28f : guard ? .055f : .116f;
-            chance*=1-.68f*distance/p.Range;
+            // Half the hits at `half` metres and a fifth at twice that: beyond close
+            // range fire mostly pins people down rather than hitting them.
+            float half=sniper ? 70 : heavy || scout ? 40 : 26;
+            chance/=1+distance*distance/(half*half);
             chance*=.88f+Mathf.Min(p.Experience,80)*.005f;
             chance*=p.Velocity.sqrMagnitude>.25f ? .35f : p.Stance==Stance.Prone ? 1.22f : p.Stance==Stance.Crouch ? 1.1f : 1;
             chance*=1-.78f*p.Strain;
@@ -444,20 +517,28 @@ namespace Siltline
             var impact=Point(enemy);
             if (!hit)
             {
-                var miss=enemy.Aperture+new Vector2(Roll()-.5f,Roll()-.5f)*(enemy.Inside ? 2 : 4.7f);
+                // Misses spread wider the further the shot.
+                var miss=enemy.Aperture+new Vector2(Roll()-.5f,Roll()-.5f)*(enemy.Inside ? 2 : 4.7f+distance*.05f);
                 impact=miss.World(enemy.Inside ? impact.y+Roll()-.5f : Map.Elevation(miss)+.08f);
             }
-            if (p.Team.Side>0 || Visible(p)) shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit));
+            var weapon=heavy ? Weapon.Cannon : guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
+            shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon));
             if (enemy.Inside) Damage(enemy.Building,heavy ? .049f : .0018f,impact.Ground());
             if (hit) enemy.ResolveInjury(Map,Roll()<(heavy ? .24f : .065f),Roll());
+            float pressure=heavy ? .47f : guard ? .21f : .116f;
+            bool felt=false;
             var area=Nearby(impact.Ground(),4);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
             for (var q=sectors[y*Columns+x];q!=null;q=q.NextInSector)
             {
                 float d=DistanceSquared(q.Aperture,impact.Ground());
-                if (d<16 && q!=p) q.Suppress(p.Position,(heavy ? .47f : guard ? .21f : .116f)*(1-d/16),Ticks);
+                if (d>=16 || q==p) continue;
+                q.Suppress(p.Position,pressure*(1-d/16),Ticks);
+                felt|=q==enemy;
             }
+            // A round that cracks past its target still keeps their head down.
+            if (!felt && !hit) enemy.Suppress(p.Position,pressure*.5f,Ticks);
         }
 
         bool TryThrow(Person p,Person enemy)
@@ -500,7 +581,7 @@ namespace Siltline
             foreach (var team in blue)
                 if (!team.Isolated && !team.Safe)
                     foreach (var p in team.People)
-                        if (p.Mobile && new Look(p).Sees(Map,at,1,building)) return true;
+                        if (p.Mobile && new Look(p,Ticks,true).Sees(Map,at,1,building)) return true;
             return false;
         }
 
@@ -509,7 +590,7 @@ namespace Siltline
             if (building!=null) return;
             var at=round.Landing.Ground();
             foreach (var p in people)
-                if (!p.Team.Isolated && DistanceSquared(p.Position,at)<16 && new Look(p).Sees(Map,at,.3f))
+                if (!p.Team.Isolated && DistanceSquared(p.Position,at)<16 && new Look(p,Ticks).Sees(Map,at,.3f))
                     p.Dive(Map,at,Ticks);
         }
 
