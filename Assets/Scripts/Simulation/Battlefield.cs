@@ -1,0 +1,298 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline
+{
+    [Serializable]
+    public sealed class Vale
+    {
+        [Serializable]
+        public struct Prop
+        {
+            public string model;
+            public float x, z, size, yaw, radius;
+            public Vector2 Point => new Vector2(x, z);
+        }
+
+        public Prop[] props;
+        public Vector2 home;
+        public Vector2[] relays;
+        public float[] middle, halfWidth;
+        public int[] bridges, levels;
+
+        public static Vale Load() => JsonUtility.FromJson<Vale>(Resources.Load<TextAsset>("Field/Vale").text);
+    }
+
+    public static class Coordinates
+    {
+        public static Vector3 World(this Vector2 p, float height) => new Vector3(p.x, height, p.y);
+        public static Vector2 Ground(this Vector3 p) => new Vector2(p.x, p.z);
+    }
+
+    public sealed class Battlefield
+    {
+        public const int Width = 320, Height = 256;
+        public const float DeckHeight = 1.24f;
+        public readonly Vale Layout;
+        public readonly Routes Routes = new Routes();
+        public readonly List<(Vector2 a, Vector2 b)> Cuts = new List<(Vector2, Vector2)>();
+        public readonly List<Structure> Structures = new List<Structure>();
+        readonly float[,] silhouettes = new float[Width, Height];
+        readonly float[,] surface = new float[Width+1, Height+1];
+        readonly bool[,] rails = new bool[Width*2,Height*2];
+        // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
+        readonly float[,] brush = new float[Width * 2 + 1, Height * 2 + 1];
+
+        public Battlefield(Vale layout)
+        {
+            Layout = layout;
+            for (int z = 0; z <= Height; ++z)
+            for (int x = 0; x <= Width; ++x)
+            {
+                surface[x,z] = layout.levels[z*(Width+1)+x]*.01f;
+                if (x>=Width || z>=Height) continue;
+                var point=new Vector2(x+.5f,z+.5f);
+                float bank=Shore(point);
+                // Side rails continue over dry land. Enter a bridge via its
+                // ends, not through the truss just before the waterline.
+                if ((bank<.52f || Bridge(point,3.75f)) && !Bridge(point,2.5f))
+                    Routes.Block(point,.51f,Travel.Foot);
+                if ((bank<1.24f || Bridge(point,4.5f)) && !Bridge(point,1.75f))
+                    Routes.Block(point,.51f,Travel.Wheel);
+            }
+            BlockSite(layout.home, 6);
+            BlockSite(Mirror(layout.home), 6);
+            BlockSite(layout.home + new Vector2(3,-7.6f),1.37f,1.32f);
+            BlockSite(layout.home + new Vector2(-8,2),1.37f,1.32f);
+            foreach (var p in layout.relays) BlockSite(p, 3.6f);
+            var enterable = new List<Vale.Prop>();
+            foreach (var prop in layout.props)
+            {
+                if (Structure.Enterable(prop.model) && Inside(prop.Point)) enterable.Add(prop);
+                if (prop.model == "Tuft" || prop.radius < 0 || !Inside(prop.Point)) continue;
+                if (prop.model == "SplitRail")
+                {
+                    var right = (Quaternion.Euler(0,prop.yaw,0)*Vector3.right).Ground();
+                    for (int n=-7;n<=7;n++)
+                    {
+                        var p = prop.Point+right*(n*.249f);
+                        if (!Inside(p)) continue;
+                        rails[(int)(p.x*2),(int)(p.y*2)]=true;
+                        Routes.Block(p,1.67f,Travel.Wheel);
+                    }
+                    continue;
+                }
+                if (prop.radius > 0)
+                {
+                    BlockSite(prop.Point,prop.radius,prop.radius > 2 ? 4.6f : 1.15f);
+                    continue;
+                }
+                bool rock = prop.model == "Stone";
+                BlockSite(prop.Point, rock ? 1.7f * prop.size : .55f, rock ? 1.9f*prop.size : 5.4f*prop.size);
+            }
+            // The two search sites stand on the outer relays: a farmhouse and a mill.
+            Routes.Nearest(layout.home,Travel.Foot,out var yard);
+            Structures.Add(new Structure(0,"Farm","Orchard",layout.relays[0],12,3.6f,Routes,yard));
+            Structures.Add(new Structure(1,"Mill","Sawmill",layout.relays[2],-34,3.6f,Routes,yard));
+            foreach (var prop in enterable)
+            {
+                string kind = prop.model == "Farm" ? "Farmhouse" : prop.model;
+                Structures.Add(new Structure(Structures.Count,prop.model,kind+" "+Skirmish.Grid(prop.Point),
+                    prop.Point,prop.yaw,prop.radius,Routes,yard));
+            }
+        }
+
+        public Structure StructureAt(Vector2 p, float margin = .4f)
+        {
+            foreach (var b in Structures)
+                if ((b.Center-p).sqrMagnitude < (b.Radius+3)*(b.Radius+3) && b.Contains(p,margin)) return b;
+            return null;
+        }
+
+        // A collapsed building no longer hides what is behind it.
+        public void Rubble(Structure b)
+        {
+            int r = Mathf.CeilToInt(b.Radius);
+            for (int j = -r; j <= r; ++j)
+            for (int i = -r; i <= r; ++i)
+            {
+                int x = (int)b.Center.x+i, z = (int)b.Center.y+j;
+                if (x < 0 || x >= Width || z < 0 || z >= Height || i*i+j*j > b.Radius*b.Radius) continue;
+                silhouettes[x,z] = Natural(b.Center)+1.1f;
+            }
+        }
+
+        public static Vector2 Mirror(Vector2 p) => new Vector2(Width - p.x, Height - p.y);
+        public static bool Inside(Vector2 p, float margin = 0) =>
+            p.x >= margin && p.x < Width-margin && p.y >= margin && p.y < Height-margin;
+        public static Vector2 Clamp(Vector2 p) =>
+            new Vector2(Mathf.Clamp(p.x, .5f, Width-.5f), Mathf.Clamp(p.y, .5f, Height-.5f));
+
+        public void BlockSite(Vector2 center, float radius, float high = 3.3f)
+        {
+            Routes.Block(center, radius + .55f, Travel.Foot);
+            Routes.Block(center, radius + 1.68f, Travel.Wheel);
+            float top = Natural(center) + high;
+            int r = Mathf.CeilToInt(radius);
+            for (int j = -r; j <= r; ++j)
+            for (int i = -r; i <= r; ++i)
+            {
+                int x = (int)center.x+i, z = (int)center.y+j;
+                if (x < 0 || x >= Width || z < 0 || z >= Height || i*i+j*j > radius*radius) continue;
+                silhouettes[x,z] = Mathf.Max(silhouettes[x,z], top);
+            }
+        }
+
+        public bool Rail(Vector2 p) => Inside(p) && rails[(int)(p.x*2),(int)(p.y*2)];
+
+        public bool CrossesRail(Vector2 p,Vector2 travel)
+        {
+            if (Rail(p)) return true;
+            for (int i=1;i<=5;i++)
+                if (Rail(p+travel*(i*.2f))) return true;
+            return false;
+        }
+
+        public bool AtEdge(Vector2 p)
+        {
+            if (Sheltered(p)) return true;
+            if (!Inside(p,1.4f)) return false;
+            if (Rail(p+Vector2.right*.85f) || Rail(p-Vector2.right*.85f) ||
+                Rail(p+Vector2.up*.85f) || Rail(p-Vector2.up*.85f)) return true;
+            return !Routes.Free(p+Vector2.right*1.24f,Travel.Foot) ||
+                   !Routes.Free(p-Vector2.right*1.24f,Travel.Foot) ||
+                   !Routes.Free(p+Vector2.up*1.24f,Travel.Foot) ||
+                   !Routes.Free(p-Vector2.up*1.24f,Travel.Foot);
+        }
+
+        // Find a reachable edge of actual occupied ground. Changes to a work site
+        // or trench are visible immediately, with no pre-authored refuge points.
+        public Vector2 Shelter(Vector2 at, int preference = 0)
+        {
+            float best = 13*13;
+            var result = at;
+            Vector2 offset = new Vector2(Mathf.Sin(preference*2.4f),Mathf.Cos(preference*2.4f))*.91f;
+            for (int j=-12; j<=12; ++j)
+            for (int i=-12; i<=12; ++i)
+            {
+                var p = new Vector2((int)at.x+i+.5f,(int)at.y+j+.5f);
+                float d = (p-at-offset).sqrMagnitude;
+                if (d >= best || !Routes.Free(p, Travel.Foot) || Rail(p) || !AtEdge(p)) continue;
+                if (!Routes.OpenSegment(at,p,Travel.Foot)) continue;
+                best = d;
+                result = p;
+            }
+            return result;
+        }
+
+        // Walls of the building someone looks out of, or into, don't block that
+        // look: a window does. Every other building, rise and treeline still does.
+        public bool ClearView(Vector2 a, float aHeight, Vector2 b, float bHeight, Structure from = null, Structure into = null)
+        {
+            float start = Elevation(a)+aHeight, end = Elevation(b)+bHeight;
+            int steps = Mathf.CeilToInt((a-b).magnitude*1.5f);
+            for (int i = 1; i < steps; ++i)
+            {
+                float t = i/(float)steps;
+                var p = Vector2.Lerp(a,b,t);
+                if (!Inside(p)) return false;
+                float h = Mathf.Lerp(start,end,t);
+                if (Elevation(p) > h) return false;
+                if ((from != null && from.Contains(p,.8f)) || (into != null && into.Contains(p,.8f))) continue;
+                if (silhouettes[(int)p.x,(int)p.y] > h) return false;
+            }
+            return true;
+        }
+
+        static float Smooth(float low, float high, float x)
+        {
+            float t = Mathf.InverseLerp(low, high, x);
+            return t*t*(3-2*t);
+        }
+
+        public float Shore(Vector2 p)
+        {
+            float z=Mathf.Clamp(p.y,0,Height);
+            int i=Mathf.Min((int)z,Height-1);
+            return Mathf.Abs(p.x-Mathf.Lerp(Layout.middle[i],Layout.middle[i+1],z-i))
+                 - Mathf.Lerp(Layout.halfWidth[i],Layout.halfWidth[i+1],z-i);
+        }
+
+        public bool Bridge(Vector2 p,float width = 3.25f)
+        {
+            foreach (int crossing in Layout.bridges)
+                if (Mathf.Abs(p.y-crossing)<width && Mathf.Abs(p.x-Layout.middle[crossing])<=11.8f)
+                    return true;
+            return false;
+        }
+
+        public bool PassableGoal(Vector2 p, Travel mode) =>
+            Inside(p) && (mode==Travel.Air || Shore(p)>.28f || Bridge(p));
+
+        public float Natural(Vector2 p) => Bridge(p) ? DeckHeight : Bed(p);
+
+        public float Bed(Vector2 p)
+        {
+            p.x=Mathf.Clamp(p.x,0,Width);
+            p.y=Mathf.Clamp(p.y,0,Height);
+            int x=Mathf.Min((int)p.x,Width-1), z=Mathf.Min((int)p.y,Height-1);
+            float t = p.x-x;
+            float a = surface[x,z] + t*(surface[x+1,z]-surface[x,z]);
+            float b = surface[x,z+1] + t*(surface[x+1,z+1]-surface[x,z+1]);
+            return a+(b-a)*(p.y-z);
+        }
+
+        public float CutWeight(Vector2 p)
+        {
+            if (!Inside(p)) return 0;
+            float x = p.x*2, z = p.y*2;
+            int i = (int)x, j = (int)z;
+            return Mathf.Lerp(Mathf.Lerp(brush[i,j], brush[i+1,j], x-i),
+                Mathf.Lerp(brush[i,j+1], brush[i+1,j+1], x-i), z-j);
+        }
+
+        public static float Deformation(float w) =>
+            .225f * (Smooth(.13f, .776f, w) - Smooth(.776f, 1.15f, w)) - 1.23f*Smooth(.945f, 1.523f, w);
+        public float Elevation(Vector2 p) => Natural(p) + Deformation(CutWeight(p));
+        public bool Sheltered(Vector2 p) => CutWeight(p) > 1.09f;
+
+        public static float DistanceToLine(Vector2 p, Vector2 a, Vector2 b)
+        {
+            var d = b-a;
+            float t = Mathf.Clamp01(Vector2.Dot(p-a, d) / Mathf.Max(.0001f, d.sqrMagnitude));
+            return (p - (a + d*t)).magnitude;
+        }
+
+        public bool ClearPlot(Vector2 p, float radius)
+        {
+            if (!Inside(p, radius + 1)) return false;
+            int size = Mathf.CeilToInt(radius);
+            for (int z = -size; z <= size; ++z)
+            for (int x = -size; x <= size; ++x)
+            {
+                if (x*x+z*z > radius*radius) continue;
+                Vector2 q = p + new Vector2(x,z);
+                if (!Routes.Free(q,Travel.Foot) || Rail(q) || CutWeight(q)>.45f ||
+                    Shore(q)<1.48f || Bridge(q,4)) return false;
+            }
+            return true;
+        }
+
+        public void Excavate(Vector2 a, Vector2 b)
+        {
+            Cuts.Add((a, b));
+            int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-5);
+            int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y)*2)-5);
+            int x1 = Mathf.Min(Width*2, Mathf.CeilToInt(Mathf.Max(a.x, b.x)*2)+5);
+            int z1 = Mathf.Min(Height*2, Mathf.CeilToInt(Mathf.Max(a.y, b.y)*2)+5);
+            for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x)
+            {
+                float weight = 2.2f - DistanceToLine(new Vector2(x*.5f, z*.5f), a, b);
+                brush[x,z] = Mathf.Max(brush[x,z], weight);
+            }
+            Routes.Block((a+b)*.5f, 2.025f, Travel.Wheel);
+        }
+    }
+}

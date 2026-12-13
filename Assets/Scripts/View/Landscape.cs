@@ -1,0 +1,336 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Siltline
+{
+    // Terrain vertices and vegetation are rebuilt only for patches touched by a new cut.
+    public sealed class Landscape
+    {
+        const int Size = 32;
+        const int Edges = Size * 2;
+        readonly Battlefield field;
+        readonly Transform parent;
+        readonly Material turf, paint;
+        readonly Dictionary<Vector2Int, Mesh> tiles = new Dictionary<Vector2Int, Mesh>();
+        readonly HashSet<Vector2Int> dirty = new HashSet<Vector2Int>();
+        readonly Dictionary<Vector2Int, List<Batch>> plants = new Dictionary<Vector2Int, List<Batch>>();
+        readonly Dictionary<Mesh, Kind> kinds = new Dictionary<Mesh, Kind>();
+        readonly Plane[] planes = new Plane[6];
+        readonly Grid natural = new Grid(Size);
+        readonly Grid disturbed = new Grid(Edges);
+        readonly Mesh cut;
+        readonly Mesh cables;
+        readonly Material cablePaint;
+        readonly Material water;
+        readonly Mesh channel;
+        int renderedCuts;
+
+        sealed class Batch
+        {
+            public Kind Kind;
+            public Bounds Bounds;
+            public readonly List<Matrix4x4> Poses = new List<Matrix4x4>();
+            public Matrix4x4[] Matrices;
+        }
+
+        // Every visible patch of one plant or prop goes out in a single
+        // instanced draw per frame, instead of one draw per patch.
+        sealed class Kind
+        {
+            public Mesh Mesh;
+            public bool Grass, Tree, Brush;
+            public Matrix4x4[] Visible = new Matrix4x4[64];
+            public int Count;
+            public Bounds Bounds;
+
+            public void Add(in Matrix4x4 pose)
+            {
+                if (Count == Visible.Length) System.Array.Resize(ref Visible, Count*2);
+                Visible[Count++] = pose;
+            }
+        }
+
+        // The source heightfield is one metre per sample. Only excavated
+        // patches need half-metre vertices. Both meshes meet at the same rim.
+        sealed class Grid
+        {
+            public readonly int Edges;
+            public readonly Vector3[] Vertices;
+            public readonly Color32[] Colors;
+            public readonly int[] Triangles;
+
+            public Grid(int edges)
+            {
+                Edges=edges;
+                int side=edges+1;
+                Vertices=new Vector3[side*side];
+                Colors=new Color32[side*side];
+                Triangles=new int[edges*edges*6];
+                for (int z=0,t=0;z<edges;z++)
+                for (int x=0;x<edges;x++)
+                {
+                    int i=x+z*side;
+                    Triangles[t++]=i;
+                    Triangles[t++]=i+side;
+                    Triangles[t++]=i+1;
+                    Triangles[t++]=i+1;
+                    Triangles[t++]=i+side;
+                    Triangles[t++]=i+side+1;
+                }
+            }
+        }
+
+        public Landscape(Battlefield map, Transform root, Material company)
+        {
+            field = map;
+            parent = root;
+            paint = company;
+            turf = new Material(Resources.Load<Material>("Field/Meadow"));
+            turf.SetTexture("_Canopy",Resources.Load<Texture2D>("Field/Canopy"));
+            water = new Material(Resources.Load<Shader>("Field/Current"));
+            water.mainTexture=Resources.Load<Texture2D>("Field/Grit");
+            channel=RiverMesh();
+            MeshObject(channel,water,"Alder River",root).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
+            cut = Shape("Cut");
+
+            for (int z = -4; z < 12; ++z)
+            for (int x = -3; x < 13; ++x)
+            {
+                var key = new Vector2Int(x,z);
+                var mesh = new Mesh { name = $"Land {x}/{z}" };
+                tiles.Add(key, mesh);
+                Fill(key, mesh, true);
+                var tile = MeshObject(mesh, turf, $"Land {x}/{z}", parent);
+                tile.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+            }
+
+            var shapes = new Dictionary<string, Mesh>();
+            var line = new List<Vector3>();
+            Vector3 previous = Vector3.zero;
+            foreach (var p in field.Layout.props)
+            {
+                // Enterable buildings are separate objects so roofs can fade.
+                if (!Battlefield.Inside(p.Point) || Structure.Enterable(p.model)) continue;
+                if (!shapes.TryGetValue(p.model, out Mesh shape))
+                    shapes.Add(p.model, shape = Shape(p.model));
+                Vector2Int key = Chunk(p.Point);
+                if (!plants.TryGetValue(key, out var batches))
+                    plants.Add(key, batches = new List<Batch>());
+                if (!kinds.TryGetValue(shape, out var kind))
+                    kinds.Add(shape, kind = new Kind
+                    {
+                        Mesh = shape, Grass = p.model == "Tuft", Brush = p.model == "Brush",
+                        Tree = p.model.StartsWith("Fir") || p.model.StartsWith("Aspen")
+                    });
+                Batch batch = null;
+                foreach (var group in batches)
+                    if (group.Kind == kind) { batch = group; break; }
+                if (batch == null)
+                {
+                    batch = new Batch
+                    {
+                        Kind = kind,
+                        Bounds = new Bounds(new Vector3((key.x+.5f)*Size, 8, (key.y+.5f)*Size), new Vector3(Size+24, 32, Size+19))
+                    };
+                    batches.Add(batch);
+                }
+                if (kind.Grass && field.CutWeight(p.Point) > 0) continue;
+                Vector3 at = p.Point.World(field.Natural(p.Point));
+                Quaternion rotation = Quaternion.Euler(0,p.yaw,0);
+                batch.Poses.Add(Matrix4x4.TRS(at,rotation,Vector3.one*p.size));
+                if (p.model != "Utility") continue;
+                Vector3 anchor = at+Vector3.up*7.33f;
+                if (previous != Vector3.zero)
+                {
+                    for (int side=-1; side<=1; side+=2)
+                    for (int j=0; j<8; ++j)
+                    for (int end=0; end<2; ++end)
+                    {
+                        float t = (j+end)*.125f;
+                        line.Add(Vector3.Lerp(previous,anchor,t) + rotation*Vector3.right*side - Vector3.up*(3.38f*t*(1-t)));
+                    }
+                }
+                previous = anchor;
+            }
+            cables = new Mesh {name = "Overhead wire"};
+            cables.SetVertices(line);
+            var ids = new int[line.Count];
+            var wire = new Color32[line.Count];
+            for (int i=0; i<ids.Length; i++) { ids[i]=i; wire[i]=new Color32(21,22,21,165); }
+            cables.colors32 = wire;
+            cables.SetIndices(ids,MeshTopology.Lines,0);
+            cablePaint = new Material(Resources.Load<Shader>("Field/Orders"));
+            MeshObject(cables,cablePaint,"Service lines",parent).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
+            foreach (var groups in plants.Values)
+                foreach (var batch in groups) batch.Matrices = batch.Poses.ToArray();
+            while (renderedCuts < field.Cuts.Count) FitCut(renderedCuts++);
+        }
+
+        static Vector2Int Chunk(Vector2 p) => Vector2Int.FloorToInt(p/Size);
+
+        Mesh RiverMesh()
+        {
+            const int rows=Battlefield.Height+129;
+            var positions=new Vector3[rows*2];
+            var flow=new Vector2[rows*2];
+            var indices=new int[(rows-1)*6];
+            for (int i=0;i<rows;++i)
+            {
+                int z=i-64;
+                int row=Mathf.Clamp(z,0,Battlefield.Height);
+                float x=field.Layout.middle[row], width=field.Layout.halfWidth[row];
+                for(int bank=0;bank<2;bank++)
+                {
+                    float across=(2*bank-1)*(width+1.28f);
+                    positions[i*2+bank]=new Vector3(x+across,0,z);
+                    flow[i*2+bank]=new Vector2(across,width);
+                }
+                if (i==rows-1) continue;
+                int k=i*2,j=i*6;
+                indices[j]=k; indices[j+1]=k+2; indices[j+2]=k+1;
+                indices[j+3]=k+1; indices[j+4]=k+2; indices[j+5]=k+3;
+            }
+            return new Mesh { name="Alder channel", vertices=positions, uv=flow, triangles=indices };
+        }
+
+        static Mesh Shape(string model) =>
+            Resources.Load<GameObject>("Field/Models/" + model).GetComponentInChildren<MeshFilter>().sharedMesh;
+
+        static Transform MeshObject(Mesh mesh, Material mat, string name, Transform parent)
+        {
+            var obj = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
+            obj.transform.SetParent(parent, false);
+            obj.GetComponent<MeshFilter>().sharedMesh = mesh;
+            obj.GetComponent<MeshRenderer>().sharedMaterial = mat;
+            return obj.transform;
+        }
+
+        void Fill(Vector2Int key, Mesh mesh, bool initial)
+        {
+            Vector2 start = (Vector2)key*Size;
+            if (!Battlefield.Inside(start))
+            {
+                if (!initial) return;
+                // The non-playable border needs a silhouette only. Keep dense
+                // shared edges and taper the rest of each tile towards its centre.
+                int n = 4*Edges;
+                var rim = new Vector3[n+1];
+                var fan = new int[n*3];
+                for (int i=0; i<n; ++i)
+                {
+                    float u=(i%Edges)*.5f;
+                    Vector2 p=start+((i/Edges) switch {
+                        0 => new Vector2(0,u), 1 => new Vector2(u,Size),
+                        2 => new Vector2(Size,Size-u), _ => new Vector2(Size-u,0)
+                    });
+                    rim[i]=p.World(field.Bed(p));
+                    fan[3*i]=n; fan[3*i+1]=i; fan[3*i+2]=(i+1)%n;
+                }
+                var mid=start+Vector2.one*(Size*.5f);
+                rim[n]=mid.World(field.Bed(mid));
+                mesh.vertices=rim;
+                mesh.colors32=new Color32[n+1];
+                mesh.triangles=fan;
+                mesh.RecalculateNormals();
+                return;
+            }
+            var grid=initial && field.Cuts.Count==0 ? natural : disturbed;
+            float step=(float)Size/grid.Edges;
+            for (int z = 0; z <= grid.Edges; ++z)
+            for (int x = 0; x <= grid.Edges; ++x)
+            {
+                int i = z*(grid.Edges+1)+x;
+                var p = start + new Vector2(x*step,z*step);
+                float mask = grid==natural ? 0 : field.CutWeight(p);
+                grid.Vertices[i] = p.World(field.Bed(p) + Battlefield.Deformation(mask));
+                grid.Colors[i] = new Color(Mathf.Clamp01(mask*.88f), 0, 0);
+            }
+            bool rebuild=mesh.vertexCount!=grid.Vertices.Length;
+            if (rebuild) mesh.Clear();
+            mesh.vertices = grid.Vertices;
+            mesh.colors32 = grid.Colors;
+            if (rebuild) mesh.triangles = grid.Triangles;
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+        }
+
+        void FitCut(int i)
+        {
+            (Vector2 a, Vector2 b) = field.Cuts[i];
+            Vector3 start = a.World(field.Natural(a)), end = b.World(field.Natural(b));
+            Transform t = MeshObject(cut, paint, "Revetment", parent);
+            t.SetPositionAndRotation((start+end)*.5f, Quaternion.LookRotation(end-start));
+            t.localScale = new Vector3(1, 1, (end-start).magnitude);
+        }
+
+        public void Render(Camera camera)
+        {
+            while (renderedCuts < field.Cuts.Count)
+            {
+                Vector2 point = field.Cuts[renderedCuts].a;
+                var low = Chunk(point-Vector2.one*3.5f);
+                var high = Chunk(point+Vector2.one*3.5f);
+                for (int z = low.y; z <= high.y; ++z)
+                for (int x = low.x; x <= high.x; ++x)
+                    dirty.Add(new Vector2Int(x,z));
+                FitCut(renderedCuts++);
+            }
+            foreach (var key in dirty)
+            {
+                Fill(key, tiles[key], false);
+                if (!plants.TryGetValue(key, out var list)) continue;
+                foreach (var b in list)
+                {
+                    if (!b.Kind.Grass) continue;
+                    b.Poses.RemoveAll(m => field.CutWeight(new Vector2(m.m03, m.m23)) > 0);
+                    b.Matrices = b.Poses.ToArray();
+                }
+            }
+            dirty.Clear();
+            GeometryUtility.CalculateFrustumPlanes(camera, planes);
+            float size = camera.orthographicSize;
+            foreach (var kind in kinds.Values) kind.Count = 0;
+            foreach (var groups in plants.Values)
+            {
+                if (!GeometryUtility.TestPlanesAABB(planes, groups[0].Bounds)) continue;
+                foreach (var batch in groups)
+                {
+                    var kind = batch.Kind;
+                    if ((kind.Grass && size > 27) || (kind.Brush && size > 40) || (kind.Tree && size > 52)) continue;
+                    if (kind.Count == 0) kind.Bounds = batch.Bounds;
+                    else kind.Bounds.Encapsulate(batch.Bounds);
+                    foreach (var pose in batch.Matrices)
+                    {
+                        // At ground scale, leave out trees standing between the lens and the focus.
+                        if (kind.Tree && size < 8)
+                        {
+                            var q = camera.WorldToViewportPoint(pose.GetColumn(3));
+                            float bottom = (q.y-.5f)*size*2;
+                            if (Mathf.Abs(q.x-.5f)*size*camera.aspect*2 < 2.9f && bottom < .44f && bottom > -14.2f) continue;
+                        }
+                        kind.Add(pose);
+                    }
+                }
+            }
+            var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };
+            foreach (var kind in kinds.Values)
+            {
+                if (kind.Count == 0) continue;
+                settings.worldBounds = kind.Bounds;
+                settings.shadowCastingMode = kind.Grass || kind.Brush || size > 38 ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                Graphics.RenderMeshInstanced(settings, kind.Mesh, 0, kind.Visible, kind.Count);
+            }
+        }
+
+        public void Dispose()
+        {
+            Object.Destroy(cablePaint);
+            Object.Destroy(cables);
+            Object.Destroy(water);
+            Object.Destroy(channel);
+            Object.Destroy(turf);
+            foreach (var mesh in tiles.Values) Object.Destroy(mesh);
+        }
+    }
+}

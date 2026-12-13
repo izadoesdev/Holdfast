@@ -1,0 +1,130 @@
+"""Build the model library, Unity FBXs, team paint and in-game portraits in one pass."""
+import sys
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+from mesh import MODELS, RESOURCES, ROOT, paint
+from rig import export_character
+from units import roster
+from valley import scenery
+
+
+def materials():
+    paint.paint_kit(MODELS)
+    source = MODELS / "kit.png"
+
+    mat = bpy.data.materials.new("Field colors")
+    mat.use_nodes = True
+    shader = mat.node_tree.nodes["Principled BSDF"]
+    shader.inputs["Roughness"].default_value = .69
+    tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    tex.location = (-445, 185)
+    tex.image = bpy.data.images.load(str(source))
+    mat.node_tree.links.new(tex.outputs["Color"], shader.inputs["Base Color"])
+    mat.node_tree.links.new(tex.outputs["Alpha"], shader.inputs["Alpha"])
+    wear = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    wear.image = bpy.data.images.load(str(RESOURCES / "Wear.png"))
+    wear.image.colorspace_settings.name = "Non-Color"
+    bump = mat.node_tree.nodes.new("ShaderNodeNormalMap")
+    bump.inputs["Strength"].default_value = .6
+    mat.node_tree.links.new(wear.outputs["Color"],bump.inputs["Color"])
+    mat.node_tree.links.new(bump.outputs["Normal"],shader.inputs["Normal"])
+    return mat
+
+
+def studio(scene):
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 10
+    scene.cycles.max_bounces = 3
+    scene.cycles.use_denoising = True
+    scene.render.resolution_x = 384
+    scene.render.resolution_y = 384
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.film_transparent = True
+    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.look = "AgX - Medium High Contrast"
+    scene.world = bpy.data.worlds.new("Sky")
+    scene.world.color = (.73, .85, 1.037)
+    for position, power, tint in (((-5, 6, 9), 3.6, (1, .912, .771)),
+                                  ((3, -4, 2), 3, (.987, .94, .803))):
+        lamp = bpy.data.lights.new("Soft sun", "SUN")
+        lamp.energy = power
+        lamp.color = tint
+        lamp.angle = .249
+        light = bpy.data.objects.new(lamp.name, lamp)
+        scene.collection.objects.link(light)
+        light.rotation_euler = Vector(position).to_track_quat("Z", "Y").to_euler()
+    scene.camera = bpy.data.objects.new("Portrait", bpy.data.cameras.new("Portrait"))
+    scene.collection.objects.link(scene.camera)
+    scene.camera.data.type = "ORTHO"
+
+
+def portrait(scene, group):
+    folder = RESOURCES / "Portraits"
+    folder.mkdir(exist_ok=True)
+    view = Vector((1.16, 1, .716))
+    if group.name in ("Guard", "Line", "Scout", "Medic", "Engineer"):
+        view = Vector((-.54, 1, .305))
+    if group.name == "Mole":
+        view = Vector((1.52, .844, .739))
+    q = view.to_track_quat("Z", "Y")
+    cam = scene.camera
+    cam.rotation_euler = q.to_euler()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    models = [o.evaluated_get(depsgraph) for o in group.objects if o.type=="MESH"]
+    points = [q.inverted() @ (obj.matrix_world @ v.co) for obj in models for v in obj.data.vertices]
+    bounds = np.array(points)
+    center = (bounds.min(0)+bounds.max(0))*.5
+    cam.location = q @ Vector(center) + view.normalized()*38
+    cam.data.ortho_scale = max(np.ptp(bounds, axis=0)[:2])*1.092
+    scene.render.filepath = str(folder / f"{group.name}.png")
+    bpy.ops.render.render(write_still=True)
+    if any(o.type=="ARMATURE" for o in group.objects):
+        cam.data.ortho_scale = .84
+        cam.location = Vector((0,.069,1.446)) + view.normalized()*38
+        scene.render.filepath = str(folder / f"Bust{group.name}.png")
+        bpy.ops.render.render(write_still=True)
+
+
+def bake():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    mat = materials()
+    studio(scene)
+    groups = []
+    for m in (*roster(), *scenery()):
+        group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
+        groups.append(group)
+        if m.name in {"Line","Medic","Guard","Engineer","Scout","Mole","Warden","Kestrel",
+                      "Kite","Command","Clinic","Depot","Cut","Relay","Hauler"} and "--skip-portraits" not in sys.argv:
+            portrait(scene, group)
+        group.hide_render = True
+        print(f"{m.name}: {sum(len(p.faces) for p in m.parts)} faces", flush=True)
+
+    # Store full-size, fully editable source objects together in a packed .blend.
+    for i, group in enumerate(groups):
+        group.hide_render = False
+        for obj in group.objects:
+            if not obj.parent:
+                obj.location += Vector(((i % 5-2)*16, (i//5-2)*14, 0))
+    for path in sorted((ROOT / "Art").glob("*.py")):
+        text = bpy.data.texts.load(str(path), internal=True)
+        text.use_fake_user = True
+    scene.camera.data.ortho_scale = 93
+    scene.camera.location = (42, 55, 64)
+    scene.camera.rotation_euler = scene.camera.location.to_track_quat("Z", "Y").to_euler()
+    for marker in next(iter(bpy.data.actions)).pose_markers:
+        scene.timeline_markers.new(marker.name,frame=marker.frame)
+    scene.frame_set(0)
+    bpy.context.preferences.filepaths.save_version = 0
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.ops.file.pack_all()
+    bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "Art" / "Siltline.blend"), compress=True)
+    print(f"Exported {len(groups)} textured models to {MODELS}.")
+
+
+if __name__ == "__main__":
+    bake()

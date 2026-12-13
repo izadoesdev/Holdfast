@@ -1,0 +1,724 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
+
+namespace Siltline
+{
+    public enum Tool { Select, Trench, ForwardBase, Clinic, Rally }
+    public enum Panel { Field, Reinforcements, Guide, Confirm, Operation }
+    public enum Action
+    {
+        Ground, Block, Map, Group, Casualty, Search, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
+        Trench, ForwardBase, Clinic, Rally, Drop, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
+        Operation, StartOperation, Overview, LocateBase, Structure
+    }
+
+    public sealed class FieldGame : MonoBehaviour
+    {
+        public Skirmish Game { get; private set; }
+        public FieldView View { get; private set; }
+        public FieldCamera Rig { get; private set; }
+        public readonly List<Group> Selection = new List<Group>();
+        public readonly Dictionary<int,Sighting> Picture = new Dictionary<int,Sighting>();
+        public Tool Mode { get; private set; }
+        public Panel Menu { get; private set; }
+        public bool Paused { get; private set; }
+        public bool Fast { get; private set; }
+        public bool Minimal { get; private set; }
+        public int SelectedPerson { get; private set; } = -1;
+        public bool Muted => tones.mute;
+        public bool Modal => Menu != Panel.Field || Game.Winner != 0;
+        public string Message { get; private set; }
+        public string Invalid { get; private set; }
+        public float Phase { get; private set; }
+        public Vector2 WorldMouse { get; private set; }
+        public Vector2 DragStart { get; private set; }
+        public Vector2 Pointer { get; private set; }
+        public Vector2 DigFrom { get; private set; }
+        public Vector2 Marker { get; private set; }
+        public float Pulse { get; private set; }
+        public bool Dragging { get; private set; }
+        public bool OverHud { get; private set; }
+        public bool Boxing => Dragging && Mode == Tool.Select && (Pointer-DragStart).sqrMagnitude > 49;
+        public Group Hovered { get; private set; }
+        public Structure HoveredStructure { get; private set; }
+        // Buildings whose roofs are lifted: the one under the cursor and those
+        // the selected units hold or are heading for.
+        public readonly HashSet<int> OpenRoofs = new HashSet<int>();
+        public Works Construction => (Works)((int)Mode-1);
+        public Group First => Selection.Count > 0 ? Selection[0] : null;
+        // Milliseconds spent in parts of the last frame, read by the player benchmark.
+        internal double SimulationMs, FieldMs, MarksMs;
+        internal int StepsThisFrame;
+
+        FieldHud hud;
+        FieldMarks marks;
+        Transform world;
+        AudioSource tones;
+        AudioClip select, confirm, fail;
+        float remainder, toastTime;
+        bool draggingMap, following;
+        int screenPixels;
+
+        // Pressing Play from the original URP template scene also starts the match.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Boot()
+        {
+            if ((SceneManager.GetActiveScene().name == "SampleScene" || SceneManager.GetActiveScene().name == "LowWater") &&
+                !FindAnyObjectByType<FieldGame>())
+                new GameObject("Siltline").AddComponent<FieldGame>();
+        }
+
+        void Awake()
+        {
+            // Present on the display's own refresh (120 Hz on ProMotion). A 60 fps
+            // timer against a 120 Hz panel showed frames for uneven lengths of time.
+            Application.targetFrameRate = -1;
+            QualitySettings.vSyncCount = 1;
+            var sun = FindAnyObjectByType<Light>();
+            if (!sun) sun = new GameObject("Afternoon").AddComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.transform.rotation = Quaternion.Euler(42, 116, 0);
+            sun.useColorTemperature = false;
+            sun.color = new Color(1,.948f,.867f);
+            sun.intensity = 2.19f;
+            sun.shadows = LightShadows.Soft;
+            sun.shadowStrength = .85f;
+            RenderSettings.sun = sun;
+            tones = gameObject.AddComponent<AudioSource>();
+            tones.playOnAwake = false;
+            select = Tone(550, 760, .075f);
+            confirm = Tone(598, 908, .14f);
+            fail = Tone(278, 165, .18f);
+            hud = FieldHud.Create(this);
+            Restart();
+        }
+
+        static AudioClip Tone(float first, float second, float duration)
+        {
+            const int rate = 24000;
+            var samples = new float[(int)(rate*duration)];
+            for (int i = 0; i < samples.Length; i++)
+            {
+                float t = (float)i / samples.Length;
+                float freq = t < .46f ? first : second;
+                samples[i] = Mathf.Sin(2*Mathf.PI * i*freq/rate) * Mathf.Abs(Mathf.Sin(t*2*Mathf.PI)) * .09f;
+            }
+            var clip = AudioClip.Create("Radio", samples.Length, 1, rate, false);
+            clip.SetData(samples, 0);
+            return clip;
+        }
+
+        void Restart()
+        {
+            if (world)
+            {
+                View.Dispose();
+                marks.Dispose();
+                world.gameObject.SetActive(false);
+                Destroy(world.gameObject);
+            }
+            world = new GameObject("Match").transform;
+            world.SetParent(transform, false);
+            var lens = Camera.main;
+            if (!lens)
+            {
+                lens = new GameObject("Field camera", typeof(Camera), typeof(AudioListener)).GetComponent<Camera>();
+                lens.tag = "MainCamera";
+            }
+            Game = new Skirmish(Vale.Load());
+            Game.Notice += Notify;
+            Rig = new FieldCamera(lens, Game.Map);
+            View = new FieldView(Game, world);
+            marks = new FieldMarks(this, world);
+            Selection.Clear();
+            Picture.Clear();
+            hud.Fold();
+            Menu = Panel.Field;
+            Mode = Tool.Select;
+            Paused = Fast = draggingMap = Dragging = following = false;
+            Minimal = false;
+            SelectedPerson = -1;
+            Phase = remainder = Pulse = toastTime = 0;
+            Hovered = null;
+            Message = Invalid = null;
+        }
+
+        void OnDestroy()
+        {
+            View?.Dispose();
+            marks?.Dispose();
+            Destroy(select);
+            Destroy(confirm);
+            Destroy(fail);
+        }
+
+        void OnApplicationFocus(bool focused)
+        {
+            if (!focused) Dragging = draggingMap = false;
+        }
+
+        void Update()
+        {
+            int pixels=Screen.width*Screen.height;
+            if (!Application.isEditor && pixels>0 && screenPixels!=pixels)
+            {
+                screenPixels=pixels;
+                if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset pipeline)
+                {
+                    float scale=Mathf.Clamp(Mathf.Sqrt(2457600f/pixels),.58f,1);
+                    if (Mathf.Abs(scale-pipeline.renderScale)>.045f) pipeline.renderScale=scale;
+                }
+            }
+            float dt = Mathf.Min(Time.deltaTime, .15f);
+            if (toastTime > 0 && (toastTime -= dt) <= 0) Message = null;
+            Pulse = Mathf.Max(0, Pulse - dt);
+            if (Mouse.current != null) Pointer = Mouse.current.position.ReadValue();
+            var hit = hud.Hit(Pointer,out bool fieldLabel);
+            OverHud = hit.action != Action.Ground;
+            if (!Modal) Rig.Update(dt, OverHud && !fieldLabel);
+            if (Rig.Steered) following = false;
+            WorldMouse = Rig.Intersect(Pointer);
+            Hovered = OverHud || Modal || Mode != Tool.Select ? null : Pick(Pointer);
+            HoveredStructure = OverHud || Modal || Mode != Tool.Select ? null : StructureUnder(Pointer);
+            if (Keyboard.current != null) KeyboardOrders(Keyboard.current);
+            if (Mouse.current != null) MouseOrders(Mouse.current, hit);
+
+            if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
+            else if (Mode != Tool.Select)
+                Invalid = Game.CheckWork(Construction, Mode == Tool.Trench && Dragging ? DigFrom : WorldMouse, WorldMouse,First);
+            else Invalid = null;
+
+            bool stopped = Paused || Game.Winner!=0 || (Modal && Menu!=Panel.Reinforcements);
+            float elapsed = stopped ? 0 : dt * (Fast ? 4 : 1);
+            Phase += elapsed;
+            remainder += elapsed;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            StepsThisFrame = 0;
+            while (remainder >= Skirmish.Step)
+            {
+                Game.Tick();
+                remainder -= Skirmish.Step;
+                ++StepsThisFrame;
+            }
+            SimulationMs = Elapsed(ref started);
+            Selection.RemoveAll(g => g.Safe);
+            if (First == null || SelectedPerson >= First.People.Length) SelectedPerson = -1;
+            Picture.Clear();
+            if (SelectedPerson < 0)
+            {
+                foreach (var pair in Game.Headquarters.Contacts) Picture.Add(pair.Key,pair.Value);
+            }
+            else
+            {
+                var person = First.People[SelectedPerson];
+                Remember(person.Shared);
+                Remember(person.Direct);
+                if (following && First.Id < View.VisibleGroups) Rig.Follow(View.Member(First,SelectedPerson).Ground());
+            }
+            OpenRoofs.Clear();
+            if (HoveredStructure != null) OpenRoofs.Add(HoveredStructure.Id);
+            foreach (var g in Selection)
+            {
+                if (g.Garrison >= 0) OpenRoofs.Add(g.Garrison);
+                if (g.Target >= 0 && g.ActiveOrder) OpenRoofs.Add(g.Target);
+            }
+            View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs);
+            FieldMs = Elapsed(ref started);
+            marks.Render();
+            MarksMs = Elapsed(ref started);
+            hud.SetVerticesDirty();
+        }
+
+        internal static double Elapsed(ref long since)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            double ms = (now-since)*1000.0/System.Diagnostics.Stopwatch.Frequency;
+            since = now;
+            return ms;
+        }
+
+        void Remember(Sighting? message)
+        {
+            if (!message.HasValue || Game.Ticks-message.Value.At >= CommandPost.Expiry) return;
+            var report = message.Value;
+            if (!Picture.TryGetValue(report.Key,out var old) || old.At <= report.At)
+                Picture[report.Key] = report;
+        }
+
+        void Notify(string text)
+        {
+            Message = text;
+            toastTime = 3.1f;
+        }
+
+        void Result(string error, string success)
+        {
+            Notify(error ?? success);
+            tones.PlayOneShot(error == null ? confirm : fail);
+        }
+
+        void KeyboardOrders(Keyboard k)
+        {
+            if (Game.Winner != 0)
+            {
+                if (k.enterKey.wasPressedThisFrame) Restart();
+                return;
+            }
+            if (k.escapeKey.wasPressedThisFrame)
+            {
+                if (Minimal) { Minimal = false; return; }
+                if (hud.Building || hud.ExpandedMap || hud.Dispatches) { hud.Fold(); return; }
+                if (SelectedPerson >= 0 && !Modal) { Act(Action.Frame); return; }
+                if (Mode != Tool.Select || Modal || Dragging) Cancel();
+                else Menu = Panel.Guide;
+                return;
+            }
+            if (k.f1Key.wasPressedThisFrame) Act(Action.Guide);
+            if (k.rKey.wasPressedThisFrame && (Menu == Panel.Field || Menu == Panel.Reinforcements))
+                Act(Action.Recruit);
+            for (int i = 0; i < Profile.Roster.Length; ++i)
+            {
+                if (!k[Key.Digit1 + i].wasPressedThisFrame) continue;
+                if (Menu == Panel.Reinforcements) Act(Action.Buy, i);
+                else if (!Modal) SelectNumber(i);
+            }
+            if (Modal) return;
+            if (k.spaceKey.wasPressedThisFrame) Act(Action.Pause);
+            if (k.tabKey.wasPressedThisFrame) Act(Action.All);
+            if (k.fKey.wasPressedThisFrame) Act(Action.Frame);
+            if (k.xKey.wasPressedThisFrame) Act(Action.Halt);
+            if (k.tKey.wasPressedThisFrame) Act(Action.Trench);
+            if (k.bKey.wasPressedThisFrame) Act(Action.ForwardBase);
+            if (k.hKey.wasPressedThisFrame) Act(Action.Clinic);
+            if (k.vKey.wasPressedThisFrame) Act(Action.Drop);
+            if (k.gKey.wasPressedThisFrame) Act(Action.Rally);
+            if (k.oKey.wasPressedThisFrame) Act(Action.Operation);
+            if (k.homeKey.wasPressedThisFrame) Act(Action.LocateBase);
+            if (k.backquoteKey.wasPressedThisFrame) Act(Action.Overview);
+            if (k.mKey.wasPressedThisFrame) Act(Action.Chart);
+            if (k.zKey.wasPressedThisFrame) Act(Action.Build);
+            if (k.lKey.wasPressedThisFrame) Act(Action.Traffic);
+            if (k.f2Key.wasPressedThisFrame) Minimal = !Minimal;
+            if (k.iKey.wasPressedThisFrame && First != null)
+                Act(Action.Person,(SelectedPerson+1)%First.People.Length);
+        }
+
+        void MouseOrders(Mouse mouse, (Action action, int value) hit)
+        {
+            var k = Keyboard.current;
+            bool modifier = k != null && (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
+            bool click = mouse.leftButton.wasPressedThisFrame;
+            bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
+            if (order)
+            {
+                if (Game.Winner != 0) return;
+                if (Modal || Mode != Tool.Select || Dragging) { Cancel(); return; }
+                if (hit.action == Action.Map) Issue(hud.ToMap(Pointer));
+                else if (hit.action == Action.Search)
+                {
+                    var site = Game.Search[hit.value];
+                    Issue(site.Party?.Position ?? site.Position+new Vector2(-6,0));
+                }
+                else if (hit.action == Action.Casualty) Issue(hud.Casualties[hit.value].point);
+                else if (hit.action == Action.Group) Issue(Game.Groups[hit.value].Position);
+                else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value));
+                else if (hit.action == Action.Structure) Occupy(Game.Structures[hit.value]);
+                else if (!OverHud && HoveredStructure != null) Occupy(HoveredStructure);
+                else if (!OverHud) Issue(WorldMouse);
+                return;
+            }
+            if (click)
+            {
+                if (hit.action == Action.Map && !Modal) draggingMap = true;
+                else if (OverHud) Act(hit.action, hit.value);
+                else if (!Modal && !Rig.Grabbing)
+                {
+                    Dragging = true;
+                    DragStart = Pointer;
+                    DigFrom = WorldMouse;
+                }
+            }
+            if (draggingMap)
+            {
+                SelectedPerson = -1;
+                following = false;
+                if (Rig.Span>180) Rig.Frame(hud.ToMap(Pointer));
+                else Rig.Center(hud.ToMap(Pointer));
+            }
+            if (!mouse.leftButton.wasReleasedThisFrame) return;
+            draggingMap = false;
+            if (!Dragging) return;
+            bool box = Boxing;
+            Dragging = false;
+            if (OverHud || Modal) return;
+            if (Mode == Tool.Select)
+            {
+                bool shift = k != null && k.shiftKey.isPressed;
+                if (box) SelectBox(shift);
+                else if (Hovered != null) Choose(Hovered, shift);
+                else if (HoveredStructure != null && SelectGarrison(HoveredStructure,shift)) { }
+                else if (!shift) Selection.Clear();
+            }
+            else if (Mode == Tool.Rally)
+            {
+                if (!Game.SetRally(WorldMouse))
+                {
+                    Result("Choose land for the rally point",null);
+                    return;
+                }
+                Mark(Game.Rally);
+                Cancel();
+                Result(null, "New units will rally at "+Game.Location(Game.Rally)+"  /  G to clear");
+            }
+            else
+            {
+                var from = Mode == Tool.Trench ? DigFrom : WorldMouse;
+                var builder = Game.Worker(Construction,from,First);
+                string error = Game.Commission(Construction,from,WorldMouse,builder);
+                Result(error,$"{builder?.Call} assigned to {Skirmish.Grid(from)}");
+                if (error == null)
+                {
+                    Choose(builder, false);
+                    Mark(from);
+                    Cancel();
+                }
+            }
+        }
+
+        void Cancel()
+        {
+            Dragging = draggingMap = false;
+            Mode = Tool.Select;
+            Menu = Panel.Field;
+            hud.Fold();
+        }
+
+        void BeginTool(Tool tool)
+        {
+            hud.Fold();
+            Mode = Mode == tool ? Tool.Select : tool;
+            Dragging = false;
+            if (Mode == Tool.Select || Mode == Tool.Rally) return;
+            var worker = Game.Worker(Construction,Rig.Focus,First);
+            if (worker != null) Choose(worker, false);
+            else
+            {
+                Result(tool == Tool.Trench ? "Need an available excavator" : "Need available engineers", null);
+                Cancel();
+            }
+        }
+
+        internal void Act(Action action, int id = 0)
+        {
+            switch (action)
+            {
+                case Action.Build:
+                    bool showBuild = !hud.Building;
+                    Cancel();
+                    hud.Building = showBuild;
+                    break;
+                case Action.Chart:
+                    bool showChart=!hud.ExpandedMap;
+                    Cancel();
+                    hud.ExpandedMap=showChart;
+                    break;
+                case Action.Traffic:
+                    hud.ExpandedMap=false;
+                    hud.Dispatches = !hud.Dispatches;
+                    break;
+                case Action.Casualty:
+                    var casualty = hud.Casualties[id];
+                    Choose(casualty.unit,false);
+                    Act(Action.Person,casualty.index);
+                    break;
+                case Action.Group:
+                    var picked = Game.Groups[id];
+                    if (picked.ReportedAt >= 0 && !picked.Safe)
+                    {
+                        if (First == picked && Selection.Count == 1)
+                        {
+                            if (Rig.Wide || SelectedPerson>=0) Rig.Frame(picked.Position);
+                            else Rig.Center(picked.Position);
+                            hud.ExpandedMap=false;
+                        }
+                        Choose(picked, Keyboard.current != null && Keyboard.current.shiftKey.isPressed);
+                        Mode = Tool.Select;
+                    }
+                    break;
+                case Action.Search:
+                    var site = Game.Search[id];
+                    SelectedPerson = -1;
+                    hud.ExpandedMap=false;
+                    Rig.Frame(site.Party?.Position ?? site.Position);
+                    if (site.Party != null && !site.Home) Choose(site.Party,false);
+                    break;
+                case Action.Person:
+                    if (First != null && id >= 0 && id < First.People.Length)
+                    {
+                        hud.ExpandedMap=false;
+                        SelectedPerson = id;
+                        following = true;
+                        Rig.Inspect(First.People[id].Position,First.Stats.Human);
+                    }
+                    break;
+                case Action.Base:
+                    Game.SetBase(id);
+                    Notify("Muster at "+Game.DepotName);
+                    goto case Action.LocateBase;
+                case Action.LocateBase:
+                    SelectedPerson=-1;
+                    hud.ExpandedMap=false;
+                    Rig.Frame(Game.BasePosition(id));
+                    break;
+                case Action.CycleBase: Game.CycleBase(); break;
+                case Action.Structure:
+                    var held = Game.Structures[id];
+                    if (!SelectGarrison(held,false))
+                    {
+                        SelectedPerson = -1;
+                        Rig.Frame(held.Center);
+                    }
+                    break;
+                case Action.Overview:
+                    SelectedPerson=-1;
+                    hud.ExpandedMap=false;
+                    Rig.Overview();
+                    break;
+                case Action.Operation:
+                    if (!Game.Started) { Cancel(); Menu=Panel.Operation; }
+                    break;
+                case Action.StartOperation:
+                    if (Menu!=Panel.Operation) break;
+                    Game.StartOperation();
+                    Cancel();
+                    Paused=false;
+                    Fast=false;
+                    Notify("Low Water started / Your units are awaiting orders");
+                    break;
+                case Action.Pause:
+                    Paused=!Paused;
+                    break;
+                case Action.Sound: tones.mute = !tones.mute; break;
+                case Action.Speed: Fast = !Fast; break;
+                case Action.Guide:
+                    bool show = Menu != Panel.Guide;
+                    Cancel();
+                    if (show) Menu = Panel.Guide;
+                    break;
+                case Action.Recruit:
+                    bool open = Menu != Panel.Reinforcements;
+                    Cancel();
+                    if (open) Menu = Panel.Reinforcements;
+                    break;
+                case Action.Buy:
+                    string error = Game.Deploy((Role)id, out var unit);
+                    Result(error,$"{unit?.Call} at {Game.DepotName} / "+(Game.HasRally?"Proceeding to rally":"Waiting for orders"));
+                    if (error == null)
+                    {
+                        Cancel();
+                        Choose(unit, false);
+                    }
+                    break;
+                case Action.Trench: BeginTool(Tool.Trench); break;
+                case Action.ForwardBase: BeginTool(Tool.ForwardBase); break;
+                case Action.Clinic: BeginTool(Tool.Clinic); break;
+                case Action.Rally:
+                    if (Game.HasRally)
+                    {
+                        Game.ClearRally();
+                        Cancel();
+                        Result(null,"Rally cleared. New units will wait at "+Game.DepotName);
+                    }
+                    else BeginTool(Tool.Rally);
+                    break;
+                case Action.Drop:
+                    Result(Game.Airlift(Selection.Find(g => g.Role == Role.Kestrel)), "Airlift requested");
+                    break;
+                case Action.Halt:
+                    foreach (var g in Selection) Game.Stop(g);
+                    Cancel();
+                    break;
+                case Action.All:
+                    Cancel();
+                    Selection.Clear();
+                    SelectedPerson = -1;
+                    foreach (var g in Game.Groups)
+                        if (Game.CanOrder(g) && !g.Busy) Selection.Add(g);
+                    break;
+                case Action.Frame:
+                    Vector2 center = Vector2.zero;
+                    foreach (var g in Selection) center += g.Position;
+                    hud.ExpandedMap=false;
+                    SelectedPerson = -1;
+                    Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Map.Layout.home);
+                    break;
+                case Action.Restart: Menu = Panel.Confirm; break;
+                case Action.Confirm: Restart(); break;
+                case Action.Back: Cancel(); break;
+            }
+        }
+
+        void SelectNumber(int slot)
+        {
+            Cancel();
+            foreach (var g in Game.Groups)
+            {
+                if (g.Party>=0) continue;
+                if (slot--!=0) continue;
+                Act(Action.Group,g.Id);
+                return;
+            }
+        }
+
+        void Choose(Group g, bool additive)
+        {
+            SelectedPerson = -1;
+            if (!additive) Selection.Clear();
+            if (g == null || g.ReportedAt < 0 || g.Safe) return;
+            if (!Selection.Remove(g)) Selection.Add(g);
+            tones.PlayOneShot(select);
+        }
+
+        Group Pick(Vector2 point)
+        {
+            float best = float.PositiveInfinity;
+            Group nearest = null;
+            for (int i = 0; i < View.VisibleGroups; ++i)
+            {
+                var g = Game.Groups[i];
+                if (g.ReportedAt < 0 || g.Safe) continue;
+                for (int m = 0; m < g.People.Length; ++m)
+                {
+                    Vector3 basePos = View.Member(g, m);
+                    float raised = g.Stats.Travel == Travel.Air ? 0 : 1.14f;
+                    var pos = Rig.Lens.WorldToScreenPoint(basePos + Vector3.up*raised);
+                    if (pos.z <= 0) continue;
+                    float size = g.Stats.Travel == Travel.Foot ? 1.46f : FieldView.Radius(g)*.92f;
+                    float reach = Mathf.Max(hud.Scale * 17, Screen.height * size / Rig.Span);
+                    float dist = Vector2.Distance(point, pos);
+                    if (dist >= best || dist > reach) continue;
+                    nearest = g;
+                    best = dist;
+                }
+            }
+            return nearest;
+        }
+
+        void SelectBox(bool additive)
+        {
+            SelectedPerson = -1;
+            if (!additive) Selection.Clear();
+            Rect rect = Rect.MinMaxRect(Mathf.Min(Pointer.x, DragStart.x), Mathf.Min(Pointer.y, DragStart.y),
+                Mathf.Max(Pointer.x, DragStart.x), Mathf.Max(Pointer.y, DragStart.y));
+            for (int i = 0; i < View.VisibleGroups; ++i)
+            {
+                var g = Game.Groups[i];
+                if (!Game.CanOrder(g) || Selection.Contains(g)) continue;
+                for (int m = 0; m < g.People.Length; ++m)
+                {
+                    var pos = Rig.Lens.WorldToScreenPoint(View.Member(g, m)+Vector3.up);
+                    if (pos.z <= 0 || !rect.Contains(pos)) continue;
+                    Selection.Add(g);
+                    break;
+                }
+            }
+            if (First != null) tones.PlayOneShot(select);
+        }
+
+        void Mark(Vector2 point)
+        {
+            Marker = point;
+            Pulse = .84f;
+        }
+
+        // The building whose walls are under the cursor: the ray is tested at
+        // several heights, so pointing at a roof picks the building, not the
+        // ground behind it.
+        Structure StructureUnder(Vector2 screen)
+        {
+            var ray = Rig.Lens.ScreenPointToRay(screen);
+            foreach (var b in Game.Structures)
+            {
+                if (b.Collapsed) continue;
+                float floor = Game.Map.Natural(b.Center);
+                for (float h = .3f; h < 5.6f; h += 1.3f)
+                {
+                    float t = (floor+h-ray.origin.y)/Mathf.Min(-1e-4f,ray.direction.y);
+                    if (b.Contains(ray.GetPoint(t).Ground(),.15f)) return b;
+                }
+            }
+            return null;
+        }
+
+        bool SelectGarrison(Structure b, bool additive)
+        {
+            bool any = false;
+            foreach (var g in Game.Groups)
+            {
+                if (g.Garrison != b.Id || !Game.CanOrder(g)) continue;
+                if (!any && !additive) Selection.Clear();
+                if (!Selection.Contains(g)) Selection.Add(g);
+                any = true;
+            }
+            if (any)
+            {
+                SelectedPerson = -1;
+                tones.PlayOneShot(select);
+            }
+            return any;
+        }
+
+        // Right-click on a building: infantry move in and hold it, engineers
+        // sandbag and shore it, vehicles wait at the door.
+        public void Occupy(Structure b)
+        {
+            if (First == null) { Notify(b.Name+" / Select infantry to hold it"); return; }
+            int holding = 0, fortifying = 0, people = 0;
+            string error = null, unit = null;
+            foreach (var g in Selection)
+            {
+                if (g.Role == Role.Engineer && (b.Fortification < Structure.Fortified || b.Damaged))
+                {
+                    error = Game.Fortify(b,g);
+                    if (error == null) { ++fortifying; unit = g.Call; continue; }
+                    if (error.StartsWith("Need")) continue;
+                }
+                if (g.Stats.Human ? Game.Garrison(g,b) : Game.Move(g,b.Door))
+                {
+                    ++holding;
+                    unit ??= g.Call;
+                    if (g.Stats.Human) people += g.People.Length;
+                }
+            }
+            bool sent = holding+fortifying > 0;
+            if (sent) Mark(b.Door);
+            Notify(!sent ? error ?? "Cannot reach "+b.Name :
+                fortifying > 0 && holding == 0 ? $"{unit} fortifying {b.Name}  /  {Structure.Price} supplies" :
+                (holding+fortifying == 1 ? unit : holding+fortifying+" units")+" to hold "+b.Name+
+                (people > b.Capacity ? $"  /  {b.Capacity} posts, the rest in cover outside" : ""));
+            tones.PlayOneShot(sent ? confirm : fail);
+        }
+
+        public void Issue(Vector2 destination)
+        {
+            if (First == null) { Notify("Select a group first"); return; }
+            destination = Battlefield.Clamp(destination);
+            int columns = Mathf.CeilToInt(Mathf.Sqrt(Selection.Count));
+            int rows = Mathf.CeilToInt((float)Selection.Count/columns);
+            int sent = 0;
+            for (int i = 0; i < Selection.Count; ++i)
+            {
+                int row = i / columns;
+                int width = Mathf.Min(columns, Selection.Count-row*columns);
+                Vector2 offset = Rig.Right*(i%columns-(width-1)*.5f) + Rig.North*(row-(rows-1)*.5f);
+                if (Game.Move(Selection[i],destination+offset*6.5f)) ++sent;
+            }
+            if (sent > 0) Mark(destination);
+            if (sent < Selection.Count) Notify(sent == 0 ? "No valid ground here / choose a bank or bridge" : "Some units cannot reach this point");
+            else Notify((sent==1?First.Call:sent+" units")+" to "+Game.Location(destination));
+            tones.PlayOneShot(sent == 0 ? fail : confirm);
+        }
+    }
+}

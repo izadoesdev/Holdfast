@@ -1,0 +1,574 @@
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace Siltline.Editor
+{
+    public static class FieldChecks
+    {
+        [MenuItem("Siltline/Test FOB Alder")]
+        public static void Run() => Debug.Log(CheckArt()+" "+Verify());
+
+        // unity run <project> -- -executeMethod Siltline.Editor.FieldChecks.Build
+        //     -buildOutput <path.app> [-il2cpp] [-development]
+        public static void Build()
+        {
+            var args=Environment.GetCommandLineArgs();
+            int at=Array.IndexOf(args,"-buildOutput");
+            string output=at>=0 && at+1<args.Length ? args[at+1] : "Builds/Siltline.app";
+            bool il2cpp=Array.IndexOf(args,"-il2cpp")>=0;
+            PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone,
+                il2cpp ? ScriptingImplementation.IL2CPP : ScriptingImplementation.Mono2x);
+            PlayerSettings.enableFrameTimingStats=true;
+            var scenes=Array.ConvertAll(Array.FindAll(EditorBuildSettings.scenes,s => s.enabled),s => s.path);
+            var report=BuildPipeline.BuildPlayer(scenes,output,BuildTarget.StandaloneOSX,
+                Array.IndexOf(args,"-development")>=0 ? BuildOptions.Development : BuildOptions.None);
+            var summary=report.summary;
+            Debug.Log($"Siltline build {summary.result} {(il2cpp?"IL2CPP":"Mono")} {summary.totalSize/1048576f:F0} MB in {summary.totalTime}");
+            if (summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded) EditorApplication.Exit(1);
+        }
+
+        static void Require(bool ok,string detail)
+        {
+            if (!ok) throw new InvalidOperationException("Field check failed: "+detail);
+        }
+
+        static void Advance(Skirmish game,int seconds)
+        {
+            for(int i=0;i<seconds*20;++i) game.Tick();
+        }
+
+        public static string Verify()
+        {
+            Vale vale=Vale.Load();
+            string camera=Camera(vale);
+            Opening(vale);
+            Orders(vale);
+            Intel(vale);
+            Rescue(vale);
+            Construction(vale);
+            string buildings=Buildings(vale);
+            string movement=Movement(vale);
+            var idle=Complete(vale,false);
+            var active=Complete(vale,true);
+            return $"Alder passed: {camera}, quiet opening, deliveries, purchases, comms, independent orders, rescue, earthworks, {buildings}, {movement}, {idle}, {active}.";
+        }
+
+        // The camera moves only when steered, zooms a fixed step per notch about
+        // the cursor, keeps a dragged point under the cursor, never jolts over the
+        // river and never sticks at the edge of the district.
+        static string Camera(Vale vale)
+        {
+            var map=new Battlefield(vale);
+            var lens=new GameObject("Check lens").AddComponent<UnityEngine.Camera>();
+            try
+            {
+                lens.aspect=1.6f;
+                var rig=new FieldCamera(lens,map);
+                const float dt=1/60f;
+                var center=new Vector2(lens.pixelWidth,lens.pixelHeight)*.5f;
+                void Run(int frames,CameraInput input) { for (int i=0;i<frames;i++) rig.Steer(dt,input); }
+
+                Run(120,new CameraInput{Pointer=center});
+                var still=(rig.Focus,rig.Span,rig.Bearing,lens.transform.position);
+                Run(600,new CameraInput{Pointer=center});
+                Require(still==(rig.Focus,rig.Span,rig.Bearing,lens.transform.position),"camera moved with no input");
+
+                float before=rig.Span;
+                rig.Steer(dt,new CameraInput{Pointer=center,Wheel=1});
+                Run(90,new CameraInput{Pointer=center});
+                Require(Mathf.Abs(rig.Span/before-Mathf.Exp(-.18f))<.01f,$"one notch zoomed {rig.Span/before:F3}");
+                float settled=rig.Span;
+                Run(300,new CameraInput{Pointer=center});
+                Require(rig.Span==settled,"zoom kept going after the wheel stopped");
+
+                Vector3 Hold(Vector2 screen) => Ground(lens,screen,rig).World(PivotHeight(lens,rig));
+                var screen=new Vector2(lens.pixelWidth,lens.pixelHeight);
+                var corner=Vector2.Scale(screen,new Vector2(.82f,.78f));
+                var held=Hold(corner);
+                for (int i=0;i<4;i++) rig.Steer(dt,new CameraInput{Pointer=corner,Wheel=-1});
+                Run(240,new CameraInput{Pointer=corner});
+                float slip=((Vector2)lens.WorldToScreenPoint(held)-corner).magnitude;
+                Require(slip<6,$"zoom slid the ground under the cursor by {slip:F1} px");
+
+                var grab=Vector2.Scale(screen,new Vector2(.35f,.45f));
+                var pull=Vector2.Scale(screen,new Vector2(.19f,.13f));
+                var gripped=Hold(grab);
+                rig.Steer(dt,new CameraInput{Pointer=grab,Grab=true});
+                for (int i=1;i<=30;i++) rig.Steer(dt,new CameraInput{Pointer=grab+pull*(i/30f),Grab=true});
+                float drag=((Vector2)lens.WorldToScreenPoint(gripped)-(grab+pull)).magnitude;
+                Require(drag<3,$"dragged ground slipped {drag:F1} px from the cursor");
+                Require(rig.Steered,"drag not reported as steering");
+                Run(240,new CameraInput{Pointer=grab+pull});
+                float after=((Vector2)lens.WorldToScreenPoint(gripped)-(grab+pull)).magnitude;
+                Require(after<3,$"view drifted {after:F1} px after the drag ended");
+
+                // Pan over the middle bridge: the picture moves the same distance
+                // every frame, with no step where the ground drops to the water.
+                rig.Center(new Vector2(vale.middle[108]-60,138));
+                Vector3 Picture() => lens.transform.position-lens.transform.forward*Vector3.Dot(lens.transform.position,lens.transform.forward);
+                var last=Picture();
+                float slowest=float.MaxValue, fastest=0;
+                for (int i=0;i<150;i++)
+                {
+                    rig.Steer(dt,new CameraInput{Pointer=center,Pan=Vector2.right});
+                    var now=Picture();
+                    float step=(now-last).magnitude;
+                    last=now;
+                    if (i<40) continue;
+                    slowest=Mathf.Min(slowest,step);
+                    fastest=Mathf.Max(fastest,step);
+                }
+                float lift=fastest/slowest-1;
+                Require(lift<.05f,$"picture jolted {lift:P0} crossing the river");
+
+                Run(900,new CameraInput{Pointer=center,Pan=Vector2.right,Fast=true});
+                var edge=rig.Focus;
+                Run(20,new CameraInput{Pointer=center,Pan=Vector2.left});
+                Require((rig.Focus-edge).magnitude>2,"stuck at the district edge");
+                return $"camera steady, {1-Mathf.Exp(-.18f):P0} zoom per notch, cursor held to {slip:F1} px, pan even to {lift:P0}";
+            }
+            finally { UnityEngine.Object.DestroyImmediate(lens.gameObject); }
+        }
+
+        // The level of the point the lens is centred on, and where a screen
+        // point meets that level.
+        static float PivotHeight(UnityEngine.Camera lens,FieldCamera rig)
+        {
+            var axis=lens.transform.forward;
+            var origin=lens.transform.position;
+            float along=Mathf.Abs(axis.x)>Mathf.Abs(axis.z) ? (rig.Focus.x-origin.x)/axis.x : (rig.Focus.y-origin.z)/axis.z;
+            return origin.y+axis.y*along;
+        }
+
+        static Vector2 Ground(UnityEngine.Camera lens,Vector2 screen,FieldCamera rig)
+        {
+            float pivot=PivotHeight(lens,rig);
+            var ray=lens.ScreenPointToRay(screen);
+            return ray.GetPoint((pivot-ray.origin.y)/ray.direction.y).Ground();
+        }
+
+        public static string CheckArt()
+        {
+            foreach (Role role in Enum.GetValues(typeof(Role)))
+            {
+                var model=Resources.Load<GameObject>("Field/Models/"+role);
+                Require(model && Resources.Load<Texture2D>("Field/Portraits/"+role),"missing art: "+role);
+                if (!Profile.Roster[(int)role].Human) continue;
+                var skin=model.GetComponentInChildren<SkinnedMeshRenderer>();
+                Require(skin && skin.bones.Length==13 && skin.sharedMesh.subMeshCount==1,role+" skin");
+                var animation=model.GetComponentInChildren<Animation>();
+                foreach (string clip in new[]{"Stand","Walk","Run","Limp","Crouch","Down","Help","Work","Carry","Signal","Scramble","Vault"})
+                    Require(animation && animation[clip]!=null && animation[clip].length>.3f,role+" missing "+clip);
+            }
+            foreach (var model in new[]{"Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
+                Require(Resources.Load<GameObject>("Field/Models/"+model),"missing "+model);
+            foreach(var shader in new[]{"Current","AmberGround","Ink","Weather"})
+                Require(!ShaderUtil.ShaderHasError(Resources.Load<Shader>("Field/"+shader)),shader+" errors");
+            Require(Resources.Load<Texture2D>("Field/Print").width==2048 && Resources.Load<Texture2D>("Field/Canopy"),"missing map or UI");
+            return "Skin, clips, chart and river assets present.";
+        }
+
+        static void Opening(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            Require(game.Bases==1 && game.Groups.Count==3 && game.Groups[0].Role==Role.Engineer &&
+                game.Groups[1].Role==Role.Mole && game.Groups[2].Role==Role.Mole,"starting roster");
+            Require(game.Map.Cuts.Count==0 && game.Personnel==0,"no prebuilt trenches or recruits");
+            Require(game.Deploy(Role.Line,out _)!=null && game.Supplies==100,"personnel gate");
+            var positions=new List<Vector2>();
+            foreach(var g in game.Groups) foreach(var p in g.People) positions.Add(p.Position);
+            for(int i=1;i<=1200;i++)
+            {
+                game.Tick();
+                int index=0;
+                foreach(var g in game.Groups)
+                {
+                    Require(!g.ActiveOrder && g.Issued==0 && !game.Started,"unsolicited dispatch");
+                    for(int m=0;m<g.People.Length;m++)
+                        Require(game.FriendlyMotion(g,m,1).Position==positions[index++],"uncommanded movement");
+                }
+                if(i==299) Require(game.Personnel==0,"freight credited before unloading");
+                if(i==300) Require(game.Supplies==190 && game.Personnel==12,"first arrival");
+            }
+            Require(game.Personnel==24 && game.Supplies==280,"next arrival");
+            Require(game.Deploy(Role.Line,out var recruits)==null && recruits.People.Length==12,"platoon size");
+            Require(game.Deploy(Role.Warden,out var carrier)==null,"vehicle purchase");
+            Require(game.Personnel==10 && game.Supplies==40,"both prices charged");
+            Advance(game,10);
+            Require(!recruits.ActiveOrder && !carrier.ActiveOrder && game.Deploy(Role.Mole,out _)!=null,"idle recruits and no overspending");
+            Advance(game,600);
+            Require(game.Winner==0 && !game.Started && game.ResidentDesk.Units.Count==0,"no involuntary mission timer");
+            while (game.Count<game.Slots)
+            {
+                string error=game.Deploy(Role.Line,out var platoon);
+                Require(error==null,"fill roster with idle units: "+error);
+                Require(platoon.Number==game.Count.ToString() && !platoon.ActiveOrder,"stable company number or idle order");
+            }
+            int personnel=game.Personnel;
+            Require(game.Deploy(Role.Scout,out _)!=null && game.Personnel==personnel,"over-cap purchase");
+        }
+
+        static void Orders(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var group=game.Groups[0];
+            var initial=group.Position;
+            Require(game.Move(group,new Vector2(91,108)),"move across river");
+            game.Tick();
+            Require(group.Pending && initial==group.Position,"instant order or reply");
+            Advance(game,5);
+            Require(!group.Pending && group.Position!=initial,"missing acknowledgement");
+            Require(game.Groups[1].Issued==0 && game.Groups[2].Issued==0,"unselected diggers dispatched");
+            game.UpdateCourse(group);
+            Require(group.Course.Count>0 && group.Place=="C4","destination or planned route missing");
+            Advance(game,55);
+            Require(group.Position.x>86,"crew failed to cross bridge");
+            Require(!game.SetRally(new Vector2(vale.middle[83],83)) && !game.HasRally,"rally in open water");
+            game.SetRally(new Vector2(55,114));
+            Require(game.Deploy(Role.Scout,out var team)==null && team.Pending,"explicit rally order");
+            game.ClearRally();
+            Require(game.Deploy(Role.Medic,out var idle)==null && !idle.Pending && team.Pending,"clearing rally affected existing orders");
+        }
+
+        static void Intel(Vale vale)
+        {
+            var map=new Battlefield(vale);
+            Vector2 home=vale.home, at=new Vector2(51,111);
+            Require(!map.ClearView(home-Vector2.right*9,1.5f,home+Vector2.right*9,1.5f),"occluded personal view");
+            Require(map.ClearView(at,1.5f,at+Vector2.right*2,1.5f),"open personal view");
+            var source=new Section(0,-1,Role.Scout,"Observer",at,-1,map,1);
+            var first=new CommandPost();
+            var second=new CommandPost();
+            first.Register(source);
+            second.Register(source);
+            var report=new RollCall(source,0);
+            first.Receive(report,0);
+            second.Receive(report,0);
+            var radio=new Radio(first,home);
+            var sighting=new Sighting(3,1,"Observer",at+Vector2.right*7,Vector2.right,Role.Line);
+            source.Leader.See(sighting);
+            radio.Share(source.Leader,sighting,false);
+            Require(!source.People[1].Heard.HasValue && first.Contacts.Count==0,"instant omniscience");
+            radio.Advance(11);
+            Require(source.People[1].Heard.HasValue && !source.People[1].Seen.HasValue && first.Contacts.Count==0,"local reports");
+            var general=new Commander(home,vale.relays[0],vale.relays[2],vale.relays[1]);
+            general.Think(first,11);
+            var quiet=general.Orders[0];
+            source.Leader.Position+=new Vector2(32,-24);
+            var same=new Commander(home,vale.relays[0],vale.relays[2],vale.relays[1]);
+            same.Think(second,11);
+            Require(same.Orders[0].Point==quiet.Point && first.Units[0].Position==at,"live position leak");
+            radio.Advance(80);
+            Require(first.Contacts.Count==1 && second.Contacts.Count==0,"shared command pictures");
+            first.Receive(new Sighting(3,0,"late",Vector2.zero,Vector2.left,Role.Scout),85);
+            Require(first.Contacts[3].Position==sighting.Position,"out-of-order report");
+            general.Think(first,170);
+            Require(general.Orders[0].Reason=="Check last report","commander ignored news");
+            first.Expire(800);
+            Require(first.Contacts.Count==0,"expired contact");
+            var routine=new RollCall(source,801);
+            source.Safe=true;
+            first.Receive(new RollCall(source,801),807);
+            first.Receive(routine,809);
+            Require(first.Units[0].Safe,"same-tick report reversed a confirmed arrival");
+        }
+
+        static void Rescue(Vale vale)
+        {
+            var map=new Battlefield(vale);
+            var team=new Section(0,1,Role.Line,"Lantern",new Vector2(53,106),-1,map,0);
+            var member=team.People[2];
+            member.Health=Condition.Injured;
+            member.Strain=.58f;
+            for(int i=0;i<40;i++) member.Step(map,i);
+            Require(member.Duty==Duty.SeekingShelter || member.Duty==Duty.Resting,"individual shelter");
+            var medic=new Section(1,1,Role.Medic,"Field",member.Position,-1,map,20).Leader;
+            medic.Assist(map,member);
+            for(int i=0;i<112;i++) medic.Step(map,i);
+            Require(member.Health==Condition.Fit && team.People[1].Duty==Duty.Waiting,"aid without moving everyone");
+            var casualty=team.People[3];
+            casualty.Health=Condition.Unable;
+            casualty.Position=new Vector2(54,103);
+            var buddy=team.People[4];
+            buddy.Position=casualty.Position+Vector2.right;
+            buddy.Assist(map,casualty);
+            int experience=buddy.Experience;
+            bool carried=false;
+            for(int i=0;i<625;i++) { buddy.Step(map,i); carried|=casualty.Duty==Duty.Evacuated; }
+            Require(carried && casualty.Health==Condition.Fit && buddy.Experience>experience,"buddy rescue");
+        }
+
+        // A platoon walks in through the door to the window posts, the rest take
+        // cover outside; engineers sandbag and shore the building; hostile
+        // fire wears it down and a collapse throws the garrison out hurt;
+        // the other side's commander takes buildings near its posts.
+        static string Buildings(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            Require(game.Structures.Count>=25,"enterable buildings on the map: "+game.Structures.Count);
+            foreach (var b in game.Structures)
+            {
+                Require(game.Map.Routes.Reachable(b.Door,game.Structures[0].Door,Travel.Foot),b.Name+" door cut off");
+                for (int i=0;i<b.Capacity;i++)
+                    Require(b.Contains(b.Post(i)) && !b.Contains(b.Window(i)),b.Name+" post "+i+" not inside a window");
+            }
+            Advance(game,60);
+            Require(game.Deploy(Role.Line,out var platoon)==null,"platoon");
+            Structure house=null;
+            float best=float.MaxValue;
+            foreach (var b in game.Structures)
+            {
+                float d=(b.Door-platoon.Position).sqrMagnitude;
+                if (b.Model!="Ruin" && d<best) { best=d; house=b; }
+            }
+            Require(game.Garrison(platoon,house),"hold order");
+            Require(platoon.Target==house.Id && platoon.Pending,"order pending, roof target");
+            Advance(game,70);
+            Require(house.Side==1 && house.Inside==Mathf.Min(house.Capacity,12),$"{house.Name} holds {house.Inside}/{house.Capacity}");
+            Require(platoon.Garrison==house.Id && platoon.Held>0 && platoon.Activity.Contains(house.Name),"garrison reported: "+platoon.Activity);
+            int outside=0;
+            for (int i=0;i<platoon.People.Length;i++)
+            {
+                var p=game.FriendlyMotion(platoon,i,1);
+                if (house.Contains(p.Position)) Require(p.Pose==Duty.Holding,"posted person not holding: "+p.Pose);
+                else { ++outside; Require(game.Map.Routes.Free(p.Position,Travel.Foot),"overflow stuck in a wall"); }
+            }
+            Require(outside==12-house.Inside,"overflow took cover outside");
+            var engineers=game.Groups[0];
+            Require(engineers.Role==Role.Engineer,"starting crew");
+            float supplies=game.Supplies;
+            Require(game.Fortify(house,engineers)==null && game.Supplies==supplies-Structure.Price,"fortify order and price");
+            Advance(game,60);
+            Require(house.Fortification==1,"sandbagged after one visit: "+house.Fortification);
+            Require(game.Fortify(house,engineers)==null,"second visit");
+            Advance(game,60);
+            Require(house.Fortification==Structure.Fortified && game.FortifyError(house,engineers)!=null,"bunkered and capped");
+
+            game.Move(platoon,house.Door+(house.Door-house.Center).normalized*12);
+            Advance(game,30);
+            Require(house.Inside==0 && platoon.Garrison<0,"platoon walked back out");
+            foreach (var g in game.Groups)
+                for (int i=0;i<g.People.Length;i++)
+                    Require(game.Map.Routes.Free(game.FriendlyMotion(g,i,1).Position,Travel.Foot),"someone left inside the walls");
+
+            // The resident commander takes a building near a post. Its garrison
+            // reaches the company's map only once someone sees them at a window;
+            // sustained fire then brings the building down on them.
+            var siege=new Skirmish(vale);
+            Advance(siege,200);
+            siege.StartOperation();
+            Structure held=null;
+            for (int t=0;t<20*90 && held==null;t++)
+            {
+                siege.Tick();
+                foreach (var b in siege.Structures)
+                    if (b.Side<0 && b.Inside>=3) held=b;
+            }
+            Require(held!=null,"resident commander occupied no building");
+            bool Seen()
+            {
+                foreach (var c in siege.Headquarters.Contacts.Values)
+                    if (held.Contains(c.Position,.5f)) return true;
+                return false;
+            }
+            Require(!Seen(),"enemy garrison known without a sighting");
+            // Engineers sent to an unseen garrison find out only when they arrive.
+            var crew=siege.Groups[0];
+            Require(siege.Fortify(held,crew)==null,"fortify order refused before anyone saw the garrison");
+            for (int t=0;t<20*200 && crew.Feedback!="Enemy inside "+held.Name;t++) siege.Tick();
+            Require(crew.Feedback=="Enemy inside "+held.Name,"engineers' report: "+crew.Feedback);
+            foreach (var w in siege.WorksInProgress) Require(w.Building!=held,"fortify job kept after the report");
+            int inside=held.Inside;
+            var assault=new List<Group>();
+            for (int i=0;i<2;i++)
+            {
+                Require(siege.Deploy(Role.Line,out var line)==null,"assault platoon");
+                Require(siege.Move(line,held.Door+(held.Door-held.Center).normalized*(16+i*4)),"assault order");
+                assault.Add(line);
+                Advance(siege,10);
+            }
+            bool spotted=false;
+            for (int t=0;t<20*240 && !(spotted && held.Integrity<1);t++)
+            {
+                siege.Tick();
+                spotted|=Seen();
+            }
+            Require(spotted,"enemy at the windows never reported");
+            Require(held.Integrity<1 && held.Inside>0,$"{held.Name} took no fire while held ({held.Inside} inside)");
+            // Bring it to the edge while still held: the next fire that lands drops it.
+            var garrison=new List<Person>();
+            foreach (var h in held.Holders)
+                if (h!=null && h.Inside) garrison.Add(h);
+            held.Integrity=.002f;
+            for (int t=0;t<20*20 && !held.Collapsed;t++) siege.Tick();
+            Require(held.Collapsed && held.Inside==0 && held.Capacity==0,$"{held.Name} standing, {held.Inside} inside");
+            Advance(siege,5);
+            int hurt=0;
+            foreach (var person in garrison)
+            {
+                Require(!person.Inside && person.Building!=held && !held.Contains(person.Position),person.Name+" left inside the rubble");
+                Require(siege.Map.Routes.Free(person.Position,Travel.Foot),person.Name+" thrown into a wall");
+                if (person.Health!=Condition.Fit) ++hurt;
+            }
+            Require(hurt==garrison.Count && hurt>0,$"collapse hurt {hurt} of {garrison.Count} inside");
+            return $"{house.Name} {house.Capacity} posts, {outside} in cover, bunkered in 2 visits, resident held {held.Name} with {inside}, collapse hurt {hurt}";
+
+        }
+
+        static string Movement(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            Advance(game,15);
+            Require(game.Deploy(Role.Line,out var team)==null,"platoon recruitment");
+            game.Move(team,new Vector2(149,115));
+            var water=new Vector2(vale.middle[83],83);
+            Require(!game.Map.Routes.Free(water,Travel.Foot) && !game.Map.Routes.Free(water,Travel.Wheel),"water passable");
+            foreach(int z in vale.bridges)
+            {
+                var deck=new Vector2(vale.middle[z],z);
+                Require(game.Map.Routes.Free(deck,Travel.Foot)&&game.Map.Routes.Free(deck,Travel.Wheel),"bridge blocked");
+                var rail=deck+new Vector2(-10,3.1f);
+                Require(!game.Map.Routes.Free(rail,Travel.Foot) && !game.Map.Routes.Free(rail,Travel.Wheel),"open bridge railing");
+            }
+            var path=new List<Vector2>();
+            Vector2 prev=new Vector2(49,100);
+            Require(game.Map.Routes.Plan(prev,new Vector2(121,92),Travel.Wheel,path),"east bank road");
+            foreach(var point in path)
+            {
+                Require(game.Map.Routes.OpenSegment(prev,point,Travel.Wheel),"path through water");
+                prev=point;
+            }
+            int stops=0;
+            float variation=0;
+            var started=new HashSet<int>();
+            var moving=new bool[team.People.Length];
+            for(int n=0;n<180;++n)
+            {
+                game.Tick();
+                for(int i=0;i<moving.Length;++i)
+                    if (!moving[i] && game.FriendlyMotion(team,i,1).Speed>.1f)
+                    {
+                        started.Add(n);
+                        moving[i]=true;
+                    }
+                if(n<40) continue;
+                var a=game.FriendlyMotion(team,0,0);
+                var b=game.FriendlyMotion(team,0,1);
+                if((a.Position-b.Position).sqrMagnitude<.00001f) ++stops;
+                Require((game.FriendlyMotion(team,0,.5f).Position-(a.Position+b.Position)*.5f).sqrMagnitude<.00001f,"interpolation");
+                for(int i=1;i<team.Stats.Members;i++)
+                    variation=Mathf.Max(variation,Mathf.Abs(game.FriendlyMotion(team,i,1).Speed-b.Speed));
+            }
+            Require(started.Count>=6 && variation>.85f && stops<4,$"lockstep pace or stalls: {started.Count} / {variation} / {stops}");
+            for (int n=0;n<1500;++n)
+            {
+                game.Tick();
+                for(int i=0;i<moving.Length;++i)
+                {
+                    var p=game.FriendlyMotion(team,i,1).Position;
+                    Require(game.Map.Routes.Free(p,Travel.Foot),"member left the walkable surface");
+                }
+            }
+            for(int i=0;i<moving.Length;++i)
+            {
+                var p=game.FriendlyMotion(team,i,1).Position;
+                Require((p-new Vector2(149,115)).sqrMagnitude<9*9,"member stranded: "+i+" at "+p);
+            }
+            var roads=new Routes();
+            roads.Block(new Vector2(4.5f,5.5f),.8f,Travel.Foot);
+            Require(!roads.OpenSegment(new Vector2(3,5),new Vector2(6,5),Travel.Foot),"thin obstacle");
+            Require(!roads.OpenSegment(new Vector2(3.5f,5.5f),new Vector2(4.5f,6.5f),Travel.Foot),"closed corner");
+            return $"bridge route {path.Count} legs, {moving.Length} walkers / {started.Count} separate starts, {stops}/140 stationary ticks";
+        }
+
+        static void Construction(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            Vector2 start=new Vector2(49,102),end=new Vector2(56,102);
+            var site=new Vector2(28,66);
+            Require(game.Commission(Works.ForwardBase,site,site)!=null,"base without staff");
+            Require(game.CheckWork(Works.Trench,start,game.Groups[2].Position,game.Groups[1])!=null,"displacing an idle digger");
+            Require(game.Commission(Works.Trench,start,start)!=null,"zero length");
+            Require(game.Commission(Works.Trench,start,end,game.Groups[2])==null,"dig request");
+            Require(game.Groups[2].Pending && !game.Groups[1].Pending,"selected digger");
+            game.Stop(game.Groups[2]);
+            Advance(game,3);
+            Require(game.Supplies==100 && game.Map.Cuts.Count==0,"cancel and refund");
+            Require(game.Commission(Works.Trench,start,end)==null,"new cut");
+            Require(game.Commission(Works.Trench,start+Vector2.up*5,end+Vector2.up*5)==null,"parallel cut");
+            Advance(game,20);
+            Require(game.Map.Cuts.Count==14,"both diggers completed");
+            var mid=(start+end)*.5f;
+            Require(game.Map.Sheltered(mid) && !game.Map.Routes.Free(mid,Travel.Wheel) && game.Map.Routes.Free(mid,Travel.Foot),"trench traversal");
+            Require(game.CheckWork(Works.ForwardBase,mid,mid)!=null,"reject an excavated site");
+            float best=42*42;
+            for(int z=63;z<147;z+=3)
+            for(int x=9;x<84;x+=3)
+            {
+                var candidate=new Vector2(x,z);
+                float d=(candidate-vale.home).sqrMagnitude;
+                if(d<best && d>20*20 && game.CheckWork(Works.ForwardBase,candidate,candidate)==null)
+                {
+                    site=candidate;
+                    best=d;
+                }
+            }
+            Require(best<42*42,"no clear FOB site within 42 metres of home");
+            string error=game.Commission(Works.ForwardBase,site,site);
+            Require(error==null,"FOB placement: "+error);
+            Require(game.Personnel==8 && game.Supplies==37,"FOB cost");
+            Advance(game,53);
+            Require(game.Bases==2 && game.NetworkTier==1 && game.Slots==10,"base progression");
+            foreach(var g in game.Groups) Require(g.Radio==1,"company service");
+            Require(game.Commission(Works.Clinic,site,site)!=null,"duplicate site");
+            var truck=game.Sites[0].Run;
+            Advance(game,25);
+            Require(truck.Deliveries>0 && truck.Linked,"base shipment at "+site);
+            game.SetBase(1);
+            Require(game.Deploy(Role.Medic,out var recruits)==null && recruits.Radio==1 && !recruits.ActiveOrder,"forward muster");
+        }
+
+        static string Complete(Vale vale,bool playerOrders)
+        {
+            var game=new Skirmish(vale);
+            Advance(game,155);
+            if(playerOrders)
+            {
+                foreach(var type in new[]{Role.Scout,Role.Scout,Role.Medic,Role.Medic})
+                    Require(game.Deploy(type,out _)==null,"mission support");
+            }
+            game.StartOperation();
+            if(playerOrders)
+            {
+                for(int i=3;i<7;i++) game.Move(game.Groups[i],game.Search[(i-3)%2].Position+new Vector2(-6,0));
+            }
+            for(int tick=0;tick<Skirmish.Limit*20+1 && game.Winner==0;tick++)
+            {
+                if(playerOrders && tick%180==0)
+                    for(int i=0;i<2;i++)
+                        if(game.Search[i].Party!=null && !game.Search[i].Home)
+                            game.Move(game.Groups[5+i],game.Search[i].Party.Position);
+                game.Tick();
+            }
+            var result=$"{game.Search[0].State}/{game.Search[1].State} at {game.MissionTime:0}s";
+            if (playerOrders && game.Winner!=1)
+                foreach (var group in game.Groups)
+                {
+                    if (group.Safe || (group.Party<0 && group.Role!=Role.Medic)) continue;
+                    result+=$"\n{group.Call} destination {group.Destination} last reported {game.Ticks-group.ReportedAt} ticks ago";
+                    for(int i=0;i<group.People.Length;i++)
+                    {
+                        var p=game.FriendlyMotion(group,i,1);
+                        result+=$" / {p.Position} {p.Health} {p.Pose} {p.Speed:F1}m/s";
+                    }
+                }
+            Require(game.Winner==(playerOrders?1:-1),result);
+            int final=game.Ticks;
+            game.Tick();
+            Require(game.Ticks==final && !game.Move(game.Groups[0],vale.home),"orders after deadline");
+            return result;
+        }
+    }
+}

@@ -1,0 +1,318 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace Siltline
+{
+    // A single transparent canvas mesh. The letterforms, insignia, rendered
+    // portraits and map all share the same texture and hit-test coordinates.
+    public sealed partial class FieldHud : Graphic
+    {
+        [System.Serializable] sealed class Metrics { public float[] book, heavy, numbers; }
+        enum Type { Book, Heavy, Mono }
+        enum Align { Left, Center, Right }
+
+        FieldGame play;
+        Skirmish Game => play.Game;
+        // The whole HUD is one mesh with only the streams the Ink shader reads.
+        readonly List<Vector3> positions = new List<Vector3>(16384);
+        readonly List<Color32> tints = new List<Color32>(16384);
+        readonly List<Vector2> coordinates = new List<Vector2>(16384);
+        readonly List<int> triangles = new List<int>(24576);
+        Mesh sheetMesh;
+        Texture2D sheet;
+        Material printMaterial;
+        float[][] widths;
+        readonly List<(Rect rect,Action action,int id)> hits = new List<(Rect,Action,int)>(96);
+        public readonly List<(Group unit,int index,Vector2 point)> Casualties = new List<(Group,int,Vector2)>();
+        public override Texture mainTexture => sheet;
+        public float Scale { get; private set; } = 1;
+        public bool ExpandedMap, Dispatches, Building;
+        float w, h;
+        Vector2 mouse;
+        Rect chart;
+        string hint;
+        int fieldHits;
+        readonly Color32 ink = new Color32(18,24,28,241);
+        readonly Color32 paper = new Color32(238,238,225,255);
+        readonly Color32 white = new Color32(255,255,249,255);
+        readonly Color32 quiet = new Color32(173,185,188,255);
+        readonly Color32 slate = new Color32(40,49,54,246);
+        readonly Color32 raised = new Color32(63,78,87,255);
+        readonly Color32 steel = new Color32(148,168,177,105);
+        readonly Color32 amber = new Color32(245,180,82,255);
+        readonly Color32 ice = new Color32(133,206,234,255);
+        readonly Color32 accent = new Color32(222,97,67,255);
+        readonly Color32 calm = new Color32(155,202,149,255);
+        readonly Color32 shadow = new Color32(7,13,18,116);
+
+        public static FieldHud Create(FieldGame game)
+        {
+            var canvas = new GameObject("Operations",typeof(RectTransform),typeof(Canvas)).GetComponent<Canvas>();
+            canvas.transform.SetParent(game.transform,false);
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 12;
+            var graphic = new GameObject("Field notes",typeof(RectTransform),typeof(CanvasRenderer),
+                typeof(FieldHud)).GetComponent<FieldHud>();
+            var rect = graphic.rectTransform;
+            rect.SetParent(canvas.transform,false);
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.pivot = Vector2.up;
+            rect.offsetMin = rect.offsetMax = Vector2.zero;
+            graphic.raycastTarget = false;
+            graphic.sheet = Resources.Load<Texture2D>("Field/Print");
+            graphic.sheet.filterMode = FilterMode.Trilinear;
+            graphic.sheet.mipMapBias = -.76f;
+            graphic.printMaterial = new Material(Resources.Load<Shader>("Field/Ink"));
+            graphic.material = graphic.printMaterial;
+            var data = JsonUtility.FromJson<Metrics>(Resources.Load<TextAsset>("Field/Widths").text);
+            graphic.widths = new[] { data.book,data.heavy,data.numbers };
+            graphic.play = game;
+            graphic.SetMaterialDirty();
+            return graphic;
+        }
+
+        protected override void OnDestroy()
+        {
+            if (printMaterial) Destroy(printMaterial);
+            if (sheetMesh) Destroy(sheetMesh);
+            base.OnDestroy();
+        }
+
+        public void Fold()
+        {
+            Dispatches = ExpandedMap = Building = false;
+        }
+
+        Vector2 ToHud(Vector2 screen) => new Vector2(screen.x,h*Scale-screen.y)/Scale;
+        public Vector2 ToMap(Vector2 point)
+        {
+            var uv = Rect.PointToNormalized(chart,ToHud(point));
+            return new Vector2(uv.x*Battlefield.Width,(1-uv.y)*Battlefield.Height);
+        }
+
+        public (Action action,int value) Hit(Vector2 point,out bool fieldLabel)
+        {
+            Vector2 p = ToHud(point);
+            fieldLabel=false;
+            for(int i=hits.Count-1;i>=0;--i)
+            {
+                if (!hits[i].rect.Contains(p)) continue;
+                if (i<fieldHits && (play.Mode!=Tool.Select || play.Dragging)) continue;
+                fieldLabel=i<fieldHits;
+                return (hits[i].action,hits[i].id);
+            }
+            return (Action.Ground,0);
+        }
+
+        bool Hitbox(Rect r,Action action,string text = null,int id = 0)
+        {
+            hits.Add((r,action,id));
+            if (!r.Contains(mouse)) return false;
+            hint = text;
+            return true;
+        }
+
+        // Coordinates in design pixels measured from the top left, including
+        // source regions in the atlas. Only convert to canvas space here.
+        void Quad(Vector2 a,Vector2 b,Vector2 c,Vector2 d,Color32 tint,Rect src)
+        {
+            int k = positions.Count;
+            if (k > 65532) return;
+            var uv = src.size == Vector2.zero ? new Rect(7,605,1,1) : src;
+            float l = uv.x/2048, r = uv.xMax/2048, t = 1-uv.y/2048, bottom = 1-uv.yMax/2048;
+            positions.Add(new Vector3(a.x*Scale,-a.y*Scale));
+            positions.Add(new Vector3(b.x*Scale,-b.y*Scale));
+            positions.Add(new Vector3(c.x*Scale,-c.y*Scale));
+            positions.Add(new Vector3(d.x*Scale,-d.y*Scale));
+            tints.Add(tint); tints.Add(tint); tints.Add(tint); tints.Add(tint);
+            coordinates.Add(new Vector2(l,t));
+            coordinates.Add(new Vector2(r,t));
+            coordinates.Add(new Vector2(r,bottom));
+            coordinates.Add(new Vector2(l,bottom));
+            triangles.Add(k); triangles.Add(k+1); triangles.Add(k+2);
+            triangles.Add(k+2); triangles.Add(k+3); triangles.Add(k);
+        }
+
+        void Paint(Rect r,Color32 tint,Rect src = default)
+        {
+            Quad(r.min,new Vector2(r.xMax,r.y),r.max,new Vector2(r.x,r.yMax),tint,src);
+        }
+
+        void Block(float x,float y,float width,float height,Color32 tint) =>
+            Paint(new Rect(x,y,width,height),tint);
+
+        void Border(Rect r,Color32 tint,float thickness = 1)
+        {
+            Block(r.x,r.y,r.width,thickness,tint);
+            Block(r.x,r.yMax-thickness,r.width,thickness,tint);
+            Block(r.x,r.y,thickness,r.height,tint);
+            Block(r.xMax-thickness,r.y,thickness,r.height,tint);
+        }
+
+        void Stroke(Vector2 from,Vector2 to,float weight,Color32 tint)
+        {
+            Vector2 side = Vector2.Perpendicular(to-from).normalized*weight*.5f;
+            Quad(from+side,to+side,to-side,from-side,tint,default);
+        }
+
+        void PanelPlate(Rect r,Color32 tint,bool block = true)
+        {
+            var bottomLeft = new Vector2(r.x,r.yMax);
+            var topRight = new Vector2(r.xMax,r.y);
+            var corner = new Vector2(r.xMax,r.yMax-9);
+            Quad(r.min,topRight,corner,new Vector2(r.x,r.yMax-9),tint,default);
+            Quad(new Vector2(r.x,r.yMax-9),corner,new Vector2(r.xMax-9,r.yMax),bottomLeft,tint,default);
+            Block(r.x,r.y,r.width,1,steel);
+            Paint(new Rect(r.x,r.yMax,r.width-10,6),shadow,new Rect(1710,846,250,247));
+            if (block) Hitbox(r,Action.Block);
+        }
+
+        void Icon(int i,float x,float y,float size,Color32 tint) =>
+            Paint(new Rect(x,y,size,size),tint,new Rect((i%8)*128,640+(i/8)*128,128,128));
+        void Dot(Vector2 p,float size,Color32 tint,bool ring = false) =>
+            Paint(new Rect(p.x-size/2,p.y-size/2,size,size),tint,new Rect(ring?1847:1697,647,134,134));
+        void Portrait(int slot,float x,float y,float size,float alpha = 1) =>
+            Paint(new Rect(x,y,size,size),new Color(1,1,1,alpha),new Rect(8+slot%8*254,1196+slot/8*254,236,236));
+
+        static int Index(char c) => c >= ' ' && c <= '~' ? c-32 : c == '·' || c == '•' ? 14 : 13;
+
+        float Length(string text,float size,Type type = Type.Book,float spacing = 0)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            float n = 0;
+            var face = widths[(int)type];
+            for (int j=0; j<text.Length; j++) n += face[Index(text[j])];
+            return n*(size/48)+(text.Length-1)*spacing;
+        }
+
+        void Text(string text,float x,float cy,float size,Color32 tint,Type type = Type.Book,
+                  Align align = Align.Left,float spacing = 0,float max = 0)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            if (max > 0 || align != Align.Left)
+            {
+                float length = Length(text,size,type,spacing);
+                if (max > 0 && length > max)
+                {
+                    size *= max/length;
+                    spacing *= max/length;
+                    length = max;
+                }
+                if (align != Align.Left) x -= align == Align.Right ? length : length*.5f;
+            }
+            float s = size/48f;
+            float top = Mathf.Round((cy-size*.638f)*Scale)/Scale;
+            var face = widths[(int)type];
+            for (int i=0; i<text.Length; ++i)
+            {
+                int n = Index(text[i]);
+                if (n != 0) Paint(new Rect(x-5*s,top,64*s,64*s),tint,
+                    new Rect((n%32)*64,((int)type*3+n/32)*64,64,64));
+                x += face[n]*s+spacing;
+            }
+        }
+
+        void Code(string label,float x,float y,Color32 tint,float size = 12,Align align = Align.Left) =>
+            Text(label,x,y,size,tint,Type.Mono,align,.22f);
+        static string Clock(int ticks) => $"{(6+(40+ticks/1200)/60)%24:00}:{(40+ticks/1200)%60:00}:{ticks/20%60:00}";
+
+        // Labels that change a few times a second are built once per value,
+        // not once per frame, so the HUD produces almost no garbage.
+        static readonly string[] numbers = new string[10000], minutes = new string[3600], percents = new string[101];
+        static string Number(int n) => n >= 0 && n < numbers.Length ? numbers[n] ??= n.ToString() : n.ToString();
+        static string Minutes(int seconds) => seconds >= 0 && seconds < minutes.Length ?
+            minutes[seconds] ??= $"{seconds/60:00}:{seconds%60:00}" : "--:--";
+        static string Percent(float share)
+        {
+            int n = Mathf.Clamp(Mathf.RoundToInt(share*100),0,100);
+            return percents[n] ??= n+"% done";
+        }
+        readonly Dictionary<(int,int),string> pairs = new Dictionary<(int,int),string>();
+        string Pair(int a,int b)
+        {
+            if (!pairs.TryGetValue((a,b),out var text)) pairs.Add((a,b),text = a+"/"+b);
+            return text;
+        }
+        readonly Dictionary<string,string> capitals = new Dictionary<string,string>();
+        string Upper(string text)
+        {
+            if (!capitals.TryGetValue(text,out var upper)) capitals.Add(text,upper = text.ToUpperInvariant());
+            return upper;
+        }
+        readonly Dictionary<(string,int),string> phrases = new Dictionary<(string,int),string>();
+        string Phrase(string format,int value)
+        {
+            if (!phrases.TryGetValue((format,value),out var text))
+                phrases.Add((format,value),text = string.Format(format,value));
+            return text;
+        }
+        static Color32 Fade(Color32 c,float opacity)
+        {
+            c.a = (byte)(c.a*Mathf.Clamp01(opacity));
+            return c;
+        }
+
+        internal double BuildMs;
+
+        protected override void UpdateGeometry()
+        {
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            positions.Clear(); tints.Clear(); coordinates.Clear(); triangles.Clear();
+            Populate();
+            if (!sheetMesh)
+            {
+                // The canvas reads 16-bit indices only.
+                sheetMesh = new Mesh { name = "Field notes" };
+                sheetMesh.MarkDynamic();
+            }
+            sheetMesh.Clear();
+            sheetMesh.SetVertices(positions);
+            sheetMesh.SetColors(tints);
+            sheetMesh.SetUVs(0,coordinates);
+            sheetMesh.SetTriangles(triangles,0);
+            canvasRenderer.SetMesh(sheetMesh);
+            BuildMs = FieldGame.Elapsed(ref started);
+        }
+
+        void Populate()
+        {
+            if (!play || play.Game == null) return;
+            hits.Clear();
+            fieldHits=0;
+            Casualties.Clear();
+            if (play.Minimal && !play.Modal) return;
+            Vector2 resolution=rectTransform.rect.size;
+            float nominal = Mathf.Min(resolution.x/1420f,resolution.y/828f);
+            float compact = Mathf.Min(resolution.x/1170f,resolution.y/676f);
+            Scale = Mathf.Max(.1f,Mathf.Max(nominal,Mathf.Min(compact,.93f)));
+            w = resolution.x/Scale;
+            h = resolution.y/Scale;
+            mouse = ToHud(play.Pointer);
+            hint = null;
+            if (play.Modal) { Modal(); return; }
+            if (!ExpandedMap && play.Mode==Tool.Select) FieldLabels();
+            fieldHits=hits.Count;
+            if (ExpandedMap)
+            {
+                var backdrop=new Rect(0,0,w,h);
+                Paint(backdrop,new Color32(11,17,21,161));
+                Hitbox(backdrop,Action.Chart);
+            }
+            Mission();
+            TimeAndTraffic();
+            SectionStrip();
+            Selection();
+            Commands();
+            Map();
+            if (hint == null && play.HoveredStructure != null && !play.OverHud &&
+                (play.Hovered == null || play.Hovered.Garrison == play.HoveredStructure.Id))
+                hint = StructureHint(play.HoveredStructure);
+            if (hint != null) Tooltip(hint);
+            else if (play.Mode != Tool.Select) Placement();
+            else if (play.Message != null) Toast(play.Message);
+            else if (play.Paused) Toast("Paused   /   Space to resume");
+        }
+    }
+}

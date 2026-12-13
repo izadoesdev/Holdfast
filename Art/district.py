@@ -1,0 +1,541 @@
+"""Rural infrastructure at Alder reach. Each prop has its own UV'd mesh."""
+from collections import namedtuple
+from math import atan2, cos, degrees, pi, radians, sin, tan
+from random import Random
+
+from mathutils import Vector
+
+from mesh import Model, rotation
+
+ORIGIN = (0, 0, 0)
+FRAME, PROUD = .065, .03  # window frame bar width; how far frames stand out of the wall face
+# Wreckage of an enterable building: blast holes (wall, s, y, width, height), lowered wall tops
+# {wall: [(s0, s1, height)]}, windows blown out with their frames {(wall, s)}, and debris paints.
+Damage = namedtuple("Damage", "blasts broken blown debris")
+INTACT = Damage((), {}, frozenset(), ())
+
+
+def spread(p, axis, side, lo, hi, band):
+    """Tile coordinates of a box corner, oriented like the faces of an unsplit block. Tops of
+    split walls take one thin band of the tile running along their length (axis `band`)."""
+    t = [min(1, max(0, (p[i]-lo[i])/(hi[i]-lo[i]))) for i in range(3)]
+    if axis == 1:
+        return (t[0], t[2]) if band is None else (t[band], .47+.06*t[2-band])
+    u = t[2-axis]
+    return (1-u if (axis == 0) == bool(side) else u), 1-t[1]
+
+
+def box(m, lo, hi, tile, paint=None):
+    """Axis-aligned box between two corners. `paint` stretches one tile over a larger box, so a
+    wall split around its openings keeps the paint of the solid block it replaces."""
+    lo, hi = Vector(tuple(map(min, lo, hi))), Vector(tuple(map(max, lo, hi)))
+    if min(hi-lo) < 1e-4:
+        return
+    band = None if paint is None else 0 if hi.x-lo.x >= hi.z-lo.z else 2
+    plo, phi = paint or (lo, hi)
+    k = len(m.verts)
+    m.verts.extend(Vector((x, y, z)) for x in (lo.x, hi.x) for y in (lo.y, hi.y) for z in (lo.z, hi.z))
+    for axis in range(3):
+        a, b = (i for i in range(3) if i != axis)
+        for side in (0, 1):
+            ids = []
+            for i, j in ((0, 0), (0, 1), (1, 1), (1, 0)):
+                bit = [0, 0, 0]
+                bit[axis], bit[a], bit[b] = side, i, j
+                ids.append(k + 4*bit[0] + 2*bit[1] + bit[2])
+            p = [m.verts[i] for i in ids]
+            if ((p[1]-p[0]).cross(p[2]-p[1])[axis] > 0) != bool(side):
+                ids.reverse()
+            m.face(tuple(ids), tile, [spread(m.verts[i], axis, side, plo, phi, band) for i in ids])
+
+
+def ragged(s, y, width, height):
+    """A blast hole as overlapping rectangles, so its outline steps like broken masonry."""
+    return [(s+a*width, s+b*width, y+c*height, y+d*height) for a, b, c, d in
+            ((-.42, .4, -.38, .36), (-.5, -.12, -.12, .26), (.12, .5, -.3, .12),
+             (-.2, .26, .3, .5), (-.32, .06, -.5, -.3))]
+
+
+def bag(m, p, length, height, depth, tile, turn):
+    """One sandbag: a soft hexagonal pillow, left open underneath where it rests."""
+    rot, k = rotation(0, turn), len(m.verts)
+    for y, r in ((-.5, .55), (0, 1), (.5, .55)):
+        m.verts.extend(Vector(p) + rot @ Vector((length/2*r*cos(i*pi/3), height*y, depth/2*r*sin(i*pi/3)))
+                       for i in range(6))
+    for ring in (k, k+6):
+        for i in range(6):
+            a, b = ring+i, ring+(i+1) % 6
+            m.smooth.append(len(m.faces))
+            m.face((a, a+6, b+6, b), tile)
+    m.face(tuple(range(k+17, k+11, -1)), tile)
+
+
+def sandbags(m, start, end, base, courses, rng):
+    """Staggered courses of sandbags laid from start to end (model points; y is ignored)."""
+    run = Vector((end[0]-start[0], end[2]-start[2]))
+    count = max(1, round(run.length/.55))
+    turn = degrees(atan2(-run.y, run.x))
+    for row in range(courses):
+        for i in range(count - row % 2 if count > 1 else 1):
+            k = (i+.5+.5*(row % 2 if count > 1 else 0))/count
+            bag(m, (start[0]+run.x*k, base+.11+.19*row, start[2]+run.y*k), run.length/count*rng.uniform(1.06, 1.2),
+                .22, rng.uniform(.32, .36), "canvas" if rng.random() < .3 else "bag", turn+rng.uniform(-7, 7))
+
+
+class Wall:
+    """A straight wall: s runs along it in model x or z, n points out of the building."""
+
+    def __init__(self, along, plane, out, span, thickness):
+        self.along, self.plane, self.out, self.span, self.t = along, plane, out, span, thickness
+
+    def at(self, s, y, n=0):
+        p = [s, y, s]
+        p[2-self.along] = self.plane + self.out*n
+        return Vector(p)
+
+    def size(self, ds, dy, dn):
+        return (ds, dy, dn) if self.along == 0 else (dn, dy, ds)
+
+    def turn(self, angle):
+        """A rotation within the wall's own plane."""
+        return rotation(z=angle) if self.along == 0 else rotation(x=angle)
+
+    def slab(self, m, s0, s1, y0, y1, n0, n1, tile, paint=None):
+        box(m, self.at(s0, y0, n0), self.at(s1, y1, n1), tile, paint)
+
+    def build(self, m, holes, bottom, top, broken, tile, paint):
+        """Lay the wall around its holes: piers where nothing is cut, sills and lintels elsewhere."""
+        lo, hi = self.span
+        cuts = sorted({lo, hi, *(c for h in holes for c in h[:2]), *(c for b in broken for c in b[:2])})
+        cuts = [c for c in cuts if lo <= c <= hi]
+        laid = {}
+        for a, b in zip(cuts, cuts[1:]):
+            mid = (a+b)/2
+            solid = [(bottom, next((h for s0, s1, h in broken if s0 <= mid <= s1), top))]
+            for s0, s1, h0, h1 in holes:
+                if s0 < mid < s1:
+                    solid = [piece for y0, y1 in solid
+                             for piece in ((y0, min(y1, h0)), (max(y0, h1), y1)) if piece[1]-piece[0] > 1e-3]
+            for span in [k for k in laid if k not in solid]:
+                self.slab(m, laid.pop(span), a, *span, -self.t/2, self.t/2, tile, paint)
+            for span in solid:
+                laid.setdefault(span, a)
+        for span, a in laid.items():
+            self.slab(m, a, hi, *span, -self.t/2, self.t/2, tile, paint)
+
+
+class Shell:
+    """A hollow building on a slab that soldiers can enter: walls laid around real openings, plus
+    the parts the game toggles as it is fortified or wrecked. Model space; the door side is -Z."""
+
+    def __init__(self, width, depth, floor, top, tile, solid, base=-.16, plinth=.08, clear=.16):
+        """tile paints the walls as if they were still the solid block `solid` (lo, hi corners);
+        base is the footing's underside, plinth how far it stands out, clear how far corner
+        sandbags keep off the walls."""
+        t = .22
+        x, z = width/2, depth/2
+        self.width, self.depth, self.floor, self.top, self.t = width, depth, floor, top, t
+        self.tile, self.solid, self.base, self.plinth, self.clear = tile, solid, base, plinth, clear
+        self.walls = {"front": Wall(0, -z+t/2, -1, (-x, x), t), "back": Wall(0, z-t/2, 1, (-x, x), t),
+                      "left": Wall(2, -x+t/2, -1, (-z+t, z-t), t), "right": Wall(2, x-t/2, 1, (-z+t, z-t), t)}
+        self.holes = {name: [] for name in self.walls}
+        self.windows, self.doorway, self.standoff = [], None, {}
+
+    def window(self, wall, s, width, low, high, frame, bars):
+        """An opening from low to high; bars are (axis "v"/"h", fraction across, paint)."""
+        self.holes[wall].append((s-width/2, s+width/2, low, high))
+        self.windows.append((wall, s, width, low, high, frame, bars))
+
+    def door(self, wall, s, width, height):
+        self.holes[wall].append((s-width/2, s+width/2, self.floor, self.floor+height))
+        self.doorway = wall, s, width
+
+    def height(self, wall, s, damage):
+        """Top of a wall at s once damage has broken it."""
+        return next((h for s0, s1, h in damage.broken.get(wall, ()) if s0 <= s <= s1), self.top)
+
+    def assemble(self, m, trim, roof, ruin, damage, shores, seed):
+        """The root shell and the six parts the game toggles, all sharing the model origin."""
+        rng = Random(seed)
+        self.lay(m, trim, INTACT, rng)
+        roof(m.joint("Roof", ORIGIN))
+        self.sandbag(m.joint("Sandbags", ORIGIN), rng)
+        self.bunker(m.joint("Bunker", ORIGIN), shores, rng)
+        self.lay(m.joint("ShellDamaged", ORIGIN), trim, damage, rng)
+        ruin(m.joint("RoofDamaged", ORIGIN))
+        self.rubble(m.joint("Rubble", ORIGIN), damage, rng)
+        return m
+
+    def lay(self, m, trim, damage, rng):
+        """Footing ring, plank floor flush with its top, walls and windows; trim(part, damage) adds
+        the building's own fittings."""
+        x, z, t, e = self.width/2, self.depth/2, self.t, self.plinth
+        ix, iz = x-t, z-t
+        paint = ((-x-e, self.base, -z-e), (x+e, self.floor, z+e))
+        for s in (-1, 1):
+            box(m, (-x-e, self.base, s*(z+e)), (x+e, self.floor, s*iz), "crete", paint)
+            box(m, (s*(x+e), self.base, -iz), (s*ix, self.floor, iz), "crete", paint)
+        strips = round(2*iz/.9)
+        for i in range(strips):
+            box(m, (-ix, self.floor-.06, iz*(2*i/strips-1)), (ix, self.floor, iz*(2*(i+1)/strips-1)), "plank")
+        for name, wall in self.walls.items():
+            blasts = [r for w, s, y, a, b in damage.blasts if w == name for r in ragged(s, y, a, b)]
+            wall.build(m, self.holes[name]+blasts, self.floor, self.top, damage.broken.get(name, ()),
+                       self.tile, self.solid)
+        self.glaze(m, damage)
+        trim(m, damage)
+        if damage is not INTACT:
+            self.strew(m, damage.debris, rng)
+
+    def glaze(self, m, damage):
+        """Frames lining each window with a pane near the outer face. In a wrecked building each
+        window in turn loses its head and hangs its bars, keeps a shard of glass, or loses a jamb
+        that ends up wedged across the opening; blown windows are bare holes."""
+        t, f = self.t, FRAME
+        for i, (name, s, width, low, high, tile, bars) in enumerate(self.windows):
+            if (name, s) in damage.blown:
+                continue
+            wall, a, b = self.walls[name], s-width/2, s+width/2
+            harm = i % 3 if damage is not INTACT else -1
+            frame = [(a, a+f, low, high), (b-f, b, low, high), (a+f, b-f, low, low+f), (a+f, b-f, high-f, high)]
+            if harm == 0:
+                frame.pop()
+            if harm == 2:
+                frame.pop(1)
+                m.block(wall.at(s, (low+high)/2, t/2-.02), wall.size(f, ((b-a)**2+(high-low)**2)**.5-.2, .07),
+                        tile, rot=wall.turn(degrees(atan2(b-a, high-low))))
+            for s0, s1, y0, y1 in frame:
+                wall.slab(m, s0, s1, y0, y1, -t/2, t/2+PROUD, tile)
+            pane = {-1: high-f, 1: low+f+.3*(high-low)}.get(harm)
+            if pane:
+                wall.slab(m, a+f, b-f, low+f, pane, t/2-.05, t/2-.03, "glass")
+            hang = harm == 0
+            for axis, k, paint in bars if harm < 1 else ():
+                if axis == "v":
+                    centre, size = wall.at(a+k*width, (low+high)/2, t/2-.035), (.06, high-low-2*f, .09)
+                else:
+                    centre, size = wall.at(s, low+k*(high-low), t/2-.035), (width-2*f, .07, .09)
+                m.block(centre-Vector((0, .14*hang, 0)), wall.size(*size), paint, rot=wall.turn(32*hang))
+
+    def strew(self, m, tiles, rng):
+        """Broken masonry and loose boards across the floor."""
+        ix, iz = self.width/2-self.t-.35, self.depth/2-self.t-.35
+        for i in range(min(30, int(ix*iz*2.2))):
+            board = i % 6 == 5
+            size = (rng.uniform(1, 1.7), .045, .2) if board else \
+                (rng.uniform(.16, .5), rng.uniform(.07, .2), rng.uniform(.14, .38))
+            m.block((rng.uniform(-ix, ix), self.floor+size[1]*.42, rng.uniform(-iz, iz)), size,
+                    "plank" if board else tiles[i % len(tiles)],
+                    rot=rotation(rng.uniform(-12, 12), rng.uniform(0, 180), rng.uniform(-12, 12)))
+
+    def sandbag(self, m, rng):
+        """Fortification 1: two courses under every window inside, and an L outside the door."""
+        t = self.t
+        for name, s, width, *_ in self.windows:
+            wall = self.walls[name]
+            sandbags(m, wall.at(s-width/2-.06, 0, -t/2-.19), wall.at(s+width/2+.06, 0, -t/2-.19), self.floor, 2, rng)
+        name, s, width = self.doorway
+        wall = self.walls[name]
+        side, end, near, far = s-width/2-.6, s+width/2+.2, t/2+.3, t/2+1.6
+        sandbags(m, wall.at(side, 0, near), wall.at(side, 0, far-.22), 0, 3, rng)
+        sandbags(m, wall.at(side-.2, 0, far), wall.at(end, 0, far), 0, 3, rng)
+
+    def bunker(self, m, shores, rng):
+        """Fortification 2: boards over the windows leaving a firing slit, raking shores against
+        the walls (at s, standing off any trim), and sandbags built up around the corners."""
+        t, out = self.t, self.t/2+PROUD
+        for name, s, width, low, high, *_ in self.windows:
+            wall, slit = self.walls[name], low+.5*(high-low)
+            wall.slab(m, s-width/2-.07, s+width/2+.07, low-.04, slit, out+.005, out+.045, "plank")
+            wall.slab(m, s-width/2-.07, s+width/2+.07, slit+.15, high+.04, out+.005, out+.045, "plank")
+        for name, s in shores:
+            wall = self.walls[name]
+            face = t/2 + self.standoff.get(name, 0)
+            wall.slab(m, s-.09, s+.09, self.floor+.6, self.floor+2.3, face, face+.07, "wood")
+            wall.slab(m, s-.14, s+.14, -.03, .1, face+.95, face+1.5, "wood")
+            m.bar(wall.at(s, .08, face+1.3), wall.at(s, self.floor+2.05, face+.14), .14, .14, "log")
+        x, z, c = self.width/2, self.depth/2, self.clear+.17
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                sandbags(m, (sx*(x-.7), 0, sz*(z+c)), (sx*(x+c+.2), 0, sz*(z+c)), 0, 3, rng)
+                sandbags(m, (sx*(x+c), 0, sz*(z-1.05)), (sx*(x+c), 0, sz*(z+c-.2)), 0, 3, rng)
+
+    def rubble(self, m, damage, rng):
+        """Spill below every blast hole and fallen stretch of wall, with boards thrown wider."""
+        t, tiles = self.t, damage.debris
+        spots = [(w, s, a) for w, s, y, a, b in damage.blasts]
+        spots += [(w, (s0+s1)/2, s1-s0) for w, run in damage.broken.items() for s0, s1, h in run if h < self.top-.5]
+        for name, s, reach in spots:
+            wall = self.walls[name]
+            m.bulb(wall.at(s, -.12, t/2+.5), (.5*reach+.3, .38, .5*reach+.3), tiles[0], 7, 4,
+                   rotation(0, rng.uniform(0, 90)), lambda: rng.uniform(.72, 1.18))
+            for i in range(9):
+                size = (rng.uniform(.15, .45), rng.uniform(.08, .22), rng.uniform(.12, .35))
+                m.block(wall.at(s+rng.uniform(-1, 1)*(.6*reach+.3), size[1]*.35, t/2+rng.uniform(.25, 1.5)), size,
+                        tiles[i % len(tiles)], rot=rotation(rng.uniform(-20, 20), rng.uniform(0, 180), rng.uniform(-20, 20)))
+        for wall in (self.walls[name] for name in ("front", "left", "right")):  # the back has stacked stores
+            for _ in range(2):
+                s = rng.uniform(*wall.span)
+                m.block(wall.at(s, .04, t/2+rng.uniform(.7, 2.2)), (rng.uniform(1, 1.8), .045, .2), "plank",
+                        rot=rotation(rng.uniform(-5, 5), rng.uniform(0, 180), rng.uniform(-5, 5)))
+
+
+def works():
+    m = Model("Frame")
+    for x in (-2.38,2.38):
+        for z in (-2.23,0,2.23):
+            m.block((x,.183,z),(.46,.481,.46),"crete")
+            m.block((x,1.59,z),(.147,2.795,.152),"wood")
+            m.bar((x,2.96,z),(0,3.641,z),.141,.142,"log")
+            m.bar((x,2.56,z),(0,3.591,z),.08,.09,"wood")
+        m.block((x,2.54,0),(.185,.134,4.75),"wood")
+        m.bar((x,.41,-2.21),(x,2.47,-.277),.14,.106,"log")
+        for y in (.387,.55):
+            m.block((x*.62,y,-1.5),(1.04,.156,.82),"plank")
+    m.block((0,.163,0),(4.72,.301,4.381),"plank")
+    m.block((0,3.629,0),(.17,.16,4.75),"wood")
+    return m
+
+
+def crates(m, x, z, floor):
+    box(m, (x-.75, floor, z-.35), (x+.05, floor+.7, z+.4), "crate")
+    box(m, (x+.1, floor, z-.3), (x+.75, floor+.55, z+.32), "crate")
+    box(m, (x-.6, floor+.7, z-.25), (x-.05, floor+1.15, z+.3), "cargo")
+
+
+def shed():
+    m = Model("Hangar")
+    shell = Shell(8.2, 12.7, .12, 3.83, "cargo", ((-4.1, -.47, -6.35), (4.1, 3.83, 6.35)),
+                  base=-.45, plinth=.06, clear=.22)
+    bars = [("v", .5-.627/1.64, "steel"), ("v", .5, "steel"), ("v", .5+.627/1.64, "steel"), ("h", .5, "alloy")]
+    for z in range(-5, 6, 2):
+        for side in ("left", "right"):
+            shell.window(side, z, 1.64, 2.005, 3.205, "alloy", bars)
+    shell.door("front", 0, 2.6, 2.88)
+    shell.standoff = {"left": .185, "right": .185}
+    damage = Damage(blasts=[("right", -5, 1, 1.25, 1), ("left", 1, 1, 1.2, 1.1), ("back", -1.5, 1.8, 1.6, 1.4)],
+                    broken={"right": [(1.9, 2.6, 3.45), (2.6, 4, 2.4), (4, 5.3, 1.6), (5.3, 6.13, 2.2)],
+                            "back": [(2.4, 3.3, 3.2), (3.3, 4.1, 2.2)]},
+                    blown={("right", 3), ("right", 5)}, debris=("crete", "cargo", "zinc", "plank"))
+    hole = 1.9  # the +X roof slope is torn open behind z = hole, over the broken back corner
+
+    def trim(part, damage):
+        for s, side in ((-1, "left"), (1, "right")):
+            for z in range(-5, 6, 2):
+                top = min(3.83, shell.height(side, z-.98, damage))
+                box(part, (s*4.0955, -.546, z-1.042), (s*4.2845, top, z-.918), "trim")
+            box(part, (s*1.3, -.05, -6.47), (s*3.3, 3.3, -6.35), "plank")
+            part.bar((s*1.42, .101, -6.5), (s*3.18, 3.159, -6.5), .147, .06, "steel")
+            part.block((s*3.612, 2.576, -6.45), (.163, .24, .167), "lamp")
+        part.block((0, 3.475, -6.598), (7.128, .176, .513), "alloy", top="zinc")
+        crates(part, 0, 0, .12)
+
+    def slats(part, broken):
+        for s in (-1, 1):
+            for i in range(16):
+                z = i*.827-6.22
+                if broken and s > 0 and z > hole:
+                    continue
+                part.block((s*2.163, 4.61, z), (4.813, .115, .833), "roof", rot=rotation(0, 0, -s*21.8))
+                for x in (1.5, 3.21):
+                    part.block((s*x, 5.56-.4*x, z), (1.63+.28*sin(i), .115, .844),
+                               "zinc" if i % 5 or x < 3 else "roof", rot=rotation(0, 0, -s*21.8))
+
+    def roof(part):
+        for j in range(13):
+            part.block((0, 3.82+j*.141, 0), (8.192-j*.58, .162, 12.653), "rust")
+        slats(part, False)
+        for z in (-4.62, 4.62):
+            part.block((0, 5.619, z), (1.212, .644, 1.59), "vent")
+            part.block((0, 5.97, z), (1.373, .181, 1.774), "zinc", .062)
+
+    def ruin(part):
+        # Hollow courses: the visible treads on each slope, the gable ends and the ridge.
+        for j in range(13):
+            half, y = 4.096-j*.29, 3.82+j*.141
+            if j == 12:
+                box(part, (-half, y-.081, -6.3265), (half, y+.081, 6.3265), "rust")
+                continue
+            for s in (-1, 1):
+                box(part, (s*half, y-.081, -6.3265), (s*(half-.34), y+.081, hole if s > 0 else 6.3265), "rust")
+            box(part, (.34-half, y-.081, -6.3265), (half-.34, y+.081, -6.1065), "rust")
+            box(part, (.34-half, y-.081, 6.1065), (min(half-.34, 2.4), y+.081, 6.3265), "rust")
+        slats(part, True)
+        part.block((0, 5.619, -4.62), (1.212, .644, 1.59), "vent")
+        part.block((0, 5.97, -4.62), (1.373, .181, 1.774), "zinc", .062)
+        part.block((-.25, 5.5, 4.62), (1.212, .644, 1.59), "vent", rot=rotation(0, 9, 14))
+        # Exposed rafters under the torn slope, snapped where the wall below gave way.
+
+        def under(x):
+            return 5.413-.4*x-.075
+        for z, reach in ((2.45, 2.6), (3.55, 1.5), (5.75, 2.1)):
+            part.bar((.15, under(.15), z), (reach, under(reach), z), .14, .08, "steel")
+        part.bar((.15, under(.15), 4.65), (3.1, .2, 4.1), .14, .08, "steel")
+        box(part, (1.33, under(1.4)-.2, hole), (1.47, under(1.4)-.06, 4.1), "steel")
+        part.block((1.19, 4.03, 2.3), (3.37, .115, .833), "roof", rot=rotation(0, 0, -51.8))
+        part.block((5.2, .1, 4.2), (1.9, .06, .9), "zinc", rot=rotation(4, 28, -3))
+        part.block((5.0, .2, 6.9), (1.7, .06, .85), "roof", rot=rotation(-9, -15, 6))
+
+    return shell.assemble(m, trim, roof, ruin, damage,
+                          [(side, z) for side in ("left", "right") for z in (-3.98, .02, 4.02)]
+                          + [("back", -2), ("back", 2)], seed=53)
+
+
+def crossarm():
+    m = Model("Utility")
+    m.pipe((0,-.45,0),(0,7.48,0),.169,"log",.092,n=9)
+    for y in (6.13,7.176):
+        m.block((0,y,0),(2.361,.122,.154),"wood")
+        for s in (-1,1):
+            m.bar((s*.86,y,0),(0,y-.69,0),.063,.063,"alloy")
+            for z in (.041,.143):
+                m.pipe((s,y+z,0),(s,y+z+.081,0),.093,"cream",n=7)
+    m.block((.237,5.46,0),(.457,.728,.48),"steel",.046,top="zinc")
+    return m
+
+
+def tank():
+    m = Model("Cistern")
+    for s in (-1,1):
+        for k in (-1,1):
+            m.bar((s*1.84,-.51,k*1.84),(s*1.31,6.73,k*1.31),.24,.24,"alloy")
+        m.bar((s*1.83,.62,-1.71),(s*1.365,6.37,1.383),.146,.118,"rust")
+        m.bar((-1.818,.631,s*1.833),(1.38,6.38,s*1.367),.109,.154,"rust")
+    m.pipe((0,6.39,0),(0,6.7,0),2.349,"alloy",n=24)
+    m.pipe((0,6.7,0),(0,9.569,0),2.224,"rust",n=24)
+    m.pipe((0,9.54,0),(0,10.571,0),2.364,"zinc",.231,n=24)
+    for y in (7,8.1,9.31):
+        m.pipe((0,y,0),(0,y+.116,0),2.278,"trim",n=24)
+    for x in (-.284,.284):
+        m.pipe((x,0,-2.39),(x,9.72,-2.39),.053,"steel",n=6)
+    for j in range(28):
+        m.bar((-.29,.193+j*.341,-2.39),(.29,.193+j*.341,-2.39),.055,.057,"steel")
+    return m
+
+
+def rail():
+    m = Model("SplitRail")
+    for x in (-1.72,1.72):
+        m.block((x,.394,0),(.152,1.47,.175),"log",.022,rotation(1,x,1.2*x),top="wood")
+    for y in (.35,.79):
+        m.block((0,y,-.029),(3.62,.169,.085),"wood",.018,rotation(0,0,1.4))
+    return m
+
+
+def ruin():
+    m = Model("Ruin")
+    rng = Random(61)
+    for i in range(92):
+        x,z = rng.uniform(-3.16,3.16),rng.uniform(-3.16,3.16)
+        m.block((x,rng.uniform(-.118,.235),z),(.49,.39,.385),rng.choice(["crete","brick","plank"]),
+                rot=rotation(rng.uniform(-29,29),i*77,7),top="crete" if i%3==1 else "brick")
+    for i in range(13):
+        k = 4.05-.253*i
+        m.block((k*.5-3,.17+i*.223,2.441),(k,.234,.434),"brick",top="crete")
+        m.block((-2.89,.17+i*.223,2.51-k*.78),(.336,.23,k*1.56),"brick",top="crete")
+    m.bar((-2.81,3.32,2.37),(2.65,.05,-1.61),.25,.21,"bark")
+    return m
+
+
+def stump():
+    m = Model("Brush")
+    rng = Random(26)
+    for i in range(15):
+        a = 2*pi*i/15
+        radius = rng.uniform(.38,1.53)
+        x,z = cos(a)*radius,sin(a)*radius
+        y = rng.uniform(.32,1.29)
+        m.pipe((.12*x,-.11,.12*z),(x,y,z),.055,"log",.009,n=4)
+        m.frond((0,.04,0),(x,y+.41,z),(-.61*z,.17,.61*x),"leaf0")
+    return m
+
+
+def bridge():
+    m=Model("Bridge")
+    m.block((0,-.37,0),(23.5,.53,6.6),"alloy")
+    for i in range(63):
+        x=(i-31)*.372
+        m.block((x,-.092,0),(.362,.18,6.62),"wood" if i%3 else "log")
+    for s in (-1,1):
+        z=s*3.172
+        m.block((0,.039,s*1.086),(23.5,.091,.738),"plank")
+        m.block((0,.038,z),(23.8,.176,.262),"steel")
+        m.block((0,1.183,z),(23.71,.146,.175),"trim")
+        for i in range(-6,7):
+            x=i*1.93
+            m.block((x,.535,z),(.163,1.339,.166),"alloy")
+            if i<6:
+                m.bar((x,.135,z),(x+1.93,1.14,z),.086,.066,"steel")
+                m.bar((x,1.14,z),(x+1.93,.135,z),.086,.066,"steel")
+        for x in (-10.81,10.81):
+            m.block((x,-.58,z),(.96,2.19,.442),"crete")
+            m.block((x,.582,z),(.15,.98,.16),"cream")
+            m.block((x,.953,z),(.17,.19,.18),"red")
+        for x in (-5.6,5.6):
+            m.pipe((x,-3.1,s*2.31),(x,-.41,s*2.31),.432,"crete",n=10)
+    return m
+
+
+def barn():
+    m = Model("Barn")
+    shell = Shell(7.8, 6.74, .12, 3.4285, "brick", ((-3.9, -.5025, -3.37), (3.9, 3.4285, 3.37)),
+                  base=-.45, plinth=.06)
+    cross = [("v", .5, "wood"), ("h", .5, "wood")]
+    for z in (-1.6, 1.6):
+        for side in ("left", "right"):
+            shell.window(side, z, .9, 1.3, 2.4, "wood", cross)
+    for x in (-2.4, 0, 2.4):
+        shell.window("back", x, .9, 1.3, 2.4, "wood", cross)
+    shell.door("front", 0, 2.2, 2.7)
+    damage = Damage(blasts=[("left", 0, 1.5, 1.3, 1.1), ("right", 1, .75, 1, .6), ("back", 1.2, 1, .9, .9)],
+                    broken={"front": [(2.5, 3.2, 2.6), (3.2, 3.9, 1.7)],
+                            "right": [(-3.15, -2.2, 1.7), (-2.2, -1, 2.55), (-1, -.2, 3)]},
+                    blown=frozenset(), debris=("brick", "plank", "log", "crete"))
+    edge = 1.6  # the front slope is torn off beyond x = edge, over the broken corner
+
+    def trim(part, damage):
+        for x, z in [(x, -1) for x in (-3, -1.18, 1.18, 3)] + [(x, 1) for x in (-3, -1.8, -.6, .6, 1.8, 3)]:
+            top = min(3.3745, shell.height("front" if z < 0 else "back", x, damage)-.05)
+            box(part, (x-.07, -.0525, z*3.3065), (x+.07, top, z*3.4975), "log")
+        for s in (-1, 1):
+            box(part, (s*1.26, .02, -3.47), (s*2.36, 2.84, -3.37), "plank")
+            part.bar((s*1.34, .2, -3.5), (s*2.28, 2.66, -3.5), .151, .06, "wood")
+        for i in range(5):
+            part.pipe((-3.5+i*.922, .478, 3.99), (-3.5+i*.922, .478, 5.22), .468, "straw", n=12)
+        crates(part, .2, .3, .12)
+
+    def roof(part):
+        for s in (-1, 1):
+            part.block((0, 4.149, s*1.781), (8.35, .191, 4.036), "roof", rot=rotation(25*s))
+        for j in range(12):
+            part.block((0, 3.387+.119*j, 0), (7.71, .127, 6.523-.53*j), "wood")
+        part.block((0, 4.94, 0), (8.47, .147, .265), "trim")
+
+    def ruin(part):
+        for j in range(12):
+            half, y = (6.523-.53*j)/2, 3.387+.119*j
+            box(part, (-3.855, y-.0635, -half), (-3.635, y+.0635, half), "wood")
+            box(part, (3.635, y-.0635, max(-half, -.2)), (3.855, y+.0635, half), "wood")
+        part.block((0, 4.149, 1.781), (8.35, .191, 4.036), "roof", rot=rotation(25))
+        part.block(((edge-4.175)/2, 4.149, -1.781), (edge+4.175, .191, 4.036), "roof", rot=rotation(-25))
+        part.block(((edge-4.235)/2, 4.94, 0), (edge+4.235, .147, .265), "trim")
+        box(part, (-3.855, 4.72, -.07), (3.855, 4.88, .07), "log")
+        tilt = tan(radians(25))
+
+        def under(z):
+            return 4.149+(z+1.781)*tilt-.105-.07
+        for x, low in ((1.9, -3.25), (2.3, -3.25), (3.4, -1.6)):
+            part.bar((x, under(low), low), (x, under(-.06), -.06), .08, .14, "wood")
+        part.bar((3.75, under(-.06), -.06), (3.3, .25, -2.7), .08, .14, "wood")
+        part.block((2.8, 4.0, -.95), (.7, .191, 2.4), "roof", rot=rotation(-45))
+        part.block((4.6, .14, -4.3), (1.6, .05, 1.2), "roof", rot=rotation(8, 32, -6))
+        part.block((3.3, .3, -4.6), (1.3, .05, .9), "roof", rot=rotation(-12, -24, 15))
+
+    return shell.assemble(m, trim, roof, ruin, damage,
+                          [("left", 0), ("right", 0), ("back", 1.2), ("front", -2.65), ("front", 2.65)],
+                          seed=47)
+
+
+def buildings():
+    for create in (works,shed,crossarm,tank,rail,ruin,stump,bridge,barn):
+        yield create()

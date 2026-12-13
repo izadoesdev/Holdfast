@@ -1,0 +1,64 @@
+{
+  "clips": [
+    {
+      "name": "Stand",
+      "start": 0,
+      "end": 108
+    },
+    {
+      "name": "Walk",
+      "start": 111,
+      "end": 137
+    },
+    {
+      "name": "Run",
+      "start": 140,
+      "end": 158
+    },
+    {
+      "name": "Limp",
+      "start": 161,
+      "end": 194
+    },
+    {
+      "name": "Crouch",
+      "start": 197,
+      "end": 250
+    },
+    {
+      "name": "Help",
+      "start": 253,
+      "end": 289
+    },
+    {
+      "name": "Carry",
+      "start": 292,
+      "end": 324
+    },
+    {
+      "name": "Down",
+      "start": 327,
+      "end": 376
+    },
+    {
+      "name": "Work",
+      "start": 379,
+      "end": 406
+    },
+    {
+      "name": "Scramble",
+      "start": 409,
+      "end": 426
+    },
+    {
+      "name": "Signal",
+      "start": 429,
+      "end": 469
+    },
+    {
+      "name": "Vault",
+      "start": 472,
+      "end": 496
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+Shader "Siltline/Ink"
+{
+    Properties { [PerRendererData] _MainTex ("Print sheet", 2D) = "white" {} }
+    SubShader
+    {
+        Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Transparent" "Queue"="Transparent" }
+        Pass
+        {
+            Cull Off
+            ZTest [unity_GUIZTestMode]
+            ZWrite Off
+            Blend SrcAlpha OneMinusSrcAlpha
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            TEXTURE2D(_MainTex);
+            SAMPLER(sampler_MainTex);
+            struct Print { float4 clip:SV_POSITION; float2 uv:TEXCOORD0; half4 tint:COLOR; };
+            Print Vert(float3 pos:POSITION,float2 uv:TEXCOORD0,half4 tint:COLOR)
+            {
+                Print o;
+                o.clip = TransformObjectToHClip(pos);
+                o.uv = uv;
+                o.tint = tint;
+                return o;
+            }
+            half4 Frag(Print i):SV_Target
+            {
+                float texels = fwidth(i.uv.y)*2048;
+                if (i.uv.y >= .71875)
+                {
+                    float field = SAMPLE_TEXTURE2D_LOD(_MainTex,sampler_MainTex,i.uv,0).a;
+                    float edge = clamp(.045*texels,.032,.31);
+                    float threshold = .496-.007*saturate(texels-2);
+                    return half4(i.tint.rgb,i.tint.a*smoothstep(threshold-edge,threshold+edge,field));
+                }
+                return SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv)*i.tint;
+            }
+            ENDHLSL
+        }
+    }
+}

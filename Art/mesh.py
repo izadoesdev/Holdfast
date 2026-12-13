@@ -1,0 +1,197 @@
+"""Small modelling vocabulary for the Siltline miniatures. Coordinates are metres, Y up."""
+from math import cos, sin, pi, radians
+from pathlib import Path
+
+import bpy
+from mathutils import Euler, Matrix, Vector
+import paint
+
+ROOT = Path(__file__).resolve().parents[1]
+RESOURCES = ROOT / "Assets" / "Resources" / "Field"
+MODELS = RESOURCES / "Models"
+
+TILES = {key: (index % 8, index // 8) for index, key in enumerate(paint.SWATCHES)}
+IDENTITY = Matrix.Identity(3)
+
+
+def rotation(x=0, y=0, z=0):
+    return Euler(tuple(map(radians, (x, y, z))), "XYZ").to_matrix()
+
+
+def align(start, end):
+    return Vector((0, 1, 0)).rotation_difference(Vector(end) - Vector(start)).to_matrix()
+
+
+def octagon(w, d, cut):
+    a, b = w * .5, d * .5
+    c = min(a * .96, b * .96, cut)
+    if not c:
+        return [(-a, -b), (a, -b), (a, b), (-a, b)]
+    return [(-a+c, -b), (a-c, -b), (a, -b+c), (a, b-c),
+            (a-c, b), (-a+c, b), (-a, b-c), (-a, -b+c)]
+
+
+def circle(n, phase=0):
+    return [(cos(2*pi*i/n+phase), sin(2*pi*i/n+phase)) for i in range(n)]
+
+
+def blender(point):
+    x, y, z = point
+    return x, -z, y
+
+
+class Part:
+    """One rigid mesh per moving part; face corners share a single paint sheet."""
+    def __init__(self, name, pivot=(0, 0, 0)):
+        self.name = name
+        self.pivot = Vector(pivot)
+        self.verts, self.faces, self.uvs = [], [], []
+        self.smooth = []
+
+    def face(self, ids, tile, uv=None):
+        if uv is None:
+            if len(ids) == 4:
+                uv = [(1, 1), (1, 0), (0, 0), (0, 1)]
+            else:
+                uv = [(.5 + .5*x, .5 + .5*y) for x, y in circle(len(ids))]
+        tx, ty = TILES[tile]
+        self.faces.append(ids)
+        self.uvs.extend([((tx+.068+u*.864)/8, 1-(ty+.068+v*.864)/8) for u, v in uv])
+
+    def sweep(self, layers, tile, top=None, side=None):
+        n = len(layers[0])
+        start = len(self.verts)
+        self.face(tuple(range(start, start+n)), tile)
+        for j, layer in enumerate(layers):
+            assert len(layer) == n
+            index = len(self.verts)
+            self.verts.extend(layer)
+            if j:
+                for i in range(n):
+                    a, b = index+i, index+(i+1) % n
+                    color = side.get((j-1, i), tile) if side else tile
+                    self.face((a-n, a, b, b-n), color)
+        uv = None
+        if top:
+            # Project cap graphics across the entire polygon, including bevels.
+            xs, zs = zip(*[(v[0], v[2]) for v in layers[-1]])
+            w, d = max(xs)-min(xs), max(zs)-min(zs)
+            if min(w, d) > .0001:
+                uv = [((max(xs)-x)/w, (max(zs)-z)/d) for x, z in zip(xs, zs)][::-1]
+        self.face(tuple(reversed(range(index, index+n))), top or tile, uv)
+
+    def hull(self, layers, tile, top=None, side=None, rot=IDENTITY, origin=(0, 0, 0)):
+        rings = []
+        for y, w, d, cut, x, z in layers:
+            rings.append([Vector(origin)+rot @ Vector((x+u, y, z+v))
+                          for u, v in octagon(w, d, cut)])
+        self.sweep(rings, tile, top, side)
+
+    def block(self, p, size, tile, cut=0, rot=IDENTITY, top=None, front=None):
+        w, h, d = size
+        layers = [(y, w, d, cut, 0, 0) for y in (-h/2, h/2)]
+        self.hull(layers, tile, top, {(0, 0): front} if front else None, rot, p)
+
+    def bar(self, a, b, width, depth, tile, cut=0):
+        self.block((Vector(a)+Vector(b))/2, (width, (Vector(a)-Vector(b)).length, depth),
+                   tile, cut, align(a, b))
+
+    def pipe(self, a, b, r, tile, tip=None, cap=None, n=10, phase=0):
+        rot = align(a, b)
+        rim = circle(n, phase)
+        self.sweep([[Vector(p)+rot @ Vector((x*radius, 0, z*radius)) for x, z in rim]
+                    for p, radius in ((a, r), (b, tip or r))], tile, cap)
+
+    def bulb(self, p, radii, tile, n=9, rows=5, rot=IDENTITY, rough=None):
+        x, y, z = radii
+        rings = []
+        for j in range(rows):
+            angle = pi*((j+.17)/(rows-.66)-.5)
+            ring = []
+            for a, b in circle(n, .18*(j % 2)):
+                k = rough() if rough else 1.0
+                v = Vector((x*a*cos(angle), y*sin(angle), z*b*cos(angle)))
+                ring.append(Vector(p) + rot @ (v*k))
+            rings.append(ring)
+        start = len(self.faces)
+        self.sweep(rings, tile)
+        self.smooth.extend(range(start+1,len(self.faces)-1))
+
+    def cloth(self, rows, tile, count=14):
+        """Continuous UVs around a succession of elliptical garment sections."""
+        base = len(self.verts)
+        for i,(x,y,z,w,d) in enumerate(rows):
+            for a,b in circle(count,pi/2):
+                self.verts.append((x+a*w,y,z+b*d))
+            if not i:
+                self.face(tuple(range(base,base+count)),tile)
+                continue
+            for j in range(count):
+                a = base+i*count+j
+                b = base+i*count+(j+1)%count
+                top = 1-i/(len(rows)-1)
+                bot = 1-(i-1)/(len(rows)-1)
+                self.smooth.append(len(self.faces))
+                self.face((a-count,a,b,b-count),tile,
+                          [(j/count,bot),(j/count,top),((j+1)/count,top),((j+1)/count,bot)])
+        self.face(tuple(range(len(self.verts)-1,len(self.verts)-count-1,-1)),tile)
+
+    def frond(self, p, tip, side, tile):
+        """A two-sided bent branch card, with its stem at the bottom of the swatch."""
+        a, b, v = Vector(p), Vector(tip), Vector(side)
+        for sign in (-1,1):
+            k = len(self.verts)
+            self.verts.extend((a-v,a+v,b+v,b-v))
+            self.face((k,k+1,k+2,k+3)[::sign],tile,[(0,1),(1,1),(1,0),(0,0)][::sign])
+
+    def object(self, material, collection):
+        data = bpy.data.meshes.new(self.name)
+        data.from_pydata([blender(Vector(v)-self.pivot) for v in self.verts], [], self.faces)
+        assert not data.validate(verbose=False), f"Invalid geometry in {self.name}"
+        for i in self.smooth:
+            data.polygons[i].use_smooth = True
+        uv = data.uv_layers.new(name="Paint")
+        for item, xy in zip(uv.data, self.uvs):
+            item.uv = xy
+        data.materials.append(material)
+        data.update()
+        obj = bpy.data.objects.new(self.name, data)
+        obj.location = blender(self.pivot)
+        collection.objects.link(obj)
+        return obj
+
+
+class Model(Part):
+    def __init__(self, name):
+        super().__init__(name)
+        self.parts = [self]
+
+    def joint(self, name, pivot):
+        part = Part(f"{self.name}_{name}", pivot)
+        self.parts.append(part)
+        return part
+
+    def export(self, material):
+        group = bpy.data.collections.new(self.name)
+        bpy.context.scene.collection.children.link(group)
+        bpy.ops.object.select_all(action="DESELECT")
+        for part in self.parts:
+            obj = part.object(material,group)
+            obj.select_set(True)
+            if self.name in {"Warden","Hauler","Mole","Kestrel","Command","Depot","Clinic","Kite","Stores"}:
+                radius = obj.modifiers.new("Machined edges","BEVEL")
+                radius.width = .009 if "Wheel" not in part.name else .004
+                radius.segments = 2
+                radius.limit_method = "ANGLE"
+                radius.angle_limit = radians(57)
+                radius.use_clamp_overlap = True
+                radius.harden_normals = True
+                normals = obj.modifiers.new("Weighted highlights","WEIGHTED_NORMAL")
+                normals.keep_sharp = True
+        bpy.context.view_layer.update()
+        bpy.ops.export_scene.fbx(
+            filepath=str(MODELS / f"{self.name}.fbx"), use_selection=True,
+            apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y",
+            object_types={"MESH"}, use_triangles=True, bake_anim=False,
+            bake_space_transform=True, path_mode="RELATIVE", add_leaf_bones=False)
+        return group
