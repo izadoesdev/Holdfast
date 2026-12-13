@@ -54,7 +54,7 @@ namespace Siltline
         // looks only at the ground round it, never at every tuft on the map.
         const int GrowthCell = 16, GrowthColumns = Width/GrowthCell;
         readonly List<Vale.Prop>[] growth = new List<Vale.Prop>[GrowthColumns*(Height/GrowthCell)];
-        internal readonly List<(Vale.Prop prop,int tick,int side)> Cleared = new List<(Vale.Prop,int,int)>();
+        internal readonly List<(Vale.Prop prop,int tick,int side,Vector2 direction)> Cleared = new();
         internal static bool Tree(string model) => model.StartsWith("Fir",StringComparison.Ordinal) ||
             model.StartsWith("Aspen",StringComparison.Ordinal);
         readonly bool[,] cover = new bool[Width*2,Height*2];
@@ -188,6 +188,7 @@ namespace Siltline
             if (job.Building!=null) return;
             float edge=job.Line ? job.Plan.Width*.5f : 0;
             float range=(job.Line ? job.Length+edge : job.Plan.Radius)+4;
+            var focus=job.Focus;
             felled.Clear();
             int x0=Mathf.Max(0,(int)((job.Start.x-range)/GrowthCell)), x1=Mathf.Min(GrowthColumns-1,(int)((job.Start.x+range)/GrowthCell));
             int z0=Mathf.Max(0,(int)((job.Start.y-range)/GrowthCell)), z1=Mathf.Min(growth.Length/GrowthColumns-1,(int)((job.Start.y+range)/GrowthCell));
@@ -212,7 +213,14 @@ namespace Siltline
                     else if (job.Away(prop.Point)>edge+padding) continue;
                     MarkGrowth(prop,true);
                     if (Tree(prop.model)) felled.Add(prop);
-                    Cleared.Add((prop,tick,job.Side));
+                    var push=prop.Point-focus;
+                    if (push.sqrMagnitude<.001f) push=Vector2.right;
+                    if (prop.model=="SplitRail")
+                    {
+                        var normal=(Quaternion.Euler(0,prop.yaw,0)*Vector3.forward).Ground();
+                        push=Vector2.Dot(normal,push)<0 ? -normal : normal;
+                    }
+                    Cleared.Add((prop,tick,job.Side,push.normalized));
                     list[i]=list[list.Count-1];
                     list.RemoveAt(list.Count-1);
                 }

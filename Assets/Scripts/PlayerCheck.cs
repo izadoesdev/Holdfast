@@ -230,6 +230,8 @@ namespace Siltline
                 yield return Flank(field,lens,target);
             else if (Flag("-check-soak"))
                 yield return Soak(field,lens,target);
+            else if (Flag("-check-destruction"))
+                yield return Destruction(field,lens);
             else if (Flag("-check-load"))
                 yield return Load(field,lens,target);
             else if (Flag("-check-closeup"))
@@ -437,6 +439,13 @@ namespace Siltline
                 if (!Battlefield.Inside(at) || !kinds.Add(prop.model+" "+prop.variety)) continue;
                 yield return Leg("see "+(prop.model+" "+prop.variety).Trim(),40,() => { rig.Center(at); rig.Inspect(at,false); });
             }
+            var house=game.Structures.First(b=>b.Model=="Farm" && !b.Collapsed);
+            yield return Leg("broken roof",45,() => {
+                rig.Center(house.Center);
+                rig.Inspect(house.Center,false);
+                house.Integrity=.34f;
+            });
+            yield return Leg("collapse",90,() => house.Integrity=0);
             yield return Leg("home again",90,() => rig.Frame(home));
 
             // Mid-game: a forward base, barracks, motor pool and helipad, seven
@@ -1146,6 +1155,70 @@ namespace Siltline
         // The heaviest moment the checks know (Skirmish.StageWorst) at 4x, the
         // camera moving between the fight at the bridge, the digging and the
         // whole district. Logs what every simulation and view system cost.
+        // Fixed 60 Hz capture at 4x. Apply scripted impacts to the ordinary
+        // siege path; no dependency on opposing orders or frame wall time.
+        static IEnumerator Destruction(FieldGame field,Camera lens)
+        {
+            var game=field.Game;
+            QualitySettings.vSyncCount=0;
+            Application.targetFrameRate=-1;
+            field.Rig.Overview();
+            for (int i=0;i<120;i++) yield return null;
+            var targets=game.Structures.Where(b=>Structure.Enterable(b.Model) && b.Integrity==1)
+                .OrderBy(b=>(b.Center-field.Rig.Focus).sqrMagnitude).Take(10).ToArray();
+            if (targets.Length!=10) throw new Exception("Need ten intact buildings");
+            if (!field.Fast) field.Act(Action.Speed);
+            int frames=Flag("-destruction-soak") ? 9000 : 450;
+            var samples=new (double wall,double view,double effects,double mesh,long bytes,int sprites,int parts)[frames];
+            int start=game.Ticks,next=0;
+            Timings.On=true;
+            Timings.Reset();
+            for (int f=0;f<frames;f++)
+            {
+                // Last impact at frame 240 leaves 280 ticks for the 250-tick collapse.
+                if (next<targets.Length && f==next*25+15)
+                {
+                    var b=targets[next++];
+                    var p=lens.WorldToViewportPoint(b.Center.World(game.Map.Natural(b.Center)));
+                    if (p.z<=0 || p.x<0 || p.x>1 || p.y<0 || p.y>1) throw new Exception("Offscreen collapse");
+                    b.BreakOrigin=b.Corner(b.Id%4);
+                    b.PendingDamage=1;
+                }
+                long allocated=GC.GetAllocatedBytesForCurrentThread();
+                double at=Time.realtimeSinceStartupAsDouble;
+                yield return null;
+                samples[f]=((Time.realtimeSinceStartupAsDouble-at)*1000,0,0,0,
+                    GC.GetAllocatedBytesForCurrentThread()-allocated,field.View.EffectSprites,field.View.FractureMeshes);
+                // FieldGame closes the previous frame's timings at the start of Update.
+                if (f>0) Record(f-1);
+            }
+            int elapsed=game.Ticks-start;
+            yield return null;
+            Record(frames-1);
+            void Record(int i)
+            {
+                samples[i].view=Timings.Last(Timings.Part.View);
+                samples[i].effects=Timings.Last(Timings.Part.Effects);
+                samples[i].mesh=Timings.Last(Timings.Part.Fracturing);
+            }
+            var path=Path.GetFullPath(Path.Combine(Application.dataPath,"../../Destruction.csv"));
+            using (var output=new StreamWriter(path))
+            {
+                output.WriteLine("frame,wall_ms,view_ms,effects_ms,mesh_ms,allocated_bytes,sprites,mesh_copies");
+                for (int i=0;i<frames;i++)
+                {
+                    var s=samples[i];
+                    output.WriteLine(FormattableString.Invariant($"{i},{s.wall:F4},{s.view:F4},{s.effects:F4},{s.mesh:F4},{s.bytes},{s.sprites},{s.parts}"));
+                }
+            }
+            int slow=samples.Skip(60).Count(s=>s.wall>25);
+            double view=samples.Max(s=>s.view);
+            Debug.Log($"DESTRUCTION frames={frames} ticks={elapsed} collapsed={targets.Count(b=>b.Collapsed)} view={view:F3} effects={samples.Max(s=>s.effects):F3} mesh={samples.Max(s=>s.mesh):F3} wall={samples.Skip(60).Max(s=>s.wall):F3} slow={slow} bytes={samples.Sum(s=>s.bytes)} sprites={samples.Max(s=>s.sprites)} copies={samples.Max(s=>s.parts)} final={samples.Last().parts}");
+            Debug.Log("DESTRUCTION view "+Timings.Report(Timings.FirstView,Timings.Part.Counters));
+            if (targets.Any(b=>!b.Collapsed) || Math.Abs(elapsed-frames*4/3)>2 ||
+                view>=4 || slow!=0) throw new Exception("Destruction budget or progression failed");
+        }
+
         static IEnumerator Load(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;

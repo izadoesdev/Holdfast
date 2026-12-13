@@ -113,6 +113,8 @@ namespace Siltline
             public bool Grass, Tree, Brush, Floating;
             public Matrix4x4[] Visible;
             public int Count;
+            public int Falling;
+            public Bounds FallBounds;
             public Bounds Bounds;
         }
 
@@ -574,8 +576,14 @@ namespace Siltline
             trenches.Add(a,b);
         }
 
-        void RemoveScenery(Vale.Prop prop)
+        // Short-lived poses only: clearing, canopy and pathing all belong to
+        // Battlefield. Never put the animated prop back in the patch cache.
+        readonly List<(Kind kind,Matrix4x4 pose,Vector3 dir,int tick,float duration,float angle)> falls=new(64);
+
+        void RemoveScenery(int index,float tick)
         {
+            var item=field.Cleared[index];
+            var prop=item.prop;
             var at=prop.Point;
             if (!plants.TryGetValue(Chunk(at),out var batches)) return;
             var kind=kinds[Species(prop)];
@@ -586,6 +594,16 @@ namespace Siltline
                 {
                     var pose=batch.Poses[i];
                     if (pose.m03!=at.x || pose.m23!=at.y) continue;
+                    if (item.side>=0 && tick-item.tick<42 && falls.Count<64 &&
+                        (kind.Tree || kind.Brush || kind.Grass || prop.model=="SplitRail"))
+                    {
+                        float reach=Mathf.Max(.5f,kind.Mesh.bounds.size.y*pose.m11);
+                        float slope=field.Natural(at+item.direction*reach)-pose.m13;
+                        float duration=kind.Tree ? Mathf.Clamp(.38f*Mathf.Sqrt(reach),.8f,1.6f) :
+                            prop.model=="SplitRail" ? .32f : .2f;
+                        falls.Add((kind,pose,item.direction.World(0),item.tick,duration,
+                            90-Mathf.Atan2(slope,reach)*Mathf.Rad2Deg));
+                    }
                     batch.Poses.RemoveAt(i);
                     plantMask=-1;
                     break;
@@ -634,7 +652,44 @@ namespace Siltline
             water.SetVector(ripple,new Vector4(x,z,dir.x,dir.z));
         }
 
-        public void Render(Camera camera,float inset,float phase)
+        void CollectFalls(float size,float tick)
+        {
+            for (int i=falls.Count-1;i>=0;i--)
+            {
+                var f=falls[i];
+                float age=(tick-f.tick)*Skirmish.Step;
+                float sink=Mathf.InverseLerp(f.duration+.15f,f.duration+.5f,age);
+                if (sink>=1)
+                {
+                    falls[i]=falls[^1];
+                    falls.RemoveAt(falls.Count-1);
+                    continue;
+                }
+                if (size>52 || (f.kind.Grass && size>27) || (f.kind.Brush && size>40)) continue;
+                float t=Mathf.Clamp01(age/f.duration);
+                float bounce=Mathf.Clamp01((age-f.duration)/.3f);
+                float angle=f.angle*t*(.24f+.76f*t)-4*Mathf.Sin(bounce*Mathf.PI);
+                var pose=f.pose;
+                Vector3 root=pose.GetColumn(3);
+                pose.SetColumn(3,new Vector4(0,0,0,1));
+                pose=Matrix4x4.Rotate(Quaternion.AngleAxis(angle,Vector3.Cross(Vector3.up,f.dir)))*pose;
+                pose.m03=root.x;
+                pose.m13=root.y;
+                pose.m23=root.z;
+                // Flatten into the cleared site before the new work takes its place.
+                pose.m10*=1-sink; pose.m11*=1-sink; pose.m12*=1-sink;
+                pose.m13-=sink*.2f;
+                var kind=f.kind;
+                var bounds=new Bounds(root,Vector3.one*40);
+                if (!GeometryUtility.TestPlanesAABB(planes,bounds)) continue;
+                if (kind.Falling==0) kind.FallBounds=bounds;
+                else kind.FallBounds.Encapsulate(bounds);
+                // Each transient replaces a removed pose, so the original capacity suffices.
+                kind.Visible[kind.Count+kind.Falling++]=pose;
+            }
+        }
+
+        public void Render(Camera camera,float inset,float phase,float tick)
         {
             if (sunlight) sunlight.lightCookieOffset=phase*cloudVelocity;
             // Reflected cloud layer follows the same wind and pause clock as the sun cookie.
@@ -655,7 +710,7 @@ namespace Siltline
             }
             long rebuilt=Timings.Now;
             while (renderedClearings<field.Cleared.Count)
-                RemoveScenery(field.Cleared[renderedClearings++].prop);
+                RemoveScenery(renderedClearings++,tick);
             while (renderedCuts < field.Cuts.Count)
             {
                 var (a,b) = field.Cuts[renderedCuts];
@@ -682,6 +737,7 @@ namespace Siltline
                 patch.InFrame=visible;
             }
             if (rebuild || size<cutaway) Collect(camera,size,rebuild,(1-inset)*.5f,size<cutaway);
+            if (falls.Count!=0) CollectFalls(size,tick);
             var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };
             // Terrain chunks include a generous tree-shadow margin. At close
             // zoom most ground cover in those chunks is outside the lens.
@@ -690,21 +746,29 @@ namespace Siltline
             float grassHeight=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(21,27,size));
             foreach (var kind in kinds.Values)
             {
-                if (kind.Count == 0) continue;
+                int total=kind.Count+kind.Falling;
+                if (total==0) continue;
                 settings.material = kind.Material;
-                settings.worldBounds = kind.Bounds;
+                var bounds=kind.Bounds;
+                if (kind.Falling>0)
+                {
+                    if (kind.Count==0) bounds=kind.FallBounds;
+                    else bounds.Encapsulate(kind.FallBounds);
+                    kind.Falling=0;
+                }
+                settings.worldBounds = bounds;
                 settings.shadowCastingMode = kind.Grass || size > 38 ? ShadowCastingMode.Off : ShadowCastingMode.On;
                 var mesh = kind.Far && size >= FarPlants ? kind.Far : kind.Mesh;
                 if (!kind.Tree && !kind.Grass && !kind.Brush && !kind.Floating)
                 {
-                    Graphics.RenderMeshInstanced(settings, mesh, 0, kind.Visible, kind.Count);
+                    Graphics.RenderMeshInstanced(settings, mesh, 0, kind.Visible, total);
                     continue;
                 }
                 // Shear the vertical axis only. Roots stay planted and cached
                 // transforms never accumulate drift. Gusts travel down-valley.
                 float flex=kind.Grass ? .32f : kind.Brush ? .085f : .017f;
                 int count=0;
-                for (int i=0;i<kind.Count;i++)
+                for (int i=0;i<total;i++)
                 {
                     var pose=kind.Visible[i];
                     if (kind.Grass)

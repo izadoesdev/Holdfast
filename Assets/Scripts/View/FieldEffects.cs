@@ -14,7 +14,9 @@ namespace Siltline
         readonly Material dust, smoke;
         readonly List<Vector3> sparks = new List<Vector3>(256);
         readonly List<Color> sparkTint = new List<Color>(256);
-        readonly List<Vector3> vents = new List<Vector3>();
+        readonly List<(Vector3 origin,bool ruin,Structure house)> vents = new();
+        readonly List<(Vector3 origin,int tick,float radius)> collapses=new(16);
+        internal int Sprites => (vertices.Count+sparks.Count)/4;
         readonly List<Vector3> vertices = new List<Vector3>(512);
         readonly List<Vector2> tex = new List<Vector2>(512);
         readonly List<Color> shades = new List<Color>(512);
@@ -52,12 +54,14 @@ namespace Siltline
             tracks.bounds = new Bounds(new Vector3(Battlefield.Width*.5f,0,Battlefield.Height*.5f),
                 new Vector3(Battlefield.Width+15,45,Battlefield.Height+14));
             var home = map.Layout.home;
-            vents.Add(home.World(map.Natural(home)) + Quaternion.Euler(0,-17,0)*new Vector3(2.48f,5.24f,2.83f));
+            vents.Add((home.World(map.Natural(home)) + Quaternion.Euler(0,-17,0)*new Vector3(2.48f,5.24f,2.83f),false,null));
             foreach (var prop in map.Layout.props)
+                if (prop.model=="Ruin") vents.Add((prop.Point.World(map.Natural(prop.Point)+.24f),true,null));
+            foreach (var house in map.Structures)
             {
-                if (prop.model=="Ruin") vents.Add(prop.Point.World(map.Natural(prop.Point)+.24f));
-                if (prop.model=="Farm" || prop.model=="Mill")
-                    vents.Add(prop.Point.World(map.Natural(prop.Point))+Quaternion.Euler(0,prop.yaw,0)*new Vector3(-1.84f,8.37f,1));
+                if (house.Model!="Farm" && house.Model!="Mill") continue;
+                var roof=house.Center.World(map.Natural(house.Center))+Quaternion.Euler(0,house.Yaw,0)*new Vector3(-1.84f,8.37f,1);
+                vents.Add((roof,false,house));
             }
         }
 
@@ -94,7 +98,7 @@ namespace Siltline
             }
         }
 
-        public void Render(Camera camera,float time,Skirmish game,float fraction)
+        public void Render(Camera camera,float time,Skirmish game,float fraction,HashSet<int> openRoofs)
         {
             if (pending>0 && time-last > .081f)
             {
@@ -112,9 +116,22 @@ namespace Siltline
             var right = view.right;
             var up = view.up;
             int index=0;
-            foreach (var origin in vents)
+            foreach (var vent in vents)
             {
                 ++index;
+                var origin=vent.origin;
+                var house=vent.house;
+                bool chimney=!vent.ruin;
+                if (house!=null)
+                {
+                    if (house.Collapsed)
+                    {
+                        chimney=false;
+                        origin=house.Center.World(map.Natural(house.Center)+.24f);
+                    }
+                    else if (house.Stage>=3 || openRoofs.Contains(house.Id)) continue;
+                    else if (house.Damaged) origin.y-=1.2f;
+                }
                 var v = camera.WorldToViewportPoint(origin);
                 if (v.x < -.49f || v.x > 1.4f || v.y < -.63f || v.y > 1.1f) continue;
                 if (vertices.Count==0)
@@ -127,7 +144,6 @@ namespace Siltline
                         puffUp[i]=up*cos-right*sin;
                     }
                 }
-                bool chimney = origin.y > 3.1f;
                 var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
                 float opacity=color.a;
                 float wind=.72f+.55f*Landscape.Gust(time,origin.x,origin.z);
@@ -146,13 +162,14 @@ namespace Siltline
             bool firing=game.Shots.Count!=0 || game.Grenades.Count!=0;
             bool clearing=map.Cleared.Count>0 && game.Ticks-map.Cleared[^1].tick<42;
             float wildlife=1-Mathf.InverseLerp(14,32,camera.orthographicSize);
-            if (firing || sparks.Count!=0 || fleet.Count!=0 || clearing || wildlife>0)
+            if (firing || sparks.Count!=0 || fleet.Count!=0 || clearing || wildlife>0 || collapses.Count!=0)
             {
                 sparks.Clear(); sparkTint.Clear();
                 if (wildlife>0) BirdFlight(camera,time,wildlife);
                 if (camera.orthographicSize<20) Washing(camera,time);
                 if (camera.orthographicSize<14) Seeds(camera,time,right,up);
                 if (clearing) Clearing(camera,game.Ticks+fraction,time,right,up);
+                if (collapses.Count!=0) Rubble(camera,game.Ticks+fraction,right,up);
                 if (fleet.Count!=0) Fleet(camera,time,right,up);
                 if (firing) Gunfire(camera,game,game.Ticks+fraction,view.forward,right,up);
                 if (fire.vertexCount!=0 || sparks.Count!=0) Upload(fire,sparks,sparkTint,false);
@@ -316,6 +333,39 @@ namespace Siltline
         }
 
         // Keep clearing chips and drifting soil on the existing effect meshes.
+        internal void Collapse(Structure house,int tick)
+        {
+            if (collapses.Count==16) collapses.RemoveAt(0);
+            collapses.Add((house.Center.World(map.Natural(house.Center)+.24f),tick,house.Radius));
+        }
+
+        // The permanent ruin belongs to FieldView. Only its short dust front
+        // and fragments live here, using the existing weather and mark meshes.
+        void Rubble(Camera camera,float tick,Vector3 right,Vector3 up)
+        {
+            for (int i=collapses.Count-1;i>=0;i--)
+            {
+                var c=collapses[i];
+                float t=(tick-c.tick)*Skirmish.Step/2.4f;
+                if (t>=1) { collapses.RemoveAt(i); continue; }
+                var v=camera.WorldToViewportPoint(c.origin);
+                if (v.x<-.3f || v.x>1.3f || v.y<-.3f || v.y>1.3f) continue;
+                for (int j=0;j<10;j++)
+                {
+                    float a=j*2.4f+c.origin.x;
+                    var dir=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
+                    var drift=dir*(c.radius*(.35f+t)) + Vector3.up*(.3f+t*(1+j%3));
+                    float size=c.radius*(.34f+.62f*t);
+                    Puff(c.origin+drift,right*size,up*(size*.8f),new Color(.55f,.44f,.32f,.6f*(1-t)));
+                    float u=t*2.8f;
+                    if (u>=1 || camera.orthographicSize>52) continue;
+                    var p=c.origin+dir*c.radius*(.6f+u)+Vector3.up*(u*(1-u)*(4+j%4));
+                    var tint=new Color(.26f,.19f,.13f,1-u);
+                    Quad(p-right*.18f,p+up*.13f,p+right*.12f,p-up*.09f,tint,tint);
+                }
+            }
+        }
+
         // No particle objects, and no cues for unseen opposing work orders.
         void Clearing(Camera camera,float tick,float phase,Vector3 right,Vector3 up)
         {
@@ -333,7 +383,7 @@ namespace Siltline
                 --budget;
                 float wind=Landscape.Gust(phase,at.x,at.y);
                 float radius=.37f+1.42f*t;
-                var drift=new Vector3(.65f+wind,.93f,.31f)*t;
+                var drift=(new Vector3(.65f+wind,.93f,.31f)+item.direction.World(0))*t;
                 Puff(origin+drift,right*radius,up*(radius*.7f),new Color(.62f,.49f,.32f,.58f*(1-t)));
                 bool leaves=item.prop.model!="SplitRail";
                 for (int j=0;j<10;j++)
@@ -362,7 +412,7 @@ namespace Siltline
             bool resize=mesh.vertexCount!=count;
             if (resize) mesh.Clear();
             if (count==0) return;
-            mesh.SetVertices(points);
+            mesh.SetVertices(points,0,count,MeshUpdateFlags.DontRecalculateBounds);
             mesh.SetColors(colors);
             if (!resize)
             {

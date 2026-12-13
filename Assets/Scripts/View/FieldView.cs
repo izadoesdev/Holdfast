@@ -18,6 +18,16 @@ namespace Siltline
         readonly Skirmish game;
         readonly Landscape land;
         readonly FieldEffects effects;
+        internal int EffectSprites => effects.Sprites;
+        internal int FractureMeshes
+        {
+            get
+            {
+                int count=0;
+                foreach (var b in buildings) count+=b.Broken.Count;
+                return count;
+            }
+        }
         readonly FieldPosePass posePass;
         readonly List<Figure> grounded = new List<Figure>(32);
         readonly List<Figure> gesturing = new List<Figure>(32);
@@ -150,9 +160,11 @@ namespace Siltline
 
             // Bend the existing timber and roof meshes from the first break
             // outwards. Always deform from original vertices, never shared FBXs.
-            public void Settle()
+            public void Settle(bool detailed)
             {
-                int level=Mathf.FloorToInt((1-Data.Integrity)*32);
+                // At map scale the authored damaged shell and rubble are enough.
+                // Recreate the current bend directly if the camera comes back in.
+                int level=detailed ? Mathf.FloorToInt((1-Data.Integrity)*32) : 0;
                 if (level==Fracture || !Structure.Enterable(Data.Model)) return;
                 Fracture=level;
                 if (level==0 || Data.Collapsed) { Clear(); return; }
@@ -485,7 +497,7 @@ namespace Siltline
             {
                 var s = b.Data;
                 t = Timings.Now;
-                b.Settle();
+                b.Settle(near);
                 Timings.Lap(Timings.Part.Fracturing,t);
                 int state = s.Collapsed ? 99 : s.Stage*10 + s.Fortification;
                 bool changed=state!=b.Shown || near!=b.Near;
@@ -502,6 +514,7 @@ namespace Siltline
                     Toggle(b.Glass,!s.Collapsed && !broken && s.Fortification == 0);
                     if (s.Collapsed && !b.Ruin)
                     {
+                        effects.Collapse(s,game.Ticks);
                         b.Ruin = Place("Ruin",s.Center,1,s.Yaw);
                         if (!Structure.Enterable(s.Model)) b.Ruin.localScale = new Vector3(1,.5f,1)*Mathf.Clamp(s.Radius/3.2f,.4f,1);
                     }
@@ -627,7 +640,7 @@ namespace Siltline
             groundBlend=Mathf.Clamp01((PersonSize-camera.orthographicSize)/7);
             long t=Timings.Now;
             Levels(camera);
-            land.Render(camera,inset,phase);
+            land.Render(camera,inset,phase,game.Ticks+fraction);
             t=Timings.Lap(Timings.Part.Ground,t);
             Buildings(camera,Time.deltaTime,open);
             SyncGroups();
@@ -685,7 +698,7 @@ namespace Siltline
             t=Timings.Lap(Timings.Part.Figures,t);
             Contacts(camera,fraction,phase,dt);
             t=Timings.Lap(Timings.Part.Contacts,t);
-            effects.Render(camera,phase,game,fraction);
+            effects.Render(camera,phase,game,fraction,open);
             Timings.Lap(Timings.Part.Effects,t);
         }
 

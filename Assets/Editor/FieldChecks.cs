@@ -1029,6 +1029,15 @@ namespace Siltline.Editor
             other.BlockSite(at,1);
             var building=new Assignment { Type=Works.Barracks,Start=at,Yaw=37 };
             other.ClearGrowth(building,1);
+            int cleared=other.Cleared.Count;
+            other.ClearGrowth(building,1);
+            Require(other.Cleared.Count==cleared,"same growth cleared twice in one tick");
+            foreach (var e in other.Cleared)
+            {
+                Require(Mathf.Abs(e.direction.sqrMagnitude-1)<.001f,"invalid scenery fall direction");
+                if (e.prop.model=="SplitRail" && e.prop.Point==at)
+                    Require(Mathf.Abs(e.direction.x)<.001f,"rail fell along its length");
+            }
             Require(!other.Routes.Buildable(at) && !other.Routes.Free(at,Travel.Wheel),"clearing erased permanent obstacles");
         }
 
