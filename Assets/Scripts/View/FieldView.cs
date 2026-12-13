@@ -28,6 +28,10 @@ namespace Siltline
                 return count;
             }
         }
+        // How hard this frame's blasts should jolt the view, 0 to 1.
+        public float Jolt => effects.Jolt;
+        // Wrecks burning now, for the crackle of their fires.
+        public IReadOnlyList<Vector3> Burning => effects.Burning;
         FieldPosePass posePass;
         readonly List<Figure> grounded = new List<Figure>(32);
         readonly List<Figure> gesturing = new List<Figure>(32);

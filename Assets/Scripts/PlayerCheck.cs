@@ -48,6 +48,11 @@ namespace Siltline
                 Require(field.Menu==Panel.Main ? null : "Setup did not return to the main menu");
             }
             else Require(field.Menu==Panel.Field ? null : "Scenario blocked by menu");
+            // -combat-volume and -effects-volume set the players' two sliders,
+            // to measure the mix with one part of it muted.
+            var number=System.Globalization.CultureInfo.InvariantCulture;
+            if (float.TryParse(Value("-combat-volume"),System.Globalization.NumberStyles.Float,number,out float combat)) FieldAudio.CombatVolume=combat;
+            if (float.TryParse(Value("-effects-volume"),System.Globalization.NumberStyles.Float,number,out float effects)) FieldAudio.EffectsVolume=effects;
             if (Flag("-siltline-bench"))
             {
                 // Real window and swap chain, so the GPU and render thread count.
@@ -120,6 +125,8 @@ namespace Siltline
                             Require(pref.Selected==choice?null:"Choice failed: "+pref.Name);
                             if (pref==prefs.Combat)
                                 Require(Mathf.Approximately(FieldAudio.CombatVolume,pref.Factor)?null:"Combat volume not applied");
+                            if (pref==prefs.Effects)
+                                Require(Mathf.Approximately(FieldAudio.EffectsVolume,pref.Factor)?null:"Effects volume not applied");
                             if (pref==prefs.Rival)
                                 Require((int)field.Setup.Rival==pref.Value?null:"Rival setting not reflected in setup");
                         }
@@ -367,6 +374,10 @@ namespace Siltline
                 yield return Enemy(field,lens,target);
             else if (Flag("-check-flank"))
                 yield return Flank(field,lens,target);
+            else if (Flag("-check-convoy"))
+                yield return Convoy(field,lens,target);
+            else if (Flag("-check-depot"))
+                yield return Depot(field,lens,target);
             else if (Flag("-check-soak"))
                 yield return Soak(field,lens,target);
             else if (Flag("-check-destruction"))
@@ -1506,10 +1517,18 @@ namespace Siltline
                 AudioRenderer.Render(buffer);
                 sound.AddRange(buffer);
             }
+            // The field's own work each frame (figures, effects, labels), against its 4 ms budget.
+            var view=new System.Collections.Generic.List<double>(6000);
+            int slowest=0;
+            float heat=0, hottest=0;
             for (;frames<60*100 && game.Winner==0 && (plan.Flanking || frames<60*20);++frames)
             {
                 yield return null;
                 Hear();
+                if (view.Count==0 || field.FieldMs>view[slowest]) slowest=view.Count;
+                view.Add(field.FieldMs);
+                heat+=field.Sounds.Intensity;
+                hottest=Mathf.Max(hottest,field.Sounds.Intensity);
                 foreach (var shot in game.Shots)
                     if (shot.Tick>counted) { ++shots; if (!shot.Seen) ++unseen; }
                 counted=game.Ticks;
@@ -1532,6 +1551,14 @@ namespace Siltline
             if (recording) Wave(wav,sound,AudioSettings.outputSampleRate,channels);
             float peak=0;
             foreach (float v in sound) peak=Mathf.Max(peak,Mathf.Abs(v));
+            if (view.Count>0)
+            {
+                Debug.Log($"FLANK fight intensity at the view: mean {heat/view.Count:F2}, peak {hottest:F2}");
+                double first=view[0];
+                view.Sort();
+                Debug.Log($"FLANK view work p50 {view[view.Count/2]:F2} ms, p99 {view[view.Count*99/100]:F2} ms, worst {view[view.Count-1]:F2} ms "+
+                    $"at frame {slowest} of {view.Count} (first frame {first:F2} ms, next worst {view[view.Count-2]:F2} ms)");
+            }
             Debug.Log($"FLANK recorded {frames/60f:F0} s ({(game.Ticks-startTick)*Skirmish.Step:F0} s of battle), {shots} shots ({unseen} from out of sight), "+
                 $"audio {(recording ? $"{sound.Count/channels/(float)AudioSettings.outputSampleRate:F1} s, {channels} ch, peak {peak:F2}" : "unavailable")}, {saved} frames");
         }
@@ -1671,9 +1698,35 @@ namespace Siltline
             field.Rig.Inspect(center-axis*1.3f,false);
             bool exchange=false,flight=false,dive=false,blast=false,smoke=false,rescue=false;
             Section flank=null;
+            // -clip: the exchange as a 12 s film at 30 frames a second, picture
+            // and sound (Clip000.jpg... and Clip.wav next to the app).
+            const int ClipFrames=360;
+            bool filming=Flag("-clip"), hearing=false;
+            int filmed=0, pace=Time.captureFramerate, channels=AudioSettings.speakerMode==AudioSpeakerMode.Mono ? 1 : 2;
+            var sound=new System.Collections.Generic.List<float>();
             for (int frame=0;frame<1800;frame++)
             {
                 yield return null;
+                if (filming && exchange && filmed<ClipFrames)
+                {
+                    if (filmed==0) { Time.captureFramerate=30; hearing=AudioRenderer.Start(); }
+                    if (hearing)
+                    {
+                        using var buffer=new NativeArray<float>(AudioRenderer.GetSampleCountForCaptureFrame()*channels,Allocator.Temp);
+                        AudioRenderer.Render(buffer);
+                        sound.AddRange(buffer);
+                    }
+                    Save(lens,target,$"Clip{filmed:000}",true);
+                    if (++filmed==ClipFrames)
+                    {
+                        Time.captureFramerate=pace;
+                        if (hearing)
+                        {
+                            AudioRenderer.Stop();
+                            Wave(Path.GetFullPath(Path.Combine(Application.dataPath,"../../Clip.wav")),sound,AudioSettings.outputSampleRate,channels);
+                        }
+                    }
+                }
                 if (!exchange && frame>=55)
                 {
                     bool blue=false,red=false;
@@ -1709,10 +1762,160 @@ namespace Siltline
                         rescue=true;
                         yield return DetailFilm.Observe(field,target,"Rescue",p);
                     }
-                if (rescue) break;
+                if (rescue && (!filming || filmed>=ClipFrames)) break;
             }
             Require(exchange && flight && blast && rescue ? null :
                 $"combat at {center}: exchange={exchange} flight={flight} blast={blast} rescue={rescue}");
+            yield return Armor(field,lens,target,filming);
+        }
+
+        // Our tank and IFV against theirs 44 m apart on open ground, with our
+        // anti-tank team on their flank, at mid zoom: every vehicle weapon has
+        // to fire. Armor.wav, and with -clip a film (Armor000.jpg...).
+        static IEnumerator Armor(FieldGame field,Camera lens,RenderTexture target,bool film)
+        {
+            var game=field.Game;
+            var axis=field.Rig.Right;
+            var across=field.Rig.North;
+            Vector2 mid=default;
+            bool found=false;
+            for (int z=60;z<230 && !found;z+=4)
+            for (int x=30;x<150 && !found;x+=4)
+            {
+                var q=new Vector2(x,z);
+                if ((q-game.Map.Layout.home).sqrMagnitude<55*55) continue;
+                var a=q-axis*22;
+                var b=q+axis*22;
+                if (!game.Map.ClearPlot(a,6) || !game.Map.ClearPlot(b,6) || !game.Map.ClearView(a,2.2f,b,2.2f)) continue;
+                mid=q;
+                found=true;
+            }
+            Require(found ? null : "No open ground for an armour duel");
+            var ours=new[]{ game.StageCheck(1,Role.Tank,mid-axis*22+across*4), game.StageCheck(1,Role.IFV,mid-axis*20-across*6),
+                game.StageCheck(1,Role.AntiArmor,mid+axis*2+across*14) };
+            var theirs=new[]{ game.StageCheck(-1,Role.Tank,mid+axis*22-across*4), game.StageCheck(-1,Role.IFV,mid+axis*20+across*6) };
+            foreach (var s in ours) foreach (var p in s.People) p.Facing=axis;
+            foreach (var s in theirs) foreach (var p in s.People) p.Facing=-axis;
+            game.Tick();
+            foreach (var s in ours) game.Stop(game.Groups[s.Id]);
+            field.Rig.Center(mid,true);
+            int notches=Mathf.RoundToInt(Mathf.Log(46/field.Rig.Span)/Mathf.Log(1.16f));
+            var middle=new Vector2(lens.pixelWidth*(1-field.Rig.Inset)*.5f,lens.pixelHeight*.5f);
+            if (notches!=0) field.Rig.Steer(1/60f,new CameraInput{ Wheel=-notches, Pointer=middle });
+            int counted=game.Ticks, cannon=0, autocannon=0, launcher=0;
+            void Count()
+            {
+                foreach (var shot in game.Shots)
+                {
+                    if (shot.Tick<=counted) continue;
+                    if (shot.Weapon==Weapon.Cannon) ++cannon;
+                    else if (shot.Weapon==Weapon.Autocannon) ++autocannon;
+                    else if (shot.Weapon==Weapon.Launcher) ++launcher;
+                }
+                counted=game.Ticks;
+            }
+            for (int i=0;i<900 && cannon+autocannon==0;i++) { yield return null; Count(); }
+            yield return Recording("Armor",360,film ? 1 : 120,lens,target,Count);
+            Debug.Log($"ARMOR {cannon} cannon, {autocannon} autocannon and {launcher} launcher rounds at {mid}");
+            Require(cannon>0 && autocannon>0 && launcher>0 ? null :
+                $"armour duel at {mid}: cannon {cannon}, autocannon {autocannon}, launcher {launcher}");
+        }
+
+        // Four of our tanks driving in column past the middle of a mid-zoom
+        // view, as a player hears them: Convoy.wav and three stills.
+        static IEnumerator Convoy(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var axis=field.Rig.Right;
+            var center=OpenField(game,axis);
+            var column=new Section[4];
+            for (int i=0;i<4;i++) column[i]=game.StageCheck(1,Role.Tank,center-axis*(48+i*11));
+            // Orders go to units the command post has heard from.
+            for (int i=0;i<60;i++) game.Tick();
+            for (int i=0;i<4;i++)
+            {
+                if (!game.Map.Routes.Nearest(center+axis*(62-i*11),Travel.Wheel,out var goal,12)) goal=center+axis*(62-i*11);
+                Require(game.Move(game.Groups[column[i].Id],goal) ? null : $"convoy order to {goal} refused");
+            }
+            field.Rig.Center(center,true);
+            int notches=Mathf.RoundToInt(Mathf.Log(52/field.Rig.Span)/Mathf.Log(1.16f));
+            var middle=new Vector2(lens.pixelWidth*(1-field.Rig.Inset)*.5f,lens.pixelHeight*.5f);
+            if (notches!=0) field.Rig.Steer(1/60f,new CameraInput{ Wheel=-notches, Pointer=middle });
+            var start=column[0].Position;
+            yield return Recording("Convoy",30*24,240,lens,target);
+            Require(Vector2.Distance(column[0].Position,start)>30 ? null : $"the convoy did not drive past {center}");
+        }
+
+        // A busy base: three trucks shuttling round FOB Alder and an excavator
+        // digging a trench beside them, at the opening view: Depot.wav and stills.
+        static IEnumerator Depot(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var home=game.Map.Layout.home;
+            System.Collections.Generic.List<Vector2> line=null;
+            for (int i=0;i<400 && line==null;i++)
+            {
+                float angle=i*2.39996f, reach=16+i*.2f;
+                var p=home+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
+                var l=new System.Collections.Generic.List<Vector2>{ p, p+new Vector2(12,2) };
+                if (game.CheckPath(Works.Trench,l)==null) line=l;
+            }
+            Require(line==null ? "No ground for a trench at the base" : null);
+            Require(game.Commission(Works.Trench,line[0],line,0,new[]{ game.Groups[1] },false));
+            var trucks=new[]{ game.StageCheck(1,Role.Hauler,home+new Vector2(14,-10)), game.StageCheck(1,Role.Ambulance,home+new Vector2(-12,8)),
+                game.StageCheck(1,Role.Workshop,home+new Vector2(10,12)) };
+            bool Digging()
+            {
+                foreach (var s in game.Teams(1))
+                    if (s.Role==Role.Mole && s.Work!=null && s.Leader.Duty==Duty.Working) return true;
+                return false;
+            }
+            for (int i=0;i<20*120 && !Digging();i++) game.Tick();
+            Require(Digging() ? null : "the excavator never started digging");
+            var stops=new[]{ home+new Vector2(24,-12), home+new Vector2(-18,14), home+new Vector2(14,20), home+new Vector2(-12,-18) };
+            int leg=0, nextLeg=game.Ticks;
+            void Shuttle()
+            {
+                if (game.Ticks<nextLeg) return;
+                for (int i=0;i<trucks.Length;i++) game.Move(game.Groups[trucks[i].Id],stops[(leg+i)%stops.Length]);
+                ++leg;
+                nextLeg=game.Ticks+160;
+            }
+            field.Rig.Frame(Vector2.Lerp(home,line[0],.5f));
+            yield return Recording("Depot",30*24,240,lens,target,Shuttle);
+        }
+
+        // What the speakers play for `frames` frames at 30 a second, written as
+        // name.wav next to the app, and a picture every `every` frames
+        // (name000.jpg...; 1 films it). `each` runs once a frame.
+        static IEnumerator Recording(string name,int frames,int every,Camera lens,RenderTexture target,System.Action each=null)
+        {
+            int channels=AudioSettings.speakerMode==AudioSpeakerMode.Mono ? 1 : 2;
+            var sound=new System.Collections.Generic.List<float>(AudioSettings.outputSampleRate*channels*(frames/30+1));
+            int pace=Time.captureFramerate;
+            Time.captureFramerate=30;
+            bool hearing=AudioRenderer.Start();
+            for (int i=0;i<frames;i++)
+            {
+                yield return null;
+                each?.Invoke();
+                if (hearing)
+                {
+                    using var buffer=new NativeArray<float>(AudioRenderer.GetSampleCountForCaptureFrame()*channels,Allocator.Temp);
+                    AudioRenderer.Render(buffer);
+                    sound.AddRange(buffer);
+                }
+                if (every>0 && i%every==0) Save(lens,target,$"{name}{i/every:000}",true);
+            }
+            Time.captureFramerate=pace;
+            if (hearing)
+            {
+                AudioRenderer.Stop();
+                Wave(Path.GetFullPath(Path.Combine(Application.dataPath,$"../../{name}.wav")),sound,AudioSettings.outputSampleRate,channels);
+            }
+            float peak=0;
+            foreach (float v in sound) peak=Mathf.Max(peak,Mathf.Abs(v));
+            Debug.Log($"RECORDED {name}: {frames/30f:F0} s, audio {(hearing ? $"{sound.Count/channels/(float)AudioSettings.outputSampleRate:F1} s, peak {peak:F3}" : "unavailable")}");
         }
 
         // Ten units of the company walking, two enemy groups ahead of them.
@@ -2716,12 +2919,12 @@ namespace Siltline
             RenderTexture.active=previous;
         }
 
-        static void Save(Camera camera,RenderTexture buffer,string name)
+        static void Save(Camera camera,RenderTexture buffer,string name,bool jpg=false)
         {
             var pixels=new Texture2D(buffer.width,buffer.height,TextureFormat.RGB24,false);
             Capture(camera,buffer,pixels);
-            string dest=Path.GetFullPath(Path.Combine(Application.dataPath,"../../"+name+".png"));
-            File.WriteAllBytes(dest,pixels.EncodeToPNG());
+            string dest=Path.GetFullPath(Path.Combine(Application.dataPath,"../../"+name+(jpg ? ".jpg" : ".png")));
+            File.WriteAllBytes(dest,jpg ? pixels.EncodeToJPG(92) : pixels.EncodeToPNG());
             Destroy(pixels);
         }
     }

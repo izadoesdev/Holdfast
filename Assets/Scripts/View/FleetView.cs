@@ -240,7 +240,16 @@ namespace Siltline
             }
             else
             {
-                float pitch=rig.Pitching+shock*3-2*impact;
+                // A gun's recoil rocks the hull back for a moment after each
+                // round: a tank's main gun about two degrees, lighter guns less.
+                float recoil=0;
+                if (pose.Firing && !pose.Dead && Profile.Armored(role))
+                {
+                    float since=(game.Ticks+tickFraction-(pose.ActionUntil-12))*Skirmish.Step;
+                    if (since>=0 && since<.6f)
+                        recoil=(role==Role.Tank ? 1.8f : .6f)*Mathf.Exp(-since*7)*Mathf.Cos(since*15)*Mathf.Clamp01(since*25);
+                }
+                float pitch=rig.Pitching+shock*3-2*impact+recoil;
                 float bank=rig.Sway+sign*(4.2f*impact+shock*5);
                 if (pose.Dead && landed>=.68f) { pitch=-2; bank=sign*4.2f; }
                 rotation=f.GroundTilt*heading*Quaternion.Euler(pitch,0,bank);

@@ -151,6 +151,7 @@ namespace Siltline.Editor
             Adaptations(vale);
             ShelterOrders(vale);
             CasualtyLatency(vale);
+            RadioCaptions(vale);
             MotorTraffic(vale);
             Composition(vale);
             string camera=Camera(vale);
@@ -1973,6 +1974,67 @@ namespace Siltline.Editor
             Require(game.Map.Routes.Searches-searches<30,"people kept walking to the rubble");
             Require(squad.Feedback!=null && squad.Feedback.Contains("collapsed"),"collapse not reported: "+squad.Feedback);
             return "collapse with overflow";
+        }
+
+        // A unit's own lines on the radio: its answer to an order, "In
+        // position" once it gets there, "Taking fire" once when it comes under
+        // fire, and otherwise never more than one line every eight seconds.
+        static string RadioCaptions(Vale vale)
+        {
+            // Open, level ground, so the two squads see each other.
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var game=new Skirmish(flat);
+            Vector2 Open(Vector2 near)
+            {
+                Require(game.Map.Routes.Nearest(near,Travel.Foot,out var open,12),"no open ground near "+near);
+                return open;
+            }
+            var start=Open(new Vector2(40.5f,120.5f));
+            var squad=game.StageCheck(1,Role.Line,start);
+            var group=game.Groups[squad.Id];
+            var lines=new List<(int at,string text)>();
+            string own=group.Call+" / ";
+            void Run(int ticks)
+            {
+                for (int i=0;i<ticks;i++)
+                {
+                    game.Tick();
+                    foreach (var d in game.Headquarters.Log)
+                        if (d.At==game.Ticks && d.Text.StartsWith(own)) lines.Insert(0,(d.At,d.Text.Substring(own.Length)));
+                }
+            }
+            int Find(string text) => lines.FindIndex(l => l.text.StartsWith(text));
+            Run(20);
+            var goal=Open(start+new Vector2(0,24));
+            int ordered=game.Ticks;
+            Require(game.Move(group,goal),"move refused");
+            for (int i=0;i<90 && Find("In position")<0;i++) Run(20);
+            int answer=Find("Copy"), arrived=Find("In position");
+            Require(answer>=0,"no answer to the move order: "+string.Join(" | ",lines.ConvertAll(l => l.text)));
+            Require(arrived>=0 && lines[arrived].at>lines[answer].at,"no In position after the answer: "+string.Join(" | ",lines.ConvertAll(l => l.text)));
+            int calm=lines.Count;
+            // An enemy squad opens up from 45 m.
+            var enemy=game.StageCheck(-1,Role.Line,Open(goal+new Vector2(45,0)));
+            foreach (var p in enemy.People) p.Facing=Vector2.left;
+            float strain=0;
+            int incoming=0;
+            for (int i=0;i<60;i++)
+            {
+                Run(20);
+                foreach (var p in squad.People) strain=Mathf.Max(strain,p.Strain);
+                foreach (var shot in game.Shots) if (shot.Side<0 && shot.Tick>game.Ticks-20) ++incoming;
+            }
+            var heard=lines.GetRange(0,lines.Count-calm);
+            int fire=heard.FindAll(l => l.text=="Taking fire").Count, pinned=heard.FindAll(l => l.text=="Pinned down").Count;
+            Require(fire+pinned>=1,$"never reported coming under fire (strain up to {strain:F2}, about {incoming} rounds at it): "+
+                string.Join(" | ",heard.ConvertAll(l => l.text)));
+            Require(fire<=1 && pinned<=1,"reported the same fight twice: "+string.Join(" | ",heard.ConvertAll(l => l.text)));
+            var chatter=heard.FindAll(l => l.text is "Taking fire" or "Pinned down" or "In position");
+            for (int i=1;i<chatter.Count;i++)
+                Require(chatter[i-1].at-chatter[i].at>=160,$"two lines {chatter[i-1].at-chatter[i].at} ticks apart: {chatter[i].text}, {chatter[i-1].text}");
+            return $"answer {lines[answer].at-ordered} ticks after the order, in position, then {fire} taking fire and {pinned} pinned down in a minute under fire";
         }
 
         static string CasualtyLatency(Vale vale)

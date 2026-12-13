@@ -79,6 +79,7 @@ namespace Siltline
         AudioSource tones;
         FieldAmbience ambience;
         FieldAudio sounds;
+        internal FieldAudio Sounds => sounds;
         AudioClip select, confirm, fail;
         float remainder, toastTime;
         bool draggingMap, frameMap, following, focusTransition, steering;
@@ -261,6 +262,7 @@ namespace Siltline
         {
             AudioListener.volume = Prefs.Mute.Enabled ? 0 : Prefs.Volume.Factor;
             FieldAudio.CombatVolume = Prefs.Combat.Factor;
+            FieldAudio.EffectsVolume = Prefs.Effects.Factor;
             tones.mute = Prefs.Mute.Enabled;
             Rig.PanSpeed = Prefs.Pan.Factor;
             Rig.ZoomSpeed = Prefs.Zoom.Factor;
@@ -629,6 +631,7 @@ namespace Siltline
                 if (following && Live && First.Id < View.VisibleGroups) Rig.Follow(View.Member(First,SelectedPerson).Ground());
             }
             Rig.Watch(Time.unscaledDeltaTime, Live, OverHud && !fieldLabel);
+            Rig.Settle(Time.deltaTime);
             OpenRoofs.Clear();
             if (HoveredStructure != null) OpenRoofs.Add(HoveredStructure.Id);
             foreach (var g in Selection)
@@ -643,9 +646,10 @@ namespace Siltline
             }
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
             ambience.Update(Game.Map,Rig,Phase,stopped,Muted);
+            Rig.Shake(View.Jolt);
             // The field falls silent while it stands still.
             AudioListener.pause = stopped;
-            sounds.Listen(Rig,Fast);
+            sounds.Listen(Rig,Fast,remainder/Skirmish.Step,View.Burning);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,Dragging && Mode==Tool.Build && Plan.Line ? Drawn() : null,BuildYaw,Invalid == null);
             FieldMs = Elapsed(ref started);
             marks.Render();
@@ -782,7 +786,7 @@ namespace Siltline
                 if (mouse.rightButton.wasPressedThisFrame) Back();
                 else if (mouse.leftButton.wasPressedThisFrame) Act(hit.action,hit.value);
                 else if (Menu==Panel.Options && mouse.leftButton.isPressed && hit.action==Action.SetPreference &&
-                    Prefs.Rows[hit.value/10]==Prefs.Combat && Prefs.Combat.Selected!=hit.value%10)
+                    Prefs.Rows[hit.value/10] is var dragged && (dragged==Prefs.Combat || dragged==Prefs.Effects) && dragged.Selected!=hit.value%10)
                     Act(hit.action,hit.value);
                 return;
             }

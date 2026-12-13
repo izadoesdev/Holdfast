@@ -3,8 +3,13 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // What fired a round, for the sound of its report.
-    public enum Weapon { Rifle, Marksman, Machinegun, Cannon }
+    // What fired a round, for how it looks and sounds: a tank's main gun is
+    // the Cannon, the lighter armour's quick-firing gun the Autocannon, and an
+    // anti-tank or anti-air team's shot at a vehicle or aircraft a Launcher.
+    public enum Weapon { Rifle, Marksman, Machinegun, Cannon, Autocannon, Launcher }
+    // What a round struck, for how it looks where it lands: the ground near
+    // its target, the wall of the building they hold, a person or a vehicle.
+    public enum Strike { Ground, Wall, Person, Armor }
 
     public readonly struct Shot
     {
@@ -15,10 +20,11 @@ namespace Siltline
         // sight shows only where it lands and is heard only as it goes by.
         public readonly bool Seen;
         public readonly Weapon Weapon;
+        public readonly Strike Strike;
 
-        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon)
+        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike)
         {
-            Muzzle=muzzle; Impact=impact; Side=side; Tick=tick; Hit=hit; Seen=seen; Weapon=weapon;
+            Muzzle=muzzle; Impact=impact; Side=side; Tick=tick; Hit=hit; Seen=seen; Weapon=weapon; Strike=strike;
         }
     }
 
@@ -511,7 +517,10 @@ namespace Siltline
         Vector3 Point(Person p)
         {
             var at=p.Aperture;
-            float height=!p.Team.Stats.Human ? 2.1f : p.Inside && p.Ducked ? .62f : p.Stance==Stance.Prone ? .37f :
+            // Aircraft at the height the field draws them flying: the tiltrotor
+            // at 7.1 m, the quadrotor at 5.4 m.
+            float height=p.Team.Role==Role.Kestrel ? 7.1f : p.Team.Role==Role.Kite ? 5.4f :
+                !p.Team.Stats.Human ? 2.1f : p.Inside && p.Ducked ? .62f : p.Stance==Stance.Prone ? .37f :
                 p.Stance==Stance.Crouch ? 1.02f : 1.38f;
             if (p.Inside) height+=p.Building.Floor+p.Lift;
             else if (Map.CutWeight(at)>1.09f) height+=.42f;
@@ -555,8 +564,13 @@ namespace Siltline
                 var miss=enemy.Aperture+new Vector2(Roll()-.5f,Roll()-.5f)*(enemy.Inside ? 2 : 4.7f+distance*.05f);
                 impact=miss.World(enemy.Inside ? impact.y+Roll()-.5f : Map.Elevation(miss)+.08f);
             }
-            var weapon=heavy ? Weapon.Cannon : guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
-            shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon));
+            var role=p.Team.Role;
+            var weapon=heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
+                (role==Role.AntiArmor && Profile.Armored(enemy.Team.Role)) ||
+                (role==Role.AirGuard && enemy.Team.Stats.Travel==Travel.Air) ? Weapon.Launcher :
+                guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
+            var strike=hit ? (Profile.Armored(enemy.Team.Role) ? Strike.Armor : Strike.Person) : enemy.Inside ? Strike.Wall : Strike.Ground;
+            shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike));
             if (enemy.Inside) Damage(enemy.Building,heavy ? .049f : .0018f,impact.Ground());
             if (hit) enemy.ResolveInjury(Map,Roll()<(heavy ? .24f : .065f),Roll(),Ticks,aim,head);
             float pressure=heavy ? .47f : guard ? .21f : .116f;
