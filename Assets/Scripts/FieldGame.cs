@@ -137,6 +137,7 @@ namespace Siltline
             fail = Tone(278, 165, .18f);
             hud = FieldHud.Create(this);
             Restart();
+            FieldWarmup.Run();
         }
 
         static AudioClip Tone(float first, float second, float duration)
