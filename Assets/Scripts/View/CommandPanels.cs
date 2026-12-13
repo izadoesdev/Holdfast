@@ -282,10 +282,10 @@ namespace Siltline
             Block(x+12,fy-6,Side-24,1,steel);
             ToolIcon(new Rect(x+12,fy,38,34),play.Paused?13:14,Action.Pause,"Pause or resume   Space");
             var speed = new Rect(x+53,fy,38,34);
-            if (Hitbox(speed,Action.Speed,"Normal or 4x speed")) Paint(speed,raised);
-            Code(play.Fast?"4x":"1x",speed.center.x,speed.center.y,play.Fast?amber:paper,14,Align.Center);
+            if (Hitbox(speed,Action.Speed,Phrase("Normal or {0}x speed",play.Prefs.Fast.Value))) Paint(speed,raised);
+            Code(play.Fast?Phrase("{0}x",play.Prefs.Fast.Value):"1x",speed.center.x,speed.center.y,play.Fast?amber:paper,14,Align.Center);
             ToolIcon(new Rect(x+94,fy,38,34),26,Action.Traffic,"Radio log   L");
-            ToolIcon(new Rect(x+135,fy,38,34),31,Action.Guide,"Field guide and settings   F1");
+            ToolIcon(new Rect(x+135,fy,38,34),31,Action.Menu,"Match menu   /   Settings   Esc   /   Field guide   F1");
             var op = new Rect(x+178,fy,Side-190,34);
             bool overOp = Hitbox(op,Action.Enemy,"Look at the enemy's main FOB   O");
             Paint(op,overOp?raised:slate);
@@ -406,12 +406,12 @@ namespace Siltline
             foreach (var g in Units) if (g.Party<0 && !g.Archived(Game.Ticks)) rosterUnits.Add(g);
             int count = rosterUnits.Count;
             rosterPitch = Mathf.Clamp((h-240)/Mathf.Max(1,count),20,29);
-            roster = new Rect(0,0,252,18+count*rosterPitch);
+            roster = play.Prefs.Roster.Enabled ? new Rect(0,0,252,18+count*rosterPitch) : default;
             var first = play.First;
             card = default;
             if (first==null)
             {
-                if (Game.Count<=3 && Game.Seconds<240 && play.Mode==Tool.Select && !ExpandedMap) card = new Rect(0,h-128,472,128);
+                if (ShowOpening) card = new Rect(0,h-128,472,128);
             }
             else
             {
@@ -422,8 +422,8 @@ namespace Siltline
                 card = new Rect(0,h-ph-18,Mathf.Min(610,w-Side-36)+20,ph+18);
             }
             float cx = Mathf.Max(472,(w-Side)*.5f);
-            ticker = Dispatches ? new Rect(w-Side-410,0,410,60+Mathf.Min(10,Game.Headquarters.Log.Count)*27) :
-                new Rect(cx-220,0,440,130);
+            ticker = Dispatches ? new Rect(w-Side-410,0,410,150+Mathf.Min(10,Game.Headquarters.Log.Count)*27) :
+                new Rect(cx-220,0,440,play.Prefs.Radio.Enabled?156:90);
         }
 
         void ToolIcon(Rect rect,int icon,Action action,string help)
@@ -708,6 +708,8 @@ namespace Siltline
             ToolIcon(new Rect(cx,r.y+42,36,30),18,Action.Frame,"Focus   F");
         }
 
+        bool ShowOpening => play.Prefs.Tips.Enabled && Game.Count<=3 && Game.Seconds<240 && play.Mode==Tool.Select && !ExpandedMap;
+
         // First minutes: what to do, in the corner where unit cards appear later.
         void Opening(Rect r)
         {
@@ -715,10 +717,10 @@ namespace Siltline
             Block(r.x,r.y,3,r.height,amber);
             string status = Game.Inbound.Deliveries==0 ? Phrase("First truck in {0}s",Game.Inbound.Remaining) :
                 Game.Personnel>0 ? "Supplies and people ready" : "Waiting for people";
-            Text("BUILD YOUR BASE, THEN TAKE THEIRS",r.x+16,r.y+20,16,amber,Type.Heavy,spacing:.8f,max:260);
+            Text(Upper(Game.Rules.Mode.ToString()),r.x+16,r.y+20,16,amber,Type.Heavy,spacing:.8f,max:260);
             Text(status,r.xMax-14,r.y+20,14,paper,align:Align.Right,max:150);
             Text("Pick a building on the right. Any infantry squad can build it.",r.x+16,r.y+46,14,paper,max:r.width-30);
-            Text("The resident force is building at FOB Thorn in the east and will come for you.",r.x+16,r.y+67,14,quiet,max:r.width-30);
+            Text(Game.Rules.Objective,r.x+16,r.y+67,14,quiet,max:r.width-30);
             Text("Lookout trains sniper pairs. Field school trains specialists.",r.x+16,r.y+88,14,quiet,max:r.width-30);
         }
 
@@ -727,15 +729,29 @@ namespace Siltline
         void Objective()
         {
             float cx = Mathf.Max(472,(w-Side)*.5f);
-            var r = new Rect(cx-200,12,400,46);
+            var r = new Rect(cx-200,12,400,72);
             PanelPlate(r,ink);
             Block(r.x,r.y,r.width,2,Game.Winner!=0?amber:steel);
+            Block(r.x+12,r.y+45,376,1,steel);
+            int left=(Game.Rules.Deadline-Game.Ticks+19)/20;
+            bool both=play.Prefs.Clock.Enabled && Game.Rules.Deadline>0;
+            Text(Game.Rules.Objective,r.x+12,r.y+58,14,paper,Type.Heavy,max:both?244:309);
+            string timer=Game.Rules.Deadline>0?Minutes(left):"OPEN";
+            if (play.Prefs.Clock.Enabled)
+            {
+                int seconds=Game.Ticks/20;
+                string elapsed=seconds<3600?Minutes(seconds):Phrase("{0}m",seconds/60);
+                if (Game.Rules.Deadline==0) timer=elapsed;
+                else Code(elapsed,r.xMax-79,r.y+58,quiet,12,Align.Right);
+            }
+            Code(timer,r.xMax-12,r.y+58,left<=60 && left>0?accent:amber,13,Align.Right);
             for (int i=0;i<2;i++)
             {
                 var f = i==0?Game.Company:Game.Rival;
                 var cell = new Rect(r.x+6+i*196,r.y+6,192,36);
-                bool over = Hitbox(cell,i==0?Action.LocateBase:Action.Enemy,i==0?"Your FOBs. Lose them all and you lose.":
-                    "The resident force's FOBs. Take them all to win: stand in one with nobody defending it.",0);
+                bool over = Hitbox(cell,i==0?Action.LocateBase:Action.Enemy,i==0?
+                    Game.Rules.Mode==BattleMode.Holdout?"Losing Alder ends the battle.":"Lose every FOB and you lose.":
+                    Game.Rules.Mode==BattleMode.Breakthrough?"Take Thorn before the deadline.":"Take every enemy FOB to win.",0);
                 if (over) Paint(cell,raised);
                 var tint = i==0?unitBlue:accent;
                 Icon(10,cell.x+6,cell.y+9,18,tint);
@@ -766,7 +782,7 @@ namespace Siltline
             if (Dispatches)
             {
                 int count = Mathf.Min(10,log.Count);
-                var box = new Rect(w-Side-404,12,392,55+count*27);
+                var box = new Rect(w-Side-404,90,392,55+count*27);
                 PanelPlate(box,ink);
                 Code("FIELD TRAFFIC",box.x+16,box.y+21,ice);
                 ToolIcon(new Rect(box.xMax-80,box.y+6,30,30),play.Muted?17:16,Action.Sound,play.Muted?"Sound off":"Sound on");
@@ -779,7 +795,7 @@ namespace Siltline
                 }
                 return;
             }
-            float y = 64;
+            float y = 90;
             float height = 0;
             for (int i=0;i<Mathf.Min(2,log.Count);i++)
             {

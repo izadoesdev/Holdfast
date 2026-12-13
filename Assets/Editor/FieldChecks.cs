@@ -167,6 +167,8 @@ namespace Siltline.Editor
             string buildings=Buildings(vale);
             string movement=Movement(vale);
             string battle=Battle(vale);
+            Modes(vale);
+            Difficulties(vale);
             string edges=Edges(vale);
             string formation=Formation(vale);
             string bounding=Bounding(vale);
@@ -179,6 +181,85 @@ namespace Siltline.Editor
             string load=Load();
             return $"Alder passed: {camera}, quiet opening, barracks by hand, purchases, comms, independent orders, rescue, {combat}, earthworks, {works}, {defences}, {buildings}, {movement}, {battle}; "+
                 $"edges: {edges}; {formation}; {bounding}; determinism {determinism}; {conquest}; {fortress}; {offensive}; {recovery}; {soak}; {load}.";
+        }
+
+        static void Difficulties(Vale vale)
+        {
+            foreach (Difficulty difficulty in Enum.GetValues(typeof(Difficulty)))
+            {
+                var rules=new MatchRules(BattleMode.Holdout,1,100,difficulty);
+                var a=new Skirmish(vale,rules);
+                var b=new Skirmish(vale,rules);
+                Require(a.Rival.Count==1+rules.Excavators && a.Company.Count==3,"starting companies "+difficulty);
+                Require(a.Rival.Supplies==100 && a.Rival.Personnel==0,"opening stock "+difficulty);
+                for (int tick=1;tick<=rules.Deadline;tick++)
+                {
+                    float money=a.Rival.Supplies;
+                    int staff=a.Rival.Personnel;
+                    a.Tick();
+                    b.Tick();
+                    if (tick<=rules.StaffDelay) Require(a.LastCommandTick==0,"early response "+difficulty);
+                    if (tick==rules.StaffDelay+1) Require(a.LastCommandTick==tick,"missing response "+difficulty);
+                    if (tick==DeliverySchedule.First*20)
+                        Require(a.Rival.Inbound.Deliveries==1 && a.Rival.Inbound.Interval==DeliverySchedule.Period &&
+                            a.Rival.Supplies-money==DeliverySchedule.Stores && a.Rival.Personnel-staff==DeliverySchedule.Recruits,
+                            "delivery advantage "+difficulty);
+                    if (tick%100==0) Require(a.StateHash()==b.StateHash(),"divergent battle "+difficulty);
+                }
+                Require(a.Result==Ending.Held && b.Result==a.Result,"battle result "+difficulty);
+
+                // Compare identical orders at an identical producer, independent of
+                // what each commander would choose to spend its supplies on.
+                var game=new Skirmish(vale,rules);
+                var rival=game.Rival;
+                game.Prebuild(rival,Works.Barracks);
+                rival.Personnel=12;
+                Require(game.OrderUnit(rival,Role.Line)==null,"production fixture "+difficulty);
+                var order=rival.Queue[0];
+                Require(order.Left==Skirmish.Duration(Role.Line)*20 && order.Cost==60 && order.Staff==6,
+                    "production terms "+difficulty);
+                for (int remaining=order.Left-1;remaining>=0;remaining--)
+                {
+                    game.Tick();
+                    Require(order.Left==remaining,"production rate "+difficulty);
+                }
+                Require(!rival.Queue.Contains(order),"production completion "+difficulty);
+            }
+        }
+
+        static string Modes(Vale vale)
+        {
+            var conquest=new MatchRules(BattleMode.Conquest);
+            var hold=new MatchRules(BattleMode.Holdout,1,200);
+            var rush=new MatchRules(BattleMode.Breakthrough,1);
+            var game=new Skirmish(vale,hold);
+            Require(game.Company.Supplies==200 && game.Rival.Supplies==200,"opening supplies");
+            var attack=new Skirmish(vale,rush);
+            for (int i=0;i<1200;i++)
+            {
+                Require(game.Winner==0 && attack.Winner==0,"premature deadline");
+                game.Tick();
+                attack.Tick();
+            }
+            Require(game.Winner==1 && game.Result==Ending.Held,"holdout deadline");
+            Require(attack.Winner==-1 && attack.Result==Ending.Expired,"breakthrough deadline");
+            game.Tick();
+            attack.Tick();
+            Require(game.Ticks==1200 && attack.Ticks==1200,"clock advanced after result");
+
+            var us=game.Company;
+            var them=game.Rival;
+            them.Sites[0].Lost=true;
+            Require(hold.Resolve(20,us,them)==Ending.BasesTaken,"early holdout victory");
+            them.Sites.Add(new Site { Type=Siltline.Works.ForwardBase });
+            Require(rush.Resolve(1200,us,them)==Ending.ThornTaken,"last-second capture");
+            Require(conquest.Resolve(60000,us,them)==Ending.None,"conquest ended with a surviving base");
+            us.Sites[0].Lost=true;
+            Require(rush.Resolve(1200,us,them)==Ending.BasesLost,"simultaneous loss");
+            us.Sites.Add(new Site { Type=Siltline.Works.ForwardBase });
+            Require(hold.Resolve(1200,us,them)==Ending.AlderLost,"Alder lost despite backup FOB");
+            Require(conquest.Resolve(1200,us,them)==Ending.None,"backup FOB ignored");
+            return "opening supplies, timers, main and last FOBs, simultaneous captures and terminal ticks";
         }
 
         // The camera moves only when steered, zooms a fixed step per notch about

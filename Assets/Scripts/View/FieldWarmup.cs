@@ -23,21 +23,23 @@ namespace Siltline
         const string File = "Field.graphicsstate";
         static GraphicsStateCollection states;
 
-        internal static void Run()
+        internal static System.Collections.Generic.IEnumerable<string> Run()
         {
             if (states != null || Application.isEditor || Application.isBatchMode ||
                 System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-no-warmup") >= 0)
-                return;
+                yield break;
             string path = System.IO.Path.Combine(Application.streamingAssetsPath,File);
-            if (!System.IO.File.Exists(path)) return;
+            if (!System.IO.File.Exists(path)) yield break;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             states = new GraphicsStateCollection();
             if (!states.LoadFromFile(path) || states.graphicsDeviceType != SystemInfo.graphicsDeviceType)
             {
                 Debug.Log($"Siltline warmup skipped: {File} is for {states.graphicsDeviceType}, not {SystemInfo.graphicsDeviceType}");
-                return;
+                yield break;
             }
-            states.WarmUp().Complete();
+            var warmup=states.WarmUp();
+            while (!warmup.IsCompleted) yield return "Preparing shaders";
+            warmup.Complete();
             Debug.Log($"Siltline warmup: {states.completedWarmupCount}/{states.totalGraphicsStateCount} pipeline states " +
                 $"({states.variantCount} variants) built in {clock.Elapsed.TotalMilliseconds:F0} ms, {Time.realtimeSinceStartup:F1} s after launch");
         }

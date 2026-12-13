@@ -14,7 +14,14 @@ namespace Siltline
         public IReadOnlyList<Group> Groups => Headquarters.Units;
         public int Ticks { get; private set; }
         public float Seconds => Ticks * Step;
-        public int Winner { get; private set; }
+        public readonly MatchRules Rules;
+        public Ending Result { get; private set; }
+        public int Winner => Result switch
+        {
+            Ending.None => 0,
+            Ending.Held or Ending.ThornTaken or Ending.BasesTaken => 1,
+            _ => -1
+        };
         public event System.Action<string> Notice;
 
         internal readonly CommandPost ResidentDesk = new CommandPost();
@@ -25,13 +32,17 @@ namespace Siltline
         readonly List<Person> people = new List<Person>();
         readonly Force[] sides;
 
-        public Skirmish(Vale layout)
+        public Skirmish(Vale layout) : this(layout,new MatchRules(BattleMode.Conquest)) {}
+
+        public Skirmish(Vale layout, MatchRules rules)
         {
+            Rules = rules;
             Map = new Battlefield(layout);
             var camp = layout.home;
             var other = Battlefield.Mirror(camp);
             Company = new Force(1,camp,"FOB Alder",-17);
             Rival = new Force(-1,other,"FOB Thorn",163);
+            Company.Supplies = Rival.Supplies = rules.Supplies;
             sides = new[]{ Company, Rival };
             ResidentDesk.BaseReport(0,camp,true,0);
             Headquarters.BaseReport(0,other,true,0);
@@ -42,8 +53,10 @@ namespace Siltline
             {
                 var toward = new Vector2(f.Side,0);
                 Add(f.Side,Role.Engineer,NextCall(f,Role.Engineer),f.Yard+toward*12+Vector2.up*f.Side);
-                Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*9+Vector2.up*9*f.Side);
-                Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*18-Vector2.up*5*f.Side);
+                if (f==Company || rules.Excavators>=1)
+                    Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*9+Vector2.up*9*f.Side);
+                if (f==Company || rules.Excavators>=2)
+                    Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*18-Vector2.up*5*f.Side);
             }
             Headquarters.LogAt(0,"FOB Alder ready. The resident force holds FOB Thorn in the east.");
         }
@@ -374,10 +387,23 @@ namespace Siltline
 
         internal int LastCommandTick { get; private set; }
 
-        void Command(bool periodic)
+        int reactionDue=-1;
+        bool ReportsReady()
         {
-            LastCommandTick=Ticks;
-            ExecuteOrders(resident,Rival,ResidentDesk,red,periodic);
+            if (!ResidentDesk.ReviewPending) return false;
+            // Coalesce new reports without postponing the first one's response.
+            if (reactionDue<0) reactionDue=Ticks+Rules.StaffDelay;
+            return Ticks>=reactionDue;
+        }
+
+        void Command(bool economy,bool review=true)
+        {
+            if (review)
+            {
+                LastCommandTick=Ticks;
+                reactionDue=-1;
+            }
+            ExecuteOrders(resident,Rival,ResidentDesk,red,economy,review);
         }
 
         // Only a headless duel opts into a second commander. Its decisions
@@ -391,11 +417,11 @@ namespace Siltline
 
         Commander Planner(Force force) => force==Rival ? resident : companyAI;
 
-        void ExecuteOrders(Commander planner,Force force,CommandPost desk,List<Section> teams,bool periodic)
+        void ExecuteOrders(Commander planner,Force force,CommandPost desk,List<Section> teams,bool periodic,bool review=true)
         {
-            desk.ReviewPending=false;
+            if (review) desk.ReviewPending=false;
             long t = Timings.Now;
-            planner.Think(desk,Ticks,planEconomy:periodic);
+            planner.Think(desk,Ticks,planEconomy:periodic,reviewField:review);
             t = Timings.Lap(Timings.Part.Planning,t);
             foreach (var d in planner.Orders)
             {
@@ -567,7 +593,9 @@ namespace Siltline
             t = Timings.Lap(Timings.Part.Radios,t);
             // Spend before production. Capture ticks (multiples of 20) never coincide.
             bool periodic=(Ticks-1)%100==0;
-            if (periodic) Command(true);
+            // Purchasing always runs every five seconds, independent of field reviews.
+            bool review=(Ticks-1)%Rules.ReviewInterval==0 && (!ResidentDesk.ReviewPending || ReportsReady());
+            if (periodic || review) Command(periodic,review);
             if (periodic && companyAI!=null) ExecuteOrders(companyAI,Company,Headquarters,blue,true);
             t = Timings.Lap(Timings.Part.Commander,t);
             foreach (var s in blue) StepSection(s,outbound);
@@ -590,10 +618,12 @@ namespace Siltline
             ReceiveDeliveries(Rival);
             t = Timings.Lap(Timings.Part.Deliveries,t);
             Bastions();
+            // Captures and timed objectives settle on the same one-second boundary.
+            if (Ticks%20==0) Result = Rules.Resolve(Ticks,Company,Rival);
             if (Winner!=0 && lifts.Count>0)
                 foreach (var carrier in new List<Section>(lifts.Keys)) ReleaseLift(carrier);
             t = Timings.Lap(Timings.Part.Bastions,t);
-            if (!periodic && Winner==0 && ResidentDesk.ReviewPending) Command(false);
+            if (!review && Winner==0 && ReportsReady()) Command(false);
             if (companyAI!=null && !periodic && Winner==0 && Headquarters.ReviewPending)
                 ExecuteOrders(companyAI,Company,Headquarters,blue,false);
             t = Timings.Lap(Timings.Part.Commander,t);

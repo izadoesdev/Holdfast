@@ -518,7 +518,6 @@ namespace Siltline
                     if (site.Type==Works.ForwardBase) Desk(-f.Side).BaseReport(f.Sites.IndexOf(site),site.Position,false,Ticks);
                     Desk(f.Side).LogAt(Ticks,site.Name+" lost",true);
                     Desk(-f.Side).LogAt(Ticks,site.Name+" taken",true);
-                    if (f.Bases == 0) Winner = -f.Side;
                 }
         }
     }

@@ -987,7 +987,7 @@ MonoBehaviour:
     m_Value: 0
   m_AfterOpaque:
     m_OverrideState: 1
-    m_Value: 0
+    m_Value: 1
   m_BlurQuality:
     m_OverrideState: 1
     m_Value: 2
@@ -996,7 +996,7 @@ MonoBehaviour:
     m_Value: 0
   m_DepthSource:
     m_OverrideState: 1
-    m_Value: 1
+    m_Value: 0
   m_NormalQuality:
     m_OverrideState: 1
     m_Value: 1

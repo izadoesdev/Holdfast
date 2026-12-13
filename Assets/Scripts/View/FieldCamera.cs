@@ -25,6 +25,8 @@ namespace Siltline
         public Camera Lens { get; }
         public Vector2 Focus { get; private set; }
         public float Span { get; private set; } = Opening;
+        public float PanSpeed = 1, ZoomSpeed = 1, TurnSpeed = 1, ShiftBoost = 1.74f;
+        public bool ReverseWheel;
         // Share of the screen's width the HUD sidebar covers on the right: the
         // view centres on the open field to its left.
         public float Inset { get; set; }
@@ -187,6 +189,27 @@ namespace Siltline
             applied = pose;
         }
 
+        // The title shot borrows only the lens, never the player's steering state.
+        public void TitleShot(float time)
+        {
+            float drift = Mathf.Sin(time*.095f);
+            var rotation = Quaternion.Euler(25+2*drift,31+12*drift,0);
+            var target = Focus.World(pivot+1.5f)+new Vector3(5+3*drift,0,2);
+            Lens.orthographicSize = 15+1.5f*Mathf.Sin(time*.12f);
+            Lens.transform.SetPositionAndRotation(target-rotation*Vector3.forward*75,rotation);
+            RenderSettings.fogColor = new Color(.85f,.77f,.61f);
+            RenderSettings.fogStartDistance = 78;
+            RenderSettings.fogEndDistance = 123;
+        }
+
+        public void EndTitleShot()
+        {
+            Landscape.Sky(Lens);
+            // The title shot changed the lens without changing the steering pose.
+            applied = default;
+            Apply();
+        }
+
         // Pick the actual relief once, then reuse that height throughout the
         // gesture. Recasting on every step can switch banks as pitch changes.
         Vector2 HeldOffset(Vector2 screen)
@@ -336,7 +359,7 @@ namespace Siltline
             else heldAtHalt.Clear();
             if (mouse != null)
             {
-                float wheel = mouse.scroll.ReadValue().y;
+                float wheel = mouse.scroll.ReadValue().y * (ReverseWheel ? -1 : 1);
                 if (wheel != 0 && overPanel) quietUntil = Time.unscaledTime+.25f;
                 else if (wheel != 0 && (Time.unscaledTime >= quietUntil || Mathf.Abs(wheel) >= 1)) input.Wheel = wheel;
                 if (!Grabbing)
@@ -406,9 +429,9 @@ namespace Siltline
                 }
             }
             else if (input.Spin != 0)
-                Bearing = bearingGoal = Mathf.Repeat(Bearing+input.Spin*76*dt,360);
+                Bearing = bearingGoal = Mathf.Repeat(Bearing+input.Spin*76*TurnSpeed*dt,360);
 
-            if (zoom) spanGoal = Span*Mathf.Exp(-.18f*input.Wheel-2.4f*input.KeyZoom*dt);
+            if (zoom) spanGoal = Span*Mathf.Exp((-.18f*input.Wheel-2.4f*input.KeyZoom*dt)*ZoomSpeed);
             if (zoom || turning || input.Spin != 0 || Span != spanGoal)
                 spanGoal = Mathf.Clamp(spanGoal,Closest,Farthest(bearingGoal));
             bool resizing = Span != spanGoal;
@@ -519,7 +542,7 @@ namespace Siltline
         void Pan(float dt, CameraInput input)
         {
             var heading = Vector2.ClampMagnitude(Right*input.Pan.x+North*input.Pan.y,1);
-            var moved = Focus+heading*((Span*1.12f+5)*(input.Fast ? 1.74f : 1)*dt);
+            var moved = Focus+heading*((Span*1.12f+5)*(input.Fast ? ShiftBoost : 1)*PanSpeed*dt);
             float next = Mathf.Lerp(pivot,GroundHeight(moved),1-Mathf.Exp(-3*dt));
             // Compensate lift along the line of sight only while moving.
             var desired = moved-North*((next-pivot)/Mathf.Tan(Pitch(Span)*Mathf.Deg2Rad));

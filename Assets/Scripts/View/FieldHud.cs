@@ -112,6 +112,13 @@ namespace Siltline
         Vector2 ToHud(Vector2 screen) => new Vector2(screen.x,h*Scale-screen.y)/Scale;
         public bool OverChart(Vector2 point) => chart.Contains(ToHud(point));
 
+        internal Vector2 ControlCenter(Action action,int id=0)
+        {
+            foreach (var hit in hits)
+                if (hit.action==action && hit.id==id)
+                    return new Vector2(hit.rect.center.x,h-hit.rect.center.y)*Scale;
+            throw new System.InvalidOperationException($"No {action}:{id} on {play.Menu}");
+        }
         public Vector2 ToMap(Vector2 point)
         {
             var uv = Rect.PointToNormalized(chart,ToHud(point));
@@ -350,22 +357,36 @@ namespace Siltline
 
         void Populate()
         {
+            if (!play) return;
             hits.Clear();
             fieldHits=0;
             chart=default;
             Inset = 0;
-            if (!play || play.Game == null) return;
+            if (play.Game==null && play.Menu!=Panel.Loading) return;
             if (play.Minimal && !play.Modal) return;
             Vector2 resolution=rectTransform.rect.size;
             float nominal = Mathf.Min(resolution.x/1420f,resolution.y/828f);
             float compact = Mathf.Min(resolution.x/1170f,resolution.y/676f);
             Scale = Mathf.Max(.1f,Mathf.Max(nominal,Mathf.Min(compact,.93f)));
+            if (!play.Modal) Scale=Mathf.Max(.1f,Mathf.Min(compact,Scale*play.Prefs.HudScale.Factor));
             w = resolution.x/Scale;
             h = resolution.y/Scale;
             Inset = play.Modal ? 0 : Side/w;
             mouse = ToHud(play.Pointer);
             hint = null;
-            if (play.Modal) { Modal(); return; }
+            if (play.Menu==Panel.Loading)
+            {
+                Block(0,0,w,h,new Color32(9,19,21,255));
+                float x=w*.085f,y=h*.5f;
+                Wordmark(x,y-96);
+                Code(Upper(play.LoadingStep),x,y+75,amber,16);
+                float sweep=Mathf.Repeat(Time.unscaledTime*.8f,1);
+                Block(x,y+114,420,3,steel);
+                Block(x+342*(1-Mathf.Cos(sweep*Mathf.PI*2))*.5f,y+114,78,3,amber);
+                Hitbox(new Rect(0,0,w,h),Action.Block);
+                return;
+            }
+            if (play.Modal) { Modal(); Performance(); return; }
             long counted = Timings.Now;
             TrackUnits();
             ReadGarrisons();
@@ -380,8 +401,8 @@ namespace Siltline
                 Paint(backdrop,new Color32(11,15,14,161));
                 Hitbox(backdrop,Action.Chart);
             }
-            Roster();
-            Traffic();
+            if (play.Prefs.Roster.Enabled) Roster();
+            if (Dispatches || play.Prefs.Radio.Enabled) Traffic();
             Selection();
             Objective();
             Sidebar();
@@ -395,11 +416,21 @@ namespace Siltline
                 hint=Join(work.Label,"  /  ",work.Progress>0?Percent(work.Progress):"planned",
                     "  /  Shift-right-click to queue help  /  Delete cancels");
             }
-            if (hint != null) Tooltip(hint);
+            if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);
             else if (play.Mode != Tool.Select) Placement();
             else if (play.Message != null) Toast(play.Message);
             else if (play.Paused) Toast("Paused   /   Space to resume");
             else if (play.Following) Toast(play.FollowLabel);
+            Performance();
+        }
+
+        void Performance()
+        {
+            if (!play.Prefs.Stats.Enabled || play.Performance==null) return;
+            float right=w-(play.Modal?0:Side)-10;
+            float width=Length(play.Performance,12,Type.Mono,.22f)+20;
+            Block(right-width,h-30,width,24,ink);
+            Code(play.Performance,right-10,h-18,calm,12,Align.Right);
         }
     }
 }
