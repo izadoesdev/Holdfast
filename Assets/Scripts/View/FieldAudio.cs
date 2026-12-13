@@ -3,31 +3,31 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // What the camera hears: the report of every shot and grenade the field
-    // draws, and rounds from out of sight cracking past our people. It reads the
+    // The camera hears reports, close passes and landings separately. It reads the
     // same records as the tracers and dust, so a sound never tells more than the
     // picture: an unseen rifle is heard only where its rounds land, and its
     // report comes from no particular side. Loudness and side follow the view:
     // near the middle of the screen and zoomed in is loud, the far side of the
     // district a murmur. Sounds are made by Art/sounds.py.
     //
-    // A firefight should be heard, not endured. Every combat sound shares ten
+    // A firefight should be heard, not endured. Every combat sound shares twelve
     // voices on one bus that sits well under the ambience and the interface,
     // with a -6 dBFS ceiling. Only fire close to the middle of a close view
     // keeps the crack of the muzzle; further off it is the dull far take,
-    // filtered and late, as air and distance make it. A squad's burst is one
-    // voice that each round restarts, not a stack of full reports and tails.
+    // filtered and late. Group simultaneous shots, letting the tails ring out.
     // The fire swells as the fighting around the middle of the view hardens:
     // our people pinned or shot at there, enemies in sight close by.
     //
-    // Engines, tracks and rotors are a bed under all of it, not a solo: the
+    // Engines and tracks are a bed under all of it, not a solo: the
     // three loudest vehicles in earshot each get a set of loops whose pitch and
     // level follow their speed, faded in and out as they come and go, and
     // quieter zoomed out, at 4x and under heavy fighting. Buildings that fall
     // rumble, wrecks crackle, and each line on the radio gets a squelch.
     public sealed class FieldAudio
     {
-        const int Voices = 10, PerFrame = 4, Beds = 3;
+        // Six reports, two crossings, four landings. A volley can't consume
+        // the crossing or landing voices, even while its reports are in flight.
+        const int Pass = 6, Landing = 8, Voices = 12, Beds = 3;
         // The bus level at the height of a fight, the peak ceiling (-6 dBFS)
         // and the envelope step. A quiet stretch sits 4 dB under the bus.
         const float Bus = .36f, Calm = .62f, Ceiling = .5f, Block = .01f;
@@ -36,22 +36,25 @@ namespace Siltline
         // "Effects volume" sliders next to master volume and writes them here.
         public static float CombatVolume = 1, EffectsVolume = 1;
         readonly Skirmish game;
+        readonly FieldView view;
         readonly GameObject host;
         readonly AudioSource[] voices = new AudioSource[Voices];
         readonly AudioLowPassFilter[] air = new AudioLowPassFilter[Voices];
         readonly float[] startedAt = new float[Voices], endsAt = new float[Voices], level = new float[Voices];
         readonly float[][] shapes = new float[Voices][];
         readonly Vector2[] origin = new Vector2[Voices];
+        readonly Vector2[] sweep = new Vector2[Voices];
         readonly string[] playing = new string[Voices];
         readonly Bed[] beds = new Bed[Beds];
         readonly AudioSource radio, fire;
         readonly AudioLowPassFilter fireAir;
         // Takes of each sound by name, and the far takes of those that have them.
         readonly Dictionary<string,AudioClip[]> takes = new Dictionary<string,AudioClip[]>(), far = new Dictionary<string,AudioClip[]>();
+        readonly Dictionary<AudioClip[],int> lastTake = new Dictionary<AudioClip[],int>(32);
         // Each clip's peak every 10 ms, for the ceiling. Clips outlive a battle.
         static readonly Dictionary<AudioClip,float[]> envelopes = new Dictionary<AudioClip,float[]>();
         static float[] samples;
-        readonly List<Heard> heard = new List<Heard>(64);
+        readonly List<Heard> heard = new List<Heard>(128);
         static readonly System.Comparison<Heard> louder = (a,b) => b.Gain.CompareTo(a.Gain);
         readonly List<Rumble> rumbles = new List<Rumble>(64);
         static readonly System.Comparison<Rumble> nearer = (a,b) => b.Gain.CompareTo(a.Gain);
@@ -61,7 +64,7 @@ namespace Siltline
         int heardTo, radioAt = -1;
         string radioText;
         bool primed, radioPrimed;
-        float bus = 1, lastTime, intensity, fireLevel, quiet = 1;
+        float bus = 1, lastTime, intensity, fireLevel, quiet = 1, nextPass, nextSkip, duckPass;
 
         // How hard the fighting is around the middle of the view, 0 to 1.
         public float Intensity => intensity;
@@ -70,7 +73,8 @@ namespace Siltline
         {
             public string Sound;
             public bool Distant;
-            public float Gain, Pan, Distance, Ground;
+            public int Lane;
+            public float Gain, Pan, EndPan, Distance, Ground, Delay;
             public Vector2 At;
         }
 
@@ -97,6 +101,7 @@ namespace Siltline
         public FieldAudio(Skirmish game,Transform parent)
         {
             this.game = game;
+            view = parent.GetComponent<FieldPosePass>()?.View;
             host = new GameObject("Field sounds");
             host.transform.SetParent(parent,false);
             var groups = new Dictionary<string,List<AudioClip>>();
@@ -194,8 +199,8 @@ namespace Siltline
 
         static float Strength(Weapon weapon) => weapon switch
         {
-            Weapon.Marksman => .75f, Weapon.Machinegun => .58f, Weapon.Cannon => 1.15f,
-            Weapon.Autocannon => .8f, Weapon.Launcher => .48f, _ => .52f
+            Weapon.Marksman => .61f, Weapon.Machinegun => .44f, Weapon.Cannon => 1.2f,
+            Weapon.Autocannon => .74f, Weapon.Launcher => .84f, _ => .4f
         };
 
         // The loops a vehicle runs, and how loud it is: a tank driving past the
@@ -207,8 +212,6 @@ namespace Siltline
             Role.IFV or Role.Mole => ("EngineTrack","Tracks",.13f),
             Role.Warden or Role.AFV => ("EngineTruck","Tyres",.1f),
             Role.Hauler or Role.Ambulance or Role.Workshop => ("EngineTruck","Tyres",.08f),
-            Role.Kestrel => ("Rotor",null,.15f),
-            Role.Kite => ("Drone",null,.05f),
             _ => (null,null,0)
         };
 
@@ -229,12 +232,77 @@ namespace Siltline
         static float Muffle(float distance) => 22000*Mathf.Pow(1500/22000f,Mathf.InverseLerp(30,230,distance));
 
         // `distant`: only the far take, from no particular side.
-        void Hear(FieldCamera rig,Vector2 at,string sound,float strength,bool distant = false)
+        void Hear(FieldCamera rig,Vector2 at,string sound,float strength,int lane = 0,
+            float delay = 0,float approach = 0,float depart = 0,bool distant = false)
         {
             var (gain,pan,distance,ground) = Place(rig,at);
             gain *= strength;
             if (gain < .02f) return;
-            heard.Add(new Heard { Sound = sound, Distant = distant, Gain = gain, Pan = distant ? 0 : pan, Distance = distance, Ground = ground, At = at });
+            if (distant) pan = 0;
+            heard.Add(new Heard
+            {
+                Sound = sound, Distant = distant, Gain = gain, Distance = distance, Ground = ground, At = at,
+                Lane = lane, Delay = delay, Pan = Mathf.Clamp(pan-approach,-.92f,.92f),
+                EndPan = Mathf.Clamp(pan+depart,-.92f,.92f)
+            });
+        }
+
+        // Project the ear onto the visible segment. A shot fired from outside
+        // sight has no segment at all: no direction, delay or gain from its origin.
+        void Fired(FieldCamera rig,in Shot shot,bool fast)
+        {
+            var end = shot.Impact.Ground();
+            var weapon = shot.Weapon;
+            bool heavy = weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
+            Vector2 closest = end;
+            float travel = 0, along = .75f;
+            if (shot.Seen)
+            {
+                var start = (view != null ? view.LaunchPoint(shot) : shot.Muzzle).Ground();
+                Hear(rig,start,Report(weapon),Strength(weapon));
+                var path = end-start;
+                if (path.sqrMagnitude < 16) return;
+                along = Mathf.Clamp01(Vector2.Dot(rig.Focus-start,path)/path.sqrMagnitude);
+                if (along < .08f && weapon != Weapon.Launcher) return;
+                closest = start+along*path;
+                travel = Vector2.Dot(path,rig.Right)/Mathf.Max(13,rig.Span*.56f);
+            }
+            else Hear(rig,end,Report(weapon),Strength(weapon)*.36f,delay:.18f,distant:true);
+
+            float near = Mathf.InverseLerp(heavy ? 28 : 14,2,Vector2.Distance(closest,rig.Focus))*
+                         Mathf.InverseLerp(heavy ? 93 : 66,32,rig.Span);
+            if (near <= 0) return;
+            bool trail = weapon == Weapon.Launcher;
+            float onset = trail ? .045f : heavy ? .038f : .023f;
+            float delay = Mathf.Max(0,Mathf.Min(along,.78f)*(fast ? .04f : 2*Skirmish.Step)-onset);
+            // Clip each side of the sweep independently: the sound doesn't
+            // cross the ear if its visible path ends just short of it.
+            Hear(rig,closest,trail ? "Trail" : heavy ? "Rush" : "Snap",
+                near*(trail ? .55f : heavy ? .67f : .57f),Pass,delay,
+                Mathf.Clamp(travel*along,-.63f,.63f),Mathf.Clamp(travel*(1-along),-.87f,.87f));
+        }
+
+        void Landed(FieldCamera rig,in Shot shot,bool fast)
+        {
+            var end = shot.Impact.Ground();
+            bool armor = shot.Strike == Strike.Armor, wall = shot.Strike == Strike.Wall;
+            bool heavy = shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
+            if (heavy)
+            {
+                float size = shot.Weapon == Weapon.Cannon ? .97f : shot.Weapon == Weapon.Launcher ? .84f : .55f;
+                Hear(rig,end,armor ? "Crush" : "Burst",size,Landing);
+                if (!wall) return;
+            }
+            else if (shot.Strike == Strike.Person) return;
+
+            // Small details recede sooner than reports. Hard surfaces may
+            // throw a short after-ring; its side is independent of the shooter.
+            float detail = Mathf.InverseLerp(82,35,rig.Span)*Mathf.InverseLerp(64,14,Vector2.Distance(end,rig.Focus));
+            if (detail <= 0) return;
+            Hear(rig,end,armor ? "Plate" : wall ? "Chip" : "Thud",
+                detail*(armor ? .47f : wall ? .38f : .29f),Landing,heavy ? .055f : 0);
+            if (!heavy && (armor || wall) && Roll() < (armor ? .32f : .12f)*detail*(fast ? .5f : 1))
+                Hear(rig,end,"Ricochet",.34f*detail,Landing,.017f,depart:Roll() < .5f ? -.63f : .63f);
         }
 
         // Called once a frame after the field is drawn. `fast`: the game runs
@@ -244,6 +312,7 @@ namespace Siltline
             float time = Time.unscaledTime;
             float dt = Mathf.Clamp(time-lastTime,0,.1f);
             lastTime = time;
+            duckPass = Mathf.MoveTowards(duckPass,0,dt*3);
             seen.Clear();
             game.VisibleEnemies(fraction,seen);
             Measure(rig,dt);
@@ -251,20 +320,14 @@ namespace Siltline
             if (now < heardTo) heardTo = now;
             heard.Clear();
             var shots = game.Shots;
-            for (int i = 0; i < shots.Count; ++i)
+            for (int i = shots.Count-1; i >= 0 && now > heardTo; --i)
             {
                 var shot = shots[i];
-                if (shot.Tick <= heardTo) continue;
-                if (shot.Seen)
-                {
-                    Hear(rig,shot.Muzzle.Ground(),Report(shot.Weapon),Strength(shot.Weapon));
-                    continue;
-                }
-                // Fired from out of sight: the crack of the round going by, and
-                // the report from somewhere out there.
-                Hear(rig,shot.Impact.Ground(),"Snap",.5f);
-                if (!shot.Hit) Hear(rig,shot.Impact.Ground(),"Thud",.22f);
-                Hear(rig,shot.Impact.Ground(),Report(shot.Weapon),Strength(shot.Weapon)*.42f,true);
+                if (shot.Tick+2 <= heardTo) break;
+                if (shot.Tick > heardTo) Fired(rig,shot,fast);
+                // The tracer finishes within two ticks. Keep landings on the
+                // simulation clock, including pauses and multi-tick frames.
+                if (shot.Tick+2 <= now) Landed(rig,shot,fast);
             }
             foreach (var round in game.Grenades)
                 if (round.Explosion > heardTo && round.Explosion <= now) Hear(rig,round.Landing.Ground(),"Grenade",1);
@@ -273,7 +336,21 @@ namespace Siltline
             if (heard.Count > 0)
             {
                 heard.Sort(louder);
-                for (int i = 0; i < heard.Count && i < PerFrame; ++i) Play(heard[i],time,fast,rig.Span);
+                int reports = 0, impacts = 0;
+                foreach (var item in heard)
+                {
+                    if (item.Lane == Pass && time < nextPass || item.Sound == "Ricochet" && time < nextSkip) continue;
+                    if (item.Lane == 0 && reports >= 3 || item.Lane == Landing && impacts >= 3) continue;
+                    if (!Play(item,time,fast,rig.Span)) continue;
+                    if (item.Lane == Pass)
+                    {
+                        nextPass = time+(fast ? .28f : .17f);
+                        duckPass = Mathf.Max(duckPass,Mathf.Min(1,item.Gain*1.8f));
+                    }
+                    else if (item.Lane == Landing) ++impacts;
+                    else ++reports;
+                    if (item.Sound == "Ricochet") nextSkip = time+.48f;
+                }
             }
             Gather(rig,fraction,fast);
             Assign(time);
@@ -308,53 +385,49 @@ namespace Siltline
             intensity = Mathf.MoveTowards(intensity,target,dt*(target > intensity ? 1.5f : .25f));
         }
 
-        void Play(in Heard item,float time,bool fast,float span)
+        bool Play(in Heard item,float time,bool fast,float span)
         {
-            // The muzzle's crack only close to the middle of a close view.
-            float crack = item.Distant ? 0 : Mathf.InverseLerp(26,10,item.Ground)*Mathf.InverseLerp(70,40,span);
-            bool remote = far.TryGetValue(item.Sound,out var clips) && Roll() >= crack;
-            if (!remote && !takes.TryGetValue(item.Sound,out clips)) return;
-            // Sound takes time to arrive: fire 200 m off is seen before it is heard.
-            float delay = Mathf.Min(.6f,Mathf.Max(0,item.Ground-25)/343);
+            // A stable perspective for a whole volley. Roll off the close
+            // take progressively before switching to the more reflective one.
+            float perspective = item.Distant ? 1 : Mathf.Max(Mathf.InverseLerp(14,54,item.Ground),Mathf.InverseLerp(38,82,span));
+            bool remote = far.TryGetValue(item.Sound,out var clips) && perspective >= .68f;
+            if (!remote && !takes.TryGetValue(item.Sound,out clips)) return false;
+            float delay = item.Delay+Mathf.Min(.6f,Mathf.Max(0,item.Ground-25)/343);
             float start = time+delay;
-            float gain = item.Gain*Bus*Mathf.Lerp(Calm,1,intensity)*(fast ? .8f : 1)*(.84f+Roll()*.16f);
+            float gain = item.Gain*Bus*Mathf.Lerp(Calm,1,intensity)*(fast ? .8f : 1)*(remote ? .76f : 1);
+            int end = item.Lane == 0 ? Pass : item.Lane == Pass ? Landing : Voices;
             int slot = -1;
-            // A squad's burst close by: each round restarts the squad's voice
-            // rather than stacking another full report and tail. Distant fire
-            // is quiet and late already, and a voice still on its way is left be.
-            if (delay == 0)
-                for (int v = 0; v < Voices; ++v)
-                    if (playing[v] == item.Sound && time >= startedAt[v] && time < endsAt[v] && time-startedAt[v] < .6f &&
-                        (origin[v]-item.At).sqrMagnitude < 64)
-                    {
-                        if (time-startedAt[v] < .06f) return;
-                        slot = v;
-                        break;
-                    }
-            if (slot < 0)
+            float weakest = gain;
+            for (int v = item.Lane; v < end; ++v)
             {
-                float weakest = gain;
-                for (int v = 0; v < Voices; ++v)
-                {
-                    if (time >= endsAt[v]) { slot = v; break; }
-                    // Steal the voice whose sound is quietest by now.
-                    float left = level[v]*Mathf.Clamp01((endsAt[v]-time)/Mathf.Max(.01f,voices[v].clip ? voices[v].clip.length : 1));
-                    if (left < weakest) { weakest = left; slot = v; }
-                }
+                if (time >= endsAt[v]) { slot = v; weakest = 0; continue; }
+                if (playing[v] == item.Sound && Mathf.Abs(start-startedAt[v]) < (fast ? .11f : .064f) &&
+                    (origin[v]-item.At).sqrMagnitude < 64) return false;
+                if (weakest == 0) continue;
+                // Keep the attack intact and steal quiet tails first. Only
+                // a much louder foreground event can replace a pending one.
+                if (time >= startedAt[v] && time-startedAt[v] < .085f) continue;
+                float left = level[v]*(time < startedAt[v] ? 1.6f : Mathf.Max(.06f,Ahead(v,time)));
+                if (left < weakest) { weakest = left; slot = v; }
             }
-            if (slot < 0) return;
+            if (slot < 0) return false;
             // Reports that start together add their peaks: share the headroom.
             int together = 1;
             for (int v = 0; v < Voices; ++v)
                 if (v != slot && Mathf.Abs(start-startedAt[v]) < .05f && time < endsAt[v]) ++together;
             var voice = voices[slot];
-            var clip = clips[Mathf.Min(clips.Length-1,(int)(Roll()*clips.Length))];
+            int take = (int)(Roll()*clips.Length);
+            if (clips.Length > 1 && lastTake.TryGetValue(clips,out int last) && take == last)
+                take = (take+1+(int)(Roll()*(clips.Length-1)))%clips.Length;
+            lastTake[clips] = take;
+            var clip = clips[take];
             voice.Stop();
             voice.clip = clip;
             voice.pitch = .94f+Roll()*.12f;
             voice.panStereo = item.Pan;
-            air[slot].cutoffFrequency = Muffle(item.Distance);
-            level[slot] = gain/Mathf.Sqrt(together);
+            sweep[slot] = new Vector2(item.Pan,item.EndPan);
+            air[slot].cutoffFrequency = Mathf.Min(Muffle(item.Distance),Mathf.Lerp(19500,3100,Mathf.Clamp01(perspective*1.4f)));
+            level[slot] = gain*(.9f+Roll()*.1f)/Mathf.Sqrt(together);
             voice.volume = level[slot]*bus*CombatVolume;
             if (delay > 0) voice.PlayDelayed(delay);
             else voice.Play();
@@ -363,6 +436,7 @@ namespace Siltline
             playing[slot] = item.Sound;
             origin[slot] = item.At;
             envelopes.TryGetValue(clip,out shapes[slot]);
+            return true;
         }
 
         // A building coming down is heard like a blast.
@@ -391,9 +465,10 @@ namespace Siltline
             float reach = Mathf.Max(30,rig.Span*.7f);
             int near = 0;
             var shots = game.Shots;
-            for (int i = 0; i < shots.Count; ++i)
-                if ((shots[i].Muzzle.Ground()-rig.Focus).sqrMagnitude < reach*reach || (shots[i].Impact.Ground()-rig.Focus).sqrMagnitude < reach*reach) ++near;
-            float fighting = Mathf.Max(intensity,Mathf.Clamp01(near/4f));
+            for (int i = 0; i < shots.Count && near < 4; ++i)
+                if ((shots[i].Seen && (shots[i].Muzzle.Ground()-rig.Focus).sqrMagnitude < reach*reach) ||
+                    (shots[i].Impact.Ground()-rig.Focus).sqrMagnitude < reach*reach) ++near;
+            float fighting = Mathf.Max(Mathf.Max(intensity,duckPass),near/4f)*CombatVolume;
             float duck = quiet = Mathf.InverseLerp(150,75,rig.Span)*(fast ? .6f : 1)*Mathf.Lerp(1,.35f,fighting);
             if (duck <= 0) return;
             var groups = game.Groups;
@@ -471,7 +546,7 @@ namespace Siltline
             bed.WorkLevel = 0;
             bed.TurretFrom = time+1+Roll()*3;
             Start(bed.Engine,Clip(machine.engine));
-            Start(bed.Gear,machine.gear != null ? Clip(machine.gear) : null);
+            Start(bed.Gear,Clip(machine.gear));
             Start(bed.Work,bed.Now.Role == Role.Mole ? Clip("Hydraulic") : Profile.Armored(bed.Now.Role) ? Clip("Turret") : null);
         }
 
@@ -554,13 +629,20 @@ namespace Siltline
             float target = peak > Ceiling ? Ceiling/peak : 1;
             bus = target < bus ? target : Mathf.MoveTowards(bus,target,dt*3);
             for (int v = 0; v < Voices; ++v)
-                if (time < endsAt[v]) voices[v].volume = level[v]*bus*CombatVolume;
+            {
+                if (time >= endsAt[v]) continue;
+                voices[v].volume = level[v]*bus*CombatVolume;
+                if (sweep[v].x == sweep[v].y) continue;
+                float duration = playing[v] == "Snap" ? .077f : playing[v] == "Ricochet" ? .19f : .119f;
+                float t = (time-startedAt[v])*voices[v].pitch/duration;
+                voices[v].panStereo = Mathf.SmoothStep(sweep[v].x,sweep[v].y,t);
+            }
             foreach (var bed in beds)
             {
                 float lift = bed.Level*bus*EffectsVolume;
                 // An idling engine is a murmur; under load it comes up.
                 bed.Engine.volume = lift*(.3f+.7f*bed.Throttle);
-                bed.Engine.pitch = Mathf.Lerp(.72f,1.32f,bed.Throttle);
+                bed.Engine.pitch = bed.Now.Role == Role.Tank ? Mathf.Lerp(.84f,1.14f,bed.Throttle) : Mathf.Lerp(.72f,1.32f,bed.Throttle);
                 bed.Gear.volume = lift*bed.Throttle;
                 bed.Gear.pitch = Mathf.Lerp(.55f,1.25f,bed.Throttle);
                 bed.Work.volume = lift*bed.WorkLevel;
@@ -580,7 +662,9 @@ namespace Siltline
             var shape = shapes[v];
             if (shape == null) return 1;
             float pitch = voices[v].pitch;
-            int from = Mathf.Max(0,(int)((time-startedAt[v])*pitch/Block));
+            // Include the preceding buffer too: Play() starts at the next
+            // audio boundary, not necessarily at this frame's timestamp.
+            int from = Mathf.Max(0,(int)((time-.03f-startedAt[v])*pitch/Block));
             int to = Mathf.Min(shape.Length-1,(int)((time+.06f-startedAt[v])*pitch/Block));
             float most = 0;
             for (int b = from; b <= to; ++b) most = Mathf.Max(most,shape[b]);
