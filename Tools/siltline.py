@@ -108,6 +108,41 @@ def wait_until_not_playing():
         time.sleep(15)
 
 
+def idle_seconds():
+    """Seconds since the last keyboard, mouse or trackpad input on this Mac."""
+    try:
+        out = subprocess.run(["ioreg", "-c", "IOHIDSystem"], capture_output=True, text=True, timeout=10).stdout
+        line = next(l for l in out.splitlines() if "HIDIdleTime" in l)
+        return int(line.split()[-1]) / 1e9
+    except (OSError, subprocess.SubprocessError, StopIteration, ValueError):
+        return 0.0
+
+
+def wait_until_user_away():
+    """A windowed player takes focus: open one only while nobody is using the Mac.
+
+    Windows that pop up every few seconds steal focus from the game being
+    played and from whatever else the user is doing, which reads as freezes.
+    Wait until there has been no input for five minutes or the screen is
+    locked (windowed players hang while the display sleeps, so locked waits
+    too). SILTLINE_ALLOW_WINDOW=1 skips the wait.
+    """
+    if os.environ.get("SILTLINE_ALLOW_WINDOW") == "1":
+        return
+    announced = False
+    while True:
+        front = subprocess.run(["lsappinfo", "info", "-only", "name", subprocess.run(
+            ["lsappinfo", "front"], capture_output=True, text=True, timeout=10).stdout.strip()],
+            capture_output=True, text=True, timeout=10).stdout
+        if idle_seconds() >= 300 and "loginwindow" not in front:
+            return
+        if not announced:
+            say("A windowed scenario takes focus: waiting until the Mac has been idle for 5 minutes "
+                "(and the screen is unlocked). SILTLINE_ALLOW_WINDOW=1 skips the wait.")
+            announced = True
+        time.sleep(20)
+
+
 def tree(roots, table):
     """The roots that are still running and all their descendants."""
     found = set(roots) & table.keys()
@@ -568,6 +603,8 @@ def cmd_scenario(options):
     failed = []
     for name in names:
         wait_until_not_playing()
+        if name in WINDOWED:
+            wait_until_user_away()
         start_guard()
         log = LOGS/f"scenario-{name}.log"
         args = SCENARIOS.get(name) or WINDOWED[name]

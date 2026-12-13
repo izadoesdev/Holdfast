@@ -42,4 +42,5 @@ New shaders, materials or keyword combinations compile on first use and stall th
 
 - Never run Unity, a build or a player while a Siltline window is the frontmost app. `Tools/stage.py` waits for that. It also starts a guard that moves Unity work to background priority whenever the game is in front.
 - Headless runs use `-batchmode` and their own `-logFile`, under `nice -n 12`.
+- Never open a game window while the user is at the Mac: a window takes focus from whatever they're doing. Windowed scenarios (`bench`, `hitch`) wait in `siltline.py` until there has been no input for 5 minutes. Don't launch players without `-batchmode` any other way.
 - Never touch `~/Library/Logs/Siltline`, the game's window prefs (`game.siltline.vale`), or a Siltline process you did not start.
