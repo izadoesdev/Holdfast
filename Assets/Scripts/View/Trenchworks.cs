@@ -168,8 +168,8 @@ namespace Siltline
         static readonly Color[] boards = { Rgb(84,70,55), Rgb(76,64,52), Rgb(96,79,60), Rgb(70,61,52) };
         static readonly Color[] sheets = { Rgb(116,112,104), Rgb(104,102,98), Rgb(132,90,60), Rgb(118,80,58), Rgb(96,92,86) };
         static readonly Color[] withies = { Rgb(104,88,64), Rgb(92,76,54), Rgb(114,98,72) };
-        static readonly Color[] bags = { Rgb(168,152,116), Rgb(150,140,104), Rgb(134,128,96), Rgb(178,166,134), Rgb(122,114,90), Rgb(156,136,100) };
-        static readonly Color post = Rgb(86,70,54), soil = Rgb(98,74,54);
+        static readonly Color[] bags = { Rgb(146,128,92), Rgb(128,118,84), Rgb(138,122,90), Rgb(116,106,78), Rgb(154,138,102), Rgb(124,110,86) };
+        static readonly Color post = Rgb(86,70,54), soil = Rgb(92,72,54);
 
         static Color Rgb(int r, int g, int b) => new Color(r/255f,g/255f,b/255f);
 
@@ -253,6 +253,7 @@ namespace Siltline
                 if (bayStart || i%2 == 0) Post(a+outward*(FloorHalf-.1f),outward,ground,floor);
                 Parapet(a,b,outward,ground,floor,front,i,side);
             }
+            if (bayStart && !Open(a,1.6f)) Props(run,i,a,dir,left,ground,floor);
             if (i == 0 && !Open(a,.6f)) Cap(a,-dir,field.Natural(a),run,i);
             if (i == cuts-1 && !Open(b,.6f)) Cap(b,dir,field.Natural(b),run,i+1);
         }
@@ -275,12 +276,15 @@ namespace Siltline
             {
                 case Revetment.Planks:
                 {
+                    // A board now and then has gone, and the rest sag a little.
                     int rows = 4;
                     for (int r = 0; r < rows; ++r)
                     {
+                        if (Roll(seed,i*7+side,520+r) < .07f) continue;
                         float t = (r+.5f)/rows;
                         var c = Vector3.Lerp(low,high,t)+inward*(.02f+Roll(seed,i*7+side,500+r)*.012f);
-                        Block(c,forward*(length*.5f+.03f),slope*(.5f/rows*.94f),inward*.022f,Tone(timber,c.y,floor),0);
+                        var sag = slope.normalized*((Roll(seed,i*7+side,540+r)-.5f)*.05f);
+                        Block(c,forward*(length*.5f+.03f)+sag,slope*(.5f/rows*.94f),inward*.022f,Tone(timber,c.y,floor),0);
                     }
                     break;
                 }
@@ -343,7 +347,7 @@ namespace Siltline
         {
             float length = (b-a).magnitude;
             var dir = (b-a)/length;
-            int count = front ? Mathf.Max(1,Mathf.RoundToInt(length/.5f)) : 1;
+            int count = front ? Mathf.Max(1,Mathf.RoundToInt(length/.52f)) : 1;
             for (int k = 0; k < count; ++k)
             {
                 float gap = Roll(seed,i*5+side,700+k);
@@ -354,22 +358,80 @@ namespace Siltline
                 float lip = field.Natural(spot)+LipRise;
                 float yaw = (Roll(seed,i,730+k)-.5f)*.35f;
                 var along = Rotate(dir,yaw);
-                Bag(spot.World(lip+.07f),along.World(0)*.25f,Vector3.up*.075f,Vector2.Perpendicular(along).World(0)*.15f,
-                    Tone(bags,lip,floor,.12f));
+                Bag(spot.World(lip+.06f),along.World(0)*.27f,Vector3.up*.065f,Vector2.Perpendicular(along).World(0)*.15f,
+                    Tone(bags,lip,floor,.1f));
                 if (!front || Roll(seed,i,740+k) < .38f) continue;
                 // A second course sits across the joints of the first.
                 var upper = spot+dir*.25f+outward*.04f;
                 if (Open(upper,1.4f)) continue;
                 along = Rotate(dir,(Roll(seed,i,750+k)-.5f)*.3f);
-                Bag(upper.World(lip+.2f),along.World(0)*.24f,Vector3.up*.07f,Vector2.Perpendicular(along).World(0)*.145f,
-                    Tone(bags,lip+.15f,floor,.12f));
+                Bag(upper.World(lip+.18f),along.World(0)*.26f,Vector3.up*.062f,Vector2.Perpendicular(along).World(0)*.145f,
+                    Tone(bags,lip+.15f,floor,.1f));
             }
-            if (!front && Roll(seed,i,760+side) < .5f)
+            if (!front && Roll(seed,i,760+side) < .45f)
             {
-                // A spoil heap on the parados.
-                var spot = Vector2.Lerp(a,b,Roll(seed,i,770))+outward*(LipHalf+.3f);
-                float lip = field.Natural(spot)+LipRise*.6f;
-                Bag(spot.World(lip),dir.World(0)*.42f,Vector3.up*.14f,outward.World(0)*.3f,Tone(soil,lip+.4f,floor,.08f),3);
+                // Lumps of spoil thrown up on the parados.
+                for (int k = 0; k < 3; ++k)
+                {
+                    var spot = Vector2.Lerp(a,b,Roll(seed,i,770+k))+outward*(LipHalf+.15f+Roll(seed,i,780+k)*.35f);
+                    float lip = field.Natural(spot)+LipRise*.5f;
+                    float size = .12f+Roll(seed,i,790+k)*.16f;
+                    var along = Rotate(dir,Roll(seed,i,795+k)*3);
+                    Bag(spot.World(lip-size*.12f),along.World(0)*size*1.4f,Vector3.up*size*.5f,Vector2.Perpendicular(along).World(0)*size,
+                        Tone(soil,lip+.5f,floor,.1f),3,1);
+                }
+            }
+        }
+
+        // Bits of trench life at the start of some bays: a ladder up the back
+        // wall, an ammunition crate, a shovel left in the parados, spare bags.
+        void Props(Run run, int i, Vector2 a, Vector2 dir, Vector2 left, float ground, float floor)
+        {
+            var back = left*-run.Front;
+            var front = left*run.Front;
+            var forward = dir.World(0);
+            if (Roll(seed,i,900) < .25f)
+            {
+                var at = a+dir*.6f;
+                var foot = (at+back*(FloorHalf-.16f)).World(floor+.05f);
+                var head = (at+back*(TopHalf+.05f)).World(ground+.35f);
+                var axis = head-foot;
+                var depth = Vector3.Cross(axis.normalized,forward).normalized;
+                for (int s = -1; s <= 1; s += 2)
+                    Block((foot+head)*.5f+forward*(s*.21f),axis*.5f,forward*.025f,depth*.025f,Tone(post,foot.y+.6f,floor),0);
+                for (int k = 1; k <= 5; ++k)
+                {
+                    var c = Vector3.Lerp(foot,head,k/6f);
+                    Block(c,forward*.21f,Vector3.up*.018f,depth*.018f,Tone(post,c.y,floor),0);
+                }
+            }
+            if (Roll(seed,i,901) < .2f)
+            {
+                var along = Rotate(dir,(Roll(seed,i,903)-.5f)*.5f);
+                var c = (a+dir*(.4f+Roll(seed,i,902)*.4f)+front*(FloorHalf-.32f)).World(floor+.27f);
+                var side = Vector2.Perpendicular(along).World(0);
+                Block(c,along.World(0)*.28f,Vector3.up*.17f,side*.17f,Tone(Rgb(84,90,62),c.y,floor,.06f),0);
+                Block(c+Vector3.up*.17f,along.World(0)*.29f,Vector3.up*.012f,side*.18f,Tone(Rgb(70,76,52),c.y,floor,.04f),0);
+            }
+            if (Roll(seed,i,904) < .14f)
+            {
+                var spot = a+dir*.3f+back*(LipHalf-.1f);
+                float lip = field.Natural(spot)+LipRise;
+                var lean = (Vector3.up+back.World(0)*.35f).normalized;
+                var flat = Vector3.Cross(lean,forward).normalized;
+                var blade = spot.World(lip+.05f);
+                Block(blade+lean*.08f,lean*.14f,forward*.11f,flat*.01f,Tone(Rgb(92,94,92),lip,floor,.05f),2);
+                Block(blade+lean*.62f,lean*.42f,forward*.018f,flat*.018f,Tone(Rgb(132,104,70),lip,floor,.05f),0);
+            }
+            if (Roll(seed,i,905) < .16f)
+            {
+                var at = a+dir*.9f+front*(FloorHalf-.25f);
+                for (int k = 0; k < 3; ++k)
+                {
+                    var c = (at+dir*(k == 2 ? .26f : k*.52f)).World(floor+.13f+(k == 2 ? .15f : 0));
+                    var along = Rotate(dir,(Roll(seed,i,906+k)-.5f)*.4f);
+                    Bag(c,along.World(0)*.25f,Vector3.up*.075f,Vector2.Perpendicular(along).World(0)*.15f,Tone(bags,c.y,floor,.12f));
+                }
             }
         }
 
@@ -474,19 +536,19 @@ namespace Siltline
         }
 
         // A soft, rounded sandbag: three rings of a squared ellipse and two caps.
-        void Bag(Vector3 c, Vector3 along, Vector3 up, Vector3 across, Color32 tint, int kind = 1)
+        void Bag(Vector3 c, Vector3 along, Vector3 up, Vector3 across, Color32 tint, int kind = 1, float round = .32f)
         {
             int k = positions.Count;
-            float[] heights = { -1, -.15f, .62f };
-            float[] scales = { .84f, 1, .82f };
+            float[] heights = { -1, -.1f, .66f };
+            float[] scales = { .9f, 1, .86f };
             var ax = along.normalized; var ay = up.normalized; var az = across.normalized;
             float lx = along.magnitude, ly = up.magnitude, lz = across.magnitude;
             for (int r = 0; r < 3; ++r)
                 for (int j = 0; j < 8; ++j)
                 {
                     float angle = (j+.5f)*Mathf.PI/4;
-                    float cx = Mathf.Sign(Mathf.Cos(angle))*Mathf.Pow(Mathf.Abs(Mathf.Cos(angle)),.55f)*scales[r];
-                    float cz = Mathf.Sign(Mathf.Sin(angle))*Mathf.Pow(Mathf.Abs(Mathf.Sin(angle)),.55f)*scales[r];
+                    float cx = Mathf.Sign(Mathf.Cos(angle))*Mathf.Pow(Mathf.Abs(Mathf.Cos(angle)),round)*scales[r];
+                    float cz = Mathf.Sign(Mathf.Sin(angle))*Mathf.Pow(Mathf.Abs(Mathf.Sin(angle)),round)*scales[r];
                     float cy = heights[r];
                     positions.Add(c+along*cx+up*cy+across*cz);
                     normals.Add((ax*cx/lx+ay*cy*1.4f/ly+az*cz/lz).normalized);

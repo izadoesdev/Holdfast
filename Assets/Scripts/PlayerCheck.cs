@@ -480,6 +480,9 @@ namespace Siltline
             field.Rig.Inspect(line[0]+new Vector2(11,5),false);
             for (int i=0;i<40;i++) yield return null;
             Save(lens,target,"Trenches");
+            field.Rig.Inspect(branch[0]+new Vector2(0,1.5f),true);
+            for (int i=0;i<60;i++) yield return null;
+            Save(lens,target,"TrenchJunction");
         }
 
         // The resident force raises its own base and walks out from it. A scout
