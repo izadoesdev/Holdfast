@@ -230,6 +230,10 @@ namespace Siltline
             else if (span<lastSpan-.04f) clusterGrace=0;
             else clusterGrace=Mathf.Max(0,clusterGrace-frameDt);
             lastSpan=span;
+            // At map scale the clickable plates are wider than their artwork.
+            // Reserve the pick halo as a group approaches, so a convoy joins
+            // together instead of reshuffling the grid one vehicle at a time.
+            float halo=CounterPad*wideness;
             for (int k = 0; k < shownCount; ++k) parent[shown[k]] = shown[k];
             for (int a = 0; a < shownCount; ++a)
             for (int b = a+1; b < shownCount; ++b)
@@ -238,7 +242,7 @@ namespace Siltline
                 ref var q = ref tracks[shown[b]];
                 bool together=p.Previous>=0 && p.Previous==q.Previous;
                 if (together && clusterGrace>0) { Join(shown[a],shown[b]); continue; }
-                float pad = together ? 14 : 3;
+                float pad = (together ? 14 : 3)+halo;
                 if (Mathf.Abs(p.Anchor.x-q.Anchor.x) < CounterWidth+pad && Mathf.Abs(p.Anchor.y-q.Anchor.y) < CounterHeight+pad)
                     Join(shown[a],shown[b]);
             }
@@ -263,7 +267,7 @@ namespace Siltline
                     int i = shown[a], j = shown[b];
                     var r = tracks[i].Target+tracks[i].Anchor;
                     var s = tracks[j].Target+tracks[j].Anchor;
-                    float margin=tracks[i].Previous>=0 && tracks[i].Previous==tracks[j].Previous ? 10 : 0;
+                    float margin=halo+(tracks[i].Previous>=0 && tracks[i].Previous==tracks[j].Previous ? 10 : 0);
                     if (Mathf.Abs(r.x-s.x) < CounterWidth+3+margin && Mathf.Abs(r.y-s.y) < CounterHeight+5+margin)
                         merged |= Join(i,j);
                 }
