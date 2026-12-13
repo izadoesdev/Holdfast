@@ -29,6 +29,7 @@ namespace Siltline
             "Hangar" => 6.4f, "Watchtower" => 7.2f, "Bunker" => 1.9f, "MGNest" => 1.6f, _ => 5.3f
         };
         public float Integrity { get; internal set; } = 1;
+        internal bool Rubble;
         public bool Collapsed => Integrity <= 0;
         public bool Damaged => Integrity < .5f;
         // Side and number of people inside right now. Physical truth: views
@@ -192,50 +193,32 @@ namespace Siltline
             Inside = count;
             Side = side;
         }
-
-        // Steady inside an intact building; sandbags and timber make it steadier.
-        // As the walls come down the people inside are as exposed as in the open.
-        internal float StrainRate(float exposed) =>
-            Mathf.Lerp(exposed,-.049f-.014f*Fortification,Integrity);
     }
 
     public sealed partial class Skirmish
     {
         public IReadOnlyList<Structure> Structures => Map.Structures;
 
-        // How hard each kind of unit presses a building it can see: rifles chip
-        // at walls, a carrier's cannon and a drone's charge break them.
-        static float Weight(Role role) => role switch
+        // Damage is applied at impact. Collapse once, after resolving this tick's
+        // hits, so ejecting a garrison cannot change who was caught in a blast.
+        static void Damage(Structure b,float amount)
         {
-            Role.Warden => 4, Role.Kite => 2.5f, Role.Guard => .45f, _ => .35f
-        };
+            if (b != null) b.Integrity = Mathf.Max(0,b.Integrity-amount*(1-.3f*b.Fortification));
+        }
 
-        // Fire from anyone hostile who can see an occupied building wears it
-        // down. Fortification slows the damage; at zero it collapses on the
-        // people inside.
         void Siege()
         {
             foreach (var b in Map.Structures)
             {
-                b.Census();
-                if (!Started || b.Inside == 0 || b.Collapsed || Ticks%10 != 0) continue;
-                float pressure = 0;
-                foreach (var p in people)
-                {
-                    if (p.Team.Side == b.Side || !p.Mobile || p.Team.Safe || p.Team.Isolated || p.Building == b && p.Inside) continue;
-                    if ((p.Position-b.Center).sqrMagnitude > 34*34) continue;
-                    var from = p.Inside ? p.Building.Window(p.Post) : p.Position;
-                    if (!Map.ClearView(from,p.Team.Stats.Eye,b.Center,2.6f,p.Inside ? p.Building : null,b)) continue;
-                    pressure += Weight(p.Team.Role);
-                }
-                if (pressure <= 0) continue;
-                b.Integrity = Mathf.Max(0,b.Integrity-.0035f*pressure*(1-.3f*b.Fortification)*10*Step);
+                if (b.Rubble) continue;
                 if (b.Collapsed) Collapse(b);
+                else b.Census();
             }
         }
 
         void Collapse(Structure b)
         {
+            b.Rubble=true;
             foreach (var p in b.Holders)
             {
                 if (p == null || p.Building != b) continue;
@@ -444,7 +427,7 @@ namespace Siltline
             map.Routes.Nearest(spot,Travel.Foot,out spot,5);
             Previous = Position = spot;
             Velocity = Vector2.zero;
-            if (hurt)
+            if (hurt && Health != Condition.Dead)
             {
                 Health = Health == Condition.Fit || Health == Condition.Exhausted ? Condition.Injured : Condition.Unable;
                 ++Injuries;

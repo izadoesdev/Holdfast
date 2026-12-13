@@ -19,7 +19,7 @@ namespace Siltline
         public float Strain, Fatigue, Aid;
         public bool Sheltered;
         public int RestUntil, NextBroadcast, NextCheck, LastOrder;
-        public bool Mobile => Health != Condition.Unable && !Team.Safe;
+        public bool Mobile => Health != Condition.Unable && Health != Condition.Dead && !Team.Safe;
         public bool Walking => cursor < steps.Count;
         public bool HasNews(int tick) => (Seen.HasValue && tick - Seen.Value.At < 85)
                                         || (Heard.HasValue && tick - Heard.Value.At < 85);
@@ -42,6 +42,8 @@ namespace Siltline
             float angle = team.Stats.Human ? key*2.37f : team.Id*1.81f;
             Facing = new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
             NextCheck = key%6;
+            Grenades = team.Role switch { Role.Line or Role.Guard => 2, Role.Scout => 1, _ => 0 };
+            NextThrow = 34 + key*17%73;
         }
 
         public bool Accept(Battlefield map, Vector2 at, int number)
@@ -50,7 +52,7 @@ namespace Siltline
             LastOrder = number;
             Goal = at;
             if (Relocate(at)) return true;
-            if (!Mobile || patient != null || Duty == Duty.SeekingShelter || Duty == Duty.Resting) return true;
+            if (!Mobile || patient != null || Health == Condition.Exhausted) return true;
             return Route(map, Goal, Team.Party >= 0 ? Duty.Returning : Duty.Moving);
         }
 
@@ -110,8 +112,9 @@ namespace Siltline
 
         public void Assist(Battlefield map, Person other)
         {
-            if (other == null || other == this || other.Helper != null || patient != null ||
-                !Mobile || Health == Condition.Injured || Team.Work != null || Duty == Duty.Resting ||
+            if (other == null || other == this || other.Helper != null || patient != null || other.Health == Condition.Dead ||
+                !other.Team.Stats.Human || (Walking && Duty == Duty.Moving && Team.Role != Role.Medic) ||
+                !Mobile || Health != Condition.Fit || Team.Work != null || Pinned ||
                 Duty == Duty.SeekingShelter || !Team.Stats.Human || Inside || other.Inside) return;
             if (!Route(map,other.Position,Duty.Assisting)) return;
             patient = other;
@@ -122,13 +125,18 @@ namespace Siltline
         {
             if (patient == null) return;
             if (patient.Duty == Duty.Evacuated) patient.Duty = Duty.Recovering;
+            if (Duty == Duty.Assisting || Duty == Duty.Carrying)
+            {
+                Duty = Duty.Waiting;
+                steps.Clear();
+            }
             patient.Helper = null;
             patient = null;
         }
 
         bool AidStep(Battlefield map,int tick)
         {
-            if (patient.Team.Safe || patient.Health == Condition.Fit || patient.Health == Condition.Exhausted ||
+            if (patient.Team.Safe || patient.Health == Condition.Dead || patient.Health == Condition.Fit || patient.Health == Condition.Exhausted ||
                 (patient.Position-Position).sqrMagnitude > 23*23)
             {
                 if (patient.Health == Condition.Fit) Experience += 16;
@@ -155,11 +163,12 @@ namespace Siltline
                 Velocity = Vector2.zero;
                 if (patient.Health == Condition.Unable && patient.Aid == 0)
                 {
-                    var refuge = map.Shelter(patient.Position,patient.Key);
+                    var refuge = map.Sheltered(patient.Position) ? patient.Position : map.Shelter(patient.Position,patient.Key);
                     if ((refuge-Position).sqrMagnitude > 4 && Route(map,refuge,Duty.Carrying))
                     {
                         patient.Aid = .001f;
                         patient.Duty = Duty.Evacuated;
+                        Dragging = Strain > .1f || HasNews(tick) || patient.HasNews(tick);
                         return true;
                     }
                 }
@@ -177,10 +186,11 @@ namespace Siltline
 
         public void ReceiveAid(float amount)
         {
-            if (Health != Condition.Injured && Health != Condition.Unable) return;
+            if (!Team.Stats.Human || (Health != Condition.Injured && Health != Condition.Unable)) return;
             Aid += amount;
             if (Aid < 1) return;
             Health = Health == Condition.Unable ? Condition.Injured : Condition.Fit;
+            Bleeding = 0;
             Aid = Strain = 0;
             Fatigue = .2f;
             Duty = Duty.Resting;
@@ -190,39 +200,14 @@ namespace Siltline
 
         void ConditionStep(Battlefield map, int tick)
         {
-            Sheltered = Inside || map.Sheltered(Position) || (!Walking && map.AtEdge(Position));
-            bool alarm = Seen.HasValue && tick - Seen.Value.At < 15 &&
-                (Seen.Value.Position-Position).sqrMagnitude < 19*19 && Seen.Value.Shape != Role.Kite;
-            float endurance = Team.Role == Role.Guard || Temper == Disposition.Resolute ? .74f : 1;
-            float exposed = .076f * endurance;
-            float rate = !alarm ? HasNews(tick) ? -.013f : -.054f :
-                Inside ? Building.StrainRate(exposed) : Sheltered ? -.049f : exposed;
-            Strain = Mathf.Clamp01(Strain + rate*Skirmish.Step);
+            Strain = Mathf.Max(0,Strain-.18f*Skirmish.Step);
             Fatigue = Mathf.Clamp01(Fatigue + Skirmish.Step * (Walking ? .0063f : -.029f));
             if (Health == Condition.Fit && Fatigue > .91f) Health = Condition.Exhausted;
             if (Health == Condition.Exhausted && Fatigue < .5f) Health = Condition.Fit;
-            if (Strain >= .99f)
+            React(map,tick);
+            if (Health == Condition.Exhausted && !Inside && patient == null &&
+                Duty != Duty.Resting && Duty != Duty.SeekingShelter && tick >= RestUntil)
             {
-                Health = Health == Condition.Injured ? Condition.Unable : Condition.Injured;
-                ++Injuries;
-                Aid = 0;
-                Strain = .47f;
-                Release();
-                if (!Mobile)
-                {
-                    steps.Clear();
-                    Velocity = Vector2.zero;
-                    Duty = Duty.Recovering;
-                    return;
-                }
-            }
-            if (Inside || Duty == Duty.Resting || Duty == Duty.SeekingShelter || Duty == Duty.Carrying) return;
-            // Different tolerances prevent the entire section from reacting in lockstep.
-            bool needsPause = Health == Condition.Exhausted || Strain > .61f+(int)Temper*.055f+(Key%4)*.033f ||
-                              (Health == Condition.Injured && Strain > .32f);
-            if (needsPause && tick >= RestUntil)
-            {
-                Release();
                 Route(map,map.Shelter(Position,Key),Duty.SeekingShelter);
                 RestUntil = tick + 100 + Key%56;
             }
@@ -230,9 +215,17 @@ namespace Siltline
 
         public void Step(Battlefield map, int tick)
         {
-            if (!Mobile) return;
+            if (!Mobile)
+            {
+                if (Health == Condition.Unable && Team.Stats.Human && !Team.Safe &&
+                    Aid == lastAid && Duty != Duty.Evacuated && ++Bleeding >= 1800)
+                    Die();
+                lastAid = Aid;
+                return;
+            }
             if (Team.Stats.Human) ConditionStep(map,tick);
-            if (!Mobile) return;
+            if (tick < DiveUntil) { DiveStep(map,tick); return; }
+            if (Pinned && !Withdrawing && !Inside) { Velocity = Vector2.zero; return; }
             if (Inside) { Indoors(map); return; }
             if (Helper != null && (Helper.Position-Position).sqrMagnitude < 2.45f && Health == Condition.Injured)
             {

@@ -12,8 +12,6 @@ namespace Siltline
         readonly Vector3[] imprints = new Vector3[Count*4];
         readonly Mesh tracks, clouds, fire;
         readonly Material dust, smoke, glow;
-        // Rounds in flight: muzzle, aim point, when fired and which side.
-        readonly List<(Vector3 from, Vector3 to, float at, bool friendly)> rounds = new List<(Vector3,Vector3,float,bool)>(128);
         readonly List<Vector3> sparks = new List<Vector3>(256);
         readonly List<Color> sparkTint = new List<Color>(256);
         readonly List<int> sparkFaces = new List<int>(384);
@@ -92,14 +90,7 @@ namespace Siltline
             dirty=true;
         }
 
-        // One burst: a tracer streak from the muzzle to the aim point, a flash at
-        // the muzzle and a puff of dust where it lands.
-        public void Shot(Vector3 from,Vector3 to,float time,bool friendly)
-        {
-            if (rounds.Count < 160) rounds.Add((from,to,time,friendly));
-        }
-
-        public void Render(Camera camera,float time)
+        public void Render(Camera camera,float time,Skirmish game,float fraction)
         {
             if (dirty && time-last > .081f)
             {
@@ -127,15 +118,10 @@ namespace Siltline
                     var w=(up*Mathf.Cos(spin)-right*Mathf.Sin(spin))*size;
                     var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
                     color.a *= (1-t)*Mathf.Clamp01(t*18);
-                    int k=vertices.Count;
-                    vertices.Add(point-u-w); vertices.Add(point-u+w);
-                    vertices.Add(point+u+w); vertices.Add(point+u-w);
-                    tex.Add(Vector2.zero); tex.Add(Vector2.up); tex.Add(Vector2.one); tex.Add(Vector2.right);
-                    for(int j=0;j<4;j++) shades.Add(color);
-                    faces.Add(k); faces.Add(k+1); faces.Add(k+2); faces.Add(k); faces.Add(k+2); faces.Add(k+3);
+                    Puff(point,u,w,color);
                 }
             }
-            Gunfire(camera,time);
+            Gunfire(camera,game,game.Ticks+fraction);
             clouds.Clear();
             clouds.SetVertices(vertices);
             clouds.SetColors(shades);
@@ -143,17 +129,28 @@ namespace Siltline
             clouds.SetTriangles(faces,0);
         }
 
-        void Gunfire(Camera camera,float time)
+        void Puff(Vector3 point,Vector3 u,Vector3 w,Color color)
+        {
+            int k=vertices.Count;
+            vertices.Add(point-u-w); vertices.Add(point-u+w);
+            vertices.Add(point+u+w); vertices.Add(point+u-w);
+            tex.Add(Vector2.zero); tex.Add(Vector2.up); tex.Add(Vector2.one); tex.Add(Vector2.right);
+            for(int j=0;j<4;j++) shades.Add(color);
+            faces.Add(k); faces.Add(k+1); faces.Add(k+2); faces.Add(k); faces.Add(k+2); faces.Add(k+3);
+        }
+
+        void Gunfire(Camera camera,Skirmish game,float tick)
         {
             sparks.Clear(); sparkTint.Clear(); sparkFaces.Clear();
             var toward = camera.transform.forward;
             var right = camera.transform.right;
             var up = camera.transform.up;
-            for (int i = rounds.Count-1; i >= 0; --i)
+            for (int i=0; i<game.Shots.Count; ++i)
             {
-                var (from,to,at,friendly) = rounds[i];
-                float age = time-at;
-                if (age > .55f || age < 0) { rounds.RemoveAt(i); continue; }
+                var shot=game.Shots[i];
+                Vector3 from=shot.Muzzle,to=shot.Impact;
+                bool friendly=shot.Side>0;
+                float age=(tick-shot.Tick)*Skirmish.Step;
                 float length = Vector3.Distance(from,to);
                 // Slower and longer than life so a burst reads from the command view.
                 float flight = Mathf.Max(.08f,length/140);
@@ -182,18 +179,49 @@ namespace Siltline
                     float size = .18f+t*.55f;
                     var puff = to+Vector3.up*(t*.5f);
                     var c = new Color(.52f,.45f,.36f,.55f*(1-t));
-                    vertices.Add(puff-right*size-up*size); vertices.Add(puff-right*size+up*size);
-                    vertices.Add(puff+right*size+up*size); vertices.Add(puff+right*size-up*size);
-                    tex.Add(Vector2.zero); tex.Add(Vector2.up); tex.Add(Vector2.one); tex.Add(Vector2.right);
-                    int k = vertices.Count-4;
-                    for (int j=0;j<4;j++) shades.Add(c);
-                    faces.Add(k); faces.Add(k+1); faces.Add(k+2); faces.Add(k); faces.Add(k+2); faces.Add(k+3);
+                    Puff(puff,right*size,up*size,c);
                 }
             }
+            for (int i=0;i<game.Grenades.Count;i++)
+                Explosion(game.Grenades[i],tick,right,up);
             fire.Clear();
             fire.SetVertices(sparks);
             fire.SetColors(sparkTint);
             fire.SetTriangles(sparkFaces,0);
+        }
+
+        void Explosion(Grenade round,float tick,Vector3 right,Vector3 up)
+        {
+            float age=(tick-round.Explosion)*Skirmish.Step;
+            var center=round.At(tick);
+            if (age<0)
+            {
+                var trail=round.At(tick-2);
+                var rim=new Color(1.7f,.99f,.28f,1);
+                Quad(trail-up*.025f,trail+up*.025f,center+up*.048f,center-up*.048f,Color.clear,rim);
+                Quad(center-right*.16f,center+up*.16f,center+right*.16f,center-up*.16f,rim,rim);
+                Quad(center-right*.11f,center+up*.11f,center+right*.11f,center-up*.11f,Color.black,Color.black);
+                return;
+            }
+            center+=Vector3.up*.38f;
+            float flash=Mathf.Clamp01(1-age/.32f);
+            for (int j=0;j<17;j++)
+            {
+                float a=j*2.4f+round.Tick;
+                var radial=new Vector3(Mathf.Cos(a),.32f+j%5*.3f,Mathf.Sin(a));
+                var point=center+radial*(.23f+Mathf.Min(1,age*2.6f)*(1+j%3*.4f));
+                float size=(.5f+age*.96f)*(1+j%4*.18f);
+                var tint=Color.Lerp(new Color(.21f,.17f,.13f,.62f),new Color(2.9f,1.04f,.14f,.96f),flash);
+                tint.a*=Mathf.Clamp01(1-age/2.5f);
+                point+=new Vector3(age*age*.67f,age*.86f,0);
+                Puff(point,right*size,up*size,tint);
+                if (age>.76f) continue;
+                var grit=center+radial*(age*(5+j%6))-Vector3.up*(age*age*12);
+                var c=Color.Lerp(new Color(.12f,.08f,.05f,1),new Color(3,1.71f,.44f,1),flash);
+                Quad(grit-right*.052f,grit+up*.071f,grit+right*.052f,grit-radial*.33f,c,c);
+            }
+            if (flash>0)
+                Puff(center+up*.37f,right*1.54f,up*1.54f,new Color(4,2.86f,1.13f,flash));
         }
 
         // a and b take the first colour, c and d the second: a streak fades to its tail.

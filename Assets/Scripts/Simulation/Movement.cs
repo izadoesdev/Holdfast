@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // A presentation sample for an already known friendly actor. It carries no
+    // A presentation sample for a friendly or directly visible actor. It carries no
     // observations, targets, order state, contact identities or route data: only
     // whether the person has just seen a threat (Alert), not what or where.
     public readonly struct Motion
@@ -12,6 +12,8 @@ namespace Siltline
         public readonly Duty Pose;
         public readonly Condition Health;
         public readonly bool Alert, Low;
+        public readonly Stance Stance;
+        public readonly bool Firing, Throwing, Diving, Dragging, Dead;
 
         internal Motion(Person actor, float fraction, int tick)
         {
@@ -24,6 +26,12 @@ namespace Siltline
             Turn = actor.Turn;
             Pose = actor.Duty;
             Health = actor.Health;
+            Stance = actor.Stance;
+            Dead = Health == Condition.Dead;
+            Diving = actor.Mobile && tick < actor.DiveUntil;
+            Throwing = actor.Mobile && !Diving && tick < actor.ThrowUntil;
+            Firing = actor.Mobile && !Diving && !Throwing && tick < actor.FireUntil;
+            Dragging = actor.Dragging && Pose == Duty.Carrying;
             Lift = actor.Inside && actor.Building != null ? actor.Building.Floor : 0;
         }
     }

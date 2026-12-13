@@ -1,9 +1,9 @@
+using UnityEngine;
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
 using System;
 using System.Collections;
 using System.IO;
 using System.Linq;
-using UnityEngine;
 
 namespace Siltline
 {
@@ -460,44 +460,78 @@ namespace Siltline
             Save(lens,target,"Defences");
         }
 
-        // Two platoons close on a building the resident force holds and trade
-        // fire with the windows once the command post knows who is inside.
+        // Start in contact so captures can follow actual event times, rather
+        // than guessing when distant reinforcements will reach a building.
         static IEnumerator Firefight(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
-            while (game.Inbound.Deliveries<3) game.Tick();
-            game.Prebuild(Works.Barracks);
-            Require(game.Deploy(Role.Line,out var first));
-            Require(game.Deploy(Role.Line,out var second));
+            var axis=field.Rig.Right;
+            var across=field.Rig.North;
+            Vector2 center=default;
+            for (int z=47;z<216 && center==default;z+=2)
+            for (int x=32;x<95;x+=2)
+            {
+                var q=new Vector2(x,z);
+                if ((q-game.Map.Layout.home).sqrMagnitude<45*45 || !game.Map.ClearPlot(q,12)) continue;
+                if (!game.Map.ClearView(q-axis*10,1.5f,q+axis*10,1.5f)) continue;
+                center=q;
+                break;
+            }
+            Require(center==default ? "No open field for combat check" : null);
+            var left=center-axis*7;
+            var right=center+axis*7;
+            game.Map.Fence(Works.Sandbags,right-axis-across*5,right-axis+across*4);
+            for (int i=-4;i<2;i++) game.Map.Excavate(left-axis+i*across,left-axis+(i+1)*across);
             game.StartOperation();
-            Structure held=null;
-            for (int i=0;i<20*150 && held==null;i++)
+            var first=game.StageCheck(1,Role.Line,left);
+            var second=game.StageCheck(-1,Role.Line,right);
+            foreach (var p in second.People) p.Facing=-axis;
+            foreach (var p in first.People) p.Facing=axis;
+            field.Rig.Center(center-axis*1.3f);
+            field.Rig.Inspect(center-axis*1.3f,false);
+            bool exchange=false,flight=false,dive=false,blast=false,smoke=false,rescue=false;
+            Section flank=null;
+            for (int frame=0;frame<1800;frame++)
             {
-                game.Tick();
-                foreach (var b in game.Structures) if (b.Side<0 && b.Inside>=3) held=b;
+                yield return null;
+                if (!exchange && frame>=55)
+                {
+                    bool blue=false,red=false;
+                    foreach (var shot in game.Shots)
+                        if (game.Ticks-shot.Tick<=2)
+                        { blue|=shot.Side>0; red|=shot.Side<0; }
+                    if (blue && red) { Save(lens,target,"Firefight"); exchange=true; }
+                }
+                foreach (var round in game.Grenades)
+                {
+                    if (!flight && game.Ticks-round.Tick==10) { Save(lens,target,"FirefightThrow"); flight=true; }
+                    if (!blast && game.Ticks-round.Explosion==2) { Save(lens,target,"FirefightBlast"); blast=true; }
+                    if (!smoke && game.Ticks-round.Explosion==9) { Save(lens,target,"FirefightSmoke"); smoke=true; }
+                }
+                if (!dive)
+                    foreach (var p in first.People)
+                        if (p.DiveUntil-game.Ticks==7) { Save(lens,target,"FirefightDive"); dive=true; break; }
+                if (!exchange || !smoke || !flight) continue;
+                // A casualty on the open flank. The section must notice,
+                // assign a helper and find its own route back to cover.
+                if (frame>=390 && flank==null)
+                {
+                    flank=game.StageCheck(1,Role.Medic,left+across*7);
+                    flank.People[1].Wound(true);
+                }
+                foreach (var p in (flank ?? first).People)
+                    if (!rescue && p.Duty==Duty.Carrying)
+                    {
+                        field.Rig.Inspect(p.Position,true);
+                        for (int i=0;i<25;i++) yield return null;
+                        field.Rig.Center(p.Position);
+                        Save(lens,target,"FirefightRescue");
+                        rescue=true;
+                    }
+                if (rescue) break;
             }
-            Require(held==null ? "Resident commander held no building" : null);
-            var away=(held.Door-held.Center).normalized;
-            var spot=held.Center+away*24;
-            game.Move(first,spot);
-            game.Move(second,spot+Vector2.Perpendicular(away)*9);
-            bool seen=false;
-            for (int i=0;i<20*240 && !seen;i++)
-            {
-                game.Tick();
-                foreach (var c in game.Headquarters.Contacts.Values) seen|=held.Contains(c.Position,.5f);
-            }
-            for (int i=0;i<20*90 && (first.EnRoute || first.Pending);i++) game.Tick();
-            for (int i=0;i<20*6;i++) game.Tick();
-            field.Act(Action.Group,first.Id);
-            field.Rig.Inspect(Vector2.Lerp(spot,held.Center,.35f),false);
-            for (int i=0;i<200;i++) yield return null;
-            Save(lens,target,"Firefight");
-            for (int n=1;n<=3;n++)
-            {
-                for (int i=0;i<7;i++) yield return null;
-                Save(lens,target,"Firefight"+n);
-            }
+            Require(exchange && flight && blast && rescue ? null :
+                $"combat at {center}: exchange={exchange} flight={flight} blast={blast} rescue={rescue}");
         }
 
         static IEnumerator Crossing(FieldGame field,RenderTexture target)
@@ -550,6 +584,28 @@ namespace Siltline
             string dest=Path.GetFullPath(Path.Combine(Application.dataPath,"../../"+name+".png"));
             File.WriteAllBytes(dest,pixels.EncodeToPNG());
             Destroy(pixels);
+        }
+    }
+}
+#endif
+
+#if UNITY_EDITOR || UNITY_STANDALONE_OSX
+namespace Siltline
+{
+    public sealed partial class Skirmish
+    {
+        // Place the two sides of a controlled encounter without a cross-map
+        // approach. Keep this opposing section out of the resident's orders.
+        internal Section StageCheck(int side,Role role,Vector2 center)
+        {
+            var s=Add(side,role,side>0 ? role==Role.Medic ? "Field" : "Brook" : "Reed",center);
+            if (side<0)
+            {
+                s.NextReport=int.MaxValue;
+                ResidentDesk.Units[s.Id].Busy=true;
+            }
+            foreach (var p in s.People) p.Facing=Vector2.right*side;
+            return s;
         }
     }
 }

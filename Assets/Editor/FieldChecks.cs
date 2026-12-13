@@ -52,13 +52,14 @@ namespace Siltline.Editor
             Orders(vale);
             Intel(vale);
             Rescue(vale);
+            string combat=Combat();
             Construction(vale);
             string defences=Defences(vale);
             string buildings=Buildings(vale);
             string movement=Movement(vale);
             var idle=Complete(vale,false);
             var active=Complete(vale,true);
-            return $"Alder passed: {camera}, quiet opening, barracks by hand, purchases, comms, independent orders, rescue, earthworks, {defences}, {buildings}, {movement}, {idle}, {active}.";
+            return $"Alder passed: {camera}, quiet opening, barracks by hand, purchases, comms, independent orders, rescue, {combat}, earthworks, {defences}, {buildings}, {movement}, {idle}, {active}.";
         }
 
         // The camera moves only when steered, zooms a fixed step per notch about
@@ -165,7 +166,8 @@ namespace Siltline.Editor
                 var skin=model.GetComponentInChildren<SkinnedMeshRenderer>();
                 Require(skin && skin.bones.Length>=13,role+" skin");
                 var animation=model.GetComponentInChildren<Animation>();
-                foreach (string clip in new[]{"Stand","Walk","Run","Limp","Crouch","Down","Help","Work","Carry","Signal","Scramble","Vault"})
+                foreach (string clip in new[]{"Stand","Walk","Run","Limp","Crouch","Down","Help","Work","Carry","Signal","Scramble","Vault",
+                    "Throw","Dive","Drag","Dead","Prone","Crawl","Aim","KneelAim","ProneAim","CrouchWalk"})
                     Require(animation && animation[clip]!=null && animation[clip].length>.3f,role+" missing "+clip);
             }
             foreach (var model in new[]{"Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
@@ -362,7 +364,8 @@ namespace Siltline.Editor
             member.Health=Condition.Injured;
             member.Strain=.58f;
             for(int i=0;i<40;i++) member.Step(map,i);
-            Require(member.Duty==Duty.SeekingShelter || member.Duty==Duty.Resting,"individual shelter");
+            Require(member.Duty==Duty.SeekingShelter || member.Duty==Duty.Resting || member.Sheltered ||
+                member.Stance==Stance.Prone,"individual shelter");
             var medic=new Section(1,1,Role.Medic,"Field",member.Position,-1,map,20).Leader;
             medic.Assist(map,member);
             for(int i=0;i<112;i++) medic.Step(map,i);
@@ -377,6 +380,113 @@ namespace Siltline.Editor
             bool carried=false;
             for(int i=0;i<625;i++) { buddy.Step(map,i); carried|=casualty.Duty==Duty.Evacuated; }
             Require(carried && casualty.Health==Condition.Fit && buddy.Experience>experience,"buddy rescue");
+
+            var alone=team.People[5];
+            alone.Wound(true);
+            var helped=team.People[6];
+            helped.Wound(true);
+            medic.Position=helped.Position;
+            for (int i=1;i<=1800;i++)
+            {
+                if (i==1700) medic.Assist(map,helped);
+                medic.Step(map,i);
+                alone.Step(map,i);
+                helped.Step(map,i);
+                if (i==1799) Require(alone.Health==Condition.Unable,"premature bleed-out");
+            }
+            Require(alone.Health==Condition.Dead && !alone.Mobile,"unattended casualty survived");
+            for (int i=1801;i<=2300;i++) { medic.Step(map,i); helped.Step(map,i); }
+            Require(helped.Health==Condition.Fit,"late medic failed to save casualty");
+            medic.Assist(map,alone);
+            Require(alone.Helper==null,"rescue assigned to the dead");
+        }
+
+        static string Combat()
+        {
+            // A flat strip at the west edge isolates the comparison from terrain,
+            // buildings, base healing and unrelated operation forces.
+            var vale=Vale.Load();
+            vale.props=Array.Empty<Vale.Prop>();
+            Array.Clear(vale.levels,0,vale.levels.Length);
+            var at=new Vector2(25,213);
+            Skirmish Encounter(float gap,out Section open,out Section dug,bool excavate=true)
+            {
+                var game=new Skirmish(vale);
+                game.StartOperation();
+                open=game.StageCheck(1,Role.Line,at);
+                dug=game.StageCheck(-1,Role.Line,at+Vector2.right*gap);
+                if (excavate) game.Map.Excavate(dug.Destination-Vector2.up*10,dug.Destination+Vector2.up*10);
+                for (int i=0;i<12;i++)
+                {
+                    var offset=Vector2.up*((i-5.5f)*1.45f);
+                    foreach (var s in new[]{open,dug})
+                    {
+                        var p=s.People[i];
+                        p.Position=p.Goal=p.Previous=s.Destination+offset;
+                    }
+                }
+                return game;
+            }
+            var fight=Encounter(30,out var exposed,out var trench);
+            var samples=new List<VisibleEnemy>();
+            fight.VisibleEnemies(1,samples);
+            Require(samples.Count==12 && fight.Headquarters.Contacts.Count==0,"direct sight depends on radio");
+            Advance(fight,40);
+            int Hits(Section team)
+            {
+                int n=0;
+                foreach (var p in team.People) n+=p.Injuries;
+                return n;
+            }
+            int losses=Hits(exposed),protectedLosses=Hits(trench);
+            Require(losses>=6 && losses>=2*protectedLosses,$"trench comparison {losses} vs {protectedLosses} wounds");
+            foreach (var p in exposed.People) p.Wound(true);
+            fight.Tick();
+            fight.VisibleEnemies(1,samples);
+            Require(samples.Count==0 && fight.Headquarters.Contacts.Count>0,"reported enemies visible after loss of sight");
+            Advance(fight,100);
+            Require(!fight.Groups[exposed.Id].Ready && fight.Groups[exposed.Id].Present==0,"dead members counted as available");
+            var equal=Encounter(30,out var a,out var b,false);
+            Advance(equal,5);
+            int opening=Hits(a)+Hits(b);
+            Advance(equal,35);
+            int sustained=Hits(a)+Hits(b);
+            Require(opening<12 && sustained>opening+5,$"equal platoons: {opening} wounds at 5s, {sustained} at 40s");
+            var close=Encounter(18,out _,out var defenders);
+            bool thrown=false,dived=false;
+            for (int i=0;i<240;i++)
+            {
+                close.Tick();
+                foreach (var g in close.Grenades)
+                    if (g.Side>0 && close.Map.Sheltered(g.Landing.Ground())) thrown=true;
+                foreach (var p in defenders.People) dived|=p.DiveUntil>close.Ticks;
+            }
+            Require(thrown && dived,$"trench grenade thrown={thrown}, dive={dived}");
+            var map=new Battlefield(vale);
+            var scout=new Section(0,1,Role.Scout,"Test",at,-1,map,0).Leader;
+            scout.Suppress(at+Vector2.right*25,.58f,0);
+            scout.Step(map,1);
+            Require(scout.Stance==Stance.Prone && scout.Health==Condition.Fit,"no cover: prone without injury");
+            scout.Suppress(at+Vector2.right*25,1,2);
+            scout.Accept(map,at+Vector2.right*10,1);
+            scout.Step(map,2);
+            Require(scout.Position==at && scout.Pinned,"advanced while pinned");
+            scout.Accept(map,at-Vector2.right*10,2);
+            scout.Step(map,3);
+            Require(scout.Position.x<at.x,"pinned scout ignored a withdrawal");
+            var carrier=new Section(0,1,Role.Warden,"Carrier",at,-1,map,5).Leader;
+            carrier.Wound(false);
+            carrier.Wound(false);
+            Require(carrier.Mobile,"carrier disabled before third hit");
+            carrier.Wound(false);
+            Require(!carrier.Mobile,"carrier survived three hits");
+            var wall=at+Vector2.right*5;
+            map.Fence(Works.Sandbags,wall-Vector2.up*5,wall+Vector2.up*5);
+            var guard=new Section(0,1,Role.Guard,"Test",at,-1,map,0).Leader;
+            guard.Suppress(at+Vector2.right*25,.58f,0);
+            for (int i=1;i<65;i++) guard.Step(map,i);
+            Require(map.Sheltered(guard.Position) && guard.Stance==Stance.Crouch,"did not take cover behind sandbags");
+            return $"open/trench wounds {losses}/{protectedLosses}, equal at 5/40s {opening}/{sustained}, cover, grenade dive, bleed-out";
         }
 
         // A platoon walks in through the door to the window posts, the rest take
@@ -456,19 +566,22 @@ namespace Siltline.Editor
             }
             Require(!Seen(),"enemy garrison known without a sighting");
             // Engineers sent to an unseen garrison find out only when they arrive.
-            var crew=siege.Groups[0];
+            // Start the crew on the work ring: a long approach through the
+            // entire opposing force can now kill them before they get there.
+            // Give the order time to arrive before the garrison opens fire.
+            foreach (var holder in held.Holders)
+                if (holder!=null) holder.NextRound=siege.Ticks+160;
+            var crew=siege.Groups[siege.StageCheck(1,Role.Engineer,held.Center+Vector2.right*(held.Radius+1.3f)).Id];
             Require(siege.Fortify(held,crew)==null,"fortify order refused before anyone saw the garrison");
             for (int t=0;t<20*200 && crew.Feedback!="Enemy inside "+held.Name;t++) siege.Tick();
-            Require(crew.Feedback=="Enemy inside "+held.Name,"engineers' report: "+crew.Feedback);
+            Require(crew.Feedback=="Enemy inside "+held.Name,$"engineers' report: {crew.Feedback}, {crew.Present} mobile at {crew.Position}, {crew.Activity}, house {held.Side} {held.Inside}");
             foreach (var w in siege.WorksInProgress) Require(w.Building!=held,"fortify job kept after the report");
             int inside=held.Inside;
-            var assault=new List<Group>();
             for (int i=0;i<2;i++)
             {
-                Require(siege.Deploy(Role.Line,out var line)==null,"assault platoon");
-                Require(siege.Move(line,held.Door+(held.Door-held.Center).normalized*(16+i*4)),"assault order");
-                assault.Add(line);
-                Advance(siege,10);
+                var window=held.Window(i);
+                var line=siege.StageCheck(1,Role.Line,window+held.Facing(i)*14);
+                foreach (var p in line.People) p.Facing=(window-p.Position).normalized;
             }
             bool spotted=false;
             for (int t=0;t<20*240 && !(spotted && held.Integrity<1);t++)
@@ -618,14 +731,22 @@ namespace Siltline.Editor
             Advance(game,155);
             if(playerOrders)
             {
-                foreach(var type in new[]{Role.Scout,Role.Scout,Role.Medic,Role.Medic})
+                // Use the preparation period to put escorts in place before
+                // starting the clock. Unescorted medics now take real fire.
+                game.Prebuild(Works.Barracks);
+                game.Prebuild(Works.MotorPool);
+                game.Prebuild(Works.ForwardBase);
+                Advance(game,600);
+                foreach(var type in new[]{Role.Line,Role.Line,Role.Medic,Role.Medic,Role.Warden,Role.Warden,Role.Line,Role.Line,Role.Warden,Role.Warden})
                     Require(game.Deploy(type,out _)==null,"mission support");
+                for(int i=3;i<7;i++) game.Move(game.Groups[i],game.Search[(i-3)%2].Position+new Vector2(-6,0));
+                game.Move(game.Groups[7],game.Search[0].Position+new Vector2(8,-8));
+                game.Move(game.Groups[8],game.Search[1].Position+new Vector2(10,0));
+                for (int i=9;i<=12;i++)
+                    Require(game.Move(game.Groups[i],new Vector2(i%2==0 ? 183 : 160,94)),"river escort order");
+                Advance(game,140);
             }
             game.StartOperation();
-            if(playerOrders)
-            {
-                for(int i=3;i<7;i++) game.Move(game.Groups[i],game.Search[(i-3)%2].Position+new Vector2(-6,0));
-            }
             for(int tick=0;tick<Skirmish.Limit*20+1 && game.Winner==0;tick++)
             {
                 if(playerOrders && tick%180==0)
