@@ -17,13 +17,18 @@ namespace Siltline.Editor
             {
                 var importer = (TextureImporter)AssetImporter.GetAtPath(Folder + image + ".png");
                 if (importer == null) continue;
-                importer.npotScale = TextureImporterNPOTScale.None;
+                // Block compression needs power-of-two sides here: the 2880 px
+                // vale map is stored at 4096 rather than left uncompressed.
+                importer.npotScale = image == "Ground" ? TextureImporterNPOTScale.ToLarger : TextureImporterNPOTScale.None;
                 importer.anisoLevel = 4;
                 importer.maxTextureSize = image == "Ground" || image == "Print" ? 4096 : 2048;
                 if (image == "Wear") importer.textureType = TextureImporterType.NormalMap;
                 if (image == "Print") importer.mipMapsPreserveCoverage = false;
                 importer.alphaIsTransparency = image != "Wear" && image != "Ground" && image != "Canopy" && image != "Grit";
-                importer.textureCompression = TextureImporterCompression.Uncompressed;
+                // The HUD sheet keeps exact pixels. Colour atlases and the wear
+                // normals take BC7: a quarter of the memory, no visible loss.
+                importer.textureCompression = image == "Icons" || image == "Print"
+                    ? TextureImporterCompression.Uncompressed : TextureImporterCompression.CompressedHQ;
                 importer.SaveAndReimport();
             }
             var main = SetMaterial("Company", "Models/kit");
@@ -84,19 +89,26 @@ namespace Siltline.Editor
                 string image = models + name + side + ".png";
                 if (!System.IO.File.Exists(image)) continue;
                 var importer = (TextureImporter)AssetImporter.GetAtPath(image);
-                importer.npotScale = TextureImporterNPOTScale.None;
+                // Power-of-two sides, so BC7 applies (the village sheet is 1920x1600).
+                importer.npotScale = TextureImporterNPOTScale.ToLarger;
                 importer.anisoLevel = 4;
                 importer.alphaIsTransparency = true;
                 importer.mipMapsPreserveCoverage = true;
                 importer.alphaTestReferenceValue = .5f;
+                // BC7 keeps leaf edges, window frames and insignia crisp at the
+                // same size as DXT5.
+                importer.textureCompression = TextureImporterCompression.CompressedHQ;
                 importer.SaveAndReimport();
                 string normalPath = models + name + "_Normal.png";
                 if (System.IO.File.Exists(normalPath))
                 {
                     var bump = (TextureImporter)AssetImporter.GetAtPath(normalPath);
-                    if (bump.textureType != TextureImporterType.NormalMap)
+                    if (bump.textureType != TextureImporterType.NormalMap || bump.anisoLevel != 4 ||
+                        bump.textureCompression != TextureImporterCompression.CompressedHQ)
                     {
                         bump.textureType = TextureImporterType.NormalMap;
+                        bump.anisoLevel = 4;
+                        bump.textureCompression = TextureImporterCompression.CompressedHQ;
                         bump.SaveAndReimport();
                     }
                 }
