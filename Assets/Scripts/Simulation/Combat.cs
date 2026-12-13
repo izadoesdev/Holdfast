@@ -210,6 +210,10 @@ namespace Siltline
                 NextRound=Mathf.Max(NextRound,tick+5+Key*7%18);
                 NextThrow=Mathf.Max(NextThrow,tick+25+Key*17%73);
             }
+            // A tank swings its turret onto each new target before it fires:
+            // a second to lay the gun and a second for every 40 degrees.
+            if (target!=null && Team.Role==Role.Tank)
+                NextRound=Mathf.Max(NextRound,tick+20+(int)(Vector2.Angle(Facing,LookFacing)*.5f));
             Burst=0;
             Target=target;
         }
@@ -530,16 +534,18 @@ namespace Siltline
         void Shoot(Person p,Person enemy,float distance)
         {
             bool heavy=Profile.Armored(p.Team.Role);
+            // A tank's main gun fires one heavy round at a time, then reloads.
+            bool tank=p.Team.Role==Role.Tank;
             bool guard=p.Team.Role==Role.Guard;
             bool sniper=p.Team.Role==Role.Sniper;
             bool scout=sniper || p.Team.Role==Role.Scout;
             // Machine gunners fire long bursts close in and short ones at range.
-            if (p.Burst==0) p.Burst=heavy ? 3 : guard ? (distance>45 ? 3 : 7) : scout ? 1 : 2;
+            if (p.Burst==0) p.Burst=tank ? 1 : heavy ? 3 : guard ? (distance>45 ? 3 : 7) : scout ? 1 : 2;
             // Each burst at a distant target is aimed, so it comes more slowly.
             int pause=(int)(((guard ? 50 : 33)+(int)(Roll()*22))*(1+Mathf.Max(0,distance-30)/50));
-            p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : 3) : pause);
+            p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : 3) : tank ? 120+(int)(Roll()*40) : pause);
             p.FireUntil=Ticks+12;
-            float chance=heavy ? .22f : scout ? .28f : guard ? .055f : .116f;
+            float chance=tank ? .42f : heavy ? .22f : scout ? .28f : guard ? .055f : .116f;
             // Half the hits at `half` metres and a fifth at twice that: beyond close
             // range fire mostly pins people down rather than hitting them.
             float half=sniper ? 70 : heavy || scout ? 40 : 26;
@@ -571,19 +577,25 @@ namespace Siltline
                 guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
             var strike=hit ? (Profile.Armored(enemy.Team.Role) ? Strike.Armor : Strike.Person) : enemy.Inside ? Strike.Wall : Strike.Ground;
             shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike));
-            if (enemy.Inside) Damage(enemy.Building,heavy ? .049f : .0018f,impact.Ground());
-            if (hit) enemy.ResolveInjury(Map,Roll()<(heavy ? .24f : .065f),Roll(),Ticks,aim,head);
-            float pressure=heavy ? .47f : guard ? .21f : .116f;
+            if (enemy.Inside) Damage(enemy.Building,tank ? .16f : heavy ? .049f : .0018f,impact.Ground());
+            if (hit) enemy.ResolveInjury(Map,Roll()<(tank ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head);
+            float pressure=tank ? .9f : heavy ? .47f : guard ? .21f : .116f;
+            // A tank round bursts: it pins everyone within 7 m and may wound
+            // the enemy within 3 m of where it lands, as well as its target.
+            float reach=tank ? 7 : 4;
             bool felt=false;
-            var area=Nearby(impact.Ground(),4);
+            var area=Nearby(impact.Ground(),reach);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
             for (var q=sectors[y*Columns+x];q!=null;q=q.NextInSector)
             {
                 float d=DistanceSquared(q.Aperture,impact.Ground());
-                if (d>=16 || q==p) continue;
-                q.Suppress(p.Position,pressure*(1-d/16),Ticks);
+                if (d>=reach*reach || q==p) continue;
+                q.Suppress(p.Position,pressure*(1-d/(reach*reach)),Ticks);
                 felt|=q==enemy;
+                if (tank && q!=enemy && d<9 && q.Mobile && q.Team.Side!=p.Team.Side && q.Team.Stats.Human &&
+                    !Profile.Armored(enemy.Team.Role) && Roll()<.35f*(1-d/9))
+                    q.ResolveInjury(Map,Roll()<.15f,Roll(),Ticks,(q.Aperture-impact.Ground()).normalized,false);
             }
             // A round that cracks past its target still keeps their head down.
             if (!felt && !hit) enemy.Suppress(p.Position,pressure*.5f,Ticks);

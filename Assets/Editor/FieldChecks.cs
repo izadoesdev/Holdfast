@@ -152,6 +152,8 @@ namespace Siltline.Editor
             ShelterOrders(vale);
             CasualtyLatency(vale);
             RadioCaptions(vale);
+            TankGun(vale);
+            HullsApart(vale);
             MotorTraffic(vale);
             Composition(vale);
             string camera=Camera(vale);
@@ -1974,6 +1976,65 @@ namespace Siltline.Editor
             Require(game.Map.Routes.Searches-searches<30,"people kept walking to the rubble");
             Require(squad.Feedback!=null && squad.Feedback.Contains("collapsed"),"collapse not reported: "+squad.Feedback);
             return "collapse with overflow";
+        }
+
+        // A tank fires one heavy round at a time: never a burst, at least six
+        // seconds between rounds, and only after its turret has had time to
+        // swing onto the target.
+        static string TankGun(Vale vale)
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var game=new Skirmish(flat);
+            var at=new Vector2(60.5f,120.5f);
+            var tank=game.StageCheck(1,Role.Tank,at);
+            // The target stands off the tank's side: the turret has to swing.
+            var target=game.StageCheck(-1,Role.Line,at+new Vector2(0,40));
+            foreach (var p in tank.People) p.Facing=Vector2.right;
+            int start=game.Ticks, first=-1, last=-1, rounds=0, shortest=int.MaxValue;
+            for (int i=0;i<20*60;i++)
+            {
+                game.Tick();
+                foreach (var shot in game.Shots)
+                {
+                    if (shot.Tick!=game.Ticks || shot.Side<0) continue;
+                    Require(shot.Weapon==Weapon.Cannon,"a tank fired "+shot.Weapon);
+                    if (first<0) first=shot.Tick;
+                    if (last>=0) shortest=Mathf.Min(shortest,shot.Tick-last);
+                    last=shot.Tick;
+                    ++rounds;
+                }
+            }
+            Require(rounds>=3,$"the tank fired {rounds} rounds in a minute");
+            Require(shortest>=120,$"two tank rounds only {shortest} ticks apart");
+            Require(first-start>=40,$"the tank fired {first-start} ticks after the target appeared, before its turret could swing 90 degrees");
+            return $"{rounds} rounds in a minute, first after {(first-start)*Skirmish.Step:F1} s, at least {shortest*Skirmish.Step:F1} s apart";
+        }
+
+        // Vehicles of either side never end up inside each other, and nobody is
+        // left standing inside a parked hull.
+        static string HullsApart(Vale vale)
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var game=new Skirmish(flat);
+            var at=new Vector2(60.5f,160.5f);
+            var ours=game.StageCheck(1,Role.Tank,at);
+            var theirs=game.StageCheck(-1,Role.Tank,at+new Vector2(.6f,.4f));
+            var squad=game.StageCheck(1,Role.Line,at+new Vector2(14,0));
+            var parked=game.StageCheck(1,Role.Hauler,at+new Vector2(14,12));
+            var stander=squad.People[0];
+            stander.Position=stander.Previous=parked.Leader.Position+parked.Leader.Facing*.4f;
+            for (int i=0;i<20*20;i++) game.Tick();
+            float apart=Vector2.Distance(ours.Leader.Position,theirs.Leader.Position);
+            var local=stander.Position-parked.Leader.Position;
+            float along=Mathf.Abs(Vector2.Dot(local,parked.Leader.Facing));
+            float side=Mathf.Abs(Vector2.Dot(local,Vector2.Perpendicular(parked.Leader.Facing)));
+            Require(apart>=2.9f,$"two tanks still overlap {apart:F2} m apart");
+            Require(along>=2.9f || side>=1.45f,$"a soldier stayed inside a parked truck ({along:F2} m along, {side:F2} m across)");
+            return $"tanks {apart:F1} m apart, soldier {Mathf.Max(along-2.9f,side-1.45f):F2} m clear of the truck";
         }
 
         // A unit's own lines on the radio: its answer to an order, "In

@@ -194,7 +194,7 @@ namespace Siltline
 
         static float Strength(Weapon weapon) => weapon switch
         {
-            Weapon.Marksman => .75f, Weapon.Machinegun => .58f, Weapon.Cannon => .95f,
+            Weapon.Marksman => .75f, Weapon.Machinegun => .58f, Weapon.Cannon => 1.15f,
             Weapon.Autocannon => .8f, Weapon.Launcher => .48f, _ => .52f
         };
 

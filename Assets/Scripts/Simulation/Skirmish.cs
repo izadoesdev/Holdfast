@@ -603,6 +603,7 @@ namespace Siltline
             foreach (var s in red) StepSection(s,inland);
             t = Timings.Lap(Timings.Part.Resident,t);
             ResolveBodies();
+            ResolveHulls();
             t = Timings.Lap(Timings.Part.Bodies,t);
             CombatStep();
             t = Timings.Lap(Timings.Part.Combat,t);

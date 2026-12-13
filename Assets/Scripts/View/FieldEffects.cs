@@ -677,10 +677,12 @@ namespace Siltline
             switch (shot.Weapon)
             {
                 case Weapon.Cannon:
-                    Cloud(shot.Muzzle+along*1.1f,along*3.2f+Vector3.up*.4f,born,2.6f,.32f,.85f,2.2f,new Color(.7f,.69f,.66f,.42f));
-                    // The blast throws up the dust around the gun.
-                    Kick(shot.Muzzle,born,8,3,.28f,Soil(.42f));
-                    Shake(camera,shot.Muzzle,.35f);
+                    // A heavy round: a big rolling cloud out of the muzzle, the
+                    // blast throwing up the dust all round the tank, a hard jolt.
+                    Cloud(shot.Muzzle+along*1.4f,along*4.2f+Vector3.up*.5f,born,4,.45f,1.1f,2,new Color(.7f,.69f,.66f,.48f));
+                    Cloud(shot.Muzzle+along*.6f,along*1.6f+Vector3.up*.3f,born,3,.3f,.8f,2.4f,new Color(.62f,.6f,.57f,.36f));
+                    Kick(shot.Muzzle,born,12,4.5f,.4f,Soil(.5f));
+                    Shake(camera,shot.Muzzle,.7f);
                     return;
                 case Weapon.Autocannon:
                     Cloud(shot.Muzzle+along*.6f,along*2+Vector3.up*.35f,born,1.8f,.12f,.5f,2.3f,new Color(.7f,.69f,.66f,.28f));
@@ -794,7 +796,7 @@ namespace Siltline
         // and on armour a piercing hit that leaves the vehicle smoking.
         void Shell(Camera camera,Skirmish game,in Shot shot,Vector3 point,Vector3 along,float born)
         {
-            float size=shot.Weapon==Weapon.Cannon ? .55f : shot.Weapon==Weapon.Launcher ? .5f : .3f;
+            float size=shot.Weapon==Weapon.Cannon ? .7f : shot.Weapon==Weapon.Launcher ? .5f : .3f;
             switch (shot.Strike)
             {
                 case Strike.Armor:
@@ -1144,6 +1146,14 @@ namespace Siltline
                             cannon ? 3.2f : auto ? 3.4f : gun ? 3.6f : 2.8f,hot,gun || cannon || auto);
                     }
                 }
+                // A tank round leaves a hot line along its path for a moment.
+                if (cannon && age<flight+.35f)
+                {
+                    float fade=age<flight ? 1 : 1-(age-flight)/.35f;
+                    var end=age<flight ? from+along*(length*age/flight) : to;
+                    var glow=new Color(hot.r*1.2f,hot.g*1.1f,hot.b,.5f*fade*fade);
+                    Streak(from,end,toward,stroke*1.6f,new Color(glow.r,glow.g,glow.b,.08f*fade),glow);
+                }
                 // A marksman's round leaves a faint trail that lingers a moment.
                 if (marksman && age<flight+.45f)
                 {
@@ -1152,9 +1162,9 @@ namespace Siltline
                     var trail=new Color(1.3f,1.25f,1.15f,.14f*fade);
                     Streak(from,end,toward,stroke*.5f,new Color(trail.r,trail.g,trail.b,0),trail);
                 }
-                float flash=gun ? .06f : cannon ? .12f : auto ? .07f : rocket ? .1f : .085f;
+                float flash=gun ? .06f : cannon ? .16f : auto ? .07f : rocket ? .1f : .085f;
                 if (age<flash)
-                    Muzzle(from,along,toward,right,up,1-age/flash,scale*(cannon ? 2.6f : auto ? 1.7f : rocket ? 1.6f : gun ? 1.15f : 1),gun || cannon || auto,hot);
+                    Muzzle(from,along,toward,right,up,1-age/flash,scale*(cannon ? 3.4f : auto ? 1.7f : rocket ? 1.6f : gun ? 1.15f : 1),gun || cannon || auto,hot);
             }
             for (int i=0;i<game.Grenades.Count;i++)
                 Explosion(game.Grenades[i],tick,right*scale,up*scale);
