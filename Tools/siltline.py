@@ -38,10 +38,14 @@ NICE = ["nice", "-n", "12"]
 STAMP = re.compile(r"^\S+Z\|0x[0-9a-f]+\|")
 
 # Headless player scenarios: name -> player arguments. Phase 2 moves these into
-# the player as one registry behind -scenario <name>.
+# the player as one registry behind -scenario <name>. Some exist only on
+# branches being merged (casualties, flank, fleet, load, units); a player whose
+# code lacks a scenario's flag is refused rather than run, since today's player
+# ignores an unknown -check-* flag and would report the plain smoke test passed.
 SCENARIOS = {name: ["-batchmode", "-siltline-smoke", f"-check-{name}"] for name in (
-    "adapt", "base", "buildings", "camera", "closeup", "contacts", "enemy", "engineers", "fire",
-    "houses", "motion", "overview", "poses", "service", "session", "soak", "squad", "zoom")}
+    "adapt", "base", "buildings", "camera", "casualties", "closeup", "contacts", "enemy", "engineers", "fire",
+    "flank", "fleet", "houses", "load", "motion", "overview", "poses", "service", "session", "soak", "squad",
+    "units", "zoom")}
 SCENARIOS["smoke"] = ["-batchmode", "-siltline-smoke"]
 # Windowed: they need a real swap chain, so they open a window.
 WINDOWED = {"bench": ["-siltline-bench"], "hitch": ["-siltline-hitch"]}
@@ -521,6 +525,14 @@ def executable(app):
     return found[0]
 
 
+def player_knows(app, flag):
+    """Whether the player's scripts contain a flag (Mono assembly or IL2CPP metadata)."""
+    data = app/"Contents"/"Resources"/"Data"
+    files = [data/"Managed"/"Assembly-CSharp.dll", data/"il2cpp_data"/"Metadata"/"global-metadata.dat"]
+    found = [f.read_bytes() for f in files if f.exists()]
+    return not found or any(flag.encode() in b or flag.encode("utf-16-le") in b for b in found)
+
+
 def cmd_scenario(options):
     names = options.names or ["smoke"]
     unknown = [n for n in names if n not in SCENARIOS and n not in WINDOWED]
@@ -528,6 +540,9 @@ def cmd_scenario(options):
         raise Failure(f"unknown scenario {', '.join(unknown)}; known: {', '.join(sorted({**SCENARIOS, **WINDOWED}))}")
     app = Path(options.app).resolve() if options.app else CHECK_APP
     player = executable(app)
+    missing = [n for n in names if not all(player_knows(app, a) for a in (SCENARIOS.get(n) or WINDOWED[n]) if a != "-batchmode")]
+    if missing:
+        raise Failure(f"{app.name} has no {', '.join(missing)} scenario; build a player from a branch that has it")
     failed = []
     for name in names:
         wait_until_not_playing()
