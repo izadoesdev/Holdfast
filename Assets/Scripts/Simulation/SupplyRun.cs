@@ -17,6 +17,7 @@ namespace Siltline
         public int Deliveries { get; private set; }
         public int Cargo;
         float speed;
+        public float Speed => Vector2.Distance(Position,Previous)/Skirmish.Step;
         public bool Linked => Deliveries > 0 && State != Freight.Blocked;
         public bool Loaded => outbound && State != Freight.Loading;
         public bool Moving => State == Freight.Outbound || State == Freight.Homebound;
@@ -131,10 +132,11 @@ namespace Siltline
             float remaining=Vector2.Distance(Position,to);
             if (remaining>.03f)
             {
-                Facing=(Quaternion.AngleAxis(Mathf.Clamp(bend,-4,4),Vector3.forward)*Facing).normalized;
+                float maxTurn=Mathf.Lerp(56,28,speed/6.77f)*Skirmish.Step;
+                Facing=(Quaternion.AngleAxis(Mathf.Clamp(bend,-maxTurn,maxTurn),Vector3.forward)*Facing).normalized;
                 float turnLimit=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(7,40,Mathf.Abs(bend)));
-                float target=Mathf.Min(6.77f*Throttle*turnLimit,Mathf.Sqrt(11*remaining));
-                speed=Mathf.MoveTowards(speed,target,(speed<target?4:9)*Skirmish.Step);
+                float target=Mathf.Min(6.77f*Throttle*turnLimit,Routes.RoadSpeed(route,cursor,Position,6.77f,2.6f,2.2f));
+                speed=Mathf.MoveTowards(speed,target,(speed<target?2.15f:Throttle<.6f?9:3.2f)*Skirmish.Step);
                 if (Mathf.Abs(bend)>=40 || Throttle<=0) speed=0;
                 var next=Vector2.MoveTowards(Position,to,Skirmish.Step*speed);
                 if ((next-to).sqrMagnitude<=.001f) next=to;

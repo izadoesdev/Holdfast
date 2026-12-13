@@ -144,7 +144,7 @@ namespace Siltline
                     if (s.Work != job) Leave(s);
                     s.Work = job;
                     if (intent == Intent.Move) at = Alongside(s,at);
-                    s.Destination = intent == Intent.Wait ? s.Position : at;
+                    s.Destination = intent == Intent.Wait ? s.Leader.BrakePoint(Map.Routes) : at;
                     if (intent != Intent.Wait)
                     {
                         s.Garrison = null;
@@ -175,7 +175,7 @@ namespace Siltline
                             else network.Local(person,i,serial,Join);
                             continue;
                         }
-                        Vector2 point = intent == Intent.Wait ? person.Position : at+s.Slot(i,heading,serial);
+                        Vector2 point = intent == Intent.Wait ? (person==s.Leader?s.Destination:person.Position) : at+s.Slot(i,heading,serial);
                         if (job != null) point = WorkSpot(job,s,i);
                         if (person == s.Leader)
                         {

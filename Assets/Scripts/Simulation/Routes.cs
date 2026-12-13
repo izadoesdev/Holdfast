@@ -337,6 +337,7 @@ namespace Siltline
                     path.Add(Center(first));
                     path.Reverse();
                     Smooth(start,mode,path);
+                    if (mode==Travel.Wheel && path.Count>1) RoundCorners(start,path);
                     if (start != from) path.Insert(0,start);
                     return true;
                 }
@@ -367,6 +368,76 @@ namespace Siltline
             }
             ++Failures;
             return false;
+        }
+
+        readonly List<Vector2> curves=new(96);
+
+        // Fit a tangent quadratic to each bend. Shorten the curve near walls;
+        // if nothing fits, keep the grid corner and let the driver brake.
+        void RoundCorners(Vector2 start,List<Vector2> path)
+        {
+            curves.Clear();
+            for (int i=0;i<path.Count-1;i++)
+            {
+                var a=i==0?start:path[i-1];
+                var b=path[i];
+                var c=path[i+1];
+                var enter=b-a;
+                var leave=c-b;
+                float radius=Mathf.Min(7,.44f*Mathf.Min(enter.magnitude,leave.magnitude));
+                var incoming=enter.normalized;
+                var outgoing=leave.normalized;
+                int mark=curves.Count;
+                if (Vector2.Dot(incoming,outgoing)<.99f)
+                for (;radius>=1.2f;radius*=.58f)
+                {
+                    var from=b-incoming*radius;
+                    var to=b+outgoing*radius;
+                    var prev=mark==0?start:curves[mark-1];
+                    int samples=Mathf.Clamp(Mathf.CeilToInt(radius*1.25f),3,9);
+                    for (int k=0;k<=samples;k++)
+                    {
+                        float t=k/(float)samples;
+                        var p=Vector2.Lerp(Vector2.Lerp(from,b,t),Vector2.Lerp(b,to,t),t);
+                        if (!Cruise(prev,p) || (k==samples && !OpenSegment(p,c,Travel.Wheel))) break;
+                        curves.Add(p);
+                        prev=p;
+                    }
+                    if (curves.Count==mark+samples+1) break;
+                    curves.RemoveRange(mark,curves.Count-mark);
+                }
+                if (curves.Count==mark) curves.Add(b);
+            }
+            curves.Add(path[path.Count-1]);
+            path.Clear();
+            path.AddRange(curves);
+        }
+
+        // Brake for the most restrictive upcoming corner, including a stop
+        // at the destination. The route is in metres; speeds are metres/sec.
+        internal static float RoadSpeed(List<Vector2> path,int cursor,Vector2 at,float cruise,float brake,float lateral)
+        {
+            float limit=cruise, distance=0;
+            for (int i=cursor;i<path.Count && i<cursor+18;i++)
+            {
+                var leg=path[i]-at;
+                float length=leg.magnitude;
+                distance+=length;
+                if (distance>cruise*cruise/(2*brake)+2) break;
+                float exit=0;
+                if (i+1<path.Count)
+                {
+                    var next=path[i+1]-path[i];
+                    float turn=(leg.normalized-next.normalized).magnitude;
+                    float span=i==cursor && i>0 ? (path[i]-path[i-1]).magnitude : length;
+                    float radius=Mathf.Min(5,(span+next.magnitude)*.5f)/Mathf.Max(.01f,turn);
+                    exit=turn>1.05f?.45f:Mathf.Sqrt(lateral*radius);
+                }
+                float room=Mathf.Max(0,distance-.08f);
+                limit=Mathf.Min(limit,Mathf.Sqrt(exit*exit+2*brake*room));
+                at=path[i];
+            }
+            return Mathf.Max(.16f,limit);
         }
 
         void Smooth(Vector2 p, Travel mode, List<Vector2> path)

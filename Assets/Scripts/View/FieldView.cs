@@ -819,7 +819,7 @@ namespace Siltline
             {
                 var p=Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
                 inbound.Cargo.gameObject.SetActive(arrival.Loaded);
-                Drive(inbound,p,Heading(inbound,arrival.Direction,dt,false),Role.Warden,0,0,phase,false);
+                Drive(inbound,p,Heading(inbound,arrival.Direction,dt,false),Role.Warden,arrival.Speed,0,phase,false);
                 inbound.Point=p;
                 inbound.Placed=true;
             }
@@ -837,7 +837,7 @@ namespace Siltline
                 var run = item.Key;
                 var at = Vector2.Lerp(run.Previous,run.Position,fraction);
                 truck.Cargo.gameObject.SetActive(run.Loaded);
-                Drive(truck,at,Heading(truck,run.Facing,dt,false),Role.Warden,run.Moving ? 6.77f : 0,0,phase,false);
+                Drive(truck,at,Heading(truck,run.Facing,dt,false),Role.Warden,run.Speed,0,phase,false);
                 truck.Placed = true;
                 truck.Point = at;
             }

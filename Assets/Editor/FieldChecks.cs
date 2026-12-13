@@ -88,6 +88,7 @@ namespace Siltline.Editor
         static void Replace() => ReplacementChecks.Run();
         static void Decisions() => DecisionChecks.Run();
         static void Traffic() => RoadChecks.Run();
+        static void Driving() => DrivingChecks.Run();
         static void Shelter() => ShelterChecks.Run();
         static void Roster() => RosterChecks.Run();
 
@@ -100,6 +101,7 @@ namespace Siltline.Editor
             Replace();
             Decisions();
             Traffic();
+            Driving();
             Vale vale=Vale.Load();
             Logistics(vale);
             Adaptations(vale);

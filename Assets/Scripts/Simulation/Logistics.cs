@@ -21,8 +21,21 @@ namespace Siltline
         public bool Loaded { get; private set; }
         public Vector2 Previous { get; private set; }
         public Vector2 Position { get; private set; }
+        public float Speed => Vector2.Distance(Previous,Position)/Skirmish.Step;
         public Freight State { get; private set; }
-        public Vector2 Direction => (State==Freight.Homebound ? gate-bay : bay-gate).normalized;
+        public Vector2 Direction
+        {
+            get
+            {
+                var approach=(bay-gate).normalized;
+                if (State==Freight.Homebound) return -approach;
+                if (State!=Freight.Unloading) return approach;
+                // Finish the half turn early so the rendered heading can settle.
+                float elapsed=UnloadTicks-(Due-tick);
+                float angle=Mathf.SmoothStep(0,Mathf.PI,elapsed/(UnloadTicks*.8f));
+                return approach*Mathf.Cos(angle)+Vector2.Perpendicular(approach)*Mathf.Sin(angle);
+            }
+        }
         public string Activity => State==Freight.Unloading ? "Unloading" :
             State==Freight.Homebound ? "Leaving FOB" : "Delivery to FOB";
 
@@ -35,6 +48,18 @@ namespace Siltline
 
         public bool Reserved(Vector2 p,float pad) =>
             Battlefield.DistanceToLine(p,gate,bay)<pad+2.25f;
+
+        // Integrate a trapezoidal speed curve, normalized to exactly one leg.
+        static float TravelProgress(int elapsed)
+        {
+            const float ramp=TravelTicks*.25f;
+            const float area=TravelTicks-ramp;
+            if (elapsed>=TravelTicks) return 1;
+            if (elapsed<ramp) return elapsed*elapsed/(2*ramp*area);
+            int remaining=TravelTicks-elapsed;
+            if (remaining<ramp) return 1-remaining*remaining/(2*ramp*area);
+            return (elapsed-ramp*.5f)/area;
+        }
 
         public bool Advance()
         {
@@ -53,14 +78,14 @@ namespace Siltline
             if (Deliveries>0 && since<=TravelTicks)
             {
                 State=Freight.Homebound;
-                Position=Vector2.Lerp(bay,gate,since/(float)TravelTicks);
+                Position=Vector2.Lerp(bay,gate,TravelProgress(since));
                 Visible=true;
                 Loaded=false;
             }
             else if (left<=TravelTicks+UnloadTicks)
             {
                 State=left>UnloadTicks ? Freight.Outbound : Freight.Unloading;
-                Position=Vector2.Lerp(gate,bay,1-(left-UnloadTicks)/(float)TravelTicks);
+                Position=Vector2.Lerp(gate,bay,TravelProgress(TravelTicks+UnloadTicks-left));
                 Visible=true;
             }
             else

@@ -23,7 +23,8 @@ namespace Siltline
             Alert = actor.Seen.HasValue && tick-actor.Seen.Value.At < 40;
             Low = actor.Inside && actor.Building != null && (actor.Building.Model == "Bunker" || actor.Building.Model == "MGNest");
             Position = Vector2.LerpUnclamped(actor.Previous,actor.Position,fraction);
-            Facing = actor.Facing;
+            Facing = actor.Team.Stats.Travel==Travel.Wheel && actor.PreviousFacing.sqrMagnitude>.5f
+                ? Vector2.Lerp(actor.PreviousFacing,actor.Facing,fraction).normalized : actor.Facing;
             Speed = Vector2.Distance(actor.Previous,actor.Position)/Skirmish.Step;
             Effort = actor.Fatigue;
             Turn = actor.Turn;
@@ -239,6 +240,7 @@ namespace Siltline
                     !Map.Routes.Free(a.Position,a.Team.Stats.Travel) &&
                     Map.Routes.Nearest(a.Position,a.Team.Stats.Travel,out var free,16)) a.Position=free;
                 a.Previous = a.Position;
+                a.PreviousFacing=a.Facing;
                 a.Steering = Vector2.zero;
                 a.Blocker = null;
                 a.Headway = 1;
@@ -399,6 +401,7 @@ namespace Siltline
     internal sealed partial class Person
     {
         public Vector2 Previous, Velocity, Steering;
+        internal Vector2 PreviousFacing;
         public Person Neighbor;
         public float Turn, Headway=1;
         public float PersonalPace => .81f + .059f*((Key*11)%7);
@@ -908,38 +911,56 @@ namespace Siltline
             }
         }
 
+        bool Tracked => Team.Role is Role.Mole or Role.Tank or Role.IFV;
+        float ServiceBrake => Tracked?2.35f:3.25f;
+
+        internal Vector2 BrakePoint(Routes nav)
+        {
+            if (Team.Stats.Travel!=Travel.Wheel || !Walking || Velocity.sqrMagnitude<.16f) return Position;
+            float distance=Mathf.Min(Remaining(),Velocity.sqrMagnitude/(2*ServiceBrake*.86f)+.08f);
+            for (;distance>.1f;distance-=.25f)
+            {
+                var end=Position+Facing*distance;
+                if (nav.OpenSegment(Position,end,Travel.Wheel)) return end;
+            }
+            return Position;
+        }
+
         // Keep the next waypoint until a swept shortcut is actually clear.
         // Brake into a bend and pivot at low speed instead of strafing into
         // a wall or circling a waypoint just behind the front axle.
         void Drive(Battlefield map,Vector2 next,float distance,bool final,float speed,int tick)
         {
             var nav = map.Routes;
-            if (!final && distance<3 && Driver?.YieldingTo==null && tick>=detourAt && nav.Cruise(Position,steps[cursor+1]))
+            if (!final && distance<Mathf.Clamp(Velocity.magnitude*.26f,.25f,1.3f) &&
+                Driver?.YieldingTo==null && tick>=detourAt && nav.Cruise(Position,steps[cursor+1]))
             {
                 next=steps[++cursor];
                 distance=(next-Position).magnitude;
                 final=cursor==steps.Count-1;
             }
-            if ((distance<.08f || (final && distance<.35f)) && nav.OpenSegment(Position,next,Travel.Wheel))
+            if ((distance<.045f || (final && distance<.105f)) && nav.OpenSegment(Position,next,Travel.Wheel))
             {
-                if (distance<.08f) Position=next;
                 ++cursor;
                 if (final) Velocity=Vector2.zero;
                 return;
             }
             float bend = Vector2.SignedAngle(Facing,next-Position);
-            bool tracked = Team.Role is Role.Mole or Role.Tank or Role.IFV;
-            float current = Mathf.Max(0,Vector2.Dot(Velocity,Facing));
-            float limit = speed*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(7,52,Mathf.Abs(bend))))*Headway;
-            float exit=final?0:speed*Mathf.Clamp01(Vector2.Dot((next-Position).normalized,(steps[cursor+1]-next).normalized));
-            limit=Mathf.Min(limit,Mathf.Sqrt(exit*exit+9*distance));
-            current = Mathf.MoveTowards(current,limit,(current < limit ? 4.2f : 8.5f)*Skirmish.Step);
-            float rate = tracked ? 67 : Mathf.Lerp(76,42,current/8);
+            bool tracked = Tracked;
+            float current = Velocity.magnitude;
+            float acceleration=tracked?1.55f:2.25f;
+            float braking=ServiceBrake;
+            float limit=Routes.RoadSpeed(steps,cursor,Position,speed,braking*.86f,tracked?1.9f:2.7f);
+            float steeringLimit=speed*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,56,Mathf.Abs(bend))));
+            limit=Mathf.Min(limit,Mathf.Min(steeringLimit,speed*Headway));
+            float decel=Headway<.6f?8.5f:braking;
+            current=Mathf.MoveTowards(current,limit,(current<limit?acceleration:decel)*Skirmish.Step);
+            float rate = tracked ? Mathf.Lerp(48,23,current/6) : Mathf.Lerp(56,26,current/8);
             float turn = Mathf.Clamp(bend,-rate*Skirmish.Step,rate*Skirmish.Step);
             Facing = Rotate(Facing,turn);
             Turn = Mathf.Lerp(Turn,Mathf.Clamp(turn/(rate*Skirmish.Step),-1,1),.3f);
             float travel=Mathf.Min(distance,current*Skirmish.Step);
-            if (Mathf.Abs(bend-turn)>55 || Headway==0) travel=0;
+            if (Mathf.Abs(bend-turn)>60 || Headway==0) travel=0;
             var candidate = Position+Facing*travel;
             if (!nav.OpenSegment(Position,candidate,Travel.Wheel) || !nav.OpenSegment(candidate,next,Travel.Wheel))
             {
