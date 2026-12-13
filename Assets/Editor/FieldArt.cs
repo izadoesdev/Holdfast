@@ -7,7 +7,7 @@ namespace Siltline.Editor
     public static class FieldArt
     {
         const string Folder = "Assets/Resources/Field/";
-        [Serializable] sealed class Take { public string name; public int start, end; }
+        [Serializable] sealed class Take { public string name; public int start, end; public bool once; }
         [Serializable] sealed class Timeline { public Take[] clips; }
 
         [MenuItem("Siltline/Refresh field materials")]
@@ -49,13 +49,71 @@ namespace Siltline.Editor
                     importer.clipAnimations = Array.ConvertAll(motion.clips,c => new ModelImporterClipAnimation
                     {
                         name = c.name, takeName = "Scene", firstFrame = c.start, lastFrame = c.end,
-                        loop = true, loopTime = true, wrapMode = WrapMode.Loop
+                        loop = !c.once, loopTime = !c.once, wrapMode = c.once ? WrapMode.ClampForever : WrapMode.Loop
                     });
                 }
                 importer.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), "Field colors"), main);
+                // Any other material slot N is painted from Models/N.png (see Paint below).
+                foreach (var embedded in AssetDatabase.LoadAllAssetRepresentationsAtPath(path))
+                    if (embedded is Material slot && slot.name != "Field colors" && Paint(slot.name) is Material own)
+                        importer.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), slot.name), own);
                 importer.SaveAndReimport();
             }
             AssetDatabase.SaveAssets();
+        }
+
+        // Model art contract: an FBX material slot named N uses Models/N.png (albedo, alpha
+        // as cutout) and Models/N_Normal.png when present. N_Rival.png and N_Neutral.png
+        // repaint opposing and unclaimed models; the runtime falls back to N otherwise.
+        // Materials land in Resources/Field/Materials as N, N_Rival and N_Neutral.
+        static Material Paint(string name)
+        {
+            const string models = Folder + "Models/", materials = Folder + "Materials/";
+            if (!AssetDatabase.IsValidFolder(Folder + "Materials")) AssetDatabase.CreateFolder("Assets/Resources/Field","Materials");
+            Material first = null;
+            foreach (var side in new[] { "", "_Rival", "_Neutral" })
+            {
+                string image = models + name + side + ".png";
+                if (!System.IO.File.Exists(image)) continue;
+                var importer = (TextureImporter)AssetImporter.GetAtPath(image);
+                importer.npotScale = TextureImporterNPOTScale.None;
+                importer.anisoLevel = 4;
+                importer.alphaIsTransparency = true;
+                importer.mipMapsPreserveCoverage = true;
+                importer.alphaTestReferenceValue = .5f;
+                importer.SaveAndReimport();
+                string normalPath = models + name + "_Normal.png";
+                if (System.IO.File.Exists(normalPath))
+                {
+                    var bump = (TextureImporter)AssetImporter.GetAtPath(normalPath);
+                    if (bump.textureType != TextureImporterType.NormalMap)
+                    {
+                        bump.textureType = TextureImporterType.NormalMap;
+                        bump.SaveAndReimport();
+                    }
+                }
+                string path = materials + name + side + ".mat";
+                var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+                if (!mat)
+                {
+                    mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name + side };
+                    AssetDatabase.CreateAsset(mat, path);
+                }
+                mat.enableInstancing = true;
+                mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(image));
+                mat.SetFloat("_Smoothness", .2f);
+                mat.SetFloat("_AlphaClip", 1);
+                mat.SetFloat("_Cutoff", .5f);
+                mat.EnableKeyword("_ALPHATEST_ON");
+                mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.AlphaTest;
+                mat.SetOverrideTag("RenderType", "TransparentCutout");
+                var normal = AssetDatabase.LoadAssetAtPath<Texture2D>(normalPath);
+                mat.SetTexture("_BumpMap", normal);
+                if (normal) mat.EnableKeyword("_NORMALMAP"); else mat.DisableKeyword("_NORMALMAP");
+                EditorUtility.SetDirty(mat);
+                if (side == "") first = mat;
+            }
+            return first;
         }
 
         static Material SetMaterial(string name, string paint, string shader = "Universal Render Pipeline/Lit")

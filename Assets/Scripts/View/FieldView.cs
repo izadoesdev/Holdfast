@@ -12,7 +12,8 @@ namespace Siltline
         readonly Landscape land;
         readonly FieldEffects effects;
         readonly Dictionary<string,GameObject> library = new Dictionary<string,GameObject>();
-        readonly Material friendly, rival, neutral;
+        readonly Material friendly, rival, neutral, distantPaint;
+        readonly Dictionary<(Material,int),Material> painted = new Dictionary<(Material,int),Material>();
         readonly Mesh distantPerson;
         readonly Matrix4x4[] distantPoses = new Matrix4x4[256];
         readonly List<Figure[]> groups = new List<Figure[]>();
@@ -61,7 +62,9 @@ namespace Siltline
             friendly = Resources.Load<Material>("Field/Company");
             rival = Resources.Load<Material>("Field/Opposition");
             neutral = Resources.Load<Material>("Field/Unclaimed");
-            distantPerson=Resources.Load<GameObject>("Field/Models/DistantPerson").GetComponentInChildren<MeshFilter>().sharedMesh;
+            var far=Resources.Load<GameObject>("Field/Models/DistantPerson");
+            distantPerson=far.GetComponentInChildren<MeshFilter>().sharedMesh;
+            distantPaint=far.GetComponentInChildren<MeshRenderer>().sharedMaterial;
             var district = new GameObject("Amber Vale").transform;
             district.SetParent(parent,false);
             land = new Landscape(game.Map,district,friendly);
@@ -85,9 +88,28 @@ namespace Siltline
                 library.Add(name,model = Resources.Load<GameObject>("Field/Models/"+name));
             var t = Object.Instantiate(model,root,false).transform;
             t.name = name;
-            var mat = side > 0 ? friendly : side < 0 ? rival : neutral;
-            foreach (var renderer in t.GetComponentsInChildren<Renderer>()) renderer.sharedMaterial = mat;
+            foreach (var renderer in t.GetComponentsInChildren<Renderer>())
+            {
+                var slots = renderer.sharedMaterials;
+                for (int i = 0; i < slots.Length; ++i) slots[i] = Team(slots[i],side);
+                renderer.sharedMaterials = slots;
+            }
             return t;
+        }
+
+        // Each model keeps its imported materials; opposing and unclaimed models use the
+        // _Rival and _Neutral versions from Resources/Field/Materials when they exist.
+        Material Team(Material paint,int side)
+        {
+            if (side > 0 || !paint) return paint;
+            if (paint == friendly) return side < 0 ? rival : neutral;
+            if (!painted.TryGetValue((paint,side),out var result))
+            {
+                result = Resources.Load<Material>("Field/Materials/"+paint.name+(side < 0 ? "_Rival" : "_Neutral"));
+                if (!result) result = paint;
+                painted.Add((paint,side),result);
+            }
+            return result;
         }
 
         Transform Place(string name,Vector2 at,int side,float angle)
@@ -279,7 +301,7 @@ namespace Siltline
             }
             if (distantCount>0)
             {
-                var batch=new RenderParams(friendly) { camera=camera, receiveShadows=false };
+                var batch=new RenderParams(distantPaint) { camera=camera, receiveShadows=false };
                 Graphics.RenderMeshInstanced(batch,distantPerson,0,distantPoses,distantCount);
             }
             Contacts(picture,phase,dt,clock,overview);

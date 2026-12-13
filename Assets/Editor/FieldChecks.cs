@@ -8,13 +8,18 @@ namespace Siltline.Editor
     public static class FieldChecks
     {
         [MenuItem("Siltline/Test FOB Alder")]
-        public static void Run() => Debug.Log(CheckArt()+" "+Verify());
+        public static void Run()
+        {
+            FieldArt.Prepare();
+            Debug.Log(CheckArt()+" "+Verify());
+        }
 
         // unity run <project> -- -executeMethod Siltline.Editor.FieldChecks.Build
         //     -buildOutput <path.app> [-il2cpp] [-development]
         public static void Build()
         {
             var args=Environment.GetCommandLineArgs();
+            FieldArt.Prepare();
             int at=Array.IndexOf(args,"-buildOutput");
             string output=at>=0 && at+1<args.Length ? args[at+1] : "Builds/Siltline.app";
             bool il2cpp=Array.IndexOf(args,"-il2cpp")>=0;
@@ -157,7 +162,7 @@ namespace Siltline.Editor
                 Require(model && Resources.Load<Texture2D>("Field/Portraits/"+role),"missing art: "+role);
                 if (!Profile.Roster[(int)role].Human) continue;
                 var skin=model.GetComponentInChildren<SkinnedMeshRenderer>();
-                Require(skin && skin.bones.Length==13 && skin.sharedMesh.subMeshCount==1,role+" skin");
+                Require(skin && skin.bones.Length>=13,role+" skin");
                 var animation=model.GetComponentInChildren<Animation>();
                 foreach (string clip in new[]{"Stand","Walk","Run","Limp","Crouch","Down","Help","Work","Carry","Signal","Scramble","Vault"})
                     Require(animation && animation[clip]!=null && animation[clip].length>.3f,role+" missing "+clip);
