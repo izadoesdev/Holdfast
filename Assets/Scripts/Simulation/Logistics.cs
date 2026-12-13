@@ -1,9 +1,10 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline
 {
-    // The access lane from the western boundary to the main yard is reserved.
-    // The clock runs even while the company is waiting for its first order.
+    // Trucks drive in from the side's own map edge to its main yard. The lane
+    // from the edge to the yard is kept clear. The clock runs from the start.
     public sealed class DeliverySchedule
     {
         public const int First = 15, Period = 45, Stores = 90, Recruits = 12;
@@ -18,14 +19,14 @@ namespace Siltline
         public Vector2 Previous { get; private set; }
         public Vector2 Position { get; private set; }
         public Freight State { get; private set; }
-        public Vector2 Direction => State==Freight.Homebound ? Vector2.left : Vector2.right;
+        public Vector2 Direction => (State==Freight.Homebound ? gate-bay : bay-gate).normalized;
         public string Activity => State==Freight.Unloading ? "Unloading" :
             State==Freight.Homebound ? "Leaving FOB" : "Delivery to FOB";
 
-        public DeliverySchedule(Vector2 home)
+        public DeliverySchedule(Vector2 home,int side = 1)
         {
             bay=home+Vector2.down*10;
-            gate=new Vector2(1,bay.y);
+            gate=new Vector2(side>0 ? 1 : Battlefield.Width-1,bay.y);
             Previous=Position=gate;
         }
 
@@ -64,117 +65,186 @@ namespace Siltline
         }
     }
 
-    public sealed partial class Skirmish
+    // One side's stock, buildings and works: the company's and the resident
+    // force's are kept apart and neither reads the other's. Sites[0] is the main
+    // FOB; losing every FOB loses the battle.
+    public sealed class Force
     {
+        public readonly int Side;
+        public readonly Vector2 Yard;
         public readonly DeliverySchedule Inbound;
-        public int Personnel { get; private set; }
-        public int Bases => 1+forwardBases;
-        public int NetworkTier => Mathf.Min(2,forwardBases);
+        public readonly List<Site> Sites = new List<Site>();
+        public readonly List<Assignment> Works = new List<Assignment>();
+        public float Supplies = 100;
+        public int Personnel, Count, Reserved, DeploymentBase, Built;
+        public bool HasRally;
+        public Vector2 Rally;
+        internal readonly int[] Serials = new int[Profile.Roster.Length];
+
+        public Force(int side,Vector2 yard,string name,float yaw)
+        {
+            Side = side;
+            Yard = yard;
+            Inbound = new DeliverySchedule(yard,side);
+            Sites.Add(new Site { Type = Siltline.Works.ForwardBase, Side = side, Position = yard, Yaw = yaw, Name = name, Seen = side < 0 });
+        }
+
+        public int Bases
+        {
+            get
+            {
+                int n = 0;
+                foreach (var s in Sites) if (s.Type == Siltline.Works.ForwardBase && !s.Lost) ++n;
+                return n;
+            }
+        }
+
         public int Slots
         {
             get
             {
-                int slots = 7;
-                foreach (var site in Sites) slots += site.Plan.Slots;
+                int slots = 4;
+                foreach (var s in Sites) if (!s.Lost) slots += s.Plan.Slots;
                 return slots;
             }
         }
-        public int Count { get; private set; }
-        public int DeploymentBase { get; private set; }
-        public Vector2 Depot => BasePosition(DeploymentBase);
-        public Vector2 BasePosition(int id) => id==0 ? Map.Layout.home : Sites[id-1].Position;
-        public string DepotName => DeploymentBase==0 ? "FOB Alder" : Sites[DeploymentBase-1].Name;
-        public bool HasRally { get; private set; }
-        public Vector2 Rally { get; private set; }
-        int forwardBases;
-        readonly int[] serials=new int[Profile.Roster.Length];
+
+        // Each forward base the side builds improves its radios, up to data link.
+        public int NetworkTier => Mathf.Min(2,Built);
+
+        public Site Depot
+        {
+            get
+            {
+                var depot = Sites[Mathf.Clamp(DeploymentBase,0,Sites.Count-1)];
+                if (depot.Type == Siltline.Works.ForwardBase && !depot.Lost) return depot;
+                foreach (var s in Sites) if (s.Type == Siltline.Works.ForwardBase && !s.Lost) return s;
+                return Sites[0];
+            }
+        }
+
+        // The finished building that trains a role, nearest the active base.
+        public Site Producer(Works type)
+        {
+            Site best = null;
+            var from = Depot.Position;
+            foreach (var site in Sites)
+                if (site.Type == type && !site.Lost && (best == null ||
+                    (site.Position-from).sqrMagnitude < (best.Position-from).sqrMagnitude)) best = site;
+            return best;
+        }
+    }
+
+    public sealed partial class Skirmish
+    {
+        public readonly Force Company, Rival;
+        public DeliverySchedule Inbound => Company.Inbound;
+        public float Supplies => Company.Supplies;
+        public int Personnel => Company.Personnel;
+        public int Count => Company.Count;
+        public int Slots => Company.Slots;
+        public int Bases => Company.Bases;
+        public int NetworkTier => Company.NetworkTier;
+        public List<Site> Sites => Company.Sites;
+        public List<Assignment> WorksInProgress => Company.Works;
+        public int DeploymentBase => Company.DeploymentBase;
+        public Vector2 Depot => Company.Depot.Position;
+        public string DepotName => Company.Depot.Name;
+        public Vector2 BasePosition(int id) => Company.Sites[Mathf.Clamp(id,0,Company.Sites.Count-1)].Position;
+        public bool HasRally => Company.HasRally;
+        public Vector2 Rally => Company.Rally;
+        Force Of(int side) => side > 0 ? Company : Rival;
+        List<Section> Teams(int side) => side > 0 ? blue : red;
+        CommandPost Desk(int side) => side > 0 ? Headquarters : ResidentDesk;
 
         public bool SetRally(Vector2 position)
         {
             if (!Map.PassableGoal(position,Travel.Foot)) return false;
-            Rally=Battlefield.Clamp(position);
-            HasRally=true;
+            Company.Rally=Battlefield.Clamp(position);
+            Company.HasRally=true;
             return true;
         }
 
-        public void ClearRally() => HasRally=false;
+        public void ClearRally() => Company.HasRally=false;
 
         public void SetBase(int id)
         {
-            if (id<0 || id>Sites.Count || id>0 && Sites[id-1].Type!=Works.ForwardBase) return;
-            DeploymentBase=id;
+            if (id<0 || id>=Sites.Count || Sites[id].Type!=Works.ForwardBase || Sites[id].Lost) return;
+            Company.DeploymentBase=id;
             ClearRally();
             Headquarters.LogAt(Ticks,"New units muster at "+DepotName);
         }
 
         public void CycleBase()
         {
-            for (int id=DeploymentBase+1;id<=Sites.Count;++id)
-                if (Sites[id-1].Type==Works.ForwardBase) { SetBase(id); return; }
-            SetBase(0);
+            for (int step=1;step<=Sites.Count;++step)
+            {
+                int id=(DeploymentBase+step)%Sites.Count;
+                if (Sites[id].Type==Works.ForwardBase && !Sites[id].Lost) { SetBase(id); return; }
+            }
         }
 
-        string NextCall(Role role)
+        string NextCall(Force f,Role role)
         {
-            string name=role switch
+            string name=f.Side>0 ? role switch
             {
                 Role.Engineer=>"Crew", Role.Mole=>"Digger", Role.Line=>"Platoon", Role.Scout=>"Scout",
                 Role.Medic=>"Medic", Role.Guard=>"Guard", Role.Warden=>"Carrier", Role.Kite=>"Drone",
                 _=>"Lift"
+            } : role switch
+            {
+                Role.Engineer=>"Sappers", Role.Mole=>"Dozer", Role.Line=>"Rifles", Role.Scout=>"Pathfinders",
+                Role.Medic=>"Aid", Role.Guard=>"Gunners", Role.Warden=>"Armour", Role.Kite=>"Eye",
+                _=>"Lift"
             };
-            return name+" "+(++serials[(int)role]).ToString("00");
+            return name+" "+(++f.Serials[(int)role]).ToString("00");
         }
 
-        // The finished building that trains a role, nearest the active base.
-        // FOB Alder and every forward base muster the small foot teams.
-        public Site Producer(Works type)
-        {
-            Site best = null;
-            foreach (var site in Sites)
-                if (site.Type == type && (best == null ||
-                    (site.Position-Depot).sqrMagnitude < (best.Position-Depot).sqrMagnitude)) best = site;
-            return best;
-        }
+        public Site Producer(Works type) => Company.Producer(type);
+        public Vector2 MusterPoint(Role role) => MusterPoint(Company,role);
+        public string MusterName(Role role) => MusterName(Company,role);
 
-        public Vector2 MusterPoint(Role role)
+        static Vector2 MusterPoint(Force f,Role role)
         {
             var type = Blueprint.Trains(role);
-            return type == Works.ForwardBase ? Depot : Producer(type)?.Position ?? Depot;
+            return type == Works.ForwardBase ? f.Depot.Position : f.Producer(type)?.Position ?? f.Depot.Position;
         }
 
-        public string MusterName(Role role)
+        static string MusterName(Force f,Role role)
         {
             var type = Blueprint.Trains(role);
-            return type == Works.ForwardBase ? DepotName : Producer(type)?.Name ?? DepotName;
+            return type == Works.ForwardBase ? f.Depot.Name : f.Producer(type)?.Name ?? f.Depot.Name;
         }
 
-        public string RecruitError(Role role)
+        public string RecruitError(Role role) => RecruitError(Company,role);
+
+        internal string RecruitError(Force f,Role role)
         {
             var profile=Profile.Roster[(int)role];
-            if (Winner!=0) return "Operation closed";
+            if (Winner!=0) return "Battle over";
             var trains=Blueprint.Trains(role);
-            if (trains!=Works.ForwardBase && Producer(trains)==null) return "Build a "+Blueprint.Of(trains).Name.ToLowerInvariant()+" first";
-            if (Count+reservedDrops>=Slots) return "Build a forward base to house more units";
-            if (Personnel<profile.Personnel) return $"Need {profile.Personnel-Personnel} more personnel";
-            if (Supplies<profile.Cost) return $"Need {profile.Cost-(int)Supplies} more supplies";
+            if (trains!=Works.ForwardBase && f.Producer(trains)==null) return "Build a "+Blueprint.Of(trains).Name.ToLowerInvariant()+" first";
+            if (f.Count+f.Reserved>=f.Slots) return "Build a forward base or barracks to house more units";
+            if (f.Personnel<profile.Personnel) return $"Need {profile.Personnel-f.Personnel} more personnel";
+            if (f.Supplies<profile.Cost) return $"Need {profile.Cost-(int)f.Supplies} more supplies";
             return null;
         }
 
-        bool FindBay(Role role,out Vector2 at)
+        bool FindBay(Force f,Role role,out Vector2 at)
         {
             // Aircraft hover over the yard, so they need open sky, not a clear
             // 6 m circle of ground; that rule made drones impossible to buy at FOB Alder.
             var profile=Profile.Roster[(int)role];
-            var origin=MusterPoint(role);
+            var origin=MusterPoint(f,role);
             bool air=profile.Travel==Travel.Air;
             float radius=air ? 1.6f : profile.Members>=10 ? 4.3f : profile.Travel==Travel.Wheel ? 3.6f : 2.54f;
             for (int i=0;i<220;i++)
             {
                 float angle=i*2.39996f+.45f;
                 at=origin+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(11+i*.16f);
-                if (air ? !Battlefield.Inside(at,6) : !Map.ClearPlot(at,radius) || Inbound.Reserved(at,radius)) continue;
+                if (air ? !Battlefield.Inside(at,6) : !Map.ClearPlot(at,radius) || f.Inbound.Reserved(at,radius)) continue;
                 bool available=true;
-                foreach (var team in blue)
+                foreach (var team in Teams(f.Side))
                 {
                     if (team.Safe) continue;
                     float room=radius+(team.Stats.Human ? .93f : 3.2f);
@@ -182,32 +252,36 @@ namespace Siltline
                         if ((at-p.Position).sqrMagnitude<room*room) { available=false; break; }
                     if (!available) break;
                 }
-                if (available) return true;
+                if (available && !Underfoot(f,at,radius)) return true;
             }
             at=origin;
             return false;
         }
 
-        // Check and benchmark fixture: a finished building near the main yard, as
-        // if the crew had built it earlier. Play always goes through Commission.
-        internal Site Prebuild(Works type)
+        // Open ground for a building near a point, the way a player would pick it:
+        // the nearest spot, facing the given yaw, where it fits and nothing is planned.
+        internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10)
         {
-            var plan = Blueprint.Of(type);
-            var home = Map.Layout.home;
-            for (int i = 0; i < 500; ++i)
+            for (int i = 0; i < 700; ++i)
             {
-                float angle = i*2.39996f, reach = 15+i*.22f;
-                var p = home+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
-                if (!Map.ClearPlot(p,plan.Radius) || Inbound.Reserved(p,plan.Radius)) continue;
-                bool clear = true;
-                foreach (var site in Sites) clear &= (site.Position-p).magnitude > plan.Radius+site.Plan.Radius;
-                foreach (var team in blue)
-                    foreach (var person in team.People) clear &= (person.Position-p).magnitude > plan.Radius+2;
-                if (!clear) continue;
-                Complete(new Assignment { Type = type, Start = p, End = p });
-                return Sites[Sites.Count-1];
+                float angle = i*2.39996f, reach = from+i*.2f;
+                var p = near+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
+                if (Placement(f,type,p,yaw) == null) return p;
             }
             return null;
+        }
+
+        // Check and benchmark fixture: a finished building near the main yard, as
+        // if the crew had built it earlier. Play always goes through Commission.
+        internal Site Prebuild(Works type) => Prebuild(Company,type);
+
+        internal Site Prebuild(Force f,Works type)
+        {
+            float yaw = f.Side > 0 ? 0 : 180;
+            var spot = FindSite(f,type,f.Yard,yaw,16);
+            if (!spot.HasValue) return null;
+            Complete(new Assignment { Type = type, Side = f.Side, Start = spot.Value, End = spot.Value, Yaw = yaw });
+            return f.Sites[f.Sites.Count-1];
         }
 
         // A finished job changes the ground for everyone: footprints block,
@@ -215,62 +289,96 @@ namespace Siltline
         internal void Complete(Assignment w)
         {
             var plan = w.Plan;
+            var f = Of(w.Side);
             if (plan.Line)
             {
-                Map.Fence(w.Type,w.Start,w.End);
+                for (int i = 1; i < w.Path.Count; ++i) Map.Fence(w.Type,w.Path[i-1],w.Path[i]);
                 return;
             }
             if (plan.Garrison)
             {
-                Map.BlockSite(w.Start,plan.Radius*.8f,w.Type == Works.Watchtower ? 7 : 1.3f);
+                Map.BlockRect(w.Start,w.Yaw,plan.Width-.5f,plan.Depth-.5f,w.Type == Works.Watchtower ? 7 : 1.3f);
                 Map.Structures.Add(new Structure(Map.Structures.Count,plan.Model,plan.Name+" "+Grid(w.Start),
-                    w.Start,w.Yaw,plan.Radius,Map.Routes,Map.Yard));
+                    w.Start,w.Yaw,plan.Radius,Map.Routes,w.Side > 0 ? Map.Yard : Map.Opposite));
                 return;
             }
-            Map.BlockSite(w.Start,plan.Radius*.9f);
+            Map.BlockRect(w.Start,w.Yaw,plan.Width,plan.Depth,3.3f);
             int same = 0;
-            foreach (var other in Sites) if (other.Type == w.Type) ++same;
-            var site = new Site { Type = w.Type, Position = w.Start, Yaw = w.Yaw,
+            foreach (var other in f.Sites) if (other.Type == w.Type) ++same;
+            var site = new Site { Type = w.Type, Side = w.Side, Position = w.Start, Yaw = w.Yaw,
                 Name = same == 0 ? plan.Name : plan.Name+" "+(same+1) };
-            Sites.Add(site);
-            if (w.Type == Works.ForwardBase) Establish(site);
-            else Headquarters.LogAt(Ticks,site.Name+" ready");
+            f.Sites.Add(site);
+            if (w.Type == Works.ForwardBase) Establish(f,site);
+            else Desk(f.Side).LogAt(Ticks,site.Name+" ready");
         }
 
-        void Establish(Site site)
+        void Establish(Force f,Site site)
         {
-            ++forwardBases;
-            site.Name="FOB "+(forwardBases==1?"Birch":forwardBases==2?"Cedar":"Drift");
-            site.Run=new SupplyRun(Map,site.Position);
-            foreach (var member in blue)
+            ++f.Built;
+            string[] names = f.Side > 0 ? new[]{ "Birch","Cedar","Drift","Elm","Fern" } : new[]{ "Briar","Gorse","Heath","Ivy","Juniper" };
+            site.Name = "FOB "+names[Mathf.Min(f.Built-1,names.Length-1)];
+            site.Run = new SupplyRun(Map,site.Position,f.Yard);
+            foreach (var member in Teams(f.Side))
             {
-                member.Radio=NetworkTier;
-                Groups[member.Id].Radio=NetworkTier;
+                member.Radio = f.NetworkTier;
+                Desk(f.Side).Units[member.Id].Radio = f.NetworkTier;
             }
-            Headquarters.LogAt(Ticks,site.Name+" online. Company: "+RadioName(NetworkTier));
+            Desk(f.Side).LogAt(Ticks,site.Name+" online. Radios: "+RadioName(f.NetworkTier));
         }
 
-        void ReceiveDeliveries()
+        void ReceiveDeliveries(Force f)
         {
-            if (Inbound.Advance())
+            var desk = Desk(f.Side);
+            if (!f.Sites[0].Lost && f.Inbound.Advance())
             {
-                Supplies+=DeliverySchedule.Stores;
-                Personnel+=DeliverySchedule.Recruits;
-                Headquarters.LogAt(Ticks,$"FOB Alder  +{DeliverySchedule.Stores} supplies  +{DeliverySchedule.Recruits} personnel");
+                f.Supplies+=DeliverySchedule.Stores;
+                f.Personnel+=DeliverySchedule.Recruits;
+                desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{DeliverySchedule.Stores} supplies  +{DeliverySchedule.Recruits} personnel");
             }
-            foreach (var site in Sites)
+            foreach (var site in f.Sites)
             {
-                if (site.Run==null) continue;
+                if (site.Run==null || site.Lost) continue;
                 var old=site.Run.State;
                 int shipment=site.Run.Tick(Map);
                 if (shipment>0)
                 {
-                    Supplies+=shipment;
-                    Headquarters.LogAt(Ticks,$"{site.Name}  +{shipment} supplies");
+                    f.Supplies+=shipment;
+                    desk.LogAt(Ticks,$"{site.Name}  +{shipment} supplies");
                 }
                 if (site.Run.State==Freight.Blocked && old!=Freight.Blocked)
-                    Headquarters.LogAt(Ticks,site.Name+" road interrupted",true);
+                    desk.LogAt(Ticks,site.Name+" road interrupted",true);
             }
+        }
+
+        // An FOB falls to whoever stands in it unopposed for twenty seconds.
+        // A side that loses its last FOB loses the battle.
+        void Bastions()
+        {
+            if (Ticks%20 != 0) return;
+            foreach (var f in new[]{ Company, Rival })
+                foreach (var site in f.Sites)
+                {
+                    if (site.Type != Works.ForwardBase || site.Lost) continue;
+                    int defenders = 0, attackers = 0;
+                    foreach (var p in people)
+                    {
+                        if (!p.Mobile || p.Team.Safe || p.Team.Isolated || !p.Team.Stats.Human) continue;
+                        float d = (p.Position-site.Position).sqrMagnitude;
+                        if (p.Team.Side == f.Side) { if (d < 16*16) ++defenders; }
+                        else if (d < 11*11) ++attackers;
+                    }
+                    float before = site.Capture;
+                    site.Capture = attackers > 0 && defenders == 0 ? site.Capture+1f/20 :
+                        Mathf.Max(0,site.Capture-(defenders > 0 ? .1f : .05f));
+                    if (before == 0 && site.Capture > 0)
+                        Desk(f.Side).LogAt(Ticks,site.Name+" is being overrun",true);
+                    if (site.Capture < 1) continue;
+                    site.Lost = true;
+                    site.Run = null;
+                    Desk(f.Side).LogAt(Ticks,site.Name+" lost",true);
+                    Desk(-f.Side).LogAt(Ticks,site.Name+" taken",true);
+                    if (f.Bases == 0) Winner = -f.Side;
+                }
         }
     }
 }

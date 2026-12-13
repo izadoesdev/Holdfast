@@ -45,47 +45,59 @@ namespace Siltline
         };
     }
 
-    // Everything the company can build by hand. Engineers walk to the site and
-    // work; the more of them on site, the sooner it stands. Lines are laid
-    // along a dragged path and priced per metre. Production buildings decide
-    // where each kind of unit musters and whether it can be recruited at all.
+    // Everything either side can build by hand. Any foot unit can build anything;
+    // engineers work fastest, excavators dig trenches and level building sites.
+    // Lines follow a dragged path and are priced per metre. Production buildings
+    // decide where each kind of unit musters and whether it can be recruited.
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public sealed class Blueprint
     {
         public readonly Works Type;
         public readonly string Name, Model, Description;
         public readonly bool Defence, Line;
-        public readonly Role Builder;
         // Supplies (per metre for lines), personnel taken from the pool.
         public readonly int Cost, Staff;
-        // Seconds of a full crew's work (per metre for lines).
-        public readonly float Seconds;
-        // Footprint radius: placement clearance, blocked ground and work ring.
-        public readonly float Radius;
+        // Engineer-seconds: how long one engineer alone would take (per metre for lines).
+        public readonly float Work;
+        // Footprint across and deep before the yaw; for lines, the strip they occupy.
+        public readonly float Width, Depth;
         public readonly int Slots;
+        public float Radius => Line ? Width*.5f : .5f*Mathf.Sqrt(Width*Width+Depth*Depth);
         public bool Placeable => Type != Works.Fortify;
         public bool Garrison => Type == Works.Watchtower || Type == Works.Bunker || Type == Works.MGNest;
 
-        Blueprint(Works type, string name, string model, string description, bool defence, Role builder,
-                  int cost, int staff, float seconds, float radius, bool line = false, int slots = 0)
+        Blueprint(Works type, string name, string model, string description, bool defence,
+                  int cost, int staff, float work, float width, float depth, bool line = false, int slots = 0)
         {
             Type = type;
             Name = name;
             Model = model;
             Description = description;
             Defence = defence;
-            Builder = builder;
             Cost = cost;
             Staff = staff;
-            Seconds = seconds;
-            Radius = radius;
+            Work = work;
+            Width = width;
+            Depth = depth;
             Line = line;
             Slots = slots;
         }
 
         public static Blueprint Of(Works type) => Catalog[(int)type];
 
-        // The building that trains each role. FOB Alder always counts as a forward base.
+        // How much one person or machine of a role adds, in engineers. Excavators
+        // dig trenches quickly and level the ground for the first part of a building.
+        public float Rate(Role role,float progress = 0) => role switch
+        {
+            Role.Engineer => 1,
+            Role.Mole => Type == Works.Trench ? 6 : Line || Garrison || Type == Works.Fortify ? 0 : progress < .4f ? 3 : 0,
+            Role.Warden or Role.Kite or Role.Kestrel => 0,
+            _ => .45f
+        };
+
+        public bool CanBuild(Role role) => role == Role.Mole ? Rate(role) > 0 : Rate(role) > 0;
+
+        // The building that trains each role. A side's main FOB counts as a forward base.
         public static Works Trains(Role role) => role switch
         {
             Role.Line or Role.Guard => Works.Barracks,
@@ -96,33 +108,33 @@ namespace Siltline
 
         public static readonly Blueprint[] Catalog =
         {
-            new Blueprint(Works.Trench, "Trench", "Cut", "An excavator digs a fighting trench. Cover for anyone inside.",
-                true, Role.Mole, 2, 0, 1, 1.65f, line: true),
+            new Blueprint(Works.Trench, "Trench", "Cut", "A zigzag fighting trench. Excavators dig it fast; anyone can dig by hand.",
+                true, 2, 0, 5, 3.3f, 0, line: true),
             new Blueprint(Works.ForwardBase, "Forward base", "Command",
-                "Musters engineers, scouts and medics. Three more unit slots, its own supply road and better comms.",
-                false, Role.Engineer, 125, 4, 30, 6.7f, slots: 3),
+                "Musters engineers, scouts and medics. Three more unit slots, its own supply road and better comms. Lose them all and you lose.",
+                false, 125, 4, 120, 12, 10, slots: 3),
             new Blueprint(Works.Clinic, "Clinic", "Clinic", "Casualties nearby recover far faster.",
-                false, Role.Engineer, 65, 2, 18, 3.75f),
+                false, 65, 2, 72, 9, 7),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
-                true, Role.Engineer, Structure.Price, 0, 12, 0),
+                true, Structure.Price, 0, 48, 0, 0),
             new Blueprint(Works.Barracks, "Barracks", "Barracks", "Trains light platoons and guards. Two more unit slots.",
-                false, Role.Engineer, 90, 2, 26, 5.6f, slots: 2),
+                false, 90, 2, 104, 12, 9, slots: 2),
             new Blueprint(Works.MotorPool, "Motor pool", "MotorPool", "Builds armored carriers and excavators.",
-                false, Role.Engineer, 110, 2, 30, 6.6f, slots: 1),
+                false, 110, 2, 120, 14, 10, slots: 1),
             new Blueprint(Works.Helipad, "Helipad", "Helipad", "Launches quadrotors and the tiltrotor.",
-                false, Role.Engineer, 100, 2, 24, 7.8f, slots: 1),
+                false, 100, 2, 96, 16, 16, slots: 1),
             new Blueprint(Works.Watchtower, "Watchtower", "Watchtower", "Four people on top see over hedges and walls.",
-                true, Role.Engineer, 45, 0, 16, 2.1f),
+                true, 45, 0, 64, 3, 3),
             new Blueprint(Works.Bunker, "Bunker", "Bunker", "A roofed, dug-in post for five. Very hard to break.",
-                true, Role.Engineer, 70, 0, 24, 3),
+                true, 70, 0, 96, 5, 4),
             new Blueprint(Works.MGNest, "MG nest", "MGNest", "A sandbagged gun pit for a crew of three.",
-                true, Role.Engineer, 35, 0, 10, 2),
+                true, 35, 0, 40, 3.5f, 3.5f),
             new Blueprint(Works.Sandbags, "Sandbag wall", "Sandbags", "Waist-high cover. People vault it; vehicles can't cross.",
-                true, Role.Engineer, 2, 0, .8f, 1, line: true),
+                true, 2, 0, 3.2f, 2, 0, line: true),
             new Blueprint(Works.Wire, "Wire", "Wire", "Concertina wire stops people on foot. Vehicles roll over it.",
-                true, Role.Engineer, 1, 0, .4f, .8f, line: true),
+                true, 1, 0, 1.6f, 1.6f, 0, line: true),
             new Blueprint(Works.TankTraps, "Tank traps", "TankTraps", "Steel hedgehogs stop vehicles. People walk through.",
-                true, Role.Engineer, 3, 0, .6f, 1.2f, line: true),
+                true, 3, 0, 2.4f, 2.4f, 0, line: true),
         };
     }
 
@@ -269,44 +281,104 @@ namespace Siltline
         }
     }
 
+    // A planned or running job. Lines carry the dragged path; trenches have
+    // already been turned into a zigzag joined to any trench they touch.
     public sealed class Assignment
     {
         public Works Type;
+        public int Side = 1;
         public Vector2 Start, End;
-        public int Paid, Staff, Done, Length, Workers;
-        public float Elapsed, Reach, Yaw;
+        public readonly List<Vector2> Path = new List<Vector2>();
+        public int Paid, Staff, Workers, Dug;
+        // Work done in engineer-seconds; Length in metres along the path.
+        public float Done, Length, Reach, Yaw;
         public Structure Building;
         public Blueprint Plan => Blueprint.Of(Type);
         public bool Line => Plan.Line;
-        public float Seconds => Plan.Line ? Plan.Seconds*Mathf.Max(1,Length) : Plan.Seconds;
-        public float Progress => Type == Works.Trench ? (float)Done / Length : Mathf.Min(1, Elapsed / Seconds);
-        // Where the crew works now: the site, or the next metre of a line.
-        public Vector2 Focus => Line && Length > 0 ? Vector2.Lerp(Start, End, Mathf.Min(1,(Done+.5f)/Length)) : Start;
+        public float Total => Line ? Plan.Work*Mathf.Max(1,Length) : Plan.Work;
+        public float Progress => Mathf.Min(1, Done / Total);
+        // How far along the line the work has got, and where the crew works now.
+        public float Metres => Line ? Progress*Length : 0;
+        public Vector2 Focus => Line ? Along(Metres+.5f) : Start;
+
+        public Vector2 Along(float metres)
+        {
+            for (int i = 1; i < Path.Count; ++i)
+            {
+                float leg = (Path[i]-Path[i-1]).magnitude;
+                if (metres <= leg) return Vector2.Lerp(Path[i-1],Path[i],leg > 0 ? metres/leg : 0);
+                metres -= leg;
+            }
+            return Path.Count > 0 ? Path[Path.Count-1] : Start;
+        }
+
+        // Distance from a point to the work: the line, or the building's footprint.
+        public float Away(Vector2 p)
+        {
+            if (Line)
+            {
+                float best = float.MaxValue;
+                for (int i = 1; i < Path.Count; ++i) best = Mathf.Min(best,Battlefield.DistanceToLine(p,Path[i-1],Path[i]));
+                return best;
+            }
+            if (Type == Works.Fortify || Plan.Width <= 0) return (p-Start).magnitude;
+            var local = Footprint.ToLocal(p,Start,Yaw);
+            float dx = Mathf.Max(0,Mathf.Abs(local.x)-Plan.Width*.5f), dz = Mathf.Max(0,Mathf.Abs(local.y)-Plan.Depth*.5f);
+            return Mathf.Sqrt(dx*dx+dz*dz);
+        }
+
+        public void Measure()
+        {
+            Length = 0;
+            for (int i = 1; i < Path.Count; ++i) Length += (Path[i]-Path[i-1]).magnitude;
+            if (Path.Count > 0) { Start = Path[0]; End = Path[Path.Count-1]; }
+        }
+    }
+
+    // Rectangles turned to a yaw, in the same convention as the models: x across,
+    // z deep, the front at -z, rotated clockwise by the yaw seen from above.
+    public static class Footprint
+    {
+        public static Vector2 ToLocal(Vector2 world,Vector2 center,float yaw)
+        {
+            var d = world-center;
+            float c = Mathf.Cos(yaw*Mathf.Deg2Rad), s = Mathf.Sin(yaw*Mathf.Deg2Rad);
+            return new Vector2(d.x*c-d.y*s,d.x*s+d.y*c);
+        }
+
+        public static Vector2 ToWorld(Vector2 local,Vector2 center,float yaw)
+        {
+            float c = Mathf.Cos(yaw*Mathf.Deg2Rad), s = Mathf.Sin(yaw*Mathf.Deg2Rad);
+            return center+new Vector2(local.x*c+local.y*s,-local.x*s+local.y*c);
+        }
+
+        // Separating-axis test for two rectangles, with a gap kept between them.
+        public static bool Overlap(Vector2 a,float aYaw,float aw,float ad,Vector2 b,float bYaw,float bw,float bd,float gap)
+        {
+            aw += gap; ad += gap; bw += gap; bd += gap;
+            Vector2 Axis(float yaw,bool depth) => depth ? ToWorld(Vector2.up,Vector2.zero,yaw) : ToWorld(Vector2.right,Vector2.zero,yaw);
+            foreach (var axis in new[]{ Axis(aYaw,false),Axis(aYaw,true),Axis(bYaw,false),Axis(bYaw,true) })
+            {
+                float ra = aw*.5f*Mathf.Abs(Vector2.Dot(Axis(aYaw,false),axis))+ad*.5f*Mathf.Abs(Vector2.Dot(Axis(aYaw,true),axis));
+                float rb = bw*.5f*Mathf.Abs(Vector2.Dot(Axis(bYaw,false),axis))+bd*.5f*Mathf.Abs(Vector2.Dot(Axis(bYaw,true),axis));
+                if (Mathf.Abs(Vector2.Dot(b-a,axis)) > ra+rb) return false;
+            }
+            return true;
+        }
     }
 
     public sealed class Site
     {
         public Works Type;
+        public int Side = 1;
         public Vector2 Position;
         public float Yaw;
         public SupplyRun Run;
         public string Name;
+        // Taken by the other side; how far a hostile capture has got; whether the
+        // other side has seen it yet.
+        public bool Lost, Seen;
+        public float Capture;
         public Blueprint Plan => Blueprint.Of(Type);
-    }
-
-    public sealed class SearchSite
-    {
-        public readonly string Name;
-        public readonly Vector2 Position;
-        public Group Party { get; internal set; }
-        public bool Home => Party != null && Party.Safe;
-        public bool NeedsAid => Party != null && !Home && Party.Present < Party.People.Length;
-        public string State => Home ? "HOME" : Party == null ? "MISSING" : NeedsAid ? "NEEDS AID" : "RETURNING";
-
-        public SearchSite(string name, Vector2 position)
-        {
-            Name = name;
-            Position = position;
-        }
     }
 }
