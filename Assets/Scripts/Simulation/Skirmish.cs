@@ -283,18 +283,25 @@ namespace Siltline
             foreach (var contact in Desk(s.Side).Contacts.Values)
                 if (Ticks-contact.At<240 && DistanceSquared(at,contact.Position)<45*45)
                     return MarchGround.Cover;
-            foreach (var team in Teams(s.Side))
+            // Own reports still count even if the section is strung out.
+            // Other teams need only the existing local spatial index.
+            foreach (var p in s.People)
             {
-                if (team.Wiped || team.Safe || team.Isolated || team.Stats.Travel==Travel.Air) continue;
-                if (team!=s && DistanceSquared(at,team.Position)>50*50) continue;
-                foreach (var p in team.People)
-                {
-                    if (!p.Mobile) continue;
-                    float gap=DistanceSquared(at,p.Position);
-                    if ((team==s || gap<32*32) && (p.UnderFire(Ticks) || p.HasNews(Ticks) || p.Target!=null))
-                        return MarchGround.Cover;
-                    if (p!=leader && gap<24*24) supported=true;
-                }
+                if (!p.Mobile) continue;
+                if (p.UnderFire(Ticks) || p.HasNews(Ticks) || p.Target!=null) return MarchGround.Cover;
+                if (p!=leader && DistanceSquared(at,p.Position)<24*24) supported=true;
+            }
+            var area=Nearby(at,32);
+            for (int y=area.yMin;y<area.yMax;y++)
+            for (int x=area.xMin;x<area.xMax;x++)
+            for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
+            {
+                var team=p.Team;
+                if (team==s || team.Side!=s.Side || team.Wiped || !p.Mobile || team.Stats.Travel==Travel.Air) continue;
+                float gap=DistanceSquared(at,p.Position);
+                if (gap>=32*32 || DistanceSquared(at,team.Position)>50*50) continue;
+                if (p.UnderFire(Ticks) || p.HasNews(Ticks) || p.Target!=null) return MarchGround.Cover;
+                if (gap<24*24) supported=true;
             }
             return supported ? MarchGround.Road : MarchGround.Direct;
         }
@@ -312,9 +319,14 @@ namespace Siltline
             if (s.MarchOrder==s.LastOrder && Ticks>=s.NextGroundCheck)
             {
                 s.NextGroundCheck=Ticks+9+s.Id%4;
-                var ground=GroundFor(s);
-                if (ground==MarchGround.Cover) s.CautiousUntil=Ticks+60;
-                s.PreferredGround=Ticks<s.CautiousUntil ? MarchGround.Cover : ground;
+                foreach (var walker in s.People)
+                {
+                    if (!walker.Walking || walker.Duty!=Duty.Moving || !walker.OnMarch) continue;
+                    var ground=GroundFor(s);
+                    if (ground==MarchGround.Cover) s.CautiousUntil=Ticks+60;
+                    s.PreferredGround=Ticks<s.CautiousUntil ? MarchGround.Cover : ground;
+                    break;
+                }
             }
             if (!leader.Walking || leader.Duty != Duty.Moving) return;
             int alert = 0, mobile = 0;

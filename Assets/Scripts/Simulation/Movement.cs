@@ -995,7 +995,10 @@ namespace Siltline
                 (Duty==Duty.Moving || Duty==Duty.Returning) && (steps[cursor]-Position).sqrMagnitude>2.25f)
                 StepAround(nav,tick);
             if (confined>=100) independentUntil=tick+140;
-            if ((confined>=100 || stall>=80) && tick>=nextReplan && tick>=detourAt && nav.Spare)
+            // A blocked formation typically hits its retry threshold together.
+            // Spread discretionary foot retries across four ticks (<=150 ms).
+            if ((confined>=100 || stall>=80) && tick>=nextReplan && tick>=detourAt && nav.Spare &&
+                (mode!=Travel.Foot || ((tick+Key)&3)==0))
             {
                 nextReplan=tick+80+Key%13;
                 // Held by someone down in the road or a vehicle that doesn't
@@ -1310,7 +1313,9 @@ namespace Siltline
             // A waypoint under a metre off (the middle of the cell a fresh route
             // or a way round starts from) isn't worth pivoting round, and a
             // driver held still beside it would never reach it: aim past it.
-            while (!final && distance<.75f && ((int)Position.x==(int)next.x && (int)Position.y==(int)next.y ||
+            // Meet holds the passing driver until this vehicle is within
+            // 40 cm of the shoulder. Never skip that waypoint at 75 cm.
+            while (!final && Driver?.YieldingTo==null && distance<.75f && ((int)Position.x==(int)next.x && (int)Position.y==(int)next.y ||
                    nav.OpenSegment(Position,steps[cursor+1],Travel.Wheel)))
             {
                 next=steps[++cursor];

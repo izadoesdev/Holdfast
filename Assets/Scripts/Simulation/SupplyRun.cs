@@ -113,7 +113,9 @@ namespace Siltline
             var side=Vector2.Perpendicular(axis);
             float direct=Mathf.Abs(offset.magnitude-radius);
             float best=float.PositiveInfinity;
-            int alternatives=3;
+            // Each viable bay costs a full wheel search and corner fit.
+            // Try one improvement, never cap attempts to find a first route.
+            int alternatives=1;
             for (int i=0;i<12;i++)
             {
                 float angle=(i%2==0?1:-1)*((i+1)/2)*Mathf.PI/6;

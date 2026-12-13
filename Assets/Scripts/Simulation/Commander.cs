@@ -136,6 +136,10 @@ namespace Siltline
         // Each attacking section's approach: where it forms up, and where it was sent.
         readonly Dictionary<int,Vector2> axis = new Dictionary<int,Vector2>(), sent = new Dictionary<int,Vector2>();
         readonly List<Vector2> approaches = new List<Vector2>(2), patrol = new List<Vector2>();
+        // The commander's terrain is immutable. Keep only the most recent
+        // objective's nine public-map samples; rescore reports on each visit.
+        readonly List<(float angle,float terrain,Vector2 at)> approachesOnMap=new(9);
+        Vector2 sampledObjective;
         int step, attempts, launched = -1, strength, attacking = -1, regroupUntil;
         struct PatrolProgress
         {
@@ -1003,11 +1007,32 @@ namespace Siltline
                 approaches.Add(target+back*40);
                 return;
             }
-            map.Routes.Nearest(home,Travel.Foot,out var start,8);
             float best = float.MinValue, second = float.MinValue;
             Vector2 first = default, other = default;
             float firstAngle = 0;
-            var scores = new List<(float angle, float score, Vector2 at)>();
+            if (sampledObjective!=target || approachesOnMap.Count==0) SampleApproaches(target,back);
+            System.Span<float> scores=stackalloc float[9];
+            for (int i=0;i<approachesOnMap.Count;i++)
+            {
+                var c=approachesOnMap[i];
+                float score=c.terrain-Danger(c.at)*25-Danger(Vector2.Lerp(target,c.at,.5f))*25;
+                scores[i]=score;
+                if (score>best) { best=score; first=c.at; firstAngle=c.angle; }
+            }
+            for (int i=0;i<approachesOnMap.Count;i++)
+            {
+                var c=approachesOnMap[i];
+                if (Mathf.Abs(c.angle-firstAngle)>=50 && scores[i]>second) { second=scores[i]; other=c.at; }
+            }
+            approaches.Add(approachesOnMap.Count>0 ? first : target+back*40);
+            if (second>float.MinValue && second>best-40) approaches.Add(other);
+        }
+
+        void SampleApproaches(Vector2 target,Vector2 back)
+        {
+            sampledObjective=target;
+            approachesOnMap.Clear();
+            map.Routes.Nearest(home,Travel.Foot,out var start,8);
             for (float angle = -80; angle <= 80; angle += 20)
             {
                 float r = angle*Mathf.Deg2Rad;
@@ -1020,14 +1045,8 @@ namespace Siltline
                     if (!map.ClearView(target,1.6f,q,1.4f)) cover += 1;
                     if (map.Sheltered(q)) cover += .5f;
                 }
-                float score = cover*10-Mathf.Abs(angle)*.06f-Danger(at)*25-Danger(Vector2.Lerp(target,at,.5f))*25;
-                scores.Add((angle,score,at));
+                approachesOnMap.Add((angle,cover*10-Mathf.Abs(angle)*.06f,at));
             }
-            foreach (var c in scores) if (c.score > best) { best = c.score; first = c.at; firstAngle = c.angle; }
-            foreach (var c in scores)
-                if (Mathf.Abs(c.angle-firstAngle) >= 50 && c.score > second) { second = c.score; other = c.at; }
-            approaches.Add(scores.Count > 0 ? first : target+back*40);
-            if (second > float.MinValue && second > best-40) approaches.Add(other);
         }
 
         static int Recent(CommandPost reports,Vector2 center,int tick)
