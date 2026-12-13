@@ -811,7 +811,7 @@ namespace Siltline
             var across = Vector2.Perpendicular(job.End-job.Start);
             if (across.sqrMagnitude < .0001f) across = Vector2.up;
             across.Normalize();
-            // Far enough out that its own zigzag cut never opens under its tracks.
+            // Keep the cut within the boom's reach, alongside the tracks.
             float reach = job.Plan.Width*.5f+2.6f;
             var p = job.Along(metres);
             if (job.Flank == 0)
@@ -1009,8 +1009,7 @@ namespace Siltline
             bool starting=w.Done==0;
             if (digger)
             {
-                // The excavator works its way along the zigzag from beside it,
-                // never standing in the ground it has opened.
+                // The excavator works its way along the zigzag from beside it.
                 if (w.Away(leader.Position) > 7.5f && w.Done <= 0) return;
                 leader.Duty = Duty.Working;
                 w.Done += w.Plan.Rate(Role.Mole)*Step;
@@ -1074,7 +1073,6 @@ namespace Siltline
                 w.Building.LastStage=0;
             }
             else if (w.Type != Works.Trench) Complete(w);
-            else StepOff(w);
             string response = w.Conversion ? w.Plan.Service+" open at "+w.Building.Name : w.Type == Works.ForwardBase ? "FOB complete" :
                 w.Type == Works.Fortify ? (w.Building.Fortification == Structure.Fortified ? w.Building.Name+" bunkered" : w.Building.Name+" sandbagged") :
                 w.Plan.Name+" complete";

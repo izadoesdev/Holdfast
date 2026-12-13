@@ -18,6 +18,7 @@ namespace Siltline
         internal readonly bool HeadImpact;
         internal readonly Vector2 ImpactDirection;
         internal readonly bool Digging, BuildingWork, Shouldered, BeingDragged;
+        internal readonly Vector2? BucketOffset;
         public readonly float Speed, Turn, Effort, Lift;
         public readonly Duty Pose;
         public readonly Condition Health;
@@ -39,6 +40,8 @@ namespace Siltline
             Effort = actor.Fatigue;
             Turn = actor.Turn;
             Pose = actor.Duty;
+            BucketOffset = Pose == Duty.Working && actor.Team.Role == Role.Mole &&
+                actor.Team.Work is { Type: Works.Trench } trench ? trench.Along(trench.Metres)-Position : null;
             Health = actor.Health;
             InjuryTick = actor.InjuryTick;
             HeadImpact = actor.HeadImpact;

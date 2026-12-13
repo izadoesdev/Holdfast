@@ -978,7 +978,15 @@ namespace Siltline
             }
             Require(line==null ? "No ground for the trench line" : null);
             Require(game.Commission(Works.Trench,line[0],line,0,new[]{ game.Groups[1] },false));
+            var trench=game.WorksInProgress[game.WorksInProgress.Count-1];
             Require(game.Commission(Works.Trench,branch[0],branch,0,new[]{ game.Groups[2] },false));
+            float bend=Vector2.Distance(trench.Path[0],trench.Path[1]);
+            for (int i=0;i<20*150 && trench.Metres<bend;i++) game.Tick();
+            var digger=game.FriendlyMotion(game.Groups[1],0,1);
+            Require(digger.BucketOffset.HasValue ? null : "No excavator at the trench bend");
+            field.Rig.Inspect(digger.Position+digger.BucketOffset.Value*.5f,true);
+            for (int i=0;i<40;i++) yield return null;
+            Save(lens,target,"TrenchBend");
             for (int i=0;i<20*150 && game.WorksInProgress.Exists(w => w.Type==Works.Trench);i++) game.Tick();
             for (int i=0;i<20*3;i++) game.Tick();
             field.Rig.Inspect(line[0]+new Vector2(11,5),false);

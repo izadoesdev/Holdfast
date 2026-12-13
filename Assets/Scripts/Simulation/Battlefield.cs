@@ -546,7 +546,6 @@ namespace Siltline
                 float weight = 2.2f - DistanceToLine(new Vector2(x*.5f, z*.5f), a, b);
                 brush[x,z] = Mathf.Max(brush[x,z], weight);
             }
-            Routes.Block((a+b)*.5f, 2.025f, Travel.Wheel);
         }
     }
 }

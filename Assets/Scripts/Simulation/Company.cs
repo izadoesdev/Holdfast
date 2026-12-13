@@ -48,7 +48,7 @@ namespace Siltline
             new Profile("Medics", "Leave formation to assist people in distress.", Travel.Foot, 3, 65, 2.72f),
             new Profile("Engineers", "Build, convert and fortify buildings.", Travel.Foot, 4, 55, 2.46f),
             new Profile("Guard", "Steady on long assignments. Carries heavier kit.", Travel.Foot, 5, 90, 2.28f),
-            new Profile("Armored carrier", "Fast ground liaison. Must drive around excavations.", Travel.Wheel, 1, 140, 7.7f, 2),
+            new Profile("Armored carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 140, 7.7f, 2),
             new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105, 3.35f),
             new Profile("Quadrotor", "An airborne observer. Sends dated reports to command.", Travel.Air, 1, 55, 9.5f),
             new Profile("Tiltrotor", "Place a rifle squad from reserve at its location.", Travel.Air, 1, 155, 13.2f, 3),

@@ -43,8 +43,8 @@ namespace Siltline
         // The search that expanded most cells this tick, for the load check's spike report.
         internal (int cells, Vector2 from, Vector2 to, Travel mode, bool found, bool around, int cost, int estimate) Largest;
         int lastCost, lastEstimate;
-        // Obstacles changed for this kind of traveller. Foot routes ignore new
-        // trenches and tank traps (which only stop vehicles), and vice versa.
+        // Tank traps invalidate wheel routes only. Both vehicles and infantry
+        // cross trenches anywhere along the cut, so neither route changes.
         public int RevisionOf(Travel mode) => mode == Travel.Foot ? modeRevision[0] : mode == Travel.Wheel ? modeRevision[1] : 0;
         // Searches run and grid cells expanded, for the benchmark's cost report.
         public int Searches { get; private set; }
@@ -503,8 +503,8 @@ namespace Siltline
         // in eight-metre blocks. Each block is split into pieces: the open
         // ground in it that joins up four ways, as the search moves. Pieces
         // touching across a block edge are joined. Two points connect when their
-        // pieces do, without flooding the whole field after every metre of
-        // trench, and only blocks whose ground changed are split again.
+        // pieces do, without flooding the whole field after each new obstacle.
+        // Only blocks whose ground changed are split again.
         const int Side = 8, Across = Width/Side, Down = Height/Side, Blocks = Across*Down, Parts = 16;
 
         static int BlockOf(int cell) => cell/Width/Side*Across+cell%Width/Side;

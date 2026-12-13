@@ -14,6 +14,7 @@ namespace Siltline
             public readonly Transform[] Wheels, Rotors, Hubs;
             public readonly Vector3[] Axles;
             readonly Vector3 leftClosed, rightClosed;
+            readonly Vector3 boomScale, bucketScale;
             public readonly float Radius, Track, Pitch;
             public float Roll, LeftRun, RightRun, Steering, Suspension, Sway, Pitching, Speed;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover;
@@ -63,6 +64,11 @@ namespace Siltline
                 Cab=Part("Cab");
                 Boom=Part("Boom",Cab);
                 Bucket=Part("Bucket",Boom);
+                if (Bucket)
+                {
+                    boomScale=Boom.localScale;
+                    bucketScale=Bucket.localScale;
+                }
                 LeftBelt=Part("BeltL_Detail");
                 RightBelt=Part("BeltR_Detail");
                 Cargo=Part("Freight");
@@ -95,7 +101,26 @@ namespace Siltline
                 return pod.TransformPoint(new Vector3(side*.723f,.725f,.338f));
             }
 
-            public void Deploy(Role role,in Motion pose,float dt,float clock,float impact,bool placed)
+            void MoveBucket(Vector3 target)
+            {
+                // The cab slews about the chassis centre, but the boom is mounted
+                // off-centre. Keep that lateral offset when aiming the wrist.
+                var local=Cab.parent.InverseTransformPoint(target)-Cab.localPosition;
+                var pivot=Boom.localPosition;
+                float forward=Mathf.Sqrt(Mathf.Max(0,local.x*local.x+local.z*local.z-pivot.x*pivot.x));
+                var aim=new Vector3(pivot.x,local.y,-forward);
+                Cab.localRotation=Quaternion.AngleAxis(Vector2.SignedAngle(local.Ground(),aim.Ground()),Vector3.up);
+                var reach=aim-pivot;
+                var wrist=Vector3.Scale(Bucket.localPosition,boomScale);
+                Boom.localRotation=Quaternion.FromToRotation(wrist,reach);
+                // Telescope the arm, not the scoop. Limit reach if the tracks
+                // are held up by an obstacle alongside the trench.
+                float extension=Mathf.Clamp(reach.magnitude/wrist.magnitude,.55f,1.35f);
+                Boom.localScale=boomScale*extension;
+                Bucket.localScale=bucketScale/extension;
+            }
+
+            public void Deploy(Role role,in Motion pose,float dt,float clock,float impact,bool placed,Battlefield map)
             {
                 if (!Cab && !Gate && !LeftDoor) return;
                 bool stopped=pose.Speed<.08f && pose.Pose!=Duty.Moving;
@@ -109,8 +134,18 @@ namespace Siltline
                     // Sweep only the upper carriage. The bucket curls a little
                     // before the lift and opens again at the end of the sweep.
                     float stroke=clock*2.64f;
-                    Cab.localRotation=Quaternion.Euler(0,w*19*Mathf.Sin(stroke-.8f)+17*impact,0);
-                    Boom.localRotation=Quaternion.Euler(Mathf.Lerp(5,5.7f+9.2f*Mathf.Sin(stroke),w)-8*impact,0,0);
+                    if (!pose.Dead && pose.BucketOffset is Vector2 offset)
+                    {
+                        var cut=pose.Position+offset;
+                        MoveBucket(cut.World(map.Natural(cut)+.8f+.65f*Mathf.Sin(stroke)));
+                    }
+                    else
+                    {
+                        Cab.localRotation=Quaternion.Euler(0,w*19*Mathf.Sin(stroke-.8f)+17*impact,0);
+                        Boom.localRotation=Quaternion.Euler(Mathf.Lerp(5,5.7f+9.2f*Mathf.Sin(stroke),w)-8*impact,0,0);
+                        Boom.localScale=boomScale;
+                        Bucket.localScale=bucketScale;
+                    }
                     Bucket.localRotation=Quaternion.Euler(w*(29*Mathf.Sin(stroke+.83f)-5)+23*impact,0,0);
                 }
                 if (Gate) Gate.localRotation=Quaternion.Euler(88*w+59*impact,0,0);
@@ -217,7 +252,7 @@ namespace Siltline
             f.Body.SetPositionAndRotation(f.DisplayPoint,rotation);
             if (rig.Turret) Traverse(f,role,pose,heading,phase,dt,impact);
             if (pose.Dead && landed>.8f) rig.Work=0;
-            rig.Deploy(role,pose,dt,clock,impact,f.Placed);
+            rig.Deploy(role,pose,dt,clock,impact,f.Placed,game.Map);
             if (pose.Dead && landed>=0)
             {
                 if (!rig.Debris.gameObject.activeSelf)

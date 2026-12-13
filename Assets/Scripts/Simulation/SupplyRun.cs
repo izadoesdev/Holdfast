@@ -171,7 +171,7 @@ namespace Siltline
             return best<float.PositiveInfinity;
         }
 
-        // A trench elsewhere bumps the map revision; keep driving if this road is untouched.
+        // A barrier elsewhere bumps the map revision; keep driving if this road is untouched.
         bool StillOpen(Routes roads)
         {
             var from = Position;

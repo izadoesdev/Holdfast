@@ -1045,6 +1045,9 @@ namespace Siltline.Editor
             game.Cancel(game.WorksInProgress[0]);
             Advance(game,3);
             Require(game.Supplies==100 && game.Map.Cuts.Count==0 && game.WorksInProgress.Count==0,"cancel and refund");
+            var crossing=(start+end)*.5f;
+            bool CanDriveAcross() => game.Map.Routes.OpenSegment(crossing-Vector2.up*3,crossing+Vector2.up*8,Travel.Wheel);
+            Require(CanDriveAcross(),"trench crossing fixture obstructed before excavation");
             Require(game.Commission(Works.Trench,start,end)==null,"new cut");
             Require(game.Commission(Works.Trench,start+Vector2.up*5,end+Vector2.up*5)==null,"parallel cut");
             for (int t=0;t<20*40 && game.WorksInProgress.Count>0;t++) game.Tick();
@@ -1054,7 +1057,8 @@ namespace Siltline.Editor
             Require(game.WorksInProgress.Count==0 && game.Map.Cuts.Count>=14,"both diggers completed: "+game.Map.Cuts.Count+diggers);
             // Trenches zigzag: test a point on the dug line itself.
             var mid=(game.Map.Cuts[3].a+game.Map.Cuts[3].b)*.5f;
-            Require(game.Map.Sheltered(mid) && !game.Map.Routes.Free(mid,Travel.Wheel) && game.Map.Routes.Free(mid,Travel.Foot),"trench traversal");
+            Require(game.Map.Sheltered(mid) && game.Map.Routes.Free(mid,Travel.Wheel) && game.Map.Routes.Free(mid,Travel.Foot),"trench traversal");
+            Require(CanDriveAcross(),"vehicles must cross both unfilled trenches without a detour");
             Require(game.CheckWork(Works.ForwardBase,mid,mid)!=null,"reject an excavated site");
             // The diggers can finish before the first truck: wait for the FOB's price.
             for (int t=0;t<20*60 && game.BuildError(Works.ForwardBase)!=null;t++) game.Tick();
@@ -1173,7 +1177,18 @@ namespace Siltline.Editor
             string error=game.Commission(Siltline.Works.Trench,straight,straight+new Vector2(10,0),game.Groups[1]);
             Require(error==null,"first trench: "+error);
             var first=game.WorksInProgress[game.WorksInProgress.Count-1];
-            for (int t=0;t<20*150 && game.WorksInProgress.Contains(first);t++) game.Tick();
+            float tracked=0;
+            for (int t=0;t<20*150 && game.WorksInProgress.Contains(first);t++)
+            {
+                game.Tick();
+                var pose=game.FriendlyMotion(game.Groups[1],0,1);
+                if (pose.BucketOffset is Vector2 offset)
+                {
+                    Require(offset==first.Along(first.Metres)-pose.Position,"bucket off the active trench section");
+                    tracked=first.Metres;
+                }
+            }
+            Require(tracked>first.Length-1,"bucket did not follow the trench to its last metre");
             var digger=game.Teams(1)[1];
             string crews="";
             foreach (var t in game.Teams(1)) crews+=$"{t.Role} {t.Work?.Type} {t.Leader.Duty} '{t.Response}' {(t.Position-straight).magnitude:F0} m stuck {t.Stuck?.Type}; ";
@@ -1208,7 +1223,7 @@ namespace Siltline.Editor
             var from=game.Groups[2].Position;
             Require(game.Help(pool,new[]{game.Groups[2]},false),"excavator sent to level the site");
             float before=pool.Progress;
-            // The excavator may be across the district, round the trench lines.
+            // The excavator may be across the district.
             for (int t=0;t<20*90 && pool.Progress<=before;t++) game.Tick();
             string track=$" from {from}, {pool.Away(from):F0} m off";
             var dozer=game.Teams(1)[game.Groups[2].Id];
@@ -1436,16 +1451,13 @@ namespace Siltline.Editor
                             !float.IsFinite(p.Facing.y) || !float.IsFinite(p.Velocity.x) || !float.IsFinite(p.Velocity.y))
                             Require(false,$"{p.ReportName} has an invalid position at {game.Seconds:F0} s");
                         var travel=p.Team.Stats.Travel;
-                        // An excavator at work straddles the edge of its own cut,
-                        // which vehicles may not cross; it drives clear when done.
-                        bool digging=p.Team.Role==Role.Mole && p.Duty==Duty.Working;
                         if (travel!=Travel.Foot && p.Health==Condition.Dead)
                         {
                             if (!wrecks.TryGetValue(p,out var location)) wrecks.Add(p,p.Position);
                             else if (location!=p.Position || p.Velocity!=Vector2.zero)
                                 Require(false,$"{p.ReportName} drove after destruction at {game.Seconds:F0} s");
                         }
-                        if (!p.Inside && !digging && travel!=Travel.Air && !p.Team.Safe && !p.Team.Isolated &&
+                        if (!p.Inside && travel!=Travel.Air && !p.Team.Safe && !p.Team.Isolated &&
                             !p.WreckExpired(game.Ticks) && !game.Map.Routes.Free(p.Position,travel)) ++blocked[i];
                         else blocked[i]=0;
                         maxBlocked=Mathf.Max(maxBlocked,blocked[i]);
