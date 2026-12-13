@@ -47,7 +47,7 @@ namespace Siltline.Editor
             bool il2cpp=Array.IndexOf(args,"-il2cpp")>=0;
             PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone,
                 il2cpp ? ScriptingImplementation.IL2CPP : ScriptingImplementation.Mono2x);
-            PlayerSettings.enableFrameTimingStats=true;
+            PlayerSettings.enableFrameTimingStats=Array.IndexOf(args,"-gpu-timing")>=0;
             var scenes=Array.ConvertAll(Array.FindAll(EditorBuildSettings.scenes,s => s.enabled),s => s.path);
             var report=BuildPipeline.BuildPlayer(scenes,output,BuildTarget.StandaloneOSX,
                 Array.IndexOf(args,"-development")>=0 ? BuildOptions.Development : BuildOptions.None);

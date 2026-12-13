@@ -88,14 +88,26 @@ namespace Siltline
                 new GameObject("Siltline").AddComponent<FieldGame>();
         }
 
+        // On macOS a missed Metal presentation callback can strand the main
+        // thread before Update. Set pacing before the first scene renders.
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void MacFramePacing()
+        {
+            QualitySettings.vSyncCount=0;
+            Application.targetFrameRate=Application.isBatchMode ? -1 : 120;
+        }
+#endif
+
         void Awake()
         {
-            // Present on the display's own refresh (120 Hz on ProMotion). A 60 fps
-            // timer against a 120 Hz panel showed frames for uneven lengths of time.
+#if !UNITY_STANDALONE_OSX || UNITY_EDITOR
             Application.targetFrameRate = -1;
             QualitySettings.vSyncCount = 1;
+#endif
             // Plain lines in Player.log: the slow-frame notes below are read by people.
             Application.SetStackTraceLogType(LogType.Log,StackTraceLogType.None);
+            Debug.Log($"Siltline started: vsync={QualitySettings.vSyncCount}, cap={Application.targetFrameRate}");
             var sun = FindAnyObjectByType<Light>();
             if (!sun) sun = new GameObject("Afternoon").AddComponent<Light>();
             Landscape.Daylight(sun);
@@ -228,7 +240,7 @@ namespace Siltline
                 }
                 else slowRun = 0;
                 double gpu = -1;
-                if (Time.frameCount%15 == 0 || wall > 30)
+                if ((Time.frameCount%15 == 0 || wall > 30) && FrameTimingManager.IsFeatureEnabled())
                 {
                     FrameTimingManager.CaptureFrameTimings();
                     if (FrameTimingManager.GetLatestTimings(1,timing) > 0)
@@ -272,6 +284,8 @@ namespace Siltline
 
         void Update()
         {
+            if (Time.frameCount==120 || Time.frameCount==600)
+                Debug.Log($"Siltline rendering: frame {Time.frameCount}, focused={Application.isFocused}");
             bool focused = Application.isFocused || Application.isBatchMode;
             bool acceptInput = focused && !focusTransition;
             NoteFrame(!acceptInput);
