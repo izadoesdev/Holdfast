@@ -89,15 +89,35 @@ namespace Siltline
                 new GameObject("Siltline").AddComponent<FieldGame>();
         }
 
-        // On macOS a missed Metal presentation callback can strand the main
-        // thread before Update. Set pacing before the first scene renders.
+        // Frame pacing on macOS. Frames reach the screen evenly only when they are
+        // synced to the display: a 120 fps timer drifts against a 120 Hz panel, so
+        // some frames are shown twice and others never, which reads as stutter even
+        // though every frame takes the same 8.3 ms. While the window has focus the
+        // game paces on the display; in the background, where a synced present
+        // may not come back for a second and could strand the main thread, it runs
+        // unsynced at a trickle. Start unsynced until focus is confirmed.
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void MacFramePacing()
         {
             QualitySettings.vSyncCount=0;
-            Application.targetFrameRate=Application.isBatchMode ? -1 : 120;
+            Application.targetFrameRate=Application.isBatchMode ? -1 : 15;
         }
+
+        int pacing = -1;
+
+        void Pace()
+        {
+            if (Application.isBatchMode) return;
+            int synced = Application.isFocused && !suspended ? 1 : 0;
+            if (synced == pacing) return;
+            pacing = synced;
+            QualitySettings.vSyncCount = synced;
+            Application.targetFrameRate = synced == 1 ? -1 : 15;
+            Debug.Log(synced == 1 ? "Siltline pacing: synced to the display" : "Siltline pacing: background, 15 fps unsynced");
+        }
+#else
+        void Pace() { }
 #endif
 
         void Awake()
@@ -302,6 +322,7 @@ namespace Siltline
 
         void Update()
         {
+            Pace();
             if (Time.frameCount==120 || Time.frameCount==600)
                 Debug.Log($"Siltline rendering: frame {Time.frameCount}, focused={Application.isFocused}");
             bool focused = !suspended && !focusLost && (Application.isFocused || Application.isBatchMode);
