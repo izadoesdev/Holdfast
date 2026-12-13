@@ -143,7 +143,7 @@ def bake():
         group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
         groups.append(group)
         if m.name in {"Line","Medic","Guard","Engineer","Scout","Mole","Warden","Kestrel",
-                      "Kite","Command","Clinic","Depot","Cut","Relay","Hauler"} and "--skip-portraits" not in sys.argv:
+                      "Kite","Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Helipad","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"} and "--skip-portraits" not in sys.argv:
             portrait(scene, group)
         group.hide_render = True
         print(f"{m.name}: {sum(len(p.faces) for p in getattr(m, 'parts', ()))} faces", flush=True)
