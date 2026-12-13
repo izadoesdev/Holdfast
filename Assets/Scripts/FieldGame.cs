@@ -9,7 +9,7 @@ namespace Siltline
     public enum Panel { Field, Guide, Confirm }
     public enum Action
     {
-        Ground, Block, Map, Group, Casualty, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
+        Ground, Block, Map, Group, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
         Trench, ForwardBase, Clinic, Rally, Drop, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray
@@ -615,7 +615,6 @@ namespace Siltline
                 bool fortify = k != null && k.altKey.isPressed;
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer));
                 else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[0].Position);
-                else if (hit.action == Action.Casualty) Issue(hud.Casualties[hit.value].point);
                 else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.Groups[hit.value].Position);
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value));
                 else if (HoveredStructure != null && (fortify || !queue || HoveredWork == null || First == null))
@@ -790,11 +789,6 @@ namespace Siltline
                     ReleasePointer();
                     hud.ExpandedMap=false;
                     hud.Dispatches = !hud.Dispatches;
-                    break;
-                case Action.Casualty:
-                    var casualty = hud.Casualties[id];
-                    Choose(casualty.unit,false);
-                    Act(Action.Person,casualty.index);
                     break;
                 case Action.Group:
                     var picked = Game.Groups[id];

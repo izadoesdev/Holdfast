@@ -114,7 +114,10 @@ rounds cracking past your people and a distant report. The toolbar's sound
 button mutes everything.
 
 Each person has a route, condition and local observations. Medics can move
-casualties to care and recover the fallen. Death is permanent. After recovery
+casualties to care and recover the fallen without orders, so the field puts
+no label over the wounded: a unit's hurt count is on its counter and card, and
+the radio log reports each unit's first casualties and its losses once per
+report rather than each soldier. Death is permanent. After recovery
 and reporting, a depleted foot unit can take a replacement after 10 quiet
 seconds together at an active, supplied FOB. Each replacement costs one
 person and the unit's per-member supply cost rounded up.
