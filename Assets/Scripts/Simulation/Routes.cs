@@ -264,6 +264,10 @@ namespace Siltline
             finally
             {
                 foreach (int cell in temporary) { blocked[cell]&=(byte)~mask; layer.Touch(cell); }
+                // Changing the pieces and back numbers every area twice, about
+                // 360 cells' worth each on the 480 m map (0.08 ms measured):
+                // charge it, so detours in one tick stay within its share.
+                if (temporary.Count != 0) spent += 2*(Blocks/8);
                 temporary.Clear();
             }
 
