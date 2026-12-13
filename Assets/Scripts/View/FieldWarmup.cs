@@ -17,14 +17,36 @@ namespace Siltline
     // when the cache is cold, under 50 ms once macOS has them.
     // A state the list misses is built on first use, as before. After a shader
     // or material change, trace again, merging the old list (-hitch-merge).
-    // Headless runs and -no-warmup skip all of this.
+    // Headless runs and -no-warmup skip the graphics collection.
     internal static class FieldWarmup
     {
         const string File = "Field.graphicsstate";
         static GraphicsStateCollection states;
 
+#if ENABLE_MONO && !UNITY_EDITOR
+        // Mono otherwise compiles the first group move, traffic detour and
+        // trench mesh on demand in the middle of a tick or frame. Resolve the
+        // code once at startup without issuing orders or changing the map.
+        static void Compile(System.Type type)
+        {
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.DeclaredOnly |
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+            foreach (var method in type.GetMethods(flags))
+                if (!method.ContainsGenericParameters && !method.IsAbstract)
+                    method.MethodHandle.GetFunctionPointer();
+        }
+#endif
+
         internal static System.Collections.Generic.IEnumerable<string> Run()
         {
+#if ENABLE_MONO && !UNITY_EDITOR
+            Compile(typeof(Commander));
+            Compile(typeof(RoadUser));
+            Compile(typeof(Routes));
+            Compile(typeof(Landscape));
+            Compile(typeof(Trenchworks));
+#endif
             if (states != null || Application.isEditor || Application.isBatchMode ||
                 System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-no-warmup") >= 0)
                 yield break;
