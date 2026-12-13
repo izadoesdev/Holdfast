@@ -14,7 +14,7 @@ namespace Siltline
             public FieldView.VehicleRig Rig;
             public Vector3 Point;
             public Quaternion Frame;
-            public float Speed, Wear, Seed, Age, Work;
+            public float Speed, Wear, Seed, Age, PreviousAge, Work;
             public bool Lost;
         }
         readonly List<Wake> fleet=new(32);
@@ -26,7 +26,13 @@ namespace Siltline
                 !rig.TracksDirty && rig.DustUntil<=rig.LastPhase &&
                 rig.Brake<.04f && rig.Speed<.25f && Mathf.Abs(rig.YawRate)<.07f &&
                 role!=Role.Ambulance) return;
-            fleet.Add(new Wake { Role=role, Point=point, Frame=frame, Speed=pose.Speed, Rig=rig,
+            // Motor runs before Render advances the event clocks. Capture the
+            // previous age here, even if the last frame had no visible wakes.
+            // A new integer tick can follow the same interpolated tick at pause.
+            float previous=float.PositiveInfinity;
+            if (pose.Dead && started)
+                previous=rig.WreckTick>firedThrough ? -1 : (lastTick-rig.WreckTick)*Skirmish.Step;
+            fleet.Add(new Wake { Role=role, Point=point, Frame=frame, Speed=pose.Speed, Rig=rig, PreviousAge=previous,
                 Wear=pose.Wear, Lost=pose.Dead, Seed=seed, Age=age, Work=work });
         }
 
@@ -38,7 +44,7 @@ namespace Siltline
                 float wind=v.Wear>0 ? .72f+.55f*Landscape.Gust(time,v.Point.x,v.Point.z) : 1;
                 if (v.Lost)
                 {
-                    Wreck(v,right,up,size,wind);
+                    Wreck(v,camera,right,up,size,wind);
                     continue;
                 }
                 var side=v.Frame*Vector3.right;
@@ -254,7 +260,7 @@ namespace Siltline
             if (v.Age<.45f) Rupture(source,right,up,v.Age,v.Seed,scale,zoom);
         }
 
-        void Wreck(in Wake v,Vector3 right,Vector3 up,float zoom,float wind)
+        void Wreck(in Wake v,Camera camera,Vector3 right,Vector3 up,float zoom,float wind)
         {
             float age=v.Age;
             var (material,scale)=Breakup(v.Role);
@@ -269,17 +275,63 @@ namespace Siltline
             }
             if (water) return;
 
+            // Impulses cross a clock edge once; they never track the burning
+            // hull. Use the same max-combined, render-only kick as other blasts.
+            float delay=.38f+v.Seed*.24f;
+            float vent=age-delay;
+            bool first=v.PreviousAge<0 && age<.25f;
+            // Use identical tick precision on both sides of the crossing,
+            // including a paused frame late in a long game.
+            bool second=material==Scrap.Plate && v.PreviousAge<delay &&
+                (lastTick-v.Rig.WreckTick)*Skirmish.Step>=delay && vent<.25f;
+            if (zoom<50 && (first || second))
+            {
+                var at=camera.WorldToViewportPoint(source);
+                if (at.z>0 && at.x>=0 && at.x<=1 && at.y>=0 && at.y<=1)
+                {
+                    float kick=material switch { Scrap.Plate=>1, Scrap.Tread=>.91f, _=>.8f };
+                    Shake(camera,source,Mathf.Min(1,scale*(first ? kick : .49f)));
+                }
+            }
+
             float fire=Heat(age);
             float soot=material switch { Scrap.Sheet=>.63f, Scrap.Tread=>1, _=>.91f };
             Plume(source,right,up,v,scale*1.25f,wind,detail,soot);
             if (fire<=0) return;
             Burning.Add(source);
             Burn(source,right,up,v,scale,wind,fire,detail,zoom<42);
+            if (age<.96f) Fireball(source,right,up,v,scale,wind,detail);
             if (age<.45f) Rupture(source,right,up,age,v.Seed,scale*1.75f,zoom);
             // A second vent through the torn deck after the heavy hull drops.
-            float vent=age-.38f-v.Seed*.24f;
             if (material==Scrap.Plate && vent>=0 && vent<.45f)
                 Rupture(source+Vector3.up*(.42f*scale),right,up,vent,1-v.Seed,scale,zoom);
+        }
+
+        // A fast outward push stalls and rolls upward. The cooler cap lingers
+        // above the bright underside as the sustained fire comes into view.
+        void Fireball(Vector3 source,Vector3 right,Vector3 up,in Wake v,float scale,float wind,int detail)
+        {
+            float t=v.Age/.96f;
+            float push=1-(1-t)*(1-t)*(1-t)*(1-t);
+            float fade=1-Mathf.SmoothStep(0,1,(t-.32f)/.68f);
+            var center=source+scale*(Vector3.up*(.22f+3.05f*t)+Wind*(wind*t*t));
+            for (int i=0;i<2+detail/2;i++)
+            {
+                float n=Variation(v.Seed,i+9);
+                float a=i*2.4f+v.Seed*21;
+                float roll=push*(1.15f+n*.78f)+t*.79f;
+                var radial=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
+                var p=center+scale*(radial*(Mathf.Sin(roll)*(1.29f+n))+
+                    Vector3.up*(push*(n-.43f)-Mathf.Cos(roll)*.59f));
+                float r=scale*(.37f+push*(1.14f+.68f*n));
+                float hot=1-Mathf.SmoothStep(0,1,(t-.13f-.19f*n)/.43f);
+                var baseTint=Color.Lerp(new Color(.051f,.036f,.029f),new Color(4.3f,1.38f,.17f),hot);
+                var cap=Color.Lerp(new Color(.12f,.105f,.094f),new Color(1.95f,.22f,.027f),hot*hot);
+                baseTint.a=.91f*fade;
+                cap.a=.72f*fade;
+                var lift=up*r;
+                Vapour(p-lift,right*(r*.86f),p+lift+radial*(r*.29f),right*r,baseTint,cap);
+            }
         }
 
         void Rupture(Vector3 source,Vector3 right,Vector3 up,float age,float seed,float scale,float zoom)
@@ -337,11 +389,29 @@ namespace Siltline
             for (int i=0;i<detail;i++)
             {
                 float n=Variation(v.Seed,i);
+                float a=v.Seed*9+i*2.4f+.57f*n;
+                var across=side*Mathf.Cos(a);
+                var along=aft*Mathf.Sin(a);
+                // A thin, broken skirt of swept dirt outruns the slower dust.
+                // Keep it on the terrain, with gaps instead of a drawn ring.
+                if (!water && !deck && detail>=8 && v.Age<.48f)
+                {
+                    float front=v.Age/.48f;
+                    var dir=across+along;
+                    var edge=ground+dir*(scale*(1.28f+front*(2-front)*(4.68f+n)));
+                    edge.y=map.Elevation(edge.Ground())+.085f;
+                    if (!InRiver(edge) && !map.Bridge(edge.Ground()))
+                    {
+                        var tangent=Vector3.Cross(Vector3.up,dir);
+                        var spray=dust;
+                        spray.a*=Mathf.Clamp01(front*9)*(1-front);
+                        Puff(edge,tangent*(scale*(.95f+front)),dir*(scale*(.26f+.82f*front)),spray);
+                    }
+                }
                 float u=Mathf.Clamp01((t-.12f*n)/(1-.12f*n));
                 if (u<=0) continue;
                 float travel=1-(1-u)*(1-u)*(1-u);
-                float a=v.Seed*9+i*2.4f+.57f*n;
-                var outward=side*Mathf.Cos(a)+aft*(Mathf.Sin(a)*1.5f);
+                var outward=across+along*1.5f;
                 var p=ground+outward*(scale*(1.08f+travel*(1.7f+2.26f*n)))+Wind*(u*u*wind);
                 float r=scale*(.39f+1.86f*u+.23f*(i%3));
                 if (water) p.y=.06f+scale*u*(1-u)*(5+2*(i%4));
