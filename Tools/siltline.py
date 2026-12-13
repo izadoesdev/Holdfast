@@ -231,7 +231,9 @@ def guard():
                 ages = started(runs)
             except (OSError, subprocess.SubprocessError, ValueError):
                 ages = {}
-            runs.sort(key=lambda pid: -ages.get(pid, 0))
+            # Integration runs (SILTLINE_PRIORITY=1) take a slot first: a
+            # budget measured on the efficiency cores is not a measurement.
+            runs.sort(key=lambda pid: ("-siltline-priority" not in table[pid][1], -ages.get(pid, 0)))
             waiting = runs[slots:]
             held = work if game else tree(waiting, table)
             moved = apply("-b", held-demoted)
@@ -502,6 +504,10 @@ def stop(process, helpers):
             time.sleep(0.5)
 
 
+# The lead's integration runs pass a marker Unity ignores and the guard ranks first.
+PRIORITY = ["-siltline-priority"] if os.environ.get("SILTLINE_PRIORITY") == "1" else []
+
+
 def unity(method, args, log_name, timeout, show):
     """Run a static editor method in a windowless editor on the staged project."""
     if open_editors():
@@ -509,7 +515,7 @@ def unity(method, args, log_name, timeout, show):
                       + ", ".join(open_editors()) + "); wait for it or quit it")
     log = LOGS/f"{log_name}.log"
     code, text = run_logged([str(editor()), "-batchmode", "-quit", "-nographics", "-timestamps",
-                             "-projectPath", str(STAGE), "-logFile", str(log), "-executeMethod", method]+args,
+                             "-projectPath", str(STAGE), "-logFile", str(log), "-executeMethod", method]+args+PRIORITY,
                             log, timeout, show, done=re.compile(r"Batchmode quit successfully invoked"))
     errors = dict.fromkeys(line.strip() for line in text.splitlines() if re.search(r"error CS\d{4}", line))
     for line in list(errors)[:30]:
@@ -611,7 +617,7 @@ def cmd_scenario(options):
         clock = time.monotonic()
         try:
             def launch(path, extra):
-                code, text = run_logged([player]+args+["-logFile", str(path)]+options.extra+extra, path, options.timeout,
+                code, text = run_logged([player]+args+["-logFile", str(path)]+options.extra+extra+PRIORITY, path, options.timeout,
                                         re.compile(r"passed|FAILED|Exception|BENCH|Bench complete|hitch", re.I))
                 return code == 0 and ("Headless check passed" in text or name in WINDOWED)
 
