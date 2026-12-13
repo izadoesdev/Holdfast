@@ -226,14 +226,14 @@ namespace Siltline
             // Wheel notches can merge several rows on consecutive frames.
             // Keep previous clusters intact through a continuous zoom-out,
             // including members joined by layout overlap rather than anchors.
-            if (span>lastSpan+.04f) clusterGrace=.23f;
+            if (span>lastSpan+.04f) clusterGrace=.42f;
             else if (span<lastSpan-.04f) clusterGrace=0;
             else clusterGrace=Mathf.Max(0,clusterGrace-frameDt);
             lastSpan=span;
             // At map scale the clickable plates are wider than their artwork.
             // Reserve the pick halo as a group approaches, so a convoy joins
             // together instead of reshuffling the grid one vehicle at a time.
-            float halo=CounterPad*wideness;
+            float halo=CounterPad*(clusterGrace>0 ? 1 : wideness);
             for (int k = 0; k < shownCount; ++k) parent[shown[k]] = shown[k];
             for (int a = 0; a < shownCount; ++a)
             for (int b = a+1; b < shownCount; ++b)
@@ -267,7 +267,10 @@ namespace Siltline
                     int i = shown[a], j = shown[b];
                     var r = tracks[i].Target+tracks[i].Anchor;
                     var s = tracks[j].Target+tracks[j].Anchor;
+                    // When a grid grows, check the pick area at both edges
+                    // before committing to a layout that will immediately move.
                     float margin=halo+(tracks[i].Previous>=0 && tracks[i].Previous==tracks[j].Previous ? 10 : 0);
+                    if (clusterGrace>0 && (sums[Root(i)].Size>1 || sums[Root(j)].Size>1)) margin+=CounterPad;
                     if (Mathf.Abs(r.x-s.x) < CounterWidth+3+margin && Mathf.Abs(r.y-s.y) < CounterHeight+5+margin)
                         merged |= Join(i,j);
                 }

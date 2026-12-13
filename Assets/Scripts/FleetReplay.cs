@@ -70,7 +70,13 @@ namespace Siltline
             {
                 Require(Drawn(body,lens) ? null : $"{role}: invisible at {state}");
                 if (armored && state is "Flash" or "Recoil")
-                    Save(lens,target,"Fleet"+role+state);
+                {
+                    var home=lens.transform.position;
+                    var focus=body.position+Vector3.up*1.85f+lens.transform.right*1.04f;
+                    lens.transform.position+=Vector3.ProjectOnPlane(focus-home,lens.transform.forward);
+                    try { Save(lens,target,"Fleet"+role+state); }
+                    finally { lens.transform.position=home; }
+                }
                 else Photo(lens,target,"Fleet"+role+state,body);
             }
 
