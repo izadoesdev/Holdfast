@@ -44,6 +44,7 @@ namespace Siltline
             Rival = new Force(-1,other,"FOB Thorn",163);
             Company.Supplies = Rival.Supplies = rules.Supplies;
             sides = new[]{ Company, Rival };
+            WarmNetwork();
             ResidentDesk.BaseReport(0,camp,true,0);
             Headquarters.BaseReport(0,other,true,0);
             resident = new Commander(Rival,layout.relays,Map.Structures,Map);

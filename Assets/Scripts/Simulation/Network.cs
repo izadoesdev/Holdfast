@@ -34,6 +34,27 @@ namespace Siltline
         readonly List<Posting> postings = new();
         readonly Dictionary<(SupplyRun,Site),Vector2> pads = new();
         readonly List<(int due,Site site,int stock,int at)> stockReports = new();
+        readonly int[] wheelSeen = { -1, -1 }, waited = new int[2];
+
+        // The network's first decision comes minutes into a battle, often on a
+        // busy tick, and a just-in-time runtime (the editor's) compiles it
+        // then. Make one throwaway decision on a scratch force before the first
+        // tick instead; nothing of it touches this battle.
+        static bool warmed;
+        void WarmNetwork()
+        {
+            if (warmed) return;
+            warmed=true;
+            var f=new Force(1,Company.Yard,"Warm",0);
+            f.Sites[0].Ammo=Load;
+            var run=new SupplyRun(Company.Yard);
+            var post=new Site { Type=Works.ForwardBase, Side=1, Position=Company.Yard+Vector2.right*20, Name="Warm",
+                Run=run, Reported=0, ReportedAt=0 };
+            f.Sites.Add(post);
+            Link(f);
+            Choose(f,run);
+            run.Tick(Map);
+        }
 
         public void SetPriority(Site site,Urgency priority)
         {
@@ -121,7 +142,7 @@ namespace Siltline
             foreach (var s in f.Sites) if (s.Run==run) { own=s; break; }
             foreach (var n in f.Sites)
             {
-                if (!n.Node || n.Lost || n.Parent==null) continue;
+                if (!n.Node || n.Lost || n.Parent==null || n==run.Avoid && Ticks<run.AvoidUntil) continue;
                 int need=n.Goal-Known(f,n)-Pending(f,n,run);
                 if (need<30) continue;
                 if (n.Priority==Urgency.Paused) { if (best==null) { wait=1; about=n; } continue; }
@@ -149,6 +170,15 @@ namespace Siltline
             {
                 best=own;
                 regular=true;
+            }
+            if (best==null && (run.Home-run.Base).sqrMagnitude>.01f)
+            {
+                // Nothing to carry: wait in the main yard, never on a forward
+                // pad that may sit in a lane other vehicles need.
+                run.Source=run.Destination=null;
+                run.Reason="Returning to the yard";
+                run.Retarget(run.Base,f.Sites[0].Position);
+                return;
             }
             if (best==null)
             {
@@ -180,15 +210,42 @@ namespace Siltline
         {
             var desk=Desk(f.Side);
             if (Ticks%20==(f.Side>0 ? 5 : 15)) Link(f);
+            // The tick after new works change the ground, the first route search
+            // renumbers the map's areas; let the builders' tick have it alone.
+            int ground=Map.Routes.RevisionOf(Travel.Wheel);
+            int own=f.Side>0 ? 0 : 1;
+            bool settle=ground!=wheelSeen[own] && waited[own]<10;
+            waited[own]=settle ? waited[own]+1 : 0;
+            if (!settle) wheelSeen[own]=ground;
+            bool planned=false;
             for (int i=0;i<f.Sites.Count;i++)
             {
                 var site=f.Sites[i];
                 var run=site.Run;
                 if (run==null || site.Lost || f.Sites[0].Lost || run.DamageTick==Ticks) continue;
+                // A truck that came with works finished this tick starts on the
+                // next: the builders' tick is busy enough.
+                if (run.Seen<0) { run.Seen=Ticks; continue; }
                 var old=run.State;
+                if (run.TurnedBack && run.State==Freight.Loading)
+                {
+                    // Back at the pickup with the load it could not deliver.
+                    run.TurnedBack=false;
+                    if (run.Source!=null && !run.Source.Lost) run.Source.Ammo+=run.Cargo;
+                    run.Cargo=0;
+                    run.Avoid=run.Destination;
+                    run.AvoidUntil=Ticks+1200;
+                    if (run.Destination!=null) desk.LogAt(Ticks,$"Road to {run.Destination.Name} blocked / truck turned back",true);
+                    run.Destination=null;
+                    run.Decided=false;
+                    old=run.State;
+                }
                 if (old==Freight.Loading && run.Cargo==0 && !run.Decided && run.AtHome &&
                     (!run.Idle || (Ticks+i)%10==0)) Choose(f,run);
+                run.MayPlan=!settle && !planned;
+                run.Planned=false;
                 int shipment=run.Tick(Map);
+                planned|=run.Planned;
                 if (run.State!=Freight.Loading) run.Decided=false;
                 if (old==Freight.Wrecked && !run.Wrecked)
                     desk.LogAt(Ticks,site.Name+" / replacement truck loading");

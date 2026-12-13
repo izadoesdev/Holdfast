@@ -54,6 +54,15 @@ namespace Siltline
         internal readonly Vector2 Base;
         internal bool Decided;
         internal int WaitKind=-1;
+        // Turned back from a road it could not get along; the dispatcher keeps
+        // it off that road for a while.
+        internal bool TurnedBack;
+        // The network spreads route planning: at most one truck a tick, and
+        // not on the tick the ground changed. Trucks on their own always may.
+        internal bool MayPlan = true, Planned;
+        internal int Seen = -1;
+        internal Site Avoid;
+        internal int AvoidUntil;
         internal Site WaitAbout;
         readonly List<Vector2> route = new List<Vector2>();
         bool outbound = true, deliveredSinceLoss;
@@ -66,6 +75,13 @@ namespace Siltline
             home = map.Routes.LoadingPad(yard + new Vector2(3*Mathf.Sign(site.x-yard.x+.001f),-12));
             baseCenter=site;
             Position = Previous = Base = home;
+        }
+
+        // A truck that belongs to no map: for warming up the network's code only.
+        internal SupplyRun(Vector2 pad)
+        {
+            Driver=new RoadUser(null,this);
+            Position=Previous=Base=home=baseCenter=pad;
         }
 
         internal void Lose(int tick)
@@ -229,6 +245,18 @@ namespace Siltline
         {
             if (Wrecked) { Replace(map.Routes); return 0; }
             Previous = Position;
+            // Held still by someone down in the road with no way round, or by
+            // anything for half a minute: turn back rather than wait for ever
+            // and hold up everyone behind.
+            if (outbound && State==Freight.Outbound &&
+                (Driver.Still>=240 && Driver.HeldBy is { Mobile: false } || Driver.Still>=600))
+            {
+                outbound=false;
+                State=Freight.Homebound;
+                TurnedBack=true;
+                revision=-1;
+                speed=0;
+            }
             int roadRevision=map.Routes.RevisionOf(Travel.Wheel);
             if (State == Freight.Blocked && revision == roadRevision) return 0;
             if (Idle && State==Freight.Loading) return 0;
@@ -249,6 +277,8 @@ namespace Siltline
                 revision = roadRevision;
             if (revision != roadRevision)
             {
+                if (!MayPlan) return 0;
+                Planned = true;
                 revision = roadRevision;
                 cursor = 0;
                 if (!Plan(map.Routes))
