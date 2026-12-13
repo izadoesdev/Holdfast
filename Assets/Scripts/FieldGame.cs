@@ -73,7 +73,7 @@ namespace Siltline
         AudioClip select, confirm, fail;
         float remainder, toastTime;
         bool draggingMap, frameMap, following, focusTransition, steering;
-        bool plainTab, switching, focusLost, suspended;
+        bool plainTab, switching, hadFocus = true;
         int screenPixels;
         // A unit's counter or label pressed at the start of a drag; it is
         // chosen on release unless the drag became a box.
@@ -91,12 +91,11 @@ namespace Siltline
         }
 
         // Frame pacing on macOS. Frames reach the screen evenly only when they are
-        // synced to the display: a 120 fps timer drifts against a 120 Hz panel, so
-        // some frames are shown twice and others never, which reads as stutter even
-        // though every frame takes the same 8.3 ms. While the window has focus the
-        // game paces on the display; in the background, where a synced present
-        // may not come back for a second and could strand the main thread, it runs
-        // unsynced at a trickle. Start unsynced until focus is confirmed.
+        // synced to the display (the player runs on CAMetalDisplayLink: see
+        // metalUseMetalDisplayLink in ProjectSettings). Start unsynced until the
+        // window has had focus once, so a launch behind other windows can't strand
+        // the main thread on a present; then stay synced. Switching back and forth
+        // on every window switch cost a hitch each time (110 ms in one session).
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void MacFramePacing()
@@ -105,17 +104,15 @@ namespace Siltline
             Application.targetFrameRate=Application.isBatchMode ? -1 : 15;
         }
 
-        int pacing = -1;
+        bool paced;
 
         void Pace()
         {
-            if (Application.isBatchMode) return;
-            int synced = Application.isFocused && !suspended ? 1 : 0;
-            if (synced == pacing) return;
-            pacing = synced;
-            QualitySettings.vSyncCount = synced;
-            Application.targetFrameRate = synced == 1 ? -1 : 15;
-            Debug.Log(synced == 1 ? "Siltline pacing: synced to the display" : "Siltline pacing: background, 15 fps unsynced");
+            if (paced || Application.isBatchMode || !Application.isFocused) return;
+            paced = true;
+            QualitySettings.vSyncCount = 1;
+            Application.targetFrameRate = -1;
+            Debug.Log("Siltline pacing: synced to the display");
         }
 #else
         void Pace() { }
@@ -225,17 +222,11 @@ namespace Siltline
             SelectedPerson = person;
         }
 
-        void OnApplicationFocus(bool focused)
-        {
-            focusLost=!focused;
-            ResetSessionInput();
-        }
-
-        void OnApplicationPause(bool paused)
-        {
-            suspended=paused;
-            ResetSessionInput();
-        }
+        // Focus and pause messages only mark a transition. Whether the window has
+        // focus is read fresh every frame in Update, so a message that never
+        // arrives can't leave the controls switched off while the game is in front.
+        void OnApplicationFocus(bool focused) => ResetSessionInput();
+        void OnApplicationPause(bool paused) => ResetSessionInput();
 
         void ResetSessionInput()
         {
@@ -326,7 +317,13 @@ namespace Siltline
             Pace();
             if (Time.frameCount==120 || Time.frameCount==600)
                 Debug.Log($"Siltline rendering: frame {Time.frameCount}, focused={Application.isFocused}");
-            bool focused = !suspended && !focusLost && (Application.isFocused || Application.isBatchMode);
+            bool focused = Application.isFocused || Application.isBatchMode;
+            if (focused != hadFocus)
+            {
+                hadFocus = focused;
+                ResetSessionInput();
+                Debug.Log($"Siltline focus: {(focused ? "back" : "lost")} at {Time.realtimeSinceStartup:F1} s");
+            }
             bool acceptInput = focused && !focusTransition;
             var keyboard=Keyboard.current;
             bool systemChord=keyboard!=null && keyboard.tabKey.isPressed &&

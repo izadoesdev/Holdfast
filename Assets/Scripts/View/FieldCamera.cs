@@ -47,7 +47,11 @@ namespace Siltline
         Vector3 held;
         float spanGoal = Opening, bearingGoal = 27, pivot;
         Vector2? zoomAt;
-        bool gliding, turning, optionDrag, suppressScroll;
+        bool gliding, turning, optionDrag;
+        // A trackpad keeps scrolling after the fingers lift. That tail is swallowed
+        // for a moment after a window switch or a scroll over a panel, never longer,
+        // so zooming on the field can't go dead while a gesture winds down.
+        float quietUntil;
         (Vector2 focus, float pivot, float bearing, float span, float shift) applied;
 
         public FieldCamera(Camera lens, Battlefield map)
@@ -138,6 +142,19 @@ namespace Siltline
 
         void Apply()
         {
+            // A broken number anywhere would freeze the view for good: recover it.
+            if (!(float.IsFinite(Focus.x) && float.IsFinite(Focus.y) && float.IsFinite(Span) && Span > 0 &&
+                  float.IsFinite(pivot) && float.IsFinite(Bearing)))
+            {
+                Debug.LogWarning($"Camera recovered from an invalid state: focus {Focus}, span {Span}, pivot {pivot}, bearing {Bearing}");
+                Focus = goal = Battlefield.Clamp(map.Layout.home+new Vector2(9,-.75f));
+                Span = spanGoal = Opening;
+                Bearing = bearingGoal = 27;
+                pivot = GroundHeight(Focus);
+                gliding = turning = Grabbing = false;
+                zoomAt = null;
+                applied = default;
+            }
             float shift = Inset*Span*Lens.aspect*.5f;
             var pose = (Focus,pivot,Bearing,Span,shift);
             if (applied.Equals(pose)) return;
@@ -225,7 +242,7 @@ namespace Siltline
             if (keyboard!=null)
                 foreach (var key in navigationKeys)
                     if (keyboard[key].isPressed) heldAtHalt.Add(key);
-            suppressScroll = true;
+            quietUntil = Time.unscaledTime+.25f;
         }
 
         // A minimap click or recenter is not a focus loss. A held direction
@@ -287,16 +304,9 @@ namespace Siltline
             else heldAtHalt.Clear();
             if (mouse != null)
             {
-                // FieldGame gates focus transitions. A trackpad gesture can
-                // outlive that gate or continue after leaving a scroll panel.
                 float wheel = mouse.scroll.ReadValue().y;
-                if (wheel == 0) suppressScroll = false;
-                else if (overUI) suppressScroll = true;
-                else if (!suppressScroll || Mathf.Abs(wheel) >= 1)
-                {
-                    suppressScroll=false;
-                    input.Wheel=wheel;
-                }
+                if (wheel != 0 && overUI) quietUntil = Time.unscaledTime+.25f;
+                else if (wheel != 0 && (Time.unscaledTime >= quietUntil || Mathf.Abs(wheel) >= 1)) input.Wheel = wheel;
                 if (!Grabbing)
                     optionDrag = !mouse.middleButton.wasPressedThisFrame && key != null && key.altKey.isPressed;
                 var button = optionDrag ? mouse.leftButton : mouse.middleButton;
