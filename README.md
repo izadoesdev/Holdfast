@@ -16,22 +16,42 @@ for you. You have 100 supplies and no unassigned personnel. The first truck unlo
 15 seconds in, then every 45 seconds. Each adds 90 supplies and 12 people. Trucks
 operate automatically, but deliveries never spend your resources or dispatch troops.
 
-**R** opens recruitment. A light platoon costs 100 supplies and 12 personnel.
-The roster shows both prices for every purchase. Units muster at the chosen FOB
-and stay there until ordered unless you explicitly set a rally point. The recruit
-menu leaves deliveries running. Click a base label to make it the active muster
-point and clear its rally order. The header and Home key only move the camera.
-Press **G** again to clear a rally point without recalling anyone already en route.
+**The sidebar on the right is the command panel**: base name and comms, supplies,
+people and the next truck, the district chart, and four tabs of cards (Base,
+Defence, Infantry, Vehicles). Each card shows the rendered model, its price in
+supplies and people, and why it can't be had right now. The roster of every unit
+is at the top left; the selected unit's card is at the bottom left, with its fire
+teams, each person's rank and what they are doing.
 
-**B** places a forward base for 125 supplies and four people. It opens three unit
-slots and a new recruiting location. The first two new FOBs automatically upgrade
-communications for the whole company, including future arrivals. **H** places a
-clinic for 65 supplies and two people. **T** and drag assigns an idle digger at
-two supplies per metre. The selected digger takes precedence. The yard access
-lane and river crossings are kept clear.
+**Everything is built by hand.** Pick a building card (or press **Z** and a number)
+and a translucent footprint follows the cursor, green where it fits and red where it
+doesn't. Click to place it: the crew walks over, stakes out the site, raises the
+frame and finishes it; more engineers on site build faster, and **X** refunds the
+unfinished part. Hold **Shift** to place another of the same.
 
-**Right-click a house, barn, mill, hangar or ruin** with infantry selected to hold
-it. People walk in through the door to a post at each window; anyone over the
+| Building | Cost | What it does |
+|---|---|---|
+| Forward base | 125, 4 people | Musters engineers, scouts and medics; three more unit slots, its own supply road and truck; the first two improve company comms |
+| Barracks | 90, 2 people | Trains light platoons and guards; two more unit slots |
+| Motor pool | 110, 2 people | Builds armored carriers and excavators |
+| Helipad | 100, 2 people | Launches quadrotors and the tiltrotor |
+| Clinic | 65, 2 people | Casualties nearby recover far faster |
+| Watchtower | 45 | Four people on a 4.6 m deck see much further |
+| Bunker | 70 | A dug-in, roofed post for five, already at full fortification |
+| MG nest | 35 | A sandbagged gun pit for three |
+| Sandbag wall | 2/m, drag | Cover on both sides; people vault it, vehicles can't cross |
+| Wire | 1/m, drag | Stops people on foot; vehicles roll over it |
+| Tank traps | 3/m, drag | Stops vehicles; people walk through |
+| Trench | 2/m, drag | Dug by an excavator; cover for anyone inside |
+
+**Recruiting** uses the building that trains the unit: **R** raises the recruit keys
+on the Infantry tab (press **R** again for Vehicles), then a number buys that card;
+clicking a card does the same. Units muster beside the nearest building of that kind
+and wait for orders unless you set a rally point with **G**. Click a FOB label or its
+chart square to make it the active muster base.
+
+**Right-click a house, barn, mill, hangar, ruin, bunker, MG nest or watchtower** with
+infantry selected to hold it. People walk in through the door to a post at each window; anyone over the
 building's capacity takes cover outside. From a window they see further and are
 harder to spot. With the engineer crew selected, the same right-click sandbags the
 windows (35 supplies) and a second visit shores and boards them into a bunker; each
@@ -77,9 +97,10 @@ available only after the operation.
 | M / L | Expand the field chart or review the radio log |
 | Backtick / Home | District overview / main FOB |
 | O | Review the optional mission |
-| Z / T + drag | Open the building menu / commission an excavation |
-| B / H + click | Commission another FOB or a clinic |
-| R / G / V | Recruit, set or clear a rally point, request the tiltrotor's relief team |
+| Z, then 1–7 | Build keys on the Base tab; Z again for Defence |
+| T / B / H | Trench (drag), forward base, clinic |
+| R, then 1–5 | Recruit keys on the Infantry tab; R again for Vehicles |
+| G / V | Set or clear a rally point, request the tiltrotor's relief team |
 | X | Send a hold order; unfinished work is refunded when the order arrives |
 | Space / 1× button | Pause or resume; switch between normal and 4× speed |
 | F1 / Escape | Briefing, cancel current tool, or restart |
@@ -89,6 +110,10 @@ available only after the operation.
 The fixed-tick simulation lives in `Assets/Scripts/Simulation`. Each person has an
 independent position, route, condition, fatigue, local observations and activity.
 Nearby contact creates abstract strain; prolonged stress can lead to injury.
+People who can see an enemy the command post already knows about kneel, go prone or
+aim from their window and fire; the tracers and dust show that exchange, never a
+position the player hasn't been told. Vehicles roll along their own nose and turn in
+arcs; tracked excavators can pivot.
 People have individual temperaments and gain experience from assistance and
 completed work. Short fences can be vaulted on foot. A nearby teammate can
 leave formation to move a casualty and stay with them; medics work faster.
@@ -101,7 +126,9 @@ district assignments, checks reports and relieves sections during Low Water.
 There is no player-side automatic commander, external AI service, multiplayer
 or persistence.
 
-The number of working engineers determines construction progress. A finished
+The number of working engineers determines construction progress. Each building
+in `Blueprint.Catalog` (Company.cs) has its price, crew time, footprint and the
+units it trains; sandbags, wire and tank traps change cover and who can pass. A finished
 forward base receives a truck from the yard in addition to the regular main
 convoy. Only completed deliveries add supplies. The river, three bridges, hill
 elevations, roads, field boundaries and chart come from the same map generator.
@@ -182,9 +209,17 @@ crossing. No player automation runs in a visible session.
 ## Original artwork
 
 `Art/Siltline.blend` contains the editable, full-size models with packed textures.
-Each foot role has one weighted mesh, a 13-bone armature and a Blender action
-with 12 marked takes. Select a rig and scrub frames 0–496 to see them. The Unity
-importer splits its FBX timeline using `Assets/Editor/Motions.json`.
+Each foot role has one smoothly weighted mesh on a 21-bone body rig (plus prop bones)
+and 25 takes: Stand, Walk, Run, Sprint, CrouchWalk, Limp, Crouch, Prone, Crawl, Aim,
+KneelAim, ProneAim, Throw, Dive, Vault, Help, Carry, Drag, Down, Work, Dig, Build,
+Signal, Scramble and Dead. The Unity importer splits the FBX timeline using
+`Assets/Editor/Motions.json` (`"once": true` marks one-shot takes). Each art module
+owns one family: `people.py` (soldiers, `rig.py`), `machines.py` (vehicles), `works.py`
+(everything the company builds, each with `_Site` and `_Frame` construction stages),
+`valley.py` (trees, brush, rocks) and `district.py` (houses, barns, bridge, fences).
+`Art/bake.py --only <module>` rebuilds one family. An FBX material slot named N is
+painted from `Models/N.png`, with `N_Rival.png` and `N_Neutral.png` for the other sides.
+Ground textures are CC0 from Poly Haven; see `Assets/StreamingAssets/Texture credits.txt`.
 `Art/` also contains the mesh, material, map, glyph and portrait generators.
 The Unity project loads FBX files and PNGs under `Assets/Resources/Field`.
 To regenerate the assets, use Python 3.11 with Blender's Python module:
