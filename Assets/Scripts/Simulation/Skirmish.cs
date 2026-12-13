@@ -195,7 +195,7 @@ namespace Siltline
                 other.Position,other.Facing,other.Team.Role);
             observer.See(report);
             if (Ticks < observer.NextBroadcast) return;
-            observer.NextBroadcast = Ticks + 64 + observer.Key%17;
+            observer.NextBroadcast = Ticks + (observer.Spotter ? 16 : 64 + observer.Key%17);
             (s.Side > 0 ? outbound : inland).Share(observer,report,Supported(s));
         }
 
@@ -463,7 +463,13 @@ namespace Siltline
                     default:
                         teams[d.Group].Standby = false;
                         if (d.Kind==Directive.Garrison)
-                            Transmit(teams[d.Group],Intent.Garrison,d.Point,d.Reason,null,Map.Structures[d.Building]);
+                        {
+                            var held=Map.Structures[d.Building];
+                            Transmit(teams[d.Group],Intent.Garrison,d.Point,d.Reason,null,held);
+                            // A commander's outposts take duties by the same rules as the company's.
+                            if (held.Service is { Type: Works.Outpost } && held.Service.Side==force.Side)
+                                Post(teams[d.Group],held,desk.Units[d.Group].Issued);
+                        }
                         else Transmit(teams[d.Group],Intent.Move,d.Point,d.Reason);
                         break;
                 }

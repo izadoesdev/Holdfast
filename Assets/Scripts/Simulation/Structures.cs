@@ -406,7 +406,9 @@ namespace Siltline
             if (!CanOrder(g) || b == null || b.Collapsed || !g.Stats.Human) return false;
             blue[g.Id].Standby = false;
             blue[g.Id].Queue.Clear();
-            Transmit(blue[g.Id],Intent.Garrison,b.Door,"Hold "+b.Name,null,b);
+            bool post=b.Service is { Type: Works.Outpost, Lost: false } && b.Service.Side>0;
+            Transmit(blue[g.Id],Intent.Garrison,b.Door,(post ? "Post at " : "Hold ")+(post ? b.Service.Name : b.Name),null,b);
+            if (post) Post(blue[g.Id],b,Headquarters.Units[g.Id].Issued);
             return true;
         }
 

@@ -130,6 +130,7 @@ namespace Siltline.Editor
         static void Vehicles() => VehicleChecks.Run();
         static void Behavior() => BehaviorChecks.Run();
         static void Infantry() => InfantryChecks.Run();
+        static void Supply() => SupplyChecks.Run();
 
         public static string Verify()
         {
@@ -144,6 +145,7 @@ namespace Siltline.Editor
             Traffic();
             Driving();
             Vehicles();
+            Supply();
             Behavior();
             Infantry();
             Vale vale=Vale.Load();

@@ -14,7 +14,7 @@ namespace Siltline
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival,
-        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh
+        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -1070,6 +1070,11 @@ namespace Siltline
                     Rig.Frame(Game.BasePosition(id));
                     break;
                 case Action.CycleBase: Game.CycleBase(); break;
+                case Action.Route:
+                    Game.CyclePriority(id);
+                    if (id>0 && id<Game.Sites.Count)
+                        Notify($"Supply road to {Game.Sites[id].Name}: {Game.Sites[id].Priority.ToString().ToLowerInvariant()}");
+                    break;
                 case Action.Structure:
                     var held = Game.Structures[id];
                     if (!SelectGarrison(held,false))

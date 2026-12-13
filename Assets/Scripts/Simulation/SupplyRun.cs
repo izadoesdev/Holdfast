@@ -41,7 +41,18 @@ namespace Siltline
         }
         internal float Throttle = 1;
         public readonly List<Vector2> Road = new List<Vector2>();
-        readonly Vector2 home, baseCenter;
+        Vector2 home, baseCenter;
+        // The network's current job: where the cargo comes from and goes to.
+        // Null for a run built on its own (checks and fixtures).
+        public Site Source { get; internal set; }
+        public Site Destination { get; internal set; }
+        // Parked at a pad with no job, and why: shown on the truck's label.
+        public bool Idle { get; internal set; }
+        public string Reason { get; internal set; }
+        public Vector2 Home => home;
+        // The pad at the main yard this truck was first given.
+        internal readonly Vector2 Base;
+        internal bool Decided;
         readonly List<Vector2> route = new List<Vector2>();
         bool outbound = true, deliveredSinceLoss;
         int cursor, revision = -1;
@@ -52,7 +63,7 @@ namespace Siltline
             Driver=new RoadUser(null,this);
             home = map.Routes.LoadingPad(yard + new Vector2(3*Mathf.Sign(site.x-yard.x+.001f),-12));
             baseCenter=site;
-            Position = Previous = home;
+            Position = Previous = Base = home;
         }
 
         internal void Lose(int tick)
@@ -87,6 +98,23 @@ namespace Siltline
             wait=3;
             Throttle=1;
         }
+
+        // Give a parked truck a new job. If the pickup is another pad it drives
+        // there empty first, then loads.
+        internal void Retarget(Vector2 pad,Vector2 site)
+        {
+            baseCenter=site;
+            Idle=false;
+            if ((pad-home).sqrMagnitude<.01f) return;
+            home=pad;
+            if (State!=Freight.Loading || Wrecked) return;
+            outbound=false;
+            State=Freight.Homebound;
+            wait=0;
+            revision=-1;
+        }
+
+        internal bool AtHome => State==Freight.Loading && (Position-home).sqrMagnitude<4;
 
         internal void PullOver(Vector2 turn,Vector2 shoulder)
         {
@@ -189,6 +217,7 @@ namespace Siltline
             Previous = Position;
             int roadRevision=map.Routes.RevisionOf(Travel.Wheel);
             if (State == Freight.Blocked && revision == roadRevision) return 0;
+            if (Idle && State==Freight.Loading) return 0;
             if (wait > 0)
             {
                 wait -= Skirmish.Step;

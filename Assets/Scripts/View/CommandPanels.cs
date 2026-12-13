@@ -26,7 +26,7 @@ namespace Siltline
                 new(Works.ForwardBase),new(Works.Barracks),new(Works.MotorPool),new(Works.Helipad),new(Works.Clinic),
                 new(Works.Depot),new(Works.Relay),new(Works.Bunkhouse),new(Works.Lookout),new(Works.FieldSchool) }),
             ("DEFENCE",62,"Defences   Z twice",new Choice[] {
-                new(Works.Trench),new(Works.Sandbags),new(Works.Wire),new(Works.TankTraps),new(Works.MGNest),new(Works.Watchtower),new(Works.Bunker) }),
+                new(Works.Trench),new(Works.Sandbags),new(Works.Wire),new(Works.TankTraps),new(Works.MGNest),new(Works.Watchtower),new(Works.Bunker),new(Works.Outpost) }),
             ("INF",34,"Infantry squads and specialist teams   R",new Choice[] {
                 new(Role.Line),new(Role.Scout),new(Role.Medic),new(Role.Engineer),new(Role.Guard),
                 new(Role.AntiArmor),new(Role.AirGuard),new(Role.Sniper),new(Role.Specialist) }),
