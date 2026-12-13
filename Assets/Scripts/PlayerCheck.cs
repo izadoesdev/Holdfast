@@ -88,6 +88,7 @@ namespace Siltline
                 for(int i=0;i<20;i++) yield return null;
                 Save(lens,target,"Overview");
                 yield return Sample("Overview",game.Count);
+                Save(lens,target,"OverviewSettled");
                 field.Act(Action.Chart);
                 yield return null;
                 Save(lens,target,"DispatchMap");

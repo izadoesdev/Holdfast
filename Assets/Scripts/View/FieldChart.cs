@@ -328,13 +328,18 @@ namespace Siltline
                 slots[key]=slot;
                 return;
             }
-            // Back home above the point once home has been clear for a while.
-            if (chosen!=0 && !again)
+            // Back towards the point once a nearer place has stayed clear: after
+            // 1.2 s for a label beside its unit, after a quarter second for one
+            // left far out (pushed there while the view was moving).
+            if (chosen>0 && !again)
             {
-                if (Clear(Grow(Candidate(0,point,length,height,rise,bounds),1)))
+                int better=-1;
+                for(int attempt=0;attempt<chosen && better<0;attempt++)
+                    if (Clear(Grow(Candidate(attempt,point,length,height,rise,bounds),1))) better=attempt;
+                if (better>=0)
                 {
                     slot.Home+=frameDt;
-                    if (slot.Home>1.2f) chosen=0;
+                    if (slot.Home>(chosen>=8?.25f:1.2f)) { chosen=better; slot.Home=0; }
                 }
                 else slot.Home=0;
             }
