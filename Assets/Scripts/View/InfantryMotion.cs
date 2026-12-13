@@ -100,7 +100,8 @@ namespace Siltline
             f.Placed=f.WindowBlend=f.Striding=false;
             f.ClipName=f.PendingPose=null;
             f.Hit=default;
-            f.Fall=default;
+            f.Fall ??= new FallDynamics();
+            f.Fall.Reset();
             f.Feet=default;
             f.MotionDetail=default;
             f.ActionUntil=0;
@@ -608,70 +609,18 @@ namespace Siltline
             }
         }
 
-        // A short, kinematic-root ragdoll. Solve the damped spring response
-        // to release and ground impact analytically in metres, in the moving
-        // pose frame. No history of rendered frames, fixed steps or colliders.
-        struct FallDynamics
-        {
-            public Vector3 LeftArm, RightArm, LeftBoot, RightBoot, Head;
-            public float Contact;
-
-            static float Impulse(float t,float frequency,float damping) =>
-                t<=0 ? 0 : Mathf.Sin(frequency*t)*Mathf.Exp(-damping*t)/frequency;
-
-            public void Sample(Figure f,float age,bool carried)
-            {
-                this=default;
-                if (carried) return;
-                var h=f.Hit;
-                Contact=Mathf.SmoothStep(0,1,(h.Contact-.55f)/.45f);
-                if (h.Asleep) return;
-                float landed=age-h.Duration*.82f;
-                float fade=1-Mathf.SmoothStep(0,1,(landed-.32f)/.23f);
-                float scale=fade*(h.Duration<=.23f ? .25f : h.Low ? .65f : 1);
-                float release=Impulse(age,12,5)*scale;
-                float bounce=Impulse(landed,19,8)*scale;
-                float drag=h.FaceDown ? 1 : -1;
-                var inertia=new Vector3(-h.Side*1.45f,-1.3f,drag*1.65f);
-                LeftArm=(inertia+Vector3.left)*release+new Vector3(-.7f,1.8f,-drag)*bounce;
-                RightArm=(inertia+Vector3.right)*(Impulse(age,10,5)*scale)
-                    +new Vector3(.9f,1.5f,-drag)*Impulse(landed-.034f,17,8)*scale;
-                Head=new Vector3(-h.Side,.24f,drag)*(.31f*release+.46f*bounce);
-                LeftBoot=new Vector3(-.6f,.7f,-drag)*(release*.58f+bounce);
-                RightBoot=new Vector3(.45f,1,-drag)*(release*.39f+Impulse(landed-.02f,21,9)*scale);
-            }
-
-            public void Apply(Figure f,Transform[] bones)
-            {
-                var frame=f.Body.rotation;
-                var root=f.Body.position;
-                float scale=f.Stature;
-                Constrain(bones[2],bones[3],frame*Head*scale,frame,root,.128f*scale,Contact,13);
-                Arm(5,LeftArm);
-                Arm(9,RightArm);
-
-                void Arm(int index,Vector3 offset)
-                {
-                    var move=frame*offset*scale;
-                    var wrist=bones[index+2];
-                    Constrain(bones[index],wrist,move*.38f,frame,root,.058f*scale,f.Fall.Contact,10);
-                    Constrain(bones[index+1],wrist,move*.62f,frame,root,.058f*scale,f.Fall.Contact,22);
-                }
-            }
-        }
-
         // Two-link solve shared by boots and gloves. Preserve the animated
-        // bend plane unless it would bury a knee, in which case swivel that
-        // plane around the reach axis. No bone translation or length changes.
+        // bend plane or follow a simulated elbow/knee. Swivel around the
+        // reach axis to clear the ground, never stretch either bone.
         static bool FitChain(Transform root,Transform middle,Vector3 tip,Vector3 target,
-            Vector3 up=default,float pad=0,float contact=0)
+            Vector3 up=default,float pad=0,float contact=0,Vector3 pole=default,float rest=0)
         {
             var a=root.position;
             var b=middle.position;
             var upper=b-a;
             var lower=tip-b;
             var axis=(target-a).normalized;
-            var bend=Vector3.ProjectOnPlane(upper,tip-a);
+            var bend=pole.sqrMagnitude>1e-6f ? pole : Vector3.ProjectOnPlane(upper,tip-a);
             bend=Vector3.ProjectOnPlane(bend,axis);
             if (bend.sqrMagnitude<.000001f || axis.sqrMagnitude<.5f) return false;
             float u=upper.magnitude,v=lower.magnitude;
@@ -683,13 +632,14 @@ namespace Siltline
             var radial=bend.normalized*radius;
             float height=pad-Vector3.Dot(a+centre,up);
             float current=Vector3.Dot(radial,up);
-            if (contact>0 && height>current)
+            if (contact>0 && height>current || rest>0)
             {
                 var normal=Vector3.ProjectOnPlane(up,axis);
                 var tangent=Vector3.ProjectOnPlane(radial,normal);
                 if (normal.sqrMagnitude>.00001f && tangent.sqrMagnitude>.00001f)
                 {
-                    float h=Mathf.Clamp(Mathf.Lerp(current,height,contact)/normal.magnitude,-radius,radius);
+                    float weight=height>current ? contact : rest;
+                    float h=Mathf.Clamp(Mathf.Lerp(current,height,weight)/normal.magnitude,-radius,radius);
                     radial=normal.normalized*h+tangent.normalized*Mathf.Sqrt(Mathf.Max(0,radius*radius-h*h));
                 }
             }

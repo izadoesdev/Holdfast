@@ -23,10 +23,13 @@ namespace Siltline
         readonly Color32[] scarTint = new Color32[ScarCount*4];
         readonly int[] scarOwner = new int[ScarCount];
         readonly Mote[] motes = new Mote[MoteCount];
-        readonly Mesh tracks, scars, clouds, fire;
+        readonly Mesh tracks, scars, clouds, fire, contacts;
         readonly Material dust, smoke;
         readonly List<Vector3> sparks = new List<Vector3>(8192);
         readonly List<Color> sparkTint = new List<Color>(8192);
+        readonly Vector3 lightRay;
+        readonly List<Vector3> contactPoints=new(8192);
+        readonly List<Color> contactTint=new(8192);
         readonly List<(Vector3 origin,bool ruin,Structure house)> vents = new();
         readonly List<(Vector3 origin,int tick,float radius)> collapses=new(16);
         internal int Sprites => (vertices.Count+sparks.Count)/4;
@@ -73,6 +76,8 @@ namespace Siltline
             scars = Layer("Scars",parent,dust);
             clouds = Layer("Chimneys",parent,smoke);
             fire = Layer("Gunfire",parent,dust);
+            contacts=Layer("Contact shade",parent,dust);
+            if (RenderSettings.sun) lightRay=RenderSettings.sun.transform.forward;
             // Footprints keep one colour, so a print updates only its four positions.
             var colors = new Color32[Count*4];
             for (int i=0; i<Count*4; ++i) colors[i] = new Color32(24,21,19,(byte)(i%4<2 ? 76 : 47));
@@ -472,7 +477,56 @@ namespace Siltline
             }
         }
 
-        // Both layers use the same quad topology. The vertex count grows in
+        // The directional shadow map loses the last few centimetres to bias.
+        // Fill just that gap with soft, height-dependent occlusion. A fan of
+        // four quads follows the actual floor under each segment. All figures
+        // share a single mesh and the already-warmed track material.
+        internal void Contact(LandingSurface ground,Vector3 a,Vector3 b,float radius,float depth,float weight)
+        {
+            var c=(a+b)*.5f;
+            float height=Mathf.Max(0,c.y-ground.Floor(c)-depth);
+            float strength=weight*Mathf.Clamp01(1-height/(.16f+radius));
+            if (strength<.012f || contactPoints.Count>=60000) return;
+            c+=lightRay*(.25f*depth+.32f*height);
+            var span=(b-a)*.5f;
+            span.y=0;
+            var axis=span.sqrMagnitude<.0001f ? Vector3.forward : span.normalized;
+            float spread=radius+.24f*height;
+            var x=span+axis*spread;
+            var z=Vector3.Cross(Vector3.up,axis)*spread;
+            var tint=new Color(.009f,.009f,.012f,strength);
+            var centre=Place(c);
+            var x0=Place(c-x); var x1=Place(c+x);
+            var z0=Place(c-z); var z1=Place(c+z);
+            Corner(x1,x+z,z1);
+            Corner(z1,z-x,x0);
+            Corner(x0,-x-z,z0);
+            Corner(z0,x-z,x1);
+
+            Vector3 Place(Vector3 p)
+            {
+                p.y=ground.Floor(p)+.007f;
+                return p;
+            }
+
+            void Corner(Vector3 u,Vector3 diagonal,Vector3 v)
+            {
+                contactPoints.Add(centre); contactPoints.Add(u);
+                contactPoints.Add(Place(c+diagonal*.7071f)); contactPoints.Add(v);
+                contactTint.Add(tint); contactTint.Add(Color.clear);
+                contactTint.Add(Color.clear); contactTint.Add(Color.clear);
+            }
+        }
+
+        internal void DrawContacts()
+        {
+            if (contactPoints.Count==0 && contacts.vertexCount==0) return;
+            Upload(contacts,contactPoints,contactTint,false);
+            contactPoints.Clear();
+            contactTint.Clear();
+        }
+
+        // The layers use the same quad topology. The vertex count grows in
         // steps of 128 quads, so the index buffer is rebuilt only when a fight
         // gets much busier, not every time a mote comes or goes.
         void Upload(Mesh mesh,List<Vector3> points,List<Color> colors,bool textured)
@@ -1321,6 +1375,7 @@ namespace Siltline
         public void Dispose()
         {
             Object.Destroy(tracks); Object.Destroy(scars); Object.Destroy(clouds); Object.Destroy(fire);
+            Object.Destroy(contacts);
             Object.Destroy(dust); Object.Destroy(smoke);
         }
     }

@@ -842,7 +842,7 @@ namespace Siltline
                     foreach (var part in f.Renderers) part.forceRenderingOff=f.Shouldered;
                 }
                 var style=BearingStyle.For(role,f.Person);
-                React(f,pose,fallen,phase,dt);
+                React(f,role,pose,fallen,phase,dt);
                 if (fallen)
                 {
                     // The patient's head trails the helper's hands. Supine
@@ -876,7 +876,7 @@ namespace Siltline
                     f.ClipName is "Stand" or "Signal" or "Aim" or "Walk" or "Run" or "Sprint" or "CrouchWalk" or
                         "Limp" or "Scramble" or "Carry" or "Drag" or "Help" or "KneelAim" or "Crouch" or "Build" or "Work" or "Dig";
                 bool changingLevel=groundBlend>0 && (LevelTake(f.ClipName) || f.Flat>0 && f.Flat<1);
-                if (plant || changingLevel || (fallen && pose.Pose!=Duty.Evacuated))
+                if (!f.Shouldered && (plant || changingLevel || fallen || f.Hit.Contact>0))
                 {
                     if (f.Left==null) BindLegs(f);
                     if (f.Left.Valid && f.Right.Valid) grounded.Add(f);
@@ -1066,6 +1066,8 @@ namespace Siltline
                     (f.LastFloor<=1.2f || buildings[f.LastRoom].Cut<=.5f)))
                 {
                     if ((f.ReachWeight>0 || f.Hit.Active) && f.Upper!=null && f.Upper.Valid) gesturing.Add(f);
+                    if (f.Hit.Fallen && !f.Shouldered && f.Left!=null && f.Left.Valid && f.Right.Valid)
+                        grounded.Add(f);
                     Opacity(f,Mathf.Min(f.Opacity,ContactAlpha(f.Missing)));
                     continue;
                 }
@@ -1390,20 +1392,28 @@ namespace Siltline
         // original fall clock even when another injury changes Unable to Dead.
         struct Reaction
         {
-            public bool Fallen, FaceDown, Low, FatalHead, Asleep;
+            public bool Fallen, FaceDown, Low, FatalHead, Dead, Carried, Asleep;
             public int FallTick, TerrainStamp;
             public Vector2 TerrainPoint;
-            public float Duration, Progress, Contact, Side, Surge, Guard, Brace, Breath, Twitch, Shock, Nod, Pull;
+            public float Age, Duration, Progress, Contact, Side, Surge, Guard, Brace, Breath, Twitch, Shock, Nod, Pull;
             public bool Active => Fallen || Contact>0 || Guard>0 || Shock!=0 || Nod!=0;
         }
 
         static float Envelope(float age,float peak,float end) =>
             Mathf.SmoothStep(0,1,age/peak)*(1-Mathf.SmoothStep(0,1,(age-peak)/(end-peak)));
 
-        void React(Figure f,Motion pose,bool fallen,float phase,float dt)
+        void React(Figure f,Role role,Motion pose,bool fallen,float phase,float dt)
         {
             ref var h=ref f.Hit;
             bool carried=pose.Pose==Duty.Evacuated;
+            // Panning away and back during a pause must not advance a fall.
+            // A genuinely new sighting has no pose history to interpolate.
+            if (!f.Placed && fallen && h.Fallen && !carried && f.Fall.Observed &&
+                (f.Point-pose.Position).sqrMagnitude<.01f &&
+                (game.Ticks-h.FallTick+tickFraction)*Skirmish.Step-h.Age<.06f)
+                f.Placed=true;
+            h.Carried=carried;
+            h.Dead=pose.Dead;
             if (fallen && !f.Placed && !h.Fallen) Heading(f,pose.Facing,dt,true);
             h.Pull=f.Placed ? Mathf.MoveTowards(h.Pull,pose.BeingDragged ? 1 : 0,dt*3.2f) : pose.BeingDragged ? 1 : 0;
             bool injured=pose.Health==Condition.Injured && !fallen;
@@ -1426,27 +1436,28 @@ namespace Siltline
                 // Choose once, before the pelvis drops; never yaw a planted body.
                 float momentum=f.Placed ? Mathf.Min(.8f,f.Speed*.23f) : 0;
                 h.FaceDown=prone || h.Surge+(f.ClipName=="Drag" ? -momentum : momentum)>.58f;
-                h.Duration=prone ? .22f : (h.FatalHead ? .42f : pose.Dead ? .62f : .78f)
-                    * (h.Low ? .72f : 1)*(.91f+.18f*f.Phase);
+                h.Duration=prone ? .24f : (h.FatalHead ? .405f : pose.Dead ? .46f : .53f)
+                    * (h.Low ? .81f : 1)*(.96f+.08f*f.Phase);
                 h.FallTick=pose.InjuryTick<0 ? game.Ticks : pose.InjuryTick;
                 h.Asleep=false;
-                h.Progress=0;
+                h.Age=h.Progress=0;
                 h.Contact=prone && !changing ? 1 : 0;
                 h.TerrainStamp=-1;
+                // Capture the outgoing stance before Walk changes the root or
+                // any clip weights. A contact first seen lying down has none.
+                if (f.Upper==null) BindUpper(f);
+                if (f.Left==null) BindLegs(f);
+                f.Fall.Begin(f,role,prone);
             }
             h.Fallen=fallen;
             if (fallen)
             {
                 float elapsed=(game.Ticks-h.FallTick+tickFraction)*Skirmish.Step;
-                // No observed starting stance on first sight. Never blend from
-                // a stale stride after culling or being carried off the field.
-                h.Progress=carried || !f.Placed ? 1 :
-                    Mathf.Clamp01(Mathf.Max(h.Progress,elapsed/h.Duration));
+                if (dt>0 || !f.Placed) h.Age=Mathf.Max(h.Age,Mathf.Max(elapsed,dt));
+                h.Asleep|=carried || !f.Placed || h.Age>=FallDynamics.Sleep;
+                h.Progress=h.Asleep ? 1 : Mathf.Clamp01(h.Age/h.Duration);
                 h.Contact=Mathf.Max(h.Contact,Mathf.SmoothStep(0,1,h.Progress));
-                h.Asleep|=carried || !f.Placed || elapsed>=h.Duration*.82f+.55f;
-                f.Fall.Sample(f,elapsed,carried);
             }
-            else f.Fall=default;
             float guard=injured ? 1 : 0;
             h.Guard=!f.Placed ? guard : Mathf.MoveTowards(h.Guard,guard,dt*(fallen ? 7 : 3.8f));
             bool recent=!carried && (injured || fallen && h.Progress<1 && pose.InjuryTick==h.FallTick);
@@ -1475,6 +1486,7 @@ namespace Siltline
             public readonly bool Valid;
             public Reach Tall,Flat;
             Vector3 position,pelvis;
+            Quaternion pelvisTurn;
             bool shifted;
             int saved;
 
@@ -1495,11 +1507,12 @@ namespace Siltline
                 // Ordinary breathing and attention touch only spine through
                 // head. A gesture or a fall owns the whole upper chain.
                 saved=f.ReachWeight>0 || f.Hit.Active || f.MotionDetail.Support>0 || f.MotionDetail.Tow>0 ? Bones.Length : 4;
-                shifted=f.Feet.Shift.sqrMagnitude>0;
+                shifted=f.Feet.Shift.sqrMagnitude>0 || f.Hit.Fallen || f.Hit.Contact>0;
                 if (shifted)
                 {
                     var hips=Bones[0].parent;
                     pelvis=hips.localPosition;
+                    pelvisTurn=hips.localRotation;
                     hips.position+=f.Feet.Shift;
                 }
                 var prop=Bones[Bones.Length-1];
@@ -1530,7 +1543,6 @@ namespace Siltline
                 }
                 if (f.MotionDetail.Detail>0) f.MotionDetail.Apply(f,Bones);
                 if (f.Hit.Active) ReactUpper(f);
-                if (f.Hit.Fallen) f.Fall.Apply(f,Bones);
             }
 
             void Hold(Figure f,int arm,Vector3 target)
@@ -1552,41 +1564,13 @@ namespace Siltline
                 var inverse=Quaternion.Inverse(frame);
                 float free=1-f.ReachWeight;
                 float guard=h.Guard*(1-f.Flat)*free*(LevelTake(f.ClipName) ? 1-f.Clip.weight : 1);
-                float drop=h.Fallen ? Mathf.SmoothStep(0,1,h.Progress) : h.Contact;
-                float buckle=h.Fallen ? Envelope(h.Progress,.38f,.98f)*(1-h.Contact) : 0;
                 float shock=h.Shock*(1-.85f*f.Flat);
-                float sway=h.Side*(10*shock+14*buckle+6*guard);
-                float fold=guard*9+shock*(4+8*h.Surge)+buckle*(h.FatalHead ? 5 : 13);
-                float rest=h.FaceDown ? -1 : 1;
-                float support=h.FaceDown ? h.Brace*drop : 0;
-                // Lift through the shoulder girdle; keep the hips and feet on
-                // the slope. Ease out of the support when the helper lets go.
-                float pull=Mathf.SmoothStep(0,1,h.Pull)*drop;
-                Offset(0,-fold*.6f-rest*pull*29,0,-sway*.65f);
-                Offset(1,-fold*.4f-rest*h.Breath*1.6f-(h.FaceDown ? 7*drop : 0)+support*4,
-                    h.Side*(drop*7+guard*5),-sway*.35f);
-                Offset(2,-guard*6-shock*4-(h.FaceDown ? 24*drop : 0)+support*9+rest*pull*12,0,-h.Side*h.Nod*.55f);
-                Offset(3,-h.Nod*(.25f+.95f*h.Surge)-guard*4-(h.FaceDown ? 20*drop : 0),
-                    h.Side*(h.Nod*.6f+drop*9+h.Twitch*4),-h.Side*(h.Nod*.5f+drop*9));
-                // Stagger the shoulders; keep the hands quiet during gestures.
-                float tuck=free*(h.Twitch*5+drop*(3+5*f.Phase));
-                Offset(5,0,tuck,0);
-                Offset(9,0,-tuck+support*11,0);
-                // The prone take normally keeps both hands in a deliberate grip.
-                // Release only after the shoulders approach the ground; reverse
-                // with the same contact weight as a patient gets back up.
-                if (h.FaceDown && drop>0)
-                {
-                    float loose=Mathf.SmoothStep(0,1,(drop-.42f)/.58f)*free;
-                    Offset(5,-8*loose,24*loose,0);
-                    Offset(9,-9*loose,-31*loose,0);
-                    Offset(6,0,15*loose,0);
-                    Offset(10,0,-19*loose,0);
-                    var prop=Bones[Bones.Length-1];
-                    var restPoint=f.Body.position+frame*new Vector3(-.58f,.085f,-.51f);
-                    prop.position=Vector3.Lerp(prop.position,restPoint,loose);
-                    Offset(Bones.Length-1,7*loose,(22+16*f.Phase)*loose,78*loose);
-                }
+                float sway=h.Side*(10*shock+6*guard);
+                float fold=guard*9+shock*(4+8*h.Surge);
+                Offset(0,-fold*.6f,0,-sway*.65f);
+                Offset(1,-fold*.4f,h.Side*guard*5,-sway*.35f);
+                Offset(2,-guard*6-shock*4,0,-h.Side*h.Nod*.55f);
+                Offset(3,-h.Nod*(.25f+.95f*h.Surge)-guard*4,h.Side*h.Nod*.6f,-h.Side*h.Nod*.5f);
 
                 void Offset(int i,float x,float y,float z)
                 {
@@ -1599,7 +1583,7 @@ namespace Siltline
             public void Restore()
             {
                 if (saved==0 || !Bones[0]) return;
-                if (shifted) Bones[0].parent.localPosition=pelvis;
+                if (shifted) Bones[0].parent.SetLocalPositionAndRotation(pelvis,pelvisTurn);
                 for (int i=0;i<saved;i++) Bones[i].localRotation=before[i];
                 if (saved==Bones.Length) Bones[Bones.Length-1].localPosition=position;
                 saved=0;
@@ -1621,10 +1605,10 @@ namespace Siltline
             foreach (var f in grounded)
             {
                 if (!f.Body || !f.Shown || !f.Animation.isPlaying) continue;
-                if (f.Hit.Fallen)
+                if ((f.Hit.Fallen || f.Hit.Contact>0) && f.Upper.Valid && f.Fall.Fit(f,game.Map))
                 {
-                    f.Left.Settle(f,f.Fall.LeftBoot);
-                    f.Right.Settle(f,f.Fall.RightBoot);
+                    if (groundBlend>0 && !f.Shouldered)
+                        f.Fall.Shade(f,effects,groundBlend*f.Opacity*(f.Hit.Fallen ? 1 : f.Hit.Contact));
                     continue;
                 }
                 if (f.Flat>0 || LevelTake(f.ClipName) && !f.Feet.Steering && !f.Feet.Pivoting)
@@ -1637,11 +1621,12 @@ namespace Siltline
                 f.Left.Fit(f,game.Map,terrain,groundBlend);
                 f.Right.Fit(f,game.Map,terrain,groundBlend);
             }
+            effects.DrawContacts();
         }
 
         sealed class Leg
         {
-            readonly Transform hip,knee,boot,toe;
+            public readonly Transform hip,knee,boot,toe;
             readonly bool right;
             Quaternion thighPose,shinPose,bootPose,toePose;
             Vector2 plant;
@@ -1674,22 +1659,13 @@ namespace Siltline
                 corrected=rolled=false;
             }
 
-            void Save()
+            public void Save()
             {
                 if (corrected) return;
                 thighPose=hip.localRotation;
                 shinPose=knee.localRotation;
                 bootPose=boot.localRotation;
                 corrected=true;
-            }
-
-            public void Settle(Figure f,Vector3 offset)
-            {
-                if (corrected) return;
-                if (f.Flat>0 && f.Flat<1) Support(f,1);
-                Save();
-                var frame=f.Body.rotation;
-                Constrain(knee,boot,frame*offset*f.Stature,frame,f.Body.position,.071f*f.Stature,f.Fall.Contact,14);
             }
 
             // Interpolating two planted poses in local bone space swings the
@@ -1960,33 +1936,24 @@ namespace Siltline
             f.Body.rotation=Quaternion.Slerp(Quaternion.identity,f.GroundTilt,contact)*f.Body.rotation;
         }
 
-        void Collapse(Figure f,Motion pose)
+        void Collapse(Figure f)
         {
             ref var h=ref f.Hit;
-            // Dead has a neutral lead-in, hip contact at .74 and a small
-            // rebound. Down is already supine: introduce it only after impact.
-            bool resting=h.Progress>=1;
-            string take=h.FaceDown ? "Prone" : resting && !pose.Dead ? "Down" : "Dead";
+            // Only an angular reference for twist and joint limits. The fall
+            // solver owns translation, support and limb placement for both
+            // health states, including when a patient dies on the ground.
+            string take=h.FaceDown ? "Prone" : "Dead";
             if (f.ClipName!=take || !f.Placed || f.WindowBlend || (f.Pace!=0 && take=="Prone"))
             {
-                float fade=h.FaceDown ? h.Duration : resting ? .32f : h.Low ? h.Duration*.82f :
-                    h.FatalHead ? .15f : .19f;
                 f.WindowBlend=false;
                 f.ClipName=take;
                 f.Clip=f.Animation[take];
-                f.Blend.Begin(f,fade,true);
+                f.Blend.Begin(f,h.Duration,true);
             }
             f.PendingPose=null;
             f.Striding=false;
             f.VaultUntil=f.Pace=0;
-            if (take=="Dead")
-            {
-                float start=h.Low ? .445f : .09f;
-                float t=h.Progress;
-                // Spend most of the time losing support, then settle quickly.
-                f.Clip.normalizedTime=t<.82f ? Mathf.Lerp(start,.74f,t/.82f) : Mathf.Lerp(.74f,1,(t-.82f)/.18f);
-            }
-            else f.Clip.normalizedTime=f.Phase;
+            f.Clip.normalizedTime=h.FaceDown ? f.Phase : 1;
         }
 
         static float StrideRate(Figure f,float gait) => Mathf.Clamp(f.Speed/(gait*f.Stature),0,1.85f);
@@ -2001,7 +1968,7 @@ namespace Siltline
             bool trench = !pose.Indoors && f.SampleWeight>1.09f;
             bool peeking=trench && pose.Aiming && pose.Stance!=Stance.Prone && !moving && !pose.Low;
             f.Peek=Mathf.MoveTowards(f.Peek,peeking?1:0,dt*(peeking?6:4));
-            if (trench) height = Mathf.Max(height,(f.SamplePoint.Equals(point) ? f.SampleNatural : game.Map.Natural(point))-.98f+.31f*f.Peek);
+            if (trench && !f.Hit.Fallen) height = Mathf.Max(height,(f.SamplePoint.Equals(point) ? f.SampleNatural : game.Map.Natural(point))-.98f+.31f*f.Peek);
             if (f.Placed && (point-f.Point).sqrMagnitude<1.44f)
                 height=Mathf.MoveTowards(f.DisplayPoint.y,height,dt*(2.1f+f.Speed*.68f));
             if (moving && !trench && !pose.Indoors && !pose.Diving && !pose.Aiming && f.Flat<.1f && pose.Stance!=Stance.Prone &&
@@ -2020,7 +1987,7 @@ namespace Siltline
             f.Body.SetPositionAndRotation(f.DisplayPoint,heading*f.Lean);
             if (down)
             {
-                Collapse(f,pose);
+                Collapse(f);
                 return;
             }
             if (f.Hit.Contact>0) f.Hit.Contact=f.Placed ? Mathf.MoveTowards(f.Hit.Contact,0,dt/.74f) : 0;
