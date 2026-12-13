@@ -250,7 +250,7 @@ class Model(Part):
             obj.select_set(True)
             if part.name.endswith("_Detail"):
                 continue
-            if self.name in {"Warden","Hauler","Mole","Kestrel","Command","Depot","Clinic","Kite","Stores"}:
+            if self.name in {"Warden","Hauler","Mole","Command","Depot","Clinic","Stores"}:
                 radius = obj.modifiers.new("Machined edges","BEVEL")
                 radius.width = .009 if "Wheel" not in part.name else .004
                 radius.segments = 2

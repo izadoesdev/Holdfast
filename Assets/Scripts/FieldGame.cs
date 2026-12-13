@@ -10,7 +10,7 @@ namespace Siltline
     public enum Action
     {
         Ground, Block, Map, Group, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
-        Trench, ForwardBase, Clinic, Rally, Drop, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
+        Trench, ForwardBase, Clinic, Rally, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival,
@@ -768,7 +768,6 @@ namespace Siltline
             }
             // With the build or recruit keys up (Z or R), numbers pick sidebar
             // cards; otherwise they pick units from the roster.
-            if (hud.Keys && k.digit0Key.wasPressedThisFrame) hud.Press(9);
             for (int i = 0; i < 9; ++i)
             {
                 if (!k[Key.Digit1 + i].wasPressedThisFrame) continue;
@@ -796,7 +795,6 @@ namespace Siltline
             if (k.tKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Trench);
             if (k.bKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.ForwardBase);
             if (k.hKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Clinic);
-            if (k.vKey.wasPressedThisFrame) Act(Action.Drop);
             if (k.gKey.wasPressedThisFrame) Act(Action.Rally);
             if (k.oKey.wasPressedThisFrame) Act(Action.Enemy);
             if (Mode == Tool.Build && !Plan.Line)
@@ -1155,7 +1153,7 @@ namespace Siltline
 #endif
                     break;
                 case Action.Recruit:
-                    // R cycles infantry, ground vehicles and air/logistics.
+                    // R cycles infantry, ground vehicles and support.
                     bool recruiting = hud.Keys && hud.Tab >= 2;
                     int page = !recruiting ? 2 : hud.Tab < 4 ? hud.Tab+1 : -1;
                     Cancel();
@@ -1185,9 +1183,6 @@ namespace Siltline
                         Result(null,"Rally cleared. New units will wait at "+Game.DepotName);
                     }
                     else BeginTool(Tool.Rally);
-                    break;
-                case Action.Drop:
-                    Result(Game.Airlift(Selection.Find(g => g.Role == Role.Kestrel)), "Airlift requested");
                     break;
                 case Action.Regroup:
                     int sent=0;
@@ -1335,13 +1330,12 @@ namespace Siltline
             {
                 var g = Game.Groups[i];
                 if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) continue;
-                float raised = g.Stats.Travel == Travel.Air ? 0 : 1.14f;
-                float size = g.Stats.Travel == Travel.Foot ? 1.46f : FieldView.Radius(g)*.92f;
+                float size = g.Stats.Human ? 1.46f : FieldView.Radius(g)*.92f;
                 float reach = Mathf.Max(minimum, height * size / Rig.Span);
                 for (int m = 0; m < g.People.Length; ++m)
                 {
                     Vector3 basePos = View.Member(g, m);
-                    var pos = Rig.Lens.WorldToScreenPoint(basePos + Vector3.up*raised);
+                    var pos = Rig.Lens.WorldToScreenPoint(basePos + Vector3.up*1.14f);
                     if (pos.z <= 0) continue;
                     float dist = (point-(Vector2)pos).sqrMagnitude;
                     if (dist >= best || dist > reach*reach) continue;

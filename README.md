@@ -71,16 +71,17 @@ Infantry teams range from two to six people. The sidebar cards show prices,
 staff and unmet requirements. For the full catalogue see `Profile.Roster`,
 `Blueprint.Catalog` and the producer mapping in [Company.cs](Assets/Scripts/Simulation/Company.cs).
 
-- FOBs recruit engineers, scouts and medics. Barracks also unlock guards,
-  AT teams and MANPADS teams alongside rifle squads.
+- FOBs recruit engineers, scouts and medics. Barracks unlock rifle squads,
+  guards and AT teams.
 - A **lookout** (105 supplies, 2 people) trains sniper pairs (95 supplies,
   2 people). A watchtower is an observation post, not a training building.
 - A **field school** (115 supplies, 2 people) trains specialists (105 supplies,
   4 people). They build field defences faster than engineers, but work more
   slowly on base buildings.
-- Motor pools produce ground vehicles and helipads launch aircraft. A supply
-  truck replenishes nearby units while parked. Extra convoy trucks shorten
-  the delivery interval to as little as 28 seconds without using unit slots.
+- Motor pools produce vehicles on the **Ground** and **Support** tabs.
+  Under Support, order a supply truck to replenish nearby units while parked,
+  or add convoy trucks to shorten the delivery interval to as little as
+  28 seconds without using unit slots.
 
 Each producer handles up to four orders in sequence. Separate buildings work
 in parallel. Orders reserve supplies, personnel and any required unit slot.
@@ -99,11 +100,6 @@ or help level sites. Dispatch checks queued work first and revisits availability
 once a second while work remains. A redirected crew can resume automatic work
 when idle more than 45 seconds after its last order. A posted garrison stays put.
 
-Each tiltrotor can deploy one six-person squad with **V**. This reserves a
-unit slot, 35 supplies and six people until the aircrew receives the order.
-A cancelled or failed deployment returns the reservation. The resident force
-can also fly relief to a supplied forward base.
-
 ## Controls
 
 | Input | Action |
@@ -116,12 +112,12 @@ can also fly relief to a supplied forward base.
 | Option/Alt + right-click | Order engineers to fortify or repair a building (35 supplies) |
 | C / J | Regroup selected squads / locate the most distant member |
 | X | Halt and clear queued work; planned jobs remain |
-| Z / R | Cycle Base and Defence / Inf, Ground and Air/Log; press the displayed card number (0 for 10) |
+| Z / R | Cycle Base and Defence / Inf, Ground and Support; press the displayed card number (1–9) |
 | T / B / H | Draw a trench / place a forward base / place a clinic |
 | Q/E, R or drag while placing a building | Turn 15°, turn 90° or face the drag direction |
 | Shift while placing / Shift-right-click a site | Queue and keep placing / queue help |
 | Delete or Backspace | Cancel work under the cursor and refund the unused portion |
-| G / V | Set or clear a rally point / request a tiltrotor squad drop |
+| G | Set or clear a rally point |
 | WASD, arrows, middle drag or Option-drag | Pan |
 | Wheel or +/− / Q/E | Zoom / rotate the view |
 | F / I | Frame the selection / follow the next person |
@@ -174,8 +170,8 @@ there, enemies in sight close by) and eases off over a few seconds after.
 
 Engines are a quiet bed under the fire: the three loudest vehicles in earshot
 each run an engine loop, with track clatter or tyre noise, whose pitch and
-level follow their speed. Tiltrotors have a rotor beat and drones a whine; an
-excavator digging adds its hydraulics, and a tank or IFV watching for targets
+level follow their speed. A digging excavator adds its hydraulics, and a
+tank or IFV watching for targets
 traverses its turret now and then. Engines fade zoomed out, at 4x and under
 heavy fighting. Buildings that fall rumble, burning wrecks crackle, and every
 new line on the radio log gets a short squelch. `FieldAudio.CombatVolume` and
@@ -189,7 +185,7 @@ when a fight reaches them, at most one such line every eight seconds a unit.
 Rounds you can see fly as glowing tracers; machine guns and tank guns add a
 bright slug and a muzzle star. Tanks fire their main gun with a dust ring
 round the muzzle and a rock of the hull; IFVs, armoured cars and carriers fire
-quicker, smaller autocannon bursts; anti-tank and anti-air teams fire rockets
+quicker, smaller autocannon bursts; anti-tank teams fire rockets
 with a backblast, a motor glow and a smoke trail. Armour that is hit sparks,
 flashes and glows where it was struck; its own damage smoke and a burning
 wreck follow. Heavy rounds into a building blow out brick and plaster.
@@ -215,15 +211,15 @@ person and the unit's per-member supply cost rounded up.
 
 Select a squad and press **I** to follow an individual. **J** finds the
 member farthest from the group; **C** regroups around its main body. The
-nine infantry roles have distinct kit, near and far models, and animations
+eight infantry roles have distinct kit, near and far models, and animations
 for movement, work, injury and aid. Within a role, each recruit keeps a
 face and headgear, clothing cut, pack, height and movement style. The
 inspection card shows their face, even after you zoom away and come back.
 Falls combine authored poses with
 spring-driven limb motion and ground contact, not a full rigid-body simulation.
 
-The ten vehicle roles share a visual driver. It animates wheels, tracks,
-turrets, digging arms, service doors and flight gear from visible motion.
+The eight vehicle roles share a visual driver. It animates wheels, tracks,
+turrets, digging arms and service doors from visible motion.
 The unit card shows the last **reported** hull condition. Destroyed units
 release their slots and stop blocking traffic. Wrecks remain for up to 75
 seconds; construction can reclaim the ground earlier. A destroyed forward
@@ -320,7 +316,7 @@ npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsourc
 ```
 
 Use `Art/bake.py --only people,machines` for model families or
-`Art/bake.py --only Mole,Kestrel` for individual models. These targeted
+`Art/bake.py --only Mole,Hauler` for individual models. These targeted
 bakes leave `Art/Siltline.blend` unchanged. Baking infantry also updates
 the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
 after changing portraits, then **Siltline → Refresh field materials** in Unity.

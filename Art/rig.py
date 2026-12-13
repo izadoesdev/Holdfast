@@ -34,13 +34,12 @@ KNEE = Vector((.179,-.014,.119))
 FAST = ("Run","Sprint","Scramble")
 # Resting chest height over the folded pack on level ground (metres).
 PACK = {"Line":.378,"Scout":.327,"Medic":.486,"Engineer":.475,
-        "Guard":.459,"AntiArmor":.48,"AirGuard":.5,"Sniper":.405,"Specialist":.467}
+        "Guard":.459,"AntiArmor":.48,"Sniper":.405,"Specialist":.467}
 # Height below the shoulders and two resting angles of the shared glove frame.
 HOLD = {"Line":(.205,-23,38), "Scout":(.236,-27,47),
         "Medic":(.253,-19,55), "Engineer":(.237,-26,45),
         "Guard":(.19,-15,34), "AntiArmor":(.178,-15,38),
-        "AirGuard":(.208,-18,36), "Sniper":(.214,-19,33),
-        "Specialist":(.203,-24,49)}
+        "Sniper":(.214,-19,33), "Specialist":(.203,-24,49)}
 PARENT = {"Hips":None,"Spine":"Hips","Chest":"Spine","Neck":"Chest","Head":"Neck"}
 for side,_ in SIDES:
     for root,chain in (("Hips",("Leg","Shin","Foot","Toe")),
@@ -407,8 +406,8 @@ def body(clip,t,role):
         if role in ("Engineer","Specialist"):
             roll -= 6*attend
             look -= 12*attend
-        elif role in ("Scout","Sniper","AirGuard"):
-            look += (15 if role=="AirGuard" else 4)*attend
+        elif role in ("Scout","Sniper"):
+            look += 4*attend
             pan += 17*attend
         else:
             twist -= 9*attend
@@ -575,7 +574,7 @@ def hands(pose,clip,t,role):
         # The sighting starts the turn. Only a live gesture in the view may
         # add an impulse; holding this pose must not invent periodic jolts.
         grip = shoulder+Vector((.104,.252 if flat else .284,-.061+.006*wave))
-        orientation = rot(0 if aiming or role=="AirGuard" else -6,0,0 if aiming else 12)
+        orientation = rot(0 if aiming else -6,0,0 if aiming else 12)
         if clip=="Crawl":
             # Keep the free elbow working opposite the planted hand.
             grip += Vector((.033-.028*wave,.077*cos(2*pi*t-.23),.017*cos(2*pi*t+.68)))
@@ -588,14 +587,14 @@ def hands(pose,clip,t,role):
         grip = shoulder+Vector((.094+.01*settle+.164*plant,.297-.045*settle-.025*plant,
                                 -drop+.042*kneel+(drop-.103)*settle-.034*plant))
         grip.z = max(grip.z,.164)
-        angle += ((0 if role=="AirGuard" else -6)-angle)*settle+9*plant
+        angle += (-6-angle)*settle+9*plant
         orientation = rot(angle,-8*(1-settle)-19*plant,cross+1.6+(10.4-cross)*settle-31*plant)
     if clip=="Dive":
         dive = ease(t/.78)
         plant = stroke(t,.305,.718,.755,.996)
         grip = grip.lerp(shoulder+Vector((.104,.252,-.061)),dive)
         grip.x += .141*plant
-        orientation = orientation.slerp(rot(0 if role=="AirGuard" else -6,0,12),dive)
+        orientation = orientation.slerp(rot(-6,0,12),dive)
     if clip=="Vault":
         lift = sin(pi*t)**2
         grip += Vector((.197,.037,.177))*lift
@@ -645,7 +644,7 @@ def hands(pose,clip,t,role):
         head,gaze = pose["Head"]
         if role in ("Engineer","Specialist"):
             raised = head+gaze @ Vector((-.143,.014,.079))
-        elif role in ("Scout","Sniper","AirGuard"):
+        elif role in ("Scout","Sniper"):
             raised = head+gaze @ Vector((-.078,.207,.128))
         elif role=="Medic":
             come = stroke(t,.292,.404,.429,.552)+stroke(t,.565,.672,.703,.795)
@@ -739,7 +738,7 @@ def hands(pose,clip,t,role):
         wrist_turn = lower @ rot(0,0,-s*(26 if clip in ("Help","Work","Drag","Carry") else 11))
         if palm:
             wrist_turn = wrist_turn.slerp(palm_turn,palm)
-        if clip=="Signal" and s<0 and role not in ("Engineer","Specialist","Scout","Sniper","AirGuard"):
+        if clip=="Signal" and s<0 and role not in ("Engineer","Specialist","Scout","Sniper"):
             wrist_turn = wrist_turn.slerp(rot(164,0,26),gesture*.72)
         pose["Hand"+side] = wrist,wrist_turn
 

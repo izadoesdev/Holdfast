@@ -385,8 +385,8 @@ namespace Siltline
             Block(x,y+340,r.width-58,1,steel);
             GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + drag","Draw a trench");
             GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Unit / all available","Delete","Cancel planned work");
-            GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Inf / ground / air-log");
-            GuideRow(x,y+454,"Space / X","Pause / hold","1-9, 0","Pick a raised card","F1 / F2","Guide / toggle HUD");
+            GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Inf / ground / support");
+            GuideRow(x,y+454,"Space / X","Pause / hold","1-9","Pick a raised card","F1 / F2","Guide / toggle HUD");
             Code("ESC   /   DESELECT, THEN SETTINGS",x,y+524,quiet);
             Button(new Rect(r.xMax-214,y+503,184,43),"Back",Action.Back,true);
         }
