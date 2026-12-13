@@ -49,7 +49,10 @@ namespace Siltline
         readonly float[,] silhouettes = new float[Width, Height];
         readonly float[,] canopy = new float[Width, Height];
         readonly ushort[,] fences = new ushort[Width*2,Height*2];
-        readonly List<Vale.Prop> growth = new List<Vale.Prop>();
+        // Remaining scenery a job can clear, by 16 m cell, so starting a job
+        // looks only at the ground round it, never at every tuft on the map.
+        const int GrowthCell = 16, GrowthColumns = Width/GrowthCell;
+        readonly List<Vale.Prop>[] growth = new List<Vale.Prop>[GrowthColumns*(Height/GrowthCell)];
         internal readonly List<(Vale.Prop prop,int tick,int side)> Cleared = new List<(Vale.Prop,int,int)>();
         internal static bool Tree(string model) => model.StartsWith("Fir",StringComparison.Ordinal) ||
             model.StartsWith("Aspen",StringComparison.Ordinal);
@@ -103,7 +106,8 @@ namespace Siltline
                 if (!Inside(prop.Point)) continue;
                 if (prop.model is "Tuft" or "Brush" or "SplitRail" or "Waypost" || Tree(prop.model))
                 {
-                    growth.Add(prop);
+                    int cell = (int)prop.z/GrowthCell*GrowthColumns+(int)prop.x/GrowthCell;
+                    (growth[cell] ??= new List<Vale.Prop>()).Add(prop);
                     MarkGrowth(prop,false);
                     continue;
                 }
@@ -169,33 +173,48 @@ namespace Siltline
         internal void ClearGrowth(Assignment job,int tick)
         {
             if (job.Building!=null) return;
-            bool trees=false;
             float edge=job.Line ? job.Plan.Width*.5f : 0;
             float range=(job.Line ? job.Length+edge : job.Plan.Radius)+4;
-            for (int i=growth.Count-1;i>=0;i--)
+            felled.Clear();
+            int x0=Mathf.Max(0,(int)((job.Start.x-range)/GrowthCell)), x1=Mathf.Min(GrowthColumns-1,(int)((job.Start.x+range)/GrowthCell));
+            int z0=Mathf.Max(0,(int)((job.Start.y-range)/GrowthCell)), z1=Mathf.Min(growth.Length/GrowthColumns-1,(int)((job.Start.y+range)/GrowthCell));
+            for (int cz=z0;cz<=z1;cz++)
+            for (int cx=x0;cx<=x1;cx++)
             {
-                var prop=growth[i];
-                if ((prop.Point-job.Start).sqrMagnitude>range*range) continue;
-                float padding=Tree(prop.model) ? 1.55f : prop.model=="Brush" ? .9f :
-                    prop.Crop ? .78f : .42f;
-                if (prop.model=="SplitRail")
+                var list=growth[cz*GrowthColumns+cx];
+                if (list==null) continue;
+                for (int i=list.Count-1;i>=0;i--)
                 {
-                    var step=(Quaternion.Euler(0,prop.yaw,0)*Vector3.right).Ground()*.249f;
-                    bool hit=false;
-                    for (int n=-7;n<=7 && !hit;n++) hit=job.Away(prop.Point+step*n)<=edge+padding;
-                    if (!hit) continue;
+                    var prop=list[i];
+                    if ((prop.Point-job.Start).sqrMagnitude>range*range) continue;
+                    float padding=Tree(prop.model) ? 1.55f : prop.model=="Brush" ? .9f :
+                        prop.Crop ? .78f : .42f;
+                    if (prop.model=="SplitRail")
+                    {
+                        var step=(Quaternion.Euler(0,prop.yaw,0)*Vector3.right).Ground()*.249f;
+                        bool hit=false;
+                        for (int n=-7;n<=7 && !hit;n++) hit=job.Away(prop.Point+step*n)<=edge+padding;
+                        if (!hit) continue;
+                    }
+                    else if (job.Away(prop.Point)>edge+padding) continue;
+                    MarkGrowth(prop,true);
+                    if (Tree(prop.model)) felled.Add(prop);
+                    Cleared.Add((prop,tick,job.Side));
+                    list[i]=list[list.Count-1];
+                    list.RemoveAt(list.Count-1);
                 }
-                else if (job.Away(prop.Point)>edge+padding) continue;
-                MarkGrowth(prop,true);
-                trees |= Tree(prop.model);
-                Cleared.Add((prop,tick,job.Side));
-                growth[i]=growth[growth.Count-1];
-                growth.RemoveAt(growth.Count-1);
             }
-            if (!trees) return;
-            Array.Clear(canopy,0,canopy.Length);
-            foreach (var prop in growth) if (Tree(prop.model)) MarkCanopy(prop);
+            // A tree's canopy fills its own one-metre cell: redo just those
+            // cells from the trees still standing in them.
+            foreach (var tree in felled)
+            {
+                int x=(int)tree.x, z=(int)tree.z;
+                canopy[x,z]=0;
+                foreach (var prop in growth[z/GrowthCell*GrowthColumns+x/GrowthCell])
+                    if ((int)prop.x==x && (int)prop.z==z && Tree(prop.model)) MarkCanopy(prop);
+            }
         }
+        readonly List<Vale.Prop> felled = new List<Vale.Prop>();
 
         public Structure StructureAt(Vector2 p, float margin = .4f)
         {
