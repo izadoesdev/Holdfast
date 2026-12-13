@@ -727,11 +727,14 @@ namespace Siltline
             var local = candidate-hullAt;
             float along = Vector2.Dot(local,hullFacing), side = Vector2.Dot(local,right);
             if (Mathf.Abs(along) >= 2.9f || Mathf.Abs(side) >= 1.45f) return candidate;
-            // Slide along the nearest open face of the hull instead.
+            // Slide along the nearest open face of the hull instead, on this
+            // side of it: a closed near face never sends anyone out through
+            // the vehicle to the far one (a 2.9 m jump); they hold their step.
             var best = Position;
             float nearest = float.MaxValue;
             for (int face = 0; face < 4; ++face)
             {
+                if (face == 0 ? side < 0 : face == 1 ? side > 0 : face == 2 ? along < 0 : along > 0) continue;
                 var exit = face < 2 ? hullAt+hullFacing*along+right*(face == 0 ? 1.46f : -1.46f)
                                     : hullAt+hullFacing*(face == 2 ? 2.91f : -2.91f)+right*side;
                 float d = (exit-candidate).sqrMagnitude;
@@ -1089,6 +1092,9 @@ namespace Siltline
             }
             if (reached && candidate==next) ++cursor;
             Velocity = (candidate-Position)/Skirmish.Step;
+            // A push out of a vehicle's way is not a stride: kept as velocity
+            // it would slide the walker on at that speed for several ticks.
+            if (mode == Travel.Foot) Velocity = Vector2.ClampMagnitude(Velocity,speed*1.4f);
             Position = candidate;
             if (Velocity.sqrMagnitude < .001f) return;
             Vector2 forward = Velocity.normalized;
