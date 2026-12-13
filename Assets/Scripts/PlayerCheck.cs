@@ -1551,6 +1551,11 @@ namespace Siltline
             if (recording) Wave(wav,sound,AudioSettings.outputSampleRate,channels);
             float peak=0;
             foreach (float v in sound) peak=Mathf.Max(peak,Mathf.Abs(v));
+            // Enemy bodies fade 100 s after death and at most 50 lie drawn;
+            // this fight follows ten minutes of others.
+            int bodies=field.View.DrawnBodies(out float oldest);
+            Debug.Log($"FLANK {bodies} enemy bodies drawn, oldest dead {oldest:F0} s");
+            Require(bodies<=50 && oldest<=111 ? null : $"{bodies} enemy bodies drawn, the oldest dead {oldest:F0} s");
             if (view.Count>0)
             {
                 Debug.Log($"FLANK fight intensity at the view: mean {heat/view.Count:F2}, peak {hottest:F2}");
