@@ -716,11 +716,17 @@ namespace Siltline.Editor
             Require(game.Commission(Works.Trench,start,end)==null,"new cut");
             Require(game.Commission(Works.Trench,start+Vector2.up*5,end+Vector2.up*5)==null,"parallel cut");
             for (int t=0;t<20*40 && game.WorksInProgress.Count>0;t++) game.Tick();
-            Require(game.WorksInProgress.Count==0 && game.Map.Cuts.Count>=14,"both diggers completed: "+game.Map.Cuts.Count);
+            string diggers="";
+            foreach (var w in game.WorksInProgress) diggers+=$" job {w.Progress:P0} {w.Path.Count} points;";
+            foreach (var t in game.Teams(1)) diggers+=$" {t.Role} {t.Work?.Type} '{t.Response}' stuck {t.Stuck?.Type};";
+            Require(game.WorksInProgress.Count==0 && game.Map.Cuts.Count>=14,"both diggers completed: "+game.Map.Cuts.Count+diggers);
             // Trenches zigzag: test a point on the dug line itself.
             var mid=(game.Map.Cuts[3].a+game.Map.Cuts[3].b)*.5f;
             Require(game.Map.Sheltered(mid) && !game.Map.Routes.Free(mid,Travel.Wheel) && game.Map.Routes.Free(mid,Travel.Foot),"trench traversal");
             Require(game.CheckWork(Works.ForwardBase,mid,mid)!=null,"reject an excavated site");
+            // The diggers can finish before the first truck: wait for the FOB's price.
+            for (int t=0;t<20*60 && game.BuildError(Works.ForwardBase)!=null;t++) game.Tick();
+            Require(game.BuildError(Works.ForwardBase)==null,"FOB stock: "+game.BuildError(Works.ForwardBase));
             float best=42*42;
             for(int z=63;z<147;z+=3)
             for(int x=9;x<84;x+=3)

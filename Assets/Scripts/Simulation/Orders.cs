@@ -464,14 +464,16 @@ namespace Siltline
             return result;
         }
 
-        // Fighting trenches zigzag in bays about 4.5 m long, so nobody can fire
-        // straight down their length. The two ends stay on the drawn line.
+        // Fighting trenches zigzag, so nobody can fire straight down their length.
+        // Each line gets its own uneven rhythm from where it starts: bays of 3.4 to
+        // 5.8 m, set 0.75 to 1.7 m off the drawn line, mostly alternating sides.
+        // The two ends stay on the drawn line, and the same drag always gives the
+        // same trench.
         static List<Vector2> Zigzag(List<Vector2> path)
         {
             float length = 0;
             for (int i = 1; i < path.Count; ++i) length += (path[i]-path[i-1]).magnitude;
             var result = new List<Vector2> { path[0] };
-            int bays = Mathf.RoundToInt(length/4.5f);
             Vector2 Along(float metres, out Vector2 tangent)
             {
                 tangent = path.Count > 1 ? (path[1]-path[0]).normalized : Vector2.right;
@@ -485,10 +487,20 @@ namespace Siltline
                 }
                 return path[path.Count-1];
             }
-            for (int k = 1; k < bays; ++k)
+            uint seed = (uint)(Mathf.RoundToInt(path[0].x*8)*73856093 ^ Mathf.RoundToInt(path[0].y*8)*19349663) | 1;
+            float Next()
             {
-                var p = Along(length*k/bays,out var tangent);
-                result.Add(p+Vector2.Perpendicular(tangent)*(k%2 == 1 ? 1.3f : -1.3f));
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                return (seed & 0xFFFFFF)/16777216f;
+            }
+            int side = Next() < .5f ? 1 : -1;
+            for (float at = Mathf.Lerp(3.4f,5.8f,Next()); at < length-2.2f; at += Mathf.Lerp(3.4f,5.8f,Next()))
+            {
+                var p = Along(at,out var tangent);
+                result.Add(p+Vector2.Perpendicular(tangent)*side*Mathf.Lerp(.75f,1.7f,Next()));
+                if (Next() > .2f) side = -side;
             }
             result.Add(path[path.Count-1]);
             return result;
@@ -595,12 +607,18 @@ namespace Siltline
             return Map.Routes.Nearest(world,s.Stats.Travel,out var r,4) ? r : world;
         }
 
-        // Where an excavator sits while it digs: one side of the whole line, clear of the cut.
-        static Vector2 Beside(Assignment job, float metres)
+        // Where an excavator sits while it digs: on the open side of the whole
+        // line, clear of the cut, the same side from start to finish.
+        Vector2 Beside(Assignment job, float metres)
         {
             var across = Vector2.Perpendicular(job.End-job.Start);
             if (across.sqrMagnitude < .0001f) across = Vector2.up;
-            return job.Along(metres)+across.normalized*(job.Plan.Width*.5f+1.8f);
+            across.Normalize();
+            float reach = job.Plan.Width*.5f+1.8f;
+            var p = job.Along(metres);
+            if (job.Flank == 0)
+                job.Flank = Map.Routes.Free(p+across*reach,Travel.Wheel) || !Map.Routes.Free(p-across*reach,Travel.Wheel) ? 1 : -1;
+            return p+across*job.Flank*reach;
         }
 
         void Send(Section s, Assignment job)
@@ -742,7 +760,7 @@ namespace Siltline
             {
                 // The excavator works its way along the zigzag from beside it,
                 // never standing in the ground it has opened.
-                if (w.Away(leader.Position) > 6 && w.Done <= 0) return;
+                if (w.Away(leader.Position) > 7.5f && w.Done <= 0) return;
                 leader.Duty = Duty.Working;
                 w.Done += w.Plan.Rate(Role.Mole)*Step;
                 var p = w.Along(w.Metres);

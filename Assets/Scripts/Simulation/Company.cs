@@ -302,6 +302,8 @@ namespace Siltline
         public float Done, Length, Reach, Yaw;
         public Structure Building;
         internal Section ClaimedBy;
+        // The side of a trench line its excavator works from: +1 left, -1 right, 0 not chosen yet.
+        internal int Flank;
         internal int ClaimedAt, CountedAt = -1;
         public Blueprint Plan => Blueprint.Of(Type);
         public bool Line => Plan.Line;
