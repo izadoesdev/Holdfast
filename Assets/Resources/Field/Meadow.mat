@@ -27,8 +27,32 @@ Material:
         m_Texture: {fileID: 2800000, guid: 7f2c67c74b62447a587f81d0e091c1a3, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _Canopy:
+        m_Texture: {fileID: 2800000, guid: e3e75dce369b541ec94943b9d542308e, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Cover:
+        m_Texture: {fileID: 2800000, guid: 6711041f7f6d49b3ae743e699eb88bdc, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _Grit:
         m_Texture: {fileID: 2800000, guid: fb9c5c62e061a4f7aa7b2a25a2211c9e, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Loam:
+        m_Texture: {fileID: 2800000, guid: 493b0a099cab438f9464253b86eb6335, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Pasture:
+        m_Texture: {fileID: 2800000, guid: 623211c8fbe4464f9e61110836e76bff, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Shingle:
+        m_Texture: {fileID: 2800000, guid: 4cdf6cf3709947f587124d7087a44e0f, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Straw:
+        m_Texture: {fileID: 2800000, guid: a675c191e76e413786d3c757f0432882, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []

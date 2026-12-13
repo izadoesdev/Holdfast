@@ -1,0 +1,12 @@
+Alder Reach ground materials
+Adapted from the 1K diffuse and OpenGL normal maps by Poly Haven.
+https://polyhaven.com/license
+
+Grass Ground — Charlotte Baglioni — CC0
+https://polyhaven.com/a/grass_ground
+Withered Grass — Charlotte Baglioni — CC0
+https://polyhaven.com/a/withered_grass
+Farm Soil — Amal Kumar — CC0
+https://polyhaven.com/a/farm_soil
+Gravel Ground 01 — Rob Tuytel — CC0
+https://polyhaven.com/a/gravel_ground_01
