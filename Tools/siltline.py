@@ -15,6 +15,7 @@ or Ctrl-C stops everything the command started and nothing else.
 Unity holds an exclusive lock on an open project, so Unity work runs on a
 staged copy of Assets, Packages and ProjectSettings in Library/AlderBuild.
 """
+from datetime import datetime
 from pathlib import Path
 import argparse
 import fcntl
@@ -479,7 +480,26 @@ def unity(method, args, log_name, timeout, show):
         say("  "+line.replace(str(STAGE)+"/", "")[:300])
     if code not in (0, None):  # None: stopped while hung in shutdown after the method returned
         raise Failure((diagnose(text) or f"Unity exited with {code}")+f"; see {log.relative_to(ROOT)}")
-    return text
+    return text, phases(log)
+
+
+def phases(log):
+    """Where a Unity run's time went, from its -timestamps log."""
+    marks = {}
+    for line in log.read_text(errors="replace").splitlines():
+        stamp = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z\|", line)
+        if not stamp:
+            continue
+        at = datetime.fromisoformat(stamp.group(1)).timestamp()
+        marks.setdefault("start", at)
+        marks["end"] = at
+        for key, marker in (("ready", "Initial Refresh End"), ("done", "Batchmode quit successfully invoked")):
+            if marker in line:
+                marks[key] = at
+    if not {"ready", "done"} <= marks.keys():
+        return ""
+    return (f"editor ready in {seconds(marks['ready']-marks['start'])}, work {seconds(marks['done']-marks['ready'])}, "
+            f"exit {seconds(marks['end']-marks['done'])}")
 
 
 # ------------------------------------------------------------------ commands
@@ -487,7 +507,8 @@ def unity(method, args, log_name, timeout, show):
 def cmd_stage(_):
     wait_until_not_playing()
     start_guard()
-    copied, removed = stage()
+    with StageLock("stage"):  # never under a running check or build
+        copied, removed = stage()
     return f"staged {copied} changed, {removed} removed: {STAGE}"
 
 
@@ -498,11 +519,11 @@ def cmd_check(options):
     with StageLock("check"):
         note = prepare()
         args = ["-check", ",".join(options.names)] if options.names else []
-        text = unity("Siltline.Editor.FieldChecks.Run", args, "check", options.timeout, CHECK_LINES)
+        text, timing = unity("Siltline.Editor.FieldChecks.Run", args, "check", options.timeout, CHECK_LINES)
     passed = len(re.findall(r"passed in \d+ s", text)) or text.count("Alder passed")
     if "FAILED" in text or not passed:
         raise Failure(f"field checks failed; see {(LOGS/'check.log').relative_to(ROOT)}")
-    return f"field checks passed ({', '.join(options.names) or 'all'}); {note}"
+    return f"field checks passed ({', '.join(options.names) or 'all'}); {timing}; {note}"
 
 
 def cmd_build(options):
@@ -510,12 +531,12 @@ def cmd_build(options):
     args = ["-buildOutput", str(app)]+(["-il2cpp"] if options.release else [])+(["-development"] if options.dev else [])
     with StageLock("build"):
         note = prepare()
-        text = unity("Siltline.Editor.FieldChecks.Build", args, "build", options.timeout,
+        text, timing = unity("Siltline.Editor.FieldChecks.Build", args, "build", options.timeout,
                      re.compile(r"Siltline build|Build Finished|Exception:"))
     built = re.search(r"Siltline build Succeeded (\S+) (\d+) MB", text)
     if not built:
         raise Failure(f"build failed; see {(LOGS/'build.log').relative_to(ROOT)}")
-    return f"built {built.group(1)} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({built.group(2)} MB); {note}"
+    return f"built {built.group(1)} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({built.group(2)} MB); {timing}; {note}"
 
 
 def executable(app):
