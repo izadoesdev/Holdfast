@@ -1400,13 +1400,19 @@ namespace Siltline
             Debug.Log($"LOAD {n} frames to {game.Seconds:F0} s, {game.People.Count} people: frame p50 {frames[n/2]:F2} p99 {frames[n*99/100]:F2} max {frames[n-1]:F1} ms");
             Debug.Log("LOAD simulation per tick "+Timings.Report(Timings.Part.Tick,Timings.Part.Routes));
             Debug.Log("LOAD view per frame "+Timings.Report(Timings.FirstView,Timings.Part.Counters));
+            // Budgets are main-thread CPU time, so a busy Mac can't fail them.
+            // Waiting shows up here instead, as freeze candidates to look at.
+            int frozen=0;
+            foreach (double f in frames) if (f>150) ++frozen;
+            Debug.Log($"LOAD wall-clock stalls (freeze candidates, not budgeted; clock {(Timings.MeasuresCpu ? "thread CPU" : "wall, no CPU clock")}): " +
+                $"{frozen} frames over 150 ms; {Timings.StallReport() ?? "no tick waited over "+Timings.StallMs+" ms beyond its CPU time"}");
             // The game's own work on the main thread: no tick over 2 ms, and no
             // frame whose drawing work (field, marks, HUD) takes over 4 ms.
             double tick=Timings.Max(Timings.Part.Tick), view=Timings.Max(Timings.Part.View);
             if (tick>2) throw new Exception($"Load: worst tick {tick:F2} ms at tick {Timings.MaxAt(Timings.Part.Tick)}, over 2 ms");
             if (view>4) throw new Exception($"Load: the view's worst frame took {view:F2} ms at tick {Timings.MaxAt(Timings.Part.View)}, over 4 ms: "+
                 Timings.Report(Timings.FirstView,Timings.Part.Counters));
-            Debug.Log($"LOAD budgets passed: worst tick {tick:F2} ms, worst view frame {view:F2} ms");
+            Debug.Log($"LOAD budgets passed: worst tick {tick:F2} ms, worst view frame {view:F2} ms (main-thread CPU)");
         }
 
         // A sighting near Thorn must not strand a checkpoint pair when the
@@ -2110,8 +2116,11 @@ namespace Siltline
                 FieldGame.FocusOverride=false;
                 for (int i=0;i<frames;i++) yield return null;
                 Need(!field.Live,"controls stayed on without focus");
+                Need(field.Away && UnityEngine.Rendering.OnDemandRendering.renderFrameInterval>1,
+                    $"behind another app the window drew every {UnityEngine.Rendering.OnDemandRendering.renderFrameInterval} frames");
                 FieldGame.FocusOverride=true;
                 yield return null;
+                Need(!field.Away && UnityEngine.Rendering.OnDemandRendering.renderFrameInterval==1,"focus came back but drawing stayed throttled");
             }
             // The pan key that heads toward the middle of the district.
             UnityEngine.InputSystem.Key Inward() =>
@@ -2189,6 +2198,79 @@ namespace Siltline
             yield return Frames(10);
             Debug.Log($"CAMERA frame times: deltaTime {Time.deltaTime:F4}, unscaled {Time.unscaledDeltaTime:F4}");
             yield return Calm("at rest");
+
+            // 0. Momentum. macOS keeps sending scroll for up to a second after the
+            // fingers leave a trackpad or Magic Mouse, decaying smoothly, and a
+            // Magic Mouse is often slid while it runs. Played at 120 Hz like the
+            // player's display. The tail may finish the zoom for a moment, never
+            // run on for its whole length, and never slide the view: the ground
+            // point under the cursor when the fingers lifted stays put.
+            Time.captureFramerate=120;
+            var slips=new System.Collections.Generic.List<string>();
+            IEnumerator Momentum(string label,float[] fingers,float start,float decay,int every,Vector2 slide)
+            {
+                var rig=field.Rig;
+                // From the opening view each time, well inside both zoom limits.
+                rig.Center(game.Map.Layout.home,true);
+                yield return Frames(15);
+                var at=Open(Centre()+new Vector2(-160,80));
+                foreach (float w in fingers) { Mouse(at,w); yield return null; }
+                // The fingers lift.
+                var mark=Mark(at);
+                var lifted=Seen(mark);
+                float span=rig.Span, pan=0;
+                var pose=(rig.Focus,rig.Span);
+                int frames=0, moving=0;
+                for (float w=start;Mathf.Abs(w)>=.005f || frames%every!=0;frames++)
+                {
+                    bool send=frames%every==0;
+                    Mouse(at+slide*Mathf.Min(1,frames/60f),send ? w : 0);
+                    if (send) w*=decay;
+                    yield return null;
+                    if (!(rig.Focus,rig.Span).Equals(pose)) moving=frames+1;
+                    pose=(rig.Focus,rig.Span);
+                    pan=Mathf.Max(pan,(Seen(mark)-lifted).magnitude);
+                }
+                int tail=frames;
+                Mouse(at+slide);
+                for (int i=0;i<30;i++,frames++)
+                {
+                    yield return null;
+                    if (!(rig.Focus,rig.Span).Equals(pose)) moving=frames+1;
+                    pose=(rig.Focus,rig.Span);
+                    pan=Mathf.Max(pan,(Seen(mark)-lifted).magnitude);
+                }
+                float more=100*(1-rig.Span/span);
+                Debug.Log($"CAMERA momentum {label}: after the fingers lifted the view moved for {moving/120f:F2} s of a {tail/120f:F2} s tail, " +
+                    $"zoomed {more:F1}% further and slid the lifted point {pan:F1} px ({lens.pixelWidth}x{lens.pixelHeight})");
+                if (pan>2) slips.Add($"{label}: the tail slid the view {pan:F1} px");
+                if (moving>36) slips.Add($"{label}: the tail kept the view moving for {moving/120f:F2} s");
+            }
+            yield return Momentum("trackpad flick, cursor still",new[]{.04f,.08f,.12f,.16f,.2f,.24f,.27f,.3f,.3f,.29f},.28f,.955f,1,Vector2.zero);
+            yield return Momentum("Magic Mouse flick, mouse slid 420 px",new[]{.2f,.24f,.21f,.25f,.22f,.23f,.2f,.22f},.21f,.965f,1,new Vector2(400,-120));
+            yield return Momentum("trackpad, tail events at 60 Hz, cursor slid 360 px",new[]{-.1f,-.15f,-.2f,-.18f,-.22f,-.2f},-.2f,.93f,2,new Vector2(-300,200));
+            {
+                // Slow deliberate scrolling at 120 Hz: uneven small steps with gaps.
+                field.Rig.Center(game.Map.Layout.home,true);
+                yield return Frames(15);
+                var at=Centre();
+                float[] slow={.012f,0,.008f,.015f,0,.01f,.006f,.018f,0,.009f,.011f,0};
+                int slowDead=0, sent=0;
+                for (int i=0;i<144;i++)
+                {
+                    float w=slow[i%slow.Length], span=field.Rig.Span;
+                    Mouse(at,w);
+                    yield return null;
+                    if (w==0) continue;
+                    ++sent;
+                    if (field.Rig.Span==span) ++slowDead;
+                }
+                Debug.Log($"CAMERA momentum slow deliberate scroll at 120 Hz: {sent-slowDead} of {sent} small steps zoomed");
+                if (slowDead>0) slips.Add($"{slowDead} of {sent} slow deliberate trackpad steps did not zoom");
+            }
+            Need(slips.Count==0,"momentum: "+string.Join(" | ",slips));
+            Time.captureFramerate=60;
+            yield return Calm("momentum tails");
 
             // 1. Focus lost mid-drag (middle button), then with Option and the left
             // button. The releases go to another app; Option must not stay held.
@@ -2332,9 +2414,15 @@ namespace Siltline
                 if (field.Rig.Span==span) ++dead;
             }
             for (int i=0;i<40;i++) yield return Stream(.1f);
-            for (float w=.1f;w>.006f;w*=.9f) yield return Stream(w);
+            // The momentum tail finishes the zoom briefly, then stops (see case 0).
+            int before7=dead, tailSteps=0;
+            for (float w=.1f;w>.006f;w*=.9f,tailSteps++) yield return Stream(w);
+            int tailZoomed=tailSteps-(dead-before7);
+            dead=before7;
+            steps-=tailSteps;
             for (int i=0;i<60;i++) yield return Stream(-.02f);
-            Need(dead==0,$"{dead} of {steps} trackpad steps over the field did not zoom");
+            Need(dead==0,$"{dead} of {steps} deliberate trackpad steps over the field did not zoom");
+            Need(tailZoomed<=6+13,$"a momentum tail zoomed on {tailZoomed} of {tailSteps} frames");
             yield return Calm("trackpad stream with a momentum tail");
             var panel=new Vector2(lens.pixelWidth-30,lens.pixelHeight*.5f);
             Need(hud.Hit(panel,out _).action!=Action.Ground,"no panel at the sidebar point");
