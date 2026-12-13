@@ -105,10 +105,7 @@ namespace Siltline
             Contacts[report.Key] = report;
             if (now-lastSighting >= 300)
             {
-                string type = Profile.Roster[(int)report.Shape].Travel switch
-                {
-                    Travel.Foot => "Movement", Travel.Wheel => "Vehicle", _ => "Aircraft"
-                };
+                string type = Profile.Roster[(int)report.Shape].Human ? "Movement" : "Vehicle";
                 LogAt(now, $"{report.Source} / {type}, {Age(now-report.At)} ago", true);
                 lastSighting = now;
             }
@@ -344,7 +341,7 @@ namespace Siltline
             }
             var packet = new RollCall(s,now);
             Send(s,supported,() => desk.Receive(packet,now));
-            s.NextReport = now + (s.Stats.Travel == Travel.Air ? 9 : 16) - s.Radio*2;
+            s.NextReport = now + 16 - s.Radio*2;
         }
 
         public void Share(Person observer, Sighting sighting, bool supported)

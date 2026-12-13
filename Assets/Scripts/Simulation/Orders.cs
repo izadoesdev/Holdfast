@@ -75,7 +75,6 @@ namespace Siltline
             {
                 if (serial <= s.LastOrder || !s.Leader.Mobile)
                 {
-                    if (intent==Intent.Airlift) ReleaseLift(s);
                     if (serial > s.LastOrder)
                     {
                         s.LastOrder = serial;
@@ -86,11 +85,7 @@ namespace Siltline
                 }
                 s.LastOrder = serial;
                 s.Response = "Copy: "+text.ToLowerInvariant();
-                if (intent == Intent.Airlift)
-                {
-                    CompleteLift(s,serial==record.Issued);
-                }
-                else if (intent == Intent.Garrison)
+                if (intent == Intent.Garrison)
                 {
                     var prior=s.Work;
                     Leave(s);
@@ -267,7 +262,6 @@ namespace Siltline
         // ring by ring round the point, instead of on top of it.
         Vector2 Alongside(Section s, Vector2 at)
         {
-            if (s.Stats.Travel == Travel.Air) return at;
             // A six-person squad is about seven metres wide at its destination.
             float Size(Section t) => t.Stats.Members >= 6 || t.Stats.Travel == Travel.Wheel ? 3.5f : 2.6f;
             bool Taken(Vector2 p)
@@ -275,7 +269,7 @@ namespace Siltline
                 foreach (var other in Teams(s.Side))
                 {
                     if (other == s || other.Wiped || other.Safe || other.Isolated || other.Garrison != null ||
-                        other.Stats.Travel == Travel.Air || other.Work != null) continue;
+                        other.Work != null) continue;
                     float room = Size(s)+Size(other);
                     if ((other.Destination-p).sqrMagnitude < room*room) return true;
                 }
@@ -320,79 +314,6 @@ namespace Siltline
             f.Personnel -= unit.Personnel;
             s = Muster(f,role,entry,MusterName(f,role));
             return null;
-        }
-
-        internal const int LiftCost=35;
-        internal static int LiftStaff => Profile.Roster[(int)Role.Line].Personnel;
-        readonly Dictionary<Section,Site> lifts=new();
-
-        internal int PendingLifts(Force f)
-        {
-            int count=0;
-            foreach (var carrier in lifts.Keys)
-                if (Of(carrier.Side)==f) ++count;
-            return count;
-        }
-
-        internal static bool ReliefSite(Force f,Site site) =>
-            site!=null && site.Side==f.Side && site.Type==Works.ForwardBase && site!=f.Sites[0] &&
-            !site.Lost && site.Capture<=0 && site.Ammo>0 && site.Run!=null && site.Run.Linked &&
-            !f.Sites[0].Lost && f.Sites.Contains(site);
-
-        public string Airlift(Group carrier) => Airlift(Company,carrier,null);
-
-        internal string Airlift(Force f,Group carrier,Site site)
-        {
-            if (f!=Company && f!=Rival || Winner!=0 || carrier==null || !carrier.Ready ||
-                carrier.Party>=0 || carrier.Role!=Role.Kestrel || carrier.Id<0 ||
-                carrier.Id>=Teams(f.Side).Count || Desk(f.Side).Units[carrier.Id]!=carrier) return "Select the tiltrotor";
-            var s=Teams(f.Side)[carrier.Id];
-            if (carrier.Pending) return "Waiting for aircrew acknowledgement";
-            if (s.DropReady>0 || !s.Leader.Mobile || s.Wiped || lifts.ContainsKey(s)) return "No relief team aboard";
-            if (Planner(f)!=null && (!ReliefSite(f,site) || carrier.EnRoute ||
-                (carrier.Position-site.Position).sqrMagnitude>16*16)) return "Need a supplied friendly post";
-            if (f.Count+f.Reserved>=f.Slots) return "Build another FOB to house more units";
-            if (f.Supplies<LiftCost) return $"Need {LiftCost} supplies";
-            if (f.Personnel<LiftStaff) return $"Need {LiftStaff} personnel";
-            f.Supplies-=LiftCost;
-            f.Personnel-=LiftStaff;
-            ++f.Reserved;
-            lifts.Add(s,site);
-            Transmit(s,Intent.Airlift,carrier.Position,"Airlift");
-            return null;
-        }
-
-        void ReleaseLift(Section carrier,Section team=null)
-        {
-            if (!lifts.TryGetValue(carrier,out var site)) return;
-            lifts.Remove(carrier);
-            var f=Of(carrier.Side);
-            --f.Reserved;
-            if (team==null)
-            {
-                f.Supplies+=LiftCost;
-                f.Personnel+=LiftStaff;
-            }
-            Planner(f)?.ReliefResult(site,team?.Id??-1,Ticks);
-        }
-
-        void CompleteLift(Section carrier,bool current)
-        {
-            var f=Of(carrier.Side);
-            if (!current || !lifts.TryGetValue(carrier,out var site) || carrier.DropReady!=0 || carrier.Wiped ||
-                f.Count+f.Reserved>f.Slots || !Map.Routes.Nearest(carrier.Position,Travel.Foot,out var ground,5) ||
-                Planner(f)!=null && (!ReliefSite(f,site) || carrier.Leader.Walking ||
-                    (ground-site.Position).sqrMagnitude>18*18))
-            {
-                ReleaseLift(carrier);
-                carrier.Response="No drop. Stores returned";
-                return;
-            }
-            carrier.DropReady=int.MaxValue;
-            var team=Add(f.Side,Role.Line,NextCall(f,Role.Line),ground);
-            carrier.BeginTransfer(Ticks);
-            ReleaseLift(carrier,team);
-            carrier.Response="Party deployed";
         }
 
         public static int Price(Works type, float length = 0)
@@ -698,7 +619,7 @@ namespace Siltline
             float margin = job.Line ? job.Plan.Width*.5f+.4f : .9f;
             foreach (var team in Teams(f.Side))
             {
-                if (team.Safe || team.Isolated || team.Stats.Travel == Travel.Air) continue;
+                if (team.Safe || team.Isolated) continue;
                 if (standing && team.Work == job) continue;
                 // Everyone takes their own shortest way off, so the leader moves
                 // last: before it walks, nobody follows its path across the site.

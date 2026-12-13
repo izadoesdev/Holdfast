@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    public enum Travel : byte { Foot = 1, Wheel = 2, Air = 4 }
+    public enum Travel : byte { Foot = 1, Wheel = 2 }
 
     // Single-threaded scratch space reused for every formation's search.
     public sealed class Routes
@@ -68,7 +68,6 @@ namespace Siltline
             int x = (int)a.x, y = (int)a.y, ex = (int)b.x, ey = (int)b.y;
             if (x == ex && y == ey) return true;
             if ((blocked[ey*Width+ex] & (int)mode) != 0) return false;
-            if (mode == Travel.Air) return true;
             int stepX = b.x >= a.x ? 1 : -1, stepY = b.y >= a.y ? 1 : -1;
             float dx = Mathf.Abs(b.x-a.x), dy = Mathf.Abs(b.y-a.y);
             float toX = (stepX > 0 ? x+1-a.x : a.x-x) * dy;
@@ -122,7 +121,6 @@ namespace Siltline
 
         public bool Reachable(Vector2 a, Vector2 b, Travel mode)
         {
-            if (mode == Travel.Air) return true;
             if (!Free(a,mode) || !Free(b,mode)) return false;
             var layer = Layer(mode);
             return layer.Area(Cell(a)) == layer.Area(Cell(b));
@@ -170,7 +168,6 @@ namespace Siltline
         public bool NearestReachable(Vector2 from, Vector2 to, Travel mode, out Vector2 result, int radius = 48)
         {
             result = Battlefield.Clamp(to);
-            if (mode == Travel.Air) return true;
             if (!Nearest(from, mode, out var start, 8)) return false;
             var layer = Layer(mode);
             int home = layer.Area(Cell(start));
@@ -301,7 +298,6 @@ namespace Siltline
         internal bool Cruise(Vector2 from,Vector2 to,Travel mode=Travel.Wheel)
         {
             if (!OpenSegment(from,to,mode)) return false;
-            if (mode==Travel.Air) return true;
             var offset=Vector2.Perpendicular((to-from).normalized)*(mode==Travel.Wheel?.68f:.32f);
             return OpenSegment(from+offset,to+offset,mode) && OpenSegment(from-offset,to-offset,mode);
         }
@@ -333,7 +329,7 @@ namespace Siltline
                 path.Add(end);
                 return true;
             }
-            if (mode != Travel.Air && !Reachable(start,end,mode))
+            if (!Reachable(start,end,mode))
             {
                 ++Failures;
                 return false;
@@ -348,7 +344,7 @@ namespace Siltline
             // Past a few blocks, steer by the way round obstacles to the target.
             // So does any detour round bodies: its two ends may be close, but the
             // way round a queue can be long, and unguided it floods the ground.
-            bool guided = mode != Travel.Air && (temporary.Count != 0 || Octile(Mathf.Abs(tx-first%Width),Mathf.Abs(ty-first/Width)) > 240);
+            bool guided = temporary.Count != 0 || Octile(Mathf.Abs(tx-first%Width),Mathf.Abs(ty-first/Width)) > 240;
             if (guided) Guide(Layer(mode),first,target);
             lastEstimate = guided ? Estimate(first,first%Width,first/Width,tx,ty) : Octile(Mathf.Abs(tx-first%Width),Mathf.Abs(ty-first/Width));
             lastCost = -1;

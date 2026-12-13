@@ -49,7 +49,7 @@ namespace Siltline
             Stance = actor.Stance;
             Dead = Health == Condition.Dead;
             Loaded = actor.Team.Role == Role.Hauler && actor.Team.Reserve > 0 && !Dead;
-            Transferring=tick<actor.Team.TransferUntil && !Dead && (!actor.Walking || actor.Team.Role==Role.Kestrel);
+            Transferring=tick<actor.Team.TransferUntil && !Dead && !actor.Walking;
             bool human=actor.Team.Stats.Human;
             DamageTick = human ? -1 : actor.DamageTick;
             Wear = human ? 0 : Dead ? 1 : Mathf.Clamp01((float)actor.Injuries/Profile.Durability(actor.Team.Role));
@@ -1206,74 +1206,66 @@ namespace Siltline
                 return;
             }
             var heading = distance > .0001f ? delta/distance : Facing;
-            if (mode==Travel.Foot)
+            if (Duty==Duty.Moving && OnMarch)
             {
-                if (Duty==Duty.Moving && OnMarch)
-                {
-                    var ground=UnderFire(tick) || HasNews(tick) || Target!=null || Team.Overwatch
-                        ? MarchGround.Cover : Team.PreferredGround;
-                    heading=MarchHeading(map,tick,next,heading,distance,ground);
-                    if (ground==MarchGround.Road && map.OnRoad(Position)) speed*=1.12f;
-                }
-                float slope=Mathf.Abs(map.Elevation(Position+heading*.62f)-map.Elevation(Position));
-                speed*=Mathf.Lerp(1,.46f,Mathf.InverseLerp(.12f,.82f,slope));
+                var ground=UnderFire(tick) || HasNews(tick) || Target!=null || Team.Overwatch
+                    ? MarchGround.Cover : Team.PreferredGround;
+                heading=MarchHeading(map,tick,next,heading,distance,ground);
+                if (ground==MarchGround.Road && map.OnRoad(Position)) speed*=1.12f;
             }
+            float slope=Mathf.Abs(map.Elevation(Position+heading*.62f)-map.Elevation(Position));
+            speed*=Mathf.Lerp(1,.46f,Mathf.InverseLerp(.12f,.82f,slope));
             Vector2 desired = heading*speed;
-            if (mode == Travel.Foot)
+            if (Marching && OnMarch && Duty==Duty.Moving && !Team.Overwatch &&
+                !InPassage && distance>2 && tick>=independentUntil && tick>=detourAt)
             {
-                if (Marching && OnMarch && Duty==Duty.Moving && !Team.Overwatch &&
-                    !InPassage && distance>2 && tick>=independentUntil && tick>=detourAt)
-                {
-                    float rhythm = tick*(.037f+.004f*(Key%5))+Key*4.18f+LastOrder;
-                    float beat=Mathf.Sin(rhythm)+.57f*Mathf.Sin(rhythm*.61f+Key);
-                    float blend=Mathf.InverseLerp(2,7,distance);
-                    float pace=MarchPace/Mathf.Lerp(1,PersonalPace,.82f)+.08f*beat;
-                    if (tick<catchUpUntil && Health==Condition.Fit && Fatigue<.75f &&
-                        Headway>.9f && Steering.sqrMagnitude<.1f && left>7)
-                        pace=Mathf.Max(pace,1.25f);
-                    desired*=Mathf.Lerp(1,Mathf.Clamp(pace,.42f,1.4f),blend);
-                    if (Steering.sqrMagnitude<1 && Headway>.7f)
-                        desired+=(MarchSide+Vector2.Perpendicular(heading)*(.24f*Mathf.Sin(rhythm*.76f)))*blend;
-                }
-                if (!final && distance<2.6f)
-                {
-                    var outgoing=(steps[cursor+1]-next).normalized;
-                    float bend=1-Vector2.Dot(heading,outgoing);
-                    desired*=1-Mathf.Min(.53f,bend*.43f)*(1-distance/2.6f);
-                }
-                if (Duty==Duty.Moving) desired*=Headway;
-                desired += Steering*Mathf.Clamp01(distance);
-                if (Headway<.3f && Steering.sqrMagnitude<.12f && distance>1)
-                {
-                    Velocity=Vector2.MoveTowards(Velocity,Vector2.zero,12*Skirmish.Step);
-                    var coast=Position+Velocity*Skirmish.Step;
-                    if (nav.OpenSegment(Position,coast,mode)) Position=OutsideHull(coast,nav);
-                    return;
-                }
-                // Don't stack the road and catch-up bonuses into an
-                // unplayably fast sprint. Bound the fallback step as well.
-                if (run>0) speed=Mathf.Min(speed,6.4f);
-                desired = Vector2.ClampMagnitude(desired,run>0 ? Mathf.Min(speed*1.4f,6.4f) : speed*1.4f);
+                float rhythm = tick*(.037f+.004f*(Key%5))+Key*4.18f+LastOrder;
+                float beat=Mathf.Sin(rhythm)+.57f*Mathf.Sin(rhythm*.61f+Key);
+                float blend=Mathf.InverseLerp(2,7,distance);
+                float pace=MarchPace/Mathf.Lerp(1,PersonalPace,.82f)+.08f*beat;
+                if (tick<catchUpUntil && Health==Condition.Fit && Fatigue<.75f &&
+                    Headway>.9f && Steering.sqrMagnitude<.1f && left>7)
+                    pace=Mathf.Max(pace,1.25f);
+                desired*=Mathf.Lerp(1,Mathf.Clamp(pace,.42f,1.4f),blend);
+                if (Steering.sqrMagnitude<1 && Headway>.7f)
+                    desired+=(MarchSide+Vector2.Perpendicular(heading)*(.24f*Mathf.Sin(rhythm*.76f)))*blend;
             }
-            bool onGround = mode != Travel.Air;
-            float acceleration = onGround ? 9 : 12;
+            if (!final && distance<2.6f)
+            {
+                var outgoing=(steps[cursor+1]-next).normalized;
+                float bend=1-Vector2.Dot(heading,outgoing);
+                desired*=1-Mathf.Min(.53f,bend*.43f)*(1-distance/2.6f);
+            }
+            if (Duty==Duty.Moving) desired*=Headway;
+            desired += Steering*Mathf.Clamp01(distance);
+            if (Headway<.3f && Steering.sqrMagnitude<.12f && distance>1)
+            {
+                Velocity=Vector2.MoveTowards(Velocity,Vector2.zero,12*Skirmish.Step);
+                var coast=Position+Velocity*Skirmish.Step;
+                if (nav.OpenSegment(Position,coast,mode)) Position=OutsideHull(coast,nav);
+                return;
+            }
+            // Don't stack the road and catch-up bonuses into an
+            // unplayably fast sprint. Bound the fallback step as well.
+            if (run>0) speed=Mathf.Min(speed,6.4f);
+            desired = Vector2.ClampMagnitude(desired,run>0 ? Mathf.Min(speed*1.4f,6.4f) : speed*1.4f);
+            const float acceleration = 9;
             if (final) desired = Vector2.ClampMagnitude(desired,Mathf.Sqrt(2*acceleration*distance));
             Velocity = Vector2.MoveTowards(Velocity,desired,acceleration*Skirmish.Step);
             var candidate = Position+Velocity*Skirmish.Step;
             bool reached=distance < Mathf.Max(.055f,Velocity.magnitude*Skirmish.Step) &&
-                (!onGround || nav.OpenSegment(Position,next,mode));
+                nav.OpenSegment(Position,next,mode);
             if (reached)
             {
                 candidate = next;
             }
-            else if ((onGround && !nav.OpenSegment(Position,candidate,mode)) ||
-                     (mode==Travel.Foot && InPassage &&
-                        !nav.OpenSegment(candidate,Vector2.MoveTowards(Position,next,2),mode)) ||
+            else if (!nav.OpenSegment(Position,candidate,mode) ||
+                     (InPassage && !nav.OpenSegment(candidate,Vector2.MoveTowards(Position,next,2),mode)) ||
                      (candidate-next).sqrMagnitude >= distance*distance-.0001f)
             {
                 // Take the known clear segment if local steering would leave it.
                 candidate = Vector2.MoveTowards(Position,next,speed*Skirmish.Step*(InPassage ? Headway : 1));
-                if (onGround && nav.Free(Position,mode) && !nav.OpenSegment(Position,candidate,mode))
+                if (nav.Free(Position,mode) && !nav.OpenSegment(Position,candidate,mode))
                 {
                     // Clipped a corner: plan again from here at once, then give a
                     // fresh plan a few steps before planning again.
@@ -1284,29 +1276,25 @@ namespace Siltline
                 }
             }
             jammed = 0;
-            if (mode == Travel.Foot)
+            var clear = OutsideHull(candidate,nav);
+            // Pressed against a parked vehicle in the way: walk round it.
+            if (clear != candidate && (clear-Position).sqrMagnitude < .0004f && tick >= detourAt)
             {
-                var clear = OutsideHull(candidate,nav);
-                // Pressed against a parked vehicle in the way: walk round it.
-                if (clear != candidate && (clear-Position).sqrMagnitude < .0004f && tick >= detourAt)
-                {
-                    detourAt = tick+40;
-                    RoundHull(nav);
-                }
-                candidate = clear;
+                detourAt = tick+40;
+                RoundHull(nav);
             }
+            candidate = clear;
             if (reached && candidate==next) ++cursor;
             Velocity = (candidate-Position)/Skirmish.Step;
             // A push out of a vehicle's way is not a stride: kept as velocity
             // it would slide the walker on at that speed for several ticks.
-            if (mode == Travel.Foot) Velocity = Vector2.ClampMagnitude(Velocity,speed*1.4f);
+            Velocity = Vector2.ClampMagnitude(Velocity,speed*1.4f);
             Position = candidate;
             if (Velocity.sqrMagnitude < .001f) return;
             Vector2 forward = Velocity.normalized;
             float change = Vector2.SignedAngle(Facing,forward);
             Turn = Mathf.Lerp(Turn,Mathf.Clamp(change/55,-1,1),.29f);
-            float arc = mode == Travel.Foot ? 26 : 9;
-            Facing = Rotate(Facing,Mathf.Clamp(change,-arc,arc));
+            Facing = Rotate(Facing,Mathf.Clamp(change,-26,26));
             if (Facing.sqrMagnitude < .5f) Facing = forward;
         }
 

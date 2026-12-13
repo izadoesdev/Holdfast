@@ -451,7 +451,7 @@ namespace Siltline
         }
 
         public bool PassableGoal(Vector2 p, Travel mode) =>
-            Inside(p) && (mode==Travel.Air || Shore(p)>.28f || Bridge(p));
+            Inside(p) && (Shore(p)>.28f || Bridge(p));
 
         public float Natural(Vector2 p) => Bridge(p) ? DeckHeight : Bed(p);
 

@@ -42,10 +42,6 @@ namespace Siltline.Editor
                 !carrier.WreckExpired(22+Person.WreckTicks-1) && carrier.WreckExpired(22+Person.WreckTicks),
                 "wreck timestamp or lifetime changed");
 
-            var air=Unit(Role.Kestrel);
-            air.ResolveInjury(map,false,1,44);
-            pose=new Motion(air,1,45);
-            Require(pose.Dead && pose.DamageTick==44 && pose.Wear==1,"air loss not timestamped");
             var truck=Unit(Role.Hauler);
             truck.Team.Reserve=0;
             Require(!new Motion(truck,1,0).Loaded,"empty cargo mesh");

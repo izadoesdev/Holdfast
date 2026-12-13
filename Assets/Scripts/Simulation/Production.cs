@@ -25,8 +25,7 @@ namespace Siltline
     {
         public int Reserve;
         internal int TransferUntil { get; private set; }
-        internal void BeginTransfer(int tick) =>
-            TransferUntil=tick+Production.TicksPerSecond*(Role==Role.Kestrel ? 2 : 1);
+        internal void BeginTransfer(int tick) => TransferUntil=tick+Production.TicksPerSecond;
         public int Capacity => Stats.StockLimit(People.Length);
     }
 
@@ -34,10 +33,10 @@ namespace Siltline
     {
         public static int Duration(Role role) => role switch
         {
-            Role.Scout or Role.Medic => 9, Role.Engineer or Role.Kite => 12,
-            Role.Line => 12, Role.Guard or Role.Ambulance => 16, Role.Workshop => 20,
+            Role.Scout or Role.Medic => 9, Role.Engineer or Role.Line => 12,
+            Role.Guard or Role.Ambulance => 16, Role.Workshop => 20,
             Role.Sniper => 19, Role.Specialist => 22,
-            Role.Warden => 32, Role.Kestrel => 38,
+            Role.Warden => 32,
             Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };
 

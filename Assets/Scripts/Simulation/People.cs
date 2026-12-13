@@ -667,7 +667,7 @@ namespace Siltline
         // and facing on arrival; zero for work and holds.
         public Vector2 Heading;
         internal int MarchOrder=-1, RunOrder=-1;
-        public int LastOrder, Radio, NextReport, FreeChannel, DropReady;
+        public int LastOrder, Radio, NextReport, FreeChannel;
         // How far the furthest member trails its station behind the leader, and
         // which half of the section covers while the other moves under fire.
         internal float Straggle;
@@ -756,7 +756,7 @@ namespace Siltline
             Call = call;
             Party = party;
             Isolated = party >= 0;
-            Radio = role == Role.Scout || Stats.Travel == Travel.Air ? 1 : 0;
+            Radio = role == Role.Scout ? 1 : 0;
             Destination = at;
             People = new Person[party >= 0 ? 3 : Stats.Members];
             LocalReports = new PersonReport[People.Length];
