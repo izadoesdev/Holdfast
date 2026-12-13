@@ -146,23 +146,27 @@ namespace Siltline
         }
 
         readonly List<Vector2> bypass=new();
+        bool ParkAtYard(Vector2 obstruction)
+        {
+            if (outbound || State!=Freight.Homebound || (Position-home).sqrMagnitude>=45*45 ||
+                (obstruction-home).sqrMagnitude>=45*45) return false;
+            State=Freight.Loading;
+            wait=17;
+            outbound=true;
+            revision=-1;
+            speed=0;
+            route.Clear();
+            cursor=0;
+            Road.Clear();
+            return true;
+        }
+
         internal void PassVehicle(Routes roads,Vector2 at,Vector2 facing,bool pedestrian=false)
         {
             // Nearly home with vehicles parked across the way in (armour holding
             // the yard): park and load here. Detouring to the other approach,
             // held too, sent a truck round the yard for fourteen minutes.
-            if (!outbound && State == Freight.Homebound && (Position-home).sqrMagnitude < 45*45 && (at-home).sqrMagnitude < 45*45)
-            {
-                State = Freight.Loading;
-                wait = 17;
-                outbound = true;
-                revision = -1;
-                speed = 0;
-                route.Clear();
-                cursor = 0;
-                Road.Clear();
-                return;
-            }
+            if (ParkAtYard(at)) return;
             if (route.Count == 0 || !roads.Around(Position,route[route.Count-1],at,facing,Travel.Wheel,bypass,pedestrian)) return;
             // Near the bay, a temporary obstruction can send the truck around
             // the entire valley. Keep the original approach if the extra drive
@@ -263,6 +267,12 @@ namespace Siltline
         {
             if (Wrecked) { Replace(map.Routes); return 0; }
             Previous = Position;
+            // Clearance brakes for a walker beside the rear half of the hull,
+            // but only requests a bypass for obstacles ahead. After the same
+            // five-second grace, use the normal blocked-yard stop here too.
+            if (Driver.Still>=100 && Throttle==0 && Driver.HeldBy is { Mobile:true } walker &&
+                Vector2.Dot(walker.Position-Position,Facing)<=0 && ParkAtYard(walker.Position))
+                return 0;
             // Held still by someone down in the road with no way round, or by
             // anything for half a minute: turn back rather than wait for ever
             // and hold up everyone behind.
