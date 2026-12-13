@@ -224,7 +224,7 @@ namespace Siltline
         readonly Dictionary<int,int> halted=new();
         Vector2 screen, assembly;
         int released=-1, probing=-1, probeContact=-1, screenUntil, assaultFrom;
-        bool feint, feintGo;
+        bool feint, feintGo, settled;
         Approach plan;
         // Anti-armour teams going with the attack against reported armour.
         readonly List<Group> hunters=new();
@@ -1458,6 +1458,11 @@ namespace Siltline
                 op.Main=flank>=0 ? flankWay : approaches[0];
                 operations[current]=op;
             }
+            // Groups already standing at their rally spots (a checkpoint the
+            // attack sets out from) have been in view there; they go on.
+            settled=rally.HasValue;
+            foreach (var g in reports.Units)
+                if (settled && assault.Contains(g.Id) && (g.Position-RallySpot(g)).sqrMagnitude>=20*20) settled=false;
             if (rally.HasValue) Assemble(reports,now);
             else if (flank>=0) Maneuver(reports,now);
             else Escort(reports,now);
@@ -1537,7 +1542,7 @@ namespace Siltline
             bool together=true;
             foreach (var g in reports.Units)
                 if (assault.Contains(g.Id) && (g.Position-RallySpot(g)).sqrMagnitude>=20*20) together=false;
-            if (together && tick-launched>=300 || tick-launched>=2400)
+            if (together && (settled || tick-launched>=300) || tick-launched>=2400)
             {
                 rally=null;
                 released=launched=progressAt=tick;
@@ -1942,14 +1947,16 @@ namespace Siltline
                     assaultFrom=tick;
                 }
                 attacking = tick;
-                // A direct advance goes in by fire and movement: the group that
-                // led covers from its position for the first half minute while
-                // the other assaults, then follows it in.
+                // A direct advance goes in by fire and movement: the machine
+                // gunners (else the group that led) cover from their position
+                // for the first half minute while the rifles assault, then follow.
                 int cover=-1;
                 if (plan==Approach.Advance && released>=0 && assault.Count>=2 && tick-assaultFrom<400)
                 {
                     cover=int.MaxValue;
                     foreach (int id in assault) cover=Mathf.Min(cover,id);
+                    foreach (var g in reports.Units)
+                        if (assault.Contains(g.Id) && g.Role==Role.Guard) { cover=g.Id; break; }
                 }
                 foreach (var g in reports.Units)
                 {
