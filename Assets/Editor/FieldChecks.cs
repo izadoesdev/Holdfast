@@ -124,6 +124,24 @@ namespace Siltline.Editor
         static void Roster() => RosterChecks.Run();
         static string Load() => LoadChecks.Run();
         static string Duel() => DuelChecks.Run();
+        // The resident commander's attacks as a player holding FOB Alder meets
+        // them (see RivalWatch): warning, waves, variety, adaptation, tanks.
+        // The verdict is on a company without an outpost; the rest is logged.
+        static string Rival(Vale vale)
+        {
+            var seeds=new[]{17,43,89,137};
+            var hold=RivalWatch.Defence(vale,seeds,20,outpost:false);
+            Debug.Log("RIVAL no outpost "+hold+";"+hold.Detail);
+            var watched=RivalWatch.Defence(vale,seeds,20);
+            Debug.Log("RIVAL defence "+watched+";"+watched.Detail);
+            foreach (var difficulty in new[]{Difficulty.Regular,Difficulty.Easy})
+                Debug.Log($"RIVAL {difficulty} no outpost "+RivalWatch.Defence(vale,seeds,20,difficulty,false));
+            var wall=RivalWatch.TankWall(vale,seeds);
+            Debug.Log("RIVAL tank wall "+wall);
+            string verdict=RivalWatch.Verdict(hold,wall);
+            Require(verdict==null,"rival commander: "+verdict);
+            return $"no outpost: {hold}; tank wall: {wall}";
+        }
         static string Seed20967(Vale vale) => StressRun(vale,50,20967);
         static string Seed317(Vale vale) => StressRun(vale,10,317);
         static string Seed911(Vale vale) => StressRun(vale,10,911);

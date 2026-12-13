@@ -34,7 +34,9 @@ namespace Siltline
 
         public Skirmish(Vale layout) : this(layout,new MatchRules(BattleMode.Conquest)) {}
 
-        public Skirmish(Vale layout, MatchRules rules)
+        // `seed` gives the resident commander's choices their chance; the
+        // same seed and orders play the same battle.
+        public Skirmish(Vale layout, MatchRules rules, int seed = 0)
         {
             Rules = rules;
             Map = new Battlefield(layout);
@@ -47,7 +49,7 @@ namespace Siltline
             WarmNetwork();
             ResidentDesk.BaseReport(0,camp,true,0);
             Headquarters.BaseReport(0,other,true,0);
-            resident = new Commander(Rival,layout.relays,Map.Structures,Map);
+            resident = new Commander(Rival,layout.relays,Map.Structures,Map,seed);
             outbound = new Radio(Headquarters,camp);
             inland = new Radio(ResidentDesk,other);
             foreach (var f in sides)

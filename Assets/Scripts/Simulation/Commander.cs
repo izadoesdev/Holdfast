@@ -4,6 +4,14 @@ using UnityEngine;
 namespace Siltline
 {
     public enum Directive { Move, Garrison, Build, Line, Recruit, ExpandFleet }
+    public enum Approach { Stop, Advance, Flank, Feint, Probe, Contest, Wait }
+    public struct Operation
+    {
+        public int Start, End, Key, Groups, Committed, Left;
+        public Approach Kind;
+        public Vector2 Objective, Axis, Main;
+        public bool Armour, AntiArmor, Failed;
+    }
 
     public readonly struct Direction
     {
@@ -196,6 +204,31 @@ namespace Siltline
         internal Vector2 FlankWay => flankWay;
         internal Vector2 FlankPost => flankPost;
         const float FireReach=62, WideReach=58, CloseReach=24;
+        readonly List<Operation> operations=new(64);
+        internal IReadOnlyList<Operation> Operations => operations;
+        int current=-1, met=-1;
+        CommandPost desk;
+        int Open(Approach kind,Vector2 target,Vector2 from)
+        {
+            if (operations.Count==64) { operations.RemoveAt(0); --current; --met; }
+            var op=new Operation { Start=now, End=-1, Kind=kind, Objective=target, Axis=from, Main=from, Key=objectiveKey, Armour=armour.Count>0 };
+            foreach (var g in desk.Units)
+            {
+                if (!assault.Contains(g.Id)) continue;
+                ++op.Groups; op.Committed+=Strength(g); op.AntiArmor|=g.Role==Role.AntiArmor;
+            }
+            op.Left=op.Committed;
+            operations.Add(op);
+            return operations.Count-1;
+        }
+        void Close(ref int index,bool failed)
+        {
+            if (index<0) return;
+            var op=operations[index];
+            op.Left=0;
+            foreach (var g in desk.Units) if (committed.ContainsKey(g.Id)) op.Left+=Strength(g);
+            op.End=now; op.Failed=failed; operations[index]=op; index=-1;
+        }
 
         bool Cooling(int key)
         {
@@ -207,6 +240,8 @@ namespace Siltline
         void Finish(bool failed)
         {
             if (failed && checkpoint) ++stopRetries;
+            Close(ref met,false);
+            Close(ref current,failed);
             checkpoint=false;
             arrived=-1;
             diversion=null;
@@ -306,7 +341,7 @@ namespace Siltline
         public IReadOnlyList<Vector2> Approaches => approaches;
         public int Attacks { get; private set; }
 
-        public Commander(Force own, Vector2[] posts, IReadOnlyList<Structure> buildings = null, Battlefield map = null)
+        public Commander(Force own, Vector2[] posts, IReadOnlyList<Structure> buildings = null, Battlefield map = null, int seed = 0)
         {
             this.own = own;
             compareGroups=CompareGroups;
@@ -374,6 +409,7 @@ namespace Siltline
         public void Think(CommandPost reports, int tick, bool planEconomy=true, bool reviewField=true)
         {
             now=tick;
+            desk=reports;
             ++decision;
             Orders.Clear();
             claimed.Clear();
@@ -1168,6 +1204,7 @@ namespace Siltline
             if (diversion.HasValue && now>=resumeAt)
             {
                 if (visiting>=0) visitedStructures.Add(visiting);
+                Close(ref met,false);
                 diversion=null;
                 if (diverted) support=flank=-1;
                 diverted=false;
@@ -1230,6 +1267,8 @@ namespace Siltline
                         diverted=true;
                         resumeAt=now+3000;
                     }
+                    Close(ref met,false);
+                    met=Open(diverted ? Approach.Flank : Approach.Contest,diversion.Value,centre);
                 }
             }
             if (!diversion.HasValue) return false;
@@ -1297,6 +1336,11 @@ namespace Siltline
             bestDistance=float.PositiveInfinity;
             arrived=attacking=-1;
             ++Attacks;
+            Close(ref met,false);
+            Close(ref current,false);
+            current=Open(checkpoint ? Approach.Stop : flank>=0 ? Approach.Flank : Approach.Advance,objective,
+                flank>=0 ? firePost : approaches[0]);
+            { var op=operations[current]; op.Main=flank>=0 ? flankWay : approaches[0]; operations[current]=op; }
             if (flank>=0) Maneuver(reports,now);
             else Escort(reports,now);
         }

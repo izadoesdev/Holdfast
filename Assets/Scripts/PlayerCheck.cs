@@ -380,6 +380,8 @@ namespace Siltline
                 yield return Enemy(field,lens,target);
             else if (Flag("-check-flank"))
                 yield return Flank(field,lens,target);
+            else if (Flag("-check-rival"))
+                yield return Rival(field);
             else if (Flag("-check-convoy"))
                 yield return Convoy(field,lens,target);
             else if (Flag("-check-depot"))
@@ -1475,6 +1477,19 @@ namespace Siltline
             yield return null;
             Save(lens,target,"EnemyChart");
             field.Act(Action.Chart);
+        }
+
+        // The resident commander as a player holding FOB Alder meets it, in the
+        // shipped player's code: the same seeded games and rule as -check Rival.
+        static IEnumerator Rival(FieldGame field)
+        {
+            var vale=field.Game.Map.Layout;
+            var seeds=new[]{17,43,89,137};
+            var hold=RivalWatch.Defence(vale,seeds,20,outpost:false);
+            yield return null;
+            var wall=RivalWatch.TankWall(vale,seeds);
+            Debug.Log($"RIVAL hold {hold}; tank wall {wall}");
+            Require(RivalWatch.Verdict(hold,wall));
         }
 
         // The resident force's fire and flank on a company holding FOB Alder,

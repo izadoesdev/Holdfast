@@ -231,7 +231,8 @@ namespace Siltline
                 layout=Vale.Load();
                 yield return "Mapping the roads";
             }
-            Game = new Skirmish(layout,rules);
+            // A new chance for the rival's choices each battle; checks play a fixed one.
+            Game = new Skirmish(layout,rules,Application.isBatchMode ? 0 : System.Environment.TickCount);
             ambience.Reset();
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map);
