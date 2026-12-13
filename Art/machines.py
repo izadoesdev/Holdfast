@@ -151,7 +151,33 @@ def wheels(m, stations, track, radius, width):
                 p.block((x,radius+radius*.954*cos(a),z+radius*.954*sin(a)),
                         (width*.89,radius*.092,radius*.19),"tire",
                         rot=rotation(j*18,(-1)**j*9))
+            for u,v in circle(8):
+                q = (x+s*width*.56,radius+u*radius*.3,z+v*radius*.3)
+                p.pipe(q,(q[0]+s*.03,q[1],q[2]),radius*.035,"steel",n=6)
             m.pipe((0,radius,z),(x,radius,z),.145,"coal",n=8)
+
+
+def studs(part, a, b, count, r, tile="alloy", axis=(0, 0, 1)):
+    """A row of hex bolt heads from a to b, standing out along `axis`."""
+    a, b, axis = Vector(a), Vector(b), Vector(axis)
+    for i in range(count):
+        q = a.lerp(b, (i+.5)/count)
+        part.pipe(q, q+axis*r*.7, r, tile, n=6)
+
+
+def jerrycan(part, p, turn=0, tile="olive"):
+    rot = rotation(0, turn)
+    part.rounded(p, (.17, .46, .34), tile, .035, rot)
+    for dz in (-.06, .06):
+        part.rounded(Vector(p)+rot @ Vector((0, .25, dz)), (.035, .05, .05), "coal", .012, rot)
+    part.pipe(Vector(p)+rot @ Vector((0, .2, .13)), Vector(p)+rot @ Vector((0, .29, .15)), .03, "steel", n=8)
+
+
+def cage(part, x, y, z, w, h):
+    """Wire guard over a lamp cluster."""
+    for u in (-.5, 0, .5):
+        part.tube([(x+u*w, y-h*.5, z), (x+u*w, y-h*.5, z-.09), (x+u*w, y+h*.5, z-.09), (x+u*w, y+h*.5, z)],
+                  .011, "coal", 5)
 
 
 def lights(m, x, y, z):
@@ -227,6 +253,46 @@ def warden():
     m.block((-.12,2.813,-.221),(.214,.451,.452),"armor",.035,front="glass")
     m.pipe((.267,2.855,-.538),(.267,2.855,-1.04),.103,"trim",.065,n=8)
     m.pipe((.267,2.855,-.987),(.267,2.855,-1.95),.045,"coal",n=8)
+    d = m.detail
+    # Autocannon: slotted muzzle brake, barrel collars, coaxial gun and smoke dischargers.
+    d.lathe((.267,2.855,-1.95),(.267,2.855,-2.2),[(0,.06),(.1,.075),(.9,.075),(1,.06)],"coal",12,smooth=False)
+    for z in (-2.02,-2.1):
+        d.block((.267,2.855,z),(.17,.05,.03),"night")
+    for z in (-1.18,-1.45):
+        d.lathe((.267,2.855,z),(.267,2.855,z-.06),[(0,.062),(1,.062)],"trim",10)
+    d.pipe((.52,2.8,-.6),(.52,2.8,-1.12),.022,"coal",n=6)
+    for s in SIDES:
+        for i in range(3):
+            q = Vector((.268+s*.36,2.72+i*.085,.12))
+            d.pipe(q,q+Vector((s*.11,.04,-.17)),.042,"trim",cap="night",n=8)
+    d.rounded((-.16,2.69,.28),(.32,.26,.42),"olive",.04)
+    d.pipe((-.08,2.99,.26),(-.08,4.2,.4),.012,"coal",.006,n=5)
+    # Commander's and driver's hatches with hinges and handles; periscope hoods.
+    for s in SIDES:
+        for z in (1.28,2.74):
+            d.pipe((s*.94,2.39,z-.38),(s*.94,2.39,z+.38),.04,"steel",n=8)
+            d.tube([(s*.25,2.38,z-.15),(s*.25,2.44,z-.1),(s*.25,2.44,z+.1),(s*.25,2.38,z+.15)],.015,"alloy",5)
+            studs(d,(s*.1,2.375,z-.58),(s*.1,2.375,z+.58),6,.022,"alloy",(0,1,0))
+    for x,z,r in ((-.547,-1.743,.498),(-.67,-.54,.388)):
+        for a in (-.62,0,.62):
+            d.rounded((x+r*1.03*sin(a),2.5,z-r*1.03*cos(a)),(.26,.03,.16),"armor",.01,rotation(0,-a*180/pi))
+    # Bolted appliqué seams, towing eyes, cable and pioneer tools along the hull.
+    for s in SIDES:
+        for i,z in enumerate((-2.77,-1.38,.01,1.4,2.79)):
+            studs(d,(s*1.43,1.48,z-.6),(s*1.43,1.48,z+.6),5,.026,"alloy",(s,0,0))
+            studs(d,(s*1.39,1.97,z-.6),(s*1.39,1.97,z+.6),5,.026,"alloy",(s,0,0))
+        for z in (-3.93,3.93):
+            d.lathe((s*.62,1.02,z),(s*.62,1.02,z+(.16 if z>0 else -.16)),[(0,.09),(1,.09)],"coal",8)
+            d.tube([(s*.56,.95,z+(.12 if z>0 else -.12)),(s*.62,.85,z+(.18 if z>0 else -.18)),
+                    (s*.68,.95,z+(.12 if z>0 else -.12))],.03,"steel",6)
+        d.tube([(s*1.47,1.36,-3.2),(s*1.5,1.3,-1.8),(s*1.5,1.3,1.8),(s*1.47,1.36,3.2)],.025,"steel",6)
+        d.lathe((s*1.0,2.32,-2.9),(s*1.0,2.32,-1.9),[(0,.022),(1,.022)],"wood",6)
+        d.rounded((s*1.0,2.32,-2.95),(.2,.02,.26),"steel",.008)
+        jerrycan(d,(s*.75,1.65,4.02),90)
+        cage(d,s*.93,1.488,-3.95,.36,.22)
+        d.rounded((s*1.0,1.48,3.94),(.22,.12,.04),"red",.015)
+        d.rounded((s*1.2,.72,3.6),(.5,.5,.02),"coal",.01)
+    d.tube([(-.6,1.9,3.92),(-.2,1.6,3.97),(.2,1.6,3.97),(.6,1.9,3.92)],.025,"steel",6)
     return m
 
 
@@ -297,6 +363,28 @@ def hauler():
             m.block((s*1.252,2.028,z),(.035,.059,.074),"steel")
         m.bar((s*.125,2.012,-4.084),(s*.925,2.371,-3.969),.029,.044,"coal")
     m.pipe((-1.193,2.904,4.123),(1.193,2.904,4.123),.127,"tarp")
+    d = m.detail
+    # Grille slats, bumper bolts, wipers, mirrors, steps, fuel tank straps,
+    # spare wheel and the tilt's tie-down rope.
+    for i in range(7):
+        d.rounded((0,1.3+i*.08,-4.15),(1.3,.03,.03),"coal",.008)
+    studs(d,(-1.1,.95,-4.25),(1.1,.95,-4.25),8,.025,"steel",(0,0,-1))
+    for s in SIDES:
+        d.tube([(s*.1,2.42,-3.92),(s*.4,2.6,-3.88),(s*.75,2.7,-3.84)],.012,"coal",5)
+        d.rounded((s*1.42,2.32,-3.68),(.05,.46,.26),"glass",.02)
+        for y in (.58,.86):
+            d.rounded((s*1.21,y,-2.0),(.1,.04,.46),"alloy",.012)
+        for z in (-.5,.4):
+            d.rounded((s*1.27,.815,z),(.02,.66,.06),"coal",.008)
+        d.rounded((s*.95,1.0,4.26),(.26,.13,.05),"red",.015)
+        d.rounded((s*1.05,.42,3.95),(.5,.44,.02),"coal",.01)
+        for j in range(5):
+            z = -.6+j*1.1
+            d.tube([(s*1.25,2.08,z),(s*1.255,1.85,z+.2),(s*1.265,1.6,z+.1)],.01,"rope",4)
+    d.lathe((0,1.75,-1.35),(0,1.75,-1.05),[(0,.48),(.1,.5),(.9,.5),(1,.48)],"tire",16,smooth=False)
+    d.lathe((0,1.75,-1.36),(0,1.75,-1.04),[(0,.25),(1,.25)],"rim",10,smooth=False)
+    for i in range(3):
+        d.rounded((0,2.98,-3.6+i*.25),(.18,.08,.12),"amber",.03)
     load = m.joint("Freight",(0,1.364,1.494))
     for x in (-.56,.56):
         for z in (-.467,.814,2.095,3.376):
@@ -363,6 +451,24 @@ def mole():
     for z in (-1.375,-.158):
         m.pipe((1.385,2.117,z),(1.385,2.82,z),.027,"alloy",n=6)
     m.pipe((1.385,2.82,-1.375),(1.385,2.82,-.158),.026,"alloy",n=6)
+    d = m.detail
+    # Grouser bars on every track pad, sprocket teeth, handrails, steps, cab
+    # wipers and the lifting eyes on the counterweight.
+    for s in SIDES:
+        x = s*1.127
+        for j in range(16):
+            for y in (.0,1.16):
+                d.block((x,y,(j-7.5)*.231),(.8,.05,.03),"coal")
+        for j in range(12):
+            a = j*pi/6
+            d.block((s*1.49,.58+.5*sin(a),-1.832+.5*cos(a)),(.04,.09,.09),"alloy",rot=rotation(-a*180/pi))
+        d.tube([(s*1.47,2.0,1.8),(s*1.5,2.6,1.75),(s*1.5,2.6,.6),(s*1.47,2.0,.55)],.025,"hazard",6)
+        d.lathe((s*.55,2.95,1.6),(s*.55,3.05,1.6),[(0,.07),(1,.05)],"steel",8)
+    for y in (1.35,1.7):
+        d.rounded((-1.55,y,-.2),(.22,.04,.4),"alloy",.01)
+    d.tube([(-1.47,2.0,-1.75),(-1.5,3.2,-1.7),(-1.5,3.2,-.4)],.022,"hazard",6)
+    for x in (-1.2,-.35):
+        d.tube([(x,2.6,-1.68),(x+.25,3.05,-1.66)],.012,"coal",4)
     pivot = (.381,1.94,-1.147)
     elbow = (.381,4.022,-3.293)
     tip = (.381,3.534,-5.778)
@@ -386,6 +492,11 @@ def mole():
         for a,b in zip((pivot,elbow),(elbow,tip)):
             offset = Vector((s*.156,.388,.041))
             arm.pipe(Vector(a)+offset,Vector(b)+offset,.031,"coal",n=6)
+    # Hydraulic hoses running down the boom to the rams.
+    for s in SIDES:
+        q = Vector((s*.12,.33,.05))
+        arm.tube([Vector(pivot)+q,Vector(pivot).lerp(Vector(elbow),.5)+q,Vector(elbow)+q+Vector((0,.08,0)),
+                  Vector(elbow).lerp(Vector(tip),.5)+q,Vector(tip)+q],.03,"coal",6)
     bucket = m.joint("Bucket",wrist)
     for a,b in (((.381,1.306,-6.84),(.381,.699,-7.014)),
                 ((.381,.699,-7.014),(.381,.327,-6.78)),((.381,.327,-6.78),(.381,.304,-5.955))):
@@ -397,7 +508,11 @@ def mole():
         bucket.sweep([[(x,y,z) for z,y in outline] for x in (.381+s*.598-.049,.381+s*.598+.049)],
                      "dust", "alloy")
     for i in range(5):
-        bucket.block((.381+(i-2)*.273,.279,-5.875),(.143,.123,.339),"steel",.034,rotation(-12))
+        x = .381+(i-2)*.273
+        bucket.hull([(-.06,.15,.12,.03,0,0),(.1,.13,.1,.03,0,-.04),(.26,.05,.04,.012,0,-.06)],"steel",
+                    rot=rotation(-90-12),origin=(x,.279,-5.83))
+    for s in SIDES:
+        bucket.rounded((.381+s*.62,.42,-6.1),(.06,.25,.3),"steel",.02,rotation(-12))
     return m
 
 
@@ -405,13 +520,16 @@ def rotor(m, suffix, center, radius, count):
     p = m.joint(f"Rotor{suffix}",center)
     x,y,z = center
     p.pipe((x,y-radius*.071,z),(x,y+radius*.057,z),radius*.081,"alloy",radius*.059,"armor",12)
+    p.lathe((x,y+radius*.057,z),(x,y+radius*.16,z),[(0,radius*.06),(.5,radius*.045),(1,radius*.006)],"armor",12)
     for i in range(count):
         angle = i*360/count
         def section(t, chord, offset):
             return [Vector(center)+rotation(6,angle) @ Vector((t*radius,v*radius,(u*chord+offset)*radius))
                     for u,v in ((-.5,-.005),(.5,-.005),(.5,.005),(-.5,.005))]
-        p.sweep([section(.035,.045,0),section(.215,.092,0),section(.926,.064,.048),
-                 section(1,.044,.072)],"coal",side={(2,k):"cream" for k in range(4)})
+        p.sweep([section(.035,.045,0),section(.1,.07,0),section(.215,.092,0),section(.6,.08,.02),
+                 section(.926,.064,.048),section(1,.044,.072)],"coal",side={(4,k):"cream" for k in range(4)})
+        p.rounded(Vector(center)+rotation(6,angle) @ Vector((.12*radius,0,0)),
+                  (.09*radius,.035*radius,.11*radius),"alloy",.01*radius,rotation(6,angle))
 
 
 def kite():
@@ -432,6 +550,11 @@ def kite():
         rotor(m,i,(x,.26,z),.230,3)
     for s in SIDES:
         m.pipe((s*.117,.007,-.154),(s*.117,.007,.156),.007,"tire",n=8)
+    d = m.detail
+    for s,t in ((1,1),(-1,1),(-1,-1),(1,-1)):
+        d.lathe((.258*s,.225,.249*t),(.258*s,.262,.249*t),[(0,.03),(1,.026)],"alloy",10)
+        d.rounded((.258*s,.19,.249*t+.05*t),(.02,.012,.02),"red" if s>0 else "lamp",.004)
+    d.pipe((0,.22,.11),(0,.32,.13),.004,"coal",n=4)
     return m
 
 
@@ -497,6 +620,20 @@ def kestrel():
         m.pipe((x,5.063,-.232),(x,5.489,-.232),.523,"trim",.376,"steel",16)
         m.pipe((x,5.421,-.232),(x,5.738,-.232),.204,"steel")
         rotor(m,"L" if s<0 else "R",(x,5.766,-.232),3.84,4)
+        d = m.detail
+        d.lathe((x,4.2,-1.1),(x,4.2,-1.25),[(0,.5),(1,.55)],"trim",16,smooth=False)
+        d.lathe((x,1.85,.15),(x,1.7,.15),[(0,.38),(1,.33)],"night",16,smooth=False)
+        studs(d,(x+s*.72,2.4,-.8),(x+s*.72,2.4,.9),7,.03,"alloy",(s,0,0))
+        d.rounded((x+s*.74,3.2,.065),(.02,1.4,1.0),"trim",.006)
+    d = m.detail
+    d.pipe((.35,2.2,-6.6),(.42,2.25,-8.1),.05,"steel",.03,n=8)
+    d.pipe((-.4,1.35,-6.7),(-.4,1.35,-7.1),.02,"coal",n=6)
+    for s in SIDES:
+        d.rounded((s*1.58,2.25,-3.0),(.03,1.9,1.3),"trim",.01)
+        d.tube([(s*1.6,1.4,-3.5),(s*1.63,1.4,-2.5)],.02,"steel",5)
+        for z in (-2.2,-.8,.6):
+            d.rounded((s*1.61,1.05,z),(.04,.05,.3),"steel",.015)
+    d.pipe((0,3.33,5.0),(0,4.6,6.2),.015,"coal",.008,n=5)
     m.bulb((0,1.201,-6.303),(.374,.358,.332),"trim",12,6)
     m.block((0,1.187,-6.587),(.393,.178,.135),"glass",.049)
     return m

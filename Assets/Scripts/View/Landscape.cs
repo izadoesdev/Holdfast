@@ -66,7 +66,7 @@ namespace Siltline
         // instanced draw per frame, instead of one draw per patch.
         sealed class Kind
         {
-            public Mesh Mesh;
+            public Mesh Mesh, Far;
             public Material Material;
             public bool Grass, Tree, Brush;
             public Matrix4x4[] Visible = new Matrix4x4[64];
@@ -144,7 +144,8 @@ namespace Siltline
                     var shape = Shape(p.model);
                     kind = new Kind
                     {
-                        Mesh = shape.sharedMesh, Material = shape.GetComponent<MeshRenderer>().sharedMaterial,
+                        Mesh = shape.sharedMesh, Far = Shape(p.model,"_LOD1")?.sharedMesh,
+                        Material = shape.GetComponent<MeshRenderer>().sharedMaterial,
                         Grass = p.model == "Tuft", Brush = p.model == "Brush",
                         Tree = p.model.StartsWith("Fir") || p.model.StartsWith("Aspen")
                     };
@@ -230,8 +231,16 @@ namespace Siltline
             return new Mesh { name="Alder channel", vertices=positions, uv=flow, triangles=indices };
         }
 
-        static MeshFilter Shape(string model) =>
-            Resources.Load<GameObject>("Field/Models/" + model).GetComponentInChildren<MeshFilter>();
+        // A model's own mesh, or its cheaper level (<Model>_LOD1) when the FBX has one.
+        static MeshFilter Shape(string model, string level = "")
+        {
+            var filters = Resources.Load<GameObject>("Field/Models/" + model).GetComponentsInChildren<MeshFilter>();
+            foreach (var filter in filters) if (filter.name == model+level) return filter;
+            return level == "" ? filters[0] : null;
+        }
+
+        // Plants switch to their cheaper mesh at the zoom where soldiers do.
+        const float FarPlants = 24;
 
         static Transform MeshObject(Mesh mesh, Material mat, string name, Transform parent)
         {
@@ -354,7 +363,8 @@ namespace Siltline
                 settings.material = kind.Material;
                 settings.worldBounds = kind.Bounds;
                 settings.shadowCastingMode = kind.Grass || size > 38 ? ShadowCastingMode.Off : ShadowCastingMode.On;
-                Graphics.RenderMeshInstanced(settings, kind.Mesh, 0, kind.Visible, kind.Count);
+                var mesh = kind.Far && size >= FarPlants ? kind.Far : kind.Mesh;
+                Graphics.RenderMeshInstanced(settings, mesh, 0, kind.Visible, kind.Count);
             }
         }
 

@@ -133,6 +133,49 @@ class Part:
         self.sweep(rings, tile)
         self.smooth.extend(range(start+1,len(self.faces)-1))
 
+    def rounded(self, p, size, tile, r=.03, rot=IDENTITY, top=None, cut=None, side=None):
+        """A box bevelled on every edge: chamfered corners in plan and a sloped lip
+        top and bottom, so plates, crates and pouches catch a highlight."""
+        w, h, d = size
+        r = max(.001, min(r, w*.45, h*.45, d*.45))
+        c = r if cut is None else max(cut, .001)
+        inner = max(.001, c-r*.6)
+        layers = [(-h/2, w-2*r, d-2*r, inner, 0, 0), (-h/2+r, w, d, c, 0, 0),
+                  (h/2-r, w, d, c, 0, 0), (h/2, w-2*r, d-2*r, inner, 0, 0)]
+        self.hull(layers, tile, top, side, rot, p)
+
+    def lathe(self, a, b, profile, tile, n=12, top=None, side=None, smooth=True, phase=0):
+        """Revolve (fraction along a->b, radius) pairs around the a->b axis."""
+        rot = align(a, b)
+        start, end = Vector(a), Vector(b)
+        rim = circle(n, phase)
+        rings = [[start.lerp(end, t)+rot @ Vector((x*max(r, .0008), 0, z*max(r, .0008))) for x, z in rim]
+                 for t, r in profile]
+        first = len(self.faces)
+        self.sweep(rings, tile, top, side)
+        if smooth:
+            self.smooth.extend(range(first+1, len(self.faces)-1))
+
+    def tube(self, points, r, tile, n=6, smooth=True):
+        """A round section carried along a polyline (cables, hoses, coils, branches).
+        `r` is one radius or one per point."""
+        points = [Vector(q) for q in points]
+        radii = r if isinstance(r, (list, tuple)) else [r]*len(points)
+        normal = None
+        rings = []
+        for i, q in enumerate(points):
+            ahead = points[min(i+1, len(points)-1)]-points[max(i-1, 0)]
+            ahead.normalize()
+            if normal is None:
+                normal = ahead.orthogonal().normalized()
+            normal = (normal-ahead*normal.dot(ahead)).normalized()
+            binormal = ahead.cross(normal)
+            rings.append([q+(normal*x+binormal*z)*radii[i] for x, z in circle(n)])
+        first = len(self.faces)
+        self.sweep(rings, tile)
+        if smooth:
+            self.smooth.extend(range(first+1, len(self.faces)-1))
+
     def cloth(self, rows, tile, count=14):
         """Continuous UVs around a succession of elliptical garment sections."""
         base = len(self.verts)
@@ -190,6 +233,14 @@ class Model(Part):
         self.parts.append(part)
         return part
 
+    @property
+    def detail(self):
+        """Close-up geometry. The game draws `<Model>_Detail` only when zoomed in,
+        so the far view costs what the base mesh costs."""
+        if not hasattr(self, "_detail"):
+            self._detail = self.joint("Detail", (0, 0, 0))
+        return self._detail
+
     def export(self, material):
         group = bpy.data.collections.new(self.name)
         bpy.context.scene.collection.children.link(group)
@@ -197,6 +248,8 @@ class Model(Part):
         for part in self.parts:
             obj = part.object(material,group)
             obj.select_set(True)
+            if part.name.endswith("_Detail"):
+                continue
             if self.name in {"Warden","Hauler","Mole","Kestrel","Command","Depot","Clinic","Kite","Stores"}:
                 radius = obj.modifiers.new("Machined edges","BEVEL")
                 radius.width = .009 if "Wheel" not in part.name else .004

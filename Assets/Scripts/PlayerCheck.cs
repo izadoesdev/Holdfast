@@ -68,6 +68,8 @@ namespace Siltline
                 yield return Firefight(field,lens,target);
             else if (Flag("-check-enemy"))
                 yield return Enemy(field,lens,target);
+            else if (Flag("-check-closeup"))
+                yield return CloseUp(field,lens,target);
             else if (Flag("-check-motion"))
                 yield return Crossing(field,target);
             else if (Flag("-check-zoom"))
@@ -486,6 +488,42 @@ namespace Siltline
             field.Rig.Inspect(branch[0]+new Vector2(0,1.5f),true);
             for (int i=0;i<60;i++) yield return null;
             Save(lens,target,"TrenchJunction");
+        }
+
+        // Model detail at the closest zooms: a platoon and a carrier at the
+        // forward base, the command post, and a farmhouse.
+        static IEnumerator CloseUp(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            for (int i=0;i<3100;i++) game.Tick();
+            game.Prebuild(Works.Barracks);
+            game.Prebuild(Works.MotorPool);
+            var home=game.Map.Layout.home;
+            Group platoon=null, carrier=null;
+            foreach (Role type in new[]{ Role.Line,Role.Warden })
+            {
+                Require(game.Deploy(type,out var group));
+                game.Move(group,home+new Vector2(type==Role.Line ? 6 : 12,-8));
+                if (type==Role.Line) platoon=group; else carrier=group;
+            }
+            var parked=home+new Vector2(12,-8);
+            for (int i=0;i<20*150 && (carrier.Position-parked).magnitude>3;i++) game.Tick();
+            var shots=new (string,Vector2,bool)[]{ ("CloseSoldiers",platoon.Position,true), ("CloseCarrier",carrier.Position,true),
+                ("CloseBase",home,false) };
+            foreach (var (name,at,person) in shots)
+            {
+                field.Rig.Inspect(at,person);
+                for (int i=0;i<60;i++) yield return null;
+                Save(lens,target,name);
+            }
+            foreach (var house in game.Structures)
+            {
+                if (house.Model!="Farm") continue;
+                field.Rig.Inspect(house.Center,false);
+                for (int i=0;i<60;i++) yield return null;
+                Save(lens,target,"CloseFarm");
+                break;
+            }
         }
 
         // The resident force raises its own base and walks out from it. A scout

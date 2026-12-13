@@ -116,17 +116,26 @@ def make_skin(model,group,material):
         if parent:
             bone.parent = data.edit_bones[parent]
     bpy.ops.object.mode_set(mode="OBJECT")
-    skin = Part(model.name,atlas=model.atlas)
+    # The close-up mesh and its cheaper level share one skeleton, so one set of
+    # takes drives both and the game only switches which one is drawn.
+    for level in [model]+([model.lod1] if hasattr(model,"lod1") else []):
+        skin_mesh(level,model.name if level is model else model.name+"_LOD1",joints,rest,rig,group,material)
+    rig.show_in_front = True
+    return rig,rest
+
+
+def skin_mesh(model,name,joints,rest,rig,group,material):
+    skin = Part(name,atlas=model.atlas)
     weights = []
     for part in model.parts:
-        name = "Hips" if part is model else part.name.split("_",1)[1]
+        bone = "Hips" if part is model else part.name.split("_",1)[1]
         offset = len(skin.verts)
         skin.smooth.extend(len(skin.faces)+i for i in part.smooth)
         skin.faces.extend(tuple(offset+j for j in f) for f in part.faces)
         skin.uvs.extend(part.uvs)
         for v in part.verts:
             p = Vector(blender(v))
-            w = blend(name,p)
+            w = blend(bone,p)
             weights.append(w)
             # Interpolate the tangent frame at a joint to retain its cross section.
             a,b = next(iter(w)),next(reversed(w))
@@ -137,15 +146,14 @@ def make_skin(model,group,material):
             skin.verts.append((x,z,-y))
     mesh = skin.object(material,group)
     mesh.parent = rig
-    slots = {name:mesh.vertex_groups.new(name=name) for name in PARENT}
+    slots = {key:mesh.vertex_groups.new(name=key) for key in PARENT}
     for i,weights_at_vertex in enumerate(weights):
-        for name,w in weights_at_vertex.items():
+        for key,w in weights_at_vertex.items():
             if w>0:
-                slots[name].add([i],w,"REPLACE")
+                slots[key].add([i],w,"REPLACE")
     mesh.modifiers.new("Uniform","ARMATURE").object = rig
     mesh.select_set(True)
-    rig.show_in_front = True
-    return rig,rest
+    return mesh
 
 
 def chain(origin,goal,pole,a,b):
@@ -518,4 +526,6 @@ def export_character(model,material):
         object_types={"MESH","ARMATURE"},add_leaf_bones=False,use_triangles=True,
         bake_anim=True,bake_anim_use_all_actions=False,bake_anim_use_nla_strips=False,
         bake_anim_force_startend_keying=True,bake_anim_simplify_factor=.1,path_mode="RELATIVE")
+    for obj in group.objects:
+        obj.hide_render = obj.name.endswith("_LOD1")
     return group

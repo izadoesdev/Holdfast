@@ -33,6 +33,21 @@ namespace Siltline
         Transform ghost;
         int completed, fences;
 
+        // Levels of detail by zoom. Close-up meshes (<Model>_Detail, and the fine
+        // soldier skin) sit on their own layers and the lens draws a layer only
+        // inside its range, so zoomed out the field costs what the base meshes cost.
+        const int DetailLayer = 8, NearLayer = 9, FarLayer = 10;
+        const float DetailSize = 32, PersonSize = 24;
+
+        static void Levels(Camera camera)
+        {
+            float size = camera.orthographicSize;
+            int mask = camera.cullingMask & ~(1<<DetailLayer | 1<<NearLayer | 1<<FarLayer);
+            if (size < DetailSize) mask |= 1<<DetailLayer;
+            mask |= 1<<(size < PersonSize ? NearLayer : FarLayer);
+            if (camera.cullingMask != mask) camera.cullingMask = mask;
+        }
+
         // A building going up: stakes and stacked materials first, then its frame,
         // then the finished building once the crew completes it.
         sealed class Project
@@ -111,6 +126,8 @@ namespace Siltline
             t.name = name;
             foreach (var renderer in t.GetComponentsInChildren<Renderer>())
             {
+                if (renderer.name.EndsWith("_Detail")) renderer.gameObject.layer = DetailLayer;
+                else if (renderer is SkinnedMeshRenderer) renderer.gameObject.layer = renderer.name.EndsWith("_LOD1") ? FarLayer : NearLayer;
                 var slots = renderer.sharedMaterials;
                 for (int i = 0; i < slots.Length; ++i) slots[i] = Team(slots[i],side);
                 renderer.sharedMaterials = slots;
@@ -288,6 +305,7 @@ namespace Siltline
 
         public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open)
         {
+            Levels(camera);
             land.Render(camera);
             Buildings(Time.deltaTime,open);
             SyncGroups();

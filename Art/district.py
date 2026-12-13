@@ -226,6 +226,7 @@ class Shell:
                       "left": Wall(2, -x+t/2, -1, (-z+t, z-t), t), "right": Wall(2, x-t/2, 1, (-z+t, z-t), t)}
         self.holes = {name: [] for name in self.walls}
         self.windows, self.doorway, self.standoff = [], None, {}
+        self.eaves, self.shutters = [], False
 
     def window(self, wall, s, width, low, high, frame, bars):
         """An opening from low to high; bars are (axis "v"/"h", fraction across, paint)."""
@@ -244,6 +245,7 @@ class Shell:
         """The root shell and the six parts the game toggles, all sharing the model origin."""
         rng = Random(seed)
         self.lay(m, trim, INTACT, rng)
+        self.fittings(m.detail)
         roof(m.joint("Roof", ORIGIN))
         self.sandbag(m.joint("Sandbags", ORIGIN), rng)
         self.bunker(m.joint("Bunker", ORIGIN), shores, rng)
@@ -272,6 +274,35 @@ class Shell:
         trim(m, damage)
         if damage is not INTACT:
             self.strew(m, damage.debris, rng)
+
+    def fittings(self, m):
+        """Close-up joinery on the intact building: a sill and lintel at every window,
+        shutters where the house has them, a framed door, and gutters
+        with downpipes along the eaves."""
+        out = self.t/2
+        for name, s, width, low, high, tile, bars in self.windows:
+            wall = self.walls[name]
+            wall.slab(m, s-width/2-.07, s+width/2+.07, low-.07, low-.005, out, out+.11, "crete")
+            wall.slab(m, s-width/2-.05, s+width/2+.05, high+.005, high+.09, out, out+.05, "timber" if tile == "wood" else tile)
+            if self.shutters:
+                for side in (-1, 1):
+                    a = s+side*(width/2+.06)
+                    wall.slab(m, min(a, a+side*width*.5), max(a, a+side*width*.5), low+.02, high-.02, out+.01, out+.045, "wood")
+                    for k in (.3, .7):
+                        wall.slab(m, min(a, a+side*width*.5)+.03, max(a, a+side*width*.5)-.03, low+k*(high-low)-.02,
+                                  low+k*(high-low)+.02, out+.045, out+.06, "timber")
+        name, s, width = self.doorway
+        wall = self.walls[name]
+        top = self.floor+2.0 if self.floor > .3 else min(self.top-.2, 2.95)
+        for side in (-1, 1):
+            a = s+side*width/2
+            wall.slab(m, min(a, a+side*.11), max(a, a+side*.11), max(self.floor-.05, 0), top+.1, out, out+.06, "timber")
+        wall.slab(m, s-width/2-.13, s+width/2+.13, top, top+.13, out, out+.08, "timber")
+        for y0, z, x0, x1 in self.eaves:
+            m.lathe((x0, y0, z), (x1, y0, z), [(0, .075), (1, .075)], "zinc", 8, smooth=False)
+            face = (self.depth/2+.07)*(1 if z > 0 else -1)
+            for x in (x0+.45, x1-.45):
+                m.tube([(x, y0, z), (x, y0-.25, face), (x, .3, face), (x, .08, face*1.06)], .045, "zinc", 8)
 
     def glaze(self, m, damage):
         """Frames lining each window with a pane near the outer face. In a wrecked building each
@@ -382,6 +413,7 @@ def shed():
             shell.window(side, z, 1.64, 2.005, 3.205, "alloy", bars)
     shell.door("front", 0, 2.6, 2.88)
     shell.standoff = {"left": .185, "right": .185}
+    shell.eaves = [(3.72, -6.5, -4.3, 4.3), (3.72, 6.5, -4.3, 4.3)]
     damage = Damage(blasts=[("right", -5, 1, 1.25, 1), ("left", 1, 1, 1.2, 1.1), ("back", -1.5, 1.8, 1.6, 1.4)],
                     broken={"right": [(1.9, 2.6, 3.45), (2.6, 4, 2.4), (4, 5.3, 1.6), (5.3, 6.13, 2.2)],
                             "back": [(2.4, 3.3, 3.2), (3.3, 4.1, 2.2)]},
@@ -452,14 +484,16 @@ def shed():
 
 def crossarm():
     m = Building("Utility")
-    m.pipe((0,-.45,0),(0,7.48,0),.169,"log",.092,n=9)
+    m.lathe((0,-.45,0),(0,7.48,0),[(0,.17),(.6,.14),(1,.092)],"log",10)
     for y in (6.13,7.176):
-        m.block((0,y,0),(2.361,.122,.154),"wood")
+        m.rounded((0,y,0),(2.361,.122,.154),"wood",.02)
         for s in (-1,1):
             m.bar((s*.86,y,0),(0,y-.69,0),.063,.063,"alloy")
-            for z in (.041,.143):
-                m.pipe((s,y+z,0),(s,y+z+.081,0),.093,"cream",n=7)
-    m.block((.237,5.46,0),(.457,.728,.48),"steel",.046,top="zinc")
+            for x in (s,s*.45):
+                m.lathe((x,y+.06,0),(x,y+.3,0),[(0,.035),(.15,.09),(.3,.05),(.45,.09),(.6,.05),(.75,.08),(1,.03)],"cream",8)
+    m.rounded((.237,5.46,0),(.457,.728,.48),"steel",.05,top="zinc")
+    for i in range(5):
+        m.rounded((.237,5.2+i*.11,.27),(.42,.035,.05),"alloy",.01)
     for y in (5.19,5.68):
         m.pipe((0,y,0),(0,y+.06,0),.175,"alloy",n=9)
     return m
@@ -490,9 +524,9 @@ def tank():
 def rail():
     m = Building("SplitRail")
     for x in (-1.72,1.72):
-        m.block((x,.394,0),(.123,1.47,.132),"log",.022,rotation(1,x,1.2*x),top="wood")
+        m.lathe((x,-.34,0),(x+.02*x,1.13,.01),[(0,.07),(.9,.065),(1,.05)],"log",7)
     for y in (.41,.88):
-        m.block((0,y,-.029),(3.62,.119,.067),"wood",.018,rotation(0,0,1.4))
+        m.lathe((-1.85,y-.02,-.06),(1.85,y+.02,-.06),[(0,.05),(.5,.06),(1,.05)],"wood",6)
     return m
 
 
@@ -571,6 +605,10 @@ def barn():
         for j in range(12):
             part.block((0, 3.387+.119*j, 0), (7.71, .127, 6.523-.53*j), "wood")
         part.block((0, 4.94, 0), (8.47, .147, .265), "trim")
+        part.lathe((-4.24, 5.02, 0), (4.24, 5.02, 0), [(0, .1), (1, .1)], "roof", 8)
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                part.bar((sx*4.2, 5.0, 0), (sx*4.2, 3.32, sz*3.62), .05, .22, "wood")
 
     def ruin(part):
         for j in range(12):
@@ -592,6 +630,7 @@ def barn():
         part.block((4.6, .14, -4.3), (1.6, .05, 1.2), "roof", rot=rotation(8, 32, -6))
         part.block((3.3, .3, -4.6), (1.3, .05, .9), "roof", rot=rotation(-12, -24, 15))
 
+    shell.eaves = [(3.3, -3.62, -4.1, 4.1), (3.3, 3.62, -4.1, 4.1)]
     return shell.assemble(m, trim, roof, ruin, damage,
                           [("left", 0), ("right", 0), ("back", 1.2), ("front", -2.65), ("front", 2.65)],
                           seed=47)
@@ -667,6 +706,13 @@ def house(mill):
         slopes(part, x+.31)
         part.block((1.838, 4.601, 1.021), (.622, 1.97, .625), "brick")
         part.block((1.838, 5.597, 1.021), (.732, .202, .754), "crete", top="night")
+        for dx in (-.14, .14):
+            part.lathe((1.838+dx, 5.69, 1.021), (1.838+dx, 5.92, 1.021), [(0, .09), (.8, .075), (1, .085)], "clay", 8)
+        # Ridge cap and bargeboards on both gables.
+        part.lathe((-x-.32, 4.43, 0), (x+.32, 4.43, 0), [(0, .13), (1, .13)], "clay" if not mill else "zinc", 8)
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                part.bar((sx*(x+.33), 4.44, 0), (sx*(x+.33), 3.0, sz*3.18), .05, .2, "timber")
 
     def ruin(part):
         # Hollow gable ends; the +X one lost its front half with the corner below it.
@@ -690,6 +736,8 @@ def house(mill):
         part.block((3.55, .16, -3.75), (1.5, .05, 1.1), cover, rot=rotation(9, 30, -7))
         part.block((2.5, .3, -4.2), (1.2, .05, .9), cover, rot=rotation(-14, -20, 18))
 
+    shell.shutters = not mill
+    shell.eaves = [(3.0, -3.12, -x-.25, x+.25), (3.0, 3.12, -x-.25, x+.25)]
     shores = [(side, z) for side in ("left", "right") for z in (-.802, .802)] + ([] if mill else [("back", 0)])
     return shell.assemble(m, trim, roof, ruin, damage, shores, seed=43 if mill else 41)
 

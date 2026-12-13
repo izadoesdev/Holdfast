@@ -4,7 +4,7 @@ from random import Random
 
 from mathutils import Vector
 
-from machines import FieldModel, SIDES
+from machines import FieldModel, SIDES, jerrycan, studs
 from mesh import rotation
 
 
@@ -22,6 +22,14 @@ def stores(m, x, z, scale=1):
     box(-.38,1.151,0,1.389,.563,1.118,"cargo")
     for s in SIDES:
         box(-.38+s*.416,1.155,0,.082,.594,1.149,"rope")
+    if hasattr(m,"parts"):
+        d = m.detail
+        for s in SIDES:
+            for t in SIDES:
+                d.rounded((x+(s*.59+t*.56)*scale,.52*scale,z),(.04*scale,.72*scale,1.27*scale),"crate",.012*scale)
+            d.rounded((x+s*.59*scale,.87*scale,z),(1.15*scale,.03*scale,1.26*scale),"wood",.01*scale)
+            d.tube([(x+(s*.59)*scale-.12*scale,.62*scale,z-.64*scale),(x+s*.59*scale,.68*scale,z-.66*scale),
+                    (x+(s*.59)*scale+.12*scale,.62*scale,z-.64*scale)],.012*scale,"rope",4)
 
 
 def drum(m,x,z):
@@ -29,9 +37,12 @@ def drum(m,x,z):
     for y in (.035,.312,.605,.898):
         m.pipe((x,y-.018,z),(x,y+.018,z),.309,"trim",cap="armor",n=14)
     m.pipe((x+.144,.913,z),(x+.144,.951,z),.049,"alloy",n=7)
+    if hasattr(m,"parts"):
+        m.detail.lathe((x,.918,z),(x,.945,z),[(0,.3),(1,.275)],"trim",14,smooth=False)
+        m.detail.pipe((x-.15,.918,z+.05),(x-.15,.945,z+.05),.03,"steel",n=6)
 
 
-def bags(m, a, b, rows, bottom=0, height=.246, length=.737):
+def bags(m, a, b, rows, bottom=0, height=.246, length=.737, ears=None):
     """Stagger joints, carry the end courses right up to the segment boundaries."""
     start,end = Vector(a),Vector(b)
     along = (end-start).normalized()
@@ -47,15 +58,39 @@ def bags(m, a, b, rows, bottom=0, height=.246, length=.737):
             w = (v-u)*extent*.5
             y = bottom+(j+.5)*height
             layers = []
-            for dy,k in ((-.55,.78),(.025,1),(.542,.804)):
+            slump = rng.uniform(.9,1.06)
+            for dy,k in ((-.5,.8),(-.2,1),(.25,.96),(.5,.7)):
                 ring = []
-                for dx,dz in ((-.77,-1),(.77,-1),(1,-.64),(1,.64),(.77,1),(-.77,1),(-1,.64),(-1,-.64)):
-                    point = center + along*(dx*w*k) + across*(dz*.228*k+rng.uniform(-.013,.013))
-                    ring.append((point.x,max(bottom,y+height*dy+rng.uniform(-.011,.011)),point.y))
+                for dx,dz in ((-.75,-1),(.75,-1),(1.03,-.45),(1.03,.45),(.75,1),(-.75,1),(-1.03,.45),(-1.03,-.45)):
+                    point = center + along*(dx*w*k) + across*(dz*.228*k*slump+rng.uniform(-.01,.01))
+                    ring.append((point.x,max(bottom,y+height*dy/slump+rng.uniform(-.009,.009)),point.y))
                 layers.append(ring)
             first = len(m.faces)
-            m.sweep(layers,rng.choice(("bag","bag","bag","canvas")))
-            m.smooth.extend(range(first+1,len(m.faces)-1))
+            tile = rng.choice(("bag","bag","bag","canvas"))
+            m.sweep(layers,tile)
+            m.smooth.extend(range(first,len(m.faces)))
+            if ears is not None and (i+j) % 2 == 0:
+                tip = center+along*(w*1.02)
+                ears.pipe((tip.x,y,tip.y),(tip.x+along.x*.06,y+.015,tip.y+along.y*.06),.035,tile,.012,n=5)
+
+
+def generator(m, x, z, turn=0):
+    """Skid-mounted generator: housing with louvres, exhaust stack, fuel can and cable."""
+    rot = rotation(0, turn)
+    def at(a, b, c):
+        return Vector((x, 0, z))+rot @ Vector((a, b, c))
+    m.rounded(at(0,.06,0),(1.5,.12,.8),"alloy",.03,rot)
+    m.rounded(at(0,.55,0),(1.36,.86,.72),"olive",.06,rot)
+    m.rounded(at(.12,1.01,0),(1.0,.06,.6),"armor",.03,rot)
+    d = m.detail
+    for i in range(7):
+        d.rounded(at(-.2+i*.1,.55,-.365),(.05,.5,.02),"vent",.008,rot)
+    d.rounded(at(.5,.62,-.37),(.24,.3,.02),"coal",.01,rot)
+    d.rounded(at(.5,.68,-.385),(.08,.05,.02),"amber",.01,rot)
+    d.pipe(at(-.5,.98,.15),at(-.5,1.55,.15),.05,"coal",cap="night",n=8)
+    d.lathe(at(-.5,1.42,.15),at(-.5,1.5,.15),[(0,.065),(1,.065)],"rust",8)
+    jerrycan(d,at(.95,.23,.1),turn)
+    d.tube([at(-.72,.3,0),at(-1.0,.05,.2),at(-1.5,.03,.5)],.02,"coal",5)
 
 
 def site(name,w,d,material="wood"):
@@ -153,6 +188,18 @@ def tent(m,f,x,z,w,d,h,medical=False):
     for s in SIDES:
         m.bar((x+s*.689,2.011,front-.147),(x+s*.867,.126,front-.211),.231,.179,cloth,.045)
     m.pipe((x-.974,2.153,front-.113),(x+.974,2.153,front-.113),.118,"team")
+    det = m.detail
+    for s in SIDES:
+        det.lathe((x+s*.79,.15,front-.16),(x+s*.79,2.05,front-.16),[(0,.07),(.5,.085),(1,.07)],cloth,8)
+        for j in (0,2,4):
+            b = front+j*d/4
+            det.rounded((x+s*(w*.5+.2),h*.33,b),(.04,.1,.03),"steel",.01,rotation(0,0,s*40))
+            det.rounded((x+s*(w*.5+.518),.02,b),(.16,.04,.16),"earth",.03)
+        for j in range(5):
+            b = z+d*(j/4-.5)
+            det.rounded((x+s*w*.51,.08,b),(.08,.16,.08),"wood",.015)
+    det.pipe((x+w*.28,h*.75,z+d*.3),(x+w*.28,h+.7,z+d*.3),.075,"coal",n=8)
+    det.lathe((x+w*.28,h+.7,z+d*.3),(x+w*.28,h+.85,z+d*.3),[(0,.13),(.6,.13),(1,.02)],"steel",8,smooth=False)
     m.block((x,.085,front-.373),(1.904,.169,.792),"plank",.046)
     for s in SIDES:
         # A strip wrapped over both roof slopes, visible from either camera bearing.
@@ -166,6 +213,17 @@ def tent(m,f,x,z,w,d,h,medical=False):
 
 def container(m,x,z,w,d,h,office=False):
     m.block((x,h*.5,z),(w,h,d),"rib",.042,top="roof")
+    det = m.detail
+    for s in SIDES:
+        for t in SIDES:
+            for y in (.08,h-.08):
+                det.rounded((x+s*(w*.5-.04),y,z+t*(d*.5-.05)),(.17,.17,.17),"trim",.02)
+        for i in range(int(d/.5)):
+            det.rounded((x+s*(w*.5+.012),h*.5,z-d*.5+.25+i*.5),(.02,h-.35,.06),"armor",.006)
+    det.rounded((x,h+.06,z-d*.2),(.9,.12,.7),"alloy",.03)
+    for i in range(4):
+        det.rounded((x-.3+i*.2,h+.13,z-d*.2),(.08,.02,.62),"vent",.006)
+    det.tube([(x-w*.5,h*.8,z+d*.3),(x-w*.5-.25,h*.6,z+d*.3),(x-w*.5-.35,.03,z+d*.4)],.025,"coal",5)
     for s in SIDES:
         for t in SIDES:
             m.block((x+s*w*.487,h*.5,z+t*(d*.5-.055)),(.125,h,.13),"armor")
@@ -229,6 +287,11 @@ def base():
     bags(m,(-5.423,4.471),(5.423,4.471),2)
     for i in range(6):
         m.block((-.603,.071,-3.701-.224*i),(1.862,.091,.202),"wood")
+    generator(m,-4.9,.4,90)
+    m.detail.lathe((2.2,.02,-2.9),(2.2,.55,-2.9),[(0,.3),(.1,.3),(.12,.12),(.88,.12),(.9,.3),(1,.3)],"wood",12)
+    for s in SIDES:
+        m.detail.pipe((s*.9,0,-4.0),(s*.9,2.3,-4.0),.035,"alloy",n=6)
+        m.detail.rounded((s*.9,2.35,-4.08),(.3,.16,.18),"coal",.03,top="lamp")
     return m
 
 
@@ -241,6 +304,8 @@ def barracks():
         bags(m,(s*4.276,-3.792),(s*5.593,-3.792),3)
         m.pipe((s*2.942+1.528,2.345,3.119),(s*2.942+1.528,3.894,3.119),.092,"alloy")
         m.pipe((s*2.942+1.528,3.891,3.119),(s*2.942+1.528,4.016,3.119),.17,"trim",.066)
+        drum(m,s*5.3,3.6)
+        stores(m,s*.9,3.7,.55)
     for i in range(4):
         m.block((0,.11,i*1.281-1.156),(.931,.164,1.233),"plank")
     return m
@@ -276,6 +341,16 @@ def motor_pool():
     for z in (.134,1.02,1.927):
         m.block((5.827,1.277,z),(.694,.372,.562),"cargo",.037)
     m.block((-5.897,1.043,.796),(1.159,2.086,2.576),"armor",.062,top="vent")
+    generator(m,5.9,-3.6,0)
+    det = m.detail
+    # Chain hoist on the centre truss, tool boards and bolted truss plates.
+    det.rounded((0,4.0,-1.061),(.3,.3,.25),"hazard",.05)
+    det.tube([(0,3.85,-1.061),(0,2.4,-1.061)],.02,"steel",5)
+    det.lathe((0,2.4,-1.061),(0,2.2,-1.061),[(0,.06),(1,.02)],"steel",8)
+    for s in SIDES:
+        det.rounded((s*5.6,1.6,3.6),(.05,1.2,1.8),"plank",.02)
+        for z in (-3.903,-1.061,1.786,4.615):
+            det.rounded((s*5.156,2.05,z),(.25,.05,.25),"steel",.01)
     for j in range(3):
         m.pipe((-5.889,2.078,.299+j*.472),(-5.889,2.327,.299+j*.472),.176,"alloy",cap="night")
     return m
@@ -327,6 +402,9 @@ def clinic():
                 m.bar((x,.046,z+t*.692),(x,.73,z-t*.65),.047,.056,"alloy")
         m.block((3.23,.86,z+.716),(.691,.149,.38),"cream",.069)
     m.block((-2.969,.441,-2.974),(1.136,.813,.806),"cream",.047,top="aid",front="aid")
+    generator(m,3.4,2.9,90)
+    for z in (-1.72,1.249):
+        m.detail.rounded((3.23,.79,z+.2),(.76,.03,1.4),"aid",.01)
     return m
 
 
@@ -345,6 +423,9 @@ def depot():
         for a in (0,.668):
             drum(m,3.689+a,z)
     flag(m,3.239,3.951,3.411,1.592)
+    generator(m,-2.2,-3.1,0)
+    for z in (-1.126,-2.649):
+        jerrycan(m.detail,(4.6,.23,z),90)
     return m
 
 
@@ -360,6 +441,8 @@ def relay():
     for s in SIDES:
         m.pipe((1.437,6.667,.456),(1.437+s*1.378,.14,2.312),.021,"steel",n=5)
         m.pipe((1.437,5.703,.456),(1.437,5.703,.456+s*.877),.162,"alloy",.542,"cream",16)
+    generator(m,-1.2,-2.0,0)
+    m.detail.tube([(1.437,.9,.0),(.5,.25,-.6),(-.2,.1,-1.6)],.03,"coal",5)
     return m
 
 
@@ -392,6 +475,13 @@ def watchtower():
     m.hull([(6.681,3,3,.063,0,0),(6.769,3,3,.063,0,0),(7.245,.536,2.712,.081,0,0)],
            "roof","armor")
     m.block((0,7.266,0),(.523,.061,2.753),"team")
+    det = m.detail
+    for x in (-1.2,-.4,.4,1.2):
+        det.rounded((x,6.78,0),(.08,.06,3.05),"wood",.015,rotation(0,0,0))
+    det.rounded((1.2,6.4,-1.25),(.28,.2,.25),"coal",.04,top="lamp")
+    det.pipe((-1.1,6.8,1.1),(-1.1,8.1,1.1),.015,"coal",.008,n=5)
+    for s in SIDES:
+        det.rounded((s*.3,2.3,-1.44),(.02,4.6,.05),"steel",.008)
     return m
 
 
@@ -431,6 +521,11 @@ def bunker():
         for s in SIDES:
             m.block((x+s*.32,.78,1.78),(.055,.20,.08),"log")
     m.block((0,.99,1.80),(2.2,.07,.06),"team")
+    det = m.detail
+    det.pipe((1.2,1.1,.6),(1.2,1.85,.6),.07,"alloy",cap="night",n=8)
+    det.lathe((1.2,1.85,.6),(1.2,1.95,.6),[(0,.14),(.7,.14),(1,.02)],"steel",8,smooth=False)
+    for i in range(3):
+        det.rounded((0,.08+i*.13,-1.9-i*.2),(1.0,.08,.26),"plank",.02)
     return m
 
 
@@ -466,56 +561,78 @@ def nest():
         m.block((s*.151,1.264,-.188),(.062,.262,.069),"wood")
         a,b = rim(0),rim(1)
         id_band(m,-s*(a[0]+b[0])/2,1.101,(a[1]+b[1])/2,s*degrees(3.5*.599))
+    det = m.detail
+    det.lathe((0,1.295,1.749),(0,1.295,1.85),[(0,.05),(.2,.058),(1,.058)],"coal",8,smooth=False)
+    det.tube([(0,1.33,1.1),(0,1.42,1.2),(0,1.42,1.5),(0,1.32,1.6)],.012,"coal",5)
+    for i in range(3):
+        det.rounded((.6+i*.12,.17,-.3+i*.05),(.1,.18,.28),"olive",.02,rotation(0,i*12))
+    det.rounded((-.55,.12,-.45),(.3,.12,.2),"crate",.02,rotation(0,25))
     return m
 
 
 def sandbags():
     m = FieldModel("Sandbags")
-    bags(m,(0,-1),(0,1),5,height=.234,length=.679)
+    bags(m,(0,-1),(0,1),5,height=.234,length=.679,ears=m.detail)
     id_band(m,0,1.183,0,90)
     return m
 
 
 def wire():
+    """A concertina coil between screw pickets, one 4 m segment, barbed close up."""
     m = FieldModel("Wire")
-    for z in (-1.787,0,1.787):
+    det = m.detail
+    for z in (-1.8,0,1.8):
         for s in SIDES:
-            m.bar((s*.479,.035,z),(-s*.418,.912,z),.054,.059,"rust")
-            m.block((s*.421,.547,z),(.032,.206,.287),"team",.015)
-    for j in range(2):
-        # One continuous strand instead of a separate capped cylinder per link.
-        strand = []
-        for i in range(169):
-            a = i*pi/7
-            u,v = cos(a+j*pi),sin(a+j*pi)
-            x,y,z = .426*u,.447+.424*v,-1.983+i*3.966/168
-            strand.append([(x+u*r,y+v*r,z+dz) for r,dz in
-                           ((.015,0),(0,.015),(-.015,0),(0,-.015))])
-            if i%5==0 and y>.05:
-                m.block((x,y,z),(.097,.022,.032),"alloy",rot=rotation(0,0,i*25))
-        m.sweep(strand,"steel")
+            # Angle-iron screw picket leaning into the coil, with eyes for the strand.
+            top = (s*.5,1.05,z)
+            m.bar((s*.48,-.05,z),top,.05,.05,"rust")
+            m.bar((s*.48,-.05,z),top,.012,.07,"rust")
+            for y in (.35,.75):
+                det.lathe((s*.49,y,z-.03),(s*.49,y,z+.03),[(0,.03),(1,.03)],"alloy",6)
+            m.block((s*.5,1.0,z),(.03,.12,.1),"team",.01)
+    # The coil: one strand winding along the line, every loop pinched where it is clipped.
+    loops, samples = 24, 12
+    strand = []
+    for i in range(loops*samples+1):
+        a = 2*pi*i/samples
+        k = 1-.06*cos(2*a)
+        along = -1.98+3.96*i/(loops*samples)+.05*sin(a)
+        strand.append((.44*k*cos(a),.46+.44*k*sin(a),along))
+        if i % 3 == 0:
+            q = Vector(strand[-1])
+            for t in (1,-1):
+                det.block(q,(.07,.008,.008),"alloy",rot=rotation(t*45,i*31,t*45))
+    m.tube(strand,.008,"steel",4,smooth=False)
     for s in SIDES:
-        m.block((s*.421,.456,0),(.023,.023,4),"alloy")
+        m.tube([(s*.47,.2,-1.98),(s*.47,.2,1.98)],.006,"steel",4,smooth=False)
+        m.tube([(s*.47,.8,-1.98),(s*.47,.8,1.98)],.006,"steel",4,smooth=False)
     return m
 
 
 def tank_traps():
+    """Two steel hedgehogs per 4 m segment: three angle-iron beams riveted through
+    gusset plates, resting on three feet."""
     m = FieldModel("TankTraps")
+    det = m.detail
+    tilt = rotation(35.26,45,0)
+    length = 1.75
+    axes = [tilt @ Vector(v) for v in ((1,0,0),(0,1,0),(0,0,1))]
+    low = min(min(a.y,-a.y) for a in axes)*length*.5
     for z in (-1,1):
-        for angle in (46,-46):
-            rot = rotation(0,0,angle)
-            for s in SIDES:
-                m.block((0,.9,z+s*.106),(.266,2.307,.041),"alloy",rot=rot)
-                m.block(Vector((0,.9,z+s*.106))+rot @ Vector((0,.893,0)),
-                        (.27,.24,.047),"team",rot=rot)
-            m.block((0,.9,z),(.047,2.307,.211),"rust",rot=rot)
-        for s in SIDES:
-            m.block((0,.9+s*.116,z),(.256,.037,2),"alloy")
-        m.block((0,.9,z),(.052,.211,2),"rust")
-        for s in SIDES:
-            m.block((s*.189,.9,z),(.041,.434,.435),"steel",rot=rotation(45))
-            for y in (.779,1.021):
-                m.pipe((s*.176,y,z),(s*.241,y,z),.043,"alloy",n=6)
+        center = Vector((0,-low+.02,z))
+        for i,a in enumerate(axes):
+            other = axes[(i+1)%3]
+            side = a.cross(other).normalized()
+            for flange in (other,side):
+                q = center+flange*.045
+                m.bar(q-a*length*.5,q+a*length*.5,.012,.1,"alloy" if flange is other else "rust")
+            for t in (-1,1):
+                tip = center+a*length*.5*t
+                det.rounded(tip,(.12,.12,.12),"rust",.02)
+        det.rounded(center,(.26,.26,.26),"steel",.03)
+        for a in axes:
+            studs(det,center-a*.2,center+a*.2,3,.022,"alloy",a.cross(axes[0]).normalized() if a is not axes[0] else axes[1])
+        m.block((0,.86,z),(.07,.07,.07),"team",.01)
     return m
 
 

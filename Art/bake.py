@@ -132,6 +132,20 @@ def portrait(scene, group):
         bpy.ops.render.render(write_still=True)
 
 
+def triangles(group):
+    """Exported triangles per level: what the game draws far out, and what close up adds."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    count = {}
+    for obj in group.objects:
+        if obj.type != "MESH":
+            continue
+        mesh = obj.evaluated_get(depsgraph).to_mesh()
+        level = next((k for k in ("Site", "Frame", "Detail", "LOD1") if obj.name.endswith("_"+k)), "base")
+        count[level] = count.get(level, 0)+sum(len(p.vertices)-2 for p in mesh.polygons)
+        obj.evaluated_get(depsgraph).to_mesh_clear()
+    return f"{group.name}: " + " ".join(f"{k}={v}" for k, v in count.items()) + " triangles"
+
+
 def bake():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -146,7 +160,7 @@ def bake():
                       "Kite","Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Helipad","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"} and "--skip-portraits" not in sys.argv:
             portrait(scene, group)
         group.hide_render = True
-        print(f"{m.name}: {sum(len(p.faces) for p in getattr(m, 'parts', ()))} faces", flush=True)
+        print(triangles(group), flush=True)
     if chosen is not None:
         print(f"Exported {len(groups)} models to {MODELS}; Siltline.blend unchanged.")
         return
