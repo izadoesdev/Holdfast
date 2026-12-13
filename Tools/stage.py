@@ -72,13 +72,37 @@ def heavy(command):
         ("/Contents/MacOS/Siltline" in command and "-batchmode" in command)
 
 
+def started(pids):
+    """Seconds each process has been running, from ps etime ([[dd-]hh:]mm:ss)."""
+    if not pids:
+        return {}
+    rows = subprocess.run(["ps", "-o", "pid=,etime=", "-p", ",".join(pids)],
+                          capture_output=True, text=True, timeout=10).stdout
+    ages = {}
+    for line in rows.splitlines():
+        pid, etime = line.split()
+        days, _, clock = etime.rpartition("-")
+        seconds = 0
+        for part in clock.split(":"):
+            seconds = seconds*60+int(part)
+        ages[pid] = seconds+int(days or 0)*86400
+    return ages
+
+
 def guard():
-    """Hold Unity work at background priority while a Siltline window is in front.
+    """Keep Unity work from starving the game and each other.
+
+    While a Siltline window is in front, every Unity editor and headless player
+    runs at background priority. Otherwise the oldest SLOTS runs (default 3,
+    env SILTLINE_UNITY_SLOTS when the guard starts) run at full speed and later
+    ones wait at background priority, moving up as slots free: a dozen agents
+    importing at once left each compiler a fraction of a core.
 
     Background priority keeps a process on the efficiency cores and throttles its
     disk use. Processes inherit it, so compilers and shader workers a build starts
     later follow their editor; ones already running are moved with it.
     """
+    slots = max(1, int(os.environ.get("SILTLINE_UNITY_SLOTS", "3")))
     guard_dir.mkdir(parents=True, exist_ok=True)
     lock = open(guard_dir/"lock", "w")
     try:
@@ -105,18 +129,30 @@ def guard():
                 time.sleep(5)
                 continue
             demoted &= table.keys()
-            work = tree({pid for pid, (_, command) in table.items() if heavy(command)}, table)
+            heavies = {pid for pid, (_, command) in table.items() if heavy(command)}
+            work = tree(heavies, table)
             game = playing(table)
             if work or games(table):
                 active = time.monotonic()
-            if game and work-demoted:
-                moved = apply("-b", work-demoted)
-                demoted |= moved
-                note(f"Siltline {game} in front: {len(moved)} Unity processes to background priority")
-            elif not game and demoted:
-                back = apply("-B", tree(demoted, table))
-                demoted.clear()
-                note(f"Siltline not in front: {len(back)} Unity processes back to normal priority")
+            # A run is a heavy process with no heavy ancestor (an editor, not its shader workers).
+            def ancestors(pid):
+                while pid in table and table[pid][0] not in ("0", "1", pid):
+                    pid = table[pid][0]
+                    yield pid
+            runs = [pid for pid in heavies if not any(a in heavies for a in ancestors(pid))]
+            try:
+                ages = started(runs)
+            except (OSError, subprocess.SubprocessError, ValueError):
+                ages = {}
+            runs.sort(key=lambda pid: -ages.get(pid, 0))
+            waiting = runs[slots:]
+            held = work if game else tree(waiting, table)
+            moved = apply("-b", held-demoted)
+            back = apply("-B", tree(demoted, table)-held)
+            demoted = (demoted|moved)-back
+            if moved or back:
+                why = f"Siltline {game} in front" if game else f"{len(runs)} Unity runs for {slots} slots"
+                note(f"{why}: {len(moved)} processes to background priority, {len(back)} back to normal")
             time.sleep(2)
     finally:
         if demoted:
