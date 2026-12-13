@@ -164,6 +164,20 @@ namespace Siltline
                 return;
             }
             if (route.Count == 0 || !roads.Around(Position,route[route.Count-1],at,facing,Travel.Wheel,bypass,pedestrian)) return;
+            // Near the bay, a temporary obstruction can send the truck around
+            // the entire valley. Keep the original approach if the extra drive
+            // alone would outlast the driver's wait, even at cruising speed.
+            if (outbound && (Position-LegEnd).sqrMagnitude<45*45)
+            {
+                float remaining=RouteLeft+CruiseSpeed*TurnBackTicks*Skirmish.Step;
+                var from=Position;
+                foreach (var point in bypass)
+                {
+                    remaining-=Vector2.Distance(from,point);
+                    if (remaining<0) return;
+                    from=point;
+                }
+            }
             route.Clear();
             route.AddRange(bypass);
             cursor=0;
@@ -242,6 +256,9 @@ namespace Siltline
             return route.Count > 0;
         }
 
+        const float CruiseSpeed=6.77f;
+        const int TurnBackTicks=600;
+
         public int Tick(Battlefield map)
         {
             if (Wrecked) { Replace(map.Routes); return 0; }
@@ -250,7 +267,7 @@ namespace Siltline
             // anything for half a minute: turn back rather than wait for ever
             // and hold up everyone behind.
             if (outbound && State==Freight.Outbound &&
-                (Driver.Still>=240 && Driver.HeldBy is { Mobile: false } || Driver.Still>=600))
+                (Driver.Still>=240 && Driver.HeldBy is { Mobile: false } || Driver.Still>=TurnBackTicks))
             {
                 outbound=false;
                 State=Freight.Homebound;
@@ -301,10 +318,10 @@ namespace Siltline
             float remaining=Vector2.Distance(Position,to);
             if (remaining>.03f)
             {
-                float maxTurn=Mathf.Lerp(56,28,speed/6.77f)*Skirmish.Step;
+                float maxTurn=Mathf.Lerp(56,28,speed/CruiseSpeed)*Skirmish.Step;
                 Facing=(Quaternion.AngleAxis(Mathf.Clamp(bend,-maxTurn,maxTurn),Vector3.forward)*Facing).normalized;
                 float turnLimit=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(7,40,Mathf.Abs(bend)));
-                float target=Mathf.Min(6.77f*Throttle*turnLimit,Routes.RoadSpeed(route,cursor,Position,6.77f,2.6f,2.2f));
+                float target=Mathf.Min(CruiseSpeed*Throttle*turnLimit,Routes.RoadSpeed(route,cursor,Position,CruiseSpeed,2.6f,2.2f));
                 speed=Mathf.MoveTowards(speed,target,(speed<target?2.15f:Throttle<.6f?9:3.2f)*Skirmish.Step);
                 if (Mathf.Abs(bend)>=40 || Throttle<=0) speed=0;
                 var next=Vector2.MoveTowards(Position,to,Skirmish.Step*speed);
