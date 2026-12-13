@@ -7,9 +7,58 @@ namespace Siltline
 {
     public sealed partial class PlayerCheck
     {
+        // Exercise replacements on both live LODs, restoring the original
+        // recruit before the first replay frame. Never ask for renderer.material
+        // in a sharing check: that accessor would create the very copy we test for.
+        static void Wardrobe(Person actor,Transform body)
+        {
+            var skins=body.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            var uniform=Resources.Load<Material>("Field/Materials/Uniform");
+            var meshes=skins.Select(s=>s.sharedMesh).ToArray();
+            Require(uniform && skins.Length==2 && meshes[0]!=meshes[1] &&
+                skins.All(s=>s.sharedMaterials.Length==1 && s.sharedMaterial==uniform)
+                ? null : $"{body.name}: expected two LODs sharing the uniform");
+            int[] Channels(Mesh mesh,string name,int variants) => Enumerable.Range(1,variants-1)
+                .Select(n=>FieldView.Individual.Shape(mesh,name+n)).ToArray();
+            var channels=meshes.Select(m=>(face:Channels(m,"Face",12), dress:Channels(m,"Dress",6),
+                pack:Channels(m,"Pack",6))).ToArray();
+            bool Matches(SkinnedMeshRenderer skin,int[] indices,int selected)
+            {
+                for (int i=0;i<indices.Length;i++)
+                    if (indices[i]<0 || skin.GetBlendShapeWeight(indices[i])!=(selected==i+1 ? 100 : 0)) return false;
+                return true;
+            }
+            var recruit=new FieldView.Individual(actor.Key);
+            var last=recruit;
+            var seen=new bool[12,6,6];
+            int count=0;
+            for (int key=0;key<2048 && count<seen.Length;key++)
+            {
+                var next=new FieldView.Individual(key);
+                if (seen[next.Face,next.Dress,next.Pack]) continue;
+                seen[next.Face,next.Dress,next.Pack]=true;
+                count++;
+                for (int i=0;i<skins.Length;i++)
+                {
+                    var skin=skins[i];
+                    next.Wear(skin,last);
+                    Require(skin.sharedMesh==meshes[i] && skin.sharedMaterial==uniform && !skin.HasPropertyBlock()
+                        ? null : $"{body.name}: unshared outfit at key {key}");
+                    var c=channels[i];
+                    Require(Matches(skin,c.face,next.Face) && Matches(skin,c.dress,next.Dress) && Matches(skin,c.pack,next.Pack)
+                        ? null : $"{skin.name}: incorrect outfit weights at key {key}");
+                }
+                last=next;
+            }
+            foreach (var skin in skins) recruit.Wear(skin,last);
+            Require(count==seen.Length ? null : $"{body.name}: only {count} outfits exercised");
+            Debug.Log($"WARDROBE {actor.Team.Role}: {count} combinations, meshes {meshes[0].GetEntityId()}/{meshes[1].GetEntityId()}, uniform {uniform.GetEntityId()}");
+        }
+
         static IEnumerator UnitCheck(FieldGame field,Camera lens,RenderTexture target,Person[] actors,
             Transform[] bodies,System.Action<int> display)
         {
+            for (int i=0;i<actors.Length;i++) Wardrobe(actors[i],bodies[i]);
             var label="Units"+string.Join("",actors.Select(p=>p.Team.Role.ToString()));
             using var film=DetailFilm.Open(lens,target,label);
             var joints=bodies.Select(body=>{
@@ -111,19 +160,78 @@ namespace Siltline
             }
         }
 
-        static IEnumerator Casualties(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        // A straight approach to Alder and the climb east of the orchard.
+        // Compare identical squads after delivery, not after the click: the
+        // two courses have very different radio delays. Keep every obstacle.
+        static readonly Vector2 Ascent=new Vector2(166.5f,257.5f);
+
+        static void TerrainPace(Vale layout)
+        {
+            foreach (bool road in new[]{true,false})
+            {
+                string course=road ? "road" : "climb";
+                Vector2 start=road ? new Vector2(6.5f,94.5f) : Ascent;
+                float Travel(bool run)
+                {
+                    var game=new Skirmish(layout);
+                    var team=game.StageCheck(1,Role.Line,start);
+                    var group=game.Groups[team.Id];
+                    game.Tick();
+                    Require(game.Move(group,start+34*Vector2.right,run) ? null : $"{course}: refused order");
+                    for (int i=0;i<100 && team.LastOrder!=group.Issued;i++) game.Tick();
+                    Require(team.LastOrder==group.Issued ? null : $"{course}: order never arrived");
+                    var from=team.People.Select(p=>p.Position).ToArray();
+                    float onRoad=0,path=0;
+                    bool running=false;
+                    for (int tick=0;tick<120;tick++)
+                    {
+                        game.Tick();
+                        foreach (var p in team.People)
+                        {
+                            float step=Vector2.Distance(p.Position,p.Previous);
+                            path+=step;
+                            if (game.Map.OnRoad(p.Position)) onRoad+=step;
+                            running|=p.Running;
+                        }
+                    }
+                    // A detour cannot inflate progress. Check the ground each
+                    // squad actually crossed, not just the requested endpoints.
+                    float distance=0,rise=0;
+                    foreach (var p in team.People)
+                    {
+                        distance+=p.Position.x-from[p.Slot].x;
+                        rise+=game.Map.Elevation(p.Position)-game.Map.Elevation(from[p.Slot]);
+                    }
+                    distance/=from.Length;
+                    rise/=from.Length;
+                    float coverage=onRoad/Mathf.Max(.01f,path);
+                    string result=$"{course} {group.Task}: mean advance {distance:F2} m in 6 s, rise {rise:F2} m, road {coverage:P0}";
+                    Debug.Log("TERRAIN "+result);
+                    Require(running==run && distance>10 && (road ? coverage>.6f : coverage<.2f && rise>2)
+                        ? null : "Invalid terrain trial: "+result);
+                    return distance;
+                }
+                float walk=Travel(false), fast=Travel(true);
+                Require(fast>1.25f*walk ? null : $"{course}: run {fast:F2} m vs walk {walk:F2} m");
+            }
+        }
+
+        static IEnumerator Casualties(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool hillside=false)
         {
             var game=field.Game;
-            var axis=field.Rig.Right.normalized;
-            var center=OpenField(game,axis);
-            field.Rig.Inspect(center,true);
-            for (int i=0;i<90;i++) yield return null;
-            field.enabled=false;
-            hud.canvas.enabled=false;
-            field.Rig.Inset=0;
+            var axis=hillside ? Vector2.right : field.Rig.Right.normalized;
+            var center=hillside ? Ascent+axis*12 : OpenField(game,axis);
+            if (field.enabled)
+            {
+                field.Rig.Inspect(center,true);
+                for (int i=0;i<90;i++) yield return null;
+                field.enabled=false;
+                hud.canvas.enabled=false;
+                field.Rig.Inset=0;
+            }
             Require(field.Rig.Span<8 ? null : "Casualty camera did not reach inspection zoom");
 
-            var team=game.StageCheck(1,Role.Line,center);
+            var team=game.StageCheck(1,Role.Line,center,hillside ? "Hill" : null);
             for (int i=0;i<team.People.Length;i++)
             {
                 var p=team.People[i];
@@ -167,7 +275,7 @@ namespace Siltline
                     actor.InjuryTick=hit || health==Condition.Dead ? game.Ticks+1 : -1;
                     actor.HeadImpact=head;
                     actor.ImpactDirection=!hit ? Vector2.zero : head ? -axis : axis;
-                    float peak=0,highest=0;
+                    float peak=0,highest=0,clearance=float.PositiveInfinity;
                     int intermediate=0;
                     StillPose settled=null;
                     for (int frame=0;frame<150;frame++)
@@ -181,6 +289,7 @@ namespace Siltline
                             var screen=lens.WorldToViewportPoint(point);
                             Require(body.gameObject.activeInHierarchy && screen.z>0 && screen.x>0 && screen.x<1 && screen.y>0 && screen.y<1
                                 ? null : $"{name} {frame}: {joints[j].name} out of view");
+                            if (hillside) clearance=Mathf.Min(clearance,Height(point));
                             peak=Mathf.Max(peak,Vector3.Distance(previous[j],point));
                             previous[j]=point;
                         }
@@ -205,6 +314,11 @@ namespace Siltline
                     }
                     float end=Height(previous[0]);
                     Debug.Log($"CASUALTY {name}: head {end:F3}, highest {highest:F3}, intermediate {intermediate}, peak step {peak:F3}, settled drift {settled.Drift:F4}");
+                    if (hillside)
+                    {
+                        Debug.Log($"TERRAIN {name}: minimum joint clearance {clearance:F3} m");
+                        Require(clearance>=0 ? null : $"{name}: buried joint at {clearance:F3} m");
+                    }
                     Require(peak<.38f ? null : $"{name}: abrupt joint step {peak:F3} m");
                     Require(!low || previous.All(p=>Height(p)>-.18f && Height(p)<.65f)
                         ? null : $"{name}: joints not near ground");
@@ -238,11 +352,13 @@ namespace Siltline
 
         // Drive the normal view with controlled 20 Hz movement samples. Leave
         // Unity's animation, late foot fitting and gameplay camera rendering live.
-        static IEnumerator Poses(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        static IEnumerator Poses(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool trench=false)
         {
             var game=field.Game;
-            var axis=field.Rig.Right;
+            var axis=trench ? Vector2.right : field.Rig.Right;
             var center=OpenField(game,axis);
+            if (trench)
+                for (int i=-5;i<5;i++) game.Map.Excavate(center+axis*i,center+axis*(i+1));
             field.Rig.Inspect(center,true);
             for (int i=0;i<90;i++) yield return null;
             field.enabled=false;
@@ -284,6 +400,14 @@ namespace Siltline
             float upright=previous[0].y, low=0, peak=0, stride=0, alignment=0;
             int lowering=0,rising=0,worst=0;
             string joint=null;
+            var animation=body.GetComponentInChildren<Animation>();
+            var gait=animation[trench ? "CrouchWalk" : "Walk"];
+            var rise=animation["Rise"];
+            var anchor=new Vector2[2];
+            var planted=new int[2];
+            int steps=0,turnSteps=0,slipFrame=0;
+            float slip=0,wall=float.PositiveInfinity;
+            bool pushOff=false;
             using var film=DetailFilm.Open(lens,target,"Pose");
             for (int frame=0;frame<300;frame++)
             {
@@ -319,7 +443,34 @@ namespace Siltline
                     float step=(relative-previous[i]).magnitude;
                     if (step>peak) { peak=step; worst=frame; joint=joints[i].name; }
                     previous[i]=relative;
+                    if (trench)
+                    {
+                        // Inner wall in Trenchworks.Wall: 60 cm from the
+                        // centreline at the floor, flaring to 111 cm at the lip.
+                        float floor=game.Map.Elevation(new Vector2(point.x,center.y));
+                        float halfWidth=Mathf.Lerp(.6f,1.11f,(point.y-floor)/1.2f);
+                        wall=Mathf.Min(wall,halfWidth-Mathf.Abs(point.z-center.y));
+                        Require(point.y>=floor ? null : $"Pose {frame}: {joints[i].name} below trench floor");
+                    }
                 }
+                // Art/rig.py step: after heel strike and before toe-off, the
+                // whole sole is flat. Measure drift from first contact in world
+                // space, not frame-to-frame jitter or motion relative to hips.
+                for (int foot=0;foot<2;foot++)
+                {
+                    float stance=Mathf.Repeat(gait.normalizedTime+.5f*foot,1)/(trench ? .61f : .58f);
+                    if (!moving || !gait.enabled || gait.weight<.95f || stance<.23f || stance>.61f)
+                    {
+                        planted[foot]=0;
+                        continue;
+                    }
+                    var at=joints[3+foot].position.Ground();
+                    if (++planted[foot]==1) anchor[foot]=at;
+                    if (planted[foot]==4) { steps++; if (action) turnSteps++; }
+                    float drift=Vector2.Distance(at,anchor[foot]);
+                    if (drift>slip) { slip=drift; slipFrame=frame; }
+                }
+                if (frame>=240 && rise.enabled && rise.weight>.5f) pushOff=true;
                 float height=previous[0].y;
                 if (frame>=60 && frame<90)
                     stride=Mathf.Max(stride,Mathf.Abs(Vector2.Dot((previous[3]-previous[4]).Ground(),axis)));
@@ -354,6 +505,14 @@ namespace Siltline
             Require(upright>1 && low<.65f && Mathf.Abs(previous[0].y-upright)<.22f ? null : "Pose endpoints incorrect");
             Require(stride>.15f && alignment>.03f ? null : "Missing stride or action facing opposite travel");
             Require(lowering>=3 && rising>=3 && peak<.38f ? null : $"Abrupt pose transition: {joint} at {worst}");
+            Debug.Log($"POSES planted {steps} steps ({turnSteps} reversing), peak slide {slip:F3} m at frame {slipFrame}, push-off {pushOff}");
+            Require(steps>=3 && turnSteps>0 && pushOff ? null : "Missing push-off or foot contacts");
+            Require(slip<.08f ? null : $"Planted foot slid {slip:F3} m by frame {slipFrame}");
+            if (trench)
+            {
+                Debug.Log($"TERRAIN minimum wall clearance {wall:F3} m");
+                Require(game.Map.CutWeight(body.position.Ground())>1.5f && wall>.1f ? null : "Outside trench or too close to wall");
+            }
         }
     }
 }

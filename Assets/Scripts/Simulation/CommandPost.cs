@@ -302,7 +302,8 @@ namespace Siltline
         public void Share(Person observer, Sighting sighting, bool supported)
         {
             var s = observer.Team;
-            int localDelay = 4 + Mathf.RoundToInt(observer.Fatigue*10) + (2-s.Radio)*4;
+            bool spotter = observer.Spotter;
+            int localDelay = spotter ? 1 : 4 + Mathf.RoundToInt(observer.Fatigue*10) + (2-s.Radio)*4;
             messages.Add(new Message(now + localDelay, () =>
             {
                 foreach (var p in s.People)
@@ -311,7 +312,9 @@ namespace Siltline
                     if (s.Radio > 0 || (p.Position-observer.Position).sqrMagnitude < 20*20)
                         p.Hear(sighting);
                 }
-                if (!s.Isolated && (s.Leader == observer ||
+                if (spotter && !s.Isolated)
+                    messages.Add(new Message(now + Mathf.Max(2,Delay(s,camp,true)/2),() => desk.Receive(sighting,now)));
+                else if (!s.Isolated && (s.Leader == observer ||
                     (s.Leader.Heard?.Key == sighting.Key && s.Leader.Heard?.At == sighting.At)))
                     Send(s,supported,() => desk.Receive(sighting,now));
             }));

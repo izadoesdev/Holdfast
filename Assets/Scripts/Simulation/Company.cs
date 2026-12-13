@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Siltline
 {
     public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Kite, Kestrel, Hauler, Ambulance, Workshop, AntiArmor, AirGuard, Tank, IFV, AFV, Sniper, Specialist }
-    public enum Works { Trench, ForwardBase, Clinic, Fortify, Barracks, MotorPool, Helipad, Watchtower, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Lookout, FieldSchool }
+    public enum Works { Trench, ForwardBase, Clinic, Fortify, Barracks, MotorPool, Helipad, Watchtower, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Lookout, FieldSchool, Outpost }
     public enum Condition { Fit, Injured, Exhausted, Unable, Dead }
     public enum Stance { Stand, Crouch, Prone }
     public enum Duty { Waiting, Moving, SeekingShelter, Resting, Assisting, Working, Returning, Recovering, Carrying, Evacuated, Holding }
@@ -88,7 +88,7 @@ namespace Siltline
         public int ConversionCost => (Cost+1)/2;
         public string Service => Type==Works.Clinic ? "Medbay" : Name;
         internal readonly string ConversionLabel;
-        public bool Garrison => Type == Works.Watchtower || Type == Works.Bunker || Type == Works.MGNest;
+        public bool Garrison => Type == Works.Watchtower || Type == Works.Bunker || Type == Works.MGNest || Type == Works.Outpost;
 
         Blueprint(Works type, string name, string model, string description, bool defence,
                   int cost, int staff, float work, float width, float depth, bool line = false, int slots = 0)
@@ -175,6 +175,8 @@ namespace Siltline
                 false,105,2,112,10,6,slots:1),
             new Blueprint(Works.FieldSchool,"Field school","FieldSchool","Trains specialists for rapid field construction. Adds one unit slot.",
                 false,115,2,124,16,7,slots:1),
+            new Blueprint(Works.Outpost,"Outpost","Bunker","A supplied post. Right-click it with a unit selected to post gunners, soldiers, runners and observers.",
+                true,60,0,90,5,4),
         };
     }
 
@@ -477,5 +479,24 @@ namespace Siltline
         internal bool Reporting;
         public float Capture;
         public Blueprint Plan => Blueprint.Of(Type);
+        // Supply network: how urgently trucks serve this site's road from its
+        // parent, the stock it aims to hold, and the parent it draws from.
+        public Urgency Priority;
+        public int Target = -1;
+        public Site Parent { get; internal set; }
+        public int Stock => Ammo;
+        public int Goal => Target>=0 ? Target : Type switch
+        {
+            Works.ForwardBase => 720, Works.Depot => 480, Works.Outpost => 240, _ => 0
+        };
+        public bool Node => Type is Works.ForwardBase or Works.Depot or Works.Outpost;
+        // What this side's command post last heard of the stock here, and when.
+        public int Reported { get; internal set; } = -1;
+        public int ReportedAt { get; internal set; } = -1;
+        // Outposts: radio cut until this tick (jammed or the mast hit).
+        internal int JamUntil;
+        internal int NextReport;
     }
+
+    public enum Urgency { Normal, High, Paused }
 }

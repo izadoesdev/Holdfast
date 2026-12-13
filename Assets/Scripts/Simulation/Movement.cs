@@ -511,6 +511,25 @@ namespace Siltline
                 if (driver.Pace<.05f && driver.HeldBy==null) driver.HeldBy=b;
             }
             if (obstacle!=null) driver.AvoidBody(Map.Routes,obstacle.Position,Ticks);
+            // No way round someone down in the road: after twenty seconds the
+            // crew carry them clear and drive on, rather than wait for ever
+            // with everything behind them.
+            if (obstacle!=null && !obstacle.Mobile && driver.Still>=400 && obstacle.Helper==null && !obstacle.Inside)
+                ClearRoad(obstacle,at,target);
+        }
+
+        void ClearRoad(Person body,Vector2 at,Vector2 target)
+        {
+            var across=Vector2.Perpendicular((target-at).sqrMagnitude>.01f ? (target-at).normalized : Vector2.right);
+            for (float reach=2.5f;reach<=7;reach+=.75f)
+                for (int side=-1;side<=1;side+=2)
+                {
+                    var spot=body.Position+across*(side*reach);
+                    if (!Map.Routes.Free(spot,Travel.Foot) || Battlefield.DistanceToLine(spot,at,target)<4.6f ||
+                        !Map.Routes.OpenSegment(body.Position,spot,Travel.Foot)) continue;
+                    body.Position=body.Previous=spot;
+                    return;
+                }
         }
     }
 

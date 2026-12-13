@@ -79,6 +79,7 @@ namespace Siltline
             Eye=p.Aperture;
             Radius=p.Sight;
             if (window!=null) Radius+=8+4*window.Fortification+2.4f*(window.Floor+p.Lift);
+            if (p.Spotter) Radius+=22;
         }
 
         // Someone down below a sill keeps track of the enemy they were engaging but
@@ -145,7 +146,7 @@ namespace Siltline
             Role.AntiArmor or Role.AirGuard => 75,
             // Medics and engineers carry rifles to defend themselves close in.
             Role.Medic or Role.Engineer => 40, _ => 0
-        };
+        }+(Gunner ? 14 : 0);
         public bool CanShoot => Mobile && Target!=null && patient==null && Duty!=Duty.Working &&
             (!Inside || Duty==Duty.Holding) && Helper==null;
 
@@ -521,7 +522,7 @@ namespace Siltline
         void Shoot(Person p,Person enemy,float distance)
         {
             bool heavy=Profile.Armored(p.Team.Role);
-            bool guard=p.Team.Role==Role.Guard;
+            bool guard=p.Team.Role==Role.Guard || p.Gunner;
             bool sniper=p.Team.Role==Role.Sniper;
             bool scout=sniper || p.Team.Role==Role.Scout;
             // Machine gunners fire long bursts close in and short ones at range.

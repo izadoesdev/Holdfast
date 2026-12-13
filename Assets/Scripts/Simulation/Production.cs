@@ -191,7 +191,7 @@ namespace Siltline
                 {
                     foreach (var depot in f.Sites)
                     {
-                        if (depot.Lost || depot.Type is not (Works.ForwardBase or Works.Depot) || depot.Ammo<=0 ||
+                        if (depot.Lost || depot.Type is not (Works.ForwardBase or Works.Depot or Works.Outpost) || depot.Ammo<=0 ||
                             (depot.Position-s.Position).sqrMagnitude>400) continue;
                         Transfer(ref depot.Ammo,ref s.Reserve,s.Capacity,freight?36:18);
                         if (freight) s.BeginTransfer(Ticks);

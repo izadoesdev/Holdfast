@@ -14,7 +14,7 @@ namespace Siltline
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival,
-        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh
+        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -146,6 +146,10 @@ namespace Siltline
             QualitySettings.vSyncCount = 1;
 #endif
             Prefs = new Preferences();
+            // The incremental collector works in 3 ms slices whenever allocation
+            // calls for one, landing inside whatever tick allocated: over the 2 ms
+            // tick budget on its own. Short slices, as the editor checks assume.
+            UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds=200_000;
             // Plain lines in Player.log: the slow-frame notes below are read by people.
             Application.SetStackTraceLogType(LogType.Log,StackTraceLogType.None);
             Debug.Log($"Siltline started: vsync={QualitySettings.vSyncCount}, cap={Application.targetFrameRate}");
@@ -1070,6 +1074,15 @@ namespace Siltline
                     Rig.Frame(Game.BasePosition(id));
                     break;
                 case Action.CycleBase: Game.CycleBase(); break;
+                case Action.Man:
+                    if (id>=0 && id<Game.Structures.Count)
+                        Result(Game.Man(Game.Structures[id]),"Crew ordered to "+Game.Structures[id].Name);
+                    break;
+                case Action.Route:
+                    Game.CyclePriority(id);
+                    if (id>0 && id<Game.Sites.Count)
+                        Notify($"Supply road to {Game.Sites[id].Name}: {Game.Sites[id].Priority.ToString().ToLowerInvariant()}");
+                    break;
                 case Action.Structure:
                     var held = Game.Structures[id];
                     if (!SelectGarrison(held,false))

@@ -633,16 +633,24 @@ namespace Siltline
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+(site.Host?.Height??4.23f)),out var p))
                 {
                     string status=site.Lost?"Lost":site.Capture>0?Phrase("{0}% overrun",Mathf.Clamp(Mathf.RoundToInt(site.Capture*100),0,100)):null;
-                    if (status==null && type==Works.Depot) status=Phrase("{0} ammo",site.Ammo);
-                    Marker(p,site.Name,status,Glyph(type),site.Lost||site.Capture>0?accent:type==Works.Clinic?calm:ice,
-                        type==Works.ForwardBase&&!site.Lost?Action.Base:Action.Block,i,bounds,SiteKey|i,alpha:alpha);
+                    // Stock as headquarters last heard it, and the road's priority.
+                    bool node=site.Node && i>0;
+                    if (status==null && node)
+                        status=Join(Pair(Mathf.Max(0,site.Reported),site.Goal)," stores",
+                            site.Priority==Urgency.Paused?" / paused":site.Priority==Urgency.High?" / high":null,
+                            Game.RadioCut(site)?" / radio cut":null);
+                    var tint=site.Lost||site.Capture>0?accent:type==Works.Clinic?calm:
+                        node && site.Priority==Urgency.Paused?quiet:node && site.Reported*4<site.Goal?amber:ice;
+                    Marker(p,site.Name,status,Glyph(type),tint,
+                        type==Works.ForwardBase&&!site.Lost?Action.Base:node&&!site.Lost?Action.Route:Action.Block,i,bounds,SiteKey|i,alpha:alpha);
                 }
                 if (site.Run==null || site.Lost || !Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car)) continue;
                 if (near>.01f)
                 {
-                    if (!supplyNames.TryGetValue(site.Name,out var destination))
-                        Store(supplyNames,site.Name,destination="To "+site.Name);
-                    Marker(car,"Supply",site.Run.State switch
+                    var bound=site.Run.Destination?.Name ?? site.Name;
+                    if (!supplyNames.TryGetValue(bound,out var destination))
+                        Store(supplyNames,bound,destination="To "+bound);
+                    Marker(car,"Supply",site.Run.Idle ? site.Run.Reason : site.Run.State switch
                     {
                         Freight.Outbound => destination,
                         Freight.Wrecked => site.Run.ReplacementRemaining>0
@@ -673,10 +681,13 @@ namespace Siltline
                 {
                     if (b.Collapsed) continue;
                     bool focus=play.OpenRoofs.Contains(b.Id) || play.HoveredStructure==b;
-                    if (!focus && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
+                    // A work of ours that isn't working says why on its label.
+                    var crew=b.BuiltBy>0 ? Game.CrewStatus(b) : null;
+                    if (!focus && crew==null && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
                     if (!Roof(b,out var top)) continue;
                     var known=Known(b);
-                    Marker(top,b.Name,StructureStatus(b,known),30,known.side>0?unitBlue:known.side<0?accent:quiet,Action.Structure,b.Id,bounds,
+                    Marker(top,b.Service?.Name ?? b.Name,crew ?? StructureStatus(b,known),30,crew!=null?amber:known.side>0?unitBlue:known.side<0?accent:quiet,
+                        crew!=null && crew.StartsWith("Unmanned")?Action.Man:Action.Structure,b.Id,bounds,
                         StructureKey|b.Id,alpha:near);
                 }
             foreach(var job in Game.WorksInProgress)

@@ -41,7 +41,29 @@ namespace Siltline
         }
         internal float Throttle = 1;
         public readonly List<Vector2> Road = new List<Vector2>();
-        readonly Vector2 home, baseCenter;
+        Vector2 home, baseCenter;
+        // The network's current job: where the cargo comes from and goes to.
+        // Null for a run built on its own (checks and fixtures).
+        public Site Source { get; internal set; }
+        public Site Destination { get; internal set; }
+        // Parked at a pad with no job, and why: shown on the truck's label.
+        public bool Idle { get; internal set; }
+        public string Reason { get; internal set; }
+        public Vector2 Home => home;
+        // The pad at the main yard this truck was first given.
+        internal readonly Vector2 Base;
+        internal bool Decided;
+        internal int WaitKind=-1;
+        // Turned back from a road it could not get along; the dispatcher keeps
+        // it off that road for a while.
+        internal bool TurnedBack;
+        // The network spreads route planning: at most one truck a tick, and
+        // not on the tick the ground changed. Trucks on their own always may.
+        internal bool MayPlan = true, Planned;
+        internal int Seen = -1;
+        internal Site Avoid;
+        internal int AvoidUntil;
+        internal Site WaitAbout;
         readonly List<Vector2> route = new List<Vector2>();
         bool outbound = true, deliveredSinceLoss;
         int cursor, revision = -1;
@@ -52,7 +74,14 @@ namespace Siltline
             Driver=new RoadUser(null,this);
             home = map.Routes.LoadingPad(yard + new Vector2(3*Mathf.Sign(site.x-yard.x+.001f),-12));
             baseCenter=site;
-            Position = Previous = home;
+            Position = Previous = Base = home;
+        }
+
+        // A truck that belongs to no map: for warming up the network's code only.
+        internal SupplyRun(Vector2 pad)
+        {
+            Driver=new RoadUser(null,this);
+            Position=Previous=Base=home=baseCenter=pad;
         }
 
         internal void Lose(int tick)
@@ -87,6 +116,25 @@ namespace Siltline
             wait=3;
             Throttle=1;
         }
+
+        // Give a parked truck a new job. If the pickup is another pad it drives
+        // there empty first, then loads.
+        internal void Retarget(Vector2 pad,Vector2 site)
+        {
+            baseCenter=site;
+            Idle=false;
+            if ((pad-home).sqrMagnitude<.01f) return;
+            home=pad;
+            if (State!=Freight.Loading || Wrecked) return;
+            outbound=false;
+            State=Freight.Homebound;
+            wait=0;
+            revision=-1;
+        }
+
+        // Parked to load at its pad, or short of it where the yard's approach is
+        // held (PassVehicle parks it within 45 m).
+        internal bool AtHome => State==Freight.Loading && (Position-home).sqrMagnitude<45*45;
 
         internal void PullOver(Vector2 turn,Vector2 shoulder)
         {
@@ -143,11 +191,14 @@ namespace Siltline
             // Each viable bay costs a full wheel search and corner fit.
             // Try one improvement, never cap attempts to find a first route.
             int alternatives=1;
+            // A bay where another vehicle stands is taken: use one only when
+            // every bay is.
+            for (int pass=0;pass<2 && best==float.PositiveInfinity;pass++)
             for (int i=0;i<12;i++)
             {
                 float angle=(i%2==0?1:-1)*((i+1)/2)*Mathf.PI/6;
                 var bay=baseCenter+(axis*Mathf.Cos(angle)+side*Mathf.Sin(angle))*radius;
-                if (!roads.Free(bay,Travel.Wheel)) continue;
+                if (!roads.Free(bay,Travel.Wheel) || pass==0 && Taken(roads,bay)) continue;
                 bool optional=best<float.PositiveInfinity;
                 if (optional && (!roads.Spare || alternatives--==0)) break;
                 var path=optional ? bypass : route;
@@ -171,6 +222,13 @@ namespace Siltline
             return best<float.PositiveInfinity;
         }
 
+        bool Taken(Routes roads,Vector2 bay)
+        {
+            foreach (var user in roads.Traffic)
+                if (user!=Driver && !user.Moving && (user.At-bay).sqrMagnitude<7*7) return true;
+            return false;
+        }
+
         // A barrier elsewhere bumps the map revision; keep driving if this road is untouched.
         bool StillOpen(Routes roads)
         {
@@ -187,8 +245,21 @@ namespace Siltline
         {
             if (Wrecked) { Replace(map.Routes); return 0; }
             Previous = Position;
+            // Held still by someone down in the road with no way round, or by
+            // anything for half a minute: turn back rather than wait for ever
+            // and hold up everyone behind.
+            if (outbound && State==Freight.Outbound &&
+                (Driver.Still>=240 && Driver.HeldBy is { Mobile: false } || Driver.Still>=600))
+            {
+                outbound=false;
+                State=Freight.Homebound;
+                TurnedBack=true;
+                revision=-1;
+                speed=0;
+            }
             int roadRevision=map.Routes.RevisionOf(Travel.Wheel);
             if (State == Freight.Blocked && revision == roadRevision) return 0;
+            if (Idle && State==Freight.Loading) return 0;
             if (wait > 0)
             {
                 wait -= Skirmish.Step;
@@ -206,6 +277,8 @@ namespace Siltline
                 revision = roadRevision;
             if (revision != roadRevision)
             {
+                if (!MayPlan) return 0;
+                Planned = true;
                 revision = roadRevision;
                 cursor = 0;
                 if (!Plan(map.Routes))

@@ -360,9 +360,20 @@ namespace Siltline
             if (plan.Garrison)
             {
                 Map.BlockRect(w.Start,w.Yaw,plan.Width-.5f,plan.Depth-.5f,w.Type == Works.Watchtower ? 7 : 1.3f);
-                Map.Structures.Add(new Structure(Map.Structures.Count,plan.Model,plan.Name+" "+Grid(w.Start),
-                    w.Start,w.Yaw,plan.Radius,Map.Routes,w.Side > 0 ? Map.Yard : Map.Opposite) { BuiltBy=f.Side });
+                var held=new Structure(Map.Structures.Count,plan.Model,plan.Name+" "+Grid(w.Start),
+                    w.Start,w.Yaw,plan.Radius,Map.Routes,w.Side > 0 ? Map.Yard : Map.Opposite) { BuiltBy=f.Side };
+                Map.Structures.Add(held);
                 StepOff(w);
+                if (w.Type!=Works.Outpost) return;
+                int posts=0;
+                foreach (var other in f.Sites) if (other.Type==Works.Outpost) ++posts;
+                // Headquarters knows a new outpost starts empty.
+                var post=new Site { Type=Works.Outpost, Side=w.Side, Position=w.Start, Yaw=w.Yaw, Host=held,
+                    Name="Outpost "+(posts+1), Reported=0, ReportedAt=Ticks };
+                held.Service=post;
+                f.Sites.Add(post);
+                Link(f);
+                Desk(f.Side).LogAt(Ticks,post.Name+" ready / post units to it");
                 return;
             }
             if (!w.Conversion)
@@ -381,7 +392,9 @@ namespace Siltline
                 w.Building.Service=site;
             }
             if (w.Type==Works.Depot) site.Run=new SupplyRun(Map,site.Position,f.Yard);
+            if (site.Node) { site.Reported=0; site.ReportedAt=Ticks; }
             f.Sites.Add(site);
+            Link(f);
             if (w.Type == Works.ForwardBase) Establish(f,site);
             else Desk(f.Side).LogAt(Ticks,site.Name+" ready");
         }
@@ -422,6 +435,9 @@ namespace Siltline
         void DamageFreight(Vector2 at)
         {
             foreach (var f in sides)
+                foreach (var post in f.Sites)
+                    if (post.Type==Works.Outpost && !post.Lost && DistanceSquared(at,post.Position)<10*10) Jam(post,45);
+            foreach (var f in sides)
             foreach (var site in f.Sites)
             {
                 var run=site.Run;
@@ -444,30 +460,7 @@ namespace Siltline
                 f.Sites[0].Ammo=Mathf.Min(2400,f.Sites[0].Ammo+360);
                 desk.LogAt(Ticks,$"{f.Sites[0].Name}  +90 supplies  +12 personnel  /  ammo stocked");
             }
-            foreach (var site in f.Sites)
-            {
-                if (site.Run==null || site.Lost || f.Sites[0].Lost || site.Run.DamageTick==Ticks) continue;
-                var old=site.Run.State;
-                if (old==Freight.Loading && site.Run.Cargo==0)
-                {
-                    site.Run.Cargo=Mathf.Min(120,Mathf.Min(f.Sites[0].Ammo,720-site.Ammo));
-                    f.Sites[0].Ammo-=site.Run.Cargo;
-                }
-                int shipment=site.Run.Tick(Map);
-                if (old==Freight.Wrecked && !site.Run.Wrecked)
-                    desk.LogAt(Ticks,site.Name+" / replacement truck loading");
-                if (shipment>0)
-                {
-                    if (site.Type==Works.Depot) shipment=0;
-                    f.Supplies+=shipment;
-                    int cargo=site.Run.Cargo;
-                    site.Run.Cargo=0;
-                    site.Ammo+=cargo;
-                    if (shipment>0 || cargo>0) desk.LogAt(Ticks,site.Name+(shipment>0?$"  +{shipment} supplies":"")+$"  +{cargo} ammo");
-                }
-                if (site.Run.State==Freight.Blocked && old!=Freight.Blocked)
-                    desk.LogAt(Ticks,site.Name+" road interrupted",true);
-            }
+            SupplyTrucks(f);
             Produce(f);
             if (Ticks%10==0)
             {
