@@ -1208,13 +1208,21 @@ namespace Siltline.Editor
             var alder=game.Company.Yard;
             int units=0;
             float nearest=float.MaxValue;
-            for (int t=0;t<20*720 && game.Winner==0;t++)
+            // Twelve minutes on the 320 m district: its three checkpoints and the
+            // walk to the FOB stretch with the map, and so does the time allowed.
+            int ticks=20*720*Battlefield.Width/320;
+            int reached=-1;
+            for (int t=0;t<ticks && game.Winner==0;t++)
             {
                 game.Tick();
                 if (t%20!=0) continue;
                 units=Mathf.Max(units,game.ResidentDesk.Units.Count);
                 foreach (var g in game.ResidentDesk.Units)
-                    if (g.Role==Role.Line && g.Ready) nearest=Mathf.Min(nearest,(g.Position-alder).magnitude);
+                    if (g.Role==Role.Line && g.Ready && (g.Position-alder).magnitude<nearest)
+                    {
+                        nearest=(g.Position-alder).magnitude;
+                        reached=game.Ticks;
+                    }
             }
             string state=$"winner {game.Winner} at {game.Ticks*Skirmish.Step:F0} s, supplies {game.Rival.Supplies:F0}, sites";
             foreach (var site in game.Rival.Sites) state+=" "+site.Type;
@@ -1226,7 +1234,7 @@ namespace Siltline.Editor
             for (int i=Mathf.Max(0,game.ResidentDesk.Log.Count-12);i<game.ResidentDesk.Log.Count;i++) state+=" | "+game.ResidentDesk.Log[i].Text;
             Require(game.Rival.Producer(Siltline.Works.Barracks)!=null,"resident force built no barracks: "+state);
             Require(units>=8,"resident force fielded only "+units+" units");
-            Require(nearest<100,$"no attack came nearer than {nearest:F0} m to FOB Alder");
+            Require(nearest<100,$"no attack came nearer than {nearest:F0} m to FOB Alder: {state}");
 
             var raid=new Skirmish(vale);
             foreach (var g in raid.Groups) raid.Move(g,raid.Company.Yard+new Vector2(0,40));
@@ -1234,7 +1242,7 @@ namespace Siltline.Editor
             raid.StageCheck(-1,Role.Line,raid.Company.Yard+new Vector2(9,0));
             for (int t=0;t<20*40 && raid.Winner==0;t++) raid.Tick();
             Require(raid.Company.Sites[0].Lost && raid.Winner==-1,"an undefended FOB held out");
-            return $"resident force fielded {units} units and came within {nearest:F0} m; undefended FOB taken";
+            return $"resident force fielded {units} units and came within {nearest:F0} m at {reached*Skirmish.Step:F0} s; undefended FOB taken";
         }
 
         // ---- Adversarial checks: a long scripted battle, determinism and edge cases. ----

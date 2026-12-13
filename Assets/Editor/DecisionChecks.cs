@@ -500,8 +500,13 @@ namespace Siltline.Editor
             var ai=new Commander(own,vale.relays,structures);
             ai.Think(reports,1);
             var pair=ai.Orders.FindAll(d=>d.Reason=="Form up");
-            Require(pair.Count==2 && pair.TrueForAll(d=>Vector2.Distance(d.Point,home)<55),
-                "Known main base bypassed the first checkpoint");
+            // The first checkpoint is 29% of the way to the base and the pair
+            // forms up just over halfway to it, 16% of the way (39 m on the
+            // old map, 70 m on today's). Heading for the base itself would
+            // form up past halfway. Measured against the map, not in metres.
+            float way=Vector2.Distance(home,far);
+            Require(pair.Count==2 && pair.TrueForAll(d=>Vector2.Distance(d.Point,home)<.2f*way),
+                $"Known main base bypassed the first checkpoint: form-up {string.Join(", ",pair.ConvertAll(d=>Vector2.Distance(d.Point,home).ToString("F0")))} m from home, base {way:F0} m");
             foreach (var d in pair) reports.Units[d.Group].Position=d.Point;
             var local=pair[0].Point+Vector2.up*20;
             reports.Receive(new Sighting(42,201,"Test",local,Vector2.left,Role.Line),201);
