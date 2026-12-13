@@ -78,14 +78,7 @@ namespace Siltline
             QualitySettings.vSyncCount = 1;
             var sun = FindAnyObjectByType<Light>();
             if (!sun) sun = new GameObject("Afternoon").AddComponent<Light>();
-            sun.type = LightType.Directional;
-            sun.transform.rotation = Quaternion.Euler(42, 116, 0);
-            sun.useColorTemperature = false;
-            sun.color = new Color(1,.948f,.867f);
-            sun.intensity = 2.19f;
-            sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = .85f;
-            RenderSettings.sun = sun;
+            Landscape.Daylight(sun);
             tones = gameObject.AddComponent<AudioSource>();
             tones.playOnAwake = false;
             select = Tone(550, 760, .075f);

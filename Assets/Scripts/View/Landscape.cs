@@ -7,6 +7,34 @@ namespace Siltline
     // Terrain vertices and vegetation are rebuilt only for patches touched by a new cut.
     public sealed class Landscape
     {
+        // The afternoon sun and sky light for the whole field.
+        public static void Daylight(Light sun)
+        {
+            sun.type = LightType.Directional;
+            sun.transform.rotation = Quaternion.Euler(42, 116, 0);
+            sun.useColorTemperature = false;
+            sun.color = new Color(1,.948f,.867f);
+            sun.intensity = 2.19f;
+            sun.shadows = LightShadows.Soft;
+            sun.shadowStrength = .85f;
+            RenderSettings.sun = sun;
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(.725f,.798f,.892f);
+            RenderSettings.ambientEquatorColor = new Color(.594f,.645f,.701f);
+            RenderSettings.ambientGroundColor = new Color(.54f,.568f,.617f);
+            RenderSettings.reflectionIntensity = .21f;
+        }
+
+        // Background and haze colour. FieldCamera sets the haze distances for each zoom.
+        public static void Sky(Camera lens)
+        {
+            lens.clearFlags = CameraClearFlags.SolidColor;
+            lens.backgroundColor = new Color(.162f,.202f,.211f);
+            RenderSettings.fog = true;
+            RenderSettings.fogColor = lens.backgroundColor;
+            RenderSettings.fogMode = FogMode.Linear;
+        }
+
         const int Size = 32;
         const int Edges = Size * 2;
         readonly Battlefield field;

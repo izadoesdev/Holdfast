@@ -47,17 +47,8 @@ namespace Siltline
             lens.orthographic = true;
             lens.nearClipPlane = .18f;
             lens.farClipPlane = 470;
-            lens.clearFlags = CameraClearFlags.SolidColor;
-            lens.backgroundColor = new Color(.162f,.202f,.211f);
             lens.allowMSAA = true;
-            RenderSettings.fog = true;
-            RenderSettings.fogColor = lens.backgroundColor;
-            RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(.725f,.798f,.892f);
-            RenderSettings.ambientEquatorColor = new Color(.594f,.645f,.701f);
-            RenderSettings.ambientGroundColor = new Color(.54f,.568f,.617f);
-            RenderSettings.reflectionIntensity = .21f;
+            Landscape.Sky(lens);
             Focus = goal = Battlefield.Clamp(map.Layout.home+new Vector2(9,-.75f));
             pivot = GroundHeight(Focus);
             Apply();
