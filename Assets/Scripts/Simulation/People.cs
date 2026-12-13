@@ -41,6 +41,11 @@ namespace Siltline
 
         readonly List<Vector2> steps = new List<Vector2>();
         int cursor, plannedAt;
+        // A route held back for the tick's search allowance (see Route): the
+        // order it belongs to, the ticks it may still wait, and a forced plan.
+        int pendingOrder = -1, pendingWait;
+        bool planNow;
+        const int PlanWait = 3;
         Vector2 destination;
         Person patient;
         public bool Recovered { get; private set; }
@@ -111,6 +116,7 @@ namespace Siltline
             resumeAfterAid=false;
             cursor = 0;
             tailCursor = -1;
+            pendingWait = 0;
             // A jammed walker's replacement route doesn't count as progress.
             if (!replanning) { stall = 0; bestGap = float.MaxValue; }
             destination = point;
@@ -125,7 +131,24 @@ namespace Siltline
                 Duty = next;
                 return true;
             }
-            if ((next==Duty.SeekingShelter || replanning || !Borrow(map.Routes,point)) && !map.Routes.Plan(Position,point,mode,steps))
+            bool borrowed = next!=Duty.SeekingShelter && !replanning && Borrow(map.Routes,point);
+            // Orders that land together share the tick's search allowance, so a
+            // company sent across the map can't spend 2 ms in one tick. Past it,
+            // a foot route waits for a tick with room, at most PlanWait ticks,
+            // while the soldier takes the order at once and turns towards it.
+            // The allowance counts cells, not time, so play stays deterministic.
+            if (!borrowed && !replanning && !planNow && mode == Travel.Foot && next is Duty.Moving or Duty.Returning &&
+                !map.Routes.Spare && map.Routes.Reachable(Position,point,mode))
+            {
+                steps.Clear();
+                steps.Add(Position);
+                pendingOrder = LastOrder;
+                pendingWait = PlanWait;
+                if ((point-Position).sqrMagnitude > .01f) face = (point-Position).normalized;
+                Duty = next;
+                return true;
+            }
+            if (!borrowed && !map.Routes.Plan(Position,point,mode,steps))
             {
                 if (next==Duty.SeekingShelter)
                 {

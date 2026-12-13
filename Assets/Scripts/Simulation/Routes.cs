@@ -346,7 +346,9 @@ namespace Siltline
             int tx = target % Width, ty = target / Width;
             int mask = (byte)mode;
             // Past a few blocks, steer by the way round obstacles to the target.
-            bool guided = mode != Travel.Air && Octile(Mathf.Abs(tx-first%Width),Mathf.Abs(ty-first/Width)) > 240;
+            // So does any detour round bodies: its two ends may be close, but the
+            // way round a queue can be long, and unguided it floods the ground.
+            bool guided = mode != Travel.Air && (temporary.Count != 0 || Octile(Mathf.Abs(tx-first%Width),Mathf.Abs(ty-first/Width)) > 240);
             if (guided) Guide(Layer(mode),first,target);
             lastEstimate = guided ? Estimate(first,first%Width,first/Width,tx,ty) : Octile(Mathf.Abs(tx-first%Width),Mathf.Abs(ty-first/Width));
             lastCost = -1;

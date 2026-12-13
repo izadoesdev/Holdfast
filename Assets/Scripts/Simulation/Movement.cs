@@ -796,6 +796,24 @@ namespace Siltline
         {
             var nav = map.Routes;
             var mode = Team.Stats.Travel;
+            // A held-back route: plan it when the tick has room or the wait is
+            // up; meanwhile stand on the one-point path, turning to the goal.
+            if (pendingWait > 0)
+            {
+                if (LastOrder != pendingOrder || cursor != 0 || steps.Count != 1) pendingWait = 0;
+                else if (nav.Spare || --pendingWait == 0)
+                {
+                    planNow = true;
+                    Route(map,destination,Duty);
+                    planNow = false;
+                }
+                else
+                {
+                    Velocity = Vector2.zero;
+                    if (face != Vector2.zero) Facing = Rotate(Facing,Mathf.Clamp(Vector2.SignedAngle(Facing,face),-9,9));
+                    return;
+                }
+            }
             bool walking = Walking;
             int revision = walking ? nav.RevisionOf(mode) : plannedAt;
             if (plannedAt != revision && nav.Spare)
