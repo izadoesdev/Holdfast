@@ -178,6 +178,33 @@ namespace Siltline
             return p.y > map.Elevation(p.Ground());
         }
 
+        // Focus moved to another window and back: drop any momentum, drag or
+        // glide, and ignore keys held across the switch until they are pressed
+        // again, so the view never sets off on its own.
+        public void Halt()
+        {
+            velocity = Vector2.zero;
+            spin = 0;
+            Grabbing = false;
+            goal = Focus;
+            gliding = false;
+            spanGoal = Span;
+            bearingGoal = Bearing;
+            zoomAt = null;
+            armed.Clear();
+        }
+
+        readonly System.Collections.Generic.HashSet<Key> armed = new System.Collections.Generic.HashSet<Key>();
+
+        // A key counts as held only after a press this game has seen.
+        int Held(Keyboard key, Key name)
+        {
+            var control = key[name];
+            if (control.wasPressedThisFrame) armed.Add(name);
+            else if (!control.isPressed) armed.Remove(name);
+            return control.isPressed && armed.Contains(name) ? 1 : 0;
+        }
+
         public void Update(float dt, bool overUI)
         {
             var key = Keyboard.current;
@@ -185,11 +212,14 @@ namespace Siltline
             var input = new CameraInput { Pointer = mouse?.position.ReadValue() ?? Vector2.zero };
             if (key != null)
             {
-                input.Pan = new Vector2(
-                    (key.dKey.isPressed || key.rightArrowKey.isPressed ? 1 : 0)-(key.aKey.isPressed || key.leftArrowKey.isPressed ? 1 : 0),
-                    (key.wKey.isPressed || key.upArrowKey.isPressed ? 1 : 0)-(key.sKey.isPressed || key.downArrowKey.isPressed ? 1 : 0));
-                if (!SpinLocked) input.Spin = (key.eKey.isPressed ? 1 : 0)-(key.qKey.isPressed ? 1 : 0);
-                input.KeyZoom = (key.equalsKey.isPressed ? 1 : 0)-(key.minusKey.isPressed ? 1 : 0);
+                // Every key is read every frame, so none misses its press.
+                int right = Held(key,Key.D) | Held(key,Key.RightArrow), left = Held(key,Key.A) | Held(key,Key.LeftArrow);
+                int up = Held(key,Key.W) | Held(key,Key.UpArrow), down = Held(key,Key.S) | Held(key,Key.DownArrow);
+                int clockwise = Held(key,Key.E), anticlockwise = Held(key,Key.Q);
+                int closer = Held(key,Key.Equals), farther = Held(key,Key.Minus);
+                input.Pan = new Vector2(right-left,up-down);
+                if (!SpinLocked) input.Spin = clockwise-anticlockwise;
+                input.KeyZoom = closer-farther;
                 input.Fast = key.shiftKey.isPressed;
             }
             if (mouse != null)

@@ -166,37 +166,72 @@ namespace Siltline
 
         void OnApplicationFocus(bool focused)
         {
-            if (!focused) Dragging = draggingMap = false;
+            Dragging = draggingMap = false;
+            focusChanged = Time.frameCount;
+            Rig?.Halt();
         }
 
-        // A frame that took far longer than the display's refresh leaves one line in
-        // Player.log saying where its time went, at most once a second, so a stall
-        // in play can be traced afterwards.
-        int collections, lastNote;
+        // Frame-time notes in Player.log, so a stall in play can be traced
+        // afterwards: a frame over 30 ms gets one line saying where its time went
+        // (at most one a second; frames right after a change of window focus are
+        // marked as such), and every 30 s one line sums up the frame times.
+        int collections, lastNote, focusChanged = -999;
+        float summaryAt;
+        double gpuSum, gpuWorst;
+        int gpuSamples;
+        readonly List<float> frameTimes = new List<float>(4096);
         readonly FrameTiming[] timing = new FrameTiming[1];
 
-        void NoteSlowFrame()
+        void NoteFrame()
         {
             int gc = System.GC.CollectionCount(0);
             float wall = Time.unscaledDeltaTime*1000;
-            if (wall > 60 && Time.frameCount > 180 && Time.frameCount-lastNote > 60 && Game != null)
+            if (Time.frameCount > 180 && Game != null)
             {
-                lastNote = Time.frameCount;
-                FrameTimingManager.CaptureFrameTimings();
-                double gpu = FrameTimingManager.GetLatestTimings(1,timing) > 0 ? timing[0].gpuFrameTime : -1;
-                int people = 0;
-                foreach (var g in Game.Groups) people += g.People.Length;
-                Debug.Log($"Slow frame {Time.frameCount}: {wall:F0} ms at {Game.Seconds:F0} s; last frame sim {SimulationMs:F1} ms " +
-                    $"({StepsThisFrame} ticks), field {FieldMs:F1}, marks {MarksMs:F1}, hud {hud.BuildMs:F1}, gpu {gpu:F1}, collections {gc-collections}; " +
-                    $"span {Rig.Span:F0} m{(Following ? ", following" : "")}{(Fast ? ", 4x" : "")}, {Game.Groups.Count} units, {people} people, " +
-                    $"focused {Application.isFocused}");
+                frameTimes.Add(wall);
+                double gpu = -1;
+                if (Time.frameCount%15 == 0 || wall > 30)
+                {
+                    FrameTimingManager.CaptureFrameTimings();
+                    if (FrameTimingManager.GetLatestTimings(1,timing) > 0)
+                    {
+                        gpu = timing[0].gpuFrameTime;
+                        gpuSum += gpu;
+                        ++gpuSamples;
+                        gpuWorst = System.Math.Max(gpuWorst,gpu);
+                    }
+                }
+                if (wall > 30 && Time.frameCount-lastNote > 60)
+                {
+                    lastNote = Time.frameCount;
+                    int people = 0;
+                    foreach (var g in Game.Groups) people += g.People.Length;
+                    Debug.Log($"Slow frame {Time.frameCount}: {wall:F0} ms at {Game.Seconds:F0} s" +
+                        (Time.frameCount-focusChanged < 4 ? " (window focus just changed)" : "") +
+                        $"; last frame sim {SimulationMs:F1} ms ({StepsThisFrame} ticks), field {FieldMs:F1}, marks {MarksMs:F1}, " +
+                        $"hud {hud.BuildMs:F1}, gpu {gpu:F1}, collections {gc-collections}; span {Rig.Span:F0} m" +
+                        $"{(Following ? ", following" : "")}{(Fast ? ", 4x" : "")}, {Game.Groups.Count} units, {people} people, focused {Application.isFocused}");
+                }
+                if (Time.unscaledTime-summaryAt >= 30 && frameTimes.Count > 0)
+                {
+                    summaryAt = Time.unscaledTime;
+                    frameTimes.Sort();
+                    int n = frameTimes.Count, over = 0;
+                    foreach (float t in frameTimes) if (t > 25) ++over;
+                    Debug.Log($"Frames over 30 s: {n}, p50 {frameTimes[n/2]:F1} ms, p95 {frameTimes[n*95/100]:F1}, p99 {frameTimes[n*99/100]:F1}, " +
+                        $"max {frameTimes[n-1]:F0}, {over} over 25 ms; gpu mean {(gpuSamples > 0 ? gpuSum/gpuSamples : 0):F1} ms, worst {gpuWorst:F1}; " +
+                        $"at {Game.Seconds:F0} s{(Fast ? ", 4x" : "")}");
+                    frameTimes.Clear();
+                    gpuSum = gpuWorst = 0;
+                    gpuSamples = 0;
+                }
             }
             collections = gc;
         }
 
         void Update()
         {
-            NoteSlowFrame();
+            NoteFrame();
             int pixels=Screen.width*Screen.height;
             if (!Application.isEditor && pixels>0 && screenPixels!=pixels)
             {

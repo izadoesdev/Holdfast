@@ -926,13 +926,33 @@ namespace Siltline
             Require(field.Following && off<3 ? null : $"zooming while following lost the person ({off:F1} m off)");
             Require(field.Rig.Span>8 ? null : "the wheel did not zoom while following");
             var keyboard=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
-            UnityEngine.InputSystem.LowLevel.InputState.Change(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.D));
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.D));
             for (int i=0;i<6;i++) yield return null;
-            UnityEngine.InputSystem.LowLevel.InputState.Change(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState());
             for (int i=0;i<6;i++) yield return null;
             Require(!field.Following ? null : "panning did not end following");
             Debug.Log($"ZOOM following: a name looks once, I rides along, the wheel zooms on the person ({off:F1} m off), panning ends it; started at {rider}");
             field.Act(Action.Frame);
+
+            // A key held across a change of window focus must not keep the view
+            // moving: its release may have gone to another app.
+            for (int i=0;i<60;i++) yield return null;
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.D));
+            for (int i=0;i<12;i++) yield return null;
+            var panning=field.Rig.Focus;
+            for (int i=0;i<4;i++) yield return null;
+            Require((field.Rig.Focus-panning).magnitude>.05f ? null : "D did not pan the view");
+            field.SendMessage("OnApplicationFocus",false);
+            field.SendMessage("OnApplicationFocus",true);
+            for (int i=0;i<3;i++) yield return null;
+            // What the player sees: a fixed point on the ground stays put on screen.
+            var mark=field.Rig.Focus.World(game.Map.Natural(field.Rig.Focus));
+            Vector2 seen=field.Rig.Lens.WorldToScreenPoint(mark);
+            for (int i=0;i<30;i++) yield return null;
+            float drift=((Vector2)field.Rig.Lens.WorldToScreenPoint(mark)-seen).magnitude;
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            Require(drift<1.5f ? null : $"a key held across a focus change kept the view moving ({drift:F1} px)");
+            Debug.Log($"ZOOM focus change: a held key stops panning ({drift:F2} px on screen in half a second)");
         }
 
         static void Point(UnityEngine.InputSystem.Mouse mouse,Vector2 at,float wheel = 0,bool left = false)
