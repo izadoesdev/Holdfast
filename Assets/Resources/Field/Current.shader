@@ -65,8 +65,24 @@ Shader "Siltline/Alder River"
                 water=lerp(water,half3(.257,.254,.149),.72*bank);
                 half nearWater=1-smoothstep(22,61,unity_OrthoParams.y);
                 half wave=ripples*.54+curl*.46;
-                // Submerged stone shelves and broken reflected colour on the banks.
-                half bed=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,xy/4.63).g;
+                // Crossed wave trains drift downstream. Keep phases in float:
+                // a half loses the small ripples at the far end of the map.
+                float2 tilt=0;
+                half focus=0;
+                if (nearWater>0)
+                {
+                    float3 phase=p.x*float3(3.8,-6.1,11.3)+p.y*float3(7.2,3.7,4.9)
+                                +t*float3(4.2,2.6,5.1)+float3(curl,ripples,wave)*3.1;
+                    float3 crest=cos(phase);
+                    tilt=nearWater*float2(dot(crest,float3(.037,-.061,.048)),
+                                         dot(crest,float3(.071,.037,.021)));
+                    // Refracted bands concentrate around intersecting crests.
+                    half bands=abs(crest.x+crest.y+.46*crest.z);
+                    focus=nearWater*(1-smoothstep(.04,.31,bands))
+                         *smoothstep(.04,.27,depth)*(1-smoothstep(.33,1.19,depth));
+                }
+                // Refract the bed, never the surface foam or the boat wakes.
+                half bed=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,(xy+tilt*min(depth,1.2))/4.63).g;
                 water+=half3(.094,.071,.033)*bank*smoothstep(.21,.4,bed);
                 half reflection=(1-smoothstep(.1,1.05,depth+.32*(wave-.21)))*
                     smoothstep(-.4,.79,sin(xy.y*.94)+.65*sin(xy.y*2.38+wave*5));
@@ -108,7 +124,19 @@ Shader "Siltline/Alder River"
                 Light l=GetMainLight(TransformWorldToShadowCoord(v.world));
                 half3 light=SampleMainLightCookie(v.world)*l.shadowAttenuation;
                 water*=.54+.54*light;
-                water+=half3(.98,.89,.68)*light*glint*glint*(.21+.62*nearWater);
+                if (nearWater>0)
+                {
+                    half3 normal=normalize(float3(tilt.x,1,tilt.y));
+                    half3 eye=GetWorldSpaceNormalizeViewDir(v.world);
+                    half horizon=1-saturate(dot(eye,normal));
+                    half fresnel=.032h+.72h*horizon*horizon*horizon;
+                    half3 sky=lerp(half3(.24,.46,.68),half3(.86,.88,.84),horizon);
+                    water=lerp(water,sky,fresnel*nearWater*(1-.68*bank));
+                    half shine=pow(saturate(dot(normal,SafeNormalize(eye+l.direction))),96);
+                    water+=light*l.color*(half3(.12,.15,.095)*focus*(.5+bed)
+                                         +shine*nearWater*(.07+.51*glint));
+                }
+                water+=half3(.98,.89,.68)*light*glint*glint*(.21+.24*nearWater);
                 half outside=max(-xy.y,xy.y-_RiverLength);
                 return half4(lerp(MixFog(water,v.fog),unity_FogColor.rgb,smoothstep(0,8,outside)),1);
             }
