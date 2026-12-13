@@ -22,6 +22,16 @@ namespace Siltline
     {
         public const int Expiry = 740;
         public readonly List<Group> Units = new List<Group>();
+        internal readonly Dictionary<int,Vector2> KnownBases=new();
+        readonly Dictionary<int,int> siteUpdates=new();
+        internal void BaseReport(int index,Vector2 location,bool occupied,int observed)
+        {
+            if (siteUpdates.TryGetValue(index,out int previous) && previous>=observed) return;
+            siteUpdates[index]=observed;
+            if (occupied) KnownBases[index]=location;
+            else KnownBases.Remove(index);
+        }
+        public int Fatalities { get; private set; }
         public readonly List<Dispatch> Log = new List<Dispatch>();
         public readonly Dictionary<int, Sighting> Contacts = new Dictionary<int, Sighting>();
         readonly List<int> expired = new List<int>();
@@ -77,8 +87,15 @@ namespace Siltline
                 LogAt(now, $"{g.Call} / {report.Wounded} need assistance", true);
             if (g.People != null)
                 for (int i=0; i<report.People.Length; ++i)
+                {
+                    if (report.People[i].Condition==Condition.Dead && g.People[i].Condition!=Condition.Dead)
+                    {
+                        if (g.Stats.Human) ++Fatalities;
+                        LogAt(now,g.Stats.Human?$"{g.Call} / {report.People[i].Name} killed":g.Call+" destroyed",true);
+                    }
                     if (report.People[i].Condition == Condition.Unable && g.People[i].Condition != Condition.Unable)
                         LogAt(now, $"{g.Call} / {report.People[i].Name} cannot walk",true);
+                }
             if (report.Safe && !g.Safe) LogAt(now, $"{g.Call} / All personnel home");
             if (first && g.Party >= 0) LogAt(now, $"{g.Call} / Contact restored", true);
             g.People = report.People;
@@ -88,11 +105,14 @@ namespace Siltline
             g.ReceivedAt = now;
             g.LinkSeconds = (now-report.At)*Skirmish.Step;
             g.Wounded = report.Wounded;
+            g.Dead=report.Dead;
+            if (g.LostAt<0 && g.Dead==g.People.Length) g.LostAt=now;
             g.Contact = report.Contact;
             g.EnRoute = report.Moving;
             g.Acknowledged = report.Number;
             g.Safe = report.Safe;
             g.Busy = report.Working;
+            g.WorkPaused=report.Paused;
             g.Feedback = report.Response;
             g.Garrison = report.Garrison;
             g.Held = report.Held;
@@ -103,8 +123,8 @@ namespace Siltline
 
     internal readonly struct RollCall
     {
-        public readonly int Id, Number, At, Wounded, Present, Garrison, Held;
-        public readonly bool Safe, Contact, Moving, Working;
+        public readonly int Id, Number, At, Wounded, Present, Garrison, Held, Dead;
+        public readonly bool Safe, Contact, Moving, Working, Paused;
         public readonly Vector2 AtPoint, Destination;
         public readonly string Response, GarrisonName;
         public readonly PersonReport[] People;
@@ -118,19 +138,21 @@ namespace Siltline
             Safe = s.Safe;
             Destination = s.Destination;
             Working = s.Work != null;
+            Paused=Working && s.Work.ResumeAt>tick;
             Response = s.Response;
             People = new PersonReport[s.People.Length];
             GarrisonName = null;
             foreach (var p in s.People)
                 if (p.Inside) { GarrisonName = p.Building.Name; break; }
-            Wounded = Present = Held = 0;
+            Wounded = Present = Held = Dead = 0;
             Contact = Moving = false;
             Garrison = -1;
             for (int i = 0; i < People.Length; ++i)
             {
-                var p = s.People[i] == s.Leader || s.Safe ? new PersonReport(s.People[i],tick) : s.LocalReports[i];
+                var p = s.People[i] == s.Leader || s.Safe || s.Wiped ? new PersonReport(s.People[i],tick) : s.LocalReports[i];
                 People[i] = p;
-                if (p.Condition != Condition.Unable) ++Present;
+                if (p.Condition==Condition.Dead) ++Dead;
+                else if (p.Condition != Condition.Unable) ++Present;
                 if (p.Condition == Condition.Injured || p.Condition == Condition.Unable) ++Wounded;
                 if (s.Party >= 0 && (p.Position-Destination).sqrMagnitude > (AtPoint-Destination).sqrMagnitude)
                     AtPoint = p.Position;
@@ -148,10 +170,33 @@ namespace Siltline
     // The two sides never share a queue. Only immutable observations travel upstream.
     internal sealed class Radio
     {
-        readonly List<(int due, System.Action deliver)> messages = new List<(int, System.Action)>();
+        // A message on the air: an action to run on arrival, or (with no action) a
+        // member's status for the section's own picture of itself.
+        readonly struct Message
+        {
+            public readonly int Due, Slot;
+            public readonly System.Action Deliver;
+            public readonly Section Team;
+            public readonly PersonReport Status;
+
+            public Message(int due, System.Action deliver)
+            {
+                Due = due; Deliver = deliver; Team = null; Slot = 0; Status = default;
+            }
+
+            public Message(int due, Section team, int slot, PersonReport status)
+            {
+                Due = due; Deliver = null; Team = team; Slot = slot; Status = status;
+            }
+        }
+
+        readonly List<Message> messages = new List<Message>(256), arrived = new List<Message>(64);
         readonly CommandPost desk;
         readonly Vector2 camp;
         int now;
+
+        // Messages still on the air, for the checks' growth bounds.
+        internal int Backlog => messages.Count;
 
         public Radio(CommandPost desk, Vector2 camp)
         {
@@ -159,15 +204,25 @@ namespace Siltline
             this.camp = camp;
         }
 
+        // Everything due arrives, latest sent first as before; the rest keep
+        // their order. One pass, no shifting the queue for each arrival.
         public void Advance(int tick)
         {
             now = tick;
-            for (int i = messages.Count-1; i >= 0; --i)
+            arrived.Clear();
+            int kept = 0;
+            for (int i = 0; i < messages.Count; ++i)
             {
                 var entry = messages[i];
-                if (entry.due > now) continue;
-                messages.RemoveAt(i);
-                entry.deliver();
+                if (entry.Due > now) messages[kept++] = entry;
+                else arrived.Add(entry);
+            }
+            messages.RemoveRange(kept,messages.Count-kept);
+            for (int i = arrived.Count-1; i >= 0; --i)
+            {
+                var entry = arrived[i];
+                if (entry.Deliver != null) entry.Deliver();
+                else if (entry.Status.At >= entry.Team.LocalReports[entry.Slot].At) entry.Team.LocalReports[entry.Slot] = entry.Status;
             }
             if (tick % 10 == 0) desk.Expire(now);
         }
@@ -180,7 +235,7 @@ namespace Siltline
             float separation = Mathf.Min(1, Vector2.Distance(camp, s.Position)/191);
             float equipment = s.Radio == 2 ? .34f : s.Radio == 1 ? .65f : 1;
             float service = supported ? .61f : 1;
-            float distance = s.Side == 1 ? 48 : 56;
+            const float distance = 48;
             return Mathf.Max(2, Mathf.RoundToInt((4 + distance*separation + 24*load)*equipment*service));
         }
 
@@ -188,7 +243,7 @@ namespace Siltline
         {
             int first = Mathf.Max(now, s.FreeChannel);
             s.FreeChannel = first + 5 - s.Radio;
-            messages.Add((first + Delay(s,camp,supported), deliver));
+            messages.Add(new Message(first + Delay(s,camp,supported), deliver));
         }
 
         public void Report(Section s, bool supported)
@@ -196,15 +251,10 @@ namespace Siltline
             for (int i = 0; i < s.People.Length; ++i)
             {
                 var person = s.People[i];
-                if (person == s.Leader || s.Safe) continue;
-                int slot = i;
-                var status = new PersonReport(person,now);
+                if (person == s.Leader || s.Safe || s.Wiped) continue;
                 float gap = Mathf.Min(1,Vector2.Distance(person.Position,s.Position)/50);
                 int lag = Mathf.RoundToInt((4+gap*34+person.Strain*11)/(s.Radio+1));
-                messages.Add((now+lag,() =>
-                {
-                    if (status.At >= s.LocalReports[slot].At) s.LocalReports[slot] = status;
-                }));
+                messages.Add(new Message(now+lag,s,i,new PersonReport(person,now)));
             }
             var packet = new RollCall(s,now);
             Send(s,supported,() => desk.Receive(packet,now));
@@ -215,7 +265,7 @@ namespace Siltline
         {
             var s = observer.Team;
             int localDelay = 4 + Mathf.RoundToInt(observer.Fatigue*10) + (2-s.Radio)*4;
-            messages.Add((now + localDelay, () =>
+            messages.Add(new Message(now + localDelay, () =>
             {
                 foreach (var p in s.People)
                 {
@@ -232,7 +282,7 @@ namespace Siltline
         public void Local(Person p, int slot, int serial, System.Action order)
         {
             int response = 2 + (slot*13+p.Key*7+serial*3)%17;
-            messages.Add((now+1+response/(p.Team.Radio+1), () =>
+            messages.Add(new Message(now+1+response/(p.Team.Radio+1), () =>
             {
                 if (p.Team.LastOrder == serial) order();
             }));

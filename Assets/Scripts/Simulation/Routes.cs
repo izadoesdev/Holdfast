@@ -21,8 +21,17 @@ namespace Siltline
         // obstacles change. A route between two areas fails without a search.
         readonly int[][] areas = { new int[Count], new int[Count] };
         readonly int[] areaRevision = { -1, -1 }, modeRevision = { 0, 0 };
-        int open, search;
+        int open, search, spent;
         public int Revision { get; private set; }
+        // Grid cells a tick may expand on optional replanning (a route someone is
+        // already walking that a new obstacle crossed, a jam, a stall). Orders and
+        // first plans always run; optional ones wait for the next tick.
+        public const int Budget = 24000;
+        public bool Spare => spent < Budget;
+        public void NewTick() => spent = 0;
+        // Obstacles changed for this kind of traveller. Foot routes ignore new
+        // trenches and tank traps (which only stop vehicles), and vice versa.
+        public int RevisionOf(Travel mode) => mode == Travel.Foot ? modeRevision[0] : mode == Travel.Wheel ? modeRevision[1] : 0;
         // Searches run and grid cells expanded, for the benchmark's cost report.
         public int Searches { get; private set; }
         public int Failures { get; private set; }
@@ -144,11 +153,129 @@ namespace Siltline
             return best < float.PositiveInfinity;
         }
 
+        // The reachable point nearest to a goal that lies beyond water, wire or
+        // tank traps from the traveller: within the same connected area as the
+        // start, searched ring by ring outwards from the goal.
+        public bool NearestReachable(Vector2 from, Vector2 to, Travel mode, out Vector2 result, int radius = 48)
+        {
+            result = Battlefield.Clamp(to);
+            if (mode == Travel.Air) return true;
+            if (!Nearest(from, mode, out var start, 8)) return false;
+            if (Reachable(start, result, mode)) return true;
+            var area = Areas(mode);
+            int home = area[Cell(start)];
+            int cell = Cell(result);
+            int cx = cell % Width, cy = cell / Width;
+            float best = float.PositiveInfinity;
+            for (int r = 0; r <= radius && r*r < best; ++r)
+            for (int j = cy-r; j <= cy+r; ++j)
+            {
+                if (j < 0 || j >= Height) continue;
+                int step = j == cy-r || j == cy+r ? 1 : 2*r;
+                for (int i = cx-r; i <= cx+r; i += Mathf.Max(1,step))
+                {
+                    if (i < 0 || i >= Width || area[i+j*Width] != home) continue;
+                    var c = Center(i+j*Width);
+                    float d = (c-to).sqrMagnitude;
+                    if (d < best) { best = d; result = c; }
+                }
+            }
+            return best < float.PositiveInfinity;
+        }
+
+        // Runs from one yard must not all park on the same loading pad.
+        readonly List<Vector2> pads = new();
+        internal Vector2 LoadingPad(Vector2 origin)
+        {
+            Nearest(origin,Travel.Wheel,out var first);
+            for (int r=0;r<=32;r+=8)
+            for (int y=-r;y<=r;y+=8)
+            for (int x=-r;x<=r;x+=8)
+            {
+                if (Mathf.Max(Mathf.Abs(x),Mathf.Abs(y))!=r) continue;
+                var pad=first+new Vector2(x,y);
+                if (!OpenSegment(first,pad,Travel.Wheel)) continue;
+                bool taken=false;
+                foreach (var p in pads) if ((pad-p).sqrMagnitude<49) taken=true;
+                if (taken) continue;
+                pads.Add(pad);
+                return pad;
+            }
+            return first;
+        }
+
+        // Back out of a single lane if necessary, then wait on its shoulder.
+        internal bool PullOver(Vector2 at,Vector2 forward,out Vector2 turn,out Vector2 shoulder)
+        {
+            turn=shoulder=at;
+            for (int back=0;back<=32;back+=2)
+            {
+                turn=at-forward*back;
+                if (!OpenSegment(at,turn,Travel.Wheel)) break;
+                for (int side=-1;side<=1;side+=2)
+                {
+                    // A waiting truck is perpendicular to the passing lane.
+                    // Allow for the long overhang, lane width and stopping error.
+                    shoulder=turn+Vector2.Perpendicular(forward)*(side*7.25f);
+                    if (OpenSegment(turn,shoulder,Travel.Wheel)) return true;
+                }
+            }
+            return false;
+        }
+
+        // A parked body is a temporary obstacle for one search, not a
+        // terrain revision. Save only the bits we set and never cache them.
+        readonly List<int> temporary=new(128);
+        internal bool Around(Vector2 start,Vector2 goal,Vector2 center,Vector2 facing,Travel mode,List<Vector2> result)
+        {
+            if (!Free(start,mode) || !Free(goal,mode) || !Reachable(start,goal,mode)) return false;
+            float margin=mode==Travel.Wheel ? 2.6f : .22f;
+            byte mask=(byte)mode;
+            int first=Cell(start),last=Cell(goal);
+            try
+            {
+                for (int y=Mathf.Max(0,(int)center.y-7);y<=Mathf.Min(Height-1,(int)center.y+7);y++)
+                for (int x=Mathf.Max(0,(int)center.x-7);x<=Mathf.Min(Width-1,(int)center.x+7);x++)
+                {
+                    int cell=x+y*Width;
+                    if (cell==first || (blocked[cell]&mask)!=0) continue;
+                    var d=Center(cell)-center;
+                    if (Mathf.Abs(Vector2.Dot(d,facing))>3+margin ||
+                        Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(facing)))>1.5f+margin) continue;
+                    if (cell==last) return false;
+                    temporary.Add(cell);
+                    blocked[cell]|=mask;
+                }
+                return Plan(start,goal,mode,result);
+            }
+            finally
+            {
+                foreach (int cell in temporary) blocked[cell]&=(byte)~mask;
+                temporary.Clear();
+            }
+        }
+
+        // Prefer room on both sides of a vehicle. A narrow compulsory
+        // crossing is still valid, but smoothing must not shave off a bend.
+        internal bool Cruise(Vector2 from,Vector2 to)
+        {
+            var offset=Vector2.Perpendicular((to-from).normalized)*.68f;
+            return OpenSegment(from,to,Travel.Wheel) &&
+                OpenSegment(from+offset,to+offset,Travel.Wheel) &&
+                OpenSegment(from-offset,to-offset,Travel.Wheel);
+        }
+
+        bool Tight(int cell)
+        {
+            if (cell<Width || cell>=Count-Width || cell%Width==0 || cell%Width==Width-1) return true;
+            return ((blocked[cell-1]|blocked[cell+1]|blocked[cell-Width]|blocked[cell+Width])&(byte)Travel.Wheel)!=0;
+        }
+
         public bool Plan(Vector2 from, Vector2 to, Travel mode, List<Vector2> path)
         {
             path.Clear();
             if (!Nearest(to, mode, out var end) || !Nearest(from, mode, out var start)) return false;
-            if (OpenSegment(start,end,mode))
+            if (mode==Travel.Wheel ? Cruise(start,end) : OpenSegment(start,end,mode))
             {
                 if (start != from) path.Add(start);
                 path.Add(end);
@@ -169,8 +296,10 @@ namespace Siltline
             Push(first, -1, 0, 0);
             while (open > 0)
             {
+                if (temporary.Count!=0 && !Spare) return false;
                 int here = Pop();
                 ++Expanded;
+                ++spent;
                 if (here == target)
                 {
                     var finish = Center(target);
@@ -201,6 +330,11 @@ namespace Siltline
                     if (diagonal && ((blocked[here + dx] | blocked[here + dy * Width]) & mask) != 0)
                         continue;
                     int g = cost[here] + (diagonal ? 14 : 10);
+                    if (mode==Travel.Wheel)
+                    {
+                        if (Tight(next)) g+=7;
+                        if (here!=first && next-here!=here-previous[here]) g+=4;
+                    }
                     if (seen[next] == search && g >= cost[next]) continue;
                     int a = Mathf.Abs(tx - nx), b = Mathf.Abs(ty - ny);
                     // Favour progress on long open stretches instead of expanding an entire
@@ -219,7 +353,7 @@ namespace Siltline
             while (first < path.Count)
             {
                 int next = first;
-                while (next+1 < path.Count && OpenSegment(p,path[next+1],mode)) ++next;
+                while (next+1 < path.Count && (mode==Travel.Wheel ? Cruise(p,path[next+1]) : OpenSegment(p,path[next+1],mode))) ++next;
                 p = path[next];
                 path[written++] = p;
                 first = next+1;

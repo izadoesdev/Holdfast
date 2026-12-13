@@ -156,7 +156,7 @@ def bake():
     for m in catalogue(chosen):
         group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
         groups.append(group)
-        if m.name in {"Line","Medic","Guard","Engineer","Scout","Mole","Warden","Kestrel",
+        if m.name in {"Bunkhouse","AntiArmor","AirGuard","Ambulance","Workshop","Line","Medic","Guard","Engineer","Scout","Mole","Warden","Kestrel",
                       "Kite","Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Helipad","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"} and "--skip-portraits" not in sys.argv:
             portrait(scene, group)
         group.hide_render = True

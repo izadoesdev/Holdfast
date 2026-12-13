@@ -685,7 +685,56 @@ def works():
     return m
 
 
+def bunkhouse():
+    m,frame=site("Bunkhouse",9,6)
+    m.block((0,.15,0),(8.7,.35,5.7),"crete")
+    for side in SIDES:
+        x=side*2.13
+        container(m,x,0,4.13,5.48,2.51,True)
+        skeleton(frame,x,0,4,5.41,2.52)
+        m.block((x,2.77,0),(4.54,.17,6.05),"roof",.06,rotation(0,0,-side*6))
+        for j in range(11):
+            m.block((x,2.88,-2.92+j*.58),(4.51,.06,.075),"steel",.012,rotation(0,0,-side*6))
+        m.block((x,1.45,-2.79),(1.43,.77,.075),"glass")
+        for dx in (-.74,0,.74):
+            m.block((x+dx,1.45,-2.85),(.07,.89,.1),"cream")
+        m.block((x,1.99,-2.88),(1.74,.08,.42),"team",.04,rotation(-12))
+        m.block((side*.66,1.2,-2.81),(1.02,2.1,.12),"wood")
+        m.block((side*.66,1.77,-2.89),(.65,.47,.05),"glass")
+        m.block((side*.31,1.1,-2.92),(.12,.09,.07),"silver")
+    m.block((0,3.09,0),(.25,.13,6.09),"trim")
+    return m
+
+
+def conversion_mark(name):
+    # The origin is the entrance, with the opening kept clear on both sides.
+    m=FieldModel(name+"Sign")
+    for side in SIDES:
+        m.pipe((side*1.31,-.23,-.48),(side*1.31,2.72,-.48),.053,"steel",n=8)
+        m.block((side*1.31,.16,-.48),(.26,.38,.29),"crete")
+        m.block((side*1.31,2.79,-.48),(.14,.15,.14),"lamp",.025)
+    m.block((0,2.58,-.06),(2.86,.12,1.29),"team",.04,rotation(-8))
+    m.block((0,2.34,-.73),(2.89,.36,.07),"cream")
+    if name=="Clinic":
+        m.block((0,2.64,-.82),(.94,.94,.06),"white")
+        m.block((0,2.64,-.866),(.22,.76,.04),"team")
+        m.block((0,2.64,-.89),(.76,.22,.04),"team")
+        for i in range(2):
+            m.block((1.84,.23+i*.4,-.3),(.77,.38,.62),"cream",.058)
+            m.block((1.84,.23+i*.4,-.3),(.8,.1,.65),"team")
+    elif name=="Relay":
+        mast(m,1.99,-.33,6.2)
+    elif name=="Depot":
+        stores(m,-2.05,-.3,.48)
+    else:
+        for i in range(3):
+            m.block((1.83,.17+i*.31,-.3),(.72,.29,.57),"bag",.09)
+    return m
+
+
 def models():
     for build in (base, barracks, motor_pool, helipad, clinic, depot, relay, watchtower,
-                  bunker, nest, sandbags, wire, tank_traps, trench, supply_yard, works):
+                  bunker, nest, sandbags, wire, tank_traps, trench, supply_yard, works,bunkhouse):
         yield build()
+    for name in ("Clinic","Bunkhouse","Depot","Relay"):
+        yield conversion_mark(name)

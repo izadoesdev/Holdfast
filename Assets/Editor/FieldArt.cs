@@ -40,6 +40,7 @@ namespace Siltline.Editor
                 string path = AssetDatabase.GUIDToAssetPath(id);
                 var importer = (ModelImporter)AssetImporter.GetAtPath(path);
                 string model = System.IO.Path.GetFileNameWithoutExtension(path);
+                if (Structure.Enterable(model)) importer.isReadable=true;
                 bool rigged = Enum.TryParse(model,out Role role) && Profile.Roster[(int)role].Human;
                 importer.animationType = rigged ? ModelImporterAnimationType.Legacy : ModelImporterAnimationType.None;
                 importer.importAnimation = rigged;

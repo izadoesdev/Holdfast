@@ -61,21 +61,26 @@ namespace Siltline
             window=p.Inside ? p.Building : null;
             Eye=p.Aperture;
             Radius=p.Team.Stats.Travel==Travel.Air ? 52 : Mathf.Max(33,p.Range);
-            if (window!=null) Radius+=8+4*window.Fortification+2.4f*window.Floor;
+            if (window!=null) Radius+=8+4*window.Fortification+2.4f*(window.Floor+p.Lift);
         }
 
+        // Someone down below a sill keeps track of the enemy they were engaging but
+        // sees nothing new until they rise into the window.
         public bool Sees(Battlefield map,Person p) =>
-            Sees(map,p.Aperture,p.Team.Stats.Eye,p.Inside ? p.Building : null);
+            (!observer.Ducked || p==observer.Target) &&
+            Sees(map,p.Aperture,p.Team.Stats.Eye+p.Lift,p.Inside ? p.Building : null);
 
         public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null)
         {
+            if (window!=null && observer.Duty!=Duty.Holding) return false;
             var delta=point-Eye;
+            if (window!=null && Vector2.Dot(window.Facing(observer.Post),delta)<=0) return false;
             float d=delta.sqrMagnitude;
             if (d>Radius*Radius*(into==null ? 1 : .38f)) return false;
             if (observer.Team.Stats.Travel!=Travel.Air && d>49 &&
                 Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d)) return false;
             if (into!=null && Vector2.Dot(point-into.Center,delta)>0 && into.Floor<=0) return false;
-            return map.ClearView(Eye,observer.Team.Stats.Eye+(window?.Floor ?? 0),
+            return map.ClearView(Eye,observer.Team.Stats.Eye+(window!=null ? window.Floor+observer.Lift : 0),
                 point,height+(into?.Floor ?? 0),window,into);
         }
     }
@@ -91,12 +96,32 @@ namespace Siltline
         public float Range => Team.Role switch
         {
             Role.Line => 40, Role.Scout => 55, Role.Guard => 50, Role.Warden => 60,
-            Role.Medic or Role.Engineer => 32, _ => 0
+            Role.AntiArmor or Role.AirGuard => 40, Role.Medic or Role.Engineer => 32, _ => 0
         };
         public bool CanShoot => Mobile && Target!=null && patient==null && Duty!=Duty.Working &&
             (!Inside || Duty==Duty.Holding) && Helper==null;
 
         int nextCover, alarmUntil;
+        // Shot at, suppressed or alarmed by a sighting just now.
+        internal bool UnderFire(int tick) => (Mobile && Strain >= .25f) || tick < alarmUntil;
+
+        // At a window post: down below the sill beside the opening (Ducked: much harder to
+        // hit, sees only the enemy already engaged), or up in the opening to look out and
+        // fire (Exposed). Calm, they keep beside the window and glance out now and then;
+        // alerted, they rise for each round and for a look; under fire only to shoot, and
+        // pinned not at all.
+        public bool Ducked, Exposed;
+
+        internal void Cover(int tick)
+        {
+            if (!AtPost) { Ducked=Exposed=false; return; }
+            bool pressed=Strain>=.3f, alert=tick<alarmUntil || pressed;
+            bool firing=tick<FireUntil || tick<ThrowUntil;
+            bool aiming=Target!=null && NextRound-tick<=(pressed ? 3 : 8);
+            bool look=!pressed && (tick+Key*13)%(alert ? 64 : 160)<(alert ? 14 : 40);
+            Exposed=!Pinned && (firing || aiming || look);
+            Ducked=!Exposed && alert;
+        }
         float lastAid;
         Vector2 danger, diveGoal;
         bool Withdrawing => Walking && (Duty==Duty.Returning || Duty==Duty.Carrying ||
@@ -104,7 +129,9 @@ namespace Siltline
 
         public float TargetScore(Person p,float distance)
         {
-            if (distance>Range*Range || Range==0 || p.Team.Stats.Travel==Travel.Air) return float.MaxValue;
+            if (distance>Range*Range || Range==0) return float.MaxValue;
+            if (p.Team.Stats.Travel==Travel.Air) return Team.Role==Role.AirGuard ? distance*.2f : float.MaxValue;
+            if (p.Team.Role==Role.Warden && Team.Role==Role.AntiArmor) return distance*.2f;
             if (p.Team.Role==Role.Warden && Team.Role!=Role.Warden &&
                 (Grenades==0 || distance<64 || distance>576)) return float.MaxValue;
             // Prefer an existing contact and spread the section's attention.
@@ -140,7 +167,7 @@ namespace Siltline
             if (!Mobile) return;
             ++Injuries;
             if (Team.Role==Role.Warden && Injuries<3) return;
-            Health=severe || Health==Condition.Injured || !Team.Stats.Human ? Condition.Unable : Condition.Injured;
+            Health=!Team.Stats.Human ? Condition.Dead : severe || Health==Condition.Injured ? Condition.Unable : Condition.Injured;
             Aid=lastAid=0;
             Release();
             if (Mobile) return;
@@ -151,11 +178,28 @@ namespace Siltline
             if (!Inside) Abandon();
         }
 
-        void Die()
+        internal void ResolveInjury(Battlefield map,bool severe,float fate)
+        {
+            if (!Mobile) return;
+            Wound(severe);
+            if (!Team.Stats.Human) return;
+            if (Injuries>=4 || (severe && fate<.32f) || (Health==Condition.Unable && Injuries>=2 && fate<.18f))
+                Die(map);
+        }
+
+        // Someone who dies at a window is carried out to the door, not left
+        // inside the walls.
+        void Die(Battlefield map)
         {
             Helper?.Release();
+            Release();
+            Target=null;
+            steps.Clear();
+            Velocity=Vector2.zero;
             Health=Condition.Dead;
-            if (Inside) { Inside=false; Abandon(); }
+            if (Inside) Eject(map);
+            else Abandon();
+            Duty=Duty.Recovering;
         }
 
         void React(Battlefield map,int tick)
@@ -168,7 +212,7 @@ namespace Siltline
             bool alert=tick<alarmUntil || Strain>=.3f;
             Sheltered=Inside || map.Sheltered(Position) || (!Walking && map.AtEdge(Position) &&
                 (!alert || Screens(map,Position,danger)));
-            Stance=Pinned && !Withdrawing ? Stance.Prone :
+            Stance=Inside ? Stance.Crouch : Pinned && !Withdrawing ? Stance.Prone :
                 alert || Sheltered || patient!=null || Health==Condition.Injured ? Stance.Crouch : Stance.Stand;
             if (!alert || Inside || Walking || Pinned || patient!=null || Team.Work!=null ||
                 Building!=null || Team.Party>=0 || tick<DiveUntil) return;
@@ -228,6 +272,8 @@ namespace Siltline
             for (int i=0;i<6;i++)
             {
                 var end=Position+Rotate(away,i%3==0 ? 0 : i%3==1 ? 48 : -48)*(i<3 ? 3.1f : 1.65f);
+                if (Mathf.Abs(map.Elevation(end)-map.Elevation(Position))>.45f ||
+                    Mathf.Abs(map.Elevation((Position+end)*.5f)-map.Elevation(Position))>.45f) continue;
                 if (!map.Routes.OpenSegment(Position,end,Travel.Foot) || map.CrossesRail(Position,end-Position)) continue;
                 diveGoal=end;
                 DiveUntil=tick+14;
@@ -304,7 +350,7 @@ namespace Siltline
                 foreach (var team in red)
                     if (!team.Isolated && !team.Safe)
                         foreach (var p in team.People)
-                            if (Visible(p)) visible.Add(p);
+                            if (!p.Recovered && Visible(p)) visible.Add(p);
                 visibleAt=Ticks;
             }
             fraction=Mathf.Clamp01(fraction);
@@ -321,8 +367,6 @@ namespace Siltline
 
         void CombatStep()
         {
-            Recount(Headquarters);
-            Recount(ResidentDesk);
             int expired=0;
             while (expired<shots.Count && Ticks-shots[expired].Tick>17) ++expired;
             if (expired>0) shots.RemoveRange(0,expired);
@@ -341,40 +385,35 @@ namespace Siltline
             foreach (var p in people)
             {
                 if (Ticks<=1) p.NextCheck=Ticks+1+p.Key%6;
+                p.Cover(Ticks);
                 if (p.Target==null || !p.CanShoot || Ticks<p.NextRound || Ticks<p.ThrowUntil || Ticks<p.DiveUntil) continue;
+                if (p.Ducked) continue;
+                // Under fire at a window: duck the round about half the time.
+                if (p.Inside && p.Strain>=.3f && Roll()<.45f) { p.NextRound=Ticks+14+(int)(Roll()*24); continue; }
                 var enemy=p.Target;
                 float distance=Vector2.Distance(p.Aperture,enemy.Aperture);
                 if (!enemy.Mobile || distance>p.Range || !new Look(p).Sees(Map,enemy))
                 { p.Acquire(null,Ticks); continue; }
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
-                if (p.Grenades>0 && distance>=8 && distance<=24 && Ticks>=p.NextThrow &&
+                if (p.Grenades>0 && distance>=8 && distance<=24 && Ticks>=p.NextThrow && Ticks>=p.Team.NextAreaEvent &&
                     !p.Pinned && TryThrow(p,enemy)) continue;
-                if (enemy.Team.Role==Role.Warden && p.Team.Role!=Role.Warden)
+                if (enemy.Team.Role==Role.Warden && p.Team.Role!=Role.Warden && p.Team.Role!=Role.AntiArmor)
                 { p.NextRound=Ticks+6; continue; }
+                if (p.Team.Stats.Human)
+                {
+                    if (p.Ammo==0) { p.NextRound=Ticks+10; continue; }
+                    --p.Ammo;
+                }
                 Shoot(p,enemy,distance);
-            }
-        }
-
-        // The legacy roll call excludes Unable only. Count from the delivered
-        // reports, not live health: a death still has to travel over the radio.
-        void Recount(CommandPost desk)
-        {
-            foreach (var group in desk.Units)
-            {
-                if (group.ReceivedAt!=Ticks || group.People==null) continue;
-                int mobile=0;
-                foreach (var member in group.People)
-                    if (member.Condition!=Condition.Unable && member.Condition!=Condition.Dead) ++mobile;
-                group.Present=mobile;
             }
         }
 
         Vector3 Point(Person p)
         {
             var at=p.Aperture;
-            float height=!p.Team.Stats.Human ? 2.1f : p.Stance==Stance.Prone ? .37f :
+            float height=!p.Team.Stats.Human ? 2.1f : p.Inside && p.Ducked ? .62f : p.Stance==Stance.Prone ? .37f :
                 p.Stance==Stance.Crouch ? 1.02f : 1.38f;
-            if (p.Inside) height+=p.Building.Floor;
+            if (p.Inside) height+=p.Building.Floor+p.Lift;
             else if (Map.CutWeight(at)>1.09f) height+=.42f;
             return at.World(Map.Elevation(at)+height);
         }
@@ -390,11 +429,11 @@ namespace Siltline
             float chance=heavy ? .22f : scout ? .28f : guard ? .055f : .116f;
             chance*=1-.68f*distance/p.Range;
             chance*=.88f+Mathf.Min(p.Experience,80)*.005f;
-            chance*=p.Walking ? .35f : p.Stance==Stance.Prone ? 1.22f : p.Stance==Stance.Crouch ? 1.1f : 1;
+            chance*=p.Velocity.sqrMagnitude>.25f ? .35f : p.Stance==Stance.Prone ? 1.22f : p.Stance==Stance.Crouch ? 1.1f : 1;
             chance*=1-.78f*p.Strain;
-            if (enemy.Inside) chance*=.23f/(1+.55f*enemy.Building.Fortification);
-            else if (Map.Sheltered(enemy.Position)) chance*=.2f;
-            else if (enemy.Sheltered) chance*=.43f;
+            if (enemy.Inside) chance*=(enemy.Ducked?.055f:.14f)/(1+.7f*enemy.Building.Fortification);
+            else if (Map.Sheltered(enemy.Position)) chance*=.13f;
+            else if (enemy.Sheltered) chance*=.32f;
             if (enemy.Stance==Stance.Prone) chance*=.51f;
             if (enemy.Walking || enemy.DiveUntil>Ticks) chance*=.8f;
             bool hit=Roll()<chance;
@@ -407,8 +446,8 @@ namespace Siltline
                 impact=miss.World(enemy.Inside ? impact.y+Roll()-.5f : Map.Elevation(miss)+.08f);
             }
             if (p.Team.Side>0 || Visible(p)) shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit));
-            if (enemy.Inside) Damage(enemy.Building,heavy ? .049f : .0018f);
-            if (hit) enemy.Wound(Roll()<(heavy ? .24f : .065f));
+            if (enemy.Inside) Damage(enemy.Building,heavy ? .049f : .0018f,impact.Ground());
+            if (hit) enemy.ResolveInjury(Map,Roll()<(heavy ? .24f : .065f),Roll());
             var area=Nearby(impact.Ground(),4);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
@@ -422,7 +461,7 @@ namespace Siltline
         bool TryThrow(Person p,Person enemy)
         {
             var at=enemy.Aperture;
-            p.NextThrow=Ticks+14;
+            p.NextThrow=Ticks+80+KeyDelay(p);
             if (!enemy.Sheltered && enemy.Team.Role!=Role.Warden)
             {
                 bool cluster=false;
@@ -435,9 +474,11 @@ namespace Siltline
             foreach (var mate in people)
                 if (mate.Team.Side==p.Team.Side && !mate.Team.Isolated && !mate.Team.Safe &&
                     DistanceSquared(mate.Position,at)<25) return false;
-            var building=enemy.Inside ? enemy.Building : null;
-            if (building!=null) at=building.Post(enemy.Post);
-            var landing=at.World(Map.Elevation(at)+(building?.Floor ?? 0)+.12f);
+            float angle=Roll()*Mathf.PI*2;
+            at=Battlefield.Clamp(at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(.8f+Roll()*3.8f));
+            var building=enemy.Inside && enemy.Building.Contains(at) ? enemy.Building : null;
+            p.Team.NextAreaEvent=Ticks+400+KeyDelay(p);
+            var landing=at.World(Map.Elevation(at)+(building!=null ? building.Floor+enemy.Lift : 0)+.12f);
             var round=new Grenade(Point(p),landing,p.Team.Side,Ticks);
             bool shown=p.Team.Side>0 || Visible(p);
             live.Add((round,building,shown));
@@ -449,6 +490,8 @@ namespace Siltline
             p.Burst=0;
             return true;
         }
+
+        static int KeyDelay(Person p) => p.Key*17%91;
 
         bool SeenBlast(Vector2 at,Structure building)
         {
@@ -471,19 +514,23 @@ namespace Siltline
         void Blast(Grenade round,Structure building)
         {
             var at=round.Landing.Ground();
-            Damage(building,.18f);
+            Damage(building,.18f,at);
             foreach (var p in people)
             {
                 if (p.Team.Isolated || !p.Mobile || p.Team.Stats.Travel==Travel.Air) continue;
                 float d=DistanceSquared(at,p.Position);
                 if (d>=64 || (p.Inside ? p.Building : null)!=building) continue;
+                // A grenade through an upstairs window leaves the floor below standing.
+                if (building!=null && Mathf.Abs(round.Landing.y-Map.Elevation(at)-building.Floor-.12f-p.Lift)>1.5f) continue;
                 if (building==null && !Map.ClearView(at,1.5f,p.Position,1.5f)) continue;
+                p.Team.Spacing=Mathf.Min(1,p.Team.Spacing+.3f);
                 p.Suppress(at,1.35f*(1-d/64),Ticks);
                 if (d>=4.5f*4.5f) continue;
                 if (p.Team.Role==Role.Warden) { p.Wound(false); continue; }
                 float chance=d<4 ? .96f : .68f;
+                if (p.Sheltered || p.Inside) chance*=.32f;
                 if (p.DiveUntil>Ticks) chance*=.25f;
-                if (Roll()<chance) p.Wound(d<4 && Roll()<.87f);
+                if (Roll()<chance) p.ResolveInjury(Map,d<4 && Roll()<.87f,Roll());
             }
         }
     }

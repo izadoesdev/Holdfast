@@ -11,24 +11,38 @@ namespace Siltline
     {
         public const int Fortified = 2, Price = 35;
         public readonly int Id;
+        internal int BuiltBy;
+        public Site Service { get; internal set; }
+        public bool CanAdapt => Model is "Farm" or "Mill" or "Barn" or "Hangar";
         public readonly string Model, Name;
         public readonly Vector2 Center;
         public readonly float Yaw, Radius;
         // Door is the walkable step outside the opening, Doorway the first step in.
         public readonly Vector2 Door, Doorway;
         readonly Vector2[] posts, facings;
+        // Per post: the way in from the doorway (world x, floor height, world y; the last
+        // point is the post) and the spot beside the window where its holder keeps low.
+        readonly Vector3[][] ways;
+        readonly Vector2[] covers;
+        // Height of a farmhouse or mill's upper floor above its ground floor.
+        public const float Upstairs = 2.79f;
         readonly Vector2 half;
         readonly float cos, sin;
         internal readonly Person[] Holders;
+        internal int DoorFreeAt;
         public int Fortification { get; internal set; }
         // Height of the floor people hold: the platform of a watchtower.
         public readonly float Floor;
         // Roof line for labels and picking.
         public float Height => Model switch
         {
-            "Hangar" => 6.4f, "Watchtower" => 7.2f, "Bunker" => 1.9f, "MGNest" => 1.6f, _ => 5.3f
+            "Hangar" => 6.4f, "Watchtower" => 7.2f, "Bunker" => 1.9f, "MGNest" => 1.6f,
+            "Farm" or "Mill" => 7.9f, _ => 5.3f
         };
         public float Integrity { get; internal set; } = 1;
+        internal float PendingDamage;
+        internal int LastStage;
+        public int Stage => Collapsed ? 4 : Integrity<.25f ? 3 : Integrity<.5f ? 2 : Integrity<.75f ? 1 : 0;
         internal bool Rubble;
         public bool Collapsed => Integrity <= 0;
         public bool Damaged => Integrity < .5f;
@@ -36,8 +50,28 @@ namespace Siltline
         // read it only for the player's own garrisons.
         public int Side { get; internal set; }
         public int Inside { get; internal set; }
-        public int Capacity => Collapsed ? 0 : posts.Length;
+        public int Capacity => Collapsed ? 0 : (posts.Length*(4-Stage)+3)/4;
+        public Vector2 BreakOrigin { get; internal set; }
+        internal bool Available(int i)
+        {
+            if (Capacity==posts.Length) return true;
+            int nearest=0;
+            float distance=(posts[i]-BreakOrigin).sqrMagnitude;
+            for (int j=0;j<posts.Length;j++)
+            {
+                float d=(posts[j]-BreakOrigin).sqrMagnitude;
+                if (d<distance || (d==distance && j<i)) nearest++;
+            }
+            return nearest>=posts.Length-Capacity;
+        }
         public Vector2 Post(int i) => posts[i];
+        // Floor height of a post above the building's ground floor (upstairs windows).
+        public float Storey(int i) => ways[i][ways[i].Length-1].y;
+        public Vector2 Cover(int i) => covers[i];
+        public bool TwoStorey => Model == "Farm" || Model == "Mill";
+        internal int Steps(int post) => ways[post].Length;
+        internal Vector2 Step(int post, int k) => new Vector2(ways[post][k].x,ways[post][k].z);
+        internal float Rise(int post, int k) => ways[post][k].y;
         public Vector2 Facing(int i) => facings[i];
         public Vector2 Corner(int i) =>
             FromModel(new Vector2(i == 0 || i == 3 ? -half.x : half.x,i < 2 ? -half.y : half.y));
@@ -59,7 +93,9 @@ namespace Siltline
             cos = Mathf.Cos(yaw*Mathf.Deg2Rad);
             sin = Mathf.Sin(yaw*Mathf.Deg2Rad);
             var layout = new List<(Vector2 at, Vector2 facing)>();
-            half = Layout(model,layout);
+            var rooms = new List<(int storey, Vector3[] via, Vector2 cover)>();
+            half = Rooms(model,layout,rooms);
+            if (layout.Count == 0) half = Layout(model,layout);
             posts = new Vector2[layout.Count];
             facings = new Vector2[layout.Count];
             for (int i = 0; i < layout.Count; ++i)
@@ -68,7 +104,23 @@ namespace Siltline
                 facings[i] = (FromModel(layout[i].at+layout[i].facing)-posts[i]).normalized;
             }
             Holders = new Person[posts.Length];
+            BreakOrigin=Corner(id%4);
             Doorway = FromModel(new Vector2(0,-half.y+.45f));
+            ways = new Vector3[posts.Length][];
+            covers = new Vector2[posts.Length];
+            for (int i = 0; i < posts.Length; ++i)
+            {
+                var via = i < rooms.Count ? rooms[i].via : new Vector3[0];
+                var way = ways[i] = new Vector3[via.Length+2];
+                way[0] = new Vector3(Doorway.x,0,Doorway.y);
+                for (int k = 0; k < via.Length; ++k)
+                {
+                    var at = FromModel(new Vector2(via[k].x,via[k].y));
+                    way[k+1] = new Vector3(at.x,via[k].z*Upstairs,at.y);
+                }
+                way[via.Length+1] = new Vector3(posts[i].x,i < rooms.Count ? rooms[i].storey*Upstairs : 0,posts[i].y);
+                covers[i] = i < rooms.Count ? FromModel(rooms[i].cover) : posts[i];
+            }
             Door = Doorstep(routes,anchor);
             // A watchtower's deck; a bunker's floor is dug a metre below the ground.
             Floor = model == "Watchtower" ? 4.6f : model == "Bunker" ? -1 : 0;
@@ -110,18 +162,14 @@ namespace Siltline
         }
 
         // Firing posts sit half a metre inside each window, facing out. The
-        // window positions match the Blender layouts in valley.py and district.py.
+        // window positions match the Blender layouts in works.py and district.py;
+        // buildings with rooms are laid out in Rooms.
         static Vector2 Layout(string model, List<(Vector2, Vector2)> posts)
         {
             void Window(float x, float z, float fx, float fz) =>
                 posts.Add((new Vector2(x-fx*.55f,z-fz*.55f),new Vector2(fx,fz)));
             switch (model)
             {
-                case "Barn":
-                    foreach (float z in new[]{-1.6f,1.6f}) { Window(-3.9f,z,-1,0); Window(3.9f,z,1,0); }
-                    foreach (float x in new[]{-2.4f,0,2.4f}) Window(x,3.37f,0,1);
-                    Window(-1.6f,-3.37f,0,-1); Window(1.6f,-3.37f,0,-1);
-                    return new Vector2(3.9f,3.37f);
                 case "Hangar":
                     for (int z = -5; z <= 5; z += 2) { Window(-4.1f,z,-1,0); Window(4.1f,z,1,0); }
                     Window(-2,-6.35f,0,-1); Window(2,-6.35f,0,-1);
@@ -151,13 +199,76 @@ namespace Siltline
                     posts.Add((new Vector2(1.6f,-1.4f),Vector2.right));
                     posts.Add((new Vector2(-.6f,-2),Vector2.down));
                     return new Vector2(2.9f,2.9f);
-                default:
-                    float hx = model == "Mill" ? 3.1f : 2.845f, hz = 2.85f;
-                    foreach (float z in new[]{-1.604f,0,1.604f}) { Window(-hx,z,-1,0); Window(hx,z,1,0); }
-                    Window(-1.947f,-hz,0,-1); Window(1.947f,-hz,0,-1);
-                    Window(-1.5f,hz,0,1); Window(1.5f,hz,0,1);
-                    return new Vector2(hx,hz);
             }
+            return Vector2.zero;
+        }
+
+        // The farmhouse, mill and barn have rooms: partitions, stairs and furniture from
+        // Art/interior.py, which checks its furniture against these ways. Each post: where
+        // it stands, its floor (1 upstairs), the spot beside the window to keep low at, and
+        // the way in from the doorway as (x, z, floor) points. Posts alternate floors so
+        // a platoon holds both. Other models return no posts and use Layout.
+        static Vector2 Rooms(string model, List<(Vector2, Vector2)> posts, List<(int, Vector3[], Vector2)> rooms)
+        {
+            void Post(float x, float z, float fx, float fz, int storey, float cx, float cz, params Vector3[][] via)
+            {
+                var way = new List<Vector3>();
+                foreach (var leg in via) way.AddRange(leg);
+                posts.Add((new Vector2(x,z),new Vector2(fx,fz)));
+                rooms.Add((storey,way.ToArray(),new Vector2(cx,cz)));
+            }
+            Vector3[] W(params float[] p)
+            {
+                var a = new Vector3[p.Length/3];
+                for (int i = 0; i < a.Length; ++i) a[i] = new Vector3(p[3*i],p[3*i+1],p[3*i+2]);
+                return a;
+            }
+            switch (model)
+            {
+                case "Farm":
+                case "Mill":
+                {
+                    float hx = model == "Mill" ? 3.1f : 2.845f, px = hx-.55f, lane = hx-.89f;
+                    var kitchen = W(-.33f,-1.7f,0, -1.3f,-1.7f,0);
+                    var living = W(.36f,-1.7f,0, 1.3f,-1.7f,0);
+                    var back = W(.36f,-1.7f,0, .36f,1.8f,0, 1.3f,1.9f,0);
+                    var pantry = W(-lane,-1.15f,0, -lane,1.35f,0);
+                    var up = W(.36f,-1.7f,0, .36f,2.42f,0, -.26f,2.42f,0, -.26f,-.8f,1, -.2f,-1.7f,1);
+                    Post(-1.947f,-2.3f,0,-1,0,-1.167f,-2.3f,kitchen);
+                    Post(1.947f,-2.3f,0,-1,0,1.167f,-2.3f,living);
+                    Post(-1.6f,-2.3f,0,-1,1,-.95f,-2.3f,up,W(-1.3f,-1.7f,1));
+                    Post(1.6f,-2.3f,0,-1,1,.95f,-2.3f,up,W(1.3f,-1.7f,1));
+                    Post(-px,0,-1,0,0,-px,.72f,kitchen,W(-lane,-1.15f,0, -lane,-.35f,0));
+                    Post(px,0,1,0,0,px,.72f,living,W(lane,-1.15f,0, lane,-.35f,0));
+                    Post(-px,-1.3f,-1,0,1,-px,-.55f,up,W(-1.3f,-1.7f,1));
+                    Post(px,-1.3f,1,0,1,px,-.55f,up,W(1.3f,-1.7f,1));
+                    Post(-1.5f,2.3f,0,1,0,-.92f,2.3f,kitchen,pantry);
+                    Post(1.5f,2.3f,0,1,0,.92f,2.3f,back);
+                    Post(-px,1.3f,-1,0,1,-px,.55f,up,W(-1.3f,-1.7f,1, -lane,-.9f,1, -lane,.95f,1));
+                    Post(px,1.7f,1,0,1,px,.95f,up,W(.36f,-1.15f,1, .36f,1.4f,1, 1.3f,1.4f,1));
+                    Post(-px,-1.604f,-1,0,0,-px,-.8f,kitchen);
+                    Post(px,-1.604f,1,0,0,px,-.8f,living);
+                    Post(-px,1.604f,-1,0,0,-px,2.38f,kitchen,pantry);
+                    Post(px,1.604f,1,0,0,px,2.38f,back);
+                    return new Vector2(hx,2.85f);
+                }
+                case "Barn":
+                {
+                    var left = W(0,-2.2f,0, -2.65f,-2,0);
+                    var right = W(0,-2.2f,0, 2.65f,-2,0);
+                    Post(-3.35f,-1.6f,-1,0,0,-3.35f,-.8f,left);
+                    Post(3.35f,-1.6f,1,0,0,3.35f,-.8f,right);
+                    Post(-3.35f,1.6f,-1,0,0,-3.35f,.8f,left,W(-2.65f,1.3f,0));
+                    Post(3.35f,1.6f,1,0,0,3.35f,.8f,right,W(2.65f,1.3f,0));
+                    Post(-2.4f,2.82f,0,1,0,-1.62f,2.82f,left,W(-2.65f,2.25f,0));
+                    Post(0,2.82f,0,1,0,.78f,2.82f,left,W(-2.65f,2.25f,0, -.9f,2.3f,0));
+                    Post(2.4f,2.82f,0,1,0,1.62f,2.82f,right,W(2.65f,2.25f,0));
+                    Post(-1.6f,-2.82f,0,-1,0,-2.4f,-2.82f);
+                    Post(1.6f,-2.82f,0,-1,0,2.4f,-2.82f);
+                    return new Vector2(3.9f,3.37f);
+                }
+            }
+            return Vector2.zero;
         }
 
         // Claim a post for someone outside. No one shares a building with the other side.
@@ -169,7 +280,7 @@ namespace Siltline
             {
                 var other = Holders[i];
                 if (other == p) return i;
-                if (other == null) { if (free < 0) free = i; }
+                if (other == null) { if (free < 0 && Available(i)) free = i; }
                 else if (other.Team.Side != p.Team.Side) return -1;
             }
             if (free >= 0) Holders[free] = p;
@@ -199,11 +310,15 @@ namespace Siltline
     {
         public IReadOnlyList<Structure> Structures => Map.Structures;
 
-        // Damage is applied at impact. Collapse once, after resolving this tick's
-        // hits, so ejecting a garrison cannot change who was caught in a blast.
-        static void Damage(Structure b,float amount)
+        // Damage propagates over time. Even multiple simultaneous impacts
+        // leave time for individual occupants to leave a failing room.
+        static void Damage(Structure b,float amount,Vector2 origin)
         {
-            if (b != null) b.Integrity = Mathf.Max(0,b.Integrity-amount*(1-.3f*b.Fortification));
+            if (b != null && !b.Collapsed)
+            {
+                if (b.Integrity==1 && b.PendingDamage==0) b.BreakOrigin=origin;
+                b.PendingDamage=Mathf.Min(b.Integrity,b.PendingDamage+amount*(1-.3f*b.Fortification));
+            }
         }
 
         void Siege()
@@ -211,19 +326,43 @@ namespace Siltline
             foreach (var b in Map.Structures)
             {
                 if (b.Rubble) continue;
+                float change=Mathf.Min(.004f,b.PendingDamage);
+                b.PendingDamage-=change;
+                b.Integrity=Mathf.Max(0,b.Integrity-change);
+                if (b.Integrity<.00001f) b.Integrity=0;
                 if (b.Collapsed) Collapse(b);
-                else b.Census();
+                else
+                {
+                    if (b.Stage>b.LastStage)
+                    {
+                        for (int i=0;i<b.Holders.Length;i++)
+                            if (!b.Available(i)) b.Holders[i]?.LeaveRoom(Map);
+                        if (b.Side!=0) Desk(b.Side).LogAt(Ticks,$"{b.Name} damaged / {b.Capacity} spaces left",true);
+                    }
+                    b.LastStage=b.Stage;
+                    b.Census();
+                }
             }
         }
 
         void Collapse(Structure b)
         {
             b.Rubble=true;
-            foreach (var p in b.Holders)
+            if (b.Service!=null)
             {
-                if (p == null || p.Building != b) continue;
-                if (p.Inside) p.Eject(Map,true);
-                else p.Forget();
+                b.Service.Lost=true;
+                Desk(b.Service.Side).LogAt(Ticks,b.Service.Name+" destroyed",true);
+            }
+            foreach (var force in sides)
+                for (int i=force.Works.Count-1;i>=0;--i)
+                    if (force.Works[i].Building==b) CancelJob(force.Works[i]);
+            // Everyone bound for it, not only those holding a post: the overflow
+            // waiting outside and anyone still on the way.
+            foreach (var p in people)
+            {
+                if (p.Building != b) continue;
+                if (p.Inside) p.Eject(Map);
+                else p.LeaveRoom(Map);
             }
             System.Array.Clear(b.Holders,0,b.Holders.Length);
             b.Census();
@@ -243,15 +382,18 @@ namespace Siltline
         {
             if (!CanOrder(g) || b == null || b.Collapsed || !g.Stats.Human) return false;
             blue[g.Id].Standby = false;
+            blue[g.Id].Queue.Clear();
             Transmit(blue[g.Id],Intent.Garrison,b.Door,"Hold "+b.Name,null,b);
             return true;
         }
 
         public string FortifyError(Structure b, Group selected = null)
         {
+            if (Winner!=0) return "Battle over";
             if (b == null || b.Collapsed) return "Nothing left to fortify";
-            if (b.Fortification >= Structure.Fortified && !b.Damaged) return b.Name+" is fully fortified";
-            foreach (var w in WorksInProgress) if (w.Building == b) return "Already being fortified";
+            if (selected!=null && (selected.Role!=Role.Engineer || !CanOrder(selected))) return "Select an available engineer crew";
+            if (b.Fortification >= Structure.Fortified && b.Integrity>=1) return b.Name+" is fully fortified";
+            foreach (var w in WorksInProgress) if (w.Building == b) return "Work already in progress";
             if (Worker(Works.Fortify,b.Door,selected) == null) return "Need available engineers";
             if (Supplies < Structure.Price) return $"Need {Structure.Price} supplies";
             return null;
@@ -267,7 +409,38 @@ namespace Siltline
                 Reach = b.Radius+1.3f, Building = b };
             Company.Supplies -= job.Paid;
             Company.Works.Add(job);
-            Send(blue[Worker(Works.Fortify,b.Door,selected).Id],job);
+            var crew=blue[Worker(Works.Fortify,b.Door,selected).Id];
+            crew.Queue.Clear();
+            Send(crew,job);
+            return null;
+        }
+
+        public string AdaptError(Structure house,Works type)
+        {
+            if (Winner!=0) return "Battle over";
+            var plan=Blueprint.Of(type);
+            if (!plan.Adaptable || house==null || !house.CanAdapt || !Map.Structures.Contains(house))
+                return "Choose a house, mill, barn or hangar";
+            if (house.Collapsed || house.Stage>=3) return "Repair this building first";
+            if (house.Service!=null) return "Already fitted as "+house.Service.Name;
+            foreach (var job in WorksInProgress)
+                if (job.Building==house) return "Work already in progress";
+            if (Supplies<plan.ConversionCost) return $"Need {plan.ConversionCost-(int)Supplies} more supplies";
+            if (Personnel<1) return "Need one staff member";
+            return null;
+        }
+
+        public string Adapt(Structure house,Works type,IList<Group> selection=null,bool queue=false)
+        {
+            var error=AdaptError(house,type);
+            if (error!=null) return error;
+            var job=new Assignment { Type=type, Building=house, Start=house.Center, End=house.Center,
+                Yaw=house.Yaw, Reach=house.Radius+1.3f, Paid=Blueprint.Of(type).ConversionCost, Staff=1 };
+            Company.Supplies-=job.Paid;
+            Company.Personnel-=job.Staff;
+            Company.Works.Add(job);
+            if (selection==null || !Help(job,selection,queue)) Dispatch(Company,true);
+            Headquarters.LogAt(Ticks,job.Label+" / "+house.Name);
             return null;
         }
 
@@ -276,7 +449,7 @@ namespace Siltline
         void Evacuate(Section s)
         {
             foreach (var p in s.People)
-                if (!p.Mobile && p.Inside) p.Eject(Map,false);
+                if (!p.Mobile && p.Inside) p.Eject(Map);
         }
     }
 }
@@ -291,6 +464,14 @@ namespace Siltline
         public int Post { get; private set; } = -1;
         public bool Inside { get; private set; }
         readonly System.Collections.Generic.List<Vector2> hall = new System.Collections.Generic.List<Vector2>(2);
+        // Floor height at each hall point, and how far along the post's way in they are:
+        // the index of the last point of Building.Step reached, -1 outside the doorway.
+        readonly System.Collections.Generic.List<float> rise = new System.Collections.Generic.List<float>(8);
+        int reached = -1;
+        // Height of the floor under someone inside above the ground floor: up a flight of
+        // stairs or on the upper floor of a farmhouse or mill.
+        public float Lift { get; private set; }
+        public bool AtPost => Inside && hall.Count == 0 && !exiting && Post >= 0;
         Structure after;
         bool exiting;
         int retry;
@@ -299,6 +480,7 @@ namespace Siltline
         {
             if (number < LastOrder || building.Collapsed) return false;
             LastOrder = number;
+            if (!Mobile) return false;
             Goal = building.Door;
             if (Inside)
             {
@@ -309,8 +491,14 @@ namespace Siltline
             if (Building != building) Abandon();
             Building = building;
             Post = building.Reserve(this);
-            if (!Mobile || patient != null || Duty == Duty.SeekingShelter || Duty == Duty.Resting) return true;
-            return Route(map,building.Door,Duty.Moving);
+            if (Post<0) Goal=Outside(map,int.MaxValue);
+            if (patient != null || Duty == Duty.SeekingShelter || Duty == Duty.Resting) return true;
+            if (Route(map,Goal,Duty.Moving) && !Short) return true;
+            // The door is beyond wire or water: don't stand at the wire waiting.
+            Abandon();
+            steps.Clear();
+            Duty = Duty.Waiting;
+            return false;
         }
 
         // Orders other than "hold" take a garrisoned person out first. A hold
@@ -327,8 +515,26 @@ namespace Siltline
             return true;
         }
 
-        // Someone still on the way to a building that is no longer there.
-        public void Forget() => Abandon();
+        public void LeaveRoom(Battlefield map)
+        {
+            if (Building==null || exiting) return;
+            var door=Building.Door;
+            var axis=Vector2.Perpendicular((door-Building.Center).normalized);
+            var offset=axis*((Slot%2==0?1:-1)*(1.6f+Slot*.44f));
+            if (!map.Routes.Nearest(door+offset,Travel.Foot,out Goal,5)) Goal=door;
+            if (Inside)
+            {
+                if (Mobile) Exit();
+                else Eject(map);
+                return;
+            }
+            Abandon();
+            if (patient!=null || !Mobile) return;
+            steps.Clear();
+            Goal=Position;
+            Velocity=Vector2.zero;
+            Duty=Duty.Waiting;
+        }
 
         void Abandon()
         {
@@ -337,12 +543,19 @@ namespace Siltline
             Post = -1;
         }
 
+        // Back the way they came in, down the stairs and out through the door.
         void Exit()
         {
             exiting = true;
             hall.Clear();
-            hall.Add(Building.Doorway);
+            rise.Clear();
+            for (int k = Post >= 0 ? reached : -1; k >= 0; --k)
+            {
+                hall.Add(Building.Step(Post,k));
+                rise.Add(Building.Rise(Post,k));
+            }
             hall.Add(Building.Door);
+            rise.Add(0);
             Duty = Duty.Moving;
         }
 
@@ -350,8 +563,56 @@ namespace Siltline
         {
             exiting = false;
             after = null;
+            Way(reached+1);
+        }
+
+        void Way(int from)
+        {
             hall.Clear();
-            hall.Add(Building.Post(Post));
+            rise.Clear();
+            for (int k = from; k < Building.Steps(Post); ++k)
+            {
+                hall.Add(Building.Step(Post,k));
+                rise.Add(Building.Rise(Post,k));
+            }
+        }
+
+        // No post free: crouch out of the way on the side of the building away from the
+        // threat, against its walls or behind sandbags close by, clear of the others
+        // already waiting there.
+        Vector2 Outside(Battlefield map, int tick)
+        {
+            var b = Building;
+            var threat = tick < alarmUntil ? danger : Team.Side > 0 ? map.Opposite : map.Yard;
+            var away = (b.Center-threat).sqrMagnitude > .01f ? (b.Center-threat).normalized : -b.Facing(0);
+            float Score(Vector2 at)
+            {
+                float value = 3*Vector2.Dot((at-b.Center).normalized,away)-.12f*(at-b.Door).magnitude;
+                if (map.Sheltered(at)) value += 1.5f;
+                foreach (var mate in Team.People)
+                {
+                    if (mate == this || !mate.Mobile) continue;
+                    var slot = mate.Walking ? mate.destination : mate.Position;
+                    if ((slot-at).sqrMagnitude < 1.6f) value -= 4;
+                }
+                return value;
+            }
+            var best = map.Shelter(b.Door,Key);
+            float top = b.Contains(best,.5f) ? float.MinValue : Score(best);
+            for (int i = 0; i < 24; ++i)
+            {
+                var direction = new Vector2(Mathf.Cos(i*Mathf.PI/12),Mathf.Sin(i*Mathf.PI/12));
+                for (float r = b.Radius+.95f; r < b.Radius+2.7f; r += .8f)
+                {
+                    var at = b.Center+direction*r;
+                    if (!Battlefield.Inside(at,1) || b.Contains(at,.5f) || !map.Routes.Free(at,Travel.Foot) || map.Rail(at)) continue;
+                    float value = Score(at)-.4f*(r-b.Radius);
+                    if (value > top && (at-b.Door).sqrMagnitude>4 && map.Routes.Reachable(Position,at,Travel.Foot))
+                    { top = value; best = at; }
+                    break;
+                }
+            }
+            return best;
         }
 
         // Outside with a building to hold: step in when at the door and a post
@@ -359,20 +620,32 @@ namespace Siltline
         void Approach(Battlefield map, int tick)
         {
             bool atDoor = (Position-Building.Door).sqrMagnitude <= 2.6f;
-            if (!atDoor && tick < retry) return;
-            retry = tick+20;
+            if (tick<retry && (Post<0 || !atDoor)) return;
+            retry = tick+20+Key%7;
             if (Post < 0) Post = Building.Reserve(this);
             if (Post < 0)
             {
-                if (atDoor) Route(map,map.Shelter(Building.Door,Key),Duty.Waiting);
+                // Waiting outside: move round the walls if the threat is on this side.
+                bool exposed = tick < alarmUntil && Vector2.Dot(Position-Building.Center,danger-Building.Center) > 0;
+                if (atDoor || exposed)
+                {
+                    Goal=Outside(map,tick);
+                    if ((Goal-Position).sqrMagnitude > 2.2f) Route(map,Goal,Duty.Moving);
+                }
                 return;
             }
-            if (!atDoor) { Route(map,Building.Door,Duty.Moving); return; }
+            Goal=Building.Door;
+            if (!atDoor)
+            {
+                if (!Route(map,Building.Door,Duty.Moving) || Short) { Abandon(); steps.Clear(); Duty = Duty.Waiting; }
+                return;
+            }
+            if (tick<Building.DoorFreeAt) return;
+            Building.DoorFreeAt=tick+9;
             Inside = true;
             exiting = false;
-            hall.Clear();
-            hall.Add(Building.Doorway);
-            hall.Add(Building.Post(Post));
+            reached = -1;
+            Way(0);
             Duty = Duty.Moving;
         }
 
@@ -386,26 +659,33 @@ namespace Siltline
                 float stride = Team.Stats.Speed*.62f*Skirmish.Step;
                 if (delta.sqrMagnitude > stride*stride)
                 {
+                    Lift += (rise[0]-Lift)*stride/delta.magnitude;
                     Facing = delta.normalized;
                     Velocity = Facing*Team.Stats.Speed*.62f;
                     Position += Velocity*Skirmish.Step;
                     return;
                 }
                 Position = next;
+                Lift = rise[0];
                 hall.RemoveAt(0);
+                rise.RemoveAt(0);
+                reached = exiting ? Mathf.Max(-1,reached-1) : reached+1;
                 if (hall.Count > 0) return;
                 if (exiting)
                 {
                     Inside = exiting = false;
+                    Lift = 0;
+                    reached = -1;
                     var target = after;
                     after = null;
                     Abandon();
-                    if (target != null)
+                    if (target != null && !target.Collapsed)
                     {
                         Building = target;
                         Post = target.Reserve(this);
                         Goal = target.Door;
                     }
+                    else if (target!=null) Goal=Position;
                     Route(map,Goal,Team.Party >= 0 ? Duty.Returning : Duty.Moving);
                     return;
                 }
@@ -415,26 +695,24 @@ namespace Siltline
             if (Duty != Duty.Resting && Duty != Duty.Recovering) Duty = Duty.Holding;
         }
 
-        // Out through the door, hurt if the building came down on them.
-        public void Eject(Battlefield map, bool hurt)
+        // Only the original event inflicts injury. Losing a room is not a
+        // second, blanket health penalty for everybody who occupied it.
+        public void Eject(Battlefield map)
         {
             var door = Building != null ? Building.Door : Position;
+            var edge=Building!=null && Post>=0 ? Building.Window(Post)+Building.Facing(Post)*1.8f : door;
             Inside = exiting = false;
             hall.Clear();
+            rise.Clear();
+            reached = -1;
+            Lift = 0;
             steps.Clear();
             after = null;
             Abandon();
-            var spot = door+new Vector2(Mathf.Sin(Key*2.4f),Mathf.Cos(Key*2.4f))*(.6f+Key%3*.5f);
-            map.Routes.Nearest(spot,Travel.Foot,out spot,5);
-            Previous = Position = spot;
+            var spot = edge+new Vector2(Mathf.Sin(Key*2.4f),Mathf.Cos(Key*2.4f))*.52f;
+            if (!map.Routes.Nearest(spot,Travel.Foot,out spot,5)) spot=door;
+            Goal=Previous=Position=spot;
             Velocity = Vector2.zero;
-            if (hurt && Health != Condition.Dead)
-            {
-                Health = Health == Condition.Fit || Health == Condition.Exhausted ? Condition.Injured : Condition.Unable;
-                ++Injuries;
-                Strain = .6f;
-                Aid = 0;
-            }
             Duty = Mobile ? Duty.Waiting : Duty.Recovering;
         }
     }

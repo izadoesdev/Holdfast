@@ -53,7 +53,7 @@ namespace Siltline
             {
                 if (prop.model=="Ruin") vents.Add(prop.Point.World(map.Natural(prop.Point)+.24f));
                 if (prop.model=="Farm" || prop.model=="Mill")
-                    vents.Add(prop.Point.World(map.Natural(prop.Point))+Quaternion.Euler(0,prop.yaw,0)*new Vector3(-1.84f,5.72f,1));
+                    vents.Add(prop.Point.World(map.Natural(prop.Point))+Quaternion.Euler(0,prop.yaw,0)*new Vector3(-1.84f,8.37f,1));
             }
         }
 
@@ -145,6 +145,10 @@ namespace Siltline
             var toward = camera.transform.forward;
             var right = camera.transform.right;
             var up = camera.transform.up;
+            // Keep fine strokes legible at field zoom without enlarging whole bursts.
+            float pixel=2*camera.orthographicSize/Mathf.Max(1,camera.pixelHeight);
+            float stroke=Mathf.Clamp(pixel*.74f,.034f,.16f);
+            float scale=Mathf.Clamp(pixel*12,1,2.2f);
             for (int i=0; i<game.Shots.Count; ++i)
             {
                 var shot=game.Shots[i];
@@ -152,42 +156,64 @@ namespace Siltline
                 bool friendly=shot.Side>0;
                 float age=(tick-shot.Tick)*Skirmish.Step;
                 float length = Vector3.Distance(from,to);
-                // Slower and longer than life so a burst reads from the command view.
-                float flight = Mathf.Max(.08f,length/140);
+                float flight=Mathf.Clamp(length/140,.08f,.42f);
+                if (age<0 || age>=flight+.36f) continue;
                 // A little above 1: bright after tonemapping without bleaching to white.
                 var hot = friendly ? new Color(1.9f,1.18f,.3f,1) : new Color(2,.62f,.2f,1);
                 if (age < flight)
                 {
-                    // A 3 m streak racing toward the aim point.
                     var along = (to-from)/Mathf.Max(.01f,length);
-                    var head = from+along*(length*age/flight);
-                    var tail = head-along*Mathf.Min(5,length*age/flight+.4f);
-                    var side = Vector3.Cross(along,toward).normalized*.055f;
-                    Quad(tail-side,tail+side,head+side,head-side,new Color(hot.r*.6f,hot.g*.5f,hot.b*.5f,0),hot);
+                    float travel=length*age/flight;
+                    var head=from+along*travel;
+                    var tail=head-along*Mathf.Min(travel,Mathf.Min(length*.32f,3.6f));
+                    var side=Vector3.Cross(along,toward).normalized*stroke;
+                    hot.a=.88f;
+                    Quad(tail-side*.32f,tail+side*.32f,head+side,head-side,new Color(hot.r*.6f,hot.g*.5f,hot.b*.5f,0),hot);
                 }
-                if (age < .09f)
+                if (age < .085f)
                 {
-                    // A small four-point burst at the muzzle.
-                    float size = .26f, waist = .05f;
-                    var flash = new Color(2,1.15f,.32f,1);
-                    Quad(from-right*size-up*waist,from-right*size+up*waist,from+right*size+up*waist,from+right*size-up*waist,flash,flash);
-                    Quad(from-up*size-right*waist,from-up*size+right*waist,from+up*size+right*waist,from+up*size-right*waist,flash,flash);
+                    float fade=1-age/.085f;
+                    float size=(.08f+.1f*fade)*scale;
+                    var flash=new Color(2,1.28f,.46f,fade);
+                    Quad(from-right*size,from+up*size*.68f,from+right*size,from-up*size*.68f,flash,flash);
+                    hot.a=.48f*fade;
+                    Puff(from,right*size*2.4f,up*size*2.4f,hot);
                 }
-                if (age > flight && age < flight+.4f)
-                {
-                    float t = (age-flight)/.4f;
-                    float size = .18f+t*.55f;
-                    var puff = to+Vector3.up*(t*.5f);
-                    var c = new Color(.52f,.45f,.36f,.55f*(1-t));
-                    Puff(puff,right*size,up*size,c);
-                }
+                if (age>=flight) Impact(to,(age-flight)/.36f,right,up,scale);
             }
             for (int i=0;i<game.Grenades.Count;i++)
-                Explosion(game.Grenades[i],tick,right,up);
+                Explosion(game.Grenades[i],tick,right*scale,up*scale);
             fire.Clear();
             fire.SetVertices(sparks);
             fire.SetColors(sparkTint);
             fire.SetTriangles(sparkFaces,0);
+        }
+
+        bool InRiver(Vector3 point)
+        {
+            var p=point.Ground();
+            // River mesh is at y=0; Natural includes the raised bridge decks.
+            return point.y<.25f && map.Shore(p)<1.28f && map.Natural(p)<0;
+        }
+
+        void Impact(Vector3 point,float t,Vector3 right,Vector3 up,float scale)
+        {
+            float fade=(1-t)*(1-t);
+            float spread=(.16f+.48f*(1-fade))*scale;
+            if (InRiver(point))
+            {
+                point.y=.05f;
+                var foam=new Color(.78f,.92f,.96f,.8f*fade);
+                Puff(point,right*spread,up*(spread*.32f),foam);
+                float rise=.14f+1.6f*t*(1-t);
+                Puff(point+Vector3.up*rise,right*(.12f*scale),up*rise,foam);
+                return;
+            }
+            var p=point.Ground();
+            bool hard=map.Bridge(p) || point.y>map.Elevation(p)+.25f;
+            var dustColor=hard ? new Color(.67f,.64f,.57f,.42f*fade) : new Color(.61f,.47f,.31f,.68f*fade);
+            if (hard) spread*=.68f;
+            Puff(point+new Vector3(.18f*t,.08f+.38f*t,0),right*spread,up*(spread*.8f),dustColor);
         }
 
         void Explosion(Grenade round,float tick,Vector3 right,Vector3 up)
@@ -203,21 +229,30 @@ namespace Siltline
                 Quad(center-right*.11f,center+up*.11f,center+right*.11f,center-up*.11f,Color.black,Color.black);
                 return;
             }
+            if (age>=1.55f) return;
+            bool water=InRiver(center);
+            if (water) center.y=0;
             center+=Vector3.up*.38f;
-            float flash=Mathf.Clamp01(1-age/.32f);
-            for (int j=0;j<17;j++)
+            float flash=Mathf.Clamp01(1-age/.17f);
+            float fade=Mathf.Clamp01(1-age/(water ? .72f : 1.55f));
+            if (fade<=0) return;
+            right.Normalize();
+            up.Normalize();
+            var cloud=water ? new Color(.72f,.86f,.91f,.56f) : new Color(.26f,.21f,.16f,.51f);
+            var tint=Color.Lerp(cloud,new Color(2.2f,.91f,.22f,.8f),flash);
+            tint.a*=fade*fade;
+            for (int j=0;j<10;j++)
             {
                 float a=j*2.4f+round.Tick;
                 var radial=new Vector3(Mathf.Cos(a),.32f+j%5*.3f,Mathf.Sin(a));
                 var point=center+radial*(.23f+Mathf.Min(1,age*2.6f)*(1+j%3*.4f));
                 float size=(.5f+age*.96f)*(1+j%4*.18f);
-                var tint=Color.Lerp(new Color(.21f,.17f,.13f,.62f),new Color(2.9f,1.04f,.14f,.96f),flash);
-                tint.a*=Mathf.Clamp01(1-age/2.5f);
                 point+=new Vector3(age*age*.67f,age*.86f,0);
                 Puff(point,right*size,up*size,tint);
-                if (age>.76f) continue;
+                if (age>.46f) continue;
                 var grit=center+radial*(age*(5+j%6))-Vector3.up*(age*age*12);
-                var c=Color.Lerp(new Color(.12f,.08f,.05f,1),new Color(3,1.71f,.44f,1),flash);
+                var c=water ? cloud : Color.Lerp(new Color(.12f,.08f,.05f,1),new Color(3,1.71f,.44f,1),flash);
+                c.a*=1-age/.46f;
                 Quad(grit-right*.052f,grit+up*.071f,grit+right*.052f,grit-radial*.33f,c,c);
             }
             if (flash>0)

@@ -84,11 +84,16 @@ extra(39,[(2,16,5,9,8,16,11,9,14,16,17,9,20,16,22,12),(2,20,22,20)])            
 extra(40,[(5,19,19,5),(5,5,19,19),(12,2,12,22)])                                          # tank traps
 extra(41,[(2,9,22,9),(2,15,22,15),(6,9,6,15),(12,9,12,15),(18,9,18,15)])                 # trench
 extra(42,[(12,2,21,6,20,15,12,22,4,15,3,6,12,2)])                                         # defence
+extra(43,[(2,20,9,4,16,20),(5,14,13,14),(11,4,23,4),(19,4,19,20)])
+extra(44,[(2,15,12,3,22,15),(6,20,12,13,18,20),(2,8,8,8),(16,8,22,8)])
+extra(45,[(3,4,21,4,21,20,3,20,3,4),(7,12,17,12),(12,7,12,17)])
+extra(46,[(15,3,11,5,10,10,2,18,6,22,14,14,19,13,22,8,17,10,14,7,15,3)])
 
 # Portrait slots, in the order CommandPanels.Picture and the role numbers expect.
 models = ["Line","Scout","Medic","Engineer","Guard","Warden","Mole","Kite","Kestrel"]
 PORTRAITS = models+["Bust"+key for key in models[:5]]+["Cut","Depot","Clinic","Hauler","Command",
-    "Barracks","MotorPool","Helipad","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Relay","Frame","Stores"]
+    "Barracks","MotorPool","Helipad","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Relay","Frame","Stores",
+    "Ambulance","Workshop","AntiArmor","AirGuard","BustAntiArmor","BustAirGuard","Bunkhouse"]
 for i,name in enumerate(PORTRAITS):
     source = FIELD/"Portraits"/(name+".png")
     if not source.exists():

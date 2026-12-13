@@ -284,6 +284,14 @@ def headgear(m,role,kit):
 def carrier(m,role,kit):
     m.joint("Spine",(0,1.037,0))
     chest = m.joint("Chest",(0,1.239,0))
+    if role in ("AntiArmor","AirGuard"):
+        tall=role=="AirGuard"
+        kit.box(chest,(0,1.32,.275),(.36,.58 if tall else .4,.22),"bag",.04)
+        for x in (-.115,.115):
+            kit.box(chest,(x,1.32,.392),(.038,.55 if tall else .39,.012),"web",.004)
+        kit.box(chest,(0,1.42,.405),(.28,.05,.014),"tape",.004)
+        if tall:
+            kit.box(chest,(0,1.33,.405),(.28,.05,.014),"tape",.004)
     garment(m,[(0,.86,.01,.138,.095),(0,.922,.013,.192,.128),
                 (0,.998,0,.176,.112),(0,1.084,0,.158,.111),
                 (0,1.22,0,.183,.129),(0,1.35,0,.208,.135),
@@ -554,6 +562,6 @@ def distant_person():
 
 
 def models():
-    for role in ("Line","Scout","Medic","Engineer","Guard"):
+    for role in ("Line","Scout","Medic","Engineer","Guard","AntiArmor","AirGuard"):
         yield trooper(role)
     yield distant_person()

@@ -42,14 +42,18 @@ namespace Siltline
             PanelPlate(r,ink);
             Code("AFTER ACTION  /  "+Clock(Game.Ticks),r.x+35,r.y+37,quiet);
             Text(win?"FOB Thorn has fallen":"Every FOB is lost",r.x+32,r.y+87,39,win?paper:accent,Type.Heavy);
-            Force[] sides = { Game.Company, Game.Rival };
             for (int i=0; i<2; i++)
             {
-                int held=0, lost=0;
-                foreach (var site in sides[i].Sites)
-                    if (site.Type==Works.ForwardBase) { if (site.Lost) ++lost; else ++held; }
+                int held=(i==0?Game.Company:Game.Rival).Bases;
+                var desk=i==0?Game.Headquarters:Game.ResidentDesk;
+                int wounded=0;
+                foreach (var group in desk.Units)
+                    if (group.Stats.Human && !group.Safe) wounded+=group.Wounded;
                 Text(i==0?"Company":"Resident force",r.x+680,r.y+53+i*29,17,quiet);
                 Code(Phrase("{0} FOBS LEFT",held),r.xMax-30,r.y+53+i*29,held>0?calm:accent,12,Align.Right);
+                float right=r.x+34+451*i+410;
+                Code(Phrase("{0} HURT",wounded),right-80,r.y+166,wounded>0?amber:quiet,12,Align.Right);
+                Code(Phrase("{0} KIA",desk.Fatalities),right,r.y+166,desk.Fatalities>0?accent:quiet,12,Align.Right);
             }
             Block(r.x+30,r.y+132,r.width-60,1,steel);
             Block(r.center.x,r.y+152,1,246,steel);
@@ -73,8 +77,9 @@ namespace Siltline
         {
             float x=r.x+29,y=r.y;
             Paint(new Rect(x,y+101,274,219),paper,new Rect(1040,640,640,512));
-            foreach (var f in new[]{ Game.Company, Game.Rival })
+            for (int i=0;i<2;i++)
             {
+                var f=i==0?Game.Company:Game.Rival;
                 var p=f.Sites[0].Position;
                 var center=new Vector2(x+274*p.x/Battlefield.Width,y+320-219*p.y/Battlefield.Height);
                 Dot(center,22,f.Side>0?unitBlue:accent);
@@ -82,15 +87,17 @@ namespace Siltline
             }
             Text("Take FOB Thorn. Keep FOB Alder.",x+305,y+116,25,paper,Type.Heavy);
             Text("An FOB falls when enemies stand in it for 20 s with nobody defending.",x+305,y+158,17,quiet);
-            Text("Both sides get trucks every 45 s and build by hand. Any unit can build.",x+305,y+181,17,quiet);
-            Text("Excavators dig trenches fast and level building sites. Shift queues work.",x+305,y+204,17,quiet);
-            Text("Soldiers take cover, return fire and throw grenades by themselves.",x+305,y+246,17,ice);
-            Text("Click a unit to select. Right-click to move. Click again to locate.",x+305,y+269,17,quiet);
-            Text("Right-click a house, bunker or tower to hold it, or a planned site to help build.",x+305,y+292,17,quiet);
+            Text("Trucks start at 45s intervals. Add convoy trucks to reach 28s.",x+305,y+181,17,quiet);
+            Text("Buildings train in parallel. Click X or a waiting icon for a refund.",x+305,y+204,17,quiet);
+            Text("Placing a building: Q/E turn 15 degrees, R turns 90, or drag to face.",x+305,y+227,17,ice,max:550);
+            Text("Click to select, again to locate. Right-click to move or hold a house.",x+305,y+249,17,quiet,max:550);
+            Text($"Engineers: Alt/Option + right-click to fortify ({Structure.Price} supplies).",x+305,y+271,17,ice,max:550);
+            Text("Right-click a site to help. Shift-right-click queues help, even on houses.",x+305,y+293,17,quiet,max:550);
+            Text("Restock near an FOB or parked hauler. Medics help the wounded.",x+305,y+315,17,quiet,max:550);
             Block(x,y+340,r.width-58,1,steel);
             GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + drag","Draw a trench");
             GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Select unit / all","Delete","Cancel planned work");
-            GuideRow(x,y+425,"M / L","Map / radio log","Z, then 1-7","Build keys","R, then 1-5","Recruit keys");
+            GuideRow(x,y+425,"M / L","Map / radio log","Z, then 1-7","Build keys","R, then 1-8","Recruit keys");
             GuideRow(x,y+454,"Space / X","Pause / hold","F2","Toggle HUD","Cmd-click","Move on Mac");
             Button(new Rect(x,y+503,152,43),"Restart",Action.Restart);
             Button(new Rect(x+166,y+503,129,43),play.Muted?"Sound off":"Sound on",Action.Sound);
@@ -99,9 +106,9 @@ namespace Siltline
 
         void GuideRow(float x,float y,string key,string label,string key2,string label2,string key3,string label3)
         {
-            Code(key,x,y,amber,12); Text(label,x+114,y,16,white);
-            Code(key2,x+306,y,amber,12); Text(label2,x+405,y,16,white);
-            Code(key3,x+607,y,amber,12); Text(label3,x+699,y,16,white);
+            Code(key,x,y,amber,12); Text(label,x+114,y,16,white,max:180);
+            Code(key2,x+306,y,amber,12); Text(label2,x+405,y,16,white,max:190);
+            Code(key3,x+607,y,amber,12); Text(label3,x+699,y,16,white,max:163);
         }
     }
 }

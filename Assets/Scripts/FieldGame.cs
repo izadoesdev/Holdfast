@@ -11,7 +11,7 @@ namespace Siltline
     {
         Ground, Block, Map, Group, Casualty, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
         Trench, ForwardBase, Clinic, Rally, Drop, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
-        Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect
+        Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -53,6 +53,9 @@ namespace Siltline
         public Blueprint Plan => Blueprint.Of(Construction);
         // Buildings face the camera so their fronts are in view when placed.
         public float BuildYaw => Mathf.Round((Rig.Bearing+180)/15)*15+turn;
+        public Vector2 BuildPoint => Mode==Tool.Build && Dragging && !Plan.Line ? DigFrom : WorldMouse;
+        public Structure Conversion { get; private set; }
+        public int Front => Construction is Works.MGNest or Works.Bunker ? 1 : -1;
         // The path being drawn for a line of work, and the job under the cursor.
         public readonly List<Vector2> Path = new List<Vector2>();
         public Assignment HoveredWork { get; private set; }
@@ -258,14 +261,27 @@ namespace Siltline
             WorldMouse = Rig.Intersect(Pointer);
             Hovered = Modal || Mode != Tool.Select ? null :
                 fieldLabel && hit.action == Action.Unit ? Game.Groups[hit.value] : OverHud ? null : Pick(Pointer);
-            HoveredStructure = OverHud || Modal || Mode != Tool.Select ? null : StructureUnder(Pointer);
+            Conversion=Mode==Tool.Build && Plan.Adaptable && !OverHud && !Modal ? StructureUnder(Dragging?DragStart:Pointer) : null;
+            if (Conversion!=null && !Conversion.CanAdapt) Conversion=null;
+            HoveredWork = OverHud || Modal || Mode != Tool.Select ? null : Game.WorkAt(WorldMouse);
+            HoveredStructure = Modal || Mode != Tool.Select ? null :
+                hit.action == Action.Structure ? Game.Structures[hit.value] :
+                OverHud ? null : StructureUnder(Pointer) ?? HoveredWork?.Building;
+            // A roof or label may project outside the job's ground footprint.
+            if (HoveredStructure != null && HoveredWork?.Building != HoveredStructure)
+            {
+                HoveredWork = null;
+                foreach (var job in Game.WorksInProgress)
+                    if (job.Building == HoveredStructure) { HoveredWork = job; break; }
+            }
             if (Keyboard.current != null) KeyboardOrders(Keyboard.current);
             if (Mouse.current != null) MouseOrders(Mouse.current, hit, fieldLabel);
 
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
             else if (Mode == Tool.Build)
-                Invalid = Plan.Line ? Dragging ? Game.CheckPath(Construction,Drawn()) : null :
-                    Game.CheckWork(Construction,WorldMouse,WorldMouse,First,BuildYaw);
+                Invalid = Conversion!=null ? Game.AdaptError(Conversion,Construction) :
+                    Plan.Line ? Dragging ? Game.CheckPath(Construction,Drawn()) : null :
+                    Game.CheckWork(Construction,BuildPoint,BuildPoint,First,BuildYaw);
             else Invalid = null;
 
             bool stopped = Paused || Game.Winner!=0 || Modal;
@@ -281,7 +297,12 @@ namespace Siltline
                 ++StepsThisFrame;
             }
             SimulationMs = Elapsed(ref started);
-            Selection.RemoveAll(g => g.Safe);
+            for (int i=Selection.Count-1;i>=0;i--)
+                if (Selection[i].Safe || Selection[i].Archived(Game.Ticks))
+                {
+                    if (i==0) { following=false; SelectedPerson=-1; }
+                    Selection.RemoveAt(i);
+                }
             if (First == null || SelectedPerson >= First.People.Length) SelectedPerson = -1;
             Picture.Clear();
             if (SelectedPerson < 0)
@@ -303,8 +324,7 @@ namespace Siltline
                 if (g.Target >= 0 && g.ActiveOrder) OpenRoofs.Add(g.Target);
             }
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs);
-            View.Ghost(Mode == Tool.Build && !OverHud && !Modal ? Plan : null,WorldMouse,Dragging ? Drawn() : null,BuildYaw,Invalid == null);
-            HoveredWork = OverHud || Modal || Mode != Tool.Select ? null : Game.WorkAt(WorldMouse);
+            View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,Dragging && Mode==Tool.Build && Plan.Line ? Drawn() : null,BuildYaw,Invalid == null);
             FieldMs = Elapsed(ref started);
             marks.Render();
             MarksMs = Elapsed(ref started);
@@ -358,7 +378,11 @@ namespace Siltline
             }
             if (k.f1Key.wasPressedThisFrame) Act(Action.Guide);
             if (Modal) return;
-            if (k.rKey.wasPressedThisFrame) Act(Action.Recruit);
+            if (k.rKey.wasPressedThisFrame)
+            {
+                if (Mode==Tool.Build && !Plan.Line) turn+=90;
+                else Act(Action.Recruit);
+            }
             // With the build or recruit keys up (Z or R), numbers pick sidebar
             // cards; otherwise they pick units from the roster.
             for (int i = 0; i < 9; ++i)
@@ -403,21 +427,34 @@ namespace Siltline
             {
                 if (Game.Winner != 0) return;
                 if (Modal || Mode != Tool.Select || Dragging) { Cancel(); return; }
-                if (hit.action == Action.Tab || hit.action == Action.Blueprint || hit.action == Action.Buy) return;
+                if (hit.action==Action.Buy || hit.action==Action.Fleet)
+                {
+                    for (int i=Game.Company.Queue.Count-1;i>=0;i--)
+                    {
+                        var item=Game.Company.Queue[i];
+                        if (item.Fleet!=(hit.action==Action.Fleet) || !item.Fleet && (int)item.Role!=hit.value) continue;
+                        Act(Action.CancelProduction,i);
+                        break;
+                    }
+                    return;
+                }
+                if (hit.action == Action.Tab || hit.action == Action.Blueprint) return;
+                bool queue = k != null && k.shiftKey.isPressed;
+                bool fortify = k != null && k.altKey.isPressed;
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer));
                 else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[0].Position);
                 else if (hit.action == Action.Casualty) Issue(hud.Casualties[hit.value].point);
                 else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.Groups[hit.value].Position);
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value));
-                else if (hit.action == Action.Structure) Occupy(Game.Structures[hit.value]);
-                else if (!OverHud && HoveredWork != null && First != null)
+                else if (HoveredStructure != null && (fortify || !queue || HoveredWork == null || First == null))
+                    Occupy(HoveredStructure,fortify);
+                else if (HoveredWork != null && First != null)
                 {
                     // Builders join a planned job; with Shift after what they are doing.
-                    bool sent = Game.Help(HoveredWork,Selection,k != null && k.shiftKey.isPressed);
+                    bool sent = Game.Help(HoveredWork,Selection,queue);
                     Result(sent ? null : "Nobody selected can build that",$"Helping build the {HoveredWork.Plan.Name.ToLowerInvariant()}");
                     if (sent) Mark(HoveredWork.Focus);
                 }
-                else if (!OverHud && HoveredStructure != null) Occupy(HoveredStructure);
                 else if (!OverHud) Issue(WorldMouse);
                 return;
             }
@@ -439,6 +476,11 @@ namespace Siltline
             // A line of work follows the cursor: a point every couple of metres.
             if (Dragging && Mode == Tool.Build && Plan.Line && (WorldMouse-Path[Path.Count-1]).sqrMagnitude > 2.4f*2.4f)
                 Path.Add(WorldMouse);
+            if (Dragging && Mode==Tool.Build && !Plan.Line && (Pointer-DragStart).sqrMagnitude>144)
+            {
+                Vector2 dir=(WorldMouse-DigFrom)*Front;
+                turn+=Mathf.DeltaAngle(BuildYaw,Mathf.Atan2(dir.x,dir.y)*Mathf.Rad2Deg);
+            }
             if (draggingMap)
             {
                 SelectedPerson = -1;
@@ -478,9 +520,16 @@ namespace Siltline
                 // Shift); with none selected the nearest idle crew picks it up.
                 bool shift = k != null && k.shiftKey.isPressed;
                 var path = Plan.Line ? Drawn() : null;
-                var at = Plan.Line ? path[0] : WorldMouse;
+                var at = Plan.Line ? path[0] : DigFrom;
                 int crews = 0;
                 foreach (var g in Selection) if (Game.CanOrder(g) && Plan.CanBuild(g.Role)) ++crews;
+                if (Conversion!=null)
+                {
+                    string problem=Game.Adapt(Conversion,Construction,Selection,shift);
+                    Result(problem,$"{Conversion.Name} / {Plan.Service} planned");
+                    if (problem==null && !shift) Cancel();
+                    return;
+                }
                 string error = Game.Commission(Construction,at,path,BuildYaw,Selection,shift);
                 Result(error,(crews > 0 ? (crews == 1 ? First.Call : crews+" units")+(shift ? " will build" : " to build") :
                     "Planned: the next free crew builds")+$" the {Plan.Name.ToLowerInvariant()} at {Skirmish.Grid(at)}");
@@ -504,6 +553,7 @@ namespace Siltline
 
         void Cancel()
         {
+            Conversion=null;
             Dragging = draggingMap = false;
             Mode = Tool.Select;
             Menu = Panel.Field;
@@ -523,7 +573,7 @@ namespace Siltline
         {
             if (Mode == Tool.Build && Construction == type) { Cancel(); return; }
             string error = Game.BuildError(type,First);
-            if (error != null) { Result(error,null); return; }
+            if (error != null && !Blueprint.Of(type).Adaptable) { Result(error,null); return; }
             bool keys = hud.Keys;
             int tab = hud.Tab;
             Cancel();
@@ -654,10 +704,17 @@ namespace Siltline
                     hud.Keys = page >= 0;
                     hud.Tab = page >= 0 ? page : hud.Tab;
                     break;
+                case Action.CancelProduction:
+                    Game.CancelProduction(id);
+                    Notify("Production cancelled / resources refunded");
+                    break;
+                case Action.Fleet:
+                    Result(Game.Enqueue(Role.Hauler,true),"Convoy truck ordered / 30s at the motor pool");
+                    break;
                 case Action.Buy:
-                    string error = Game.Deploy((Role)id, out var unit);
-                    Result(error,$"{unit?.Call} at {unit?.Place} / "+(Game.HasRally?"Proceeding to rally":"Waiting for orders"));
-                    if (error == null) Choose(unit, false);
+                    var role=(Role)id;
+                    var producer=Game.MusterName(role);
+                    Result(Game.Enqueue(role),$"{Profile.Roster[id].Name} queued at {producer} / {Skirmish.Duration(role)}s");
                     break;
                 case Action.Trench: BeginBuild(Works.Trench); break;
                 case Action.ForwardBase: BeginBuild(Works.ForwardBase); break;
@@ -702,10 +759,10 @@ namespace Siltline
         void SelectNumber(int slot)
         {
             Cancel();
+            string key=(slot+1).ToString();
             foreach (var g in Game.Groups)
             {
-                if (g.Party>=0) continue;
-                if (slot--!=0) continue;
+                if (g.Party>=0 || g.Archived(Game.Ticks) || g.Number!=key) continue;
                 Act(Action.Group,g.Id);
                 return;
             }
@@ -715,7 +772,7 @@ namespace Siltline
         {
             SelectedPerson = -1;
             if (!additive) Selection.Clear();
-            if (g == null || g.ReportedAt < 0 || g.Safe) return;
+            if (g == null || g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) return;
             if (!Selection.Remove(g)) Selection.Add(g);
             tones.PlayOneShot(select);
         }
@@ -755,7 +812,7 @@ namespace Siltline
             for (int i = 0; i < View.VisibleGroups; ++i)
             {
                 var g = Game.Groups[i];
-                if (g.ReportedAt < 0 || g.Safe) continue;
+                if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) continue;
                 for (int m = 0; m < g.People.Length; ++m)
                 {
                     Vector3 basePos = View.Member(g, m);
@@ -783,7 +840,7 @@ namespace Siltline
             {
                 var g = Game.Groups[i];
                 if (!Game.CanOrder(g) || Selection.Contains(g)) continue;
-                if (hud.CounterScreen(g.Id, out var counter) && rect.Contains(counter))
+                if (hud.CounterOverlaps(g.Id,rect))
                 {
                     Selection.Add(g);
                     continue;
@@ -815,7 +872,7 @@ namespace Siltline
             {
                 if (b.Collapsed) continue;
                 float floor = Game.Map.Natural(b.Center);
-                for (float h = .3f; h < 5.6f; h += 1.3f)
+                for (float h = .3f; h <= b.Height; h += 1.3f)
                 {
                     float t = (floor+h-ray.origin.y)/Mathf.Min(-1e-4f,ray.direction.y);
                     if (b.Contains(ray.GetPoint(t).Ground(),.15f)) return b;
@@ -842,21 +899,25 @@ namespace Siltline
             return any;
         }
 
-        // Right-click on a building: infantry move in and hold it, engineers
-        // sandbag and shore it, vehicles wait at the door.
-        public void Occupy(Structure b)
+        public Group SelectedEngineer => Selection.Find(g => g.Role == Role.Engineer && Game.CanOrder(g));
+
+        // Only an explicit fortify order spends supplies or singles out a crew.
+        public void Occupy(Structure b, bool fortify = false)
         {
+            if (fortify)
+            {
+                var crew = SelectedEngineer;
+                if (crew == null) { Notify("Select an available engineer crew to fortify "+b.Name); return; }
+                string error = Game.Fortify(b,crew);
+                if (error == null) Mark(b.Door);
+                Result(error,$"{crew.Call} fortifying {b.Name}  /  {Structure.Price} supplies");
+                return;
+            }
             if (First == null) { Notify(b.Name+" / Select infantry to hold it"); return; }
-            int holding = 0, fortifying = 0, people = 0;
-            string error = null, unit = null;
+            int holding = 0, people = 0;
+            string unit = null;
             foreach (var g in Selection)
             {
-                if (g.Role == Role.Engineer && (b.Fortification < Structure.Fortified || b.Damaged))
-                {
-                    error = Game.Fortify(b,g);
-                    if (error == null) { ++fortifying; unit = g.Call; continue; }
-                    if (error.StartsWith("Need")) continue;
-                }
                 if (g.Stats.Human ? Game.Garrison(g,b) : Game.Move(g,b.Door))
                 {
                     ++holding;
@@ -864,13 +925,10 @@ namespace Siltline
                     if (g.Stats.Human) people += g.People.Length;
                 }
             }
-            bool sent = holding+fortifying > 0;
-            if (sent) Mark(b.Door);
-            Notify(!sent ? error ?? "Cannot reach "+b.Name :
-                fortifying > 0 && holding == 0 ? $"{unit} fortifying {b.Name}  /  {Structure.Price} supplies" :
-                (holding+fortifying == 1 ? unit : holding+fortifying+" units")+" to hold "+b.Name+
+            if (holding > 0) Mark(b.Door);
+            Result(holding == 0 ? "Cannot reach "+b.Name : null,
+                (holding == 1 ? unit : holding+" units")+(people > 0 ? " to hold " : " to the door of ")+b.Name+
                 (people > b.Capacity ? $"  /  {b.Capacity} posts, the rest in cover outside" : ""));
-            tones.PlayOneShot(sent ? confirm : fail);
         }
 
         public void Issue(Vector2 destination)

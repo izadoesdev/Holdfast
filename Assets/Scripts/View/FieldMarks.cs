@@ -79,7 +79,6 @@ namespace Siltline
             Band(Corner(1,-1), Corner(1,1), stroke, color);
             Band(Corner(1,1), Corner(-1,1), stroke, color);
             Band(Corner(-1,1), Corner(-1,-1), stroke, color);
-            Band(Corner(0,-1), Footprint.ToWorld(new Vector2(0,-depth*.5f-1.2f),at,yaw), stroke*1.6f, color);
         }
 
         void Path(System.Collections.Generic.List<Vector2> path, float width, Color color, bool band)
@@ -143,7 +142,7 @@ namespace Siltline
                     Outline(b,play.HoveredStructure == b ? Color.white : blue);
             foreach (var job in play.Game.WorksInProgress)
             {
-                if (job.Type == Works.Fortify) Outline(job.Building,yellow);
+                if (job.Building!=null) Outline(job.Building,yellow);
                 else if (!job.Line) Site(job.Start,yellow,job.Plan.Width,job.Plan.Depth,job.Yaw);
                 else Path(job.Path, job.Plan.Width, play.HoveredWork == job ? Color.white : yellow, false);
             }
@@ -152,14 +151,15 @@ namespace Siltline
             {
                 Vector2 p = play.WorldMouse;
                 Color c = play.Invalid == null ? blue : red;
-                if (play.Mode == Tool.Build && play.Plan.Line)
+                if (play.Conversion!=null) Outline(play.Conversion,c);
+                else if (play.Mode == Tool.Build && play.Plan.Line)
                 {
                     // The path as it will be dug or laid: trenches already zigzag and join.
                     if (play.Dragging) Path(play.Game.Route(play.Construction,play.Drawn()), play.Plan.Width, c, true);
                     Ring(p, .56f, stroke, play.Dragging ? c : yellow);
                 }
                 else if (play.Mode == Tool.Rally) Ring(p, 1.8f, stroke, yellow);
-                else Site(p,c,play.Plan.Width,play.Plan.Depth,play.BuildYaw);
+                else Site(play.BuildPoint,c,play.Plan.Width,play.Plan.Depth,play.BuildYaw);
             }
             if (points.Count==0) return;
             mesh.SetVertices(points);

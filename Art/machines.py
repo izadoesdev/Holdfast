@@ -639,6 +639,45 @@ def kestrel():
     return m
 
 
+def service_van(medical):
+    m = FieldModel("Ambulance" if medical else "Workshop")
+    wheels(m,(-1.73,1.53),.93,.49,.354)
+    finish = "cream" if medical else "hull"
+    m.block((0,.69,0),(1.91,.43,5.34),"coal",.08)
+    m.block((0,1.12,-1.6),(2.14,.62,2.34),"armor",.08)
+    m.hull([(1.43,2.13,2.19,.09,0,-1.57),(2.29,2.04,1.6,.1,0,-1.33)],"glass")
+    m.block((0,2.33,-1.34),(2.16,.15,1.8),finish,.07)
+    m.block((0,1.11,-2.79),(1.27,.42,.08),"vent")
+    lights(m,.87,1.17,-2.78)
+    m.block((0,1.32,1.13),(2.27,.96,3.12),finish,.06)
+    for s in SIDES:
+        m.block((s*1.055,1.43,-1.45),(.06,1.88,.097),"alloy")
+        m.block((s*1.084,1.08,-1.48),(.04,.23,1.64),"team")
+        m.block((s*.91,.98,2.72),(.32,.16,.08),"red")
+        for z in (-.28,1.07,2.44):
+            m.block((s*1.14,1.38,z),(.06,.81,.07),"alloy")
+    if medical:
+        m.block((0,2.26,1.13),(2.27,1.26,3.12),finish,.07)
+        for w,d in ((1.32,.42),(.42,1.32)):
+            m.block((0,2.9+(w>1)*.01,1.12),(w,.032,d),"team")
+            for s in SIDES:
+                m.block((s*(1.14+(w>1)*.01),2.08,1.08),(.04,w,d),"team")
+        m.block((0,2.51,-1.4),(1.4,.21,.32),"team",.06)
+    else:
+        m.block((0,1.96,.29),(2.19,.88,1.23),"trim",.06,front="vent")
+        for s in SIDES:
+            m.block((s*.85,1.96,1.73),(.53,.5,1.63),"crate")
+            for z in (-.23,2.41):
+                m.bar((s,1.74,z),(s,2.63,z),.08,.08,"steel")
+                m.bar((s,2.63,z),(0,2.63,z),.08,.08,"steel")
+            for j in range(3):
+                x=s*(.14+.31*j)
+                m.pipe((x,2.78,-.87),(x,2.78,2.84),.118,"silver",n=9)
+    return m
+
+
 def models():
     for build in (warden, mole, kite, kestrel, hauler):
         yield build()
+    yield service_van(True)
+    yield service_van(False)

@@ -104,7 +104,7 @@ namespace Siltline
                 var g = Game.Groups[id];
                 t.Previous = t.Cluster;
                 t.Cluster = -1;
-                if (g.ReportedAt < 0 || g.Safe) { t.Known = t.Shown = false; continue; }
+                if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) { t.Known = t.Shown = false; continue; }
                 var centre = Centre(g);
                 bool fresh = !t.Known || (t.World-centre).sqrMagnitude > 64;
                 t.World = fresh ? centre : Vector3.Lerp(t.World,centre,settle);
@@ -122,7 +122,8 @@ namespace Siltline
                         float weight = Mathf.Clamp01((76-Mathf.Abs(head.x-p.x))/24);
                         if (weight > 0 && p.y-head.y < 132) rise = Mathf.Max(rise,weight*(p.y-head.y)/perMetre);
                     }
-                t.Rise = fresh ? rise : Mathf.Lerp(t.Rise,rise,1-Mathf.Exp(-(rise > t.Rise ? 4 : 2)*frameDt));
+                float eased=Mathf.Lerp(t.Rise,rise,1-Mathf.Exp(-(rise > t.Rise ? 4 : 2)*frameDt));
+                t.Rise = fresh ? rise : Mathf.MoveTowards(t.Rise,eased,24*frameDt/(perMetre*Scale));
                 if (t.Shown) shown[shownCount++] = id;
             }
             Layout();
@@ -147,20 +148,31 @@ namespace Siltline
         // Counters that would touch join one cluster; a pair that was together
         // last frame stays together until clearly apart, so a cluster never
         // flickers between layouts. Each cluster is a grid in roster order.
+        float lastSpan, clusterGrace;
         void Layout()
         {
+            float span=play.Rig.Span;
+            // Wheel notches can merge several rows on consecutive frames.
+            // Keep previous clusters intact through a continuous zoom-out,
+            // including members joined by layout overlap rather than anchors.
+            if (span>lastSpan+.04f) clusterGrace=.23f;
+            else if (span<lastSpan-.04f) clusterGrace=0;
+            else clusterGrace=Mathf.Max(0,clusterGrace-frameDt);
+            lastSpan=span;
             for (int k = 0; k < shownCount; ++k) parent[shown[k]] = shown[k];
             for (int a = 0; a < shownCount; ++a)
             for (int b = a+1; b < shownCount; ++b)
             {
                 ref var p = ref tracks[shown[a]];
                 ref var q = ref tracks[shown[b]];
-                float pad = p.Previous >= 0 && p.Previous == q.Previous ? 14 : 3;
+                bool together=p.Previous>=0 && p.Previous==q.Previous;
+                if (together && clusterGrace>0) { Join(shown[a],shown[b]); continue; }
+                float pad = together ? 14 : 3;
                 if (Mathf.Abs(p.Anchor.x-q.Anchor.x) < CounterWidth+pad && Mathf.Abs(p.Anchor.y-q.Anchor.y) < CounterHeight+pad)
                     Join(shown[a],shown[b]);
             }
             // A grown cluster can cover a neighbour: merge and lay out again.
-            for (int round = 0; round < 4; ++round)
+            for (int round = 0; round < shownCount; ++round)
             {
                 for (int k = 0; k < shownCount; ++k) Arrange(shown[k]);
                 bool merged = false;
@@ -171,7 +183,8 @@ namespace Siltline
                     if (Root(i) == Root(j)) continue;
                     var r = tracks[i].Target+tracks[i].Anchor;
                     var s = tracks[j].Target+tracks[j].Anchor;
-                    if (Mathf.Abs(r.x-s.x) < CounterWidth+3 && Mathf.Abs(r.y-s.y) < CounterHeight+5)
+                    float margin=tracks[i].Previous>=0 && tracks[i].Previous==tracks[j].Previous ? 10 : 0;
+                    if (Mathf.Abs(r.x-s.x) < CounterWidth+3+margin && Mathf.Abs(r.y-s.y) < CounterHeight+5+margin)
                     {
                         Join(i,j);
                         merged = true;
@@ -308,7 +321,7 @@ namespace Siltline
             if (hot && !picked) Border(r,Fade(paper,.6f));
             Block(r.x,r.y,17,r.height,side);
             if (g.Number != null) Text(g.Number,r.x+8.5f,r.center.y,14,ink,Type.Heavy,Align.Center,max:15);
-            Icon((int)g.Role,r.x+21,r.y+4,14,picked ? white : side);
+            Icon(Insignia(g.Role),r.x+21,r.y+4,14,picked ? white : side);
             // Strength: people present out of the unit's full number.
             float share = g.People.Length > 0 ? Mathf.Clamp01(g.Present/(float)g.People.Length) : 0;
             Block(r.x,r.yMax,r.width,3,ink);
@@ -437,6 +450,12 @@ namespace Siltline
 
         // Read by picking, box selection and the player checks.
         internal bool CounterShown(int id) => wideness >= .5f && id < tracks.Length && tracks[id].Shown;
+        public bool CounterOverlaps(int id,Rect screen)
+        {
+            if (!CounterShown(id)) return false;
+            var r=tracks[id].Rect;
+            return screen.Overlaps(new Rect(r.x*Scale,(h-r.yMax)*Scale,r.width*Scale,r.height*Scale));
+        }
         public bool CounterScreen(int id,out Vector2 screen)
         {
             screen = default;

@@ -15,9 +15,14 @@ namespace Siltline
         public Vector2 Previous { get; private set; }
         public Vector2 Facing { get; private set; } = Vector2.right;
         public int Deliveries { get; private set; }
+        public int Cargo;
+        float speed;
         public bool Linked => Deliveries > 0 && State != Freight.Blocked;
         public bool Loaded => outbound && State != Freight.Loading;
         public bool Moving => State == Freight.Outbound || State == Freight.Homebound;
+        internal readonly RoadUser Driver;
+        internal Vector2 RoadTarget => Moving ? route[cursor] : Position;
+        internal float Throttle = 1;
         public readonly List<Vector2> Road = new List<Vector2>();
         readonly Vector2 home, baseCenter;
         readonly List<Vector2> route = new List<Vector2>();
@@ -27,10 +32,35 @@ namespace Siltline
 
         public SupplyRun(Battlefield map,Vector2 site,Vector2 yard)
         {
-            home = yard + new Vector2(3*Mathf.Sign(site.x-yard.x+.001f),-12);
+            Driver=new RoadUser(null,this);
+            home = map.Routes.LoadingPad(yard + new Vector2(3*Mathf.Sign(site.x-yard.x+.001f),-12));
             baseCenter=site;
-            map.Routes.Nearest(home,Travel.Wheel,out var entry);
-            Position = Previous = entry;
+            Position = Previous = home;
+        }
+
+        internal void PullOver(Vector2 turn,Vector2 shoulder)
+        {
+            route.Insert(cursor,turn);
+            route.Insert(cursor,shoulder);
+            if ((Position-turn).sqrMagnitude>.01f) route.Insert(cursor,turn);
+            UpdateRoad();
+        }
+
+        readonly List<Vector2> bypass=new();
+        internal void PassVehicle(Routes roads,Vector2 at,Vector2 facing)
+        {
+            if (!roads.Around(Position,route[route.Count-1],at,facing,Travel.Wheel,bypass)) return;
+            route.Clear();
+            route.AddRange(bypass);
+            cursor=0;
+            UpdateRoad();
+        }
+
+        void UpdateRoad()
+        {
+            Road.Clear();
+            Road.Add(Position);
+            for (int i=cursor;i<route.Count;i++) Road.Add(route[i]);
         }
 
         bool Plan(Routes roads)
@@ -90,13 +120,23 @@ namespace Siltline
                     return 0;
                 }
                 State = outbound ? Freight.Outbound : Freight.Homebound;
-                Road.Clear();
-                Road.Add(Position);
-                Road.AddRange(route);
+                UpdateRoad();
+                speed=0;
+                return 0;
             }
+            if (Driver.Waiting) { speed=0; return 0; }
             Vector2 to = route[cursor];
-            if ((to-Position).sqrMagnitude > .001f) Facing = (to-Position).normalized;
-            Position = Vector2.MoveTowards(Position,to,Skirmish.Step*6.77f);
+            float bend=Vector2.SignedAngle(Facing,to-Position);
+            float remaining=Vector2.Distance(Position,to);
+            if (remaining>.03f)
+            {
+                Facing=(Quaternion.AngleAxis(Mathf.Clamp(bend,-4,4),Vector3.forward)*Facing).normalized;
+                float turnLimit=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(7,40,Mathf.Abs(bend)));
+                float target=Mathf.Min(6.77f*Throttle*turnLimit,Mathf.Sqrt(11*remaining));
+                speed=Mathf.MoveTowards(speed,target,(speed<target?4:9)*Skirmish.Step);
+                if (Mathf.Abs(bend)>=40 || Throttle<=0) speed=0;
+                Position=Vector2.MoveTowards(Position,to,Skirmish.Step*speed);
+            }
             if ((Position-to).sqrMagnitude > .001f || ++cursor < route.Count) return 0;
             State = outbound ? Freight.Unloading : Freight.Loading;
             wait = outbound ? 4 : 17;

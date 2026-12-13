@@ -16,7 +16,7 @@ scene runs. All imported assets are included; Blender is not needed to play.
 **Start with one FOB, one four-person crew and two diggers.** The battle is live
 from the first second; there is no start button. You have 100 supplies and no
 unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
-Each adds 90 supplies and 12 people. Trucks operate automatically, but deliveries
+Each adds 90 supplies, 12 people and up to 360 ammo. Trucks operate automatically, but deliveries
 never spend your resources or dispatch troops.
 
 **The resident force plays by the same rules.** It has its own FOB, crew, diggers
@@ -25,10 +25,14 @@ you use: a barracks, a trench line, an MG nest, a motor pool, sandbags, a bunker
 forward base, a clinic and a watchtower. It recruits from what it has built, mans
 its gun pits, holds a building near the crossroads, and marches on FOB Alder once
 three groups are ready, falling back when the attack loses most of its strength.
-Every unit walks out from a building; nothing appears on the field.
+It counts outstanding orders when planning, budgets for major purchases, and can
+prioritize specialists in response to recent reports, medical support after losses,
+extra capacity when full and more deliveries when it has a surplus. Production
+uses the same queues, buildings, times and prices for both sides.
 
-**An FOB falls** when enemies stand within 11 m of it for 20 seconds and none of its
-own side are within 16 m. Both main FOBs are known from the start; any other
+**Buildings can change hands.** An uncontested capture takes 20 seconds. A
+captured producer stops work and refunds its orders; retaking it restores service.
+Losing every FOB ends the match. Both main FOBs are known from the start; any other
 building shows only after one of your people has seen it. **O** frames FOB Thorn.
 
 **The sidebar on the right is the command panel**: base name and comms, supplies,
@@ -40,7 +44,9 @@ teams, each person's rank and what they are doing.
 
 **Everything is built by hand, by anyone on foot.** Pick a building card (or press
 **Z** and a number) and a translucent footprint follows the cursor, green where it
-fits and red where it doesn't; **Q** and **E** turn it. Click to place it. The
+fits and red where it doesn't. The arrow shows the front. **Q/E** turn by 15°,
+**R** turns by 90°, or drag away from the placement point to choose a facing.
+Release to place it. The
 selected units go and build it; with nobody selected, the nearest idle crew picks
 it up. Engineers build at full speed and riflemen at under half. An excavator
 levels a building's ground faster than a whole crew for the first part of the job,
@@ -59,13 +65,24 @@ each line with its own rhythm, and joins any trench it starts or ends beside. Du
 trenches are revetted bay by bay with planks, corrugated sheet or woven stakes,
 floored with duckboards, and sandbagged along the side facing the enemy.
 
+**Adapt a building:** Choose a Base card marked **ADAPT** and click a farmhouse,
+mill, barn or hangar. On empty land the same card builds a new facility.
+Hover first to see the conversion cost. A crew does the work on site; you can
+still occupy or fortify the building. Each shell can host one service. Conversion
+uses 55% of the normal labor, one person and half the supplies rounded up.
+The clinic becomes a makeshift medbay for 33 supplies, the depot costs 40,
+the radio station 30 and the bunkhouse 35. Losing the building disables its service.
+
 | Building | Cost | What it does |
 |---|---|---|
 | Forward base | 125, 4 people | Musters engineers, scouts and medics; three more unit slots, its own supply road and truck; the first two improve company comms |
-| Barracks | 90, 2 people | Trains light platoons and guards; two more unit slots |
-| Motor pool | 110, 2 people | Builds armored carriers and excavators |
+| Barracks | 90, 2 people | Trains light platoons, guards, AT and MANPADS teams; two more unit slots |
+| Motor pool | 110, 2 people | Builds carriers, diggers, ambulances, workshops, field supply and convoy trucks |
 | Helipad | 100, 2 people | Launches quadrotors and the tiltrotor |
 | Clinic | 65, 2 people | Casualties nearby recover far faster |
+| Supply depot | 80, 2 people | Receives ammo by truck from the main yard; distributes it locally |
+| Radio station | 60, 1 person | Speeds up messages for units within 65 m |
+| Bunkhouse | 70, 2 people | Adds two unit slots without a training queue |
 | Watchtower | 45 | Four people on a 4.6 m deck see much further |
 | Bunker | 70 | A dug-in, roofed post for five, already at full fortification |
 | MG nest | 35 | A sandbagged gun pit for three |
@@ -80,14 +97,40 @@ clicking a card does the same. Units muster beside the nearest building of that 
 and wait for orders unless you set a rally point with **G**. Click a FOB label or its
 chart square to make it the active muster base.
 
+**Production** reserves supplies, staff and one unit slot at order time. Each
+producer works through up to four orders in sequence; separate buildings work
+in parallel. Orders take 9–38 seconds of game time. If there's no space to muster,
+the finished unit waits. Right-click its purchase card to refund the last matching
+order. Losing a producer refunds unfinished orders. A completed order blocked
+by housing or exit space retries for 30 seconds and then refunds both resources.
+New units wait at the producer
+unless you've set a rally point.
+
+**Supply truck or convoy truck?** A supply truck is a controllable field unit.
+It carries 360 ammo and distributes it while parked; park at a stocked FOB to
+refill it. Crew members draw from their section's reserve when close enough.
+The unit panel shows remaining stock and each person's ammo. A forward FOB's
+automatic truck carries up to 120 ammo from the main yard and credits it on arrival.
+An ambulance provides mobile recovery, and a parked workshop speeds local
+construction by 35% without stacking.
+
+Convoy trucks join the permanent delivery schedule instead. Each takes 30 seconds
+and three people. The three upgrades cost 150, 225 and 300 supplies and shorten
+the interval from 45 to 36, 31 and finally 28 seconds. A truck already scheduled
+still arrives on its original deadline. The fleet doesn't use field unit slots.
+
 **Right-click a house, barn, mill, hangar, ruin, bunker, MG nest or watchtower** with
 infantry selected to hold it. People walk in through the door to a post at each window; anyone over the
 building's capacity takes cover outside. From a window they see further and are
-harder to spot. With the engineer crew selected, the same right-click sandbags the
-windows (35 supplies) and a second visit shores and boards them into a bunker; each
+harder to spot. Engineers also enter on ordinary right-click, without spending supplies.
+With engineers selected, **Option/Alt + right-click** explicitly starts fortification.
+The crew pauses work under pressure and resumes after a quiet interval.
+The first visit costs 35 supplies and a second visit shores and boards the windows; each
 visit also repairs damage. Fire from anyone who can see an occupied building wears it
-down, fortification slows that, and at zero it collapses and throws the people inside
-out hurt. Any other order walks the garrison back out; wounded who cannot walk are
+down. Damage spreads from the initial break, closing spaces as integrity falls
+below 75%, 50% and 25%. Occupants leave failing areas before final collapse.
+There is no additional automatic injury for everyone in the building.
+Any other order walks the garrison back out; wounded who cannot walk are
 brought to the door. The opposing commander occupies buildings near its posts too.
 A building's roof lifts while you point at it or have its garrison selected. Click a
 held building to select its garrison. Zoomed out, a building shows a badge only when
@@ -150,7 +193,10 @@ available only after the battle.
 
 The fixed-tick simulation lives in `Assets/Scripts/Simulation`. Each person has an
 independent position, route, condition, fatigue, local observations and activity.
-Nearby contact creates abstract strain; prolonged stress can lead to injury.
+Casualties can be hurt, down or permanently dead. Severe or repeated injuries
+can be fatal, and unattended downed people have a limited recovery window.
+Medics can carry casualties to care and bring the fallen home without reviving them.
+The roster and radio log use received reports, so loss counts can lag the scene.
 People who can see an enemy the command post already knows about kneel, go prone or
 aim from their window and fire; the tracers and dust show that exchange, never a
 position the player hasn't been told. Under fire they look for cover (trenches,
@@ -163,9 +209,12 @@ leave formation to move a casualty and stay with them; medics work faster.
 This is not a ballistics or medical simulator. Recovery teams, people looking for
 shelter and the opposing force all keep acting between player orders.
 
-`CommandPost` holds dated copies of reports. `Commander` receives its own side's
-stock, buildings and one command post, not the world, and gives orders through
-the same calls the player uses. There is no player-side automatic commander,
+`CommandPost` holds dated copies of reports. `Commander` plans routes on a copy
+of the starting terrain. It uses its own stock, facilities and capture warnings,
+public scenery damage and received reports. It learns of new opposing bases by
+radio. A hidden construction plan cannot pull the other side's trench preview
+toward it. The live world still validates placement and movement.
+There is no player-side automatic commander,
 external AI service, multiplayer or persistence.
 
 The number of working engineers determines construction progress. Each building
@@ -191,22 +240,15 @@ the ground, and every height change slides the look-at point along the line of s
 so the picture never drifts or jolts over banks and bridges. Frames are presented on
 the display's refresh (120 Hz on ProMotion) instead of a 60 fps timer.
 
-`-siltline-bench` runs a scripted mid-game battle (12 units, 60 people, trenches,
-a FOB, the opposing force) through four camera passes in a window and logs frame,
-stage and GPU times. On the M4 Max at the default zoom, the previous Mono build took
-6.9–10.4 ms per typical frame (95th percentile 15–18 ms, worst 27–54 ms); this IL2CPP
-build takes about 1.7 ms (95th percentile 4–6 ms, worst 7–19 ms). With the detailed
-models and new trenches, a typical frame takes 1.1–1.3 ms and the GPU 1.1–1.9 ms (3.8 ms
-at 4× speed), well inside a 120 Hz frame. Most of the gain is
-rendering: one shadow cascade, depth priming so foliage is lit once per pixel, no SSAO,
-SMAA instead of MSAA, and one instanced draw per plant type. Route planning rejects
-unreachable goals without searching, and a platoon shares its leader's path.
-A simulation tick with both sides building and fighting costs about 0.2 ms.
+`-siltline-bench` runs a scripted mid-game battle through four camera passes.
+The separate simulation benchmark times 1,200 mid-game and 2,400 crowded ticks.
+It reports net managed heap change, not allocations per tick. A tick does not
+include rendering or input; these timings cannot establish playable frame rates.
+Numbers from previous builds do not describe the current mixed-traffic simulation.
 
 ```sh
-"Builds/Siltline.app/Contents/MacOS/Siltline 2027" -siltline-bench -screen-fullscreen 0 \
-  -screen-width 2016 -screen-height 1223 -logFile Logs/bench.log
-grep BENCH Logs/bench.log
+unity run . -- -nographics -executeMethod Siltline.Editor.FieldChecks.Run -check Bench
+unity run . -- -nographics -executeMethod Siltline.Editor.RoadChecks.Run
 ```
 
 ## Build and verify
@@ -268,6 +310,12 @@ Signal, Scramble and Dead. The Unity importer splits the FBX timeline using
 owns one family: `people.py` (soldiers, `rig.py`), `machines.py` (vehicles), `works.py`
 (everything the company builds, each with `_Site` and `_Frame` construction stages),
 `valley.py` (trees, brush, rocks) and `district.py` (houses, barns, bridge, fences).
+`interior.py` furnishes the farmhouse, mill and barn: partitions, stairs and three
+furnishings per floor (`<Model>_Rooms0..2`, one shown per building, drawn only with the
+roof lifted or close up). Its floor plans mirror `Structure.Rooms()`, and the bake fails if
+furniture blocks a soldier's way to a window or the spot beside it where they keep low.
+Two-storey houses repeat their shell, glass, sandbags and boards as `<Model>_Upper_*` parts,
+which the game cuts away to show the ground floor.
 Detail costs nothing from afar: close-up parts are separate meshes named `<Model>_Detail`
 (buildings and vehicles show them below camera size 32, soldiers below 24) and plants
 have a cheaper `<Model>_LOD1` used from size 24 out. Trenches are not a model: they are

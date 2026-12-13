@@ -60,8 +60,150 @@ namespace Siltline
                 game.Groups[0].Issued+game.Groups[1].Issued+game.Groups[2].Issued!=0)
                 throw new Exception("Incorrect starting force or an unsolicited order");
             Save(lens,target,"LowWater");
-            if (Flag("-check-buildings"))
+            if (Flag("-check-engineers"))
+            {
+                var crew=game.Groups[0];
+                Structure house=null;
+                foreach (var b in game.Structures)
+                    if (b.Model=="Farm" && (house==null || (b.Door-crew.Position).sqrMagnitude<(house.Door-crew.Position).sqrMagnitude)) house=b;
+                field.Act(Action.Group,crew.Id);
+                field.Rig.Inspect(house.Center,false);
+                for (int i=0;i<60;i++) yield return null;
+                var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                mouse.MakeCurrent();
+                var keyboard=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+                IEnumerator HouseOrder(bool option)
+                {
+                    var at=(Vector2)lens.WorldToScreenPoint(house.Center.World(game.Map.Natural(house.Center)+2));
+                    Point(mouse,at);
+                    yield return null;
+                    yield return null;
+                    if (option) UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,
+                        new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.LeftAlt));
+                    var state=new UnityEngine.InputSystem.LowLevel.MouseState { position=at };
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+                    yield return null;
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                    Point(mouse,new Vector2(1090,50));
+                    yield return null;
+                }
+                float before=game.Supplies;
+                yield return HouseOrder(false);
+                Require(crew.Target==house.Id && game.WorksInProgress.Count==0 && game.Supplies==before?null:"Default engineer order was not a free hold");
+                for (int i=0;i<950 && house.Inside<4;i++) game.Tick();
+                for (int i=0;i<150;i++) game.Tick();
+                Require(house.Inside==4?null:"Crew failed to enter");
+                before=game.Supplies;
+                yield return HouseOrder(true);
+                Require(game.WorksInProgress.Count==1 && game.Supplies==before-Structure.Price?null:"Explicit Option order did not start one job");
+                for (int i=0;i<60;i++) game.Tick();
+                var job=game.WorksInProgress[0];
+                var progress=job.Done;
+                game.Sections(1)[0].Leader.Suppress(house.Door,.8f,game.Ticks);
+                for (int i=0;i<60;i++) game.Tick();
+                for (int i=0;i<25;i++) yield return null;
+                Require(job.Done==progress && job.ResumeAt>game.Ticks && house.Inside==4 ? null : "Work did not pause indoors");
+                Save(lens,target,"CrewShelter");
+                for (int i=0;i<600 && house.Fortification==0;i++) game.Tick();
+                Require(house.Fortification==1 && house.Inside==4?null:"Interrupted job never resumed");
+                Debug.Log("Engineers: free hold, explicit work, sheltered pause and completion passed");
+            }
+            else if (Flag("-check-contacts"))
+            {
+                var friend=game.Groups[0].Position;
+                var actor=game.StageCheck(-1,Role.Scout,friend+new Vector2(3,1)).Leader;
+                var home=actor.Position;
+                for (int i=0;i<9;i++) yield return null;
+                Require(field.View.DisplayedAlpha(actor.Key,out var last)==1 ? null : "No visible actor");
+                actor.Previous=actor.Position=new Vector2(290,225);
+                game.Tick();
+                for (int i=0;i<9;i++) yield return null;
+                float heldAlpha=field.View.DisplayedAlpha(actor.Key,out var hold);
+                Require(!field.View.InSight.Contains(actor.Key) && heldAlpha==1 &&
+                    (last-hold).sqrMagnitude<.01f ? null : $"Brief gap: {heldAlpha}, {last} -> {hold}");
+                actor.Previous=actor.Position=home;
+                game.Tick();
+                for (int i=0;i<6;i++) yield return null;
+                Require(field.View.InSight.Contains(actor.Key) && field.View.DisplayedAlpha(actor.Key,out _)==1 ?
+                    null : "Brief gap did not resume cleanly");
+                actor.Previous=actor.Position=new Vector2(290,225);
+                game.Tick();
+                for (int i=0;i<34;i++) yield return null;
+                float alpha=field.View.DisplayedAlpha(actor.Key,out _);
+                Require(alpha>0 && alpha<1 ? null : $"No intermediate fade: {alpha}");
+                for (int i=0;i<30;i++) yield return null;
+                Require(field.View.DisplayedAlpha(actor.Key,out _)==0 ? null : "Expired pose remained");
+                Debug.Log("Last-pose check passed: brief loss, return, gradual fade and expiry");
+            }
+            else if (Flag("-check-adapt"))
+            {
+                while (game.Inbound.Deliveries==0) game.Tick();
+                Structure house=null;
+                foreach (var b in game.Structures)
+                    if (b.Model=="Farm" && (house==null || (b.Door-game.Depot).sqrMagnitude<(house.Door-game.Depot).sqrMagnitude)) house=b;
+                var input=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                input.MakeCurrent();
+                field.Rig.Inspect(house.Center,false);
+                for (int i=0;i<60;i++) yield return null;
+                field.Act(Action.Tab,0);
+                field.Act(Action.Blueprint,(int)Works.Clinic);
+                var at=(Vector2)lens.WorldToScreenPoint(house.Center.World(game.Map.Natural(house.Center)+4));
+                Point(input,at);
+                for (int i=0;i<10;i++) yield return null;
+                Require(field.Conversion==house && field.Invalid==null?null:"No conversion preview "+field.Invalid);
+                Save(lens,target,"Convert");
+                yield return Click(input,at);
+                Require(game.WorksInProgress.Count==1 && game.WorksInProgress[0].Conversion?null:"House click missed");
+                Point(input,new Vector2(1100,50));
+                for (int i=0;i<1400 && house.Service==null;i++) game.Tick();
+                Require(house.Service?.Type==Works.Clinic?null:"Medbay not completed");
+                for (int i=0;i<50;i++) yield return null;
+                Save(lens,target,"Medbay");
+                foreach (var type in new[]{Works.Bunkhouse,Works.Depot,Works.Relay})
+                {
+                    var site=game.Prebuild(type);
+                    field.Rig.Inspect(site.Position,false);
+                    for (int i=0;i<60;i++) yield return null;
+                    Save(lens,target,type.ToString());
+                }
+            }
+            else if (Flag("-check-service"))
+            {
+                game.Prebuild(Works.MotorPool);
+                game.Company.Supplies=1000;
+                game.Company.Personnel=60;
+                field.Act(Action.Tab,3);
+                field.Act(Action.Buy,(int)Role.Ambulance);
+                field.Act(Action.Buy,(int)Role.Workshop);
+                field.Act(Action.Buy,(int)Role.Hauler);
+                field.Act(Action.Fleet);
+                for (int i=0;i<20*56;i++) game.Tick();
+                if (game.Count!=6 || game.Company.Queue.Count!=1) throw new Exception("Motor pool did not process orders");
+                field.Rig.Frame(game.Producer(Works.MotorPool).Position);
+                for (int i=0;i<30;i++) yield return null;
+                Save(lens,target,"MotorPool");
+                var input=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                Point(input,new Vector2(690,430));
+                field.Act(Action.Tab,1);
+                field.Act(Action.Blueprint,(int)Works.MGNest);
+                yield return null;
+                var keyboard=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+                float yaw=field.BuildYaw;
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.R));
+                yield return null;
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                for (int i=0;i<5;++i) yield return null;
+                Require(field.Mode==Tool.Build && Mathf.Abs(Mathf.DeltaAngle(yaw,field.BuildYaw)-90)<.1f ? null : "Nest preview did not rotate");
+                Save(lens,target,"Facing");
+                field.Act(Action.Back);
+                field.Act(Action.Tab,2);
+                yield return null;
+                Save(lens,target,"Specialists");
+            }
+            else if (Flag("-check-buildings"))
                 yield return Buildings(field,lens,target);
+            else if (Flag("-check-houses"))
+                yield return Houses(field,lens,target);
             else if (Flag("-check-base"))
                 yield return Base(field,lens,target);
             else if (Flag("-check-fire"))
@@ -129,68 +271,14 @@ namespace Siltline
             Application.targetFrameRate=-1;
             var game=field.Game;
             var home=game.Map.Layout.home;
-            while (game.Inbound.Deliveries<2) game.Tick();
-            Vector2 site=home;
-            float best=42*42;
-            for (int z=63;z<147;z+=3)
-            for (int x=9;x<84;x+=3)
-            {
-                var p=new Vector2(x,z);
-                float d=(p-home).sqrMagnitude;
-                if (d<best && d>20*20 && game.CheckWork(Works.ForwardBase,p,p)==null) { site=p; best=d; }
-            }
-            Require(game.Commission(Works.ForwardBase,site,site));
-            for (int i=0;i<20*120 && game.Bases<2;i++) game.Tick();
-            game.Prebuild(Works.Barracks);
-            game.Prebuild(Works.MotorPool);
-            var company=new System.Collections.Generic.List<Group>();
-            var relays=game.Map.Layout.relays;
-            var goals=new[]{ relays[0]+new Vector2(-6,0), relays[Mathf.Min(1,relays.Length-1)]+new Vector2(-6,0),
-                new Vector2(122,109), relays[0]+new Vector2(-9,3), new Vector2(160,120),
-                new Vector2(200,100), new Vector2(149,115) };
-            var roles=new[]{Role.Line,Role.Line,Role.Line,Role.Medic,Role.Warden,Role.Guard,Role.Scout};
-            for (int n=0;n<roles.Length;n++)
-            {
-                for (int i=0;i<20*600 && game.RecruitError(roles[n])!=null && game.RecruitError(roles[n]).StartsWith("Need");i++) game.Tick();
-                string problem=game.Deploy(roles[n],out var unit);
-                if (problem!=null)
-                {
-                    var where=new System.Text.StringBuilder($"{roles[n]} #{n} at {game.Depot} t={game.Seconds:F0}: ");
-                    foreach (var g in game.Groups) where.Append($"{g.Call} {g.Position} {g.Activity}; ");
-                    Require(problem+" / "+where);
-                }
-                game.Move(unit,goals[n]);
-                company.Add(unit);
-                for (int i=0;i<200;i++) game.Tick();
-            }
-            int cuts=0;
-            for (int z=0;z<40 && cuts<2;z+=4)
-            {
-                var a=home+new Vector2(9,-14+z);
-                if (game.Commission(Works.Trench,a,a+new Vector2(9,0))==null) ++cuts;
-            }
-            for (int i=0;i<company.Count;i++) game.Move(company[i],goals[(i+2)%goals.Length]);
-            for (int i=0;i<200;i++) game.Tick();
+            var company=game.StageBench();
             int people=0;
             foreach (var g in game.Groups) people+=g.People.Length;
             Debug.Log($"BENCH company groups={game.Groups.Count} people={people} cuts={game.Map.Cuts.Count} sim={game.Seconds:F0}s");
-
-            var clock=System.Diagnostics.Stopwatch.StartNew();
-            double worst=0;
-            var routes=game.Map.Routes;
-            int searches=routes.Searches, failures=routes.Failures;
-            long expanded=routes.Expanded;
-            string worstAt="";
-            for (int i=0;i<1200;i++)
-            {
-                double before=clock.Elapsed.TotalMilliseconds;
-                int s0=routes.Searches, f0=routes.Failures;
-                long e0=routes.Expanded;
-                game.Tick();
-                double cost=clock.Elapsed.TotalMilliseconds-before;
-                if (cost>worst) { worst=cost; worstAt=$"tick {game.Ticks}: {routes.Searches-s0} searches, {routes.Failures-f0} failed, {routes.Expanded-e0} cells"; }
-            }
-            Debug.Log($"BENCH sim 1200 ticks total={clock.Elapsed.TotalMilliseconds:F1}ms worst tick={worst:F2}ms ({worstAt}); route searches {routes.Searches-searches}, failed {routes.Failures-failures}, cells {routes.Expanded-expanded}");
+            Debug.Log("BENCH sim "+game.Measure(1200));
+            var stress=new Skirmish(game.Map.Layout);
+            int crowd=stress.StageStress(12);
+            Debug.Log($"BENCH stress people={crowd} "+stress.Measure(2400));
 
             var lead=company[0];
             field.Act(Action.Group,lead.Id);
@@ -413,6 +501,166 @@ namespace Siltline
             Save(lens,target,"EnemyChart");
         }
 
+        // Two platoons hold one two-storey farmhouse: the first fills windows on both
+        // floors, the second waits in cover outside. The roof lifts on the garrison with
+        // the upper floor, then the ground floor under a hovered window; engineers
+        // sandbag and board it; a resident section opens fire and the garrison ducks
+        // below the sills between rounds. Empty houses show their furnishings.
+        static IEnumerator Houses(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            mouse.MakeCurrent();
+            var away=new Vector2(1110,14);
+            Point(mouse,away);
+            while (game.Inbound.Deliveries<2) game.Tick();
+            game.Prebuild(Works.Barracks);
+            var platoons=new Group[2];
+            for (int n=0;n<2;n++)
+            {
+                for (int i=0;i<20*600 && game.RecruitError(Role.Line)!=null && game.RecruitError(Role.Line).StartsWith("Need");i++) game.Tick();
+                Require(game.Deploy(Role.Line,out platoons[n]));
+            }
+            Structure house=null;
+            foreach (var b in game.Structures)
+                if (b.Model=="Farm" && (house==null || (b.Door-platoons[0].Position).sqrMagnitude<(house.Door-platoons[0].Position).sqrMagnitude)) house=b;
+            Require(game.Garrison(platoons[0],house) ? null : "Hold order refused");
+            for (int i=0;i<20*120 && house.Inside<12;i++) game.Tick();
+            Require(game.Garrison(platoons[1],house) ? null : "Second hold order refused");
+            for (int i=0;i<20*60;i++) game.Tick();
+            int upstairs=0;
+            for (int i=0;i<house.Capacity;i++) if (house.Holders[i]!=null && house.Holders[i].Inside && house.Storey(i)>1) ++upstairs;
+            Require(house.Inside==house.Capacity && upstairs>=4 ? null : $"{house.Name} holds {house.Inside}/{house.Capacity}, {upstairs} upstairs");
+            Require(FieldView.ContactAlpha(.1f)==1 && FieldView.ContactAlpha(.4f) is >0 and <1 &&
+                FieldView.ContactAlpha(1)==0 ? null : "Last-pose fade not bounded");
+            Debug.Log($"HOUSES {house.Name}: {house.Inside}/{house.Capacity} inside, {upstairs} upstairs");
+
+            Vector2 Window(int post) => lens.WorldToScreenPoint(house.Window(post).World(game.Map.Natural(house.Center)+.46f+house.Storey(post)+1.2f));
+            int Find(bool upper) { for (int i=0;i<house.Capacity;i++) if ((house.Storey(i)>1)==upper) return i; return 0; }
+            IEnumerator Shot(string name,Vector2 cursor,int frames=40)
+            {
+                Point(mouse,cursor);
+                for (int i=0;i<frames;i++) yield return null;
+                Save(lens,target,name);
+            }
+            field.Act(Action.Group,platoons[0].Id);
+            field.Rig.Inspect(house.Center,false);
+            for (int i=0;i<60;i++) yield return null;
+            yield return Shot("HouseUpper",Window(Find(true)));
+            yield return Shot("HouseGround",Window(Find(false)));
+            // Close up, the camera looks at the upper floor, then the ground floor.
+            var up=field.Rig.North*6.5f;
+            field.Rig.Inspect(house.Center+up,true);
+            for (int i=0;i<60;i++) yield return null;
+            yield return Shot("HouseUpperClose",Window(Find(true)));
+            field.Rig.Inspect(house.Center,true);
+            for (int i=0;i<60;i++) yield return null;
+            yield return Shot("HouseGroundClose",Window(Find(false)));
+            int lower=field.View.GlassIndices(house,false), upperCount=field.View.GlassIndices(house,true);
+            Debug.Log($"SASH remaining indices ground={lower} upstairs={upperCount}");
+            Require(lower==0 && upperCount==0 ? null : "Occupied window still has glazing");
+            foreach (var other in game.Structures)
+                if (other!=house && other.Model=="Farm" && other.Inside==0)
+                    Require(field.View.GlassIndices(other,false)>0 ? null : "Shared glass changed on another house");
+            var anchors=new Vector2[platoons[0].People.Length];
+            for (int n=0;n<anchors.Length;n++) anchors[n]=field.View.Member(platoons[0],n).Ground();
+            float movement=0;
+            for (int n=0;n<180;++n)
+            {
+                yield return null;
+                for (int i=0;i<anchors.Length;i++)
+                    movement=Mathf.Max(movement,(field.View.Member(platoons[0],i).Ground()-anchors[i]).magnitude);
+            }
+            Debug.Log($"SASH maximum planted movement {movement:F3} m");
+            Require(movement<=.16f ? null : "Foot sliding at window");
+            for (int i=0;i<platoons[1].People.Length;i++)
+            {
+                var m=game.FriendlyMotion(platoons[1],i,1);
+                if (m.Building<0) Debug.Log($"HOUSES overflow {i}: {m.Pose} {m.Stance} {(m.Position-house.Center).magnitude:F1} m from the centre");
+            }
+            field.Selection.Clear();
+            field.Rig.Frame(house.Center);
+            yield return Shot("HouseOverflow",away,60);
+
+            var crew=game.Groups[0];
+            for (int visit=0;visit<2;visit++)
+            {
+                Require(game.Fortify(house,crew));
+                for (int i=0;i<20*90 && house.Fortification<=visit;i++) game.Tick();
+                for (int i=0;i<20*4;i++) game.Tick();
+                field.Act(Action.Group,platoons[0].Id);
+                field.Rig.Inspect(house.Center,true);
+                for (int i=0;i<50;i++) yield return null;
+                yield return Shot(visit==0 ? "HouseSandbags" : "HouseBunkered",Window(Find(false)));
+            }
+
+            // The resident force opens up from the field in front of the house.
+            var front=(house.Door-house.Center).normalized;
+            var enemy=game.StageCheck(-1,Role.Line,house.Door+front*24);
+            foreach (var p in enemy.People) p.Facing=-front;
+            field.Rig.Inspect(house.Center,true);
+            int most=0, fired=0, saved=0;
+            for (int frame=0;frame<2400 && saved<3;frame++)
+            {
+                if (frame%2==0) Point(mouse,Window(Find(saved==1)));
+                yield return null;
+                int ducked=0, firing=0;
+                float strain=0;
+                foreach (var h in house.Holders)
+                {
+                    if (h==null || !h.AtPost) continue;
+                    if (h.Ducked) ++ducked;
+                    if (game.Ticks<h.FireUntil) ++firing;
+                    strain=Mathf.Max(strain,h.Strain);
+                }
+                most=Mathf.Max(most,ducked);
+                fired=Mathf.Max(fired,firing);
+                if (ducked>=3 && firing>=1 && frame>=120+saved*150)
+                {
+                    Save(lens,target,saved==0 ? "HouseFirefight" : saved==1 ? "HouseFirefightUpper" : "HouseFirefightLate");
+                    Debug.Log($"HOUSES firefight frame {frame}: {ducked} down below the sills, {firing} firing, most strain {strain:F2}");
+                    ++saved;
+                }
+            }
+            Require(saved>0 ? null : $"no firefight from cover: at most {most} ducked, {fired} firing");
+            // The staged visitors are near the yard. Freeze the simulation for
+            // the architecture tour so a match-end panel cannot hide the rooms.
+            Require(game.Winner==0 ? null : "House scenario ended before inspection");
+            if (!field.Paused) field.Act(Action.Pause);
+            field.Rig.Inspect(house.Window(Find(false)),true);
+            for (int i=0;i<40;i++) yield return null;
+            yield return Shot("HouseWindow",Window(Find(false)),20);
+
+            // Furnishings of empty houses: a farmhouse and the mill.
+            field.Selection.Clear();
+            foreach (var model in new[]{"Farm","Mill","Barn"})
+            {
+                Structure empty=null;
+                foreach (var b in game.Structures)
+                    if (b.Model==model && b!=house && b.Inside==0 && !b.Collapsed) { empty=b; break; }
+                if (empty==null) continue;
+                field.Rig.Inspect(empty.Center+(empty.TwoStorey ? field.Rig.North*5 : Vector2.zero),true);
+                for (int i=0;i<60;i++) yield return null;
+                // Hover an upstairs window for the upper floor, a ground one for below.
+                for (int floor=empty.TwoStorey ? 1 : 0;floor>=0;floor--)
+                {
+                    int post=0;
+                    while (post<empty.Capacity-1 && (empty.Storey(post)>1)!=(floor==1)) ++post;
+                    var at=lens.WorldToScreenPoint(empty.Window(post).World(game.Map.Natural(empty.Center)+.46f+empty.Storey(post)+1.2f));
+                    yield return Shot(model+(floor==1 ? "RoomsUpper" : "Rooms"),(Vector2)at);
+                }
+            }
+            field.Rig.Overview();
+            Point(mouse,away);
+            for (int i=0;i<60;i++) yield return null;
+            Require(field.Rig.Wide ? null : "House capture never reached district zoom");
+            int interiors=0;
+            foreach (var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+                if (r.enabled && r.name.Contains("_Rooms")) ++interiors;
+            Debug.Log($"HOUSES district view draws {interiors} interiors");
+            Require(interiors==0 ? null : $"{interiors} interiors drawn at district zoom");
+        }
+
         // Build a base by hand the way a player does: the menu, the ghost under
         // the cursor, the site, the frame, the finished barracks, a sandbag line
         // and the first platoon mustering there.
@@ -458,7 +706,7 @@ namespace Siltline
             Require(game.Commission(Works.Sandbags,a,b));
             for (int i=0;i<20*90 && game.Map.Defences.Count==0;i++) game.Tick();
             field.Act(Action.Buy,(int)Role.Line);
-            for (int i=0;i<20*4;i++) game.Tick();
+            for (int i=0;i<20*(Skirmish.Duration(Role.Line)+1);i++) game.Tick();
             for (int i=0;i<30;i++) yield return null;
             Save(lens,target,"Barracks");
             field.Act(Action.Tab,1);
@@ -886,6 +1134,9 @@ namespace Siltline
             yield return Drag(mouse,corner-new Vector2(8,8),far+new Vector2(8,8));
             int orderable=0;
             foreach (var g in game.Groups) if (game.CanOrder(g)) ++orderable;
+            foreach (var g in game.Groups)
+                if (game.CanOrder(g)!=field.Selection.Contains(g))
+                    Debug.Log($"Box {corner} to {far}: {g.Call} {g.Activity} at {At(g)}, orderable {game.CanOrder(g)}");
             Require(field.Selection.Count==orderable ? null : $"a box around the counters picked {field.Selection.Count} of {orderable}");
             Debug.Log($"ZOOM box around the counters picked all {orderable} units");
 
@@ -1050,10 +1301,14 @@ namespace Siltline
         static IEnumerator Crossing(FieldGame field,RenderTexture target)
         {
             while (field.Game.Inbound.Deliveries==0) field.Game.Tick();
+            if (field.Game.Producer(Works.Barracks)==null) field.Game.Prebuild(Works.Barracks);
             field.Act(Action.Recruit);
             yield return null;
             Save(field.Rig.Lens,target,"Recruit");
             field.Act(Action.Buy,(int)Role.Line);
+            if (field.Game.Company.Queue.Count!=1) throw new Exception("Missing production order");
+            for (int i=0;i<20*Skirmish.Duration(Role.Line);++i) field.Game.Tick();
+            field.Act(Action.Group,field.Game.Groups.Count-1);
             var group=field.First;
             if (group==null || group.ActiveOrder || group.People.Length!=12)
                 throw new Exception("Recruitment should muster an idle platoon");
@@ -1119,6 +1374,119 @@ namespace Siltline
             }
             foreach (var p in s.People) p.Facing=Vector2.right*side;
             return s;
+        }
+
+        // The benchmark's mid-game company, built through the same calls the
+        // player makes: a forward base, barracks and motor pool, seven units sent
+        // across the district and two trenches. Identical across builds.
+        internal System.Collections.Generic.List<Group> StageBench()
+        {
+            void Need(string error) { if (error!=null) throw new System.Exception("Bench setup: "+error); }
+            var home=Map.Layout.home;
+            while (Inbound.Deliveries<2) Tick();
+            Vector2 site=home;
+            float best=42*42;
+            for (int z=63;z<147;z+=3)
+            for (int x=9;x<84;x+=3)
+            {
+                var p=new Vector2(x,z);
+                float d=(p-home).sqrMagnitude;
+                if (d<best && d>20*20 && CheckWork(Works.ForwardBase,p,p)==null) { site=p; best=d; }
+            }
+            Need(Commission(Works.ForwardBase,site,site));
+            for (int i=0;i<20*120 && Bases<2;i++) Tick();
+            Prebuild(Works.Barracks);
+            Prebuild(Works.MotorPool);
+            var company=new System.Collections.Generic.List<Group>();
+            var relays=Map.Layout.relays;
+            var goals=new[]{ relays[0]+new Vector2(-6,0), relays[Mathf.Min(1,relays.Length-1)]+new Vector2(-6,0),
+                new Vector2(122,109), relays[0]+new Vector2(-9,3), new Vector2(160,120),
+                new Vector2(200,100), new Vector2(149,115) };
+            var roles=new[]{Role.Line,Role.Line,Role.Line,Role.Medic,Role.Warden,Role.Guard,Role.Scout};
+            for (int n=0;n<roles.Length;n++)
+            {
+                for (int i=0;i<20*600 && RecruitError(roles[n])!=null && RecruitError(roles[n]).StartsWith("Need");i++) Tick();
+                Need(Deploy(roles[n],out var unit));
+                Move(unit,goals[n]);
+                company.Add(unit);
+                for (int i=0;i<200;i++) Tick();
+            }
+            int cuts=0;
+            for (int z=0;z<40 && cuts<2;z+=4)
+            {
+                var a=home+new Vector2(9,-14+z);
+                if (Commission(Works.Trench,a,a+new Vector2(9,0))==null) ++cuts;
+            }
+            for (int i=0;i<company.Count;i++) Move(company[i],goals[(i+2)%goals.Length]);
+            for (int i=0;i<200;i++) Tick();
+            return company;
+        }
+
+        // A crowded front for the stress benchmark: platoons of both sides staged
+        // a few hundred metres apart, the company's marched across the river into
+        // the resident's, while both commanders' own forces keep playing.
+        internal int StageStress(int platoons)
+        {
+            var west=Map.Layout.home;
+            var east=Battlefield.Mirror(west);
+            var targets=new System.Collections.Generic.List<Vector2>();
+            for (int i=0;i<platoons;i++)
+            {
+                var offset=new Vector2(26+(i%3)*12,-55+(i/3)*28);
+                var red=StageCheck(-1,Role.Line,east-new Vector2(offset.x,-offset.y));
+                targets.Add(red.Destination);
+            }
+            var marchers=new System.Collections.Generic.List<Section>();
+            for (int i=0;i<platoons;i++)
+            {
+                var offset=new Vector2(26+(i%3)*12,-55+(i/3)*28);
+                marchers.Add(StageCheck(1,Role.Line,west+offset));
+            }
+            Tick();
+            for (int i=0;i<marchers.Count;i++) Move(Groups[marchers[i].Id],targets[(i*5)%targets.Count]);
+            for (int i=0;i<200;i++) Tick();
+            return people.Count;
+        }
+
+        // Where the time goes, per stage of the tick, over the next ticks.
+        internal string Breakdown(int ticks)
+        {
+            Costs=new long[7];
+            for (int i=0;i<ticks;i++) Tick();
+            double unit=1000.0/System.Diagnostics.Stopwatch.Frequency/ticks;
+            string text=$"motion {Costs[0]*unit:F3} orders {Costs[1]*unit:F3} sections {Costs[2]*unit:F3} (sight {Costs[5]*unit:F3}, people {Costs[6]*unit:F3}) combat {Costs[3]*unit:F3} upkeep {Costs[4]*unit:F3} ms/tick";
+            Costs=null;
+            return text;
+        }
+
+        // Average and worst wall-clock cost of the next ticks, for the benchmark only.
+        internal string Measure(int ticks)
+        {
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            double worst=0;
+            var routes=Map.Routes;
+            int searches=routes.Searches, failures=routes.Failures;
+            long expanded=routes.Expanded;
+            string worstAt="";
+            // Mono's per-thread allocation API isn't reliable on all Unity
+            // backends. Report net managed heap change, not allocated bytes.
+            long heap=UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong();
+            int start=Ticks;
+            double total=0;
+            for (int i=0;i<ticks && Winner==0;i++)
+            {
+                int s0=routes.Searches, f0=routes.Failures;
+                long e0=routes.Expanded;
+                double before=clock.Elapsed.TotalMilliseconds;
+                Tick();
+                double cost=clock.Elapsed.TotalMilliseconds-before;
+                total+=cost;
+                if (cost>worst) { worst=cost; worstAt=$"tick {Ticks}: {routes.Searches-s0} searches, {routes.Failures-f0} failed, {routes.Expanded-e0} cells"; }
+            }
+            long delta=UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong()-heap;
+            int ran=Ticks-start;
+            if (ran!=ticks) throw new System.InvalidOperationException($"Benchmark stopped at {ran}/{ticks} ticks");
+            return $"{ran} ticks total={total:F1}ms avg={total/ran:F3}ms worst tick={worst:F2}ms ({worstAt}); net heap {delta}B; route searches {routes.Searches-searches}, failed {routes.Failures-failures}, cells {routes.Expanded-expanded}";
         }
     }
 }

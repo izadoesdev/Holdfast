@@ -3,8 +3,8 @@ using UnityEngine;
 
 namespace Siltline
 {
-    public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Kite, Kestrel }
-    public enum Works { Trench, ForwardBase, Clinic, Fortify, Barracks, MotorPool, Helipad, Watchtower, Bunker, MGNest, Sandbags, Wire, TankTraps }
+    public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Kite, Kestrel, Hauler, Ambulance, Workshop, AntiArmor, AirGuard }
+    public enum Works { Trench, ForwardBase, Clinic, Fortify, Barracks, MotorPool, Helipad, Watchtower, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse }
     public enum Condition { Fit, Injured, Exhausted, Unable, Dead }
     public enum Stance { Stand, Crouch, Prone }
     public enum Duty { Waiting, Moving, SeekingShelter, Resting, Assisting, Working, Returning, Recovering, Carrying, Evacuated, Holding }
@@ -42,7 +42,12 @@ namespace Siltline
             new Profile("Armored carrier", "Fast ground liaison. Must drive around excavations.", Travel.Wheel, 1, 140, 7.7f, 2),
             new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105, 3.35f),
             new Profile("Quadrotor", "An airborne observer. Sends dated reports to command.", Travel.Air, 1, 55, 9.5f),
-            new Profile("Tiltrotor", "Place a platoon from reserve at its location.", Travel.Air, 1, 155, 13.2f, 3)
+            new Profile("Tiltrotor", "Place a platoon from reserve at its location.", Travel.Air, 1, 155, 13.2f, 3),
+            new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,6.8f,2),
+            new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,8.4f,3),
+            new Profile("Workshop", "Park beside builders for 35% faster construction. Does not stack.", Travel.Wheel,1,115,6.2f,2),
+            new Profile("AT team", "Specialists with an advantage against armor.", Travel.Foot,3,115,2.48f),
+            new Profile("MANPADS team", "Air guard specialists. Counters aircraft.", Travel.Foot,3,120,2.56f)
         };
     }
 
@@ -65,6 +70,9 @@ namespace Siltline
         public readonly int Slots;
         public float Radius => Line ? Width*.5f : .5f*Mathf.Sqrt(Width*Width+Depth*Depth);
         public bool Placeable => Type != Works.Fortify;
+        public bool Adaptable => Type is Works.Clinic or Works.Depot or Works.Relay or Works.Bunkhouse;
+        public int ConversionCost => (Cost+1)/2;
+        public string Service => Type==Works.Clinic ? "Medbay" : Name;
         public bool Garrison => Type == Works.Watchtower || Type == Works.Bunker || Type == Works.MGNest;
 
         Blueprint(Works type, string name, string model, string description, bool defence,
@@ -94,7 +102,7 @@ namespace Siltline
             // An excavator digs a trench two and a half times as fast as a whole
             // crew, and levels a building's ground faster than one.
             Role.Mole => Type == Works.Trench ? 10 : Line || Garrison || Type == Works.Fortify ? 0 : progress < .4f ? 5 : 0,
-            Role.Warden or Role.Kite or Role.Kestrel => 0,
+            Role.Warden or Role.Kite or Role.Kestrel or Role.Hauler or Role.Ambulance or Role.Workshop => 0,
             _ => .45f
         };
 
@@ -103,8 +111,8 @@ namespace Siltline
         // The building that trains each role. A side's main FOB counts as a forward base.
         public static Works Trains(Role role) => role switch
         {
-            Role.Line or Role.Guard => Works.Barracks,
-            Role.Warden or Role.Mole => Works.MotorPool,
+            Role.Line or Role.Guard or Role.AntiArmor or Role.AirGuard => Works.Barracks,
+            Role.Warden or Role.Mole or Role.Hauler or Role.Ambulance or Role.Workshop => Works.MotorPool,
             Role.Kite or Role.Kestrel => Works.Helipad,
             _ => Works.ForwardBase
         };
@@ -116,7 +124,7 @@ namespace Siltline
             new Blueprint(Works.ForwardBase, "Forward base", "Command",
                 "Musters engineers, scouts and medics. Three more unit slots, its own supply road and better comms. Lose them all and you lose.",
                 false, 125, 4, 120, 12, 10, slots: 3),
-            new Blueprint(Works.Clinic, "Clinic", "Clinic", "Casualties nearby recover far faster.",
+            new Blueprint(Works.Clinic, "Clinic", "Clinic", "Treats nearby casualties. Convert a house into a medbay.",
                 false, 65, 2, 72, 9, 7),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
                 true, Structure.Price, 0, 48, 0, 0),
@@ -138,6 +146,12 @@ namespace Siltline
                 true, 1, 0, 1.6f, 1.6f, 0, line: true),
             new Blueprint(Works.TankTraps, "Tank traps", "TankTraps", "Steel hedgehogs stop vehicles. People walk through.",
                 true, 3, 0, 2.4f, 2.4f, 0, line: true),
+            new Blueprint(Works.Depot,"Supply depot","Depot","Receives ammo by truck and refills nearby units.",
+                false,80,2,84,10,8),
+            new Blueprint(Works.Relay,"Radio station","Relay","Speeds company messages within 65 m.",
+                false,60,1,64,6,5),
+            new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Provides two extra unit slots.",
+                false,70,2,76,9,6,slots:2),
         };
     }
 
@@ -152,7 +166,7 @@ namespace Siltline
         public readonly float Fatigue, Strain;
         public float Suppression => Strain;
         public readonly Stance Stance;
-        public readonly int Grenades;
+        public readonly int Grenades, Ammo, Reserve;
         public readonly Disposition Temper;
         public readonly int Experience, Injuries, Building;
         public string Grade => Experience >= 60 ? "Sgt" : Experience >= 30 ? "Cpl" : Experience >= 12 ? "LCpl" : "Pvt";
@@ -160,7 +174,7 @@ namespace Siltline
         public readonly Sighting? Direct, Shared;
         public int SawAt => Direct?.At ?? -1;
         public int HeardAt => Shared?.At ?? -1;
-        public readonly bool Sheltered;
+        public readonly bool Sheltered, Recovered;
 
         internal PersonReport(Person p, int tick)
         {
@@ -174,12 +188,15 @@ namespace Siltline
             Strain = p.Strain;
             Stance = p.Stance;
             Grenades = p.Grenades;
+            Ammo = p.Ammo;
+            Reserve = p.Team.Reserve;
             Temper = p.Temper;
             Experience = p.Experience;
             Injuries = p.Injuries;
             Direct = p.Seen;
             Shared = p.Heard;
             Sheltered = p.Sheltered;
+            Recovered=p.Recovered;
             Building = p.Inside ? p.Building.Id : -1;
         }
     }
@@ -220,11 +237,15 @@ namespace Siltline
         public int OrderedAt { get; internal set; }
         public int Radio { get; internal set; }
         public int Wounded { get; internal set; }
+        public int Dead { get; internal set; }
+        public int LostAt { get; internal set; }=-1;
+        public bool Archived(int tick) => LostAt>=0 && tick-LostAt>=200;
         public int Present { get; internal set; }
         public float LinkSeconds { get; internal set; }
         public bool EnRoute { get; internal set; }
         public bool Safe { get; internal set; }
         public bool Busy { get; internal set; }
+        public bool WorkPaused { get; internal set; }
         public bool Contact { get; internal set; }
         public bool Ready => Present > 0 && !Safe;
         public bool Pending => Issued > Acknowledged;
@@ -260,10 +281,11 @@ namespace Siltline
         {
             {
                 if (Safe) return "Home";
+                if (People!=null && Dead==People.Length) return Stats.Human?"No survivors":"Destroyed";
                 if (!Ready) return "Needs aid";
                 if (Party>=0) return "Returning to FOB";
                 if (Pending) return Task=="Move" ? "Sent to "+Place : "Sent: "+Task;
-                if (Busy) return EnRoute ? "To site "+Place : Task;
+                if (Busy) return WorkPaused ? "Taking shelter" : EnRoute ? "To site "+Place : Task;
                 if (Garrison >= 0 && !EnRoute) return (Contact ? "Under fire in " : "Holding ")+GarrisonName;
                 if (EnRoute && People[0].Duty==Duty.Moving) return "Moving to "+Place;
                 foreach (var p in People)
@@ -298,16 +320,19 @@ namespace Siltline
         public Vector2 Start, End;
         public readonly List<Vector2> Path = new List<Vector2>();
         public int Paid, Staff, Workers, Dug;
+        internal int ResumeAt;
         // Work done in engineer-seconds; Length in metres along the path.
         public float Done, Length, Reach, Yaw;
         public Structure Building;
+        public bool Conversion => Building!=null && Plan.Adaptable;
+        public string Label => Conversion ? "Fit out "+Plan.Service : Plan.Name;
         internal Section ClaimedBy;
         // The side of a trench line its excavator works from: +1 left, -1 right, 0 not chosen yet.
         internal int Flank;
         internal int ClaimedAt, CountedAt = -1;
         public Blueprint Plan => Blueprint.Of(Type);
         public bool Line => Plan.Line;
-        public float Total => Line ? Plan.Work*Mathf.Max(1,Length) : Plan.Work;
+        public float Total => Line ? Plan.Work*Mathf.Max(1,Length) : Conversion ? Plan.Work*.55f : Plan.Work;
         public float Progress => Mathf.Min(1, Done / Total);
         // How far along the line the work has got, and where the crew works now.
         public float Metres => Line ? Progress*Length : 0;
@@ -333,7 +358,7 @@ namespace Siltline
                 for (int i = 1; i < Path.Count; ++i) best = Mathf.Min(best,Battlefield.DistanceToLine(p,Path[i-1],Path[i]));
                 return best;
             }
-            if (Type == Works.Fortify || Plan.Width <= 0) return (p-Start).magnitude;
+            if (Building!=null || Plan.Width <= 0) return (p-Start).magnitude;
             var local = Footprint.ToLocal(p,Start,Yaw);
             float dx = Mathf.Max(0,Mathf.Abs(local.x)-Plan.Width*.5f), dz = Mathf.Max(0,Mathf.Abs(local.y)-Plan.Depth*.5f);
             return Mathf.Sqrt(dx*dx+dz*dz);
@@ -381,6 +406,8 @@ namespace Siltline
 
     public sealed class Site
     {
+        public Structure Host;
+        public int Ammo;
         public Works Type;
         public int Side = 1;
         public Vector2 Position;
@@ -390,6 +417,7 @@ namespace Siltline
         // Taken by the other side; how far a hostile capture has got; whether the
         // other side has seen it yet.
         public bool Lost, Seen;
+        internal bool Reporting;
         public float Capture;
         public Blueprint Plan => Blueprint.Of(Type);
     }

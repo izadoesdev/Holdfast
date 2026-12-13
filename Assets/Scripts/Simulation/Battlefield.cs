@@ -223,9 +223,11 @@ namespace Siltline
                 var p = Vector2.Lerp(a,b,t);
                 if (!Inside(p)) return false;
                 float h = Mathf.Lerp(start,end,t);
+                // Buildings, trees and walls first: a table lookup, where the
+                // ground height takes interpolation.
+                if (silhouettes[(int)p.x,(int)p.y] > h &&
+                    !((from != null && from.Contains(p,.8f)) || (into != null && into.Contains(p,.8f)))) return false;
                 if (Elevation(p) > h) return false;
-                if ((from != null && from.Contains(p,.8f)) || (into != null && into.Contains(p,.8f))) continue;
-                if (silhouettes[(int)p.x,(int)p.y] > h) return false;
             }
             return true;
         }
