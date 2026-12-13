@@ -379,7 +379,7 @@ namespace Siltline
             }
         }
 
-        public void Think(CommandPost reports, int tick, bool planEconomy=true)
+        public void Think(CommandPost reports, int tick, bool planEconomy=true, bool reviewField=true)
         {
             now=tick;
             ++decision;
@@ -437,6 +437,7 @@ namespace Siltline
                 }
             }
             if (planEconomy) Economy(reports,tick,casualties,shortages,sawAir,sawArmor);
+            if (!reviewField) return;
             if (review)
             {
                 nextService=tick+40;

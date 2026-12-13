@@ -58,10 +58,10 @@ namespace Siltline
         // What one frame may spend giving natural patches near digging their fine vertices.
         const double AheadMs = .5;
         readonly Trenchworks trenches;
-        readonly Mesh cables;
-        readonly Material cablePaint;
+        Mesh cables;
+        Material cablePaint;
         readonly Material water;
-        readonly Material greenhouseGlass;
+        Material greenhouseGlass;
         readonly Light sun;
         readonly UniversalAdditionalLightData sunlight;
         readonly Texture2D cloudCover;
@@ -181,7 +181,12 @@ namespace Siltline
                 innerSwan=MeshObject(swan.sharedMesh,feathers,"Alder swan",root);
             }
             trenches = new Trenchworks(map,root);
+        }
 
+        // Bound work between loading frames, even when the district grows.
+        internal IEnumerable<string> Build()
+        {
+            var clock=System.Diagnostics.Stopwatch.StartNew();
             for (int z = -4; z < Battlefield.Height/Size+4; ++z)
             for (int x = -3; x < Battlefield.Width/Size+3; ++x)
             {
@@ -193,12 +198,22 @@ namespace Siltline
                 else Fill(key, mesh);
                 var tile = MeshObject(mesh, turf, $"Land {x}/{z}", parent);
                 tile.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+                if (clock.ElapsedMilliseconds>=9)
+                {
+                    yield return "Surveying the valley";
+                    clock.Restart();
+                }
             }
 
             var line = new List<Vector3>();
             Vector3 previous = Vector3.zero;
             foreach (var p in field.Layout.props)
             {
+                if (clock.ElapsedMilliseconds>=9)
+                {
+                    yield return "Placing scenery";
+                    clock.Restart();
+                }
                 // Enterable buildings are separate objects so roofs can fade.
                 if (!Battlefield.Inside(p.Point) || Structure.Enterable(p.model)) continue;
                 string species=Species(p);
@@ -243,14 +258,14 @@ namespace Siltline
                 if (species=="Glasshouse")
                 {
                     if (!greenhouseGlass) greenhouseGlass=new Material(Resources.Load<Shader>("Field/Hothouse"));
-                    var panes=MeshObject(Shape("Landmark","_Panes").sharedMesh,greenhouseGlass,"Greenhouse panes",root);
+                    var panes=MeshObject(Shape("Landmark","_Panes").sharedMesh,greenhouseGlass,"Greenhouse panes",parent);
                     panes.SetPositionAndRotation(at,rotation);
                     panes.localScale=scale;
                     panes.GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
                 }
                 if (species=="Landmark")
                 {
-                    var rotor=MeshObject(Shape("Landmark","_Sails").sharedMesh,kind.Material,"Mill sails",root);
+                    var rotor=MeshObject(Shape("Landmark","_Sails").sharedMesh,kind.Material,"Mill sails",parent);
                     rotor.position=at+rotation*new Vector3(0,7.93f,-3.16f)*p.size;
                     rotor.localScale=scale;
                     mills.Add((rotor,rotation));
@@ -672,7 +687,8 @@ namespace Siltline
             // Motion within the same set of patches doesn't change the instance
             // lists. Close trees alone also depend on the exact lens position.
             const float cutaway=14;
-            int mask=(size<cutaway ? 1 : 0) | (size<=27 ? 2 : 0) | (size<=40 ? 4 : 0) | (size<=52 ? 8 : 0);
+            float detail=size/DrawDistance;
+            int mask=(size<cutaway ? 1 : 0) | (detail<=27 ? 2 : 0) | (detail<=40 ? 4 : 0) | (detail<=52 ? 8 : 0);
             bool rebuild=mask!=plantMask;
             plantMask=mask;
             foreach (var groups in plants.Values)
@@ -682,20 +698,20 @@ namespace Siltline
                 if (visible!=patch.InFrame) rebuild=true;
                 patch.InFrame=visible;
             }
-            if (rebuild || size<cutaway) Collect(camera,size,rebuild,(1-inset)*.5f,size<cutaway);
+            if (rebuild || size<cutaway) Collect(camera,detail,rebuild,(1-inset)*.5f,size<cutaway);
             var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };
             // Terrain chunks include a generous tree-shadow margin. At close
             // zoom most ground cover in those chunks is outside the lens.
             var eye=camera.worldToCameraMatrix;
             float right=size*camera.aspect+2,top=size+2;
-            float grassHeight=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(21,27,size));
+            float grassHeight=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(21,27,detail));
             foreach (var kind in kinds.Values)
             {
                 if (kind.Count == 0) continue;
                 settings.material = kind.Material;
                 settings.worldBounds = kind.Bounds;
                 settings.shadowCastingMode = kind.Grass || size > 38 ? ShadowCastingMode.Off : ShadowCastingMode.On;
-                var mesh = kind.Far && size >= FarPlants ? kind.Far : kind.Mesh;
+                var mesh = kind.Far && detail >= FarPlants ? kind.Far : kind.Mesh;
                 if (!kind.Tree && !kind.Grass && !kind.Brush && !kind.Floating)
                 {
                     Graphics.RenderMeshInstanced(settings, mesh, 0, kind.Visible, kind.Count);
@@ -708,6 +724,7 @@ namespace Siltline
                 for (int i=0;i<kind.Count;i++)
                 {
                     var pose=kind.Visible[i];
+                    if ((kind.Grass || kind.Brush) && Foliage<1 && Mathf.Repeat(pose.m03*7+pose.m23*13,1)>=Foliage) continue;
                     if (kind.Grass)
                     {
                         var at=eye.MultiplyPoint3x4(new Vector3(pose.m03,pose.m13,pose.m23));

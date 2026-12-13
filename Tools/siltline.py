@@ -26,6 +26,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,7 +47,7 @@ STAMP = re.compile(r"^\S+Z\|0x[0-9a-f]+\|")
 SCENARIOS = {name: ["-batchmode", "-siltline-smoke", f"-check-{name}"] for name in (
     "adapt", "base", "buildings", "camera", "casualties", "closeup", "contacts", "enemy", "engineers", "fire",
     "flank", "fleet", "houses", "load", "motion", "overview", "poses", "service", "session", "soak", "squad",
-    "units", "zoom")}
+    "units", "zoom", "menus", "flow")}
 SCENARIOS["smoke"] = ["-batchmode", "-siltline-smoke"]
 # Windowed: they need a real swap chain, so they open a window.
 WINDOWED = {"bench": ["-siltline-bench"], "hitch": ["-siltline-hitch"]}
@@ -572,9 +573,24 @@ def cmd_scenario(options):
         args = SCENARIOS.get(name) or WINDOWED[name]
         clock = time.monotonic()
         try:
-            code, text = run_logged([player]+args+["-logFile", str(log)]+options.extra, log, options.timeout,
-                                    re.compile(r"passed|FAILED|Exception|BENCH|Bench complete|hitch", re.I))
-            ok = code == 0 and ("Headless check passed" in text or name in WINDOWED)
+            def launch(path, extra):
+                code, text = run_logged([player]+args+["-logFile", str(path)]+options.extra+extra, path, options.timeout,
+                                        re.compile(r"passed|FAILED|Exception|BENCH|Bench complete|hitch", re.I))
+                return code == 0 and ("Headless check passed" in text or name in WINDOWED)
+
+            if name == "flow":
+                with tempfile.TemporaryDirectory() as folder:
+                    os.environ["SILTLINE_FLOW_DIR"] = folder
+                    try:
+                        ok = launch(log, ["-flow-start-ms", str(time.time_ns()//1_000_000)])
+                        if ok:
+                            wait_until_not_playing()
+                            ok = launch(LOGS/"scenario-flow-read.log",
+                                        ["-flow-read", "-flow-start-ms", str(time.time_ns()//1_000_000)])
+                    finally:
+                        del os.environ["SILTLINE_FLOW_DIR"]
+            else:
+                ok = launch(log, [])
         except Failure as failure:
             say(f"  {name}: {failure}")
             ok = False
@@ -614,7 +630,10 @@ def assembly_sources(editor_assembly):
 def unity_settings(name):
     """Compiler options from the response file Unity last wrote for an assembly,
     without its sources and outputs."""
+    # A player build leaves a newer *.P response without UNITY_EDITOR.
+    # Compiling editor tools against it loses InternalsVisibleTo.
     rsps = sorted(glob.glob(str(STAGE/"Library"/"Bee"/"artifacts"/"*"/f"{name}.rsp")), key=os.path.getmtime)
+    rsps = [p for p in rsps if "-define:UNITY_EDITOR" in Path(p).read_text().splitlines()]
     if not rsps:
         raise Failure("no compiler settings yet: run `python3 Tools/siltline.py check` once in this checkout")
     return [line for line in Path(rsps[-1]).read_text().splitlines()

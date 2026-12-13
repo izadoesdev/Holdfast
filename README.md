@@ -31,17 +31,23 @@ button opens the match menu for restarting or leaving a battle.
 Hover over any row for details. Changes save locally, and **Reset this tab**
 only affects the active category. The last deployed setup is remembered separately.
 
+Choose **Easy**, **Regular** or **Veteran** in Gameplay or New battle.
+The rival reviews its field plan every 10, 7.5 or 5 seconds, takes 2, 1 or 0
+seconds to respond to reports, and starts with 0, 1 or 2 excavators alongside
+its engineers. Veteran preserves the original opponent. All three use the same
+radio reports, purchasing cadence, delivery schedule, prices and training times.
+
 - **Video:** window mode, output resolution, refresh rate, frame cap or VSync,
   3D render scale and a performance overlay. Detailed mode averages FPS, frame
   time and simulation CPU time over half a second. Windowed and borderless modes
   use the desktop refresh rate (change it in macOS Displays). Selecting a
   hardware refresh rate requires Windows exclusive fullscreen.
-- **Graphics:** Low, Medium, High and Ultra presets control MSAA, texture quality,
-  sun shadows, shadow resolution and distance, scenery draw distance, vegetation
+- **Graphics:** Low, Medium, High and Ultra presets control texture quality,
+  shadow resolution and distance, scenery draw distance, vegetation
   density and particles. Custom settings do not change gameplay or unit visibility.
-- **Effects:** post-processing, ambient occlusion, bloom, brightness, contrast,
+- **Effects:** post-processing, bloom, brightness, contrast,
   menu motion and HUD size. Bloom and color adjustments require post-processing.
-- **Audio:** mute and master volume, plus individual levels for selection,
+- **Audio:** mute and master volume, plus individual levels for combat, selection,
   orders, errors and battle cues.
 - **Camera:** pan, rotation, zoom, Shift boost, scroll direction and zoom target.
 - **Interface:** opening tips, tooltips, roster, radio popups, message duration

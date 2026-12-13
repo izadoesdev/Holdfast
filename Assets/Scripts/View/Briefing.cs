@@ -15,9 +15,9 @@ namespace Siltline
         // Feather the field into the type, leaving the river visible on the right.
         void Wash(Rect box,byte left,byte right)
         {
-            int start=tints.Count;
+            int start=vertexCount;
             Paint(box,new Color32(9,19,21,left));
-            if (tints.Count==start) return;
+            if (vertexCount==start) return;
             tints[start+1]=tints[start+2]=new Color32(9,19,21,right);
         }
 
@@ -58,10 +58,10 @@ namespace Siltline
         void Morning()
         {
             float t=play.MenuTime;
-            int k=tints.Count;
+            int k=vertexCount;
             Block(0,0,w,h,new Color32(255,197,105,0));
             tints[k+1]=new Color32(255,204,130,126);
-            k=tints.Count;
+            k=vertexCount;
             Block(0,0,w,h,new Color32(7,19,24,0));
             tints[k+2]=tints[k+3]=new Color32(7,19,24,203);
             for (int i=0;i<58;i++)
@@ -225,7 +225,11 @@ namespace Siltline
                 Text("Unlimited",x+546,y+343,20,quiet,align:Align.Right);
             }
             Choices(x,y+390,"Supplies per side",Action.Stock,rules.Supplies,"",546,100,200,300);
-            Text("Capture an FOB with infantry inside for 20 uncontested seconds.",x,y+487,18,quiet,max:546);
+            Text("Rival command",x,y+468,20,paper,Type.Heavy);
+            for (int i=0;i<3;i++)
+                Option(new Rect(x+186+i*121,y+446,116,44),play.Prefs.Rival.Labels[i],Action.Rival,(int)rules.Rival==i,i);
+            Text($"Review every {rules.ReviewInterval/20f:0.#}s   /   Staff delay {rules.StaffDelay/20}s   /   Excavators: {rules.Excavators}",
+                x,y+514,18,quiet,max:546);
             Button(new Rect(x,y+544,144,54),"Back",Action.Back);
             Button(new Rect(x+165,y+544,381,54),"Deploy    [Enter]",Action.Deploy,true);
         }
@@ -275,6 +279,20 @@ namespace Siltline
                 bool over=new Rect(x,at,r.width,pitch).Contains(mouse);
                 if (over) help=item.Help;
                 Text(item.Name,x,cy,21,over?amber:paper,Type.Heavy,max:286);
+                if (item==prefs.Combat)
+                {
+                    float left=x+324,span=r.width-424;
+                    Block(left,cy-2,span,4,steel);
+                    Block(left,cy-2,span*item.Factor,4,amber);
+                    for (int i=0;i<5;i++)
+                    {
+                        float cx=left+span*i/4;
+                        bool hot=Hitbox(new Rect(cx-span/8,at,span/4,pitch-5),Action.SetPreference,id:row*10+i);
+                        Dot(new Vector2(cx,cy),i==item.Selected?15:7,hot?white:i<=item.Selected?amber:steel);
+                    }
+                    Text(item.Labels[item.Selected],r.xMax,cy,20,paper,align:Align.Right);
+                    continue;
+                }
                 if (item==prefs.Refresh && prefs.Window.Value!=2)
                 {
                     Text($"Desktop   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz",x+610,cy,20,quiet,Type.Heavy,Align.Center);

@@ -20,7 +20,7 @@ namespace Siltline
         readonly List<Vector2> tex = new List<Vector2>(512);
         readonly List<Color> shades = new List<Color>(512);
         readonly List<int> faces = new List<int>(768);
-        const int PuffCount = 12;
+        const int PuffCount = 16;
         readonly Vector3[] puffRight = new Vector3[PuffCount], puffUp = new Vector3[PuffCount];
         int cursor, pending;
         float last;
@@ -120,7 +120,7 @@ namespace Siltline
                 if (v.x < -.49f || v.x > 1.4f || v.y < -.63f || v.y > 1.1f) continue;
                 if (vertices.Count==0)
                 {
-                    for (int i=0; i<PuffCount; ++i)
+                    for (int i=0; i<Particles; ++i)
                     {
                         float spin=i*2.17f+time*.182f;
                         float cos=Mathf.Cos(spin),sin=Mathf.Sin(spin);
@@ -132,9 +132,9 @@ namespace Siltline
                 var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
                 float opacity=color.a;
                 float wind=.72f+.55f*Landscape.Gust(time,origin.x,origin.z);
-                for (int i=0; i<PuffCount; ++i)
+                for (int i=0; i<Particles; ++i)
                 {
-                    float t=Mathf.Repeat(time*.144f+(float)i/PuffCount+index*.3f,1);
+                    float t=Mathf.Repeat(time*.144f+(float)i/Particles+index*.3f,1);
                     var point=origin+new Vector3(t*t*9*wind,t*6+Mathf.Sin(t*5)*.467f,t*1.75f*wind);
                     float size = (.23f + t*2.65f)*(chimney ? 1 : 1.72f);
                     var u=puffRight[i]*size;

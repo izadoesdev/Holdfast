@@ -205,6 +205,8 @@ namespace Siltline
         public void EndTitleShot()
         {
             Landscape.Sky(Lens);
+            // The title shot changed the lens without changing the steering pose.
+            applied = default;
             Apply();
         }
 
@@ -427,9 +429,9 @@ namespace Siltline
                 }
             }
             else if (input.Spin != 0)
-                Bearing = bearingGoal = Mathf.Repeat(Bearing+input.Spin*76*dt,360);
+                Bearing = bearingGoal = Mathf.Repeat(Bearing+input.Spin*76*TurnSpeed*dt,360);
 
-            if (zoom) spanGoal = Span*Mathf.Exp(-.18f*input.Wheel-2.4f*input.KeyZoom*dt);
+            if (zoom) spanGoal = Span*Mathf.Exp((-.18f*input.Wheel-2.4f*input.KeyZoom*dt)*ZoomSpeed);
             if (zoom || turning || input.Spin != 0 || Span != spanGoal)
                 spanGoal = Mathf.Clamp(spanGoal,Closest,Farthest(bearingGoal));
             bool resizing = Span != spanGoal;
@@ -540,7 +542,7 @@ namespace Siltline
         void Pan(float dt, CameraInput input)
         {
             var heading = Vector2.ClampMagnitude(Right*input.Pan.x+North*input.Pan.y,1);
-            var moved = Focus+heading*((Span*1.12f+5)*(input.Fast ? 1.74f : 1)*dt);
+            var moved = Focus+heading*((Span*1.12f+5)*(input.Fast ? ShiftBoost : 1)*PanSpeed*dt);
             float next = Mathf.Lerp(pivot,GroundHeight(moved),1-Mathf.Exp(-3*dt));
             // Compensate lift along the line of sight only while moving.
             var desired = moved-North*((next-pivot)/Mathf.Tan(Pitch(Span)*Mathf.Deg2Rad));

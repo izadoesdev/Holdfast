@@ -18,7 +18,7 @@ namespace Siltline
         readonly Skirmish game;
         readonly Landscape land;
         readonly FieldEffects effects;
-        readonly FieldPosePass posePass;
+        FieldPosePass posePass;
         readonly List<Figure> grounded = new List<Figure>(32);
         readonly List<Figure> gesturing = new List<Figure>(32);
         readonly Dictionary<AnimationClip,Reach> reaches = new Dictionary<AnimationClip,Reach>();
@@ -44,7 +44,7 @@ namespace Siltline
         readonly Dictionary<Assignment,Project> construction = new Dictionary<Assignment,Project>();
         readonly List<Assignment> finished = new List<Assignment>();
         readonly Dictionary<SupplyRun,Figure> freight = new Dictionary<SupplyRun,Figure>();
-        readonly Figure inbound;
+        Figure inbound;
         readonly List<Building> buildings = new List<Building>();
         readonly List<Transform> lines = new List<Transform>();
         readonly Material faded;
@@ -273,16 +273,32 @@ namespace Siltline
             district.SetParent(parent,false);
             land = new Landscape(game.Map,district,friendly);
             effects = new FieldEffects(game.Map,root);
+            faded = Resources.Load<Material>("Field/Faded");
+        }
+
+        internal IEnumerable<string> Build()
+        {
+            foreach (var step in land.Build()) yield return step;
+            yield return "Raising buildings";
             var home = game.Map.Layout.home;
             Finished("Stores",home+new Vector2(3,-7.6f),-19);
             Finished("Stores",home+new Vector2(-8,2),71);
             Finished("Relay",game.Map.Layout.relays[1],0,0);
-            faded = Resources.Load<Material>("Field/Faded");
-            foreach (var structure in game.Structures) buildings.Add(Raise(structure));
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            foreach (var structure in game.Structures)
+            {
+                buildings.Add(Raise(structure));
+                if (clock.ElapsedMilliseconds>=9)
+                {
+                    yield return "Raising buildings";
+                    clock.Restart();
+                }
+            }
+            yield return "Mustering the company";
             inbound=Create("Hauler",1,0);
             Show(inbound,false);
             SyncGroups();
-            posePass=parent.gameObject.AddComponent<FieldPosePass>();
+            posePass=root.gameObject.AddComponent<FieldPosePass>();
             posePass.View=this;
         }
 

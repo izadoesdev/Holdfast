@@ -12,8 +12,7 @@ namespace Siltline
         readonly UniversalAdditionalCameraData camera;
         readonly ColorAdjustments color;
         readonly Bloom bloom;
-        readonly ScreenSpaceAmbientOcclusionVolumeOverride ao;
-        readonly int originalSamples, originalMap, originalTextures;
+        readonly int originalMap, originalTextures;
         readonly float originalDistance, originalScale;
         int pixels;
 
@@ -21,7 +20,6 @@ namespace Siltline
         {
             this.prefs=prefs;
             pipeline=(UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline;
-            originalSamples=pipeline.msaaSampleCount;
             originalMap=pipeline.mainLightShadowmapResolution;
             originalDistance=pipeline.shadowDistance;
             originalScale=pipeline.renderScale;
@@ -33,31 +31,21 @@ namespace Siltline
             var profile=volume.profile;
             color=profile.Add<ColorAdjustments>();
             bloom=profile.Add<Bloom>();
-            ao=profile.Add<ScreenSpaceAmbientOcclusionVolumeOverride>(true);
-            ao.afterOpaque=true;
-            ao.depthSource=ScreenSpaceAmbientOcclusionDepthSource.Depth;
-            ao.falloffDistance=180;
             Apply(true);
         }
 
         internal void Apply(bool changeWindow)
         {
-            int limit=prefs.Frames.Value;
-            QualitySettings.vSyncCount=limit==0?1:0;
-            Application.targetFrameRate=limit==0?-1:limit;
             if (QualitySettings.globalTextureMipmapLimit!=prefs.Textures.Value)
                 QualitySettings.globalTextureMipmapLimit=prefs.Textures.Value;
-            RenderSettings.sun.shadows=(LightShadows)prefs.Shadows.Value;
-            pipeline.msaaSampleCount=prefs.AA.Value;
             pipeline.mainLightShadowmapResolution=prefs.ShadowMap.Value;
             pipeline.shadowDistance=prefs.Distance.Value;
             camera.renderPostProcessing=prefs.Post.Enabled;
             bloom.intensity.Override(prefs.Bloom.Value*.001f);
             color.postExposure.Override(prefs.Exposure.Factor);
             color.contrast.Override(prefs.Contrast.Value);
-            ao.intensity=prefs.AO.Enabled?.6f:0;
             pixels=0;
-            if (!changeWindow || Application.isEditor || Application.isBatchMode) return;
+            if (!changeWindow || Application.isEditor || SavedOptions.Check) return;
 
             var mode=prefs.Window.Value switch
             {
@@ -88,7 +76,6 @@ namespace Siltline
         internal void Restore()
         {
             if (!pipeline) return;
-            pipeline.msaaSampleCount=originalSamples;
             pipeline.mainLightShadowmapResolution=originalMap;
             pipeline.shadowDistance=originalDistance;
             pipeline.renderScale=originalScale;

@@ -112,6 +112,13 @@ namespace Siltline
         Vector2 ToHud(Vector2 screen) => new Vector2(screen.x,h*Scale-screen.y)/Scale;
         public bool OverChart(Vector2 point) => chart.Contains(ToHud(point));
 
+        internal Vector2 ControlCenter(Action action,int id=0)
+        {
+            foreach (var hit in hits)
+                if (hit.action==action && hit.id==id)
+                    return new Vector2(hit.rect.center.x,h-hit.rect.center.y)*Scale;
+            throw new System.InvalidOperationException($"No {action}:{id} on {play.Menu}");
+        }
         public Vector2 ToMap(Vector2 point)
         {
             var uv = Rect.PointToNormalized(chart,ToHud(point));
@@ -350,11 +357,12 @@ namespace Siltline
 
         void Populate()
         {
+            if (!play) return;
             hits.Clear();
             fieldHits=0;
             chart=default;
             Inset = 0;
-            if (!play || play.Game == null) return;
+            if (play.Game==null && play.Menu!=Panel.Loading) return;
             if (play.Minimal && !play.Modal) return;
             Vector2 resolution=rectTransform.rect.size;
             float nominal = Mathf.Min(resolution.x/1420f,resolution.y/828f);
@@ -366,6 +374,18 @@ namespace Siltline
             Inset = play.Modal ? 0 : Side/w;
             mouse = ToHud(play.Pointer);
             hint = null;
+            if (play.Menu==Panel.Loading)
+            {
+                Block(0,0,w,h,new Color32(9,19,21,255));
+                float x=w*.085f,y=h*.5f;
+                Wordmark(x,y-96);
+                Code(Upper(play.LoadingStep),x,y+75,amber,16);
+                float sweep=Mathf.Repeat(Time.unscaledTime*.8f,1);
+                Block(x,y+114,420,3,steel);
+                Block(x+342*(1-Mathf.Cos(sweep*Mathf.PI*2))*.5f,y+114,78,3,amber);
+                Hitbox(new Rect(0,0,w,h),Action.Block);
+                return;
+            }
             if (play.Modal) { Modal(); Performance(); return; }
             long counted = Timings.Now;
             TrackUnits();

@@ -1,0 +1,234 @@
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using Debug = UnityEngine.Debug;
+
+namespace Siltline
+{
+    // Standalone macOS player: -batchmode -check-flow. No synthetic Act calls:
+    // exercise the actual canvas, input events and the next Update after each action.
+    public sealed class FlowScenario : MonoBehaviour
+    {
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void Install()
+        {
+            if (!Application.isBatchMode || Array.IndexOf(Environment.GetCommandLineArgs(),"-check-flow")<0) return;
+            var root=new GameObject("Flow scenario");
+            DontDestroyOnLoad(root);
+            root.AddComponent<FlowScenario>();
+        }
+
+        static UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset Pipeline =>
+            (UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset)UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
+        FieldGame field;
+        FieldHud hud;
+        Keyboard keyboard;
+        Mouse mouse;
+        readonly Stopwatch clock=Stopwatch.StartNew();
+        readonly Dictionary<string,double> peaks=new();
+        double last, menuMs, battleMs;
+        string phase="launch";
+
+        void OnEnable() => Application.logMessageReceived+=Fail;
+        void OnDisable() => Application.logMessageReceived-=Fail;
+        static void Fail(string text,string trace,LogType type)
+        {
+            if (type==LogType.Exception || type==LogType.Error || type==LogType.Assert) Application.Quit(1);
+        }
+
+        void Check(bool ok,string message)
+        {
+            if (!ok) throw new InvalidOperationException($"Flow {phase}, frame {Time.frameCount}: {message}");
+        }
+
+        void Frame(Panel expected)
+        {
+            Canvas.ForceUpdateCanvases();
+            Camera.main.Render(); // batch mode does not present a window
+            double now=clock.Elapsed.TotalMilliseconds;
+            peaks.TryGetValue(phase,out double worst);
+            peaks[phase]=Math.Max(worst,now-last);
+            last=now;
+            Check(field.Menu==expected,$"expected {expected}, got {field.Menu}");
+            if (expected!=Panel.Field) Check(!field.Live,"field controls active under menu");
+            Check(!field.Dragging && field.Rig?.Grabbing!=true && !field.Boxing,"gesture still active");
+        }
+
+        void Input(Key key=Key.None,Action click=Action.Ground,int id=0)
+        {
+            InputSystem.QueueStateEvent(keyboard,key==Key.None?new KeyboardState():new KeyboardState(key));
+            var state=new MouseState{position=new Vector2(500,350)};
+            if (click!=Action.Ground)
+            {
+                state.position=hud.ControlCenter(click,id);
+                Check(hud.Hit(state.position,out _)==(click,id),"covered control "+click);
+                state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left);
+            }
+            InputSystem.QueueStateEvent(mouse,state);
+        }
+
+        IEnumerator Start()
+        {
+            Application.runInBackground=true;
+            Time.captureFramerate=60; // fixed movement step; all measurements use wall time
+            field=FindAnyObjectByType<FieldGame>();
+            hud=FindAnyObjectByType<FieldHud>();
+            keyboard=Keyboard.current??InputSystem.AddDevice<Keyboard>();
+            mouse=Mouse.current??InputSystem.AddDevice<Mouse>();
+            keyboard.MakeCurrent();
+            mouse.MakeCurrent();
+            var lens=Camera.main;
+            lens.targetTexture=new RenderTexture(1440,900,24);
+            hud.canvas.renderMode=RenderMode.ScreenSpaceCamera;
+            hud.canvas.worldCamera=lens;
+            hud.canvas.planeDistance=1;
+            var args=Environment.GetCommandLineArgs();
+            int stamp=Array.IndexOf(args,"-flow-start-ms"), read=Array.IndexOf(args,"-flow-read")>=0?1:0;
+            yield return null;
+            while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }
+            Frame(Panel.Main);
+            menuMs=stamp<0?Time.realtimeSinceStartupAsDouble*1000:
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-long.Parse(args[stamp+1]);
+            Check(field.Game.Ticks==0,"title advanced time");
+            if (read==1)
+                Check(field.Prefs.Distance.Value==90 && Pipeline.shadowDistance==90 &&
+                    field.Setup.Mode==BattleMode.Holdout && field.Setup.Rival==Difficulty.Regular,
+                    "settings not restored across processes");
+
+            phase="settings";
+            Input(click:Action.Options);
+            yield return null;
+            Frame(Panel.Options);
+            Input();
+            yield return null;
+            Frame(Panel.Options);
+            var prefs=field.Prefs;
+            int graphics=Array.FindIndex(prefs.Pages,p=>p.rows==prefs.Graphics);
+            Input(click:Action.SettingsPage,id:graphics);
+            yield return null;
+            Frame(Panel.Options);
+            Check(prefs.Page==graphics,"graphics tab unresponsive");
+            Input();
+            yield return null;
+            Frame(Panel.Options);
+            int shadow=read==0?90:120;
+            Input(click:Action.SetPreference,id:Array.IndexOf(prefs.Graphics,prefs.Distance)*10+read);
+            yield return null;
+            Frame(Panel.Options);
+            Check(Pipeline.shadowDistance==shadow && SavedOptions.Read("ShadowRange",-1)==shadow,"live shadow change");
+            Input(Key.Escape);
+            yield return null;
+            Frame(Panel.Main);
+            phase="setup";
+            // Simultaneous input must not route the old title hit to the new panel.
+            Input(Key.Enter,Action.Options);
+            yield return null;
+            Frame(Panel.Setup);
+            Input();
+            yield return null;
+            Frame(Panel.Setup);
+            var difficulty=read==0?Difficulty.Regular:Difficulty.Easy;
+            Input(click:Action.Rival,id:(int)difficulty);
+            yield return null;
+            Frame(Panel.Setup);
+            Check(field.Setup.Rival==difficulty,"rival selection ignored");
+            Input();
+            yield return null;
+            Frame(Panel.Setup);
+            var mode=read==0?BattleMode.Holdout:BattleMode.Conquest;
+            Input(click:Action.ChangeMode,id:(int)mode);
+            yield return null;
+            Frame(Panel.Setup);
+            Check(field.Setup.Mode==mode && field.Game.Ticks==0,"setup not applied or time advanced");
+
+            phase="deploy";
+            double start=clock.Elapsed.TotalMilliseconds;
+            Input(Key.Enter);
+            yield return null;
+            while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }
+            Frame(Panel.Field);
+            Check(field.Game.Rules.Mode==mode && field.Game.Rules.Rival==difficulty && !field.Paused,"wrong match");
+            for (int battle=0;battle<3;battle++)
+            {
+                var focus=field.Rig.Focus;
+                Input(Key.D);
+                yield return null;
+                Frame(Panel.Field);
+                Check(field.Live && field.Rig.Focus!=focus && field.Rig.Steered,"first camera input ignored");
+                if (battle==0) battleMs=last-start;
+                Input(Key.Space);
+                yield return null;
+                Frame(Panel.Field);
+                Check(field.Paused,"pause ignored");
+                if (battle==2) break;
+                Input();
+                yield return null;
+                Frame(Panel.Field);
+                Input(Key.Space);
+                yield return null;
+                Frame(Panel.Field);
+                Check(!field.Paused,"resume ignored");
+                if (battle==0)
+                {
+                    phase="outcome";
+                    var game=field.Game;
+                    game.Rival.Sites[0].Lost=true;
+                    game.Rival.Sites[0].Capture=1;
+                    for (int i=0;i<20 && game.Winner==0;i++) game.Tick();
+                    Input();
+                    yield return null;
+                    Frame(Panel.Report);
+                    Check(game.Winner==1,"missing victory");
+                    phase="restart";
+                    Input(Key.Enter);
+                    yield return null;
+                    while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }
+                    Frame(Panel.Field);
+                    Check(field.Game!=game && field.Game.Winner==0,"rematch not fresh");
+                }
+                else
+                {
+                    phase="return";
+                    Input(click:Action.Menu);
+                    yield return null;
+                    Frame(Panel.Pause);
+                    Input();
+                    yield return null;
+                    Frame(Panel.Pause);
+                    Input(click:Action.Leave);
+                    yield return null;
+                    Frame(Panel.Leave);
+                    Input();
+                    yield return null;
+                    Frame(Panel.Leave);
+                    Input(click:Action.Main);
+                    yield return null;
+                    while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }
+                    Frame(Panel.Main);
+                    Check(field.Game.Ticks==0,"stale match on return");
+                    Input(Key.Enter);
+                    yield return null;
+                    Frame(Panel.Setup);
+                    Input();
+                    yield return null;
+                    Frame(Panel.Setup);
+                    phase="second";
+                    Input(Key.Enter);
+                    yield return null;
+                    while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }
+                    Frame(Panel.Field);
+                }
+            }
+            string result=FormattableString.Invariant($"menu={menuMs:F2} battle={battleMs:F2}");
+            foreach (var pair in peaks) result+=FormattableString.Invariant($" {pair.Key}={pair.Value:F2}");
+            Debug.Log("Headless check passed: FLOW passed "+result);
+            Application.Quit();
+        }
+    }
+}
+#endif

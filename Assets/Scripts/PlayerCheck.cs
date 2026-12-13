@@ -16,6 +16,7 @@ namespace Siltline
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Install()
         {
+            if (Flag("-check-flow")) return;
             if (!(Application.isBatchMode && Flag("-siltline-smoke")) && !Flag("-siltline-bench") && !Flag("-siltline-hitch")) return;
             BeginTrace();
             var probe = new GameObject("Player check");
@@ -38,11 +39,15 @@ namespace Siltline
             Time.captureFramerate=60;
             yield return null;
             var field=FindAnyObjectByType<FieldGame>();
-            Require(field.Menu==Panel.Main && field.Game.Ticks==0 ? null : "Expected a frozen main menu");
-            field.Act(Action.Setup);
-            field.Act(Action.Back);
-            Require(field.Menu==Panel.Main ? null : "Setup did not return to the main menu");
-            if (!Flag("-check-menus")) field.Restart(new MatchRules(BattleMode.Conquest));
+            while (field.Menu==Panel.Loading) yield return null;
+            if (Flag("-check-menus"))
+            {
+                Require(field.Menu==Panel.Main && field.Game.Ticks==0 ? null : "Expected a frozen main menu");
+                field.Act(Action.Setup);
+                field.Act(Action.Back);
+                Require(field.Menu==Panel.Main ? null : "Setup did not return to the main menu");
+            }
+            else Require(field.Menu==Panel.Field ? null : "Scenario blocked by menu");
             yield return null;
             if (Flag("-siltline-bench"))
             {
@@ -93,7 +98,7 @@ namespace Siltline
                         {
                             field.Act(Action.Preset,preset);
                             yield return null;
-                            Require(prefs.CurrentPreset==preset && pipeline.msaaSampleCount==prefs.AA.Value &&
+                            Require(prefs.CurrentPreset==preset &&
                                 pipeline.mainLightShadowmapResolution==prefs.ShadowMap.Value &&
                                 pipeline.shadowDistance==prefs.Distance.Value &&
                                 QualitySettings.globalTextureMipmapLimit==prefs.Textures.Value ? null : "Graphics preset failed");
@@ -114,6 +119,10 @@ namespace Siltline
                         {
                             field.Act(Action.SetPreference,row*10+choice);
                             Require(pref.Selected==choice?null:"Choice failed: "+pref.Name);
+                            if (pref==prefs.Combat)
+                                Require(Mathf.Approximately(FieldAudio.CombatVolume,pref.Factor)?null:"Combat volume not applied");
+                            if (pref==prefs.Rival)
+                                Require((int)field.Setup.Rival==pref.Value?null:"Rival setting not reflected in setup");
                         }
                     }
                     if (prefs.Rows.Contains(prefs.Pan))
@@ -126,15 +135,14 @@ namespace Siltline
                         while (field.Performance==null && Time.realtimeSinceStartup<deadline) yield return null;
                         Require(field.Performance?.Contains("SIM")==true?null:"Missing detailed performance sample");
                     }
-                    if (prefs.Rows.Contains(prefs.AO))
+                    if (prefs.Rows.Contains(prefs.Contrast))
                     {
                         yield return null;
                         Save(lens,target,"EffectsApplied");
                         var stack=UnityEngine.Rendering.VolumeManager.instance.stack;
-                        var ao=stack.GetComponent<UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusionVolumeOverride>();
                         var color=stack.GetComponent<UnityEngine.Rendering.Universal.ColorAdjustments>();
-                        Require(ao.IsActive() && Mathf.Approximately(color.contrast.value,prefs.Contrast.Value) ?
-                            null : $"Volume settings not applied: AO {ao.intensity}, contrast {color.contrast.value}");
+                        Require(Mathf.Approximately(color.contrast.value,prefs.Contrast.Value) ?
+                            null : $"Volume settings not applied: contrast {color.contrast.value}");
                     }
                     field.Act(Action.Defaults);
                     Require(defaults.SequenceEqual(prefs.Rows.Select(row=>row.Value))?null:"Tab reset failed");
@@ -146,6 +154,7 @@ namespace Siltline
                 Save(lens,target,"BattleSetup");
                 Require(field.Game.Ticks==0 ? null : "Menus advanced time");
                 field.Act(Action.Deploy);
+                while (field.Menu==Panel.Loading) yield return null;
                 Require(Mathf.Approximately(lens.orthographicSize,field.Rig.Span*.5f) &&
                     RenderSettings.fogColor==lens.backgroundColor ? null : "Title shot leaked into battle");
                 yield return null;
@@ -187,9 +196,10 @@ namespace Siltline
                     Require(field.Menu==Panel.Report ? null : "Missing report");
                     Save(lens,target,mode==BattleMode.Holdout?"Victory":"Defeat");
                     field.Act(Action.Confirm);
+                    while (field.Menu==Panel.Loading) yield return null;
                     Require(field.Menu==Panel.Field && field.Game.Rules.Mode==mode && field.Game.Ticks==0 ? null : "Rematch");
                 }
-                Debug.Log("Menu checks passed");
+                Debug.Log("Headless check passed: menus");
                 Application.Quit();
                 yield break;
             }
@@ -2472,6 +2482,7 @@ namespace Siltline
             Keys(pan,UnityEngine.InputSystem.Key.Enter);
             yield return Frames(2);
             Keys(pan);
+            while (field.Menu==Panel.Loading) yield return null;
             Need(field.Game!=game && !field.Modal,"Enter did not start a new battle");
             stuck=field.Rig.Focus;
             yield return Frames(20);
@@ -2646,7 +2657,7 @@ namespace Siltline
         internal void AdvancePoseClock() => ++Ticks;
 
         // The camera check ends the battle on the spot.
-        internal void DeclareWinner(int side) => Winner=side;
+        internal void DeclareWinner(int side) => Result=side>0 ? Ending.BasesTaken : side<0 ? Ending.BasesLost : Ending.None;
 
         // Place the two sides of a controlled encounter without a cross-map
         // approach. Keep this opposing section out of the resident's orders.

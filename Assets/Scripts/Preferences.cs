@@ -3,6 +3,27 @@ using System.Collections.Generic;
 
 namespace Siltline
 {
+    // Checks never open the player's preference store. Only the two-process
+    // flow check persists values, in its own temporary directory.
+    internal static class SavedOptions
+    {
+        internal static bool Flag(string flag) => System.Array.IndexOf(System.Environment.GetCommandLineArgs(),flag)>=0;
+        internal static readonly bool Check=Application.isBatchMode || Flag("-siltline-bench") ||
+            Flag("-siltline-hitch") || Flag("-siltline-smoke") || Flag("-check-menus");
+        static readonly string folder=Application.isBatchMode && Flag("-check-flow")
+            ? System.Environment.GetEnvironmentVariable("SILTLINE_FLOW_DIR") : null;
+        internal static int Read(string key,int fallback) =>
+            !Check ? PlayerPrefs.GetInt(key,fallback) :
+            folder!=null && System.IO.File.Exists(System.IO.Path.Combine(folder,key)) &&
+            int.TryParse(System.IO.File.ReadAllText(System.IO.Path.Combine(folder,key)),out int saved) ? saved : fallback;
+        internal static void Write(string key,int value)
+        {
+            if (!Check) PlayerPrefs.SetInt(key,value);
+            else if (folder!=null) System.IO.File.WriteAllText(System.IO.Path.Combine(folder,key),value.ToString());
+        }
+        internal static void Save() { if (!Check) PlayerPrefs.Save(); }
+    }
+
     // Save the value, not the button index: reordering choices must not change
     // a player's settings. Existing radio and camera keys stay compatible.
     internal sealed class Preference
@@ -26,14 +47,14 @@ namespace Siltline
             this.values=values;
             Labels=labels;
             // Automated player captures should neither inherit nor change user settings.
-            int saved=Application.isBatchMode?initial:PlayerPrefs.GetInt(key,initial);
+            int saved=SavedOptions.Read(key,initial);
             Value=System.Array.IndexOf(values,saved)>=0?saved:initial;
         }
 
         internal void Choose(int index)
         {
             Value=index<0?initial:values[index];
-            if (!Application.isBatchMode) PlayerPrefs.SetInt(key,Value);
+            SavedOptions.Write(key,Value);
         }
     }
 
@@ -99,12 +120,8 @@ namespace Siltline
                 new[]{0,60,75,90,100},new[]{"Auto","60%","75%","90%","100%"}),
             Stats=new("VideoStats","Performance","Detailed shows average frame time and simulation CPU time over the last half second.",
                 0,new[]{0,1,2},new[]{"Off","FPS","Detailed"}),
-            AA=new("VideoAA","Anti-aliasing","Smooth geometry edges using multisampling. Higher values need more GPU memory.",
-                1,new[]{1,2,4,8},new[]{"Off","2x MSAA","4x MSAA","8x MSAA"}),
             Textures=new("TextureLimit","Texture quality","Reduce world texture resolution to save memory. Interface art stays sharp.",
                 0,new[]{2,1,0},new[]{"Quarter","Half","Full"}),
-            Shadows=new("SunShadows","Sun shadows","Hard shadows cost less to draw than soft shadows.",2,
-                new[]{0,1,2},new[]{"Off","Hard","Soft"}),
             ShadowMap=Numbers("ShadowSize","Shadow resolution","Higher resolution preserves fine shadow detail across a larger area.",2048,"",512,1024,2048,4096),
             Distance=Numbers("ShadowRange","Shadow distance","Maximum distance from the camera at which sunlight casts shadows.",120," m",90,120,160,220),
             Scenery=Numbers("SceneryRange","Draw distance","Keep vegetation and detailed scenery visible farther out as you zoom away.",100,"%",60,80,100,125),
@@ -112,8 +129,7 @@ namespace Siltline
             Particles=new("ParticleDetail","Particle quality","Adjust the amount of smoke, dust and debris.",12,
                 new[]{4,8,12,16},new[]{"Low","Medium","High","Ultra"}),
 
-            Post=Toggle("VideoPost","Post-processing","Controls bloom and color adjustments together. Ambient occlusion is independent."),
-            AO=Toggle("VideoAO","Ambient occlusion","Shade creases and contact points using scene depth.",false),
+            Post=Toggle("VideoPost","Post-processing","Controls bloom and color adjustments together."),
             Bloom=new("VideoBloom","Bloom","Glow around bright areas. Requires post-processing.",85,
                 new[]{0,85,200,400},new[]{"Off","Subtle","Medium","Strong"}),
             Exposure=Numbers("VideoExposure","Brightness","Exposure in hundredths of a stop. Requires post-processing.",0,"",-100,-50,0,50,100),
@@ -122,7 +138,8 @@ namespace Siltline
             Motion=Toggle("MenuMotion","Menu motion","Animate the title camera, dust and map signals."),
 
             Mute=Toggle("RadioMuted","Mute all sounds","Also controlled by the speaker in the radio log.",false),
-            Volume=Level("RadioVolume","Master volume","Scales every sound, including the four channels below."),
+            Volume=Level("RadioVolume","Master volume","Scales every sound."),
+            Combat=Level("CombatLevel","Combat volume","Adjust battle sounds independently of interface cues."),
             Selection=Level("SelectionLevel","Unit selection","Played when selecting a unit or group."),
             Orders=Level("OrderLevel","Orders","Confirm movement, construction and production orders."),
             Errors=Level("ErrorLevel","Invalid orders","Warn when an order cannot be carried out."),
@@ -144,6 +161,8 @@ namespace Siltline
             Clock=Toggle("BattleClock","Elapsed timer","Show time played beside the objective. Timed modes always show their countdown.",false),
 
             StartPaused=Toggle("StartPaused","Start paused","Pause new battles and rematches for planning. Press Space to begin.",false),
+            Rival=new("RivalCommand","Rival commander","Next battle only. Changes command timing and starting excavators, never income or training.",
+                (int)Difficulty.Veteran,new[]{0,1,2},System.Enum.GetNames(typeof(Difficulty))),
             FocusPause=Toggle("FocusPause","Pause on focus loss","Pause when switching away from the game. Resume manually with Space.",false),
             Fast=Numbers("FastFactor","Fast forward","Set the speed button's multiplier. The normal speed remains 1x.",4,"x",2,3,4),
             DoubleClick=Numbers("DoubleClickMs","Double-click window","Select all visible units of the same kind by clicking twice within this interval.",400," ms",250,400,550,700),
@@ -156,10 +175,10 @@ namespace Siltline
         // Choice indices in Graphics order. Presets leave screen mode, UI and
         // color calibration alone. Derive the highlight from the actual values.
         static readonly int[][] presets={
-            new[]{0,0,0,0,0,0,1,0},
-            new[]{1,1,1,1,1,1,2,1},
-            new[]{2,2,2,2,2,2,4,2},
-            new[]{3,2,2,3,3,3,4,3}
+            new[]{0,0,0,0,1,0},
+            new[]{1,1,1,1,2,1},
+            new[]{2,2,1,2,4,2},
+            new[]{2,3,3,3,4,3}
         };
 
         internal int CurrentPreset
@@ -187,16 +206,16 @@ namespace Siltline
         internal Preferences()
         {
             UpdateRates();
-            Graphics=new[]{AA,Textures,Shadows,ShadowMap,Distance,Scenery,Foliage,Particles};
+            Graphics=new[]{Textures,ShadowMap,Distance,Scenery,Foliage,Particles};
             Pages=new[]
             {
                 ("Video",new[]{Window,Size,Refresh,Frames,Scale,Stats}),
                 ("Graphics",Graphics),
-                ("Effects",new[]{Post,AO,Bloom,Exposure,Contrast,Motion,HudScale}),
-                ("Audio",new[]{Mute,Volume,Selection,Orders,Errors,Results}),
+                ("Effects",new[]{Post,Bloom,Exposure,Contrast,Motion,HudScale}),
+                ("Audio",new[]{Mute,Volume,Combat,Selection,Orders,Errors,Results}),
                 ("Camera",new[]{Pan,Zoom,Turn,Boost,Invert,Anchor}),
                 ("Interface",new[]{Tips,Hints,Roster,Radio,Notices,Clock}),
-                ("Gameplay",new[]{StartPaused,FocusPause,Fast,DoubleClick,Drag,Modifier})
+                ("Gameplay",new[]{StartPaused,Rival,FocusPause,Fast,DoubleClick,Drag,Modifier})
             };
         }
     }

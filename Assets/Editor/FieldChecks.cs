@@ -168,6 +168,7 @@ namespace Siltline.Editor
             string movement=Movement(vale);
             string battle=Battle(vale);
             Modes(vale);
+            Difficulties(vale);
             string edges=Edges(vale);
             string formation=Formation(vale);
             string bounding=Bounding(vale);
@@ -180,6 +181,50 @@ namespace Siltline.Editor
             string load=Load();
             return $"Alder passed: {camera}, quiet opening, barracks by hand, purchases, comms, independent orders, rescue, {combat}, earthworks, {works}, {defences}, {buildings}, {movement}, {battle}; "+
                 $"edges: {edges}; {formation}; {bounding}; determinism {determinism}; {conquest}; {fortress}; {offensive}; {recovery}; {soak}; {load}.";
+        }
+
+        static void Difficulties(Vale vale)
+        {
+            foreach (Difficulty difficulty in Enum.GetValues(typeof(Difficulty)))
+            {
+                var rules=new MatchRules(BattleMode.Holdout,1,100,difficulty);
+                var a=new Skirmish(vale,rules);
+                var b=new Skirmish(vale,rules);
+                Require(a.Rival.Count==1+rules.Excavators && a.Company.Count==3,"starting companies "+difficulty);
+                Require(a.Rival.Supplies==100 && a.Rival.Personnel==0,"opening stock "+difficulty);
+                for (int tick=1;tick<=rules.Deadline;tick++)
+                {
+                    float money=a.Rival.Supplies;
+                    int staff=a.Rival.Personnel;
+                    a.Tick();
+                    b.Tick();
+                    if (tick<=rules.StaffDelay) Require(a.LastCommandTick==0,"early response "+difficulty);
+                    if (tick==rules.StaffDelay+1) Require(a.LastCommandTick==tick,"missing response "+difficulty);
+                    if (tick==DeliverySchedule.First*20)
+                        Require(a.Rival.Inbound.Deliveries==1 && a.Rival.Inbound.Interval==DeliverySchedule.Period &&
+                            a.Rival.Supplies-money==DeliverySchedule.Stores && a.Rival.Personnel-staff==DeliverySchedule.Recruits,
+                            "delivery advantage "+difficulty);
+                    if (tick%100==0) Require(a.StateHash()==b.StateHash(),"divergent battle "+difficulty);
+                }
+                Require(a.Result==Ending.Held && b.Result==a.Result,"battle result "+difficulty);
+
+                // Compare identical orders at an identical producer, independent of
+                // what each commander would choose to spend its supplies on.
+                var game=new Skirmish(vale,rules);
+                var rival=game.Rival;
+                game.Prebuild(rival,Works.Barracks);
+                rival.Personnel=12;
+                Require(game.OrderUnit(rival,Role.Line)==null,"production fixture "+difficulty);
+                var order=rival.Queue[0];
+                Require(order.Left==Skirmish.Duration(Role.Line)*20 && order.Cost==60 && order.Staff==6,
+                    "production terms "+difficulty);
+                for (int remaining=order.Left-1;remaining>=0;remaining--)
+                {
+                    game.Tick();
+                    Require(order.Left==remaining,"production rate "+difficulty);
+                }
+                Require(!rival.Queue.Contains(order),"production completion "+difficulty);
+            }
         }
 
         static string Modes(Vale vale)
