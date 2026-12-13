@@ -90,15 +90,26 @@ down, fortification slows that, and at zero it collapses and throws the people i
 out hurt. Any other order walks the garrison back out; wounded who cannot walk are
 brought to the door. The opposing commander occupies buildings near its posts too.
 A building's roof lifts while you point at it or have its garrison selected. Click a
-held building to select its garrison. Zoomed out, every building has a badge: blue
-with the number inside for yours, red **!** where the enemy was last seen, one amber
-pip per level of fortification and a red bar for damage. Your own garrisons come from
-their roll calls; the enemy's only from sightings, so the badge shows how old that is.
+held building to select its garrison. Zoomed out, a building shows a badge only when
+it matters: blue with the number inside for yours, red **!** where the enemy was last
+seen, one amber pip per level of fortification and a red bar for damage. Your own
+garrisons come from their roll calls; the enemy's only from sightings.
+
+**Zoomed out, each unit is one counter sitting on the unit**: its roster number and
+role, a white outline when selected, an amber dot while an order is unconfirmed, a
+red ring in contact, a strength bar and a red cross when someone is hurt. Units that
+would overlap line up in a small grid by roster number. Hover a counter for the
+unit's name and what it is doing. Click to select, Shift-click to add or remove,
+double-click for every unit of that role on screen, or drag a box. Up close, the
+counters turn into name labels that keep their place instead of hopping about; a
+label only moves when another one truly needs the space. Enemy reports are red
+markers whose ring empties as the report ages. Routes are drawn for the units you
+have selected or point at, and for a few seconds after an order.
 
 Press **M** for the command map or **backtick** to see the entire district.
-The number at the left of a roster row matches the badge on the unit and its
+The number at the left of a roster row matches the unit's counter and its
 destination pin. Gold orders await confirmation. Green orders are underway.
-Click a unit twice to return to ground scale. The minimap's white outline
+Click a roster row twice to return to ground scale. The minimap's white outline
 follows the camera, even when the field is rotated.
 
 The command map is a record of received messages. A sighting stays at the location in
@@ -223,7 +234,9 @@ pass no `-il2cpp` for a quicker Mono build while iterating. With
 hovered, fortified and damaged farmhouse and of an enemy-held building;
 `-check-base` of placing, raising and finishing a barracks and of a dug trench line
 with a branch; `-check-enemy` of FOB Thorn's base and its first attack; and
-`-check-fire` of a firefight with a grenade, a dive and a rescue.
+`-check-fire` of a firefight with a grenade, a dive and a rescue; `-check-zoom` of
+the unit counters at three zooms, with a measured jitter test, a zoom-out film and
+picking by click, Shift-click, double-click and box.
 
 Alternatively, with Unity open and the included Pipeline package active:
 
