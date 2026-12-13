@@ -151,35 +151,40 @@ namespace Siltline.Editor
         {
             var map=new Battlefield(flat);
             var nav=map.Routes;
-            var start=new Vector2(18.5f,155.5f);
+            var start=new Vector2(54.5f,155.5f);
             var goal=start+Vector2.right*16;
             // Close as the crow flies, but a long walk around the end of a wall.
-            for (int y=-40;y<=40;y++) nav.Block(start+new Vector2(8,y),.51f,Travel.Foot);
+            for (int y=-155;y<=180;y++) nav.Block(start+new Vector2(8,y),.51f,Travel.Foot);
             var squad=new Section(1,-1,Role.Line,"Queue",start,-1,map,100);
             squad.LastOrder=squad.MarchOrder=1;
             var leader=squad.Leader;
-            leader.Position=start;
             leader.Facing=Vector2.up;
             foreach (var p in squad.People)
             {
+                p.Position=start-Vector2.right*p.Slot;
+                Check(nav.OpenSegment(p.Position,start,Travel.Foot),"fixture starts behind an obstacle");
                 p.MarchGoal=goal;
                 Check(p.Accept(map,goal,1) && p.Walking,"did not accept a queued order");
             }
             Check(nav.FootSpent==Routes.FootBudget,"long route did not pause on budget");
             leader.Step(map,1);
-            Check(leader.Position==start && leader.Facing.x>0,"no turn on the order tick");
+            Check(leader.Position.x>start.x && leader.Facing.x>0,"no movement on the order tick");
             var cancelled=squad.People[2];
             cancelled.Accept(map,cancelled.Position,2);
             // A simultaneous route preview uses its own scratch space.
             var path=new System.Collections.Generic.List<Vector2>();
+            long before=nav.Expanded;
             Check(nav.Plan(start,goal,Travel.Foot,path),"preview failed during resident search");
+            long full=nav.Expanded-before;
+            Check(full>11731,"fixture no longer exercises a huge single search: "+full);
             int ticks=0;
             do
             {
-                nav.NewTick();
+                nav.NewTick(ticks+2);
                 Check(nav.FootSpent<=Routes.FootBudget,"foot searches exceeded the tick limit");
-            } while (nav.FootSpent==Routes.FootBudget && ++ticks<30);
-            Check(ticks<30 && leader.StepsLeft==path.Count && squad.People[1].StepsLeft>1,"did not finish deferred paths");
+            } while (nav.FootSpent==Routes.FootBudget && ++ticks<60);
+            Check(nav.Expanded==2*full,$"resumed search repeated or skipped cells: {nav.Expanded}, full {full}, searches {nav.Searches}, ticks {ticks}");
+            Check(ticks<60 && leader.StepsLeft>=path.Count && squad.People[1].StepsLeft>1,"did not finish deferred paths");
             Check(nav.Searches==2,"followers repeated their leader's search");
             Check(!cancelled.Walking && cancelled.LastOrder==2,"old route replaced a new order");
         }

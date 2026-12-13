@@ -43,7 +43,7 @@ namespace Siltline
         int cursor, plannedAt;
         // Orders can change while the map is processing an earlier request.
         int pendingOrder, footRequest;
-        bool pendingFoot;
+        bool pendingFoot, startingOrder;
         Vector2 footStart, footEnd;
         Duty footDuty;
         bool yardTail;
@@ -109,7 +109,9 @@ namespace Siltline
             if (!Mobile || patient != null) return true;
             if (Health == Condition.Exhausted && (Duty == Duty.Resting || Duty == Duty.SeekingShelter) &&
                 Team.Party < 0 && (alarmUntil == 0 || Vector2.Dot(Goal-Position,danger-Position) >= 0)) return true;
-            return Route(map, Goal, Team.Party >= 0 ? Duty.Returning : Duty.Moving);
+            bool accepted=Route(map, Goal, Team.Party >= 0 ? Duty.Returning : Duty.Moving);
+            startingOrder=pendingFoot;
+            return accepted;
         }
 
         bool Route(Battlefield map, Vector2 point, Duty next, bool replanning=false,List<Vector2> refugePath=null)
@@ -121,6 +123,7 @@ namespace Siltline
             laneTick=0;
             tailCursor = -1;
             pendingFoot=false;
+            startingOrder=false;
             // A jammed walker's replacement route doesn't count as progress.
             if (!replanning) { stall = 0; bestGap = float.MaxValue; }
             destination = point;
@@ -251,7 +254,8 @@ namespace Siltline
             }
             else
             {
-                if (Position!=footStart) steps.Insert(0,footStart);
+                if (Position!=footStart && !nav.OpenSegment(Position,steps[0],Travel.Foot))
+                    steps.Insert(0,footStart);
                 if (yardTail) steps.AddRange(bypass);
             }
             return true;
@@ -296,7 +300,7 @@ namespace Siltline
             if (guide == this || guide.LastOrder != LastOrder || guide.pendingFoot || !guide.Walking ||
                 guide.plannedAt!=nav.RevisionOf(Travel.Foot) ||
                 (point-guide.destination).sqrMagnitude > 15*15 || !nav.Free(Position,Travel.Foot) ||
-                !nav.Nearest(point,Travel.Foot,out var end,3)) return false;
+                !nav.Nearest(point,Travel.Foot,out var end,point==guide.destination ? 12 : 3)) return false;
             var path = guide.steps;
             bool marching=OnMarch;
             if (marching && nav.Cruise(Position,end,Travel.Foot))

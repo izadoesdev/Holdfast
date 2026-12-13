@@ -952,14 +952,33 @@ namespace Siltline
             return map.NearBarrier(p) && map.Shore(p)>1.8f ? 1 : 0;
         }
 
+        // Take a short, reversible first step while A* still owns its original
+        // start cell. Never round a blind corner before we know the first leg.
+        void StartFootOrder(Routes nav)
+        {
+            var direction=(footEnd-Position).normalized;
+            Facing=Rotate(Facing,Mathf.Clamp(Vector2.SignedAngle(Facing,direction),-9,9));
+            // Replans often mean the direct way is already jammed.
+            if (!startingOrder) return;
+            float speed=Mathf.Min(1,Team.Stats.Speed)*Headway;
+            Velocity=Vector2.MoveTowards(Velocity,direction*speed,9*Skirmish.Step);
+            var step=Vector2.MoveTowards(Position,footEnd,Velocity.magnitude*Skirmish.Step);
+            if ((step-footStart).sqrMagnitude>1 || OutsideHull(step,nav)!=step ||
+                !nav.OpenSegment(Position,step,Travel.Foot) || !nav.OpenSegment(step,footStart,Travel.Foot))
+            {
+                Velocity=Vector2.zero;
+                return;
+            }
+            Position=step;
+        }
+
         void TravelStep(Battlefield map,int tick)
         {
             var nav = map.Routes;
             var mode = Team.Stats.Travel;
             if (pendingFoot)
             {
-                Velocity=Vector2.zero;
-                Facing=Rotate(Facing,Mathf.Clamp(Vector2.SignedAngle(Facing,footEnd-Position),-9,9));
+                StartFootOrder(nav);
                 return;
             }
             bool walking = Walking;
