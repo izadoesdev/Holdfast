@@ -280,23 +280,6 @@ class Shell:
                         rot=rotation(rng.uniform(-5, 5), rng.uniform(0, 180), rng.uniform(-5, 5)))
 
 
-def works():
-    m = Model("Frame")
-    for x in (-2.38,2.38):
-        for z in (-2.23,0,2.23):
-            m.block((x,.183,z),(.46,.481,.46),"crete")
-            m.block((x,1.59,z),(.147,2.795,.152),"wood")
-            m.bar((x,2.96,z),(0,3.641,z),.141,.142,"log")
-            m.bar((x,2.56,z),(0,3.591,z),.08,.09,"wood")
-        m.block((x,2.54,0),(.185,.134,4.75),"wood")
-        m.bar((x,.41,-2.21),(x,2.47,-.277),.14,.106,"log")
-        for y in (.387,.55):
-            m.block((x*.62,y,-1.5),(1.04,.156,.82),"plank")
-    m.block((0,.163,0),(4.72,.301,4.381),"plank")
-    m.block((0,3.629,0),(.17,.16,4.75),"wood")
-    return m
-
-
 def crates(m, x, z, floor):
     box(m, (x-.75, floor, z-.35), (x+.05, floor+.7, z+.4), "crate")
     box(m, (x+.1, floor, z-.3), (x+.75, floor+.55, z+.32), "crate")
@@ -536,6 +519,102 @@ def barn():
                           seed=47)
 
 
-def buildings():
-    for create in (works,shed,crossarm,tank,rail,ruin,stump,bridge,barn):
+def house(mill):
+    """A farmhouse or mill soldiers can enter. Ridge runs along X; the door is on the -Z front."""
+    m = Model("Mill" if mill else "Farm")
+    width = 6.2 if mill else 5.69
+    x = width/2
+    wall, cover, rib = ("plank", "roof", "trim") if mill else ("crete", "brick", "rust")
+    door = 1.3 if mill else 1.1
+    shell = Shell(width, 5.7, .46, 3.095, wall, ((-x, -.355, -2.85), (x, 3.095, 2.85)))
+    sash = [("h", .5, "wood")]
+    for s in (-1, 1):
+        for z in (-1.604, 0, 1.604):
+            shell.window("right" if s > 0 else "left", z, .98, 1.203, 2.523, "web", sash)
+        shell.window("front", 1.947*s, .94, 1.26, 2.48, "wood", [("v", .5, "wood")])
+        shell.window("back", 1.5*s, .98, 1.203, 2.523, "web", sash)
+    shell.door("front", 0, door, 1.96)
+    # The mill's log pile fills the back, so its third blast hole is in the -X wall instead.
+    third = ("left", -.8, .85, .95, .6) if mill else ("back", 0, 1.75, 1.2, 1)
+    damage = Damage(blasts=[("front", -1.75, .86, 1, .62), ("right", .8, .8, .95, .6), third],
+                    broken={"front": [(1.55, 2, 2.75), (2, x, 1.8)],
+                            "right": [(-2.63, -1.7, 1.8), (-1.7, -.95, 2.4), (-.95, -.35, 2.8)]},
+                    blown={("front", 1.947), ("right", -1.604)}, debris=("crete", wall, "brick", "plank"))
+    edge = .95  # the front slope is torn off beyond x = edge, over the broken corner
+
+    def trim(part, damage):
+        wrecked = damage is not INTACT
+        box(part, (-x-.219, 2.904, -2.99), (1.5 if wrecked else x+.219, 3.056, -2.85), "log")
+        box(part, (-x-.219, 2.904, 2.85), (x+.219, 3.056, 2.99), "log")
+        if wrecked:
+            part.bar((1.75, .1, -3.35), (3.4, .34, -4.15), .152, .14, "log")
+        for s in (-1, 1):
+            part.pipe((s*(x-.2), 3, 2.913), (s*(x-.2), 0, 2.913), .074, "steel")
+            box(part, (1.947*s-.6055, 1.124, -3.0905), (1.947*s+.6055, 1.26, -2.8), "crete")
+            if mill:
+                box(part, (s*.66, .47, -2.92), (s*1.33, 2.43, -2.85), "plank")
+            else:
+                box(part, (s*.55, .46, -2.89), (s*.63, 2.5, -2.85), "plank")
+                box(part, (s*.57, .47, -2.63), (s*1.1, 2.38, -2.58), "plank")
+        if mill:
+            box(part, (-1.4, 2.43, -2.95), (1.4, 2.49, -2.85), "steel")
+            for i in range(9):
+                y, z = .214+(i//4)*.34, 3.16+(i % 4)*.338
+                part.pipe((-2.12, y, z), (1.99+.042*i, y, z), .181, "bark", cap="wood", n=9)
+            box(part, (-.75, .46, -.3), (.05, 1.12, .4), "crate")
+            box(part, (.1, .46, -.25), (.8, 1, .35), "crate")
+        else:
+            box(part, (-.63, 2.42, -2.89), (.63, 2.5, -2.85), "plank")
+            box(part, (-.55, 1.14, -.35), (.55, 1.2, .35), "wood")
+            for sx in (-1, 1):
+                for sz in (-1, 1):
+                    box(part, (sx*.47-.03, .46, sz*.27-.03), (sx*.47+.03, 1.14, sz*.27+.03), "wood")
+        part.block((0, 2.524, -3.1), (2.81, .097, .81), "alloy", rot=rotation(-12))
+        box(part, (-door/2-.2, -.05, -3.33), (door/2+.2, .23, -2.93), "crete")
+
+    def slopes(part, keep):
+        """Both roof planes and their ribs; the front plane only up to x = keep."""
+        part.block((0, 3.69, 1.54), (width+.62, .19, 3.473), cover, rot=rotation(24))
+        part.block(((keep-x-.31)/2, 3.69, -1.54), (keep+x+.31, .19, 3.473), cover, rot=rotation(-24))
+        for i in range(17):
+            for s in (-1, 1) if (i-8)*width/16 < keep-.06 else (1,):
+                part.block(((i-8)*width/16, 3.789, s*1.54), (.052, .04, 3.49), rib, .012, rotation(s*24))
+
+    def roof(part):
+        for j in range(10):
+            part.block((0, 3.104+.119*j, 0), (width-.008, .128, 5.519-.523*j), wall)
+        slopes(part, x+.31)
+        part.block((1.838, 4.601, 1.021), (.622, 1.97, .625), "brick")
+        part.block((1.838, 5.597, 1.021), (.732, .202, .754), "crete", top="night")
+
+    def ruin(part):
+        # Hollow gable ends; the +X one lost its front half with the corner below it.
+        for j in range(10):
+            half, y = (5.519-.523*j)/2, 3.104+.119*j
+            box(part, (-x+.004, y-.064, -half), (-x+.224, y+.064, half), wall)
+            box(part, (x-.224, y-.064, max(-half, -.3)), (x-.004, y+.064, half), wall)
+        slopes(part, edge)
+        box(part, (-x+.004, 4.1, -.07), (x-.004, 4.26, .07), "log")
+        tilt = tan(radians(24))
+
+        def under(z):
+            return 3.69+(z+1.54)*tilt-.104-.07
+        for rx, low in ((.9, -2.74), (1.45, -2.74), (2.55, -.8)):
+            part.bar((rx, under(low), low), (rx, under(-.05), -.05), .08, .14, "wood")
+        part.bar((2.55, under(-.8), -.8), (2.2, .52, -2.25), .08, .14, "wood")
+        part.block((2.0, 3.68, -.75), (.7, .19, 2), cover, rot=rotation(-44))
+        part.block((1.838, 4.03, 1.021), (.622, .83, .625), "brick")
+        part.block((1.74, 4.57, .96), (.36, .25, .44), "brick", rot=rotation(0, 0, 9))
+        part.block((1.0, 3.68, 2.05), (.732, .202, .754), "crete", rot=rotation(24, 25, 0), top="night")
+        part.block((3.55, .16, -3.75), (1.5, .05, 1.1), cover, rot=rotation(9, 30, -7))
+        part.block((2.5, .3, -4.2), (1.2, .05, .9), cover, rot=rotation(-14, -20, 18))
+
+    shores = [(side, z) for side in ("left", "right") for z in (-.802, .802)] + ([] if mill else [("back", 0)])
+    return shell.assemble(m, trim, roof, ruin, damage, shores, seed=43 if mill else 41)
+
+
+def models():
+    yield house(False)
+    yield house(True)
+    for create in (shed, crossarm, tank, rail, ruin, stump, bridge, barn):
         yield create()

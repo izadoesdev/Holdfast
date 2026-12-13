@@ -7,8 +7,29 @@ from mathutils import Vector
 
 from mesh import MODELS, RESOURCES, ROOT, paint
 from rig import export_character
-from units import roster
-from valley import scenery
+import district
+import machines
+import people
+import valley
+import works
+
+# Each module owns one family of models. `--only people,machines` (module names) or
+# `--only Line,Warden` (model names) rebuilds just those FBX files and portraits and
+# leaves the packed Siltline.blend alone; a full bake rewrites everything.
+SOURCES = {"people": people, "machines": machines, "works": works, "valley": valley, "district": district}
+
+
+def selection():
+    if "--only" not in sys.argv:
+        return None
+    return set(sys.argv[sys.argv.index("--only")+1].split(","))
+
+
+def catalogue(chosen):
+    for key, module in SOURCES.items():
+        for model in module.models():
+            if chosen is None or key in chosen or model.name in chosen:
+                yield model
 
 
 def materials():
@@ -32,6 +53,28 @@ def materials():
     mat.node_tree.links.new(wear.outputs["Color"],bump.inputs["Color"])
     mat.node_tree.links.new(bump.outputs["Normal"],shader.inputs["Normal"])
     return mat
+
+
+class Paints:
+    """One Blender material per atlas name, loading Models/<name>.png when it exists."""
+    def __init__(self, kit):
+        self.cache = {"Field colors": kit}
+
+    def __call__(self, atlas):
+        name = getattr(atlas, "name", atlas)
+        if name not in self.cache:
+            mat = bpy.data.materials.new(name)
+            mat.use_nodes = True
+            shader = mat.node_tree.nodes["Principled BSDF"]
+            shader.inputs["Roughness"].default_value = .7
+            source = MODELS / f"{name}.png"
+            if source.exists():
+                tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+                tex.image = bpy.data.images.load(str(source))
+                mat.node_tree.links.new(tex.outputs["Color"], shader.inputs["Base Color"])
+                mat.node_tree.links.new(tex.outputs["Alpha"], shader.inputs["Alpha"])
+            self.cache[name] = mat
+        return self.cache[name]
 
 
 def studio(scene):
@@ -92,17 +135,21 @@ def portrait(scene, group):
 def bake():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    mat = materials()
+    mat = Paints(materials())
     studio(scene)
     groups = []
-    for m in (*roster(), *scenery()):
+    chosen = selection()
+    for m in catalogue(chosen):
         group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
         groups.append(group)
         if m.name in {"Line","Medic","Guard","Engineer","Scout","Mole","Warden","Kestrel",
                       "Kite","Command","Clinic","Depot","Cut","Relay","Hauler"} and "--skip-portraits" not in sys.argv:
             portrait(scene, group)
         group.hide_render = True
-        print(f"{m.name}: {sum(len(p.faces) for p in m.parts)} faces", flush=True)
+        print(f"{m.name}: {sum(len(p.faces) for p in getattr(m, 'parts', ()))} faces", flush=True)
+    if chosen is not None:
+        print(f"Exported {len(groups)} models to {MODELS}; Siltline.blend unchanged.")
+        return
 
     # Store full-size, fully editable source objects together in a packed .blend.
     for i, group in enumerate(groups):

@@ -10,8 +10,22 @@ ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = ROOT / "Assets" / "Resources" / "Field"
 MODELS = RESOURCES / "Models"
 
-TILES = {key: (index % 8, index // 8) for index, key in enumerate(paint.SWATCHES)}
 IDENTITY = Matrix.Identity(3)
+
+
+class Atlas:
+    """Square swatches on one sheet. Each atlas becomes one FBX material named after it;
+    Unity paints that slot with Models/<name>.png, or <name>_Rival.png and
+    <name>_Neutral.png on opposing and unclaimed models when those files exist."""
+    def __init__(self, name, swatches, columns=8):
+        self.name = name
+        self.columns = columns
+        self.rows = max(1, -(-len(swatches) // columns))
+        self.tiles = {key: (index % columns, index // columns) for index, key in enumerate(swatches)}
+
+
+KIT = Atlas("Field colors", paint.SWATCHES)
+TILES = KIT.tiles
 
 
 def rotation(x=0, y=0, z=0):
@@ -42,8 +56,9 @@ def blender(point):
 
 class Part:
     """One rigid mesh per moving part; face corners share a single paint sheet."""
-    def __init__(self, name, pivot=(0, 0, 0)):
+    def __init__(self, name, pivot=(0, 0, 0), atlas=None):
         self.name = name
+        self.atlas = atlas or KIT
         self.pivot = Vector(pivot)
         self.verts, self.faces, self.uvs = [], [], []
         self.smooth = []
@@ -54,9 +69,10 @@ class Part:
                 uv = [(1, 1), (1, 0), (0, 0), (0, 1)]
             else:
                 uv = [(.5 + .5*x, .5 + .5*y) for x, y in circle(len(ids))]
-        tx, ty = TILES[tile]
+        tx, ty = self.atlas.tiles[tile]
+        columns, rows = self.atlas.columns, self.atlas.rows
         self.faces.append(ids)
-        self.uvs.extend([((tx+.068+u*.864)/8, 1-(ty+.068+v*.864)/8) for u, v in uv])
+        self.uvs.extend([((tx+.068+u*.864)/columns, 1-(ty+.068+v*.864)/rows) for u, v in uv])
 
     def sweep(self, layers, tile, top=None, side=None):
         n = len(layers[0])
@@ -145,6 +161,9 @@ class Part:
             self.face((k,k+1,k+2,k+3)[::sign],tile,[(0,1),(1,1),(1,0),(0,0)][::sign])
 
     def object(self, material, collection):
+        """`material` is a Blender material or a callable that returns one for an Atlas."""
+        if callable(material):
+            material = material(self.atlas)
         data = bpy.data.meshes.new(self.name)
         data.from_pydata([blender(Vector(v)-self.pivot) for v in self.verts], [], self.faces)
         assert not data.validate(verbose=False), f"Invalid geometry in {self.name}"
@@ -162,12 +181,12 @@ class Part:
 
 
 class Model(Part):
-    def __init__(self, name):
-        super().__init__(name)
+    def __init__(self, name, atlas=None):
+        super().__init__(name, atlas=atlas)
         self.parts = [self]
 
     def joint(self, name, pivot):
-        part = Part(f"{self.name}_{name}", pivot)
+        part = Part(f"{self.name}_{name}", pivot, self.atlas)
         self.parts.append(part)
         return part
 
