@@ -121,11 +121,17 @@ namespace Siltline
                 // on foot, without an order in hand or a building to hold.
                 if (!g.Ready || g.ReportedAt < 0 || g.ActiveOrder || g.Party >= 0 || !g.Stats.Human ||
                     g.Garrison >= 0 || g.Target >= 0 || g.Task == "Hold" || g.Role is Role.Medic or Role.Mole) continue;
+                // A unit its commander used within the last minute is still in someone's plan.
+                if (g.OrderedAt > 0 && Ticks - g.OrderedAt < 1200 && float.IsFinite(reach)) continue;
                 var s = Teams(side)[g.Id];
                 if (s.Wiped || s.Work != null || s.Queue.Count > 0 || Assigned(s)) continue;
                 float d = Vector2.Distance(g.Position,b.Door);
-                // Builders count last so construction carries on.
-                if (g.Role is Role.Engineer or Role.Specialist) d += 40;
+                // Builders only on an explicit order, so construction carries on.
+                if (g.Role is Role.Engineer or Role.Specialist)
+                {
+                    if (!float.IsPositiveInfinity(reach)) continue;
+                    d += 40;
+                }
                 if (d > reach || d >= top) continue;
                 top = d;
                 best = s;
