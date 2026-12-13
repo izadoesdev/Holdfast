@@ -16,8 +16,10 @@ namespace Siltline
         readonly Dictionary<(Material,int),Material> painted = new Dictionary<(Material,int),Material>();
         readonly Mesh distantPerson;
         Matrix4x4[] distantPoses = new Matrix4x4[256];
+        int humanCount;
         readonly List<Figure[]> groups = new List<Figure[]>();
         readonly Dictionary<int,Figure> sightings = new Dictionary<int,Figure>();
+        readonly List<Figure> activeContacts = new List<Figure>();
         readonly List<VisibleEnemy> visible = new List<VisibleEnemy>();
         readonly Dictionary<Assignment,Project> construction = new Dictionary<Assignment,Project>();
         readonly List<Assignment> finished = new List<Assignment>();
@@ -74,7 +76,7 @@ namespace Siltline
             public readonly List<(Renderer part, Material paint)> Storey = new List<(Renderer,Material)>();
             public Material Paint;
             public float Open, Cut;
-            public bool Faded;
+            public bool Faded, Near;
             public int Shown = -1, Upstairs, Downstairs;
             public int Fracture;
             public int Opened;
@@ -104,14 +106,16 @@ namespace Siltline
                 var indices=mesh.triangles;
                 int kept=0;
                 var transform=filter.transform.localToWorldMatrix;
+                var at=Data.Post(post);
+                var normal=Data.Facing(post);
+                var tangent=Vector2.Perpendicular(normal);
                 for (int i=0;i<indices.Length;i+=3)
                 {
                     var center=(vertices[indices[i]]+vertices[indices[i+1]]+vertices[indices[i+2]])/3;
                     var p=transform.MultiplyPoint3x4(center).Ground();
-                    var delta=p-Data.Post(post);
-                    var normal=Data.Facing(post);
+                    var delta=p-at;
                     float depth=Vector2.Dot(delta,normal);
-                    if (depth>0 && depth<1.15f && Mathf.Abs(Vector2.Dot(delta,Vector2.Perpendicular(normal)))<.76f)
+                    if (depth>0 && depth<1.15f && Mathf.Abs(Vector2.Dot(delta,tangent))<.76f)
                         continue;
                     indices[kept++]=indices[i];
                     indices[kept++]=indices[i+1];
@@ -184,7 +188,11 @@ namespace Siltline
         {
             public Transform Body, Boom, Scoop, Cargo;
             public Animation Animation;
-            public AnimationState Clip;
+            public AnimationState Clip, Low, High, Lift;
+            public string ClipName;
+            public int ActiveIndex=-1, SampleCuts=-1;
+            public Vector2 SamplePoint;
+            public float SampleHeight, SampleWeight;
             public Quaternion Bearing = Quaternion.identity;
             public Transform[] Wheels, Rotors;
             public Renderer[] Renderers;
@@ -327,13 +335,17 @@ namespace Siltline
                 Group g = game.Groups[groups.Count];
                 var figures = new Figure[g.Party >= 0 ? 3 : g.Stats.Members];
                 groups.Add(figures);
+                if (g.Stats.Human) humanCount+=figures.Length;
+                string model=g.Role.ToString();
                 for (int i=0; i<figures.Length; ++i)
                 {
-                    Figure f = figures[i] = Create(g.Role.ToString(),g.Party < 0 ? 1 : 0,g.Id*13+i);
+                    Figure f = figures[i] = Create(model,g.Party < 0 ? 1 : 0,g.Id*13+i);
                     f.Body.name = $"{g.Call} {i+1}";
                     Show(f,false);
                 }
             }
+            // Reserve on roster growth, not during the first overview frame.
+            if (humanCount>distantPoses.Length) distantPoses=new Matrix4x4[Mathf.NextPowerOfTwo(humanCount)];
         }
 
         public Vector3 Anchor(Group g)
@@ -415,6 +427,7 @@ namespace Siltline
                 var s = b.Data;
                 b.Settle();
                 int state = s.Collapsed ? 99 : s.Stage*10 + s.Fortification;
+                bool changed=state!=b.Shown || near!=b.Near;
                 if (state != b.Shown)
                 {
                     b.Shown = state;
@@ -432,10 +445,15 @@ namespace Siltline
                         if (!Structure.Enterable(s.Model)) b.Ruin.localScale = new Vector3(1,.5f,1)*Mathf.Clamp(s.Radius/3.2f,.4f,1);
                     }
                 }
-                var roof = s.Stage>=3 ? null : s.Damaged && b.RoofDamaged ? b.RoofDamaged : b.Roof;
                 bool lifted = open.Contains(s.Id);
+                float goal = lifted && s.TwoStorey && !s.Collapsed && GroundFloor(camera,b) ? 1 : 0;
+                b.Upstairs = b.Downstairs = 0;
+                if (!changed && b.Open==(lifted ? 1 : 0) && b.Cut==goal) continue;
+                b.Near=near;
+                var roof = s.Stage>=3 ? null : s.Damaged && b.RoofDamaged ? b.RoofDamaged : b.Roof;
                 b.Open = Mathf.MoveTowards(b.Open,lifted ? 1 : 0,dt*5.5f);
-                Storeys(camera,b,lifted,near,dt);
+                b.Cut = Mathf.MoveTowards(b.Cut,goal,dt*5.5f);
+                Storeys(b,near);
                 Toggle(b.Roof,b.Roof == roof && b.Open < .98f);
                 Toggle(b.RoofDamaged,b.RoofDamaged == roof && b.Open < .98f);
                 if (!roof) continue;
@@ -456,13 +474,10 @@ namespace Siltline
         // (faded, then switched off) while the player looks at the ground floor: the
         // hovered window is downstairs, or, with nothing hovered, most of the garrison is.
         // Rooms draw only while they can be seen.
-        void Storeys(Camera camera,Building b,bool lifted,bool near,float dt)
+        void Storeys(Building b,bool near)
         {
             var s = b.Data;
             bool broken = s.Damaged && !s.Collapsed;
-            float goal = lifted && s.TwoStorey && !s.Collapsed && GroundFloor(camera,b) ? 1 : 0;
-            b.Upstairs = b.Downstairs = 0;
-            b.Cut = Mathf.MoveTowards(b.Cut,goal,dt*5.5f);
             bool upper = !s.Collapsed && b.Cut < .98f, inside = !s.Collapsed && (b.Open > .01f || near);
             Toggle(b.Rooms,inside);
             if (b.Storey.Count == 0) return;
@@ -553,7 +568,7 @@ namespace Siltline
                     var pose = game.FriendlyMotion(g,i,fraction);
                     if (pose.Recovered) { Show(f,false); continue; }
                     Count(pose);
-                    Vector3 coordinate=pose.Position.World(game.Map.Elevation(pose.Position));
+                    Vector3 coordinate=Sample(f,pose.Position);
                     var screen=camera.WorldToViewportPoint(coordinate);
                     bool inFrame=screen.x>-.16f && screen.x<1.16f && screen.y>-.4f && screen.y<1.25f && !CutAway(pose);
                     bool draw=inFrame && !(overview && g.Stats.Human);
@@ -568,7 +583,6 @@ namespace Siltline
                             float stride=pose.Speed>.22f ? Mathf.Sin(phase*13+f.Phase*11) : 0;
                             float stature=pose.Health==Condition.Unable || pose.Dead || pose.Stance==Stance.Prone ? .17f :
                                 pose.Stance==Stance.Crouch || pose.Pose==Duty.Resting || pose.Pose==Duty.Working ? .72f : 1+.044f*stride;
-                            if (distantCount==distantPoses.Length) System.Array.Resize(ref distantPoses,distantCount*2);
                             distantPoses[distantCount++]=Matrix4x4.TRS(coordinate,
                                 Quaternion.LookRotation(-pose.Facing.World(0)),new Vector3(1.13f,stature,1.13f));
                         }
@@ -606,6 +620,21 @@ namespace Siltline
             return f.Bearing;
         }
 
+        // Terrain changes only when cuts are appended. Keep this separate from
+        // DisplayPoint, which may be smoothed or offset inside a room.
+        Vector3 Sample(Figure f,Vector2 point)
+        {
+            var map=game.Map;
+            if (f.SampleCuts!=map.Cuts.Count || !f.SamplePoint.Equals(point))
+            {
+                f.SamplePoint=point;
+                f.SampleCuts=map.Cuts.Count;
+                f.SampleWeight=map.CutWeight(point);
+                f.SampleHeight=map.Natural(point)+Battlefield.Deformation(f.SampleWeight);
+            }
+            return point.World(f.SampleHeight);
+        }
+
         void Animate(Figure f,Role role,Motion pose,float phase,float dt,float clock,bool signal)
         {
             bool human=Profile.Roster[(int)role].Human;
@@ -618,7 +647,7 @@ namespace Siltline
                 point+=f.RejoinOffset;
             }
             var forward=pose.Facing;
-            float height=game.Map.Elevation(point)+pose.Lift;
+            float height=Sample(f,point).y+pose.Lift;
             Structure building=null;
             if (pose.Building>=0)
             {
@@ -713,24 +742,43 @@ namespace Siltline
             f.Opacity=alpha;
         }
 
+        void HideContact(Figure f)
+        {
+            if (f.ActiveIndex<0) return;
+            int last=activeContacts.Count-1;
+            var moved=activeContacts[last];
+            activeContacts[f.ActiveIndex]=moved;
+            moved.ActiveIndex=f.ActiveIndex;
+            activeContacts.RemoveAt(last);
+            f.ActiveIndex=-1;
+            Show(f,false);
+            f.Placed=false;
+        }
+
         void Contacts(Camera camera,float fraction,float phase,float dt,float clock)
         {
             game.VisibleEnemies(fraction,visible);
             float elapsed=dt>0?Mathf.Min(Time.deltaTime,.1f):0;
             InSight.Clear();
-            foreach (var enemy in visible) InSight.Add(enemy.Key);
             foreach (var enemy in visible)
             {
+                InSight.Add(enemy.Key);
                 if (enemy.Motion.Building>=0) buildings[enemy.Motion.Building].OpenWindow(enemy.Motion.Post);
                 var point=enemy.Motion.Position;
-                var screen=camera.WorldToViewportPoint(point.World(game.Map.Elevation(point)));
+                sightings.TryGetValue(enemy.Key,out var f);
+                var screen=camera.WorldToViewportPoint(f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point));
                 if (screen.x<-.16f || screen.x>1.16f || screen.y<-.4f || screen.y>1.25f || CutAway(enemy.Motion))
                 {
-                    if (sightings.TryGetValue(enemy.Key,out var culled)) { Show(culled,false); culled.Placed=false; }
+                    if (f!=null) HideContact(f);
                     continue;
                 }
-                if (!sightings.TryGetValue(enemy.Key,out var f))
+                if (f==null)
                     sightings.Add(enemy.Key,f=Create(enemy.Role.ToString(),-1,enemy.Key));
+                if (f.ActiveIndex<0)
+                {
+                    f.ActiveIndex=activeContacts.Count;
+                    activeContacts.Add(f);
+                }
                 Show(f,true);
                 if (f.Missing>0 && f.Animation)
                 {
@@ -744,9 +792,10 @@ namespace Siltline
                 f.SeenAt=Time.frameCount;
                 Animate(f,enemy.Role,enemy.Motion,phase,dt,clock,false);
             }
-            foreach (var f in sightings.Values)
+            for (int i=activeContacts.Count-1;i>=0;--i)
             {
-                if (f.SeenAt==Time.frameCount || !f.Shown) continue;
+                var f=activeContacts[i];
+                if (f.SeenAt==Time.frameCount) continue;
                 if (f.Missing==0 && f.Animation)
                     foreach (AnimationState state in f.Animation) if (state.enabled) state.speed=0;
                 f.Missing+=elapsed;
@@ -756,8 +805,7 @@ namespace Siltline
                     Opacity(f,Mathf.Min(f.Opacity,ContactAlpha(f.Missing)));
                     continue;
                 }
-                Show(f,false);
-                f.Placed=false;
+                HideContact(f);
                 f.RejoinOffset=Vector2.zero;
             }
         }
@@ -1025,7 +1073,7 @@ namespace Siltline
             float turn=pose.Turn;
             f.Speed = Mathf.MoveTowards(f.Speed,pose.Speed,dt*13);
             bool moving = f.Speed > .22f;
-            bool trench = !pose.Indoors && game.Map.CutWeight(point)>1.09f;
+            bool trench = !pose.Indoors && f.SampleWeight>1.09f;
             bool peeking=trench && pose.Firing && pose.Stance!=Stance.Prone && !moving && !pose.Low;
             f.Peek=Mathf.MoveTowards(f.Peek,peeking?1:0,dt*(peeking?6:4));
             if (trench) height = Mathf.Max(height,game.Map.Natural(point)-.98f+.31f*f.Peek);
@@ -1057,9 +1105,9 @@ namespace Siltline
             {
                 // Blend compatible poses rather than repeatedly restarting a
                 // full-body stand/crouch transition around a binary threshold.
-                var low=f.Animation["Crouch"];
-                var high=f.Animation["KneelAim"];
-                var lift=f.Animation["Aim"];
+                var low=f.Low ??= f.Animation["Crouch"];
+                var high=f.High ??= f.Animation["KneelAim"];
+                var lift=f.Lift ??= f.Animation["Aim"];
                 if (!f.WindowBlend)
                 {
                     f.PendingPose=null;
@@ -1071,6 +1119,7 @@ namespace Siltline
                     if (!lift.enabled || lift.weight==0) lift.normalizedTime=f.Phase;
                     f.WindowBlend=true;
                     f.Clip=low;
+                    f.ClipName="Crouch";
                 }
                 float t=f.Rise;
                 float standing=(building.Fortification>0?.22f:.46f)*t;
@@ -1102,8 +1151,8 @@ namespace Siltline
                 else if (pose.Indoors) { take="CrouchWalk"; pace=f.Speed/1.06f; }
                 else if (duty == Duty.SeekingShelter) { take = "Scramble"; pace = f.Speed/3.41f; }
                 else if (pose.Stance==Stance.Crouch || duty==Duty.Assisting) { take="CrouchWalk"; pace=f.Speed/1.46f; }
-                else if (f.Speed > (f.Clip?.name == "Sprint" ? 3.9f : 4.3f)) { take = "Sprint"; pace = f.Speed/5.15f; }
-                else if (f.Speed > (f.Clip?.name == "Run" ? 1.69f : 1.94f)) { take = "Run"; pace = f.Speed/3.01f; }
+                else if (f.Speed > (f.ClipName == "Sprint" ? 3.9f : 4.3f)) { take = "Sprint"; pace = f.Speed/5.15f; }
+                else if (f.Speed > (f.ClipName == "Run" ? 1.69f : 1.94f)) { take = "Run"; pace = f.Speed/3.01f; }
                 else if (pose.Alert || trench) { take = "CrouchWalk"; pace = f.Speed/1.06f; }
                 else { take = "Walk"; pace = f.Speed/1.36f; }
             }
@@ -1121,9 +1170,14 @@ namespace Siltline
             else if (signal || Mathf.Repeat(phase+39*f.Phase,22)<1.29f) take = "Signal";
             else take = "Stand";
 
-            if (f.Animation[take] == null) take = moving ? "Walk" : "Stand";
-            var previous=f.Clip?.name;
-            bool once=f.Animation[take].wrapMode==WrapMode.ClampForever;
+            var previous=f.ClipName;
+            var state=previous==take ? f.Clip : f.Animation[take];
+            if (state==null)
+            {
+                take=moving ? "Walk" : "Stand";
+                state=f.Animation[take];
+            }
+            bool once=state.wrapMode==WrapMode.ClampForever;
             // Ignore brief stops and interrupted work samples, but never delay a fall or one-shot.
             if (f.Placed && !leavingWindow && previous!=null && previous!=take && !down && !once &&
                 previous!="Down" && !pose.Firing && f.Clip.wrapMode!=WrapMode.ClampForever)
@@ -1139,7 +1193,6 @@ namespace Siltline
             f.PendingPose=null;
             if (leavingWindow || previous!=take || !f.Animation.isPlaying && !once)
             {
-                var state = f.Animation[take];
                 // A grounded casualty must not stand up to replay the authored fall.
                 float start = take=="Dead" && GroundPose(previous) ? 1 :
                     once || take=="Signal" ? 0 : state.enabled && state.weight>0 ? state.normalizedTime :
@@ -1148,6 +1201,7 @@ namespace Siltline
                 else f.Animation.CrossFade(take,Transition(previous,take,leavingWindow));
                 state.normalizedTime = start;
                 f.Clip = state;
+                f.ClipName = take;
             }
             f.Pace=Mathf.Clamp(pace,.46f,1.49f);
             f.Clip.speed=f.Pace*clock;

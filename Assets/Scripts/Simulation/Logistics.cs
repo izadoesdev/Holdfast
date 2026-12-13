@@ -432,7 +432,11 @@ namespace Siltline
                     desk.LogAt(Ticks,site.Name+" road interrupted",true);
             }
             Produce(f);
-            if (Ticks%10==0) Distribute(f);
+            if (Ticks%10==0)
+            {
+                Distribute(f);
+                Replacements(f);
+            }
         }
 
         // Any building falls to whoever stands in it unopposed for twenty seconds,

@@ -234,6 +234,7 @@ namespace Siltline
             March(s);
             foreach (var person in s.People)
             {
+                if (person.Health==Condition.Dead) continue;
                 if (person.NextCheck <= Ticks)
                 {
                     long t0 = Costs != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -245,7 +246,7 @@ namespace Siltline
                 }
                 // Base aid reaches the hurt only out of the fight: not under fire
                 // and not at a base being overrun.
-                if (person.Health != Condition.Fit && !person.UnderFire(Ticks))
+                if (person.Health is Condition.Injured or Condition.Unable && !person.UnderFire(Ticks))
                 {
                     float seconds=Parked(s.Side,Role.Ambulance,person.Position)?6:float.PositiveInfinity;
                     foreach (var site in f.Sites)

@@ -88,7 +88,9 @@ namespace Siltline
             if (g.People != null)
                 for (int i=0; i<report.People.Length; ++i)
                 {
-                    if (report.People[i].Condition==Condition.Dead && g.People[i].Condition!=Condition.Dead)
+                    var member=report.People[i];
+                    if (member.Condition==Condition.Dead && (g.Stats.Human
+                        ? g.RecordDeath(member) : g.People[i].Condition!=Condition.Dead))
                     {
                         if (g.Stats.Human) ++Fatalities;
                         LogAt(now,g.Stats.Human?$"{g.Call} / {report.People[i].Name} killed":g.Call+" destroyed",true);
@@ -222,7 +224,9 @@ namespace Siltline
             {
                 var entry = arrived[i];
                 if (entry.Deliver != null) entry.Deliver();
-                else if (entry.Status.At >= entry.Team.LocalReports[entry.Slot].At) entry.Team.LocalReports[entry.Slot] = entry.Status;
+                else if (entry.Status.Key==entry.Team.People[entry.Slot].Key &&
+                         entry.Status.At >= entry.Team.LocalReports[entry.Slot].At)
+                    entry.Team.LocalReports[entry.Slot] = entry.Status;
             }
             if (tick % 10 == 0) desk.Expire(now);
         }

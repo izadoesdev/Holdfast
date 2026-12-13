@@ -44,10 +44,11 @@ namespace Siltline
 
         const float Opening = 39, Closest = 4.3f;
         readonly Battlefield map;
-        Vector2 goal, velocity, grabbed;
-        float spanGoal = Opening, bearingGoal = 27, spin, pivot;
+        Vector2 goal, velocity, lastPointer;
+        Vector3 held;
+        float spanGoal = Opening, bearingGoal = 27, pivot;
         Vector2? zoomAt;
-        bool gliding;
+        bool gliding, turning, optionDrag, suppressScroll;
 
         public FieldCamera(Camera lens, Battlefield map)
         {
@@ -66,14 +67,17 @@ namespace Siltline
         // Immediate: dragging the minimap, following a target, scripted checks.
         public void Center(Vector2 at)
         {
+            StopMotion();
             Focus = goal = Bound(at);
-            zoomAt = null;
+            pivot = GroundHeight(Focus);
             Apply();
         }
 
         // Smoothly keep a moving target in view until the player steers away.
         public void Follow(Vector2 at)
         {
+            velocity = Vector2.zero;
+            zoomAt = null;
             goal = Bound(at);
             gliding = true;
         }
@@ -87,16 +91,20 @@ namespace Siltline
 
         public void Overview()
         {
+            StopMotion();
             bearingGoal = 0;
-            Glide(new Vector2(Battlefield.Width,Battlefield.Height)*.5f,Farthest(0));
+            turning = true;
+            goal = new Vector2(Battlefield.Width,Battlefield.Height)*.5f;
+            spanGoal = Farthest(0);
+            gliding = true;
         }
 
         void Glide(Vector2 at, float span)
         {
+            StopMotion();
             goal = Bound(at);
             gliding = true;
             spanGoal = Mathf.Clamp(span,Closest,Farthest(bearingGoal));
-            zoomAt = null;
         }
 
         // Pitch rises as the view widens, so the field reads as a chart from afar.
@@ -138,21 +146,20 @@ namespace Siltline
             RenderSettings.fogEndDistance = distance+Span*3.25f;
         }
 
-        // A screen point on the camera's pivot plane: exact, linear and free of
-        // terrain noise, so zooming and dragging keep the ground under the cursor.
-        Vector2 PlanePoint(Vector2 screen)
+        // Pick the actual relief once, then reuse that height throughout the
+        // gesture. Recasting on every step can switch banks as pitch changes.
+        Vector2 HeldOffset(Vector2 screen)
         {
             var ray = Lens.ScreenPointToRay(screen);
-            float dy = Mathf.Min(-1e-4f,ray.direction.y);
-            return ray.GetPoint((pivot-ray.origin.y)/dy).Ground();
+            return held.Ground()-ray.GetPoint((held.y-ray.origin.y)/ray.direction.y).Ground();
         }
 
-        public Vector2 Intersect(Vector2 screen) => GroundPoint(Lens.ScreenPointToRay(screen));
-        public Vector2 ViewCorner(Vector2 uv) => GroundPoint(Lens.ViewportPointToRay(uv));
+        public Vector2 Intersect(Vector2 screen) => GroundPoint(Lens.ScreenPointToRay(screen)).Ground();
+        public Vector2 ViewCorner(Vector2 uv) => GroundPoint(Lens.ViewportPointToRay(uv)).Ground();
 
         // March the ray from above the highest ground to below the lowest, then
         // bisect the crossing. Fixed-point iteration oscillated on steep banks.
-        Vector2 GroundPoint(Ray ray)
+        Vector3 GroundPoint(Ray ray)
         {
             const float top = 10.5f, bottom = -3.5f;
             float dy = Mathf.Min(-1e-4f,ray.direction.y);
@@ -162,14 +169,14 @@ namespace Siltline
             {
                 float t = Mathf.Lerp(near,far,i/24f);
                 if (Above(ray,t)) { before = t; continue; }
-                for (int k = 0; k < 8; ++k)
+                for (int k = 0; k < 12; ++k)
                 {
                     float mid = (before+t)*.5f;
                     if (Above(ray,mid)) before = mid; else t = mid;
                 }
-                return ray.GetPoint(t).Ground();
+                return ray.GetPoint(t);
             }
-            return ray.GetPoint(far).Ground();
+            return ray.GetPoint(far);
         }
 
         bool Above(Ray ray, float t)
@@ -183,15 +190,21 @@ namespace Siltline
         // again, so the view never sets off on its own.
         public void Halt()
         {
+            StopMotion();
+            Steered = false;
+            armed.Clear();
+            suppressScroll = true;
+        }
+
+        void StopMotion()
+        {
             velocity = Vector2.zero;
-            spin = 0;
             Grabbing = false;
             goal = Focus;
-            gliding = false;
+            gliding = turning = false;
             spanGoal = Span;
             bearingGoal = Bearing;
             zoomAt = null;
-            armed.Clear();
         }
 
         readonly System.Collections.Generic.HashSet<Key> armed = new System.Collections.Generic.HashSet<Key>();
@@ -200,8 +213,8 @@ namespace Siltline
         int Held(Keyboard key, Key name)
         {
             var control = key[name];
-            if (control.wasPressedThisFrame) armed.Add(name);
-            else if (!control.isPressed) armed.Remove(name);
+            if (!control.isPressed) armed.Remove(name);
+            else if (control.wasPressedThisFrame) armed.Add(name);
             return control.isPressed && armed.Contains(name) ? 1 : 0;
         }
 
@@ -215,93 +228,129 @@ namespace Siltline
                 // Every key is read every frame, so none misses its press.
                 int right = Held(key,Key.D) | Held(key,Key.RightArrow), left = Held(key,Key.A) | Held(key,Key.LeftArrow);
                 int up = Held(key,Key.W) | Held(key,Key.UpArrow), down = Held(key,Key.S) | Held(key,Key.DownArrow);
-                int clockwise = Held(key,Key.E), anticlockwise = Held(key,Key.Q);
-                int closer = Held(key,Key.Equals), farther = Held(key,Key.Minus);
+                if (SpinLocked) { armed.Remove(Key.E); armed.Remove(Key.Q); }
+                else input.Spin = Held(key,Key.E)-Held(key,Key.Q);
+                int closer = Held(key,Key.Equals) | Held(key,Key.NumpadPlus);
+                int farther = Held(key,Key.Minus) | Held(key,Key.NumpadMinus);
                 input.Pan = new Vector2(right-left,up-down);
-                if (!SpinLocked) input.Spin = clockwise-anticlockwise;
                 input.KeyZoom = closer-farther;
-                input.Fast = key.shiftKey.isPressed;
+                input.Fast = (Held(key,Key.LeftShift) | Held(key,Key.RightShift)) != 0;
             }
+            else armed.Clear();
             if (mouse != null)
             {
-                // The input system reports one notch as 1. Tiny trailing values
-                // from trackpad momentum are ignored so the view settles.
-                float wheel = overUI ? 0 : mouse.scroll.ReadValue().y;
-                input.Wheel = Mathf.Abs(wheel) < .03f ? 0 : Mathf.Clamp(wheel,-3,3);
-                bool alt = key != null && key.altKey.isPressed;
-                bool start = !overUI && (mouse.middleButton.wasPressedThisFrame || (alt && mouse.leftButton.wasPressedThisFrame));
-                input.Grab = start || (Grabbing && (mouse.middleButton.isPressed || mouse.leftButton.isPressed));
+                // FieldGame gates focus transitions. A trackpad gesture can
+                // outlive that gate or continue after leaving a scroll panel.
+                float wheel = mouse.scroll.ReadValue().y;
+                if (wheel == 0) suppressScroll = false;
+                else if (overUI) suppressScroll = true;
+                else if (!suppressScroll || Mathf.Abs(wheel) >= 1) input.Wheel = wheel;
+                if (!Grabbing)
+                    optionDrag = !mouse.middleButton.wasPressedThisFrame && key != null && key.altKey.isPressed;
+                var button = optionDrag ? mouse.leftButton : mouse.middleButton;
+                input.Grab = button.isPressed && (Grabbing || (!overUI && button.wasPressedThisFrame));
             }
             Steer(dt,input);
         }
 
         public void Steer(float dt, CameraInput input)
         {
+            Steered = false;
+            if (!(dt > 0)) return;
+            // A held key sampled after a stall says nothing about how long
+            // it was down during the stall. Never replay that missing time.
+            dt = Mathf.Min(dt,1f/20);
+            input.Wheel = Mathf.Abs(input.Wheel) >= .06f ? Mathf.Clamp(input.Wheel,-3,3) : 0;
+            if (SpinLocked || input.Grab) input.Spin = 0;
+            if (input.Grab) input.Pan = Vector2.zero;
+            bool zoom = input.Wheel != 0 || input.KeyZoom != 0;
             Steered = input.Pan != Vector2.zero || input.Spin != 0 || input.Grab;
-            if (Steered)
+            if ((Steered || (zoom && !ZoomOnFocus)) && (gliding || turning))
+                StopMotion();
+
+            // Releasing a drag mid-zoom keeps the last held point, not the
+            // cursor's subsequent motion, as the remaining zoom's anchor.
+            if (Grabbing && !input.Grab && Span != spanGoal) zoomAt = lastPointer;
+            if (Steered || ZoomOnFocus || input.KeyZoom != 0) zoomAt = null;
+            if (input.Grab && !Grabbing)
+                held = GroundPoint(Lens.ScreenPointToRay(input.Pointer));
+            if (input.Wheel != 0 && !Steered && !ZoomOnFocus && zoomAt != input.Pointer)
             {
-                goal = Focus;
-                gliding = false;
+                zoomAt = input.Pointer;
+                held = GroundPoint(Lens.ScreenPointToRay(input.Pointer));
             }
 
-            bearingGoal += (spin = Mathf.Lerp(spin,input.Spin*76,1-Mathf.Exp(-18*dt)))*dt;
-            Bearing = Mathf.Abs(Mathf.DeltaAngle(Bearing,bearingGoal)) < .01f ? bearingGoal :
-                Mathf.LerpAngle(Bearing,bearingGoal,1-Mathf.Exp(-12*dt));
-
-            if (input.Wheel != 0 || input.KeyZoom != 0)
+            if (turning)
             {
-                spanGoal *= Mathf.Exp(-.18f*input.Wheel-1.66f*input.KeyZoom*dt);
-                zoomAt = ZoomOnFocus ? null : input.Wheel != 0 ? input.Pointer : new Vector2(Lens.pixelWidth,Lens.pixelHeight)*.5f;
+                Bearing = Mathf.LerpAngle(Bearing,bearingGoal,1-Mathf.Exp(-12*dt));
+                if (Mathf.Abs(Mathf.DeltaAngle(Bearing,bearingGoal)) < .01f)
+                {
+                    Bearing = bearingGoal;
+                    turning = false;
+                }
             }
-            spanGoal = Mathf.Clamp(spanGoal,Closest,Farthest(Bearing));
-            if (Mathf.Abs(spanGoal-Span) > .002f)
+            else if (input.Spin != 0)
+                Bearing = bearingGoal = Mathf.Repeat(Bearing+input.Spin*76*dt,360);
+
+            if (zoom) spanGoal *= Mathf.Exp(-.18f*input.Wheel-1.66f*input.KeyZoom*dt);
+            if (zoom || turning || input.Spin != 0 || Span != spanGoal)
+                spanGoal = Mathf.Clamp(spanGoal,Closest,Farthest(bearingGoal));
+            bool resizing = Span != spanGoal;
+            Span = Mathf.Lerp(Span,spanGoal,1-Mathf.Exp(-16*dt));
+            if (Mathf.Abs(spanGoal-Span) <= .002f) Span = spanGoal;
+
+            if (gliding)
             {
-                Vector2? anchor = zoomAt.HasValue ? PlanePoint(zoomAt.Value) : null;
-                Span = Mathf.Lerp(Span,spanGoal,1-Mathf.Exp(-16*dt));
-                if (Mathf.Abs(spanGoal-Span) <= .002f) Span = spanGoal;
+                // Interpolate both coordinates toward one fixed destination.
+                // Sampling relief at each intermediate point fed height changes
+                // back into the path, even after a command had almost settled.
+                float t = 1-Mathf.Exp(-10*dt), height = GroundHeight(goal);
+                Focus = Vector2.Lerp(Focus,goal,t);
+                pivot = Mathf.Lerp(pivot,height,t);
+                if ((Focus-goal).sqrMagnitude < 1e-6f && Mathf.Abs(height-pivot) < .001f)
+                {
+                    Focus = goal;
+                    pivot = height;
+                    gliding = resizing || turning;
+                }
+            }
+            else if (input.Pan != Vector2.zero)
+                Pan(dt,input);
+            else velocity = Vector2.zero;
+
+            bool dragging = input.Grab && Grabbing && input.Pointer != lastPointer;
+            if (dragging || (resizing && (input.Grab || zoomAt.HasValue)))
+            {
+                pivot = Mathf.Lerp(pivot,GroundHeight(Focus),1-Mathf.Exp(-3*dt));
                 Apply();
-                if (anchor.HasValue)
-                {
-                    var shift = anchor.Value-PlanePoint(zoomAt.Value);
-                    Focus += shift;
-                    goal += shift;
-                }
+                var desired = Focus+HeldOffset(input.Grab ? input.Pointer : zoomAt.Value);
+                Focus = Bound(desired);
+                // Discard overshoot so reversing a drag at an edge responds
+                // immediately, without dragging back through the dead travel.
+                held += (Focus-desired).World(0);
             }
-            else zoomAt = null;
-
-            var heading = Vector2.ClampMagnitude(Right*input.Pan.x+North*input.Pan.y,1);
-            velocity = Vector2.Lerp(velocity,heading*((Span*.95f+5)*(input.Fast ? 1.74f : 1)),1-Mathf.Exp(-21*dt));
-            if (velocity.sqrMagnitude < 1e-4f) velocity = Vector2.zero;
-            Focus += velocity*dt;
-            goal += velocity*dt;
-
-            if (input.Grab)
-            {
-                if (!Grabbing) grabbed = PlanePoint(input.Pointer);
-                else
-                {
-                    Focus += grabbed-PlanePoint(input.Pointer);
-                    goal = Focus;
-                }
-            }
+            if (Span == spanGoal) zoomAt = null;
             Grabbing = input.Grab;
-
-            goal = Bound(goal);
-            Focus = (Focus-goal).sqrMagnitude < 1e-4f ? goal : Vector2.Lerp(Focus,goal,1-Mathf.Exp(-10*dt));
-            Focus = Bound(Focus);
-            if (gliding && Focus == goal && Span == spanGoal) gliding = false;
-            float height = GroundHeight(Focus);
-            float next = Mathf.Abs(height-pivot) < .002f ? height : Mathf.Lerp(pivot,height,1-Mathf.Exp(-3*dt));
-            if (next != pivot)
-            {
-                // Moving the look-at point along the line of sight leaves an
-                // orthographic picture exactly where it was.
-                var slide = North*((next-pivot)/Mathf.Tan(Pitch(Span)*Mathf.Deg2Rad));
-                Focus -= slide;
-                if (!gliding) goal -= slide;
-                pivot = next;
-            }
+            lastPointer = input.Pointer;
             Apply();
+        }
+
+        void Pan(float dt, CameraInput input)
+        {
+            var heading = Vector2.ClampMagnitude(Right*input.Pan.x+North*input.Pan.y,1);
+            var target = heading*((Span*.95f+5)*(input.Fast ? 1.74f : 1));
+            if (Vector2.Dot(target,velocity) <= 0) velocity = Vector2.zero;
+            // Integrate the exponential ramp, not its end-of-frame sample.
+            var change = (target-velocity)*(1-Mathf.Exp(-21*dt));
+            velocity += change;
+            var moved = Focus+target*dt-change/21;
+            float next = Mathf.Lerp(pivot,GroundHeight(moved),1-Mathf.Exp(-3*dt));
+            // Compensate lift along the line of sight only while moving.
+            var desired = moved-North*((next-pivot)/Mathf.Tan(Pitch(Span)*Mathf.Deg2Rad));
+            Focus = Bound(desired);
+            if (Focus.x != desired.x) velocity.x = 0;
+            if (Focus.y != desired.y) velocity.y = 0;
+            pivot = next;
         }
     }
 }

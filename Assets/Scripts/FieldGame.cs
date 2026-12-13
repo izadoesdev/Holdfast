@@ -71,7 +71,7 @@ namespace Siltline
         AudioSource tones;
         AudioClip select, confirm, fail;
         float remainder, toastTime;
-        bool draggingMap, following;
+        bool draggingMap, frameMap, following, focusTransition, steering;
         int screenPixels;
         // A unit's counter or label pressed at the start of a drag; it is
         // chosen on release unless the drag became a box.
@@ -151,6 +151,7 @@ namespace Siltline
             Menu = Panel.Field;
             Mode = Tool.Select;
             Paused = Fast = draggingMap = Dragging = following = false;
+            lastClicked = null;
             Minimal = false;
             SelectedPerson = -1;
             Phase = remainder = Pulse = toastTime = 0;
@@ -167,31 +168,65 @@ namespace Siltline
             Destroy(fail);
         }
 
-        void OnApplicationFocus(bool focused)
+        void ReleasePointer()
         {
             Dragging = draggingMap = false;
-            focusChanged = Time.frameCount;
+            pressedUnit = -1;
+        }
+
+        void HaltInput()
+        {
+            ReleasePointer();
+            lastClicked = null;
             Rig?.Halt();
         }
 
-        // Frame-time notes in Player.log, so a stall in play can be traced
-        // afterwards: a frame over 30 ms gets one line saying where its time went
-        // (at most one a second; frames right after a change of window focus are
-        // marked as such), and every 30 s one line sums up the frame times.
-        int collections, lastNote, focusChanged = -999;
-        float summaryAt;
+        void BeginNavigation(int person = -1)
+        {
+            HaltInput();
+            following = false;
+            SelectedPerson = person;
+        }
+
+        void OnApplicationFocus(bool focused)
+        {
+            focusTransition = true;
+            HaltInput();
+        }
+
+        // Measure the previous Update interval, independent of captureFramerate
+        // and the gameplay time caps. Background time never enters percentiles.
+        int collections, gapCount, steeringFrames, slowSteering, slowRun, longestRun;
+        double previousUpdate, lastNote, focusedMs, gapMs;
+        bool inGap;
         double gpuSum, gpuWorst;
         int gpuSamples;
         readonly List<float> frameTimes = new List<float>(4096);
         readonly FrameTiming[] timing = new FrameTiming[1];
 
-        void NoteFrame()
+        void NoteFrame(bool gap)
         {
             int gc = System.GC.CollectionCount(0);
-            float wall = Time.unscaledDeltaTime*1000;
-            if (Time.frameCount > 180 && Game != null)
+            double now = Time.realtimeSinceStartupAsDouble;
+            float wall = (float)((now-previousUpdate)*1000);
+            previousUpdate = now;
+            if (Time.frameCount > 180 && Game != null && gap)
             {
+                if (!inGap) ++gapCount;
+                gapMs += wall;
+                slowRun = 0;
+            }
+            else if (Time.frameCount > 180 && Game != null)
+            {
+                focusedMs += wall;
                 frameTimes.Add(wall);
+                if (steering) ++steeringFrames;
+                if (steering && wall > 25)
+                {
+                    ++slowSteering;
+                    longestRun = Mathf.Max(longestRun, ++slowRun);
+                }
+                else slowRun = 0;
                 double gpu = -1;
                 if (Time.frameCount%15 == 0 || wall > 30)
                 {
@@ -204,37 +239,43 @@ namespace Siltline
                         gpuWorst = System.Math.Max(gpuWorst,gpu);
                     }
                 }
-                if (wall > 30 && Time.frameCount-lastNote > 60)
+                if (wall > 30 && now-lastNote >= 2)
                 {
-                    lastNote = Time.frameCount;
+                    lastNote = now;
                     int people = 0;
                     foreach (var g in Game.Groups) people += g.People.Length;
                     Debug.Log($"Slow frame {Time.frameCount}: {wall:F0} ms at {Game.Seconds:F0} s" +
-                        (Time.frameCount-focusChanged < 4 ? " (window focus just changed)" : "") +
+                        (steering ? " (steering)" : "") +
                         $"; last frame sim {SimulationMs:F1} ms ({StepsThisFrame} ticks), field {FieldMs:F1}, marks {MarksMs:F1}, " +
                         $"hud {hud.BuildMs:F1}, gpu {gpu:F1}, collections {gc-collections}; span {Rig.Span:F0} m" +
                         $"{(Following ? ", following" : "")}{(Fast ? ", 4x" : "")}, {Game.Groups.Count} units, {people} people, focused {Application.isFocused}");
                 }
-                if (Time.unscaledTime-summaryAt >= 30 && frameTimes.Count > 0)
+                if (focusedMs >= 30000)
                 {
-                    summaryAt = Time.unscaledTime;
                     frameTimes.Sort();
                     int n = frameTimes.Count, over = 0;
                     foreach (float t in frameTimes) if (t > 25) ++over;
                     Debug.Log($"Frames over 30 s: {n}, p50 {frameTimes[n/2]:F1} ms, p95 {frameTimes[n*95/100]:F1}, p99 {frameTimes[n*99/100]:F1}, " +
                         $"max {frameTimes[n-1]:F0}, {over} over 25 ms; gpu mean {(gpuSamples > 0 ? gpuSum/gpuSamples : 0):F1} ms, worst {gpuWorst:F1}; " +
-                        $"at {Game.Seconds:F0} s{(Fast ? ", 4x" : "")}");
+                        $"steering {slowSteering}/{steeringFrames} over 25 ms, longest run {longestRun}; " +
+                        $"excluded {gapCount} focus gaps ({gapMs:F0} ms); at {Game.Seconds:F0} s{(Fast ? ", 4x" : "")}");
                     frameTimes.Clear();
+                    focusedMs = gapMs = 0;
+                    gapCount = steeringFrames = slowSteering = slowRun = longestRun = 0;
                     gpuSum = gpuWorst = 0;
                     gpuSamples = 0;
                 }
             }
+            inGap = gap;
             collections = gc;
         }
 
         void Update()
         {
-            NoteFrame();
+            bool focused = Application.isFocused || Application.isBatchMode;
+            bool acceptInput = focused && !focusTransition;
+            NoteFrame(!acceptInput);
+            steering = false;
             int pixels=Screen.width*Screen.height;
             if (!Application.isEditor && pixels>0 && screenPixels!=pixels)
             {
@@ -245,10 +286,16 @@ namespace Siltline
                     if (Mathf.Abs(scale-pipeline.renderScale)>.045f) pipeline.renderScale=scale;
                 }
             }
-            float dt = Mathf.Min(Time.deltaTime, .15f);
+            // Discard the window switch interval; bound catch-up even at 4x.
+            float dt = focusTransition ? 0 : Mathf.Min(Time.deltaTime, .05f);
+            focusTransition = false;
             if (toastTime > 0 && (toastTime -= dt) <= 0) Message = null;
             Pulse = Mathf.Max(0, Pulse - dt);
-            if (Mouse.current != null) Pointer = Mouse.current.position.ReadValue();
+            var mouse = Mouse.current;
+            if (acceptInput && mouse != null) Pointer = mouse.position.ReadValue();
+            if ((Dragging || draggingMap) && (mouse == null ||
+                (!mouse.leftButton.isPressed && !mouse.leftButton.wasReleasedThisFrame)))
+                ReleasePointer();
             var hit = hud.Hit(Pointer,out bool fieldLabel);
             OverHud = hit.action != Action.Ground;
             Rig.Inset = hud.Inset;
@@ -256,8 +303,15 @@ namespace Siltline
             Rig.SpinLocked = Mode == Tool.Build && !Plan.Line;
             // While riding along with someone, the wheel zooms on them, not on the cursor.
             Rig.ZoomOnFocus = Following;
-            if (!Modal) Rig.Update(dt, OverHud && !fieldLabel);
-            if (Rig.Steered) following = false;
+            bool wasModal = Modal;
+            if (acceptInput && !wasModal)
+            {
+                float cameraDt = Mathf.Min(dt, 1f/30);
+                if (draggingMap) Rig.Steer(cameraDt, default);
+                else Rig.Update(cameraDt, Dragging || (OverHud && !fieldLabel));
+                steering = Rig.Steered || draggingMap;
+                if (Rig.Steered) following = false;
+            }
             WorldMouse = Rig.Intersect(Pointer);
             Hovered = Modal || Mode != Tool.Select ? null :
                 fieldLabel && hit.action == Action.Unit ? Game.Groups[hit.value] : OverHud ? null : Pick(Pointer);
@@ -274,8 +328,9 @@ namespace Siltline
                 foreach (var job in Game.WorksInProgress)
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
-            if (Keyboard.current != null) KeyboardOrders(Keyboard.current);
-            if (Mouse.current != null) MouseOrders(Mouse.current, hit, fieldLabel);
+            if (acceptInput && Keyboard.current != null) KeyboardOrders(Keyboard.current);
+            // A keyboard transition invalidates the hit from the previous panel.
+            if (acceptInput && mouse != null && Modal == wasModal) MouseOrders(mouse, hit, fieldLabel);
 
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
             else if (Mode == Tool.Build)
@@ -297,16 +352,18 @@ namespace Siltline
                 ++StepsThisFrame;
             }
             SimulationMs = Elapsed(ref started);
+            if (Game.Winner != 0 && !wasModal) HaltInput();
             for (int i=Selection.Count-1;i>=0;i--)
                 if (Selection[i].Safe || Selection[i].Archived(Game.Ticks))
                 {
-                    if (i==0) { following=false; SelectedPerson=-1; }
+                    if (i==0) SelectedPerson=-1;
                     Selection.RemoveAt(i);
                 }
             if (First == null || SelectedPerson >= First.People.Length) SelectedPerson = -1;
             Picture.Clear();
             if (SelectedPerson < 0)
             {
+                if (following) BeginNavigation();
                 foreach (var pair in Game.Headquarters.Contacts) Picture.Add(pair.Key,pair.Value);
             }
             else
@@ -314,7 +371,7 @@ namespace Siltline
                 var person = First.People[SelectedPerson];
                 Remember(person.Shared);
                 Remember(person.Direct);
-                if (following && First.Id < View.VisibleGroups) Rig.Follow(View.Member(First,SelectedPerson).Ground());
+                if (following && acceptInput && !Modal && First.Id < View.VisibleGroups) Rig.Follow(View.Member(First,SelectedPerson).Ground());
             }
             OpenRoofs.Clear();
             if (HoveredStructure != null) OpenRoofs.Add(HoveredStructure.Id);
@@ -368,15 +425,19 @@ namespace Siltline
             }
             if (k.escapeKey.wasPressedThisFrame)
             {
+                if (Modal || Mode != Tool.Select || Dragging || draggingMap) { Cancel(); return; }
+                if (Rig.Grabbing) { HaltInput(); return; }
                 if (Minimal) { Minimal = false; return; }
-                if (Mode != Tool.Select) { Cancel(); return; }
                 if (hud.Keys || hud.ExpandedMap || hud.Dispatches) { hud.Fold(); return; }
-                if (SelectedPerson >= 0 && !Modal) { Act(Action.Frame); return; }
-                if (Mode != Tool.Select || Modal || Dragging) Cancel();
-                else Menu = Panel.Guide;
+                if (SelectedPerson >= 0)
+                {
+                    // Esc leaves the person's view in place. Only F reframes.
+                    BeginNavigation();
+                }
+                else Act(Action.Guide);
                 return;
             }
-            if (k.f1Key.wasPressedThisFrame) Act(Action.Guide);
+            if (k.f1Key.wasPressedThisFrame) { Act(Action.Guide); return; }
             if (Modal) return;
             if (k.rKey.wasPressedThisFrame)
             {
@@ -413,12 +474,13 @@ namespace Siltline
             if (k.mKey.wasPressedThisFrame) Act(Action.Chart);
             if (k.zKey.wasPressedThisFrame) Act(Action.Build);
             if (k.lKey.wasPressedThisFrame) Act(Action.Traffic);
-            if (k.f2Key.wasPressedThisFrame) Minimal = !Minimal;
+            if (k.f2Key.wasPressedThisFrame) { ReleasePointer(); Minimal = !Minimal; }
             if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,(SelectedPerson+1)%First.People.Length);
         }
 
         void MouseOrders(Mouse mouse, (Action action, int value) hit, bool fieldLabel)
         {
+            if (Rig.Grabbing) return;
             var k = Keyboard.current;
             bool modifier = k != null && (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
             bool click = mouse.leftButton.wasPressedThisFrame;
@@ -426,7 +488,7 @@ namespace Siltline
             if (order)
             {
                 if (Game.Winner != 0) return;
-                if (Modal || Mode != Tool.Select || Dragging) { Cancel(); return; }
+                if (Modal || Mode != Tool.Select || Dragging || draggingMap) { Cancel(); return; }
                 if (hit.action==Action.Buy || hit.action==Action.Fleet)
                 {
                     for (int i=Game.Company.Queue.Count-1;i>=0;i--)
@@ -461,9 +523,16 @@ namespace Siltline
             if (click)
             {
                 bool unit = fieldLabel && hit.action == Action.Unit;
-                if (hit.action == Action.Map && !Modal) draggingMap = true;
+                if (hit.action == Action.Map && !Modal)
+                {
+                    BeginNavigation();
+                    draggingMap = true;
+                    // Keep one navigation mode throughout the gesture, even as
+                    // the overview glides through the wide-to-close threshold.
+                    frameMap = Rig.Span > 180;
+                }
                 else if (OverHud && !unit) Act(hit.action, hit.value);
-                else if (!Modal && !Rig.Grabbing)
+                else if (!Modal)
                 {
                     pressedUnit = unit ? hit.value : -1;
                     Dragging = true;
@@ -483,9 +552,9 @@ namespace Siltline
             }
             if (draggingMap)
             {
-                SelectedPerson = -1;
-                following = false;
-                if (Rig.Span>180) Rig.Frame(hud.ToMap(Pointer));
+                if (hit.action != Action.Map) { ReleasePointer(); return; }
+                steering = true;
+                if (frameMap) Rig.Frame(hud.ToMap(Pointer));
                 else Rig.Center(hud.ToMap(Pointer));
             }
             if (!mouse.leftButton.wasReleasedThisFrame) return;
@@ -554,7 +623,7 @@ namespace Siltline
         void Cancel()
         {
             Conversion=null;
-            Dragging = draggingMap = false;
+            ReleasePointer();
             Mode = Tool.Select;
             Menu = Panel.Field;
             hud.Fold();
@@ -564,7 +633,7 @@ namespace Siltline
         {
             hud.Fold();
             Mode = Mode == tool ? Tool.Select : tool;
-            Dragging = false;
+            ReleasePointer();
         }
 
         // Pick a blueprint from the sidebar or a hotkey: check it can start at all,
@@ -610,6 +679,7 @@ namespace Siltline
                     hud.ExpandedMap=showChart;
                     break;
                 case Action.Traffic:
+                    ReleasePointer();
                     hud.ExpandedMap=false;
                     hud.Dispatches = !hud.Dispatches;
                     break;
@@ -622,13 +692,16 @@ namespace Siltline
                     var picked = Game.Groups[id];
                     if (picked.ReportedAt >= 0 && !picked.Safe)
                     {
-                        if (First == picked && Selection.Count == 1)
+                        bool additive = Keyboard.current != null && Keyboard.current.shiftKey.isPressed;
+                        if (!additive && First == picked && Selection.Count == 1)
                         {
-                            if (Rig.Wide || SelectedPerson>=0) Rig.Frame(picked.Position);
+                            bool frame = Rig.Wide || SelectedPerson>=0;
+                            BeginNavigation();
+                            if (frame) Rig.Frame(picked.Position);
                             else Rig.Center(picked.Position);
                             hud.ExpandedMap=false;
                         }
-                        Choose(picked, Keyboard.current != null && Keyboard.current.shiftKey.isPressed);
+                        Choose(picked, additive);
                         Mode = Tool.Select;
                     }
                     break;
@@ -640,9 +713,8 @@ namespace Siltline
                     // one look at where they are. The camera stays yours.
                     if (First != null && id >= 0 && id < First.People.Length)
                     {
+                        BeginNavigation(id);
                         hud.ExpandedMap=false;
-                        SelectedPerson = id;
-                        following = false;
                         Rig.Look(First.People[id].Position);
                     }
                     break;
@@ -650,8 +722,8 @@ namespace Siltline
                     // I: close in on one person and ride along until the view is steered.
                     if (First != null && id >= 0 && id < First.People.Length)
                     {
+                        BeginNavigation(id);
                         hud.ExpandedMap=false;
-                        SelectedPerson = id;
                         following = true;
                         var person = First.People[id];
                         FollowLabel = $"Following {person.Grade} {person.Name}   /   Esc or W A S D to stop";
@@ -663,7 +735,7 @@ namespace Siltline
                     Notify("Muster at "+Game.DepotName);
                     goto case Action.LocateBase;
                 case Action.LocateBase:
-                    SelectedPerson=-1;
+                    BeginNavigation();
                     hud.ExpandedMap=false;
                     Rig.Frame(Game.BasePosition(id));
                     break;
@@ -672,17 +744,17 @@ namespace Siltline
                     var held = Game.Structures[id];
                     if (!SelectGarrison(held,false))
                     {
-                        SelectedPerson = -1;
+                        BeginNavigation();
                         Rig.Frame(held.Center);
                     }
                     break;
                 case Action.Overview:
-                    SelectedPerson=-1;
+                    BeginNavigation();
                     hud.ExpandedMap=false;
                     Rig.Overview();
                     break;
                 case Action.Enemy:
-                    SelectedPerson=-1;
+                    BeginNavigation();
                     hud.ExpandedMap=false;
                     Rig.Frame(Game.Rival.Sites[0].Position);
                     break;
@@ -694,7 +766,7 @@ namespace Siltline
                 case Action.Guide:
                     bool show = Menu != Panel.Guide;
                     Cancel();
-                    if (show) Menu = Panel.Guide;
+                    if (show) { HaltInput(); Menu = Panel.Guide; }
                     break;
                 case Action.Recruit:
                     // R raises the recruit keys on Infantry, then Vehicles, then lowers them.
@@ -743,14 +815,13 @@ namespace Siltline
                         if (Game.CanOrder(g) && !g.Busy) Selection.Add(g);
                     break;
                 case Action.Frame:
+                    BeginNavigation();
                     Vector2 center = Vector2.zero;
                     foreach (var g in Selection) center += g.Position;
                     hud.ExpandedMap=false;
-                    SelectedPerson = -1;
-                    following = false;
                     Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Map.Layout.home);
                     break;
-                case Action.Restart: Menu = Panel.Confirm; break;
+                case Action.Restart: HaltInput(); Menu = Panel.Confirm; break;
                 case Action.Confirm: Restart(); break;
                 case Action.Back: Cancel(); break;
             }

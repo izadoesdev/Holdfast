@@ -21,6 +21,8 @@ namespace Siltline
             public float Rise;         // eased height of heads above the label point, in metres
             public Vector2 Anchor;     // World projected this frame (HUD units)
             public Vector2 Raw;        // the unsmoothed centre projected, for checks
+            public Vector2 Label;
+            public bool LabelVisible;
             public Vector2 Offset;     // eased counter offset from Anchor
             public Vector2 Target;     // where the layout wants the counter
             public Vector2 Velocity;   // of Offset, for the critically damped glide
@@ -31,6 +33,8 @@ namespace Siltline
         }
 
         Track[] tracks = new Track[64];
+        struct ClusterSum { public Vector2 Centre; public int Size, Next; }
+        ClusterSum[] sums = new ClusterSum[64];
         int[] shown = new int[64], parent = new int[64], lastSlot = new int[64];
         Skirmish trackedGame;
         int trackedFrame = -1;
@@ -79,24 +83,31 @@ namespace Siltline
             {
                 trackedGame = Game;
                 System.Array.Clear(tracks,0,tracks.Length);
+                System.Array.Clear(buildChecks,0,buildChecks.Length);
+                System.Array.Clear(recruitChecks,0,recruitChecks.Length);
                 slots.Clear();
+                structureLines.Clear();
+                clusterGrace=lastSpan=0;
             }
             int frame = Time.frameCount;
             frameDt = frame == trackedFrame ? 0 : Mathf.Clamp(Time.deltaTime,0,.1f);
             trackedFrame = frame;
             labelFrame = frame;
+            TrimSlots();
             wideness = play.Rig.Wideness;
             int count = play.View.VisibleGroups;
             if (tracks.Length < count)
             {
                 int size = Mathf.NextPowerOfTwo(count);
                 System.Array.Resize(ref tracks,size);
+                System.Array.Resize(ref sums,size);
                 System.Array.Resize(ref shown,size);
                 System.Array.Resize(ref parent,size);
                 System.Array.Resize(ref lastSlot,size);
             }
             float perMetre = h/Mathf.Max(1,play.Rig.Span);
             float settle = 1-Mathf.Exp(-14*frameDt);
+            float up = 1-Mathf.Exp(-4*frameDt), down = 1-Mathf.Exp(-2*frameDt);
             shownCount = 0;
             for (int id = 0; id < count; ++id)
             {
@@ -114,15 +125,16 @@ namespace Siltline
                 // Heads near the label point lift the label above them, eased
                 // in metres so it follows the zoom exactly but never bobs.
                 float rise = 0;
-                if (t.Shown && wideness < 1 && g.Stats.Human && Place(LabelPoint(g,t.World),out var p))
+                t.LabelVisible = t.Shown && wideness < 1 && Place(LabelPoint(g,t.World),out t.Label);
+                if (t.LabelVisible && g.Stats.Human)
                     for (int i = 0; i < g.People.Length; ++i)
                     {
                         if (!Place(play.View.Member(g,i)+Vector3.up*1.92f,out var head)) continue;
                         // A soft edge, so a soldier walking into the window lifts the label gradually.
-                        float weight = Mathf.Clamp01((76-Mathf.Abs(head.x-p.x))/24);
-                        if (weight > 0 && p.y-head.y < 132) rise = Mathf.Max(rise,weight*(p.y-head.y)/perMetre);
+                        float weight = Mathf.Clamp01((76-Mathf.Abs(head.x-t.Label.x))/24);
+                        if (weight > 0 && t.Label.y-head.y < 132) rise = Mathf.Max(rise,weight*(t.Label.y-head.y)/perMetre);
                     }
-                float eased=Mathf.Lerp(t.Rise,rise,1-Mathf.Exp(-(rise > t.Rise ? 4 : 2)*frameDt));
+                float eased=Mathf.Lerp(t.Rise,rise,rise>t.Rise?up:down);
                 t.Rise = fresh ? rise : Mathf.MoveTowards(t.Rise,eased,24*frameDt/(perMetre*Scale));
                 if (t.Shown) shown[shownCount++] = id;
             }
@@ -174,6 +186,16 @@ namespace Siltline
             // A grown cluster can cover a neighbour: merge and lay out again.
             for (int round = 0; round < shownCount; ++round)
             {
+                // Accumulate in roster order once per round, preserving the
+                // exact sum and slot order even as clusters merge.
+                for (int k = 0; k < shownCount; ++k) sums[shown[k]]=default;
+                for (int k = 0; k < shownCount; ++k)
+                {
+                    int id=shown[k];
+                    ref var sum=ref sums[Root(id)];
+                    sum.Centre+=tracks[id].Anchor;
+                    ++sum.Size;
+                }
                 for (int k = 0; k < shownCount; ++k) Arrange(shown[k]);
                 bool merged = false;
                 for (int a = 0; a < shownCount; ++a)
@@ -221,16 +243,9 @@ namespace Siltline
         {
             ref var t = ref tracks[id];
             int root = Root(id);
-            int size = 0, index = 0;
-            Vector2 centre = Vector2.zero;
-            for (int k = 0; k < shownCount; ++k)
-            {
-                int other = shown[k];
-                if (Root(other) != root) continue;
-                if (other == id) index = size;
-                centre += tracks[other].Anchor;
-                ++size;
-            }
+            ref var sum=ref sums[root];
+            int size=sum.Size, index=sum.Next++;
+            Vector2 centre=sum.Centre;
             Vector2 target = Vector2.zero;
             if (size > 1)
             {
@@ -346,7 +361,8 @@ namespace Siltline
         int SelectedLine(Group g,ref Track t,int placed)
         {
             if (placed >= lines.Length) return placed;
-            float width = Length(g.Call,13,Type.Heavy)+Length(g.Activity,13)+20;
+            float callWidth=Length(g.Call,13,Type.Heavy);
+            float width = callWidth+Length(g.Activity,13)+20;
             var r = t.Rect;
             var block = r;
             if (t.Cluster >= 0)
@@ -371,7 +387,7 @@ namespace Siltline
                 Block(line.x,line.y,2,line.height,white);
                 float x = line.x+8;
                 Text(g.Call,x,line.center.y,13,white,Type.Heavy);
-                Text(g.Activity,x+Length(g.Call,13,Type.Heavy)+6,line.center.y,13,g.Pending ? amber : ice);
+                Text(g.Activity,x+callWidth+6,line.center.y,13,g.Pending ? amber : ice);
                 return placed+1;
             }
             return placed;

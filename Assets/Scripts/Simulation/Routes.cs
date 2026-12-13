@@ -226,7 +226,7 @@ namespace Siltline
         // A parked body is a temporary obstacle for one search, not a
         // terrain revision. Save only the bits we set and never cache them.
         readonly List<int> temporary=new(128);
-        internal bool Around(Vector2 start,Vector2 goal,Vector2 center,Vector2 facing,Travel mode,List<Vector2> result)
+        internal bool Around(Vector2 start,Vector2 goal,Vector2 center,Vector2 facing,Travel mode,List<Vector2> result,bool pedestrian=false)
         {
             if (!Free(start,mode) || !Free(goal,mode) || !Reachable(start,goal,mode)) return false;
             float margin=mode==Travel.Wheel ? 2.6f : .22f;
@@ -240,7 +240,10 @@ namespace Siltline
                     int cell=x+y*Width;
                     if (cell==first || (blocked[cell]&mask)!=0) continue;
                     var d=Center(cell)-center;
-                    if (Mathf.Abs(Vector2.Dot(d,facing))>3+margin ||
+                    // A truck can pivot on a bend. Reserve its half-diagonal
+                    // plus half a grid cell around a person who can't step away.
+                    if (pedestrian ? d.sqrMagnitude>5.2f*5.2f :
+                        Mathf.Abs(Vector2.Dot(d,facing))>3+margin ||
                         Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(facing)))>1.5f+margin) continue;
                     if (cell==last) return false;
                     temporary.Add(cell);

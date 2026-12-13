@@ -18,10 +18,24 @@ namespace Siltline
         List<Group> Units => Game.Headquarters.Units;
         List<Structure> Buildings => Game.Map.Structures;
         // The whole HUD is one mesh with only the streams the Ink shader reads.
-        readonly List<Vector3> positions = new List<Vector3>(16384);
-        readonly List<Color32> tints = new List<Color32>(16384);
-        readonly List<Vector2> coordinates = new List<Vector2>(16384);
-        readonly List<int> triangles = new List<int>(24576);
+        // Leave 0xffff unused on 16-bit renderers. Every quad has the same winding.
+        const int MaxVertices = 65532;
+        readonly Vector3[] positions = new Vector3[MaxVertices];
+        readonly Color32[] tints = new Color32[MaxVertices];
+        readonly Vector2[] coordinates = new Vector2[MaxVertices];
+        static readonly int[] triangles = QuadIndices();
+        int vertexCount;
+
+        static int[] QuadIndices()
+        {
+            var indices = new int[MaxVertices/4*6];
+            for (int k=0,i=0;k<MaxVertices;k+=4)
+            {
+                indices[i++]=k; indices[i++]=k+1; indices[i++]=k+2;
+                indices[i++]=k+2; indices[i++]=k+3; indices[i++]=k;
+            }
+            return indices;
+        }
         Mesh sheetMesh;
         Texture2D sheet;
         Material printMaterial;
@@ -142,22 +156,21 @@ namespace Siltline
         // source regions in the atlas. Only convert to canvas space here.
         void Quad(Vector2 a,Vector2 b,Vector2 c,Vector2 d,Color32 tint,Rect src)
         {
-            int k = positions.Count;
-            if (k > 65532) return;
+            int k = vertexCount;
+            if (k >= MaxVertices) return;
+            vertexCount += 4;
             if (opacity < 1) tint.a = (byte)(tint.a*opacity);
             var uv = src.size == Vector2.zero ? new Rect(7,605,1,1) : src;
             float l = uv.x/SheetWidth, r = uv.xMax/SheetWidth, t = 1-uv.y/SheetHeight, bottom = 1-uv.yMax/SheetHeight;
-            positions.Add(new Vector3(a.x*Scale,-a.y*Scale));
-            positions.Add(new Vector3(b.x*Scale,-b.y*Scale));
-            positions.Add(new Vector3(c.x*Scale,-c.y*Scale));
-            positions.Add(new Vector3(d.x*Scale,-d.y*Scale));
-            tints.Add(tint); tints.Add(tint); tints.Add(tint); tints.Add(tint);
-            coordinates.Add(new Vector2(l,t));
-            coordinates.Add(new Vector2(r,t));
-            coordinates.Add(new Vector2(r,bottom));
-            coordinates.Add(new Vector2(l,bottom));
-            triangles.Add(k); triangles.Add(k+1); triangles.Add(k+2);
-            triangles.Add(k+2); triangles.Add(k+3); triangles.Add(k);
+            positions[k]=new Vector3(a.x*Scale,-a.y*Scale);
+            positions[k+1]=new Vector3(b.x*Scale,-b.y*Scale);
+            positions[k+2]=new Vector3(c.x*Scale,-c.y*Scale);
+            positions[k+3]=new Vector3(d.x*Scale,-d.y*Scale);
+            tints[k]=tints[k+1]=tints[k+2]=tints[k+3]=tint;
+            coordinates[k]=new Vector2(l,t);
+            coordinates[k+1]=new Vector2(r,t);
+            coordinates[k+2]=new Vector2(r,bottom);
+            coordinates[k+3]=new Vector2(l,bottom);
         }
 
         void Paint(Rect r,Color32 tint,Rect src = default)
@@ -243,7 +256,20 @@ namespace Siltline
 
         void Code(string label,float x,float y,Color32 tint,float size = 12,Align align = Align.Left) =>
             Text(label,x,y,size,tint,Type.Mono,align,.22f);
-        static string Clock(int ticks) => $"{(6+(40+ticks/1200)/60)%24:00}:{(40+ticks/1200)%60:00}:{ticks/20%60:00}";
+        readonly Dictionary<int,string> clocks = new();
+        string Clock(int ticks)
+        {
+            int seconds=ticks/20;
+            if (!clocks.TryGetValue(seconds,out var text))
+                Store(clocks,seconds,text=$"{(6+(40+seconds/60)/60)%24:00}:{(40+seconds/60)%60:00}:{seconds%60:00}");
+            return text;
+        }
+
+        static void Store<T>(Dictionary<T,string> cache,T key,string text)
+        {
+            if (cache.Count>=512) cache.Clear();
+            cache.Add(key,text);
+        }
 
         // Labels that change a few times a second are built once per value,
         // not once per frame, so the HUD produces almost no garbage.
@@ -259,20 +285,20 @@ namespace Siltline
         readonly Dictionary<(int,int),string> pairs = new Dictionary<(int,int),string>();
         string Pair(int a,int b)
         {
-            if (!pairs.TryGetValue((a,b),out var text)) pairs.Add((a,b),text = a+"/"+b);
+            if (!pairs.TryGetValue((a,b),out var text)) Store(pairs,(a,b),text = Number(a)+"/"+Number(b));
             return text;
         }
         readonly Dictionary<string,string> capitals = new Dictionary<string,string>();
         string Upper(string text)
         {
-            if (!capitals.TryGetValue(text,out var upper)) capitals.Add(text,upper = text.ToUpperInvariant());
+            if (!capitals.TryGetValue(text,out var upper)) Store(capitals,text,upper = text.ToUpperInvariant());
             return upper;
         }
         readonly Dictionary<(string,int),string> phrases = new Dictionary<(string,int),string>();
         string Phrase(string format,int value)
         {
             if (!phrases.TryGetValue((format,value),out var text))
-                phrases.Add((format,value),text = string.Format(format,value));
+                Store(phrases,(format,value),text = string.Format(format,value));
             return text;
         }
         static Color32 Fade(Color32 c,float opacity)
@@ -286,7 +312,7 @@ namespace Siltline
         protected override void UpdateGeometry()
         {
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
-            positions.Clear(); tints.Clear(); coordinates.Clear(); triangles.Clear();
+            vertexCount=0;
             Populate();
             if (!sheetMesh)
             {
@@ -295,10 +321,10 @@ namespace Siltline
                 sheetMesh.MarkDynamic();
             }
             sheetMesh.Clear();
-            sheetMesh.SetVertices(positions);
-            sheetMesh.SetColors(tints);
-            sheetMesh.SetUVs(0,coordinates);
-            sheetMesh.SetTriangles(triangles,0);
+            sheetMesh.SetVertices(positions,0,vertexCount);
+            sheetMesh.SetColors(tints,0,vertexCount);
+            sheetMesh.SetUVs(0,coordinates,0,vertexCount);
+            sheetMesh.SetTriangles(triangles,0,vertexCount/4*6,0);
             canvasRenderer.SetMesh(sheetMesh);
             BuildMs = FieldGame.Elapsed(ref started);
         }
@@ -322,6 +348,7 @@ namespace Siltline
             hint = null;
             if (play.Modal) { Modal(); return; }
             TrackUnits();
+            ReadGarrisons();
             // Panels claim their places first; field labels keep clear of them.
             Measure();
             if (!ExpandedMap && play.Mode==Tool.Select) FieldLabels();

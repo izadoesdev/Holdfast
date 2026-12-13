@@ -53,13 +53,15 @@ namespace Siltline
         readonly Material water;
         readonly Mesh channel;
         int renderedCuts;
+        int plantMask=-1;
+        readonly System.Predicate<Matrix4x4> onCut;
 
         sealed class Batch
         {
             public Kind Kind;
             public Bounds Bounds;
             public readonly List<Matrix4x4> Poses = new List<Matrix4x4>();
-            public Matrix4x4[] Matrices;
+            public bool InFrame;
         }
 
         // Every visible patch of one plant or prop goes out in a single
@@ -69,15 +71,9 @@ namespace Siltline
             public Mesh Mesh, Far;
             public Material Material;
             public bool Grass, Tree, Brush;
-            public Matrix4x4[] Visible = new Matrix4x4[64];
+            public Matrix4x4[] Visible;
             public int Count;
             public Bounds Bounds;
-
-            public void Add(in Matrix4x4 pose)
-            {
-                if (Count == Visible.Length) System.Array.Resize(ref Visible, Count*2);
-                Visible[Count++] = pose;
-            }
         }
 
         // The source heightfield is one metre per sample. Only excavated
@@ -113,6 +109,7 @@ namespace Siltline
         public Landscape(Battlefield map, Transform root, Material company)
         {
             field = map;
+            onCut=m => field.CutWeight(new Vector2(m.m03,m.m23))>0;
             parent = root;
             paint = company;
             turf = new Material(Resources.Load<Material>("Field/Meadow"));
@@ -170,6 +167,7 @@ namespace Siltline
                 Vector3 at = p.Point.World(field.Natural(p.Point));
                 Quaternion rotation = Quaternion.Euler(0,p.yaw,0);
                 batch.Poses.Add(Matrix4x4.TRS(at,rotation,Vector3.one*p.size));
+                ++kind.Count;
                 if (p.model != "Utility") continue;
                 Vector3 anchor = at+Vector3.up*7.33f;
                 if (previous != Vector3.zero)
@@ -193,8 +191,11 @@ namespace Siltline
             cables.SetIndices(ids,MeshTopology.Lines,0);
             cablePaint = new Material(Resources.Load<Shader>("Field/Orders"));
             MeshObject(cables,cablePaint,"Service lines",parent).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
-            foreach (var groups in plants.Values)
-                foreach (var batch in groups) batch.Matrices = batch.Poses.ToArray();
+            foreach (var kind in kinds.Values)
+            {
+                kind.Visible=new Matrix4x4[kind.Count];
+                kind.Count=0;
+            }
             while (renderedCuts < field.Cuts.Count) FitCut(renderedCuts++);
             trenches.Update();
         }
@@ -326,36 +327,25 @@ namespace Siltline
                 foreach (var b in list)
                 {
                     if (!b.Kind.Grass) continue;
-                    b.Poses.RemoveAll(m => field.CutWeight(new Vector2(m.m03, m.m23)) > 0);
-                    b.Matrices = b.Poses.ToArray();
+                    if (b.Poses.RemoveAll(onCut)>0) plantMask=-1;
                 }
             }
             dirty.Clear();
             GeometryUtility.CalculateFrustumPlanes(camera, planes);
             float size = camera.orthographicSize;
-            foreach (var kind in kinds.Values) kind.Count = 0;
+            // Motion within the same set of patches doesn't change the instance
+            // lists. Close trees alone also depend on the exact lens position.
+            int mask=(size<8 ? 1 : 0) | (size<=27 ? 2 : 0) | (size<=40 ? 4 : 0) | (size<=52 ? 8 : 0);
+            bool rebuild=mask!=plantMask;
+            plantMask=mask;
             foreach (var groups in plants.Values)
             {
-                if (!GeometryUtility.TestPlanesAABB(planes, groups[0].Bounds)) continue;
-                foreach (var batch in groups)
-                {
-                    var kind = batch.Kind;
-                    if ((kind.Grass && size > 27) || (kind.Brush && size > 40) || (kind.Tree && size > 52)) continue;
-                    if (kind.Count == 0) kind.Bounds = batch.Bounds;
-                    else kind.Bounds.Encapsulate(batch.Bounds);
-                    foreach (var pose in batch.Matrices)
-                    {
-                        // At ground scale, leave out trees standing between the lens and the focus.
-                        if (kind.Tree && size < 8)
-                        {
-                            var q = camera.WorldToViewportPoint(pose.GetColumn(3));
-                            float bottom = (q.y-.5f)*size*2;
-                            if (Mathf.Abs(q.x-.5f)*size*camera.aspect*2 < 2.9f && bottom < .44f && bottom > -14.2f) continue;
-                        }
-                        kind.Add(pose);
-                    }
-                }
+                var patch=groups[0];
+                bool visible=GeometryUtility.TestPlanesAABB(planes,patch.Bounds);
+                if (visible!=patch.InFrame) rebuild=true;
+                patch.InFrame=visible;
             }
+            if (rebuild || size<8) Collect(camera,size,rebuild);
             var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };
             foreach (var kind in kinds.Values)
             {
@@ -365,6 +355,38 @@ namespace Siltline
                 settings.shadowCastingMode = kind.Grass || size > 38 ? ShadowCastingMode.Off : ShadowCastingMode.On;
                 var mesh = kind.Far && size >= FarPlants ? kind.Far : kind.Mesh;
                 Graphics.RenderMeshInstanced(settings, mesh, 0, kind.Visible, kind.Count);
+            }
+        }
+
+        void Collect(Camera camera,float size,bool rebuild)
+        {
+            float width=size*camera.aspect;
+            foreach (var kind in kinds.Values)
+                if (rebuild || kind.Tree) kind.Count=0;
+            foreach (var groups in plants.Values)
+            {
+                if (!groups[0].InFrame) continue;
+                foreach (var batch in groups)
+                {
+                    var kind = batch.Kind;
+                    if (!rebuild && !kind.Tree) continue;
+                    if ((kind.Grass && size > 27) || (kind.Brush && size > 40) || (kind.Tree && size > 52)) continue;
+                    if (kind.Count == 0) kind.Bounds = batch.Bounds;
+                    else kind.Bounds.Encapsulate(batch.Bounds);
+                    if (!kind.Tree || size>=8)
+                    {
+                        batch.Poses.CopyTo(kind.Visible,kind.Count);
+                        kind.Count+=batch.Poses.Count;
+                        continue;
+                    }
+                    foreach (var pose in batch.Poses)
+                    {
+                        var q = camera.WorldToViewportPoint(pose.GetColumn(3));
+                        float bottom = (q.y-.5f)*size*2;
+                        if (Mathf.Abs(q.x-.5f)*width*2 < 2.9f && bottom < .44f && bottom > -14.2f) continue;
+                        kind.Visible[kind.Count++]=pose;
+                    }
+                }
             }
         }
 

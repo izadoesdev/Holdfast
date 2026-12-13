@@ -83,12 +83,24 @@ namespace Siltline.Editor
             for(int i=0;i<seconds*20;++i) game.Tick();
         }
 
+        static void Steering() => CameraChecks.Run();
+        static void Congestion() => CrowdChecks.Run();
+        static void Replace() => ReplacementChecks.Run();
+        static void Decisions() => DecisionChecks.Run();
+        static void Traffic() => RoadChecks.Run();
+
         public static string Verify()
         {
+            Steering();
+            Congestion();
+            Replace();
+            Decisions();
+            Traffic();
             Vale vale=Vale.Load();
             Logistics(vale);
             Adaptations(vale);
             ShelterOrders(vale);
+            CasualtyLatency(vale);
             MotorTraffic(vale);
             Composition(vale);
             string camera=Camera(vale);
@@ -1163,6 +1175,8 @@ namespace Siltline.Editor
                         if (!moving || (goal[i]-p.Destination).sqrMagnitude>1) { goal[i]=p.Destination; best[i]=d; route[i]=left; since[i]=game.Ticks; }
                         else if (d<best[i]-1 || left<route[i]-1) { best[i]=Mathf.Min(best[i],d); route[i]=Mathf.Min(route[i],left); since[i]=game.Ticks; }
                         maxStuck=Mathf.Max(maxStuck,game.Ticks-since[i]);
+                        if (game.Ticks-since[i]==560)
+                            Debug.Log($"Congestion: {p.ReportName} at {game.Seconds:F1}s, {p.Duty}, {p.Position} -> {p.Destination}, remaining {left:F1}, stall {p.Stall}, jam {p.Jammed}, speed {p.Velocity.magnitude:F2}, waiting {p.Driver?.Waiting}");
                         if (game.Ticks-since[i]>1200) Require(false,$"{p.ReportName} ({p.Team.Role}, {p.Duty}) made no progress for 60 s towards {p.Destination} from {p.Position}, at {game.Seconds:F0} s of battle {battles}: "+
                             $"stall {p.Stall} jammed {p.Jammed} legs {p.StepsLeft} speed {p.Velocity.magnitude:F2} headway {p.Headway:F2} free {game.Map.Routes.Free(p.Position,travel)} facing {p.Facing}");
                     }
@@ -1537,6 +1551,35 @@ namespace Siltline.Editor
             Require(game.Map.Routes.Searches-searches<30,"people kept walking to the rubble");
             Require(platoon.Feedback!=null && platoon.Feedback.Contains("collapsed"),"collapse not reported: "+platoon.Feedback);
             return "collapse with overflow";
+        }
+
+        static string CasualtyLatency(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var group=game.Groups[0];
+            var team=Crew(game,group);
+            Advance(game,2);
+            const int slot=2;
+            var member=team.People[slot];
+            int start=game.Ticks;
+            member.Wound(false);
+            Require(game.FriendlyMotion(group,slot,1).Health==Condition.Injured,"injury missing from the live pose");
+            Require(group.People[slot].Condition==Condition.Fit,"injury leaked to the desk without a report");
+            int local=-1,received=-1;
+            for (int i=0;i<90;i++)
+            {
+                game.Tick();
+                if (local<0 && team.LocalReports[slot].Condition==Condition.Injured) local=game.Ticks;
+                if (group.People[slot].Condition!=Condition.Injured) continue;
+                received=game.Ticks;
+                Require(group.People[slot].At>=start && group.People[slot].At<=group.ReportedAt &&
+                    group.ReportedAt<=group.ReceivedAt,"casualty timestamps out of order");
+                break;
+            }
+            Require(local>start && received>=local && group.Wounded==1,"casualty missing or duplicated");
+            Advance(game,10);
+            Require(group.People[slot].Condition==Condition.Fit && group.Wounded==0,"recovery never reached roster");
+            return $"local +{local-start}, headquarters +{received-start} ticks; recovery delivered";
         }
 
         static void ShelterOrders(Vale vale)

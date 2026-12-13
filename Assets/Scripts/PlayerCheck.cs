@@ -587,6 +587,7 @@ namespace Siltline
             {
                 Require(game.Fortify(house,crew));
                 for (int i=0;i<20*90 && house.Fortification<=visit;i++) game.Tick();
+                Require(house.Fortification==visit+1 ? null : $"House work stalled: {crew.Activity} / {crew.Feedback}");
                 for (int i=0;i<20*4;i++) game.Tick();
                 field.Act(Action.Group,platoons[0].Id);
                 field.Rig.Inspect(house.Center,true);
@@ -596,7 +597,9 @@ namespace Siltline
 
             // The resident force opens up from the field in front of the house.
             var front=(house.Door-house.Center).normalized;
-            var enemy=game.StageCheck(-1,Role.Line,house.Door+front*24);
+            // Keep the offscreen fixture within the house scene. The old
+            // spawn could land behind the yard or trigger the loss screen.
+            var enemy=game.StageCheck(-1,Role.Line,house.Door+front*11);
             foreach (var p in enemy.People) p.Facing=-front;
             field.Rig.Inspect(house.Center,true);
             int most=0, fired=0, saved=0;
@@ -622,7 +625,7 @@ namespace Siltline
                     ++saved;
                 }
             }
-            Require(saved>0 ? null : $"no firefight from cover: at most {most} ducked, {fired} firing");
+            Require(saved>0 ? null : $"no firefight from cover: at most {most} ducked, {fired} firing, house {house.Inside}, winner {game.Winner}, span {field.Rig.Span}, time {game.Seconds}");
             // The staged visitors are near the yard. Freeze the simulation for
             // the architecture tour so a match-end panel cannot hide the rooms.
             Require(game.Winner==0 ? null : "House scenario ended before inspection");

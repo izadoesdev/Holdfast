@@ -1,0 +1,83 @@
+using System;
+using UnityEngine;
+
+namespace Siltline.Editor
+{
+    public static class CrowdChecks
+    {
+        static readonly Vector2 Center=new(185.5f,40.5f);
+
+        static Skirmish Fixture()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            layout.home=new Vector2(35,130);
+            for (int i=0;i<layout.relays.Length;i++) layout.relays[i]=new Vector2(140,80+i*40);
+            return new Skirmish(layout);
+        }
+
+        public static void Run()
+        {
+            Bypass();
+            Counterflow();
+        }
+
+        static void Bypass()
+        {
+            var game=Fixture();
+            var site=Center+Vector2.right*39.5f;
+            var run=new SupplyRun(game.Map,site,Center+new Vector2(-33,12));
+            game.Sites.Add(new Site { Name="Crowd check",Type=Works.ForwardBase,Position=site,Run=run });
+            var group=game.StageCheck(1,Role.Scout,Center+Vector2.up*15);
+            var body=group.People[0];
+            body.Position=body.Previous=Center;
+            body.Health=Condition.Dead;
+            body.Duty=Duty.Recovering;
+            float closest=float.MaxValue;
+            for (int tick=0;tick<700 && run.Deliveries==0;tick++)
+            {
+                game.Tick();
+                closest=Mathf.Min(closest,Vector2.Distance(run.Position,body.Position));
+                if (!game.Map.Routes.OpenSegment(run.Previous,run.Position,Travel.Wheel))
+                    throw new InvalidOperationException("Truck bypass crossed blocked terrain");
+            }
+            if (run.Deliveries==0 || closest<4.4f || body.Position!=Center || !game.Map.Routes.Free(Center,Travel.Wheel))
+                throw new InvalidOperationException($"Truck bypass: {run.State} at {run.Position}, closest {closest:F2}, body {body.Position}");
+            Debug.Log($"Crowd check: delivered around stationary body, closest {closest:F2} m");
+        }
+
+        static void Counterflow()
+        {
+            var game=Fixture();
+            var nav=game.Map.Routes;
+            for (int y=-20;y<=20;y++)
+                if (Math.Abs(y)>1) nav.Block(Center+Vector2.up*y,.51f,Travel.Foot);
+            var offset=Vector2.right*19;
+            var east=game.StageCheck(1,Role.Line,Center-offset);
+            var west=game.StageCheck(1,Role.Line,Center+offset);
+            game.Tick();
+            game.Move(game.Groups[east.Id],Center+offset);
+            game.Move(game.Groups[west.Id],Center-offset);
+            int crossed=0;
+            for (int t=0;t<1200;t++)
+            {
+                game.Tick();
+                crossed=0;
+                Check(east,1);
+                Check(west,-1);
+                if (crossed==24) break;
+            }
+            void Check(Section section,int direction)
+            {
+                foreach (var p in section.People)
+                {
+                    if (!nav.OpenSegment(p.Previous,p.Position,Travel.Foot))
+                        throw new InvalidOperationException($"Walker crossed wall: {p.Previous} to {p.Position}");
+                    if ((p.Position.x-Center.x)*direction>6) crossed++;
+                }
+            }
+            if (crossed<22) throw new InvalidOperationException($"Only {crossed}/24 walkers cleared the gap");
+            Debug.Log($"Crowd check: {crossed}/24 walkers cleared opposing traffic");
+        }
+    }
+}

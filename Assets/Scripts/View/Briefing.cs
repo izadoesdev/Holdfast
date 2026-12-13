@@ -40,7 +40,13 @@ namespace Siltline
             bool win=Game.Winner>0;
             var r=new Rect(w/2-468,h/2-258,936,516);
             PanelPlate(r,ink);
-            Code("AFTER ACTION  /  "+Clock(Game.Ticks),r.x+35,r.y+37,quiet);
+            var time=Clock(Game.Ticks);
+            if (afterTime!=time)
+            {
+                afterTime=time;
+                afterTitle="AFTER ACTION  /  "+time;
+            }
+            Code(afterTitle,r.x+35,r.y+37,quiet);
             Text(win?"FOB Thorn has fallen":"Every FOB is lost",r.x+32,r.y+87,39,win?paper:accent,Type.Heavy);
             for (int i=0; i<2; i++)
             {
@@ -73,6 +79,8 @@ namespace Siltline
             Button(new Rect(r.center.x-111,r.yMax-76,222,46),"New battle    [Enter]",Action.Confirm,true);
         }
 
+        string afterTime,afterTitle;
+        static readonly string engineerHelp=$"Engineers: Alt/Option + right-click to fortify ({Structure.Price} supplies).";
         void Guide(Rect r)
         {
             float x=r.x+29,y=r.y;
@@ -91,9 +99,10 @@ namespace Siltline
             Text("Buildings train in parallel. Click X or a waiting icon for a refund.",x+305,y+204,17,quiet);
             Text("Placing a building: Q/E turn 15 degrees, R turns 90, or drag to face.",x+305,y+227,17,ice,max:550);
             Text("Click to select, again to locate. Right-click to move or hold a house.",x+305,y+249,17,quiet,max:550);
-            Text($"Engineers: Alt/Option + right-click to fortify ({Structure.Price} supplies).",x+305,y+271,17,ice,max:550);
+            Text(engineerHelp,x+305,y+271,17,ice,max:550);
             Text("Right-click a site to help. Shift-right-click queues help, even on houses.",x+305,y+293,17,quiet,max:550);
             Text("Restock near an FOB or parked hauler. Medics help the wounded.",x+305,y+315,17,quiet,max:550);
+            Text("Casualties reflect the last radio report. Its age includes radio delay.",x,y+330,12,quiet,max:550);
             Block(x,y+340,r.width-58,1,steel);
             GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + drag","Draw a trench");
             GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Select unit / all","Delete","Cancel planned work");

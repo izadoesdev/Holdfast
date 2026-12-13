@@ -10,6 +10,9 @@ namespace Siltline
         readonly Color32 landLine=new Color32(240,236,218,48);
         readonly Color32 unitBlue=new Color32(101,208,248,255);
         readonly Vector2[] footprint=new Vector2[10], clipping=new Vector2[10];
+        static readonly string[] columns={"A","B","C","D","E","F","G","H"};
+        readonly Dictionary<Vector2,string> gridNames=new();
+        readonly Dictionary<string,string> supplyNames=new();
         Vector2 MapPoint(Vector2 p) => new Vector2(chart.x+p.x/Battlefield.Width*chart.width,
                                                     chart.yMax-p.y/Battlefield.Height*chart.height);
 
@@ -42,13 +45,13 @@ namespace Siltline
             {
                 float x=chart.x+i*wide/8;
                 if(i>0) Block(x,chart.y,1,chart.height,landLine);
-                if (ExpandedMap) Code(((char)('A'+i)).ToString(),x+wide/16,chart.y+11,paper,12,Align.Center);
+                if (ExpandedMap) Code(columns[i],x+wide/16,chart.y+11,paper,12,Align.Center);
             }
             for(int i=0;i<6;i++)
             {
                 float y=chart.y+i*chart.height/6;
                 if(i>0) Block(chart.x,y,wide,1,landLine);
-                if (ExpandedMap) Code((i+1).ToString(),chart.x+11,y+chart.height/12,paper,12,Align.Center);
+                if (ExpandedMap) Code(Number(i+1),chart.x+11,y+chart.height/12,paper,12,Align.Center);
             }
             Border(chart,steel);
             Viewport();
@@ -85,7 +88,7 @@ namespace Siltline
                     bool hot=Hitbox(badge,Action.Base,null,i);
                     if (hot) hint=$"{site.Name} / {site.Ammo} ammo / Click to muster here";
                 }
-                else Hitbox(badge,Action.LocateBase,site.Name+(site.Lost?" (lost)":""),i);
+                else if (Hitbox(badge,Action.LocateBase,null,i)) hint=site.Lost?site.Name+" (lost)":site.Name;
                 var run=site.Run;
                 if (run==null || site.Lost || Game.Sites[0].Lost) continue;
                 for(int j=1;j<run.Road.Count;j++)
@@ -104,7 +107,7 @@ namespace Siltline
                 var color=site.Lost?quiet:accent;
                 Border(badge,color);
                 Icon(site.Lost?15:Glyph(site.Type),p.x-6,p.y-6,12,color);
-                Hitbox(badge,Action.Enemy,"Enemy "+site.Name+(site.Lost?" (taken)":""),0);
+                if (Hitbox(badge,Action.Enemy)) hint="Enemy "+site.Name+(site.Lost?" (taken)":"");
             }
             foreach(var job in Game.WorksInProgress)
             {
@@ -140,7 +143,7 @@ namespace Siltline
                 if (!ExpandedMap) continue;
                 var rect=new Rect(p.x-8,p.y-8,16,16);
                 reserved.Add(rect);
-                Hitbox(rect,Action.Group,g.Call+" / "+g.Activity,g.Id);
+                if (Hitbox(rect,Action.Group,null,g.Id)) hint=g.Call+" / "+g.Activity;
             }
             foreach(var contact in play.Picture.Values)
             {
@@ -244,6 +247,15 @@ namespace Siltline
             Dot(point,9,tint,true);
         }
 
+        static bool ClipAxis(float start,float step,float limit,ref float first,ref float last)
+        {
+            if (step==0) return start>=-4 && start<=limit+4;
+            float a=(-4-start)/step, b=(limit+4-start)/step;
+            first=Mathf.Max(first,Mathf.Min(a,b));
+            last=Mathf.Min(last,Mathf.Max(a,b));
+            return first<=last;
+        }
+
         void WideOrder(Group g,Rect bounds)
         {
             if (g.Course.Count==0 || (!g.Pending && !g.EnRoute)) return;
@@ -258,9 +270,20 @@ namespace Siltline
                 {
                     float length=(b-a).magnitude;
                     var step=(b-a).normalized;
-                    Stroke(a,b,focused?4.6f:3.7f,shadow);
-                    for (float d=0;d<length;d+=15)
-                        Stroke(a+d*step,a+Mathf.Min(d+10,length)*step,focused?2.7f:2,tint);
+                    float first=0,last=length;
+                    // Offscreen endpoints can be arbitrarily far away. Keep
+                    // the dash phase anchored to the original course.
+                    if (length>0 && !float.IsInfinity(length) &&
+                        ClipAxis(a.x,step.x,w,ref first,ref last) && ClipAxis(a.y,step.y,h,ref first,ref last))
+                    {
+                        Stroke(a+first*step,a+last*step,focused?4.6f:3.7f,shadow);
+                        float start=Mathf.Floor(first/15)*15;
+                        for (int i=0;vertexCount<MaxVertices && i*15<last-start;i++)
+                        {
+                            float d=start+i*15;
+                            Stroke(a+d*step,a+Mathf.Min(d+10,length)*step,focused?2.7f:2,tint);
+                        }
+                    }
                 }
                 a=b;
             }
@@ -273,6 +296,15 @@ namespace Siltline
         // keyed by kind and id so the place survives from frame to frame.
         struct Slot { public int Index, Frame, Hops, Preferred; public Vector2 Offset, Velocity, Target, Attach; public float Home, Obstructed; public Rect Drawn; }
         readonly Dictionary<int,Slot> slots=new Dictionary<int,Slot>(256);
+        readonly List<int> expiredSlots=new(256);
+        void TrimSlots()
+        {
+            if (slots.Count<256 || (labelFrame&31)!=0) return;
+            expiredSlots.Clear();
+            foreach (var pair in slots)
+                if (pair.Value.Frame<labelFrame-1) expiredSlots.Add(pair.Key);
+            foreach (int key in expiredSlots) slots.Remove(key);
+        }
         const int GroupKey=1<<16, ChartKey=2<<16, SiteKey=3<<16, SupplyKey=4<<16, EnemySiteKey=5<<16, ConvoyKey=6<<16,
             RallyKey=7<<16, StructureKey=8<<16, JobKey=9<<16, CasualtyKey=10<<16;
 
@@ -303,7 +335,7 @@ namespace Siltline
             int chosen=-1;
             // Stay while the place is clear; a small overlap at the edge is tolerated.
             var current=Candidate(slot.Index,point,length,height,rise,bounds);
-            bool clear=Clear(Grow(current,-6));
+            bool clear=!fresh && Clear(Grow(current,-6));
             if (clear || fresh) slot.Obstructed=0;
             else if (!again) slot.Obstructed+=frameDt;
             if (again || (!fresh && (clear || slot.Obstructed<.15f && Clear(Grow(current,-10))))) chosen=slot.Index;
@@ -358,7 +390,7 @@ namespace Siltline
                 else slot.Home=0;
             }
             if (chosen==0) slot.Home=0;
-            var r=Candidate(chosen,point,length,height,rise,bounds);
+            var r=chosen==slot.Index ? current : Candidate(chosen,point,length,height,rise,bounds);
             reserved.Add(new Rect(r.x-3,r.y-2,r.width+6,r.height+4));
             var target=r.center-point;
             if (fresh) { slot.Offset=target; slot.Velocity=Vector2.zero; }
@@ -458,7 +490,9 @@ namespace Siltline
                     var g=Game.Groups[shown[k]];
                     bool selected=play.Selection.Contains(g);
                     if (selected != (pass==0)) continue;
-                    if(!Place(LabelPoint(g,tracks[g.Id].World),out var p) || p.x<2 || p.x>w-2 || p.y<2 || p.y>h-2) continue;
+                    ref var track=ref tracks[g.Id];
+                    var p=track.Label;
+                    if(!track.LabelVisible || p.x<2 || p.x>w-2 || p.y<2 || p.y>h-2) continue;
                     var color=selected && !g.Pending && g.Wounded==0?white:UnitTint(g);
                     string detail=g.ActiveOrder || g.Wounded>0 ? g.Activity:null;
                     float rise=Mathf.Max(16,tracks[g.Id].Rise*h/Mathf.Max(1,play.Rig.Span)+12);
@@ -484,19 +518,25 @@ namespace Siltline
                 var site=Game.Sites[i];
                 if (site.Host?.Collapsed==true) continue;
                 var type=site.Type;
-                string status=site.Lost?"Lost":site.Capture>0?Percent(site.Capture).Replace("done","overrun"):null;
-                if (status==null && type==Works.Depot) status=Phrase("{0} ammo",site.Ammo);
                 float alpha=type==Works.ForwardBase || site.Host!=null?1:district;
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+(site.Host?.Height??4.23f)),out var p))
+                {
+                    string status=site.Lost?"Lost":site.Capture>0?Phrase("{0}% overrun",Mathf.Clamp(Mathf.RoundToInt(site.Capture*100),0,100)):null;
+                    if (status==null && type==Works.Depot) status=Phrase("{0} ammo",site.Ammo);
                     Marker(p,site.Name,status,Glyph(type),site.Lost||site.Capture>0?accent:type==Works.Clinic?calm:ice,
                         type==Works.ForwardBase&&!site.Lost?Action.Base:Action.Block,i,bounds,SiteKey|i,alpha:alpha);
+                }
                 if (site.Run==null || site.Lost || !Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car)) continue;
                 if (near>.01f)
+                {
+                    if (!supplyNames.TryGetValue(site.Name,out var destination))
+                        Store(supplyNames,site.Name,destination="To "+site.Name);
                     Marker(car,"Supply",site.Run.State switch
                     {
-                        Freight.Outbound => "To "+site.Name,
+                        Freight.Outbound => destination,
                         Freight.Loading => "Loading", Freight.Unloading => "Unloading", Freight.Homebound => "Homebound", _ => "Blocked"
                     },9,amber,Action.Block,0,bounds,SupplyKey|i,alpha:near);
+                }
                 if (wide>.01f) { opacity=wide; Vehicle(car); opacity=1; }
             }
             for(int i=0;i<Game.Rival.Sites.Count;++i)
@@ -504,13 +544,13 @@ namespace Siltline
                 var site=Game.Rival.Sites[i];
                 if(!site.Seen) continue;
                 float alpha=site.Type==Works.ForwardBase?1:district;
-                string status=site.Lost?"Taken":site.Capture>0?Percent(site.Capture).Replace("done","taken"):"Enemy";
+                string status=site.Lost?"Taken":site.Capture>0?Phrase("{0}% taken",Mathf.Clamp(Mathf.RoundToInt(site.Capture*100),0,100)):"Enemy";
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
                     Marker(p,site.Name,status,Glyph(site.Type),site.Capture>0||site.Lost?calm:accent,Action.Enemy,0,bounds,EnemySiteKey|i,alpha:alpha);
             }
             if(Game.Inbound.Visible && Project(Game.Inbound.Position.World(3.7f),out var dock))
             {
-                if (near>.01f) Marker(dock,"Truck "+Number(Game.Inbound.Truck),Game.Inbound.Activity,9,amber,Action.Block,0,bounds,ConvoyKey,alpha:near);
+                if (near>.01f) Marker(dock,Phrase("Truck {0}",Game.Inbound.Truck),Game.Inbound.Activity,9,amber,Action.Block,0,bounds,ConvoyKey,alpha:near);
                 if (wide>.01f) { opacity=wide; Vehicle(dock); opacity=1; }
             }
             if(Game.HasRally && Project(Game.Rally.World(Game.Map.Elevation(Game.Rally)),out var rally))
@@ -530,7 +570,7 @@ namespace Siltline
             foreach(var job in Game.WorksInProgress)
             {
                 if(!Project(job.Focus.World(Game.Map.Natural(job.Focus)+1.8f),out var at)) continue;
-                Marker(at,job.Label,job.ResumeAt>Game.Ticks?"Paused / shelter":job.Workers>0?Percent(job.Progress):job.Progress>0?"Waiting, "+Percent(job.Progress):"Waiting for builders",
+                Marker(at,job.Label,job.ResumeAt>Game.Ticks?"Paused / shelter":job.Workers>0?Percent(job.Progress):job.Progress>0?Phrase("Waiting, {0}% done",Mathf.Clamp(Mathf.RoundToInt(job.Progress*100),0,100)):"Waiting for builders",
                     Glyph(job.Type),amber,job.Building!=null?Action.Structure:Action.Block,job.Building?.Id??0,
                     bounds,JobKey|(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(job)&0xFFFF));
             }
@@ -546,7 +586,11 @@ namespace Siltline
                         Dot(flag,14,ink);
                         Dot(flag,10,g.Pending?amber:ice,true);
                         var tag=new Rect(flag.x-24,flag.y+10,48,17);
-                        if(Clear(tag)) Tag(Skirmish.Grid(p),tag.center,white,12);
+                        if(Clear(tag))
+                        {
+                            if (!gridNames.TryGetValue(p,out var grid)) Store(gridNames,p,grid=Skirmish.Grid(p));
+                            Tag(grid,tag.center,white,12);
+                        }
                         opacity=1;
                     }
                 }
@@ -554,15 +598,19 @@ namespace Siltline
                 if (near<=.01f && !(play.SelectedPerson>=0 && play.First==g)) continue;
                 for(int i=0;i<g.People.Length;i++)
                 {
-                    var p=g.People[i];
+                    ref readonly var p=ref g.People[i];
                     if (near<=.01f && i!=play.SelectedPerson) continue;
+                    bool selected=play.SelectedPerson==i && play.First==g;
+                    if (!selected && p.Condition!=Condition.Unable && p.Duty!=Duty.Carrying &&
+                        p.Duty!=Duty.Assisting && p.Duty!=Duty.SeekingShelter) continue;
                     if(!Project(play.View.Member(g,i)+Vector3.up*2.56f,out var at)) continue;
                     if (p.Condition==Condition.Unable)
                     {
-                        Marker(at,p.Name,"Needs aid",2,accent,Action.Casualty,Casualties.Count,bounds,CasualtyKey|(g.Id*32+i),alpha:near);
+                        int age=ReportAge(p.At);
+                        Marker(at,p.Name,age>0?Phrase("Needs aid / {0}s ago",age):"Needs aid",2,accent,Action.Casualty,Casualties.Count,bounds,CasualtyKey|(g.Id*32+i),alpha:near);
                         Casualties.Add((g,i,p.Position));
                     }
-                    else if (play.SelectedPerson==i && play.First==g) Tag(p.Grade+" "+p.Name,at,ice,14);
+                    else if (selected) Tag(PersonName(p),at,ice,14);
                     else if (p.Duty==Duty.Carrying || p.Duty==Duty.Assisting || p.Duty==Duty.SeekingShelter)
                     {
                         var r=new Rect(at.x-50,at.y-16,100,32);
@@ -608,14 +656,35 @@ namespace Siltline
             Border(new Rect(box.x+1,box.y+1,box.width-2,box.height-2),ice);
         }
 
-        // Cheap first test for a building label: someone of ours inside, or a
-        // report of the enemy in it. Known() gives the full answer.
-        bool Occupied(Structure b)
+        // The map, badges and close labels use the same reports. Rebuild
+        // once per draw: inspecting a person can change Picture mid-tick.
+        (int side,int held,int age)[] garrisons=new (int,int,int)[64];
+        void ReadGarrisons()
         {
-            foreach (var g in Units) if (g.Garrison==b.Id && !g.Safe && g.ReportedAt>=0) return true;
-            foreach (var c in play.Picture.Values) if (b.Contains(c.Position,.5f)) return true;
-            return false;
+            if (Buildings.Count>garrisons.Length)
+                System.Array.Resize(ref garrisons,Mathf.NextPowerOfTwo(Buildings.Count));
+            System.Array.Clear(garrisons,0,Buildings.Count);
+            foreach (var g in Units)
+            {
+                if (g.Garrison<0 || g.Garrison>=Buildings.Count || g.Safe || g.ReportedAt<0 || g.Held<=0) continue;
+                ref var report=ref garrisons[g.Garrison];
+                report.side=1;
+                report.held+=g.Held;
+            }
+            if (play.Picture.Count==0) return;
+            foreach (var b in Buildings)
+            {
+                ref var report=ref garrisons[b.Id];
+                if (b.Collapsed || report.side>0) continue;
+                foreach (var c in play.Picture.Values)
+                {
+                    int age=Game.Ticks-c.At;
+                    if (report.side<0 && age>=report.age) continue;
+                    if (b.Contains(c.Position,.5f)) report=(-1,0,age);
+                }
+            }
         }
+        bool Occupied(Structure b) => garrisons[b.Id].side!=0;
 
         // Read by the player checks: where a unit's close-up label was drawn.
         // The point where the label meets its leader line, in screen pixels.
@@ -633,17 +702,7 @@ namespace Siltline
 
         // What the command post knows about who is in a building: its own
         // garrisons from roll calls, the other side's only from sightings.
-        (int side,int held,int age) Known(Structure b)
-        {
-            int held=0;
-            foreach (var g in Units)
-                if (g.Garrison==b.Id && !g.Safe && g.ReportedAt>=0) held+=g.Held;
-            if (held>0) return (1,held,0);
-            int age=int.MaxValue;
-            foreach (var c in play.Picture.Values)
-                if (b.Contains(c.Position,.5f)) age=Mathf.Min(age,Game.Ticks-c.At);
-            return age<int.MaxValue ? (-1,0,age) : (0,0,0);
-        }
+        (int side,int held,int age) Known(Structure b) => garrisons[b.Id];
 
         readonly Dictionary<int,(int key,string text)> structureLines=new Dictionary<int,(int,string)>();
         string StructureStatus(Structure b,(int side,int held,int age) known)
@@ -706,30 +765,40 @@ namespace Siltline
         // Messages sit centred over the field, above the unit card.
         void Toast(string text) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,16);
 
-        void Placement()
+        (Tool mode,Works type,bool over,bool dragging,int length,string invalid,string conversion) placementKey;
+        string placementText;
+        string PlacementLabel(int length)
         {
             var plan=play.Plan;
+            var key=(play.Mode,play.Construction,play.OverHud,play.Dragging,length,play.Invalid,play.Conversion?.Name);
+            if (placementText!=null && placementKey==key) return placementText;
+            placementKey=key;
             string text=play.Mode==Tool.Rally?"Place rally marker":
                 plan.Line?"Drag to lay "+plan.Name.ToLowerInvariant():"Place "+plan.Name.ToLowerInvariant();
-            Color32 tint=amber;
             if (!play.OverHud && (play.Mode!=Tool.Build || !plan.Line || play.Dragging))
             {
-                if (play.Invalid!=null) { text=play.Invalid; tint=accent; }
+                if (play.Invalid!=null) text=play.Invalid;
                 else if(play.Mode==Tool.Build && plan.Line)
-                {
-                    int length=Mathf.CeilToInt(Vector2.Distance(play.WorldMouse,play.DigFrom));
                     text=$"{length} m   /   {Skirmish.Price(play.Construction,length)} supplies";
-                }
                 else if (play.Mode==Tool.Build)
                     text+=$"   /   {plan.Cost} supplies"+(plan.Staff>0?$"   {plan.Staff} people":"");
             }
             if (play.Conversion!=null && !play.OverHud)
             {
                 if (play.Invalid==null) text=$"Convert {play.Conversion.Name} to {plan.Service}   /   {plan.ConversionCost} supplies   1 person";
-                Tag(text+"    [Esc]",new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),tint,16);
-                return;
             }
-            if (play.Mode==Tool.Build && !plan.Line && !play.OverHud)
+            else if (play.Mode==Tool.Build && !plan.Line && !play.OverHud)
+                text+=plan.Adaptable?"   /   Or click a house to convert":"   /   Drag to face   Q/E 15°   R 90°";
+            return placementText=text+"    [Esc]";
+        }
+
+        void Placement()
+        {
+            var plan=play.Plan;
+            int length=play.Mode==Tool.Build && plan.Line && play.Dragging ?
+                Mathf.CeilToInt(Vector2.Distance(play.WorldMouse,play.DigFrom)):0;
+            bool invalid=!play.OverHud && play.Invalid!=null && (play.Mode!=Tool.Build || !plan.Line || play.Dragging);
+            if (play.Mode==Tool.Build && !plan.Line && !play.OverHud && play.Conversion==null)
             {
                 var center=play.BuildPoint;
                 var front=Footprint.ToWorld(new Vector2(0,play.Front*plan.Depth*.5f),center,play.BuildYaw);
@@ -747,9 +816,8 @@ namespace Siltline
                     Stroke(tip-dir*14+wing,tip,width,color);
                     Stroke(tip-dir*14-wing,tip,width,color);
                 }
-                text+=plan.Adaptable?"   /   Or click a house to convert":"   /   Drag to face   Q/E 15°   R 90°";
             }
-            Tag(text+"    [Esc]",new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),tint,16);
+            Tag(PlacementLabel(length),new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),invalid?accent:amber,16);
         }
     }
 }

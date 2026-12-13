@@ -397,6 +397,7 @@ namespace Siltline
         }
     }
 
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed partial class Section
     {
         public float Spacing;
@@ -452,21 +453,23 @@ namespace Siltline
             Destination = at;
             People = new Person[party >= 0 ? 3 : Stats.Members];
             LocalReports = new PersonReport[People.Length];
-            string[] names = { "Vale", "Ives", "Harper", "Moss", "Kim", "Meyer", "Cole", "Ali",
-                "Reed", "Chen", "Rahim", "Lowe", "Silva", "Quinn", "Bauer", "Bell", "Park", "Gray",
-                "Osei", "Hart", "Santos", "Yuen", "Lin", "Price", "Diaz", "Morgan", "Flynn", "Ray",
-                "Wells","Mira","Arden","Luca","Vega","Paik","Wong","Omar","Lind","Boone","Casey","Zhang",
-                "Roland","Salim","Chase","Burke","Parkes","Kato","Nash","Wood","Khan","Tate","Long","Cruz" };
             for (int i = 0; i < People.Length; ++i)
             {
                 map.Routes.Nearest(at+Slot(i,new Vector2(side,.19f)),Stats.Travel,out var point);
                 int key = firstKey+i;
-                People[i] = new Person(Stats.Human ? names[key % names.Length] : call,this,point,key,i);
+                People[i] = new Person(Stats.Human ? Surname(key) : call,this,point,key,i);
             }
             if (party >= 0) People[1].Health = Condition.Injured;
             Reserve=Stats.Human || role==Role.Hauler ? Capacity : 0;
             for (int i=0; i<People.Length; ++i) LocalReports[i] = new PersonReport(People[i],0);
         }
+
+        static readonly string[] names = { "Vale", "Ives", "Harper", "Moss", "Kim", "Meyer", "Cole", "Ali",
+            "Reed", "Chen", "Rahim", "Lowe", "Silva", "Quinn", "Bauer", "Bell", "Park", "Gray",
+            "Osei", "Hart", "Santos", "Yuen", "Lin", "Price", "Diaz", "Morgan", "Flynn", "Ray",
+            "Wells","Mira","Arden","Luca","Vega","Paik","Wong","Omar","Lind","Boone","Casey","Zhang",
+            "Roland","Salim","Chase","Burke","Parkes","Kato","Nash","Wood","Khan","Tate","Long","Cruz" };
+        internal static string Surname(int key) => names[key % names.Length];
 
         // Irregular arrival area, reseeded for each order. A platoon is one
         // selectable group but its members don't march in a rigid triangle.

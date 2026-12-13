@@ -14,7 +14,6 @@ namespace Siltline
         readonly Material dust, smoke, glow;
         readonly List<Vector3> sparks = new List<Vector3>(256);
         readonly List<Color> sparkTint = new List<Color>(256);
-        readonly List<int> sparkFaces = new List<int>(384);
         readonly List<Vector3> vents = new List<Vector3>();
         readonly List<Vector3> vertices = new List<Vector3>(512);
         readonly List<Vector2> tex = new List<Vector2>(512);
@@ -98,7 +97,7 @@ namespace Siltline
                 last=time;
                 dirty=false;
             }
-            vertices.Clear(); tex.Clear(); shades.Clear(); faces.Clear();
+            vertices.Clear(); shades.Clear();
             var right = camera.transform.right;
             var up = camera.transform.up;
             int index=0;
@@ -114,34 +113,61 @@ namespace Siltline
                     float spin=i*2.17f+time*.182f;
                     var point=origin+new Vector3(t*t*9,t*6+Mathf.Sin(t*5)*.467f,t*1.75f);
                     float size = (.23f + t*2.65f)*(chimney ? 1 : 1.72f);
-                    var u=(right*Mathf.Cos(spin)+up*Mathf.Sin(spin))*size;
-                    var w=(up*Mathf.Cos(spin)-right*Mathf.Sin(spin))*size;
+                    float cos=Mathf.Cos(spin),sin=Mathf.Sin(spin);
+                    var u=(right*cos+up*sin)*size;
+                    var w=(up*cos-right*sin)*size;
                     var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
                     color.a *= (1-t)*Mathf.Clamp01(t*18);
                     Puff(point,u,w,color);
                 }
             }
             Gunfire(camera,game,game.Ticks+fraction);
-            clouds.Clear();
-            clouds.SetVertices(vertices);
-            clouds.SetColors(shades);
-            clouds.SetUVs(0,tex);
-            clouds.SetTriangles(faces,0);
+            Upload(clouds,vertices,shades,true);
+            Upload(fire,sparks,sparkTint,false);
+        }
+
+        // Both layers use the same quad topology. Only positions and colours
+        // change while the number of quads stays constant.
+        void Upload(Mesh mesh,List<Vector3> points,List<Color> colors,bool textured)
+        {
+            int count=points.Count;
+            bool resize=mesh.vertexCount!=count;
+            if (resize) mesh.Clear();
+            if (count==0) return;
+            mesh.SetVertices(points);
+            mesh.SetColors(colors);
+            if (!resize)
+            {
+                mesh.RecalculateBounds();
+                return;
+            }
+            if (textured)
+            {
+                while (tex.Count<count)
+                {
+                    tex.Add(Vector2.zero); tex.Add(Vector2.up); tex.Add(Vector2.one); tex.Add(Vector2.right);
+                }
+                mesh.SetUVs(0,tex,0,count);
+            }
+            int indices=count/4*6;
+            while (faces.Count<indices)
+            {
+                int k=faces.Count/6*4;
+                faces.Add(k); faces.Add(k+1); faces.Add(k+2); faces.Add(k); faces.Add(k+2); faces.Add(k+3);
+            }
+            mesh.SetTriangles(faces,0,indices,0);
         }
 
         void Puff(Vector3 point,Vector3 u,Vector3 w,Color color)
         {
-            int k=vertices.Count;
             vertices.Add(point-u-w); vertices.Add(point-u+w);
             vertices.Add(point+u+w); vertices.Add(point+u-w);
-            tex.Add(Vector2.zero); tex.Add(Vector2.up); tex.Add(Vector2.one); tex.Add(Vector2.right);
             for(int j=0;j<4;j++) shades.Add(color);
-            faces.Add(k); faces.Add(k+1); faces.Add(k+2); faces.Add(k); faces.Add(k+2); faces.Add(k+3);
         }
 
         void Gunfire(Camera camera,Skirmish game,float tick)
         {
-            sparks.Clear(); sparkTint.Clear(); sparkFaces.Clear();
+            sparks.Clear(); sparkTint.Clear();
             var toward = camera.transform.forward;
             var right = camera.transform.right;
             var up = camera.transform.up;
@@ -183,10 +209,6 @@ namespace Siltline
             }
             for (int i=0;i<game.Grenades.Count;i++)
                 Explosion(game.Grenades[i],tick,right*scale,up*scale);
-            fire.Clear();
-            fire.SetVertices(sparks);
-            fire.SetColors(sparkTint);
-            fire.SetTriangles(sparkFaces,0);
         }
 
         bool InRiver(Vector3 point)
@@ -262,11 +284,8 @@ namespace Siltline
         // a and b take the first colour, c and d the second: a streak fades to its tail.
         void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color first,Color second)
         {
-            int k = sparks.Count;
             sparks.Add(a); sparks.Add(b); sparks.Add(c); sparks.Add(d);
             sparkTint.Add(first); sparkTint.Add(first); sparkTint.Add(second); sparkTint.Add(second);
-            sparkFaces.Add(k); sparkFaces.Add(k+1); sparkFaces.Add(k+2);
-            sparkFaces.Add(k); sparkFaces.Add(k+2); sparkFaces.Add(k+3);
         }
 
         public void Dispose()

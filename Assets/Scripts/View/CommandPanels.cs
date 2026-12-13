@@ -259,10 +259,21 @@ namespace Siltline
             Code(value,r.x+25,r.y+31,white,18);
         }
 
+        // Ask the simulation for the wording only when its inputs change.
+        // The forward-base limit also depends on lost and unfinished posts.
+        readonly (Works type,int supplies,int people,string error,bool valid)[] buildChecks=new (Works,int,int,string,bool)[8];
+        readonly (Role role,int supplies,int people,bool full,Site source,int depth,string error,bool valid)[] recruitChecks=
+            new (Role,int,int,bool,Site,int,string,bool)[8];
+
         void BuildCard(Rect c,Works type,int index)
         {
             var plan = Blueprint.Of(type);
-            string error = Game.BuildError(type,play.First);
+            ref var check=ref buildChecks[index];
+            int supplies=(int)Game.Supplies;
+            if (!check.valid || check.type!=type || check.supplies!=supplies || check.people!=Game.Personnel ||
+                (type==Works.ForwardBase && supplies>=plan.Cost && Game.Personnel>=plan.Staff))
+                check=(type,supplies,Game.Personnel,Game.BuildError(type,play.First),true);
+            string error = check.error;
             bool active = play.Mode==Tool.Build && play.Construction==type;
             bool over = Hitbox(c,Action.Blueprint,null,(int)type);
             if (over) hint = plan.Name+"  /  "+plan.Description+(error!=null?"  /  "+error:"");
@@ -278,7 +289,19 @@ namespace Siltline
         void RecruitCard(Rect c,Role role,int index,bool fleet=false)
         {
             var unit = Profile.Roster[(int)role];
-            string error = fleet?Game.FleetError():Game.RecruitError(role);
+            string error;
+            if (fleet) error=Game.FleetError();
+            else
+            {
+                ref var check=ref recruitChecks[index];
+                int supplies=(int)Game.Supplies;
+                bool full=Game.Count+Game.Company.Reserved>=Game.Slots;
+                var source=Game.Company.ProductionSite(Blueprint.Trains(role),out int depth);
+                if (!check.valid || check.role!=role || check.supplies!=supplies || check.people!=Game.Personnel ||
+                    check.full!=full || check.source!=source || check.depth!=depth)
+                    check=(role,supplies,Game.Personnel,full,source,depth,Game.RecruitError(role),true);
+                error=check.error;
+            }
             bool over = Hitbox(c,fleet?Action.Fleet:Action.Buy,null,(int)role);
             int seconds=fleet?30:Skirmish.Duration(role);
             int n=0;
@@ -302,7 +325,7 @@ namespace Siltline
         // people, and why it can't be had right now.
         void Card(Rect c,int picture,string name,string cost,int staff,string error,bool over,bool active,int index,string note)
         {
-            bool locked = error!=null && error.StartsWith("Build");
+            bool locked = error!=null && error.StartsWith("Build",System.StringComparison.Ordinal);
             bool short_ = error!=null && !locked;
             Paint(c,over?raised:slate);
             var well = new Rect(c.x+3,c.y+3,c.width-6,c.height-35);
@@ -409,9 +432,28 @@ namespace Siltline
             roster = new Rect(0,0,252,18+slot*pitch);
         }
 
-        static string Rank(PersonReport p) => p.Grade switch { "Sgt" => "SGT", "Cpl" => "CPL", "LCpl" => "LCPL", _ => "PVT" };
+        static string Rank(in PersonReport p) => p.Grade switch { "Sgt" => "SGT", "Cpl" => "CPL", "LCpl" => "LCPL", _ => "PVT" };
 
-        string Status(PersonReport p) => p.Condition==Condition.Dead ? p.Recovered?"Returned":"KIA" :
+        // Age since observation, including transit time. Receipt does not
+        // make an old roll call current again.
+        int ReportAge(int at) => Mathf.Max(0,(Game.Ticks-at)/20);
+        string ReportLabel(int at) => at<0 ? "NO REPORT" :
+            Phrase("REPORT {0}s AGO",ReportAge(at));
+
+        (string grade,string name) personKey;
+        string personName;
+        string PersonName(in PersonReport p)
+        {
+            var key=(p.Grade,p.Name);
+            if (personKey!=key)
+            {
+                personKey=key;
+                personName=p.Grade+" "+p.Name;
+            }
+            return personName;
+        }
+
+        string Status(in PersonReport p) => p.Condition==Condition.Dead ? p.Recovered?"Returned":"KIA" :
             p.Duty==Duty.Evacuated ? "Carried" : p.Condition==Condition.Unable ? "Down" :
             p.Duty switch
             {
@@ -422,7 +464,7 @@ namespace Siltline
                 _ => p.Condition==Condition.Injured ? "Hurt" : p.Sheltered ? "In cover" : "Ready"
             };
 
-        Color32 StatusTint(PersonReport p) => p.Condition is Condition.Unable or Condition.Dead ? accent :
+        Color32 StatusTint(in PersonReport p) => p.Condition is Condition.Unable or Condition.Dead ? accent :
             p.Condition==Condition.Injured ? amber :
             p.Duty==Duty.SeekingShelter || p.Duty==Duty.Carrying || p.Duty==Duty.Assisting ? amber :
             p.Condition==Condition.Exhausted ? quiet : calm;
@@ -479,6 +521,9 @@ namespace Siltline
                 Code(Phrase("{0} KIA",g.Dead),end,r.y+45,g.Dead>0?accent:quiet,11,Align.Right);
                 Code(Phrase("{0} HURT",g.Wounded),end-52,r.y+45,g.Wounded>0?accent:quiet,11,Align.Right);
                 end-=116;
+                string report=ReportLabel(g.ReportedAt);
+                Code(report,end,r.y+45,quiet,10,Align.Right);
+                end-=Length(report,10,Type.Mono,.22f)+10;
             }
             if (queued>0)
             {
@@ -529,10 +574,10 @@ namespace Siltline
                 {
                     int i = t*per+j;
                     if (i>=n) break;
-                    var p = g.People[i];
+                    ref readonly var p = ref g.People[i];
                     var cell = new Rect(cx,area.y+(teams>1?11:0)+j*rowH,colW,rowH-2);
                     bool hot = Hitbox(cell,Action.Person,null,i);
-                    if (hot) hint = $"{p.Grade} {p.Name}  /  {p.Temper}  /  {Status(p)}  /  {p.Condition}  /  {p.Ammo} ammo";
+                    if (hot) hint = $"{p.Grade} {p.Name}  /  {p.Temper}  /  {Status(p)}  /  {p.Condition}  /  {p.Ammo} ammo  /  {ReportLabel(p.At)}";
                     var tint = StatusTint(p);
                     Paint(cell,hot||play.SelectedPerson==i?raised:slate);
                     Block(cell.x,cell.y,2,cell.height,tint);
@@ -546,9 +591,12 @@ namespace Siltline
                 Code(Phrase("{0} FIT",fit),area.x,area.yMax-4,hurt>0?accent:quiet,10);
         }
 
+        (string status,Disposition temper,Condition condition,int ammo) detailKey;
+        (int seen,int heard) sensesKey;
+        string detailLine,sensesLine;
         void Soldier(Rect r,Group g,int index)
         {
-            var p = g.People[index];
+            ref readonly var p = ref g.People[index];
             var frame = new Rect(r.x+8,r.y+8,100,100);
             Paint(frame,slate);
             Portrait(Bust(g.Role),frame.x,frame.y,100);
@@ -559,7 +607,14 @@ namespace Siltline
             Text(Upper(p.Name),left+60,r.y+22,20,white,Type.Heavy,spacing:.6f,max:176);
             Text(g.Call,left+250,r.y+23,14,quiet,max:94);
             Text(g.Stats.Name,left+352,r.y+23,14,quiet,max:120);
-            Text(Status(p)+"  /  "+p.Temper+"  /  "+p.Condition+"  /  Ammo "+p.Ammo,left,r.y+46,15,StatusTint(p),max:r.xMax-left-16);
+            var detail=(Status(p),p.Temper,p.Condition,p.Ammo);
+            if (detailKey!=detail)
+            {
+                detailKey=detail;
+                detailLine=$"{detailKey.status}  /  {p.Temper}  /  {p.Condition}  /  Ammo {p.Ammo}";
+            }
+            Text(detailLine,left,r.y+46,15,StatusTint(p),max:r.xMax-left-130);
+            Code(ReportLabel(p.At),r.xMax-16,r.y+46,quiet,10,Align.Right);
             // Rank ladder and experience toward the next grade.
             int grade = p.Experience>=60 ? 3 : p.Experience>=30 ? 2 : p.Experience>=12 ? 1 : 0;
             for (int i=0;i<4;i++)
@@ -579,7 +634,15 @@ namespace Siltline
             Code("STRAIN",left+196,r.y+101,quiet,10);
             Block(left+246,r.y+99,100,4,Fade(steel,1.4f));
             Block(left+246,r.y+99,100*Mathf.Clamp01(p.Strain),4,p.Strain>.6f?accent:amber);
-            Code($"SEEN {(p.SawAt<0?"--":Clock(p.SawAt))}    HEARD {(p.HeardAt<0?"--":Clock(p.HeardAt))}    F  BACK",left,r.yMax-14,quiet,10);
+            var senses=(p.SawAt/20,p.HeardAt/20);
+            if (p.SawAt<0) senses.Item1=-1;
+            if (p.HeardAt<0) senses.Item2=-1;
+            if (sensesLine==null || sensesKey!=senses)
+            {
+                sensesKey=senses;
+                sensesLine=$"SEEN {(p.SawAt<0?"--":Clock(p.SawAt))}    HEARD {(p.HeardAt<0?"--":Clock(p.HeardAt))}    F  BACK";
+            }
+            Code(sensesLine,left,r.yMax-14,quiet,10);
         }
 
         void Several(Rect r)

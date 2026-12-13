@@ -111,7 +111,63 @@ namespace Siltline
         int now, retryConstruction, failedBuilds;
         readonly int[] purchaseAfter=new int[Profile.Roster.Length];
         readonly Dictionary<int,int> avoidBuildings=new();
-        readonly Dictionary<string,int> failedObjectives=new();
+        // Site indices are stable. Positive keys are reported bases, negative
+        // keys our own sites (both one-based); zero is a public map visit.
+        readonly List<(int key,int retry)> failures=new(12);
+        readonly HashSet<int> lastCommitment=new();
+        int objectiveKey, nextVisit, progressAt;
+        float bestDistance;
+
+        bool Cooling(int key)
+        {
+            foreach (var failure in failures)
+                if (failure.key==key && now<failure.retry) return true;
+            return false;
+        }
+
+        void Finish(bool failed)
+        {
+            if (failed && objectiveKey!=0)
+            {
+                failures.RemoveAll(f=>f.key==objectiveKey || f.retry<=now);
+                if (failures.Count==12) failures.RemoveAt(0);
+                failures.Add((objectiveKey,now+1800));
+            }
+            assault.Clear();
+            axis.Clear();
+            sent.Clear();
+            launched=attacking=-1;
+            regroupUntil=now+(failed?900:200);
+        }
+
+        bool Choose(CommandPost reports)
+        {
+            float best=float.PositiveInfinity;
+            objectiveKey=0;
+            bool known=reports.KnownBases.Count>0;
+            void Consider(int key,Vector2 point,float priority)
+            {
+                if (Cooling(key)) return;
+                float score=priority+Vector2.Distance(home,point)+Danger(point)*12;
+                if (score>best || score==best && key>=objectiveKey) return;
+                best=score;
+                objectiveKey=key;
+                objective=point;
+            }
+            for (int i=0;i<own.Sites.Count;++i)
+            {
+                var site=own.Sites[i];
+                if (!site.Lost || site.Host!=null && site.Host.Collapsed) continue;
+                known=true;
+                Consider(-1-i,site.Position,site.Type==Works.ForwardBase?-500:0);
+            }
+            foreach (var pair in reports.KnownBases) Consider(pair.Key+1,pair.Value,0);
+            if (objectiveKey!=0) return true;
+            if (known) return false;
+            objective=patrol[nextVisit];
+            nextVisit=(nextVisit+1)%patrol.Count;
+            return true;
+        }
         public void PurchaseResult(Role role,string error,int tick)
         {
             if (error!=null) purchaseAfter[(int)role]=tick+300;
@@ -371,6 +427,7 @@ namespace Siltline
             foreach (var site in own.Sites)
             {
                 if (site.Lost || site.Capture>0) continue;
+                if (g.Dead>0 && site.Type==Works.ForwardBase) { chosen=site; break; }
                 bool clinic=site.Type==Works.Clinic;
                 if (site.Type!=Works.ForwardBase && !clinic || stock && (clinic || site.Ammo==0)) continue;
                 float score=(site.Position-g.Position).sqrMagnitude*(clinic?.6f:1);
@@ -457,9 +514,8 @@ namespace Siltline
 
         void Army(CommandPost reports, int tick)
         {
-            // The freshest sighting near any of its FOBs, and the company's nearest
-            // reported presence anywhere.
-            Sighting? threat = null, front = null;
+            // A contact may demand attention but doesn't replace a base objective.
+            Sighting? threat = null;
             foreach (var c in reports.Contacts.Values)
             {
                 if (tick-c.At > 600 || Profile.Roster[(int)c.Shape].Travel == Travel.Air) continue;
@@ -467,19 +523,13 @@ namespace Siltline
                 {
                     float reach = site.Type == Works.ForwardBase ? 70 : 40;
                     if (!site.Lost && (c.Position-site.Position).sqrMagnitude < reach*reach &&
-                        tick-c.At < 300 && (!threat.HasValue || c.At > threat.Value.At)) threat = c;
+                        tick-c.At < 300 && (!threat.HasValue || c.At > threat.Value.At ||
+                        c.At==threat.Value.At && c.Key<threat.Value.Key)) threat = c;
                 }
-                if (!front.HasValue || (c.Position-home).sqrMagnitude < (front.Value.Position-home).sqrMagnitude) front = c;
             }
-            if (front.HasValue && Recent(reports,front.Value.Position,tick)<3) front=null;
-            Vector2? target = null;
-            float best = float.MaxValue;
-            foreach (var site in reports.KnownBases.Values)
-            {
-                failedObjectives.TryGetValue(Skirmish.Grid(site),out int untilRetry);
-                float d = (site-home).sqrMagnitude + (untilRetry>tick?65000:0)+Danger(site)*3600;
-                if (d < best) { best = d; target = site; }
-            }
+            if (launched>=0 && (objectiveKey>0 && !reports.KnownBases.ContainsKey(objectiveKey-1) ||
+                objectiveKey<0 && !own.Sites[-objectiveKey-1].Lost ||
+                objectiveKey==0 && reports.KnownBases.Count>0)) Finish(false);
 
             available.Clear();
             scouts.Clear();
@@ -488,7 +538,7 @@ namespace Siltline
             Group defender = null, holder = null;
             foreach (var g in reports.Units)
             {
-                if (g.Party>=0 || !g.Ready || g.Safe || g.Busy)
+                if (g.Party>=0 || !g.Ready || g.Safe || g.Busy || g.ReportedAt<0 || tick-g.ReportedAt>=CommandPost.Expiry)
                 {
                     assault.Remove(g.Id);
                     continue;
@@ -499,20 +549,20 @@ namespace Siltline
                 {
                     Group need=null;
                     foreach (var unit in reports.Units)
-                        if (unit.Ready && StockLow(unit) && (need==null ||
+                        if (unit.Ready && unit.ReportedAt>=0 && tick-unit.ReportedAt<240 && StockLow(unit) && (need==null ||
                             (unit.Position-g.Position).sqrMagnitude<(need.Position-g.Position).sqrMagnitude)) need=unit;
                     if (g.People[0].Reserve<30) Task(g,new Direction(g.Id,own.Depot.Position+ahead*11,"Collect stores"),tick,200);
                     else if (need!=null) Task(g,new Direction(g.Id,need.Position,"Resupply "+need.Call),tick,200);
                     continue;
                 }
                 bool low=StockLow(g);
-                if (g.Stats.Human && (g.Wounded*2 >= g.People.Length || low))
+                if (g.Stats.Human && ((g.Wounded+g.Dead)*2 >= g.People.Length || low))
                 {
                     assault.Remove(g.Id);
                     var at=RecoveryPoint(g,low);
-                    if (!recovering.ContainsKey(g.Id)) lastTask.Remove(g.Id);
+                    bool returning=recovering.ContainsKey(g.Id);
                     recovering[g.Id]=tick+300;
-                    Task(g,new Direction(g.Id,at,"Recover and resupply"),tick,300);
+                    Task(g,new Direction(g.Id,at,"Recover and resupply"),tick,returning?300:100);
                     continue;
                 }
                 if (recovering.TryGetValue(g.Id,out int until))
@@ -554,10 +604,11 @@ namespace Siltline
             }
 
             // A building of its own being overrun counts as a threat even unseen.
-            Site pressed = null, lost = null;
+            Site pressed = null;
+            bool lost=false;
             foreach (var site in own.Sites)
             {
-                if (site.Lost) { if (lost == null || (site.Position-home).sqrMagnitude < (lost.Position-home).sqrMagnitude) lost = site; }
+                if (site.Lost) lost=true;
                 else if (site.Capture > 0 && (pressed == null || site.Type == Works.ForwardBase)) pressed = site;
             }
             Vector2? danger = threat.HasValue ? threat.Value.Position : pressed?.Position;
@@ -593,11 +644,28 @@ namespace Siltline
                 }
                 if (pressed!=null && assault.Count==0)
                 {
+                    if (launched>=0) Finish(false);
                     foreach (var g in armour) Task(g,new Direction(g.Id,at,"Support the defence"),tick,200);
                     return;
                 }
             }
 
+            if (launched>=0 && assault.Count==0) Finish(true);
+            float minutes = tick*Skirmish.Step/60;
+            bool canStart=assault.Count==0 && tick>=regroupUntil;
+            if (canStart && holder!=null && !danger.HasValue && (minutes>10 || lost))
+            {
+                if (minutes>12 && available.Count==0 && defender!=null && reports.KnownBases.Count>0)
+                {
+                    available.Add(defender);
+                    defender=null;
+                }
+                if (available.Count==1)
+                {
+                    available.Add(holder);
+                    holder=null;
+                }
+            }
             if (defender != null) Defend(defender,tick,reports);
             if (holder != null)
             {
@@ -608,33 +676,36 @@ namespace Siltline
             }
             foreach (var g in scouts) Scout(g,tick);
 
-            // Attack once enough groups stand ready and the last attack has had
-            // time to regroup: a building of its own the company took first,
-            // else the nearest place the company was last seen, or its nearest FOB.
-            int ready = 0;
-            foreach (var g in available) if (!assault.Contains(g.Id)) ++ready;
-            float minutes = tick*Skirmish.Step/60;
-            if (assault.Count == 0 && tick >= regroupUntil && (ready >= 3 || (ready >= 2 && (minutes > 7 || lost != null))))
+            if (canStart &&
+                (available.Count>=3 || available.Count>=2 && (minutes>7 || lost)) && Choose(reports))
             {
-                objective = lost != null ? lost.Position :
-                    front.HasValue && (front.Value.Position-home).sqrMagnitude < best ? front.Value.Position :
-                    target ?? (posts.Length > 1 ? posts[1] : home+ahead*100);
                 Plan(objective);
                 axis.Clear();
                 sent.Clear();
                 strength = 0;
                 int n = 0;
-                int committed=0;
+                // Prefer rested groups, then reported strength. Stable IDs break
+                // ties even when the report collection arrives in a different order.
+                available.Sort((a,b)=>
+                {
+                    int recent=lastCommitment.Contains(a.Id).CompareTo(lastCommitment.Contains(b.Id));
+                    if (recent!=0) return recent;
+                    int score=Strength(b).CompareTo(Strength(a));
+                    return score!=0?score:a.Id.CompareTo(b.Id);
+                });
+                lastCommitment.Clear();
                 foreach (var g in available)
                 {
-                    if (++committed>4) break;
+                    if (assault.Count==4) break;
                     assault.Add(g.Id);
+                    lastCommitment.Add(g.Id);
                     strength += Strength(g);
                     var stage = approaches[n++%approaches.Count];
                     axis[g.Id] = stage;
                     Task(g,new Direction(g.Id,stage,"Form up"),tick,0);
                 }
-                launched = tick;
+                launched = progressAt = tick;
+                bestDistance=float.PositiveInfinity;
                 attacking = -1;
                 ++Attacks;
                 Escort(reports,tick);
@@ -646,33 +717,42 @@ namespace Siltline
                 return;
             }
             int left = 0, near = 0;
+            float distance=0;
             foreach (var g in reports.Units)
             {
                 if (!assault.Contains(g.Id)) continue;
                 left += Strength(g);
-                if (axis.TryGetValue(g.Id,out var stage) && (g.Position-stage).sqrMagnitude < 22*22) ++near;
+                var stage=axis[g.Id];
+                if ((g.Position-stage).sqrMagnitude < 22*22) ++near;
+                distance+=Vector2.Distance(g.Position,attacking<0?stage:objective);
             }
-            // Losing: break off together, regroup and come again later, by
-            // another way if this one was a kill zone.
-            if (left*10 < strength*6 || tick-launched>4200)
+            distance/=assault.Count;
+            if (distance<bestDistance-5)
             {
-                failedObjectives[Skirmish.Grid(objective)]=tick+3600;
+                bestDistance=distance;
+                progressAt=tick;
+            }
+            if (objectiveKey==0 && attacking>=0 && distance<15) { Finish(false); return; }
+            if (left*10 < strength*6 || tick-progressAt>=1400 || tick-launched>5400)
+            {
                 foreach (var g in reports.Units)
                     if (assault.Contains(g.Id)) Task(g,new Direction(g.Id,home+ahead*30,"Fall back"),tick,0);
-                assault.Clear();
-                regroupUntil = tick+900;
+                Finish(true);
                 return;
             }
-            bool go = attacking >= 0 || near*3 >= assault.Count*2 || (near>0 && tick-launched > 1800);
+            bool go = attacking >= 0 || near*3 >= assault.Count*2 || (near>0 && tick-launched > 1200);
             if (!go) { Escort(reports,tick); return; }
             if (attacking < 0 || tick-attacking > 600)
             {
-                // Follow the company to where it was last seen near the objective.
-                if (tick-launched>1800 && lost==null && target.HasValue) objective=target.Value;
+                if (attacking<0)
+                {
+                    progressAt=tick;
+                    bestDistance=float.PositiveInfinity;
+                }
                 attacking = tick;
                 foreach (var g in reports.Units)
                 {
-                    if (!assault.Contains(g.Id) || !g.Ready) continue;
+                    if (!assault.Contains(g.Id) || g.Pending) continue;
                     // Each comes in from its own approach, so the company is hit
                     // from more than one side at once.
                     var from = axis.TryGetValue(g.Id,out var stage) ? stage : home;
@@ -719,7 +799,8 @@ namespace Siltline
             if ((g.Position-at).sqrMagnitude < 15*15 || (lastTask.TryGetValue(g.Id,out int last) && tick-last > 1600))
             {
                 at = patrol[++leg%patrol.Count];
-                lastTask.Remove(g.Id);
+                Task(g,new Direction(g.Id,at,"Scout"),tick,100);
+                return;
             }
             Task(g,new Direction(g.Id,at,"Scout"),tick,600);
         }
@@ -754,7 +835,7 @@ namespace Siltline
 
         void Task(Group g, Direction d, int tick, int patience)
         {
-            if (lastTask.TryGetValue(g.Id,out int last) && tick-last < patience) return;
+            if (g.Pending || lastTask.TryGetValue(g.Id,out int last) && tick-last < Mathf.Max(100,patience)) return;
             if (d.Building>=0)
             {
                 if (g.Garrison==d.Building || g.EnRoute && g.Target==d.Building) return;
@@ -774,7 +855,7 @@ namespace Siltline
             float nearest = 46*46;
             foreach (var b in buildings)
             {
-                if (b.Collapsed || !Structure.Enterable(b.Model) || (claimed.Contains(b.Id) && g.Garrison != b.Id)) continue;
+                if (b.BuiltBy==-own.Side || b.Collapsed || !Structure.Enterable(b.Model) || (claimed.Contains(b.Id) && g.Garrison != b.Id)) continue;
                 float d = (b.Center-post).sqrMagnitude;
                 if (d >= nearest || Hostile(b,reports,tick) || Blocked(g,b,tick)) continue;
                 nearest = d;

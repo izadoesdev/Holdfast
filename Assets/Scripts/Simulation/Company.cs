@@ -159,6 +159,7 @@ namespace Siltline
     // They deliberately contain no references to a physical actor or detachment.
     public readonly struct PersonReport
     {
+        public readonly int Key;
         public readonly string Name;
         public readonly Vector2 Position, Facing;
         public readonly Condition Condition;
@@ -178,6 +179,7 @@ namespace Siltline
 
         internal PersonReport(Person p, int tick)
         {
+            Key = p.Key;
             At = tick;
             Name = p.Name;
             Position = p.Position;
@@ -237,7 +239,23 @@ namespace Siltline
         public int OrderedAt { get; internal set; }
         public int Radio { get; internal set; }
         public int Wounded { get; internal set; }
+        // Dead counts current vacancies. Fallen retains each identity across musters.
         public int Dead { get; internal set; }
+        readonly List<PersonReport> fallen = new();
+        public IReadOnlyList<PersonReport> Fallen => fallen;
+
+        internal bool RecordDeath(PersonReport report)
+        {
+            for (int i=fallen.Count-1;i>=0;--i)
+                if (fallen[i].Key==report.Key)
+                {
+                    if (report.Recovered && !fallen[i].Recovered) fallen[i]=report;
+                    return false;
+                }
+            fallen.Add(report);
+            return true;
+        }
+
         public int LostAt { get; internal set; }=-1;
         public bool Archived(int tick) => LostAt>=0 && tick-LostAt>=200;
         public int Present { get; internal set; }

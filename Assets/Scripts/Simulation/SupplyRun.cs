@@ -47,9 +47,9 @@ namespace Siltline
         }
 
         readonly List<Vector2> bypass=new();
-        internal void PassVehicle(Routes roads,Vector2 at,Vector2 facing)
+        internal void PassVehicle(Routes roads,Vector2 at,Vector2 facing,bool pedestrian=false)
         {
-            if (!roads.Around(Position,route[route.Count-1],at,facing,Travel.Wheel,bypass)) return;
+            if (!roads.Around(Position,route[route.Count-1],at,facing,Travel.Wheel,bypass,pedestrian)) return;
             route.Clear();
             route.AddRange(bypass);
             cursor=0;
@@ -95,7 +95,8 @@ namespace Siltline
         public int Tick(Battlefield map)
         {
             Previous = Position;
-            if (State == Freight.Blocked && revision == map.Routes.Revision) return 0;
+            int roadRevision=map.Routes.RevisionOf(Travel.Wheel);
+            if (State == Freight.Blocked && revision == roadRevision) return 0;
             if (wait > 0)
             {
                 wait -= Skirmish.Step;
@@ -108,11 +109,11 @@ namespace Siltline
                     return Shipment;
                 }
             }
-            if (revision != map.Routes.Revision && revision >= 0 && State != Freight.Blocked && StillOpen(map.Routes))
-                revision = map.Routes.Revision;
-            if (revision != map.Routes.Revision)
+            if (revision != roadRevision && revision >= 0 && State != Freight.Blocked && StillOpen(map.Routes))
+                revision = roadRevision;
+            if (revision != roadRevision)
             {
-                revision = map.Routes.Revision;
+                revision = roadRevision;
                 cursor = 0;
                 if (!Plan(map.Routes))
                 {

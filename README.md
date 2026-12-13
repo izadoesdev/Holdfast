@@ -16,8 +16,13 @@ scene runs. All imported assets are included; Blender is not needed to play.
 **Start with one FOB, one four-person crew and two diggers.** The battle is live
 from the first second; there is no start button. You have 100 supplies and no
 unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
-Each adds 90 supplies, 12 people and up to 360 ammo. Trucks operate automatically, but deliveries
-never spend your resources or dispatch troops.
+Each adds 90 supplies, 12 people and up to 360 ammo. Deliveries never dispatch troops.
+
+**Replacements.** An idle, depleted foot unit can take on a new recruit after
+10 quiet seconds together at an active FOB. A satellite needs a working supply
+link. The fallen member must have been recovered and reported first. Each arrival
+uses one person and that role's per-member supply cost, rounded up. The recruit
+starts at zero experience; the fallen member stays in the unit's history.
 
 **The resident force plays by the same rules.** It has its own FOB, crew, diggers
 and trucks from the east edge of the map, and builds through the same placements
@@ -234,11 +239,10 @@ boarding, linked missions and a synchronized replay remain future work.
 
 ## Camera and performance
 
-The camera moves only when you move it or ask it to (focus, overview, minimap).
-Those requests glide; any pan, drag or rotation takes over at once. Its pivot follows
-the ground, and every height change slides the look-at point along the line of sight,
-so the picture never drifts or jolts over banks and bridges. Frames are presented on
-the display's refresh (120 Hz on ProMotion) instead of a 60 fps timer.
+Pan, drag or rotate to take over from a camera glide. Zoom and drag use the
+terrain point beneath the pointer. Switching windows cancels camera input;
+press held keys again after returning. The player log separates focus gaps
+from active frames and records slow frames while steering.
 
 `-siltline-bench` runs a scripted mid-game battle through four camera passes.
 The separate simulation benchmark times 1,200 mid-game and 2,400 crowded ticks.
