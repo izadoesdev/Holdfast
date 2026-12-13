@@ -40,7 +40,46 @@ namespace Siltline
             yield return null;
             var field=FindAnyObjectByType<FieldGame>();
             while (field.Menu==Panel.Loading) yield return null;
-            if (Flag("-check-menus"))
+            IEnumerator Snow(Camera lens,RenderTexture target)
+            {
+                var original=field.Game.Map.Layout;
+                int count=field.Game.Structures.Count;
+                field.Act(Action.Setup);
+                field.Act(Action.District,1);
+                yield return null;
+                Save(lens,target,"FrostmillSetup");
+                field.Act(Action.Deploy);
+                while (field.Menu==Panel.Loading) yield return null;
+                var district=field.Game.Map;
+                Require(district.Layout.Winter && field.Game.Structures.Count==count+13 &&
+                    district.OnRoad(new Vector2(155,148)) && Shader.GetGlobalFloat("_Frostmill")==1
+                    ? null : "Frostmill failed to deploy");
+                foreach (var house in district.Structures.Skip(count))
+                    Require(district.Routes.Reachable(district.Yard,house.Door,Travel.Foot)
+                        ? null : "Unreachable Frostmill door: "+house.Name);
+                Require(district.Routes.Reachable(new Vector2(155,148),new Vector2(128,162),Travel.Wheel)
+                    ? null : "Freight yard disconnected from High Street");
+                field.Rig.Center(new Vector2(156,154),true);
+                for (int i=0;i<60;i++) yield return null;
+                Save(lens,target,"Frostmill");
+                field.Rig.Inspect(new Vector2(151,148),false);
+                for (int i=0;i<75;i++) yield return null;
+                Save(lens,target,"FrostmillStreet");
+                field.Act(Action.Menu);
+                field.Act(Action.Leave);
+                field.Act(Action.Main);
+                while (field.Menu==Panel.Loading) yield return null;
+                field.Act(Action.Setup);
+                field.Act(Action.District,0);
+                field.Act(Action.Deploy);
+                while (field.Menu==Panel.Loading) yield return null;
+                Require(field.Game.Map.Layout==original && field.Game.Structures.Count==count &&
+                    Shader.GetGlobalFloat("_Frostmill")==0 ? null : "Winter leaked into Alder Reach");
+                Debug.Log("Headless check passed: snow");
+                Application.Quit();
+                yield break;
+            }
+            if (Flag("-check-menus") || Flag("-check-snow"))
             {
                 Require(field.Menu==Panel.Main && field.Game.Ticks==0 ? null : "Expected a frozen main menu");
                 field.Act(Action.Setup);
@@ -78,6 +117,11 @@ namespace Siltline
             hud.canvas.worldCamera=lens;
             hud.canvas.planeDistance=1;
             for (int i=0;i<25;i++) yield return null;
+            if (Flag("-check-snow"))
+            {
+                yield return Snow(lens,target);
+                yield break;
+            }
             if (Flag("-check-menus"))
             {
                 Save(lens,target,"MainMenu");

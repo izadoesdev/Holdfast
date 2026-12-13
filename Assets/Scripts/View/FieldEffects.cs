@@ -190,8 +190,15 @@ namespace Siltline
             bool clearing=map.Cleared.Count>0 && game.Ticks-map.Cleared[^1].tick<42;
             float wildlife=1-Mathf.InverseLerp(14,32,camera.orthographicSize);
             if (wildlife>0) BirdFlight(camera,time,wildlife);
-            if (camera.orthographicSize<20) Washing(camera,time);
-            if (camera.orthographicSize<14) Seeds(camera,time,right,up);
+            if (map.Layout.Winter)
+            {
+                if (wildlife>0) Snow(camera,time,right,up,wildlife);
+            }
+            else
+            {
+                if (camera.orthographicSize<20) Washing(camera,time);
+                if (camera.orthographicSize<14) Seeds(camera,time,right,up);
+            }
             if (clearing) Clearing(camera,tick,time,right,up);
             if (collapses.Count!=0) Rubble(camera,tick,right,up);
             if (fleet.Count!=0) Fleet(camera,time,right,up);
@@ -363,6 +370,30 @@ namespace Siltline
 
         // World-anchored cells keep floating seed heads still when the camera
         // pans on pause. Fade to zero before recycling at the upwind edge.
+        // Sample the same world-space flurry when panning back. The field
+        // clock freezes on pause; the existing smoke mesh batches the flakes.
+        void Snow(Camera camera,float time,Vector3 right,Vector3 up,float fade)
+        {
+            var view=camera.transform;
+            var center=view.position-view.forward*((view.position.y-7)/view.forward.y);
+            int left=Mathf.FloorToInt(center.x/3),bottom=Mathf.FloorToInt(center.z/3);
+            float size=.045f+.0017f*camera.orthographicSize;
+            for (int i=-15;i<=15;i++)
+            for (int j=-15;j<=15;j++)
+            {
+                float x=3*(i+left),z=3*(j+bottom);
+                float seed=Mathf.Repeat(Mathf.Sin(x*12.38f+z*57.17f)*753.3f,1);
+                float age=Mathf.Repeat(seed+time*(.12f+.06f*Mathf.Repeat(seed*13,1)),1);
+                float dx=age*5+Mathf.Sin(time*1.7f+seed*25);
+                float dz=age+3*Mathf.Repeat(seed*41,1);
+                var p=new Vector3(x+dx,14-12*age,z+dz);
+                float alpha=fade*Mathf.Clamp01((44-(p-center).magnitude)*.125f);
+                if (alpha<=0) continue;
+                alpha*=Mathf.Clamp01(Mathf.Min(age*10,(1-age)*8));
+                Puff(p,right*size,up*size*1.4f,new Color(.94f,.97f,1,alpha*.83f));
+            }
+        }
+
         void Seeds(Camera camera,float time,Vector3 right,Vector3 up)
         {
             var view=camera.transform;

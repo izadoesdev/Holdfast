@@ -40,6 +40,7 @@ Shader "Siltline/Amber ground"
             TEXTURE2D(_Canopy);
             SAMPLER(sampler_Canopy);
             float _FieldTime;
+            float _Frostmill;
             float4 _Vale;
 
             struct Varyings
@@ -47,7 +48,7 @@ Shader "Siltline/Amber ground"
                 float4 clip : SV_POSITION;
                 float3 world : TEXCOORD0;
                 half3 normal : TEXCOORD1;
-                half3 dirtFog : TEXCOORD2;
+                half4 dirtFog : TEXCOORD2;
                 half breeze : TEXCOORD3;
             };
 
@@ -62,7 +63,7 @@ Shader "Siltline/Amber ground"
                         +.2*sin(_FieldTime*3.1-dot(p,float2(.47,-.38)));
                 o.clip = TransformWorldToHClip(o.world);
                 o.normal = TransformObjectToWorldNormal(normal);
-                o.dirtFog = half3(mask.r, ComputeFogFactor(o.clip.z),mask.g);
+                o.dirtFog = half4(mask.r, ComputeFogFactor(o.clip.z),mask.gb);
                 return o;
             }
 
@@ -131,6 +132,21 @@ Shader "Siltline/Amber ground"
                     if (i.dirtFog.z>0)
                         proxy = lerp(proxy,SAMPLE_TEXTURE2D_LOD(_BaseMap,sampler_BaseMap,uv,2).rgb,i.dirtFog.z);
                     albedo = lerp(albedo,lerp(proxy,half3(.09,.059,.039),dug),distant);
+                }
+                if (_Frostmill>0)
+                {
+                    // Packed snow on streets, deeper drifts on unbroken land.
+                    // Keep the far canopy silhouettes and fresh cuts readable.
+                    half grain=SAMPLE_TEXTURE2D(_Shingle,sampler_Pasture,xy/3.7).g;
+                    half drift=SAMPLE_TEXTURE2D(_Loam,sampler_Pasture,xy/float2(23,12)).r;
+                    half lane=smoothstep(.16,.82,i.dirtFog.w+(grain-.24)*.55);
+                    half shelf=smoothstep(.015,.44,i.world.y+(drift-.24)*.45);
+                    half shade=saturate(dot(albedo,half3(.25,.6,.15))*3.8);
+                    half canopy=lerp(1,.32+.68*shade,distant);
+                    half3 snow=half3(.54,.65,.78)*(.68+.38*drift+.26*grain+.22*shade)*canopy;
+                    half3 slush=half3(.175,.181,.192)*(.56+1.56*grain+.44*drift);
+                    albedo=lerp(albedo,lerp(snow,slush,lane),shelf*(1-dug));
+                    wet*=lane;
                 }
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.world));
                 sun.color *= SampleMainLightCookie(i.world);
