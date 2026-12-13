@@ -12,17 +12,19 @@ namespace Siltline
         public static void Daylight(Light sun)
         {
             sun.type = LightType.Directional;
-            sun.transform.rotation = Quaternion.Euler(41, 116, 0);
+            sun.transform.rotation = Quaternion.Euler(36, 116, 0);
             sun.useColorTemperature = false;
-            sun.color = new Color(1,.936f,.832f);
-            sun.intensity = 2.85f;
+            sun.color = new Color(1,.924f,.81f);
+            // Compensate for the lower angle on flat ground while bringing
+            // out the sun-facing sides of buildings, vehicles and trees.
+            sun.intensity = 3.48f;
             sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = .88f;
+            sun.shadowStrength = .94f;
             RenderSettings.sun = sun;
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(.648f,.756f,.9f);
-            RenderSettings.ambientEquatorColor = new Color(.557f,.604f,.668f);
-            RenderSettings.ambientGroundColor = new Color(.486f,.465f,.412f);
+            RenderSettings.ambientSkyColor = new Color(.61f,.735f,.91f);
+            RenderSettings.ambientEquatorColor = new Color(.485f,.558f,.653f);
+            RenderSettings.ambientGroundColor = new Color(.441f,.408f,.354f);
             RenderSettings.reflectionIntensity = .21f;
         }
 

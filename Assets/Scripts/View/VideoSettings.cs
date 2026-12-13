@@ -31,6 +31,13 @@ namespace Siltline
             var profile=volume.profile;
             color=profile.Add<ColorAdjustments>();
             bloom=profile.Add<Bloom>();
+            // Shape the scene in URP's existing color LUT. Leave black at
+            // zero and keep the player's contrast and exposure independent.
+            var grade=profile.Add<LiftGammaGain>();
+            grade.gamma.Override(new Vector4(.99f,1,1.018f,-.075f));
+            grade.gain.Override(new Vector4(1.012f,1,.985f,.135f));
+            color.saturation.Override(7);
+            bloom.threshold.Override(1.12f);
             Apply(true);
         }
 
