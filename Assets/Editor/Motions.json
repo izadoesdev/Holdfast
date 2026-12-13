@@ -58,7 +58,76 @@
     {
       "name": "Vault",
       "start": 472,
-      "end": 496
+      "end": 496,
+      "once": true
+    },
+    {
+      "name": "Sprint",
+      "start": 499,
+      "end": 515
+    },
+    {
+      "name": "CrouchWalk",
+      "start": 518,
+      "end": 550
+    },
+    {
+      "name": "Prone",
+      "start": 553,
+      "end": 617
+    },
+    {
+      "name": "Crawl",
+      "start": 620,
+      "end": 668
+    },
+    {
+      "name": "Aim",
+      "start": 671,
+      "end": 707
+    },
+    {
+      "name": "KneelAim",
+      "start": 710,
+      "end": 746
+    },
+    {
+      "name": "ProneAim",
+      "start": 749,
+      "end": 785
+    },
+    {
+      "name": "Throw",
+      "start": 788,
+      "end": 820,
+      "once": true
+    },
+    {
+      "name": "Dive",
+      "start": 823,
+      "end": 848,
+      "once": true
+    },
+    {
+      "name": "Drag",
+      "start": 851,
+      "end": 889
+    },
+    {
+      "name": "Dig",
+      "start": 892,
+      "end": 940
+    },
+    {
+      "name": "Build",
+      "start": 943,
+      "end": 974
+    },
+    {
+      "name": "Dead",
+      "start": 977,
+      "end": 1016,
+      "once": true
     }
   ]
 }
