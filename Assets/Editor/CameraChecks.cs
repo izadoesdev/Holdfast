@@ -24,6 +24,7 @@ namespace Siltline.Editor
                 lens.aspect = 1.6f;
                 FieldCamera Rig() => new FieldCamera(lens,map) { Inset = .2f };
                 Motion(Rig());
+                Response(Rig());
                 Commands(Rig());
                 Relief(Rig(),map);
                 Drag(Rig());
@@ -58,6 +59,33 @@ namespace Siltline.Editor
             RunFrames(rig,240,new CameraInput { Wheel = .04f });
             Require(before == (rig.Focus,rig.Bearing,rig.Span,rig.Lens.transform.position),
                 "idle drift or residual scroll");
+        }
+
+        static void Response(FieldCamera rig)
+        {
+            const float frame=1f/120;
+            rig.Center(Middle);
+            Vector2 Project() => rig.Lens.WorldToScreenPoint(Middle.World(0));
+            var origin=Project();
+            var right=new CameraInput { Pan=Vector2.right };
+            rig.Steer(frame,right);
+            var first=Project();
+            rig.Steer(frame,right);
+            var second=Project();
+            Require((first-origin).magnitude>6 && ((second-first)-(first-origin)).magnitude<.02f,
+                "pan didn't reach full speed on its first frame");
+            rig.Steer(frame,new CameraInput { Pan=Vector2.left });
+            Require((Project()-first).magnitude<.02f,"reverse input inherited velocity");
+            float span=rig.Span;
+            rig.Steer(frame,new CameraInput { Wheel=1,Pointer=new Vector2(450,270) });
+            Require(Mathf.Abs(rig.Span-span*Mathf.Exp(-.18f))<.001f,"wheel input left queued motion");
+            Still(rig);
+            rig.Overview();
+            RunFrames(rig,100);
+            rig.Center(Middle,true);
+            Require(rig.Focus==Middle && rig.Span==span,"minimap failed to center immediately");
+            Still(rig);
+            Debug.Log($"Camera 120 Hz: first frame {(first-origin).magnitude:F2}px; next {(second-first).magnitude:F2}px; no pan or zoom tail");
         }
 
         static void Motion(FieldCamera rig)

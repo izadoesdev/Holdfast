@@ -72,6 +72,7 @@ namespace Siltline
         AudioClip select, confirm, fail;
         float remainder, toastTime;
         bool draggingMap, frameMap, following, focusTransition, steering;
+        bool plainTab, switching, focusLost, suspended;
         int screenPixels;
         // A unit's counter or label pressed at the start of a drag; it is
         // chosen on release unless the drag became a box.
@@ -189,6 +190,7 @@ namespace Siltline
         void HaltInput()
         {
             ReleasePointer();
+            plainTab=false;
             lastClicked = null;
             Rig?.Halt();
         }
@@ -204,7 +206,20 @@ namespace Siltline
 
         void OnApplicationFocus(bool focused)
         {
+            focusLost=!focused;
+            ResetSessionInput();
+        }
+
+        void OnApplicationPause(bool paused)
+        {
+            suspended=paused;
+            ResetSessionInput();
+        }
+
+        void ResetSessionInput()
+        {
             focusTransition = true;
+            switching=false;
             following=false;
             HaltInput();
         }
@@ -289,8 +304,19 @@ namespace Siltline
         {
             if (Time.frameCount==120 || Time.frameCount==600)
                 Debug.Log($"Siltline rendering: frame {Time.frameCount}, focused={Application.isFocused}");
-            bool focused = Application.isFocused || Application.isBatchMode;
+            bool focused = !suspended && !focusLost && (Application.isFocused || Application.isBatchMode);
             bool acceptInput = focused && !focusTransition;
+            var keyboard=Keyboard.current;
+            bool systemChord=keyboard!=null && keyboard.tabKey.isPressed &&
+                (keyboard.leftMetaKey.isPressed || keyboard.rightMetaKey.isPressed ||
+                 keyboard.ctrlKey.isPressed || keyboard.altKey.isPressed);
+            if (systemChord && !switching)
+            {
+                HaltInput();
+                following=false;
+            }
+            switching=systemChord;
+            if (!acceptInput || switching || keyboard==null) plainTab=false;
             NoteFrame(!acceptInput);
             steering = false;
             int pixels=Screen.width*Screen.height;
@@ -321,7 +347,7 @@ namespace Siltline
             // While riding along with someone, the wheel zooms on them, not on the cursor.
             Rig.ZoomOnFocus = Following;
             bool wasModal = Modal;
-            if (acceptInput && !wasModal)
+            if (acceptInput && !wasModal && !switching)
             {
                 float cameraDt = Mathf.Min(dt, 1f/30);
                 Rig.Update(cameraDt, draggingMap || Dragging || (OverHud && !fieldLabel));
@@ -345,9 +371,10 @@ namespace Siltline
                 foreach (var job in Game.WorksInProgress)
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
-            if (acceptInput && Keyboard.current != null) KeyboardOrders(Keyboard.current);
+            if (acceptInput && !switching && keyboard!=null) KeyboardOrders(keyboard);
             // A keyboard transition invalidates the hit from the previous panel.
-            if (acceptInput && mouse != null && Modal == wasModal) MouseOrders(mouse, hit, fieldLabel);
+            if (acceptInput && !switching && mouse!=null && Modal==wasModal)
+                MouseOrders(mouse, hit, fieldLabel);
 
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
             else if (Mode == Tool.Build)
@@ -356,7 +383,7 @@ namespace Siltline
                     Game.CheckWork(Construction,BuildPoint,BuildPoint,First,BuildYaw);
             else Invalid = null;
 
-            bool stopped = Paused || Game.Winner!=0 || Modal;
+            bool stopped = !focused || Paused || Game.Winner!=0 || Modal;
             float elapsed = stopped ? 0 : dt * (Fast ? 4 : 1);
             Phase += elapsed;
             remainder += elapsed;
@@ -471,7 +498,15 @@ namespace Siltline
                 else SelectNumber(i);
             }
             if (k.spaceKey.wasPressedThisFrame) Act(Action.Pause);
-            if (k.tabKey.wasPressedThisFrame) Act(Action.All);
+            // Commit only on a matching unmodified release. A focus switch,
+            // modifier or menu between press and release cancels the gesture.
+            if (k.altKey.isPressed || k.shiftKey.isPressed) plainTab=false;
+            else if (k.tabKey.wasPressedThisFrame) plainTab=true;
+            if (k.tabKey.wasReleasedThisFrame)
+            {
+                if (plainTab) Act(Action.All);
+                plainTab=false;
+            }
             if (k.fKey.wasPressedThisFrame) Act(Action.Frame);
             if (k.xKey.wasPressedThisFrame) Act(Action.Halt);
             if (k.tKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Trench);
@@ -545,8 +580,6 @@ namespace Siltline
                 {
                     BeginNavigation();
                     draggingMap = true;
-                    // Keep one navigation mode throughout the gesture, even as
-                    // the overview glides through the wide-to-close threshold.
                     frameMap = Rig.Span > 180;
                 }
                 else if (OverHud && !unit) Act(hit.action, hit.value);
@@ -573,8 +606,7 @@ namespace Siltline
                 // Keep the gesture captured across base badges and unit labels.
                 if (!hud.OverChart(Pointer)) { ReleasePointer(); Rig.CancelNavigation(); return; }
                 steering = true;
-                if (frameMap) Rig.Frame(hud.ToMap(Pointer));
-                else Rig.Center(hud.ToMap(Pointer));
+                Rig.Center(hud.ToMap(Pointer),frameMap);
             }
             if (!mouse.leftButton.wasReleasedThisFrame) return;
             draggingMap = false;

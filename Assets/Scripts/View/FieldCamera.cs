@@ -44,7 +44,7 @@ namespace Siltline
 
         const float Opening = 39, Closest = 4.3f;
         readonly Battlefield map;
-        Vector2 goal, velocity, lastPointer;
+        Vector2 goal, lastPointer;
         Vector3 held;
         float spanGoal = Opening, bearingGoal = 27, pivot;
         Vector2? zoomAt;
@@ -65,9 +65,10 @@ namespace Siltline
         }
 
         // Immediate: dragging the minimap, following a target, scripted checks.
-        public void Center(Vector2 at)
+        public void Center(Vector2 at,bool fieldZoom=false)
         {
             StopMotion();
+            if (fieldZoom) Span=spanGoal=Opening;
             Focus = goal = Bound(at);
             pivot = GroundHeight(Focus);
             Apply();
@@ -76,7 +77,6 @@ namespace Siltline
         // Smoothly keep a moving target in view until the player steers away.
         public void Follow(Vector2 at)
         {
-            velocity = Vector2.zero;
             zoomAt = null;
             goal = Bound(at);
             gliding = true;
@@ -191,7 +191,11 @@ namespace Siltline
         public void Halt()
         {
             CancelNavigation();
-            armed.Clear();
+            var keyboard=Keyboard.current;
+            heldAtHalt.Clear();
+            if (keyboard!=null)
+                foreach (var key in navigationKeys)
+                    if (keyboard[key].isPressed) heldAtHalt.Add(key);
             suppressScroll = true;
         }
 
@@ -205,7 +209,6 @@ namespace Siltline
 
         void StopMotion()
         {
-            velocity = Vector2.zero;
             Grabbing = false;
             goal = Focus;
             gliding = turning = false;
@@ -214,15 +217,18 @@ namespace Siltline
             zoomAt = null;
         }
 
-        readonly System.Collections.Generic.HashSet<Key> armed = new System.Collections.Generic.HashSet<Key>();
+        static readonly Key[] navigationKeys = {Key.W,Key.A,Key.S,Key.D,Key.UpArrow,Key.DownArrow,
+            Key.LeftArrow,Key.RightArrow,Key.Q,Key.E,Key.Equals,Key.Minus,Key.NumpadPlus,
+            Key.NumpadMinus,Key.LeftShift,Key.RightShift};
+        readonly System.Collections.Generic.HashSet<Key> heldAtHalt = new();
 
-        // A key counts as held only after a press this game has seen.
+        // Read the live level, not a remembered key-down. Only quarantine
+        // buttons actually held across a modal or focus change.
         int Held(Keyboard key, Key name)
         {
             var control = key[name];
-            if (!control.isPressed) armed.Remove(name);
-            else if (control.wasPressedThisFrame) armed.Add(name);
-            return control.isPressed && armed.Contains(name) ? 1 : 0;
+            if (!control.isPressed || control.wasPressedThisFrame) heldAtHalt.Remove(name);
+            return control.isPressed && !heldAtHalt.Contains(name) ? 1 : 0;
         }
 
         public void Update(float dt, bool overUI)
@@ -235,7 +241,11 @@ namespace Siltline
                 // Every key is read every frame, so none misses its press.
                 int right = Held(key,Key.D) | Held(key,Key.RightArrow), left = Held(key,Key.A) | Held(key,Key.LeftArrow);
                 int up = Held(key,Key.W) | Held(key,Key.UpArrow), down = Held(key,Key.S) | Held(key,Key.DownArrow);
-                if (SpinLocked) { armed.Remove(Key.E); armed.Remove(Key.Q); }
+                if (SpinLocked)
+                {
+                    if (key.eKey.isPressed) heldAtHalt.Add(Key.E); else heldAtHalt.Remove(Key.E);
+                    if (key.qKey.isPressed) heldAtHalt.Add(Key.Q); else heldAtHalt.Remove(Key.Q);
+                }
                 else input.Spin = Held(key,Key.E)-Held(key,Key.Q);
                 int closer = Held(key,Key.Equals) | Held(key,Key.NumpadPlus);
                 int farther = Held(key,Key.Minus) | Held(key,Key.NumpadMinus);
@@ -243,7 +253,7 @@ namespace Siltline
                 input.KeyZoom = closer-farther;
                 input.Fast = (Held(key,Key.LeftShift) | Held(key,Key.RightShift)) != 0;
             }
-            else armed.Clear();
+            else heldAtHalt.Clear();
             if (mouse != null)
             {
                 // FieldGame gates focus transitions. A trackpad gesture can
@@ -251,12 +261,18 @@ namespace Siltline
                 float wheel = mouse.scroll.ReadValue().y;
                 if (wheel == 0) suppressScroll = false;
                 else if (overUI) suppressScroll = true;
-                else if (!suppressScroll || Mathf.Abs(wheel) >= 1) input.Wheel = wheel;
+                else if (!suppressScroll || Mathf.Abs(wheel) >= 1)
+                {
+                    suppressScroll=false;
+                    input.Wheel=wheel;
+                }
                 if (!Grabbing)
                     optionDrag = !mouse.middleButton.wasPressedThisFrame && key != null && key.altKey.isPressed;
                 var button = optionDrag ? mouse.leftButton : mouse.middleButton;
                 input.Grab = button.isPressed && (!optionDrag || key!=null && key.altKey.isPressed) &&
                     (Grabbing || (!overUI && button.wasPressedThisFrame));
+                // A stuck mouse button cannot block keyboard takeover.
+                if (input.Pan!=Vector2.zero || input.Spin!=0) input.Grab=false;
             }
             Steer(dt,input);
         }
@@ -302,11 +318,13 @@ namespace Siltline
             else if (input.Spin != 0)
                 Bearing = bearingGoal = Mathf.Repeat(Bearing+input.Spin*76*dt,360);
 
-            if (zoom) spanGoal *= Mathf.Exp(-.18f*input.Wheel-1.66f*input.KeyZoom*dt);
+            if (zoom) spanGoal = Span*Mathf.Exp(-.18f*input.Wheel-2.4f*input.KeyZoom*dt);
             if (zoom || turning || input.Spin != 0 || Span != spanGoal)
                 spanGoal = Mathf.Clamp(spanGoal,Closest,Farthest(bearingGoal));
             bool resizing = Span != spanGoal;
-            Span = Mathf.Lerp(Span,spanGoal,1-Mathf.Exp(-(gliding?16:28)*dt));
+            // Manual input is applied entirely this frame. Only deliberate
+            // camera commands interpolate across frames.
+            Span = zoom || !gliding ? spanGoal : Mathf.Lerp(Span,spanGoal,1-Mathf.Exp(-25*dt));
             if (Mathf.Abs(spanGoal-Span) <= .002f) Span = spanGoal;
 
             if (gliding)
@@ -314,7 +332,7 @@ namespace Siltline
                 // Interpolate both coordinates toward one fixed destination.
                 // Sampling relief at each intermediate point fed height changes
                 // back into the path, even after a command had almost settled.
-                float t = 1-Mathf.Exp(-10*dt), height = GroundHeight(goal);
+                float t = 1-Mathf.Exp(-23*dt), height = GroundHeight(goal);
                 Focus = Vector2.Lerp(Focus,goal,t);
                 pivot = Mathf.Lerp(pivot,height,t);
                 if ((Focus-goal).sqrMagnitude < 1e-6f && Mathf.Abs(height-pivot) < .001f)
@@ -326,7 +344,6 @@ namespace Siltline
             }
             else if (input.Pan != Vector2.zero)
                 Pan(dt,input);
-            else velocity = Vector2.zero;
 
             bool dragging = input.Grab && Grabbing && input.Pointer != lastPointer;
             if (dragging || (resizing && (input.Grab || zoomAt.HasValue)))
@@ -348,18 +365,11 @@ namespace Siltline
         void Pan(float dt, CameraInput input)
         {
             var heading = Vector2.ClampMagnitude(Right*input.Pan.x+North*input.Pan.y,1);
-            var target = heading*((Span*.95f+5)*(input.Fast ? 1.74f : 1));
-            if (Vector2.Dot(target,velocity) <= 0) velocity = Vector2.zero;
-            // Integrate the exponential ramp, not its end-of-frame sample.
-            var change = (target-velocity)*(1-Mathf.Exp(-21*dt));
-            velocity += change;
-            var moved = Focus+target*dt-change/21;
+            var moved = Focus+heading*((Span*1.12f+5)*(input.Fast ? 1.74f : 1)*dt);
             float next = Mathf.Lerp(pivot,GroundHeight(moved),1-Mathf.Exp(-3*dt));
             // Compensate lift along the line of sight only while moving.
             var desired = moved-North*((next-pivot)/Mathf.Tan(Pitch(Span)*Mathf.Deg2Rad));
             Focus = Bound(desired);
-            if (Focus.x != desired.x) velocity.x = 0;
-            if (Focus.y != desired.y) velocity.y = 0;
             pivot = next;
         }
     }
