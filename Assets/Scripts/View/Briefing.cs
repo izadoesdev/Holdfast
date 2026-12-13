@@ -40,14 +40,8 @@ namespace Siltline
             bool win=Game.Winner>0;
             var r=new Rect(w/2-468,h/2-258,936,516);
             PanelPlate(r,ink);
-            var time=Clock(Game.Ticks);
-            if (afterTime!=time)
-            {
-                afterTime=time;
-                afterTitle="AFTER ACTION  /  "+time;
-            }
-            Code(afterTitle,r.x+35,r.y+37,quiet);
-            Text(win?"FOB Thorn has fallen":"Every FOB is lost",r.x+32,r.y+87,39,win?paper:accent,Type.Heavy);
+            Code(Join("AFTER ACTION  /  ",Clock(Game.Ticks)),r.x+35,r.y+37,quiet);
+            Text(win?"All enemy FOBs taken":"Every FOB is lost",r.x+32,r.y+87,39,win?paper:accent,Type.Heavy);
             for (int i=0; i<2; i++)
             {
                 int held=(i==0?Game.Company:Game.Rival).Bases;
@@ -79,7 +73,6 @@ namespace Siltline
             Button(new Rect(r.center.x-111,r.yMax-76,222,46),"New battle    [Enter]",Action.Confirm,true);
         }
 
-        string afterTime,afterTitle;
         static readonly string engineerHelp=$"Engineers: Alt/Option + right-click to fortify ({Structure.Price} supplies).";
         void Guide(Rect r)
         {
@@ -93,21 +86,21 @@ namespace Siltline
                 Dot(center,22,f.Side>0?unitBlue:accent);
                 Icon(10,center.x-7,center.y-7,14,ink);
             }
-            Text("Take FOB Thorn. Keep FOB Alder.",x+305,y+116,25,paper,Type.Heavy);
-            Text("An FOB falls when enemies stand in it for 20 s with nobody defending.",x+305,y+158,17,quiet);
-            Text("AIR/LOG: add convoy trucks to cut deliveries from 45s to 28s.",x+305,y+181,17,quiet,max:550);
-            Text("Buildings train in parallel. Click X or a waiting icon for a refund.",x+305,y+204,17,quiet);
+            Text("Take every enemy FOB. Keep at least one.",x+305,y+116,25,paper,Type.Heavy,max:550);
+            Text("Hold an undefended FOB with infantry for 20 seconds to take it.",x+305,y+158,17,quiet,max:550);
+            Text("AIR/LOG: add convoy trucks for faster deliveries. G sets or clears a rally point.",x+305,y+181,17,quiet,max:550);
+            Text("Right-click a recruit card to cancel its last order for a refund.",x+305,y+204,17,quiet,max:550);
             Text("Placing a building: Q/E turn 15 degrees, R turns 90, or drag to face.",x+305,y+227,17,ice,max:550);
-            Text("Click to select, again to locate. Right-click to move or hold a house.",x+305,y+249,17,quiet,max:550);
+            Text("Double-click a unit to select its kind. Right-click to move or hold a house.",x+305,y+249,17,quiet,max:550);
             Text(engineerHelp,x+305,y+271,17,ice,max:550);
             Text("Right-click a site to help. Shift-right-click queues help, even on houses.",x+305,y+293,17,quiet,max:550);
-            Text("C regroups selected squads. J finds the most distant member.",x+305,y+315,17,ice,max:550);
+            Text("C regroups mobile squads outside buildings. J finds the farthest member.",x+305,y+315,17,ice,max:550);
             Text("GROUND: the motor pool builds heavy tanks, IFVs and AFVs. Park IFVs to restock infantry. AFVs relay messages on the move.",x,y+331,13,ice,max:r.width-58);
             Block(x,y+340,r.width-58,1,steel);
             GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + drag","Draw a trench");
-            GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Select unit / all","Delete","Cancel planned work");
-            GuideRow(x,y+425,"M / L","Map / radio log","Z, then 1-8","Build keys","R / R twice","Infantry / ground");
-            GuideRow(x,y+454,"Space / X","Pause / hold","F2","Toggle HUD","Cmd-click","Move on Mac");
+            GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Unit / all available","Delete","Cancel planned work");
+            GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Inf / ground / air-log");
+            GuideRow(x,y+454,"Space / X","Pause / hold","1-9, 0","Pick a raised card","F1 / F2","Guide / toggle HUD");
             Button(new Rect(x,y+503,152,43),"Restart",Action.Restart);
             Button(new Rect(x+166,y+503,129,43),play.Muted?"Sound off":"Sound on",Action.Sound);
             Button(new Rect(r.xMax-214,y+503,184,43),"Resume",Action.Back,true);

@@ -41,8 +41,8 @@ namespace Siltline
         Texture2D sheet;
         Material printMaterial;
         float[][] widths;
-        readonly List<(Rect rect,Action action,int id)> hits = new List<(Rect,Action,int)>(96);
-        public readonly List<(Group unit,int index,Vector2 point)> Casualties = new List<(Group,int,Vector2)>();
+        readonly List<(Rect rect,Action action,int id)> hits = new(96);
+        public readonly List<(Group unit,int index,Vector2 point)> Casualties = new();
         public override Texture mainTexture => sheet;
         public float Scale { get; private set; } = 1;
         public float Inset { get; private set; }
@@ -53,8 +53,6 @@ namespace Siltline
         Vector2 mouse;
         Rect chart;
         string hint;
-        (string name,string progress) workHintKey;
-        string workHint;
         int fieldHits;
         bool pointerOnPanel;
         // Multiplies the alpha of everything drawn while it is below one, so a
@@ -287,19 +285,26 @@ namespace Siltline
             int n = Mathf.Clamp(Mathf.RoundToInt(share*100),0,100);
             return percents[n] ??= n+"% done";
         }
-        readonly Dictionary<(int,int),string> pairs = new Dictionary<(int,int),string>();
+        readonly Dictionary<(string,string,string,string),string> joined = new();
+        string Join(string a,string b,string c=null,string d=null)
+        {
+            var key=(a,b,c,d);
+            if (!joined.TryGetValue(key,out var text)) Store(joined,key,text=string.Concat(a,b,c,d));
+            return text;
+        }
+        readonly Dictionary<(int,int),string> pairs = new();
         string Pair(int a,int b)
         {
             if (!pairs.TryGetValue((a,b),out var text)) Store(pairs,(a,b),text = Number(a)+"/"+Number(b));
             return text;
         }
-        readonly Dictionary<string,string> capitals = new Dictionary<string,string>();
+        readonly Dictionary<string,string> capitals = new();
         string Upper(string text)
         {
             if (!capitals.TryGetValue(text,out var upper)) Store(capitals,text,upper = text.ToUpperInvariant());
             return upper;
         }
-        readonly Dictionary<(string,int),string> phrases = new Dictionary<(string,int),string>();
+        readonly Dictionary<(string,int),string> phrases = new();
         string Phrase(string format,int value)
         {
             if (!phrases.TryGetValue((format,value),out var text))
@@ -344,11 +349,12 @@ namespace Siltline
 
         void Populate()
         {
-            if (!play || play.Game == null) return;
             hits.Clear();
             fieldHits=0;
             Casualties.Clear();
+            chart=default;
             Inset = 0;
+            if (!play || play.Game == null) return;
             if (play.Minimal && !play.Modal) return;
             Vector2 resolution=rectTransform.rect.size;
             float nominal = Mathf.Min(resolution.x/1420f,resolution.y/828f);
@@ -384,14 +390,8 @@ namespace Siltline
             if (hint == null && play.HoveredWork != null && !play.OverHud)
             {
                 var work=play.HoveredWork;
-                var key=(work.Plan.Name,work.Progress>0?Percent(work.Progress):"planned");
-                if (workHintKey!=key)
-                {
-                    workHintKey=key;
-                    workHint=workHintKey.name+"  /  "+workHintKey.progress+
-                        "  /  Right-click with units to help  /  Delete cancels";
-                }
-                hint=workHint;
+                hint=Join(work.Label,"  /  ",work.Progress>0?Percent(work.Progress):"planned",
+                    "  /  Shift-right-click to queue help  /  Delete cancels");
             }
             if (hint != null) Tooltip(hint);
             else if (play.Mode != Tool.Select) Placement();

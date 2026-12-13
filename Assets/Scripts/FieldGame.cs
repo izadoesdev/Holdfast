@@ -338,7 +338,8 @@ namespace Siltline
                 following=false;
             }
             switching=systemChord;
-            if (!acceptInput || switching || keyboard==null) plainTab=false;
+            bool controls = acceptInput && !switching;
+            if (!controls || keyboard==null) plainTab=false;
             NoteFrame(!acceptInput);
             steering = false;
             int pixels=Screen.width*Screen.height;
@@ -369,7 +370,7 @@ namespace Siltline
             // While riding along with someone, the wheel zooms on them, not on the cursor.
             Rig.ZoomOnFocus = Following;
             bool wasModal = Modal;
-            if (acceptInput && !wasModal && !switching)
+            if (controls && !wasModal)
             {
                 float cameraDt = Mathf.Min(dt, 1f/30);
                 Rig.Update(cameraDt, draggingMap || Dragging || (OverHud && !fieldLabel));
@@ -378,12 +379,13 @@ namespace Siltline
                 if (Rig.Steered) following = false;
             }
             WorldMouse = Rig.Intersect(Pointer);
-            Hovered = Modal || Mode != Tool.Select ? null :
+            bool selecting = !wasModal && Mode == Tool.Select;
+            Hovered = !selecting ? null :
                 fieldLabel && hit.action == Action.Unit ? Game.Groups[hit.value] : OverHud ? null : Pick(Pointer);
-            Conversion=Mode==Tool.Build && Plan.Adaptable && !OverHud && !Modal ? StructureUnder(Dragging?DragStart:Pointer) : null;
+            Conversion=Mode==Tool.Build && Plan.Adaptable && !OverHud && !wasModal ? StructureUnder(Dragging?DragStart:Pointer) : null;
             if (Conversion!=null && !Conversion.CanAdapt) Conversion=null;
-            HoveredWork = OverHud || Modal || Mode != Tool.Select ? null : Game.WorkAt(WorldMouse);
-            HoveredStructure = Modal || Mode != Tool.Select ? null :
+            HoveredWork = selecting && !OverHud ? Game.WorkAt(WorldMouse) : null;
+            HoveredStructure = !selecting ? null :
                 hit.action == Action.Structure ? Game.Structures[hit.value] :
                 OverHud ? null : StructureUnder(Pointer) ?? HoveredWork?.Building;
             // A roof or label may project outside the job's ground footprint.
@@ -393,9 +395,9 @@ namespace Siltline
                 foreach (var job in Game.WorksInProgress)
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
-            if (acceptInput && !switching && keyboard!=null) KeyboardOrders(keyboard);
+            if (controls && keyboard!=null) KeyboardOrders(keyboard);
             // A keyboard transition invalidates the hit from the previous panel.
-            if (acceptInput && !switching && mouse!=null && Modal==wasModal)
+            if (controls && mouse!=null && Modal==wasModal)
                 MouseOrders(mouse, hit, fieldLabel);
 
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
@@ -405,7 +407,7 @@ namespace Siltline
                     Game.CheckWork(Construction,BuildPoint,BuildPoint,First,BuildYaw);
             else Invalid = null;
 
-            bool stopped = !focused || Paused || Game.Winner!=0 || Modal;
+            bool stopped = !focused || Paused || Modal;
             float elapsed = stopped ? 0 : dt * (Fast ? 4 : 1);
             Phase += elapsed;
             remainder += elapsed;
@@ -1021,21 +1023,23 @@ namespace Siltline
         Group Pick(Vector2 point)
         {
             float best = float.PositiveInfinity;
+            float minimum = hud.Scale * 17;
+            int height = Screen.height;
             Group nearest = null;
             for (int i = 0; i < View.VisibleGroups; ++i)
             {
                 var g = Game.Groups[i];
                 if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) continue;
+                float raised = g.Stats.Travel == Travel.Air ? 0 : 1.14f;
+                float size = g.Stats.Travel == Travel.Foot ? 1.46f : FieldView.Radius(g)*.92f;
+                float reach = Mathf.Max(minimum, height * size / Rig.Span);
                 for (int m = 0; m < g.People.Length; ++m)
                 {
                     Vector3 basePos = View.Member(g, m);
-                    float raised = g.Stats.Travel == Travel.Air ? 0 : 1.14f;
                     var pos = Rig.Lens.WorldToScreenPoint(basePos + Vector3.up*raised);
                     if (pos.z <= 0) continue;
-                    float size = g.Stats.Travel == Travel.Foot ? 1.46f : FieldView.Radius(g)*.92f;
-                    float reach = Mathf.Max(hud.Scale * 17, Screen.height * size / Rig.Span);
-                    float dist = Vector2.Distance(point, pos);
-                    if (dist >= best || dist > reach) continue;
+                    float dist = (point-(Vector2)pos).sqrMagnitude;
+                    if (dist >= best || dist > reach*reach) continue;
                     nearest = g;
                     best = dist;
                 }

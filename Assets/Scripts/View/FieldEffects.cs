@@ -11,7 +11,7 @@ namespace Siltline
         readonly Battlefield map;
         readonly Vector3[] imprints = new Vector3[Count*4];
         readonly Mesh tracks, clouds, fire;
-        readonly Material dust, smoke, glow;
+        readonly Material dust, smoke;
         readonly List<Vector3> sparks = new List<Vector3>(256);
         readonly List<Color> sparkTint = new List<Color>(256);
         readonly List<Vector3> vents = new List<Vector3>();
@@ -32,8 +32,7 @@ namespace Siltline
             smoke.mainTexture = Resources.Load<Texture2D>("Field/Vapour");
             tracks = Layer("Tracks",parent,dust);
             clouds = Layer("Chimneys",parent,smoke);
-            glow = new Material(Resources.Load<Shader>("Field/Orders"));
-            fire = Layer("Gunfire",parent,glow);
+            fire = Layer("Gunfire",parent,dust);
             // Keep static colours separate so a print updates only its four positions.
             tracks.SetVertexBufferParams(imprints.Length,
                 new VertexAttributeDescriptor(VertexAttribute.Position,VertexAttributeFormat.Float32,3,0),
@@ -108,16 +107,16 @@ namespace Siltline
                 pending=0;
             }
             vertices.Clear(); shades.Clear();
-            var right = camera.transform.right;
-            var up = camera.transform.up;
+            var view = camera.transform;
+            var right = view.right;
+            var up = view.up;
             int index=0;
-            bool axesReady=false;
             foreach (var origin in vents)
             {
                 ++index;
                 var v = camera.WorldToViewportPoint(origin);
                 if (v.x < -.49f || v.x > 1.4f || v.y < -.63f || v.y > 1.1f) continue;
-                if (!axesReady)
+                if (vertices.Count==0)
                 {
                     for (int i=0; i<PuffCount; ++i)
                     {
@@ -126,9 +125,10 @@ namespace Siltline
                         puffRight[i]=right*cos+up*sin;
                         puffUp[i]=up*cos-right*sin;
                     }
-                    axesReady=true;
                 }
                 bool chimney = origin.y > 3.1f;
+                var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
+                float opacity=color.a;
                 for (int i=0; i<PuffCount; ++i)
                 {
                     float t=Mathf.Repeat(time*.144f+(float)i/PuffCount+index*.3f,1);
@@ -136,14 +136,19 @@ namespace Siltline
                     float size = (.23f + t*2.65f)*(chimney ? 1 : 1.72f);
                     var u=puffRight[i]*size;
                     var w=puffUp[i]*size;
-                    var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
-                    color.a *= (1-t)*Mathf.Clamp01(t*18);
+                    color.a = opacity*((1-t)*Mathf.Clamp01(t*18));
                     Puff(point,u,w,color);
                 }
             }
-            Gunfire(camera,game,game.Ticks+fraction);
+            // Impacts also add smoke. Clear the last streaks once when firing stops.
+            bool firing=game.Shots.Count!=0 || game.Grenades.Count!=0;
+            if (firing || sparks.Count!=0)
+            {
+                sparks.Clear(); sparkTint.Clear();
+                if (firing) Gunfire(camera,game,game.Ticks+fraction,view.forward,right,up);
+                Upload(fire,sparks,sparkTint,false);
+            }
             Upload(clouds,vertices,shades,true);
-            Upload(fire,sparks,sparkTint,false);
         }
 
         // Both layers use the same quad topology. Only positions and colours
@@ -185,12 +190,8 @@ namespace Siltline
             for(int j=0;j<4;j++) shades.Add(color);
         }
 
-        void Gunfire(Camera camera,Skirmish game,float tick)
+        void Gunfire(Camera camera,Skirmish game,float tick,Vector3 toward,Vector3 right,Vector3 up)
         {
-            sparks.Clear(); sparkTint.Clear();
-            var toward = camera.transform.forward;
-            var right = camera.transform.right;
-            var up = camera.transform.up;
             // Keep fine strokes legible at field zoom without enlarging whole bursts.
             float pixel=2*camera.orthographicSize/Mathf.Max(1,camera.pixelHeight);
             float stroke=Mathf.Clamp(pixel*.74f,.034f,.16f);
@@ -261,6 +262,7 @@ namespace Siltline
         void Explosion(Grenade round,float tick,Vector3 right,Vector3 up)
         {
             float age=(tick-round.Explosion)*Skirmish.Step;
+            if (age>=1.55f) return;
             var center=round.At(tick);
             if (age<0)
             {
@@ -271,7 +273,6 @@ namespace Siltline
                 Quad(center-right*.11f,center+up*.11f,center+right*.11f,center-up*.11f,Color.black,Color.black);
                 return;
             }
-            if (age>=1.55f) return;
             bool water=InRiver(center);
             if (water) center.y=0;
             center+=Vector3.up*.38f;
@@ -311,7 +312,7 @@ namespace Siltline
         public void Dispose()
         {
             Object.Destroy(tracks); Object.Destroy(clouds); Object.Destroy(fire);
-            Object.Destroy(dust); Object.Destroy(smoke); Object.Destroy(glow);
+            Object.Destroy(dust); Object.Destroy(smoke);
         }
     }
 }

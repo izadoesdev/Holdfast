@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace Siltline
@@ -11,145 +13,149 @@ namespace Siltline
         // Number keys pick sidebar cards while Z (build) or R (recruit) has them raised.
         public bool Keys;
         public int Tab;
-        static readonly Works[] baseCards = { Works.ForwardBase, Works.Barracks, Works.MotorPool, Works.Helipad, Works.Clinic, Works.Depot, Works.Relay, Works.Bunkhouse, Works.Lookout, Works.FieldSchool };
-        static readonly Works[] defenceCards = { Works.Trench, Works.Sandbags, Works.Wire, Works.TankTraps, Works.MGNest, Works.Watchtower, Works.Bunker };
-        static readonly Role[] infantryCards = { Role.Line, Role.Scout, Role.Medic, Role.Engineer, Role.Guard, Role.AntiArmor, Role.AirGuard, Role.Sniper, Role.Specialist };
-        static readonly Role[] groundCards = { Role.Tank, Role.IFV, Role.AFV, Role.Warden, Role.Mole };
-        static readonly Role[] supportCards = { Role.Kite, Role.Kestrel, Role.Hauler, Role.Ambulance, Role.Workshop };
-        const int SupportTab = 4;
-        Role[] RecruitCards => Tab switch { 2=>infantryCards, 3=>groundCards, _=>supportCards };
-        bool FleetCard(int i) => Tab==SupportTab && i==supportCards.Length;
-        static int ArtSlot(Role role) => role switch { Role.Hauler=>17, Role.Ambulance=>31, Role.Workshop=>32,
-            Role.Sniper=>1,Role.Specialist=>3,
-            Role.AntiArmor=>33,Role.AirGuard=>34,Role.Tank=>38,Role.IFV=>39,Role.AFV=>40,_=>(int)role };
-        static int Bust(Role role) => role==Role.AntiArmor?35:role==Role.AirGuard?36:9+ArtSlot(role);
-        static int Insignia(Role role) => role switch
+        readonly struct Choice
         {
-            Role.AntiArmor=>43,Role.AirGuard=>44,Role.Ambulance=>45,Role.Workshop=>46,
-            Role.Sniper=>1,Role.Specialist=>3,
-            Role.Tank=>47,Role.IFV=>48,Role.AFV=>49,_=>(int)role
+            public readonly Action Command;
+            public readonly int Id;
+            public Choice(Works type) => (Command,Id)=(Action.Blueprint,(int)type);
+            public Choice(Role role,Action command=Action.Buy) => (Command,Id)=(command,(int)role);
+        }
+        static readonly (string name,float width,string help,Choice[] cards)[] tabs =
+        {
+            ("BASE",42,"Buildings   Z",new Choice[] {
+                new(Works.ForwardBase),new(Works.Barracks),new(Works.MotorPool),new(Works.Helipad),new(Works.Clinic),
+                new(Works.Depot),new(Works.Relay),new(Works.Bunkhouse),new(Works.Lookout),new(Works.FieldSchool) }),
+            ("DEFENCE",62,"Defences   Z twice",new Choice[] {
+                new(Works.Trench),new(Works.Sandbags),new(Works.Wire),new(Works.TankTraps),new(Works.MGNest),new(Works.Watchtower),new(Works.Bunker) }),
+            ("INF",34,"Infantry squads and specialist teams   R",new Choice[] {
+                new(Role.Line),new(Role.Scout),new(Role.Medic),new(Role.Engineer),new(Role.Guard),
+                new(Role.AntiArmor),new(Role.AirGuard),new(Role.Sniper),new(Role.Specialist) }),
+            ("GROUND",61,"Ground vehicles   R twice",new Choice[] {
+                new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole) }),
+            ("AIR/LOG",61,"Aircraft, support vehicles and convoy trucks   R three times",new Choice[] {
+                new(Role.Kite),new(Role.Kestrel),new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet) })
         };
-        static readonly string[] tabNames = { "BASE", "DEFENCE", "INF", "GROUND", "AIR/LOG" };
-        static readonly float[] tabWidths = { 42, 62, 34, 61, 61 };
-        static readonly string[] tabHelp = { "Buildings   Z", "Defences   Z twice", "Infantry / AT and MANPADS teams   R",
-            "Ground vehicles / Tank, IFV, AFV, carrier and excavator   R twice", "Aviation and logistics / Aircraft, support vehicles and convoy trucks" };
-        static readonly string[] teamNames = { "ALPHA", "BRAVO", "CHARLIE" };
-        static readonly string[] grades = { "PVT", "LCPL", "CPL", "SGT" };
-        static readonly int[] gradeAt = { 0, 12, 30, 60, 100 };
-        readonly System.Collections.Generic.List<Site> lanes = new System.Collections.Generic.List<Site>();
+        Choice[] Cards => tabs[Tab].cards;
+        static readonly string[] teamNames = { "ALPHA", "BRAVO" };
+        static readonly Works[] producers=tabs.SelectMany(tab=>tab.cards).Where(c=>c.Command==Action.Buy)
+            .Select(c=>Blueprint.Trains((Role)c.Id)).Distinct().ToArray();
+        readonly Dictionary<Site,int> busy = new();
+        readonly List<int> lanes = new();
+        readonly List<List<int>> orders = new();
+        readonly Dictionary<(Role,bool),(Production first,int count,bool waiting)> queued = new();
+        readonly Dictionary<Works,(Site source,int depth)> muster = new();
         Rect roster, card, ticker;
         float rosterPitch;
 
-        int CardCount => Tab switch
-        {
-            0 => baseCards.Length, 1 => defenceCards.Length, _ => RecruitCards.Length+(Tab==SupportTab?1:0)
-        };
-
         public void Press(int i)
         {
-            if (i < 0 || i >= CardCount) return;
-            if (FleetCard(i)) play.Act(Action.Fleet);
-            else if (Tab <= 1) play.Act(Action.Blueprint,(int)(Tab == 0 ? baseCards[i] : defenceCards[i]));
-            else play.Act(Action.Buy,(int)RecruitCards[i]);
+            if ((uint)i >= Cards.Length) return;
+            var choice=Cards[i];
+            play.Act(choice.Command,choice.Id);
         }
 
-        // Slots in the Print sheet's portrait block (see Art/hud.py PORTRAITS).
-        static int Picture(Works type) => type switch
+        // Print sheet slots (Art/hud.py). Some roles share art, not orders.
+        static (int picture,int icon) Art(Role role) => role switch
         {
-            Works.Trench => 14, Works.ForwardBase => 18, Works.Clinic => 16, Works.Barracks => 19,
-            Works.Depot=>15, Works.Relay=>28, Works.Bunkhouse=>37,
-            Works.Lookout=>22, Works.FieldSchool=>37,
-            Works.MotorPool => 20, Works.Helipad => 21, Works.Watchtower => 22, Works.Bunker => 23,
-            Works.MGNest => 24, Works.Sandbags => 25, Works.Wire => 26, Works.TankTraps => 27, _ => 29
+            Role.Hauler=>(17,9), Role.Ambulance=>(31,45), Role.Workshop=>(32,46),
+            Role.Sniper=>(1,1), Role.Specialist=>(3,3), Role.AntiArmor=>(33,43), Role.AirGuard=>(34,44),
+            Role.Tank=>(38,47), Role.IFV=>(39,48), Role.AFV=>(40,49), _=>((int)role,(int)role)
         };
+        static int Insignia(Role role) => Art(role).icon;
+        static int Bust(Role role) => role switch { Role.AntiArmor=>35, Role.AirGuard=>36, _=>9+Art(role).picture };
 
-        public static int Glyph(Works type) => type switch
+        static (int picture,int icon) Art(Works type) => type switch
         {
-            Works.ForwardBase => 10, Works.Clinic => 2, Works.Barracks => 32, Works.MotorPool => 33,
-            Works.Depot=>11, Works.Relay=>27, Works.Bunkhouse=>30,
-            Works.Lookout=>35, Works.FieldSchool=>3,
-            Works.Helipad => 34, Works.Watchtower => 35, Works.Bunker => 36, Works.MGNest => 37,
-            Works.Sandbags => 38, Works.Wire => 39, Works.TankTraps => 40, Works.Trench => 41, _ => 3
+            Works.Trench=>(14,41), Works.ForwardBase=>(18,10), Works.Clinic=>(16,2), Works.Barracks=>(19,32),
+            Works.Depot=>(15,11), Works.Relay=>(28,27), Works.Bunkhouse=>(37,30), Works.FieldSchool=>(37,3),
+            Works.MotorPool=>(20,33), Works.Helipad=>(21,34), Works.Watchtower or Works.Lookout=>(22,35),
+            Works.Bunker=>(23,36), Works.MGNest=>(24,37), Works.Sandbags=>(25,38), Works.Wire=>(26,39),
+            Works.TankTraps=>(27,40), _=>(29,3)
         };
-
-        static string Brief(Role role) => role switch
-        {
-            Role.Line => "6 people, one order",
-            Role.Sniper => "Extended reach",
-            Role.Specialist => "Fast field defences",
-            Role.Scout => "Fast, sees far",
-            Role.Medic => "Recovers casualties",
-            Role.Engineer => "Builds and fortifies",
-            Role.Guard => "Steady, heavier kit",
-            Role.Warden => "Armored transport",
-            Role.Tank => "Heavy armor",
-            Role.IFV => "Infantry supply",
-            Role.AFV => "Mobile relay",
-            Role.Mole => "Digs trenches",
-            Role.Kite => "Aerial reports",
-            Role.Hauler => "Mobile supply",
-            Role.Ambulance => "Mobile aid",
-            Role.Workshop => "Construction support",
-            Role.AntiArmor => "AT team",
-            Role.AirGuard => "MANPADS team",
-            _ => "Flies in a relief team"
-        };
+        public static int Glyph(Works type) => Art(type).icon;
 
         Color32 UnitTint(Group g) => !g.Ready || g.Wounded>0 ? accent :
             g.Party>=0 || g.Pending || g.Contact ? amber : g.ActiveOrder ? calm : unitBlue;
 
-        // Keep older queues visible even after the muster point changes.
+        // Rebuild from queue order, including while paused: cancelling a head
+        // promotes the next order before the simulation updates its Waiting flag.
         float ProductionRows(float x)
         {
             var jobs=Game.Company.Queue;
+            busy.Clear();
             lanes.Clear();
-            foreach (var job in jobs)
-                if (!lanes.Contains(job.Source)) lanes.Add(job.Source);
-            foreach (var site in Game.Sites)
+            queued.Clear();
+            muster.Clear();
+            for (int i=0;i<jobs.Count;i++)
             {
-                if (site.Lost || lanes.Contains(site)) continue;
-                if (site.Type==Works.ForwardBase ? site==Game.Company.Depot :
-                    (site.Type is Works.Barracks or Works.MotorPool or Works.Helipad or Works.Lookout or Works.FieldSchool) && Game.Producer(site.Type)==site)
-                    lanes.Add(site);
+                var job=jobs[i];
+                if (!busy.TryGetValue(job.Source,out int lane))
+                {
+                    lane=lanes.Count;
+                    busy.Add(job.Source,lane);
+                    lanes.Add(-1);
+                    if (lane==orders.Count) orders.Add(new());
+                    orders[lane].Clear();
+                }
+                var key=(job.Role,job.Fleet);
+                queued.TryGetValue(key,out var entry);
+                if (entry.first==null || orders[lane].Count==0 && entry.waiting)
+                    (entry.first,entry.waiting)=(job,orders[lane].Count>0);
+                ++entry.count;
+                queued[key]=entry;
+                orders[lane].Add(i);
+            }
+            foreach (var type in producers)
+            {
+                var source=Game.Company.ProductionSite(type,out int depth);
+                muster.Add(type,(source,depth));
+            }
+            for (int i=0;i<Game.Sites.Count;i++)
+            {
+                var site=Game.Sites[i];
+                if (busy.TryGetValue(site,out int lane)) lanes[lane]=i;
+                else if (muster.TryGetValue(site.Type,out var next) && next.source==site) lanes.Add(i);
             }
             // Reserve enough space for five compact rows on the longer tabs.
-            float room=h-118-72-92-(CardCount>8?274:250)-56;
+            float room=h-118-72-92-(Cards.Length>8?274:250)-56;
             int rowsAvailable=Mathf.Max(1,Mathf.FloorToInt((room+.01f)/22));
             int columns=Mathf.Max(1,(lanes.Count+rowsAvailable-1)/rowsAvailable);
             float width=(Side-22)/columns;
-            for (int i=0;i<lanes.Count;i++)
+            for (int rowIndex=0;rowIndex<lanes.Count;rowIndex++)
             {
-                var source=lanes[i];
-                var row=new Rect(x+12+(i%columns)*width,118+(i/columns)*22,width-2,20);
-                int first=-1, depth=0;
-                for (int j=0;j<jobs.Count;j++)
-                    if (jobs[j].Source==source) { if (first<0) first=j; ++depth; }
-                bool hot=Hitbox(row,Action.LocateBase,null,Game.Sites.IndexOf(source));
+                int siteIndex=lanes[rowIndex];
+                if (siteIndex<0) continue;
+                var source=Game.Sites[siteIndex];
+                var row=new Rect(x+12+(rowIndex%columns)*width,118+(rowIndex/columns)*22,width-2,20);
+                bool hot=Hitbox(row,Action.LocateBase,null,siteIndex);
                 Paint(row,hot?raised:slate);
                 float label=columns==1?84:row.width*.46f;
                 Text(source.Name,row.x+5,row.center.y,12,paper,Type.Heavy,max:label-8);
-                if (first<0)
+                if (rowIndex>=busy.Count)
                 {
-                    if (hot) hint="Locate "+source.Name;
+                    if (hot) hint=Join("Locate ",source.Name);
                     Text("READY",row.xMax-6,row.center.y,11,calm,Type.Mono,Align.Right,max:row.width-label-6);
                     continue;
                 }
+                var indices=orders[rowIndex];
+                int first=indices[0],depth=indices.Count;
                 var job=jobs[first];
                 bool blocked=job.Left<=0;
-                if (hot) hint=$"{source.Name} / {job.Name} / {depth} ordered / "+
-                    (blocked?(Game.Count>=Game.Slots?"Need unit slots":"Clear space at exit"):"Click to locate");
+                if (hot)
+                {
+                    string status=blocked?(Game.Count>=Game.Slots?"Need unit slots":"Clear space at exit"):"Click to locate";
+                    hint=Join(source.Name," / ",job.Name,Join(Phrase(" / {0} ordered / ",depth),status));
+                }
                 if (columns==1)
                 {
                     Text(job.Name,row.x+label,row.center.y,12,white,max:110-20*(depth-1));
-                    int slot=0;
-                    for (int j=first+1;j<jobs.Count;j++)
+                    for (int slot=1;slot<depth;slot++)
                     {
+                        int j=indices[slot];
                         var next=jobs[j];
-                        if (next.Source!=source) continue;
-                        var waiting=new Rect(row.xMax-76-20*(depth-1-slot),row.y,20,20);
-                        ++slot;
+                        var waiting=new Rect(row.xMax-76-20*(depth-slot),row.y,20,20);
                         bool hover=Hitbox(waiting,Action.CancelProduction,null,j);
-                        if (hover) hint=$"Cancel waiting {next.Name} / Refund {next.Cost} supplies, {next.Staff} people";
+                        if (hover) hint=RefundHint(next,true);
                         Icon(hover?15:next.Fleet?11:Insignia(next.Role),waiting.x+3,waiting.y+3,14,hover?accent:quiet);
                     }
                 }
@@ -157,10 +163,16 @@ namespace Siltline
                     blocked?accent:amber,Type.Mono,Align.Right,max:columns==1?50:row.width-label-24);
                 var cancel=new Rect(row.xMax-20,row.y,20,20);
                 bool over=Hitbox(cancel,Action.CancelProduction,null,first);
-                if (over) hint=$"Cancel {job.Name} at {source.Name} / Refund {job.Cost} supplies, {job.Staff} people";
+                if (over) hint=RefundHint(job,false);
                 Icon(15,cancel.x+3,cancel.y+3,14,over?accent:paper);
             }
             return 118+22*((lanes.Count+columns-1)/columns);
+        }
+
+        string RefundHint(Production job,bool waiting)
+        {
+            var label=waiting?Join("Cancel waiting ",job.Name):Join("Cancel ",job.Name," at ",job.Source.Name);
+            return Join(label,Phrase(" / Refund {0} supplies, ",job.Cost),Phrase("{0} people",job.Staff));
         }
 
         void NetworkLabel(int tier,float x,float y,Color32 tint)
@@ -191,9 +203,9 @@ namespace Siltline
             Block(x+12,56,Side-24,1,steel);
 
             Stock(new Rect(x+12,62,86,48),11,"SUPPLIES",Number((int)Game.Supplies),amber,
-                Phrase("90 supplies and 12 people every {0}s after the first truck",Game.Inbound.Interval));
+                Phrase(deliveryHelp,Game.Inbound.Interval));
             Stock(new Rect(x+102,62,82,48),12,"PEOPLE",Number(Game.Personnel),ice,
-                "People join the company with each truck, 12 at a time.");
+                Phrase("Each truck brings {0} people.",DeliverySchedule.Recruits));
             var clock = new Rect(x+188,62,Side-200,48);
             Hitbox(clock,Action.LocateBase,Phrase("Main FOB / {0}s delivery cycle / Add trucks under AIR/LOG",Game.Inbound.Interval),0);
             Code(Phrase("FLEET {0}/4",Game.Inbound.Fleet),clock.x+4,clock.y+11,quiet,10);
@@ -204,7 +216,7 @@ namespace Siltline
             Block(x+12,114,Side-24,1,steel);
 
             // The chart shrinks on short windows to keep every card reachable.
-            int rows = Mathf.Max(4,(CardCount+1)/2);
+            int rows = Mathf.Max(4,(Cards.Length+1)/2);
             float top = ProductionRows(x);
             float mapW = Side-24, mapH = mapW*.8f;
             float room = h-top-72-56-(rows*80+(rows-1)*6);
@@ -232,15 +244,15 @@ namespace Siltline
 
             float y = slot.yMax+12;
             float tabX = x+12;
-            for (int i=0;i<tabNames.Length;i++)
+            for (int i=0;i<tabs.Length;i++)
             {
-                var r = new Rect(tabX,y,tabWidths[i],28);
+                var r = new Rect(tabX,y,tabs[i].width,28);
                 tabX += r.width+3;
                 bool on = Tab==i;
-                bool over = Hitbox(r,Action.Tab,tabHelp[i],i);
+                bool over = Hitbox(r,Action.Tab,tabs[i].help,i);
                 Paint(r,on?raised:over?slate:Fade(slate,.55f));
                 if (on) Block(r.x,r.yMax-2,r.width,2,Keys?amber:paper);
-                Text(tabNames[i],r.center.x,r.center.y,11,on?white:quiet,Type.Heavy,Align.Center,.2f,r.width-4);
+                Text(tabs[i].name,r.center.x,r.center.y,11,on?white:quiet,Type.Heavy,Align.Center,.2f,r.width-4);
             }
             y += 34;
 
@@ -249,18 +261,18 @@ namespace Siltline
             float cw = (area.width-gap)*.5f;
             float ch = Mathf.Clamp((area.height-gap*(rows-1))/rows,50,124);
             // Share scans across cards, never across HUD updates (even when paused).
-            if (Tab<=1)
+            if (Cards[0].Command==Action.Blueprint)
             {
                 System.Array.Clear(buildCounts,0,buildCounts.Length);
                 foreach (var job in Game.WorksInProgress) ++buildCounts[(int)job.Type];
             }
-            else System.Array.Clear(muster,0,muster.Length);
-            for (int i=0;i<CardCount;i++)
+            for (int i=0;i<Cards.Length;i++)
             {
                 var c = new Rect(area.x+(i%2)*(cw+gap),area.y+(i/2)*(ch+gap),cw,ch);
-                if (Tab<=1) BuildCard(c,Tab==0?baseCards[i]:defenceCards[i],i);
-                else if (FleetCard(i)) RecruitCard(c,Role.Hauler,i,used>=slots,true);
-                else RecruitCard(c,RecruitCards[i],i,used>=slots);
+                var choice=Cards[i];
+                bool over=Hitbox(c,choice.Command,null,choice.Id);
+                if (choice.Command==Action.Blueprint) BuildCard(c,(Works)choice.Id,i,over);
+                else RecruitCard(c,(Role)choice.Id,i,used>=slots,choice.Command==Action.Fleet,over);
             }
 
             float fy = h-46;
@@ -278,6 +290,7 @@ namespace Siltline
             Text(Upper(Game.Rival.Sites[0].Name),op.x+30,op.center.y,13,paper,Type.Heavy,spacing:.6f,max:op.width-36);
         }
 
+        static readonly string deliveryHelp=$"{DeliverySchedule.Stores} supplies and {DeliverySchedule.Recruits} people every {{0}}s after the first truck";
         void Stock(Rect r,int icon,string label,string value,Color32 tint,string help)
         {
             if (Hitbox(r,Action.Block,help)) Paint(r,raised);
@@ -287,108 +300,78 @@ namespace Siltline
         }
 
         readonly int[] buildCounts=new int[Blueprint.Catalog.Length];
-        readonly (Site source,int depth,bool checkedSite)[] muster=new (Site,int,bool)[Blueprint.Catalog.Length];
-        (Works type,string error) buildHintKey;
-        string buildHint;
 
         // Ask the simulation for the wording only when its inputs change.
         // The forward-base limit also depends on lost and unfinished posts.
-        readonly (Works type,int supplies,int people,string error,bool valid)[] buildChecks=new (Works,int,int,string,bool)[Blueprint.Catalog.Length];
-        readonly (Role role,int supplies,int people,bool full,Site source,int depth,string error,bool valid)[] recruitChecks=
-            new (Role,int,int,bool,Site,int,string,bool)[Profile.Roster.Length];
+        readonly ((int supplies,int people)? key,string error)[] buildChecks=new ((int,int)?,string)[Blueprint.Catalog.Length];
+        readonly ((int supplies,int people,bool full,Site source,int depth,int fleet,bool lost,bool ordered) key,string error,bool valid)[] recruitChecks=
+            new ((int,int,bool,Site,int,int,bool,bool),string,bool)[Profile.Roster.Length+1];
 
-        void BuildCard(Rect c,Works type,int index)
+        void BuildCard(Rect c,Works type,int index,bool over)
         {
             var plan = Blueprint.Of(type);
-            ref var check=ref buildChecks[index];
-            int supplies=(int)Game.Supplies;
-            if (!check.valid || check.type!=type || check.supplies!=supplies || check.people!=Game.Personnel ||
-                (type==Works.ForwardBase && supplies>=plan.Cost && Game.Personnel>=plan.Staff))
-                check=(type,supplies,Game.Personnel,Game.BuildError(type,play.First),true);
-            string error = check.error;
+            ref var check=ref buildChecks[(int)type];
+            var key=((int)Game.Supplies,Game.Personnel);
+            if (check.key!=key || type==Works.ForwardBase && Game.Supplies>=plan.Cost && Game.Personnel>=plan.Staff)
+                check=(key,Game.BuildError(type,play.First));
+            bool convert=plan.Adaptable && Game.Supplies>=plan.ConversionCost && Game.Personnel>0;
+            string error = convert ? null : check.error;
             bool active = play.Mode==Tool.Build && play.Construction==type;
-            bool over = Hitbox(c,Action.Blueprint,null,(int)type);
             if (over)
             {
-                if (buildHint==null || buildHintKey!=(type,error))
-                {
-                    buildHintKey=(type,error);
-                    buildHint=plan.Adaptable ? $"{plan.Description}  /  Convert: {plan.ConversionCost} supplies + 1 person" :
-                        plan.Name+"  /  "+plan.Description+(error!=null?"  /  "+error:"");
-                }
-                hint=buildHint;
+                hint=plan.Adaptable ? Join(plan.Description,Phrase("  /  Convert: {0} supplies + 1 person",plan.ConversionCost)) :
+                    Join(plan.Name,"  /  ",plan.Description);
+                if (error!=null) hint=Join(hint,"  /  ",error);
             }
             int building=buildCounts[(int)type];
-            Card(c,Picture(type),plan.Name,plan.Line?Phrase("{0}/m",plan.Cost):Number(plan.Cost),
-                plan.Staff,plan.Adaptable && Game.Supplies>=plan.ConversionCost && Game.Personnel>0?null:error,
+            Card(c,Art(type).picture,plan.Name,plan.Line?Phrase("{0}/m",plan.Cost):Number(plan.Cost),plan.Staff,error,
                 over,active,index,building>0?Phrase("{0} BUILDING",building):plan.Adaptable?"ADAPT":"");
         }
 
-        void RecruitCard(Rect c,Role role,int index,bool full,bool fleet=false)
+        void RecruitCard(Rect c,Role role,int index,bool full,bool fleet,bool over)
         {
             var unit = Profile.Roster[(int)role];
-            string error;
-            if (fleet) error=Game.FleetError();
-            else
-            {
-                ref var check=ref recruitChecks[index];
-                int supplies=(int)Game.Supplies;
-                var trains=Blueprint.Trains(role);
-                ref var lane=ref muster[(int)trains];
-                if (!lane.checkedSite)
-                {
-                    lane.source=Game.Company.ProductionSite(trains,out lane.depth);
-                    lane.checkedSite=true;
-                }
-                if (!check.valid || check.role!=role || check.supplies!=supplies || check.people!=Game.Personnel ||
-                    check.full!=full || check.source!=lane.source || check.depth!=lane.depth)
-                    check=(role,supplies,Game.Personnel,full,lane.source,lane.depth,Game.RecruitError(role),true);
-                error=check.error;
-            }
-            bool over = Hitbox(c,fleet?Action.Fleet:Action.Buy,null,(int)role);
+            var trains=Blueprint.Trains(role);
+            var (source,depth)=muster[trains];
+            queued.TryGetValue((role,fleet),out var entry);
+            var (first,n,waiting)=entry;
+            var key=((int)Game.Supplies,Game.Personnel,full,source,depth,Game.Inbound.Fleet,Game.Sites[0].Lost,n>0);
+            ref var check=ref recruitChecks[fleet?Profile.Roster.Length:(int)role];
+            if (!check.valid || check.key!=key)
+                check=(key,fleet?Game.FleetError():Game.RecruitError(role),true);
+            string error=check.error;
             int seconds=fleet?30:Skirmish.Duration(role);
-            int n=0;
-            Production first=null;
-            foreach (var item in Game.Company.Queue)
-                if (item.Role==role && item.Fleet==fleet) { first??=item; ++n; }
+            int price=fleet?Game.FleetPrice:unit.Cost;
             bool complete=fleet && Game.Inbound.Fleet>=4;
             if (over)
             {
-                string purpose=fleet?complete?"Fleet complete / 28s deliveries":
-                    $"{Game.FleetPrice} supplies, 3 people / 30s at motor pool / Next cycle: {(Game.Inbound.Fleet==1?36:Game.Inbound.Fleet==2?31:28)}s":unit.Description;
-                hint=complete?purpose:purpose+"  /  "+(n>0?"Right-click cancels last":error??(fleet?"Order truck":$"{seconds}s at {Game.MusterName(role)}"));
+                string purpose=fleet?"Convoy truck / Shortens the next delivery cycle":unit.Description;
+                hint=complete?Phrase("Fleet complete / {0}s deliveries",Game.Inbound.Interval):
+                    Join(purpose,"  /  ",n>0?"Right-click cancels last":error??Join(Number(seconds),"s at ",source?.Name));
             }
-            string note=complete?"28s CYCLE":first==null?Phrase("{0}s",seconds):first.Waiting?Phrase("{0} waiting",n):
+            string note=complete?Phrase("{0}s CYCLE",Game.Inbound.Interval):first==null?Phrase("{0}s",seconds):waiting?Phrase("{0} waiting",n):
                 first.Left<=0?"BLOCKED":Phrase("{0}s left",first.Seconds);
-            Card(c,ArtSlot(role),fleet?"Convoy truck":unit.Name,complete?"MAX":Number(fleet?Game.FleetPrice:unit.Cost),
-                complete?0:fleet?3:unit.Personnel,error,over,n>0,index,note);
+            string need=error!=null && error.StartsWith("Build",System.StringComparison.Ordinal) ?
+                source==null ? Upper(Blueprint.Of(trains).Name) : "UNIT SLOTS" : null;
+            Card(c,Art(role).picture,fleet?"Convoy truck":unit.Name,complete?"MAX":Number(price),
+                complete?0:fleet?3:unit.Personnel,error,over,n>0,index,note,need);
         }
 
         // A sidebar card: the rendered model, its name, the price in supplies and
         // people, and why it can't be had right now.
-        void Card(Rect c,int picture,string name,string cost,int staff,string error,bool over,bool active,int index,string note)
+        void Card(Rect c,int picture,string name,string cost,int staff,string error,bool over,bool active,int index,string note,string need=null)
         {
-            bool locked = error!=null && error.StartsWith("Build",System.StringComparison.Ordinal);
-            bool short_ = error!=null && !locked;
+            bool locked = need!=null;
             Paint(c,over?raised:slate);
             var well = new Rect(c.x+3,c.y+3,c.width-6,c.height-35);
             Paint(well,Fade(ink,.5f));
             float size = Mathf.Min(well.width,well.height*1.22f);
-            Portrait(picture,well.center.x-size*.5f,well.center.y-size*.5f+2,size,locked?.28f:short_?.6f:1);
+            Portrait(picture,well.center.x-size*.5f,well.center.y-size*.5f+2,size,locked?.28f:error!=null?.6f:1);
             if (locked)
             {
                 var band = new Rect(well.x,well.center.y-10,well.width,20);
                 Paint(band,Fade(ink,.86f));
-                string need=error switch
-                {
-                    "Build a barracks first"=>"NEEDS BARRACKS",
-                    "Build a motor pool first"=>"NEEDS MOTOR POOL",
-                    "Build a helipad first"=>"NEEDS HELIPAD",
-                    "Build a lookout first"=>"NEEDS LOOKOUT",
-                    "Build a field school first"=>"NEEDS FIELD SCHOOL",
-                    _=>"NEEDS UNIT SLOTS"
-                };
-                Text(need,band.xMax-4,band.center.y,10,accent,Type.Mono,Align.Right,max:band.width-26);
+                Text(Join("NEEDS ",need),band.xMax-4,band.center.y,10,accent,Type.Mono,Align.Right,max:band.width-26);
             }
             else if (note!=null) Code(note,well.xMax-5,well.y+9,amber,9,Align.Right);
             Text(name,c.x+7,c.yMax-23,14,locked?quiet:white,Type.Heavy,max:c.width-14);
@@ -412,10 +395,13 @@ namespace Siltline
         }
 
         // Where the panels will be this frame, before anything is drawn.
+        readonly List<Group> rosterUnits=new();
+        bool squadControls;
         void Measure()
         {
-            int count = 0;
-            foreach (var g in Units) if (g.Party<0 && !g.Archived(Game.Ticks)) ++count;
+            rosterUnits.Clear();
+            foreach (var g in Units) if (g.Party<0 && !g.Archived(Game.Ticks)) rosterUnits.Add(g);
+            int count = rosterUnits.Count;
             rosterPitch = Mathf.Clamp((h-240)/Mathf.Max(1,count),20,29);
             roster = new Rect(0,0,252,18+count*rosterPitch);
             var first = play.First;
@@ -426,7 +412,10 @@ namespace Siltline
             }
             else
             {
-                float ph = SelectionHeight;
+                squadControls=false;
+                foreach (var g in play.Selection)
+                    if (g.Stats.Human && Game.CanOrder(g)) { squadControls=true; break; }
+                float ph = (play.Selection.Count>6 ? 166 : 138) + (squadControls ? 34 : 0);
                 card = new Rect(0,h-ph-18,Mathf.Min(610,w-Side-36)+20,ph+18);
             }
             float cx = Mathf.Max(472,(w-Side)*.5f);
@@ -455,13 +444,12 @@ namespace Siltline
         {
             float pitch = rosterPitch;
             int slot = 0;
-            foreach (var g in Units)
+            foreach (var g in rosterUnits)
             {
-                if (g.Party>=0 || g.Archived(Game.Ticks)) continue;
                 bool active = play.Selection.Contains(g);
                 var row = new Rect(12,12+slot*pitch,228,pitch-3);
                 bool over = Hitbox(row,Action.Group,null,g.Id);
-                if (over) hint = g.Stats.Name+"  /  "+g.Activity+"  /  Click again to locate";
+                if (over) hint = Join(g.Stats.Name,"  /  ",g.Activity,"  /  Click again to locate");
                 var tint = UnitTint(g);
                 Paint(row,active?new Color32(43,66,74,248):over?raised:Fade(ink,.9f));
                 Block(row.x,row.y,active?4:2,row.height,tint);
@@ -474,26 +462,13 @@ namespace Siltline
             }
         }
 
-        static string Rank(in PersonReport p) => p.Grade switch { "Sgt" => "SGT", "Cpl" => "CPL", "LCpl" => "LCPL", _ => "PVT" };
-
         // Age since observation, including transit time. Receipt does not
         // make an old roll call current again.
         int ReportAge(int at) => Mathf.Max(0,(Game.Ticks-at)/20);
         string ReportLabel(int at) => at<0 ? "NO REPORT" :
             Phrase("REPORT {0}s AGO",ReportAge(at));
 
-        (string grade,string name) personKey;
-        string personName;
-        string PersonName(in PersonReport p)
-        {
-            var key=(p.Grade,p.Name);
-            if (personKey!=key)
-            {
-                personKey=key;
-                personName=p.Grade+" "+p.Name;
-            }
-            return personName;
-        }
+        string PersonName(in PersonReport p) => Join(p.Grade," ",p.Name);
 
         string Status(in PersonReport p) => p.Condition==Condition.Dead ? p.Recovered?"Returned":"KIA" :
             p.Duty==Duty.Evacuated ? "Carried" : p.Condition==Condition.Unable ? "Down" :
@@ -501,7 +476,7 @@ namespace Siltline
             {
                 Duty.Carrying => "Carrying", Duty.Assisting => "Helping", Duty.SeekingShelter => "To cover",
                 Duty.Working => "Working", Duty.Holding => "At post", Duty.Resting => "Resting",
-                Duty.Moving => "Moving", Duty.Recovering => "Recovering", Duty.Evacuated => "Evacuated",
+                Duty.Moving => "Moving", Duty.Recovering => "Recovering",
                 Duty.Returning => "Returning",
                 _ => p.Condition==Condition.Injured ? "Hurt" : p.Sheltered ? "In cover" : "Ready"
             };
@@ -511,31 +486,14 @@ namespace Siltline
             p.Duty==Duty.SeekingShelter || p.Duty==Duty.Carrying || p.Duty==Duty.Assisting ? amber :
             p.Condition==Condition.Exhausted ? quiet : calm;
 
-        bool SquadControls
-        {
-            get
-            {
-                foreach (var g in play.Selection)
-                    if (g.Stats.Human && Game.CanOrder(g)) return true;
-                return false;
-            }
-        }
-        float SelectionHeight => (play.Selection.Count>6 ? 166 : 138) + (SquadControls ? 34 : 0);
-
         void Selection()
         {
+            if (card.width==0) return;
             var g = play.First;
-            card = default;
-            if (g==null)
-            {
-                if (Game.Count<=3 && Game.Seconds<240 && play.Mode==Tool.Select && !ExpandedMap) Opening();
-                return;
-            }
-            float pw = Mathf.Min(610,w-Side-36), ph = SelectionHeight;
-            var r = new Rect(12,h-ph-12,pw,ph);
-            card = new Rect(0,r.y-6,r.xMax+8,h-r.y+6);
+            var r = new Rect(12,card.y+6,card.width-20,card.height-18);
+            if (g==null) { Opening(r); return; }
             PanelPlate(r,ink);
-            if (SquadControls)
+            if (squadControls)
             {
                 float half=(r.width-22)*.5f;
                 Button(new Rect(r.x+8,r.yMax-34,half,27),"Regroup   C",Action.Regroup);
@@ -551,7 +509,7 @@ namespace Siltline
         {
             var frame = new Rect(r.x+8,r.y+8,100,100);
             Paint(frame,slate);
-            Portrait(g.Stats.Human?Bust(g.Role):ArtSlot(g.Role),frame.x,frame.y,100);
+            Portrait(g.Stats.Human?Bust(g.Role):Art(g.Role).picture,frame.x,frame.y,100);
             Block(frame.x,frame.yMax-3,frame.width,3,g.Wounded>0?accent:unitBlue);
             Hitbox(frame,Action.Frame,"Focus   F");
             NetworkLabel(g.Radio,frame.x+2,frame.yMax+13,quiet);
@@ -595,7 +553,7 @@ namespace Siltline
             float used=place?Mathf.Min(span*.65f,Length(activity,15)):span;
             Text(activity,left,r.y+45,15,g.Pending?amber:g.Wounded>0?accent:ice,max:used);
             if (place) Text(g.Place,left+used+8,r.y+45,14,quiet,max:span-used-8);
-            if (g.Party<0) ToolIcon(new Rect(cx,r.y+8,36,30),19,Action.Halt,"Hold   X");
+            if (Game.CanOrder(g)) ToolIcon(new Rect(cx,r.y+8,36,30),19,Action.Halt,"Hold   X");
             ToolIcon(new Rect(cx,r.y+42,36,30),18,Action.Frame,"Focus   F");
             if (g.Role==Role.Kestrel) ToolIcon(new Rect(cx,r.y+76,36,30),25,Action.Drop,"Airlift   V");
             else ToolIcon(new Rect(cx,r.y+76,36,30),1,Action.Inspect,"Follow a person   I");
@@ -605,7 +563,7 @@ namespace Siltline
             {
                 Text(g.Feedback ?? g.Stats.Description,left,r.y+70,14,quiet,max:area.width);
                 var crew = g.People[0];
-                Code(Rank(crew),left,r.y+92,quiet,10);
+                Code(Upper(crew.Grade),left,r.y+92,quiet,10);
                 Code(Upper(crew.Name),left+36,r.y+92,white,10);
                 Code(Upper(Status(crew)),left+184,r.y+92,StatusTint(crew),10);
             }
@@ -615,16 +573,11 @@ namespace Siltline
         void Squad(Rect area,Group g)
         {
             int n = g.People.Length;
-            int teams = n>=9 ? 3 : n>=6 ? 2 : 1;
-            int per = Mathf.CeilToInt(n/(float)teams);
+            int teams = n>=6 ? 2 : 1;
+            int per = (n+teams-1)/teams;
             float colW = (area.width-(teams-1)*6)/teams;
             float rowH = Mathf.Clamp((area.height-12)/per,15,22);
             int fit = 0, hurt = 0;
-            foreach (var p in g.People)
-            {
-                if (p.Condition==Condition.Fit) ++fit;
-                else if (p.Condition is Condition.Injured or Condition.Unable) ++hurt;
-            }
             for (int t=0;t<teams;t++)
             {
                 float cx = area.x+t*(colW+6);
@@ -634,6 +587,8 @@ namespace Siltline
                     int i = t*per+j;
                     if (i>=n) break;
                     ref readonly var p = ref g.People[i];
+                    if (p.Condition==Condition.Fit) ++fit;
+                    else if (p.Condition is Condition.Injured or Condition.Unable) ++hurt;
                     var cell = new Rect(cx,area.y+(teams>1?11:0)+j*rowH,colW,rowH-2);
                     bool hot = Hitbox(cell,Action.Person,null,i);
                     if (hot) hint = $"{p.Grade} {p.Name}  /  {p.Temper}  /  {Status(p)}  /  {p.Condition}  /  {p.Ammo} ammo  /  {ReportLabel(p.At)}";
@@ -641,7 +596,7 @@ namespace Siltline
                     Paint(cell,hot||play.SelectedPerson==i?raised:slate);
                     Block(cell.x,cell.y,2,cell.height,tint);
                     Block(cell.x,cell.yMax-2,cell.width*p.Ammo/Person.Pouch,2,p.Ammo<12?amber:ice);
-                    Code(Rank(p),cell.x+6,cell.center.y,quiet,9);
+                    Code(Upper(p.Grade),cell.x+6,cell.center.y,quiet,9);
                     Text(p.Name,cell.x+(colW>150?40:36),cell.center.y,12,white,Type.Heavy,max:colW-(colW>150?96:84));
                     Text(Status(p),cell.xMax-4,cell.center.y,11,tint,align:Align.Right,max:52);
                 }
@@ -662,7 +617,7 @@ namespace Siltline
             Block(frame.x,frame.yMax-3,frame.width,3,StatusTint(p));
             Hitbox(frame,Action.Frame,"Back to the unit   F");
             float left = r.x+120;
-            Text(Rank(p),left,r.y+22,20,white,Type.Heavy,spacing:.6f,max:54);
+            Text(Upper(p.Grade),left,r.y+22,20,white,Type.Heavy,spacing:.6f,max:54);
             Text(Upper(p.Name),left+60,r.y+22,20,white,Type.Heavy,spacing:.6f,max:176);
             Text(g.Call,left+250,r.y+23,14,quiet,max:94);
             Text(g.Stats.Name,left+352,r.y+23,14,quiet,max:120);
@@ -675,15 +630,16 @@ namespace Siltline
             Text(detailLine,left,r.y+46,15,StatusTint(p),max:r.xMax-left-130);
             Code(ReportLabel(p.At),r.xMax-16,r.y+46,quiet,10,Align.Right);
             // Rank ladder and experience toward the next grade.
-            int grade = p.Experience>=60 ? 3 : p.Experience>=30 ? 2 : p.Experience>=12 ? 1 : 0;
-            for (int i=0;i<4;i++)
+            int grade = p.GradeIndex;
+            var grades=Profile.Grades;
+            for (int i=0;i<grades.Length;i++)
             {
                 var step = new Rect(left+i*58,r.y+62,54,18);
                 Paint(step,i==grade?raised:Fade(slate,.7f));
                 if (i<=grade) Block(step.x,step.yMax-2,step.width,2,i==grade?amber:Fade(amber,.45f));
-                Code(grades[i],step.center.x,step.center.y,i==grade?white:quiet,10,Align.Center);
+                Code(Upper(grades[i].name),step.center.x,step.center.y,i==grade?white:quiet,10,Align.Center);
             }
-            float share = Mathf.InverseLerp(gradeAt[grade],gradeAt[grade+1],p.Experience);
+            float share = Mathf.InverseLerp(grades[grade].xp,grade+1<grades.Length?grades[grade+1].xp:100,p.Experience);
             Code(Phrase("{0} XP",p.Experience),left+240,r.y+71,amber,11);
             Block(left,r.y+86,230,3,Fade(steel,1.4f));
             Block(left,r.y+86,230*share,3,amber);
@@ -714,7 +670,7 @@ namespace Siltline
                 var g = play.Selection[i];
                 var cell = new Rect(r.x+12+(i%2)*(cw+6),r.y+58+(i/2)*22,cw,20);
                 bool over = Hitbox(cell,Action.Group,null,g.Id);
-                if (over) hint=g.Stats.Name+"  /  "+g.Activity;
+                if (over) hint=Join(g.Stats.Name,"  /  ",g.Activity);
                 Paint(cell,over?raised:slate);
                 Block(cell.x,cell.y,2,cell.height,UnitTint(g));
                 Code(g.Number,cell.x+12,cell.center.y,UnitTint(g),11,Align.Center);
@@ -729,17 +685,15 @@ namespace Siltline
         }
 
         // First minutes: what to do, in the corner where unit cards appear later.
-        void Opening()
+        void Opening(Rect r)
         {
-            var r = new Rect(12,h-122,452,110);
-            card = new Rect(0,r.y-6,r.xMax+8,h-r.y+6);
             PanelPlate(r,ink,false);
             Block(r.x,r.y,3,r.height,amber);
             string status = Game.Inbound.Deliveries==0 ? Phrase("First truck in {0}s",Game.Inbound.Remaining) :
                 Game.Personnel>0 ? "Supplies and people ready" : "Waiting for people";
             Text("BUILD YOUR BASE, THEN TAKE THEIRS",r.x+16,r.y+20,16,amber,Type.Heavy,spacing:.8f,max:260);
             Text(status,r.xMax-14,r.y+20,14,paper,align:Align.Right,max:150);
-            Text("Pick a building on the right; the crew walks over and builds it. Any unit can build.",r.x+16,r.y+46,14,paper,max:r.width-30);
+            Text("Pick a building on the right. Any infantry squad can build it.",r.x+16,r.y+46,14,paper,max:r.width-30);
             Text("The resident force is building at FOB Thorn in the east and will come for you.",r.x+16,r.y+67,14,quiet,max:r.width-30);
             Text("Lookout trains sniper pairs. Field school trains specialists.",r.x+16,r.y+88,14,quiet,max:r.width-30);
         }
@@ -750,7 +704,6 @@ namespace Siltline
         {
             float cx = Mathf.Max(472,(w-Side)*.5f);
             var r = new Rect(cx-200,12,400,46);
-            ticker = new Rect(cx-200,64,400,0);
             PanelPlate(r,ink);
             Block(r.x,r.y,r.width,2,Game.Winner!=0?amber:steel);
             for (int i=0;i<2;i++)
@@ -763,14 +716,13 @@ namespace Siltline
                 var tint = i==0?unitBlue:accent;
                 Icon(10,cell.x+6,cell.y+9,18,tint);
                 Text(i==0?"YOUR FOBS":"ENEMY FOBS",cell.x+30,cell.y+12,13,paper,Type.Heavy,spacing:.5f);
-                int known = 0, held = 0;
+                int held = 0;
                 float danger = 0;
                 foreach (var site in f.Sites)
                 {
-                    if (site.Type!=Works.ForwardBase || (i==1 && !site.Seen)) continue;
-                    ++known;
-                    if (!site.Lost) ++held;
-                    if (!site.Lost) danger = Mathf.Max(danger,site.Capture);
+                    if (site.Type!=Works.ForwardBase || site.Lost || (i==1 && !site.Seen)) continue;
+                    ++held;
+                    danger = Mathf.Max(danger,site.Capture);
                 }
                 string state = danger>0 ? Phrase(i==0?"{0}% overrun":"{0}% taken",Mathf.RoundToInt(danger*100)) :
                     Phrase(i==0?"{0} HELD":"{0} STANDING",held);
@@ -801,7 +753,6 @@ namespace Siltline
                     Code(Clock(item.At),box.x+16,box.y+49+i*27,quiet,11);
                     Text(item.Text,box.x+92,box.y+49+i*27,15,item.Urgent?amber:paper,max:284);
                 }
-                ticker = new Rect(ticker.x,ticker.y,0,0);
                 return;
             }
             float y = 64;
@@ -818,7 +769,6 @@ namespace Siltline
                 Text(item.Text,r.x+30,r.y+14,15,Fade(paper,k));
                 height += 31;
             }
-            ticker = new Rect(ticker.center.x-220,0,440,y+height+4);
         }
     }
 }

@@ -54,7 +54,7 @@ namespace Siltline
         readonly List<Preview> ghostLine = new List<Preview>();
         Preview ghost;
         int activePieces;
-        int completed, fences;
+        int fences;
 
         // Levels of detail by zoom. Close-up meshes (<Model>_Detail, and the fine
         // soldier skin) sit on their own layers and the lens draws a layer only
@@ -76,7 +76,8 @@ namespace Siltline
         sealed class Project
         {
             public Transform Body;
-            public Renderer[] Site, Frame;
+            public Renderer[] Parts;
+            public bool Staged;
             public readonly List<Transform> Segments = new List<Transform>();
             public int Shown = -1;
         }
@@ -263,8 +264,7 @@ namespace Siltline
             var home = game.Map.Layout.home;
             Finished("Stores",home+new Vector2(3,-7.6f),-19);
             Finished("Stores",home+new Vector2(-8,2),71);
-            foreach (var r in Place("Relay",game.Map.Layout.relays[1],0,0).GetComponentsInChildren<Renderer>())
-                if (Stage(r)) r.enabled = false;
+            Finished("Relay",game.Map.Layout.relays[1],0,0);
             faded = Resources.Load<Material>("Field/Faded");
             foreach (var structure in game.Structures) buildings.Add(Raise(structure));
             inbound=Create("Hauler",1,0);
@@ -274,7 +274,9 @@ namespace Siltline
             posePass.View=this;
         }
 
-        Transform Make(string name, int side)
+        Transform Make(string name,int side) => Make(name,side,out _);
+
+        Transform Make(string name,int side,out Renderer[] parts)
         {
             // Keep the same compound footprint for placement, construction and completed sites.
             if (name is "Lookout" or "FieldSchool")
@@ -288,6 +290,7 @@ namespace Siltline
                 mast.SetParent(compound,false);
                 hall.localPosition = Vector3.left * (school ? 3.5f : 3.25f);
                 mast.localPosition = Vector3.right * (school ? 5 : 2);
+                parts=compound.GetComponentsInChildren<Renderer>();
                 return compound;
             }
             if (!library.TryGetValue(name,out var model))
@@ -298,11 +301,14 @@ namespace Siltline
             }
             var t = Object.Instantiate(model,root,false).transform;
             t.name = name;
-            foreach (var renderer in t.GetComponentsInChildren<Renderer>())
+            parts=t.GetComponentsInChildren<Renderer>();
+            foreach (var renderer in parts)
             {
                 // Window glass is close-up detail too: from afar a pane and the dark room behind look alike.
-                if (renderer.name.EndsWith("_Detail") || renderer.name.EndsWith("_Glass")) renderer.gameObject.layer = DetailLayer;
-                else if (renderer is SkinnedMeshRenderer) renderer.gameObject.layer = renderer.name.EndsWith("_LOD1") ? FarLayer : NearLayer;
+                var part=renderer.name;
+                if (part.EndsWith("_Detail") || part.EndsWith("_Glass")) renderer.gameObject.layer = DetailLayer;
+                else if (renderer is SkinnedMeshRenderer) renderer.gameObject.layer = part.EndsWith("_LOD1") ? FarLayer : NearLayer;
+                if (side>0) continue;
                 var slots = renderer.sharedMaterials;
                 for (int i = 0; i < slots.Length; ++i) slots[i] = Team(slots[i],side);
                 renderer.sharedMaterials = slots;
@@ -314,7 +320,7 @@ namespace Siltline
         // _Rival and _Neutral versions from Resources/Field/Materials when they exist.
         Material Team(Material paint,int side)
         {
-            if (side > 0 || !paint) return paint;
+            if (!paint) return paint;
             if (paint == friendly) return side < 0 ? rival : neutral;
             if (!painted.TryGetValue((paint,side),out var result))
             {
@@ -325,29 +331,31 @@ namespace Siltline
             return result;
         }
 
-        Transform Place(string name,Vector2 at,int side,float angle)
+        Transform Place(string name,Vector2 at,int side,float angle) => Place(name,at,side,angle,out _);
+
+        Transform Place(string name,Vector2 at,int side,float angle,out Renderer[] parts)
         {
-            var item = Make(name,side);
+            var item = Make(name,side,out parts);
             item.SetPositionAndRotation(at.World(game.Map.Natural(at)),Quaternion.Euler(0,angle,0));
             return item;
         }
 
-        static bool Stage(Renderer r) => r.name.EndsWith("_Site") || r.name.EndsWith("_Frame");
+        static bool Stage(string name) => name.EndsWith("_Site") || name.EndsWith("_Frame");
 
         // A finished building shows none of its construction stages.
         Transform Finished(string name,Vector2 at,float angle,int side = 1)
         {
-            var item = Place(name,at,side,angle);
-            foreach (var r in item.GetComponentsInChildren<Renderer>()) if (Stage(r)) r.enabled = false;
+            var item = Place(name,at,side,angle,out var parts);
+            foreach (var r in parts) if (Stage(r.name)) r.enabled = false;
             return item;
         }
 
         Figure Create(string model,int side,int key)
         {
             model = model switch { nameof(Role.Sniper) => "Scout", nameof(Role.Specialist) => "Engineer", _ => model };
-            var body = Make(model,side);
+            var body = Make(model,side,out var parts);
             var f = new Figure { Body = body, Phase = Mathf.Repeat(key*.618f+.243f,1),
-                Animation = body.GetComponentInChildren<Animation>(), Renderers = body.GetComponentsInChildren<Renderer>() };
+                Animation = body.GetComponentInChildren<Animation>(), Renderers = parts };
             if (f.Animation)
             {
                 f.Animation.playAutomatically = false;
@@ -366,9 +374,10 @@ namespace Siltline
                 var blades = new List<Transform>();
                 foreach (Transform child in body)
                 {
-                    if (child.name.Contains("_Rotor")) blades.Add(child);
-                    if (child.name.Contains("_Wheel")) wheels.Add(child);
-                    if (child.name.EndsWith("_Freight")) f.Cargo = child;
+                    var part=child.name;
+                    if (part.Contains("_Rotor")) blades.Add(child);
+                    if (part.Contains("_Wheel")) wheels.Add(child);
+                    if (part.EndsWith("_Freight")) f.Cargo = child;
                 }
                 f.Wheels = wheels.ToArray();
                 // Wheel pivots sit one tyre radius above the model origin.
@@ -428,13 +437,14 @@ namespace Siltline
         Building Raise(Structure data)
         {
             // The two search sites keep their unclaimed paint.
-            var b = new Building { Data = data, Body = Place(data.Model,data.Center,data.Id < 2 ? 0 : 1,data.Yaw) };
+            var body = Place(data.Model,data.Center,data.Id < 2 ? 0 : 1,data.Yaw,out var parts);
+            var b = new Building { Data = data, Body = body };
             char furnishing = (char)('0'+(data.Id*7+data.Id/3)%3);
-            foreach (var r in b.Body.GetComponentsInChildren<Renderer>())
+            foreach (var r in parts)
             {
                 string name = r.name;
                 bool upper = name.Contains("_Upper");
-                if (Stage(r)) r.enabled = false;
+                if (Stage(name)) r.enabled = false;
                 else if (name.Contains("_Rooms"))
                 {
                     r.enabled = false;
@@ -518,18 +528,22 @@ namespace Siltline
                 Storeys(b,near);
                 Toggle(b.Roof,b.Roof == roof && b.Open < .98f);
                 Toggle(b.RoofDamaged,b.RoofDamaged == roof && b.Open < .98f);
-                if (!roof) continue;
-                bool fading = b.Open > .02f;
-                var material = fading ? faded : b.Paint;
-                if (roof.sharedMaterial != material) roof.sharedMaterial = material;
-                if (fading)
-                {
-                    fade.SetColor("_BaseColor",new Color(1,1,1,1-b.Open));
-                    fade.SetTexture("_BaseMap",b.Paint.GetTexture("_BaseMap"));
-                    roof.SetPropertyBlock(fade);
-                }
-                else if (roof.HasPropertyBlock()) roof.SetPropertyBlock(null);
+                if (roof) FadePart(roof,b.Paint,b.Open);
             }
+        }
+
+        void FadePart(Renderer part,Material paint,float amount)
+        {
+            bool fading=amount>.02f;
+            var material=fading ? faded : paint;
+            if (part.sharedMaterial!=material) part.sharedMaterial=material;
+            if (fading)
+            {
+                fade.SetColor("_BaseColor",new Color(1,1,1,1-amount));
+                fade.SetTexture("_BaseMap",paint.GetTexture("_BaseMap"));
+                part.SetPropertyBlock(fade);
+            }
+            else if (part.HasPropertyBlock()) part.SetPropertyBlock(null);
         }
 
         // The upper storey of a farmhouse or mill: shown with the roof lifted, cut away
@@ -554,22 +568,10 @@ namespace Siltline
             Toggle(b.UpperBunker,upper && s.Fortification >= 2);
             Toggle(b.UpperGlass,upper && !broken && s.Fortification == 0);
             Toggle(b.Loft,upper && inside);
-            bool fading = b.Cut > .02f;
-            if (!fading && !b.Faded) return;
-            b.Faded = fading;
+            if (!split && !b.Faded) return;
+            b.Faded = split;
             foreach (var (part,paint) in b.Storey)
-            {
-                if (!part.enabled) continue;
-                var material = fading ? faded : paint;
-                if (part.sharedMaterial != material) part.sharedMaterial = material;
-                if (fading)
-                {
-                    fade.SetColor("_BaseColor",new Color(1,1,1,1-b.Cut));
-                    fade.SetTexture("_BaseMap",paint.GetTexture("_BaseMap"));
-                    part.SetPropertyBlock(fade);
-                }
-                else if (part.HasPropertyBlock()) part.SetPropertyBlock(null);
-            }
+                if (part.enabled) FadePart(part,paint,b.Cut);
         }
 
         bool GroundFloor(Camera camera,Building b)
@@ -684,7 +686,7 @@ namespace Siltline
 
         static Quaternion Heading(Figure f,Vector2 forward,float dt,bool foot)
         {
-            if (forward.sqrMagnitude < .001f) return f.Bearing;
+            if (f.Placed && dt==0 || forward.sqrMagnitude < .001f) return f.Bearing;
             Quaternion goal = Quaternion.LookRotation(-forward.World(0));
             f.Bearing = f.Placed ? Quaternion.RotateTowards(f.Bearing,goal,dt*(foot ? 386 : 119)) : goal;
             return f.Bearing;
@@ -728,7 +730,8 @@ namespace Siltline
                 float deck=Deck(building.Model);
                 if (deck>=0) height=game.Map.Natural(building.Center)+deck+pose.Storey;
             }
-            if (building!=null && pose.Post>=0 && building.CanAdapt && !pose.Dead && pose.Health!=Condition.Unable)
+            bool window=building!=null && pose.Post>=0 && building.CanAdapt && !pose.Dead && pose.Health!=Condition.Unable;
+            if (window)
             {
                 // Keep the feet behind the sill. A short hold absorbs flicker
                 // between consecutive samples, then ease back into the idle pose.
@@ -741,8 +744,9 @@ namespace Siltline
                 bool up=!pose.Ducked && (pose.Exposed || phase<f.HoldUntil);
                 if (dt>0) f.Rise=Mathf.SmoothDamp(f.Rise,up?1:0,ref f.RiseVelocity,up?.19f:.24f,2.8f,Mathf.Min(dt,.05f));
                 forward=building.Facing(pose.Post);
-                var rest=building.Post(pose.Post)-forward*.34f;
-                var side=Vector2.ClampMagnitude(building.Cover(pose.Post)-building.Post(pose.Post),.13f);
+                var post=building.Post(pose.Post);
+                var rest=post-forward*.34f;
+                var side=Vector2.ClampMagnitude(building.Cover(pose.Post)-post,.13f);
                 var desired=rest+side*(1-f.Rise);
                 point=f.Placed && (f.DisplayPoint.Ground()-desired).sqrMagnitude<1
                     ? Vector2.MoveTowards(f.DisplayPoint.Ground(),desired,dt*.65f) : desired;
@@ -770,26 +774,20 @@ namespace Siltline
                 }
                 if (pose.Throwing || pose.Speed<.22f) forward=f.ActionFacing;
             }
-            var previousBearing=f.Bearing;
-            var heading=Heading(f,forward,dt,human);
             if (human)
             {
                 if (pose.ActionUntil!=0 && f.ActionFacing.sqrMagnitude>.5f && (dt>0 || !f.Placed))
                 {
-                    // Limit the desired turn, never teleport the actual pelvis.
-                    // At 180 degrees pick the side nearest the current bearing
-                    // so tiny changes across the seam cannot reverse the pivot.
+                    // Near 180 degrees, pivot toward the current bearing to avoid reversing at the seam.
                     float twist=pose.Throwing ? 0 : pose.Stance==Stance.Prone ? 23 : 53;
                     var action=Quaternion.LookRotation(-f.ActionFacing.World(0));
-                    var travel=forward.sqrMagnitude>.001f ? Quaternion.LookRotation(-forward.World(0)) : heading;
-                    var goal=Quaternion.RotateTowards(action,travel,twist);
-                    if (Quaternion.Angle(action,travel)>165)
-                        goal=Quaternion.RotateTowards(action,previousBearing,twist);
-                    f.Bearing=heading=f.Placed ? Quaternion.RotateTowards(previousBearing,goal,dt*420) : goal;
+                    var travel=forward.sqrMagnitude>=.001f ? Quaternion.LookRotation(-forward.World(0)) : f.Bearing;
+                    var goal=Quaternion.RotateTowards(action,Quaternion.Angle(action,travel)>165 ? f.Bearing : travel,twist);
+                    f.Bearing=f.Placed ? Quaternion.RotateTowards(f.Bearing,goal,dt*420) : goal;
                 }
-                Walk(f,pose,heading,phase,dt,signal,point,height,building);
+                else Heading(f,forward,dt,true);
+                Walk(f,pose,f.Bearing,phase,dt,signal,point,height,building,window);
                 f.Blend.Advance(f,dt);
-                f.Flat=f.Blend.Flat;
                 bool reach=pose.Firing && !pose.Ducked && f.ActionFacing.sqrMagnitude>.5f &&
                     pose.Pose!=Duty.Carrying && !TaskPose(f.ClipName);
                 f.ReachWeight=f.Placed ? Mathf.MoveTowards(f.ReachWeight,reach?1:0,dt*(reach?13:5)) : reach?1:0;
@@ -807,8 +805,7 @@ namespace Siltline
                     if (f.Left.Valid && f.Right.Valid) grounded.Add(f);
                 }
             }
-            else Drive(f,pose.Position,heading,role,pose.Speed,pose.Turn,phase,pose.Pose==Duty.Working);
-            f.DisplayPoint=f.Body.position;
+            else Drive(f,pose.Position,Heading(f,forward,dt,false),role,pose.Speed,pose.Turn,phase,pose.Pose==Duty.Working);
             f.Point=pose.Position;
             f.Placed=true;
         }
@@ -845,6 +842,7 @@ namespace Siltline
                 f.Original=new Material[f.Renderers.Length];
                 for (int i=0;i<f.Renderers.Length;i++) f.Original[i]=f.Renderers[i].sharedMaterial;
             }
+            if (alpha<1) fade.SetColor("_BaseColor",new Color(1,1,1,alpha));
             for (int i=0;i<f.Renderers.Length;i++)
             {
                 var r=f.Renderers[i];
@@ -856,7 +854,6 @@ namespace Siltline
                     continue;
                 }
                 if (f.Opacity==1) r.sharedMaterial=faded;
-                fade.SetColor("_BaseColor",new Color(1,1,1,alpha));
                 fade.SetTexture("_BaseMap",source.GetTexture("_BaseMap") ?? Texture2D.whiteTexture);
                 r.SetPropertyBlock(fade);
             }
@@ -1074,16 +1071,9 @@ namespace Siltline
         {
             var project = new Project();
             if (work.Line) return project;
-            project.Body = Place(work.Plan.Model,work.Start,1,work.Yaw);
-            var site = new List<Renderer>();
-            var frame = new List<Renderer>();
-            foreach (var r in project.Body.GetComponentsInChildren<Renderer>())
-            {
-                if (r.name.EndsWith("_Site")) site.Add(r);
-                else if (r.name.EndsWith("_Frame")) frame.Add(r);
-            }
-            project.Site = site.ToArray();
-            project.Frame = frame.ToArray();
+            project.Body = Place(work.Plan.Model,work.Start,1,work.Yaw,out project.Parts);
+            foreach (var r in project.Parts)
+                if (Stage(r.name)) { project.Staged=true; break; }
             return project;
         }
 
@@ -1096,17 +1086,15 @@ namespace Siltline
                 LayPath(work.Type,work.Path,work.Progress,project.Segments);
                 return;
             }
-            bool staged = project.Site.Length+project.Frame.Length > 0;
             int stage = work.Progress < .34f ? 0 : 1;
             if (stage == project.Shown) return;
             project.Shown = stage;
-            foreach (var r in project.Body.GetComponentsInChildren<Renderer>())
+            foreach (var r in project.Parts)
             {
-                bool site = r.name.EndsWith("_Site"), frame = r.name.EndsWith("_Frame");
-                // Older models without stages show as a low frame that rises.
-                r.enabled = staged ? site || (frame && stage >= 1) : true;
+                var name=r.name;
+                r.enabled = !project.Staged || name.EndsWith("_Site") || stage>=1 && name.EndsWith("_Frame");
             }
-            if (!staged) project.Body.localScale = new Vector3(1,stage == 0 ? .25f : .7f,1);
+            if (!project.Staged) project.Body.localScale = new Vector3(1,stage == 0 ? .25f : .7f,1);
         }
 
         // The blueprint under the cursor: translucent green where it can go, red
@@ -1158,7 +1146,7 @@ namespace Siltline
                 if (!ghosts.TryGetValue(plan.Model,out ghost))
                 {
                     ghost = Translucent(plan.Model);
-                    foreach (var r in ghost.Parts) if (Stage(r)) r.enabled = false;
+                    foreach (var r in ghost.Parts) if (Stage(r.name)) r.enabled = false;
                     ghosts.Add(plan.Model,ghost);
                 }
                 ghost.Body.gameObject.SetActive(true);
@@ -1184,8 +1172,7 @@ namespace Siltline
 
         Preview Translucent(string model)
         {
-            var t=Make(model,1);
-            var parts=t.GetComponentsInChildren<Renderer>();
+            var t=Make(model,1,out var parts);
             foreach (var r in parts)
             {
                 var slots = r.sharedMaterials;
@@ -1413,36 +1400,45 @@ namespace Siltline
             }
             readonly List<Source> active=new List<Source>(4);
             float elapsed,duration;
-            public float Flat { get; private set; }
+            bool settled;
 
-            void Include(AnimationState state)
+            void Include(AnimationState state,string name)
             {
-                string name=state.name;
                 foreach (var source in active) if (source.Name==name) return;
                 state.enabled=true;
+                state.speed=0;
                 state.weight=0;
                 active.Add(new Source { State=state, Name=name });
             }
 
-            public void Begin(Figure f,AnimationState next,float seconds,bool window=false)
+            public void Begin(Figure f,float seconds)
             {
                 elapsed=0;
                 duration=f.Placed && active.Count>0 ? seconds : 0;
                 for (int i=0;i<active.Count;i++)
                 {
                     var source=active[i];
+                    if (settled) source.Rate=f.Pace;
                     source.Start=source.State.weight;
                     active[i]=source;
                 }
-                Include(next);
-                if (window) { Include(f.High); Include(f.Lift); }
+                settled=false;
+                Include(f.Clip,f.ClipName);
+                if (f.WindowBlend) { Include(f.High,"KneelAim"); Include(f.Lift,"Aim"); }
             }
 
             public void Advance(Figure f,float dt)
             {
+                // A settled single take only needs its clock. Begin captures
+                // its outgoing rate before Walk assigns the new pace.
+                if (settled)
+                {
+                    if (dt>0) f.Clip.time+=f.Pace*dt;
+                    return;
+                }
                 elapsed+=dt;
                 float t=duration>0 ? Mathf.SmoothStep(0,1,elapsed/duration) : 1;
-                Flat=0;
+                f.Flat=0;
                 for (int i=active.Count-1;i>=0;i--)
                 {
                     var source=active[i];
@@ -1462,14 +1458,15 @@ namespace Siltline
                     }
                     float goal=!current ? 0 : !f.WindowBlend ? 1 : source.Name=="Crouch" ? 1-f.Rise :
                         source.Name=="KneelAim" ? f.Rise-f.Standing : f.Standing;
-                    state.weight=Mathf.Lerp(source.Start,goal,t);
+                    float weight=Mathf.Lerp(source.Start,goal,t);
+                    state.weight=weight;
                     // The renderer can run much faster or slower than a field
                     // step. Advance exactly once, including outgoing gaits.
-                    state.speed=0;
                     if (dt>0) state.time+=source.Rate*dt;
-                    if (source.Name=="Dive") Flat+=state.weight*Mathf.SmoothStep(0,1,state.normalizedTime/.76f);
-                    else if (GroundPose(source.Name)) Flat+=state.weight;
+                    if (source.Name=="Dive") f.Flat+=weight*Mathf.SmoothStep(0,1,state.normalizedTime/.76f);
+                    else if (GroundPose(source.Name)) f.Flat+=weight;
                 }
+                settled=t>=1 && !f.WindowBlend && f.ClipName!="Dive";
             }
         }
 
@@ -1483,7 +1480,7 @@ namespace Siltline
         }
 
         void Walk(Figure f,Motion pose,Quaternion heading,float phase,float dt,bool signal,
-            Vector2 point,float height,Structure building)
+            Vector2 point,float height,Structure building,bool window)
         {
             var duty=pose.Pose;
             var health=pose.Health;
@@ -1500,14 +1497,13 @@ namespace Siltline
                 duty != Duty.Carrying && health == Condition.Fit && phase>f.VaultUntil+.65f
                 && game.Map.CrossesRail(point,(heading*Vector3.back).Ground()))
                 f.VaultUntil = phase+.807f;
-            float sway = Mathf.Sin(phase*1.32f+f.Phase*12);
-            bool window=building!=null && building.CanAdapt && pose.Post>=0 && !pose.Dead && health!=Condition.Unable;
             bool down=pose.Dead || health==Condition.Unable || duty==Duty.Evacuated;
             bool resting=duty is Duty.SeekingShelter or Duty.Resting or Duty.Recovering;
             var tilt = window || down || pose.Throwing || pose.Stance==Stance.Prone ? Quaternion.identity :
-                Quaternion.Euler(0,moving || pose.Firing ? turn*7 : sway*(resting ? 1 : 6),moving ? -turn*8 : 0);
+                Quaternion.Euler(0,moving || pose.Firing ? turn*7 : Mathf.Sin(phase*1.32f+f.Phase*12)*(resting ? 1 : 6),moving ? -turn*8 : 0);
             f.Lean=f.Placed ? Quaternion.Slerp(f.Lean,tilt,1-Mathf.Exp(-14*dt)) : tilt;
-            f.Body.SetPositionAndRotation(point.World(height),heading*f.Lean);
+            f.DisplayPoint=point.World(height);
+            f.Body.SetPositionAndRotation(f.DisplayPoint,heading*f.Lean);
             if (f.Placed && moving && building==null)
             {
                 f.LastPrint += (point-f.Point).magnitude;
@@ -1522,11 +1518,11 @@ namespace Siltline
             {
                 // Blend compatible poses rather than repeatedly restarting a
                 // full-body stand/crouch transition around a binary threshold.
-                var low=f.Low ??= f.Animation["Crouch"];
-                var high=f.High ??= f.Animation["KneelAim"];
-                var lift=f.Lift ??= f.Animation["Aim"];
                 if (!f.WindowBlend)
                 {
+                    var low=f.Low ??= f.Animation["Crouch"];
+                    var high=f.High ??= f.Animation["KneelAim"];
+                    var lift=f.Lift ??= f.Animation["Aim"];
                     f.PendingPose=null;
                     f.Striding=false;
                     f.VaultUntil=0;
@@ -1534,9 +1530,9 @@ namespace Siltline
                     if (!high.enabled || high.weight==0) high.normalizedTime=f.Phase;
                     if (!lift.enabled || lift.weight==0) lift.normalizedTime=f.Phase;
                     f.WindowBlend=true;
-                    f.Blend.Begin(f,low,f.Flat>.01f ? .63f : .24f,true);
                     f.Clip=low;
                     f.ClipName="Crouch";
+                    f.Blend.Begin(f,f.Flat>.01f ? .63f : .24f);
                 }
                 f.Standing=(building.Fortification>0?.22f:.46f)*f.Rise;
                 f.Pace=.55f+f.Phase*.14f;
@@ -1589,7 +1585,7 @@ namespace Siltline
                 take=moving ? "Walk" : "Stand";
                 state=f.Animation[take];
             }
-            bool once=state.wrapMode==WrapMode.ClampForever;
+            bool once=(leavingWindow || previous!=take) && state.wrapMode==WrapMode.ClampForever;
             // Ignore brief stops and interrupted work samples, but never delay a fall or one-shot.
             if (f.Placed && !leavingWindow && previous!=null && previous!=take && !down && !once &&
                 previous!="Down" && !pose.Firing && f.Clip.wrapMode!=WrapMode.ClampForever)
@@ -1611,10 +1607,10 @@ namespace Siltline
                 // must not collapse the remaining height into a short fade.
                 if ((!once || take=="Throw") && !down)
                     duration=Mathf.Max(duration,GroundPose(take) ? .51f*(1-f.Flat) : .63f*f.Flat);
-                f.Blend.Begin(f,state,duration);
-                state.normalizedTime = start;
                 f.Clip = state;
                 f.ClipName = take;
+                f.Blend.Begin(f,duration);
+                state.normalizedTime = start;
             }
             float gait=GaitSpeed(take);
             f.Pace=gait>0 ? Mathf.Clamp(f.Speed/(gait*f.Stature),0,1.85f) : pace;
@@ -1684,8 +1680,8 @@ namespace Siltline
                 f.Boom.localRotation = Quaternion.Euler(digging ? stroke*9-6 : 3,0,0);
                 f.Scoop.localRotation = Quaternion.Euler(stroke*36,0,0);
             }
-            var pos = at.World(f.GroundHeight+altitude+.026f);
-            f.Body.SetPositionAndRotation(pos,attitude*heading);
+            f.DisplayPoint=at.World(f.GroundHeight+altitude+.026f);
+            f.Body.SetPositionAndRotation(f.DisplayPoint,attitude*heading);
         }
 
         public void Dispose()

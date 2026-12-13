@@ -28,6 +28,7 @@ namespace Siltline.Editor
                 Commands(Rig());
                 Relief(Rig(),map);
                 Drag(Rig());
+                StaticView(Rig(),map);
                 Debug.Log("Camera stability checks passed");
             }
             finally
@@ -188,6 +189,31 @@ namespace Siltline.Editor
             RunFrames(rig,120,new CameraInput { Pointer = cursor-pull });
             Require(Vector2.Distance(lens.WorldToScreenPoint(grip),cursor+pull) < .25f,
                 "releasing a drag lost the active zoom anchor");
+        }
+
+        static void StaticView(FieldCamera rig,Battlefield map)
+        {
+            var lens = rig.Lens;
+            rig.Center(map.Layout.home);
+            var cursor = new Vector2(512,400);
+            var before = rig.Intersect(cursor);
+            lens.transform.hasChanged = false;
+            RunFrames(rig,10);
+            Require(!lens.transform.hasChanged && before.Equals(rig.Intersect(cursor)),
+                "idle frames rewrote the lens or moved the pointer");
+
+            map.Excavate(before-rig.North*4,before+rig.North*4);
+            var after = rig.Intersect(cursor);
+            Require(Vector2.Distance(before,after) > .1f,"stationary pointer missed an excavation");
+
+            lens.aspect = 1.2f;
+            rig.Steer(Dt,default);
+            Vector2 center = lens.WorldToScreenPoint(rig.Focus.World(0));
+            Require(Mathf.Abs(center.x-cursor.x) < .05f,"aspect change lost sidebar centering");
+            RunFrames(rig,12,new CameraInput { Pan = Vector2.right, Spin = 1, KeyZoom = 1 });
+            var hit = rig.Intersect(cursor);
+            Require(Vector2.Distance(lens.WorldToScreenPoint(hit.World(map.Elevation(hit))),cursor) < .1f,
+                "pointer retained the previous camera pose");
         }
 
         static void Drag(FieldCamera rig)

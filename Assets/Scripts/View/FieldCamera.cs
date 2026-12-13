@@ -30,7 +30,6 @@ namespace Siltline
         public float Inset { get; set; }
         // Q and E belong to the build tool while a building is being placed.
         public bool SpinLocked { get; set; }
-        float Shift => Inset*Span*Lens.aspect*.5f;
         public float Bearing { get; private set; } = 27;
         public bool Wide => Span >= 60;
         // 0 up close, 1 from the field view outwards: the HUD cross-fades
@@ -49,6 +48,7 @@ namespace Siltline
         float spanGoal = Opening, bearingGoal = 27, pivot;
         Vector2? zoomAt;
         bool gliding, turning, optionDrag, suppressScroll;
+        (Vector2 focus, float pivot, float bearing, float span, float shift) applied;
 
         public FieldCamera(Camera lens, Battlefield map)
         {
@@ -138,12 +138,19 @@ namespace Siltline
 
         void Apply()
         {
+            float shift = Inset*Span*Lens.aspect*.5f;
+            var pose = (Focus,pivot,Bearing,Span,shift);
+            if (applied.Equals(pose)) return;
             var rotation = Quaternion.Euler(Pitch(Span),Bearing,0);
             float distance = 53+Span*.62f;
-            Lens.orthographicSize = Span*.5f;
-            Lens.transform.SetPositionAndRotation(Focus.World(pivot)+rotation*Vector3.right*Shift-rotation*Vector3.forward*distance,rotation);
-            RenderSettings.fogStartDistance = distance+Span*.29f;
-            RenderSettings.fogEndDistance = distance+Span*3.25f;
+            if (Span != applied.span)
+            {
+                Lens.orthographicSize = Span*.5f;
+                RenderSettings.fogStartDistance = distance+Span*.29f;
+                RenderSettings.fogEndDistance = distance+Span*3.25f;
+            }
+            Lens.transform.SetPositionAndRotation(Focus.World(pivot)+rotation*Vector3.right*shift-rotation*Vector3.forward*distance,rotation);
+            applied = pose;
         }
 
         // Pick the actual relief once, then reuse that height throughout the
@@ -154,8 +161,30 @@ namespace Siltline
             return held.Ground()-ray.GetPoint((held.y-ray.origin.y)/ray.direction.y).Ground();
         }
 
-        public Vector2 Intersect(Vector2 screen) => GroundPoint(Lens.ScreenPointToRay(screen)).Ground();
-        public Vector2 ViewCorner(Vector2 uv) => GroundPoint(Lens.ViewportPointToRay(uv)).Ground();
+        // The actual ray captures lens, viewport and resolution changes. Cuts
+        // are append-only, even when an excavation doesn't change pathfinding.
+        struct Probe
+        {
+            public Vector3 Origin, Direction, Point;
+            public int Cuts;
+        }
+        Probe pointer;
+        readonly Probe[] corners = new Probe[4];
+
+        Vector3 Sample(Ray ray, ref Probe probe)
+        {
+            if (probe.Cuts != map.Cuts.Count || !probe.Origin.Equals(ray.origin) || !probe.Direction.Equals(ray.direction))
+                probe = new Probe { Origin = ray.origin, Direction = ray.direction, Cuts = map.Cuts.Count, Point = GroundPoint(ray) };
+            return probe.Point;
+        }
+
+        Vector3 PointerPoint(Vector2 screen) => Sample(Lens.ScreenPointToRay(screen),ref pointer);
+        public Vector2 Intersect(Vector2 screen) => PointerPoint(screen).Ground();
+        public Vector2 ViewCorner(Vector2 uv)
+        {
+            int index = (uv.x > .5f ? 1 : 0) + (uv.y > .5f ? 2 : 0);
+            return Sample(Lens.ViewportPointToRay(uv),ref corners[index]).Ground();
+        }
 
         // March the ray from above the highest ground to below the lowest, then
         // bisect the crossing. Fixed-point iteration oscillated on steep banks.
@@ -227,8 +256,10 @@ namespace Siltline
         int Held(Keyboard key, Key name)
         {
             var control = key[name];
-            if (!control.isPressed || control.wasPressedThisFrame) heldAtHalt.Remove(name);
-            return control.isPressed && !heldAtHalt.Contains(name) ? 1 : 0;
+            bool pressed = control.isPressed;
+            if (heldAtHalt.Count == 0) return pressed ? 1 : 0;
+            if (!pressed || control.wasPressedThisFrame) heldAtHalt.Remove(name);
+            return pressed && !heldAtHalt.Contains(name) ? 1 : 0;
         }
 
         public void Update(float dt, bool overUI)
@@ -299,11 +330,11 @@ namespace Siltline
             if (Grabbing && !input.Grab && Span != spanGoal) zoomAt = lastPointer;
             if (Steered || ZoomOnFocus || input.KeyZoom != 0) zoomAt = null;
             if (input.Grab && !Grabbing)
-                held = GroundPoint(Lens.ScreenPointToRay(input.Pointer));
+                held = PointerPoint(input.Pointer);
             if (input.Wheel != 0 && !Steered && !ZoomOnFocus && zoomAt != input.Pointer)
             {
                 zoomAt = input.Pointer;
-                held = GroundPoint(Lens.ScreenPointToRay(input.Pointer));
+                held = PointerPoint(input.Pointer);
             }
 
             if (turning)
