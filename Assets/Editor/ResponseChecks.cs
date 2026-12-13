@@ -28,6 +28,8 @@ namespace Siltline.Editor
                 game.Rival.Personnel!=baseline.Rival.Personnel || game.Rival.Works.Count!=baseline.Rival.Works.Count ||
                 game.Rival.Queue.Count!=baseline.Rival.Queue.Count || game.Resident.Orders.Count!=baseline.Resident.Orders.Count)
                 throw new InvalidOperationException("Scheduled review processed the opening batch twice");
+            CaptureWithReport(baseline);
+            RollCalls();
             Next(1);
             var supplies=game.Rival.Supplies;
             int jobs=game.Rival.Works.Count, purchases=game.Rival.Queue.Count;
@@ -83,6 +85,48 @@ namespace Siltline.Editor
                 if (game.Ticks<101 && game.Resident.Orders.Exists(d=>d.Kind!=Directive.Move && d.Kind!=Directive.Garrison))
                     throw new InvalidOperationException("Unscheduled spending");
             }
+        }
+
+        static void CaptureWithReport(Skirmish game)
+        {
+            while (game.Ticks<19) game.Tick();
+            var desk=game.ResidentDesk;
+            var at=game.Teams(-1)[0].Position;
+            var site=new Site { Side=1,Type=Works.ForwardBase,Position=at,Capture=.96f,Name="Test" };
+            int index=game.Company.Sites.Count;
+            game.Company.Sites.Add(site);
+            desk.BaseReport(index,at,true,19);
+            game.Tick();
+            if (!site.Lost || desk.KnownBases.ContainsKey(index) || desk.ReviewPending || game.LastCommandTick!=20)
+                throw new InvalidOperationException("Capture missed the same-tick review");
+            desk.BaseReport(index,at,true,19);
+            if (desk.ReviewPending || desk.KnownBases.ContainsKey(index))
+                throw new InvalidOperationException("Delayed scouting report restored a captured base");
+        }
+
+        static void RollCalls()
+        {
+            var game=new Skirmish(Vale.Load());
+            var desk=game.ResidentDesk;
+            var team=game.Teams(-1)[0];
+            var group=desk.Units[0];
+            desk.ReviewPending=false;
+            var routine=new RollCall(team,10);
+            desk.Receive(routine,12);
+            desk.Receive(routine,13);
+            if (desk.ReviewPending || group.ReceivedAt!=12 || group.ReportedAt!=10)
+                throw new InvalidOperationException("Heartbeat or duplicate triggered a review");
+            team.Wiped=true;
+            foreach (var member in team.People) member.Health=Condition.Dead;
+            var final=new RollCall(team,10);
+            desk.Receive(final,14);
+            if (!desk.ReviewPending || group.LostAt!=14 || desk.Fatalities!=team.People.Length)
+                throw new InvalidOperationException("Routine report masked final losses");
+            desk.ReviewPending=false;
+            desk.Receive(routine,15);
+            desk.Receive(final,16);
+            if (desk.ReviewPending || group.ReceivedAt!=14 || group.Ready)
+                throw new InvalidOperationException("Duplicate roll call reopened a loss");
         }
     }
 }

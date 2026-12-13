@@ -109,7 +109,6 @@ namespace Siltline
                     s.Standby=false;
                     if (prior?.Building==building)
                     {
-                        if (prior.ClaimedBy==s) prior.ClaimedBy=null;
                         if (!Claimed(Of(s.Side),prior,true)) CancelJob(prior);
                     }
                     s.Garrison = building;
@@ -170,11 +169,9 @@ namespace Siltline
                                 if (s.Work!=buildingJob || !person.Mobile) return;
                                 if (!person.Hold(Map,buildingJob.Building,serial) && person==s.Leader)
                                 {
-                                    s.Stuck=buildingJob;
-                                    s.StuckAt=Ticks;
                                     s.Response="Cannot reach "+buildingJob.Building.Name;
                                     s.Garrison=null;
-                                    Leave(s);
+                                    Leave(s,stuck:true);
                                 }
                             }
                             if (person==s.Leader) Join();
@@ -189,15 +186,14 @@ namespace Siltline
                             if (!person.Accept(Map,job == null && intent != Intent.Wait ? at : point,serial))
                             {
                                 s.Response = "Cannot reach destination";
-                                if (job != null) { s.Stuck = job; s.StuckAt = Ticks; }
-                                Leave(s);
+                                Leave(s,stuck:true);
                                 break;
                             }
                             if (person.Short)
                             {
                                 float gap = (person.Destination-at).magnitude;
                                 s.Response = $"Stopping {gap:F0} m short: no way through";
-                                if (job != null) { s.Stuck = job; s.StuckAt = Ticks; Leave(s); job = null; }
+                                if (job != null) { Leave(s,stuck:true); job = null; }
                             }
                         }
                         else network.Local(person,i,serial,() =>
@@ -530,15 +526,7 @@ namespace Siltline
             f.Personnel -= job.Staff;
             f.Works.Add(job);
             Clear(f,job);
-            foreach (var crew in crews)
-            {
-                if (queue && Engaged(f,crew)) crew.Queue.Add(job);
-                else
-                {
-                    crew.Queue.Clear();
-                    Send(crew,job);
-                }
-            }
+            foreach (var crew in crews) Assign(crew,job,queue);
             if (crews.Count == 0) Dispatch(f,true);
             return null;
         }
@@ -551,13 +539,7 @@ namespace Siltline
             foreach (var g in builders)
             {
                 if (!CanOrder(g) || !job.Plan.CanBuild(g.Role) || (g.Role == Role.Mole && (job.Building!=null || job.Plan.Rate(Role.Mole,job.Progress) <= 0))) continue;
-                var crew = blue[g.Id];
-                if (queue && Engaged(Company,crew) && crew.Work != job) crew.Queue.Add(job);
-                else
-                {
-                    crew.Queue.Clear();
-                    Send(crew,job);
-                }
+                Assign(blue[g.Id],job,queue);
                 sent = true;
             }
             return sent;
@@ -761,6 +743,16 @@ namespace Siltline
             return p+across*job.Flank*reach;
         }
 
+        void Assign(Section s, Assignment job, bool queue)
+        {
+            if (queue && s.Work != job && Engaged(Of(s.Side),s)) s.Queue.Add(job);
+            else
+            {
+                s.Queue.Clear();
+                Send(s,job);
+            }
+        }
+
         void Send(Section s, Assignment job)
         {
             string task = job.Conversion ? job.Label : job.Type == Works.Trench ? "Dig trench" : job.Type == Works.Fortify ? "Fortify "+job.Building.Name :
@@ -780,23 +772,31 @@ namespace Siltline
                 Desk(job.Side).Units[job.ClaimedBy.Id].Pending;
         }
 
+        // A release invalidates the last roster size. Batch releases until the
+        // end of the tick; new arrivals also wake dispatch without a roster scan.
+        int companyRoster, rivalRoster;
+        ref int DispatchedRoster(int side) => ref (side > 0 ? ref companyRoster : ref rivalRoster);
+
         // Free builders take their queued jobs, then anything nobody has taken:
         // excavators take trenches, engineer crews everything. Infantry build only
         // when given the job. A crew the player sent elsewhere waits to be asked,
         // unless it has stood idle for 45 s since.
         void Dispatch(Force f, bool now = false)
         {
-            if (!now && Ticks%20 != 7) return;
+            if (f.Works.Count == 0) return;
             var teams = Teams(f.Side);
+            ref int roster = ref DispatchedRoster(f.Side);
+            // Recheck delayed acknowledgements, recovery and cooldowns once a second.
+            if (!now && roster == teams.Count && Ticks%20 != 7) return;
+            roster = teams.Count;
             var desk = Desk(f.Side);
+            bool Available(Section s) => s.Work == null && !s.Safe && !s.Isolated && s.Leader.Mobile && !desk.Units[s.Id].Pending;
             foreach (var s in teams)
             {
-                if (s.Work != null || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
+                if (!Available(s)) continue;
                 var record = desk.Units[s.Id];
-                if (record.Pending) continue;
                 if (s.Garrison!=null && s.Queue.Count==0 && !s.Standby) continue;
                 if (!s.Standby && !record.ActiveOrder && Ticks-record.OrderedAt > 900) s.Standby = true;
-                while (s.Queue.Count > 0 && !f.Works.Contains(s.Queue[0])) s.Queue.RemoveAt(0);
                 if (s.Queue.Count == 0) continue;
                 var next = s.Queue[0];
                 s.Queue.RemoveAt(0);
@@ -813,11 +813,11 @@ namespace Siltline
                 float nearest = float.MaxValue;
                 foreach (var s in teams)
                 {
-                    if (s.Work != null || s.Queue.Count > 0 || !s.Standby || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
+                    if (!s.Standby || s.Queue.Count > 0 || !Available(s)) continue;
                     if (s.Stats.Human && s.Leader.UnderFire(Ticks)) continue;
                     bool fits = claimed ? s.Role == Role.Mole :
                         s.Role == Role.Engineer || (s.Role == Role.Mole && job.Type == Works.Trench);
-                    if (!fits || desk.Units[s.Id].Pending || (s.Stuck == job && Ticks-s.StuckAt < 1200)) continue;
+                    if (!fits || (s.Stuck == job && Ticks-s.StuckAt < 1200)) continue;
                     float d = (s.Position-job.Focus).sqrMagnitude*(s.Role == Role.Mole && job.Type == Works.Trench ? .25f : 1);
                     if (d < nearest) { nearest = d; best = s; }
                 }
@@ -844,35 +844,52 @@ namespace Siltline
 
         // A crew given another order leaves its job; the job stays planned for
         // anyone else to pick up.
-        void Leave(Section s)
+        void Leave(Section s, bool completed = false, bool stuck = false)
         {
             if (s.Work == null) return;
+            if (stuck) { s.Stuck = s.Work; s.StuckAt = Ticks; }
+            DispatchedRoster(s.Side) = -1;
+            if (s.Work.ClaimedBy == s) s.Work.ClaimedBy = null;
             s.Work = null;
-            foreach (var p in s.People) if (p.Duty == Duty.Working) p.Duty = Duty.Waiting;
+            foreach (var p in s.People)
+            {
+                if (p.Duty != Duty.Working) continue;
+                p.Duty = p.Inside ? Duty.Holding : Duty.Waiting;
+                if (!completed) continue;
+                p.Velocity = Vector2.zero;
+                p.Experience += 9;
+            }
+        }
+
+        bool Release(Assignment job, string response, bool completed)
+        {
+            if (!Of(job.Side).Works.Remove(job)) return false;
+            DispatchedRoster(job.Side) = -1;
+            foreach (var section in Teams(job.Side))
+            {
+                while (section.Queue.Remove(job)) { }
+                if (section.Work != job) continue;
+                Leave(section,completed);
+                if (job.Building!=null)
+                {
+                    if (!completed) section.Garrison=null;
+                    foreach (var p in section.People)
+                        if (p.Building==job.Building && !p.Inside) p.LeaveRoom(Map);
+                }
+                if (!completed)
+                    foreach (var p in section.People)
+                        if (p.Mobile && p.Walking && !p.Inside) p.Accept(Map,p.Position,p.LastOrder);
+                section.Response = response;
+                (section.Side > 0 ? outbound : inland).Report(section,Supported(section));
+            }
+            return true;
         }
 
         void CancelJob(Assignment job, bool notice = true)
         {
+            if (!Release(job,"Job cancelled",false)) return;
             var f = Of(job.Side);
             int refund = Mathf.FloorToInt(job.Paid*(1-job.Progress));
-            if (!f.Works.Remove(job)) return;
-            foreach (var section in Teams(job.Side))
-            {
-                section.Queue.Remove(job);
-                if (section.Work != job) continue;
-                Leave(section);
-                if (job.Building!=null)
-                {
-                    section.Garrison=null;
-                    foreach (var p in section.People)
-                        if (p.Building==job.Building && !p.Inside) p.LeaveRoom(Map);
-                }
-                // Whoever was still walking to the site stops there.
-                foreach (var p in section.People)
-                    if (p.Mobile && p.Walking && !p.Inside) p.Accept(Map,p.Position,p.LastOrder);
-                section.Response = "Job cancelled";
-                (section.Side > 0 ? outbound : inland).Report(section,Supported(section));
-            }
             f.Supplies += refund;
             f.Personnel += job.Staff;
             if (notice && job.Side > 0) Notice?.Invoke($"{job.Plan.Name} cancelled / {refund} supplies, {job.Staff} personnel returned");
@@ -905,13 +922,7 @@ namespace Siltline
                 bool arriving=false;
                 foreach (var member in s.People)
                     if (member.Mobile && (member.Walking || w.Away(member.Position)<=reach)) { arriving=true; break; }
-                if (!arriving)
-                {
-                    s.Stuck=w;
-                    s.StuckAt=Ticks;
-                    Leave(s);
-                    return;
-                }
+                if (!arriving) { Leave(s,stuck:true); return; }
             }
             if (w.CountedAt != Ticks)
             {
@@ -976,7 +987,6 @@ namespace Siltline
 
         void Finish(Assignment w, Section finisher)
         {
-            var f = Of(w.Side);
             if (w.Type == Works.Fortify)
             {
                 w.Building.Fortification = Mathf.Min(Structure.Fortified,w.Building.Fortification+1);
@@ -986,29 +996,11 @@ namespace Siltline
             }
             else if (w.Type != Works.Trench) Complete(w);
             else StepOff(w);
-            f.Works.Remove(w);
             string response = w.Conversion ? w.Plan.Service+" open at "+w.Building.Name : w.Type == Works.ForwardBase ? "FOB complete" :
                 w.Type == Works.Fortify ? (w.Building.Fortification == Structure.Fortified ? w.Building.Name+" bunkered" : w.Building.Name+" sandbagged") :
                 w.Plan.Name+" complete";
-            foreach (var team in Teams(f.Side))
-            {
-                if (team.Work != w) continue;
-                team.Work = null;
-                team.Standby = true;
-                if (w.Building!=null && team.Garrison==w.Building)
-                    foreach (var member in team.People)
-                        if (!member.Inside && member.Building==w.Building) member.LeaveRoom(Map);
-                foreach (var p in team.People)
-                {
-                    if (p.Duty != Duty.Working) continue;
-                    p.Duty = p.Inside ? Duty.Holding : Duty.Waiting;
-                    p.Velocity = Vector2.zero;
-                    p.Experience += 9;
-                }
-                team.Response = response;
-                (team.Side > 0 ? outbound : inland).Report(team,Supported(team));
-            }
-            Desk(f.Side).LogAt(Ticks,$"{finisher.Call} / {response}");
+            Release(w,response,true);
+            Desk(w.Side).LogAt(Ticks,$"{finisher.Call} / {response}");
         }
     }
 }

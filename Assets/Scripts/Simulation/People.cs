@@ -59,6 +59,7 @@ namespace Siltline
             Team = team;
             ReportName = team.Stats.Human ? $"{team.Call} · {name}" : team.Call;
             Key = key;
+            PersonalPace = .81f + .059f*((key*11)%7);
             Slot = slot;
             Temper = (Disposition)((key*3 + Mathf.Max(0,team.Id))%5);
             Experience = slot == 0 ? 38 + key%19 : 4+key*11%25;
@@ -88,10 +89,11 @@ namespace Siltline
             return Route(map, Goal, Team.Party >= 0 ? Duty.Returning : Duty.Moving);
         }
 
-        bool Route(Battlefield map, Vector2 point, Duty next)
+        bool Route(Battlefield map, Vector2 point, Duty next, bool replanning=false)
         {
             cursor = 0;
             tailCursor = -1;
+            // A jammed walker's replacement route doesn't count as progress.
             if (!replanning) { stall = 0; bestGap = float.MaxValue; }
             destination = point;
             // Replanning a fallback leg does not make it the ordered station.
@@ -138,7 +140,8 @@ namespace Siltline
                 (point-guide.destination).sqrMagnitude > 15*15 || !nav.Free(Position,Travel.Foot) ||
                 !nav.Nearest(point,Travel.Foot,out var end,3)) return false;
             var path = guide.steps;
-            if (OnMarch && nav.Cruise(Position,end,Travel.Foot))
+            bool marching=OnMarch;
+            if (marching && nav.Cruise(Position,end,Travel.Foot))
             {
                 steps.Clear();
                 steps.Add(end);
@@ -149,7 +152,7 @@ namespace Siltline
                 if (nav.OpenSegment(Position,path[i],Travel.Foot)) entry = i;
             for (int k=0; entry>=0 && entry+k<path.Count && exit<0; ++k)
             {
-                int i=OnMarch ? entry+k : path.Count-1-k;
+                int i=marching ? entry+k : path.Count-1-k;
                 if (nav.OpenSegment(path[i],end,Travel.Foot)) exit = i;
             }
             if (exit < 0) return false;
@@ -224,7 +227,7 @@ namespace Siltline
         {
             if (Walking)
             {
-                float distance=RouteLeft;
+                float distance=Remaining();
                 if (distance<aidDistance-.5f) { aidDistance=distance; aidProgressAt=tick; }
                 if (tick-aidProgressAt>240 || Short || Stalled)
                 {
@@ -235,8 +238,10 @@ namespace Siltline
                     return false;
                 }
             }
+            var delta=patient.Position-Position;
+            float gap=delta.sqrMagnitude;
             if (patient.Team.Safe || (patient.Health == Condition.Dead && !ReturningPatient) || patient.Health == Condition.Fit || patient.Health == Condition.Exhausted ||
-                (patient.Position-Position).sqrMagnitude > 23*23)
+                gap > 23*23)
             {
                 if (patient.Health == Condition.Fit) Experience += 16;
                 Release();
@@ -266,7 +271,7 @@ namespace Siltline
                 }
                 return true;
             }
-            if ((patient.Position-Position).sqrMagnitude < 2.38f)
+            if (gap < 2.38f)
             {
                 steps.Clear();
                 Velocity = Vector2.zero;
@@ -305,7 +310,7 @@ namespace Siltline
                         return true;
                     }
                 }
-                if ((patient.Position-Position).sqrMagnitude > .016f) Facing = (patient.Position-Position).normalized;
+                if (gap > .016f) Facing = delta.normalized;
                 patient.ReceiveAid(Skirmish.Step/(Team.Role == Role.Medic ? 4 : 8));
                 return true;
             }
@@ -383,7 +388,7 @@ namespace Siltline
                 }
                 return;
             }
-            if (Withdrawing && alarmUntil > 0 && UnderFire(tick)) return;
+            if (alarmUntil > 0 && UnderFire(tick) && Withdrawing) return;
 
             // Injury and exhaustion share one condition slot. A wounded walker
             // still needs a physical break, without losing their injury.
@@ -401,7 +406,7 @@ namespace Siltline
                 if (!hurt && !Pinned && (tick < committedUntil || Strain < RestThreshold ||
                     (Walking && interruptedOrder == LastOrder)))
                 {
-                    if (ready && !Walking && !Sheltered && alert && !settledForAlert && Team.Work==null)
+                    if (alert && ready && !settledForAlert && !Sheltered && !Walking && Team.Work==null)
                         SeekRefuge(map,tick);
                     return;
                 }
@@ -471,7 +476,7 @@ namespace Siltline
         public readonly Person[] People;
         public readonly PersonReport[] LocalReports;
         public readonly string Call;
-        public Profile Stats => Profile.Roster[(int)Role];
+        public readonly Profile Stats;
         public Vector2 Destination;
         // The way the last move order pointed, for keeping station on the march
         // and facing on arrival; zero for work and holds.
@@ -510,6 +515,7 @@ namespace Siltline
             Id = id;
             Side = side;
             Role = role;
+            Stats = Profile.Roster[(int)role];
             Call = call;
             Party = party;
             Isolated = party >= 0;

@@ -30,6 +30,63 @@ namespace Siltline.Editor
                 units[start].Role==role && units[start].People.Length==members,"Failed muster: "+role);
         }
 
+        static void CheckQueue()
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            game.Prebuild(Works.MotorPool);
+            game.Prebuild(Works.Barracks);
+            f.Supplies=1500;
+            f.Personnel=100;
+            Require(game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Line)==null &&
+                game.Enqueue(Role.Workshop)==null && game.Enqueue(Role.Hauler,true)==null &&
+                game.Enqueue(Role.Hauler)==null,"Interleaved queue fixture");
+            var q=f.Queue;
+            var line=q[1];
+            var fleet=q[3];
+            var last=q[4];
+            int left=last.Left;
+            var error=game.RecruitError(Role.Hauler);
+            Require(error!=null && game.Enqueue(Role.Hauler)==error && q.Count==5 && f.Reserved==4,
+                "Full motor pool accepted an order");
+            game.CancelProduction(2);
+            Require(fleet.Waiting && last.Waiting && f.Reserved==3,"Middle cancellation promoted a follower");
+            game.CancelProduction(0);
+            Require(q.Count==3 && q[0]==line && q[1]==fleet && q[2]==last &&
+                !line.Waiting && !fleet.Waiting && last.Waiting && f.Reserved==2,
+                "Head cancellation did not immediately promote the next motor pool order");
+            Require(f.Supplies==1500-line.Cost-fleet.Cost-last.Cost && f.Personnel==100-line.Staff-fleet.Staff-last.Staff,
+                "Cancellation did not restore the original debits");
+
+            int parallel=line.Left;
+            f.Sites[0].Lost=true;
+            game.Tick();
+            Require(q.Count==2 && q[0]==line && q[1]==last && line.Left==parallel-1 &&
+                !last.Waiting && last.Left==left && f.Reserved==2 && f.Inbound.Fleet==1 &&
+                f.Supplies==1500-line.Cost-last.Cost && f.Personnel==100-line.Staff-last.Staff,
+                "Fleet refund changed slots or consumed the next order's first tick");
+            f.Sites[0].Lost=false;
+            Require(game.Enqueue(Role.Workshop)==null && q[2].Waiting,"Missing motor pool follower");
+            var next=q[2];
+            int duration=next.Left;
+            last.Left=1;
+            game.Tick();
+            Require(q.Count==2 && q[1]==next && !next.Waiting && next.Left==duration && f.Reserved==2,
+                "Completion did not immediately promote exactly one follower");
+            game.Tick();
+            Require(next.Left==duration-1 && line.Left==parallel-3,"Parallel production lost a tick");
+        }
+
+        static void CheckActivity()
+        {
+            var crew=new Group(0,"Crew",Role.Engineer,-1,1) {
+                People=new PersonReport[1], Present=1, ReportedAt=20, Task="Build barracks", Busy=true
+            };
+            Require(crew.Activity=="Build barracks","Missing work activity");
+            crew.Busy=false;
+            Require(crew.ReportedAt==20 && crew.Activity=="Idle","Cancelled work stayed visible until the next report");
+        }
+
         public static void Run()
         {
             var game=new Skirmish(Vale.Load());
@@ -48,6 +105,8 @@ namespace Siltline.Editor
             Require(line.Members==6 && line.Cost==60 && Skirmish.Duration(Role.Line)==12,"Incorrect rifle squad");
             CheckInfantry(Role.Sniper,Works.Lookout,2);
             CheckInfantry(Role.Specialist,Works.FieldSchool,4);
+            CheckQueue();
+            CheckActivity();
             Require(Blueprint.Trains(Role.AntiArmor)==Works.Barracks && Blueprint.Trains(Role.AirGuard)==Works.Barracks,
                 "Specialists must train at barracks");
             for (int i=0;i<roles.Length;i++)

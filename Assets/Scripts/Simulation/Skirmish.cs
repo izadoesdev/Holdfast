@@ -325,12 +325,8 @@ namespace Siltline
 
         internal int LastCommandTick { get; private set; }
 
-        void Command()
+        void Command(bool periodic)
         {
-            // Both radios have drained this tick. A scheduled review consumes
-            // the same batch, so it never triggers a second planning pass.
-            bool periodic=(Ticks-1)%100==0;
-            if (!periodic && !ResidentDesk.ReviewPending) return;
             ResidentDesk.ReviewPending=false;
             LastCommandTick=Ticks;
             resident.Think(ResidentDesk,Ticks,planEconomy:periodic);
@@ -363,13 +359,11 @@ namespace Siltline
                     case Directive.ExpandFleet:
                         resident.PurchaseResult(Role.Hauler,OrderUnit(Rival,Role.Hauler,true),Ticks);
                         break;
-                    case Directive.Garrison:
-                        red[d.Group].Standby = false;
-                        Transmit(red[d.Group],Intent.Garrison,d.Point,d.Reason,null,Map.Structures[d.Building]);
-                        break;
                     default:
                         red[d.Group].Standby = false;
-                        Transmit(red[d.Group],Intent.Move,d.Point,d.Reason);
+                        if (d.Kind==Directive.Garrison)
+                            Transmit(red[d.Group],Intent.Garrison,d.Point,d.Reason,null,Map.Structures[d.Building]);
+                        else Transmit(red[d.Group],Intent.Move,d.Point,d.Reason);
                         break;
                 }
             }
@@ -474,7 +468,9 @@ namespace Siltline
             Stamp(0);
             outbound.Advance(Ticks);
             inland.Advance(Ticks);
-            Command();
+            // Spend before production. Capture ticks (multiples of 20) never coincide.
+            bool periodic=(Ticks-1)%100==0;
+            if (periodic) Command(true);
             Stamp(1);
             foreach (var s in blue) StepSection(s,outbound);
             foreach (var s in red) StepSection(s,inland);
@@ -490,6 +486,7 @@ namespace Siltline
             ReceiveDeliveries(Company);
             ReceiveDeliveries(Rival);
             Bastions();
+            if (!periodic && Winner==0 && ResidentDesk.ReviewPending) Command(false);
             Reap();
             Scout();
             Stamp(4);

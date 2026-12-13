@@ -30,10 +30,10 @@ namespace Siltline
         {
             if (siteUpdates.TryGetValue(index,out int previous) && previous>=observed) return;
             siteUpdates[index]=observed;
-            bool known=KnownBases.TryGetValue(index,out var old);
-            if (known!=occupied || occupied && old!=location) ReviewPending=true;
-            if (occupied) KnownBases[index]=location;
-            else KnownBases.Remove(index);
+            if (!occupied) { ReviewPending |= KnownBases.Remove(index); return; }
+            if (KnownBases.TryGetValue(index,out var old) && old==location) return;
+            KnownBases[index]=location;
+            ReviewPending=true;
         }
         public int Fatalities { get; private set; }
         public readonly List<Dispatch> Log = new List<Dispatch>();
@@ -83,17 +83,16 @@ namespace Siltline
         internal void Receive(RollCall report, int now)
         {
             Group g = Units[report.Id];
-            // An ordinary roll call and the final arrival can share a tick.
-            // A slower routine packet must never undo a confirmed homecoming.
+            // A final arrival or loss can follow a routine packet from the same tick.
             if (g.Safe || report.At < g.ReportedAt || report.Number < g.Acknowledged) return;
-            if (report.At==g.ReportedAt && report.Number==g.Acknowledged && !report.Safe) return;
+            if (report.At==g.ReportedAt && report.Number==g.Acknowledged && !report.Safe &&
+                (report.Dead!=report.People.Length || g.LostAt>=0)) return;
             bool first = g.ReportedAt < 0;
-            // A heartbeat still refreshes the map, but doesn't require a decision.
-            ReviewPending |= first || report.At-g.ReportedAt>=240 || report.Number!=g.Acknowledged ||
-                report.AtPoint!=g.Position || report.Present!=g.Present || report.Wounded!=g.Wounded ||
-                report.Dead!=g.Dead || report.Contact!=g.Contact || report.Moving!=g.EnRoute ||
-                report.Safe || report.Working!=g.Busy || report.Paused!=g.WorkPaused ||
-                report.Response!=g.Feedback || report.Garrison!=g.Garrison || report.Held!=g.Held ||
+            // Strength and movement follow from member conditions and duties below.
+            ReviewPending = ReviewPending || first || report.Safe || report.At-g.ReportedAt>=240 ||
+                report.Number!=g.Acknowledged || report.AtPoint!=g.Position || report.Contact!=g.Contact ||
+                report.Working!=g.Busy || report.Paused!=g.WorkPaused || report.Response!=g.Feedback ||
+                report.Garrison!=g.Garrison || report.Held!=g.Held ||
                 report.Number>=g.Issued && report.Destination!=g.Destination;
             if (report.Number > g.Acknowledged && report.Number == g.Issued)
                 LogAt(now, $"{g.Call} / {report.Response ?? "Copy"}");
@@ -104,19 +103,19 @@ namespace Siltline
                 {
                     var member=report.People[i];
                     var prior=g.People[i];
-                    if (member.Key!=prior.Key || member.Condition!=prior.Condition || member.Duty!=prior.Duty ||
-                        member.Recovered!=prior.Recovered || member.Ammo!=prior.Ammo || member.Reserve!=prior.Reserve)
-                        ReviewPending=true;
+                    if (!ReviewPending)
+                        ReviewPending = (member.Key,member.Condition,member.Duty,member.Recovered,member.Ammo,member.Reserve)
+                                     != (prior.Key,prior.Condition,prior.Duty,prior.Recovered,prior.Ammo,prior.Reserve);
                     if (member.Condition==Condition.Dead && (g.Stats.Human
-                        ? g.RecordDeath(member) : g.People[i].Condition!=Condition.Dead))
+                        ? g.RecordDeath(member) : prior.Condition!=Condition.Dead))
                     {
                         if (g.Stats.Human) ++Fatalities;
-                        LogAt(now,g.Stats.Human?$"{g.Call} / {report.People[i].Name} killed":g.Call+" destroyed",true);
+                        LogAt(now,g.Stats.Human?$"{g.Call} / {member.Name} killed":g.Call+" destroyed",true);
                     }
-                    if (report.People[i].Condition == Condition.Unable && g.People[i].Condition != Condition.Unable)
-                        LogAt(now, $"{g.Call} / {report.People[i].Name} cannot walk",true);
+                    if (member.Condition == Condition.Unable && prior.Condition != Condition.Unable)
+                        LogAt(now, $"{g.Call} / {member.Name} cannot walk",true);
                 }
-            if (report.Safe && !g.Safe) LogAt(now, $"{g.Call} / All personnel home");
+            if (report.Safe) LogAt(now, $"{g.Call} / All personnel home");
             if (first && g.Party >= 0) LogAt(now, $"{g.Call} / Contact restored", true);
             g.People = report.People;
             g.Position = report.AtPoint;
@@ -162,14 +161,14 @@ namespace Siltline
             Response = s.Response;
             People = new PersonReport[s.People.Length];
             GarrisonName = null;
-            foreach (var p in s.People)
-                if (p.Inside) { GarrisonName = p.Building.Name; break; }
             Wounded = Present = Held = Dead = 0;
             Contact = Moving = false;
             Garrison = -1;
             for (int i = 0; i < People.Length; ++i)
             {
-                var p = s.People[i] == s.Leader || s.Safe || s.Wiped ? new PersonReport(s.People[i],tick) : s.LocalReports[i];
+                var member = s.People[i];
+                if (GarrisonName==null && member.Inside) GarrisonName=member.Building.Name;
+                var p = member == s.Leader || s.Safe || s.Wiped ? new PersonReport(member,tick) : s.LocalReports[i];
                 People[i] = p;
                 if (p.Condition==Condition.Dead) ++Dead;
                 else if (p.Condition != Condition.Unable) ++Present;
@@ -243,7 +242,7 @@ namespace Siltline
                 var entry = arrived[i];
                 if (entry.Deliver != null) entry.Deliver();
                 else if (entry.Status.Key==entry.Team.People[entry.Slot].Key &&
-                         entry.Status.At >= entry.Team.LocalReports[entry.Slot].At)
+                         entry.Status.At > entry.Team.LocalReports[entry.Slot].At)
                     entry.Team.LocalReports[entry.Slot] = entry.Status;
             }
             if (tick % 10 == 0) desk.Expire(now);

@@ -48,10 +48,11 @@ namespace Siltline
         // obstacle or squeeze diagonally through a closed corner.
         public bool OpenSegment(Vector2 a, Vector2 b, Travel mode)
         {
-            if (!Free(a,mode) || !Free(b,mode)) return false;
-            if (mode == Travel.Air) return true;
+            if (!Free(a,mode) || !Battlefield.Inside(b)) return false;
             int x = (int)a.x, y = (int)a.y, ex = (int)b.x, ey = (int)b.y;
             if (x == ex && y == ey) return true;
+            if ((blocked[ey*Width+ex] & (int)mode) != 0) return false;
+            if (mode == Travel.Air) return true;
             int stepX = b.x >= a.x ? 1 : -1, stepY = b.y >= a.y ? 1 : -1;
             float dx = Mathf.Abs(b.x-a.x), dy = Mathf.Abs(b.y-a.y);
             float toX = (stepX > 0 ? x+1-a.x : a.x-x) * dy;
@@ -166,10 +167,10 @@ namespace Siltline
             result = Battlefield.Clamp(to);
             if (mode == Travel.Air) return true;
             if (!Nearest(from, mode, out var start, 8)) return false;
-            if (Reachable(start, result, mode)) return true;
             var area = Areas(mode);
             int home = area[Cell(start)];
             int cell = Cell(result);
+            if (Free(result,mode) && area[cell]==home) return true;
             int cx = cell % Width, cy = cell / Width;
             float best = float.PositiveInfinity;
             for (int r = 0; r <= radius && r*r < best; ++r)
@@ -422,13 +423,13 @@ namespace Siltline
         // at the destination. The route is in metres; speeds are metres/sec.
         internal static float RoadSpeed(List<Vector2> path,int cursor,Vector2 at,float cruise,float brake,float lateral)
         {
-            float limit=cruise, distance=0;
+            float limit=cruise, distance=0, horizon=cruise*cruise/(2*brake)+2;
             for (int i=cursor;i<path.Count && i<cursor+18;i++)
             {
                 var leg=path[i]-at;
                 float length=leg.magnitude;
                 distance+=length;
-                if (distance>cruise*cruise/(2*brake)+2) break;
+                if (distance>horizon) break;
                 float exit=0;
                 if (i+1<path.Count)
                 {

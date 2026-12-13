@@ -143,6 +143,7 @@ namespace Siltline.Editor
             string camera=Camera(vale);
             Opening(vale);
             Orders(vale);
+            CrewDispatch(vale);
             Intel(vale);
             Rescue(vale);
             string combat=Combat();
@@ -956,6 +957,37 @@ namespace Siltline.Editor
             Require(truck.Deliveries>0 && truck.Linked,"base shipment at "+site);
             game.SetBase(1);
             Require(game.Deploy(Role.Medic,out var recruits)==null && recruits.Radio==1 && !recruits.ActiveOrder,"forward muster");
+        }
+
+        static void CrewDispatch(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            game.Company.Supplies+=500;
+            Advance(game,6);
+            var group=game.Groups[0];
+            var crew=Crew(game,group);
+            var span=Vector2.right*8;
+            Assignment Plan(int offset,Group builder=null,bool queue=false)
+            {
+                var a=ClearSite(game,Works.Sandbags,vale.home+Vector2.up*offset,span);
+                Require(game.Commission(Works.Sandbags,a,new List<Vector2>{a,a+span},0,
+                    builder==null?null:new[]{builder},queue)==null,"dispatch site");
+                return game.WorksInProgress[game.WorksInProgress.Count-1];
+            }
+            var first=Plan(30,group);
+            var open=Plan(10);
+            var queued=Plan(20,group,true);
+            Advance(game,5);
+            Require(crew.Work==first && !group.Pending && game.Queued(group)==1,"crew not on first job");
+            game.Cancel(first);
+            game.Tick();
+            Require(queued.ClaimedBy==crew && game.Queued(group)==0,"cancel did not dispatch queued work first");
+            for (int i=0;i<1800 && game.WorksInProgress.Contains(queued);i++) game.Tick();
+            Require(!game.WorksInProgress.Contains(queued) && open.ClaimedBy==crew,"completion did not dispatch open work");
+            game.Stop(group);
+            int issued=group.Issued;
+            Advance(game,8);
+            Require(group.Issued==issued && crew.Work==null,"dispatch overrode a manual hold");
         }
 
         // Anyone can build; jobs wait in a crew's queue; planned work is taken by

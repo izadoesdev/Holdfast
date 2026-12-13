@@ -36,9 +36,10 @@ namespace Siltline
             Dead = Health == Condition.Dead;
             Recovered=actor.Recovered;
             Indoors=actor.Inside;
-            Diving = actor.Mobile && tick < actor.DiveUntil;
-            Throwing = actor.Mobile && !Diving && tick < actor.ThrowUntil;
-            Firing = actor.Mobile && !Diving && !Throwing && tick < actor.FireUntil;
+            bool mobile = actor.Mobile;
+            Diving = mobile && tick < actor.DiveUntil;
+            Throwing = mobile && !Diving && tick < actor.ThrowUntil;
+            Firing = mobile && !Diving && !Throwing && tick < actor.FireUntil;
             ActionUntil = Throwing ? actor.ThrowUntil : Firing ? actor.FireUntil : 0;
             ActionFacing = ActionUntil!=0 && actor.Team.Stats.Human && actor.Target!=null
                 ? (actor.Target.Aperture-actor.Aperture).normalized : Vector2.zero;
@@ -227,10 +228,11 @@ namespace Siltline
             movers.Clear();
             bool driving = false;
             foreach (var vehicle in vehicles)
-                if (vehicle.Mobile && !vehicle.Team.Safe)
+                if (vehicle.Mobile)
                 {
-                    movers.Add((vehicle.Position,vehicle.Facing,vehicle.Walking,vehicle.Walking && vehicle.Velocity.sqrMagnitude > .09f));
-                    driving |= vehicle.Walking;
+                    bool moving=vehicle.Walking;
+                    movers.Add((vehicle.Position,vehicle.Facing,moving,moving && vehicle.Velocity.sqrMagnitude > .09f));
+                    driving |= moving;
                 }
             foreach (var f in sides)
                 foreach (var site in f.Sites)
@@ -254,7 +256,7 @@ namespace Siltline
                 a.Headway = 1;
                 a.HullGap = 36;
                 if (a.Team.Safe || a.Team.Isolated || !a.Team.Stats.Human || a.Inside || a.Recovered) continue;
-                a.CheckPassage(Map.Routes);
+                bool walking=a.CheckPassage(Map.Routes), mobile=a.Mobile;
                 int key = (1+(int)a.Position.y/3)*CellWidth+1+(int)a.Position.x/3;
                 for (int row=-CellWidth;row<=CellWidth;row+=CellWidth)
                 for (int x=-1;x<=1;x++)
@@ -265,26 +267,29 @@ namespace Siltline
                     float near = d.sqrMagnitude;
                     // People standing still only shuffle apart when they stand
                     // on top of each other; anyone walking keeps their distance.
-                    if (near >= 5.29f || (!a.Walking && !b.Walking && near >= .64f)) continue;
+                    if (near >= 5.29f) continue;
+                    bool otherWalking=b.Walking;
+                    if (!walking && !otherWalking && near >= .64f) continue;
                     float dist = Mathf.Sqrt(near);
                     var axis = dist > .01f ? d/dist : (i%2 == 0 ? Vector2.right : Vector2.up);
-                    if (a.Delayed && a.Walking && a.Mobile) a.NoteBlocker(b,near);
-                    if (b.Delayed && b.Walking && b.Mobile) b.NoteBlocker(a,near);
+                    if (walking && mobile && a.Delayed) a.NoteBlocker(b,near);
+                    if (otherWalking && b.Delayed && b.Mobile) b.NoteBlocker(a,near);
                     // The follower checks their pace in a bottleneck. Don't
                     // displace a standing unit just because someone walks by.
-                    bool queue=a.Walking && b.Walking && (a.InPassage || b.InPassage);
+                    bool bothWalking=walking && otherWalking;
+                    bool queue=bothWalking && (a.InPassage || b.InPassage);
                     var af=queue ? a.Leg : a.Facing;
                     var bf=queue ? b.Leg : b.Facing;
-                    if (a.Walking && b.Walking && Vector2.Dot(af,bf)>.55f)
+                    float alignment=bothWalking ? Vector2.Dot(af,bf) : 0;
+                    if (alignment>.55f)
                     {
                         float room=queue ? Mathf.Clamp((dist-.58f)*1.8f,.1f,1) : Mathf.Clamp((dist-.25f)*.55f,.18f,1);
                         if (Vector2.Dot(af,-axis)>.78f) a.Headway=Mathf.Min(a.Headway,room);
                         if (Vector2.Dot(bf,axis)>.78f) b.Headway=Mathf.Min(b.Headway,room);
                     }
-                    float gap = a.Team != b.Team ? 1.24f : 1.38f+.12f*(int)a.Temper+a.Team.Spacing*.52f;
-                    if (queue) gap=.96f;
-                    if (!a.Walking && !b.Walking) gap = .8f;
-                    if (a.Walking && b.Walking && Vector2.Dot(af,bf)<-.3f && Vector2.Dot(af,-axis)>0 &&
+                    float gap = !walking && !otherWalking ? .8f : queue ? .96f :
+                        a.Team != b.Team ? 1.24f : 1.38f+.12f*(int)a.Temper+a.Team.Spacing*.52f;
+                    if (alignment<-.3f && Vector2.Dot(af,-axis)>0 &&
                         (queue || (a.Team!=b.Team && dist<gap)))
                     {
                         a.Steering-=Vector2.Perpendicular(af)*1.2f;
@@ -293,17 +298,16 @@ namespace Siltline
                     float force = Mathf.Max(0,gap-dist);
                     if (force <= 0) continue;
                     Vector2 separation = axis*(force*2.6f);
-                    bool both = a.Walking == b.Walking;
-                    if ((a.Walking || both) && a.Mobile) a.Steering += separation;
-                    if ((b.Walking || both) && b.Mobile) b.Steering -= separation;
+                    if ((walking || !otherWalking) && mobile) a.Steering += separation;
+                    if ((otherWalking || !walking) && b.Mobile) b.Steering -= separation;
                 }
                 a.Neighbor=cells[key];
                 if (a.Neighbor==null) occupiedCells.Add(key);
                 cells[key]=a;
                 // Anyone near a vehicle's path steps aside for it, either side's.
-                if (!a.Mobile || (!a.Walking && !driving)) continue;
+                if (!mobile || (!walking && !driving)) continue;
                 foreach (var m in movers)
-                    if ((m.moving || a.Walking) && (m.at-a.Position).sqrMagnitude < 81)
+                    if ((m.moving || walking) && (m.at-a.Position).sqrMagnitude < 81)
                     {
                         if (!m.moving) a.PassVehicle(Map.Routes,m.at,m.facing,Ticks);
                         a.GiveWay(m.at,m.facing,m.moving,m.rolling);
@@ -313,7 +317,7 @@ namespace Siltline
             traffic.Clear();
             foreach (var vehicle in vehicles)
             {
-                if (!vehicle.Mobile || vehicle.Team.Safe) continue;
+                if (!vehicle.Mobile) continue;
                 var driver=vehicle.Driver ??= new RoadUser(vehicle,null);
                 driver.Begin(vehicle.Position,vehicle.Facing,vehicle.Walking,vehicle.RoadTarget,1);
                 if (driver.Moving) Clearance(driver,vehicle.RoadTarget);
@@ -355,15 +359,17 @@ namespace Siltline
                     Vector2 delta=a.Position-b.Position;
                     float d2=delta.sqrMagnitude;
                     if (d2>5) continue;
-                    if (!low && b.Stance!=Stance.Prone && b.Mobile && d2>=.69f*.69f) continue;
+                    bool mobile=b.Mobile;
+                    bool extended=b.Stance==Stance.Prone || !mobile;
+                    if (!low && !extended && d2>=.69f*.69f) continue;
                     float d=Mathf.Sqrt(d2);
                     var dir=d>.001f?delta/d:(a.Key<b.Key?Vector2.left:Vector2.right);
                     float reach=.69f;
                     if (low) reach+=Mathf.Max(0,Vector2.Dot(dir,a.Facing))*.85f;
-                    if (b.Stance==Stance.Prone || !b.Mobile) reach+=Mathf.Max(0,-Vector2.Dot(dir,b.Facing))*.85f;
+                    if (extended) reach+=Mathf.Max(0,-Vector2.Dot(dir,b.Facing))*.85f;
                     if (d>=reach) continue;
                     if (low && d<reach-.12f && a.DiveUntil<=Ticks) a.Stance=Stance.Crouch;
-                    var next=a.Position+dir*Mathf.Min(d<.55f?.18f:.075f,(reach-d)*(b.Mobile?.52f:1));
+                    var next=a.Position+dir*Mathf.Min(d<.55f?.18f:.075f,(reach-d)*(mobile?.52f:1));
                     // Interpolation draws a straight segment across the entire
                     // tick, including every separation correction at this corner.
                     if (Map.Routes.OpenSegment(a.Position,next,Travel.Foot) &&
@@ -418,15 +424,16 @@ namespace Siltline
             if (marchTick==tick) return;
             marchTick=tick;
             Person guide=null;
-            float rear=0;
+            float rear=0, guideLeft=0;
             foreach (var p in People)
             {
-                p.Marching=p.OnMarch && p.Walking && p.Duty==Duty.Moving &&
+                p.Marching=p.Walking && p.Duty==Duty.Moving && p.OnMarch &&
                     !p.Short && !p.Pinned && tick>=p.DiveUntil && !p.Delayed;
                 if (!p.Marching) continue;
-                guide ??= p;
                 p.MarchSide=Vector2.zero;
-                p.Lag=p.RouteLeft-guide.RouteLeft;
+                float left=p.RouteLeft;
+                if (guide==null) { guide=p; guideLeft=left; }
+                p.Lag=left-guideLeft;
                 var delta=guide.Position-p.Position;
                 if (p!=guide && !p.InPassage && !guide.InPassage && delta.sqrMagnitude<576 &&
                     Vector2.Dot(guide.Leg,p.Leg)>.72f)
@@ -464,7 +471,7 @@ namespace Siltline
         internal Vector2 PreviousFacing;
         public Person Neighbor;
         public float Turn, Headway=1;
-        public float PersonalPace => .81f + .059f*((Key*11)%7);
+        public readonly float PersonalPace;
         int jammed;
         // Short indicates unreachable ground; Stalled is a temporary hold.
         internal bool Short, Stalled;
@@ -475,9 +482,6 @@ namespace Siltline
         int confined, independentUntil, nextReplan, nextBypass;
         internal Person Blocker;
         float bestGap = float.MaxValue, tail;
-        // Set while a stuck or jammed walker replans, so the new route doesn't
-        // count as progress.
-        bool replanning;
 
         internal int Stall => stall;
         internal int Jammed => jammed;
@@ -495,30 +499,26 @@ namespace Siltline
             return (steps[cursor]-Position).magnitude+tail;
         }
 
-        void Replan(Battlefield map)
-        {
-            replanning = true;
-            Route(map,destination,Duty);
-            replanning = false;
-        }
+        void Replan(Battlefield map) => Route(map,destination,Duty,replanning:true);
 
         internal bool Delayed => confined>=30;
         internal bool InPassage;
         internal Vector2 Leg;
-        internal void CheckPassage(Routes nav)
+        // Return the walking state used for this tick's neighbour checks.
+        internal bool CheckPassage(Routes nav)
         {
-            InPassage=false;
-            if (!Walking) return;
+            if (!Walking) { InPassage=false; return false; }
             Leg=(steps[cursor]-Position).normalized;
             var side=Vector2.Perpendicular(Leg)*1.65f;
             var ahead=Vector2.MoveTowards(Position,steps[cursor],2);
             InPassage=Delayed || !nav.Free(Position+side,Travel.Foot) || !nav.Free(Position-side,Travel.Foot) ||
                 !nav.Free(ahead+side,Travel.Foot) || !nav.Free(ahead-side,Travel.Foot);
+            return true;
         }
 
         internal void NoteBlocker(Person other,float distanceSquared)
         {
-            if (confined<30 || distanceSquared>4 || (Blocker!=null &&
+            if (distanceSquared>4 || (Blocker!=null &&
                 (Blocker.Position-Position).sqrMagnitude<=distanceSquared)) return;
             var leg=steps[cursor]-Position;
             if (other.Walking && other.Mobile && Vector2.Dot(leg,other.steps[other.cursor]-other.Position)>=0 &&
@@ -696,9 +696,9 @@ namespace Siltline
         {
             var nav = map.Routes;
             var mode = Team.Stats.Travel;
-            bool onGround = mode != Travel.Air;
-            int revision = nav.RevisionOf(mode);
-            if (Walking && plannedAt != revision && nav.Spare)
+            bool walking = Walking;
+            int revision = walking ? nav.RevisionOf(mode) : plannedAt;
+            if (plannedAt != revision && nav.Spare)
             {
                 plannedAt = revision;
                 Vector2 from = Position;
@@ -707,12 +707,13 @@ namespace Siltline
                     if (!nav.OpenSegment(from,steps[i],mode))
                     {
                         Route(map,destination,Duty);
+                        walking = Walking;
                         break;
                     }
                     from = steps[i];
                 }
             }
-            if (!Walking)
+            if (!walking)
             {
                 confined=0;
                 Velocity = Vector2.zero;
@@ -725,7 +726,7 @@ namespace Siltline
                 else if (Duty == Duty.Moving || Duty == Duty.Returning)
                 {
                     Duty = Duty.Waiting;
-                    if (Team.Stats.Human && !Stalled) face = Team.Heading;
+                    if (mode == Travel.Foot && !Stalled) face = Team.Heading;
                 }
                 if (Duty == Duty.Working || Inside) face = Vector2.zero;
                 // Keep the order through a temporary obstruction. Stagger
@@ -820,16 +821,15 @@ namespace Siltline
             // except over the last few metres.
             bool covering = mode == Travel.Foot && Duty == Duty.Moving && Team.Overwatch && Slot%2 == Team.Bound &&
                             !Withdrawing && Health == Condition.Fit && left > 6;
-            bool counted = false;
-            if (covering || left < bestGap-.6f) { if (!covering) { bestGap = left; stall = 0; } }
+            if (!covering && left < bestGap-.6f) { bestGap = left; stall = 0; }
             // People held up by people rather than ground (a queue at a bridge
             // or a gap) wait it out twice as long before giving up; a
             // vehicle blocked by people pinned in its way doesn't.
-            else if (mode != Travel.Foot || (Headway >= .6f && Steering.sqrMagnitude <= 1) || (tick+Key)%2 == 0) counted = ++stall >= 60;
-            if (counted)
+            else if (!covering && (mode != Travel.Foot || (Headway >= .6f && Steering.sqrMagnitude <= 1) ||
+                     (tick+Key)%2 == 0) && ++stall >= 60)
             {
-                if (cursor==steps.Count-1 && nav.OpenSegment(Position,steps[cursor],mode) &&
-                    (left < 1.6f || (stall >= 100 && left < 4.5f)))
+                if (cursor==steps.Count-1 && (left < 1.6f || (stall >= 100 && left < 4.5f)) &&
+                    nav.OpenSegment(Position,steps[cursor],mode))
                 {
                     steps.Clear();
                     Velocity = Vector2.zero;
@@ -852,6 +852,15 @@ namespace Siltline
             // a borrowed or grid-shaped path straightens out as people walk it.
             if (mode!=Travel.Wheel && tick>=detourAt && cursor + 1 < steps.Count && ((steps[cursor]-Position).sqrMagnitude < 6 || (tick+Key)%5 == 0) &&
                 nav.Cruise(Position,steps[cursor+1],mode)) ++cursor;
+            if (covering)
+            {
+                var threat=danger-Position;
+                if (threat.sqrMagnitude > 1) Facing = Rotate(Facing,Mathf.Clamp(Vector2.SignedAngle(Facing,threat),-12,12));
+                Velocity = Vector2.MoveTowards(Velocity,Vector2.zero,9*Skirmish.Step);
+                Position += Velocity*Skirmish.Step;
+                if (!nav.OpenSegment(Previous,Position,mode)) Position = Previous;
+                return;
+            }
             Vector2 next = steps[cursor], delta = next-Position;
             float distance = delta.magnitude;
             bool final = cursor == steps.Count-1;
@@ -888,15 +897,6 @@ namespace Siltline
                     if (Steering.sqrMagnitude<1 && Headway>.7f)
                         desired+=(MarchSide+Vector2.Perpendicular(heading)*(.24f*Mathf.Sin(rhythm*.76f)))*blend;
                 }
-                if (covering)
-                {
-                    desired = Vector2.zero;
-                    if ((danger-Position).sqrMagnitude > 1) Facing = Rotate(Facing,Mathf.Clamp(Vector2.SignedAngle(Facing,danger-Position),-12,12));
-                    Velocity = Vector2.MoveTowards(Velocity,Vector2.zero,9*Skirmish.Step);
-                    Position += Velocity*Skirmish.Step;
-                    if (!nav.OpenSegment(Previous,Position,mode)) Position = Previous;
-                    return;
-                }
                 if (!final && distance<2.6f)
                 {
                     var outgoing=(steps[cursor+1]-next).normalized;
@@ -914,7 +914,8 @@ namespace Siltline
                 }
                 desired = Vector2.ClampMagnitude(desired,speed*1.4f);
             }
-            float acceleration = mode == Travel.Wheel ? 7 : mode == Travel.Air ? 12 : 9;
+            bool onGround = mode != Travel.Air;
+            float acceleration = onGround ? 9 : 12;
             if (final) desired = Vector2.ClampMagnitude(desired,Mathf.Sqrt(2*acceleration*distance));
             Velocity = Vector2.MoveTowards(Velocity,desired,acceleration*Skirmish.Step);
             var candidate = Position+Velocity*Skirmish.Step;
@@ -961,8 +962,7 @@ namespace Siltline
             float change = Vector2.SignedAngle(Facing,forward);
             Turn = Mathf.Lerp(Turn,Mathf.Clamp(change/55,-1,1),.29f);
             float arc = mode == Travel.Foot ? 26 : 9;
-            float radians = Mathf.Clamp(change,-arc,arc)*Mathf.Deg2Rad;
-            Facing = (Facing*Mathf.Cos(radians) + Vector2.Perpendicular(Facing)*Mathf.Sin(radians)).normalized;
+            Facing = Rotate(Facing,Mathf.Clamp(change,-arc,arc));
             if (Facing.sqrMagnitude < .5f) Facing = forward;
         }
 
@@ -1042,7 +1042,8 @@ namespace Siltline
         void Drive(Battlefield map,Vector2 next,float distance,bool final,float speed,int tick)
         {
             var nav = map.Routes;
-            if (!final && distance<Mathf.Clamp(Velocity.magnitude*.26f,.25f,1.3f) &&
+            float current = Velocity.magnitude;
+            if (!final && distance<Mathf.Clamp(current*.26f,.25f,1.3f) &&
                 Driver?.YieldingTo==null && tick>=detourAt && nav.Cruise(Position,steps[cursor+1]))
             {
                 next=steps[++cursor];
@@ -1057,7 +1058,6 @@ namespace Siltline
             }
             float bend = Vector2.SignedAngle(Facing,next-Position);
             bool tracked = Tracked;
-            float current = Velocity.magnitude;
             float acceleration=tracked?1.55f:2.25f;
             float braking=ServiceBrake;
             float limit=Routes.RoadSpeed(steps,cursor,Position,speed,braking*.86f,tracked?1.9f:2.7f);

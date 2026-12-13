@@ -14,6 +14,7 @@ namespace Siltline
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public sealed class Profile
     {
+        internal static readonly (int xp,string name)[] Grades = { (0,"Pvt"), (12,"LCpl"), (30,"Cpl"), (60,"Sgt") };
         public readonly string Name, Description;
         public readonly int Members, Cost, Personnel, Cargo;
         public int StockLimit(int members) => Human ? members*12 : Cargo;
@@ -45,7 +46,7 @@ namespace Siltline
             new Profile("Rifle squad", "Six people under a single order.", Travel.Foot, 6, 60, 2.65f),
             new Profile("Scouts", "Small, mobile team.", Travel.Foot, 3, 50, 3.37f),
             new Profile("Medics", "Leave formation to assist people in distress.", Travel.Foot, 3, 65, 2.72f),
-            new Profile("Engineers", "Build a forward base or a clinic.", Travel.Foot, 4, 55, 2.46f),
+            new Profile("Engineers", "Build, convert and fortify buildings.", Travel.Foot, 4, 55, 2.46f),
             new Profile("Guard", "Steady on long assignments. Carries heavier kit.", Travel.Foot, 5, 90, 2.28f),
             new Profile("Armored carrier", "Fast ground liaison. Must drive around excavations.", Travel.Wheel, 1, 140, 7.7f, 2),
             new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105, 3.35f),
@@ -86,6 +87,7 @@ namespace Siltline
         public bool Adaptable => Type is Works.Clinic or Works.Depot or Works.Relay or Works.Bunkhouse;
         public int ConversionCost => (Cost+1)/2;
         public string Service => Type==Works.Clinic ? "Medbay" : Name;
+        internal readonly string ConversionLabel;
         public bool Garrison => Type == Works.Watchtower || Type == Works.Bunker || Type == Works.MGNest;
 
         Blueprint(Works type, string name, string model, string description, bool defence,
@@ -95,6 +97,7 @@ namespace Siltline
             Name = name;
             Model = model;
             Description = description;
+            if (Adaptable) ConversionLabel="Fit out "+Service;
             Defence = defence;
             Cost = cost;
             Staff = staff;
@@ -119,7 +122,7 @@ namespace Siltline
             _ => Profile.Roster[(int)role].Human ? .45f : 0
         };
 
-        public bool CanBuild(Role role) => role == Role.Mole ? Rate(role) > 0 : Rate(role) > 0;
+        public bool CanBuild(Role role) => Rate(role) > 0;
 
         // The building that trains each role. A side's main FOB counts as a forward base.
         public static Works Trains(Role role) => role switch
@@ -190,7 +193,16 @@ namespace Siltline
         public readonly int Grenades, Ammo, Reserve;
         public readonly Disposition Temper;
         public readonly int Experience, Injuries, Building;
-        public string Grade => Experience >= 60 ? "Sgt" : Experience >= 30 ? "Cpl" : Experience >= 12 ? "LCpl" : "Pvt";
+        internal int GradeIndex
+        {
+            get
+            {
+                int i=0;
+                while (i+1<Profile.Grades.Length && Experience>=Profile.Grades[i+1].xp) ++i;
+                return i;
+            }
+        }
+        public string Grade => Profile.Grades[GradeIndex].name;
         public readonly int At;
         public readonly Sighting? Direct, Shared;
         public int SawAt => Direct?.At ?? -1;
@@ -299,42 +311,39 @@ namespace Siltline
         internal int CourseRevision = -1;
         public string Place { get; internal set; }
         public bool ActiveOrder => Pending || EnRoute || Busy;
-        // Rebuilt only when a report arrives or an order is issued or acknowledged.
+        // A cancellation can change the activity without advancing the report clock.
+        // Cache only the joined text, never the decision about which state to show.
+        string prefix, subject, activity;
+        string Label(string verb,string target)
+        {
+            if (prefix!=verb || subject!=target)
+                (prefix,subject,activity)=(verb,target,verb+target);
+            return activity;
+        }
+
         public string Activity
         {
             get
-            {
-                if (activityKey != (ReportedAt,Issued,Acknowledged,Garrison))
-                {
-                    activityKey = (ReportedAt,Issued,Acknowledged,Garrison);
-                    activity = Describe();
-                }
-                return activity;
-            }
-        }
-        string activity;
-        (int,int,int,int) activityKey = (-2,0,0,0);
-
-        string Describe()
-        {
             {
                 if (Safe) return "Home";
                 if (People!=null && Dead==People.Length) return Stats.Human?"No survivors":"Destroyed";
                 if (!Ready) return "Needs aid";
                 if (Party>=0) return "Returning to FOB";
-                if (Pending) return Task=="Move" ? "Sent to "+Place : "Sent: "+Task;
-                if (Busy) return WorkPaused ? "Taking shelter" : EnRoute ? "To site "+Place : Task;
-                if (Garrison >= 0 && !EnRoute) return (Contact ? "Under fire in " : "Holding ")+GarrisonName;
-                if (EnRoute && People[0].Duty==Duty.Moving) return "Moving to "+Place;
+                if (Pending) return Task=="Move" ? Label("Sent to ",Place) : Label("Sent: ",Task);
+                if (Busy) return WorkPaused ? "Taking shelter" : EnRoute ? Label("To site ",Place) : Task;
+                if (Garrison >= 0 && !EnRoute) return Label(Contact ? "Under fire in " : "Holding ",GarrisonName);
+                if (EnRoute && People[0].Duty==Duty.Moving) return Label("Moving to ",Place);
+                bool resting=false;
                 foreach (var p in People)
                 {
                     if (p.Duty==Duty.Carrying) return "Moving casualty";
                     if (p.Duty==Duty.Assisting) return "Helping";
                     if (p.Duty==Duty.SeekingShelter) return "Seeking shelter";
+                    resting |= p.Duty==Duty.Resting;
                 }
-                if (EnRoute) return "Moving to "+Place;
+                if (EnRoute) return Label("Moving to ",Place);
                 if (Wounded>0) return "Injured";
-                foreach (var p in People) if (p.Duty==Duty.Resting) return "Resting";
+                if (resting) return "Resting";
                 return Contact ? "In contact" : "Idle";
             }
         }
@@ -363,7 +372,7 @@ namespace Siltline
         public float Done, Length, Reach, Yaw;
         public Structure Building;
         public bool Conversion => Building!=null && Plan.Adaptable;
-        public string Label => Conversion ? "Fit out "+Plan.Service : Plan.Name;
+        public string Label => Conversion ? Plan.ConversionLabel : Plan.Name;
         internal Section ClaimedBy;
         // The side of a trench line its excavator works from: +1 left, -1 right, 0 not chosen yet.
         internal int Flank;
@@ -431,14 +440,17 @@ namespace Siltline
         public static bool Overlap(Vector2 a,float aYaw,float aw,float ad,Vector2 b,float bYaw,float bw,float bd,float gap)
         {
             aw += gap; ad += gap; bw += gap; bd += gap;
-            Vector2 Axis(float yaw,bool depth) => depth ? ToWorld(Vector2.up,Vector2.zero,yaw) : ToWorld(Vector2.right,Vector2.zero,yaw);
-            foreach (var axis in new[]{ Axis(aYaw,false),Axis(aYaw,true),Axis(bYaw,false),Axis(bYaw,true) })
+            var ax=ToWorld(Vector2.right,Vector2.zero,aYaw);
+            var ay=Vector2.Perpendicular(ax);
+            var bx=ToWorld(Vector2.right,Vector2.zero,bYaw);
+            var by=Vector2.Perpendicular(bx);
+            bool Intersects(Vector2 axis)
             {
-                float ra = aw*.5f*Mathf.Abs(Vector2.Dot(Axis(aYaw,false),axis))+ad*.5f*Mathf.Abs(Vector2.Dot(Axis(aYaw,true),axis));
-                float rb = bw*.5f*Mathf.Abs(Vector2.Dot(Axis(bYaw,false),axis))+bd*.5f*Mathf.Abs(Vector2.Dot(Axis(bYaw,true),axis));
-                if (Mathf.Abs(Vector2.Dot(b-a,axis)) > ra+rb) return false;
+                float ra = aw*.5f*Mathf.Abs(Vector2.Dot(ax,axis))+ad*.5f*Mathf.Abs(Vector2.Dot(ay,axis));
+                float rb = bw*.5f*Mathf.Abs(Vector2.Dot(bx,axis))+bd*.5f*Mathf.Abs(Vector2.Dot(by,axis));
+                return Mathf.Abs(Vector2.Dot(b-a,axis)) <= ra+rb;
             }
-            return true;
+            return Intersects(ax) && Intersects(ay) && Intersects(bx) && Intersects(by);
         }
     }
 

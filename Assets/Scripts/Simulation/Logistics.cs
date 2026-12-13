@@ -190,7 +190,7 @@ namespace Siltline
                     ++n;
                     time+=item.Left==0?100000:item.Left;
                 }
-                if (n>=4) time=int.MaxValue;
+                if (n>=Production.QueueLimit) time=int.MaxValue;
                 if (best!=null && (time>soonest || (time==soonest &&
                     (site.Position-depot.Position).sqrMagnitude>=(best.Position-depot.Position).sqrMagnitude))) continue;
                 best=site;
@@ -279,33 +279,9 @@ namespace Siltline
         public Vector2 MusterPoint(Role role) => MusterPoint(Company,role);
         public string MusterName(Role role) => MusterName(Company,role);
 
-        static Vector2 MusterPoint(Force f,Role role)
-        {
-            var type = Blueprint.Trains(role);
-            return f.ProductionSite(type,out _)?.Position ?? f.Depot.Position;
-        }
-
-        static string MusterName(Force f,Role role)
-        {
-            var type = Blueprint.Trains(role);
-            return f.ProductionSite(type,out _)?.Name ?? f.Depot.Name;
-        }
-
-        public string RecruitError(Role role) => RecruitError(Company,role);
-
-        internal string RecruitError(Force f,Role role)
-        {
-            var profile=Profile.Roster[(int)role];
-            if (Winner!=0) return "Battle over";
-            var trains=Blueprint.Trains(role);
-            var producer=f.ProductionSite(trains,out var depth);
-            if (producer==null) return "Build a "+Blueprint.Of(trains).Name.ToLowerInvariant()+" first";
-            if (depth>=4) return producer.Name+" queue full";
-            if (f.Count+f.Reserved>=f.Slots) return "Build a forward base or barracks to house more units";
-            if (f.Personnel<profile.Personnel) return $"Need {profile.Personnel-f.Personnel} more personnel";
-            if (f.Supplies<profile.Cost) return $"Need {profile.Cost-(int)f.Supplies} more supplies";
-            return null;
-        }
+        static Site MusterSite(Force f,Role role) => f.ProductionSite(Blueprint.Trains(role),out _) ?? f.Depot;
+        static Vector2 MusterPoint(Force f,Role role) => MusterSite(f,role).Position;
+        static string MusterName(Force f,Role role) => MusterSite(f,role).Name;
 
         bool FindBay(Force f,Role role,out Vector2 at,Site source=null)
         {
