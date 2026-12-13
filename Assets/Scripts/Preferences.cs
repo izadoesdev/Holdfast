@@ -140,7 +140,7 @@ namespace Siltline
             Mute=Toggle("RadioMuted","Mute all sounds","Also controlled by the speaker in the radio log.",false),
             Volume=Level("RadioVolume","Master volume","Scales every sound."),
             Combat=Level("CombatLevel","Combat volume","Adjust battle sounds independently of interface cues."),
-            Effects=Level("EffectsLevel","Effects volume","Engines, tracks and rotors, burning wrecks and the radio squelch."),
+            Effects=Level("EffectsLevel","Effects volume","Engines, tracks, tyres, burning wrecks and the radio squelch."),
             Selection=Level("SelectionLevel","Unit selection","Played when selecting a unit or group."),
             Orders=Level("OrderLevel","Orders","Confirm movement, construction and production orders."),
             Errors=Level("ErrorLevel","Invalid orders","Warn when an order cannot be carried out."),

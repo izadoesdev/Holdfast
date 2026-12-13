@@ -118,9 +118,9 @@ Add leaders, radio operators, drivers, crews, mechanics, supply personnel and re
 specialists as the underlying responsibilities become playable. A vehicle should
 eventually be a place people occupy rather than a separate kind of person.
 
-Armoured transport, aircraft, excavators and drones should change what the company
-can accomplish, what it costs and what gets reported. Aircraft have schedules,
-vehicles need available crews, work sites need labour. No free stream of replacement
+Armoured transport, excavators and supply trucks should change what the company
+can accomplish, what it costs and what gets reported. Vehicles need available
+crews, work sites need labour. No free stream of replacement
 troops. Progression should provide better organization, communications, transport,
 recovery and construction options, with limited capacity to take all of them.
 

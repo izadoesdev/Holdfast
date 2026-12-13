@@ -2,6 +2,10 @@
 
 Several agent sessions work on this game at once. These rules keep their work consistent and get all of it into `main`.
 
+## Direction
+
+Siltline is a hyperrealistic warfare RTS. Keep scale, weight, motion, sight, sound and environmental reactions consistent across the game. Prefer effects that follow the visible action and its surroundings over canned spectacle. Preserve legibility at gameplay zoom.
+
 ## One integrator
 
 - `main` is the integration branch. Only the lead thread moves it ("Modern RTS Warfare Game Stack", T3 thread `532ac837-995c-48ea-880d-1167ec8c30e2`). Every other session hands its work over.
@@ -12,13 +16,17 @@ Several agent sessions work on this game at once. These rules keep their work co
 
 1. Commit finished work on your branch with a message that says what changed for the player. Never leave it uncommitted.
 2. Rebase onto the latest `main` and keep both sides' intent when resolving conflicts.
-3. Verify with `Tools/siltline.py`. It prints one summary line per command, exits non-zero on failure and logs to `Logs/siltline/`.
+3. Ship small changes promptly. Workers do a quick diff review and only the cheapest focused check needed for their change. Send the handoff now; don't independently run full checks, player builds, captures or benchmarks unless assigned. State what was and wasn't tested.
+4. Send the lead thread your branch and commit hash with `t3_thread_send`. The lead combines ready work and runs verification once per batch, sharing one player across scenarios. Rerun only failures and affected checks after fixes. The lead announces the new `main`.
+
+## Batch verification
+
+Use `Tools/siltline.py`. It prints one summary line per command, exits non-zero on failure and logs to `Logs/siltline/`.
    - `python3 Tools/siltline.py compile`: compile only, in seconds.
    - `python3 Tools/siltline.py check [Load,Seed20967,...]`: the editor checks. With no names it runs all of them, budgets included.
    - `python3 Tools/siltline.py build [--release] [--out <app>]`: a Mono check player by default; `--release` builds IL2CPP.
    - `python3 Tools/siltline.py scenario --app <app> camera zoom load`: headless player scenarios. `--help` lists them; run the ones that cover your area.
    Budget results only count from a run at full priority. The guard log, `~/Library/Caches/game.siltline.playguard/guard.log`, shows when a run was moved to background priority.
-4. Send the lead thread your branch and commit hash with `t3_thread_send`. The lead merges, reruns the checks and announces the new `main`.
 
 ## Budgets are checks, not targets
 
