@@ -13,12 +13,16 @@ namespace Siltline
             public readonly Transform Port, Starboard, Gimbal, LeftBelt, RightBelt, Debris, Breach;
             public readonly Transform[] Wheels, Rotors, Hubs;
             public readonly Vector3[] Axles;
+            public readonly float[] ContactHeight;
+            public readonly float AxleCentre, AxleMoment;
             readonly Vector3 leftClosed, rightClosed;
             readonly Vector3 boomScale, bucketScale;
             public readonly float Radius, Track, Pitch, Front, Rear;
             public float Steering, Suspension, Sway, Pitching, Speed;
-            public float Brake, YawRate, Load, RoadPhase, LastPhase, Spill;
-            public Vector2 RideVelocity;
+            public float Brake, YawRate, Load, Heave, LastPhase, Spill;
+            public Vector3 RideVelocity, Bed;
+            public readonly FieldEffects.TyrePuff[] Dust;
+            public float DustUntil, SampleStep;
             // Negative and positive local X respectively. The model faces -Z.
             public Vector2 Roll, EndRoll, Run;
             public bool TracksDirty;
@@ -46,13 +50,17 @@ namespace Siltline
                 for (int i=0;i<Wheels.Length;i++) Axles[i]=Wheels[i].localPosition;
                 if (Wheels.Length>0)
                 {
+                    ContactHeight=new float[Wheels.Length];
                     Radius=Mathf.Clamp(Axles[0].y,.4f,.8f);
                     Track=Mathf.Abs(Axles[0].x);
                     foreach (var axle in Axles)
                     {
                         Front=Mathf.Min(Front,axle.z);
                         Rear=Mathf.Max(Rear,axle.z);
+                        AxleCentre+=axle.z;
                     }
+                    AxleCentre/=Axles.Length;
+                    foreach (var axle in Axles) AxleMoment+=(axle.z-AxleCentre)*(axle.z-AxleCentre);
                 }
                 else if (Hubs.Length>0)
                 {
@@ -62,6 +70,7 @@ namespace Siltline
                     foreach (var hub in Hubs) Rear=Mathf.Max(Rear,hub.localPosition.z);
                     Front=-Rear;
                 }
+                if (Track>0) Dust=new FieldEffects.TyrePuff[8];
 
                 Transform Part(string suffix,Transform parent=null)
                 {
@@ -411,6 +420,31 @@ namespace Siltline
             return Quaternion.Slerp(hover,rest,Mathf.SmoothStep(0,1,(fall-.81f)/.19f));
         }
 
+        // Fit the support plane through the tyre patches, relative to the
+        // normal at the vehicle centre. Each axle encounters a rut at its own
+        // time. The tyres follow it immediately; the load rides on springs.
+        Vector3 WheelBed(Figure f,Vector2 at,Quaternion heading)
+        {
+            var v=f.Vehicle;
+            var frame=f.GroundTilt*heading;
+            float sum=0,fore=0,side=0;
+            for (int i=0;i<v.Axles.Length;i++)
+            {
+                var axle=v.Axles[i];
+                axle.y=0;
+                var patch=frame*axle;
+                float surface=game.Map.Natural(at+patch.Ground());
+                v.ContactHeight[i]=surface;
+                float rise=Mathf.Clamp(surface-f.GroundHeight-patch.y,-.18f,.18f);
+                sum+=rise;
+                fore-=rise*(axle.z-v.AxleCentre);
+                side+=rise*axle.x;
+            }
+            float pitch=fore/v.AxleMoment;
+            float roll=side/(v.Track*v.Track*v.Axles.Length);
+            return new Vector3(pitch*Mathf.Rad2Deg,roll*Mathf.Rad2Deg,sum/v.Axles.Length+pitch*v.AxleCentre);
+        }
+
         bool GroundRide(Figure f,in Motion pose,Quaternion heading,Quaternion previous,float dt,ref float height)
         {
             var v=f.Vehicle;
@@ -422,9 +456,15 @@ namespace Siltline
                 v.Speed=speed;
                 v.Load=load;
                 v.Steering=v.Brake=v.Pitching=v.Sway=v.YawRate=f.LastPrint=0;
-                v.RideVelocity=Vector2.zero;
+                v.RideVelocity=v.Bed=Vector3.zero;
+                if (v.DustUntil>0)
+                {
+                    System.Array.Clear(v.Dust,0,v.Dust.Length);
+                    v.DustUntil=0;
+                }
             }
             bool advance=f.Placed && !pose.Dead && dt>0;
+            v.SampleStep=advance ? dt : 0;
             var offset=advance ? pose.Position-f.Point : Vector2.zero;
             var forward=heading*Vector3.back;
             float travel=Vector2.Dot(offset,forward.Ground());
@@ -444,7 +484,6 @@ namespace Siltline
                     if (v.Cab) v.EndRoll=Wrap(v.EndRoll-run*(Mathf.Rad2Deg/.472f),360);
                     v.TracksDirty=true;
                 }
-                v.RoadPhase=Mathf.Repeat(v.RoadPhase+travel*2.2f,Mathf.PI*4);
                 // Retain spacing at fast forward; never backfill a teleport.
                 const float spacing=.59f;
                 float distance=offset.magnitude;
@@ -471,34 +510,44 @@ namespace Siltline
             v.YawRate=Mathf.Lerp(v.YawRate,dt>0 ? turn/dt : 0,response);
             if (Mathf.Abs(v.YawRate)<.001f) v.YawRate=0;
             v.Brake=Mathf.Lerp(v.Brake,Mathf.Clamp01((-push-.08f)*1.9f),response);
-            float steer=Mathf.MoveTowards(v.Steering,Mathf.Clamp(v.YawRate*38,-29,29),dt*117);
+            // Wheelbase and curvature set the steering lock. At walking pace
+            // the simulation can pivot in place, so cap the steering rack.
+            float lockAngle=tracked || v.YawRate==0 ? 0 :
+                Mathf.Atan2(v.YawRate*(v.Rear-v.Front),Mathf.Max(1.5f,v.Speed))*Mathf.Rad2Deg;
+            float steer=Mathf.MoveTowards(v.Steering,Mathf.Clamp(lockAngle,-29,29),dt*117);
             bool changing=rolling || steer!=v.Steering || v.Load!=load;
             v.Steering=steer;
             v.Load=Mathf.MoveTowards(v.Load,load,dt*1.8f);
 
-            // A damped spring in pitch and roll. The closed form gives the
-            // same settling time at 4x, without frame-dependent integration.
-            var target=new Vector2(push*2.5f,Mathf.Clamp(-v.YawRate*v.Speed*1.25f,-4,4));
+            if (!tracked && groundBlend>0 && !pose.Dead &&
+                (!f.Placed || turn!=0 || !pose.Position.Equals(f.Point) || v.Suspension==0))
+                v.Bed=WheelBed(f,pose.Position,heading);
+
+            // A damped spring in pitch, roll and heave. The closed form gives
+            // the same settling time at 4x, without frame-dependent integration.
+            var target=new Vector3(push*2.5f,Mathf.Clamp(-v.YawRate*v.Speed*1.25f,-4,4),0);
             target*=tracked ? .43f : 1+.13f*v.Load;
-            var angles=new Vector2(v.Pitching,v.Sway);
-            if (dt>0 && (target.sqrMagnitude+angles.sqrMagnitude+v.RideVelocity.sqrMagnitude>1e-6f))
+            target+=new Vector3(.39f,0,-.047f)*v.Load;
+            if (!pose.Dead) target+=v.Bed*groundBlend;
+            var ride=new Vector3(v.Pitching,v.Sway,v.Heave);
+            var error=ride-target;
+            if (!f.Placed)
             {
-                float decay=Mathf.Exp(-6*dt), c=decay*Mathf.Cos(10*dt), s=decay*Mathf.Sin(10*dt)*.1f;
-                var error=angles-target;
-                angles=target+error*(c+6*s)+v.RideVelocity*s;
+                ride=target;
+            }
+            else if (dt>0 && error.sqrMagnitude+v.RideVelocity.sqrMagnitude>1e-6f)
+            {
+                // Freight lowers the natural frequency and settles more slowly.
+                float step=dt*(1-.24f*v.Load);
+                float decay=Mathf.Exp(-6*step), c=decay*Mathf.Cos(10*step), s=decay*Mathf.Sin(10*step)*.1f;
+                ride=target+error*(c+6*s)+v.RideVelocity*s;
                 v.RideVelocity=v.RideVelocity*(c-6*s)-error*(136*s);
-                v.Pitching=angles.x;
-                v.Sway=angles.y;
                 changing=true;
             }
-            height-=.047f*v.Load;
-            if (groundBlend>0 && v.Speed>.05f && !pose.Dead)
-            {
-                float rough=game.Map.OnRoad(pose.Position) ? .28f : 1;
-                float t=v.RoadPhase+f.Phase*9;
-                height+=groundBlend*rough*Mathf.Clamp01(v.Speed*.34f)*(tracked ? .011f : .026f)*
-                    (Mathf.Sin(t)+.4f*Mathf.Sin(t*2.5f));
-            }
+            v.Pitching=ride.x;
+            v.Sway=ride.y;
+            v.Heave=ride.z;
+            height+=v.Heave;
             return changing;
 
             static Vector2 Wrap(Vector2 value,float length) =>
@@ -528,7 +577,7 @@ namespace Siltline
                 if (groundBlend>0)
                 {
                     var point=chassis*pivot;
-                    float surface=game.Map.Natural(pose.Position+point.Ground());
+                    float surface=pose.Dead ? game.Map.Natural(pose.Position+point.Ground()) : v.ContactHeight[i];
                     float suspension=surface+v.Radius-(height+point.y);
                     pivot.y+=Mathf.Clamp(suspension,-.155f,.155f)*groundBlend;
                 }
