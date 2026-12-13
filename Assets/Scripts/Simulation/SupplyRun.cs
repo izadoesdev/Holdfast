@@ -26,7 +26,7 @@ namespace Siltline
         public bool Loaded => outbound && State != Freight.Loading && !Wrecked;
         public bool Moving => State == Freight.Outbound || State == Freight.Homebound;
         internal readonly RoadUser Driver;
-        internal Vector2 RoadTarget => Moving ? route[cursor] : Position;
+        internal Vector2 RoadTarget => Moving && cursor < route.Count ? route[cursor] : Position;
         // For the progress watchdog: where this leg ends and how far is left.
         internal Vector2 LegEnd => route.Count > 0 ? route[route.Count-1] : Position;
         internal float RouteLeft
@@ -162,7 +162,7 @@ namespace Siltline
                 Road.Clear();
                 return;
             }
-            if (!roads.Around(Position,route[route.Count-1],at,facing,Travel.Wheel,bypass,pedestrian)) return;
+            if (route.Count == 0 || !roads.Around(Position,route[route.Count-1],at,facing,Travel.Wheel,bypass,pedestrian)) return;
             route.Clear();
             route.AddRange(bypass);
             cursor=0;
@@ -292,6 +292,9 @@ namespace Siltline
                 return 0;
             }
             if (Driver.Waiting) { speed=0; return 0; }
+            // A plan or detour can leave nothing to drive: the truck is already
+            // where it was going.
+            if (cursor >= route.Count) return Arrive();
             Vector2 to = route[cursor];
             float bend=Vector2.SignedAngle(Facing,to-Position);
             float remaining=Vector2.Distance(Position,to);
@@ -318,6 +321,11 @@ namespace Siltline
             else if (map.Routes.OpenSegment(Position,to,Travel.Wheel)) Position=to;
             else { revision=-1; return 0; }
             if (Position!=to || ++cursor < route.Count) return 0;
+            return Arrive();
+        }
+
+        int Arrive()
+        {
             State = outbound ? Freight.Unloading : Freight.Loading;
             wait = outbound ? 4 : 17;
             outbound = true;
