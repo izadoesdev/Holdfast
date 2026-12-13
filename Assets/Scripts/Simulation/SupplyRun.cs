@@ -171,11 +171,14 @@ namespace Siltline
             // Each viable bay costs a full wheel search and corner fit.
             // Try one improvement, never cap attempts to find a first route.
             int alternatives=1;
+            // A bay where another vehicle stands is taken: use one only when
+            // every bay is.
+            for (int pass=0;pass<2 && best==float.PositiveInfinity;pass++)
             for (int i=0;i<12;i++)
             {
                 float angle=(i%2==0?1:-1)*((i+1)/2)*Mathf.PI/6;
                 var bay=baseCenter+(axis*Mathf.Cos(angle)+side*Mathf.Sin(angle))*radius;
-                if (!roads.Free(bay,Travel.Wheel)) continue;
+                if (!roads.Free(bay,Travel.Wheel) || pass==0 && Taken(roads,bay)) continue;
                 bool optional=best<float.PositiveInfinity;
                 if (optional && (!roads.Spare || alternatives--==0)) break;
                 var path=optional ? bypass : route;
@@ -197,6 +200,13 @@ namespace Siltline
                 if (best<=direct*1.15f+6) break;
             }
             return best<float.PositiveInfinity;
+        }
+
+        bool Taken(Routes roads,Vector2 bay)
+        {
+            foreach (var user in roads.Traffic)
+                if (user!=Driver && !user.Moving && (user.At-bay).sqrMagnitude<7*7) return true;
+            return false;
         }
 
         // A barrier elsewhere bumps the map revision; keep driving if this road is untouched.

@@ -63,6 +63,9 @@ namespace Siltline
             {
                 n.Parent=null;
                 if (root==null || n==root || !n.Node || n.Lost) continue;
+                // Every FOB has its own road from the main yard; depots and
+                // outposts draw from the nearest FOB on the way.
+                if (n.Type==Works.ForwardBase) { n.Parent=root; continue; }
                 float home=(n.Position-root.Position).sqrMagnitude;
                 Site best=root;
                 float distance=home;
@@ -77,7 +80,8 @@ namespace Siltline
             }
         }
 
-        static int Floor(Force f,Site source) => source==f.Sites[0] ? 0 : source.Goal/4;
+        // A FOB keeps an eighth of its target for itself before passing stores on.
+        static int Floor(Force f,Site source) => source==f.Sites[0] ? 0 : source.Goal/8;
 
         // Headquarters knows its own yard; every other site only by report.
         static int Known(Force f,Site site) => site==f.Sites[0] ? site.Ammo : Mathf.Max(0,site.Reported);
@@ -109,9 +113,10 @@ namespace Siltline
         // A parked, empty truck picks its next road. Returns the reason it waits.
         void Choose(Force f,SupplyRun run)
         {
-            Site best=null;
+            Site best=null, own=null;
             float top=0;
             string reason="Waiting: all sites stocked";
+            foreach (var s in f.Sites) if (s.Run==run) { own=s; break; }
             foreach (var n in f.Sites)
             {
                 if (!n.Node || n.Lost || n.Parent==null) continue;
@@ -120,15 +125,28 @@ namespace Siltline
                 if (n.Priority==Urgency.Paused) { if (best==null) reason=$"Waiting: road to {n.Name} paused"; continue; }
                 var from=n.Parent;
                 int available=(from==f.Sites[0] ? from.Ammo : Known(f,from))-Floor(f,from);
-                if (available<=0) { if (best==null) reason=$"Waiting: no stores at {from.Name}"; continue; }
+                if (available<30) { if (best==null) reason=$"Waiting: no stores at {from.Name}"; continue; }
                 float distance=Vector2.Distance(run.Position,from.Position)+Vector2.Distance(from.Position,n.Position);
                 // The emptier a site is against its target, the sooner it is served:
                 // a near, half-full FOB must not starve an empty outpost.
                 float shortfall=Mathf.Clamp01(need/(float)Mathf.Max(1,n.Goal));
                 float score=Mathf.Min(need,Load)*(.25f+3*shortfall*shortfall)*(n.Priority==Urgency.High ? 3 : 1)/(60+distance);
+                // A FOB's own truck favours its own road.
+                if (n==own) score*=1.5f;
+                // A site headquarters believes empty comes first.
+                if (Known(f,n)<=0) score*=2;
                 if (score<=top) continue;
                 top=score;
                 best=n;
+            }
+            // With nothing short, a FOB's truck keeps up its regular run: the
+            // road brings the FOB its supplies even when there's no ammo to carry.
+            bool regular=false;
+            if (best==null && own!=null && own.Type==Works.ForwardBase && !own.Lost && own.Parent!=null &&
+                own.Priority!=Urgency.Paused)
+            {
+                best=own;
+                regular=true;
             }
             if (best==null)
             {
@@ -139,7 +157,8 @@ namespace Siltline
             }
             run.Source=best.Parent;
             run.Destination=best;
-            run.Reason=best.Priority==Urgency.High ? $"To {best.Name}: high priority" : $"To {best.Name}: stores low";
+            run.Reason=regular ? $"Regular run to {best.Name}" :
+                best.Priority==Urgency.High ? $"To {best.Name}: high priority" : $"To {best.Name}: stores low";
             run.Retarget(Pad(f,run,best.Parent),best.Position);
             if (!run.AtHome) return;
             var source=best.Parent;
