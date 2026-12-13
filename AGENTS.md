@@ -12,10 +12,12 @@ Several agent sessions work on this game at once. These rules keep their work co
 
 1. Commit finished work on your branch with a message that says what changed for the player. Never leave it uncommitted.
 2. Rebase onto the latest `main` and keep both sides' intent when resolving conflicts.
-3. Run the full checks. Success prints a line containing "passed":
-   `python3 Tools/stage.py && "/Applications/Unity Hub.app/Contents/Resources/unity" run "$PWD/Library/AlderBuild" -- -nographics -executeMethod Siltline.Editor.FieldChecks.Run -logFile "$PWD/Logs/check.log"`
-   Also run the headless player scenarios that cover your area, on a player built with `Siltline.Editor.FieldChecks.Build -buildOutput <app>`:
-   `-batchmode -siltline-smoke -check-camera`, `-check-zoom` or `-check-load`.
+3. Verify with `Tools/siltline.py`. It prints one summary line per command, exits non-zero on failure and logs to `Logs/siltline/`.
+   - `python3 Tools/siltline.py compile`: compile only, in seconds.
+   - `python3 Tools/siltline.py check [Load,Seed20967,...]`: the editor checks. With no names it runs all of them, budgets included.
+   - `python3 Tools/siltline.py build [--release] [--out <app>]`: a Mono check player by default; `--release` builds IL2CPP.
+   - `python3 Tools/siltline.py scenario --app <app> camera zoom load`: headless player scenarios. `--help` lists them; run the ones that cover your area.
+   Budget results only count from a run at full priority. The guard log, `~/Library/Caches/game.siltline.playguard/guard.log`, shows when a run was moved to background priority.
 4. Send the lead thread your branch and commit hash with `t3_thread_send`. The lead merges, reruns the checks and announces the new `main`.
 
 ## Budgets are checks, not targets
