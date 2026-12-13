@@ -13,11 +13,54 @@ namespace Siltline.Editor
         internal static void Run()
         {
             var game=new Skirmish(Vale.Load());
+            RunningGear();
             Samples(game.Map);
             Reports();
             Traffic(game);
             UnloadingBay();
             FreightLoss();
+        }
+
+        // Use the shipped pivots, including the Warden's second steering axle.
+        // The rig reparents moving parts, so never bind the resource itself.
+        static void RunningGear()
+        {
+            foreach (Role role in Enum.GetValues(typeof(Role)))
+            {
+                if (Profile.Roster[(int)role].Travel!=Travel.Wheel) continue;
+                var copy=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+role));
+                try
+                {
+                    var v=new FieldView.VehicleRig(copy.transform,role.ToString());
+                    Require(v.Front<0 && v.Rear>0 && v.Track>0 && v.AxleMoment>0 && v.RideRate>0,
+                        $"{role}: degenerate suspension footprint");
+                    if (v.Hubs.Length>0)
+                    {
+                        Require(v.Axles.Length==2*v.Hubs.Length && v.LeftBelt && v.RightBelt,
+                            $"{role}: disconnected track supports");
+                        FieldView.RollTracks(v,0,.04f);
+                        float arc=.04f*v.Track;
+                        Require(Mathf.Abs(v.Run.x-(v.Pitch-arc))<.0001f && Mathf.Abs(v.Run.y-arc)<.0001f &&
+                            Mathf.DeltaAngle(0,v.Roll.x)>0 && Mathf.DeltaAngle(0,v.Roll.y)<0,
+                            $"{role}: track pivot did not counter-rotate");
+                        continue;
+                    }
+                    FieldView.RollTyres(v,0,v.Radius*Mathf.PI*.5f,0,0);
+                    foreach (var tyre in v.Tyres)
+                        Require(Mathf.Abs(tyre.Spin-270)<.001f,$"{role}: quarter-turn distance");
+                    FieldView.RollTyres(v,20,.15f,0,.01f);
+                    float radius=(v.RearCentre-v.Front)/Mathf.Tan(20*Mathf.Deg2Rad);
+                    for (int i=0;i<v.Axles.Length;i++)
+                    {
+                        var p=v.Axles[i];
+                        float angle=v.Tyres[i].Lock;
+                        Require(p.z>=0 ? angle==0 :
+                            Mathf.Abs((v.RearCentre-p.z)/Mathf.Tan(angle)-p.x-radius)<.002f,
+                            $"{role}: wheel {i} does not share the turn centre");
+                    }
+                }
+                finally { UnityEngine.Object.DestroyImmediate(copy); }
+            }
         }
 
         static void Samples(Battlefield map)
