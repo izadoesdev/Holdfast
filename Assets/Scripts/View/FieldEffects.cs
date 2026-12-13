@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 
 namespace Siltline
 {
-    // Snow impressions are a bounded ring of decals. No per-footstep scene objects.
+    // Dust impressions are a bounded ring of decals. No per-footstep scene objects.
     public sealed class FieldEffects
     {
         const int Count = 2400;
@@ -108,10 +108,10 @@ namespace Siltline
                     float t=Mathf.Repeat(time*.144f+i/12f+index*.3f,1);
                     float spin=i*2.17f+time*.182f;
                     var point=origin+new Vector3(t*t*9,t*6+Mathf.Sin(t*5)*.467f,t*1.75f);
-                    float size = (.33f + t*3.7f)*(chimney ? 1 : 1.72f);
+                    float size = (.23f + t*2.65f)*(chimney ? 1 : 1.72f);
                     var u=(right*Mathf.Cos(spin)+up*Mathf.Sin(spin))*size;
                     var w=(up*Mathf.Cos(spin)-right*Mathf.Sin(spin))*size;
-                    var color=chimney ? new Color(.681f,.688f,.679f,.415f) : new Color(.105f,.091f,.076f,.63f);
+                    var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
                     color.a *= (1-t)*Mathf.Clamp01(t*18);
                     int k=vertices.Count;
                     vertices.Add(point-u-w); vertices.Add(point-u+w);

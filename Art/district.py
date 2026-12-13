@@ -1,11 +1,97 @@
 """Rural infrastructure at Alder reach. Each prop has its own UV'd mesh."""
 from collections import namedtuple
+from functools import cache
 from math import atan2, cos, degrees, pi, radians, sin, tan
 from random import Random
 
+import numpy as np
 from mathutils import Vector
+from PIL import Image
 
-from mesh import Model, rotation
+from mesh import Atlas, Model, MODELS, rotation
+from paint import SWATCHES, image, noise, rgb
+from valley import brush
+
+FINISHES = {name: SWATCHES[name] for name in (
+    "alloy","bag","bark","brick","canvas","cargo","crate","cream","crete","glass",
+    "lamp","log","night","plank","red","roof","rust","steel","straw","trim","vent",
+    "web","wood","zinc")}
+FINISHES.update(plaster="bdb198", clay="905842", timber="867056", decking="887460",
+                brick="92604a", roof="646960", log="655344", wood="847156", rust="804f3e")
+VILLAGE = Atlas("Village", FINISHES, 6)
+
+
+@cache
+def village_sheet():
+    # Walls already project their UVs continuously across the window and door cuts.
+    # Relief is independent of albedo so stains and grain do not emboss the surfaces.
+    rng = np.random.default_rng(373)
+    n = 320
+    sheet = Image.new("RGB",(n*VILLAGE.columns,n*VILLAGE.rows))
+    normals = Image.new("RGB",sheet.size)
+    y,x = np.mgrid[:n,:n]/n
+
+    def grain(cols,rows=None):
+        return noise(rng,n,n,cols,rows)
+
+    for name,(i,j) in VILLAGE.tiles.items():
+        base = rgb(FINISHES[name])
+        cloud = grain(5)*.61+grain(14)*.39+grain(49)*.31
+        grit = rng.normal(0,1,(n,n))
+        tone = cloud*18+grit*5
+        height = grit*.018
+        if name in ("plaster","brick","timber","cargo"):
+            tone -= np.clip((y-.65)*3+grain(41,6)*.14,0,1)*44
+            tone -= np.clip((.25-y)*5,0,1)*26
+        if name in ("brick","clay"):
+            # Overlapping pantiles run down local U on the roof caps.
+            clay = name=="clay"
+            u,v = (y*31,x*14) if clay else (x*32,y*43)
+            u += .5*(np.floor(v)%2)
+            course = rng.uniform(-1,1,(45,35))[v.astype(int),u.astype(int)]
+            joint = ((v%1<.14)|(u%1<.075))
+            tone += 17*course+joint*(-31 if clay else 28)
+            height += .26*(~joint)
+            if clay:
+                tone += (v%1)*16-9
+                height += .17*np.cos(2*pi*u)
+        if name in ("timber","wood","log","plank","bark","decking","crate"):
+            tone += grain(7,119)*15+grain(5,51)*14
+            if name in ("timber","plank","crate","decking"):
+                pitch = {"timber":21,"plank":6,"crate":7,"decking":3}[name]
+                seam = y*pitch
+                tone += rng.uniform(-8,9,pitch)[seam.astype(int)]
+                tone -= (seam%1<.075)*34
+                height += (seam%1>.075)*.24
+        if name in ("roof","cargo","zinc","vent"):
+            seam = x*59 if name=="cargo" else y*(47 if name=="roof" else 9)
+            fold = np.cos(2*pi*seam)
+            height += .23*fold
+            tone += fold*8+grain(7,92)*7
+            tone -= (seam%7<.21)*18
+        if name in ("rust","steel","alloy","zinc","roof","cargo"):
+            patina = cloud+grain(27,5)*.24+grit*.09
+            base = base+(rgb("764a34")-base)*(patina>.72)[:,:,None]*.72
+        if name=="glass":
+            tone = (1-y)*26-14+grain(6)*4
+        if name=="straw":
+            tone += grain(87,7)*26
+        offset = (i*n,j*n)
+        sheet.paste(image(base+tone[:,:,None]),offset)
+        gy,gx = np.gradient(height)
+        normals.paste(image(np.stack([128-196*gx,128+196*gy,np.full_like(gx,255)],axis=2)),offset)
+    sheet.save(MODELS/"Village.png")
+    normals.save(MODELS/"Village_Normal.png")
+
+
+class Building(Model):
+    def __init__(self,name):
+        super().__init__(name,VILLAGE)
+
+    def export(self,material):
+        village_sheet()
+        return super().export(material)
+
 
 ORIGIN = (0, 0, 0)
 FRAME, PROUD = .065, .03  # window frame bar width; how far frames stand out of the wall face
@@ -287,7 +373,7 @@ def crates(m, x, z, floor):
 
 
 def shed():
-    m = Model("Hangar")
+    m = Building("Hangar")
     shell = Shell(8.2, 12.7, .12, 3.83, "cargo", ((-4.1, -.47, -6.35), (4.1, 3.83, 6.35)),
                   base=-.45, plinth=.06, clear=.22)
     bars = [("v", .5-.627/1.64, "steel"), ("v", .5, "steel"), ("v", .5+.627/1.64, "steel"), ("h", .5, "alloy")]
@@ -365,7 +451,7 @@ def shed():
 
 
 def crossarm():
-    m = Model("Utility")
+    m = Building("Utility")
     m.pipe((0,-.45,0),(0,7.48,0),.169,"log",.092,n=9)
     for y in (6.13,7.176):
         m.block((0,y,0),(2.361,.122,.154),"wood")
@@ -374,11 +460,13 @@ def crossarm():
             for z in (.041,.143):
                 m.pipe((s,y+z,0),(s,y+z+.081,0),.093,"cream",n=7)
     m.block((.237,5.46,0),(.457,.728,.48),"steel",.046,top="zinc")
+    for y in (5.19,5.68):
+        m.pipe((0,y,0),(0,y+.06,0),.175,"alloy",n=9)
     return m
 
 
 def tank():
-    m = Model("Cistern")
+    m = Building("Cistern")
     for s in (-1,1):
         for k in (-1,1):
             m.bar((s*1.84,-.51,k*1.84),(s*1.31,6.73,k*1.31),.24,.24,"alloy")
@@ -387,6 +475,9 @@ def tank():
     m.pipe((0,6.39,0),(0,6.7,0),2.349,"alloy",n=24)
     m.pipe((0,6.7,0),(0,9.569,0),2.224,"rust",n=24)
     m.pipe((0,9.54,0),(0,10.571,0),2.364,"zinc",.231,n=24)
+    m.pipe((0,10.54,0),(0,10.78,0),.29,"alloy",n=12)
+    m.pipe((0,10.78,0),(0,10.88,0),.39,"zinc",.23,n=12)
+    m.pipe((.74,-.2,0),(.74,6.48,0),.106,"steel",n=8)
     for y in (7,8.1,9.31):
         m.pipe((0,y,0),(0,y+.116,0),2.278,"trim",n=24)
     for x in (-.284,.284):
@@ -397,16 +488,16 @@ def tank():
 
 
 def rail():
-    m = Model("SplitRail")
+    m = Building("SplitRail")
     for x in (-1.72,1.72):
-        m.block((x,.394,0),(.152,1.47,.175),"log",.022,rotation(1,x,1.2*x),top="wood")
-    for y in (.35,.79):
-        m.block((0,y,-.029),(3.62,.169,.085),"wood",.018,rotation(0,0,1.4))
+        m.block((x,.394,0),(.123,1.47,.132),"log",.022,rotation(1,x,1.2*x),top="wood")
+    for y in (.41,.88):
+        m.block((0,y,-.029),(3.62,.119,.067),"wood",.018,rotation(0,0,1.4))
     return m
 
 
 def ruin():
-    m = Model("Ruin")
+    m = Building("Ruin")
     rng = Random(61)
     for i in range(92):
         x,z = rng.uniform(-3.16,3.16),rng.uniform(-3.16,3.16)
@@ -420,25 +511,12 @@ def ruin():
     return m
 
 
-def stump():
-    m = Model("Brush")
-    rng = Random(26)
-    for i in range(15):
-        a = 2*pi*i/15
-        radius = rng.uniform(.38,1.53)
-        x,z = cos(a)*radius,sin(a)*radius
-        y = rng.uniform(.32,1.29)
-        m.pipe((.12*x,-.11,.12*z),(x,y,z),.055,"log",.009,n=4)
-        m.frond((0,.04,0),(x,y+.41,z),(-.61*z,.17,.61*x),"leaf0")
-    return m
-
-
 def bridge():
-    m=Model("Bridge")
+    m=Building("Bridge")
     m.block((0,-.37,0),(23.5,.53,6.6),"alloy")
     for i in range(63):
         x=(i-31)*.372
-        m.block((x,-.092,0),(.362,.18,6.62),"wood" if i%3 else "log")
+        m.block((x,-.092,0),(.362,.18,6.62),"decking" if i%5 else "wood")
     for s in (-1,1):
         z=s*3.172
         m.block((0,.039,s*1.086),(23.5,.091,.738),"plank")
@@ -460,7 +538,7 @@ def bridge():
 
 
 def barn():
-    m = Model("Barn")
+    m = Building("Barn")
     shell = Shell(7.8, 6.74, .12, 3.4285, "brick", ((-3.9, -.5025, -3.37), (3.9, 3.4285, 3.37)),
                   base=-.45, plinth=.06)
     cross = [("v", .5, "wood"), ("h", .5, "wood")]
@@ -521,10 +599,10 @@ def barn():
 
 def house(mill):
     """A farmhouse or mill soldiers can enter. Ridge runs along X; the door is on the -Z front."""
-    m = Model("Mill" if mill else "Farm")
+    m = Building("Mill" if mill else "Farm")
     width = 6.2 if mill else 5.69
     x = width/2
-    wall, cover, rib = ("plank", "roof", "trim") if mill else ("crete", "brick", "rust")
+    wall, cover, rib = ("timber", "roof", "trim") if mill else ("plaster", "clay", "rust")
     door = 1.3 if mill else 1.1
     shell = Shell(width, 5.7, .46, 3.095, wall, ((-x, -.355, -2.85), (x, 3.095, 2.85)))
     sash = [("h", .5, "wood")]
@@ -576,6 +654,9 @@ def house(mill):
         """Both roof planes and their ribs; the front plane only up to x = keep."""
         part.block((0, 3.69, 1.54), (width+.62, .19, 3.473), cover, rot=rotation(24))
         part.block(((keep-x-.31)/2, 3.69, -1.54), (keep+x+.31, .19, 3.473), cover, rot=rotation(-24))
+        if not mill:
+            part.pipe((-x-.31,4.49,0),(keep,4.49,0),.109,"rust",n=8)
+            return
         for i in range(17):
             for s in (-1, 1) if (i-8)*width/16 < keep-.06 else (1,):
                 part.block(((i-8)*width/16, 3.789, s*1.54), (.052, .04, 3.49), rib, .012, rotation(s*24))
@@ -616,5 +697,5 @@ def house(mill):
 def models():
     yield house(False)
     yield house(True)
-    for create in (shed, crossarm, tank, rail, ruin, stump, bridge, barn):
+    for create in (shed, crossarm, tank, rail, ruin, brush, bridge, barn):
         yield create()

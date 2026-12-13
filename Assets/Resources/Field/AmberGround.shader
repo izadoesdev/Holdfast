@@ -3,7 +3,12 @@ Shader "Siltline/Amber ground"
     Properties
     {
         _BaseMap ("Vale", 2D) = "white" {}
-        _Grit ("Detail", 2D) = "gray" {}
+        _Grit ("River ripples", 2D) = "gray" {}
+        _Pasture ("Pasture", 2D) = "gray" {}
+        _Straw ("Straw", 2D) = "gray" {}
+        _Loam ("Loam", 2D) = "gray" {}
+        _Shingle ("Shingle", 2D) = "gray" {}
+        _Cover ("Cover", 2D) = "gray" {}
         _Canopy ("Far tree cover", 2D) = "white" {}
     }
     SubShader
@@ -24,8 +29,12 @@ Shader "Siltline/Amber ground"
 
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
-            TEXTURE2D(_Grit);
-            SAMPLER(sampler_Grit);
+            SAMPLER(sampler_Pasture);
+            TEXTURE2D(_Pasture);
+            TEXTURE2D(_Straw);
+            TEXTURE2D(_Loam);
+            TEXTURE2D(_Shingle);
+            TEXTURE2D(_Cover);
             TEXTURE2D(_Canopy);
             SAMPLER(sampler_Canopy);
 
@@ -51,21 +60,45 @@ Shader "Siltline/Amber ground"
             {
                 float2 xy = i.world.xz;
                 float2 uv = saturate((xy+float2(32,64))/384);
-                half3 meadow = SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,uv).rgb;
-                half far = smoothstep(72,105,unity_OrthoParams.y);
-                if (far>0) meadow=lerp(meadow,SAMPLE_TEXTURE2D(_Canopy,sampler_Canopy,uv).rgb,far);
-                half grain = SAMPLE_TEXTURE2D(_Grit, sampler_Grit, xy/9.3).g;
-                half soil = SAMPLE_TEXTURE2D(_Grit, sampler_Grit, xy/2.8).r;
-                half wash = SAMPLE_TEXTURE2D(_Grit, sampler_Grit, float2(.18*xy.x+xy.y,xy.x)/float2(17.4,39.)).b;
-                half3 brown = half3(.103, .073, .052) * (.35 + grain*1.84);
-                half road = smoothstep(.2,.6,meadow.r);
-                half3 albedo = lerp(meadow, brown, smoothstep(.045,.46,i.dirtFog.x+(grain-.31)*.34));
-                albedo *= 1+(grain*.74+soil*.67+wash*.56-.60)*lerp(1.19,.71,road);
-                half3 n = normalize(i.normal + half3(ddx(grain),0,ddy(grain))*.29);
+                half distant = smoothstep(72,104,unity_OrthoParams.y);
+                half3 albedo = 0;
+                half dug = smoothstep(.045,.46,i.dirtFog.x);
+                if (distant < 1)
+                {
+                    half4 ground = SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,uv);
+                    // Cover is linear data. Keep row phase in float even on mobile GPUs.
+                    float4 cover = SAMPLE_TEXTURE2D(_Cover,sampler_BaseMap,uv);
+                    float angle = radians(round(cover.a*255)-128);
+                    float2 axis = float2(cos(angle),sin(angle));
+                    float2 local = float2(dot(xy,axis),dot(xy,axis.yx*float2(-1,1)));
+                    float phase = local.x * 3.25;
+                    half resolved = 1-smoothstep(.22,.52,fwidth(phase));
+                    half furrow = cos(phase*TWO_PI)*resolved*cover.b;
+                    // Each tile has a mean reflectance of ~0.25 after sRGB decoding.
+                    half3 grass = SAMPLE_TEXTURE2D(_Pasture,sampler_Pasture,xy/2.51).rgb;
+                    half3 straw = SAMPLE_TEXTURE2D(_Straw,sampler_Pasture,local/float2(1.94,2.35)).rgb;
+                    half3 loam = SAMPLE_TEXTURE2D(_Loam,sampler_Pasture,local/2.17).rgb;
+                    half3 gravel = SAMPLE_TEXTURE2D(_Shingle,sampler_Pasture,xy/3.13).rgb;
+                    // A second, oblique octave breaks the repeat in large areas of pasture.
+                    half blades = SAMPLE_TEXTURE2D(_Pasture,sampler_Pasture,
+                        float2(.14*xy.x+.081*xy.y,.14*xy.y-.081*xy.x)).g;
+                    half3 detail = lerp(grass,straw,cover.r) * (.81h+.76h*blades);
+                    detail = lerp(detail,loam,ground.a);
+                    detail = lerp(detail,gravel,cover.g);
+                    albedo = ground.rgb * (4.12h + .73h*furrow)*detail;
+                    dug = smoothstep(.045,.46,i.dirtFog.x*(.84h+.64h*loam.g));
+                    albedo = lerp(albedo,half3(.36,.235,.157)*loam,dug);
+                }
+                if (distant>0)
+                {
+                    half3 proxy = SAMPLE_TEXTURE2D(_Canopy,sampler_Canopy,uv).rgb;
+                    albedo = lerp(albedo,lerp(proxy,half3(.09,.059,.039),dug),distant);
+                }
+                half3 n = normalize(i.normal);
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.world));
                 half diffuse = saturate(dot(sun.direction, n)) * sun.shadowAttenuation;
-                half3 indirect = half3(.385,.457,.522) * (.89+.24*wash);
-                half3 color = albedo * (indirect + sun.color * diffuse * .55);
+                half3 indirect = half3(.33,.401,.48);
+                half3 color = albedo * (indirect + sun.color * diffuse * .59);
                 float outside = max(max(-xy.x,xy.x-320),max(-xy.y,xy.y-256));
                 return half4(lerp(MixFog(color,i.dirtFog.y),unity_FogColor.rgb,smoothstep(0,8,outside)),1);
             }

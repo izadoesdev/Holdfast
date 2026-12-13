@@ -1,5 +1,6 @@
 """Alder reach. Generate the walkable surface, relief, road paint and chart together."""
 import json
+import sys
 from math import cos, sin, pi, hypot, radians
 from pathlib import Path
 from random import Random
@@ -7,6 +8,9 @@ from random import Random
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 from scipy.interpolate import CubicSpline
+
+if sys.flags.isolated:
+    sys.path.append(str(Path(__file__).resolve().parent))
 
 from paint import image, noise, rgb
 
@@ -88,7 +92,7 @@ def path(nodes):
     return points
 
 
-def roadmask(n):
+def roadmask(n, verge=False):
     unit=n/384
     road=Image.new("L",(n,n))
     rut=Image.new("L",(n,n))
@@ -100,11 +104,15 @@ def roadmask(n):
         tangent/=np.maximum(np.linalg.norm(tangent,axis=1)[:,None],.0001)
         right=tangent[:,::-1]*np.array([1,-1])
         ImageDraw.Draw(road).line(xy(p),255,max(1,round(unit*width)),"curve")
+        if verge:
+            # Grassy ridge on lanes, a strip of loose gravel on the wider roads.
+            ImageDraw.Draw(road).line(xy(p),61 if width<=3.3 else 202,
+                                      max(1,round(unit*width*.21)),"curve")
         for s in (-1,1):
             distance = min(width*.23,1.06)*s+.09*np.sin(np.arange(len(p))*.083)
             trace=p+right*distance[:,None]
             ImageDraw.Draw(rut).line(xy(trace),190,max(1,round(unit*.287)),"curve")
-            if n>1000:
+            if n>1000 and not verge:
                 for a,b in zip(xy(trace[::2]),xy(trace[::2]+right[::2]*.25+tangent[::2]*.1)):
                     ImageDraw.Draw(rut).line([a,b],255,1)
     return road,rut
@@ -203,24 +211,158 @@ def place_objects():
     return out
 
 
-def crops(n):
-    soil=Image.new("RGB",(n,n),(121,135,80))
-    d=ImageDraw.Draw(soil)
-    colors=["#a4a256","#c4ac69","#8f9655","#a6875a"]
-    def pt(x,z):
-        return ((x+32)*n/384,(320-z)*n/384)
+def materials(folder):
+    """Optional refresh with python -I Art/ground.py <Poly Haven source folder>.
+    Use the 1k JPG diffuse and OpenGL normal pairs, named <id>_{Diffuse,nor_gl}.jpg.
+    Bake the fixed afternoon micro-shading here to save four fetches per pixel.
+    """
+    from scipy.ndimage import gaussian_filter
+    for tile,source,contrast in (("Pasture","grass_ground",1.62), ("Straw","withered_grass",1.26),
+                                 ("Loam","farm_soil",1.05), ("Shingle","gravel_ground_01",1.19)):
+        def read(kind):
+            with Image.open(folder/f"{source}_{kind}.jpg") as photo:
+                return np.asarray(photo.convert("RGB"),dtype="f")/255
+        color=read("Diffuse")
+        normal=read("nor_gl")*2-1
+        # Remove slow luminance changes that would expose the two-metre repeat.
+        color/=np.maximum(.035,gaussian_filter(color,(41,41,0),mode="wrap"))
+        # Keep short blades and stones legible after mip filtering at command scale.
+        color=color**contrast*(1+np.clip(-normal[:,:,0]*.72+normal[:,:,1]*.36,-.52,.52))[:,:,None]
+        color/=np.sqrt((color**2).mean(axis=(0,1)))
+        image(color*136).resize((512,512),Image.Resampling.LANCZOS).save(OUT/f"{tile}.png")
+
+
+def saturate(a):
+    return np.clip(a,0,1)
+
+
+def surface(props,rng):
+    # Ground RGB stores the landscape tint; alpha selects exposed soil.
+    # Cover stores straw, gravel, row intensity and the bearing (degrees + 128).
+    n=2048
+    def patch(cells):
+        return noise(rng,n,n,cells)
+    def mask(layer,blur):
+        return np.asarray(layer.filter(ImageFilter.GaussianBlur(blur)),dtype="f")/255
+    unit=n/384
+    x=(np.arange(n,dtype="f")[None,:]+.5)/unit-32
+    z=320-(np.arange(n,dtype="f")[:,None]+.5)/unit
+    middle,width=river(z)
+    shore=abs(x-middle)-width
+    fine=patch(658)*.62+patch(358)*.48+patch(139)*.39
+    broad=patch(12)*.78+patch(36)*.65+patch(88)*.48
+    dry=saturate(.29+broad*.41+fine*.32)
+    exposure=1+broad*.057+fine*.091+patch(264)*.055+patch(1670)*.127
+    tint=rgb("627446")+(rgb("a19460")-rgb("627446"))*dry[:,:,None]
+    soil=np.zeros_like(dry)
+    rows=np.zeros_like(dry)
+    angle=np.full_like(dry,128)
     for cx,cz,w,h,yaw,k in FIELDS:
-        a=radians(yaw)
-        def place(u,v):
-            return pt(cx+u*cos(a)-v*sin(a),cz+v*cos(a)+u*sin(a))
-        def quad(u,v):
-            return [place(-u,-v),place(-u,v),place(u,v),place(u,-v)]
-        d.polygon(quad(w*.5+.45,h*.5+.45),"#616741")
-        d.polygon(quad(w*.5,h*.5),colors[k])
-        for j,u in enumerate(np.arange(-w/2+.32,w/2,.69)):
-            d.line((place(u,-h/2+.36),place(u,h/2-.38)),
-                   ["#797637","#a68f4d","#61763c","#745a3b"][k],1+j%2)
-    return np.array(soil,dtype="f")
+        # Paint in local field coordinates, restricting work to its bounding square.
+        radius=hypot(w,h)/2+2
+        section=np.s_[int((320-cz-radius)*unit):int((320-cz+radius)*unit),
+                      max(0,int((32+cx-radius)*unit)):int((32+cx+radius)*unit)]
+        dx=x[:,section[1]]-cx
+        dz=z[section[0]]-cz
+        c,s=cos(radians(yaw)),sin(radians(yaw))
+        u=dx*c+dz*s
+        v=dz*c-dx*s
+        edge=np.minimum(w/2-abs(u),h/2-abs(v))
+        cut=saturate(edge*2.1+fine[section]*.64)
+        # Interrupted tramlines and rough headlands, distinct from the fine drill rows.
+        lane=np.abs((u+3.6)%7.2-3.6)
+        worn=saturate(1-abs(lane-.91)*3.5+fine[section]*.3)*saturate(edge-.8)
+        # Broad passes remain visible on the aerial map after individual rows fade.
+        passes=np.cos(u*(pi/3.6))*.039+np.sin(u*(pi/1.8)+.4)*.023
+        exposure[section]*=1+passes*cut-.18*worn-.16*saturate(1-abs(edge+.22)*1.7)
+        color=rgb(("a39555","be9e62","7f8748","826348")[k])
+        tint[section]+=(color-tint[section])*cut[:,:,None]
+        dry[section]+=((.68,.95,.32,.08)[k]-dry[section])*cut
+        soil[section]+=(float(k==3)-soil[section])*cut
+        rows[section]*=1-cut
+        rows[section]+=saturate(edge-.46)*(.56,.68,.46,1)[k]*(1-.8*worn)
+        angle[section][edge>-.4]=128+yaw
+
+    woods=Image.new("L",(n,n))
+    yards=Image.new("L",(n,n))
+    contact=Image.new("L",(n,n))
+    stamp_woods,stamp_yards,stamp_contact=map(ImageDraw.Draw,(woods,yards,contact))
+    for item in props:
+        name=item["model"]
+        if name in ("Tuft","Bridge"): continue
+        a,b=(item["x"]+32)*unit,(320-item["z"])*unit
+        tree=name.startswith(("Fir","Aspen"))
+        r=unit*max(item["radius"],item["size"]*(1.56 if tree else .84))
+        stamp_contact.ellipse((a-r,b-r,a+r,b+r),255)
+        if name in ("Barn","Farm","Mill","Hangar","Cistern","Ruin"):
+            # Worn ground and access aprons extend past the doors.
+            r=item["radius"]*unit
+            stamp_yards.ellipse((a-1.32*r,b-r,a+1.32*r,b+1.48*r),203)
+        if tree:
+            stamp_woods.ellipse((a-r,b-r,a+r,b+r),255)
+    litter=saturate(mask(woods,4)*(1.47+fine*.43))
+    exposure*=1-.17*mask(contact,3.3)-.045*litter
+    soil=np.maximum(soil,litter*.77)
+    tint+=(rgb("68583f")-tint)*litter[:,:,None]
+    road,tracks=roadmask(n,verge=True)
+    lane=saturate(mask(road,1.18)*(1.23+fine*.26)-.11)
+    rut=mask(tracks,.76)
+    gravel=saturate((9.55-np.hypot((x-HOME[0])*.93,z-HOME[1]))*.72+fine*.61)
+    bank=saturate(1.59-shore*.82+fine*.62)
+    wet=saturate(1.22-shore*1.42+fine*.32)
+    apron=saturate(mask(yards,4)*(1+fine*.52))
+    earth=np.maximum(np.maximum(lane,bank),apron)
+    tint+=(rgb("ad936e")-tint)*earth[:,:,None]
+    tint+=(rgb("968d7b")-tint)*gravel[:,:,None]
+    # Keep wheel paths visible where the road crosses a gravel apron.
+    exposure*=1-rut*(.33+.11*gravel)-wet*.31-.06*bank
+    ground=tint*exposure[:,:,None]
+    atlas=image(ground)
+    atlas.putalpha(image(255*np.maximum(soil,earth)))
+    atlas.save(OUT/"Ground.png")
+    cover=np.stack([255*dry,255*gravel,255*rows*saturate(.78+fine*.51)*(1-np.maximum(earth,gravel)),angle],axis=2)
+    image(cover).save(OUT/"Cover.png")
+    return atlas.convert("RGB")
+
+
+def far_cover(atlas,props):
+    # Four pixels per metre. Stamp shadows separately so overlapping trees
+    # share shade, then light the crown edges facing the afternoon sun.
+    proxy=atlas.resize((1536,1536),Image.Resampling.LANCZOS)
+    shade=Image.new("L",proxy.size)
+    shadow=ImageDraw.Draw(shade)
+    crowns=Image.new("RGBA",proxy.size)
+    leaves=ImageDraw.Draw(crowns)
+    rnd=Random(750)
+    heights={"Aspen0":11.6,"Aspen1":13.1,"Fir0":13,"Fir1":15,"Fir2":11,"Brush":1.7}
+    for prop in props:
+        name=prop["model"]
+        if name not in heights: continue
+        x,y=4*(prop["x"]+32),4*(320-prop["z"])
+        scale=4*prop["size"]
+        pine=name.startswith("Fir")
+        width=scale*(1 if name=="Brush" else 1.84 if pine else 2.19)
+        height=scale*heights[name]
+        # Light Euler(46,116,0): cast down and right in atlas space.
+        for j in range(18):
+            t=.21+.79*j/18
+            a=x+.87*height*t
+            b=y+.42*height*t
+            r=width*rnd.uniform(.73,1.12)*(1-t*.85 if pine else sin(pi*t)**.55)
+            shadow.ellipse((a-r,b-r,a+r,b+r),104)
+        base=rgb("405338" if pine else "898445" if name=="Aspen1" else "69783f")
+        base*=rnd.uniform(.83,1.08)
+        for j in range(24):
+            t=j*2.4
+            distance=(1-j/24)**.65
+            dx,dy=distance*cos(t),distance*sin(t)
+            a,b=x+width*dx,y+width*dy
+            r=width*rnd.uniform(.21,.48)
+            light=1.18-.36*distance-.34*dx-.17*dy+rnd.uniform(-.18,.18)
+            leaves.ellipse((a-r,b-r,a+r,b+r),tuple(map(int,base*light)))
+    proxy.paste((28,37,33),(0,0,*proxy.size),shade.filter(ImageFilter.GaussianBlur(1.35)))
+    proxy.paste(crowns,mask=crowns)
+    proxy.save(OUT/"Canopy.png")
 
 
 def bake():
@@ -235,40 +377,9 @@ def bake():
     (OUT/"Vale.json").write_text(json.dumps(layout,separators=(",",":")),encoding="utf8")
     print(len(props),"objects,",len(layout["levels"]),"height samples")
 
-    n=2048
-    def patch(cells):
-        return noise(rng,n,n,cells)
-    road,tracks=roadmask(n)
-    deck=np.asarray(road.filter(ImageFilter.GaussianBlur(2.1)),dtype="f")/255
-    rut=np.asarray(tracks.filter(ImageFilter.GaussianBlur(.61)),dtype="f")/255
-    y=np.arange(n,dtype="f")[:,None]
-    x=np.arange(n,dtype="f")[None,:]*384/n-32
-    z=320-y*384/n
-    mx,radius=river(z)
-    shore=np.abs(x-mx)-radius
-    variation=patch(14)*12+patch(49)*10+patch(179)*8+patch(470)*7
-    shade=Image.new("L",(n,n))
-    stamps=ImageDraw.Draw(shade)
-    for prop in props:
-        if prop["model"] in ("Tuft","Bridge"): continue
-        k=max(prop["size"]*1.95,prop["radius"])*n/384
-        a,b=(prop["x"]+32)*n/384,(320-prop["z"])*n/384
-        stamps.ellipse((a-k,b-k,a+k,b+k),151)
-    canopy=np.asarray(shade.filter(ImageFilter.GaussianBlur(3.4)),dtype="f")/255
-    grass=crops(n)+(variation-canopy*62)[:,:,None]
-    grass[:,:,1]+=patch(31)*9
-    grass[:,:,0]+=patch(19)*12
-    camp=np.clip((9.65-np.hypot((x-40)*.94,z-104))/2.81+patch(151)*.31,0,1)
-    edge=np.clip(1.5-shore*.55+patch(203)*.43,0,1)
-    mix=np.maximum(np.maximum(deck,camp),edge)
-    mix=np.clip(mix+patch(234)*mix*.12,0,1)
-    lane=rgb("b59c73")+(variation*.59+deck*11-rut*48-edge*23-canopy*47)[:,:,None]
-    clay=grass*(1-mix[:,:,None])+lane*mix[:,:,None]
-    atlas=image(clay).resize((4096,4096),Image.Resampling.BICUBIC)
-    for j in range(0,4096,256):
-        part=np.asarray(atlas.crop((0,j,4096,j+256)),dtype="f")
-        atlas.paste(image(part+rng.normal(0,6.7,(256,4096,1))),(0,j))
-    atlas.save(OUT/"Ground.png")
+    atlas=surface(props,rng)
+    if len(sys.argv)>1:
+        materials(Path(sys.argv[1]))
 
     # Orthographic plan. All relief, roads, wood lines and building footprints
     # come from the same dataset used to make the terrain, not a second map.
@@ -320,38 +431,20 @@ def bake():
         a,b=plan(mid[cross],cross)
         d.rectangle((a-42,b-9,a+42,b+9),"#ffedc0",outline="#171e1c",width=4)
     chart.resize((640,512),Image.Resampling.LANCZOS).save(OUT/"Chart.png")
-    # Prepaint canopy clusters for far zooms, replacing millions of alpha-tested needles.
-    proxy=atlas.resize((1536,1536),Image.Resampling.LANCZOS)
-    d=ImageDraw.Draw(proxy,"RGBA")
-    crowns=Random(750)
-    for prop in props:
-        a,b=4*(prop["x"]+32),4*(320-prop["z"])
-        if not prop["model"].startswith(("Fir","Aspen","Brush")): continue
-        deciduous=prop["model"].startswith("Aspen")
-        size=prop["size"]*(4 if prop["model"]=="Brush" else 10 if deciduous else 8)
-        d.ellipse((a-size*1.8,b-size*.68,a+size*.8,b+size*1.62),(28,37,27,135))
-        d.ellipse((a-size,b-size,a+size,b+size),(43,61,35,251))
-        tint=crowns.randrange(-12,13)
-        for j in range(12):
-            t=j*2.4
-            l=1-(j+.5)/13
-            px=a+size*l*sin(t)
-            py=b+size*l*cos(t)
-            r=size*crowns.uniform(.26,.51)
-            v=round(45+tint+14*(1-l)+10*((px-a)-(py-b))/size+crowns.randrange(-15,16))
-            color=(v+35,v+56,v-5,241) if deciduous else (v+6,v+35,v-4,237)
-            d.ellipse((px-r,py-r,px+r,py+r),color)
-    proxy.save(OUT/"Canopy.png")
+    far_cover(atlas,props)
 
-    # Small repeatable variations for the ground shader.
+    # Current samples R and B at different speeds and headings. Bake periodic
+    # wave slopes so the highlights drift without the old speckled grit.
     n=512
-    grit=patch(127)*37+patch(44)*26+patch(15)*21+patch(6)*15+rng.normal(0,16,(512,512))
-    img=image(149+grit[:,:,None]*np.array([.8,1,.84]))
-    d=ImageDraw.Draw(img,"RGBA")
-    for i in range(8500):
-        x,z=rng.integers(0,512,2)
-        d.line((x,z,x+rng.uniform(-3,3),z+rng.uniform(-4,3)),(65,72,48,107),1)
-    img.save(OUT/"Grit.png")
+    def patch(cells):
+        return noise(rng,n,n,cells)
+    def ripple(across,along):
+        waves=noise(rng,n,n,across,along)+.45*noise(rng,n,n,across*2,along*2)
+        slope=np.roll(waves,1,axis=0)-np.roll(waves,-1,axis=0)
+        return slope/slope.std()
+    glint=ripple(29,107)*(.74+.46*patch(5))+.32*patch(12)
+    curl=ripple(21,63).T
+    image(np.stack([124+glint*26,137+curl*17,142+curl*34],axis=2)).save(OUT/"Grit.png")
     y,x = np.mgrid[-1:1:512j,-1:1:512j]
     alpha=.91-np.hypot(x,y)+patch(5)*.27+patch(12)*.16+patch(28)*.11+patch(64)*.06
     alpha*=np.clip((.97-np.hypot(x,y))*5,0,1)

@@ -11,17 +11,17 @@ namespace Siltline
         public static void Daylight(Light sun)
         {
             sun.type = LightType.Directional;
-            sun.transform.rotation = Quaternion.Euler(42, 116, 0);
+            sun.transform.rotation = Quaternion.Euler(46, 116, 0);
             sun.useColorTemperature = false;
-            sun.color = new Color(1,.948f,.867f);
-            sun.intensity = 2.19f;
+            sun.color = new Color(1,.956f,.891f);
+            sun.intensity = 2.34f;
             sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = .85f;
+            sun.shadowStrength = .93f;
             RenderSettings.sun = sun;
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(.725f,.798f,.892f);
-            RenderSettings.ambientEquatorColor = new Color(.594f,.645f,.701f);
-            RenderSettings.ambientGroundColor = new Color(.54f,.568f,.617f);
+            RenderSettings.ambientSkyColor = new Color(.672f,.754f,.864f);
+            RenderSettings.ambientEquatorColor = new Color(.531f,.585f,.657f);
+            RenderSettings.ambientGroundColor = new Color(.486f,.465f,.412f);
             RenderSettings.reflectionIntensity = .21f;
         }
 
@@ -29,7 +29,7 @@ namespace Siltline
         public static void Sky(Camera lens)
         {
             lens.clearFlags = CameraClearFlags.SolidColor;
-            lens.backgroundColor = new Color(.162f,.202f,.211f);
+            lens.backgroundColor = new Color(.228f,.268f,.291f);
             RenderSettings.fog = true;
             RenderSettings.fogColor = lens.backgroundColor;
             RenderSettings.fogMode = FogMode.Linear;
@@ -43,7 +43,7 @@ namespace Siltline
         readonly Dictionary<Vector2Int, Mesh> tiles = new Dictionary<Vector2Int, Mesh>();
         readonly HashSet<Vector2Int> dirty = new HashSet<Vector2Int>();
         readonly Dictionary<Vector2Int, List<Batch>> plants = new Dictionary<Vector2Int, List<Batch>>();
-        readonly Dictionary<Mesh, Kind> kinds = new Dictionary<Mesh, Kind>();
+        readonly Dictionary<string, Kind> kinds = new Dictionary<string, Kind>();
         readonly Plane[] planes = new Plane[6];
         readonly Grid natural = new Grid(Size);
         readonly Grid disturbed = new Grid(Edges);
@@ -67,6 +67,7 @@ namespace Siltline
         sealed class Kind
         {
             public Mesh Mesh;
+            public Material Material;
             public bool Grass, Tree, Brush;
             public Matrix4x4[] Visible = new Matrix4x4[64];
             public int Count;
@@ -115,12 +116,11 @@ namespace Siltline
             parent = root;
             paint = company;
             turf = new Material(Resources.Load<Material>("Field/Meadow"));
-            turf.SetTexture("_Canopy",Resources.Load<Texture2D>("Field/Canopy"));
             water = new Material(Resources.Load<Shader>("Field/Current"));
-            water.mainTexture=Resources.Load<Texture2D>("Field/Grit");
+            water.mainTexture=turf.GetTexture("_Grit");
             channel=RiverMesh();
             MeshObject(channel,water,"Alder River",root).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
-            cut = Shape("Cut");
+            cut = Shape("Cut").sharedMesh;
 
             for (int z = -4; z < 12; ++z)
             for (int x = -3; x < 13; ++x)
@@ -133,24 +133,26 @@ namespace Siltline
                 tile.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
             }
 
-            var shapes = new Dictionary<string, Mesh>();
             var line = new List<Vector3>();
             Vector3 previous = Vector3.zero;
             foreach (var p in field.Layout.props)
             {
                 // Enterable buildings are separate objects so roofs can fade.
                 if (!Battlefield.Inside(p.Point) || Structure.Enterable(p.model)) continue;
-                if (!shapes.TryGetValue(p.model, out Mesh shape))
-                    shapes.Add(p.model, shape = Shape(p.model));
+                if (!kinds.TryGetValue(p.model, out var kind))
+                {
+                    var shape = Shape(p.model);
+                    kind = new Kind
+                    {
+                        Mesh = shape.sharedMesh, Material = shape.GetComponent<MeshRenderer>().sharedMaterial,
+                        Grass = p.model == "Tuft", Brush = p.model == "Brush",
+                        Tree = p.model.StartsWith("Fir") || p.model.StartsWith("Aspen")
+                    };
+                    kinds.Add(p.model, kind);
+                }
                 Vector2Int key = Chunk(p.Point);
                 if (!plants.TryGetValue(key, out var batches))
                     plants.Add(key, batches = new List<Batch>());
-                if (!kinds.TryGetValue(shape, out var kind))
-                    kinds.Add(shape, kind = new Kind
-                    {
-                        Mesh = shape, Grass = p.model == "Tuft", Brush = p.model == "Brush",
-                        Tree = p.model.StartsWith("Fir") || p.model.StartsWith("Aspen")
-                    });
                 Batch batch = null;
                 foreach (var group in batches)
                     if (group.Kind == kind) { batch = group; break; }
@@ -199,31 +201,36 @@ namespace Siltline
 
         Mesh RiverMesh()
         {
-            const int rows=Battlefield.Height+129;
-            var positions=new Vector3[rows*2];
-            var flow=new Vector2[rows*2];
-            var indices=new int[(rows-1)*6];
+            const int rows=Battlefield.Height+129, columns=25;
+            var positions=new Vector3[rows*columns];
+            var flow=new Vector2[rows*columns];
+            var indices=new int[(rows-1)*(columns-1)*6];
+            int j=0;
             for (int i=0;i<rows;++i)
             {
                 int z=i-64;
                 int row=Mathf.Clamp(z,0,Battlefield.Height);
                 float x=field.Layout.middle[row], width=field.Layout.halfWidth[row];
-                for(int bank=0;bank<2;bank++)
+                for(int c=0;c<columns;c++)
                 {
-                    float across=(2*bank-1)*(width+1.28f);
-                    positions[i*2+bank]=new Vector3(x+across,0,z);
-                    flow[i*2+bank]=new Vector2(across,width);
+                    int k=i*columns+c;
+                    float across=(2f*c/(columns-1)-1)*(width+1.28f);
+                    positions[k]=new Vector3(x+across,0,z);
+                    // Current uses the gap between |U| and V for its shallows.
+                    // Sample the bed once so wet edges follow the actual mesh.
+                    float depth=Mathf.Max(0,-field.Bed(new Vector2(x+across,row)));
+                    float u=across+.17f*Mathf.Sin(z*.63f+across*.81f);
+                    flow[k]=new Vector2(u,Mathf.Abs(u)+.24f+depth*3.85f);
+                    if (i==rows-1 || c==columns-1) continue;
+                    indices[j++]=k; indices[j++]=k+columns; indices[j++]=k+1;
+                    indices[j++]=k+1; indices[j++]=k+columns; indices[j++]=k+columns+1;
                 }
-                if (i==rows-1) continue;
-                int k=i*2,j=i*6;
-                indices[j]=k; indices[j+1]=k+2; indices[j+2]=k+1;
-                indices[j+3]=k+1; indices[j+4]=k+2; indices[j+5]=k+3;
             }
             return new Mesh { name="Alder channel", vertices=positions, uv=flow, triangles=indices };
         }
 
-        static Mesh Shape(string model) =>
-            Resources.Load<GameObject>("Field/Models/" + model).GetComponentInChildren<MeshFilter>().sharedMesh;
+        static MeshFilter Shape(string model) =>
+            Resources.Load<GameObject>("Field/Models/" + model).GetComponentInChildren<MeshFilter>();
 
         static Transform MeshObject(Mesh mesh, Material mat, string name, Transform parent)
         {
@@ -345,8 +352,9 @@ namespace Siltline
             foreach (var kind in kinds.Values)
             {
                 if (kind.Count == 0) continue;
+                settings.material = kind.Material;
                 settings.worldBounds = kind.Bounds;
-                settings.shadowCastingMode = kind.Grass || kind.Brush || size > 38 ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                settings.shadowCastingMode = kind.Grass || size > 38 ? ShadowCastingMode.Off : ShadowCastingMode.On;
                 Graphics.RenderMeshInstanced(settings, kind.Mesh, 0, kind.Visible, kind.Count);
             }
         }
