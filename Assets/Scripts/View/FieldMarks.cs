@@ -17,7 +17,7 @@ namespace Siltline
         readonly Color blue = new Color(.033f,.425f,.564f,.965f);
         readonly Color yellow = new Color(.91f,.705f,.317f,.8f);
         readonly Color red = new Color(.89f,.188f,.117f);
-        float stroke;
+        float stroke, fade = 1;
 
         public FieldMarks(FieldGame play, Transform parent)
         {
@@ -36,6 +36,7 @@ namespace Siltline
         void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color)
         {
             int n = points.Count;
+            color.a *= fade;
             points.Add(a); points.Add(b); points.Add(c); points.Add(d);
             colors.Add(color); colors.Add(color); colors.Add(color); colors.Add(color);
             indices.Add(n); indices.Add(n+1); indices.Add(n+2);
@@ -127,11 +128,14 @@ namespace Siltline
             mesh.Clear();
             if (play.Minimal) return;
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
+            // Ground routes fade out as the HUD's screen routes fade in.
+            fade = 1-play.Rig.Wideness;
             foreach (var g in play.Game.Groups)
             {
                 play.Game.UpdateCourse(g);
-                if (!play.Rig.Wide && (play.Selection.Contains(g) || play.Hovered==g)) DrawOrder(g);
+                if (fade > .01f && (play.Selection.Contains(g) || play.Hovered==g)) DrawOrder(g);
             }
+            fade = 1;
             if (play.Hovered != null && !play.Selection.Contains(play.Hovered))
                 Ring(play.View.Anchor(play.Hovered).Ground(), FieldView.Radius(play.Hovered), stroke, Color.white, 5);
             foreach (var b in play.Game.Structures)

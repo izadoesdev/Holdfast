@@ -14,6 +14,9 @@ namespace Siltline
 
         FieldGame play;
         Skirmish Game => play.Game;
+        // The concrete lists, so a foreach over them allocates nothing per frame.
+        List<Group> Units => Game.Headquarters.Units;
+        List<Structure> Buildings => Game.Map.Structures;
         // The whole HUD is one mesh with only the streams the Ink shader reads.
         readonly List<Vector3> positions = new List<Vector3>(16384);
         readonly List<Color32> tints = new List<Color32>(16384);
@@ -36,6 +39,10 @@ namespace Siltline
         Rect chart;
         string hint;
         int fieldHits;
+        bool pointerOnPanel;
+        // Multiplies the alpha of everything drawn while it is below one, so a
+        // whole group of marks can fade in or out together.
+        float opacity = 1;
         readonly Color32 ink = new Color32(18,24,28,241);
         readonly Color32 paper = new Color32(238,238,225,255);
         readonly Color32 white = new Color32(255,255,249,255);
@@ -95,18 +102,32 @@ namespace Siltline
             return new Vector2(uv.x*Battlefield.Width,(1-uv.y)*Battlefield.Height);
         }
 
+        // Panels win over the field. Among field marks under the pointer the
+        // one whose centre is nearest wins, so padded counters in a tight
+        // cluster each keep their own share of the ground.
         public (Action action,int value) Hit(Vector2 point,out bool fieldLabel)
         {
             Vector2 p = ToHud(point);
             fieldLabel=false;
-            for(int i=hits.Count-1;i>=0;--i)
+            pointerOnPanel=false;
+            for(int i=hits.Count-1;i>=fieldHits;--i)
             {
                 if (!hits[i].rect.Contains(p)) continue;
-                if (i<fieldHits && (play.Mode!=Tool.Select || play.Dragging)) continue;
-                fieldLabel=i<fieldHits;
+                pointerOnPanel=true;
                 return (hits[i].action,hits[i].id);
             }
-            return (Action.Ground,0);
+            if (play.Mode!=Tool.Select || play.Dragging) return (Action.Ground,0);
+            int best=-1;
+            float nearest=float.MaxValue;
+            for(int i=0;i<fieldHits && i<hits.Count;++i)
+            {
+                if (!hits[i].rect.Contains(p)) continue;
+                float d=(hits[i].rect.center-p).sqrMagnitude;
+                if (d<=nearest) { nearest=d; best=i; }
+            }
+            if (best<0) return (Action.Ground,0);
+            fieldLabel=true;
+            return (hits[best].action,hits[best].id);
         }
 
         bool Hitbox(Rect r,Action action,string text = null,int id = 0)
@@ -123,6 +144,7 @@ namespace Siltline
         {
             int k = positions.Count;
             if (k > 65532) return;
+            if (opacity < 1) tint.a = (byte)(tint.a*opacity);
             var uv = src.size == Vector2.zero ? new Rect(7,605,1,1) : src;
             float l = uv.x/SheetWidth, r = uv.xMax/SheetWidth, t = 1-uv.y/SheetHeight, bottom = 1-uv.yMax/SheetHeight;
             positions.Add(new Vector3(a.x*Scale,-a.y*Scale));
@@ -299,6 +321,7 @@ namespace Siltline
             mouse = ToHud(play.Pointer);
             hint = null;
             if (play.Modal) { Modal(); return; }
+            TrackUnits();
             // Panels claim their places first; field labels keep clear of them.
             Measure();
             if (!ExpandedMap && play.Mode==Tool.Select) FieldLabels();

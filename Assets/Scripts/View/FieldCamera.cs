@@ -33,6 +33,9 @@ namespace Siltline
         float Shift => Inset*Span*Lens.aspect*.5f;
         public float Bearing { get; private set; } = 27;
         public bool Wide => Span >= 60;
+        // 0 up close, 1 from the field view outwards: the HUD cross-fades
+        // unit labels into counters over this band instead of switching at once.
+        public float Wideness => Mathf.SmoothStep(0,1,Mathf.InverseLerp(46,62,Span));
         public bool Grabbing { get; private set; }
         // True on a frame in which the player panned, dragged or rotated the view.
         public bool Steered { get; private set; }

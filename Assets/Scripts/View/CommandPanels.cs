@@ -230,7 +230,7 @@ namespace Siltline
         void Measure()
         {
             int count = 0;
-            foreach (var g in Game.Groups) if (g.Party<0) ++count;
+            foreach (var g in Units) if (g.Party<0) ++count;
             float pitch = Mathf.Clamp((h-240)/Mathf.Max(1,count),20,29);
             roster = new Rect(0,0,252,18+count*pitch);
             var first = play.First;
@@ -260,10 +260,10 @@ namespace Siltline
         void Roster()
         {
             int count = 0;
-            foreach (var g in Game.Groups) if (g.Party<0) ++count;
+            foreach (var g in Units) if (g.Party<0) ++count;
             float pitch = Mathf.Clamp((h-240)/Mathf.Max(1,count),20,29);
             int slot = 0;
-            foreach (var g in Game.Groups)
+            foreach (var g in Units)
             {
                 if (g.Party>=0) continue;
                 bool active = play.Selection.Contains(g);

@@ -11,7 +11,7 @@ namespace Siltline
     {
         Ground, Block, Map, Group, Casualty, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
         Trench, ForwardBase, Clinic, Rally, Drop, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
-        Overview, LocateBase, Structure, Tab, Blueprint, Enemy
+        Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -67,6 +67,11 @@ namespace Siltline
         float remainder, toastTime;
         bool draggingMap, following;
         int screenPixels;
+        // A unit's counter or label pressed at the start of a drag; it is
+        // chosen on release unless the drag became a box.
+        int pressedUnit = -1;
+        Group lastClicked;
+        float lastClickAt;
 
         // Pressing Play from the original URP template scene also starts the match.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -183,10 +188,11 @@ namespace Siltline
             if (!Modal) Rig.Update(dt, OverHud && !fieldLabel);
             if (Rig.Steered) following = false;
             WorldMouse = Rig.Intersect(Pointer);
-            Hovered = OverHud || Modal || Mode != Tool.Select ? null : Pick(Pointer);
+            Hovered = Modal || Mode != Tool.Select ? null :
+                fieldLabel && hit.action == Action.Unit ? Game.Groups[hit.value] : OverHud ? null : Pick(Pointer);
             HoveredStructure = OverHud || Modal || Mode != Tool.Select ? null : StructureUnder(Pointer);
             if (Keyboard.current != null) KeyboardOrders(Keyboard.current);
-            if (Mouse.current != null) MouseOrders(Mouse.current, hit);
+            if (Mouse.current != null) MouseOrders(Mouse.current, hit, fieldLabel);
 
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
             else if (Mode == Tool.Build)
@@ -320,7 +326,7 @@ namespace Siltline
                 Act(Action.Person,(SelectedPerson+1)%First.People.Length);
         }
 
-        void MouseOrders(Mouse mouse, (Action action, int value) hit)
+        void MouseOrders(Mouse mouse, (Action action, int value) hit, bool fieldLabel)
         {
             var k = Keyboard.current;
             bool modifier = k != null && (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
@@ -334,7 +340,7 @@ namespace Siltline
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer));
                 else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[0].Position);
                 else if (hit.action == Action.Casualty) Issue(hud.Casualties[hit.value].point);
-                else if (hit.action == Action.Group) Issue(Game.Groups[hit.value].Position);
+                else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.Groups[hit.value].Position);
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value));
                 else if (hit.action == Action.Structure) Occupy(Game.Structures[hit.value]);
                 else if (!OverHud && HoveredWork != null && First != null)
@@ -350,10 +356,12 @@ namespace Siltline
             }
             if (click)
             {
+                bool unit = fieldLabel && hit.action == Action.Unit;
                 if (hit.action == Action.Map && !Modal) draggingMap = true;
-                else if (OverHud) Act(hit.action, hit.value);
+                else if (OverHud && !unit) Act(hit.action, hit.value);
                 else if (!Modal && !Rig.Grabbing)
                 {
+                    pressedUnit = unit ? hit.value : -1;
                     Dragging = true;
                     DragStart = Pointer;
                     DigFrom = WorldMouse;
@@ -381,7 +389,8 @@ namespace Siltline
             {
                 bool shift = k != null && k.shiftKey.isPressed;
                 if (box) SelectBox(shift);
-                else if (Hovered != null) Choose(Hovered, shift);
+                else if (pressedUnit >= 0) Click(Game.Groups[pressedUnit], shift);
+                else if (Hovered != null) Click(Hovered, shift);
                 else if (HoveredStructure != null && SelectGarrison(HoveredStructure,shift)) { }
                 else if (!shift) Selection.Clear();
             }
@@ -506,6 +515,9 @@ namespace Siltline
                         Mode = Tool.Select;
                     }
                     break;
+                case Action.Unit:
+                    Click(Game.Groups[id], Keyboard.current != null && Keyboard.current.shiftKey.isPressed);
+                    break;
                 case Action.Person:
                     if (First != null && id >= 0 && id < First.People.Length)
                     {
@@ -626,6 +638,34 @@ namespace Siltline
             tones.PlayOneShot(select);
         }
 
+        // A click on a unit in the field picks it, Shift toggles it, and a
+        // second click soon after picks every unit of that kind in view.
+        void Click(Group g, bool shift)
+        {
+            float now = Time.unscaledTime;
+            bool twice = !shift && g == lastClicked && now-lastClickAt < .4f;
+            lastClicked = twice ? null : g;
+            lastClickAt = now;
+            if (twice) SelectKind(g);
+            else Choose(g, shift);
+        }
+
+        void SelectKind(Group picked)
+        {
+            SelectedPerson = -1;
+            Selection.Clear();
+            if (picked.ReportedAt >= 0 && !picked.Safe) Selection.Add(picked);
+            float right = Rig.Lens.pixelWidth*(1-hud.Inset);
+            for (int i = 0; i < View.VisibleGroups; ++i)
+            {
+                var g = Game.Groups[i];
+                if (g == picked || g.Role != picked.Role || !Game.CanOrder(g)) continue;
+                var p = Rig.Lens.WorldToScreenPoint(View.Anchor(g));
+                if (p.z > 0 && p.x >= 0 && p.x <= right && p.y >= 0 && p.y <= Rig.Lens.pixelHeight) Selection.Add(g);
+            }
+            tones.PlayOneShot(select);
+        }
+
         Group Pick(Vector2 point)
         {
             float best = float.PositiveInfinity;
@@ -661,6 +701,11 @@ namespace Siltline
             {
                 var g = Game.Groups[i];
                 if (!Game.CanOrder(g) || Selection.Contains(g)) continue;
+                if (hud.CounterScreen(g.Id, out var counter) && rect.Contains(counter))
+                {
+                    Selection.Add(g);
+                    continue;
+                }
                 for (int m = 0; m < g.People.Length; ++m)
                 {
                     var pos = Rig.Lens.WorldToScreenPoint(View.Member(g, m)+Vector3.up);

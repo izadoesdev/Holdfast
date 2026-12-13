@@ -70,6 +70,8 @@ namespace Siltline
                 yield return Enemy(field,lens,target);
             else if (Flag("-check-motion"))
                 yield return Crossing(field,target);
+            else if (Flag("-check-zoom"))
+                yield return Zoom(field,lens,target);
             else if (Flag("-check-overview"))
             {
                 for (int i=0;i<3100;i++) game.Tick();
@@ -590,6 +592,268 @@ namespace Siltline
             }
             Require(exchange && flight && blast && rescue ? null :
                 $"combat at {center}: exchange={exchange} flight={flight} blast={blast} rescue={rescue}");
+        }
+
+        // Ten units of the company walking, two enemy groups ahead of them.
+        // Measures how steadily unit labels and counters follow their units
+        // with the camera still and while the wheel zooms out, records the
+        // zoom-out, saves the three zooms and picks units by their counters.
+        static IEnumerator Zoom(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var hud=FindAnyObjectByType<FieldHud>();
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            mouse.MakeCurrent();
+            var rest=new Vector2(1110,14);
+            Point(mouse,rest);
+            while (game.Inbound.Deliveries<2) game.Tick();
+            game.Prebuild(Works.Barracks);
+            game.Prebuild(Works.MotorPool);
+            foreach (var role in new[]{Role.Line,Role.Line,Role.Scout,Role.Medic,Role.Guard,Role.Warden,Role.Line})
+            {
+                for (int i=0;i<20*600 && game.RecruitError(role)!=null && game.RecruitError(role).StartsWith("Need");i++) game.Tick();
+                Require(game.Deploy(role,out _));
+            }
+            Require(game.Groups.Count==10 ? null : $"{game.Groups.Count} units, wanted 10");
+            // A loose column heading east; the enemy waits beyond its end.
+            var home=game.Map.Layout.home;
+            var goal=new Vector2(150,116);
+            for (int i=0;i<game.Groups.Count;i++)
+            {
+                var g=game.Groups[i];
+                var spot=goal+new Vector2((i%3-1)*9,(i/3-1.5f)*9);
+                if (game.Map.Routes.Nearest(spot,g.Stats.Travel,out var free,12)) spot=free;
+                if (!game.Move(g,spot)) Debug.Log($"ZOOM {g.Call} could not be sent to {spot}");
+            }
+            game.StageCheck(-1,Role.Line,goal+new Vector2(34,20));
+            game.StageCheck(-1,Role.Scout,goal+new Vector2(40,-16));
+            for (int i=0;i<20*12;i++) game.Tick();
+            for (int i=0;i<10;i++) yield return null;
+
+            Vector2 Middle()
+            {
+                var sum=Vector2.zero;
+                foreach (var g in game.Groups) sum+=g.Position;
+                return sum/game.Groups.Count;
+            }
+            field.Rig.Inspect(game.Groups[3].Position,false);
+            for (int i=0;i<60;i++) yield return null;
+            Save(lens,target,"ZoomGround");
+            field.Rig.Frame(Middle());
+            for (int i=0;i<60;i++) yield return null;
+            Save(lens,target,"ZoomField");
+
+            // Close labels with the camera still: every frame for three seconds.
+            var labels=new Steadiness("labels at field zoom");
+            for (int f=0;f<180;f++)
+            {
+                yield return null;
+                for (int id=0;id<game.Groups.Count;id++)
+                {
+                    bool on=hud.UnitLabel(id,out var attach,out int hops,out bool gliding);
+                    labels.Add(id,on,attach,hud.UnitCentre(id),hops,gliding);
+                }
+            }
+            labels.Report(1.45f,2);
+
+            // Zoom out a notch at a time, as the wheel does, filming each frame.
+            Time.captureFramerate=30;
+            var pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
+            string folder=Path.GetFullPath(Path.Combine(Application.dataPath,"../../../.captures"));
+            Directory.CreateDirectory(folder);
+            var zoom=new Steadiness("counters against their layout place while zooming out");
+            var zoomUnits=new Steadiness("counters against their units while zooming out (for reference)");
+            var centre=new Vector2(lens.pixelWidth*.4f,lens.pixelHeight*.5f);
+            float before=field.Rig.Span;
+            using (var film=File.Create(Path.Combine(folder,"ZoomOut.mjpeg")))
+            {
+                for (int n=0;n<150;++n)
+                {
+                    Point(mouse,centre,n<120 && n%8==0 ? -1 : 0);
+                    yield return null;
+                    for (int id=0;id<game.Groups.Count;id++)
+                    {
+                        zoom.Add(id,hud.CounterShown(id),hud.CounterCentre(id),hud.CounterPlace(id),hud.CounterHops(id),hud.CounterGliding(id));
+                        zoomUnits.Add(id,hud.CounterShown(id),hud.CounterCentre(id),hud.UnitCentre(id),hud.CounterHops(id),hud.CounterGliding(id));
+                    }
+                    Capture(lens,target,pixels);
+                    byte[] frame=pixels.EncodeToJPG(88);
+                    film.Write(frame,0,frame.Length);
+                    if (n==13) Save(lens,target,"ZoomBand");
+                }
+            }
+            Debug.Log($"ZOOM wheel took the view from {before:F0} m to {field.Rig.Span:F0} m across");
+            Require(field.Rig.Span>before*4 ? null : "the wheel did not zoom out");
+            zoom.Report(1.45f,5);
+            zoomUnits.Report(float.MaxValue,int.MaxValue);
+            Time.captureFramerate=60;
+            Point(mouse,rest);
+
+            // Counters from afar with the camera still and the units walking.
+            field.Rig.Frame(Middle());
+            for (int i=0;i<90;i++) yield return null;
+            for (int i=0;i<36;i++) { Point(mouse,centre,i%6==0 ? -1 : 0); yield return null; }
+            Point(mouse,rest);
+            for (int i=0;i<90;i++) yield return null;
+            Debug.Log($"ZOOM counters measured at {field.Rig.Span:F0} m across");
+            var counters=new Steadiness("counters from afar");
+            for (int f=0;f<180;f++)
+            {
+                yield return null;
+                for (int id=0;id<game.Groups.Count;id++)
+                    counters.Add(id,hud.CounterShown(id),hud.CounterCentre(id),hud.UnitCentre(id),hud.CounterHops(id),hud.CounterGliding(id));
+            }
+            counters.Report(1.45f,1);
+
+            // Picking: a click on a counter, Shift-click, a double-click for
+            // every unit of that kind, a box around counters, empty ground.
+            Vector2 At(Group g) { Require(hud.CounterScreen(g.Id,out var c) ? null : g.Call+" has no counter"); return c; }
+            var first=game.Groups[3];
+            yield return Click(mouse,At(first));
+            Require(field.Selection.Count==1 && field.First==first ? null : "a click on a counter did not pick its unit");
+            var second=game.Groups[5];
+            yield return Click(mouse,At(second),true);
+            Require(field.Selection.Count==2 && field.Selection.Contains(second) ? null : "Shift-click did not add a unit");
+            yield return Click(mouse,At(second),true);
+            Require(field.Selection.Count==1 && !field.Selection.Contains(second) ? null : "Shift-click did not take a unit away");
+            for (int i=0;i<30;i++) yield return null;
+            yield return Click(mouse,At(first));
+            yield return Click(mouse,At(first));
+            int lines=0;
+            foreach (var g in game.Groups) if (g.Role==first.Role && game.CanOrder(g) && hud.CounterShown(g.Id)) ++lines;
+            Require(field.Selection.Count==lines && lines>1 ? null : $"double-click picked {field.Selection.Count} of {lines} {first.Role}");
+            Debug.Log($"ZOOM picking: click, Shift-click and a double-click for all {lines} {first.Role} units in view");
+            // Empty ground: the spot in the open field farthest from every counter.
+            var open=Vector2.zero;
+            float clearest=0;
+            for (float x=360;x<1050;x+=30)
+            for (float y=260;y<700;y+=30)
+            {
+                float nearest=float.MaxValue;
+                foreach (var g in game.Groups) nearest=Mathf.Min(nearest,(At(g)-new Vector2(x,y)).sqrMagnitude);
+                if (nearest>clearest) { clearest=nearest; open=new Vector2(x,y); }
+            }
+            yield return Click(mouse,open);
+            Require(field.Selection.Count==0 ? null : "clicking empty ground kept the selection");
+            var corner=new Vector2(float.MaxValue,float.MaxValue);
+            var far=new Vector2(float.MinValue,float.MinValue);
+            foreach (var g in game.Groups) { var c=At(g); corner=Vector2.Min(corner,c); far=Vector2.Max(far,c); }
+            yield return Drag(mouse,corner-new Vector2(8,8),far+new Vector2(8,8));
+            int orderable=0;
+            foreach (var g in game.Groups) if (game.CanOrder(g)) ++orderable;
+            Require(field.Selection.Count==orderable ? null : $"a box around the counters picked {field.Selection.Count} of {orderable}");
+            Debug.Log($"ZOOM box around the counters picked all {orderable} units");
+
+            // The enemy comes into view; reports age once it is out of sight.
+            for (int i=0;i<20*120 && game.Headquarters.Contacts.Count<2;i++) game.Tick();
+            Debug.Log($"ZOOM {game.Headquarters.Contacts.Count} enemy reports at {game.Seconds:F0} s");
+            Require(game.Headquarters.Contacts.Count>=2 ? null : "no enemy reports for the capture");
+            for (int i=0;i<20*6;i++) game.Tick();
+            field.Selection.Clear();
+            field.Selection.Add(game.Groups[3]);
+            field.Selection.Add(game.Groups[4]);
+            Point(mouse,rest);
+            for (int i=0;i<30;i++) yield return null;
+            Point(mouse,At(game.Groups[6]));
+            for (int i=0;i<20;i++) yield return null;
+            Save(lens,target,"ZoomWide");
+            Point(mouse,rest);
+            field.Rig.Overview();
+            for (int i=0;i<90;i++) yield return null;
+            Save(lens,target,"ZoomDistrict");
+            Destroy(pixels);
+        }
+
+        static void Point(UnityEngine.InputSystem.Mouse mouse,Vector2 at,float wheel = 0,bool left = false)
+        {
+            var state=new UnityEngine.InputSystem.LowLevel.MouseState{ position=at, scroll=new Vector2(0,wheel) };
+            if (left) state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left);
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state);
+        }
+
+        static IEnumerator Click(UnityEngine.InputSystem.Mouse mouse,Vector2 at,bool shift = false)
+        {
+            var keys=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            var held=new UnityEngine.InputSystem.LowLevel.KeyboardState(shift ? new[]{UnityEngine.InputSystem.Key.LeftShift} : new UnityEngine.InputSystem.Key[0]);
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,held);
+            Point(mouse,at);
+            yield return null;
+            yield return null;
+            Point(mouse,at,0,true);
+            yield return null;
+            Point(mouse,at);
+            yield return null;
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            yield return null;
+        }
+
+        static IEnumerator Drag(UnityEngine.InputSystem.Mouse mouse,Vector2 from,Vector2 to)
+        {
+            Point(mouse,from);
+            yield return null;
+            Point(mouse,from,0,true);
+            yield return null;
+            for (int i=1;i<=10;i++) { Point(mouse,Vector2.Lerp(from,to,i/10f),0,true); yield return null; }
+            Point(mouse,to);
+            yield return null;
+            yield return null;
+        }
+
+        // Frame-to-frame motion of each mark against the motion of the unit it
+        // stands for. A hop is a change of place in the layout; the glide
+        // after one is reported on its own.
+        sealed class Steadiness
+        {
+            readonly string name;
+            readonly System.Collections.Generic.Dictionary<int,(Vector2 mark,Vector2 unit,int hops,int since)> last=new();
+            readonly System.Collections.Generic.List<float> steady=new(), glide=new();
+            readonly System.Collections.Generic.Dictionary<int,int> hops=new();
+            readonly System.Text.StringBuilder events=new();
+            int frame=-1, worstId=-1, worstFrame=-1;
+            float worst=float.MinValue, worstUnit;
+            public Steadiness(string name) => this.name=name;
+
+            public void Add(int id,bool on,Vector2 mark,Vector2 unit,int hopCount,bool gliding)
+            {
+                if (id==0) ++frame;
+                if (!on) { last.Remove(id); return; }
+                if (last.TryGetValue(id,out var was))
+                {
+                    int since=hopCount!=was.hops ? 0 : was.since+1;
+                    if (hopCount!=was.hops)
+                    {
+                        hops[id]=(hops.TryGetValue(id,out int n) ? n : 0)+hopCount-was.hops;
+                        if (events.Length<600) events.Append($" unit {id} at frame {frame};");
+                    }
+                    // How much farther the mark moved than its unit did.
+                    float moved=(mark-was.mark).magnitude, own=(unit-was.unit).magnitude;
+                    float excess=moved-own;
+                    if (gliding || since<2) glide.Add(moved);
+                    else
+                    {
+                        steady.Add(excess);
+                        if (excess>worst) { worst=excess; worstId=id; worstFrame=frame; worstUnit=own; }
+                    }
+                    last[id]=(mark,unit,hopCount,since);
+                }
+                else last[id]=(mark,unit,hopCount,99);
+            }
+
+            public void Report(float limit,int hopLimit)
+            {
+                steady.Sort();
+                glide.Sort();
+                int worstHops=0, total=0;
+                foreach (var n in hops.Values) { worstHops=Mathf.Max(worstHops,n); total+=n; }
+                float p99=steady.Count>0 ? steady[steady.Count*99/100] : 0, max=steady.Count>0 ? steady[steady.Count-1] : 0;
+                float glideMax=glide.Count>0 ? glide[glide.Count-1] : 0;
+                Debug.Log($"ZOOM {name}: {steady.Count} steady samples; a mark moved beyond its unit's own motion by p99 {p99:F2} px, "+
+                    $"max {max:F2} px (unit {worstId}, frame {worstFrame}, unit moved {worstUnit:F2} px); "+
+                    $"{total} hops (most for one unit {worstHops}):{events} {glide.Count} gliding samples, largest step {glideMax:F2} px");
+                Require(steady.Count>100 ? null : name+": too few samples");
+                Require(max<=limit ? null : $"{name}: a mark jumped {max:F2} px beyond its unit");
+                Require(worstHops<=hopLimit ? null : $"{name}: a mark hopped {worstHops} times");
+            }
         }
 
         static IEnumerator Crossing(FieldGame field,RenderTexture target)

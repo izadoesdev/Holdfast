@@ -6,7 +6,7 @@ namespace Siltline
     public sealed partial class FieldHud
     {
         readonly List<Rect> reserved=new List<Rect>(80);
-        readonly List<(Rect rect,string title,string status,string number,int icon,Color32 tint,Action action,int id)> labels=new(48);
+        readonly List<(Rect rect,string title,string status,string number,int icon,Color32 tint,Action action,int id,float alpha)> labels=new(48);
         readonly Color32 landLine=new Color32(240,236,218,48);
         readonly Color32 unitBlue=new Color32(101,208,248,255);
         readonly Vector2[] footprint=new Vector2[10], clipping=new Vector2[10];
@@ -59,7 +59,7 @@ namespace Siltline
             foreach(var cut in Game.Map.Cuts) Stroke(MapPoint(cut.a),MapPoint(cut.b),ExpandedMap?4:1.8f,ink);
             foreach(var line in Game.Map.Defences)
                 Stroke(MapPoint(line.a),MapPoint(line.b),ExpandedMap?3:1.4f,line.type==Works.Wire?Fade(paper,.8f):line.type==Works.TankTraps?quiet:amber);
-            foreach(var b in Game.Structures)
+            foreach(var b in Buildings)
             {
                 if (b.Collapsed) continue;
                 var known=Known(b);
@@ -111,7 +111,7 @@ namespace Siltline
                 var p=MapPoint(Game.Rally);
                 Icon(20,p.x-1,p.y-14,15,amber);
             }
-            foreach(var g in Game.Groups)
+            foreach(var g in Units)
             {
                 if(g.Safe || g.ReportedAt<0) continue;
                 bool picked=play.Selection.Contains(g);
@@ -144,14 +144,14 @@ namespace Siltline
             }
             if(!ExpandedMap) return;
             var inside=new Rect(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
-            foreach(var g in Game.Groups)
+            foreach(var g in Units)
                 if(!g.Safe && g.ActiveOrder && g.Course.Count>0)
                     Destination(MapPoint(g.Course[g.Course.Count-1]),g,chart);
-            foreach(var g in Game.Groups)
+            foreach(var g in Units)
             {
                 if(g.Safe || g.ReportedAt<0) continue;
                 var p=MapPoint(g.Position);
-                Marker(p,g.Call,g.Activity,(int)g.Role,play.Selection.Contains(g)?white:UnitTint(g),Action.Group,g.Id,inside,true);
+                Marker(p,g.Call,g.Activity,(int)g.Role,play.Selection.Contains(g)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
             }
             PaintLabels();
         }
@@ -261,60 +261,130 @@ namespace Siltline
             if (visible) Destination(a,g,bounds);
         }
 
-        // Search the nearest free label row, rather than hiding one unit when
-        // two unit centres project to the same spot on a distant view.
-        void Marker(Vector2 point,string title,string status,int icon,Color32 tint,Action action,int id,
-                    Rect bounds,bool onChart=false,float rise=16)
+        // A label keeps the place it had last frame while that place is clear
+        // and moves only when truly blocked, easing there; it returns home
+        // (above its point) once home has been clear for a moment. Labels are
+        // keyed by kind and id so the place survives from frame to frame.
+        struct Slot { public int Index, Frame, Hops; public Vector2 Offset, Velocity, Target, Attach; public float Home; public Rect Drawn; }
+        readonly Dictionary<int,Slot> slots=new Dictionary<int,Slot>(256);
+        const int GroupKey=1<<16, ChartKey=2<<16, SiteKey=3<<16, SupplyKey=4<<16, EnemySiteKey=5<<16, ConvoyKey=6<<16,
+            RallyKey=7<<16, StructureKey=8<<16, JobKey=9<<16, CasualtyKey=10<<16;
+
+        Rect Candidate(int attempt,Vector2 point,float length,float height,float rise,Rect bounds)
         {
-            string number=action==Action.Group && (play.Rig.Wide || onChart) ? Game.Groups[id].Number : null;
+            int row=attempt/4;
+            int sign=attempt%2==0 ? 1 : -1;
+            int side=attempt%4<2 ? 1 : -1;
+            float cx=point.x + (attempt==0?0:side*(length*.5f+12+(row/5)*length));
+            float cy=attempt==0 ? point.y-rise-height*.5f : point.y + sign*(21+height*.5f+(row%5)*(height+5));
+            return new Rect(Mathf.Clamp(cx-length/2,bounds.x,bounds.xMax-length),
+                Mathf.Clamp(cy-height/2,bounds.y,bounds.yMax-height),length,height);
+        }
+
+        void Marker(Vector2 point,string title,string status,int icon,Color32 tint,Action action,int id,
+                    Rect bounds,int key,bool onChart=false,float rise=16,float alpha=1)
+        {
+            if (alpha<=.01f) return;
+            string number=action==Action.Unit || (action==Action.Group && onChart) ? Game.Groups[id].Number : null;
             bool tall=status!=null;
             float offset=number!=null?22:0;
             // Wide enough for the longer line, so text keeps its size.
             float length=Mathf.Clamp(Mathf.Max(Length(title,14,Type.Heavy)+33,Length(status,14)+16)+offset,tall?111:92,190);
             float height=tall?39:24;
-            Rect r=default;
-            bool found=false;
-            for(int attempt=0;attempt<52;attempt++)
+            slots.TryGetValue(key,out var slot);
+            bool fresh=slot.Frame<labelFrame-1 || slot.Drawn.width==0;
+            bool again=slot.Frame==labelFrame;
+            int chosen=-1;
+            // Stay while the place is clear; a small overlap at the edge is tolerated.
+            if (again || (!fresh && Clear(Grow(Candidate(slot.Index,point,length,height,rise,bounds),-6)))) chosen=slot.Index;
+            else if (fresh)
             {
-                int row=attempt/4;
-                int sign=attempt%2==0 ? 1 : -1;
-                int side=attempt%4<2 ? 1 : -1;
-                float cx=point.x + (attempt==0?0:side*(length*.5f+12+(row/5)*length));
-                float cy=point.y + sign*(21+height*.5f+(row%5)*(height+5));
-                if(attempt==0)cy=point.y-rise-height*.5f;
-                r=new Rect(Mathf.Clamp(cx-length/2,bounds.x,bounds.xMax-length),
-                    Mathf.Clamp(cy-height/2,bounds.y,bounds.yMax-height),length,height);
-                if (!Clear(r)) continue;
-                found=true;
-                break;
+                for(int attempt=0;attempt<52;attempt++)
+                    if (Clear(Grow(Candidate(attempt,point,length,height,rise,bounds),1))) { chosen=attempt; break; }
             }
-            if(!found)
+            else
+            {
+                // Blocked: the free place nearest to where the label is now.
+                var now=point+slot.Offset;
+                float best=float.MaxValue;
+                for(int attempt=0;attempt<52;attempt++)
+                {
+                    var candidate=Candidate(attempt,point,length,height,rise,bounds);
+                    float cost=(candidate.center-now).magnitude+attempt*2;
+                    // A margin, so the new place is not lost again a moment later.
+                    if (cost<best && Clear(Grow(candidate,6))) { best=cost; chosen=attempt; }
+                }
+                for(int attempt=0;attempt<52 && chosen<0;attempt++)
+                    if (Clear(Grow(Candidate(attempt,point,length,height,rise,bounds),1))) chosen=attempt;
+            }
+            opacity=alpha;
+            if(chosen<0)
             {
                 Dot(point,10,ink);
                 Dot(point,6,tint);
+                opacity=1;
+                slot.Frame=labelFrame;
+                slot.Drawn=default;
+                slots[key]=slot;
                 return;
             }
+            // Back home above the point once home has been clear for a while.
+            if (chosen!=0 && !again)
+            {
+                if (Clear(Grow(Candidate(0,point,length,height,rise,bounds),1)))
+                {
+                    slot.Home+=frameDt;
+                    if (slot.Home>1.2f) chosen=0;
+                }
+                else slot.Home=0;
+            }
+            if (chosen==0) slot.Home=0;
+            var r=Candidate(chosen,point,length,height,rise,bounds);
             reserved.Add(new Rect(r.x-3,r.y-2,r.width+6,r.height+4));
+            var target=r.center-point;
+            if (fresh) { slot.Offset=target; slot.Velocity=Vector2.zero; }
+            else
+            {
+                // In the same place the label follows its place exactly (a new
+                // size, the lift above heads, the screen edge); only a change of
+                // place glides.
+                if (chosen==slot.Index) slot.Offset+=target-slot.Target;
+                else if (!again) ++slot.Hops;
+                if (frameDt>0) slot.Offset=Vector2.SmoothDamp(slot.Offset,target,ref slot.Velocity,Glide,GlideSpeed,frameDt);
+            }
+            if ((slot.Offset-target).sqrMagnitude<.0025f && slot.Velocity.sqrMagnitude<.01f) { slot.Offset=target; slot.Velocity=Vector2.zero; }
+            slot.Index=chosen;
+            slot.Target=target;
+            slot.Frame=labelFrame;
+            var c=point+slot.Offset;
+            r=Snap(new Rect(c.x-length*.5f,c.y-height*.5f,length,height));
+            slot.Drawn=r;
+            slot.Attach=new Vector2(Mathf.Clamp(point.x,r.x,r.xMax),Mathf.Clamp(point.y,r.y,r.yMax));
+            slots[key]=slot;
             var end=new Vector2(Mathf.Clamp(point.x,r.x+6,r.xMax-6),Mathf.Clamp(point.y,r.y,r.yMax));
             Stroke(point,end,2.8f,shadow);
             Stroke(point,end,1.1f,tint);
             Dot(point,7,ink);
             Dot(point,4,tint);
-            labels.Add((r,title,status,number,icon,tint,action,id));
+            opacity=1;
+            labels.Add((r,title,status,number,icon,tint,action,id,alpha));
         }
 
         void PaintLabels()
         {
             // All connector lines go down first so none can cross a unit name.
             foreach (var label in labels) PaintLabel(label.rect,label.title,label.status,label.number,
-                label.icon,label.tint,label.action,label.id);
+                label.icon,label.tint,label.action,label.id,label.alpha);
             labels.Clear();
+            opacity=1;
         }
 
-        void PaintLabel(Rect r,string title,string status,string number,int icon,Color32 tint,Action action,int id)
+        void PaintLabel(Rect r,string title,string status,string number,int icon,Color32 tint,Action action,int id,float alpha)
         {
-            bool over=action!=Action.Block && Hitbox(r,action,null,id);
+            opacity=alpha;
+            bool over=action!=Action.Block && alpha>=.5f && Hitbox(r,action,null,id);
             if (over && action==Action.Base) hint="Muster at "+title+" and clear the rally point";
+            else if (over && action==Action.Unit) hint=title+"  /  "+Game.Groups[id].Activity+"  /  Double-click: all of this kind on screen";
             else if (over && action==Action.Group) hint=title+" / "+Game.Groups[id].Activity+" / Click twice to focus";
             else if (over && action==Action.Structure) hint=StructureHint(Game.Structures[id]);
             Paint(r,over?raised:ink);
@@ -330,6 +400,8 @@ namespace Siltline
             if(status!=null) Text(status,r.x+8+offset,r.y+29,14,tint,max:r.width-14-offset);
         }
 
+        int labelFrame;
+
         void FieldLabels()
         {
             reserved.Clear();
@@ -337,142 +409,172 @@ namespace Siltline
             reserved.Add(new Rect(w-Side-8,0,Side+8,h));
             if (card.width>0) reserved.Add(card);
             reserved.Add(ticker);
-            bool wide=play.Rig.Wide;
+            float wide=wideness, near=1-wide;
             var bounds=new Rect(6,6,w-Side-14,h-12);
-            if (wide)
+            if (wide>0)
             {
                 // Buildings can't move, labels can: badges claim their place first.
-                foreach (var b in Game.Structures)
+                // Only buildings worth a glance from afar: held, enemy, fortified,
+                // damaged, or under the cursor.
+                opacity=wide;
+                foreach (var b in Buildings)
                 {
-                    if (b.Collapsed || !Roof(b,out var top)) continue;
+                    if (b.Collapsed) continue;
+                    bool focus=play.HoveredStructure==b || play.OpenRoofs.Contains(b.Id);
+                    if (!focus && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
+                    if (!Roof(b,out var top)) continue;
                     var known=Known(b);
+                    if (!focus && known.side==0 && b.Fortification==0 && !b.Damaged) continue;
                     Badge(top,b,known.side,known.held);
                 }
-                foreach (var g in Game.Groups)
+                opacity=1;
+            }
+            // Unit labels up close, fading out as the counters fade in.
+            float closeness=near*Mathf.InverseLerp(10,13,play.Rig.Span);
+            if (closeness>.01f)
+                for(int pass=0;pass<2;pass++)
+                for(int k=0;k<shownCount;k++)
                 {
-                    if (g.ReportedAt<0 || g.Safe || g.Id>=play.View.VisibleGroups) continue;
-                    if (Project(play.View.Anchor(g),out var p)) reserved.Add(new Rect(p.x-7,p.y-7,14,14));
-                    if (!play.Selection.Contains(g)) WideOrder(g,bounds);
+                    var g=Game.Groups[shown[k]];
+                    bool selected=play.Selection.Contains(g);
+                    if (selected != (pass==0)) continue;
+                    if(!Place(LabelPoint(g,tracks[g.Id].World),out var p) || p.x<2 || p.x>w-2 || p.y<2 || p.y>h-2) continue;
+                    var color=selected && !g.Pending && g.Wounded==0?white:UnitTint(g);
+                    string detail=g.ActiveOrder || g.Wounded>0 ? g.Activity:null;
+                    float rise=Mathf.Max(16,tracks[g.Id].Rise*h/Mathf.Max(1,play.Rig.Span)+12);
+                    Marker(p,g.Call,detail,(int)g.Role,color,Action.Unit,g.Id,bounds,GroupKey|g.Id,rise:rise,alpha:closeness);
+                }
+            ReserveCounters();
+            if (wide>0)
+            {
+                // Routes from afar only for the units the player is looking at,
+                // and for a moment after an order.
+                opacity=wide;
+                foreach (var g in Units)
+                {
+                    if (g.ReportedAt<0 || g.Safe || g.Id>=play.View.VisibleGroups || play.Selection.Contains(g)) continue;
+                    if (play.Hovered==g || g.Pending || Game.Ticks-g.OrderedAt<60) WideOrder(g,bounds);
                 }
                 foreach (var g in play.Selection) WideOrder(g,bounds);
+                opacity=1;
             }
-            for(int pass=0;pass<2;pass++)
-            foreach(var g in Game.Groups)
-            {
-                if (g.ReportedAt<0 || g.Safe || g.Id>=play.View.VisibleGroups) continue;
-                bool selected=play.Selection.Contains(g);
-                if (selected != (pass==0)) continue;
-                if (play.Rig.Span<12) continue;
-                Vector3 anchor=play.View.Anchor(g)+Vector3.up*(g.Role==Role.Mole && !wide?2.6f:1.1f);
-                if(!Project(anchor,out var p)) continue;
-                var color=selected && !g.Pending && g.Wounded==0?white:UnitTint(g);
-                string detail=wide || g.ActiveOrder || g.Wounded>0 ? g.Activity:null;
-                float rise=16;
-                if (!wide && g.Stats.Human)
-                    for(int i=0;i<g.People.Length;++i)
-                    {
-                        if (!Project(play.View.Member(g,i)+Vector3.up*1.92f,out var head)) continue;
-                        if (Mathf.Abs(head.x-p.x)<76 && p.y-head.y<132)
-                            rise=Mathf.Max(rise,p.y-head.y+12);
-                    }
-                Marker(p,g.Call,detail,(int)g.Role,color,Action.Group,g.Id,bounds,rise:rise);
-            }
+            float district=Mathf.Max(wide,Mathf.InverseLerp(41,37,play.Rig.Span));
             for(int i=0;i<Game.Sites.Count;++i)
             {
                 var site=Game.Sites[i];
                 var type=site.Type;
                 string status=site.Lost?"Lost":site.Capture>0?Percent(site.Capture).Replace("done","overrun"):null;
-                if((wide || type==Works.ForwardBase || play.Rig.Span<40) && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
+                float alpha=type==Works.ForwardBase?1:district;
+                if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
                     Marker(p,site.Name,status,Glyph(type),site.Lost||site.Capture>0?accent:type==Works.Clinic?calm:ice,
-                        type==Works.ForwardBase&&!site.Lost?Action.Base:Action.Block,i,bounds);
-                if (site.Run!=null && !site.Lost && Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car))
+                        type==Works.ForwardBase&&!site.Lost?Action.Base:Action.Block,i,bounds,SiteKey|i,alpha:alpha);
+                if (site.Run==null || site.Lost || !Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car)) continue;
+                if (near>.01f)
                     Marker(car,"Supply",site.Run.State switch
                     {
                         Freight.Outbound => "To "+site.Name,
                         Freight.Loading => "Loading", Freight.Unloading => "Unloading", Freight.Homebound => "Homebound", _ => "Blocked"
-                    },9,amber,Action.Block,0,bounds);
+                    },9,amber,Action.Block,0,bounds,SupplyKey|i,alpha:near);
+                if (wide>.01f) { opacity=wide; Vehicle(car); opacity=1; }
             }
-            foreach(var site in Game.Rival.Sites)
+            for(int i=0;i<Game.Rival.Sites.Count;++i)
             {
-                if(!site.Seen || (!wide && site.Type!=Works.ForwardBase && play.Rig.Span>=40)) continue;
+                var site=Game.Rival.Sites[i];
+                if(!site.Seen) continue;
+                float alpha=site.Type==Works.ForwardBase?1:district;
                 string status=site.Lost?"Taken":site.Capture>0?Percent(site.Capture).Replace("done","taken"):"Enemy";
-                if(Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
-                    Marker(p,site.Name,status,Glyph(site.Type),site.Capture>0||site.Lost?calm:accent,Action.Enemy,0,bounds);
+                if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
+                    Marker(p,site.Name,status,Glyph(site.Type),site.Capture>0||site.Lost?calm:accent,Action.Enemy,0,bounds,EnemySiteKey|i,alpha:alpha);
             }
             if(Game.Inbound.Visible && Project(Game.Inbound.Position.World(3.7f),out var dock))
-                Marker(dock,"Convoy",Game.Inbound.Activity,9,amber,Action.Block,0,bounds);
+            {
+                if (near>.01f) Marker(dock,"Convoy",Game.Inbound.Activity,9,amber,Action.Block,0,bounds,ConvoyKey,alpha:near);
+                if (wide>.01f) { opacity=wide; Vehicle(dock); opacity=1; }
+            }
             if(Game.HasRally && Project(Game.Rally.World(Game.Map.Elevation(Game.Rally)),out var rally))
-                Marker(rally,"Rally point","G to clear",20,amber,Action.Block,0,bounds);
-            if (!wide)
-                foreach(var b in Game.Structures)
+                Marker(rally,"Rally point","G to clear",20,amber,Action.Block,0,bounds,RallyKey);
+            if (near>.01f)
+                foreach(var b in Buildings)
                 {
-                    if (b.Collapsed || !Roof(b,out var top)) continue;
-                    var known=Known(b);
+                    if (b.Collapsed) continue;
                     bool focus=play.OpenRoofs.Contains(b.Id) || play.HoveredStructure==b;
+                    if (!focus && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
+                    if (!Roof(b,out var top)) continue;
+                    var known=Known(b);
                     if (focus || known.side!=0 || b.Fortification>0 || b.Damaged)
-                        Marker(top,b.Name,StructureStatus(b,known),30,known.side>0?unitBlue:known.side<0?accent:quiet,Action.Structure,b.Id,bounds);
+                        Marker(top,b.Name,StructureStatus(b,known),30,known.side>0?unitBlue:known.side<0?accent:quiet,Action.Structure,b.Id,bounds,
+                            StructureKey|b.Id,alpha:near);
                 }
             foreach(var job in Game.WorksInProgress)
             {
                 if(!Project(job.Focus.World(Game.Map.Natural(job.Focus)+1.8f),out var at)) continue;
                 Marker(at,job.Plan.Name,job.Workers>0?Percent(job.Progress):job.Progress>0?"Waiting, "+Percent(job.Progress):"Waiting for builders",
-                    Glyph(job.Type),amber,Action.Block,0,bounds);
+                    Glyph(job.Type),amber,Action.Block,0,bounds,JobKey|(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(job)&0xFFFF));
             }
-            foreach (var g in Game.Groups)
+            foreach (var g in Units)
             {
                 if(g.ReportedAt<0 || g.Safe || g.Id>=play.View.VisibleGroups) continue;
-                if (!wide && g.ActiveOrder && g.Course.Count>0 && play.Selection.Contains(g))
+                if (near>.01f && g.ActiveOrder && g.Course.Count>0 && play.Selection.Contains(g))
                 {
                     var p=g.Course[g.Course.Count-1];
                     if(Project(p.World(Game.Map.Elevation(p)),out var flag))
                     {
+                        opacity=near;
                         Dot(flag,14,ink);
                         Dot(flag,10,g.Pending?amber:ice,true);
                         var tag=new Rect(flag.x-24,flag.y+10,48,17);
                         if(Clear(tag)) Tag(Skirmish.Grid(p),tag.center,white,12);
+                        opacity=1;
                     }
                 }
-                if (wide && g.Wounded==0) continue;
+                // From afar the counter's red mark stands for the wounded.
+                if (near<=.01f && !(play.SelectedPerson>=0 && play.First==g)) continue;
                 for(int i=0;i<g.People.Length;i++)
                 {
                     var p=g.People[i];
+                    if (near<=.01f && i!=play.SelectedPerson) continue;
                     if(!Project(play.View.Member(g,i)+Vector3.up*2.56f,out var at)) continue;
                     if (p.Condition==Condition.Unable)
                     {
-                        Marker(at,p.Name,"Needs aid",2,accent,Action.Casualty,Casualties.Count,bounds);
+                        Marker(at,p.Name,"Needs aid",2,accent,Action.Casualty,Casualties.Count,bounds,CasualtyKey|(g.Id*32+i),alpha:near);
                         Casualties.Add((g,i,p.Position));
                     }
                     else if (play.SelectedPerson==i && play.First==g) Tag(p.Grade+" "+p.Name,at,ice,14);
-                    else if (!wide && (p.Duty==Duty.Carrying || p.Duty==Duty.Assisting || p.Duty==Duty.SeekingShelter))
+                    else if (p.Duty==Duty.Carrying || p.Duty==Duty.Assisting || p.Duty==Duty.SeekingShelter)
                     {
                         var r=new Rect(at.x-50,at.y-16,100,32);
                         if (!Clear(r)) continue;
                         reserved.Add(r);
+                        opacity=near;
                         Tag(p.Duty==Duty.Carrying?"I've got you.":p.Duty==Duty.Assisting?"On my way.":"Moving!",at,paper,14);
+                        opacity=1;
                     }
                 }
             }
-            foreach(var contact in play.Picture.Values)
+            if (near>.01f)
             {
-                // An enemy in plain view needs no last-seen tag.
-                if (play.View.InSight.Contains(contact.Key)) continue;
-                int age=Game.Ticks-contact.At;
-                float lift=Profile.Roster[(int)contact.Shape].Travel==Travel.Air?7.4f:2.86f;
-                if(!Project(contact.Position.World(Game.Map.Elevation(contact.Position)+lift),out var q)) continue;
-                if (wide)
+                opacity=near;
+                foreach(var contact in play.Picture.Values)
                 {
-                    Dot(q,11,ink);
-                    Dot(q,8,accent,age>=130);
+                    // An enemy in plain view needs no last-seen tag.
+                    if (play.View.InSight.Contains(contact.Key)) continue;
+                    int age=Game.Ticks-contact.At;
+                    float lift=Profile.Roster[(int)contact.Shape].Travel==Travel.Air?7.4f:2.86f;
+                    if(!Project(contact.Position.World(Game.Map.Elevation(contact.Position)+lift),out var q)) continue;
+                    var tag=Snap(new Rect(q.x-34,q.y-19,68,20));
+                    if(!Clear(tag)) continue;
+                    reserved.Add(tag);
+                    Paint(tag,ink);
+                    Icon(age<130?(int)contact.Shape:22,tag.x+3,tag.y+3,14,accent);
+                    Code(Phrase("? {0}s",Mathf.Max(1,Mathf.RoundToInt(age*Skirmish.Step))),tag.x+21,tag.y+10,paper,11);
+                    if(tag.Contains(mouse)) hint=$"{contact.Source} / Last seen at {Clock(contact.At)}";
                 }
-                var tag=new Rect(q.x-34,q.y-19,68,20);
-                if(!Clear(tag)) continue;
-                reserved.Add(tag);
-                Paint(tag,ink);
-                Icon(age<130?(int)contact.Shape:22,tag.x+3,tag.y+3,14,accent);
-                Code(Phrase("? {0}s",Mathf.Max(1,Mathf.RoundToInt(age*Skirmish.Step))),tag.x+21,tag.y+10,paper,11);
-                if(tag.Contains(mouse)) hint=$"{contact.Source} / Last seen at {Clock(contact.At)}";
+                opacity=1;
             }
             PaintLabels();
+            // Enemy reports first, so the company's own counters stay whole on top.
+            EnemyCounters();
+            Counters();
             if (!play.Boxing) return;
             var origin=ToHud(play.DragStart);
             var start=Vector2.Min(origin,mouse);
@@ -483,6 +585,26 @@ namespace Siltline
             Border(new Rect(box.x+1,box.y+1,box.width-2,box.height-2),ice);
         }
 
+        // Cheap first test for a building label: someone of ours inside, or a
+        // report of the enemy in it. Known() gives the full answer.
+        bool Occupied(Structure b)
+        {
+            foreach (var g in Units) if (g.Garrison==b.Id && !g.Safe && g.ReportedAt>=0) return true;
+            foreach (var c in play.Picture.Values) if (b.Contains(c.Position,.5f)) return true;
+            return false;
+        }
+
+        // Read by the player checks: where a unit's close-up label was drawn.
+        // The point where the label meets its leader line, in screen pixels.
+        internal bool UnitLabel(int id,out Vector2 attach,out int hops,out bool gliding)
+        {
+            bool found=slots.TryGetValue(GroupKey|id,out var slot) && slot.Frame==labelFrame && slot.Drawn.width>0;
+            attach=slot.Attach*Scale;
+            gliding=slot.Offset!=slot.Target;
+            hops=slot.Hops;
+            return found;
+        }
+
         bool Roof(Structure b,out Vector2 top) =>
             Project(b.Center.World(Game.Map.Natural(b.Center)+b.Height),out top);
 
@@ -491,7 +613,7 @@ namespace Siltline
         (int side,int held,int age) Known(Structure b)
         {
             int held=0;
-            foreach (var g in Game.Groups)
+            foreach (var g in Units)
                 if (g.Garrison==b.Id && !g.Safe && g.ReportedAt>=0) held+=g.Held;
             if (held>0) return (1,held,0);
             int age=int.MaxValue;

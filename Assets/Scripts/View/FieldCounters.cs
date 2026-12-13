@@ -1,0 +1,455 @@
+using UnityEngine;
+
+namespace Siltline
+{
+    // Unit counters for the distant view, and the steady anchor every unit
+    // label hangs from. A unit's anchor is the centre of its people, smoothed
+    // in world space and projected with this frame's camera, so marks follow
+    // the view exactly and never bob with a walking soldier. Counters that
+    // would overlap gather into a grid ordered by roster number around their
+    // shared centre; every change of place eases over about 150 ms.
+    public sealed partial class FieldHud
+    {
+        const float CounterWidth = 40, CounterHeight = 22, CounterPad = 10;
+        // Critically damped: a move between places starts gently and is 97% done in 150 ms.
+        // Long moves are capped at a speed the eye can follow (14 px a frame at 60 Hz).
+        const float Glide = .055f, GlideSpeed = 840;
+
+        struct Track
+        {
+            public Vector3 World;      // smoothed centre of the unit, lifted to chest height
+            public float Rise;         // eased height of heads above the label point, in metres
+            public Vector2 Anchor;     // World projected this frame (HUD units)
+            public Vector2 Raw;        // the unsmoothed centre projected, for checks
+            public Vector2 Offset;     // eased counter offset from Anchor
+            public Vector2 Target;     // where the layout wants the counter
+            public Vector2 Velocity;   // of Offset, for the critically damped glide
+            public Vector2 Last;       // Target last frame
+            public Rect Rect;          // counter drawn this frame
+            public int Cluster, Previous, Slot, Hops, Line;
+            public bool Known, Shown;
+        }
+
+        Track[] tracks = new Track[64];
+        int[] shown = new int[64], parent = new int[64], lastSlot = new int[64];
+        Skirmish trackedGame;
+        int trackedFrame = -1;
+        int shownCount;
+        float frameDt;
+        // Faded in from the field view outwards (FieldCamera.Wideness).
+        float wideness;
+        // Enemy reports merged by screen position, rebuilt each frame.
+        readonly int[] contactKeys = new int[256];
+        readonly Vector2[] enemyAt = new Vector2[256];
+        readonly int[] enemyCount = new int[256], enemyAge = new int[256], enemyFirst = new int[256];
+        readonly bool[] enemyInSight = new bool[256];
+        readonly Rect[] lines = new Rect[16];
+
+        static float Lift(Group g) => g.Stats.Travel == Travel.Air ? .45f : 1.05f;
+
+        Vector3 Centre(Group g)
+        {
+            int n = g.People.Length;
+            Vector3 sum = Vector3.zero;
+            int count = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                if (g.People[i].Condition == Condition.Dead) continue;
+                sum += play.View.Member(g,i);
+                ++count;
+            }
+            if (count == 0) return play.View.Anchor(g);
+            return sum/count+Vector3.up*Lift(g);
+        }
+
+        // Screen point in HUD units, false behind the lens.
+        bool Place(Vector3 world,out Vector2 at)
+        {
+            Vector3 p = play.Rig.Lens.WorldToScreenPoint(world);
+            at = ToHud(p);
+            return p.z > 0;
+        }
+
+        // Once per rendered frame: smooth each unit's centre, project it, and
+        // lay out the counters. Runs at every zoom so state is warm when the
+        // counters fade in.
+        void TrackUnits()
+        {
+            if (trackedGame != Game)
+            {
+                trackedGame = Game;
+                System.Array.Clear(tracks,0,tracks.Length);
+                slots.Clear();
+            }
+            int frame = Time.frameCount;
+            frameDt = frame == trackedFrame ? 0 : Mathf.Clamp(Time.deltaTime,0,.1f);
+            trackedFrame = frame;
+            labelFrame = frame;
+            wideness = play.Rig.Wideness;
+            int count = play.View.VisibleGroups;
+            if (tracks.Length < count)
+            {
+                int size = Mathf.NextPowerOfTwo(count);
+                System.Array.Resize(ref tracks,size);
+                System.Array.Resize(ref shown,size);
+                System.Array.Resize(ref parent,size);
+                System.Array.Resize(ref lastSlot,size);
+            }
+            float perMetre = h/Mathf.Max(1,play.Rig.Span);
+            float settle = 1-Mathf.Exp(-14*frameDt);
+            shownCount = 0;
+            for (int id = 0; id < count; ++id)
+            {
+                ref var t = ref tracks[id];
+                var g = Game.Groups[id];
+                t.Previous = t.Cluster;
+                t.Cluster = -1;
+                if (g.ReportedAt < 0 || g.Safe) { t.Known = t.Shown = false; continue; }
+                var centre = Centre(g);
+                bool fresh = !t.Known || (t.World-centre).sqrMagnitude > 64;
+                t.World = fresh ? centre : Vector3.Lerp(t.World,centre,settle);
+                t.Known = true;
+                Place(centre,out t.Raw);
+                t.Shown = Place(t.World,out t.Anchor) && t.Anchor.x > -60 && t.Anchor.x < w+60 && t.Anchor.y > -60 && t.Anchor.y < h+60;
+                // Heads near the label point lift the label above them, eased
+                // in metres so it follows the zoom exactly but never bobs.
+                float rise = 0;
+                if (t.Shown && wideness < 1 && g.Stats.Human && Place(LabelPoint(g,t.World),out var p))
+                    for (int i = 0; i < g.People.Length; ++i)
+                    {
+                        if (!Place(play.View.Member(g,i)+Vector3.up*1.92f,out var head)) continue;
+                        // A soft edge, so a soldier walking into the window lifts the label gradually.
+                        float weight = Mathf.Clamp01((76-Mathf.Abs(head.x-p.x))/24);
+                        if (weight > 0 && p.y-head.y < 132) rise = Mathf.Max(rise,weight*(p.y-head.y)/perMetre);
+                    }
+                t.Rise = fresh ? rise : Mathf.Lerp(t.Rise,rise,1-Mathf.Exp(-(rise > t.Rise ? 4 : 2)*frameDt));
+                if (t.Shown) shown[shownCount++] = id;
+            }
+            Layout();
+        }
+
+        Vector3 LabelPoint(Group g,Vector3 centre) => centre+Vector3.up*(g.Role == Role.Mole ? 2.6f : 1.1f);
+
+        int Root(int i)
+        {
+            while (parent[i] != i) i = parent[i] = parent[parent[i]];
+            return i;
+        }
+
+        void Join(int a,int b)
+        {
+            a = Root(a);
+            b = Root(b);
+            if (a < b) parent[b] = a;
+            else if (b < a) parent[a] = b;
+        }
+
+        // Counters that would touch join one cluster; a pair that was together
+        // last frame stays together until clearly apart, so a cluster never
+        // flickers between layouts. Each cluster is a grid in roster order.
+        void Layout()
+        {
+            for (int k = 0; k < shownCount; ++k) parent[shown[k]] = shown[k];
+            for (int a = 0; a < shownCount; ++a)
+            for (int b = a+1; b < shownCount; ++b)
+            {
+                ref var p = ref tracks[shown[a]];
+                ref var q = ref tracks[shown[b]];
+                float pad = p.Previous >= 0 && p.Previous == q.Previous ? 14 : 3;
+                if (Mathf.Abs(p.Anchor.x-q.Anchor.x) < CounterWidth+pad && Mathf.Abs(p.Anchor.y-q.Anchor.y) < CounterHeight+pad)
+                    Join(shown[a],shown[b]);
+            }
+            // A grown cluster can cover a neighbour: merge and lay out again.
+            for (int round = 0; round < 4; ++round)
+            {
+                for (int k = 0; k < shownCount; ++k) Arrange(shown[k]);
+                bool merged = false;
+                for (int a = 0; a < shownCount; ++a)
+                for (int b = a+1; b < shownCount; ++b)
+                {
+                    int i = shown[a], j = shown[b];
+                    if (Root(i) == Root(j)) continue;
+                    var r = tracks[i].Target+tracks[i].Anchor;
+                    var s = tracks[j].Target+tracks[j].Anchor;
+                    if (Mathf.Abs(r.x-s.x) < CounterWidth+3 && Mathf.Abs(r.y-s.y) < CounterHeight+5)
+                    {
+                        Join(i,j);
+                        merged = true;
+                    }
+                }
+                if (!merged) break;
+            }
+            for (int k = 0; k < shownCount; ++k)
+            {
+                ref var t = ref tracks[shown[k]];
+                bool fresh = t.Rect.width == 0;
+                // A hop: the counter changed its place in the layout (joined,
+                // left or was reordered in a cluster) since the last frame.
+                if (!fresh && frameDt > 0 && t.Slot != lastSlot[shown[k]]) ++t.Hops;
+                if (fresh) { t.Offset = t.Target; t.Velocity = Vector2.zero; }
+                else
+                {
+                    // Same place in the layout: follow it exactly (the cluster's
+                    // centre moves with its units and the zoom). A new place glides.
+                    if (t.Slot == lastSlot[shown[k]]) t.Offset += t.Target-t.Last;
+                    if (frameDt > 0) t.Offset = Vector2.SmoothDamp(t.Offset,t.Target,ref t.Velocity,Glide,GlideSpeed,frameDt);
+                }
+                t.Last = t.Target;
+                lastSlot[shown[k]] = t.Slot;
+                if ((t.Offset-t.Target).sqrMagnitude < .0025f && t.Velocity.sqrMagnitude < .01f) { t.Offset = t.Target; t.Velocity = Vector2.zero; }
+                var c = t.Anchor+t.Offset;
+                t.Rect = Snap(new Rect(c.x-CounterWidth*.5f,c.y-CounterHeight*.5f,CounterWidth,CounterHeight));
+            }
+            for (int id = 0; id < tracks.Length; ++id) if (!tracks[id].Shown) tracks[id].Rect = default;
+        }
+
+        // Grid place of one counter in its cluster, members in roster order.
+        void Arrange(int id)
+        {
+            ref var t = ref tracks[id];
+            int root = Root(id);
+            int size = 0, index = 0;
+            Vector2 centre = Vector2.zero;
+            for (int k = 0; k < shownCount; ++k)
+            {
+                int other = shown[k];
+                if (Root(other) != root) continue;
+                if (other == id) index = size;
+                centre += tracks[other].Anchor;
+                ++size;
+            }
+            Vector2 target = Vector2.zero;
+            if (size > 1)
+            {
+                centre /= size;
+                int columns = size <= 3 ? size : Mathf.CeilToInt(Mathf.Sqrt(size));
+                int rows = (size+columns-1)/columns;
+                int row = index/columns, inRow = Mathf.Min(columns,size-row*columns);
+                var place = centre+new Vector2((index%columns-(inRow-1)*.5f)*(CounterWidth+4),(row-(rows-1)*.5f)*(CounterHeight+8));
+                target = place-t.Anchor;
+                t.Cluster = root;
+            }
+            t.Target = target;
+            t.Slot = size > 1 ? (root*64+size)*64+index : -1;
+        }
+
+        Rect Snap(Rect r) => new Rect(Mathf.Round(r.x*Scale)/Scale,Mathf.Round(r.y*Scale)/Scale,r.width,r.height);
+
+        static Rect Grow(Rect r,float by) => new Rect(r.x-by,r.y-by,r.width+by*2,r.height+by*2);
+
+        // Counters claim their places so building and site labels keep clear.
+        void ReserveCounters()
+        {
+            if (wideness <= 0) return;
+            for (int k = 0; k < shownCount; ++k) reserved.Add(Grow(tracks[shown[k]].Rect,2));
+        }
+
+        void Counters()
+        {
+            if (wideness <= 0) return;
+            opacity = wideness;
+            bool live = wideness >= .5f;
+            // Ticks from a pushed counter back to its unit go under every plate.
+            for (int k = 0; k < shownCount; ++k)
+            {
+                ref var t = ref tracks[shown[k]];
+                if (t.Offset.sqrMagnitude < 49) continue;
+                var r = t.Rect;
+                var end = new Vector2(Mathf.Clamp(t.Anchor.x,r.x+3,r.xMax-3),Mathf.Clamp(t.Anchor.y,r.y,r.yMax));
+                Stroke(t.Anchor,end,2.6f,shadow);
+                Stroke(t.Anchor,end,1.1f,paper);
+                Dot(t.Anchor,6,ink);
+                Dot(t.Anchor,3.5f,unitBlue);
+            }
+            int over = -1;
+            if (live && !pointerOnPanel)
+            {
+                float best = float.MaxValue;
+                for (int k = 0; k < shownCount; ++k)
+                {
+                    var r = Grow(tracks[shown[k]].Rect,CounterPad);
+                    if (!r.Contains(mouse)) continue;
+                    float d = (r.center-mouse).sqrMagnitude;
+                    if (d < best) { best = d; over = shown[k]; }
+                }
+            }
+            for (int k = 0; k < shownCount; ++k)
+            {
+                int id = shown[k];
+                var g = Game.Groups[id];
+                ref var t = ref tracks[id];
+                if (live) Hitbox(Grow(t.Rect,CounterPad),Action.Unit,null,id);
+                bool hot = over == id || play.Hovered == g;
+                Counter(g,t.Rect,play.Selection.Contains(g),hot);
+                if (over == id) hint = g.Call+"  /  "+g.Activity;
+            }
+            // One short line for each selected unit: its name and what it is doing.
+            int placed = 0;
+            if (live && play.Selection.Count <= 6)
+                foreach (var g in play.Selection)
+                {
+                    if (g.Id >= tracks.Length || !tracks[g.Id].Shown) continue;
+                    placed = SelectedLine(g,ref tracks[g.Id],placed);
+                }
+            opacity = 1;
+        }
+
+        void Counter(Group g,Rect r,bool picked,bool hot)
+        {
+            var side = g.Party >= 0 ? amber : unitBlue;
+            if (g.Contact)
+            {
+                Border(Grow(r,4),Fade(ink,.8f),1);
+                Border(Grow(r,3),accent,2);
+            }
+            if (picked) Border(Grow(r,1.5f),white,2);
+            else Border(Grow(r,1),Fade(ink,.9f));
+            Paint(r,hot ? raised : ink);
+            if (hot && !picked) Border(r,Fade(paper,.6f));
+            Block(r.x,r.y,17,r.height,side);
+            if (g.Number != null) Text(g.Number,r.x+8.5f,r.center.y,14,ink,Type.Heavy,Align.Center,max:15);
+            Icon((int)g.Role,r.x+21,r.y+4,14,picked ? white : side);
+            // Strength: people present out of the unit's full number.
+            float share = g.People.Length > 0 ? Mathf.Clamp01(g.Present/(float)g.People.Length) : 0;
+            Block(r.x,r.yMax,r.width,3,ink);
+            Block(r.x,r.yMax+.5f,r.width*share,2,share < .5f ? accent : calm);
+            if (g.Pending)
+            {
+                Dot(new Vector2(r.xMax,r.y),10,ink);
+                Dot(new Vector2(r.xMax,r.y),7,amber);
+            }
+            if (g.Wounded > 0)
+            {
+                var mark = new Rect(r.x-4,r.y-4,10,10);
+                Paint(mark,accent);
+                Block(mark.x+4,mark.y+2,2,6,white);
+                Block(mark.x+2,mark.y+4,6,2,white);
+            }
+        }
+
+        // Beside the counter, or beside its whole cluster on the counter's
+        // row, or under the cluster; never over another counter. Where no
+        // place is free the line is left out (the tooltip still has it).
+        int SelectedLine(Group g,ref Track t,int placed)
+        {
+            if (placed >= lines.Length) return placed;
+            float width = Length(g.Call,13,Type.Heavy)+Length(g.Activity,13)+20;
+            var r = t.Rect;
+            var block = r;
+            if (t.Cluster >= 0)
+                for (int k = 0; k < shownCount; ++k)
+                    if (tracks[shown[k]].Cluster == t.Cluster)
+                    {
+                        var o = tracks[shown[k]].Rect;
+                        block = Rect.MinMaxRect(Mathf.Min(block.x,o.x),Mathf.Min(block.y,o.y),Mathf.Max(block.xMax,o.xMax),Mathf.Max(block.yMax,o.yMax));
+                    }
+            for (int attempt = 0; attempt < 3; ++attempt)
+            {
+                int side = (t.Line+attempt)%3;
+                var line = side == 0 ? new Rect(block.xMax+6,r.y+1,width,20) :
+                    side == 1 ? new Rect(block.x-6-width,r.y+1,width,20) : new Rect(r.center.x-width*.5f,block.yMax+7,width,20);
+                for (int stack = 0; stack < 4 && side == 2 && !LineClear(line,placed,g.Id); ++stack) line.y += 23;
+                if (!LineClear(line,placed,g.Id)) continue;
+                t.Line = side;
+                line = Snap(line);
+                lines[placed] = line;
+                if (side != 2 && block != r) Stroke(new Vector2(side == 0 ? r.xMax : r.x,r.center.y),new Vector2(side == 0 ? line.x : line.xMax,r.center.y),1,Fade(white,.5f));
+                Paint(line,Fade(ink,.92f));
+                Block(line.x,line.y,2,line.height,white);
+                float x = line.x+8;
+                Text(g.Call,x,line.center.y,13,white,Type.Heavy);
+                Text(g.Activity,x+Length(g.Call,13,Type.Heavy)+6,line.center.y,13,g.Pending ? amber : ice);
+                return placed+1;
+            }
+            return placed;
+        }
+
+        bool LineClear(Rect line,int placed,int self)
+        {
+            for (int k = 0; k < shownCount; ++k)
+                if (shown[k] != self && Grow(tracks[shown[k]].Rect,2).Overlaps(line)) return false;
+            for (int i = 0; i < placed; ++i) if (lines[i].Overlaps(line)) return false;
+            return true;
+        }
+
+        // Enemy reports as round red counters: the shape that was seen and a
+        // ring that empties as the report ages. Reports that overlap merge,
+        // in a fixed order so the merged counter does not wander.
+        void EnemyCounters()
+        {
+            if (wideness <= 0) return;
+            int n = 0;
+            foreach (var c in play.Picture.Values) if (n < contactKeys.Length) contactKeys[n++] = c.Key;
+            System.Array.Sort(contactKeys,0,n);
+            int clusters = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                var c = play.Picture[contactKeys[i]];
+                float lift = Profile.Roster[(int)c.Shape].Travel == Travel.Air ? 7.4f : 1.2f;
+                if (!Place(c.Position.World(Game.Map.Elevation(c.Position)+lift),out var q)) continue;
+                if (q.x < -20 || q.x > w+20 || q.y < -20 || q.y > h+20) continue;
+                int age = Game.Ticks-c.At;
+                bool seen = play.View.InSight.Contains(c.Key);
+                int m = 0;
+                for (; m < clusters; ++m) if ((enemyAt[m]-q).sqrMagnitude < 22*22) break;
+                if (m == clusters)
+                {
+                    if (clusters == enemyAt.Length) continue;
+                    enemyAt[m] = Snap(new Rect(q.x,q.y,0,0)).position;
+                    enemyCount[m] = 0;
+                    enemyAge[m] = int.MaxValue;
+                    enemyFirst[m] = c.Key;
+                    enemyInSight[m] = false;
+                    ++clusters;
+                }
+                ++enemyCount[m];
+                if (age < enemyAge[m]) { enemyAge[m] = age; enemyFirst[m] = c.Key; }
+                enemyInSight[m] |= seen;
+            }
+            opacity = wideness;
+            for (int m = 0; m < clusters; ++m)
+            {
+                var p = enemyAt[m];
+                var c = play.Picture[enemyFirst[m]];
+                bool hot = (mouse-p).sqrMagnitude < 15*15 && !pointerOnPanel;
+                Dot(p,27,ink);
+                Dot(p,25,Fade(accent,.28f),true);
+                float left = enemyInSight[m] ? 1 : 1-Mathf.Clamp01(enemyAge[m]/(float)CommandPost.Expiry);
+                int steps = Mathf.CeilToInt(24*left);
+                for (int s = 0; s < steps; ++s)
+                {
+                    float a0 = s/24f*Mathf.PI*2, a1 = Mathf.Min(s+1,24*left)/24f*Mathf.PI*2;
+                    Stroke(p+new Vector2(Mathf.Sin(a0),-Mathf.Cos(a0))*11.2f,p+new Vector2(Mathf.Sin(a1),-Mathf.Cos(a1))*11.2f,2.4f,accent);
+                }
+                if (hot) Dot(p,19,raised);
+                Icon((int)c.Shape,p.x-7,p.y-7,14,accent);
+                if (enemyCount[m] > 1)
+                {
+                    var badge = new Vector2(p.x+11,p.y-10);
+                    Dot(badge,14,accent);
+                    Code(Number(enemyCount[m]),badge.x,badge.y,white,10,Align.Center);
+                }
+                if (hot) hint = (enemyCount[m] > 1 ? Phrase("{0} enemy reports  /  ",enemyCount[m]) : "")+c.Source+
+                    (enemyInSight[m] ? "  /  In sight" : "  /  Last seen at "+Clock(c.At));
+            }
+            opacity = 1;
+        }
+
+        // Read by picking, box selection and the player checks.
+        internal bool CounterShown(int id) => wideness >= .5f && id < tracks.Length && tracks[id].Shown;
+        public bool CounterScreen(int id,out Vector2 screen)
+        {
+            screen = default;
+            if (!CounterShown(id)) return false;
+            var c = tracks[id].Rect.center;
+            screen = new Vector2(c.x*Scale,(h-c.y)*Scale);
+            return true;
+        }
+        internal Vector2 CounterCentre(int id) => tracks[id].Rect.center*Scale;
+        internal Vector2 UnitCentre(int id) => tracks[id].Raw*Scale;
+        internal Vector2 CounterPlace(int id) => (tracks[id].Anchor+tracks[id].Target)*Scale;
+        internal int CounterHops(int id) => tracks[id].Hops;
+        internal bool CounterGliding(int id) => tracks[id].Offset != tracks[id].Target;
+        internal int Counted => shownCount;
+    }
+}
