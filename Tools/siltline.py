@@ -1,0 +1,715 @@
+#!/usr/bin/env python3
+"""One command for Siltline's test loop: compile, check, build, scenario, play.
+
+    python3 Tools/siltline.py compile              # C# errors in seconds, no Unity
+    python3 Tools/siltline.py check [Battle,Soak]  # editor field checks (all by default)
+    python3 Tools/siltline.py build [--release]    # Mono check player, or the IL2CPP player Play opens
+    python3 Tools/siltline.py scenario camera zoom # headless player scenarios on the check player
+    python3 Tools/siltline.py play                 # open the release player
+
+Every command prints one summary line and exits non-zero on failure. Logs go to
+Logs/siltline/<command>.log. Unity and players run at nice 12, wait while a
+Siltline window is the frontmost app, and run under the play guard. A timeout
+or Ctrl-C stops everything the command started and nothing else.
+
+Unity holds an exclusive lock on an open project, so Unity work runs on a
+staged copy of Assets, Packages and ProjectSettings in Library/AlderBuild.
+"""
+from datetime import datetime
+from pathlib import Path
+import argparse
+import fcntl
+import glob
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+STAGE = ROOT/"Library"/"AlderBuild"
+LOGS = ROOT/"Logs"/"siltline"
+CHECK_APP = ROOT/"Builds"/"Check"/"Siltline.app"
+RELEASE_APP = ROOT/"Builds"/"Local"/"Siltline.app"
+GUARD_DIR = Path.home()/"Library"/"Caches"/"game.siltline.playguard"
+INPUTS = ("Assets", "Packages", "ProjectSettings")
+NICE = ["nice", "-n", "12"]
+STAMP = re.compile(r"^\S+Z\|0x[0-9a-f]+\|")
+
+# Headless player scenarios: name -> player arguments. Phase 2 moves these into
+# the player as one registry behind -scenario <name>. Some exist only on
+# branches being merged (casualties, flank, fleet, load, units); a player whose
+# code lacks a scenario's flag is refused rather than run, since today's player
+# ignores an unknown -check-* flag and would report the plain smoke test passed.
+SCENARIOS = {name: ["-batchmode", "-siltline-smoke", f"-check-{name}"] for name in (
+    "adapt", "base", "buildings", "camera", "casualties", "closeup", "contacts", "enemy", "engineers", "fire",
+    "flank", "fleet", "houses", "load", "motion", "overview", "poses", "service", "session", "soak", "squad",
+    "units", "zoom")}
+SCENARIOS["smoke"] = ["-batchmode", "-siltline-smoke"]
+# Windowed: they need a real swap chain, so they open a window.
+WINDOWED = {"bench": ["-siltline-bench"], "hitch": ["-siltline-hitch"]}
+
+
+class Failure(Exception):
+    """A step failed; the message says what and where to look."""
+
+
+def say(message):
+    print(message, flush=True)
+
+
+def seconds(span):
+    return f"{span:.1f}s" if span < 60 else f"{int(span//60)}m{int(span % 60):02d}s"
+
+
+# ---------------------------------------------------------------- play safety
+
+def processes():
+    """This user's processes: pid -> (parent pid, command)."""
+    rows = subprocess.run(["ps", "-xo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10).stdout
+    return {fields[0]: (fields[1], fields[2]) for fields in (line.split(None, 2) for line in rows.splitlines())
+            if len(fields) == 3}
+
+
+def games(table):
+    """Siltline windows: players that are not running headless."""
+    return {pid for pid, (_, command) in table.items()
+            if "/Contents/MacOS/Siltline" in command and "-batchmode" not in command}
+
+
+def playing(table=None):
+    """The pid of a Siltline window that is the frontmost app, or None.
+
+    Unity imports, builds and players take every core and the GPU the game
+    needs, so work waits while someone is actually playing. A game left open in
+    the background does not hold anything up.
+    """
+    try:
+        windows = games(table or processes())
+        if not windows:
+            return None
+        front = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=10).stdout.strip()
+        info = subprocess.run(["lsappinfo", "info", "-only", "pid", front], capture_output=True, text=True, timeout=10).stdout
+        pid = "".join(ch for ch in info.split("=")[-1] if ch.isdigit())
+        return pid if pid in windows else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def wait_until_not_playing():
+    if os.environ.get("SILTLINE_IGNORE_PLAY") == "1" or not playing():
+        return
+    say("Siltline is being played (its window is in front): waiting until it is closed or in the background. "
+        "SILTLINE_IGNORE_PLAY=1 skips the wait.")
+    while playing():
+        time.sleep(15)
+
+
+def tree(roots, table):
+    """The roots that are still running and all their descendants."""
+    found = set(roots) & table.keys()
+    while True:
+        more = {pid for pid, (parent, _) in table.items() if parent in found} - found
+        if not more:
+            return found
+        found |= more
+
+
+def heavy(command):
+    """Unity editors and headless players: the work that competes with the game."""
+    return "/Unity.app/Contents/MacOS/Unity" in command or \
+        ("/Contents/MacOS/Siltline" in command and "-batchmode" in command)
+
+
+def started(pids):
+    """Seconds each process has been running, from ps etime ([[dd-]hh:]mm:ss)."""
+    if not pids:
+        return {}
+    rows = subprocess.run(["ps", "-o", "pid=,etime=", "-p", ",".join(pids)],
+                          capture_output=True, text=True, timeout=10).stdout
+    ages = {}
+    for line in rows.splitlines():
+        pid, etime = line.split()
+        days, _, clock = etime.rpartition("-")
+        seconds = 0
+        for part in clock.split(":"):
+            seconds = seconds*60+int(part)
+        ages[pid] = seconds+int(days or 0)*86400
+    return ages
+
+
+def guard():
+    """Keep Unity work from starving the game and each other.
+
+    While a Siltline window is in front, every Unity editor and headless player
+    runs at background priority. Otherwise the oldest SLOTS runs (default 3,
+    env SILTLINE_UNITY_SLOTS when the guard starts) run at full speed and later
+    ones wait at background priority, moving up as slots free: a dozen agents
+    importing at once left each compiler a fraction of a core.
+
+    Background priority keeps a process on the efficiency cores and throttles its
+    disk use. Processes inherit it, so compilers and shader workers a build starts
+    later follow their editor; ones already running are moved with it.
+    """
+    slots = max(1, int(os.environ.get("SILTLINE_UNITY_SLOTS", "3")))
+    GUARD_DIR.mkdir(parents=True, exist_ok=True)
+    lock = open(GUARD_DIR/"lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return  # another guard is running
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    demoted, active = set(), time.monotonic()
+
+    def note(message):
+        print(time.strftime("%Y-%m-%d %H:%M:%S"), message, flush=True)
+
+    def apply(flag, pids):
+        return {pid for pid in pids
+                if subprocess.run(["taskpolicy", flag, "-p", pid], capture_output=True).returncode == 0}
+
+    note(f"guard started (pid {os.getpid()})")
+    try:
+        # Quit after half an hour without a game or any Unity work.
+        while time.monotonic()-active < 1800:
+            try:
+                table = processes()
+            except (OSError, subprocess.SubprocessError):
+                time.sleep(5)
+                continue
+            demoted &= table.keys()
+            heavies = {pid for pid, (_, command) in table.items() if heavy(command)}
+            work = tree(heavies, table)
+            game = playing(table)
+            if work or games(table):
+                active = time.monotonic()
+            # A run is a heavy process with no heavy ancestor (an editor, not its shader workers).
+            def ancestors(pid):
+                while pid in table and table[pid][0] not in ("0", "1", pid):
+                    pid = table[pid][0]
+                    yield pid
+            runs = [pid for pid in heavies if not any(a in heavies for a in ancestors(pid))]
+            try:
+                ages = started(runs)
+            except (OSError, subprocess.SubprocessError, ValueError):
+                ages = {}
+            runs.sort(key=lambda pid: -ages.get(pid, 0))
+            waiting = runs[slots:]
+            held = work if game else tree(waiting, table)
+            moved = apply("-b", held-demoted)
+            back = apply("-B", tree(demoted, table)-held)
+            demoted = (demoted|moved)-back
+            if moved or back:
+                why = f"Siltline {game} in front" if game else f"{len(runs)} Unity runs for {slots} slots"
+                note(f"{why}: {len(moved)} processes to background priority, {len(back)} back to normal")
+            time.sleep(2)
+    finally:
+        if demoted:
+            apply("-B", tree(demoted, processes()))
+        note("guard stopped")
+
+
+def start_guard():
+    """Start the play guard in its own session unless one is running."""
+    try:
+        GUARD_DIR.mkdir(parents=True, exist_ok=True)
+        with open(GUARD_DIR/"lock", "w") as probe:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with open(GUARD_DIR/"guard.log", "a") as log:
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "guard"], cwd=ROOT,
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    except OSError:
+        pass  # a guard holds the lock, or this shell cannot write the cache folder
+
+
+# ------------------------------------------------------------------- staging
+
+def stage():
+    """Mirror the saved Unity inputs into the staged project.
+
+    Copies new and changed files. A file staged earlier whose source is gone is
+    removed, so deletions and renames need no fresh staging copy. Files the
+    windowless editor generated itself (baked materials, their .meta GUIDs) were
+    never staged, so they stay.
+    """
+    record = STAGE/"staged.txt"
+    before = set(record.read_text().splitlines()) if record.exists() else set()
+    now, copied = set(), 0
+    for folder in INPUTS:
+        for src in (ROOT/folder).rglob("*"):
+            if not src.is_file() or src.name.startswith("."):
+                continue
+            rel = str(src.relative_to(ROOT))
+            now.add(rel)
+            dst = STAGE/rel
+            if dst.exists() and dst.stat().st_mtime_ns == src.stat().st_mtime_ns and dst.stat().st_size == src.stat().st_size:
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            copied += 1
+    gone = before-now
+    for rel in gone:
+        (STAGE/rel).unlink(missing_ok=True)
+    STAGE.mkdir(parents=True, exist_ok=True)
+    record.write_text("\n".join(sorted(now)))
+    return copied, len(gone)
+
+
+def import_meta():
+    """Keep GUIDs the windowless editor generated for newly baked assets.
+
+    Never replace a local importer's settings or resurrect deleted assets.
+    """
+    for src in (STAGE/"Assets").rglob("*.meta"):
+        dst = ROOT/src.relative_to(STAGE)
+        if not dst.exists() and dst.with_suffix("").is_file():
+            shutil.copy2(src, dst)
+            say(f"Imported {dst.relative_to(ROOT)}")
+
+
+def seed_library():
+    """Give a new staged project another checkout's import results.
+
+    A fresh worktree otherwise imports and compiles everything (minutes). An
+    APFS clone of a sibling checkout's staged Library costs seconds and no
+    disk; Unity then reimports only what differs. Only a Library no editor has
+    open is cloned.
+    """
+    if (STAGE/"Library").exists():
+        return None
+    for source in sibling_libraries():
+        if (source.parent/"Temp").exists():
+            continue  # an editor has it open, or crashed with it open
+        STAGE.mkdir(parents=True, exist_ok=True)
+        partial = STAGE/"Library.seeding"
+        shutil.rmtree(partial, ignore_errors=True)
+        if subprocess.run(["cp", "-c", "-R", str(source), str(partial)], capture_output=True).returncode == 0:
+            partial.rename(STAGE/"Library")
+            return source
+        shutil.rmtree(partial, ignore_errors=True)
+    return None
+
+
+def sibling_libraries():
+    """Staged Libraries of this repository's other worktrees, newest first."""
+    listing = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=ROOT, capture_output=True, text=True).stdout
+    found = []
+    for line in listing.splitlines():
+        if line.startswith("worktree "):
+            library = Path(line[9:])/"Library"/"AlderBuild"/"Library"
+            if library.parent.parent.parent.resolve() != ROOT and (library/"ArtifactDB").exists():
+                found.append(library)
+    return sorted(found, key=lambda p: (p/"ArtifactDB").stat().st_mtime, reverse=True)
+
+
+def prepare():
+    """Wait for the player, start the guard, seed and stage. Returns a note."""
+    wait_until_not_playing()
+    start_guard()
+    clock = time.monotonic()
+    seeded = seed_library()
+    copied, removed = stage()
+    note = f"staged {copied} changed, {removed} removed in {seconds(time.monotonic()-clock)}"
+    return note + (f"; Library seeded from {seeded.parents[2].name}" if seeded else "")
+
+
+class StageLock:
+    """One siltline command at a time per staged project (Unity locks it)."""
+
+    def __init__(self, what):
+        self.what = what
+
+    def __enter__(self):
+        STAGE.mkdir(parents=True, exist_ok=True)
+        self.file = open(STAGE.parent/"siltline.lock", "a+")
+        try:
+            fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.file.seek(0)
+            say(f"Waiting for another siltline command on this checkout ({self.file.read().strip() or 'unknown'})")
+            fcntl.flock(self.file, fcntl.LOCK_EX)
+        self.file.seek(0)
+        self.file.truncate()
+        self.file.write(f"{self.what}, pid {os.getpid()}")
+        self.file.flush()
+        return self
+
+    def __exit__(self, *_):
+        self.file.close()
+
+
+# --------------------------------------------------------------------- Unity
+
+def editor():
+    version = re.search(r"m_EditorVersion: (\S+)", (ROOT/"ProjectSettings"/"ProjectVersion.txt").read_text()).group(1)
+    path = Path(f"/Applications/Unity/Hub/Editor/{version}/Unity.app/Contents/MacOS/Unity")
+    if not path.exists():
+        raise Failure(f"Unity {version} is not installed at {path.parent.parent.parent}; install it with Unity Hub")
+    return path
+
+
+def open_editors():
+    """Pids of Unity editors that have the staged project open."""
+    target = str(STAGE)
+    return [pid for pid, (_, command) in processes().items()
+            if "/Unity.app/Contents/MacOS/Unity" in command and target in command]
+
+
+DIAGNOSES = (
+    (re.compile(r"another Unity instance is running|Multiple Unity instances cannot open the same project"),
+     "another Unity editor has Library/AlderBuild open"),
+    (re.compile(r"No valid Unity Editor license|License is not active|Licensing::Module\] Error|"
+                r"[Ll]icense (activation|validation) failed"),
+     "Unity could not get a license: sign in to Unity Hub and check `unity license`"),
+    (re.compile(r"Scripts have compiler errors|error CS\d{4}"), "C# compile errors (listed above)"),
+)
+
+
+def diagnose(log_text):
+    for pattern, meaning in DIAGNOSES:
+        if pattern.search(log_text):
+            return meaning
+    return None
+
+
+def run_logged(command, log, timeout, show, done=None, grace=60):
+    """Run a command at nice 12, following its log, and return (exit code, log text).
+
+    Prints the log lines `show` matches while it runs. Once a line matches
+    `done` the work is over and only shutdown is left: after `grace` seconds
+    the process is stopped and the exit code is None. (Unity 6000.7 can hang
+    for minutes freeing memory at exit after a cold import.) On timeout or
+    Ctrl-C everything it started is stopped.
+    """
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.unlink(missing_ok=True)
+    process = subprocess.Popen(NICE+command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    deadline, offset, partial, text = time.monotonic()+timeout, 0, "", []
+    helpers = {}  # helpers: pid -> command, so a reused pid is never signalled
+    finished = None
+
+    def follow():
+        nonlocal offset, partial, finished
+        try:
+            with open(log, errors="replace") as handle:
+                handle.seek(offset)
+                chunk = handle.read()
+                offset = handle.tell()
+        except FileNotFoundError:
+            return
+        lines = (partial+chunk).split("\n")
+        partial = lines.pop()
+        for line in lines:
+            line = STAMP.sub("", line)
+            text.append(line)
+            if show.search(line):
+                say("  "+line.strip()[:300])
+            if done and finished is None and done.search(line):
+                finished = time.monotonic()
+
+    polls = 0
+    try:
+        while process.poll() is None:
+            polls += 1
+            try:  # remember every helper it starts; some leave its process group
+                table = processes() if polls % 4 == 1 else None
+                root = str(process.pid)
+                if table:
+                    helpers.update({pid: table[pid][1] for pid in tree(set(helpers) | {root}, table) - {root}
+                                    if pid not in helpers})
+            except (OSError, subprocess.SubprocessError):
+                pass
+            follow()
+            if finished and time.monotonic() > finished+grace:
+                say(f"  (stopped after {grace:.0f} s stuck in shutdown; the work had finished)")
+                stop(process, helpers)
+                follow()
+                return None, "\n".join(text)
+            if time.monotonic() > deadline:
+                stop(process, helpers)
+                follow()
+                raise Failure(f"timed out after {seconds(timeout)}; see {log.relative_to(ROOT)}")
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        stop(process, helpers)
+        raise Failure("interrupted; everything it started was stopped")
+    follow()
+    stop(process, helpers)  # helpers that outlived it
+    return process.returncode, "\n".join(text)
+
+
+def stop(process, helpers):
+    """Stop a process and every helper it started: TERM, then KILL.
+
+    Only processes seen descending from it, still running the same command,
+    are signalled; nothing else is touched.
+    """
+    def alive():
+        table = processes()
+        return [pid for pid, command in helpers.items() if pid in table and table[pid][1] == command]
+
+    for sig, grace in ((signal.SIGTERM, 15), (signal.SIGKILL, 5)):
+        if process.poll() is not None and not alive():
+            return
+        if process.poll() is None:
+            process.send_signal(sig)
+        for pid in alive():
+            try:
+                os.kill(int(pid), sig)
+            except ProcessLookupError:
+                pass
+        limit = time.monotonic()+grace
+        while time.monotonic() < limit and (process.poll() is None or alive()):
+            time.sleep(0.5)
+
+
+def unity(method, args, log_name, timeout, show):
+    """Run a static editor method in a windowless editor on the staged project."""
+    if open_editors():
+        raise Failure("another Unity editor has Library/AlderBuild open (pid "
+                      + ", ".join(open_editors()) + "); wait for it or quit it")
+    log = LOGS/f"{log_name}.log"
+    code, text = run_logged([str(editor()), "-batchmode", "-quit", "-nographics", "-timestamps",
+                             "-projectPath", str(STAGE), "-logFile", str(log), "-executeMethod", method]+args,
+                            log, timeout, show, done=re.compile(r"Batchmode quit successfully invoked"))
+    errors = dict.fromkeys(line.strip() for line in text.splitlines() if re.search(r"error CS\d{4}", line))
+    for line in list(errors)[:30]:
+        say("  "+line.replace(str(STAGE)+"/", "")[:300])
+    if code not in (0, None):  # None: stopped while hung in shutdown after the method returned
+        raise Failure((diagnose(text) or f"Unity exited with {code}")+f"; see {log.relative_to(ROOT)}")
+    return text, phases(log)
+
+
+def phases(log):
+    """Where a Unity run's time went, from its -timestamps log."""
+    marks = {}
+    for line in log.read_text(errors="replace").splitlines():
+        stamp = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z\|", line)
+        if not stamp:
+            continue
+        at = datetime.fromisoformat(stamp.group(1)).timestamp()
+        marks.setdefault("start", at)
+        marks["end"] = at
+        for key, marker in (("ready", "Initial Refresh End"), ("done", "Batchmode quit successfully invoked")):
+            if marker in line:
+                marks[key] = at
+    if not {"ready", "done"} <= marks.keys():
+        return ""
+    return (f"editor ready in {seconds(marks['ready']-marks['start'])}, work {seconds(marks['done']-marks['ready'])}, "
+            f"exit {seconds(marks['end']-marks['done'])}")
+
+
+# ------------------------------------------------------------------ commands
+
+def cmd_stage(_):
+    wait_until_not_playing()
+    start_guard()
+    with StageLock("stage"):  # never under a running check or build
+        copied, removed = stage()
+    return f"staged {copied} changed, {removed} removed: {STAGE}"
+
+
+CHECK_LINES = re.compile(r"passed in \d+ s|FAILED|Alder passed|Field check failed|Exception:")
+
+
+def cmd_check(options):
+    with StageLock("check"):
+        note = prepare()
+        args = ["-check", ",".join(options.names)] if options.names else []
+        text, timing = unity("Siltline.Editor.FieldChecks.Run", args, "check", options.timeout, CHECK_LINES)
+    passed = len(re.findall(r"passed in \d+ s", text)) or text.count("Alder passed")
+    if "FAILED" in text or not passed:
+        raise Failure(f"field checks failed; see {(LOGS/'check.log').relative_to(ROOT)}")
+    return f"field checks passed ({', '.join(options.names) or 'all'}); {timing}; {note}"
+
+
+def cmd_build(options):
+    app = Path(options.out).resolve() if options.out else (RELEASE_APP if options.release else CHECK_APP)
+    args = ["-buildOutput", str(app)]+(["-il2cpp"] if options.release else [])+(["-development"] if options.dev else [])
+    with StageLock("build"):
+        note = prepare()
+        text, timing = unity("Siltline.Editor.FieldChecks.Build", args, "build", options.timeout,
+                     re.compile(r"Siltline build|Build Finished|Exception:"))
+    built = re.search(r"Siltline build Succeeded (\S+) (\d+) MB", text)
+    if not built:
+        raise Failure(f"build failed; see {(LOGS/'build.log').relative_to(ROOT)}")
+    return f"built {built.group(1)} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({built.group(2)} MB); {timing}; {note}"
+
+
+def executable(app):
+    found = glob.glob(str(app/"Contents"/"MacOS"/"*"))
+    if not found:
+        raise Failure(f"no player at {app}; run `python3 Tools/siltline.py build` first")
+    return found[0]
+
+
+def player_knows(app, flag):
+    """Whether the player's scripts contain a flag (Mono assembly or IL2CPP metadata)."""
+    data = app/"Contents"/"Resources"/"Data"
+    files = [data/"Managed"/"Assembly-CSharp.dll", data/"il2cpp_data"/"Metadata"/"global-metadata.dat"]
+    found = [f.read_bytes() for f in files if f.exists()]
+    return not found or any(flag.encode() in b or flag.encode("utf-16-le") in b for b in found)
+
+
+def cmd_scenario(options):
+    names = options.names or ["smoke"]
+    unknown = [n for n in names if n not in SCENARIOS and n not in WINDOWED]
+    if unknown:
+        raise Failure(f"unknown scenario {', '.join(unknown)}; known: {', '.join(sorted({**SCENARIOS, **WINDOWED}))}")
+    app = Path(options.app).resolve() if options.app else CHECK_APP
+    player = executable(app)
+    missing = [n for n in names if not all(player_knows(app, a) for a in (SCENARIOS.get(n) or WINDOWED[n]) if a != "-batchmode")]
+    if missing:
+        raise Failure(f"{app.name} has no {', '.join(missing)} scenario; build a player from a branch that has it")
+    failed = []
+    for name in names:
+        wait_until_not_playing()
+        start_guard()
+        log = LOGS/f"scenario-{name}.log"
+        args = SCENARIOS.get(name) or WINDOWED[name]
+        clock = time.monotonic()
+        try:
+            code, text = run_logged([player]+args+["-logFile", str(log)]+options.extra, log, options.timeout,
+                                    re.compile(r"passed|FAILED|Exception|BENCH|Bench complete|hitch", re.I))
+            ok = code == 0 and ("Headless check passed" in text or name in WINDOWED)
+        except Failure as failure:
+            say(f"  {name}: {failure}")
+            ok = False
+        say(f"{name}: {'passed' if ok else 'FAILED'} in {seconds(time.monotonic()-clock)} ({log.relative_to(ROOT)})")
+        if not ok:
+            failed.append(name)
+    if failed:
+        raise Failure(f"{len(failed)} of {len(names)} scenarios failed: {', '.join(failed)}")
+    return f"{len(names)} scenario{'s'*(len(names)>1)} passed on {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app}"
+
+
+def cmd_play(options):
+    app = Path(options.app).resolve() if options.app else RELEASE_APP
+    executable(app)
+    subprocess.run(["open", str(app)], check=True)
+    return f"opened {app}"
+
+
+def compiler():
+    sdk = editor().parent.parent/"Resources"/"Scripting"/"DotNetSdk"
+    csc = sorted(glob.glob(str(sdk/"sdk"/"*"/"Roslyn"/"bincore"/"csc.dll")))
+    if not csc:
+        raise Failure(f"Unity's bundled C# compiler is missing under {sdk}")
+    return [str(sdk/"dotnet"), csc[-1]]
+
+
+def assembly_sources(editor_assembly):
+    """The project's scripts that compile into Assembly-CSharp(-Editor)."""
+    files = []
+    for path in sorted((ROOT/"Assets").rglob("*.cs")):
+        in_editor = "Editor" in path.relative_to(ROOT/"Assets").parts[:-1]
+        if in_editor == editor_assembly:
+            files.append(path)
+    return files
+
+
+def unity_settings(name):
+    """Compiler options from the response file Unity last wrote for an assembly,
+    without its sources and outputs."""
+    rsps = sorted(glob.glob(str(STAGE/"Library"/"Bee"/"artifacts"/"*"/f"{name}.rsp")), key=os.path.getmtime)
+    if not rsps:
+        raise Failure("no compiler settings yet: run `python3 Tools/siltline.py check` once in this checkout")
+    return [line for line in Path(rsps[-1]).read_text().splitlines()
+            if line.strip() and not line.strip('"').endswith(".cs") and not line.startswith(("-out:", "-refout:"))]
+
+
+def cmd_compile(_):
+    """Compile the game's scripts as the player, the editor and the editor
+    tools see them, with Unity's own compiler and settings: seconds, no editor.
+
+    The player compile drops UNITY_EDITOR and the editor's assemblies, so it
+    catches player-only code (PlayerCheck) and editor API used outside an
+    #if UNITY_EDITOR, which the editor's own compile cannot.
+    """
+    # Assembly names stay Unity's, so InternalsVisibleTo still applies.
+    player, game = LOGS/"compile"/"player"/"Assembly-CSharp.dll", LOGS/"compile"/"editor"/"Assembly-CSharp.dll"
+    settings = unity_settings("Assembly-CSharp")
+    editor_only = re.compile(r"^-define:UNITY_EDITOR|^-r:.*(UnityEditor|\.Editor)[^/]*\.dll\"?$")
+    tools = [l for l in unity_settings("Assembly-CSharp-Editor") if not re.search(r"Assembly-CSharp\.(ref\.)?dll\"?$", l)]
+    targets = (  # name, output, settings, sources, extra references
+        ("player", player, [l for l in settings if not editor_only.search(l)], assembly_sources(False), []),
+        ("editor", game, settings, assembly_sources(False), []),
+        ("editor-tools", game.with_name("Assembly-CSharp-Editor.dll"), tools, assembly_sources(True), [f'-r:"{game}"']),
+    )
+    clock, failed, csc = time.monotonic(), [], compiler()
+
+    def start(name, output, settings, sources, refs):
+        output.parent.mkdir(parents=True, exist_ok=True)
+        rsp = output.with_suffix(".rsp")
+        rsp.write_text("\n".join(settings+refs+[f'-out:"{output}"']+[f'"{p}"' for p in sources]))
+        return name, subprocess.Popen(csc+["-noconfig", "-shared", f"@{rsp}"], cwd=STAGE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def finish(name, process):
+        errors = [l for l in process.communicate()[0].splitlines() if re.search(r"error CS\d{4}", l)]
+        for line in errors[:30]:
+            say(f"  [{name}] "+line.replace(str(ROOT)+"/", ""))
+        if process.returncode:
+            failed.append(f"{name} ({len(errors)} errors)")
+
+    player_run, editor_run = start(*targets[0]), start(*targets[1])
+    finish(*editor_run)
+    tools = start(*targets[2])  # references the editor's Assembly-CSharp
+    finish(*player_run)
+    finish(*tools)
+    if failed:
+        raise Failure("compile errors in "+", ".join(failed))
+    return f"player, editor and editor tools compile ({seconds(time.monotonic()-clock)})"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="siltline", description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("compile", help="compile player and editor scripts with Unity's csc (seconds)")
+    check = sub.add_parser("check", help="run the editor field checks")
+    check.add_argument("names", nargs="?", type=lambda s: [n for n in s.split(",") if n], default=[],
+                       help="comma-separated checks, e.g. Battle,Soak (default: all)")
+    check.add_argument("--timeout", type=float, default=1800)
+    build = sub.add_parser("build", help="build the Mono check player (default) or the IL2CPP release player")
+    build.add_argument("--release", action="store_true", help=f"IL2CPP into {RELEASE_APP.relative_to(ROOT)}")
+    build.add_argument("--dev", action="store_true", help="development player (profiler markers, hitch traces)")
+    build.add_argument("--out", help="output .app path")
+    build.add_argument("--timeout", type=float, default=2400)
+    scenario = sub.add_parser("scenario", help="run player scenarios: "+", ".join(sorted({**SCENARIOS, **WINDOWED})))
+    scenario.add_argument("names", nargs="*")
+    scenario.add_argument("--app", help=f"player to run (default {CHECK_APP.relative_to(ROOT)})")
+    scenario.add_argument("--timeout", type=float, default=900, help="seconds per scenario")
+    play = sub.add_parser("play", help="open the release player")
+    play.add_argument("--app")
+    sub.add_parser("stage", help="only stage the Unity inputs")
+    sub.add_parser("import-meta", help="copy GUIDs Unity generated in staging back into Assets")
+    sub.add_parser("guard", help="run the play guard in the foreground")
+    argv, extra = list(sys.argv[1:] if argv is None else argv), []
+    if "--" in argv:  # what follows goes to the player as is
+        at = argv.index("--")
+        argv, extra = argv[:at], argv[at+1:]
+    options = parser.parse_args(argv)
+    options.extra = extra
+    if options.command == "guard":
+        guard()
+        return 0
+    if options.command == "import-meta":
+        import_meta()
+        return 0
+    clock = time.monotonic()
+    commands = {"compile": cmd_compile, "check": cmd_check, "build": cmd_build, "scenario": cmd_scenario,
+                "play": cmd_play, "stage": cmd_stage}
+    try:
+        summary = commands[options.command](options)
+    except Failure as failure:
+        say(f"siltline {options.command}: FAILED in {seconds(time.monotonic()-clock)}: {failure}")
+        return 1
+    say(f"siltline {options.command}: passed in {seconds(time.monotonic()-clock)}: {summary}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
