@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    public enum Directive { Move, Garrison, Build, Line, Recruit, ExpandFleet, Airlift }
+    public enum Directive { Move, Garrison, Build, Line, Recruit, ExpandFleet }
 
     public readonly struct Direction
     {
@@ -15,7 +15,6 @@ namespace Siltline
         public readonly Role Role;
         public readonly float Yaw;
         public readonly List<Vector2> Path;
-        internal readonly Site Post;
 
         public Direction(int group, Vector2 point, string reason, int building = -1)
             : this(building>=0 ? Directive.Garrison : Directive.Move,default,default,point,0,null,reason)
@@ -24,12 +23,10 @@ namespace Siltline
             Building = building;
         }
 
-        Direction(Directive kind, Works type, Role role, Vector2 point, float yaw, List<Vector2> path, string reason,
-            int group=-1,Site post=null)
+        Direction(Directive kind, Works type, Role role, Vector2 point, float yaw, List<Vector2> path, string reason)
         {
             Kind = kind;
-            Group = group;
-            Post = post;
+            Group = -1;
             Building = -1;
             Point = point;
             Reason = reason;
@@ -45,8 +42,6 @@ namespace Siltline
             new Direction(Directive.Line,type,default,path[0],0,path,"Lay "+Blueprint.Of(type).Name.ToLowerInvariant());
         public static Direction Recruit(Role role) => new Direction(Directive.Recruit,default,role,default,0,null,"Recruit");
         public static Direction Fleet() => new Direction(Directive.ExpandFleet,default,Role.Hauler,default,0,null,"Expand convoy");
-        internal static Direction Relief(int group,Site post) =>
-            new Direction(Directive.Airlift,default,Role.Line,post.Position,0,null,"Post relief",group,post);
     }
 
     // The resident force's commander. It plans from its own command post, its own
@@ -125,9 +120,7 @@ namespace Siltline
         readonly HashSet<int> assigned=new(), supplied=new();
         int nextService, fieldPatients, fieldShortages, nextExpansion, workSince=-1;
         bool expandingServices;
-        int fieldDemandUntil, nextRelief, reliefTeam=-1, reliefUntil;
-        bool reliefPending;
-        Site reliefPost;
+        int fieldDemandUntil;
         readonly List<Group> available = new List<Group>(), scouts = new List<Group>(), armour = new List<Group>();
         // Where its own sections were last hurt (a kill zone to keep out of),
         // and how many wounded each section reported before.
@@ -243,8 +236,7 @@ namespace Siltline
             foreach (var c in reports.Contacts.Values)
             {
                 int age=now-c.At;
-                if (age<0 || age>=600 || (c.Position-point).sqrMagnitude>=30*30 ||
-                    Profile.Roster[(int)c.Shape].Travel==Travel.Air) continue;
+                if (age<0 || age>=600 || (c.Position-point).sqrMagnitude>=30*30) continue;
                 weight+=600-age;
                 if (weight>=2400) return 64;
             }
@@ -420,12 +412,11 @@ namespace Siltline
             if (drop>0) scars.RemoveRange(0,drop);
 
             Sighting? threat=null;
-            int sawAir=0,sawArmor=0;
+            int sawArmor=0;
             foreach (var c in reports.Contacts.Values)
             {
                 int age=tick-c.At;
                 if (age>600) continue;
-                if (Profile.Roster[(int)c.Shape].Travel==Travel.Air) { ++sawAir; continue; }
                 if (Profile.Armored(c.Shape)) ++sawArmor;
                 if (age>=300 || threat is Sighting t && (c.At<t.At || c.At==t.At && c.Key>=t.Key)) continue;
                 foreach (var site in own.Sites)
@@ -436,7 +427,7 @@ namespace Siltline
                     break;
                 }
             }
-            if (planEconomy) Economy(reports,tick,casualties,shortages,sawAir,sawArmor);
+            if (planEconomy) Economy(tick,casualties,shortages,sawArmor);
             if (!reviewField) return;
             if (review)
             {
@@ -714,7 +705,6 @@ namespace Siltline
             else if (secured>=2 && minutes>=11 && !Ready(Works.Lookout)) type=Works.Lookout;
             else if (secured>=2 && minutes>=13 && now<fieldDemandUntil && !Ready(Works.FieldSchool) &&
                 roster[(int)Role.Specialist]==0) type=Works.FieldSchool;
-            else if (secured>=2 && minutes>=14 && !Ready(Works.Helipad)) type=Works.Helipad;
             else return false;
             var plan=Blueprint.Of(type);
             if (own.Supplies<plan.Cost+(full?0:90) || own.Personnel<plan.Staff+(full?0:3)) return false;
@@ -723,62 +713,14 @@ namespace Siltline
             return true;
         }
 
-        internal void ReliefResult(Site site,int team,int tick)
-        {
-            reliefPending=false;
-            nextRelief=tick+1200;
-            if (team<0) return;
-            reliefTeam=team;
-            reliefPost=site;
-            reliefUntil=tick+2400;
-        }
-
-        // One optional late-game relief team, only for a quiet linked post
-        // without a local squad. Never follow a contact to a new destination.
-        Site ReliefDestination(CommandPost reports)
-        {
-            for (int i=1;i<own.Sites.Count;i++)
-            {
-                var post=own.Sites[i];
-                if (!Skirmish.ReliefSite(own,post) || Recent(reports,post.Position,now)>0) continue;
-                bool staffed=false;
-                foreach (var g in reports.Units)
-                {
-                    if (g.Party>=0 || !g.Ready || !RecentTeam(g) || g.Role is not (Role.Line or Role.Guard)) continue;
-                    if ((g.Position-post.Position).sqrMagnitude<28*28) { staffed=true; break; }
-                }
-                if (!staffed) return post;
-            }
-            return null;
-        }
-
-        bool SendRelief(CommandPost reports,Site post)
-        {
-            foreach (var g in reports.Units)
-            {
-                if (g.Role!=Role.Kestrel || !g.Ready || g.Party>=0 || g.Busy || g.Pending || g.EnRoute ||
-                    g.ReportedAt<0 || now-g.ReportedAt>=240) continue;
-                if ((g.Position-post.Position).sqrMagnitude>16*16)
-                {
-                    int before=Orders.Count;
-                    Task(g,new Direction(g.Id,post.Position-ahead*12,"Fly to supplied post"),now,600);
-                    return Orders.Count>before;
-                }
-                reliefPending=true;
-                Orders.Add(Direction.Relief(g.Id,post));
-                return true;
-            }
-            return false;
-        }
-
-        void Economy(CommandPost reports,int tick,int casualties,int shortages,int sawAir,int sawArmor)
+        void Economy(int tick,int casualties,int shortages,int sawArmor)
         {
             float minutes = tick*Skirmish.Step/60;
             bool expanding=false, motor=Ready(Works.MotorPool);
             foreach (var job in own.Queue)
                 if (job.Fleet) expanding=true; else ++roster[(int)job.Role];
             int line=roster[(int)Role.Line], guard=roster[(int)Role.Guard], crews=roster[(int)Role.Engineer];
-            int medic=roster[(int)Role.Medic], airTeams=roster[(int)Role.AirGuard], atTeams=roster[(int)Role.AntiArmor];
+            int medic=roster[(int)Role.Medic], atTeams=roster[(int)Role.AntiArmor];
             bool full=own.Count+own.Reserved>=own.Slots;
             if (own.Works.Count==0) workSince=-1;
             else if (workSince<0) workSince=tick;
@@ -821,7 +763,6 @@ namespace Siltline
                     if (secured>=1) Need(Role.Hauler);
                     if (secured>=2 && minutes>=10 && medic>0) Need(Role.Ambulance);
                     if (secured>=2 && minutes>=12) Need(Role.Sniper);
-                    if (secured>=2 && minutes>=14) Need(Role.Kite);
                 }
             }
             bool saveForUnit=service.HasValue || vehicle.HasValue || (!full && line>=2 && guard==0 && motor &&
@@ -888,25 +829,6 @@ namespace Siltline
                 cash-=Mathf.Max(reserve,Mathf.CeilToInt(next.Supplies));
                 staff-=plan.Staff;
             }
-            bool buyLift=false;
-            if (!full && minutes>=15 && reliefTeam<0 && !reliefPending && tick>=nextRelief &&
-                !needsPost && casualties<2 && shortages==0 && cash>=Skirmish.LiftCost+90 && staff>=Skirmish.LiftStaff+3)
-            {
-                var post=ReliefDestination(reports);
-                if (post!=null)
-                {
-                    if (roster[(int)Role.Kestrel]>0)
-                    {
-                        if (SendRelief(reports,post)) return;
-                    }
-                    else
-                    {
-                        var lift=Profile.Roster[(int)Role.Kestrel];
-                        buyLift=!saveForUnit && own.Slots-own.Count-own.Reserved>=2 &&
-                            cash>=lift.Cost+Skirmish.LiftCost+90 && staff>=lift.Personnel+Skirmish.LiftStaff+3;
-                    }
-                }
-            }
             if (motor && !saveForUnit && !expanding && crews>0 && casualties<2 && shortages==0 &&
                 own.ProductionSite(Works.MotorPool,out int fleetDepth)!=null && fleetDepth<Production.QueueLimit &&
                 tick>=purchaseAfter[(int)Role.Hauler] && !own.Sites[0].Lost && own.Inbound.Fleet<4 &&
@@ -933,7 +855,6 @@ namespace Siltline
             if (roster[(int)Role.Mole]==0 && own.Works.Exists(w=>w.Type==Works.Trench)) Offer(Role.Mole,130);
             if (casualties>=2 && medic<1) Offer(Role.Medic,135);
             if (fieldPatients>=3 && medic==1) Offer(Role.Medic,128);
-            if (airTeams<Mathf.Min(2,(sawAir+1)/2)) Offer(Role.AirGuard,126-18*airTeams);
             if (atTeams<Mathf.Min(2,(sawArmor+1)/2)) Offer(Role.AntiArmor,125-18*atTeams);
             if (service.HasValue)
             {
@@ -956,7 +877,6 @@ namespace Siltline
             if (!saveForUnit && minutes>=12 && roster[(int)Role.Specialist]==0 && crews>0 &&
                 (tick<fieldDemandUntil || backlogWork) && cash>=Profile.Roster[(int)Role.Specialist].Cost+60)
                 Offer(Role.Specialist,82);
-            if (buyLift) Offer(Role.Kestrel,55);
             if (recruit.HasValue) Orders.Add(Direction.Recruit(recruit.Value));
         }
 
@@ -1278,7 +1198,7 @@ namespace Siltline
                         diversion=point;
                     }
                     foreach (var c in reports.Contacts.Values)
-                        if (now-c.At<300 && Profile.Roster[(int)c.Shape].Travel!=Travel.Air)
+                        if (now-c.At<300)
                             Consider(c.Position,-1);
                     foreach (var site in reports.KnownBases)
                         if (site.Key!=0 && !Cooling(site.Key+1)) Consider(site.Value,-1);
@@ -1394,17 +1314,16 @@ namespace Siltline
         // sighting. Keep a posting across several reports before reconsidering.
         bool Cover(Group g,CommandPost reports)
         {
-            if (g.Role is not (Role.Sniper or Role.Kite or Role.AirGuard or Role.AntiArmor)) return false;
+            if (g.Role is not (Role.Sniper or Role.AntiArmor)) return false;
             bool first=posted.Add(g.Role);
             if (coverage.TryGetValue(g.Id,out var post) && now<post.until) return true;
             var anchor=first && secured>0 ? Frontier : own.Depot.Position;
-            if (first && (g.Role is Role.AirGuard or Role.AntiArmor))
+            if (first && g.Role==Role.AntiArmor)
             {
                 float best=65*65;
                 foreach (var c in reports.Contacts.Values)
                 {
-                    if (now-c.At>=300 || (g.Role==Role.AirGuard ?
-                        Profile.Roster[(int)c.Shape].Travel!=Travel.Air : !Profile.Armored(c.Shape))) continue;
+                    if (now-c.At>=300 || !Profile.Armored(c.Shape)) continue;
                     foreach (var site in own.Sites)
                     {
                         if (site.Lost) continue;
@@ -1415,18 +1334,11 @@ namespace Siltline
                     }
                 }
             }
-            var point=anchor+(g.Role switch
-            {
-                Role.Kite=>ahead*15,
-                Role.Sniper=>side*9,
-                Role.AirGuard=>side*13,
-                Role.AntiArmor=>-side*13,
-                _=>-ahead*10
-            });
+            var point=anchor+(g.Role==Role.Sniper ? side*9 : -side*13);
             if (g.Feedback!=null && g.Feedback.Contains("Cannot reach") && (post.point-point).sqrMagnitude<9)
                 point=anchor-(point-anchor);
             coverage[g.Id]=(point,now+600);
-            Task(g,new Direction(g.Id,point,g.Role is Role.Sniper or Role.Kite?"Observe post":"Cover services"),now,200);
+            Task(g,new Direction(g.Id,point,g.Role==Role.Sniper?"Observe post":"Cover services"),now,200);
             return true;
         }
 
@@ -1462,7 +1374,7 @@ namespace Siltline
                 }
                 // Leave standby workers to Dispatch; a move would revoke their
                 // availability for the next construction order.
-                if (g.Role is Role.Mole or Role.Engineer or Role.Specialist or Role.Kestrel or Role.Hauler or Role.Workshop or Role.Ambulance) continue;
+                if (g.Role is Role.Mole or Role.Engineer or Role.Specialist or Role.Hauler or Role.Workshop or Role.Ambulance) continue;
                 if (g.Role==Role.Medic && OnDuty(g)) continue;
                 bool low=StockLow(g);
                 if (g.Stats.Human && ((g.Wounded+g.Dead)*2 >= g.People.Length || low && !supplied.Contains(g.Id)))
@@ -1481,11 +1393,6 @@ namespace Siltline
                     recovering.Remove(g.Id);
                 }
                 if (g.Role==Role.Medic || Cover(g,reports)) continue;
-                if (g.Id==reliefTeam && tick<reliefUntil && !reliefPost.Lost)
-                {
-                    Task(g,new Direction(g.Id,reliefPost.Position-ahead*12,"Staff relief post"),tick,600);
-                    continue;
-                }
                 if (!g.Stats.Human) continue;
                 // A scout can cover a local vacancy, but must never count
                 // toward a checkpoint pair: it resumes patrol on expiry.

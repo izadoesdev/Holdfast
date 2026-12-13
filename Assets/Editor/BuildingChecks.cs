@@ -128,9 +128,9 @@ namespace Siltline.Editor
             var hurt=game.StageCheck(1,Role.Line,clinic.Position+new Vector2(0,-9)).People[2];
             hurt.Wound(false);
             Require(hurt.Health==Condition.Injured,"fixture wound");
-            foreach (var type in new[]{ Works.Barracks, Works.MotorPool, Works.Helipad, Works.Lookout, Works.FieldSchool })
+            foreach (var type in new[]{ Works.Barracks, Works.MotorPool, Works.Lookout, Works.FieldSchool })
                 Require(game.Prebuild(f,type)!=null,"no room for "+type);
-            foreach (var role in new[]{ Role.Line, Role.Tank, Role.Kite, Role.Sniper, Role.Specialist })
+            foreach (var role in new[]{ Role.Line, Role.Tank, Role.Sniper, Role.Specialist })
             {
                 var error=game.RecruitError(role);
                 Require(error==null || !error.StartsWith("Build a",StringComparison.Ordinal),$"{role} not trainable: {error}");
@@ -139,7 +139,7 @@ namespace Siltline.Editor
             int stocked=Until(game,360,() => depot.Ammo>0);
             Require(healed>=0,"clinic never treated a casualty beside it");
             Require(stocked>=0,$"depot never stocked: {depot.Run.State} / {depot.Run.Reason}");
-            return $"clinic healed, depot stocked, five production buildings train";
+            return $"clinic healed, depot stocked, four production buildings train";
         }
     }
 }

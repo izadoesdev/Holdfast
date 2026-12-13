@@ -5,7 +5,7 @@ namespace Siltline
 {
     // What fired a round, for how it looks and sounds: a tank's main gun is
     // the Cannon, the lighter armour's quick-firing gun the Autocannon, and an
-    // anti-tank or anti-air team's shot at a vehicle or aircraft a Launcher.
+    // anti-tank team's shot at a vehicle a Launcher.
     public enum Weapon { Rifle, Marksman, Machinegun, Cannon, Autocannon, Launcher }
     // What a round struck, for how it looks where it lands: the ground near
     // its target, the wall of the building they hold, a person or a vehicle.
@@ -117,7 +117,7 @@ namespace Siltline
             if (window!=null && Vector2.Dot(window.Facing(observer.Post),delta)<=0) return false;
             float d=delta.sqrMagnitude, reach=Radius*share;
             if (d>reach*reach*(into==null ? 1 : .38f)) return false;
-            if (!overall && observer.Team.Stats.Travel!=Travel.Air && d>49 &&
+            if (!overall && d>49 &&
                 Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d)) return false;
             if (into!=null && Vector2.Dot(point-into.Center,delta)>0 && into.Floor<=0) return false;
             return map.ClearView(Eye,observer.Team.Stats.Eye+(window!=null ? window.Floor+observer.Lift : 0),
@@ -142,8 +142,8 @@ namespace Siltline
         public bool Pinned => Strain>=.7f;
         public Vector2 Aperture => Inside ? Building.Window(Post) : Position;
         // How far a person picks out someone standing in the open by day; vehicle
-        // optics and an aircraft's height see further.
-        public float Sight => Team.Stats.Travel==Travel.Air ? 120 : Profile.Armored(Team.Role) ? 115 :
+        // optics see further.
+        public float Sight => Profile.Armored(Team.Role) ? 115 :
             Team.Role is Role.Scout or Role.Sniper ? 140 : 105;
         // The longest shot each will take. Hits fall off steeply with distance
         // (see Shoot), so fire beyond close range mostly keeps heads down.
@@ -152,7 +152,7 @@ namespace Siltline
             Role.Line => 80, Role.Scout => 95, Role.Guard => 100,
             Role.Sniper => 130, Role.Specialist => 70,
             Role.Warden or Role.Tank or Role.IFV or Role.AFV => 110,
-            Role.AntiArmor or Role.AirGuard => 75,
+            Role.AntiArmor => 75,
             // Medics and engineers carry rifles to defend themselves close in.
             Role.Medic or Role.Engineer => 40, _ => 0
         }+(Gunner ? 14 : 0);
@@ -188,7 +188,6 @@ namespace Siltline
         public float TargetScore(Person p,float distance)
         {
             if (distance>Range*Range || Range==0) return float.MaxValue;
-            if (p.Team.Stats.Travel==Travel.Air) return Team.Role==Role.AirGuard ? distance*.2f : float.MaxValue;
             if (Profile.Armored(p.Team.Role) && Team.Role==Role.AntiArmor) return distance*.2f;
             if (Profile.Armored(p.Team.Role) && !Profile.Armored(Team.Role) &&
                 (Grenades==0 || distance<64 || distance>576)) return float.MaxValue;
@@ -295,7 +294,7 @@ namespace Siltline
         void React(Battlefield map,int tick)
         {
             // A sighting far off is watched, not ducked from; fire is another matter (Suppress).
-            if (Seen.HasValue && tick-Seen.Value.At<8 && Seen.Value.Shape!=Role.Kite &&
+            if (Seen.HasValue && tick-Seen.Value.At<8 &&
                 (Seen.Value.Position-Position).sqrMagnitude<60*60)
             {
                 danger=Seen.Value.Position;
@@ -386,7 +385,7 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
-        // This coarse index includes windows, vehicles and aircraft, unlike the
+        // This coarse index includes windows and vehicles, unlike the
         // much finer foot-traffic grid. Pad queries for movement within a tick.
         const int Sector=24, Columns=Battlefield.Width/Sector+1, Rows=Battlefield.Height/Sector+1;
         readonly Person[] sectors=new Person[Columns*Rows];
@@ -525,10 +524,7 @@ namespace Siltline
         Vector3 Point(Person p)
         {
             var at=p.Aperture;
-            // Aircraft at the height the field draws them flying: the tiltrotor
-            // at 7.1 m, the quadrotor at 5.4 m.
-            float height=p.Team.Role==Role.Kestrel ? 7.1f : p.Team.Role==Role.Kite ? 5.4f :
-                !p.Team.Stats.Human ? 2.1f : p.Inside && p.Ducked ? .62f : p.Stance==Stance.Prone ? .37f :
+            float height=!p.Team.Stats.Human ? 2.1f : p.Inside && p.Ducked ? .62f : p.Stance==Stance.Prone ? .37f :
                 p.Stance==Stance.Crouch ? 1.02f : 1.38f;
             if (p.Inside) height+=p.Building.Floor+p.Lift;
             else if (Map.CutWeight(at)>1.09f) height+=.42f;
@@ -576,8 +572,7 @@ namespace Siltline
             }
             var role=p.Team.Role;
             var weapon=heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
-                (role==Role.AntiArmor && Profile.Armored(enemy.Team.Role)) ||
-                (role==Role.AirGuard && enemy.Team.Stats.Travel==Travel.Air) ? Weapon.Launcher :
+                role==Role.AntiArmor && Profile.Armored(enemy.Team.Role) ? Weapon.Launcher :
                 guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
             var strike=hit ? (Profile.Armored(enemy.Team.Role) ? Strike.Armor : Strike.Person) : enemy.Inside ? Strike.Wall : Strike.Ground;
             int vehicle=heavy ? (p.Team.Side>0 ? p.Team.Id : p.Key) : -1;
@@ -667,7 +662,7 @@ namespace Siltline
             if (building==null) DamageFreight(at);
             foreach (var p in people)
             {
-                if (p.Team.Isolated || !p.Mobile || p.Team.Stats.Travel==Travel.Air) continue;
+                if (p.Team.Isolated || !p.Mobile) continue;
                 float d=DistanceSquared(at,p.Position);
                 if (d>=64 || (p.Inside ? p.Building : null)!=building) continue;
                 // A grenade through an upstairs window leaves the floor below standing.

@@ -3,13 +3,13 @@ using UnityEngine;
 
 namespace Siltline
 {
-    public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Kite, Kestrel, Hauler, Ambulance, Workshop, AntiArmor, AirGuard, Tank, IFV, AFV, Sniper, Specialist }
-    public enum Works { Trench, ForwardBase, Clinic, Fortify, Barracks, MotorPool, Helipad, Watchtower, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Lookout, FieldSchool, Outpost }
+    public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Hauler, Ambulance, Workshop, AntiArmor, Tank, IFV, AFV, Sniper, Specialist }
+    public enum Works { Trench, ForwardBase, Clinic, Fortify, Barracks, MotorPool, Watchtower, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Lookout, FieldSchool, Outpost }
     public enum Condition { Fit, Injured, Exhausted, Unable, Dead }
     public enum Stance { Stand, Crouch, Prone }
     public enum Duty { Waiting, Moving, SeekingShelter, Resting, Assisting, Working, Returning, Recovering, Carrying, Evacuated, Holding }
     public enum Disposition { Careful, Steady, Resolute, Impulsive, Kind }
-    public enum Intent { Move, Wait, Work, Airlift, Garrison }
+    public enum Intent { Move, Wait, Work, Garrison }
 
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public sealed class Profile
@@ -26,7 +26,7 @@ namespace Siltline
         {
             Role.Tank=>5, Role.Warden or Role.IFV=>3, Role.AFV=>2, _=>1
         };
-        public float Eye => Travel == Travel.Air ? 8 : Human ? 1.59f : 2.24f;
+        public float Eye => Human ? 1.59f : 2.24f;
 
         Profile(string name, string description, Travel travel, int members, int cost, float speed, int crew = 0, int cargo = 0)
         {
@@ -50,13 +50,10 @@ namespace Siltline
             new Profile("Guard", "Steady on long assignments. Carries heavier kit.", Travel.Foot, 5, 90, 2.28f),
             new Profile("Armored carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 140, 7.7f, 2),
             new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105, 3.35f),
-            new Profile("Quadrotor", "An airborne observer. Sends dated reports to command.", Travel.Air, 1, 55, 9.5f),
-            new Profile("Tiltrotor", "Place a rifle squad from reserve at its location.", Travel.Air, 1, 155, 13.2f, 3),
             new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,6.8f,2,360),
             new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,8.4f,3),
             new Profile("Workshop", "Park beside builders for 35% faster construction. Does not stack.", Travel.Wheel,1,115,6.2f,2),
             new Profile("AT team", "Specialists with an advantage against armor.", Travel.Foot,3,115,2.48f),
-            new Profile("MANPADS team", "Air guard specialists. Counters aircraft.", Travel.Foot,3,120,2.56f),
             new Profile("Heavy tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,4.6f,4),
             new Profile("IFV · Badger", "Park to share a small reserve with nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
             new Profile("AFV · Swift", "Mobile relay. Speeds nearby friendly messages.", Travel.Wheel,1,160,8.1f,2),
@@ -127,12 +124,11 @@ namespace Siltline
         // The building that trains each role. A side's main FOB counts as a forward base.
         public static Works Trains(Role role) => role switch
         {
-            Role.Line or Role.Guard or Role.AntiArmor or Role.AirGuard => Works.Barracks,
+            Role.Line or Role.Guard or Role.AntiArmor => Works.Barracks,
             Role.Sniper => Works.Lookout,
             Role.Specialist => Works.FieldSchool,
             Role.Warden or Role.Mole or Role.Hauler or Role.Ambulance or Role.Workshop or
                 Role.Tank or Role.IFV or Role.AFV => Works.MotorPool,
-            Role.Kite or Role.Kestrel => Works.Helipad,
             _ => Works.ForwardBase
         };
 
@@ -147,12 +143,10 @@ namespace Siltline
                 false, 65, 2, 72, 9, 7),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
                 true, Structure.Price, 0, 48, 0, 0),
-            new Blueprint(Works.Barracks, "Barracks", "Barracks", "Trains rifle squads, guards, AT and MANPADS teams. Adds two slots.",
+            new Blueprint(Works.Barracks, "Barracks", "Barracks", "Trains rifle squads, guards and AT teams. Adds two slots.",
                 false, 90, 2, 104, 12, 9, slots: 2),
             new Blueprint(Works.MotorPool, "Motor pool", "MotorPool", "Builds tanks, IFVs, AFVs, carriers, excavators and support vehicles.",
                 false, 110, 2, 120, 14, 10, slots: 1),
-            new Blueprint(Works.Helipad, "Helipad", "Helipad", "Launches quadrotors and the tiltrotor.",
-                false, 100, 2, 96, 16, 16, slots: 1),
             new Blueprint(Works.Watchtower, "Watchtower", "Watchtower", "Four people on top see over hedges and walls.",
                 true, 45, 0, 64, 3, 3),
             new Blueprint(Works.Bunker, "Bunker", "Bunker", "A roofed, dug-in post for five. Very hard to break.",

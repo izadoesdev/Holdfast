@@ -88,9 +88,6 @@ namespace Siltline.Editor
             Delivery();
             AmbulanceArrival();
             Specialists(vale,field);
-            PlayerLift();
-            ResidentLift(false);
-            ResidentLift(true);
             NormalProgression(vale);
             InterruptedExpansion(vale);
             Debug.Log("Commander decision checks passed");
@@ -223,122 +220,6 @@ namespace Siltline.Editor
             Require(!WantsCrew() && !ai.Orders.Exists(d=>d.Group==0),"Repeated specialist purchase or interrupted engineer");
         }
 
-        static Skirmish FlatGame()
-        {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
-            return new Skirmish(flat);
-        }
-
-        static void PlayerLift()
-        {
-            var game=FlatGame();
-            var f=game.Company;
-            var carrier=game.StageCheck(1,Role.Kestrel,new Vector2(110,60));
-            var g=game.Groups[carrier.Id];
-            int count=f.Count;
-            f.Supplies=Skirmish.LiftCost;
-            f.Personnel=Skirmish.LiftStaff-1;
-            Require(game.Airlift(g)!=null && f.Reserved==0 && f.Supplies==Skirmish.LiftCost,"Underfunded airlift accepted");
-            ++f.Personnel;
-            Require(game.Airlift(g)==null && game.Airlift(g)!=null && f.Reserved==1 && f.Count==count &&
-                game.PendingLifts(f)==1 && game.PendingLifts(game.Rival)==0 &&
-                f.Supplies==0 && f.Personnel==0,"Airlift was not a single delayed reservation");
-            game.Stop(g);
-            for (int t=0;t<80;++t) game.Tick();
-            Require(!g.Pending && f.Reserved==0 && game.PendingLifts(f)==0 && f.Count==count && f.Supplies==Skirmish.LiftCost &&
-                f.Personnel==Skirmish.LiftStaff && carrier.DropReady==0 && carrier.TransferUntil==0,
-                "Superseded airlift was not fully refunded or opened its doors");
-            Require(game.Airlift(g)==null,"Cancelled carrier was consumed");
-            int open=0;
-            for (int t=0;t<80;++t)
-            {
-                game.Tick();
-                if (!game.FriendlyMotion(g,0,1).Transferring) continue;
-                Require(f.Count==count+1,"Carrier signalled deployment before delivery");
-                ++open;
-            }
-            Require(open==2*Production.TicksPerSecond && !game.FriendlyMotion(g,0,1).Transferring,
-                $"Relief transfer signalled for {open} ticks");
-            f.Supplies=Skirmish.LiftCost;
-            f.Personnel=Skirmish.LiftStaff;
-            Require(!g.Pending && f.Reserved==0 && f.Count==count+1 && game.Groups[count].Role==Role.Line &&
-                game.Airlift(g)!=null && f.Reserved==0,"Player lift did not deploy exactly once");
-            var lost=game.StageCheck(1,Role.Kestrel,new Vector2(110,62));
-            Require(game.Airlift(game.Groups[lost.Id])==null,"Second carrier could not reserve a team");
-            lost.Leader.Health=Condition.Dead;
-            for (int t=0;t<80;++t) game.Tick();
-            Require(game.PendingLifts(f)==0 && f.Reserved==0 && f.Supplies==Skirmish.LiftCost &&
-                f.Personnel==Skirmish.LiftStaff && game.Groups.Count==lost.Id+1,"Carrier loss leaked a reservation");
-        }
-
-        static void ResidentLift(bool interrupted)
-        {
-            var game=FlatGame();
-            var f=game.Rival;
-            var at=f.Yard+Vector2.left*60;
-            var post=new Site { Side=f.Side,Type=Works.ForwardBase,Name="Test",Position=at,Ammo=120,
-                Run=new SupplyRun(game.Map,at,f.Yard) };
-            f.Sites.Add(post);
-            var carrier=game.StageCheck(-1,Role.Kestrel,at+Vector2.right*12);
-            var g=game.ResidentDesk.Units[carrier.Id];
-            g.Busy=false;
-            f.Supplies=Skirmish.LiftCost;
-            f.Personnel=Skirmish.LiftStaff;
-            int count=f.Count, otherCount=game.Company.Count;
-            Require(game.Airlift(g)!=null && game.Airlift(f,g,post)!=null && f.Reserved==0,
-                "Accepted the wrong desk or an unlinked post");
-            for (int i=0;i<2400 && !post.Run.Linked;++i) post.Run.Tick(game.Map);
-            Require(post.Run.Linked,"Test delivery did not establish a link");
-            post.Capture=.1f;
-            Require(game.Airlift(f,g,post)!=null && f.Reserved==0,"Contested relief site accepted");
-            post.Capture=0;
-            if (!interrupted) ReliefPlan(game,post);
-            Require(game.Airlift(f,g,post)==null && f.Reserved==1 && f.Supplies==0 && f.Personnel==0 &&
-                game.PendingLifts(f)==1 && game.PendingLifts(game.Company)==0 &&
-                f.Count==count && game.Company.Reserved==0,"Resident reservation crossed sides");
-            if (interrupted) post.Run.Lose(0);
-            for (int t=0;t<80;++t) game.Tick();
-            Require(f.Reserved==0 && game.PendingLifts(f)==0 && game.Company.Count==otherCount && game.Company.Personnel==0 &&
-                game.Company.Supplies==100 && game.Company.Reserved==0,"Relief mutated player resources");
-            if (interrupted)
-            {
-                Require(f.Count==count && f.Supplies==Skirmish.LiftCost && f.Personnel==Skirmish.LiftStaff &&
-                    carrier.DropReady==0 && carrier.TransferUntil==0,"Broken link did not cancel resident relief");
-                return;
-            }
-            f.Supplies=Skirmish.LiftCost;
-            f.Personnel=Skirmish.LiftStaff;
-            Require(!g.Pending && f.Count==count+1 && game.Teams(-1)[count].Role==Role.Line &&
-                Vector2.Distance(game.Teams(-1)[count].Position,at)<20 && game.Airlift(f,g,post)!=null,
-                "Resident relief did not deploy once at the supplied post");
-        }
-
-        static void ReliefPlan(Skirmish game,Site post)
-        {
-            const int tick=16*60*20;
-            var own=game.Rival;
-            var desk=new CommandPost();
-            var ai=new Commander(own,game.Map.Layout.relays);
-            var carrier=Register(desk,game.Map,Role.Kestrel,own.Yard,tick);
-            var record=desk.Units[carrier.Id];
-            own.Supplies=300;
-            own.Personnel=30;
-            ai.Think(desk,tick);
-            Require(ai.Orders.Exists(d=>d.Group==record.Id && d.Kind==Directive.Move &&
-                Vector2.Distance(d.Point,post.Position)<16),"No flight to the supplied post");
-            record.Position=post.Position+Vector2.right*12;
-            ai.Think(desk,tick+100,false);
-            Require(!ai.Orders.Exists(d=>d.Kind==Directive.Airlift),"Unscheduled review spent relief funds");
-            ai.Think(desk,tick+100);
-            Require(ai.Orders.Exists(d=>d.Kind==Directive.Airlift && d.Post==post),"Missing scheduled relief");
-            ai.Think(desk,tick+200);
-            Require(!ai.Orders.Exists(d=>d.Kind==Directive.Airlift),"Duplicate pending relief");
-            own.Supplies=Skirmish.LiftCost;
-            own.Personnel=Skirmish.LiftStaff;
-        }
-
         static void Coverage(Vale vale,Battlefield field)
         {
             var home=vale.home;
@@ -346,19 +227,19 @@ namespace Siltline.Editor
             var remote=home+Vector2.right*100;
             own.Sites.Add(new Site { Type=Works.Depot,Position=remote,Side=-1 });
             var desk=new CommandPost();
-            var first=Register(desk,field,Role.AirGuard,home,1);
-            var second=Register(desk,field,Role.AirGuard,home,1);
+            var first=Register(desk,field,Role.AntiArmor,home,1);
+            var second=Register(desk,field,Role.AntiArmor,home,1);
             Register(desk,field,Role.Sniper,home,1);
             Register(desk,field,Role.Specialist,home,1);
             Register(desk,field,Role.Engineer,home,1);
             Register(desk,field,Role.Mole,home,1);
             var ai=new Commander(own,vale.relays);
-            desk.Receive(new Sighting(42,1,"Test",remote+Vector2.up*10,Vector2.left,Role.Kite),1);
+            desk.Receive(new Sighting(42,1,"Test",remote+Vector2.up*10,Vector2.left,Role.Warden),1);
             ai.Think(desk,1,false);
             Require(ai.Attacks==0 && ai.Orders.Exists(d=>d.Group==first.Id && Vector2.Distance(remote,d.Point)<18) &&
                 ai.Orders.Exists(d=>d.Group==second.Id && Vector2.Distance(home,d.Point)<18) &&
                 !ai.Orders.Exists(d=>d.Group>=4),"Coverage duplicated or commandeered standby builders");
-            desk.Receive(new Sighting(42,301,"Test",home,Vector2.left,Role.Kite),301);
+            desk.Receive(new Sighting(42,301,"Test",home,Vector2.left,Role.Warden),301);
             ai.Think(desk,301,false);
             Require(ai.Orders.Count==0,"One changed report interrupted a recent posting");
             ai.Think(desk,601,false);

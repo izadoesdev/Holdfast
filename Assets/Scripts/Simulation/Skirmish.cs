@@ -311,7 +311,7 @@ namespace Siltline
             for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
             {
                 var team=p.Team;
-                if (team==s || team.Side!=s.Side || team.Wiped || !p.Mobile || team.Stats.Travel==Travel.Air) continue;
+                if (team==s || team.Side!=s.Side || team.Wiped || !p.Mobile) continue;
                 float gap=DistanceSquared(at,p.Position);
                 if (gap>=32*32 || DistanceSquared(at,team.Position)>50*50) continue;
                 if (p.UnderFire(Ticks) || p.HasNews(Ticks) || p.Target!=null) return MarchGround.Cover;
@@ -365,7 +365,6 @@ namespace Siltline
         {
             s.Wiped=true;
             --Of(s.Side).Count;
-            if (s.Role==Role.Kestrel) ReleaseLift(s);
             Leave(s);
             s.Queue.Clear();
             s.Response=s.Stats.Human ? "No survivors" : "Destroyed";
@@ -456,10 +455,6 @@ namespace Siltline
                         break;
                     case Directive.ExpandFleet:
                         planner.PurchaseResult(Role.Hauler,OrderUnit(force,Role.Hauler,true),Ticks);
-                        break;
-                    case Directive.Airlift:
-                        if (Airlift(force,desk.Units[d.Group],d.Post)!=null)
-                            planner.ReliefResult(d.Post,-1,Ticks);
                         break;
                     default:
                         teams[d.Group].Standby = false;
@@ -629,8 +624,6 @@ namespace Siltline
             // Captures and timed objectives settle on the same one-second boundary.
             if (Ticks%20==0) Result = Rules.Resolve(Ticks,Company,Rival);
             Crews();
-            if (Winner!=0 && lifts.Count>0)
-                foreach (var carrier in new List<Section>(lifts.Keys)) ReleaseLift(carrier);
             t = Timings.Lap(Timings.Part.Bastions,t);
             if (!review && Winner==0 && ReportsReady()) Command(false);
             if (companyAI!=null && !periodic && Winner==0 && Headquarters.ReviewPending)

@@ -103,16 +103,15 @@ namespace Siltline.Editor
             }
             var line=Profile.Roster[(int)Role.Line];
             Require(line.Members==6 && line.Cost==60 && Skirmish.Duration(Role.Line)==12,"Incorrect rifle squad");
+            CheckInfantry(Role.AntiArmor,Works.Barracks,3);
             CheckInfantry(Role.Sniper,Works.Lookout,2);
             CheckInfantry(Role.Specialist,Works.FieldSchool,4);
             CheckQueue();
             CheckActivity();
-            Require(Blueprint.Trains(Role.AntiArmor)==Works.Barracks && Blueprint.Trains(Role.AirGuard)==Works.Barracks,
-                "Specialists must train at barracks");
             for (int i=0;i<roles.Length;i++)
             {
                 var role=roles[i];
-                Require((int)role==14+i && Profile.Roster[(int)role].Travel==Travel.Wheel,"Invalid roster entry: "+role);
+                Require((int)role==11+i && Profile.Roster[(int)role].Travel==Travel.Wheel,"Invalid roster entry: "+role);
                 Require(Blueprint.Trains(role)==Works.MotorPool && game.Enqueue(role)!=null,"Missing motor pool gate: "+role);
                 foreach (var plan in Blueprint.Catalog) Require(!plan.CanBuild(role),"Unexpected builder: "+role);
             }

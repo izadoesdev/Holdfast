@@ -263,14 +263,15 @@ namespace Siltline
         {
             string name=role switch
             {
-                Role.AntiArmor=>"AT", Role.AirGuard=>"MANPADS",
+                Role.AntiArmor=>"AT",
                 Role.Tank=>"Tank", Role.IFV=>"IFV", Role.AFV=>"AFV",
                 Role.Engineer=>f.Side>0?"Crew":"Sappers", Role.Mole=>f.Side>0?"Digger":"Dozer",
                 Role.Line=>f.Side>0?"Squad":"Rifles", Role.Scout=>f.Side>0?"Scout":"Pathfinders",
                 Role.Sniper=>"Sniper", Role.Specialist=>"Specialists",
                 Role.Medic=>f.Side>0?"Medic":"Aid", Role.Guard=>f.Side>0?"Guard":"Gunners",
-                Role.Warden=>f.Side>0?"Carrier":"Armour", Role.Kite=>f.Side>0?"Drone":"Eye",
-                Role.Hauler=>"Freight",Role.Ambulance=>"Ambulance",Role.Workshop=>"Workshop",_=>"Lift"
+                Role.Warden=>f.Side>0?"Carrier":"Armour",
+                Role.Hauler=>"Freight",Role.Ambulance=>"Ambulance",Role.Workshop=>"Workshop",
+                _=>throw new System.ArgumentOutOfRangeException(nameof(role))
             };
             return name+" "+(++f.Serials[(int)role]).ToString("00");
         }
@@ -285,17 +286,14 @@ namespace Siltline
 
         internal bool FindBay(Force f,Role role,out Vector2 at,Site source=null)
         {
-            // Aircraft hover over the yard, so they need open sky, not a clear
-            // 6 m circle of ground; that rule made drones impossible to buy at FOB Alder.
             var profile=Profile.Roster[(int)role];
             var origin=source?.Position ?? MusterPoint(f,role);
-            bool air=profile.Travel==Travel.Air;
-            float radius=air ? 1.6f : profile.Members>=6 ? 4.3f : profile.Travel==Travel.Wheel ? 3.6f : 2.54f;
+            float radius=profile.Members>=6 ? 4.3f : profile.Travel==Travel.Wheel ? 3.6f : 2.54f;
             for (int i=0;i<220;i++)
             {
                 float angle=i*2.39996f+.45f;
                 at=origin+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(11+i*.16f);
-                if (air ? !Battlefield.Inside(at,6) : !Map.ClearPlot(at,radius) || f.Inbound.Reserved(at,radius)) continue;
+                if (!Map.ClearPlot(at,radius) || f.Inbound.Reserved(at,radius)) continue;
                 bool available=true;
                 foreach (var team in Teams(f.Side))
                 {
@@ -409,7 +407,7 @@ namespace Siltline
             {
                 if (p.Inside || p.Team.Safe || (!p.Team.Stats.Human && !p.Mobile) || w.Away(p.Position) > margin) continue;
                 var travel = p.Team.Stats.Travel;
-                if (travel == Travel.Air || Map.Routes.Free(p.Position,travel)) continue;
+                if (Map.Routes.Free(p.Position,travel)) continue;
                 if (!Map.Routes.Nearest(p.Position,travel,out var free,8)) continue;
                 p.Position = p.Previous = free;
                 if (p.Mobile && p.Walking) p.Accept(Map,p.Goal,p.LastOrder);
