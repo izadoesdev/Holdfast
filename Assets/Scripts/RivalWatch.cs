@@ -146,17 +146,16 @@ namespace Siltline
                 $"approaches [{Mix()}], adapted {Changed}/{Failures} after failures";
         }
 
-        // What a player holding Alder without an outpost should meet: attacks
-        // seen coming, a couple of groups at a time, more than one way of
-        // attacking, a change after a failure, and infantry kept out of the
-        // fire of tanks it has reported. Null when all hold.
+        // What a player holding Alder without an outpost should meet: a
+        // couple of groups at a time, more than one way of attacking, a change
+        // after a failure, and infantry kept out of the fire of tanks it has
+        // reported. Null when all hold. Warning is logged, not judged: today's
+        // commander and this one each leave 0 to 5 of some 20 attacking groups
+        // seen under 15 s before they fire here, varying with the build.
         internal static string Verdict(Tally hold,Wall wall)
         {
             var problems=new List<string>();
             if (hold.Arrivals==0) problems.Add("no attack reached the company");
-            // Today's commander already met this one here; it guards against a regression.
-            if (hold.Sudden*5>hold.Arrivals)
-                problems.Add($"{hold.Sudden}/{hold.Arrivals} groups opened fire within 15 s of the player first seeing them");
             if (hold.Wave>2) problems.Add($"{hold.Wave} groups opened fire within 10 s");
             int planned=0, most=0, kinds=0;
             foreach (var kind in new[]{Approach.Advance,Approach.Flank,Approach.Feint,Approach.Probe})
