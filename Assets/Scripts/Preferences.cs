@@ -129,6 +129,8 @@ namespace Siltline
             Particles=new("ParticleDetail","Particle quality","Adjust the amount of smoke, dust and debris.",12,
                 new[]{4,8,12,16},new[]{"Low","Medium","High","Ultra"}),
 
+            Lighting=new("FieldLighting","Lighting","Change sunlight and sky fill. Color grading follows when post-processing is on.",0,
+                new[]{0,1,2},new[]{"Afternoon","Overcast","Golden hour"}),
             Post=Toggle("VideoPost","Post-processing","Controls bloom and color adjustments together."),
             Bloom=new("VideoBloom","Bloom","Glow around bright areas. Requires post-processing.",85,
                 new[]{0,85,200,400},new[]{"Off","Subtle","Medium","Strong"}),
@@ -212,7 +214,7 @@ namespace Siltline
             {
                 ("Video",new[]{Window,Size,Refresh,Frames,Scale,Stats}),
                 ("Graphics",Graphics),
-                ("Effects",new[]{Post,Bloom,Exposure,Contrast,Motion,HudScale}),
+                ("Effects",new[]{Lighting,Post,Bloom,Exposure,Contrast,Motion,HudScale}),
                 ("Audio",new[]{Mute,Volume,Combat,Effects,Selection,Orders,Errors,Results}),
                 ("Camera",new[]{Pan,Zoom,Turn,Boost,Invert,Anchor}),
                 ("Interface",new[]{Tips,Hints,Roster,Radio,Notices,Clock}),

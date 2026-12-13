@@ -8,21 +8,16 @@ namespace Siltline
     // Terrain vertices and vegetation are rebuilt only where a new cut changed the ground.
     public sealed class Landscape
     {
-        // The afternoon sun and sky light for the whole field.
+        // Keep the sun direction fixed across looks: the cloud projection
+        // and its wind vector are established once when the map loads.
         public static void Daylight(Light sun)
         {
             sun.type = LightType.Directional;
-            sun.transform.rotation = Quaternion.Euler(41, 116, 0);
+            sun.transform.rotation = Quaternion.Euler(36, 116, 0);
             sun.useColorTemperature = false;
-            sun.color = new Color(1,.936f,.832f);
-            sun.intensity = 2.85f;
             sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = .88f;
             RenderSettings.sun = sun;
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(.648f,.756f,.9f);
-            RenderSettings.ambientEquatorColor = new Color(.557f,.604f,.668f);
-            RenderSettings.ambientGroundColor = new Color(.486f,.465f,.412f);
             RenderSettings.reflectionIntensity = .21f;
         }
 

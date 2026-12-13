@@ -2094,6 +2094,30 @@ namespace Siltline
             for (int i=0;i<60;i++) yield return null;
             Save(lens,target,"ZoomField");
 
+            // Compare lighting at the same camera pose and restore the
+            // afternoon before collecting label and wheel measurements.
+            var prefs=field.Prefs;
+            int page=prefs.Page;
+            field.Act(Action.SettingsPage,Array.FindIndex(prefs.Pages,p=>p.rows.Contains(prefs.Lighting)));
+            int lightingRow=Array.IndexOf(prefs.Rows,prefs.Lighting);
+            var sun=RenderSettings.sun;
+            float strength=sun.shadowStrength;
+            Color sunlight=sun.color;
+            foreach (int choice in new[]{1,2,0})
+            {
+                field.Act(Action.SetPreference,lightingRow*10+choice);
+                yield return null;
+                Require(choice switch
+                {
+                    1 when sun.shadowStrength>=strength || sun.color.b<=sun.color.r => "Overcast light not applied",
+                    2 when sun.color.b>=sunlight.b => "Golden light not applied",
+                    0 when sun.color!=sunlight || sun.shadowStrength!=strength => "Lighting failed to reset",
+                    _ => null
+                });
+                if (choice!=0) Save(lens,target,choice==1?"ZoomOvercast":"ZoomGolden");
+            }
+            field.Act(Action.SettingsPage,page);
+
             // Close labels with the camera still: every frame for three seconds.
             var labels=new Steadiness("labels at field zoom");
             for (int f=0;f<180;f++)
