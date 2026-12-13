@@ -117,7 +117,12 @@ Shader "Siltline/Amber ground"
                         float2 slope = (ddx(relief)*dz.yx - ddy(relief)*dx.yx)*float2(1,-1)
                                      * sign(det)/max(abs(det),1e-8);
                         n = normalize(n - float3(slope.x,0,slope.y)*closeWeight*rsqrt(1+dot(slope,slope)*5));
-                        wet = closeWeight*(1-smoothstep(.02,.51,i.world.y))*soil;
+                        // Capillary fringe at the river plane. Grit breaks up
+                        // the waterline; raised stones dry before the silt.
+                        half exposed=lerp(soil,1,stones);
+                        float height=i.world.y+.19*(loam.g-.25)+stones*.24*(gravel.r-.19);
+                        wet=closeWeight*exposed*(1-smoothstep(.035,.48,height));
+                        albedo*=lerp(half3(1,1,1),half3(.56,.63,.71),wet);
                     }
                 }
                 if (distant>0)
@@ -134,7 +139,10 @@ Shader "Siltline/Amber ground"
                 half3 color = albedo * (indirect + sun.color * diffuse * .59);
                 if (wet>0)
                 {
-                    half3 h = SafeNormalize(sun.direction + GetWorldSpaceNormalizeViewDir(i.world));
+                    half3 eye = GetWorldSpaceNormalizeViewDir(i.world);
+                    half3 h = SafeNormalize(sun.direction + eye);
+                    half grazing=1-saturate(dot(n,eye));
+                    color+=wet*half3(.065,.112,.17)*grazing*grazing;
                     color += wet * sun.color * diffuse * .14h * pow(saturate(dot(n,h)),24);
                 }
                 float outside = max(max(-xy.x,xy.x-_Vale.x),max(-xy.y,xy.y-_Vale.y));
