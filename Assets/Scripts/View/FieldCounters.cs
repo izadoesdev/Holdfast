@@ -14,6 +14,9 @@ namespace Siltline
         // Critically damped: a move between places starts gently and is 97% done in 150 ms.
         // Long moves are capped at a speed the eye can follow (14 px a frame at 60 Hz).
         const float Glide = .055f, GlideSpeed = 840;
+        // After a counter changes place its cluster holds for a moment: units
+        // fanning out or closing up regroup in one step, not one after another.
+        const float Settle = .8f;
 
         struct Track
         {
@@ -30,6 +33,7 @@ namespace Siltline
             public Vector2 Last;       // Target last frame
             public Rect Rect;          // counter drawn this frame
             public int Cluster, Previous, Slot, Hops, Line;
+            public float Hold;         // seconds this counter's cluster stays as it is after a change
             public bool Known, Shown;
         }
 
@@ -226,10 +230,16 @@ namespace Siltline
             // Wheel notches can merge several rows on consecutive frames.
             // Keep previous clusters intact through a continuous zoom-out,
             // including members joined by layout overlap rather than anchors.
+            bool zoomingIn=span<lastSpan-.04f;
             if (span>lastSpan+.04f) clusterGrace=.42f;
-            else if (span<lastSpan-.04f) clusterGrace=0;
+            else if (zoomingIn) clusterGrace=0;
             else clusterGrace=Mathf.Max(0,clusterGrace-frameDt);
             lastSpan=span;
+            for (int k = 0; k < shownCount; ++k)
+            {
+                ref var t = ref tracks[shown[k]];
+                t.Hold = zoomingIn ? 0 : Mathf.Max(0,t.Hold-frameDt);
+            }
             // At map scale the clickable plates are wider than their artwork.
             // Reserve the pick halo as a group approaches, so a convoy joins
             // together instead of reshuffling the grid one vehicle at a time.
@@ -242,8 +252,14 @@ namespace Siltline
                 ref var q = ref tracks[shown[b]];
                 bool together=p.Previous>=0 && p.Previous==q.Previous;
                 if (together && clusterGrace>0) { Join(shown[a],shown[b]); continue; }
-                float pad = (together ? 14 : 3)+halo;
-                if (Mathf.Abs(p.Anchor.x-q.Anchor.x) < CounterWidth+pad && Mathf.Abs(p.Anchor.y-q.Anchor.y) < CounterHeight+pad)
+                // A cluster that has just changed keeps its members while they
+                // stay within reach, and takes in a newcomer only once their
+                // plates would really overlap.
+                bool settling=clusterGrace<=0 && (p.Hold>0 || q.Hold>0);
+                float dx=Mathf.Abs(p.Anchor.x-q.Anchor.x), dy=Mathf.Abs(p.Anchor.y-q.Anchor.y);
+                if (together && settling && dx<CounterWidth*3 && dy<CounterHeight*3) { Join(shown[a],shown[b]); continue; }
+                float pad = (together ? 14 : 3)+(settling ? 0 : halo);
+                if (dx < CounterWidth+pad && dy < CounterHeight+pad)
                     Join(shown[a],shown[b]);
             }
             // A grown cluster can cover a neighbour: merge and lay out again.
@@ -269,7 +285,8 @@ namespace Siltline
                     var s = tracks[j].Target+tracks[j].Anchor;
                     // When a grid grows, check the pick area at both edges
                     // before committing to a layout that will immediately move.
-                    float margin=halo+(tracks[i].Previous>=0 && tracks[i].Previous==tracks[j].Previous ? 10 : 0);
+                    bool settling=clusterGrace<=0 && (tracks[i].Hold>0 || tracks[j].Hold>0);
+                    float margin=(settling ? 0 : halo)+(tracks[i].Previous>=0 && tracks[i].Previous==tracks[j].Previous ? 10 : 0);
                     if (clusterGrace>0 && (sums[Root(i)].Size>1 || sums[Root(j)].Size>1)) margin+=CounterPad;
                     if (Mathf.Abs(r.x-s.x) < CounterWidth+3+margin && Mathf.Abs(r.y-s.y) < CounterHeight+5+margin)
                         merged |= Join(i,j);
@@ -282,7 +299,11 @@ namespace Siltline
                 bool fresh = t.Rect.width == 0;
                 // A hop: the counter changed its place in the layout (joined,
                 // left or was reordered in a cluster) since the last frame.
-                if (!fresh && frameDt > 0 && t.Slot != lastSlot[shown[k]]) ++t.Hops;
+                if (!fresh && frameDt > 0 && t.Slot != lastSlot[shown[k]])
+                {
+                    ++t.Hops;
+                    t.Hold = Settle;
+                }
                 if (fresh) { t.Offset = t.Target; t.Velocity = Vector2.zero; }
                 else
                 {
