@@ -47,7 +47,7 @@ namespace Siltline
         readonly Plane[] planes = new Plane[6];
         readonly Grid natural = new Grid(Size);
         readonly Grid disturbed = new Grid(Edges);
-        readonly Mesh cut;
+        readonly Trenchworks trenches;
         readonly Mesh cables;
         readonly Material cablePaint;
         readonly Material water;
@@ -120,7 +120,7 @@ namespace Siltline
             water.mainTexture=turf.GetTexture("_Grit");
             channel=RiverMesh();
             MeshObject(channel,water,"Alder River",root).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
-            cut = Shape("Cut").sharedMesh;
+            trenches = new Trenchworks(map,root);
 
             for (int z = -4; z < 12; ++z)
             for (int x = -3; x < 13; ++x)
@@ -195,6 +195,7 @@ namespace Siltline
             foreach (var groups in plants.Values)
                 foreach (var batch in groups) batch.Matrices = batch.Poses.ToArray();
             while (renderedCuts < field.Cuts.Count) FitCut(renderedCuts++);
+            trenches.Update();
         }
 
         static Vector2Int Chunk(Vector2 p) => Vector2Int.FloorToInt(p/Size);
@@ -293,10 +294,7 @@ namespace Siltline
         void FitCut(int i)
         {
             (Vector2 a, Vector2 b) = field.Cuts[i];
-            Vector3 start = a.World(field.Natural(a)), end = b.World(field.Natural(b));
-            Transform t = MeshObject(cut, paint, "Revetment", parent);
-            t.SetPositionAndRotation((start+end)*.5f, Quaternion.LookRotation(end-start));
-            t.localScale = new Vector3(1, 1, (end-start).magnitude);
+            trenches.Add(a,b);
         }
 
         public void Render(Camera camera)
@@ -311,6 +309,7 @@ namespace Siltline
                     dirty.Add(new Vector2Int(x,z));
                 FitCut(renderedCuts++);
             }
+            trenches.Update();
             foreach (var key in dirty)
             {
                 Fill(key, tiles[key], false);
@@ -361,6 +360,7 @@ namespace Siltline
 
         public void Dispose()
         {
+            trenches.Dispose();
             Object.Destroy(cablePaint);
             Object.Destroy(cables);
             Object.Destroy(water);
