@@ -81,7 +81,7 @@ CUTS = [
     (114, ("FleetMole", 59, "Mole   /   Earthworks")),
     (202, ("FleetTank", 0, "Heavy tank"), ("FleetWarden", 0, "Warden"),
           ("FleetIFV", 0, "Badger   /   IFV"), ("FleetAFV", 0, "Swift   /   AFV")),
-    (244, ("FleetTank", 135, "Heavy tank   /   Recoil and damage")),
+    (141, ("FleetTank", 56, "Heavy tank   /   Recoil and damage")),
     (120, ("Enemy", 0, "")),
 ]
 

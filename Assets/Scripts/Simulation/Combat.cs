@@ -132,6 +132,7 @@ namespace Siltline
         // Cosmetic directions sampled on a direct observation or a gesture.
         // Neither the renderer nor a missed observation follows a live actor.
         internal const int ContactInterval=12;
+        internal const int FireGestureTicks=12;
         internal Vector2 LookFacing, ShotFacing;
         internal int LookUntil;
         // When the camera next looks for this person while they are out of sight.
@@ -544,7 +545,7 @@ namespace Siltline
             // Each burst at a distant target is aimed, so it comes more slowly.
             int pause=(int)(((guard ? 50 : 33)+(int)(Roll()*22))*(1+Mathf.Max(0,distance-30)/50));
             p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : 3) : tank ? 120+(int)(Roll()*40) : pause);
-            p.FireUntil=Ticks+12;
+            p.FireUntil=Ticks+Person.FireGestureTicks;
             float chance=tank ? .42f : heavy ? .22f : scout ? .28f : guard ? .055f : .116f;
             // Half the hits at `half` metres and a fifth at twice that: beyond close
             // range fire mostly pins people down rather than hitting them.

@@ -258,7 +258,7 @@ namespace Siltline
             float recoil=0;
             if (pose.Firing && !pose.Dead && Profile.Armored(role))
             {
-                float since=(game.Ticks+tickFraction-(pose.ActionUntil-12))*Skirmish.Step;
+                float since=(game.Ticks+tickFraction-(pose.ActionUntil-Person.FireGestureTicks))*Skirmish.Step;
                 if (since>=0 && since<.9f)
                     recoil=role==Role.Tank ? 3*Mathf.Exp(-since*5)*Mathf.Cos(since*11)*Mathf.Clamp01(since*25)
                         : .6f*Mathf.Exp(-since*7)*Mathf.Cos(since*15)*Mathf.Clamp01(since*25);
@@ -343,7 +343,7 @@ namespace Siltline
             float stroke=0;
             if (pose.Firing)
             {
-                int tick=pose.ActionUntil-12;
+                int tick=pose.ActionUntil-Person.FireGestureTicks;
                 float elapsed=(game.Ticks-tick+tickFraction)*Skirmish.Step;
                 if (tick!=v.LaunchTick)
                 {
