@@ -398,38 +398,6 @@ def motor_pool():
     return m
 
 
-def helipad():
-    m,f = site("Helipad",16,16,"steel")
-    m.block((0,.031,0),(16,.062,16),"gravel",.544)
-    for j in range(6):
-        for i in range(6):
-            x,z = (i-2.5)*2.281,(j-2.5)*2.281
-            m.block((x,.091,z),(2.274,.102,2.274),"crete",top="pad")
-            if j>=4:
-                f.block((x,.096,z),(2.249,.132,2.249),"steel",top="pad")
-        f.block((j*2.282-5.705,.103,-2.312),(.124,.159,9.061),"steel")
-        f.block((0,.109,-6.771+j*1.601),(13.671,.131,.115),"alloy")
-    for i in range(64):
-        angle = i*pi/32
-        m.block((5.733*sin(angle),.151,5.733*cos(angle)),(.571,.017,.287),
-                "team" if i%16 in (0,1,15) else "white",rot=rotation(0,i*5.625))
-    for s in SIDES:
-        m.block((s*1.724,.155,0),(.971,.024,6.144),"white")
-        for j in range(7):
-            a = (j-3)*2.199
-            for x,z in ((s*6.974,a),(a,s*6.974)):
-                m.pipe((x,.06,z),(x,.241,z),.146,"trim",.105,"lamp",8)
-                m.pipe((x,.241,z),(x,.323,z),.096,"amber",.071,"lamp",8)
-    m.block((0,.155,0),(2.521,.024,.943),"white")
-    # Keep the touchdown area clear, using one clipped corner of the apron.
-    container(m,-6.512,6.417,2.281,2.511,2.348,True)
-    m.pipe((6.613,.01,6.677),(6.613,4.941,6.677),.062,"alloy",.037)
-    for j in range(5):
-        m.pipe((6.613-j*.453,4.914-.107*j,6.677),(6.613-(j+1)*.453,4.807-.107*j,6.677),
-               .334-j*.041,"red" if j%2==0 else "white",.293-j*.041,n=12)
-    return m
-
-
 def clinic():
     m,f = site("Clinic",9,7)
     m.block((0,.024,0),(9,.048,7),"gravel",.434)
@@ -775,7 +743,7 @@ def conversion_mark(name):
 
 
 def models():
-    for build in (base, barracks, motor_pool, helipad, clinic, depot, relay, watchtower,
+    for build in (base, barracks, motor_pool, clinic, depot, relay, watchtower,
                   bunker, nest, sandbags, wire, tank_traps, trench, supply_yard, works,bunkhouse):
         yield build()
     for name in ("Clinic","Bunkhouse","Depot","Relay"):

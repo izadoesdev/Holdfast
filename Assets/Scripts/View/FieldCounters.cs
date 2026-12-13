@@ -50,8 +50,6 @@ namespace Siltline
         readonly bool[] enemyInSight = new bool[256];
         readonly Rect[] lines = new Rect[16];
 
-        static float Lift(Group g) => g.Stats.Travel == Travel.Air ? .45f : 1.05f;
-
         // Share the friendly display positions across the field and both maps.
         // Keep detached people even when the unit centre is outside the view.
         readonly System.Collections.Generic.List<(Group group,int index,Vector3 point,bool picked,bool apart)> memberMarks=new(64);
@@ -116,7 +114,7 @@ namespace Siltline
                 count += weight;
             }
             if (count == 0) return play.View.Anchor(g);
-            return sum/count+Vector3.up*Lift(g);
+            return sum/count+Vector3.up*1.05f;
         }
 
         // Screen point in HUD units, false behind the lens.
@@ -493,8 +491,7 @@ namespace Siltline
             for (int i = 0; i < n; ++i)
             {
                 var c = play.Picture[contactKeys[i]];
-                float lift = Profile.Roster[(int)c.Shape].Travel == Travel.Air ? 7.4f : 1.2f;
-                if (!Place(c.Position.World(Game.Map.Elevation(c.Position)+lift),out var q)) continue;
+                if (!Place(c.Position.World(Game.Map.Elevation(c.Position)+1.2f),out var q)) continue;
                 if (q.x < -20 || q.x > w+20 || q.y < -20 || q.y > h+20) continue;
                 int age = Game.Ticks-c.At;
                 bool seen = play.View.InSight.Contains(c.Key);
@@ -531,7 +528,7 @@ namespace Siltline
                     Stroke(p+ringOffsets[s],p+end,2.4f,accent);
                 }
                 if (hot) Dot(p,19,raised);
-                Icon((int)c.Shape,p.x-7,p.y-7,14,accent);
+                Icon(Insignia(c.Shape),p.x-7,p.y-7,14,accent);
                 if (enemyCount[m] > 1)
                 {
                     var badge = new Vector2(p.x+11,p.y-10);

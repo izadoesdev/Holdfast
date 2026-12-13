@@ -23,17 +23,17 @@ namespace Siltline
         static readonly (string name,float width,string help,Choice[] cards)[] tabs =
         {
             ("BASE",42,"Buildings   Z",new Choice[] {
-                new(Works.ForwardBase),new(Works.Barracks),new(Works.MotorPool),new(Works.Helipad),new(Works.Clinic),
+                new(Works.ForwardBase),new(Works.Barracks),new(Works.MotorPool),new(Works.Clinic),
                 new(Works.Depot),new(Works.Relay),new(Works.Bunkhouse),new(Works.Lookout),new(Works.FieldSchool) }),
             ("DEFENCE",62,"Defences   Z twice",new Choice[] {
                 new(Works.Trench),new(Works.Sandbags),new(Works.Wire),new(Works.TankTraps),new(Works.MGNest),new(Works.Watchtower),new(Works.Bunker),new(Works.Outpost) }),
             ("INF",34,"Infantry squads and specialist teams   R",new Choice[] {
                 new(Role.Line),new(Role.Scout),new(Role.Medic),new(Role.Engineer),new(Role.Guard),
-                new(Role.AntiArmor),new(Role.AirGuard),new(Role.Sniper),new(Role.Specialist) }),
+                new(Role.AntiArmor),new(Role.Sniper),new(Role.Specialist) }),
             ("GROUND",61,"Ground vehicles   R twice",new Choice[] {
                 new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole) }),
-            ("AIR/LOG",61,"Aircraft, support vehicles and convoy trucks   R three times",new Choice[] {
-                new(Role.Kite),new(Role.Kestrel),new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet) })
+            ("SUPPORT",61,"Support vehicles and convoy trucks   R three times",new Choice[] {
+                new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet) })
         };
         Choice[] Cards => tabs[Tab].cards;
         static readonly string[] teamNames = { "ALPHA", "BRAVO" };
@@ -54,26 +54,25 @@ namespace Siltline
             play.Act(choice.Command,choice.Id);
         }
 
-        // Print sheet slots (Art/hud.py).
-        static (int picture,int icon) Art(Role role) => role switch
+        // Art/hud.py packs unit portraits by Role, then busts in the same
+        // infantry order as the individual faces. Icons have their own slots.
+        static int Insignia(Role role) => role switch
         {
-            Role.Hauler=>(17,9), Role.Ambulance=>(31,45), Role.Workshop=>(32,46),
-            Role.Sniper=>(41,50), Role.Specialist=>(42,51), Role.AntiArmor=>(33,43), Role.AirGuard=>(34,44),
-            Role.Tank=>(38,47), Role.IFV=>(39,48), Role.AFV=>(40,49), _=>((int)role,(int)role)
+            Role.Hauler=>9, Role.Ambulance=>45, Role.Workshop=>46, Role.AntiArmor=>43,
+            Role.Tank=>47, Role.IFV=>48, Role.AFV=>49, Role.Sniper=>50, Role.Specialist=>51, _=>(int)role
         };
-        static int Insignia(Role role) => Art(role).icon;
-        static int Bust(Role role) => role switch
+        static int InfantryIndex(Role role) => role switch
         {
-            Role.AntiArmor=>35, Role.AirGuard=>36, Role.Sniper=>43, Role.Specialist=>44, _=>9+Art(role).picture
+            Role.AntiArmor=>5, Role.Sniper=>6, Role.Specialist=>7, _=>(int)role
         };
 
         static (int picture,int icon) Art(Works type) => type switch
         {
-            Works.Trench=>(14,41), Works.ForwardBase=>(18,10), Works.Clinic=>(16,2), Works.Barracks=>(19,32),
-            Works.Depot=>(15,11), Works.Relay=>(28,27), Works.Bunkhouse=>(37,30), Works.FieldSchool=>(37,3),
-            Works.MotorPool=>(20,33), Works.Helipad=>(21,34), Works.Watchtower or Works.Lookout=>(22,35),
-            Works.Bunker=>(23,36), Works.MGNest=>(24,37), Works.Sandbags=>(25,38), Works.Wire=>(26,39),
-            Works.TankTraps=>(27,40), _=>(29,3)
+            Works.Trench=>(24,41), Works.ForwardBase=>(25,10), Works.Clinic=>(26,2), Works.Barracks=>(28,32),
+            Works.Depot=>(36,11), Works.Relay=>(37,27), Works.Bunkhouse=>(38,30), Works.FieldSchool=>(38,3),
+            Works.MotorPool=>(29,33), Works.Watchtower or Works.Lookout=>(30,35),
+            Works.Bunker or Works.Outpost=>(31,36), Works.MGNest=>(32,37), Works.Sandbags=>(33,38),
+            Works.Wire=>(34,39), Works.TankTraps=>(35,40), _=>(27,3)
         };
         public static int Glyph(Works type) => Art(type).icon;
 
@@ -210,7 +209,7 @@ namespace Siltline
             Stock(new Rect(x+102,62,82,48),12,"PEOPLE",Number(Game.Personnel),ice,
                 Phrase("Each truck brings {0} people.",DeliverySchedule.Recruits));
             var clock = new Rect(x+188,62,Side-200,48);
-            Hitbox(clock,Action.LocateBase,Phrase("Main FOB / {0}s delivery cycle / Add trucks under AIR/LOG",Game.Inbound.Interval),0);
+            Hitbox(clock,Action.LocateBase,Phrase("Main FOB / {0}s delivery cycle / Add trucks under SUPPORT",Game.Inbound.Interval),0);
             Code(Phrase("FLEET {0}/4",Game.Inbound.Fleet),clock.x+4,clock.y+11,quiet,10);
             Code(Game.Sites[0].Lost?"OFFLINE":Minutes(Game.Inbound.Remaining),clock.x+4,clock.y+31,amber,18);
             float due = 1-Mathf.Clamp01(Game.Inbound.Remaining/(float)(Game.Inbound.Deliveries==0 ? DeliverySchedule.First : Game.Inbound.Interval));
@@ -356,7 +355,7 @@ namespace Siltline
                 first.Left<=0?"BLOCKED":Phrase("{0}s left",first.Seconds);
             string need=error!=null && error.StartsWith("Build",System.StringComparison.Ordinal) ?
                 source==null ? Upper(Blueprint.Of(trains).Name) : "UNIT SLOTS" : null;
-            Card(c,Art(role).picture,fleet?"Convoy truck":unit.Name,complete?"MAX":Number(price),
+            Card(c,(int)role,fleet?"Convoy truck":unit.Name,complete?"MAX":Number(price),
                 complete?0:fleet?3:unit.Personnel,error,over,n>0,index,note,need);
         }
 
@@ -389,11 +388,11 @@ namespace Siltline
             }
             if (active) Border(c,amber,2);
             else if (over) Border(c,Fade(paper,.5f));
-            if (Keys && index<10)
+            if (Keys && index<9)
             {
                 var key = new Rect(c.x+5,c.y+5,17,17);
                 Paint(key,ink);
-                Code(Number((index+1)%10),key.center.x,key.center.y,amber,11,Align.Center);
+                Code(Number(index+1),key.center.x,key.center.y,amber,11,Align.Center);
             }
         }
 
@@ -513,7 +512,7 @@ namespace Siltline
         {
             var frame = new Rect(r.x+8,r.y+8,100,100);
             Paint(frame,slate);
-            Portrait(g.Stats.Human?Bust(g.Role):Art(g.Role).picture,frame.x,frame.y,100);
+            Portrait(g.Stats.Human?16+InfantryIndex(g.Role):(int)g.Role,frame.x,frame.y,100);
             int strength=Profile.Durability(g.Role);
             if (strength==1)
                 Block(frame.x,frame.yMax-3,frame.width,3,g.Wounded>0 || g.Dead>0?accent:unitBlue);
@@ -572,8 +571,7 @@ namespace Siltline
             if (place) Text(g.Place,left+used+8,r.y+45,14,quiet,max:span-used-8);
             if (Game.CanOrder(g)) ToolIcon(new Rect(cx,r.y+8,36,30),19,Action.Halt,"Hold   X");
             ToolIcon(new Rect(cx,r.y+42,36,30),18,Action.Frame,"Focus   F");
-            if (g.Role==Role.Kestrel) ToolIcon(new Rect(cx,r.y+76,36,30),25,Action.Drop,"Airlift   V");
-            else ToolIcon(new Rect(cx,r.y+76,36,30),1,Action.Inspect,"Follow a person   I");
+            ToolIcon(new Rect(cx,r.y+76,36,30),1,Action.Inspect,"Follow a person   I");
             var area = new Rect(left,r.y+58,cx-left-10,r.yMax-r.y-64);
             if (g.Stats.Human) Squad(area,g);
             else
@@ -632,11 +630,7 @@ namespace Siltline
             Paint(frame,slate);
             // Art/bake.py packs the heads in people.LIVERY order. Use the
             // reported identity, just like the name and rank on this card.
-            int row=g.Role switch
-            {
-                Role.AntiArmor=>5, Role.AirGuard=>6, Role.Sniper=>7, Role.Specialist=>8, _=>(int)g.Role
-            };
-            int slot=row*12+FieldView.Individual.Head(p.Key);
+            int slot=InfantryIndex(g.Role)*12+FieldView.Individual.Head(p.Key);
             Paint(frame,Color.white,new Rect(4+slot%16*128,3204+slot/16*128,120,120));
             Block(frame.x,frame.yMax-3,frame.width,3,StatusTint(p));
             Hitbox(frame,Action.Frame,"Back to the unit   F");

@@ -13,8 +13,7 @@ LIVERY = {
     "Line": ("cloth","sleeve","tape"), "Scout": ("leaf","smock","leaf"),
     "Medic": ("dust","linen","patch"), "Engineer": ("canvas","canvas","wood"),
     "Guard": ("pad","sleeve","edge"), "AntiArmor": ("web","smock","wood"),
-    "AirGuard": ("canvas","shell","light"), "Sniper": ("scarf","leaf","dust"),
-    "Specialist": ("radio","trim","tape"),
+    "Sniper": ("scarf","leaf","dust"), "Specialist": ("radio","trim","tape"),
 }
 
 
@@ -276,11 +275,11 @@ def arms(m,side,s,role,kit):
 
 
 def face(h,role,kit):
-    skin = {"Scout":"umber","Medic":"ochre","Engineer":"shade","AirGuard":"umber",
+    skin = {"Scout":"umber","Medic":"ochre","Engineer":"shade",
             "Specialist":"shade","Guard":"ochre"}.get(role,"face")
     mask = role in ("Scout","AntiArmor","Sniper")
     visor = role in ("Guard","Specialist")
-    goggles = role in ("Scout","Engineer","AirGuard","AntiArmor")
+    goggles = role in ("Scout","Engineer","AntiArmor")
     # Only the catalogue portrait follows the old role defaults. Shared
     # expression, complexion and eyewear islands are modelled just once.
     looks = ((skin,"wrap" if mask else "", "visor" if visor else "shades" if goggles else ""),
@@ -356,7 +355,7 @@ def face(h,role,kit):
             tilt=rotation(-5,-s*22)
             if kit.fine:
                 kit.box(h,(s*.046,1.624,-.134),(.099,.047,.026),"carbon",.01,tilt)
-                panel(h,(s*.047,1.625,-.147),.082,.031,"visor" if role=="AirGuard" else "lens",tilt,"metal")
+                panel(h,(s*.047,1.625,-.147),.082,.031,"lens",tilt,"metal")
                 h.bar((s*.089,1.627,-.112),(s*.095,1.633,-.036),.01,.012,"carbon")
             else:
                 h.block((s*.046,1.624,-.134),(.099,.047,.033),"lens",rot=tilt)
@@ -463,7 +462,7 @@ def headgear(m,role,kit):
             x,y,z=h.verts[j]
             height=max(0,min(1,(1.765-y)/.095))
             h.verts[j]=(x,y-height*(.027+.27*z),z)
-    cover = {"Medic":"linen","Engineer":"shell","Guard":"pad","AirGuard":"smock",
+    cover = {"Medic":"linen","Engineer":"shell","Guard":"pad",
              "Specialist":"canvas","AntiArmor":"smock"}.get(role,"lid")
     for styles,color in (((0,2,5,8,9,11),cover),
                          ((1,3,4,6,7,10),"dust" if role=="Medic" else "leaf" if cover!="smock" else "lid")):
@@ -497,15 +496,11 @@ def headgear(m,role,kit):
         for s in (-1,1):
             h.bar((s*.086,1.743,-.073),(s*.086,1.779,.022),.034,.034,"shell",.009)
             h.block((s*.087,1.762,-.033),(.039,.015,.043),"wood",rot=rotation(-23))
-    elif role in ("AirGuard","Specialist"):
+    elif role=="Specialist":
         for s in (-1,1):
             h.pipe((s*.103,1.623,.009),(s*.144,1.623,.009),.054,"carbon",.046,"tape",n=kit.n(8))
             h.pipe((s*.141,1.623,.009),(s*.15,1.623,.009),.029,"steel",.021,"grille",n=kit.n(8))
-            if role=="AirGuard":
-                h.bar((s*.128,1.659,.009),(s*.108,1.733,.049),.018,.03,"carbon")
-                kit.box(h,(s*.112,1.724,.047),(.021,.037,.039),"shell",.006)
-        if role=="Specialist":
-            h.bar((-.086,1.66,-.126),(.086,1.66,-.126),.012,.013,"light")
+        h.bar((-.086,1.66,-.126),(.086,1.66,-.126),.012,.013,"light")
     elif role=="Scout":
         rng = Random(47)
         count=25 if kit.fine else 12
@@ -521,8 +516,8 @@ def headgear(m,role,kit):
 def stowage(chest,role,kit,width,top,z):
     # Stow up or to the sides, never deeper than the pack that supports
     # the supine pose. The large role-specific cases have their own tops.
-    tall=role in ("AirGuard","AntiArmor","Specialist")
-    rack=1.56 if role=="AirGuard" else 1.498 if tall else 1.512 if role=="Sniper" else top
+    tall=role in ("AntiArmor","Specialist")
+    rack=1.498 if tall else 1.512 if role=="Sniper" else top
     center=.22 if tall else z
     with option(chest,"Pack",(0,4) if role in ("Line","Guard") else (4,)):
         length=.516 if role=="Guard" else max(.36,width+.075)
@@ -587,14 +582,11 @@ def stowage(chest,role,kit,width,top,z):
 def carrier(m,role,kit):
     m.joint("Spine",(0,1.037,0))
     chest = m.joint("Chest",(0,1.239,0))
-    if role in ("AntiArmor","AirGuard"):
-        tall=role=="AirGuard"
-        kit.box(chest,(0,1.32,.275),(.36,.58 if tall else .4,.22),"bag",.04)
+    if role=="AntiArmor":
+        kit.box(chest,(0,1.32,.275),(.36,.4,.22),"bag",.04)
         for x in (-.115,.115):
-            kit.box(chest,(x,1.32,.392),(.038,.55 if tall else .39,.012),"web",.004)
+            kit.box(chest,(x,1.32,.392),(.038,.39,.012),"web",.004)
         kit.box(chest,(0,1.42,.405),(.28,.05,.014),"tape",.004)
-        if tall:
-            kit.box(chest,(0,1.33,.405),(.28,.05,.014),"tape",.004)
     garment(m,[(0,.86,.01,.138,.095),(0,.922,.013,.192,.128),
                 (0,.998,0,.176,.112),(0,1.084,0,.158,.111),
                 (0,1.22,0,.183,.129),(0,1.35,0,.208,.135),
@@ -742,18 +734,6 @@ def carrier(m,role,kit):
         if kit.fine:
             for j in range(5):
                 chest.block((0,1.22+j*.043,.391),(.118,.021,.008),"lens")
-    if role=="AirGuard":
-        # Padded side cases fastened to the tall pack. Keep their angled
-        # outline at field zoom, with the company colour confined to tabs.
-        for s in (-1,1):
-            tilt=rotation(0,0,-s*13)
-            kit.box(chest,(s*.204,1.395,.298),(.145,.499,.172),"radio",.04,tilt)
-            kit.box(chest,(s*.258,1.619,.298),(.15,.09,.18),"canvas",.026,tilt)
-            kit.box(chest,(s*.228,1.496,.298),(.151,.042,.179),"web",.01,tilt)
-            kit.box(chest,(s*.253,1.601,.202),(.054,.033,.011),"tape",.004,tilt)
-            if kit.fine:
-                chest.rounded((s*.228,1.505,.394),(.046,.065,.016),"buckle",.006,tilt)
-                chest.bar((s*.16,1.223,.38),(s*.225,1.495,.394),.03,.019,"strap")
     if role=="AntiArmor":
         for s in (-1,1):
             kit.box(chest,(s*.218,1.33,.276),(.151,.447,.247),"metal",.037,rotation(0,0,-s*10))
@@ -772,8 +752,7 @@ FIELD_KIT = {
     "Line":(.654,.047,"radio"), "Scout":(.514,.044,"leaf"),
     "Medic":(.453,.044,"web"), "Engineer":(.562,.051,"shell"),
     "Guard":(.73,.068,"metal"), "AntiArmor":(.706,.087,"radio"),
-    "AirGuard":(.639,.078,"shell"), "Sniper":(.838,.048,"smock"),
-    "Specialist":(.591,.057,"metal")
+    "Sniper":(.838,.048,"smock"), "Specialist":(.591,.057,"metal")
 }
 
 
@@ -781,7 +760,7 @@ def field_prop(p,role,kit):
     """Solid costume props, with broad value breaks readable at field zoom.
     Keep the company colour on the person and the two glove centres fixed."""
     end,r,paint=FIELD_KIT[role]
-    heavy=role in ("AirGuard","AntiArmor","Guard")
+    heavy=role in ("AntiArmor","Guard")
     # Tapered, chamfered profiles along the local forward axis. The last
     # coordinate of a section is its height above the glove.
     def shape(sections,tile):
@@ -837,7 +816,7 @@ def field_prop(p,role,kit):
                 # Short runs of fluting catch the raking light and break up the flats.
                 for i in range(int((tip-.35)/.026)):
                     p.block((s*w*.5,.078,-.34-i*.026),(.004,h*.36,.011),"carbon",rot=rotation(14))
-                if role in ("AirGuard","Specialist"):
+                if role=="Specialist":
                     p.block((s*(w*.5+.002),.063,-.431),(.005,.011,.107),"brass")
     if kit.fine:
         for s in (-1,1):

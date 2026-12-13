@@ -230,31 +230,14 @@ def breach(m, at, radius):
         inset = Vector((x,-.12,z))*(radius*.061)
         part.sweep([[a,b,peak],[a+inset,b+inset,peak+inset]],
                    "steel", ("trim","alloy","rust")[i%3])
-    if m.name != "Kite":
-        part.tube([point(-.78,.12,.38),point(-.89,.61,.29),point(-.71,.74,-.12),
-                   point(-.36,.32,-.33)],radius*.042,"coal",5)
-        part.bar(point(.27,.17,.74),point(.97,.6,.24),radius*.15,radius*.1,"steel")
+    part.tube([point(-.78,.12,.38),point(-.89,.61,.29),point(-.71,.74,-.12),
+               point(-.36,.32,-.33)],radius*.042,"coal",5)
+    part.bar(point(.27,.17,.74),point(.97,.6,.24),radius*.15,radius*.1,"steel")
 
 
 def debris(m, width, depth):
     """Collapsed panels and loose fittings, shown only when the hull comes to rest."""
     part = m.joint("Debris", (0,0,0))
-    if m.name == "Kite":
-        # Little snapped blade tips and pieces of the fairing, not the
-        # full-size sheet metal and hubs scattered around the ground fleet.
-        for i in range(9):
-            a = i*2.4
-            x,z = (width+.053*(i%3))*cos(a),(depth+.045*(i%4))*sin(a)
-            tilt = rotation(2+i%3,i*77,-4)
-            if i%3 == 0:
-                part.block((x,.009,z),(.059,.016,.092),"alloy",.009,tilt,top="trim")
-                part.block((x,.017,z),(.021,.004,.066),"steel",rot=tilt)
-            elif i%3 == 1:
-                part.pipe((x,0,z),(x,.019,z),.022,"trim",cap="hub",n=8)
-            else:
-                part.hull([(0,.119,.019,.005,0,0),(.008,.121,.016,.004,.008,0)],
-                          "coal","trim",rot=tilt,origin=(x,.003,z))
-        return
     size = min(width, 1.7)
     # Keep this as one cheap mesh. It rests on the ground plane independently
     # of the rolled vehicle. The live model and roster portraits never draw it.
@@ -698,142 +681,6 @@ def mole():
     return frame
 
 
-def rotor(m, suffix, center, radius, count):
-    p = m.joint(f"Rotor{suffix}",center)
-    x,y,z = center
-    p.pipe((x,y-radius*.071,z),(x,y+radius*.057,z),radius*.081,"alloy",radius*.059,"armor",12)
-    p.lathe((x,y+radius*.057,z),(x,y+radius*.16,z),[(0,radius*.06),(.5,radius*.045),(1,radius*.006)],"armor",12)
-    for i in range(count):
-        angle = i*360/count
-        def section(t, chord, offset):
-            return [Vector(center)+rotation(6,angle) @ Vector((t*radius,v*radius,(u*chord+offset)*radius))
-                    for u,v in ((-.5,-.005),(.5,-.005),(.5,.005),(-.5,.005))]
-        p.sweep([section(.035,.045,0),section(.1,.07,0),section(.215,.092,0),section(.6,.08,.02),
-                 section(.926,.064,.048),section(1,.044,.072)],"coal",side={(4,k):"cream" for k in range(4)})
-        p.rounded(Vector(center)+rotation(6,angle) @ Vector((.12*radius,0,0)),
-                  (.09*radius,.035*radius,.11*radius),"alloy",.01*radius,rotation(6,angle))
-
-
-def kite():
-    m = FieldModel("Kite")
-    m.hull([(.098,.115,.245,.048,0,.018),(.16,.214,.317,.073,0,0),
-            (.224,.152,.29,.046,0,.002)],"armor","hull")
-    m.block((0,.225,.037),(.136,.019,.139),"team",.025,top="band")
-    m.block((0,.19,-.144),(.135,.046,.041),"visor",.014)
-    g = m.joint("Gimbal",(0,.094,-.111))
-    g.bulb(g.pivot,(.061,.058,.06),"alloy",12,7)
-    g.pipe((0,.094,-.14),(0,.094,-.186),.042,"night",cap="glass",n=16)
-    g.pipe((0,.094,-.185),(0,.094,-.189),.018,"steel",cap="visor",n=10)
-    for i,(s,t) in enumerate(((1,1),(-1,1),(-1,-1),(1,-1))):
-        x,z = .258*s,.249*t
-        m.bar((.06*s,.157,.077*t),(x,.197,z),.044,.042,"coal",.008)
-        m.bar((.064*s,.16,.079*t),(.169*s,.19,.169*t),.048,.047,"hull",.009)
-        for a,b,r,tile in ((.155,.21,.044,"trim"),(.21,.222,.044,"team"),(.222,.25,.039,"steel")):
-            m.pipe((x,a,z),(x,b,z),r,tile,n=14)
-        m.bar((.067*s,.119,.091*t),(.117*s,.007,.116*t),.014,.016,"trim")
-        rotor(m,i,(x,.26,z),.230,3)
-    for s in SIDES:
-        m.pipe((s*.117,.007,-.154),(s*.117,.007,.156),.007,"tire",n=8)
-    d = m.detail
-    for s,t in ((1,1),(-1,1),(-1,-1),(1,-1)):
-        d.lathe((.258*s,.225,.249*t),(.258*s,.262,.249*t),[(0,.03),(1,.026)],"alloy",10)
-        d.rounded((.258*s,.19,.249*t+.05*t),(.02,.012,.02),"red" if s>0 else "lamp",.004)
-    d.pipe((0,.22,.11),(0,.32,.13),.004,"coal",n=4)
-    return m
-
-
-def kestrel():
-    m = FieldModel("Kestrel")
-    # Nose to tail sections, with a continuous chine below the cockpit glazing.
-    rings = []
-    for z,y,w,h in ((-6.91,1.585,.881,.473),(-6.46,1.774,2.095,1.226),(-5.53,1.991,2.657,2.089),
-                    (-4.358,2.252,2.998,2.963),(-3.1,2.239,3.13,3.183),(1.725,2.265,3.06,3.212),
-                    (3.021,2.524,2.633,2.576),(5.576,3.017,1.462,1.328),(6.842,3.232,.726,.675)):
-        rings.append([(u*w,y-v*h,z) for u,v in ((-.297,-.5),(.297,-.5),(.471,-.31),(.5,-.064),
-                      (.477,.252),(.322,.46),(0,.5),(-.322,.46),(-.477,.252),(-.5,-.064),(-.471,-.31))])
-    sides = {(j,i):"glass" for j in (2,3) for i in (1,2,9,10)}
-    sides.update({(0,i):"armor" for i in range(11)})
-    sides.update({(2,0):"glass",(4,0):"panel",(6,0):"team"})
-    m.sweep(rings,"hull","armor",sides)
-    m.smooth.extend(i for i in range(1,len(m.faces)-1) if sides.get(divmod(i-1,11)) != "glass")
-    m.bar((0,3.033,-5.53),(0,3.743,-4.358),.084,.076,"armor")
-    for s in SIDES:
-        m.bar((s*.772,2.967,-5.531),(s*.893,3.751,-4.326),.059,.092,"armor")
-        m.bar((s*.884,3.717,-4.339),(s*1.397,3.202,-4.331),.081,.071,"armor")
-        m.bar((s*1.397,3.202,-4.331),(s*1.492,2.431,-4.331),.081,.071,"armor")
-        m.bar((s*1.208,2.371,-5.524),(s*.795,2.989,-5.51),.058,.061,"armor")
-        m.bar((s*.585,2.904,-5.673),(s*.094,2.772,-5.821),.038,.052,"coal")
-        for z in (-1.944,-.761,.412):
-            m.block((s*1.668,1.403,z),(.081,.115,.324),"alloy",.017)
-        for z in (-.26,.355,1.024):
-            m.block((s*.691,4.131,z),(.235,.069,.286),"hull",.044)
-        m.pipe((s*.831,1.617,-6.506),(s*.831,1.617,-6.602),.092,"trim",cap="lamp",n=10)
-    m.block((0,3.894,-.628),(2.044,.431,3.511),"armor",.39,top="vent")
-    m.block((0,3.281,5.822),(5.728,.185,1.675),"armor",.372,top="hull")
-    for s in SIDES:
-        m.bar((s*1.27,2.36,-5.518),(s*1.493,2.443,-4.324),.084,.083,"armor")
-        # The glazed doors slide aft for the relief team. Keep the dark
-        # interior, jamb and sill on the fuselage, not on the sliding panel.
-        m.block((s*1.536,2.138,-.675),(.126,2.108,3.394),"trim",.036)
-        m.block((s*1.603,2.138,-1.482),(.017,1.88,1.52),"night")
-        for z in (-2.18,-.79):
-            m.pipe((s*1.619,1.29,z),(s*1.619,3,z),.024,"alloy",n=6)
-        m.block((s*1.615,1.204,-1.48),(.036,.072,1.458),"hazard")
-        door = m.joint("Door"+("L" if s<0 else "R"),(s*1.66,2.138,-.675))
-        door.block((s*1.66,2.138,-.675),(.067,1.972,3.262),"panel",.029)
-        for z in (-1.69,-.676,.338):
-            door.block((s*1.704,2.554,z),(.063,.588,.681),"alloy",.03)
-            door.block((s*1.739,2.554,z),(.032,.488,.576),"glass",.015)
-        door.block((s*1.704,1.886,-.675),(.051,.287,3.24),"team")
-        door.block((s*1.707,2.171,-2.1),(.05,.083,.222),"trim",.016)
-        m.block((s*1.457,1.237,.166),(.754,.735,4.791),"armor",.321,top="panel")
-        for z in (-4.316,1.374):
-            x = (.533 if z<0 else 1.541)*s
-            m.bar((x*.81,1.274,z+.14),(x,.341,z),.147,.137,"steel")
-            m.pipe((x-.128,.331,z),(x+.128,.331,z),.331,"tire",n=16)
-            m.pipe((x,.331,z),(x+s*.144,.331,z),.188,"steel",cap="hub",n=14)
-        m.hull([(2.978,.184,1.915,.053,s*2.472,5.592),(5.264,.129,1.213,.044,s*2.875,6.423),
-                (5.518,.111,1.103,.041,s*2.926,6.528)],"hull","team",
-               {(1,i):"team" for i in range(8)})
-        m.block((s*2.889,3.708,-.299),(4.936,.316,2.143),"hull",.414,rotation(0,-s*6),top="panel")
-        m.block((s*3.63,3.875,-.212),(.805,.029,2.094),"team",rot=rotation(0,-s*6))
-        m.block((s*2.993,3.669,.892),(3.799,.174,.421),"armor",.069,rotation(0,-s*6))
-        # The detail and rotor are parented to the same tilting nacelle at bind time.
-        x = s*5.148
-        side = "L" if s<0 else "R"
-        pod = m.joint("Tilt"+side,(x,3.708,-.299))
-        pod.hull([(1.841,.914,1.264,.321,x,.144),(2.414,1.307,1.968,.392,x,.079),
-                (4.653,1.413,2.029,.418,x,.045),(5.097,1.175,1.512,.381,x,-.104)],
-               "armor","alloy", {(1,0):"vent",(1,2):"panel",(1,6):"panel"})
-        pod.block((x,4.412,.043),(1.438,.265,2.037),"team",.439)
-        pod.block((x+s*.703,3.683,.065),(.046,.823,1.132),"panel",.02)
-        pod.block((x+s*.728,3.806,.244),(.021,.332,.585),"vent")
-        pod.block((x+s*.697,2.817,.059),(.049,.075,1.141),"alloy")
-        pod.block((x+s*.723,4.433,.039),(.077,.105,.228),"lamp",.03)
-        pod.pipe((x,1.461,.217),(x,2.003,.217),.463,"alloy",.498,n=16)
-        pod.pipe((x,5.063,-.232),(x,5.489,-.232),.523,"trim",.376,"steel",16)
-        pod.pipe((x,5.421,-.232),(x,5.738,-.232),.204,"steel")
-        rotor(m,side,(x,5.766,-.232),3.84,4)
-        d = m.joint("Tilt"+side+"_Detail",pod.pivot)
-        d.lathe((x,4.2,-1.1),(x,4.2,-1.25),[(0,.5),(1,.55)],"trim",16,smooth=False)
-        d.lathe((x,1.85,.15),(x,1.7,.15),[(0,.38),(1,.33)],"night",16,smooth=False)
-        studs(d,(x+s*.72,2.4,-.8),(x+s*.72,2.4,.9),7,.03,"alloy",(s,0,0))
-        d.rounded((x+s*.74,3.2,.065),(.02,1.4,1.0),"trim",.006)
-    d = m.detail
-    d.pipe((.35,2.2,-6.6),(.42,2.25,-8.1),.05,"steel",.03,n=8)
-    d.pipe((-.4,1.35,-6.7),(-.4,1.35,-7.1),.02,"coal",n=6)
-    for s in SIDES:
-        d.rounded((s*1.58,2.25,-3.0),(.03,1.9,1.3),"trim",.01)
-        d.tube([(s*1.6,1.4,-3.5),(s*1.63,1.4,-2.5)],.02,"steel",5)
-        for z in (-2.2,-.8,.6):
-            d.rounded((s*1.61,1.05,z),(.04,.05,.3),"steel",.015)
-    d.pipe((0,3.33,5.0),(0,4.6,6.2),.015,"coal",.008,n=5)
-    g = m.joint("Gimbal",(0,1.201,-6.303))
-    g.bulb(g.pivot,(.374,.358,.332),"trim",12,6)
-    g.block((0,1.187,-6.587),(.393,.178,.135),"glass",.049)
-    return m
-
-
 def service_van(medical):
     m = FieldModel("Ambulance" if medical else "Workshop")
     wheels(m,(-1.73,1.53),.93,.49,.354)
@@ -1094,8 +941,6 @@ def models():
     for model,w,d,at,r in (
             (warden(),1.46,3.8,             (.31,2.375,1.74), .78),
             (mole(),1.48,2.24,              (.38,2.48,1.25), .68),
-            (kite(),.37,.319,               (0,.227,.017), .079),
-            (kestrel(),2.29,5.94,           (.04,4.094,-.74), 1.01),
             (hauler(),1.25,4.16,            (.29,2.89,-2.56), .66),
             (tank(),1.91,3.65,              (.48,1.785,2.48), .89),
             (ifv(),1.57,3.21,               (.39,2.523,2.13), .74),

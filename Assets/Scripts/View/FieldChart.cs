@@ -734,8 +734,7 @@ namespace Siltline
                     // An enemy in plain view needs no last-seen tag.
                     if (play.View.InSight.Contains(contact.Key)) continue;
                     int age=Game.Ticks-contact.At;
-                    float lift=Profile.Roster[(int)contact.Shape].Travel==Travel.Air?7.4f:2.86f;
-                    if(!Project(contact.Position.World(Game.Map.Elevation(contact.Position)+lift),out var q)) continue;
+                    if(!Project(contact.Position.World(Game.Map.Elevation(contact.Position)+2.86f),out var q)) continue;
                     var tag=Snap(new Rect(q.x-34,q.y-19,68,20));
                     if(!Clear(tag)) continue;
                     reserved.Add(tag);

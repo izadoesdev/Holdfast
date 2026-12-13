@@ -55,15 +55,6 @@ for i in range(32):
     elif i == 6:
         line(2,18,15,18,15,15,4,15,4,18,4,10,9,10,10,14,14,4,18,4,21,12)
         shape(17,11,23,11,22,16,16,16)
-    elif i == 7:
-        line(5,5,19,19, w=2.3)
-        line(5,19,19,5, w=2.3)
-        for x in (5,19):
-            for y in (5,19):
-                dot(x,y,3,1.7)
-    elif i == 8:
-        shape(12,1,14,4,14,9,23,12,23,15,14,13,13,18,17,20,17,22,12,21,
-              7,22,7,20,11,18,10,13,1,15,1,12,10,9,10,4)
     elif i == 9:
         box(2,5,14,15)
         shape(16,9,19,9,22,13,22,16,16,16)
@@ -121,10 +112,6 @@ for i in range(32):
         line(12,6,12,12,16,15)
     elif i == 24:
         shape(12,2,22,21,12,16,2,21)
-    elif i == 25:
-        line(5,11,12,18,19,11)
-        line(12,3,12,17)
-        line(4,20,20,20)
 
 folder = Path(__file__).resolve().parents[1] / "Assets" / "Resources" / "Field"
 sheet.resize((1024, 512), Image.Resampling.LANCZOS).save(folder / "Icons.png")

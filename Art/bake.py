@@ -123,7 +123,8 @@ def muster(scene, group):
     """Render the same head choices as the two skins. Patch just this role
     on a selective bake. Only the combined HUD sheet goes into the player."""
     path = ROOT/"Art"/"Muster.png"
-    sheet = Image.open(path).convert("RGBA") if path.exists() else Image.new("RGBA",(2048,896))
+    rows = (len(people.LIVERY)*len(FACES)+15)//16
+    sheet = Image.open(path).convert("RGBA") if path.exists() else Image.new("RGBA",(2048,rows*128))
     first = list(people.LIVERY).index(group.name)*len(FACES)
     body = next(o for o in group.objects if o.type=="MESH" and not o.hide_render)
     faces = body.data.shape_keys.key_blocks
@@ -213,8 +214,8 @@ def bake():
             m.refresh_paint = chosen is None or "machines" in chosen or "works" in chosen
         group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
         groups.append(group)
-        if m.name in {*people.LIVERY,"Tank","IFV","AFV","Bunkhouse","Ambulance","Workshop","Mole","Warden","Kestrel",
-                      "Kite","Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Helipad","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"} and "--skip-portraits" not in sys.argv:
+        if m.name in {*people.LIVERY,"Tank","IFV","AFV","Bunkhouse","Ambulance","Workshop","Mole","Warden",
+                      "Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"} and "--skip-portraits" not in sys.argv:
             portrait(scene, group)
         group.hide_render = True
         print(triangles(group), flush=True)

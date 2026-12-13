@@ -76,7 +76,6 @@ def extra(index, strokes):
 
 extra(32,[(2,20,12,5,22,20,2,20),(9,20,12,14,15,20),(12,5,12,1,17,2,12,3)])            # barracks tent
 extra(33,[(2,21,2,9,12,3,22,9,22,21),(6,21,6,13,18,13,18,21),(6,17,18,17)])            # motor pool
-extra(34,[(12,2,19,5,22,12,19,19,12,22,5,19,2,12,5,5,12,2),(8,7,8,17),(16,7,16,17),(8,12,16,12)])  # helipad
 extra(35,[(7,22,9,9),(17,22,15,9),(6,9,18,9,18,5,6,5,6,9),(5,5,12,1,19,5),(8,16,16,12)])   # watchtower
 extra(36,[(2,19,5,12,12,8,19,12,22,19,2,19),(8,14,16,14)])                               # bunker
 extra(37,[(3,19,5,13,12,10,19,13,21,19),(12,14,21,5),(12,14,9,20),(12,14,15,20)])         # MG nest
@@ -86,7 +85,6 @@ extra(40,[(5,19,19,5),(5,5,19,19),(12,2,12,22)])                                
 extra(41,[(2,9,22,9),(2,15,22,15),(6,9,6,15),(12,9,12,15),(18,9,18,15)])                 # trench
 extra(42,[(12,2,21,6,20,15,12,22,4,15,3,6,12,2)])                                         # defence
 extra(43,[(3,7,12,2,21,7,21,17,12,22,3,17,3,7),(3,7,21,7),(3,17,21,17),(8,7,8,17),(16,7,16,17)])
-extra(44,[(2,15,12,3,22,15),(6,20,12,13,18,20),(2,8,8,8),(16,8,22,8)])
 extra(45,[(3,4,21,4,21,20,3,20,3,4),(7,12,17,12),(12,7,12,17)])
 extra(46,[(15,3,11,5,10,10,2,18,6,22,14,14,19,13,22,8,17,10,14,7,15,3)])
 extra(47,[(2,13,22,13,19,19,5,19,2,13),(5,13,8,7,15,7,18,13),(15,8,23,6),(8,16,16,16)])
@@ -97,12 +95,13 @@ extra(49,[(2,16,2,9,6,5,14,5,17,10,22,12,22,16,20,16),(10,16,14,16),(11,5,11,10,
 extra(50,[(12,1,19,12,12,23,5,12,12,1),(12,2,12,22),(2,12,5,12),(19,12,22,12)])
 extra(51,[(2,5,22,5),(6,5,6,19),(18,5,18,19),(2,19,22,19),(2,12,22,12),(12,2,12,22)])
 
-# Append only: CommandPanels.Art and Bust use the same slots.
-models = ["Line","Scout","Medic","Engineer","Guard","Warden","Mole","Kite","Kestrel"]
-PORTRAITS = models+["Bust"+key for key in models[:5]]+["Cut","Depot","Clinic","Hauler","Command",
-    "Barracks","MotorPool","Helipad","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Relay","Frame","Stores",
-    "Ambulance","Workshop","AntiArmor","AirGuard","BustAntiArmor","BustAirGuard","Bunkhouse",
-    "Tank","IFV","AFV","Sniper","Specialist","BustSniper","BustSpecialist"]
+# Two rows in Role order, one in people.LIVERY order, then CommandPanels.Art(Works).
+models = ["Line","Scout","Medic","Engineer","Guard","Warden","Mole","Hauler",
+          "Ambulance","Workshop","AntiArmor","Tank","IFV","AFV","Sniper","Specialist"]
+infantry = models[:5]+["AntiArmor","Sniper","Specialist"]
+PORTRAITS = models+["Bust"+key for key in infantry]+[
+    "Cut","Command","Clinic","Frame","Barracks","MotorPool","Watchtower","Bunker",
+    "MGNest","Sandbags","Wire","TankTraps","Depot","Relay","Bunkhouse","Stores"]
 for i,name in enumerate(PORTRAITS):
     source = FIELD/"Portraits"/(name+".png")
     if not source.exists():
@@ -116,7 +115,7 @@ draw.ellipse((1850,650,1978,778),outline="white",width=11)
 for j in range(256):
     draw.line((1700,840+j,2020,840+j),fill=(255,255,255,round(255*(1-j/255)**1.67)))
 
-# 9 roles × 12 individual portraits, 4 px of padding around each face.
+# 8 roles × 12 individual portraits, 4 px of padding around each face.
 sheet.paste(Image.open(ROOT/"Art"/"Muster.png"),(0,3200))
 sheet.save(FIELD/"Print.png")
 if "--sheet-only" not in sys.argv:

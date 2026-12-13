@@ -38,8 +38,11 @@ PALETTE = {
     "roll": ("716346","424a39"), "lamp": ("d4bf8a","d4bf8a"),
     "strap": ("786446","434d38"),
 }
-ROLES = ("Line","Scout","Medic","Engineer","Guard","AntiArmor","AirGuard","Sniper","Specialist")
+ROLES = ("Line","Scout","Medic","Engineer","Guard","AntiArmor","Sniper","Specialist")
 for role in ROLES:
+    # Keep the last two patches at the UVs used by the exported infantry.
+    if role=="Sniper":
+        PALETTE["reserved"] = ("000000","000000")
     PALETTE[role] = PALETTE["patch" if role=="Medic" else "binding"]
 UNIFORM = Atlas("Uniform", PALETTE)
 
@@ -67,9 +70,6 @@ def insignia(key):
     elif key=="AntiArmor":
         line((128,50),(195,128),(128,206),(61,128),(128,50),width=22)
         line((54,128),(202,128))
-    elif key=="AirGuard":
-        line((45,80),(128,135),(211,80),width=23)
-        line((51,135),(128,183),(205,135))
     elif key=="Sniper":
         line((46,128),(128,76),(210,128),(128,180),(46,128))
         draw.ellipse((107,107,149,149),255)
@@ -200,6 +200,8 @@ def paint_uniform():
     for team,suffix in enumerate(("", "_Rival")):
         sheet = Image.new("RGB",size)
         for i,(key,(col,row)) in enumerate(UNIFORM.tiles.items()):
+            if key=="reserved":
+                continue
             pigment,normal = swatch(key,team,743+i)
             sheet.paste(pigment,(col*TILE,row*TILE))
             if not team:
