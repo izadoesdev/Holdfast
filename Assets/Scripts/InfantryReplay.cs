@@ -7,9 +7,58 @@ namespace Siltline
 {
     public sealed partial class PlayerCheck
     {
+        // Exercise replacements on both live LODs, restoring the original
+        // recruit before the first replay frame. Never ask for renderer.material
+        // in a sharing check: that accessor would create the very copy we test for.
+        static void Wardrobe(Person actor,Transform body)
+        {
+            var skins=body.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            var uniform=Resources.Load<Material>("Field/Materials/Uniform");
+            var meshes=skins.Select(s=>s.sharedMesh).ToArray();
+            Require(uniform && skins.Length==2 && meshes[0]!=meshes[1] &&
+                skins.All(s=>s.sharedMaterials.Length==1 && s.sharedMaterial==uniform)
+                ? null : $"{body.name}: expected two LODs sharing the uniform");
+            int[] Channels(Mesh mesh,string name,int variants) => Enumerable.Range(1,variants-1)
+                .Select(n=>FieldView.Individual.Shape(mesh,name+n)).ToArray();
+            var channels=meshes.Select(m=>(face:Channels(m,"Face",12), dress:Channels(m,"Dress",6),
+                pack:Channels(m,"Pack",6))).ToArray();
+            bool Matches(SkinnedMeshRenderer skin,int[] indices,int selected)
+            {
+                for (int i=0;i<indices.Length;i++)
+                    if (indices[i]<0 || skin.GetBlendShapeWeight(indices[i])!=(selected==i+1 ? 100 : 0)) return false;
+                return true;
+            }
+            var recruit=new FieldView.Individual(actor.Key);
+            var last=recruit;
+            var seen=new bool[12,6,6];
+            int count=0;
+            for (int key=0;key<2048 && count<seen.Length;key++)
+            {
+                var next=new FieldView.Individual(key);
+                if (seen[next.Face,next.Dress,next.Pack]) continue;
+                seen[next.Face,next.Dress,next.Pack]=true;
+                count++;
+                for (int i=0;i<skins.Length;i++)
+                {
+                    var skin=skins[i];
+                    next.Wear(skin,last);
+                    Require(skin.sharedMesh==meshes[i] && skin.sharedMaterial==uniform && !skin.HasPropertyBlock()
+                        ? null : $"{body.name}: unshared outfit at key {key}");
+                    var c=channels[i];
+                    Require(Matches(skin,c.face,next.Face) && Matches(skin,c.dress,next.Dress) && Matches(skin,c.pack,next.Pack)
+                        ? null : $"{skin.name}: incorrect outfit weights at key {key}");
+                }
+                last=next;
+            }
+            foreach (var skin in skins) recruit.Wear(skin,last);
+            Require(count==seen.Length ? null : $"{body.name}: only {count} outfits exercised");
+            Debug.Log($"WARDROBE {actor.Team.Role}: {count} combinations, meshes {meshes[0].GetEntityId()}/{meshes[1].GetEntityId()}, uniform {uniform.GetEntityId()}");
+        }
+
         static IEnumerator UnitCheck(FieldGame field,Camera lens,RenderTexture target,Person[] actors,
             Transform[] bodies,System.Action<int> display)
         {
+            for (int i=0;i<actors.Length;i++) Wardrobe(actors[i],bodies[i]);
             var label="Units"+string.Join("",actors.Select(p=>p.Team.Role.ToString()));
             using var film=DetailFilm.Open(lens,target,label);
             var joints=bodies.Select(body=>{
