@@ -11,6 +11,7 @@ namespace Siltline
         readonly UniversalRenderPipelineAsset pipeline;
         readonly UniversalAdditionalCameraData camera;
         readonly ColorAdjustments color;
+        readonly LiftGammaGain grade;
         readonly Bloom bloom;
         readonly int originalMap, originalTextures;
         readonly float originalDistance, originalScale;
@@ -33,12 +34,52 @@ namespace Siltline
             bloom=profile.Add<Bloom>();
             // Shape the scene in URP's existing color LUT. Leave black at
             // zero and keep the player's contrast and exposure independent.
-            var grade=profile.Add<LiftGammaGain>();
-            grade.gamma.Override(new Vector4(.99f,1,1.018f,-.075f));
-            grade.gain.Override(new Vector4(1.012f,1,.985f,.135f));
-            color.saturation.Override(7);
+            grade=profile.Add<LiftGammaGain>();
             bloom.threshold.Override(1.12f);
             Apply(true);
+        }
+
+        void ApplyLighting()
+        {
+            // The ambient gradient lights models. The ground and foliage
+            // also receive the directional light, even with post disabled.
+            var sun=RenderSettings.sun;
+            switch (prefs.Lighting.Value)
+            {
+                case 1: // Overcast: diffuse sky replaces much of the direct light.
+                    sun.color=new Color(.944f,.973f,1);
+                    sun.intensity=2.25f;
+                    sun.shadowStrength=.48f;
+                    RenderSettings.ambientSkyColor=new Color(.765f,.817f,.89f);
+                    RenderSettings.ambientEquatorColor=new Color(.585f,.644f,.701f);
+                    RenderSettings.ambientGroundColor=new Color(.47f,.466f,.436f);
+                    grade.gamma.Override(new Vector4(.985f,1,1.012f,-.035f));
+                    grade.gain.Override(new Vector4(1,1,1,.105f));
+                    color.saturation.Override(-9);
+                    break;
+                case 2: // Golden hour: keep blue fill in the shade.
+                    sun.color=new Color(1,.818f,.604f);
+                    sun.intensity=3.91f;
+                    sun.shadowStrength=.96f;
+                    RenderSettings.ambientSkyColor=new Color(.608f,.69f,.91f);
+                    RenderSettings.ambientEquatorColor=new Color(.491f,.51f,.64f);
+                    RenderSettings.ambientGroundColor=new Color(.52f,.395f,.302f);
+                    grade.gamma.Override(new Vector4(.995f,.992f,1.025f,-.065f));
+                    grade.gain.Override(new Vector4(1.035f,1,.96f,.14f));
+                    color.saturation.Override(4);
+                    break;
+                default:
+                    sun.color=new Color(1,.924f,.81f);
+                    sun.intensity=3.48f;
+                    sun.shadowStrength=.94f;
+                    RenderSettings.ambientSkyColor=new Color(.61f,.735f,.91f);
+                    RenderSettings.ambientEquatorColor=new Color(.485f,.558f,.653f);
+                    RenderSettings.ambientGroundColor=new Color(.441f,.408f,.354f);
+                    grade.gamma.Override(new Vector4(.99f,1,1.018f,-.075f));
+                    grade.gain.Override(new Vector4(1.012f,1,.985f,.135f));
+                    color.saturation.Override(7);
+                    break;
+            }
         }
 
         internal void Apply(bool changeWindow)
@@ -48,6 +89,7 @@ namespace Siltline
             pipeline.mainLightShadowmapResolution=prefs.ShadowMap.Value;
             pipeline.shadowDistance=prefs.Distance.Value;
             camera.renderPostProcessing=prefs.Post.Enabled;
+            ApplyLighting();
             bloom.intensity.Override(prefs.Bloom.Value*.001f);
             color.postExposure.Override(prefs.Exposure.Factor);
             color.contrast.Override(prefs.Contrast.Value);
