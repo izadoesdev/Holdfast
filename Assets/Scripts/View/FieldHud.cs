@@ -27,6 +27,7 @@ namespace Siltline
         public readonly List<(Group unit,int index,Vector2 point)> Casualties = new List<(Group,int,Vector2)>();
         public override Texture mainTexture => sheet;
         public float Scale { get; private set; } = 1;
+        public float Inset { get; private set; }
         public bool ExpandedMap, Dispatches;
         // The draw sheet is 2048 wide and 4096 tall (Art/hud.py).
         const float SheetWidth = 2048, SheetHeight = 4096;
@@ -286,6 +287,7 @@ namespace Siltline
             hits.Clear();
             fieldHits=0;
             Casualties.Clear();
+            Inset = 0;
             if (play.Minimal && !play.Modal) return;
             Vector2 resolution=rectTransform.rect.size;
             float nominal = Mathf.Min(resolution.x/1420f,resolution.y/828f);
@@ -293,6 +295,7 @@ namespace Siltline
             Scale = Mathf.Max(.1f,Mathf.Max(nominal,Mathf.Min(compact,.93f)));
             w = resolution.x/Scale;
             h = resolution.y/Scale;
+            Inset = play.Modal ? 0 : Side/w;
             mouse = ToHud(play.Pointer);
             hint = null;
             if (play.Modal) { Modal(); return; }

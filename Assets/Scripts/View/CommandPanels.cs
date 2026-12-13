@@ -513,7 +513,7 @@ namespace Siltline
                 ticker = new Rect(ticker.x,ticker.y,0,0);
                 return;
             }
-            float y = ticker.y;
+            float y = Game.Started ? 64 : 12;
             float height = 0;
             for (int i=0;i<Mathf.Min(2,log.Count);i++)
             {
@@ -527,7 +527,7 @@ namespace Siltline
                 Text(item.Text,r.x+30,r.y+14,15,Fade(paper,k));
                 height += 31;
             }
-            ticker = new Rect(ticker.center.x-220,0,440,ticker.y+height+4);
+            ticker = new Rect(ticker.center.x-220,0,440,y+height+4);
         }
     }
 }

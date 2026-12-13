@@ -155,21 +155,26 @@ namespace Siltline
                 float age = time-at;
                 if (age > .55f || age < 0) { rounds.RemoveAt(i); continue; }
                 float length = Vector3.Distance(from,to);
-                float flight = Mathf.Max(.05f,length/420);
-                var hot = friendly ? new Color(1,.86f,.48f,1) : new Color(1,.55f,.32f,1);
+                // Slower and longer than life so a burst reads from the command view.
+                float flight = Mathf.Max(.08f,length/140);
+                // A little above 1: bright after tonemapping without bleaching to white.
+                var hot = friendly ? new Color(1.9f,1.18f,.3f,1) : new Color(2,.62f,.2f,1);
                 if (age < flight)
                 {
                     // A 3 m streak racing toward the aim point.
                     var along = (to-from)/Mathf.Max(.01f,length);
                     var head = from+along*(length*age/flight);
-                    var tail = head-along*Mathf.Min(3,length*age/flight+.4f);
-                    var side = Vector3.Cross(along,toward).normalized*.045f;
-                    Quad(tail-side,tail+side,head+side,head-side,new Color(hot.r,hot.g,hot.b,.85f));
+                    var tail = head-along*Mathf.Min(5,length*age/flight+.4f);
+                    var side = Vector3.Cross(along,toward).normalized*.055f;
+                    Quad(tail-side,tail+side,head+side,head-side,new Color(hot.r*.6f,hot.g*.5f,hot.b*.5f,0),hot);
                 }
-                if (age < .06f)
+                if (age < .09f)
                 {
-                    float size = .32f;
-                    Quad(from-right*size,from+up*size,from+right*size,from-up*size,new Color(1,.93f,.6f,1));
+                    // A small four-point burst at the muzzle.
+                    float size = .26f, waist = .05f;
+                    var flash = new Color(2,1.15f,.32f,1);
+                    Quad(from-right*size-up*waist,from-right*size+up*waist,from+right*size+up*waist,from+right*size-up*waist,flash,flash);
+                    Quad(from-up*size-right*waist,from-up*size+right*waist,from+up*size+right*waist,from+up*size-right*waist,flash,flash);
                 }
                 if (age > flight && age < flight+.4f)
                 {
@@ -191,11 +196,12 @@ namespace Siltline
             fire.SetTriangles(sparkFaces,0);
         }
 
-        void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color color)
+        // a and b take the first colour, c and d the second: a streak fades to its tail.
+        void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color first,Color second)
         {
             int k = sparks.Count;
             sparks.Add(a); sparks.Add(b); sparks.Add(c); sparks.Add(d);
-            for (int j=0;j<4;j++) sparkTint.Add(color);
+            sparkTint.Add(first); sparkTint.Add(first); sparkTint.Add(second); sparkTint.Add(second);
             sparkFaces.Add(k); sparkFaces.Add(k+1); sparkFaces.Add(k+2);
             sparkFaces.Add(k); sparkFaces.Add(k+2); sparkFaces.Add(k+3);
         }

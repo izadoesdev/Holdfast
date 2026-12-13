@@ -64,6 +64,8 @@ namespace Siltline
                 yield return Buildings(field,lens,target);
             else if (Flag("-check-base"))
                 yield return Base(field,lens,target);
+            else if (Flag("-check-fire"))
+                yield return Firefight(field,lens,target);
             else if (Flag("-check-motion"))
                 yield return Crossing(field,target);
             else if (Flag("-check-overview"))
@@ -456,6 +458,46 @@ namespace Siltline
             field.Act(Action.Build);
             for (int i=0;i<10;i++) yield return null;
             Save(lens,target,"Defences");
+        }
+
+        // Two platoons close on a building the resident force holds and trade
+        // fire with the windows once the command post knows who is inside.
+        static IEnumerator Firefight(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            while (game.Inbound.Deliveries<3) game.Tick();
+            game.Prebuild(Works.Barracks);
+            Require(game.Deploy(Role.Line,out var first));
+            Require(game.Deploy(Role.Line,out var second));
+            game.StartOperation();
+            Structure held=null;
+            for (int i=0;i<20*150 && held==null;i++)
+            {
+                game.Tick();
+                foreach (var b in game.Structures) if (b.Side<0 && b.Inside>=3) held=b;
+            }
+            Require(held==null ? "Resident commander held no building" : null);
+            var away=(held.Door-held.Center).normalized;
+            var spot=held.Center+away*24;
+            game.Move(first,spot);
+            game.Move(second,spot+Vector2.Perpendicular(away)*9);
+            bool seen=false;
+            for (int i=0;i<20*240 && !seen;i++)
+            {
+                game.Tick();
+                foreach (var c in game.Headquarters.Contacts.Values) seen|=held.Contains(c.Position,.5f);
+            }
+            for (int i=0;i<20*90 && (first.EnRoute || first.Pending);i++) game.Tick();
+            for (int i=0;i<20*6;i++) game.Tick();
+            field.Act(Action.Group,first.Id);
+            field.Rig.Inspect(Vector2.Lerp(spot,held.Center,.35f),false);
+            for (int i=0;i<200;i++) yield return null;
+            Save(lens,target,"Firefight");
+            for (int n=1;n<=3;n++)
+            {
+                for (int i=0;i<7;i++) yield return null;
+                Save(lens,target,"Firefight"+n);
+            }
         }
 
         static IEnumerator Crossing(FieldGame field,RenderTexture target)

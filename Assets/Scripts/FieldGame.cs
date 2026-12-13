@@ -173,6 +173,7 @@ namespace Siltline
             if (Mouse.current != null) Pointer = Mouse.current.position.ReadValue();
             var hit = hud.Hit(Pointer,out bool fieldLabel);
             OverHud = hit.action != Action.Ground;
+            Rig.Inset = hud.Inset;
             if (!Modal) Rig.Update(dt, OverHud && !fieldLabel);
             if (Rig.Steered) following = false;
             WorldMouse = Rig.Intersect(Pointer);

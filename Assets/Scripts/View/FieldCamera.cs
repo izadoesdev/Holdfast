@@ -25,6 +25,10 @@ namespace Siltline
         public Camera Lens { get; }
         public Vector2 Focus { get; private set; }
         public float Span { get; private set; } = Opening;
+        // Share of the screen's width the HUD sidebar covers on the right: the
+        // view centres on the open field to its left.
+        public float Inset { get; set; }
+        float Shift => Inset*Span*Lens.aspect*.5f;
         public float Bearing { get; private set; } = 27;
         public bool Wide => Span >= 60;
         public bool Grabbing { get; private set; }
@@ -97,7 +101,7 @@ namespace Siltline
             float b = bearing*Mathf.Deg2Rad, c = Mathf.Abs(Mathf.Cos(b)), s = Mathf.Abs(Mathf.Sin(b));
             float across = Battlefield.Width*c+Battlefield.Height*s;
             float depth = Battlefield.Width*s+Battlefield.Height*c;
-            return Mathf.Max(across/Mathf.Max(.6f,Lens.aspect),depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
+            return Mathf.Max(across/Mathf.Max(.6f,Lens.aspect*(1-Inset)),depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
         }
 
         static Vector2 Bound(Vector2 p) =>
@@ -120,7 +124,7 @@ namespace Siltline
             var rotation = Quaternion.Euler(Pitch(Span),Bearing,0);
             float distance = 53+Span*.62f;
             Lens.orthographicSize = Span*.5f;
-            Lens.transform.SetPositionAndRotation(Focus.World(pivot)-rotation*Vector3.forward*distance,rotation);
+            Lens.transform.SetPositionAndRotation(Focus.World(pivot)+rotation*Vector3.right*Shift-rotation*Vector3.forward*distance,rotation);
             RenderSettings.fogStartDistance = distance+Span*.29f;
             RenderSettings.fogEndDistance = distance+Span*3.25f;
         }
