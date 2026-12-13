@@ -116,7 +116,9 @@ namespace Siltline
             revision=-1;
         }
 
-        internal bool AtHome => State==Freight.Loading && (Position-home).sqrMagnitude<4;
+        // Parked to load at its pad, or short of it where the yard's approach is
+        // held (PassVehicle parks it within 45 m).
+        internal bool AtHome => State==Freight.Loading && (Position-home).sqrMagnitude<45*45;
 
         internal void PullOver(Vector2 turn,Vector2 shoulder)
         {
