@@ -720,7 +720,7 @@ namespace Siltline
             t=Timings.Lap(Timings.Part.Figures,t);
             Contacts(camera,fraction,phase,dt);
             t=Timings.Lap(Timings.Part.Contacts,t);
-            effects.Render(camera,phase,game,fraction,open);
+            effects.Render(camera,phase,game,fraction,open,this);
             Timings.Lap(Timings.Part.Effects,t);
         }
 

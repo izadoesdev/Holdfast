@@ -92,7 +92,7 @@ namespace Siltline
                 }
                 display(frame);
                 yield return null;
-                film?.Frame(bodies[1].position+Vector3.up*.8f,2.52f);
+                film?.Frame((bodies[0].position+bodies[bodies.Length-1].position)*.5f+Vector3.up*.8f,2.52f);
                 string shot=frame switch { 59=>"Idle", 113=>"Walk", 179=>"Task", 236=>"Limp", 329=>"Prone", _=>null };
                 for (int i=0;i<actors.Length;i++)
                 {
@@ -130,7 +130,7 @@ namespace Siltline
             }
             Debug.Log($"{label}: peak joint step {peak:F3} m");
             Require(peak<.38f ? null : $"{label}: abrupt pose change {peak:F3} m");
-            if (actors[2].Team.Role==Role.Medic)
+            if (actors.Length>2 && actors[2].Team.Role==Role.Medic)
             {
                 // A paired pose: return the medic to a kneel beside a downed
                 // scout rather than relying solely on the isolated Help take.

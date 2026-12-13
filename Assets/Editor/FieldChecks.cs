@@ -397,19 +397,14 @@ namespace Siltline.Editor
                     void Pivot(string part) => Require(model.transform.Find(role+"_"+part),role+" missing "+part);
                     Pivot("Debris");
                     Pivot("Breach");
-                    if (Profile.Armored(role)) Pivot("Turret");
+                    if (Profile.Armored(role)) { Pivot("Turret"); Pivot("Cradle"); Pivot("Emitter"); }
                     if (role is Role.Tank or Role.IFV or Role.Mole)
                     {
                         Pivot("Roll0_Detail"); Pivot("BeltL_Detail"); Pivot("BeltR_Detail");
                     }
                     else if (Profile.Roster[(int)role].Travel==Travel.Wheel) Pivot("Wheel00");
                     if (role==Role.Mole) { Pivot("Cab"); Pivot("Boom"); Pivot("Bucket"); }
-                    if (role==Role.Kite) { Pivot("Gimbal"); for (int i=0;i<4;i++) Pivot("Rotor"+i); }
-                    if (role==Role.Kestrel)
-                    {
-                        Pivot("Gimbal"); Pivot("TiltL"); Pivot("TiltR"); Pivot("RotorL"); Pivot("RotorR");
-                    }
-                    if (role is Role.Ambulance or Role.Kestrel) { Pivot("DoorL"); Pivot("DoorR"); }
+                    if (role==Role.Ambulance) { Pivot("DoorL"); Pivot("DoorR"); }
                     if (role is Role.Hauler or Role.Workshop or Role.IFV) Pivot("Gate");
                     if (role==Role.Hauler) { Pivot("Freight"); Pivot("Canopy"); }
                     continue;
@@ -1430,7 +1425,7 @@ namespace Siltline.Editor
                 else if (Roll()<.4f)
                 {
                     var roles=new[]{ Role.Line,Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Scout,Role.Warden,Role.Engineer,Role.Mole,
-                        Role.Hauler,Role.Ambulance,Role.Workshop,Role.AirGuard,Role.AntiArmor,Role.Sniper,Role.Specialist };
+                        Role.Hauler,Role.Ambulance,Role.Workshop,Role.IFV,Role.AntiArmor,Role.Sniper,Role.Specialist };
                     if (game.Enqueue(roles[Pick(roles.Length)])==null) ++Orders;
                 }
                 if (Roll()<.12f)
@@ -1440,7 +1435,7 @@ namespace Siltline.Editor
                 }
                 if (Roll()<.06f && game.Supplies>180)
                 {
-                    var kinds=new[]{ Works.ForwardBase,Works.MotorPool,Works.Bunker,Works.MGNest,Works.Clinic,Works.Watchtower,Works.Helipad,
+                    var kinds=new[]{ Works.ForwardBase,Works.MotorPool,Works.Bunker,Works.MGNest,Works.Clinic,Works.Watchtower,Works.Depot,
                         Works.Lookout,Works.FieldSchool };
                     Build(kinds[Pick(kinds.Length)],home+new Vector2(24+Roll()*70,(Roll()-.5f)*90));
                 }
@@ -1554,12 +1549,12 @@ namespace Siltline.Editor
                             else if (location!=p.Position || p.Velocity!=Vector2.zero)
                                 Require(false,$"{p.ReportName} drove after destruction at {game.Seconds:F0} s");
                         }
-                        if (!p.Inside && travel!=Travel.Air && !p.Team.Safe && !p.Team.Isolated &&
+                        if (!p.Inside && !p.Team.Safe && !p.Team.Isolated &&
                             !p.WreckExpired(game.Ticks) && !game.Map.Routes.Free(p.Position,travel)) ++blocked[i];
                         else blocked[i]=0;
                         maxBlocked=Mathf.Max(maxBlocked,blocked[i]);
                         if (blocked[i]>60) Require(false,$"{p.ReportName} ({p.Team.Role}, {p.Health}, {p.Duty}) stood in blocked ground at {p.Position} for 3 s, at {game.Seconds:F0} s of battle {battles}");
-                        bool moving=p.Mobile && p.Walking && !p.Pinned && !p.Inside && travel!=Travel.Air &&
+                        bool moving=p.Mobile && p.Walking && !p.Pinned && !p.Inside &&
                             (p.Duty is Duty.Moving or Duty.Returning or Duty.SeekingShelter or Duty.Carrying or Duty.Assisting);
                         // Progress: nearer the destination, or less of the route
                         // left to drive (a detour round the river is progress too).
@@ -1600,8 +1595,7 @@ namespace Siltline.Editor
                     foreach (var f in new[]{ game.Company,game.Rival })
                     {
                         Require(f.Supplies>=0 && f.Personnel>=0,$"side {f.Side} overspent: {f.Supplies} supplies, {f.Personnel} personnel");
-                        // Relief flights reserve housing from dispatch to acknowledgement.
-                        int reservations=game.PendingLifts(f);
+                        int reservations=0;
                         foreach (var item in f.Queue)
                         {
                             reservations+=item.Slots;
@@ -2004,6 +1998,7 @@ namespace Siltline.Editor
                 {
                     if (shot.Tick!=game.Ticks || shot.Side<0) continue;
                     Require(shot.Weapon==Weapon.Cannon,"a tank fired "+shot.Weapon);
+                    Require(shot.Vehicle==tank.Id,"visible round not linked to the firing vehicle");
                     if (first<0) first=shot.Tick;
                     if (last>=0) shortest=Mathf.Min(shortest,shot.Tick-last);
                     last=shot.Tick;
@@ -2224,22 +2219,18 @@ namespace Siltline.Editor
             var reports=g.ResidentDesk;
             bool Wants(Role r) => ai.Orders.Exists(o=>o.Kind==Directive.Recruit && o.Role==r);
             ai.Think(reports,100);
-            Require(!Wants(Role.AntiArmor) && !Wants(Role.AirGuard),"unreported counter");
+            Require(!Wants(Role.AntiArmor),"unreported counter");
             reports.Receive(new Sighting(701,110,"Test",vale.home,Vector2.left,Role.Warden),120);
             ai.Think(reports,125);
             Require(Wants(Role.AntiArmor),"ignored reported armor");
             Require(g.OrderUnit(g.Rival,Role.AntiArmor)==null,"counter order rejected");
-            reports.Receive(new Sighting(702,130,"Test",vale.home,Vector2.left,Role.Kite),140);
-            ai.Think(reports,150);
-            Require(Wants(Role.AirGuard),"ignored reported air unit");
-            Require(g.OrderUnit(g.Rival,Role.AirGuard)==null,"air guard order rejected");
             ai.Think(reports,900);
-            Require(!Wants(Role.AirGuard) && !Wants(Role.AntiArmor),"stale reports controlled production");
+            Require(!Wants(Role.AntiArmor),"stale reports controlled production");
             reports.BaseReport(2,vale.home,false,1000);
             reports.BaseReport(2,vale.home,true,900);
             Require(!reports.KnownBases.ContainsKey(2),"late report resurrected a captured objective");
             Advance(g,40);
-            Require(reports.Units.Exists(u=>u.Role==Role.AntiArmor) && reports.Units.Exists(u=>u.Role==Role.AirGuard),
+            Require(reports.Units.Exists(u=>u.Role==Role.AntiArmor),
                 "accepted specialist orders never completed");
             var drag=new List<Vector2>{new Vector2(26,163),new Vector2(36,163)};
             var original=g.Route(Works.Trench,drag);
@@ -2318,7 +2309,7 @@ namespace Siltline.Editor
             Advance(g,47);
             Require(g.Inbound.Deliveries==3,"upgraded convoy schedule");
             Require(g.Prebuild(Works.Barracks)!=null,"second training site");
-            Require(g.Enqueue(Role.Guard)==null && g.Enqueue(Role.AirGuard)==null,"parallel specialist orders");
+            Require(g.Enqueue(Role.Guard)==null && g.Enqueue(Role.AntiArmor)==null,"parallel specialist orders");
             var a=g.Company.Queue[0];
             var b=g.Company.Queue[1];
             Require(a.Source!=b.Source && !a.Waiting && !b.Waiting,"idle second barracks");

@@ -10,6 +10,11 @@ namespace Siltline
         internal sealed class VehicleRig
         {
             public readonly Transform Turret, Cab, Boom, Bucket, Cargo, Canopy, Gate, LeftDoor, RightDoor;
+            public readonly Transform Cradle, Emitter;
+            public readonly Vector3 Extended;
+            public Vector3 Launch;
+            public int LaunchTick=-1;
+            public float Elevation;
             public readonly Transform LeftBelt, RightBelt, Debris, Breach;
             public readonly Transform[] Wheels, Hubs;
             public readonly Vector3[] Axles;
@@ -57,6 +62,12 @@ namespace Siltline
                 }
 
                 Turret=Part("Turret");
+                if (Turret)
+                {
+                    Cradle=Part("Cradle",Turret);
+                    Emitter=Part("Emitter",Cradle);
+                    Extended=Emitter.localPosition;
+                }
                 Cab=Part("Cab");
                 Boom=Part("Boom",Cab);
                 Bucket=Part("Bucket",Boom);
@@ -210,8 +221,10 @@ namespace Siltline
                     recoil=role==Role.Tank ? 3*Mathf.Exp(-since*5)*Mathf.Cos(since*11)*Mathf.Clamp01(since*25)
                         : .6f*Mathf.Exp(-since*7)*Mathf.Cos(since*15)*Mathf.Clamp01(since*25);
             }
-            float pitch=rig.Pitching+shock*3-2*impact+recoil;
-            float bank=rig.Sway+sign*(4.2f*impact+shock*5);
+            // A broadside rocks the suspension sideways, not along the road.
+            var kick=recoil==0 ? Vector3.zero : Quaternion.Inverse(heading)*pose.ActionFacing.World(0)*recoil;
+            float pitch=rig.Pitching+shock*3-2*impact-kick.z;
+            float bank=rig.Sway+sign*(4.2f*impact+shock*5)+kick.x;
             if (pose.Dead && age>=.68f) { pitch=-2; bank=sign*4.2f; }
             var rotation=f.GroundTilt*heading*Quaternion.Euler(pitch,0,bank);
             height+=Mathf.Abs(shock)*.046f-impact*(rig.Wheels.Length==0 ? .115f : .225f);
@@ -219,7 +232,7 @@ namespace Siltline
             rig.Sunk=impact;
             f.DisplayPoint=pose.Position.World(height);
             f.Body.SetPositionAndRotation(f.DisplayPoint,rotation);
-            if (rig.Turret) Traverse(f,role,pose,heading,phase,dt,impact);
+            if (rig.Turret) Traverse(f,role,pose,rotation,last,phase,dt,impact);
             if (pose.Dead && age>.8f) rig.Work=0;
             rig.Deploy(role,pose,dt,clock,impact,f.Placed,game.Map);
             if (pose.Dead)
@@ -246,12 +259,13 @@ namespace Siltline
 
         // Idle motion and visible gestures are presentation only. No reference
         // to a target, enemy order or underlying combat state is needed.
-        void Traverse(Figure f,Role role,in Motion pose,Quaternion heading,float phase,float dt,float impact)
+        void Traverse(Figure f,Role role,in Motion pose,Quaternion chassis,Quaternion previous,float phase,float dt,float impact)
         {
             var v=f.Vehicle;
             if (pose.Dead)
             {
                 v.Turret.localRotation=Quaternion.Euler(-7*impact,v.LastYaw+(f.Phase>.5f ? 23 : -23)*impact,6*impact);
+                v.Cradle.localRotation=Quaternion.Euler(Mathf.Lerp(v.Elevation,-5,impact),0,0);
                 return;
             }
             if (pose.ActionUntil!=0 && pose.ActionFacing.sqrMagnitude>.5f)
@@ -260,27 +274,63 @@ namespace Siltline
                 f.ActionUntil=pose.ActionUntil;
             }
             bool gesture=f.ActionUntil>0 && game.Ticks<f.ActionUntil+15;
-            float target;
+            float target, lift;
             if (gesture)
             {
-                var local=Quaternion.Inverse(heading)*f.ActionFacing.World(0);
+                // Stabilise the visible assembly through hull turns and terrain tilt.
+                var local=Quaternion.Inverse(chassis)*f.ActionFacing.World(0);
                 target=Mathf.Atan2(-local.x,-local.z)*Mathf.Rad2Deg;
+                lift=Mathf.Asin(Mathf.Clamp(local.y,-1,1))*Mathf.Rad2Deg;
+                if (f.Placed) v.Yaw+=Vector3.SignedAngle(f.Bearing*Vector3.back,previous*Vector3.back,Vector3.up);
             }
             else
             {
                 float sweep=phase*(role==Role.AFV ? 1.08f : role==Role.Tank ? .52f : .77f)+f.Phase*9;
                 float range=role==Role.AFV ? 51 : role==Role.Warden ? 29 : 20;
                 target=(Mathf.Sin(sweep)+.27f*Mathf.Sin(sweep*2.37f))*range/(1+v.Speed*.57f);
+                lift=2.2f+1.35f*Mathf.Sin(sweep*.71f);
             }
             // A tank's heavy turret swings at about 40 degrees a second, the
             // pace the simulation allows it before it fires on a new target.
             bool heavyTurret=role==Role.Tank;
             float rate=gesture ? (heavyTurret ? 42 : 126) : role==Role.AFV ? 54 : 32;
-            float delta=Mathf.DeltaAngle(v.Yaw,target);
-            float step=Mathf.Clamp(delta*(1-Mathf.Exp(-dt*(gesture ? (heavyTurret ? 4 : 8) : 3))),-rate*dt,rate*dt);
-            v.Yaw=f.Placed ? v.Yaw+step : target;
+            v.Yaw=f.Placed && !pose.Firing ? Mathf.MoveTowardsAngle(v.Yaw,target,rate*dt) : target;
+            v.Elevation=f.Placed ? Mathf.MoveTowards(v.Elevation,lift,dt*26) : lift;
             v.Turret.localRotation=Quaternion.Euler(0,v.Yaw,0);
+            v.Cradle.localRotation=Quaternion.Euler(v.Elevation,0,0);
+            float stroke=0;
+            if (pose.Firing)
+            {
+                int tick=pose.ActionUntil-12;
+                float elapsed=(game.Ticks-tick+tickFraction)*Skirmish.Step;
+                if (tick!=v.LaunchTick)
+                {
+                    // Freeze the departure in world space. Only the flash rides
+                    // the moving tip; the tracer never follows a turning hull.
+                    v.LaunchTick=tick;
+                    v.Launch=v.Cradle.TransformPoint(v.Extended);
+                }
+                float t=Mathf.Clamp01(elapsed/(heavyTurret ? .53f : .21f));
+                stroke=(heavyTurret ? .43f : .145f)*Mathf.SmoothStep(0,1,t/.13f)*
+                    (1-Mathf.SmoothStep(0,1,(t-.13f)/.87f));
+            }
+            v.Emitter.localPosition=v.Extended+Vector3.forward*stroke;
         }
+
+        internal VehicleRig ShotRig(in Shot shot)
+        {
+            if (!shot.Seen || shot.Vehicle<0) return null;
+            Figure f;
+            if (shot.Side>0)
+            {
+                if (shot.Vehicle>=groups.Count) return null;
+                f=groups[shot.Vehicle][0];
+            }
+            else if (!sightings.TryGetValue(shot.Vehicle,out f)) return null;
+            return f.Vehicle?.LaunchTick==shot.Tick ? f.Vehicle : null;
+        }
+
+        internal Vector3 LaunchPoint(in Shot shot) => ShotRig(shot)?.Launch ?? shot.Muzzle;
 
         void RunningGear(Figure f,in Motion pose,Quaternion heading,Quaternion previous,Quaternion chassis,
                          float height,bool moved,float dt,float impact)

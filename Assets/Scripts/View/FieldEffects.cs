@@ -40,6 +40,7 @@ namespace Siltline
         bool[] fallen = new bool[64];
         int cursor, pending, scarCursor, scarPending, nextMote;
         bool swept, started;
+        int firedThrough=-1;
         float last, scarLast, lastTick, quietAfter = float.MinValue;
         uint noise = 0x2545f491;
 
@@ -144,7 +145,7 @@ namespace Siltline
             }
         }
 
-        public void Render(Camera camera,float time,Skirmish game,float fraction,HashSet<int> openRoofs)
+        public void Render(Camera camera,float time,Skirmish game,float fraction,HashSet<int> openRoofs,FieldView view)
         {
             Jolt=0;
             float tick=game.Ticks+fraction;
@@ -177,7 +178,7 @@ namespace Siltline
             }
             Chimneys(camera,time,openRoofs);
             float pixel=2*camera.orthographicSize/Mathf.Max(1,camera.pixelHeight);
-            Spawn(camera,game,tick);
+            Spawn(camera,game,tick,view);
             // Birds, washing, seeds, clearing dust and the vehicles' wakes,
             // damage smoke and burning wrecks (FleetEffects).
             Burning.Clear();
@@ -190,7 +191,7 @@ namespace Siltline
             if (collapses.Count!=0) Rubble(camera,tick,right,up);
             if (fleet.Count!=0) Fleet(camera,time,right,up);
             if (tick<=quietAfter) Motes(tick,toward,pixel);
-            if (game.Shots.Count!=0 || game.Grenades.Count!=0) Gunfire(game,tick,toward,right,up,pixel);
+            if (game.Shots.Count!=0 || game.Grenades.Count!=0) Gunfire(game,tick,toward,right,up,pixel,view);
             if (sparks.Count!=0 || fire.vertexCount!=0) Upload(fire,sparks,sparkTint,false);
             Upload(clouds,vertices,shades,true);
         }
@@ -591,19 +592,28 @@ namespace Siltline
 
         // What happened since the last frame: rounds fired and landed, and
         // grenades gone off. Each happens once, at its own moment.
-        void Spawn(Camera camera,Skirmish game,float tick)
+        void Spawn(Camera camera,Skirmish game,float tick,FieldView view)
         {
             float before=started && tick>=lastTick ? lastTick : tick;
+            // A paused frame at fraction 1 and the next simulation tick at
+            // fraction 0 have the same clock, but only the latter has new shots.
+            int previous=started && game.Ticks>=firedThrough ? firedThrough : game.Ticks-1;
+            firedThrough=game.Ticks;
             started=true;
             lastTick=tick;
-            if (tick<=before) return;
+            if (tick<=before && previous==game.Ticks) return;
             var shots=game.Shots;
             for (int i=0; i<shots.Count; ++i)
             {
                 var shot=shots[i];
-                if (shot.Seen && shot.Tick>before && shot.Tick<=tick) Fired(camera,shot);
                 float lands=shot.Tick+Flight(shot)/Skirmish.Step;
-                if (lands>before && lands<=tick) Landed(camera,game,shot,lands);
+                bool fire=shot.Seen && shot.Tick>previous && shot.Tick<=game.Ticks;
+                bool land=lands>before && lands<=tick;
+                if (!fire && !land) continue;
+                if (shot.Vehicle>=0)
+                    shot=new Shot(view.LaunchPoint(shot),shot.Impact,shot.Side,shot.Tick,shot.Hit,shot.Seen,shot.Weapon,shot.Strike,shot.Vehicle);
+                if (fire) Fired(camera,shot);
+                if (land) Landed(camera,game,shot,lands);
             }
             var rounds=game.Grenades;
             for (int i=0; i<rounds.Count; ++i)
@@ -681,6 +691,16 @@ namespace Siltline
                     // blast throwing up the dust all round the tank, a hard jolt.
                     Cloud(shot.Muzzle+along*1.4f,along*4.2f+Vector3.up*.5f,born,4,.45f,1.1f,2,new Color(.7f,.69f,.66f,.48f));
                     Cloud(shot.Muzzle+along*.6f,along*1.6f+Vector3.up*.3f,born,3,.3f,.8f,2.4f,new Color(.62f,.6f,.57f,.36f));
+                    if (camera.orthographicSize<34)
+                    {
+                        var lateral=Vector3.Cross(Vector3.up,along).normalized;
+                        for (int i=0;i<Particles;i++)
+                        {
+                            var jet=along*(2+Noise()*5)+lateral*((i%2==0 ? 1 : -1)*(2+Noise()*4))+Scatter();
+                            Cloud(shot.Muzzle+jet*.08f,jet+Vector3.up*.8f,born,1+Noise(),.18f,.85f,3,new Color(.52f,.48f,.42f,.29f));
+                            Ember(shot.Muzzle,jet*2.7f,born,.08f+.11f*Noise(),9,shot.Muzzle.y-1,.022f,new Color(3,1.38f,.27f,.85f));
+                        }
+                    }
                     Kick(shot.Muzzle,born,12,4.5f,.4f,Soil(.5f));
                     Shake(camera,shot.Muzzle,.7f);
                     return;
@@ -1112,7 +1132,7 @@ namespace Siltline
 
         // Rounds in flight and the flash of the guns that fired them. Rounds
         // from out of sight show only where they land.
-        void Gunfire(Skirmish game,float tick,Vector3 toward,Vector3 right,Vector3 up,float pixel)
+        void Gunfire(Skirmish game,float tick,Vector3 toward,Vector3 right,Vector3 up,float pixel,FieldView view)
         {
             // Keep tracers at least a pixel and a half wide and flashes a few
             // pixels across however far out the view is, so a firefight reads
@@ -1123,9 +1143,10 @@ namespace Siltline
             {
                 var shot=game.Shots[i];
                 if (!shot.Seen) continue;
-                Vector3 from=shot.Muzzle,to=shot.Impact;
                 float age=(tick-shot.Tick)*Skirmish.Step;
-                if (age<0) continue;
+                if (age<0 || age>.55f) continue;
+                var rig=view.ShotRig(shot);
+                Vector3 from=rig?.Launch ?? shot.Muzzle,to=shot.Impact;
                 float length=Vector3.Distance(from,to);
                 var along=(to-from)/Mathf.Max(.01f,length);
                 float flight=Flight(shot);
@@ -1164,7 +1185,19 @@ namespace Siltline
                 }
                 float flash=gun ? .06f : cannon ? .16f : auto ? .07f : rocket ? .1f : .085f;
                 if (age<flash)
+                {
+                    if (rig!=null && (shot.Side>0 || view.InSight.Contains(shot.Vehicle)))
+                    {
+                        from=rig.Emitter.position;
+                        along=-rig.Emitter.forward;
+                        float fade=1-age/flash;
+                        float radius=(cannon ? .72f : .29f)*fade;
+                        var core=from+along*radius;
+                        Puff(core,right*radius,up*radius,new Color(4,2.8f,1.18f,.95f*fade));
+                        Puff(core+along*radius,right*radius*1.6f,up*radius*1.6f,new Color(3.1f,.76f,.12f,.58f*fade));
+                    }
                     Muzzle(from,along,toward,right,up,1-age/flash,scale*(cannon ? 3.4f : auto ? 1.7f : rocket ? 1.6f : gun ? 1.15f : 1),gun || cannon || auto,hot);
+                }
             }
             for (int i=0;i<game.Grenades.Count;i++)
                 Explosion(game.Grenades[i],tick,right*scale,up*scale);

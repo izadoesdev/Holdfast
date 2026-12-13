@@ -15,12 +15,12 @@ PAPER, INK, ACCENT = "#f4efe3", "#172226", "#8ecdda"
 INFANTRY = [
     ("UnitsLineScoutMedic", "Rifle squad   /   Scouts   /   Medics"),
     ("UnitsEngineerGuardAntiArmor", "Engineers   /   Guard   /   AT team"),
-    ("UnitsAirGuardSniperSpecialist", "Air guard   /   Snipers   /   Specialists"),
+    ("UnitsSniperSpecialist", "Snipers   /   Specialists"),
 ]
 FLEET = [
-    ("Warden", "Turn"), ("Tank", "Damaged"), ("IFV", "Transfer"), ("AFV", "Turn"),
+    ("Warden", "Turn"), ("Tank", "Flash"), ("IFV", "Transfer"), ("AFV", "Flash"),
     ("Mole", "Sweep"), ("Hauler", "Empty"), ("Ambulance", "Impact"),
-    ("Workshop", "Impact"), ("Kite", "Descent"), ("Kestrel", "Transfer"),
+    ("Workshop", "Impact"),
 ]
 
 
@@ -77,11 +77,11 @@ CUTS = [
     (60, ("UnitsAssistance", 0, "Field care")),
     (100, ("Rescue", 0, "")),
     (74, ("FleetAmbulance", 0, "Ambulance"), ("FleetWorkshop", 0, "Workshop"),
-         ("FleetHauler", 45, "Hauler"), ("FleetKite", 0, "Kite")),
+         ("FleetHauler", 45, "Hauler"), ("FleetMole", 0, "Mole")),
     (114, ("FleetMole", 59, "Mole   /   Earthworks")),
     (202, ("FleetTank", 0, "Heavy tank"), ("FleetWarden", 0, "Warden"),
           ("FleetIFV", 0, "Badger   /   IFV"), ("FleetAFV", 0, "Swift   /   AFV")),
-    (244, ("FleetKestrel", 0, "Kestrel   /   Tiltrotor")),
+    (244, ("FleetTank", 135, "Heavy tank   /   Recoil and damage")),
     (120, ("Enemy", 0, "")),
 ]
 

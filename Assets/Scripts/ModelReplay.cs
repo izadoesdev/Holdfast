@@ -95,12 +95,12 @@ namespace Siltline
             field.Rig.Center(center);
             var cameraHome=lens.transform.position;
             var roles=Enum.GetValues(typeof(Role)).Cast<Role>().Where(r=>Profile.Roster[(int)r].Human!=fleet).ToArray();
-            Require(roles.Length==(fleet ? 10 : 9) ? null : "Update the model replay for the changed roster");
+            Require(roles.Length==8 ? null : "Update the model replay for the changed roster");
             var axis=field.Rig.Right;
             var facing=(axis-field.Rig.North*.48f).normalized;
-            int count=fleet ? 1 : 3;
+            int batch=fleet ? 1 : 3;
             float phase=field.Phase;
-            void Display(int frame)
+            void Display(int frame,Action afterTick)
             {
                 // Pause only on the last sample of a tick.
                 if (frame<0)
@@ -109,18 +109,19 @@ namespace Siltline
                     return;
                 }
                 if (frame%3==0) field.Game.AdvancePoseClock();
+                afterTick?.Invoke();
                 const float dt=Skirmish.Step/3;
                 phase+=dt;
                 field.View.Display(lens,dt,phase,(frame%3+1f)/3,field.Picture,field.OpenRoofs);
             }
             var meshes=new System.Collections.Generic.HashSet<Mesh>();
-            for (int first=0;first<roles.Length;first+=count)
+            for (int first=0;first<roles.Length;first+=batch)
             {
+                int count=Math.Min(batch,roles.Length-first);
                 var actors=new Person[count];
                 var bodies=new Transform[count];
-                bool air=Profile.Roster[(int)roles[first]].Travel==Travel.Air;
-                lens.orthographicSize=fleet ? (air ? 7.5f : roles[first]==Role.Mole ? 5.6f : 4.2f) : 3.15f;
-                lens.transform.position=cameraHome+Vector3.up*(fleet ? (air ? 4 : 1.2f) : .8f);
+                lens.orthographicSize=fleet ? (roles[first]==Role.Mole ? 5.6f : 4.2f) : 3.15f;
+                lens.transform.position=cameraHome+Vector3.up*(fleet ? 1.2f : .8f);
                 for (int i=0;i<count;i++)
                 {
                     var role=roles[first+i];
@@ -137,7 +138,7 @@ namespace Siltline
                 }
                 for (int i=0;i<3;i++)
                 {
-                    Display(i);
+                    Display(i,null);
                     yield return null;
                 }
                 for (int i=0;i<count;i++)
@@ -161,14 +162,13 @@ namespace Siltline
                     Debug.Log($"MODEL {role}: {mesh.name}, {mesh.vertexCount} vertices");
                 }
                 if (fleet) yield return VehicleCheck(field,lens,target,actors[0],bodies[0],Display);
-                else yield return UnitCheck(field,lens,target,actors,bodies,Display);
+                else yield return UnitCheck(field,lens,target,actors,bodies,i=>Display(i,null));
                 foreach (var p in actors) p.Previous=p.Position=center+axis*24;
             }
             Debug.Log($"MODELS verified {meshes.Count} distinct {(fleet ? "vehicles" : "human roles")}");
         }
 
-        // Fit just the photograph. The wider replay camera must still see the
-        // ground under a flying unit for the game's normal visibility test.
+        // Fit just the photograph, leaving the replay camera unchanged.
         static void Photo(Camera lens,RenderTexture target,string name,params Transform[] subjects)
         {
             var camera=lens.transform;

@@ -604,10 +604,9 @@ namespace Siltline
             yield return Leg("collapse",90,() => house.Integrity=0);
             yield return Leg("home again",90,() => rig.Frame(home));
 
-            // Mid-game: a forward base, barracks, motor pool and helipad, seven
+            // Mid-game: a forward base, barracks, motor pool and depot, seven
             // units across the district, then every kind of unit of both sides.
             var company=game.StageBench();
-            game.Prebuild(Works.Helipad);
             game.Prebuild(Works.Depot);
             game.Prebuild(Works.Clinic);
             var parade=Vector2.Lerp(home,river,.45f);
