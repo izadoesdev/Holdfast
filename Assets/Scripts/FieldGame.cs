@@ -6,13 +6,15 @@ using UnityEngine.SceneManagement;
 namespace Siltline
 {
     public enum Tool { Select, Build, Rally }
-    public enum Panel { Field, Guide, Confirm }
+    public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report }
     public enum Action
     {
         Ground, Block, Map, Group, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
         Trench, ForwardBase, Clinic, Rally, Drop, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
-        Regroup, LocateStray
+        Regroup, LocateStray,
+        Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock,
+        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -24,6 +26,11 @@ namespace Siltline
         public readonly Dictionary<int,Sighting> Picture = new Dictionary<int,Sighting>();
         public Tool Mode { get; private set; }
         public Panel Menu { get; private set; }
+        readonly Stack<Panel> parents = new Stack<Panel>();
+        public MatchRules Setup { get; private set; }
+        internal Preferences Prefs { get; private set; }
+        public bool MenuMotion => Prefs.Motion.Enabled;
+        public float MenuTime { get; private set; }
         public bool Paused { get; private set; }
         public bool Fast { get; private set; }
         public bool Minimal { get; private set; }
@@ -44,7 +51,7 @@ namespace Siltline
         public float Pulse { get; private set; }
         public bool Dragging { get; private set; }
         public bool OverHud { get; private set; }
-        public bool Boxing => Dragging && Mode == Tool.Select && (Pointer-DragStart).sqrMagnitude > 49;
+        public bool Boxing => Dragging && Mode == Tool.Select && (Pointer-DragStart).sqrMagnitude > Prefs.Drag.Value*Prefs.Drag.Value;
         public Group Hovered { get; private set; }
         public Structure HoveredStructure { get; private set; }
         // Buildings whose roofs are lifted: the one under the cursor and those
@@ -82,6 +89,11 @@ namespace Siltline
         // Player checks stand in for the window's focus; null reads the window.
         internal static bool? FocusOverride;
         int screenPixels;
+        VideoSettings video;
+        internal string Performance { get; private set; }
+        float sampleTime;
+        double sampleSimulation;
+        int sampleCount;
         // A unit's counter or label pressed at the start of a drag; it is
         // chosen on release unless the drag became a box.
         int pressedUnit = -1;
@@ -131,6 +143,7 @@ namespace Siltline
             Application.targetFrameRate = -1;
             QualitySettings.vSyncCount = 1;
 #endif
+            Prefs = new Preferences();
             // Plain lines in Player.log: the slow-frame notes below are read by people.
             Application.SetStackTraceLogType(LogType.Log,StackTraceLogType.None);
             Debug.Log($"Siltline started: vsync={QualitySettings.vSyncCount}, cap={Application.targetFrameRate}");
@@ -146,7 +159,12 @@ namespace Siltline
             confirm = Tone(598, 908, .14f);
             fail = Tone(278, 165, .18f);
             hud = FieldHud.Create(this);
-            Restart();
+            Setup = new MatchRules((BattleMode)Mathf.Clamp(PlayerPrefs.GetInt("BattleMode",0),0,2),
+                Mathf.Clamp(PlayerPrefs.GetInt("BattleMinutes",15),5,30),
+                Mathf.Clamp(PlayerPrefs.GetInt("BattleSupplies",100),100,300));
+            Restart(Setup);
+            video=new VideoSettings(Prefs,Rig.Lens);
+            Menu = Panel.Main;
             FieldWarmup.Run();
         }
 
@@ -165,7 +183,7 @@ namespace Siltline
             return clip;
         }
 
-        void Restart()
+        internal void Restart(MatchRules rules)
         {
             if (world)
             {
@@ -182,7 +200,7 @@ namespace Siltline
                 lens = new GameObject("Field camera", typeof(Camera), typeof(AudioListener)).GetComponent<Camera>();
                 lens.tag = "MainCamera";
             }
-            Game = new Skirmish(Vale.Load());
+            Game = new Skirmish(Vale.Load(),rules);
             ambience.Reset();
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map);
@@ -190,24 +208,96 @@ namespace Siltline
             Rig.Halt();
             View = new FieldView(Game, world);
             sounds = new FieldAudio(Game, world);
+            ApplyOptions();
             marks = new FieldMarks(this, world);
             Selection.Clear();
             Picture.Clear();
             hud.Fold();
+            hud.Tab = 0;
+            parents.Clear();
             Menu = Panel.Field;
             Mode = Tool.Select;
             Paused = Fast = draggingMap = Dragging = following = false;
             lastClicked = null;
             Minimal = false;
             SelectedPerson = -1;
-            Phase = remainder = Pulse = toastTime = 0;
+            MenuTime = Phase = remainder = Pulse = toastTime = 0;
             Hovered = null;
+            HoveredStructure = Conversion = null;
+            HoveredWork = null;
+            lastClicked = null;
+            Path.Clear();
+            OpenRoofs.Clear();
             Message = Invalid = null;
+        }
+
+        void ApplyOptions()
+        {
+            tones.volume = Prefs.Volume.Factor;
+            tones.mute = Prefs.Mute.Enabled;
+            Rig.PanSpeed = Prefs.Pan.Factor;
+            Rig.ZoomSpeed = Prefs.Zoom.Factor;
+            Rig.TurnSpeed = Prefs.Turn.Factor;
+            Rig.ShiftBoost = Prefs.Boost.Factor;
+            Rig.ReverseWheel = Prefs.Invert.Enabled;
+            View.SetDetail(Prefs.Scenery.Factor,Prefs.Foliage.Factor,Prefs.Particles.Value);
+        }
+
+        void CycleMode(Preference option,int direction)
+        {
+            int count=option.Labels.Length;
+            ChangePreference(option,(option.Selected+direction+count)%count);
+        }
+
+        void ChangePreference(Preference option,int choice)
+        {
+            if (option==null)
+            {
+                foreach (var row in Prefs.Rows) row.Choose(-1);
+            }
+            else option.Choose(choice);
+            bool window=option==Prefs.Window || option==Prefs.Size || option==Prefs.Refresh || (option==null && Prefs.Page==0);
+            if (option==Prefs.Size || (option==null && window)) Prefs.UpdateRates();
+            PlayerPrefs.Save();
+            ApplyOptions();
+            if (option!=Prefs.Mute && Prefs.Page<3) video.Apply(window);
+            if (option==Prefs.Errors) tones.PlayOneShot(fail,option.Factor);
+            else if (option==Prefs.Orders || option==Prefs.Results) tones.PlayOneShot(confirm,option.Factor);
+            else if (option==Prefs.Selection) SelectSound();
+            else if (option==Prefs.Volume || option==Prefs.Mute) tones.PlayOneShot(select);
+        }
+
+        void SelectSound() => tones.PlayOneShot(select,Prefs.Selection.Factor);
+
+        void OrderSound(bool success)
+        {
+            tones.PlayOneShot(success?confirm:fail,success?Prefs.Orders.Factor:Prefs.Errors.Factor);
+        }
+
+        void BeginBattle()
+        {
+            Paused=Prefs.StartPaused.Enabled;
+            tones.PlayOneShot(confirm,Prefs.Results.Factor);
+        }
+
+        void Push(Panel panel)
+        {
+            parents.Push(Menu);
+            Menu = panel;
+            Dragging = draggingMap = false;
+            Rig.Halt();
+        }
+
+        void Back()
+        {
+            if (Menu == Panel.Field) Cancel();
+            else if (parents.Count > 0) Menu = parents.Pop();
         }
 
         void OnDestroy()
         {
             ambience?.Dispose();
+            video?.Restore();
             View?.Dispose();
             marks?.Dispose();
             Destroy(select);
@@ -217,6 +307,7 @@ namespace Siltline
 
         void ReleasePointer()
         {
+            if (!focused && Game!=null && !Modal && Prefs.FocusPause.Enabled) Paused=true;
             Dragging = draggingMap = false;
             pressedUnit = -1;
         }
@@ -273,6 +364,20 @@ namespace Siltline
             double now = Time.realtimeSinceStartupAsDouble;
             float wall = (float)((now-previousUpdate)*1000);
             previousUpdate = now;
+            if (Prefs.Stats.Enabled)
+            {
+                sampleCount++;
+                sampleTime+=wall;
+                sampleSimulation+=SimulationMs;
+                if (sampleTime>=500)
+                {
+                    Performance=$"{sampleCount*1000/sampleTime:F0} FPS";
+                    if (Prefs.Stats.Value==2)
+                        Performance+=$"   {sampleTime/sampleCount:F1} ms   SIM {sampleSimulation/sampleCount:F1} ms";
+                    sampleTime=sampleCount=0;
+                    sampleSimulation=0;
+                }
+            }
             if (Timings.On)
             {
                 if (!gap) Timings.Add(Timings.Part.Frame,wall);
@@ -316,7 +421,7 @@ namespace Siltline
                         (steering ? " (steering)" : "") +
                         $"; last frame sim {SimulationMs:F1} ms ({StepsThisFrame} ticks), field {FieldMs:F1}, marks {MarksMs:F1}, " +
                         $"hud {hud.BuildMs:F1}, gpu {gpu:F1}, collections {gc-collections}; span {Rig.Span:F0} m" +
-                        $"{(Following ? ", following" : "")}{(Fast ? ", 4x" : "")}, {Game.Groups.Count} units, {people} people, focused {Application.isFocused}");
+                        $"{(Following ? ", following" : "")}{(Fast ? $", {Prefs.Fast.Value}x" : "")}, {Game.Groups.Count} units, {people} people, focused {Application.isFocused}");
                 }
                 if (focusedMs >= 30000)
                 {
@@ -347,6 +452,7 @@ namespace Siltline
         void Update()
         {
             Pace();
+            video.UpdateScale();
             if (Time.frameCount==120 || Time.frameCount==600)
                 Debug.Log($"Siltline rendering: frame {Time.frameCount}, focused={Application.isFocused}");
             bool focused = FocusOverride ?? (Application.isFocused || Application.isBatchMode);
@@ -400,7 +506,7 @@ namespace Siltline
             // While placing a building, Q and E turn it instead of the camera.
             Rig.SpinLocked = Mode == Tool.Build && !Plan.Line;
             // While riding along with someone, the wheel zooms on them, not on the cursor.
-            Rig.ZoomOnFocus = Following;
+            Rig.ZoomOnFocus = Following || Prefs.Anchor.Enabled;
             bool wasModal = Modal;
             // One place turns the field's input off: losing focus, a menu or the
             // end of the battle all stop every gesture as they begin.
@@ -431,9 +537,10 @@ namespace Siltline
                 foreach (var job in Game.WorksInProgress)
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
+            var before = Menu;
             if (controls && keyboard!=null) KeyboardOrders(keyboard);
             // A keyboard transition invalidates the hit from the previous panel.
-            if (controls && mouse!=null && Modal==wasModal)
+            if (controls && mouse!=null && Menu==before && Modal==wasModal)
                 MouseOrders(mouse, hit, fieldLabel);
 
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
@@ -444,16 +551,23 @@ namespace Siltline
             else Invalid = null;
 
             bool stopped = !focused || Paused || Modal;
-            float elapsed = stopped ? 0 : dt * (Fast ? 4 : 1);
+            float elapsed = stopped ? 0 : dt * (Fast ? Prefs.Fast.Value : 1);
             Phase += elapsed;
             remainder += elapsed;
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
             StepsThisFrame = 0;
-            while (remainder >= Skirmish.Step)
+            while (remainder >= Skirmish.Step && Game.Winner == 0)
             {
                 Game.Tick();
                 remainder -= Skirmish.Step;
                 ++StepsThisFrame;
+            }
+            if (Game.Winner != 0 && Menu == Panel.Field)
+            {
+                Cancel();
+                Menu = Panel.Report;
+                remainder = 0;
+                tones.PlayOneShot(Game.Winner > 0 ? confirm : fail,Prefs.Results.Factor);
             }
             SimulationMs = Elapsed(ref started);
             Timings.Add(Timings.Part.Simulation,SimulationMs);
@@ -486,6 +600,11 @@ namespace Siltline
             {
                 if (g.Garrison >= 0) OpenRoofs.Add(g.Garrison);
                 if (g.Target >= 0 && g.ActiveOrder) OpenRoofs.Add(g.Target);
+            }
+            if (Menu==Panel.Main || parents.Contains(Panel.Main))
+            {
+                if (MenuMotion) MenuTime+=Mathf.Min(.05f,Time.unscaledDeltaTime);
+                Rig.TitleShot(MenuTime);
             }
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
             ambience.Update(Game.Map,Rig,Phase,stopped,Muted);
@@ -521,35 +640,48 @@ namespace Siltline
         void Notify(string text)
         {
             Message = text;
-            toastTime = 3.1f;
+            toastTime = Prefs.Notices.Value;
         }
 
         void Result(string error, string success)
         {
             Notify(error ?? success);
-            tones.PlayOneShot(error == null ? confirm : fail);
+            OrderSound(error == null);
         }
 
         void KeyboardOrders(Keyboard k)
         {
-            if (Game.Winner != 0)
+            if (Modal)
             {
-                if (k.enterKey.wasPressedThisFrame) Restart();
+                if (k.escapeKey.wasPressedThisFrame || (Menu == Panel.Guide && k.f1Key.wasPressedThisFrame)) Back();
+                else if ((Menu == Panel.Main || Menu == Panel.Pause) && k.f1Key.wasPressedThisFrame) Act(Action.Guide);
+                else if (k.enterKey.wasPressedThisFrame)
+                {
+                    if (Menu == Panel.Main) Act(Action.Setup);
+                    else if (Menu == Panel.Setup) Act(Action.Deploy);
+                    else if (Menu == Panel.Report) Act(Action.Confirm);
+                    else if (Menu == Panel.Pause) Back();
+                }
                 return;
             }
             if (k.escapeKey.wasPressedThisFrame)
             {
-                if (Following) { following=false; SelectedPerson=-1; HaltInput(); return; }
+                if (First != null)
+                {
+                    HaltInput();
+                    following=false; SelectedPerson=-1;
+                    Cancel();
+                    Selection.Clear();
+                    lastClicked = null;
+                    Minimal = false;
+                    return;
+                }
                 if (Rig.Steered || Rig.Grabbing) { HaltInput(); return; }
                 if (Modal || Mode != Tool.Select || Dragging || draggingMap) { Cancel(); return; }
                 if (Minimal) { Minimal = false; return; }
                 if (hud.Keys || hud.ExpandedMap || hud.Dispatches) { hud.Fold(); return; }
-                if (SelectedPerson >= 0)
-                {
-                    // Esc leaves the person's view in place. Only F reframes.
-                    BeginNavigation();
-                }
-                else Act(Action.Guide);
+                if (Dragging) Cancel();
+                else Act(Action.Options);
                 return;
             }
             if (k.f1Key.wasPressedThisFrame) { Act(Action.Guide); return; }
@@ -610,9 +742,15 @@ namespace Siltline
 
         void MouseOrders(Mouse mouse, (Action action, int value) hit, bool fieldLabel)
         {
+            if (Modal)
+            {
+                if (mouse.rightButton.wasPressedThisFrame) Back();
+                else if (mouse.leftButton.wasPressedThisFrame) Act(hit.action,hit.value);
+                return;
+            }
             if (Rig.Grabbing) return;
             var k = Keyboard.current;
-            bool modifier = k != null && (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
+            bool modifier = Prefs.Modifier.Enabled && k != null && (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
             bool click = mouse.leftButton.wasPressedThisFrame;
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
             if (order)
@@ -883,15 +1021,51 @@ namespace Siltline
                 case Action.Pause:
                     Paused=!Paused;
                     break;
-                case Action.Sound:
-                    tones.mute = !tones.mute;
-                    AudioListener.volume = tones.mute ? 0 : 1;
+                case Action.Sound: ChangePreference(Prefs.Mute,Muted?0:1); break;
+                case Action.SettingsPage: Prefs.Page=id; break;
+                case Action.CycleResolution: CycleMode(Prefs.Size,id); break;
+                case Action.CycleRefresh: CycleMode(Prefs.Refresh,id); break;
+                case Action.Preset:
+                    Prefs.SetPreset(id);
+                    PlayerPrefs.Save();
+                    ApplyOptions();
+                    video.Apply(false);
                     break;
+                case Action.SetPreference: ChangePreference(Prefs.Rows[id/10],id%10); break;
+                case Action.Defaults: ChangePreference(null,-1); break;
                 case Action.Speed: Fast = !Fast; break;
-                case Action.Guide:
-                    bool show = Menu != Panel.Guide;
-                    Cancel();
-                    if (show) Menu = Panel.Guide;
+                case Action.Guide: Push(Panel.Guide); break;
+                case Action.Menu: Push(Panel.Pause); break;
+                case Action.Options: Push(Panel.Options); break;
+                case Action.Setup: Push(Panel.Setup); break;
+                case Action.ChangeMode: Setup = new MatchRules((BattleMode)id,Setup.Minutes,Setup.Supplies); break;
+                case Action.Duration: Setup = new MatchRules(Setup.Mode,id,Setup.Supplies); break;
+                case Action.Stock: Setup = new MatchRules(Setup.Mode,Setup.Minutes,id); break;
+                case Action.Deploy:
+                    PlayerPrefs.SetInt("BattleMode",(int)Setup.Mode);
+                    PlayerPrefs.SetInt("BattleMinutes",Setup.Minutes);
+                    PlayerPrefs.SetInt("BattleSupplies",Setup.Supplies);
+                    PlayerPrefs.Save();
+                    if (Game.Ticks == 0 && Game.Rules.Equals(Setup))
+                    {
+                        Rig.EndTitleShot();
+                        parents.Clear();
+                        Menu = Panel.Field;
+                    }
+                    else Restart(Setup);
+                    BeginBattle();
+                    break;
+                case Action.Leave: Push(Panel.Leave); break;
+                case Action.Main:
+                    Restart(Setup);
+                    Menu = Panel.Main;
+                    break;
+                case Action.Quit:
+#if UNITY_EDITOR
+                    UnityEditor.EditorApplication.isPlaying = false;
+#else
+                    Application.Quit();
+#endif
                     break;
                 case Action.Recruit:
                     // R cycles infantry, ground vehicles and air/logistics.
@@ -960,9 +1134,9 @@ namespace Siltline
                     hud.ExpandedMap=false;
                     Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Map.Layout.home);
                     break;
-                case Action.Restart: Menu = Panel.Confirm; break;
-                case Action.Confirm: Restart(); break;
-                case Action.Back: Cancel(); break;
+                case Action.Restart: Push(Panel.Confirm); break;
+                case Action.Confirm: Restart(Game.Rules); BeginBattle(); break;
+                case Action.Back: Back(); break;
             }
         }
 
@@ -1033,7 +1207,7 @@ namespace Siltline
             if (!additive) Selection.Clear();
             if (g == null || g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) return;
             if (!Selection.Remove(g)) Selection.Add(g);
-            tones.PlayOneShot(select);
+            SelectSound();
         }
 
         // A click on a unit in the field picks it, Shift toggles it, and a
@@ -1041,7 +1215,7 @@ namespace Siltline
         void Click(Group g, bool shift)
         {
             float now = Time.unscaledTime;
-            bool twice = !shift && g == lastClicked && now-lastClickAt < .4f;
+            bool twice = !shift && g == lastClicked && now-lastClickAt < Prefs.DoubleClick.Value*.001f;
             lastClicked = twice ? null : g;
             lastClickAt = now;
             if (twice) SelectKind(g);
@@ -1061,7 +1235,7 @@ namespace Siltline
                 var p = Rig.Lens.WorldToScreenPoint(View.Anchor(g));
                 if (p.z > 0 && p.x >= 0 && p.x <= right && p.y >= 0 && p.y <= Rig.Lens.pixelHeight) Selection.Add(g);
             }
-            tones.PlayOneShot(select);
+            SelectSound();
         }
 
         Group Pick(Vector2 point)
@@ -1114,7 +1288,7 @@ namespace Siltline
                     break;
                 }
             }
-            if (First != null) tones.PlayOneShot(select);
+            if (First != null) SelectSound();
         }
 
         void Mark(Vector2 point)
@@ -1155,7 +1329,7 @@ namespace Siltline
             if (any)
             {
                 SelectedPerson = -1;
-                tones.PlayOneShot(select);
+                SelectSound();
             }
             return any;
         }
@@ -1212,7 +1386,7 @@ namespace Siltline
             if (sent < Selection.Count) Notify(sent == 0 ? "No valid ground here / choose a bank or bridge" : "Some units cannot reach this point");
             else Notify((sent==1?First.Call:sent+" units")+" to "+Game.Location(destination)+
                 (runners==0 ? "" : runners==sent ? "  /  Run" : "  /  Infantry run"));
-            tones.PlayOneShot(sent == 0 ? fail : confirm);
+            OrderSound(sent > 0);
         }
     }
 }

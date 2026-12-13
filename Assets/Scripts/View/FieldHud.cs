@@ -360,12 +360,13 @@ namespace Siltline
             float nominal = Mathf.Min(resolution.x/1420f,resolution.y/828f);
             float compact = Mathf.Min(resolution.x/1170f,resolution.y/676f);
             Scale = Mathf.Max(.1f,Mathf.Max(nominal,Mathf.Min(compact,.93f)));
+            if (!play.Modal) Scale=Mathf.Max(.1f,Mathf.Min(compact,Scale*play.Prefs.HudScale.Factor));
             w = resolution.x/Scale;
             h = resolution.y/Scale;
             Inset = play.Modal ? 0 : Side/w;
             mouse = ToHud(play.Pointer);
             hint = null;
-            if (play.Modal) { Modal(); return; }
+            if (play.Modal) { Modal(); Performance(); return; }
             long counted = Timings.Now;
             TrackUnits();
             ReadGarrisons();
@@ -380,8 +381,8 @@ namespace Siltline
                 Paint(backdrop,new Color32(11,15,14,161));
                 Hitbox(backdrop,Action.Chart);
             }
-            Roster();
-            Traffic();
+            if (play.Prefs.Roster.Enabled) Roster();
+            if (Dispatches || play.Prefs.Radio.Enabled) Traffic();
             Selection();
             Objective();
             Sidebar();
@@ -395,11 +396,21 @@ namespace Siltline
                 hint=Join(work.Label,"  /  ",work.Progress>0?Percent(work.Progress):"planned",
                     "  /  Shift-right-click to queue help  /  Delete cancels");
             }
-            if (hint != null) Tooltip(hint);
+            if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);
             else if (play.Mode != Tool.Select) Placement();
             else if (play.Message != null) Toast(play.Message);
             else if (play.Paused) Toast("Paused   /   Space to resume");
             else if (play.Following) Toast(play.FollowLabel);
+            Performance();
+        }
+
+        void Performance()
+        {
+            if (!play.Prefs.Stats.Enabled || play.Performance==null) return;
+            float right=w-(play.Modal?0:Side)-10;
+            float width=Length(play.Performance,12,Type.Mono,.22f)+20;
+            Block(right-width,h-30,width,24,ink);
+            Code(play.Performance,right-10,h-18,calm,12,Align.Right);
         }
     }
 }

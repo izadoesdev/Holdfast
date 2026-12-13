@@ -14,7 +14,14 @@ namespace Siltline
         public IReadOnlyList<Group> Groups => Headquarters.Units;
         public int Ticks { get; private set; }
         public float Seconds => Ticks * Step;
-        public int Winner { get; private set; }
+        public readonly MatchRules Rules;
+        public Ending Result { get; private set; }
+        public int Winner => Result switch
+        {
+            Ending.None => 0,
+            Ending.Held or Ending.ThornTaken or Ending.BasesTaken => 1,
+            _ => -1
+        };
         public event System.Action<string> Notice;
 
         internal readonly CommandPost ResidentDesk = new CommandPost();
@@ -25,13 +32,17 @@ namespace Siltline
         readonly List<Person> people = new List<Person>();
         readonly Force[] sides;
 
-        public Skirmish(Vale layout)
+        public Skirmish(Vale layout) : this(layout,new MatchRules(BattleMode.Conquest)) {}
+
+        public Skirmish(Vale layout, MatchRules rules)
         {
+            Rules = rules;
             Map = new Battlefield(layout);
             var camp = layout.home;
             var other = Battlefield.Mirror(camp);
             Company = new Force(1,camp,"FOB Alder",-17);
             Rival = new Force(-1,other,"FOB Thorn",163);
+            Company.Supplies = Rival.Supplies = rules.Supplies;
             sides = new[]{ Company, Rival };
             ResidentDesk.BaseReport(0,camp,true,0);
             Headquarters.BaseReport(0,other,true,0);
@@ -590,6 +601,7 @@ namespace Siltline
             ReceiveDeliveries(Rival);
             t = Timings.Lap(Timings.Part.Deliveries,t);
             Bastions();
+            Result = Rules.Resolve(Ticks,Company,Rival);
             if (Winner!=0 && lifts.Count>0)
                 foreach (var carrier in new List<Section>(lifts.Keys)) ReleaseLift(carrier);
             t = Timings.Lap(Timings.Part.Bastions,t);

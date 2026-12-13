@@ -38,6 +38,12 @@ namespace Siltline
             Time.captureFramerate=60;
             yield return null;
             var field=FindAnyObjectByType<FieldGame>();
+            Require(field.Menu==Panel.Main && field.Game.Ticks==0 ? null : "Expected a frozen main menu");
+            field.Act(Action.Setup);
+            field.Act(Action.Back);
+            Require(field.Menu==Panel.Main ? null : "Setup did not return to the main menu");
+            if (!Flag("-check-menus")) field.Restart(new MatchRules(BattleMode.Conquest));
+            yield return null;
             if (Flag("-siltline-bench"))
             {
                 // Real window and swap chain, so the GPU and render thread count.
@@ -63,6 +69,130 @@ namespace Siltline
             hud.canvas.worldCamera=lens;
             hud.canvas.planeDistance=1;
             for (int i=0;i<25;i++) yield return null;
+            if (Flag("-check-menus"))
+            {
+                Save(lens,target,"MainMenu");
+                var titlePosition=lens.transform.position;
+                for (int i=0;i<30;i++) yield return null;
+                Require((lens.transform.position!=titlePosition)==field.MenuMotion ? null : "Title camera motion");
+                field.Act(Action.Options);
+                yield return null;
+                Save(lens,target,"Settings");
+                var prefs=field.Prefs;
+                for (int page=0;page<prefs.Pages.Length;page++)
+                {
+                    field.Act(Action.SettingsPage,page);
+                    yield return null;
+                    Save(lens,target,"Settings"+prefs.Pages[page].name);
+                    int[] defaults=Array.ConvertAll(prefs.Rows,row=>row.Value);
+                    if (prefs.Rows==prefs.Graphics)
+                    {
+                        var pipeline=(UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset)
+                            UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
+                        for (int preset=0;preset<Preferences.PresetNames.Length;preset++)
+                        {
+                            field.Act(Action.Preset,preset);
+                            yield return null;
+                            Require(prefs.CurrentPreset==preset && pipeline.msaaSampleCount==prefs.AA.Value &&
+                                pipeline.mainLightShadowmapResolution==prefs.ShadowMap.Value &&
+                                pipeline.shadowDistance==prefs.Distance.Value &&
+                                QualitySettings.globalTextureMipmapLimit==prefs.Textures.Value ? null : "Graphics preset failed");
+                        }
+                    }
+                    for (int row=0;row<prefs.Rows.Length;row++)
+                    {
+                        var pref=prefs.Rows[row];
+                        if (pref==prefs.Size || pref==prefs.Refresh)
+                        {
+                            var cycle=pref==prefs.Size?Action.CycleResolution:Action.CycleRefresh;
+                            field.Act(cycle,-1);
+                            Require(pref.Selected==pref.Labels.Length-1?null:"Display list failed to wrap");
+                            field.Act(cycle,1);
+                            continue;
+                        }
+                        for (int choice=0;choice<pref.Labels.Length;choice++)
+                        {
+                            field.Act(Action.SetPreference,row*10+choice);
+                            Require(pref.Selected==choice?null:"Choice failed: "+pref.Name);
+                        }
+                    }
+                    if (prefs.Rows.Contains(prefs.Pan))
+                        Require(field.Rig.ReverseWheel && field.Rig.TurnSpeed==1.5f ? null : "Camera options not applied");
+                    if (prefs.Rows.Contains(prefs.Mute)) Require(field.Muted?null:"Mute not applied");
+                    if (prefs.Rows.Contains(prefs.Stats))
+                    {
+                        // captureFramerate controls game time, not the real frame timer.
+                        float deadline=Time.realtimeSinceStartup+2;
+                        while (field.Performance==null && Time.realtimeSinceStartup<deadline) yield return null;
+                        Require(field.Performance?.Contains("SIM")==true?null:"Missing detailed performance sample");
+                    }
+                    if (prefs.Rows.Contains(prefs.AO))
+                    {
+                        yield return null;
+                        Save(lens,target,"EffectsApplied");
+                        var stack=UnityEngine.Rendering.VolumeManager.instance.stack;
+                        var ao=stack.GetComponent<UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusionVolumeOverride>();
+                        var color=stack.GetComponent<UnityEngine.Rendering.Universal.ColorAdjustments>();
+                        Require(ao.IsActive() && Mathf.Approximately(color.contrast.value,prefs.Contrast.Value) ?
+                            null : $"Volume settings not applied: AO {ao.intensity}, contrast {color.contrast.value}");
+                    }
+                    field.Act(Action.Defaults);
+                    Require(defaults.SequenceEqual(prefs.Rows.Select(row=>row.Value))?null:"Tab reset failed");
+                }
+                field.Act(Action.SetPreference,1); // Start paused on the Gameplay page.
+                field.Act(Action.Back);
+                field.Act(Action.Setup);
+                yield return null;
+                Save(lens,target,"BattleSetup");
+                Require(field.Game.Ticks==0 ? null : "Menus advanced time");
+                field.Act(Action.Deploy);
+                Require(Mathf.Approximately(lens.orthographicSize,field.Rig.Span*.5f) &&
+                    RenderSettings.fogColor==lens.backgroundColor ? null : "Title shot leaked into battle");
+                yield return null;
+                Require(field.Paused && field.Game.Ticks==0 ? null : "Start paused");
+                field.Act(Action.Pause);
+                for (int i=0;i<10;i++) yield return null;
+                var keys=UnityEngine.InputSystem.Keyboard.current ??
+                    UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+                IEnumerator Escape()
+                {
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,
+                        new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape));
+                    yield return null;
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                    yield return null;
+                }
+                field.Act(Action.Group,0);
+                Require(field.First!=null?null:"Missing test selection");
+                yield return Escape();
+                Require(field.First==null && field.Menu==Panel.Field?null:"Escape should deselect");
+                yield return Escape();
+                Require(field.Menu==Panel.Options?null:"Second Escape should open settings");
+                yield return Escape();
+                Require(field.Menu==Panel.Field?null:"Escape should close settings");
+                int tick=field.Game.Ticks;
+                field.Act(Action.Menu);
+                field.Act(Action.Leave);
+                field.Act(Action.Back);
+                for (int i=0;i<10;i++) yield return null;
+                Require(tick>0 && field.Game.Ticks==tick && field.Menu==Panel.Pause ? null : "Pause navigation");
+                Save(lens,target,"Pause");
+                field.Act(Action.Back);
+                foreach (var mode in new[]{BattleMode.Holdout,BattleMode.Breakthrough})
+                {
+                    field.Restart(new MatchRules(mode,1));
+                    for (int i=0;i<1200;i++) field.Game.Tick();
+                    yield return null;
+                    yield return null;
+                    Require(field.Menu==Panel.Report ? null : "Missing report");
+                    Save(lens,target,mode==BattleMode.Holdout?"Victory":"Defeat");
+                    field.Act(Action.Confirm);
+                    Require(field.Menu==Panel.Field && field.Game.Rules.Mode==mode && field.Game.Ticks==0 ? null : "Rematch");
+                }
+                Debug.Log("Menu checks passed");
+                Application.Quit();
+                yield break;
+            }
             var game=field.Game;
             if (game.Count!=3 || game.Personnel!=0 ||
                 game.Groups[0].Issued+game.Groups[1].Issued+game.Groups[2].Issued!=0)
@@ -554,8 +684,8 @@ namespace Siltline
                 case "noshadow": RenderSettings.sun.shadows=LightShadows.None; break;
                 case "msaa": urp.msaaSampleCount=1; break;
                 case "bloom":
-                    var volume=FindAnyObjectByType<UnityEngine.Rendering.Volume>();
-                    if (volume && volume.sharedProfile.TryGet<UnityEngine.Rendering.Universal.Bloom>(out var bloom)) bloom.active=false;
+                    foreach (var volume in FindObjectsByType<UnityEngine.Rendering.Volume>())
+                        if (volume.profile.TryGet<UnityEngine.Rendering.Universal.Bloom>(out var bloom)) bloom.intensity.Override(0);
                     break;
                 case "hdr": urp.supportsHDR=false; break;
                 case "depth": urp.supportsCameraDepthTexture=false; break;

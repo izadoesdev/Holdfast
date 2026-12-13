@@ -1,9 +1,9 @@
 # Siltline — Low Water
 
-A single-player base-building RTS set on the Alder River in 2027. You command
-FOB Alder in the west. The resident force starts at FOB Thorn in the east.
-Hold an enemy FOB uncontested for 20 seconds to capture it. The first side
-to lose all its FOBs loses the battle. See [VISION.md](VISION.md) for the wider game.
+An original single-player base-building RTS set on the Alder River in 2027.
+[VISION.md](VISION.md) describes the wider game. Each battle is a live skirmish
+between two bases: your company at FOB Alder in the west and the resident force at
+FOB Thorn in the east. Choose the objective before deploying.
 
 ## Play
 
@@ -12,10 +12,47 @@ To play from source, open the project in Unity **6000.7.0f1**, load
 `Assets/Scenes/LowWater.unity` and press Play. The scene generates the field
 at runtime. The imported art is included; you don't need Blender to play.
 
-The battle starts immediately. Press **Space** to pause. You have four engineers,
-two excavators, 100 supplies and no spare personnel. The first truck arrives
-after 15 seconds, then every 45 seconds initially. Each delivery adds 90 supplies
-and 12 people to your reserves. You decide whom to recruit.
+Choose **New battle**, set starting supplies for both sides (100, 200 or 300)
+and, for timed modes, choose 5, 10, 15, 20 or 30 minutes. **Deploy** starts the clock.
+
+- **Conquest:** Take every enemy FOB. There is no deadline.
+- **Holdout:** Keep FOB Alder until time expires, or take all enemy FOBs early.
+  Losing Alder ends the battle even if you hold other bases.
+- **Breakthrough:** Take FOB Thorn by the deadline, regardless of other enemy bases.
+
+Losing all your FOBs is always a defeat. Captures resolve before the clock;
+a simultaneous loss of your required base takes priority. The result screen
+shows why the battle ended, losses and both radio logs. Rematch repeats the setup.
+
+**Esc** clears the current selection. Press it again to open Settings, or once
+if nothing is selected and no tool or overlay is active. The sidebar menu
+button opens the match menu for restarting or leaving a battle.
+**Space** pauses for orders. Open **Settings** from the title or pause menu.
+Hover over any row for details. Changes save locally, and **Reset this tab**
+only affects the active category. The last deployed setup is remembered separately.
+
+- **Video:** window mode, output resolution, refresh rate, frame cap or VSync,
+  3D render scale and a performance overlay. Detailed mode averages FPS, frame
+  time and simulation CPU time over half a second. Windowed and borderless modes
+  use the desktop refresh rate (change it in macOS Displays). Selecting a
+  hardware refresh rate requires Windows exclusive fullscreen.
+- **Graphics:** Low, Medium, High and Ultra presets control MSAA, texture quality,
+  sun shadows, shadow resolution and distance, scenery draw distance, vegetation
+  density and particles. Custom settings do not change gameplay or unit visibility.
+- **Effects:** post-processing, ambient occlusion, bloom, brightness, contrast,
+  menu motion and HUD size. Bloom and color adjustments require post-processing.
+- **Audio:** mute and master volume, plus individual levels for selection,
+  orders, errors and battle cues.
+- **Camera:** pan, rotation, zoom, Shift boost, scroll direction and zoom target.
+- **Interface:** opening tips, tooltips, roster, radio popups, message duration
+  and elapsed time. Timed objectives always retain the countdown.
+- **Gameplay:** start paused, pause on focus loss, fast-forward speed, double-click
+  timing, box selection threshold and Ctrl/Cmd-click orders.
+
+**Start with one FOB, one four-person crew and two diggers.** By default you have 100 supplies and no
+unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
+Each adds 90 supplies, 12 people and up to 360 ammo. Trucks operate automatically, but deliveries
+never spend your resources or dispatch troops.
 
 **First rifle squad:** after the first delivery, select the engineers and place
 a barracks (90 supplies, 2 people). Once it's finished, buy a rifle squad on

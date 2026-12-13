@@ -37,6 +37,7 @@ namespace Siltline
         }
 
         const int Size = 32;
+        internal float Foliage=1, DrawDistance=1;
         const int Edges = Size * 2;
         readonly Battlefield field;
         readonly Transform parent;

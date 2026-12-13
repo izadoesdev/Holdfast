@@ -25,6 +25,12 @@ namespace Siltline
         readonly List<Transform> joints = new List<Transform>(48);
         float groundBlend;
         float tickFraction;
+        internal void SetDetail(float range,float foliage,int particles)
+        {
+            land.DrawDistance=range;
+            land.Foliage=foliage;
+            effects.Particles=particles;
+        }
         readonly Dictionary<string,GameObject> library = new Dictionary<string,GameObject>();
         readonly Material friendly, rival, neutral, distantPaint;
         readonly Dictionary<(Material,int),Material> painted = new Dictionary<(Material,int),Material>();

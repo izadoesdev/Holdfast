@@ -4,44 +4,319 @@ namespace Siltline
 {
     public sealed partial class FieldHud
     {
-        void Button(Rect box,string text,Action action,bool emphasis = false)
+        void Button(Rect box,string text,Action action,bool emphasis = false,int id = 0)
         {
-            bool hot=Hitbox(box,action);
-            Paint(box,emphasis ? hot ? white : amber : hot ? raised : slate);
-            Text(text,box.center.x,box.center.y,16,emphasis?ink:paper,Type.Heavy,Align.Center,max:box.width-13);
+            bool hot=Hitbox(box,action,id:id);
+            if (emphasis || hot) Paint(box,emphasis ? hot ? white : amber : Fade(white,.12f));
+            if (!emphasis) Border(box,hot?white:steel);
+            Text(text,box.center.x,box.center.y,20,emphasis?ink:paper,Type.Heavy,Align.Center,max:box.width-13);
+        }
+
+        // Feather the field into the type, leaving the river visible on the right.
+        void Wash(Rect box,byte left,byte right)
+        {
+            int start=tints.Count;
+            Paint(box,new Color32(9,19,21,left));
+            if (tints.Count==start) return;
+            tints[start+1]=tints[start+2]=new Color32(9,19,21,right);
         }
 
         void Modal()
         {
-            Paint(new Rect(0,0,w,h),new Color32(5,10,15,163));
             Hitbox(new Rect(0,0,w,h),Action.Block);
-            if (Game.Winner!=0) { AfterAction(); return; }
-            if (play.Menu==Panel.Confirm)
+            bool title=play.Menu==Panel.Main || play.Menu==Panel.Pause;
+            bool setup=play.Menu==Panel.Setup;
+            if (play.Menu==Panel.Main) Morning();
+            float seam=title?w*.34f:setup?w*.55f:w*.67f;
+            byte strength=title?(byte)229:(byte)242;
+            Wash(new Rect(0,0,seam,h),253,strength);
+            Wash(new Rect(seam,0,w-seam,h),strength,title?(byte)15:setup?(byte)123:(byte)209);
+            if (title) { MenuPage(); return; }
+            if (setup) { BattleSetup(); return; }
+            if (play.Menu==Panel.Report) { AfterAction(); return; }
+            if (play.Menu==Panel.Confirm || play.Menu==Panel.Leave)
             {
+                bool leave=play.Menu==Panel.Leave;
                 var ask=new Rect(w/2-211,h/2-108,422,216);
                 PanelPlate(ask,ink);
-                Text("Restart at FOB Alder?",w/2,h/2-58,30,paper,Type.Heavy,Align.Center);
+                Text(leave?"Leave the battle?":"Restart at FOB Alder?",w/2,h/2-58,30,paper,Type.Heavy,Align.Center);
                 Text("Your current base and units will be lost.",w/2,h/2-14,19,quiet,align:Align.Center);
                 Button(new Rect(w/2-180,h/2+33,170,44),"Cancel",Action.Back);
-                Button(new Rect(w/2+10,h/2+33,170,44),"Restart",Action.Confirm,true);
+                Button(new Rect(w/2+10,h/2+33,170,44),leave?"Main menu":"Restart",leave?Action.Main:Action.Confirm,true);
                 return;
             }
             var r=new Rect((w-920)/2,(h-572)/2,920,572);
-            PanelPlate(r,ink);
-            Block(r.x,r.y,r.width,3,amber);
+            if (play.Menu==Panel.Options) { Settings(r); return; }
             Code("COMMAND   /   01",r.x+27,r.y+27,amber);
             Text("Field guide",r.x+26,r.y+60,32,white,Type.Heavy);
             ToolIcon(new Rect(r.xMax-59,r.y+20,37,37),15,Action.Back,"Close");
             Guide(r);
         }
 
+        // Raking morning light, with a few motes drifting across the bright bank.
+        // These live entirely in the HUD: no random state or simulation time.
+        void Morning()
+        {
+            float t=play.MenuTime;
+            int k=tints.Count;
+            Block(0,0,w,h,new Color32(255,197,105,0));
+            tints[k+1]=new Color32(255,204,130,126);
+            k=tints.Count;
+            Block(0,0,w,h,new Color32(7,19,24,0));
+            tints[k+2]=tints[k+3]=new Color32(7,19,24,203);
+            for (int i=0;i<58;i++)
+            {
+                float depth=Mathf.Repeat(i*.618f,1);
+                float u=Mathf.Repeat(i*.371f+t*(.006f+.012f*depth),1);
+                float v=Mathf.Repeat(i*.817f-t*.012f+.017f*Mathf.Sin(i+t*.7f),1);
+                float glow=Mathf.Sin(v*Mathf.PI)*(.55f+.35f*Mathf.Sin(i*3+t));
+                var p=new Vector2(w*u,h*v);
+                Dot(p,4+depth*7,Fade(amber,.12f*glow));
+                Dot(p,1+depth*2.7f,Fade(new Color32(255,224,155,255),glow));
+            }
+        }
+
+        // Draw the logotype on a 100-unit grid so the broad strokes and cut
+        // corners stay sharp even when the title fills a large display.
+        void Wordmark(float x,float y)
+        {
+            float s=Mathf.Min(1.1f,w*.44f/543);
+            Vector2 P(float a,float b) => new Vector2(x+a*s,y+b*s);
+            void Bar(float a,float b,float width,float height) => Block(x+a*s,y+b*s,width*s,height*s,paper);
+            void Band(float a,float b,float c,float d,float top,float bottom) =>
+                Quad(P(a,top),P(b,top),P(d,bottom),P(c,bottom),paper,default);
+            // S
+            Band(13,70,0,70,0,19);
+            Bar(0,19,23,21);
+            Band(0,58,13,71,40,59);
+            Bar(48,59,23,22);
+            Band(0,71,0,58,81,100);
+            // I L T L I
+            Bar(82,0,23,100);
+            Bar(117,0,23,100);
+            Bar(140,81,40,19);
+            Bar(164,0,75,19);
+            Bar(190,19,23,81);
+            Bar(249,0,23,100);
+            Bar(272,81,40,19);
+            Bar(322,0,23,100);
+            // N E
+            Bar(357,0,21,100);
+            Quad(P(378,0),P(414,53),P(414,100),P(378,47),paper,default);
+            Bar(414,0,21,100);
+            Bar(447,0,23,100);
+            Band(470,523,470,515,0,19);
+            Bar(470,40,36,19);
+            Band(470,515,470,507,81,100);
+        }
+
+        void District(Rect box)
+        {
+            Paint(box,paper,new Rect(1040,640,640,512));
+            bool setup=play.Menu==Panel.Setup;
+            if (setup)
+            {
+                for (int n=1;n<8;n++)
+                    Block(box.x+n*box.width/8,box.y,1,box.height,Fade(ink,.24f));
+                for (int n=1;n<6;n++)
+                    Block(box.x,box.y+n*box.height/6,box.width,1,Fade(ink,.24f));
+            }
+            for (int i=0;i<2;i++)
+            {
+                var f=i==0?Game.Company:Game.Rival;
+                var p=f.Sites[0].Position;
+                var center=new Vector2(box.x+box.width*p.x/Battlefield.Width,box.yMax-box.height*p.y/Battlefield.Height);
+                var color=f.Side>0?unitBlue:accent;
+                if (setup && (play.Setup.Mode==BattleMode.Conquest || (play.Setup.Mode==BattleMode.Holdout)==(i==0)))
+                {
+                    float pulse=Mathf.Repeat(play.MenuTime*.55f,1);
+                    Dot(center,36+pulse*46,Fade(white,.9f*(1-pulse)),true);
+                    Dot(center,34,white,true);
+                }
+                Dot(center,22,color);
+                Icon(10,center.x-7,center.y-7,14,ink);
+            }
+        }
+
+        void MenuLink(float x,float y,string label,Action action,string key="",bool primary=false)
+        {
+            var box=new Rect(x,y,338,primary?66:54);
+            bool hot=Hitbox(box,action);
+            if (primary)
+            {
+                var fill=hot?white:amber;
+                Paint(new Rect(x,y,box.width-19,box.height),fill);
+                Quad(new Vector2(box.xMax-19,y),new Vector2(box.xMax+8,y),
+                    new Vector2(box.xMax-14,box.yMax),new Vector2(box.xMax-19,box.yMax),fill,default);
+                for (int i=0;i<2;i++)
+                {
+                    float tip=box.xMax+19+i*11+(hot?8:0);
+                    Quad(new Vector2(tip-6,y),new Vector2(tip,y),new Vector2(tip-22,box.yMax),
+                        new Vector2(tip-28,box.yMax),Fade(fill,1-i*.45f),default);
+                }
+            }
+            else if (hot) Block(x,y+10,4,34,amber);
+            var color=primary?ink:hot?amber:paper;
+            Text(label,x+(primary?22:hot?18:0),box.center.y,primary?30:26,color,Type.Heavy);
+            Code(key,box.xMax-34,box.center.y,primary?ink:quiet,14,Align.Right);
+        }
+
+        void MenuPage()
+        {
+            bool main=play.Menu==Panel.Main;
+            float x=w*.085f,y=h*.5f-260;
+            for (int i=0;i<3;i++)
+            {
+                float v=y+13+i*8;
+                Stroke(new Vector2(x,v),new Vector2(x+18,v),4,amber);
+                Stroke(new Vector2(x+17,v),new Vector2(x+30,v-8),4,amber);
+                Stroke(new Vector2(x+29,v-8),new Vector2(x+47,v-8),4,amber);
+            }
+            Text(main?"LOW WATER":Upper(Game.Rules.Mode.ToString()),x+65,y+17,18,amber,Type.Heavy,spacing:4);
+            if (main) Wordmark(x,y+55);
+            else Text("PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
+            if (!main) Text(Game.Rules.Objective,x,y+176,22,paper);
+            MenuLink(x,y+222,main?"New battle":"Resume",main?Action.Setup:Action.Back,main?"ENTER":"ESC",true);
+            MenuLink(x,y+307,"Field guide",Action.Guide,"F1");
+            MenuLink(x,y+361,"Settings",Action.Options);
+            if (!main) MenuLink(x,y+415,"Restart battle",Action.Restart);
+            float end=y+(main?433:487);
+            Block(x,end,338,1,steel);
+            MenuLink(x,end+8,main?"Quit game":"Main menu",main?Action.Quit:Action.Leave);
+            if (!main) Wash(new Rect(w-470,h-118,470,118),0,206);
+            Text("Alder Reach",w-58,h-76,26,white,Type.Heavy,Align.Right);
+            Code(Clock(Game.Ticks)+"   /   2027",w-58,h-45,amber,15,Align.Right);
+        }
+
+        void BattleSetup()
+        {
+            float x=w*.065f,y=h*.5f-300;
+            var rules=play.Setup;
+            Code("SILTLINE   /   LOW WATER",x,y+15,amber,15);
+            Text("New battle",x,y+72,66,white,Type.Heavy);
+            var map=new Rect(w-x-424,y+126,424,339);
+            District(map);
+            Border(map,paper,2);
+            Text("Alder Reach",map.x,map.y-32,27,white,Type.Heavy);
+            Code("NORTH UP",map.xMax,map.y-32,quiet,14,Align.Right);
+            Block(map.x,map.yMax,424,49,ink);
+            Dot(new Vector2(map.x+23,map.yMax+24),12,unitBlue);
+            Text("FOB Alder",map.x+40,map.yMax+24,18,paper,Type.Heavy);
+            Dot(new Vector2(map.x+236,map.yMax+24),12,accent);
+            Text("FOB Thorn",map.x+253,map.yMax+24,18,paper,Type.Heavy);
+            for (int i=0;i<3;i++)
+            {
+                var mode=(BattleMode)i;
+                Option(new Rect(x+182*i,y+126,178,54),mode.ToString(),Action.ChangeMode,rules.Mode==mode,i);
+            }
+            Text(rules.Objective,x,y+224,26,white,Type.Heavy,max:546);
+            Text(rules.Mode switch
+            {
+                BattleMode.Holdout => "Lose Alder and you lose. Take all enemy FOBs for an early win.",
+                BattleMode.Breakthrough => "You lose if time expires or your last FOB falls.",
+                _ => "You can retake a lost base while you still hold another."
+            },x,y+261,20,quiet,max:546);
+            Block(x,y+300,546,1,steel);
+            if (rules.Deadline>0)
+                Choices(x,y+322,"Minutes",Action.Duration,rules.Minutes,"",546,5,10,15,20,30);
+            else
+            {
+                Text("Time limit",x,y+343,20,paper,Type.Heavy);
+                Text("Unlimited",x+546,y+343,20,quiet,align:Align.Right);
+            }
+            Choices(x,y+390,"Supplies per side",Action.Stock,rules.Supplies,"",546,100,200,300);
+            Text("Capture an FOB with infantry inside for 20 uncontested seconds.",x,y+487,18,quiet,max:546);
+            Button(new Rect(x,y+544,144,54),"Back",Action.Back);
+            Button(new Rect(x+165,y+544,381,54),"Deploy    [Enter]",Action.Deploy,true);
+        }
+
+        void Option(Rect box,string text,Action action,bool selected,int id)
+        {
+            bool hot=Hitbox(box,action,id:id);
+            if (hot || selected) Paint(box,Fade(selected?amber:white,hot?.2f:.09f));
+            Block(box.x,box.yMax-3,box.width,selected?3:1,selected?amber:steel);
+            Text(text,box.center.x,box.center.y,21,selected?amber:hot?white:paper,Type.Heavy,Align.Center,max:box.width-10);
+        }
+
+        void Choices(float x,float y,string label,Action action,int value,string suffix,float span,params int[] options)
+        {
+            Text(label,x,y+21,20,paper,Type.Heavy);
+            float indent=span*.34f,width=(span-indent+5)/options.Length;
+            for (int i=0;i<options.Length;i++)
+                Option(new Rect(x+indent+i*width,y,width-5,44),options[i]+suffix,action,value==options[i],options[i]);
+        }
+
+        void Settings(Rect r)
+        {
+            var prefs=play.Prefs;
+            float x=r.x,y=r.y;
+            Text("Settings",x,y+15,60,white,Type.Heavy);
+            Code(prefs.Page==0?$"{Screen.width} x {Screen.height}   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz":"SAVED AUTOMATICALLY",r.xMax,y+25,quiet,14,Align.Right);
+            float tab=(r.width+6)/prefs.Pages.Length;
+            for (int i=0;i<prefs.Pages.Length;i++)
+                Option(new Rect(x+i*tab,y+69,tab-6,51),prefs.Pages[i].name,Action.SettingsPage,prefs.Page==i,i);
+
+            bool graphics=prefs.Rows==prefs.Graphics;
+            float pitch=306f/(prefs.Rows.Length+(graphics?1:0));
+            float top=y+141;
+            string help=graphics?"Presets change only this tab. Adjust any value to customize.":"Hover over a setting for details.";
+            if (graphics)
+            {
+                int active=prefs.CurrentPreset;
+                Text(active<0?"Preset   /   Custom":"Preset",x,top+17,21,amber,Type.Heavy);
+                for (int i=0;i<Preferences.PresetNames.Length;i++)
+                    Option(new Rect(x+300+i*156,top,150,pitch-5),Preferences.PresetNames[i],Action.Preset,active==i,i);
+                top+=pitch;
+            }
+            for (int row=0;row<prefs.Rows.Length;row++)
+            {
+                var item=prefs.Rows[row];
+                float at=top+row*pitch,cy=at+(pitch-5)/2;
+                bool over=new Rect(x,at,r.width,pitch).Contains(mouse);
+                if (over) help=item.Help;
+                Text(item.Name,x,cy,21,over?amber:paper,Type.Heavy,max:286);
+                if (item==prefs.Refresh && prefs.Window.Value!=2)
+                {
+                    Text($"Desktop   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz",x+610,cy,20,quiet,Type.Heavy,Align.Center);
+                    if (over) help="Windowed and borderless modes follow the system display settings. Frame rate limits are separate.";
+                    continue;
+                }
+                if (item==prefs.Size || item==prefs.Refresh)
+                {
+                    Action cycle=item==prefs.Size?Action.CycleResolution:Action.CycleRefresh;
+                    if (item.Labels.Length>1)
+                    {
+                        Button(new Rect(x+300,at,64,pitch-5),"<",cycle,id:-1);
+                        Button(new Rect(r.xMax-64,at,64,pitch-5),">",cycle,id:1);
+                    }
+                    Text(item.Labels[item.Selected],x+610,cy,21,amber,Type.Heavy,Align.Center);
+                    continue;
+                }
+                float width=(r.width-300+6)/item.Labels.Length;
+                int selected=item.Selected;
+                for (int i=0;i<item.Labels.Length;i++)
+                    Option(new Rect(x+300+i*width,at,width-6,pitch-5),item.Labels[i],Action.SetPreference,selected==i,row*10+i);
+            }
+            Text(help,x,y+480,18,ice,max:r.width);
+            Button(new Rect(x,y+520,232,50),"Reset this tab",Action.Defaults);
+            Button(new Rect(r.xMax-212,y+520,212,50),"Done    [Esc]",Action.Back,true);
+        }
+
         void AfterAction()
         {
             bool win=Game.Winner>0;
-            var r=new Rect(w/2-468,h/2-258,936,516);
-            PanelPlate(r,ink);
-            Code(Join("AFTER ACTION  /  ",Clock(Game.Ticks)),r.x+35,r.y+37,quiet);
-            Text(win?"All enemy FOBs taken":"Every FOB is lost",r.x+32,r.y+87,39,win?paper:accent,Type.Heavy);
+            var r=new Rect(w/2-468,h/2-211,936,527);
+            Code($"{Upper(Game.Rules.Mode.ToString())}   /   {Game.Ticks/1200:00}:{Game.Ticks/20%60:00} ELAPSED",r.x+35,r.y-78,amber,16);
+            Text(win?"VICTORY":"DEFEAT",r.x+32,r.y-5,96,win?paper:accent,Type.Heavy,spacing:2);
+            Text(Game.Result switch
+            {
+                Ending.BasesTaken => "All enemy FOBs have fallen.",
+                Ending.BasesLost => "Your last FOB has fallen.",
+                Ending.AlderLost => "FOB Alder fell before the deadline.",
+                Ending.ThornTaken => "FOB Thorn was taken in time.",
+                Ending.Held => "You held FOB Alder until the deadline.",
+                _ => "Time expired with FOB Thorn still standing."
+            },r.x+35,r.y+76,24,paper);
             for (int i=0; i<2; i++)
             {
                 int held=(i==0?Game.Company:Game.Rival).Bases;
@@ -49,8 +324,8 @@ namespace Siltline
                 int wounded=0;
                 foreach (var group in desk.Units)
                     if (group.Stats.Human && !group.Safe) wounded+=group.Wounded;
-                Text(i==0?"Company":"Resident force",r.x+680,r.y+53+i*29,17,quiet);
-                Code(Phrase("{0} FOBS LEFT",held),r.xMax-30,r.y+53+i*29,held>0?calm:accent,12,Align.Right);
+                Text(i==0?"Company":"Resident force",r.x+645,r.y+28+i*40,21,paper);
+                Code(Phrase(held==1?"{0} FOB LEFT":"{0} FOBS LEFT",held),r.xMax-30,r.y+28+i*40,held>0?calm:accent,15,Align.Right);
                 float right=r.x+34+451*i+410;
                 Code(Phrase("{0} HURT",wounded),right-80,r.y+166,wounded>0?amber:quiet,12,Align.Right);
                 Code(Phrase("{0} KIA",desk.Fatalities),right,r.y+166,desk.Fatalities>0?accent:quiet,12,Align.Right);
@@ -70,26 +345,19 @@ namespace Siltline
                     Text(item.Text,x+82,r.y+203+i*29,17,item.Urgent?amber:paper,max:328);
                 }
             }
-            Button(new Rect(r.center.x-111,r.yMax-76,222,46),"New battle    [Enter]",Action.Confirm,true);
+            Button(new Rect(r.center.x-230,r.yMax-76,214,46),"Main menu",Action.Main);
+            Button(new Rect(r.center.x+16,r.yMax-76,214,46),"Rematch    [Enter]",Action.Confirm,true);
         }
 
         static readonly string engineerHelp=$"Engineers: Alt/Option + right-click to fortify ({Structure.Price} supplies).";
         void Guide(Rect r)
         {
             float x=r.x+29,y=r.y;
-            Paint(new Rect(x,y+101,274,219),paper,new Rect(1040,640,640,512));
-            for (int i=0;i<2;i++)
-            {
-                var f=i==0?Game.Company:Game.Rival;
-                var p=f.Sites[0].Position;
-                var center=new Vector2(x+274*p.x/Battlefield.Width,y+320-219*p.y/Battlefield.Height);
-                Dot(center,22,f.Side>0?unitBlue:accent);
-                Icon(10,center.x-7,center.y-7,14,ink);
-            }
-            Text("Take every enemy FOB. Keep at least one.",x+305,y+116,25,paper,Type.Heavy,max:550);
-            Text("Hold an undefended FOB with infantry for 20 seconds to take it.",x+305,y+158,17,quiet,max:550);
-            Text("AIR/LOG: add convoy trucks for faster deliveries. G sets or clears a rally point.",x+305,y+181,17,quiet,max:550);
-            Text("Right-click a recruit card to cancel its last order for a refund.",x+305,y+204,17,quiet,max:550);
+            District(new Rect(x,y+101,274,219));
+            Text(Game.Rules.Objective,x+305,y+116,25,paper,Type.Heavy,max:550);
+            Text("An FOB falls when enemies stand in it for 20 s with nobody defending.",x+305,y+158,17,quiet);
+            Text("Trucks start at 45s intervals. Add convoy trucks to reach 28s.",x+305,y+181,17,quiet);
+            Text("Buildings train in parallel. Click X or a waiting icon for a refund.",x+305,y+204,17,quiet);
             Text("Placing a building: Q/E turn 15 degrees, R turns 90, or drag to face.",x+305,y+227,17,ice,max:550);
             Text("Double-click a unit to select its kind. Right-click to move or hold a house.",x+305,y+249,17,quiet,max:550);
             Text(engineerHelp,x+305,y+271,17,ice,max:550);
@@ -101,10 +369,8 @@ namespace Siltline
             GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Unit / all available","Delete","Cancel planned work");
             GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Inf / ground / air-log");
             GuideRow(x,y+454,"Space / X","Pause / hold","1-9, 0","Pick a raised card","F1 / F2","Guide / toggle HUD");
-            Text("Shift-right-click open ground or the map to run. Infantry tire faster. Right-click again for normal pace.",x,y+481,16,ice,max:r.width-58);
-            Button(new Rect(x,y+503,152,43),"Restart",Action.Restart);
-            Button(new Rect(x+166,y+503,129,43),play.Muted?"Sound off":"Sound on",Action.Sound);
-            Button(new Rect(r.xMax-214,y+503,184,43),"Resume",Action.Back,true);
+            Code("ESC   /   DESELECT, THEN SETTINGS",x,y+524,quiet);
+            Button(new Rect(r.xMax-214,y+503,184,43),"Back",Action.Back,true);
         }
 
         void GuideRow(float x,float y,string key,string label,string key2,string label2,string key3,string label3)

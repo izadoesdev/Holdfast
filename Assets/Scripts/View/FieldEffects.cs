@@ -8,6 +8,7 @@ namespace Siltline
     public sealed partial class FieldEffects
     {
         const int Count = 2400;
+        internal int Particles=12;
         readonly Battlefield map;
         readonly Vector3[] imprints = new Vector3[Count*4];
         readonly Mesh tracks, clouds, fire;
@@ -497,7 +498,7 @@ namespace Siltline
             var cloud=water ? new Color(.72f,.86f,.91f,.56f) : new Color(.26f,.21f,.16f,.51f);
             var tint=Color.Lerp(cloud,new Color(2.2f,.91f,.22f,.8f),flash);
             tint.a*=fade*fade;
-            for (int j=0;j<10;j++)
+            for (int j=0;j<Particles*5/6;j++)
             {
                 float a=j*2.4f+round.Tick;
                 var radial=new Vector3(Mathf.Cos(a),.32f+j%5*.3f,Mathf.Sin(a));

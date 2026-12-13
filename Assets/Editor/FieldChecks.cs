@@ -167,6 +167,7 @@ namespace Siltline.Editor
             string buildings=Buildings(vale);
             string movement=Movement(vale);
             string battle=Battle(vale);
+            Modes(vale);
             string edges=Edges(vale);
             string formation=Formation(vale);
             string bounding=Bounding(vale);
@@ -179,6 +180,41 @@ namespace Siltline.Editor
             string load=Load();
             return $"Alder passed: {camera}, quiet opening, barracks by hand, purchases, comms, independent orders, rescue, {combat}, earthworks, {works}, {defences}, {buildings}, {movement}, {battle}; "+
                 $"edges: {edges}; {formation}; {bounding}; determinism {determinism}; {conquest}; {fortress}; {offensive}; {recovery}; {soak}; {load}.";
+        }
+
+        static string Modes(Vale vale)
+        {
+            var conquest=new MatchRules(BattleMode.Conquest);
+            var hold=new MatchRules(BattleMode.Holdout,1,200);
+            var rush=new MatchRules(BattleMode.Breakthrough,1);
+            var game=new Skirmish(vale,hold);
+            Require(game.Company.Supplies==200 && game.Rival.Supplies==200,"opening supplies");
+            var attack=new Skirmish(vale,rush);
+            for (int i=0;i<1200;i++)
+            {
+                Require(game.Winner==0 && attack.Winner==0,"premature deadline");
+                game.Tick();
+                attack.Tick();
+            }
+            Require(game.Winner==1 && game.Result==Ending.Held,"holdout deadline");
+            Require(attack.Winner==-1 && attack.Result==Ending.Expired,"breakthrough deadline");
+            game.Tick();
+            attack.Tick();
+            Require(game.Ticks==1200 && attack.Ticks==1200,"clock advanced after result");
+
+            var us=game.Company;
+            var them=game.Rival;
+            them.Sites[0].Lost=true;
+            Require(hold.Resolve(20,us,them)==Ending.BasesTaken,"early holdout victory");
+            them.Sites.Add(new Site { Type=Siltline.Works.ForwardBase });
+            Require(rush.Resolve(1200,us,them)==Ending.ThornTaken,"last-second capture");
+            Require(conquest.Resolve(60000,us,them)==Ending.None,"conquest ended with a surviving base");
+            us.Sites[0].Lost=true;
+            Require(rush.Resolve(1200,us,them)==Ending.BasesLost,"simultaneous loss");
+            us.Sites.Add(new Site { Type=Siltline.Works.ForwardBase });
+            Require(hold.Resolve(1200,us,them)==Ending.AlderLost,"Alder lost despite backup FOB");
+            Require(conquest.Resolve(1200,us,them)==Ending.None,"backup FOB ignored");
+            return "opening supplies, timers, main and last FOBs, simultaneous captures and terminal ticks";
         }
 
         // The camera moves only when steered, zooms a fixed step per notch about
