@@ -546,7 +546,7 @@ namespace Siltline
                 }
                 if (source==null) { run.Active=false; continue; }
                 var dir=best>1?(g.Position-source.Position).normalized:ahead;
-                Serve(g,run,new Request(Service.Reload,source.Position+dir*(source.Plan.Radius+4),120));
+                Serve(g,run,new Request(Service.Reload,source.Position+dir*(source.Plan.Yard+4),120));
             }
             foreach (var w in own.Works)
                 if (w.Total-w.Done>=12)
@@ -917,7 +917,7 @@ namespace Siltline
             }
             var direction=(g.Position-chosen.Position).normalized;
             if (direction==Vector2.zero) direction=ahead;
-            return chosen.Position+direction*(chosen.Plan.Radius+3);
+            return chosen.Position+direction*(chosen.Plan.Yard+3);
         }
 
         bool Rebuild()

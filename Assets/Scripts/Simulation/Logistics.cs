@@ -477,7 +477,7 @@ namespace Siltline
                 foreach (var site in f.Sites)
                 {
                     if (site.Host!=null && site.Host.Collapsed) continue;
-                    float reach = Mathf.Max(11,site.Plan.Radius+4), guard = reach+5;
+                    float reach = Mathf.Max(11,site.Plan.Yard+4), guard = reach+5;
                     int defenders = 0, attackers = 0;
                     foreach (var p in people)
                     {

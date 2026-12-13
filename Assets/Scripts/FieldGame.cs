@@ -59,15 +59,22 @@ namespace Siltline
         public readonly HashSet<int> OpenRoofs = new HashSet<int>();
         public Works Construction { get; private set; }
         public Blueprint Plan => Blueprint.Of(Construction);
-        // Buildings face the camera so their fronts are in view when placed.
-        public float BuildYaw => Mathf.Round((Rig.Bearing+180)/15)*15+turn;
-        public Vector2 BuildPoint => Mode==Tool.Build && Dragging && !Plan.Line ? DigFrom : WorldMouse;
+        // Defences face the nearest known threat and sit behind a trench they
+        // touch; other buildings face a road beside them, else the camera. Once
+        // the player turns it (Q, E, R or a drag) the building keeps that yaw.
+        public float BuildYaw => held ?? settledYaw;
+        public Vector2 BuildPoint => settledAt;
+        Vector2 settledAt;
+        float settledYaw;
+        float? held;
         public Structure Conversion { get; private set; }
-        public int Front => Construction is Works.MGNest or Works.Bunker ? 1 : -1;
+        // The crew that would take the work under the cursor.
+        public Group Builder { get; private set; }
+        // Gun pits and bunkers (and outposts, built as bunkers) face +z.
+        public int Front => Plan.Model is "MGNest" or "Bunker" ? 1 : -1;
         // The path being drawn for a line of work, and the job under the cursor.
         public readonly List<Vector2> Path = new List<Vector2>();
         public Assignment HoveredWork { get; private set; }
-        float turn;
         public Group First => Selection.Count > 0 ? Selection[0] : null;
         // Milliseconds spent in parts of the last frame, read by the player benchmark.
         internal double SimulationMs, FieldMs, MarksMs;
@@ -580,6 +587,7 @@ namespace Siltline
                 if (Rig.Steered) following = false;
             }
             WorldMouse = Rig.Intersect(Pointer);
+            Settle();
             bool selecting = !wasModal && Mode == Tool.Select;
             Hovered = !selecting ? null :
                 fieldLabel && hit.action == Action.Unit ? Game.Groups[hit.value] : OverHud ? null : Pick(Pointer);
@@ -612,6 +620,7 @@ namespace Siltline
                     Plan.Line ? Dragging ? Game.CheckPath(Construction,Drawn()) : null :
                     Game.CheckWork(Construction,BuildPoint,BuildPoint,First,BuildYaw);
             else Invalid = null;
+            Builder = Mode==Tool.Build && !OverHud ? Game.Worker(Construction,BuildPoint,First) : null;
 
             bool stopped = !focused || Paused || Modal;
             float elapsed = stopped ? 0 : dt * (Fast ? Prefs.Fast.Value : 1);
@@ -763,7 +772,7 @@ namespace Siltline
             if (Modal) return;
             if (k.rKey.wasPressedThisFrame)
             {
-                if (Mode==Tool.Build && !Plan.Line) turn+=90;
+                if (Mode==Tool.Build && !Plan.Line) held=BuildYaw+90;
                 else Act(Action.Recruit);
             }
             // With the build or recruit keys up (Z or R), numbers pick sidebar
@@ -799,8 +808,8 @@ namespace Siltline
             if (k.oKey.wasPressedThisFrame) Act(Action.Enemy);
             if (Mode == Tool.Build && !Plan.Line)
             {
-                if (k.qKey.wasPressedThisFrame) turn -= 15;
-                if (k.eKey.wasPressedThisFrame) turn += 15;
+                if (k.qKey.wasPressedThisFrame) held=BuildYaw-15;
+                if (k.eKey.wasPressedThisFrame) held=BuildYaw+15;
             }
             if ((k.deleteKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame) && HoveredWork != null)
                 Game.Cancel(HoveredWork);
@@ -889,7 +898,7 @@ namespace Siltline
             if (Dragging && Mode==Tool.Build && !Plan.Line && (Pointer-DragStart).sqrMagnitude>144)
             {
                 Vector2 dir=(WorldMouse-DigFrom)*Front;
-                turn+=Mathf.DeltaAngle(BuildYaw,Mathf.Atan2(dir.x,dir.y)*Mathf.Rad2Deg);
+                held=Mathf.Atan2(dir.x,dir.y)*Mathf.Rad2Deg;
             }
             if (draggingMap)
             {
@@ -930,7 +939,7 @@ namespace Siltline
                 // Shift); with none selected the nearest idle crew picks it up.
                 bool shift = k != null && k.shiftKey.isPressed;
                 var path = Plan.Line ? Drawn() : null;
-                var at = Plan.Line ? path[0] : DigFrom;
+                var at = Plan.Line ? path[0] : BuildPoint;
                 int crews = 0;
                 foreach (var g in Selection) if (Game.CanOrder(g) && Plan.CanBuild(g.Role)) ++crews;
                 if (Conversion!=null)
@@ -950,6 +959,15 @@ namespace Siltline
                     if (!shift) Cancel();
                 }
             }
+        }
+
+        // Where the building under the cursor would go and which way it faces.
+        void Settle()
+        {
+            var raw = Mode==Tool.Build && Dragging && !Plan.Line ? DigFrom : WorldMouse;
+            float camera = Mathf.Round((Rig.Bearing+180)/15)*15;
+            settledAt = Mode==Tool.Build ? Game.Settle(Construction,raw,camera,out settledYaw) : raw;
+            if (Mode!=Tool.Build) settledYaw = camera;
         }
 
         // The dragged path with the cursor's current spot as its end.
@@ -991,7 +1009,7 @@ namespace Siltline
             hud.Tab = tab;
             Construction = type;
             Mode = Tool.Build;
-            turn = 0;
+            held = null;
             Notify(Blueprint.Of(type).Line ? "Drag to draw the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Shift queues it" :
                 "Click to place the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Q and E turn it  /  Shift queues it");
         }
