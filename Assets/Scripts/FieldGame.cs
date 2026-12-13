@@ -474,7 +474,7 @@ namespace Siltline
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
             // The field falls silent while it stands still.
             AudioListener.pause = stopped;
-            sounds.Listen(Rig);
+            sounds.Listen(Rig,Fast);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,Dragging && Mode==Tool.Build && Plan.Line ? Drawn() : null,BuildYaw,Invalid == null);
             FieldMs = Elapsed(ref started);
             marks.Render();

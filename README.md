@@ -113,6 +113,14 @@ view and quieter as you zoom out. Fire from out of sight is heard only as
 rounds cracking past your people and a distant report. The toolbar's sound
 button mutes everything.
 
+Combat sound sits under the ambience and the interface: ten voices share one
+bus with a -6 dBFS ceiling, and a sustained company firefight at the opening
+view measures about -23 LUFS. Only fire close to the middle of a close view
+keeps the crack of the muzzle; further off it is muffled and arrives late, as
+distance makes it. Each round of a squad's burst restarts that squad's voice
+instead of stacking another report. `FieldAudio.CombatVolume` (0 to 1) is the
+combat level for a settings slider beside the master volume.
+
 Each person has a route, condition and local observations. Medics can move
 casualties to care and recover the fallen without orders, so the field puts
 no label over the wounded: a unit's hurt count is on its counter and card, and
