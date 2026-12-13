@@ -298,6 +298,10 @@ namespace Siltline
         public bool WorkPaused { get; internal set; }
         public bool Contact { get; internal set; }
         public bool Ready => Present > 0 && !Safe;
+        // Last received damage report, not the live actor behind a delayed link.
+        internal int Hull => Stats.Human || People==null || Dead>0 ? 0 :
+            Mathf.Max(0,Profile.Durability(Role)-People[0].Injuries);
+        internal bool Damaged => !Stats.Human && Ready && People[0].Injuries>0;
         public bool Pending => Issued > Acknowledged;
         public string Task { get; internal set; }
         // The building this unit last reported holding, and how many are inside.
@@ -343,6 +347,7 @@ namespace Siltline
                 }
                 if (EnRoute) return Label("Moving to ",Place);
                 if (Wounded>0) return "Injured";
+                if (Damaged) return "Damaged";
                 if (resting) return "Resting";
                 return Contact ? "In contact" : "Idle";
             }

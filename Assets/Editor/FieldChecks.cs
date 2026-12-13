@@ -123,6 +123,8 @@ namespace Siltline.Editor
         static void Shelter() => ShelterChecks.Run();
         static void Roster() => RosterChecks.Run();
         static string Load() => LoadChecks.Run();
+        static void Vehicles() => VehicleChecks.Run();
+        static void Behavior() => BehaviorChecks.Run();
 
         public static string Verify()
         {
@@ -136,6 +138,8 @@ namespace Siltline.Editor
             Response();
             Traffic();
             Driving();
+            Vehicles();
+            Behavior();
             Vale vale=Vale.Load();
             Logistics(vale);
             Adaptations(vale);
@@ -146,6 +150,7 @@ namespace Siltline.Editor
             string camera=Camera(vale);
             Opening(vale);
             Orders(vale);
+            Clearing();
             CrewDispatch(vale);
             Intel(vale);
             Rescue(vale);
@@ -291,14 +296,36 @@ namespace Siltline.Editor
         {
             foreach (Role role in Enum.GetValues(typeof(Role)))
             {
-                var art=role switch { Role.Sniper=>Role.Scout, Role.Specialist=>Role.Engineer, _=>role };
-                var model=Resources.Load<GameObject>("Field/Models/"+art);
-                Require(model && Resources.Load<Texture2D>("Field/Portraits/"+art),"missing art: "+role);
-                if (!Profile.Roster[(int)role].Human) continue;
-                var skin=model.GetComponentInChildren<SkinnedMeshRenderer>();
-                Require(skin && skin.bones.Length>=13,role+" skin");
+                var model=Resources.Load<GameObject>("Field/Models/"+role);
+                Require(model && Resources.Load<Texture2D>("Field/Portraits/"+role),"missing art: "+role);
+                if (!Profile.Roster[(int)role].Human)
+                {
+                    void Pivot(string part) => Require(model.transform.Find(role+"_"+part),role+" missing "+part);
+                    Pivot("Debris");
+                    Pivot("Breach");
+                    if (Profile.Armored(role)) Pivot("Turret");
+                    if (role is Role.Tank or Role.IFV or Role.Mole)
+                    {
+                        Pivot("Roll0_Detail"); Pivot("BeltL_Detail"); Pivot("BeltR_Detail");
+                    }
+                    else if (Profile.Roster[(int)role].Travel==Travel.Wheel) Pivot("Wheel00");
+                    if (role==Role.Mole) { Pivot("Cab"); Pivot("Boom"); Pivot("Bucket"); }
+                    if (role==Role.Kite) { Pivot("Gimbal"); for (int i=0;i<4;i++) Pivot("Rotor"+i); }
+                    if (role==Role.Kestrel)
+                    {
+                        Pivot("Gimbal"); Pivot("TiltL"); Pivot("TiltR"); Pivot("RotorL"); Pivot("RotorR");
+                    }
+                    if (role is Role.Ambulance or Role.Kestrel) { Pivot("DoorL"); Pivot("DoorR"); }
+                    if (role is Role.Hauler or Role.Workshop or Role.IFV) Pivot("Gate");
+                    if (role==Role.Hauler) { Pivot("Freight"); Pivot("Canopy"); }
+                    continue;
+                }
+                Require(Resources.Load<Texture2D>("Field/Portraits/Bust"+role),"missing bust: "+role);
+                var skins=model.GetComponentsInChildren<SkinnedMeshRenderer>();
+                Require(Array.Exists(skins,s=>s.name.EndsWith("_LOD1") && s.bones.Length>=13) &&
+                    Array.Exists(skins,s=>!s.name.EndsWith("_LOD1") && s.bones.Length>=13),role+" near/far skins");
                 var animation=model.GetComponentInChildren<Animation>();
-                foreach (string clip in new[]{"Stand","Walk","Run","Limp","Crouch","Down","Help","Work","Carry","Signal","Scramble","Vault",
+                foreach (string clip in new[]{"Stand","Walk","Run","Sprint","Limp","Crouch","Down","Help","Work","Build","Dig","Carry","Signal","Scramble","Vault",
                     "Throw","Dive","Drag","Dead","Prone","Crawl","Aim","KneelAim","ProneAim","CrouchWalk"})
                     Require(animation && animation[clip]!=null && animation[clip].length>.3f,role+" missing "+clip);
             }
@@ -333,7 +360,7 @@ namespace Siltline.Editor
                 if(i==300) Require(game.Supplies==190 && game.Personnel==12,"first arrival");
             }
             Require(game.Personnel==24 && game.Supplies==280,"next arrival");
-            // Platoons come from a barracks the crew builds by hand.
+            // Squads come from a barracks the crew builds by hand.
             Require(game.Deploy(Role.Line,out _)=="Build a barracks first","barracks gate");
             var site=ClearSite(game,Works.Barracks,vale.home+new Vector2(-4,26));
             Require(game.Commission(Works.Barracks,site,site)==null,"barracks order");
@@ -353,7 +380,7 @@ namespace Siltline.Editor
             int lineCost=Profile.Roster[(int)Role.Line].Cost;
             Require(game.Deploy(Role.Line,out var recruits)==null && recruits.People.Length==6,"line section size");
             Require(game.Personnel==people-6 && game.Supplies==supplies-lineCost,"line section price charged");
-            Require((recruits.Position-site).magnitude<30,"platoon mustered at the barracks");
+            Require((recruits.Position-site).magnitude<30,"squad mustered at the barracks");
             Require(game.Deploy(Role.Warden,out _)=="Build a motor pool first","motor pool gate");
             Require(game.Prebuild(Works.MotorPool)!=null,"motor pool fixture");
             for (int t=0;t<20*60 && game.Supplies<140;t++) game.Tick();
@@ -369,9 +396,9 @@ namespace Siltline.Editor
             game.Company.Personnel+=200;
             while (game.Count<game.Slots)
             {
-                string error=game.Deploy(Role.Line,out var platoon);
+                string error=game.Deploy(Role.Line,out var squad);
                 Require(error==null,"fill roster with idle units: "+error);
-                Require(platoon.Number==game.Count.ToString() && !platoon.ActiveOrder,"stable company number or idle order");
+                Require(squad.Number==game.Count.ToString() && !squad.ActiveOrder,"stable company number or idle order");
             }
             int personnel=game.Personnel;
             Require(game.Deploy(Role.Scout,out _)!=null && game.Personnel==personnel,"over-cap purchase");
@@ -391,7 +418,7 @@ namespace Siltline.Editor
 
         // Engineers lay a sandbag wall and wire and raise a bunker by hand.
         // Sandbags give cover and stop vehicles; wire stops people on foot;
-        // a platoon then mans the bunker's five firing posts.
+        // a squad then mans the bunker's five firing posts.
         static string Defences(Vale vale)
         {
             var game=new Skirmish(vale);
@@ -427,7 +454,7 @@ namespace Siltline.Editor
             Require(bunker.Capacity==5 && bunker.Fortification==Structure.Fortified,"bunker posts and protection");
             game.Prebuild(Works.Barracks);
             Advance(game,50);
-            Require(game.Deploy(Role.Line,out var line)==null,"platoon for the bunker");
+            Require(game.Deploy(Role.Line,out var line)==null,"squad for the bunker");
             Require(game.Garrison(line,bunker),"man the bunker");
             for (int t=0;t<20*90 && bunker.Inside<5;t++) game.Tick();
             Require(bunker.Inside==5 && bunker.Side==1,$"bunker manned by {bunker.Inside}");
@@ -446,7 +473,7 @@ namespace Siltline.Editor
             Require(!group.Pending && group.Position!=initial,"missing acknowledgement");
             Require(game.Groups[1].Issued==0 && game.Groups[2].Issued==0,"unselected diggers dispatched");
             game.UpdateCourse(group);
-            Require(group.Course.Count>0 && group.Place=="C4","destination or planned route missing");
+            Require(group.Course.Count>0 && group.Place=="B5","destination or planned route missing");
             Advance(game,55);
             Require(group.Position.x>86,"crew failed to cross bridge");
             Require(!game.SetRally(new Vector2(vale.middle[83],83)) && !game.HasRally,"rally in open water");
@@ -501,9 +528,33 @@ namespace Siltline.Editor
             Require(first.Units[0].Safe,"same-tick report reversed a confirmed arrival");
         }
 
+        static void InjuryCues(Battlefield map)
+        {
+            var p=new Section(0,1,Role.Line,"Cue",new Vector2(53,106),-1,map,0).Leader;
+            Require(new Motion(p,1,0).InjuryTick==-1,"fresh actor had an injury cue");
+            int headTick=-1;
+            bool body=false;
+            for (int tick=1;tick<=32;tick++)
+            {
+                var end=Vector3.one;
+                var replay=end;
+                bool head=p.DirectHitCue(tick,ref end);
+                Require(head==p.DirectHitCue(tick,ref replay) && end==replay &&
+                    end.Ground()==Vector3.one.Ground() && (head ? end.y>1 : end.y==1),"inconsistent hit cue");
+                if (head) headTick=tick;
+                else body=true;
+            }
+            Require(body && headTick>0,"missing direct hit variation");
+            p.ResolveInjury(map,true,0,headTick,new Vector2(3,4),true);
+            var pose=new Motion(p,1,headTick+1);
+            Require(pose.Dead && pose.HeadImpact && pose.InjuryTick==headTick &&
+                pose.ImpactDirection==new Vector2(.6f,.8f),"fatal hit lost its cue");
+        }
+
         static void Rescue(Vale vale)
         {
             var map=new Battlefield(vale);
+            InjuryCues(map);
             var team=new Section(0,1,Role.Line,"Lantern",new Vector2(53,106),-1,map,0);
             var member=team.People[2];
             member.Health=Condition.Injured;
@@ -528,9 +579,9 @@ namespace Siltline.Editor
             Require(carried && casualty.Health==Condition.Fit && buddy.Experience>experience,$"buddy rescue: carried {carried}, casualty {casualty.Health} {casualty.Duty} aid {casualty.Aid:F2}, buddy {buddy.Duty} walking {buddy.Walking} at {(buddy.Position-casualty.Position).magnitude:F1} m, experience {buddy.Experience-experience}"+trace);
 
             var alone=team.People[5];
-            alone.Wound(true);
+            alone.ResolveInjury(map,true,1,0,Vector2.right,true);
             var helped=team.People[1];
-            helped.Wound(true);
+            helped.ResolveInjury(map,true,1,0,Vector2.left,true);
             medic.Position=helped.Position;
             int deadline=alone.AidDeadline;
             Require(deadline>=800 && deadline<950,"first untreated injury timing");
@@ -543,8 +594,12 @@ namespace Siltline.Editor
                 if (i==deadline-1) Require(alone.Health==Condition.Unable,"premature bleed-out");
             }
             Require(alone.Health==Condition.Dead && !alone.Mobile,"unattended casualty survived");
+            Require(alone.InjuryTick==deadline && !alone.HeadImpact && alone.ImpactDirection==Vector2.zero,
+                "expiry replayed the original hit");
             for (int i=deadline+1;i<=deadline+500;i++) { medic.Step(map,i); helped.Step(map,i); }
             Require(helped.Health==Condition.Fit,"late medic failed to save casualty");
+            Require(helped.InjuryTick==-1 && !helped.HeadImpact && helped.ImpactDirection==Vector2.zero,
+                "recovery retained an injury cue");
             medic.Assist(map,alone);
             Require(alone.Helper==null,"rescue assigned to the dead");
             var game=new Skirmish(vale);
@@ -566,7 +621,10 @@ namespace Siltline.Editor
             var escort=new Section(0,-1,Role.Medic,"Recovery",alone.Position,-1,map,120).Leader;
             escort.Assist(map,alone,map.Opposite);
             bool returning=false;
-            for (int i=0;i<6000 && !alone.Recovered;i++)
+            // This carry crosses the whole valley. Allow the same travel time
+            // per metre as the original 320 m wide map.
+            int returnTicks=6000*Battlefield.Width/320;
+            for (int i=0;i<returnTicks && !alone.Recovered;i++)
             {
                 escort.Step(map,i);
                 returning|=escort.Duty==Duty.Carrying;
@@ -694,7 +752,7 @@ namespace Siltline.Editor
             return $"open/trench wounds {losses}/{protectedLosses}, equal at 5/40s {opening}/{sustained}, cover, grenade dive, bleed-out";
         }
 
-        // A platoon walks in through the door to the window posts, the rest take
+        // A squad walks in through the door to the window posts, the rest take
         // cover outside; engineers sandbag and shore the building; hostile
         // fire wears it down and a collapse throws the garrison out hurt;
         // the other side's commander takes buildings near its posts.
@@ -727,27 +785,27 @@ namespace Siltline.Editor
                     Require(b.Contains(b.Post(i)) && !b.Contains(b.Window(i)),b.Name+" post "+i+" not inside a window");
             }
             Advance(game,60);
-            Require(game.Deploy(Role.Line,out var platoon)==null,"platoon");
+            Require(game.Deploy(Role.Line,out var squad)==null,"squad");
             Structure house=null;
             float best=float.MaxValue;
             foreach (var b in game.Structures)
             {
-                float d=(b.Door-platoon.Position).sqrMagnitude;
+                float d=(b.Door-squad.Position).sqrMagnitude;
                 if (b.Model!="Ruin" && d<best) { best=d; house=b; }
             }
-            Require(game.Garrison(platoon,house),"hold order");
-            Require(platoon.Target==house.Id && platoon.Pending,"order pending, roof target");
+            Require(game.Garrison(squad,house),"hold order");
+            Require(squad.Target==house.Id && squad.Pending,"order pending, roof target");
             Advance(game,70);
-            Require(house.Side==1 && house.Inside==Mathf.Min(house.Capacity,platoon.People.Length),$"{house.Name} holds {house.Inside}/{house.Capacity}");
-            Require(platoon.Garrison==house.Id && platoon.Held>0 && platoon.Activity.Contains(house.Name),"garrison reported: "+platoon.Activity);
+            Require(house.Side==1 && house.Inside==Mathf.Min(house.Capacity,squad.People.Length),$"{house.Name} holds {house.Inside}/{house.Capacity}");
+            Require(squad.Garrison==house.Id && squad.Held>0 && squad.Activity.Contains(house.Name),"garrison reported: "+squad.Activity);
             int outside=0;
-            for (int i=0;i<platoon.People.Length;i++)
+            for (int i=0;i<squad.People.Length;i++)
             {
-                var p=game.FriendlyMotion(platoon,i,1);
+                var p=game.FriendlyMotion(squad,i,1);
                 if (house.Contains(p.Position)) Require(p.Pose==Duty.Holding,"posted person not holding: "+p.Pose);
                 else { ++outside; Require(game.Map.Routes.Free(p.Position,Travel.Foot),"overflow stuck in a wall"); }
             }
-            Require(outside==platoon.People.Length-house.Inside,"overflow took cover outside");
+            Require(outside==squad.People.Length-house.Inside,"overflow took cover outside");
             var engineers=game.Groups[0];
             Require(engineers.Role==Role.Engineer,"starting crew");
             float supplies=game.Supplies;
@@ -758,11 +816,11 @@ namespace Siltline.Editor
             Advance(game,60);
             Require(house.Fortification==Structure.Fortified && game.FortifyError(house,engineers)!=null,"bunkered and capped");
 
-            game.Move(platoon,house.Door+(house.Door-house.Center).normalized*12);
-            // Both the crew and the platoon can be posted here now.
+            game.Move(squad,house.Door+(house.Door-house.Center).normalized*12);
+            // Both the crew and the squad can be posted here now.
             game.Move(engineers,house.Door+(house.Door-house.Center).normalized*9);
             Advance(game,30);
-            Require(house.Inside==0 && platoon.Garrison<0,"platoon walked back out");
+            Require(house.Inside==0 && squad.Garrison<0,"squad walked back out");
             foreach (var g in game.Groups)
                 for (int i=0;i<g.People.Length;i++)
                     Require(game.Map.Routes.Free(game.FriendlyMotion(g,i,1).Position,Travel.Foot),"someone left inside the walls");
@@ -859,7 +917,7 @@ namespace Siltline.Editor
             var game=new Skirmish(vale);
             game.Prebuild(Works.Barracks);
             Advance(game,15);
-            Require(game.Deploy(Role.Line,out var team)==null,"platoon recruitment");
+            Require(game.Deploy(Role.Line,out var team)==null,"squad recruitment");
             game.Move(team,new Vector2(149,115));
             var water=new Vector2(vale.middle[83],83);
             Require(!game.Map.Routes.Free(water,Travel.Foot) && !game.Map.Routes.Free(water,Travel.Wheel),"water passable");
@@ -927,6 +985,37 @@ namespace Siltline.Editor
             return $"bridge route {path.Count} legs, {moving.Length} walkers / {started.Count} separate starts, {stops}/140 stationary ticks";
         }
 
+        static void Clearing()
+        {
+            var vale=Vale.Load();
+            var at=new Vector2(52.5f,102.5f);
+            var props=new List<Vale.Prop>(vale.props);
+            foreach (var model in new[]{"Fir0","Tuft","Brush","SplitRail"})
+                props.Add(new Vale.Prop { model=model,x=at.x,z=at.y,size=1 });
+            vale.props=props.ToArray();
+            var game=new Skirmish(vale);
+            var map=game.Map;
+            var a=at-Vector2.right*3;
+            var b=at+Vector2.right*3;
+            bool Visible() => map.ClearView(a,1.5f,b,1.5f);
+            Require(!Visible() && map.Rail(at) && !map.Routes.Free(at,Travel.Foot),"missing scenery obstacles");
+            Require(game.CheckWork(Works.Trench,a,b)==null && map.Cleared.Count==0,"preview cleared or rejected trees");
+            Require(game.Commission(Works.Trench,a,b)==null,"commission through vegetation");
+            game.Cancel(game.WorksInProgress[0]);
+            Require(!Visible() && map.Cleared.Count==0,"cancelled order changed the landscape");
+            Advance(game,3);
+            Require(game.Commission(Works.Trench,a,b)==null,"reissue clearing order");
+            for (int i=0;i<1200 && map.Cleared.Count==0;i++) game.Tick();
+            Require(map.Cleared.FindAll(e=>e.prop.Point==at).Count==4 && !map.Rail(at) && Visible() &&
+                map.Routes.Free(at,Travel.Foot),"clearing failed to update scenery, visibility or foot access");
+            var other=new Battlefield(vale);
+            Require(other.Rail(at) && !other.Routes.Free(at,Travel.Foot),"clearing leaked into a new match");
+            other.BlockSite(at,1);
+            var building=new Assignment { Type=Works.Barracks,Start=at,Yaw=37 };
+            other.ClearGrowth(building,1);
+            Require(!other.Routes.Buildable(at) && !other.Routes.Free(at,Travel.Wheel),"clearing erased permanent obstacles");
+        }
+
         static void Construction(Vale vale)
         {
             var game=new Skirmish(vale);
@@ -960,7 +1049,9 @@ namespace Siltline.Editor
             {
                 var candidate=new Vector2(x,z);
                 float d=(candidate-vale.home).sqrMagnitude;
-                if(d<best && d>20*20 && game.CheckWork(Works.ForwardBase,candidate,candidate)==null)
+                // Preserve the open-ground, short-haul fixture. Clearing() tests
+                // the distinct case where work starts among trees.
+                if(d<best && d>20*20 && game.Placement(game.Company,Works.ForwardBase,candidate,0,clearGrowth:false)==null)
                 {
                     site=candidate;
                     best=d;
@@ -981,7 +1072,7 @@ namespace Siltline.Editor
             Require(game.Commission(Works.Clinic,site,site)!=null,"duplicate site");
             var truck=game.Sites[game.Sites.Count-1].Run;
             Advance(game,25);
-            Require(truck.Deliveries>0 && truck.Linked,"base shipment at "+site);
+            Require(truck.Deliveries>0 && truck.Linked,$"base shipment at {site}: {truck.State} at {truck.Position}, speed {truck.Speed:F2}, road {string.Join(" / ",truck.Road)}");
             game.SetBase(1);
             Require(game.Deploy(Role.Medic,out var recruits)==null && recruits.Radio==1 && !recruits.ActiveOrder,"forward muster");
         }
@@ -1026,14 +1117,14 @@ namespace Siltline.Editor
             game.Prebuild(Siltline.Works.Barracks);
             game.Company.Supplies+=2500;
             game.Company.Personnel+=80;
-            Require(game.Deploy(Role.Line,out var platoon)==null,"platoon");
+            Require(game.Deploy(Role.Line,out var squad)==null,"squad");
             Advance(game,6);
             int Ours() { int n=0; foreach (var line in game.Map.Defences) if (line.side>0) ++n; return n; }
-            var a=ClearSite(game,Siltline.Works.Sandbags,platoon.Position+new Vector2(3,6),new Vector2(8,0));
+            var a=ClearSite(game,Siltline.Works.Sandbags,squad.Position+new Vector2(3,6),new Vector2(8,0));
             var b=a+new Vector2(8,0);
-            Require(game.Commission(Siltline.Works.Sandbags,a,new List<Vector2>{a,b},0,new[]{platoon},false)==null,"sandbags for the platoon");
+            Require(game.Commission(Siltline.Works.Sandbags,a,new List<Vector2>{a,b},0,new[]{squad},false)==null,"sandbags for the squad");
             for (int t=0;t<20*70 && Ours()==0;t++) game.Tick();
-            Require(Ours()>0,"a rifle platoon built sandbags by hand");
+            Require(Ours()>0,"a rifle squad built sandbags by hand");
 
             var crew=game.Groups[0];
             var nest=ClearSite(game,Siltline.Works.MGNest,vale.home+new Vector2(-2,30));
@@ -1082,19 +1173,19 @@ namespace Siltline.Editor
             Require(gap<.05f && job.Path.Count>4,$"branch joined ({gap:F2} m) and zigzags ({job.Path.Count} points)");
 
             // Units standing where work is placed step aside; an excavator helps level it.
-            var yard=ClearSite(game,Siltline.Works.MotorPool,platoon.Position+new Vector2(0,-4));
-            game.Move(platoon,yard);
+            var yard=ClearSite(game,Siltline.Works.MotorPool,squad.Position+new Vector2(0,-4));
+            game.Move(squad,yard);
             Advance(game,25);
-            Require(game.Commission(Siltline.Works.MotorPool,yard,null,0,new[]{game.Groups[0]},false)==null,"motor pool on the platoon");
+            Require(game.Commission(Siltline.Works.MotorPool,yard,null,0,new[]{game.Groups[0]},false)==null,"motor pool on the squad");
             Advance(game,8);
             var pool=game.WorksInProgress.Find(w => w.Type==Siltline.Works.MotorPool);
             int inside=0;
             string who="";
-            for (int i=0;i<platoon.People.Length;i++)
-                if (pool.Away(game.FriendlyMotion(platoon,i,1).Position)<.01f)
+            for (int i=0;i<squad.People.Length;i++)
+                if (pool.Away(game.FriendlyMotion(squad,i,1).Position)<.01f)
                 {
                     ++inside;
-                    var person=game.Teams(1)[platoon.Id].People[i];
+                    var person=game.Teams(1)[squad.Id].People[i];
                     who+=$" {person.Duty} walking {person.Walking} goal {pool.Away(person.Goal):F1} m out {person.Health};";
                 }
             Require(inside==0,$"{inside} still standing on the site:{who} at {game.Ticks*Skirmish.Step:F0} s");
@@ -1106,7 +1197,7 @@ namespace Siltline.Editor
             string track=$" from {from}, {pool.Away(from):F0} m off";
             var dozer=game.Teams(1)[game.Groups[2].Id];
             Require(pool.Progress>before,$"site work under way: digger {dozer.Work?.Type} '{dozer.Response}' walking {dozer.Leader.Walking} stall {dozer.Leader.Stall} {dozer.Leader.Duty} {pool.Away(dozer.Position):F1} m from the site, headway {dozer.Leader.Headway:F2}, progress {pool.Progress:P0}"+track);
-            return $"platoon sandbags, queued nest and tower, idle crew took the clinic, zigzag branch of {job.Path.Count} points joined";
+            return $"squad sandbags, queued nest and tower, idle crew took the clinic, zigzag branch of {job.Path.Count} points joined";
         }
 
         // The resident force builds and recruits from its own trucks and comes for
@@ -1279,6 +1370,7 @@ namespace Siltline.Editor
                 var route=new List<float>();
                 var since=new List<int>();
                 var blocked=new List<int>();
+                var wrecks=new Dictionary<Person,Vector2>();
                 while (played<Total && game.Winner==0)
                 {
                     if (game.Ticks%200==0) player.Act();
@@ -1303,7 +1395,14 @@ namespace Siltline.Editor
                         // An excavator at work straddles the edge of its own cut,
                         // which vehicles may not cross; it drives clear when done.
                         bool digging=p.Team.Role==Role.Mole && p.Duty==Duty.Working;
-                        if (!p.Inside && !digging && travel!=Travel.Air && !p.Team.Safe && !p.Team.Isolated && !game.Map.Routes.Free(p.Position,travel)) ++blocked[i];
+                        if (travel!=Travel.Foot && p.Health==Condition.Dead)
+                        {
+                            if (!wrecks.TryGetValue(p,out var location)) wrecks.Add(p,p.Position);
+                            else if (location!=p.Position || p.Velocity!=Vector2.zero)
+                                Require(false,$"{p.ReportName} drove after destruction at {game.Seconds:F0} s");
+                        }
+                        if (!p.Inside && !digging && travel!=Travel.Air && !p.Team.Safe && !p.Team.Isolated &&
+                            !p.WreckExpired(game.Ticks) && !game.Map.Routes.Free(p.Position,travel)) ++blocked[i];
                         else blocked[i]=0;
                         maxBlocked=Mathf.Max(maxBlocked,blocked[i]);
                         if (blocked[i]>60) Require(false,$"{p.ReportName} ({p.Team.Role}, {p.Health}, {p.Duty}) stood in blocked ground at {p.Position} for 3 s, at {game.Seconds:F0} s of battle {battles}");
@@ -1332,10 +1431,11 @@ namespace Siltline.Editor
                     foreach (var f in new[]{ game.Company,game.Rival })
                     {
                         Require(f.Supplies>=0 && f.Personnel>=0,$"side {f.Side} overspent: {f.Supplies} supplies, {f.Personnel} personnel");
-                        int reservations=0;
+                        // Relief flights reserve housing from dispatch to acknowledgement.
+                        int reservations=game.PendingLifts(f);
                         foreach (var item in f.Queue)
                         {
-                            if (!item.Fleet) reservations++;
+                            reservations+=item.Slots;
                             Require(item.BlockedSince<0 || game.Ticks-item.BlockedSince<=620,"blocked order never refunded");
                         }
                         Require(reservations==f.Reserved,"production capacity leaked");
@@ -1536,21 +1636,21 @@ namespace Siltline.Editor
             Advance(game,20);
             var pen=OpenGround(game,vale.home+new Vector2(30,-30),9);
             Ring(game,Works.Wire,pen,7);
-            Require(game.Deploy(Role.Line,out var platoon)==null,"platoon");
+            Require(game.Deploy(Role.Line,out var squad)==null,"squad");
             Require(game.Deploy(Role.Warden,out var carrier)==null,"carrier");
             var walls=OpenGround(game,vale.home+new Vector2(26,40),12);
             Ring(game,Works.TankTraps,walls,10);
             Advance(game,3);
             int searches=game.Map.Routes.Searches;
-            Require(game.Move(platoon,pen),"order into the wire");
+            Require(game.Move(squad,pen),"order into the wire");
             Require(game.Move(carrier,walls),"order into the tank traps");
             Advance(game,90);
             int used=game.Map.Routes.Searches-searches;
-            foreach (var p in Crew(game,platoon).People)
+            foreach (var p in Crew(game,squad).People)
                 Require(!p.Walking && (p.Position-pen).magnitude>6.5f && (p.Position-pen).magnitude<16,$"{p.Name} at {(p.Position-pen).magnitude:F1} m, walking {p.Walking}");
             var truck=Crew(game,carrier).Leader;
             Require(!truck.Walking && (truck.Position-walls).magnitude<18,$"carrier at {(truck.Position-walls).magnitude:F1} m, walking {truck.Walking}");
-            Require(platoon.Feedback!=null && platoon.Feedback.Contains("short"),"no word of the wire: "+platoon.Feedback);
+            Require(squad.Feedback!=null && squad.Feedback.Contains("short"),"no word of the wire: "+squad.Feedback);
             Require(carrier.Feedback!=null && carrier.Feedback.Contains("short"),"no word of the tank traps: "+carrier.Feedback);
             Require(used<120,$"{used} route searches while walled off");
             return $"walled off, stopped short with {used} searches";
@@ -1618,7 +1718,7 @@ namespace Siltline.Editor
             return $"{everyone.Count} at one point, closest {closest:F2} m, within {far:F0} m";
         }
 
-        // A carrier and a platoon cross the same bridge in opposite directions:
+        // A carrier and a squad cross the same bridge in opposite directions:
         // nobody passes through the carrier.
         static string SharedCorridor(Vale vale)
         {
@@ -1630,13 +1730,13 @@ namespace Siltline.Editor
             game.Map.Routes.Nearest(west,Travel.Wheel,out west,6);
             game.Map.Routes.Nearest(east,Travel.Wheel,out east,6);
             var carrier=game.StageCheck(1,Role.Warden,east);
-            var platoon=game.StageCheck(1,Role.Line,west);
+            var squad=game.StageCheck(1,Role.Line,west);
             var rear=game.StageCheck(1,Role.Line,west-Vector2.right*6);
-            var walkers=new List<Person>(platoon.People);
+            var walkers=new List<Person>(squad.People);
             walkers.AddRange(rear.People);
             game.Tick();
             game.Move(game.Groups[carrier.Id],west-new Vector2(10,0));
-            game.Move(game.Groups[platoon.Id],east+new Vector2(10,0));
+            game.Move(game.Groups[squad.Id],east+new Vector2(10,0));
             game.Move(game.Groups[rear.Id],east+new Vector2(5,0));
             float closest=float.MaxValue;
             int overlaps=0;
@@ -1669,9 +1769,9 @@ namespace Siltline.Editor
             var game=new Skirmish(vale);
             game.Prebuild(Works.Barracks);
             Advance(game,60);
-            Require(game.Deploy(Role.Line,out var platoon)==null,"platoon");
-            var sections=new List<Group>{platoon};
-            var occupants=new List<Person>(Crew(game,platoon).People);
+            Require(game.Deploy(Role.Line,out var squad)==null,"squad");
+            var sections=new List<Group>{squad};
+            var occupants=new List<Person>(Crew(game,squad).People);
             for (int i=1;i<4;i++)
             {
                 Require(game.Deploy(Role.Line,out var extra)==null,"overflow section");
@@ -1680,7 +1780,7 @@ namespace Siltline.Editor
             }
             Structure house=null;
             foreach (var b in game.Structures)
-                if (b.Model=="Farm" && b.TwoStorey && b.Capacity<occupants.Count && (house==null || (b.Door-platoon.Position).sqrMagnitude<(house.Door-platoon.Position).sqrMagnitude)) house=b;
+                if (b.Model=="Farm" && b.TwoStorey && b.Capacity<occupants.Count && (house==null || (b.Door-squad.Position).sqrMagnitude<(house.Door-squad.Position).sqrMagnitude)) house=b;
             foreach (var section in sections) Require(house!=null && game.Garrison(section,house),"hold order");
             for (int t=0;t<20*120 && house.Inside<house.Capacity;t++) game.Tick();
             Require(house.Inside==house.Capacity,$"only {house.Inside}/{house.Capacity} reached the house");
@@ -1707,7 +1807,7 @@ namespace Siltline.Editor
                 Require(game.Map.Routes.Free(p.Position,Travel.Foot),$"{p.Name} in the rubble");
             }
             Require(game.Map.Routes.Searches-searches<30,"people kept walking to the rubble");
-            Require(platoon.Feedback!=null && platoon.Feedback.Contains("collapsed"),"collapse not reported: "+platoon.Feedback);
+            Require(squad.Feedback!=null && squad.Feedback.Contains("collapsed"),"collapse not reported: "+squad.Feedback);
             return "collapse with overflow";
         }
 
@@ -2008,7 +2108,7 @@ namespace Siltline.Editor
         }
 
         // A barracks with nobody near it falls to a hostile section, and the
-        // company can no longer train platoons there.
+        // company can no longer train squads there.
         static string CapturedBarracks(Vale vale)
         {
             var game=new Skirmish(vale);
@@ -2025,7 +2125,7 @@ namespace Siltline.Editor
             return "barracks captured";
         }
 
-        // A platoon marching across open ground keeps together without treading
+        // A squad marching across open ground keeps together without treading
         // on itself, walks a smooth line, and settles spaced out, facing the way it went.
         static string Formation(Vale vale)
         {
@@ -2108,7 +2208,7 @@ namespace Siltline.Editor
         }
 
         // A company dug in round FOB Alder (trenches, sandbags, a manned bunker,
-        // four platoons and a guard section) holds for fifteen minutes.
+        // four squads and a guard section) holds for fifteen minutes.
         static string Fortress(Vale vale)
         {
             var game=new Skirmish(vale);
@@ -2141,7 +2241,7 @@ namespace Siltline.Editor
             return $"dug-in company held 15 min against attacks to {closest} m, {standing} defenders standing";
         }
 
-        // A platoon advancing on an enemy in sight moves by halves: one half
+        // A squad advancing on an enemy in sight moves by halves: one half
         // stops and covers the enemy while the other moves, then they swap.
         static string Bounding(Vale vale)
         {

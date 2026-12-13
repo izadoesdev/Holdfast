@@ -11,6 +11,8 @@ namespace Siltline
         public struct Prop
         {
             public string model;
+            public string variety;
+            public bool Crop => variety is "Grain" or "Sunflower" or "Maize" or "Lavender" or "Flax";
             public float x, z, size, yaw, radius;
             public Vector2 Point => new Vector2(x, z);
         }
@@ -32,7 +34,7 @@ namespace Siltline
 
     public sealed class Battlefield
     {
-        public const int Width = 320, Height = 256;
+        public const int Width = 480, Height = 384;
         public const float DeckHeight = 1.24f;
         public readonly Vale Layout;
         public readonly Routes Routes = new Routes();
@@ -45,6 +47,12 @@ namespace Siltline
         public Vector2 Yard { get; }
         public Vector2 Opposite { get; }
         readonly float[,] silhouettes = new float[Width, Height];
+        readonly float[,] canopy = new float[Width, Height];
+        readonly ushort[,] fences = new ushort[Width*2,Height*2];
+        readonly List<Vale.Prop> growth = new List<Vale.Prop>();
+        internal readonly List<(Vale.Prop prop,int tick,int side)> Cleared = new List<(Vale.Prop,int,int)>();
+        internal static bool Tree(string model) => model.StartsWith("Fir",StringComparison.Ordinal) ||
+            model.StartsWith("Aspen",StringComparison.Ordinal);
         readonly bool[,] cover = new bool[Width*2,Height*2];
         readonly float[,] surface = new float[Width+1, Height+1];
         // The highest the ground can stand anywhere in each one-metre cell: its
@@ -92,19 +100,14 @@ namespace Siltline
             foreach (var prop in layout.props)
             {
                 if (Structure.Enterable(prop.model) && Inside(prop.Point)) enterable.Add(prop);
-                if (prop.model == "Tuft" || prop.radius < 0 || !Inside(prop.Point)) continue;
-                if (prop.model == "SplitRail")
+                if (!Inside(prop.Point)) continue;
+                if (prop.model is "Tuft" or "Brush" or "SplitRail" or "Waypost" || Tree(prop.model))
                 {
-                    var right = (Quaternion.Euler(0,prop.yaw,0)*Vector3.right).Ground();
-                    for (int n=-7;n<=7;n++)
-                    {
-                        var p = prop.Point+right*(n*.249f);
-                        if (!Inside(p)) continue;
-                        rails[(int)(p.x*2),(int)(p.y*2)]=true;
-                        Routes.Block(p,1.67f,Travel.Wheel);
-                    }
+                    growth.Add(prop);
+                    MarkGrowth(prop,false);
                     continue;
                 }
+                if (prop.radius<0) continue;
                 if (prop.radius > 0)
                 {
                     BlockSite(prop.Point,prop.radius,prop.radius > 2 ? 4.6f : 1.15f);
@@ -130,6 +133,68 @@ namespace Siltline
             foreach (var building in Structures) building.SetDoor(Routes,Yard);
             // Split the ground into pieces now, not in the first tick that asks.
             Routes.Prepare();
+        }
+
+        void MarkGrowth(Vale.Prop prop,bool remove)
+        {
+            var at=prop.Point;
+            if (Tree(prop.model))
+            {
+                Routes.Scenery(at,1.1f,Travel.Foot,remove);
+                Routes.Scenery(at,2.23f,Travel.Wheel,remove);
+                if (!remove) MarkCanopy(prop);
+            }
+            else if (prop.model=="SplitRail")
+            {
+                var step=(Quaternion.Euler(0,prop.yaw,0)*Vector3.right).Ground()*.249f;
+                for (int n=-7;n<=7;n++)
+                {
+                    var p=at+step*n;
+                    if (!Inside(p)) continue;
+                    ref ushort count=ref fences[(int)(p.x*2),(int)(p.y*2)];
+                    count=checked((ushort)(count+(remove ? -1 : 1)));
+                    Routes.Scenery(p,1.67f,Travel.Wheel,remove);
+                }
+            }
+        }
+
+        void MarkCanopy(Vale.Prop prop)
+        {
+            int x=(int)prop.x,z=(int)prop.z;
+            canopy[x,z]=Mathf.Max(canopy[x,z],Natural(prop.Point)+5.4f*prop.size);
+        }
+
+        // Called once, on actual work rather than the placement preview. The
+        // shared Vale is immutable: each match owns its own remaining scenery.
+        internal void ClearGrowth(Assignment job,int tick)
+        {
+            if (job.Building!=null) return;
+            bool trees=false;
+            float edge=job.Line ? job.Plan.Width*.5f : 0;
+            float range=(job.Line ? job.Length+edge : job.Plan.Radius)+4;
+            for (int i=growth.Count-1;i>=0;i--)
+            {
+                var prop=growth[i];
+                if ((prop.Point-job.Start).sqrMagnitude>range*range) continue;
+                float padding=Tree(prop.model) ? 1.55f : prop.model=="Brush" ? .9f :
+                    prop.Crop ? .78f : .42f;
+                if (prop.model=="SplitRail")
+                {
+                    var step=(Quaternion.Euler(0,prop.yaw,0)*Vector3.right).Ground()*.249f;
+                    bool hit=false;
+                    for (int n=-7;n<=7 && !hit;n++) hit=job.Away(prop.Point+step*n)<=edge+padding;
+                    if (!hit) continue;
+                }
+                else if (job.Away(prop.Point)>edge+padding) continue;
+                MarkGrowth(prop,true);
+                trees |= Tree(prop.model);
+                Cleared.Add((prop,tick,job.Side));
+                growth[i]=growth[growth.Count-1];
+                growth.RemoveAt(growth.Count-1);
+            }
+            if (!trees) return;
+            Array.Clear(canopy,0,canopy.Length);
+            foreach (var prop in growth) if (Tree(prop.model)) MarkCanopy(prop);
         }
 
         public Structure StructureAt(Vector2 p, float margin = .4f)
@@ -189,7 +254,8 @@ namespace Siltline
             }
         }
 
-        public bool Rail(Vector2 p) => Inside(p) && rails[(int)(p.x*2),(int)(p.y*2)];
+        public bool Rail(Vector2 p) => Inside(p) && (rails[(int)(p.x*2),(int)(p.y*2)] ||
+            fences[(int)(p.x*2),(int)(p.y*2)]!=0);
 
         public bool CrossesRail(Vector2 p,Vector2 travel)
         {
@@ -302,7 +368,7 @@ namespace Siltline
                 // Buildings, trees and walls first: a table lookup, where the
                 // ground height takes interpolation.
                 int x = (int)p.x, y = (int)p.y;
-                if (silhouettes[x,y] > h &&
+                if ((silhouettes[x,y] > h || canopy[x,y] > h) &&
                     !((from != null && from.Contains(p,.8f)) || (into != null && into.Contains(p,.8f)))) return false;
                 if (ceiling[y*Width+x] > h && Elevation(p) > h) return false;
             }

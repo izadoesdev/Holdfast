@@ -14,7 +14,11 @@ COLORS = {
     "pine0": "384635", "pine1": "45583c", "pine2": "61734a", "bark": "524736",
     "leaf0": "535f32", "leaf1": "697941", "leaf2": "88904e", "birch": "aba590",
     "ochre0": "635f33", "ochre1": "80783d", "ochre2": "a69b51", "grass": "a19c5d",
-    "rock0": "736f61", "rock1": "817f71", "rock2": "968d7e", "rush": "81804a"
+    "rock0": "736f61", "rock1": "817f71", "rock2": "968d7e", "rush": "81804a",
+    "grain": "bd9f55", "poppy": "737c3d", "daisy": "86914c", "bulrush": "728345",
+    "sunflower": "71823c", "maize": "8c983b", "lavender": "738062", "flax": "738842",
+    "fern": "577c37", "iris": "739153", "goldenrod": "8b883c", "thistle": "7c9064",
+    "copper": "a45833", "willow": "809553", "blossom": "719044", "pineblue": "48635c"
 }
 GROVE = Atlas("Grove", COLORS, 4)
 
@@ -28,13 +32,134 @@ def spray(name, base, rnd):
     def tint(amount):
         return tuple(int(v*amount) for v in base)
 
+    # Broad leaves, tassels and individual ray florets read differently from
+    # the fine-grained seed heads, even at the first few mip levels.
+    if name in ("maize","sunflower"):
+        for j in range(4):
+            x=87+j*110
+            y=uniform(95,190)
+            d.line((x,485,x,y),tint(.89),12)
+            for k in range(6):
+                side=(-1)**k
+                a=y+76+k*48
+                tip=x+side*uniform(77,123)
+                if name=="maize":
+                    d.polygon([(x,a),(x+side*44,a-72),(tip,a-64),(tip+side*14,a-6),
+                               (tip-side*10,a-38),(x+side*53,a-42)],tint(uniform(.72,1.24)))
+                    d.line([(x,a),(x+side*50,a-55),(tip,a-57)],tint(1.38),3)
+                else:
+                    d.polygon([(x,a),(x+side*48,a-54),(tip,a-26),(x+side*68,a+10)],tint(uniform(.7,1.17)))
+                    d.line((x,a,tip,a-26),tint(1.29),3)
+            if name=="maize":
+                for k in range(-3,4):
+                    d.line((x,y+47,x+k*12,y-42+abs(k)*11),"#c7ad64",4)
+            else:
+                for k in range(19):
+                    a=k*2*pi/19
+                    d.line((x,y,x+51*cos(a),y+47*sin(a)),"#ffc52c" if k%2 else "#e99413",14)
+                d.ellipse((x-32,y-29,x+32,y+29),"#673b17")
+                d.ellipse((x-23,y-22,x+23,y+22),"#3e2a19")
+                for k in range(23):
+                    a,b=x+cos(2.4*k)*k,y+sin(2.4*k)*k
+                    d.ellipse((a-2,b-2,a+2,b+2),"#986931")
+        return tile
+
+    if name=="fern":
+        for j in range(5):
+            lean=(j-2)*89
+            h=408-abs(lean)*.57
+            def stem(t):
+                return (256+lean*t**1.6,481-h*t)
+            d.line([stem(i/20) for i in range(21)],tint(1.39),5)
+            for i in range(18):
+                t=.17+.045*i
+                x,y=stem(t)
+                for sign in (-1,1):
+                    w=sign*(58-38*t)
+                    d.polygon([(x,y),(x+w*.44,y-14),(x+w,y-21),(x+w*.52,y-3)],
+                              tint(uniform(.76,1.13)+t*.31))
+        return tile
+
+    if name in ("lavender","iris","goldenrod","thistle","flax"):
+        hue,highlight={"lavender":("#785794","#bca1db"),"iris":("#5455b0","#a9a7ee"),
+                       "goldenrod":("#d69624","#ffe280"),"thistle":("#983f73","#df91af"),
+                       "flax":("#5281c5","#aecafa")}[name]
+        for j in range(17 if name!="iris" else 9):
+            x=uniform(70,445)
+            y=uniform(96,228)
+            foot=256+(x-256)*.68
+            d.line((foot,480,x,y),tint(1.16),6)
+            for side in (-1,1):
+                b=uniform(180,348)
+                d.polygon([(foot,480),(x+side*24,b+28),(x+side*51,b-61),(x+side*42,b+51)],
+                          tint(uniform(.64,1.21)))
+            if name in ("flax","iris"):
+                r=31 if name=="iris" else 16
+                for i in range(5):
+                    a=2*pi*i/5
+                    d.line((x,y,x+r*cos(a),y+r*sin(a)),hue if i%2 else highlight,r)
+                d.ellipse((x-6,y-6,x+6,y+6),"#f6d273")
+            else:
+                for i in range(12):
+                    a=x+uniform(-1,1)*(6+i*1.64 if name=="goldenrod" else 7)
+                    b=y+i*(2 if name=="thistle" else 6)
+                    d.ellipse((a-9,b-10,a+9,b+7),hue)
+                    d.ellipse((a-6,b-11,a+2,b-4),highlight)
+        return tile
+
+    if name in ("grain","poppy","daisy","bulrush"):
+        # Stems bow independently. Keep the heads inside the model UV inset.
+        wheat=name=="grain"
+        for j in range(52 if wheat else 21):
+            x=uniform(55,457)
+            y=uniform(99,245) if wheat else uniform(90,351)
+            lean=uniform(-42,42)
+            foot=x+lean
+            tone=uniform(.63,1.14)
+            d.line([(foot,480),(x+lean*.38,y+114),(x,y)],tint(tone),5)
+            for side in (-1,1):
+                a=y+uniform(68,137)
+                d.polygon([(x+lean*.5,a+87),(x+side*25,a),(x+side*49,a-23),
+                           (x+side*36,a+14)],tint(tone*.85))
+            if wheat:
+                for k in range(9):
+                    a=x-lean*(8-k)*.045
+                    d.line((a,y+k*8,a+(-1)**k*8,y+k*8-14),tint(tone*1.23),8)
+                    d.line((a,y+k*8,a+(-1)**k*9,y+k*8-32),tint(1.22),2)
+            elif name=="bulrush":
+                if j%5==0:
+                    d.line((x,y-25,x+lean*.16,y+42),"#724632",15)
+                    d.line((x-3,y-22,x+lean*.16-3,y+30),"#ac794d",4)
+            elif j%3==0:
+                for k in range(7):
+                    a=k*2*pi/7
+                    d.line((x,y,x+17*cos(a),y+15*sin(a)),
+                           "#e54b2d" if name=="poppy" else "#fff2cf",12)
+                d.ellipse((x-7,y-7,x+7,y+7),"#41291c" if name=="poppy" else "#e4b02e")
+        values=np.array(tile)
+        light=np.interp(np.arange(512),[0,140,310,480],[1,1,.73,.41])
+        values[:,:,:3]=(values[:,:,:3]*light[:,None,None]).clip(0,255)
+        return Image.fromarray(values)
+
     if name in ("grass","rush"):
         for _ in range(48):
             x = uniform(198,314)
             dx = uniform(-126,126)
             y = uniform(47,330)+abs(dx)*.72
-            d.polygon([(x-4,480),(x+dx*.4,y+74),(x+dx,y),(x+dx*.4+4,y+75),(x+4,480)],
-                      tint(uniform(.62,1.29)))
+            tone=uniform(.62,1.29)
+            knee=(x+dx*.4,y+74)
+            d.polygon([(x-5,480),knee,(x+dx,y),(knee[0]+6,knee[1]),(x+5,480)],tint(tone))
+            d.line([(x,480),knee,(x+dx,y)],tint(tone*1.22),2)
+        # A few nodding seed heads above the shorter blades.
+        for x,y,lean in ((163,97,-.48),(274,53,.28),(359,135,.43)):
+            d.line([(252,480),(x-lean*61,y+119),(x,y)],"#ab9a57",4)
+            for k in range(9):
+                a,b=x-k*lean*7,y+k*7
+                d.line((a,b,a+lean*16+(-1)**k*7,b-14),"#d9c488" if k%2 else "#b7a267",6)
+        # Darker tangled growth at the roots, preserving cutout alpha.
+        values=np.array(tile)
+        values[:,:,:3]=(values[:,:,:3]*np.linspace(1.07,.59,512)[:,None,None]).clip(0,255)
+        tile=Image.fromarray(values)
         return tile
 
     fir = name.startswith("pine")
@@ -67,13 +192,15 @@ def spray(name, base, rnd):
                     px,pz = x+vx*.54,z+vz*.54
                     d.polygon([(x,z),(px-vz*.39,pz+vx*.39),(x+vx,z+vz),
                                (px+vz*.39,pz-vx*.39)],color)
+                    if name=="blossom" and rnd.random()<.28:
+                        d.ellipse((x-9,z-7,x+9,z+7),rnd.choice(("#efc8ba","#faf0d6","#da958e")))
     return tile
 
 
 @cache
 def grove_sheet():
     rng, rnd = np.random.default_rng(489), Random(383)
-    sheet = Image.new("RGBA",(2048,2048))
+    sheet = Image.new("RGBA",(512*GROVE.columns,512*GROVE.rows))
     for tile,(i,j) in GROVE.tiles.items():
         base = rgb(COLORS[tile])
         if tile in ("bark","birch") or tile.startswith("rock"):
@@ -84,7 +211,16 @@ def grove_sheet():
                 value -= (grain(8,66)>.57)*78
             elif tile=="bark":
                 value += grain(19,4)*29
-            art = image(base+value[:,:,None])
+                fissure=grain(67,7)+.42*grain(121,15)
+                value+=np.clip(fissure*5,-1,1)*8-32*(fissure<-.79)
+            color=base+value[:,:,None]
+            if tile.startswith("rock"):
+                # Broken mineral seams and islands of lichen, not uniform grey noise.
+                stratum=np.arange(512)[:,None]*.078+grain(4)*3+grain(15)*.36
+                color+=np.clip((np.sin(stratum)-.94)*15,0,1)[:,:,None]*19
+                moss=np.clip((grain(9)+grain(38)*.51+value*.018-.6)*3,0,1)
+                color+=(rgb("899050")-color)*moss[:,:,None]*.65
+            art = image(color)
         else:
             art = spray(tile,base,rnd)
         sheet.paste(art,(i*512,j*512))
@@ -146,6 +282,19 @@ def trunk(m,base,top,r,tip,tile,fine,lean=(0,0)):
     points = [a.lerp(b,t)+Vector((lean[0]*sin(t*5.1),0,lean[1]*sin(t*3.7)))*t for t in (0,.04,.12,.3,.55,.8,1)]
     radii = [r*1.55,r*1.2,r,r*.85,r*.62,(r*.4+tip),tip]
     m.tube(points,radii,tile,12)
+    for i in range(6):
+        angle=i*2.4
+        reach=.63+.21*sin(i*13)
+        dx,dz=reach*cos(angle),reach*sin(angle)
+        m.tube([(0,.39,0),(dx*.42,.095,dz*.42),(dx,-.084,dz)],
+               [.122,.093,.014],tile,5)
+
+
+def alternative(model,name,build):
+    for suffix in ("","_LOD1"):
+        part=Foliage(model.name+"_"+name+suffix,(0,0,0),GROVE)
+        model.parts.append(part)
+        build(part,not suffix)
 
 
 def pine(k):
@@ -177,7 +326,57 @@ def pine(k):
                 # A second, shorter layer under the bough thickens the tier.
                 under = (x*.8+center[0],y+droop-.25,z*.8+center[2])
                 m.frond((center[0],y-.15,center[2]),under,(-.4*z,.1,.4*x),"pine"+str(max(0,int(t*1.7)-1)))
-    return Plant("Fir"+str(k),build)
+    m=Plant("Fir"+str(k),build)
+    if k==0:
+        def spruce(part,fine):
+            rnd=Random(562)
+            trunk(part,(0,-.31,0),(0,12.5,0),.205,.025,"bark",fine)
+            for layer in range(14):
+                for j in range(9 if fine else 6):
+                    a=j*2.4+layer*1.71
+                    r=(2.35-layer*.153)*rnd.uniform(.85,1.17)
+                    y=1.44+layer*.82
+                    dx,dz=r*cos(a),r*sin(a)
+                    tip=(dx,y-.34*r+.44,dz)
+                    tile="pineblue" if j%4 else "pine1"
+                    if fine:
+                        part.pipe((0,y,0),tip,.046,"bark",.009,n=4)
+                    part.frond((0,y+.24,0),tip,(-dz*.58,.11,dx*.58),tile)
+                    part.frond((0,y+.69,0),tip,(-dz*.29,-.41,dx*.29),tile)
+        alternative(m,"Spruce",spruce)
+    return m
+
+
+def broadleaf(part,fine,name):
+    # A low spreading orchard crown, taller copper canopy and pendulous willow
+    # all use the existing single-trunk footprint.
+    rnd=Random(612)
+    willow=name=="Willow"
+    h={"Willow":8.9,"Blossom":8.1,"Copper":11.8}[name]
+    trunk(part,(0,-.37,0),(.16,h*.86,0),.24,.058,"bark",fine,(.11,-.08))
+    count=22 if fine else 14
+    for j in range(count):
+        t=j/count
+        a=j*2.4
+        r=(2.52 if willow else 2.08)*rnd.uniform(.76,1.14)*(1-.79*t**3)
+        x,z=r*cos(a),r*sin(a)
+        y=h*(.56+.4*t)
+        elbow=(x*.56,y-.74,z*.56)
+        part.tube([(0,h*(.26+.49*t),0),elbow,(x,y,z)],[.119,.072,.022],"bark",5 if fine else 3)
+        for k in range(10 if fine else 6):
+            u=a+2.4*k
+            dx,dz=cos(u),sin(u)
+            tile=name.lower() if k%4 else ("ochre1" if name=="Copper" else "leaf1")
+            if willow:
+                drop=rnd.uniform(1.48,3.82)
+                start=(x+dx*.38,y+.42,z+dz*.38)
+                tip=(x*1.17+dx*.54,y-drop,z*1.17+dz*.54)
+                part.frond(start,tip,(-dz*.54,0,dx*.54),tile)
+                part.frond((x*.54,y-.79,z*.54),start,(dz*.75,.44,-dx*.75),"willow")
+            else:
+                tip=(x+dx*1.02,y+rnd.uniform(-.38,1.19),z+dz*1.02)
+                part.frond((x*.62,y-.58,z*.62),tip,(-dz*.83,.25,dx*.83),tile)
+                part.frond((x*.74,y-.35,z*.74),tip,(dz*.42,.72,-dx*.42),tile)
 
 
 def aspen(k):
@@ -210,7 +409,10 @@ def aspen(k):
                 m.frond(base,top,(dz*.62,rnd.uniform(-.44,.44),-dx*.62),tint)
                 if j%2==0:
                     m.frond(base,top,(-.27*dz,.51,.27*dx),tint)
-    return Plant("Aspen"+str(k),build)
+    m=Plant("Aspen"+str(k),build)
+    for name in (("Copper",) if k else ("Willow","Blossom")):
+        alternative(m,name,lambda part,fine: broadleaf(part,fine,name))
+    return m
 
 
 def brush():
@@ -227,7 +429,18 @@ def brush():
             elif i%3==0:
                 m.pipe((.12*x,-.11,.12*z),(x*.78,y*.79,z*.78),.031,"bark",.009,n=4)
             m.frond((0,-.07,0),(x,y,z),(-.53*sin(a),.17,.53*cos(a)),"leaf"+str(i%2))
-    return Plant("Brush",build)
+    def briar(m,fine):
+        for j in range(26 if fine else 15):
+            a=j*2.4
+            dx,dz=cos(a),sin(a)
+            h=.87+.52*sin(4.91*j)
+            if fine:
+                m.tube([(0,-.13,0),(dx*.51,h*.8,dz*.51),(dx,h*.74,dz)],[.032,.02,.009],"bark",4)
+            m.frond((0,.04,0),(dx,h,dz),(-dz*.54,.24,dx*.54),"blossom" if j%3==0 else "leaf0")
+            m.frond((dx*.51,h*.64,dz*.51),(dx*1.23,.16,dz*1.23),(-dz*.4,.05,dx*.4),"leaf1")
+    m=Plant("Brush",build)
+    alternative(m,"Briar",briar)
+    return m
 
 
 def boulders():
@@ -254,16 +467,76 @@ def boulders():
                         v -= normal*reach*.85
                 v *= 1+.04*sin(7*v.x/s+3*v.z/s)
                 m.verts[k] = tuple(center+v)
-    return Plant("Stone",build)
+    def ledge(m,fine):
+        # Tilted beds of fractured rock, with thin flakes around the foot.
+        rnd=Random(128)
+        for i in range(12 if fine else 5):
+            x,z=cos(i*2.4)*min(1.29,i*.37),sin(i*2.4)*min(1.17,i*.41)
+            size=1.72/(1+i*.44)
+            m.block((x,.22*size-.096,z),(size,size*.68,size*.91),"rock"+str(i%3),
+                    size*.15,rotation(12,rnd.uniform(-13,13),-19+i*.9))
+    def scree(m,fine):
+        rnd=Random(127)
+        for i in range(26 if fine else 9):
+            a=i*2.4
+            r=min(1.43,.38*i)*rnd.uniform(.68,1.03)
+            size=.89/(1+i*.25)
+            m.bulb((r*cos(a),size*.23,r*sin(a)),(size,size*.54,size*.82),
+                   "rock"+str(i%3),8 if fine else 5,4,rotation(7,i*47,9))
+    m=Plant("Stone",build)
+    alternative(m,"Ledge",ledge)
+    alternative(m,"Scree",scree)
+    return m
 
 
 def tuft():
     m, rnd = Plant("Tuft"), Random(67)
-    for i in range(7):
-        a = i*2.4
-        x,z = cos(a)*.05,sin(a)*.05
-        m.frond((x,-.036,z),(2.5*x,rnd.uniform(.15,.39),2.5*z),
-                (-z*4,.03,x*4),"rush" if i%2 else "grass")
+    # Taller central growth with shorter, splayed shoots on the outside.
+    # Offset satellite clumps to avoid the regular crossed-card silhouette.
+    for cx,cz,count,scale in ((0,0,6,1),(.16,-.09,3,.62),(-.14,.14,2,.48)):
+        for i in range(count):
+            a = i*2.4+rnd.uniform(-.3,.3)
+            spread=(i+1)/count
+            x,z = cos(a)*scale,sin(a)*scale
+            h = (.46-.19*spread)*scale*rnd.uniform(.85,1.15)
+            bend=.04+.21*spread
+            m.frond((cx+x*.04,-.028,cz+z*.04),(cx+x*bend+.046*scale,h,cz+z*bend),
+                    (-z*.15,.018,x*.15),"rush" if spread<.75 else "grass")
+    # Alternate instanced meshes share the grass atlas and clearance rules.
+    for variety in ("Grain","Poppy","Daisy","Bulrush","Sunflower","Maize","Lavender","Flax",
+                    "Fern","Iris","Goldenrod","Thistle"):
+        patch=Foliage("Tuft_"+variety,(0,0,0),GROVE)
+        m.parts.append(patch)
+        if variety=="Grain":
+            for row in range(3):
+                x=(row-1)/3.25
+                z=rnd.uniform(-.07,.07)
+                patch.frond((x,-.08,z),(x+.052,.83+row*.036,z),(.045,0,.69),"grain")
+                patch.frond((x,-.08,z),(x-.042,.78,z+.03),(-.069,0,.66),"grain")
+            continue
+        if variety in ("Sunflower","Maize","Lavender","Flax"):
+            height={"Sunflower":1.21,"Maize":1.29,"Lavender":.67,"Flax":.73}[variety]
+            for row in (-1,1):
+                for j in (-1,1):
+                    x,z=row*.232+rnd.uniform(-.033,.033),j*.269+rnd.uniform(-.036,.036)
+                    h=height*rnd.uniform(.86,1.04)
+                    patch.frond((x,-.065,z),(x+.054,h,z),(.04,.018,.39),variety.lower())
+                    patch.frond((x,-.065,z),(x-.046,h*.94,z+.025),(.318,0,-.055),variety.lower())
+                    if variety=="Lavender":
+                        patch.frond((x,-.04,z),(x+row*.225,h*.77,z+j*.19),(-j*.19,.04,row*.22),"lavender")
+            continue
+        if variety=="Fern":
+            for j in range(9):
+                dx,dz=cos(j*2.4),sin(j*2.4)
+                r=.31+j*.042
+                patch.frond((0,-.035,0),(dx*r,.68-j*.055,dz*r),(-dz*.253,0,dx*.253),"fern")
+            continue
+        for i in range(7):
+            a=i*2.4
+            x,z=cos(a),sin(a)
+            h=rnd.uniform(.36,.58)*{"Bulrush":2.35,"Iris":1.79,"Goldenrod":1.61,"Thistle":1.27}.get(variety,1)
+            patch.frond((x*.09,-.045,z*.09),(x*.19,h,z*.19),(-z*.23,0,x*.23),
+                        variety.lower() if i<3 else "rush")
     return m
 
 

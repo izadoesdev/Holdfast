@@ -79,8 +79,355 @@ namespace Siltline.Editor
             MixedRoster(vale,field);
             ObjectiveCosts(vale,field);
             LocalObjectives(vale,field);
+            ServiceRounds(vale,field);
+            ServiceBudget(vale,field);
+            Coverage(vale,field);
+            Delivery();
+            Specialists(vale,field);
+            PlayerLift();
+            ResidentLift(false);
+            ResidentLift(true);
             NormalProgression(vale);
+            InterruptedExpansion(vale);
             Debug.Log("Commander decision checks passed");
+        }
+
+        static void InterruptedExpansion(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var alder=game.Company.Yard;
+            var thorn=game.Rival.Yard;
+            // Reproduce a capture warm-up offset that previously let a
+            // temporarily reassigned scout enter a checkpoint pair.
+            for (int i=0;i<270*20+3;++i) game.Tick();
+            var at=thorn+(alder-thorn).normalized*40;
+            if (game.Map.Routes.Nearest(at,Travel.Foot,out var open,10)) at=open;
+            game.StageCheck(1,Role.Scout,at);
+            bool responded=false, resumed=false;
+            float closest=float.PositiveInfinity;
+            for (int i=0;i<603*20 && game.Winner==0;++i)
+            {
+                game.Tick();
+                if (game.LastCommandTick==game.Ticks)
+                    foreach (var order in game.Resident.Orders)
+                    {
+                        if (order.Group<0) continue;
+                        responded|=order.Reason=="Defend the base";
+                        if (game.ResidentDesk.Units[order.Group].Role!=Role.Scout) continue;
+                        Require(order.Reason!="Form up","Patrol scout counted toward a checkpoint pair");
+                        resumed|=responded && order.Reason=="Scout";
+                    }
+                if (i%20!=0) continue;
+                foreach (var team in game.Teams(-1))
+                    if (team.Role==Role.Line && !team.Safe && team.Leader.Mobile)
+                        closest=Mathf.Min(closest,Vector2.Distance(team.Position,alder));
+                if (closest>=48) continue;
+                Require(resumed && game.Resident.Secured==3,"Skipped local response, patrol return or checkpoint progression");
+                return;
+            }
+            Require(false,$"Expansion stalled after distraction: {game.Resident.Secured} stops, nearest Line {closest:F1} m");
+        }
+
+        static void Specialists(Vale vale,Battlefield field)
+        {
+            var game=new Skirmish(vale);
+            var engineer=game.Groups[0];
+            var specialist=game.StageCheck(1,Role.Specialist,engineer.Position);
+            var group=game.Groups[specialist.Id];
+            var spot=game.FindSite(game.Company,Works.Bunker,engineer.Position,0,10);
+            Require(spot.HasValue,"Missing specialist job site");
+            var at=spot.Value;
+            Require(game.Worker(Works.Bunker,at)==group && game.Worker(Works.Bunker,at,engineer)==engineer &&
+                game.Worker(Works.Barracks,at)==engineer && game.Worker(Works.Trench,game.Groups[1].Position)==game.Groups[1],
+                "Specialist, generalist, excavation or selected builder priority");
+            Require(game.Commission(Works.Bunker,at,at)==null && group.Pending && !engineer.Pending,
+                "Automatic dispatch disagreed with the preview");
+            var work=game.Company.Works[0];
+            for (int i=0;i<600 && work.Done==0;++i) game.Tick();
+            Require(work.Done>0 && specialist.Work==work,"Specialist never contributed construction progress");
+
+            const int tick=13*60*20;
+            var own=new Force(-1,vale.home,"Test",0){ Supplies=200,Personnel=30 };
+            var school=new Site { Side=-1,Type=Works.FieldSchool,Position=vale.home };
+            own.Sites.Add(school);
+            own.Works.Add(new Assignment { Side=-1,Type=Works.Bunker,Start=at });
+            own.Works.Add(new Assignment { Side=-1,Type=Works.Watchtower,Start=at+Vector2.up*12 });
+            var desk=new CommandPost();
+            foreach (var role in new[]{Role.Engineer,Role.Line,Role.Line,Role.Guard,Role.Scout})
+                Register(desk,field,role,vale.home,tick);
+            own.Count=desk.Units.Count;
+            var ai=new Commander(own,vale.relays);
+            bool WantsCrew()=>ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.Specialist);
+            ai.Think(desk,tick);
+            Require(WantsCrew(),"Field school did not cover a late works backlog");
+            own.Queue.Add(new Production { Role=Role.Specialist,Source=school,Left=200 });
+            ++own.Reserved;
+            ai.Think(desk,tick);
+            Require(!WantsCrew() && !ai.Orders.Exists(d=>d.Group==0),"Repeated specialist purchase or interrupted engineer");
+        }
+
+        static Skirmish FlatGame()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            return new Skirmish(flat);
+        }
+
+        static void PlayerLift()
+        {
+            var game=FlatGame();
+            var f=game.Company;
+            var carrier=game.StageCheck(1,Role.Kestrel,new Vector2(110,60));
+            var g=game.Groups[carrier.Id];
+            int count=f.Count;
+            f.Supplies=Skirmish.LiftCost;
+            f.Personnel=Skirmish.LiftStaff-1;
+            Require(game.Airlift(g)!=null && f.Reserved==0 && f.Supplies==Skirmish.LiftCost,"Underfunded airlift accepted");
+            ++f.Personnel;
+            Require(game.Airlift(g)==null && game.Airlift(g)!=null && f.Reserved==1 && f.Count==count &&
+                game.PendingLifts(f)==1 && game.PendingLifts(game.Rival)==0 &&
+                f.Supplies==0 && f.Personnel==0,"Airlift was not a single delayed reservation");
+            game.Stop(g);
+            for (int t=0;t<80;++t) game.Tick();
+            Require(!g.Pending && f.Reserved==0 && game.PendingLifts(f)==0 && f.Count==count && f.Supplies==Skirmish.LiftCost &&
+                f.Personnel==Skirmish.LiftStaff && carrier.DropReady==0 && carrier.TransferUntil==0,
+                "Superseded airlift was not fully refunded or opened its doors");
+            Require(game.Airlift(g)==null,"Cancelled carrier was consumed");
+            int open=0;
+            for (int t=0;t<80;++t)
+            {
+                game.Tick();
+                if (!game.FriendlyMotion(g,0,1).Transferring) continue;
+                Require(f.Count==count+1,"Carrier signalled deployment before delivery");
+                ++open;
+            }
+            Require(open==2*Production.TicksPerSecond && !game.FriendlyMotion(g,0,1).Transferring,
+                $"Relief transfer signalled for {open} ticks");
+            f.Supplies=Skirmish.LiftCost;
+            f.Personnel=Skirmish.LiftStaff;
+            Require(!g.Pending && f.Reserved==0 && f.Count==count+1 && game.Groups[count].Role==Role.Line &&
+                game.Airlift(g)!=null && f.Reserved==0,"Player lift did not deploy exactly once");
+            var lost=game.StageCheck(1,Role.Kestrel,new Vector2(110,62));
+            Require(game.Airlift(game.Groups[lost.Id])==null,"Second carrier could not reserve a team");
+            lost.Leader.Health=Condition.Dead;
+            for (int t=0;t<80;++t) game.Tick();
+            Require(game.PendingLifts(f)==0 && f.Reserved==0 && f.Supplies==Skirmish.LiftCost &&
+                f.Personnel==Skirmish.LiftStaff && game.Groups.Count==lost.Id+1,"Carrier loss leaked a reservation");
+        }
+
+        static void ResidentLift(bool interrupted)
+        {
+            var game=FlatGame();
+            var f=game.Rival;
+            var at=f.Yard+Vector2.left*60;
+            var post=new Site { Side=f.Side,Type=Works.ForwardBase,Name="Test",Position=at,Ammo=120,
+                Run=new SupplyRun(game.Map,at,f.Yard) };
+            f.Sites.Add(post);
+            var carrier=game.StageCheck(-1,Role.Kestrel,at+Vector2.right*12);
+            var g=game.ResidentDesk.Units[carrier.Id];
+            g.Busy=false;
+            f.Supplies=Skirmish.LiftCost;
+            f.Personnel=Skirmish.LiftStaff;
+            int count=f.Count, otherCount=game.Company.Count;
+            Require(game.Airlift(g)!=null && game.Airlift(f,g,post)!=null && f.Reserved==0,
+                "Accepted the wrong desk or an unlinked post");
+            for (int i=0;i<2400 && !post.Run.Linked;++i) post.Run.Tick(game.Map);
+            Require(post.Run.Linked,"Test delivery did not establish a link");
+            post.Capture=.1f;
+            Require(game.Airlift(f,g,post)!=null && f.Reserved==0,"Contested relief site accepted");
+            post.Capture=0;
+            if (!interrupted) ReliefPlan(game,post);
+            Require(game.Airlift(f,g,post)==null && f.Reserved==1 && f.Supplies==0 && f.Personnel==0 &&
+                game.PendingLifts(f)==1 && game.PendingLifts(game.Company)==0 &&
+                f.Count==count && game.Company.Reserved==0,"Resident reservation crossed sides");
+            if (interrupted) post.Run.Lose(0);
+            for (int t=0;t<80;++t) game.Tick();
+            Require(f.Reserved==0 && game.PendingLifts(f)==0 && game.Company.Count==otherCount && game.Company.Personnel==0 &&
+                game.Company.Supplies==100 && game.Company.Reserved==0,"Relief mutated player resources");
+            if (interrupted)
+            {
+                Require(f.Count==count && f.Supplies==Skirmish.LiftCost && f.Personnel==Skirmish.LiftStaff &&
+                    carrier.DropReady==0 && carrier.TransferUntil==0,"Broken link did not cancel resident relief");
+                return;
+            }
+            f.Supplies=Skirmish.LiftCost;
+            f.Personnel=Skirmish.LiftStaff;
+            Require(!g.Pending && f.Count==count+1 && game.Teams(-1)[count].Role==Role.Line &&
+                Vector2.Distance(game.Teams(-1)[count].Position,at)<20 && game.Airlift(f,g,post)!=null,
+                "Resident relief did not deploy once at the supplied post");
+        }
+
+        static void ReliefPlan(Skirmish game,Site post)
+        {
+            const int tick=16*60*20;
+            var own=game.Rival;
+            var desk=new CommandPost();
+            var ai=new Commander(own,game.Map.Layout.relays);
+            var carrier=Register(desk,game.Map,Role.Kestrel,own.Yard,tick);
+            var record=desk.Units[carrier.Id];
+            own.Supplies=300;
+            own.Personnel=30;
+            ai.Think(desk,tick);
+            Require(ai.Orders.Exists(d=>d.Group==record.Id && d.Kind==Directive.Move &&
+                Vector2.Distance(d.Point,post.Position)<16),"No flight to the supplied post");
+            record.Position=post.Position+Vector2.right*12;
+            ai.Think(desk,tick+100,false);
+            Require(!ai.Orders.Exists(d=>d.Kind==Directive.Airlift),"Unscheduled review spent relief funds");
+            ai.Think(desk,tick+100);
+            Require(ai.Orders.Exists(d=>d.Kind==Directive.Airlift && d.Post==post),"Missing scheduled relief");
+            ai.Think(desk,tick+200);
+            Require(!ai.Orders.Exists(d=>d.Kind==Directive.Airlift),"Duplicate pending relief");
+            own.Supplies=Skirmish.LiftCost;
+            own.Personnel=Skirmish.LiftStaff;
+        }
+
+        static void Coverage(Vale vale,Battlefield field)
+        {
+            var home=vale.home;
+            var own=new Force(-1,home,"Test",0);
+            var remote=home+Vector2.right*100;
+            own.Sites.Add(new Site { Type=Works.Depot,Position=remote,Side=-1 });
+            var desk=new CommandPost();
+            var first=Register(desk,field,Role.AirGuard,home,1);
+            var second=Register(desk,field,Role.AirGuard,home,1);
+            Register(desk,field,Role.Sniper,home,1);
+            Register(desk,field,Role.Specialist,home,1);
+            Register(desk,field,Role.Engineer,home,1);
+            Register(desk,field,Role.Mole,home,1);
+            var ai=new Commander(own,vale.relays);
+            desk.Receive(new Sighting(42,1,"Test",remote+Vector2.up*10,Vector2.left,Role.Kite),1);
+            ai.Think(desk,1,false);
+            Require(ai.Attacks==0 && ai.Orders.Exists(d=>d.Group==first.Id && Vector2.Distance(remote,d.Point)<18) &&
+                ai.Orders.Exists(d=>d.Group==second.Id && Vector2.Distance(home,d.Point)<18) &&
+                !ai.Orders.Exists(d=>d.Group>=4),"Coverage duplicated or commandeered standby builders");
+            desk.Receive(new Sighting(42,301,"Test",home,Vector2.left,Role.Kite),301);
+            ai.Think(desk,301,false);
+            Require(ai.Orders.Count==0,"One changed report interrupted a recent posting");
+            ai.Think(desk,601,false);
+            Require(ai.Orders.Exists(d=>d.Group==first.Id && Vector2.Distance(home,d.Point)<18),
+                "Expired information pinned the remote posting");
+        }
+
+        static void Delivery()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var game=new Skirmish(flat);
+            var crew=game.StageCheck(-1,Role.Engineer,new Vector2(210,60));
+            var truck=game.StageCheck(-1,Role.Hauler,new Vector2(235,60));
+            // Staged fixtures suppress reports by default. Let the desk learn
+            // of a depleted reserve and deliver through the normal radio.
+            crew.Reserve=0;
+            crew.NextReport=truck.NextReport=2;
+            game.ResidentDesk.Receive(new RollCall(crew,1),1);
+            game.ResidentDesk.Receive(new RollCall(truck,1),1);
+            for (int i=0;i<280 && crew.Reserve==0;++i) game.Tick();
+            var record=game.ResidentDesk.Units[truck.Id];
+            Require(record.Issued==1 && truck.Reserve<truck.Capacity && crew.Reserve>0,
+                $"No single-order delivery: {record.Issued} orders, {truck.Reserve} aboard, {crew.Reserve} delivered");
+        }
+
+        static Section Register(CommandPost desk,Battlefield field,Role role,Vector2 at,int tick,
+            Condition condition=Condition.Fit,int reserve=-1)
+        {
+            int id=desk.Units.Count;
+            var team=new Section(id,-1,role,"Test "+id,at,-1,field,id*100);
+            if (reserve>=0) team.Reserve=reserve;
+            team.People[0].Health=condition;
+            team.LocalReports[0]=new PersonReport(team.People[0],tick);
+            desk.Register(team);
+            desk.Receive(new RollCall(team,tick),tick);
+            return team;
+        }
+
+        static void ServiceRounds(Vale vale,Battlefield field)
+        {
+            var home=vale.home;
+            var own=new Force(-1,home,"Test",0);
+            var reports=new CommandPost();
+            var ai=new Commander(own,vale.relays);
+            var work=new Assignment { Type=Works.Bunker,Side=-1,Start=home+Vector2.up*60,Workers=3 };
+            own.Works.Add(work);
+            own.Works.Add(new Assignment { Type=Works.Barracks,Side=-1,Start=home+Vector2.up*30 });
+            var injury=Register(reports,field,Role.Line,home+Vector2.right*70,1,Condition.Injured);
+            var fallen=Register(reports,field,Role.Line,home+Vector2.up*80,1,Condition.Dead);
+            var low=Register(reports,field,Role.Guard,home+Vector2.right*90,1,reserve:0);
+            var ambulance=Register(reports,field,Role.Ambulance,home,1);
+            var medic=Register(reports,field,Role.Medic,home,1);
+            var workshop=Register(reports,field,Role.Workshop,home,1);
+            var truck=Register(reports,field,Role.Hauler,home,1);
+            var spare=Register(reports,field,Role.Hauler,home+Vector2.left*15,1);
+            bool Sent(Section team,Vector2 point,float radius=1) =>
+                ai.Orders.Exists(d=>d.Group==team.Id && Vector2.Distance(point,d.Point)<radius);
+            ai.Think(reports,1,false);
+            Require(Sent(ambulance,injury.People[0].Position) && Sent(medic,fallen.People[0].Position),
+                "Recovery and field care did not split the calls");
+            Require(Sent(workshop,work.Start,12),"Workshop not sent within service range of active construction");
+            Require(Sent(truck,low.Position) && !ai.Orders.Exists(d=>d.Group==spare.Id),
+                "Reserve refill duplicated or ignored");
+            Require(!ai.Orders.Exists(d=>d.Group<0),"An urgent service pass spent resources");
+
+            var record=reports.Units[truck.Id];
+            record.Issued++;
+            ai.Think(reports,101,false);
+            Require(!ai.Orders.Exists(d=>d.Group>=ambulance.Id),"Repeated pending or recent service order");
+            record.Acknowledged=record.Issued;
+            record.OrderedAt=1;
+            record.ReportedAt=201;
+            record.Feedback="Held up: no way through";
+            ai.Think(reports,201,false);
+            Require(Sent(spare,low.Position) && !Sent(truck,low.Position),"Failed delivery was not reassigned");
+
+            var depot=new Site { Type=Works.Depot,Position=home+Vector2.up*48,Side=-1,Ammo=200 };
+            own.Sites.Add(depot);
+            truck.Reserve=0;
+            truck.LastOrder=record.Acknowledged;
+            reports.Receive(new RollCall(truck,501),501);
+            own.Works.Clear();
+            ai.Think(reports,501,false);
+            Require(Sent(truck,depot.Position,20) && !Sent(spare,low.Position) &&
+                !ai.Orders.Exists(d=>d.Group==workshop.Id || d.Group==ambulance.Id || d.Group==medic.Id),
+                "Ignored stocked depot or dispatched to stale work or reports");
+        }
+
+        static void ServiceBudget(Vale vale,Battlefield field)
+        {
+            const int tick=12*60*20;
+            var home=vale.home;
+            var own=new Force(-1,home,"Test",0){ Supplies=84,Personnel=50 };
+            var pool=new Site { Type=Works.MotorPool,Side=-1,Position=home };
+            own.Sites.Add(pool);
+            own.Sites.Add(new Site { Type=Works.Barracks,Side=-1,Position=home });
+            own.Sites.Add(new Site { Type=Works.Bunkhouse,Side=-1,Position=home });
+            var desk=new CommandPost();
+            foreach (var role in new[]{Role.Engineer,Role.Engineer,Role.Line,Role.Line,Role.Guard,
+                Role.Medic,Role.Tank,Role.Warden})
+                Register(desk,field,role,home,tick);
+            Register(desk,field,Role.Line,home+Vector2.right*90,tick,Condition.Injured,0);
+            own.Count=desk.Units.Count;
+            own.Works.Add(new Assignment { Type=Works.Bunker,Side=-1,Start=home+Vector2.up*50 });
+            own.Works.Add(new Assignment { Type=Works.Watchtower,Side=-1,Start=home+Vector2.right*70 });
+            var ai=new Commander(own,vale.relays);
+            bool Wants(Role role)=>ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==role);
+            ai.Think(desk,tick);
+            Require(!ai.Orders.Exists(d=>d.Group<0),"Spent the service reserve on a cheaper role");
+            own.Supplies=300;
+            ai.Think(desk,tick);
+            Require(Wants(Role.Hauler),"Field shortage did not precede optional vehicle purchases");
+            own.Queue.Add(new Production { Role=Role.Hauler,Source=pool,Left=60 });
+            ++own.Reserved;
+            ai.Think(desk,tick);
+            Require(Wants(Role.Ambulance),"Queued transport counted twice or remote care ignored");
+            ai.PurchaseResult(Role.Ambulance,"Blocked",tick);
+            ai.Think(desk,tick);
+            Require(Wants(Role.Workshop),"Blocked purchase stalled work support");
+            own.Count=own.Slots-own.Reserved;
+            own.Works.Clear();
+            ai.Think(desk,tick);
+            Require(ai.Orders.Exists(d=>d.Kind==Directive.Build && d.Type==Works.Bunkhouse) &&
+                !ai.Orders.Exists(d=>d.Kind==Directive.Recruit),"Service growth exceeded capacity");
         }
 
         static void ObjectiveCosts(Vale vale,Battlefield field)

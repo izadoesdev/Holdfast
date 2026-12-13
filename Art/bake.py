@@ -8,6 +8,7 @@ from mathutils import Vector
 from mesh import MODELS, RESOURCES, ROOT, paint
 from rig import export_character
 import district
+import landmarks
 import machines
 import people
 import valley
@@ -16,7 +17,8 @@ import works
 # Each module owns one family of models. `--only people,machines` (module names) or
 # `--only Line,Warden` (model names) rebuilds just those FBX files and portraits and
 # leaves the packed Siltline.blend alone; a full bake rewrites everything.
-SOURCES = {"people": people, "machines": machines, "works": works, "valley": valley, "district": district}
+SOURCES = {"people": people, "machines": machines, "works": works, "valley": valley,
+           "district": district, "landmarks": landmarks}
 
 
 def selection():
@@ -74,6 +76,13 @@ class Paints:
                 tex.image = bpy.data.images.load(str(source))
                 mat.node_tree.links.new(tex.outputs["Color"], shader.inputs["Base Color"])
                 mat.node_tree.links.new(tex.outputs["Alpha"], shader.inputs["Alpha"])
+                if name=="Uniform":
+                    weave = mat.node_tree.nodes.new("ShaderNodeTexImage")
+                    weave.image = bpy.data.images.load(str(MODELS / "Uniform_Normal.png"))
+                    weave.image.colorspace_settings.name = "Non-Color"
+                    normal = mat.node_tree.nodes.new("ShaderNodeNormalMap")
+                    mat.node_tree.links.new(weave.outputs["Color"], normal.inputs["Color"])
+                    mat.node_tree.links.new(normal.outputs["Normal"], shader.inputs["Normal"])
             self.cache[name] = mat
         return self.cache[name]
 
@@ -110,15 +119,15 @@ def portrait(scene, group):
     folder = RESOURCES / "Portraits"
     folder.mkdir(exist_ok=True)
     view = Vector((1.16, 1, .716))
-    if group.name in ("Guard", "Line", "Scout", "Medic", "Engineer"):
-        view = Vector((-.54, 1, .305))
+    if group.name in people.LIVERY:
+        view = Vector((.48, 1, .235))
     if group.name == "Mole":
         view = Vector((1.52, .844, .739))
     q = view.to_track_quat("Z", "Y")
     cam = scene.camera
     cam.rotation_euler = q.to_euler()
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    models = [o.evaluated_get(depsgraph) for o in group.objects if o.type=="MESH"]
+    models = [o.evaluated_get(depsgraph) for o in group.objects if o.type=="MESH" and not o.hide_render]
     points = [q.inverted() @ (obj.matrix_world @ v.co) for obj in models for v in obj.data.vertices]
     bounds = np.array(points)
     center = (bounds.min(0)+bounds.max(0))*.5
@@ -127,10 +136,14 @@ def portrait(scene, group):
     scene.render.filepath = str(folder / f"{group.name}.png")
     bpy.ops.render.render(write_still=True)
     if any(o.type=="ARMATURE" for o in group.objects):
-        cam.data.ortho_scale = .84
-        cam.location = Vector((0,.069,1.446)) + view.normalized()*38
+        # Frame the eyes and the chest patch rather than the outstretched hands.
+        cam.data.ortho_scale = .806
+        cam.location = Vector((0,.056,1.476)) + view.normalized()*38
         scene.render.filepath = str(folder / f"Bust{group.name}.png")
+        samples = scene.cycles.samples
+        scene.cycles.samples = 32
         bpy.ops.render.render(write_still=True)
+        scene.cycles.samples = samples
 
 
 def triangles(group):
@@ -159,7 +172,7 @@ def bake():
             m.refresh_paint = chosen is None or "machines" in chosen or "works" in chosen
         group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
         groups.append(group)
-        if m.name in {"Tank","IFV","AFV","Bunkhouse","AntiArmor","AirGuard","Ambulance","Workshop","Line","Medic","Guard","Engineer","Scout","Mole","Warden","Kestrel",
+        if m.name in {*people.LIVERY,"Tank","IFV","AFV","Bunkhouse","Ambulance","Workshop","Mole","Warden","Kestrel",
                       "Kite","Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Helipad","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"} and "--skip-portraits" not in sys.argv:
             portrait(scene, group)
         group.hide_render = True

@@ -54,15 +54,18 @@ namespace Siltline
             play.Act(choice.Command,choice.Id);
         }
 
-        // Print sheet slots (Art/hud.py). Some roles share art, not orders.
+        // Print sheet slots (Art/hud.py).
         static (int picture,int icon) Art(Role role) => role switch
         {
             Role.Hauler=>(17,9), Role.Ambulance=>(31,45), Role.Workshop=>(32,46),
-            Role.Sniper=>(1,1), Role.Specialist=>(3,3), Role.AntiArmor=>(33,43), Role.AirGuard=>(34,44),
+            Role.Sniper=>(41,50), Role.Specialist=>(42,51), Role.AntiArmor=>(33,43), Role.AirGuard=>(34,44),
             Role.Tank=>(38,47), Role.IFV=>(39,48), Role.AFV=>(40,49), _=>((int)role,(int)role)
         };
         static int Insignia(Role role) => Art(role).icon;
-        static int Bust(Role role) => role switch { Role.AntiArmor=>35, Role.AirGuard=>36, _=>9+Art(role).picture };
+        static int Bust(Role role) => role switch
+        {
+            Role.AntiArmor=>35, Role.AirGuard=>36, Role.Sniper=>43, Role.Specialist=>44, _=>9+Art(role).picture
+        };
 
         static (int picture,int icon) Art(Works type) => type switch
         {
@@ -75,7 +78,7 @@ namespace Siltline
         public static int Glyph(Works type) => Art(type).icon;
 
         Color32 UnitTint(Group g) => !g.Ready || g.Wounded>0 ? accent :
-            g.Party>=0 || g.Pending || g.Contact ? amber : g.ActiveOrder ? calm : unitBlue;
+            g.Party>=0 || g.Pending || g.Contact || g.Damaged ? amber : g.ActiveOrder ? calm : unitBlue;
 
         // Rebuild from queue order, including while paused: cancelling a head
         // promotes the next order before the simulation updates its Waiting flag.
@@ -457,7 +460,7 @@ namespace Siltline
                 Icon(Insignia(g.Role),row.x+27,row.center.y-7,14,active?white:paper);
                 Text(g.Call,row.x+47,row.center.y,14,white,Type.Heavy,max:76);
                 string warning=StockAlert(g);
-                Text(warning??g.Activity,row.xMax-8,row.center.y,13,warning!=null?amber:g.ActiveOrder||g.Wounded>0?tint:quiet,align:Align.Right,max:96);
+                Text(warning??g.Activity,row.xMax-8,row.center.y,13,warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,align:Align.Right,max:96);
                 ++slot;
             }
         }
@@ -510,7 +513,15 @@ namespace Siltline
             var frame = new Rect(r.x+8,r.y+8,100,100);
             Paint(frame,slate);
             Portrait(g.Stats.Human?Bust(g.Role):Art(g.Role).picture,frame.x,frame.y,100);
-            Block(frame.x,frame.yMax-3,frame.width,3,g.Wounded>0?accent:unitBlue);
+            int strength=Profile.Durability(g.Role);
+            if (strength==1)
+                Block(frame.x,frame.yMax-3,frame.width,3,g.Wounded>0 || g.Dead>0?accent:unitBlue);
+            else
+            {
+                float pitch=(frame.width+2)/strength;
+                for (int i=0;i<strength;i++)
+                    Block(frame.x+i*pitch,frame.yMax-4,pitch-2,4,i<g.Hull ? g.Damaged?amber:unitBlue : ink);
+            }
             Hitbox(frame,Action.Frame,"Focus   F");
             NetworkLabel(g.Radio,frame.x+2,frame.yMax+13,quiet);
             float left = r.x+120;
@@ -533,6 +544,11 @@ namespace Siltline
             }
             int queued = Game.Queued(g);
             float end=cx-8;
+            if (strength>1)
+            {
+                Code(Join("HULL ",Pair(g.Hull,strength)),end,r.y+45,g.Dead>0?accent:g.Damaged?amber:quiet,11,Align.Right);
+                end-=68;
+            }
             if (g.Stats.Human && (g.Dead>0 || g.Wounded>0))
             {
                 Code(Phrase("{0} KIA",g.Dead),end,r.y+45,g.Dead>0?accent:quiet,11,Align.Right);
@@ -565,7 +581,7 @@ namespace Siltline
                 var crew = g.People[0];
                 Code(Upper(crew.Grade),left,r.y+92,quiet,10);
                 Code(Upper(crew.Name),left+36,r.y+92,white,10);
-                Code(Upper(Status(crew)),left+184,r.y+92,StatusTint(crew),10);
+                Code(g.Dead>0?"LOST":Upper(Status(crew)),left+184,r.y+92,StatusTint(crew),10);
             }
         }
 

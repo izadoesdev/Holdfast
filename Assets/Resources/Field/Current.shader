@@ -1,6 +1,10 @@
 Shader "Siltline/Alder River"
 {
-    Properties { _MainTex ("Flow noise",2D)="white"{} }
+    Properties
+    {
+        _MainTex ("Flow noise",2D)="white"{}
+        _RiverTime ("Field time",Float)=0
+    }
     SubShader
     {
         Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Opaque" "Queue"="Geometry+5" }
@@ -11,11 +15,32 @@ Shader "Siltline/Alder River"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
+            float _RiverTime;
+            float _RiverLength;
+            float4 _NorthWake, _SouthWake;
+            float4 _OuterRipple, _InnerRipple;
+
+            half Wake(float2 xy,float4 boat,half wave)
+            {
+                float speed=length(boat.zw);
+                float2 dir=boat.zw/max(.001,speed);
+                float2 delta=xy-boat.xy;
+                float trail=1.64-dot(delta,dir);
+                float across=abs(dot(delta,dir.yx*float2(-1,1)));
+                float edge=across-.18-.31*trail+(wave-.25)*.44;
+                half bow=1-smoothstep(.035,.23,abs(edge));
+                half crest=1-smoothstep(.01,.15,abs(edge+.46));
+                half churn=(1-smoothstep(.12,.86,across))*smoothstep(3.1,3.8,trail);
+                half fade=smoothstep(-.1,.91,trail)*(1-smoothstep(2,4+speed*6,trail));
+                return (bow+.45*crest+.83*churn)*fade*speed*smoothstep(.07,.42,wave);
+            }
             struct Varying { float4 pos:SV_POSITION; float3 world:TEXCOORD0; float2 flow:TEXCOORD1; half fog:TEXCOORD2; };
             Varying Vert(float3 pos:POSITION,float2 uv:TEXCOORD0)
             {
@@ -28,21 +53,63 @@ Shader "Siltline/Alder River"
             }
             half4 Frag(Varying v):SV_Target
             {
-                float t=_Time.y;
+                float t=_RiverTime;
                 float2 xy=v.world.xz;
                 float2 p=float2(v.flow.x,xy.y);
                 float2 drift = float2(sin(p.y*.44+t*.29)*.06,t*.072);
                 half ripples=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,p/float2(8.2,19.3)+drift).r;
                 half curl=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,(p.yx+xy.yx*.85)/float2(3.7,8.3)+float2(t*.044,0)).b;
-                half bank = smoothstep(0,.51,abs(v.flow.x)-v.flow.y+1.1+(ripples-.37)*.89);
-                half3 water=lerp(half3(.031,.142,.163),half3(.108,.246,.207),smoothstep(.31,.91,abs(p.x)/v.flow.y));
-                water+=half3(.045,.075,.124)*smoothstep(.13,.43,ripples);
-                water+=smoothstep(.61,.88,curl+.23*ripples)*half3(.21,.28,.31);
-                water=lerp(water,half3(.249,.292,.225),.53*bank);
-                water+=smoothstep(.61,.94,ripples+curl*.32)*bank*.39;
+                float depth=max(0,(v.flow.y-abs(p.x)-.24)/3.85);
+                half bank=1-smoothstep(.02,.42,depth+(ripples-.23)*.15);
+                half3 water=lerp(half3(.025,.109,.139),half3(.074,.24,.208),1-smoothstep(.12,1.7,depth));
+                water=lerp(water,half3(.257,.254,.149),.72*bank);
+                half nearWater=1-smoothstep(22,61,unity_OrthoParams.y);
+                half wave=ripples*.54+curl*.46;
+                // Submerged stone shelves and broken reflected colour on the banks.
+                half bed=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,xy/4.63).g;
+                water+=half3(.094,.071,.033)*bank*smoothstep(.21,.4,bed);
+                half reflection=(1-smoothstep(.1,1.05,depth+.32*(wave-.21)))*
+                    smoothstep(-.4,.79,sin(xy.y*.94)+.65*sin(xy.y*2.38+wave*5));
+                water=lerp(water,half3(.046,.105,.064),reflection*.51);
+                half glint=smoothstep(.38,.61,wave);
+                water+=half3(.055,.102,.145)*smoothstep(.06,.38,wave);
+                // A short broken line of foam follows the sampled bed, not
+                // a fixed distance from the centre of a bend.
+                half shore=1-smoothstep(.01,.075,abs(depth-.072+(curl-.21)*.12));
+                water+=half3(.51,.56,.47)*shore*smoothstep(.18,.39,ripples)*nearWater;
+                float4 boat=xy.y>110 ? _NorthWake : _SouthWake;
+                water+=half3(.58,.72,.72)*Wake(xy,boat,wave);
+                if (xy.y>214 && xy.y<238)
+                {
+                    half ripple=Wake((xy-_OuterRipple.xy)*3.8,float4(0,0,_OuterRipple.zw),wave)
+                               +Wake((xy-_InnerRipple.xy)*3.8,float4(0,0,_InnerRipple.zw),wave);
+                    water+=half3(.31,.43,.44)*ripple;
+                }
+                // Turbulence trails behind each pair of bridge piers.
+                float downstream=min(abs(xy.y-43),min(abs(xy.y-108),abs(xy.y-192)));
+                downstream=min(downstream,min(abs(xy.y-270),abs(xy.y-348)));
+                float stream=abs(abs(p.x)-5.6-.21*sin(xy.y*2.4+t*2.6));
+                half riffle=(1-smoothstep(.14,.87,stream))*(1-smoothstep(3.1,7,downstream));
+                water+=half3(.35,.44,.46)*riffle*smoothstep(.19,.43,wave);
+                // A rising fish leaves two expanding rings. Keep their whole
+                // lifespan inside each cell and fade before individual rings alias.
+                if (nearWater>0)
+                {
+                    float2 cell=floor(xy/7);
+                    float seed=frac(dot(cell,float2(.75487767,.56984029)));
+                    float age=frac(t*.113+seed)*8.85;
+                    float2 center=(cell+.5)*7+1.05*sin(float2(31,53)*seed);
+                    float r=length(xy-center+float2(0,.26*age))-.48*age;
+                    float width=max(.024,fwidth(r));
+                    half rings=1-smoothstep(.004,width+.012,min(abs(r),abs(r+.18)));
+                    water+=half3(.31,.39,.39)*rings*nearWater*smoothstep(0,.28,age)
+                        *(1-smoothstep(.6,2.35,age))*smoothstep(.055,.29,depth);
+                }
                 Light l=GetMainLight(TransformWorldToShadowCoord(v.world));
-                water*=.55+.52*l.shadowAttenuation;
-                half outside=max(-xy.y,xy.y-256);
+                half3 light=SampleMainLightCookie(v.world)*l.shadowAttenuation;
+                water*=.54+.54*light;
+                water+=half3(.98,.89,.68)*light*glint*glint*(.21+.62*nearWater);
+                half outside=max(-xy.y,xy.y-_RiverLength);
                 return half4(lerp(MixFog(water,v.fog),unity_FogColor.rgb,smoothstep(0,8,outside)),1);
             }
             ENDHLSL

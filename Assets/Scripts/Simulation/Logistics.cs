@@ -283,7 +283,7 @@ namespace Siltline
         static Vector2 MusterPoint(Force f,Role role) => MusterSite(f,role).Position;
         static string MusterName(Force f,Role role) => MusterSite(f,role).Name;
 
-        bool FindBay(Force f,Role role,out Vector2 at,Site source=null)
+        internal bool FindBay(Force f,Role role,out Vector2 at,Site source=null)
         {
             // Aircraft hover over the yard, so they need open sky, not a clear
             // 6 m circle of ground; that rule made drones impossible to buy at FOB Alder.
@@ -299,7 +299,7 @@ namespace Siltline
                 bool available=true;
                 foreach (var team in Teams(f.Side))
                 {
-                    if (team.Safe) continue;
+                    if (team.Safe || (!team.Stats.Human && !team.Leader.Mobile)) continue;
                     float room=radius+(team.Stats.Human ? .93f : 3.2f);
                     foreach (var p in team.People)
                         if ((at-p.Position).sqrMagnitude<room*room) { available=false; break; }
@@ -319,7 +319,9 @@ namespace Siltline
             {
                 float angle = i*2.39996f, reach = from+i*.2f;
                 var p = near+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
-                if (Placement(f,type,p,yaw) == null) return p;
+                // Automatic siting favors open plots. A player's explicit plan
+                // can instead ask the crew to clear a wooded footprint.
+                if (Placement(f,type,p,yaw,clearGrowth:false) == null) return p;
             }
             return null;
         }
@@ -333,7 +335,9 @@ namespace Siltline
             float yaw = f.Side > 0 ? 0 : 180;
             var spot = FindSite(f,type,f.Yard,yaw,16);
             if (!spot.HasValue) return null;
-            Complete(new Assignment { Type = type, Side = f.Side, Start = spot.Value, End = spot.Value, Yaw = yaw });
+            var job=new Assignment { Type = type, Side = f.Side, Start = spot.Value, End = spot.Value, Yaw = yaw };
+            Map.ClearGrowth(job,Ticks);
+            Complete(job);
             return f.Sites[f.Sites.Count-1];
         }
 
@@ -380,13 +384,13 @@ namespace Siltline
 
         // Anyone left on ground that has just been built over or dug out steps
         // off it to the nearest open ground, so nobody is walled in.
-        // The wounded and the dead are moved too: nobody is left inside the walls.
+        // Keep casualties accessible, but cosmetic vehicle remains never move.
         void StepOff(Assignment w)
         {
             float margin = (w.Line ? w.Plan.Width*.5f : 0)+2.5f;
             foreach (var p in people)
             {
-                if (p.Inside || p.Team.Safe || w.Away(p.Position) > margin) continue;
+                if (p.Inside || p.Team.Safe || (!p.Team.Stats.Human && !p.Mobile) || w.Away(p.Position) > margin) continue;
                 var travel = p.Team.Stats.Travel;
                 if (travel == Travel.Air || Map.Routes.Free(p.Position,travel)) continue;
                 if (!Map.Routes.Nearest(p.Position,travel,out var free,8)) continue;
@@ -409,6 +413,23 @@ namespace Siltline
             Desk(f.Side).LogAt(Ticks,site.Name+" online. Radios: "+RadioName(f.NetworkTier));
         }
 
+        // Forward routes participate in world events. The edge delivery clock
+        // is separate and has no simulated driver or cargo to lose.
+        void DamageFreight(Vector2 at)
+        {
+            foreach (var f in sides)
+            foreach (var site in f.Sites)
+            {
+                var run=site.Run;
+                if (run==null || site.Lost || run.Wrecked || DistanceSquared(at,run.Position)>=4.5f*4.5f ||
+                    !Map.ClearView(at,1.5f,run.Position,1.5f)) continue;
+                int cargo=run.Cargo;
+                run.Lose(Ticks);
+                string loss=cargo>0 ? $"truck and {cargo} ammo lost" : "truck lost";
+                Desk(f.Side).LogAt(Ticks,$"{site.Name} / {loss} / replacement in {SupplyRun.ReplacementTicks/20}s",true);
+            }
+        }
+
         void ReceiveDeliveries(Force f)
         {
             var desk = Desk(f.Side);
@@ -421,7 +442,7 @@ namespace Siltline
             }
             foreach (var site in f.Sites)
             {
-                if (site.Run==null || site.Lost || f.Sites[0].Lost) continue;
+                if (site.Run==null || site.Lost || f.Sites[0].Lost || site.Run.DamageTick==Ticks) continue;
                 var old=site.Run.State;
                 if (old==Freight.Loading && site.Run.Cargo==0)
                 {
@@ -429,6 +450,8 @@ namespace Siltline
                     f.Sites[0].Ammo-=site.Run.Cargo;
                 }
                 int shipment=site.Run.Tick(Map);
+                if (old==Freight.Wrecked && !site.Run.Wrecked)
+                    desk.LogAt(Ticks,site.Name+" / replacement truck loading");
                 if (shipment>0)
                 {
                     if (site.Type==Works.Depot) shipment=0;

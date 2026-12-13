@@ -3,13 +3,17 @@ using UnityEngine;
 
 namespace Siltline
 {
-    public enum Freight { Loading, Outbound, Unloading, Homebound, Blocked }
+    public enum Freight { Loading, Outbound, Unloading, Homebound, Blocked, Wrecked }
 
     // Cargo is credited at unloading. A broken route keeps the same truck and cargo
     // in the world until the road is traversable again.
     public sealed class SupplyRun
     {
         public const int Shipment = 32;
+        public const int ReplacementTicks = 30*20;
+        public int DamageTick { get; private set; } = -1;
+        public bool Wrecked => State == Freight.Wrecked;
+        public int ReplacementRemaining { get; private set; }
         public Freight State { get; private set; }
         public Vector2 Position { get; private set; }
         public Vector2 Previous { get; private set; }
@@ -18,8 +22,8 @@ namespace Siltline
         public int Cargo;
         float speed;
         public float Speed => Vector2.Distance(Position,Previous)/Skirmish.Step;
-        public bool Linked => Deliveries > 0 && State != Freight.Blocked;
-        public bool Loaded => outbound && State != Freight.Loading;
+        public bool Linked => deliveredSinceLoss && State != Freight.Blocked;
+        public bool Loaded => outbound && State != Freight.Loading && !Wrecked;
         public bool Moving => State == Freight.Outbound || State == Freight.Homebound;
         internal readonly RoadUser Driver;
         internal Vector2 RoadTarget => Moving ? route[cursor] : Position;
@@ -27,7 +31,7 @@ namespace Siltline
         public readonly List<Vector2> Road = new List<Vector2>();
         readonly Vector2 home, baseCenter;
         readonly List<Vector2> route = new List<Vector2>();
-        bool outbound = true;
+        bool outbound = true, deliveredSinceLoss;
         int cursor, revision = -1;
         float wait = 3;
 
@@ -37,6 +41,39 @@ namespace Siltline
             home = map.Routes.LoadingPad(yard + new Vector2(3*Mathf.Sign(site.x-yard.x+.001f),-12));
             baseCenter=site;
             Position = Previous = home;
+        }
+
+        internal void Lose(int tick)
+        {
+            if (Wrecked) return;
+            State=Freight.Wrecked;
+            DamageTick=tick;
+            ReplacementRemaining=ReplacementTicks;
+            deliveredSinceLoss=false;
+            Cargo=0;
+            Previous=Position;
+            speed=0;
+            Road.Clear();
+            route.Clear();
+            cursor=0;
+            revision=-1;
+            Driver.Begin(Position,Facing,false,Position,0);
+        }
+
+        void Replace(Routes roads)
+        {
+            if (ReplacementRemaining>0 && --ReplacementRemaining>0) return;
+            // Never materialize through a parked vehicle or a newly built wall.
+            if (!roads.Nearest(home,Travel.Wheel,out var pad,8)) return;
+            foreach (var user in roads.Traffic)
+                if (user!=Driver && (user.At-pad).sqrMagnitude<36) return;
+            Position=Previous=pad;
+            Facing=Vector2.right;
+            State=Freight.Loading;
+            DamageTick=-1;
+            outbound=true;
+            wait=3;
+            Throttle=1;
         }
 
         internal void PullOver(Vector2 turn,Vector2 shoulder)
@@ -67,18 +104,42 @@ namespace Siltline
         bool Plan(Routes roads)
         {
             if (!outbound) return roads.Plan(Position,home,Travel.Wheel,route);
-            // A new FOB needs one reachable unloading bay, not necessarily the
-            // one facing home. A barn may already occupy that side of the base.
-            var axis=(home-baseCenter).normalized;
+            // Start with the nearest bay. If a wall forces a big detour, sample
+            // its neighbours while there is search budget, keeping a valid
+            // route even when no optional search completes.
+            const float radius=9.5f;
+            var offset=Position-baseCenter;
+            var axis=offset.sqrMagnitude>.01f ? offset.normalized : Vector2.left;
             var side=Vector2.Perpendicular(axis);
+            float direct=Mathf.Abs(offset.magnitude-radius);
+            float best=float.PositiveInfinity;
+            int alternatives=3;
             for (int i=0;i<12;i++)
             {
                 float angle=(i%2==0?1:-1)*((i+1)/2)*Mathf.PI/6;
-                var bay=baseCenter+(axis*Mathf.Cos(angle)+side*Mathf.Sin(angle))*9.5f;
+                var bay=baseCenter+(axis*Mathf.Cos(angle)+side*Mathf.Sin(angle))*radius;
                 if (!roads.Free(bay,Travel.Wheel)) continue;
-                if (roads.Plan(Position,bay,Travel.Wheel,route)) return true;
+                bool optional=best<float.PositiveInfinity;
+                if (optional && (!roads.Spare || alternatives--==0)) break;
+                var path=optional ? bypass : route;
+                if (!roads.Plan(Position,bay,Travel.Wheel,path)) continue;
+                float length=0;
+                var from=Position;
+                foreach (var point in path)
+                {
+                    length+=Vector2.Distance(from,point);
+                    from=point;
+                }
+                if (length>=best) continue;
+                best=length;
+                if (optional)
+                {
+                    route.Clear();
+                    route.AddRange(path);
+                }
+                if (best<=direct*1.15f+6) break;
             }
-            return false;
+            return best<float.PositiveInfinity;
         }
 
         // A trench elsewhere bumps the map revision; keep driving if this road is untouched.
@@ -95,6 +156,7 @@ namespace Siltline
 
         public int Tick(Battlefield map)
         {
+            if (Wrecked) { Replace(map.Routes); return 0; }
             Previous = Position;
             int roadRevision=map.Routes.RevisionOf(Travel.Wheel);
             if (State == Freight.Blocked && revision == roadRevision) return 0;
@@ -105,6 +167,7 @@ namespace Siltline
                 if (State == Freight.Unloading)
                 {
                     ++Deliveries;
+                    deliveredSinceLoss=true;
                     outbound = false;
                     revision = -1;
                     return Shipment;

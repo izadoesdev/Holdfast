@@ -7,8 +7,39 @@ namespace Siltline.Editor
     {
         public static void Run()
         {
+            InterruptedPass();
             Crossing(new Vector2(185.5f,40.5f),true);
             Crossing(new Vector2(70.5f,40.5f),false);
+        }
+
+        static void InterruptedPass()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            var map=new Battlefield(layout);
+            var center=new Vector2(185.5f,40.5f);
+            var a=new Section(0,1,Role.AFV,"Relay",center-Vector2.right*6,-1,map,0).Leader;
+            var b=new Section(1,1,Role.Hauler,"Freight",center+Vector2.right*6,-1,map,1).Leader;
+            var relay=new RoadUser(a,null);
+            var freight=new RoadUser(b,null);
+            void Approach(int tick)
+            {
+                relay.Begin(a.Position,Vector2.right,a.Walking,a.RoadTarget,1);
+                freight.Begin(b.Position,Vector2.left,b.Walking,b.RoadTarget,1);
+                relay.Meet(freight,map.Routes,tick);
+            }
+            a.Accept(map,center+Vector2.right*20,1);
+            b.Accept(map,center-Vector2.right*20,1);
+            Approach(1);
+            if (freight.YieldingTo!=relay) throw new InvalidOperationException("Missing initial pull-over");
+            // A blocked truck replans without reaching its turn. Reinstating
+            // the same shoulder leg each time would hold the relay indefinitely.
+            for (int tick=2;tick<=81;tick++) Approach(tick);
+            if (!relay.Waiting) throw new InvalidOperationException("Relay moved before the shoulder was clear");
+            b.Accept(map,b.Goal,1);
+            Approach(82);
+            if (freight.YieldingTo!=null || relay.YieldingTo!=freight || freight.Pace!=0)
+                throw new InvalidOperationException("Blocked pull-over renewed instead of exchanging priority");
         }
 
         static void Crossing(Vector2 center,bool straight)

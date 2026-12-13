@@ -7,7 +7,7 @@ to lose all its FOBs loses the battle. See [VISION.md](VISION.md) for the wider 
 
 ## Play
 
-On the development Mac, open `Builds/Reviewed/Siltline.app` if available.
+On the development Mac, open `Builds/Detail/Siltline.app` if available.
 To play from source, open the project in Unity **6000.7.0f1**, load
 `Assets/Scenes/LowWater.unity` and press Play. The scene generates the field
 at runtime. The imported art is included; you don't need Blender to play.
@@ -24,9 +24,9 @@ wait at their producer unless you've set a rally point.
 
 ## Building and recruiting
 
-The sidebar cards show prices, staff and unmet requirements. For the full
-catalogue see `Profile.Roster`, `Blueprint.Catalog` and the producer mapping
-in [Company.cs](Assets/Scripts/Simulation/Company.cs).
+Infantry teams range from two to six people. The sidebar cards show prices,
+staff and unmet requirements. For the full catalogue see `Profile.Roster`,
+`Blueprint.Catalog` and the producer mapping in [Company.cs](Assets/Scripts/Simulation/Company.cs).
 
 - FOBs recruit engineers, scouts and medics. Barracks also unlock guards,
   AT teams and MANPADS teams alongside rifle squads.
@@ -50,10 +50,16 @@ lines; the price is per metre, with length rounded up. Use an **ADAPT** card
 on a suitable existing building to convert it for one person and half the
 usual supplies, rounded up. Hover to check the price before placing.
 
-Idle engineers take unclaimed jobs. Excavators take trenches or help level
-sites. Dispatch checks queued work first and revisits availability once a
-second while work remains. A redirected crew can resume automatic work when
-idle more than 45 seconds after its last order. A posted garrison stays put.
+Idle engineers and specialists take unclaimed jobs. Dispatch favours specialists
+for field defences and engineers for base buildings. Excavators take trenches
+or help level sites. Dispatch checks queued work first and revisits availability
+once a second while work remains. A redirected crew can resume automatic work
+when idle more than 45 seconds after its last order. A posted garrison stays put.
+
+Each tiltrotor can deploy one six-person squad with **V**. This reserves a
+unit slot, 35 supplies and six people until the aircrew receives the order.
+A cancelled or failed deployment returns the reservation. The resident force
+can also fly relief to a supplied forward base.
 
 ## Controls
 
@@ -86,17 +92,34 @@ awaiting acknowledgement. Enemy markers stay where the sighting was made,
 age into question marks and disappear. Click a name on a unit card to see
 what that person has observed or heard from others.
 
-The resident commander reviews the situation every five simulation seconds,
-even when nothing changes. Fresh sightings, changes to known bases and
-meaningful roll-call updates can trigger an earlier tactical review. Reports
-are grouped by tick. Only scheduled reviews plan spending and production.
-Both sides use the same construction, recruitment and delivery rules.
+The resident commander groups important reports delivered in the same
+simulation tick and reacts that tick. It also reviews the situation every
+five seconds. Only scheduled reviews plan spending and production. The
+commander expands through checkpoints, builds posts, assigns vehicles to
+support groups and sends depleted units back for care or supplies. Both sides
+use the same construction, recruitment and delivery rules.
 
 Each person has a route, condition and local observations. Medics can move
 casualties to care and recover the fallen. Death is permanent. After recovery
 and reporting, a depleted foot unit can take a replacement after 10 quiet
 seconds together at an active, supplied FOB. Each replacement costs one
 person and the unit's per-member supply cost rounded up.
+
+## Watching the units
+
+Select a squad and press **I** to follow an individual. **J** finds the
+member farthest from the group; **C** regroups around its main body. The
+nine infantry roles have distinct kit, near and far models, and animations
+for movement, work, injury and aid. Falls combine authored poses with
+spring-driven limb motion and ground contact, not a full rigid-body simulation.
+
+The ten vehicle roles share a visual driver. It animates wheels, tracks,
+turrets, digging arms, service doors and flight gear from visible motion.
+The unit card shows the last **reported** hull condition. Destroyed units
+release their slots and stop blocking traffic. Wrecks remain for up to 75
+seconds; construction can reclaim the ground earlier. A destroyed forward
+delivery truck loses its cargo and is replaced after 30 seconds when the
+yard is free. Scheduled deliveries at the map edge are separate.
 
 ## Check and build on macOS
 
@@ -112,7 +135,7 @@ start with a fresh staging directory after deletions or renames.
 ```sh
 python3 Tools/stage.py
 stage="$PWD/Library/AlderBuild"
-app="$PWD/Builds/Reviewed/Siltline.app"
+app="$PWD/Builds/Detail/Siltline.app"
 unity run "$stage" -- -nographics -executeMethod Siltline.Editor.FieldChecks.Run
 unity run "$stage" -- -executeMethod Siltline.Editor.FieldChecks.Build -il2cpp -buildOutput "$app"
 ```
@@ -133,12 +156,31 @@ camera benchmark, run the player with one of these commands:
 "$app/Contents/MacOS/Siltline 2027" -siltline-bench
 ```
 
-See [PlayerCheck.cs](Assets/Scripts/PlayerCheck.cs) for capture options.
+For a visual regression run, each replay saves PNGs beside the app.
+`-capture-detail` also records 30 fps MJPEG streams in `Footage/`; omit
+it to skip recording. The optional last command builds
+`Infantry.jpg`, `Fleet.jpg` and `Siltline-in-motion.mp4` with the art
+environment below and `ffmpeg`/`ffprobe` on PATH.
+
+```sh
+(
+  for check in squad units poses casualties fire fleet enemy; do
+    "$app/Contents/MacOS/Siltline 2027" -batchmode -siltline-smoke \
+      "-check-$check" -capture-detail -logFile "$PWD/Logs/detail-$check.log" || exit 1
+  done
+  .art-env/bin/python Tools/reel.py "$(dirname "$app")"
+)
+```
+
+The squad, rescue and enemy sequences run the simulation. The close-ups
+step through scripted inputs using the same models and animation code.
+See [PlayerCheck.cs](Assets/Scripts/PlayerCheck.cs) for the other scenarios.
 
 ## Regenerate artwork
 
-`Art/Siltline.blend` contains the editable models. Regeneration replaces the
-Blender file, exported models and textures; preserve hand edits separately.
+`Art/Siltline.blend` is the last full bake. The Python sources and exported
+FBXs may be newer. A full bake replaces the Blender file, exported models
+and textures; preserve hand edits separately.
 Ground textures are CC0 from Poly Haven; see the
 [texture credits](Assets/StreamingAssets/Texture%20credits.txt).
 
@@ -152,5 +194,7 @@ npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsourc
 .art-env/bin/python Art/hud.py
 ```
 
-Use `Art/bake.py --only <module>` to rebuild one model family. Then run
-**Siltline → Refresh field materials** in Unity.
+Use `Art/bake.py --only people,machines` for model families or
+`Art/bake.py --only Mole,Kestrel` for individual models. These targeted
+bakes leave `Art/Siltline.blend` unchanged. Run `Art/hud.py --sheet-only`
+after changing portraits, then **Siltline → Refresh field materials** in Unity.

@@ -12,7 +12,7 @@ namespace Siltline
 
     // The local scene uses direct sight. The command map and status panels
     // continue to use delivered reports, even when a contact leaves sight.
-    public sealed class FieldView
+    public sealed partial class FieldView
     {
         readonly Transform root;
         readonly Skirmish game;
@@ -24,6 +24,7 @@ namespace Siltline
         readonly Dictionary<AnimationClip,Reach> reaches = new Dictionary<AnimationClip,Reach>();
         readonly List<Transform> joints = new List<Transform>(48);
         float groundBlend;
+        float tickFraction;
         readonly Dictionary<string,GameObject> library = new Dictionary<string,GameObject>();
         readonly Material friendly, rival, neutral, distantPaint;
         readonly Dictionary<(Material,int),Material> painted = new Dictionary<(Material,int),Material>();
@@ -208,14 +209,21 @@ namespace Siltline
 
         sealed class Figure
         {
-            public Transform Body, Boom, Scoop, Cargo;
+            public Transform Body;
+            public VehicleRig Vehicle;
             public Animation Animation;
             public AnimationState Clip, Low, High, Lift;
             public PoseBlend Blend;
             public UpperBody Upper;
             public int ActionUntil;
             public Vector2 ActionFacing;
-            public float ReachWeight, Pulse, Flat;
+            public float ReachWeight, Pulse, Flat, Depth;
+            public Reaction Hit;
+            public FallDynamics Fall;
+            public Carriage MotionDetail;
+            public Footwork Feet;
+            public bool Shouldered;
+            public float Transfer;
             public string ClipName;
             public int ActiveIndex=-1, SampleCuts=-1;
             public Vector2 SamplePoint;
@@ -223,13 +231,10 @@ namespace Siltline
             public Quaternion GroundTilt;
             public float GroundHeight;
             public Quaternion Bearing = Quaternion.identity;
-            public Transform[] Wheels, Rotors;
-            public Vector3[] Axles;
-            public float Steering, Suspension;
             public Renderer[] Renderers;
             public bool Shown = true;
-            public float WheelAngle, Phase, Speed, LastPrint;
-            public float WheelRadius, Stature=1;
+            public float Phase, Speed, LastPrint;
+            public float Stature=1;
             public Leg Left, Right;
             public float VaultUntil, Peek;
             public int SeenAt;
@@ -352,9 +357,8 @@ namespace Siltline
 
         Figure Create(string model,int side,int key)
         {
-            model = model switch { nameof(Role.Sniper) => "Scout", nameof(Role.Specialist) => "Engineer", _ => model };
             var body = Make(model,side,out var parts);
-            var f = new Figure { Body = body, Phase = Mathf.Repeat(key*.618f+.243f,1),
+            var f = new Figure { Body = body, Phase = MotionPhase(key),
                 Animation = body.GetComponentInChildren<Animation>(), Renderers = parts };
             if (f.Animation)
             {
@@ -368,33 +372,7 @@ namespace Siltline
                 f.Stature=.963f + .009f*(key%9);
                 body.localScale = Vector3.one*f.Stature;
             }
-            else
-            {
-                var wheels = new List<Transform>();
-                var blades = new List<Transform>();
-                foreach (Transform child in body)
-                {
-                    var part=child.name;
-                    if (part.Contains("_Rotor")) blades.Add(child);
-                    if (part.Contains("_Wheel")) wheels.Add(child);
-                    if (part.EndsWith("_Freight")) f.Cargo = child;
-                }
-                f.Wheels = wheels.ToArray();
-                // Wheel pivots sit one tyre radius above the model origin.
-                if (wheels.Count>0)
-                {
-                    f.Axles=new Vector3[wheels.Count];
-                    for (int i=0;i<wheels.Count;i++) f.Axles[i]=wheels[i].localPosition;
-                    f.WheelRadius=Mathf.Clamp(f.Axles[0].y,.4f,.8f);
-                }
-                f.Rotors = blades.ToArray();
-                if (model == "Mole")
-                {
-                    f.Boom = body.Find("Mole_Boom");
-                    f.Scoop = body.Find("Mole_Bucket");
-                    f.Scoop.SetParent(f.Boom,true);
-                }
-            }
+            else f.Vehicle = new VehicleRig(body,model);
             return f;
         }
 
@@ -440,11 +418,17 @@ namespace Siltline
             var body = Place(data.Model,data.Center,data.Id < 2 ? 0 : 1,data.Yaw,out var parts);
             var b = new Building { Data = data, Body = body };
             char furnishing = (char)('0'+(data.Id*7+data.Id/3)%3);
+            // Pick a matched intact/damaged pair once. Alternate roofs never
+            // enter the shell list, so cuts and collapse can't resurrect them.
+            int style=data.Model is "Farm" or "Mill" or "Barn" ? (data.Id/2+2)%3 : -1;
             foreach (var r in parts)
             {
                 string name = r.name;
                 bool upper = name.Contains("_Upper");
-                if (Stage(name)) r.enabled = false;
+                if (style>=0 && (name.EndsWith("_Roof") || name.EndsWith("_RoofDamaged") || name.EndsWith("_Facade")) &&
+                    (name.Contains("_Style1_") ? 1 : name.Contains("_Style2_") ? 2 : 0)!=style)
+                    r.gameObject.SetActive(false);
+                else if (Stage(name)) r.enabled = false;
                 else if (name.Contains("_Rooms"))
                 {
                     r.enabled = false;
@@ -602,6 +586,24 @@ namespace Siltline
         bool CutAway(Motion pose) =>
             pose.Building >= 0 && pose.Building < buildings.Count && pose.Storey > 1.2f && buildings[pose.Building].Cut > .5f;
 
+        static bool InFrame(Camera camera,Vector3 at,Role role)
+        {
+            var p=camera.WorldToViewportPoint(at);
+            if (Profile.Roster[(int)role].Human)
+                return p.x>-.16f && p.x<1.16f && p.y>-.4f && p.y<1.25f;
+            // A vehicle nose or rotor can still fill the view after its ground
+            // anchor leaves the screen. Include both flight and landing height.
+            float radius=role switch
+            {
+                Role.Kestrel=>10, Role.Kite=>.7f, Role.Mole=>7.4f, _=>5.5f
+            };
+            float size=camera.orthographicSize;
+            float extent=radius/(2*size);
+            float x=Mathf.Max(.16f,extent/camera.aspect);
+            float lift=role is Role.Kestrel or Role.Kite ? 4/size : 0;
+            return p.x>-x && p.x<1+x && p.y>-Mathf.Max(.4f,extent+lift) && p.y<1+Mathf.Max(.25f,extent);
+        }
+
         void Count(Motion pose)
         {
             if (pose.Building < 0 || pose.Building >= buildings.Count) return;
@@ -612,6 +614,7 @@ namespace Siltline
 
         public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open,float inset=0)
         {
+            tickFraction=fraction;
             foreach (var f in gesturing) f.Upper.Restore();
             gesturing.Clear();
             foreach (var f in grounded)
@@ -623,11 +626,11 @@ namespace Siltline
             groundBlend=Mathf.Clamp01((PersonSize-camera.orthographicSize)/7);
             long t=Timings.Now;
             Levels(camera);
-            land.Render(camera,inset);
+            land.Render(camera,inset,phase);
             t=Timings.Lap(Timings.Part.Ground,t);
             Buildings(camera,Time.deltaTime,open);
             SyncGroups();
-            Sites(fraction,dt,phase);
+            Sites(camera,fraction,dt,phase);
             t=Timings.Lap(Timings.Part.Buildings,t);
             bool overview=camera.orthographicSize>=45;
             int distantCount=0;
@@ -648,8 +651,7 @@ namespace Siltline
                     if (pose.Recovered) { Show(f,false); continue; }
                     Count(pose);
                     Vector3 coordinate=Sample(f,pose.Position);
-                    var screen=camera.WorldToViewportPoint(coordinate);
-                    bool inFrame=screen.x>-.16f && screen.x<1.16f && screen.y>-.4f && screen.y<1.25f && !CutAway(pose);
+                    bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);
                     bool draw=inFrame && !(overview && g.Stats.Human);
                     Show(f,draw);
                     if (!draw)
@@ -669,7 +671,6 @@ namespace Siltline
                         continue;
                     }
                     Animate(f,g.Role,pose,phase,dt,g.Pending && i==0);
-                    if (g.Role==Role.Hauler && f.Cargo) f.Cargo.gameObject.SetActive(g.People[0].Reserve>0);
                 }
             }
             if (distantCount>0)
@@ -691,6 +692,7 @@ namespace Siltline
             if (f.Shown == on) return;
             f.Shown = on;
             foreach (var r in f.Renderers) r.forceRenderingOff = !on;
+            if (!on && f.Animation) f.Placed=false;
             if (f.Animation) f.Animation.enabled = on;
         }
 
@@ -721,6 +723,8 @@ namespace Siltline
         void Animate(Figure f,Role role,Motion pose,float phase,float dt,bool signal)
         {
             bool human=Profile.Roster[(int)role].Human;
+            bool fallen=human && (pose.Dead || pose.Health==Condition.Unable || pose.Pose==Duty.Evacuated);
+            if (fallen) f.RejoinOffset=Vector2.zero;
             var point=pose.Position;
             if (f.RejoinOffset!=Vector2.zero)
             {
@@ -740,7 +744,7 @@ namespace Siltline
                 float deck=Deck(building.Model);
                 if (deck>=0) height=game.Map.Natural(building.Center)+deck+pose.Storey;
             }
-            bool window=building!=null && pose.Post>=0 && building.CanAdapt && !pose.Dead && pose.Health!=Condition.Unable;
+            bool window=building!=null && pose.Post>=0 && building.CanAdapt && !fallen;
             if (window)
             {
                 // Keep the feet behind the sill. A short hold absorbs flicker
@@ -763,7 +767,7 @@ namespace Siltline
             }
             else
             {
-                if (building!=null && f.Placed && f.LastRoom==pose.Building &&
+                if (!fallen && building!=null && f.Placed && f.LastRoom==pose.Building &&
                     (point-f.DisplayPoint.Ground()).sqrMagnitude<1)
                     point=Vector2.MoveTowards(f.DisplayPoint.Ground(),point,dt*2.4f);
                 f.Rise=f.RiseVelocity=0;
@@ -771,51 +775,75 @@ namespace Siltline
             f.LastRoom=pose.Building;
             f.LastPost=pose.Post;
             f.LastFloor=pose.Storey;
-            if (human && pose.ActionUntil!=0)
+            if (human && pose.ActionUntil!=0 && pose.Pose is not (Duty.Carrying or Duty.Assisting))
             {
-                // Hold the gesture through a lost or reassigned contact. A new
-                // action can update its direction even within an unbroken burst.
-                if (f.ActionUntil!=pose.ActionUntil || !f.Placed)
+                // Body, head and both grips start to turn on the sighting.
+                // Only the actual gesture adds an impulse to the pose.
+                if ((pose.Firing || pose.Throwing) && f.ActionUntil!=pose.ActionUntil)
                 {
                     f.ActionUntil=pose.ActionUntil;
-                    f.ActionFacing=pose.ActionFacing.sqrMagnitude>.5f ? pose.ActionFacing :
-                        f.ReachWeight>0 ? f.ActionFacing : forward;
                     f.Pulse=1;
                 }
+                if (pose.ActionFacing.sqrMagnitude>.5f) f.ActionFacing=pose.ActionFacing;
+                else if (f.ReachWeight<=0 || !f.Placed) f.ActionFacing=forward;
                 if (pose.Throwing || pose.Speed<.22f) forward=f.ActionFacing;
             }
             if (human)
             {
-                if (pose.ActionUntil!=0 && f.ActionFacing.sqrMagnitude>.5f && (dt>0 || !f.Placed))
+                // Carry already contains a folded passenger. Suppress the
+                // duplicate ground mesh, not the identity or its display point.
+                // Show() restores the renderer flags on a visibility change.
+                // Hand off near the midpoint of the Carry crossfade in both directions.
+                float transfer=pose.Shouldered ? 1 : 0;
+                f.Transfer=f.Placed && fallen ? Mathf.MoveTowards(f.Transfer,transfer,dt/.36f) : transfer;
+                bool shoulder=f.Transfer>=.5f;
+                if (f.Shouldered!=shoulder || (!f.Placed && shoulder))
                 {
-                    // Near 180 degrees, pivot toward the current bearing to avoid reversing at the seam.
-                    float twist=pose.Throwing ? 0 : pose.Stance==Stance.Prone ? 23 : 53;
-                    var action=Quaternion.LookRotation(-f.ActionFacing.World(0));
-                    var travel=forward.sqrMagnitude>=.001f ? Quaternion.LookRotation(-forward.World(0)) : f.Bearing;
-                    var goal=Quaternion.RotateTowards(action,Quaternion.Angle(action,travel)>165 ? f.Bearing : travel,twist);
-                    f.Bearing=f.Placed ? Quaternion.RotateTowards(f.Bearing,goal,dt*420) : goal;
+                    f.Shouldered=shoulder;
+                    foreach (var part in f.Renderers) part.forceRenderingOff=f.Shouldered;
                 }
-                else Heading(f,forward,dt,true);
-                Walk(f,pose,f.Bearing,phase,dt,signal,point,height,building,window);
-                f.Blend.Advance(f,dt);
-                bool reach=pose.Firing && !pose.Ducked && f.ActionFacing.sqrMagnitude>.5f &&
-                    pose.Pose!=Duty.Carrying && !TaskPose(f.ClipName);
-                f.ReachWeight=f.Placed ? Mathf.MoveTowards(f.ReachWeight,reach?1:0,dt*(reach?13:5)) : reach?1:0;
+                var style=BearingStyle.For(role);
+                React(f,pose,fallen,phase,dt);
+                if (fallen)
+                {
+                    // The patient's head trails the helper's hands. Supine
+                    // and prone clips put the head on opposite ends of the rig.
+                    f.Feet=default;
+                    if (pose.Pose==Duty.Evacuated)
+                        Heading(f,f.Hit.FaceDown ? forward : -forward,dt,true);
+                }
+                else f.Feet.Face(f,pose,forward,style,dt);
+                Walk(f,pose,f.Bearing,phase,dt,signal,point,height,building,window,style,role);
+                AdvanceStride(f,pose,dt,building==null);
+                if (fallen) f.Flat=f.Hit.Contact;
+                float contact=Mathf.Max(f.Hit.Contact,f.Flat);
+                if (LevelTake(f.ClipName))
+                    contact=Mathf.Max(contact,f.Clip.weight*Mathf.SmoothStep(0,1,(f.Depth-.15f)/.41f));
+                if (contact>0) FitGround(f,point,building==null,contact);
+                f.Feet.Balance(f,groundBlend,dt);
+                bool reach=!fallen && pose.Aiming && !pose.Ducked && f.ActionFacing.sqrMagnitude>.5f &&
+                    pose.Pose is not (Duty.Carrying or Duty.Assisting) && !TaskPose(f.ClipName) && !LevelTake(f.ClipName);
+                float release=fallen ? 8 : 5;
+                float attention=reach ? Mathf.InverseLerp(-1.18f,.05f,Vector3.Dot(f.Bearing*Vector3.back,f.ActionFacing.World(0))) : 0;
+                f.ReachWeight=f.Placed ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
                 f.Pulse=Mathf.MoveTowards(f.Pulse,0,dt*5);
-                if (f.ReachWeight>0)
+                f.MotionDetail.Sample(f,pose,style,phase,dt,groundBlend);
+                if (f.ReachWeight>0 || f.Hit.Active || f.MotionDetail.Detail>0)
                 {
                     if (f.Upper==null) BindUpper(f);
                     if (f.Upper.Valid) gesturing.Add(f);
                 }
-                if (groundBlend>0 && building==null && !pose.Dead && !pose.Diving && !pose.Throwing &&
-                    pose.Health!=Condition.Unable && pose.Stance!=Stance.Prone && f.SampleWeight<.1f &&
-                    f.ClipName is "Stand" or "Signal" or "Aim" or "Walk" or "Run" or "Sprint" or "CrouchWalk" or "Limp" or "Scramble")
+                bool plant=!fallen && (groundBlend>0 || f.Feet.Turning) && !pose.Diving && !pose.Throwing &&
+                    f.ClipName is "Stand" or "Signal" or "Aim" or "Walk" or "Run" or "Sprint" or "CrouchWalk" or
+                        "Limp" or "Scramble" or "Carry" or "Drag" or "Help" or "KneelAim" or "Crouch" or "Build" or "Work" or "Dig";
+                bool changingLevel=groundBlend>0 && (LevelTake(f.ClipName) || f.Flat>0 && f.Flat<1);
+                if (plant || changingLevel || (fallen && pose.Pose!=Duty.Evacuated))
                 {
                     if (f.Left==null) BindLegs(f);
                     if (f.Left.Valid && f.Right.Valid) grounded.Add(f);
                 }
             }
-            else Drive(f,pose.Position,Heading(f,forward,dt,false),role,pose.Speed,pose.Turn,phase,pose.Pose==Duty.Working);
+            else Drive(f,role,pose,phase,dt);
             f.Point=pose.Position;
             f.Placed=true;
         }
@@ -844,27 +872,29 @@ namespace Siltline
             return f.Opacity;
         }
 
-        void Opacity(Figure f,float alpha)
+        void Opacity(Figure f,float alpha,bool repaint=false)
         {
-            if (Mathf.Abs(alpha-f.Opacity)<.001f && (alpha<1 || f.Opacity==1)) return;
-            if (f.Original==null)
+            if (!repaint && Mathf.Abs(alpha-f.Opacity)<.001f && (alpha<1 || f.Opacity==1)) return;
+            if (alpha<1 && f.Original==null)
             {
                 f.Original=new Material[f.Renderers.Length];
                 for (int i=0;i<f.Renderers.Length;i++) f.Original[i]=f.Renderers[i].sharedMaterial;
             }
-            if (alpha<1) fade.SetColor("_BaseColor",new Color(1,1,1,alpha));
+            var paint=f.Vehicle?.Tint ?? Color.white;
+            paint.a=alpha;
+            fade.Clear();
+            fade.SetColor("_BaseColor",paint);
             for (int i=0;i<f.Renderers.Length;i++)
             {
                 var r=f.Renderers[i];
-                var source=f.Original[i];
                 if (alpha>=1)
                 {
-                    r.sharedMaterial=source;
-                    r.SetPropertyBlock(null);
+                    if (f.Opacity<1) r.sharedMaterial=f.Original[i];
+                    r.SetPropertyBlock(paint==Color.white ? null : fade);
                     continue;
                 }
                 if (f.Opacity==1) r.sharedMaterial=faded;
-                fade.SetTexture("_BaseMap",source.GetTexture("_BaseMap") ?? Texture2D.whiteTexture);
+                fade.SetTexture("_BaseMap",f.Original[i].GetTexture("_BaseMap") ?? Texture2D.whiteTexture);
                 r.SetPropertyBlock(fade);
             }
             f.Opacity=alpha;
@@ -894,8 +924,8 @@ namespace Siltline
                 if (enemy.Motion.Building>=0) buildings[enemy.Motion.Building].OpenWindow(enemy.Motion.Post);
                 var point=enemy.Motion.Position;
                 sightings.TryGetValue(enemy.Key,out var f);
-                var screen=camera.WorldToViewportPoint(f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point));
-                if (screen.x<-.16f || screen.x>1.16f || screen.y<-.4f || screen.y>1.25f || CutAway(enemy.Motion))
+                var coordinate=f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
+                if (!InFrame(camera,coordinate,enemy.Role) || CutAway(enemy.Motion))
                 {
                     if (f!=null) HideContact(f);
                     continue;
@@ -910,6 +940,7 @@ namespace Siltline
                 Show(f,true);
                 if (f.Missing>0 && f.Animation)
                 {
+                    if (enemy.Motion.Dead || enemy.Motion.Health==Condition.Unable) f.Placed=false;
                     var gap=f.DisplayPoint.Ground()-point;
                     if (f.Placed && !enemy.Motion.Indoors && f.LastRoom<0 && gap.sqrMagnitude<2.25f)
                         f.RejoinOffset=gap;
@@ -927,7 +958,7 @@ namespace Siltline
                 if (f.Missing<FadeEnd && (f.LastRoom<0 || !buildings[f.LastRoom].Data.Collapsed &&
                     (f.LastFloor<=1.2f || buildings[f.LastRoom].Cut<=.5f)))
                 {
-                    if (f.ReachWeight>0 && f.Upper!=null && f.Upper.Valid) gesturing.Add(f);
+                    if ((f.ReachWeight>0 || f.Hit.Active) && f.Upper!=null && f.Upper.Valid) gesturing.Add(f);
                     Opacity(f,Mathf.Min(f.Opacity,ContactAlpha(f.Missing)));
                     continue;
                 }
@@ -936,19 +967,31 @@ namespace Siltline
             }
         }
 
-        void Sites(float fraction,float dt,float phase)
+        void Sites(Camera camera,float fraction,float dt,float phase)
         {
+            // Freight has no roster entry. Apply the same camera bounds and
+            // footprint retirement as for player-controlled vehicles.
+            void Hauler(Figure truck,in Motion pose)
+            {
+                bool draw=InFrame(camera,Sample(truck,pose.Position),Role.Hauler) &&
+                    (!pose.Dead || game.Map.Routes.Free(pose.Position,Travel.Wheel));
+                Show(truck,draw);
+                if (draw) Drive(truck,Role.Hauler,pose,phase,dt);
+                truck.Point=pose.Position;
+                truck.Placed=draw;
+            }
+
             var arrival=game.Inbound;
-            Show(inbound,arrival.Visible);
             if (arrival.Visible)
             {
                 var p=Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
-                inbound.Cargo.gameObject.SetActive(arrival.Loaded);
-                Drive(inbound,p,Heading(inbound,arrival.Direction,dt,false),Role.Warden,arrival.Speed,0,phase,false);
-                inbound.Point=p;
-                inbound.Placed=true;
+                Hauler(inbound,new Motion(p,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded));
             }
-            else inbound.Placed=false;
+            else if (inbound.Shown)
+            {
+                Show(inbound,false);
+                inbound.Placed=false;
+            }
             Bases(game.Company,companySites);
             Bases(game.Rival,rivalSites);
             while (fences < game.Map.Defences.Count)
@@ -958,13 +1001,9 @@ namespace Siltline
             }
             foreach (var item in freight)
             {
-                var truck = item.Value;
                 var run = item.Key;
                 var at = Vector2.Lerp(run.Previous,run.Position,fraction);
-                truck.Cargo.gameObject.SetActive(run.Loaded);
-                Drive(truck,at,Heading(truck,run.Facing,dt,false),Role.Warden,run.Speed,0,phase,false);
-                truck.Placed = true;
-                truck.Point = at;
+                Hauler(item.Value,new Motion(at,run.Facing,run.Speed,run.State,run.Loaded,run.DamageTick));
             }
             foreach (var work in game.WorksInProgress)
             {
@@ -1199,14 +1238,21 @@ namespace Siltline
         sealed class Reach
         {
             public readonly Quaternion[] Rotations;
-            public readonly Vector3 Prop;
+            public readonly Vector3 Prop,LeftGrip;
+            // The glove centre is a little beyond the wrist, along the
+            // forearm (the same landmark used by Art/rig.py hands).
+            public static Vector3 Glove(Transform elbow,Transform wrist) =>
+                wrist.position+(wrist.position-elbow.position)*(.072f/.27f);
+
             public Reach(Figure f,Transform[] bones,AnimationClip clip)
             {
                 clip.SampleAnimation(f.Animation.gameObject,0);
                 Rotations=new Quaternion[bones.Length];
                 Rotations[0]=Quaternion.Inverse(f.Body.rotation)*bones[0].rotation;
                 for (int i=1;i<bones.Length;i++) Rotations[i]=bones[i].localRotation;
-                Prop=bones[bones.Length-1].localPosition;
+                var prop=bones[bones.Length-1];
+                Prop=prop.localPosition;
+                LeftGrip=prop.InverseTransformPoint(Glove(bones[6],bones[7]));
             }
         }
 
@@ -1233,6 +1279,86 @@ namespace Siltline
             if (sampled) f.Animation.Sample();
         }
 
+        // State belongs to the figure, not the shared animation assets. Keep the
+        // original fall clock even when another injury changes Unable to Dead.
+        struct Reaction
+        {
+            public bool Fallen, FaceDown, Low, FatalHead, Asleep;
+            public int FallTick, TerrainStamp;
+            public Vector2 TerrainPoint;
+            public float Duration, Progress, Contact, Side, Surge, Guard, Brace, Breath, Twitch, Shock, Nod, Pull;
+            public bool Active => Fallen || Contact>0 || Guard>0 || Shock!=0 || Nod!=0;
+        }
+
+        static float Envelope(float age,float peak,float end) =>
+            Mathf.SmoothStep(0,1,age/peak)*(1-Mathf.SmoothStep(0,1,(age-peak)/(end-peak)));
+
+        void React(Figure f,Motion pose,bool fallen,float phase,float dt)
+        {
+            ref var h=ref f.Hit;
+            bool carried=pose.Pose==Duty.Evacuated;
+            if (fallen && !f.Placed && !h.Fallen) Heading(f,pose.Facing,dt,true);
+            h.Pull=f.Placed ? Mathf.MoveTowards(h.Pull,pose.BeingDragged ? 1 : 0,dt*3.2f) : pose.BeingDragged ? 1 : 0;
+            bool injured=pose.Health==Condition.Injured && !fallen;
+            float age=pose.InjuryTick<0 ? 10 : Mathf.Max(0,(game.Ticks-pose.InjuryTick+tickFraction)*Skirmish.Step);
+            float sign=f.Phase<.5f ? -1 : 1;
+            if ((fallen && !h.Fallen) || (injured && h.Contact==0))
+            {
+                var push=Quaternion.Inverse(f.Bearing)*pose.ImpactDirection.normalized.World(0);
+                h.Side=Mathf.Clamp(push.x*.85f+sign*.25f,-1,1);
+                h.Surge=-push.z;
+            }
+            if (fallen && !h.Fallen)
+            {
+                bool changing=f.Placed && LevelTake(f.ClipName);
+                bool prone=f.Placed ? f.Flat>.45f || changing && f.Depth>.46f : pose.Stance==Stance.Prone;
+                h.Low=f.Placed ? Depth(f.ClipName)==KneeDepth || changing && f.Depth>.19f :
+                    pose.Stance==Stance.Crouch;
+                h.FatalHead=pose.Dead && pose.HeadImpact;
+                // The back fall and prone take point in opposite directions.
+                // Choose once, before the pelvis drops; never yaw a planted body.
+                float momentum=f.Placed ? Mathf.Min(.8f,f.Speed*.23f) : 0;
+                h.FaceDown=prone || h.Surge+(f.ClipName=="Drag" ? -momentum : momentum)>.58f;
+                h.Duration=prone ? .22f : (h.FatalHead ? .42f : pose.Dead ? .62f : .78f)
+                    * (h.Low ? .72f : 1)*(.91f+.18f*f.Phase);
+                h.FallTick=pose.InjuryTick<0 ? game.Ticks : pose.InjuryTick;
+                h.Asleep=false;
+                h.Progress=0;
+                h.Contact=prone && !changing ? 1 : 0;
+                h.TerrainStamp=-1;
+            }
+            h.Fallen=fallen;
+            if (fallen)
+            {
+                float elapsed=(game.Ticks-h.FallTick+tickFraction)*Skirmish.Step;
+                // No observed starting stance on first sight. Never blend from
+                // a stale stride after culling or being carried off the field.
+                h.Progress=carried || !f.Placed ? 1 :
+                    Mathf.Clamp01(Mathf.Max(h.Progress,elapsed/h.Duration));
+                h.Contact=Mathf.Max(h.Contact,Mathf.SmoothStep(0,1,h.Progress));
+                h.Asleep|=carried || !f.Placed || elapsed>=h.Duration*.82f+.55f;
+                f.Fall.Sample(f,elapsed,carried);
+            }
+            else f.Fall=default;
+            float guard=injured ? 1 : 0;
+            h.Guard=!f.Placed ? guard : Mathf.MoveTowards(h.Guard,guard,dt*(fallen ? 7 : 3.8f));
+            bool recent=!carried && (injured || fallen && h.Progress<1 && pose.InjuryTick==h.FallTick);
+            h.Shock=recent ? Envelope(age,.065f,.29f)-.22f*Envelope(age-.13f,.13f,.33f) : 0;
+            h.Nod=recent ? (pose.HeadImpact ? 16 : 6)*Envelope(age,.048f,.18f) : 0;
+            // A prone patient can still support a little weight on one elbow.
+            // Ease that support away on expiry without changing the base clip.
+            float brace=fallen && !pose.Dead && !carried ? h.Contact : 0;
+            h.Brace=f.Placed ? Mathf.MoveTowards(h.Brace,brace,dt*3) : brace;
+            h.Breath=h.Twitch=0;
+            if (fallen && !pose.Dead && !carried && h.Contact>.75f)
+            {
+                float cycle=phase*(.31f+.09f*f.Phase)+f.Phase;
+                float strength=(h.Contact-.75f)*4;
+                h.Breath=strength*Envelope(Mathf.Repeat(cycle,1),.33f,.94f);
+                h.Twitch=strength*Envelope(Mathf.Repeat(cycle+f.Phase*3,3),.12f,.48f);
+            }
+        }
+
         sealed class UpperBody
         {
             static readonly string[] Names={"Spine","Chest","Neck","Head",
@@ -1241,8 +1367,9 @@ namespace Siltline
             readonly Quaternion[] before=new Quaternion[Names.Length];
             public readonly bool Valid;
             public Reach Tall,Flat;
-            Vector3 position;
-            bool applied;
+            Vector3 position,pelvis;
+            bool shifted;
+            int saved;
 
             public UpperBody(List<Transform> joints)
             {
@@ -1257,33 +1384,118 @@ namespace Siltline
 
             public void Apply(Figure f)
             {
-                if (Tall==null || applied) return;
-                applied=true;
-                var prop=Bones[Bones.Length-1];
-                position=prop.localPosition;
-                float w=Mathf.SmoothStep(0,1,f.ReachWeight);
-                var action=Quaternion.LookRotation(-f.ActionFacing.World(0));
-                var direction=Quaternion.RotateTowards(f.Bearing,action,Mathf.Lerp(56,26,f.Flat));
-                // Keep the gait's hip displacement; a small shared pitch gives
-                // the gesture an accent without sliding either hand.
-                direction*=Quaternion.Euler(3*Mathf.Sin(f.Pulse*Mathf.PI),0,0);
-                for (int i=0;i<Bones.Length;i++)
+                if (saved!=0) return;
+                // Ordinary breathing and attention touch only spine through
+                // head. A gesture or a fall owns the whole upper chain.
+                saved=f.ReachWeight>0 || f.Hit.Active || f.MotionDetail.Support>0 || f.MotionDetail.Tow>0 ? Bones.Length : 4;
+                shifted=f.Feet.Shift.sqrMagnitude>0;
+                if (shifted)
                 {
-                    var bone=Bones[i];
-                    before[i]=bone.localRotation;
-                    var target=Quaternion.Slerp(Tall.Rotations[i],Flat.Rotations[i],f.Flat);
-                    if (i==0) target=Quaternion.Inverse(bone.parent.rotation)*direction*target;
-                    bone.localRotation=Quaternion.Slerp(before[i],target,w);
+                    var hips=Bones[0].parent;
+                    pelvis=hips.localPosition;
+                    hips.position+=f.Feet.Shift;
                 }
-                prop.localPosition=Vector3.Lerp(position,Vector3.Lerp(Tall.Prop,Flat.Prop,f.Flat),w);
+                var prop=Bones[Bones.Length-1];
+                if (saved==Bones.Length) position=prop.localPosition;
+                for (int i=0;i<saved;i++) before[i]=Bones[i].localRotation;
+                if (Tall!=null && f.ReachWeight>0)
+                {
+                    float w=Mathf.SmoothStep(0,1,f.ReachWeight);
+                    var direction=f.Body.rotation*Quaternion.Euler(0,f.MotionDetail.AimYaw,0);
+                    direction*=Quaternion.Euler(f.MotionDetail.AimBreath+3*Mathf.Sin(f.Pulse*Mathf.PI),0,f.MotionDetail.AimRoll);
+                    for (int i=0;i<Bones.Length;i++)
+                    {
+                        var target=Quaternion.Slerp(Tall.Rotations[i],Flat.Rotations[i],f.Flat);
+                        if (i==0) target=Quaternion.Inverse(Bones[i].parent.rotation)*direction*target;
+                        Bones[i].localRotation=Quaternion.Slerp(before[i],target,w);
+                    }
+                    prop.localPosition=Vector3.Lerp(position,Vector3.Lerp(Tall.Prop,Flat.Prop,f.Flat),w);
+                    // Local rotation blends don't preserve both contacts in
+                    // the middle of a reach. Only close tiny gaps in held
+                    // poses; leave released hands and stowed kit alone.
+                    if (w<1 && f.MotionDetail.Detail>0 && !f.Hit.Fallen && f.Hit.Contact==0 &&
+                        f.ClipName is "Stand" or "Walk" or "Limp" or "Run" or "Sprint" or "Scramble" or
+                            "Crouch" or "CrouchWalk" or "Aim" or "KneelAim" or "Prone" or "ProneAim")
+                    {
+                        Hold(f,5,prop.TransformPoint(Tall.LeftGrip));
+                        Hold(f,9,prop.position);
+                    }
+                }
+                if (f.MotionDetail.Detail>0) f.MotionDetail.Apply(f,Bones);
+                if (f.Hit.Active) ReactUpper(f);
+                if (f.Hit.Fallen) f.Fall.Apply(f,Bones);
+            }
+
+            void Hold(Figure f,int arm,Vector3 target)
+            {
+                var elbow=Bones[arm+1];
+                var tip=Reach.Glove(elbow,Bones[arm+2]);
+                float gap=(tip-target).sqrMagnitude/(f.Stature*f.Stature);
+                if (gap<.000004f || gap>=.0064f) return;
+                float pull=f.MotionDetail.Detail*(1-Mathf.SmoothStep(0,1,(gap-.0025f)/.0039f));
+                FitChain(Bones[arm],elbow,tip,Vector3.Lerp(tip,target,pull));
+            }
+
+            // In figure space +Y is up, -Z is forward. Applying offsets in
+            // that frame avoids assuming identical bind axes on every bone.
+            void ReactUpper(Figure f)
+            {
+                var h=f.Hit;
+                var frame=f.Body.rotation;
+                var inverse=Quaternion.Inverse(frame);
+                float free=1-f.ReachWeight;
+                float guard=h.Guard*(1-f.Flat)*free*(LevelTake(f.ClipName) ? 1-f.Clip.weight : 1);
+                float drop=h.Fallen ? Mathf.SmoothStep(0,1,h.Progress) : h.Contact;
+                float buckle=h.Fallen ? Envelope(h.Progress,.38f,.98f)*(1-h.Contact) : 0;
+                float shock=h.Shock*(1-.85f*f.Flat);
+                float sway=h.Side*(10*shock+14*buckle+6*guard);
+                float fold=guard*9+shock*(4+8*h.Surge)+buckle*(h.FatalHead ? 5 : 13);
+                float rest=h.FaceDown ? -1 : 1;
+                float support=h.FaceDown ? h.Brace*drop : 0;
+                // Lift through the shoulder girdle; keep the hips and feet on
+                // the slope. Ease out of the support when the helper lets go.
+                float pull=Mathf.SmoothStep(0,1,h.Pull)*drop;
+                Offset(0,-fold*.6f-rest*pull*29,0,-sway*.65f);
+                Offset(1,-fold*.4f-rest*h.Breath*1.6f-(h.FaceDown ? 7*drop : 0)+support*4,
+                    h.Side*(drop*7+guard*5),-sway*.35f);
+                Offset(2,-guard*6-shock*4-(h.FaceDown ? 24*drop : 0)+support*9+rest*pull*12,0,-h.Side*h.Nod*.55f);
+                Offset(3,-h.Nod*(.25f+.95f*h.Surge)-guard*4-(h.FaceDown ? 20*drop : 0),
+                    h.Side*(h.Nod*.6f+drop*9+h.Twitch*4),-h.Side*(h.Nod*.5f+drop*9));
+                // Stagger the shoulders; keep the hands quiet during gestures.
+                float tuck=free*(h.Twitch*5+drop*(3+5*f.Phase));
+                Offset(5,0,tuck,0);
+                Offset(9,0,-tuck+support*11,0);
+                // The prone take normally keeps both hands in a deliberate grip.
+                // Release only after the shoulders approach the ground; reverse
+                // with the same contact weight as a patient gets back up.
+                if (h.FaceDown && drop>0)
+                {
+                    float loose=Mathf.SmoothStep(0,1,(drop-.42f)/.58f)*free;
+                    Offset(5,-8*loose,24*loose,0);
+                    Offset(9,-9*loose,-31*loose,0);
+                    Offset(6,0,15*loose,0);
+                    Offset(10,0,-19*loose,0);
+                    var prop=Bones[Bones.Length-1];
+                    var restPoint=f.Body.position+frame*new Vector3(-.58f,.085f,-.51f);
+                    prop.position=Vector3.Lerp(prop.position,restPoint,loose);
+                    Offset(Bones.Length-1,7*loose,(22+16*f.Phase)*loose,78*loose);
+                }
+
+                void Offset(int i,float x,float y,float z)
+                {
+                    if (x==0 && y==0 && z==0) return;
+                    var bone=Bones[i];
+                    bone.rotation=frame*Quaternion.Euler(x,y,z)*inverse*bone.rotation;
+                }
             }
 
             public void Restore()
             {
-                if (!applied || !Bones[0]) return;
-                for (int i=0;i<Bones.Length;i++) Bones[i].localRotation=before[i];
-                Bones[Bones.Length-1].localPosition=position;
-                applied=false;
+                if (saved==0 || !Bones[0]) return;
+                if (shifted) Bones[0].parent.localPosition=pelvis;
+                for (int i=0;i<saved;i++) Bones[i].localRotation=before[i];
+                if (saved==Bones.Length) Bones[Bones.Length-1].localPosition=position;
+                saved=0;
             }
         }
 
@@ -1302,28 +1514,42 @@ namespace Siltline
             foreach (var f in grounded)
             {
                 if (!f.Body || !f.Shown || !f.Animation.isPlaying) continue;
-                var origin=f.Body.position;
-                float blend=groundBlend*Mathf.Clamp01(f.Clip.weight)*(1-f.Flat);
-                f.Left.Fit(game.Map,origin,f.Stature,blend);
-                f.Right.Fit(game.Map,origin,f.Stature,blend);
+                if (f.Hit.Fallen)
+                {
+                    f.Left.Settle(f,f.Fall.LeftBoot);
+                    f.Right.Settle(f,f.Fall.RightBoot);
+                    continue;
+                }
+                if (f.Flat>0 || LevelTake(f.ClipName) && !f.Feet.Steering && !f.Feet.Pivoting)
+                {
+                    f.Left.Support(f,groundBlend);
+                    f.Right.Support(f,groundBlend);
+                    continue;
+                }
+                bool terrain=f.LastRoom<0 && f.SampleWeight<.1f;
+                f.Left.Fit(f,game.Map,terrain,groundBlend);
+                f.Right.Fit(f,game.Map,terrain,groundBlend);
             }
         }
 
         sealed class Leg
         {
-            readonly Transform hip,knee,boot;
-            Quaternion thighPose,shinPose,bootPose;
+            readonly Transform hip,knee,boot,toe;
+            readonly bool right;
+            Quaternion thighPose,shinPose,bootPose,toePose;
             Vector2 plant;
             int plantedAt=-2;
-            bool corrected;
+            bool corrected,rolled;
             public bool Valid => hip && knee && boot;
 
             public Leg(List<Transform> bones,string foot,string shin,string thigh)
             {
+                right=foot=="FootR";
                 foreach (var bone in bones)
                 {
                     if (bone.name!=foot) continue;
                     boot=bone;
+                    if (boot.childCount>0) toe=boot.GetChild(0);
                     knee=boot.parent;
                     if (knee && knee.name==shin && knee.parent && knee.parent.name==thigh) hip=knee.parent;
                     break;
@@ -1337,53 +1563,134 @@ namespace Siltline
                 hip.localRotation=thighPose;
                 knee.localRotation=shinPose;
                 boot.localRotation=bootPose;
-                corrected=false;
+                if (rolled) toe.localRotation=toePose;
+                corrected=rolled=false;
             }
 
-            public void Fit(Battlefield map,Vector3 origin,float scale,float blend)
+            void Save()
             {
-                if (corrected || blend<=0) return;
-                var ankle=boot.position;
-                float sole=.095f*scale;
-                float clearance=ankle.y-origin.y-sole;
-                // Preserve the authored swing and toe roll. Release before a sharp turn
-                // or a long frame can drag a planted leg across the other one.
-                if (clearance>.105f || clearance<-.12f) return;
-                var at=ankle.Ground();
-                if (plantedAt!=Time.frameCount-1) plant=at;
-                else plant=at+Vector2.ClampMagnitude(plant-at,.065f);
-                plantedAt=Time.frameCount;
-                float contact=blend*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.018f,.105f,clearance)));
-                var sample=Vector2.Lerp(at,plant,contact);
-                float floor=map.Natural(sample);
-                var target=sample.World(floor+sole+Mathf.Max(0,clearance));
-                target=ankle+Vector3.ClampMagnitude(target-ankle,.125f)*contact;
-
-                // Two-link solve in the animated knee plane, preserving twist and bone lengths.
-                var a=hip.position;
-                var b=knee.position;
-                var upper=b-a;
-                var lower=ankle-b;
-                var axis=(target-a).normalized;
-                var bend=Vector3.ProjectOnPlane(upper,ankle-a);
-                bend=Vector3.ProjectOnPlane(bend,axis);
-                if (bend.sqrMagnitude<.000001f || axis.sqrMagnitude<.5f) return;
-                float u=upper.magnitude,v=lower.magnitude;
-                if (u<.01f || v<.01f) return;
-                float reach=Mathf.Clamp((target-a).magnitude,Mathf.Abs(u-v)+.001f,u+v-.0001f);
-                float along=(u*u-v*v+reach*reach)/(2*reach);
-                var joint=axis*along+bend.normalized*Mathf.Sqrt(Mathf.Max(0,u*u-along*along));
+                if (corrected) return;
                 thighPose=hip.localRotation;
                 shinPose=knee.localRotation;
                 bootPose=boot.localRotation;
-                var rotation=boot.rotation;
-                hip.rotation=Quaternion.FromToRotation(upper,joint)*hip.rotation;
-                knee.rotation=Quaternion.FromToRotation(boot.position-knee.position,axis*reach-joint)*knee.rotation;
-                float dx=floor-map.Natural(sample+Vector2.right*.18f);
-                float dz=floor-map.Natural(sample+Vector2.up*.18f);
-                var slope=Quaternion.FromToRotation(Vector3.up,new Vector3(dx,.18f,dz).normalized);
-                boot.rotation=Quaternion.RotateTowards(Quaternion.identity,slope,14*contact)*rotation;
                 corrected=true;
+            }
+
+            public void Settle(Figure f,Vector3 offset)
+            {
+                if (corrected) return;
+                if (f.Flat>0 && f.Flat<1) Support(f,1);
+                Save();
+                var frame=f.Body.rotation;
+                Constrain(knee,boot,frame*offset*f.Stature,frame,f.Body.position,.071f*f.Stature,f.Fall.Contact,14);
+            }
+
+            // Interpolating two planted poses in local bone space swings the
+            // ankle in an arc below the ground, especially kneel <-> prone.
+            // Fit the intermediate pose to the figure's floor, including a
+            // tipped shoe. Never move the root or overwrite the authored take.
+            public void Support(Figure f,float detail)
+            {
+                if (corrected) return;
+                plantedAt=-2;
+                var up=f.Body.up;
+                var ankle=boot.position;
+                float scale=f.Stature;
+                float floor=Vector3.Dot(f.Body.position,up);
+                float roll=toe ? Mathf.Clamp01((Vector3.Dot(ankle-toe.position,up)/scale-.059f)/.067f) : 0;
+                float lift=floor+(.095f+.108f*roll)*scale-Vector3.Dot(ankle,up);
+                float pad=floor+.105f*scale;
+                if (lift<=0 && Vector3.Dot(knee.position,up)>=pad) return;
+                Solve(ankle,ankle+up*(Mathf.Max(0,lift)*detail),boot.rotation,up,pad,detail);
+            }
+
+            // Match the heel and toe arcs in Art/rig.py step. A side step
+            // lands flatter; a back step loads the toe before the heel.
+            static float RockHeight(float angle)
+            {
+                if (angle>0) return .084f*Mathf.Sin(angle)+.095f*(Mathf.Cos(angle)-1);
+                float tip=.36f*angle;
+                return -.112f*Mathf.Sin(angle)+.059f*(Mathf.Cos(angle)-1)
+                    -.084f*Mathf.Sin(tip)+.036f*(Mathf.Cos(tip)-1);
+            }
+
+            void Roll(Figure f,Vector3 ankle,ref Vector3 goal,ref Quaternion rotation)
+            {
+                float factor=f.Feet.SoleRoll(f);
+                if (factor>.99f) return;
+                var span=toe.position-ankle;
+                var across=Vector3.Cross(span,Vector3.up);
+                float angle=Mathf.Atan2(span.y,across.magnitude)+Mathf.Atan2(.059f,.112f);
+                if (Mathf.Abs(angle)<.002f || across.sqrMagnitude<.000001f) return;
+                float next=angle*factor;
+                goal.y+=(RockHeight(next)-RockHeight(angle))*f.Stature;
+                var local=Quaternion.Inverse(boot.rotation)*across.normalized;
+                rotation*=Quaternion.AngleAxis((next-angle)*Mathf.Rad2Deg,local);
+                float flex=.64f*(Mathf.Min(0,angle)-Mathf.Min(0,next));
+                if (flex==0) return;
+                rolled=true;
+                toePose=toe.localRotation;
+                toe.localRotation=Quaternion.AngleAxis(flex*Mathf.Rad2Deg,local)*toePose;
+            }
+
+            public void Fit(Figure f,Battlefield map,bool terrain,float blend)
+            {
+                if (corrected) return;
+                var ankle=boot.position;
+                var goal=ankle;
+                var rotation=boot.rotation;
+                var origin=f.Body.position;
+                // Measure handedness in the imported rig; clip phase stays
+                // tied to the named boot even if the model axes are mirrored.
+                float side=Mathf.Sign(Vector3.Dot(hip.position-hip.parent.position,f.Bearing*Vector3.right));
+                bool stepping=f.Feet.Place(f,right,side,ref goal,ref rotation);
+                if (toe && f.Feet.Steering) Roll(f,ankle,ref goal,ref rotation);
+                float sole=.095f*f.Stature;
+                float clearance=goal.y-origin.y-sole;
+                if (blend<=0 || clearance>.105f || clearance<-.12f)
+                {
+                    plantedAt=-2;
+                    if (stepping) Solve(ankle,goal,rotation,Vector3.up,origin.y,0);
+                    return;
+                }
+                var at=goal.Ground();
+                // The pivot already has a world anchor. For a walking foot
+                // ease the pin away as the heel lifts, rather than snapping it
+                // back to the clip on the first frame the foot leaves the dirt.
+                float pin=1-Mathf.SmoothStep(0,1,(clearance-.011f)/.052f);
+                if (plantedAt!=Time.frameCount-1 || pin<=0 || f.Feet.Pivoting) plant=at;
+                else
+                {
+                    var slip=Vector2.ClampMagnitude(plant-at,stepping ? .092f : .065f);
+                    if (stepping)
+                    {
+                        var outside=(f.Bearing*Vector3.right).Ground()*side;
+                        float room=Vector2.Dot(at-origin.Ground(),outside)-.087f*f.Stature;
+                        slip+=outside*Mathf.Max(0,-Vector2.Dot(slip,outside)-Mathf.Max(0,room));
+                    }
+                    plant=at+slip;
+                }
+                plantedAt=Time.frameCount;
+                float contact=blend*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.018f,.105f,clearance)));
+                var sample=Vector2.Lerp(at,plant,pin);
+                float floor=terrain ? map.Natural(sample) : origin.y;
+                var target=sample.World(floor+sole+Mathf.Max(0,clearance));
+                target=goal+Vector3.ClampMagnitude(target-goal,.125f)*contact;
+
+                if (terrain)
+                {
+                    float dx=floor-map.Natural(sample+Vector2.right*.18f);
+                    float dz=floor-map.Natural(sample+Vector2.up*.18f);
+                    var slope=Quaternion.FromToRotation(Vector3.up,new Vector3(dx,.18f,dz).normalized);
+                    rotation=Quaternion.RotateTowards(Quaternion.identity,slope,14*contact)*rotation;
+                }
+                Solve(ankle,target,rotation,Vector3.up,floor+.105f*f.Stature,contact);
+            }
+
+            void Solve(Vector3 ankle,Vector3 target,Quaternion rotation,Vector3 up,float pad,float contact)
+            {
+                Save();
+                if (FitChain(hip,knee,ankle,target,up,pad,contact)) boot.rotation=rotation;
             }
         }
 
@@ -1421,20 +1728,34 @@ namespace Siltline
                 active.Add(new Source { State=state, Name=name });
             }
 
-            public void Begin(Figure f,float seconds)
+            public void Begin(Figure f,float seconds,bool freeze=false)
             {
                 elapsed=0;
                 duration=f.Placed && active.Count>0 ? seconds : 0;
                 for (int i=0;i<active.Count;i++)
                 {
                     var source=active[i];
-                    if (settled) source.Rate=f.Pace;
+                    if (freeze) source.Rate=0;
+                    else if (settled) source.Rate=f.Pace;
                     source.Start=source.State.weight;
                     active[i]=source;
                 }
                 settled=false;
                 Include(f.Clip,f.ClipName);
                 if (f.WindowBlend) { Include(f.High,"KneelAim"); Include(f.Lift,"Aim"); }
+            }
+
+            public void Strides(Figure f)
+            {
+                foreach (var source in active)
+                {
+                    if (source.Name is not ("Walk" or "Run" or "Sprint" or "CrouchWalk" or "Limp" or "Scramble"))
+                        continue;
+                    var state=source.State;
+                    float rate=state==f.Clip ? f.Pace : StrideRate(f,GaitSpeed(source.Name));
+                    float period=Mathf.Min(1.1f,state.length/Mathf.Max(.01f,rate));
+                    f.Feet.Stride(source.Name,state.normalizedTime,period,state.weight);
+                }
             }
 
             public void Advance(Figure f,float dt)
@@ -1446,7 +1767,7 @@ namespace Siltline
                     if (dt>0) f.Clip.time+=f.Pace*dt;
                     return;
                 }
-                elapsed+=dt;
+                elapsed=f.Placed ? elapsed+dt : duration;
                 float t=duration>0 ? Mathf.SmoothStep(0,1,elapsed/duration) : 1;
                 f.Flat=0;
                 for (int i=active.Count-1;i>=0;i--)
@@ -1472,59 +1793,121 @@ namespace Siltline
                     state.weight=weight;
                     // The renderer can run much faster or slower than a field
                     // step. Advance exactly once, including outgoing gaits.
-                    if (dt>0) state.time+=source.Rate*dt;
-                    if (source.Name=="Dive") f.Flat+=weight*Mathf.SmoothStep(0,1,state.normalizedTime/.76f);
+                    if (dt>0 && source.Rate!=0)
+                    {
+                        // Keep both support feet on the same distance clock
+                        // when a loaded walk starts, stops or changes stride.
+                        float gait=current ? 0 : GaitSpeed(source.Name);
+                        state.time+=(gait>0 ? StrideRate(f,gait) : source.Rate)*dt;
+                    }
+                    if (LevelTake(source.Name))
+                    {
+                        float depth=source.Name=="Lower" ? state.normalizedTime : 1-state.normalizedTime;
+                        f.Flat+=weight*Mathf.SmoothStep(0,1,(depth-KneeDepth)/.52f);
+                    }
+                    else if (source.Name=="Dive") f.Flat+=weight*Mathf.SmoothStep(0,1,state.normalizedTime/.76f);
                     else if (GroundPose(source.Name)) f.Flat+=weight;
                 }
-                settled=t>=1 && !f.WindowBlend && f.ClipName!="Dive";
+                f.Flat=Mathf.Clamp01(f.Flat);
+                settled=t>=1 && !f.WindowBlend && f.ClipName!="Dive" && !LevelTake(f.ClipName);
             }
         }
 
         static float Transition(string from,string to,bool leavingWindow)
         {
-            if (to is "Dive" or "Throw" or "Vault") return .1f;
-            if (GroundPose(from)!=GroundPose(to)) return to=="Dead" ? .15f : GroundPose(to) ? .51f : .63f;
+            if (to is "Dive" or "Throw" or "Vault") return .14f;
+            if (GroundPose(from)!=GroundPose(to)) return GroundPose(to) ? .51f : .63f;
+            if (from is "Help" or "Carry" or "Drag" || to is "Help" or "Carry" or "Drag") return .36f;
+            if (from is "Crouch" or "KneelAim" || to is "Crouch" or "KneelAim") return .33f;
             if (leavingWindow || TaskPose(from) || TaskPose(to)) return .28f;
-            if (to is "Stand" or "Crouch" || from is "Stand" or "Crouch") return .24f;
+            if (to=="Stand" || from=="Stand") return .24f;
             return .16f;
         }
 
+        void FitGround(Figure f,Vector2 point,bool outdoors,float contact)
+        {
+            ref var h=ref f.Hit;
+            if (outdoors && (!f.Placed || f.GroundTilt.w==0 || h.TerrainStamp!=game.Map.Cuts.Count || !h.TerrainPoint.Equals(point)))
+            {
+                h.TerrainStamp=game.Map.Cuts.Count;
+                h.TerrainPoint=point;
+                var x=Vector2.right*.64f;
+                var z=Vector2.up*.64f;
+                var map=game.Map;
+                var normal=new Vector3(map.Elevation(point-x)-map.Elevation(point+x),1.28f,
+                    map.Elevation(point-z)-map.Elevation(point+z));
+                f.GroundTilt=Quaternion.RotateTowards(Quaternion.identity,
+                    Quaternion.FromToRotation(Vector3.up,normal.normalized),23);
+            }
+            if (!outdoors) { f.GroundTilt=Quaternion.identity; h.TerrainStamp=-1; }
+            f.Body.rotation=Quaternion.Slerp(Quaternion.identity,f.GroundTilt,contact)*f.Body.rotation;
+        }
+
+        void Collapse(Figure f,Motion pose)
+        {
+            ref var h=ref f.Hit;
+            // Dead has a neutral lead-in, hip contact at .74 and a small
+            // rebound. Down is already supine: introduce it only after impact.
+            bool resting=h.Progress>=1;
+            string take=h.FaceDown ? "Prone" : resting && !pose.Dead ? "Down" : "Dead";
+            if (f.ClipName!=take || !f.Placed || f.WindowBlend || (f.Pace!=0 && take=="Prone"))
+            {
+                float fade=h.FaceDown ? h.Duration : resting ? .32f : h.Low ? h.Duration*.82f :
+                    h.FatalHead ? .15f : .19f;
+                f.WindowBlend=false;
+                f.ClipName=take;
+                f.Clip=f.Animation[take];
+                f.Blend.Begin(f,fade,true);
+            }
+            f.PendingPose=null;
+            f.Striding=false;
+            f.VaultUntil=f.Pace=0;
+            if (take=="Dead")
+            {
+                float start=h.Low ? .445f : .09f;
+                float t=h.Progress;
+                // Spend most of the time losing support, then settle quickly.
+                f.Clip.normalizedTime=t<.82f ? Mathf.Lerp(start,.74f,t/.82f) : Mathf.Lerp(.74f,1,(t-.82f)/.18f);
+            }
+            else f.Clip.normalizedTime=f.Phase;
+        }
+
+        static float StrideRate(Figure f,float gait) => Mathf.Clamp(f.Speed/(gait*f.Stature),0,1.85f);
+
         void Walk(Figure f,Motion pose,Quaternion heading,float phase,float dt,bool signal,
-            Vector2 point,float height,Structure building,bool window)
+            Vector2 point,float height,Structure building,bool window,BearingStyle style,Role role)
         {
             var duty=pose.Pose;
             var health=pose.Health;
-            float turn=pose.Turn;
             f.Speed = f.Placed ? Mathf.MoveTowards(f.Speed,pose.Speed,dt*13) : pose.Speed;
             bool moving = f.Speed > .22f;
             bool trench = !pose.Indoors && f.SampleWeight>1.09f;
-            bool peeking=trench && pose.Firing && pose.Stance!=Stance.Prone && !moving && !pose.Low;
+            bool peeking=trench && pose.Aiming && pose.Stance!=Stance.Prone && !moving && !pose.Low;
             f.Peek=Mathf.MoveTowards(f.Peek,peeking?1:0,dt*(peeking?6:4));
             if (trench) height = Mathf.Max(height,(f.SamplePoint.Equals(point) ? f.SampleNatural : game.Map.Natural(point))-.98f+.31f*f.Peek);
             if (f.Placed && (point-f.Point).sqrMagnitude<1.44f)
                 height=Mathf.MoveTowards(f.DisplayPoint.y,height,dt*(2.1f+f.Speed*.68f));
-            if (moving && !trench && !pose.Indoors && !pose.Diving && !pose.Firing && f.Flat<.1f && pose.Stance!=Stance.Prone &&
+            if (moving && !trench && !pose.Indoors && !pose.Diving && !pose.Aiming && f.Flat<.1f && pose.Stance!=Stance.Prone &&
                 duty != Duty.Carrying && health == Condition.Fit && phase>f.VaultUntil+.65f
                 && game.Map.CrossesRail(point,(heading*Vector3.back).Ground()))
                 f.VaultUntil = phase+.807f;
-            bool down=pose.Dead || health==Condition.Unable || duty==Duty.Evacuated;
+            bool down=f.Hit.Fallen;
             bool resting=duty is Duty.SeekingShelter or Duty.Resting or Duty.Recovering;
-            var tilt = window || down || pose.Throwing || pose.Stance==Stance.Prone ? Quaternion.identity :
-                Quaternion.Euler(0,moving || pose.Firing ? turn*7 : Mathf.Sin(phase*1.32f+f.Phase*12)*(resting ? 1 : 6),moving ? -turn*8 : 0);
-            f.Lean=f.Placed ? Quaternion.Slerp(f.Lean,tilt,1-Mathf.Exp(-14*dt)) : tilt;
+            // Bank lightly into the measured turn, without adding a second
+            // yaw on top of the steering or tipping a planted hand.
+            var tilt = window || down || pose.Throwing || pose.Stance==Stance.Prone || LevelTake(f.ClipName) || !moving ? Quaternion.identity :
+                Quaternion.Euler(0,0,Mathf.Clamp(f.Feet.Rate/240,-1,1)*Mathf.Min(2.5f,f.Speed));
+            f.Lean=f.Placed && !(down && f.Hit.Progress>=1) ?
+                Quaternion.Slerp(f.Lean,tilt,1-Mathf.Exp(-14*dt)) : tilt;
             f.DisplayPoint=point.World(height);
             f.Body.SetPositionAndRotation(f.DisplayPoint,heading*f.Lean);
-            if (f.Placed && moving && building==null)
+            if (down)
             {
-                f.LastPrint += (point-f.Point).magnitude;
-                if (f.LastPrint > .96f)
-                {
-                    f.LastPrint = 0;
-                    effects.Print(point,heading,false);
-                }
+                Collapse(f,pose);
+                return;
             }
-
-            if (window)
+            if (f.Hit.Contact>0) f.Hit.Contact=f.Placed ? Mathf.MoveTowards(f.Hit.Contact,0,dt/.74f) : 0;
+            if (window && duty!=Duty.Working)
             {
                 // Blend compatible poses rather than repeatedly restarting a
                 // full-body stand/crouch transition around a binary threshold.
@@ -1551,44 +1934,44 @@ namespace Siltline
             // Keep the active window states alive for the outgoing crossfade.
             bool leavingWindow=f.WindowBlend;
             f.WindowBlend=false;
-            if (down || pose.Indoors || pose.Diving || pose.Stance==Stance.Prone || pose.Firing) f.VaultUntil=0;
+            if (pose.Indoors || pose.Diving || pose.Stance==Stance.Prone || pose.Aiming) f.VaultUntil=0;
             // Only filter the gait choice; terrain, footprints and contact stay at the sampled position.
-            f.Striding=!down && f.Speed>(f.Striding ? .14f : .29f);
+            f.Striding=f.Speed>(f.Striding ? .14f : .29f);
             moving=f.Striding;
             string take;
-            float pace = .89f+f.Phase*.23f;
-            if (pose.Dead) take="Dead";
-            else if (duty == Duty.Evacuated || health == Condition.Unable) take = "Down";
+            float pace = 1.01f+f.Phase*.17f-style.Load*.23f;
+            if (duty == Duty.Carrying) take = pose.Dragging ? "Drag" : "Carry";
             else if (pose.Diving) { take="Dive"; pace=1.25f; }
             else if (pose.Throwing) { take="Throw"; pace=1.1f; }
-            else if (duty == Duty.Carrying) take = pose.Dragging ? "Drag" : "Carry";
             else if (phase < f.VaultUntil) { take = "Vault"; pace = 1; }
             else if (moving)
             {
                 if (pose.Stance==Stance.Prone) take="Crawl";
-                else if (health == Condition.Injured) take="Limp";
+                else if (health == Condition.Injured && !pose.Indoors && pose.Stance!=Stance.Crouch) take="Limp";
                 else if (pose.Indoors) take="CrouchWalk";
                 else if (duty == Duty.SeekingShelter) take="Scramble";
                 else if (pose.Stance==Stance.Crouch || duty==Duty.Assisting) take="CrouchWalk";
                 else if (f.Speed > (f.ClipName == "Sprint" ? 3.9f : 4.3f)) take="Sprint";
                 else if (f.Speed > (f.ClipName == "Run" ? 1.69f : 1.94f)) take="Run";
-                else take=pose.Alert || trench ? "CrouchWalk" : "Walk";
+                else take=trench || pose.Low ? "CrouchWalk" : "Walk";
             }
             else if (duty == Duty.Assisting) take = "Help";
-            else if (duty == Duty.Working) take = f.Phase>.65f ? "Build" : f.Phase>.32f ? "Dig" : "Work";
+            else if (duty == Duty.Working) take=WorkTake(role,pose,f.Phase);
             else if (peeking || f.Peek>.44f && pose.Stance!=Stance.Prone) take="Aim";
-            else if (pose.Firing) take=pose.Stance==Stance.Prone ? "ProneAim" :
+            else if (pose.Aiming) take=pose.Stance==Stance.Prone ? "ProneAim" :
                 pose.Low || pose.Stance==Stance.Crouch ? "KneelAim" : "Aim";
             else if (pose.Stance==Stance.Prone) take="Prone";
-            else if (pose.Stance==Stance.Crouch || resting || pose.Low || pose.Indoors)
+            else if (pose.Stance==Stance.Crouch || resting || pose.Low || pose.Indoors || health==Condition.Exhausted)
             {
                 take="Crouch";
-                if (resting) pace=.62f+f.Phase*.14f;
+                if (resting || health==Condition.Exhausted) pace=.62f+f.Phase*.14f;
             }
-            else if (signal || Mathf.Repeat(phase+39*f.Phase,22)<1.29f) take = "Signal";
+            else if (signal || (health==Condition.Fit && !pose.Alert && Mathf.Repeat(phase+39*f.Phase,22)<1.29f))
+                take = "Signal";
             else take = "Stand";
 
             var previous=f.ClipName;
+            if (!leavingWindow && ChangeLevel(f,take,pose,dt,style)) return;
             var state=previous==take ? f.Clip : f.Animation[take];
             if (state==null)
             {
@@ -1597,101 +1980,45 @@ namespace Siltline
             }
             bool once=(leavingWindow || previous!=take) && state.wrapMode==WrapMode.ClampForever;
             // Ignore brief stops and interrupted work samples, but never delay a fall or one-shot.
-            if (f.Placed && !leavingWindow && previous!=null && previous!=take && !down && !once &&
-                previous!="Down" && !pose.Firing && f.Clip.wrapMode!=WrapMode.ClampForever)
+            if (f.Placed && !leavingWindow && previous!=null && previous!=take && !once &&
+                previous is not ("Down" or "Carry" or "Drag") && duty!=Duty.Carrying &&
+                !pose.Aiming && !LevelTake(previous) && f.Clip.wrapMode!=WrapMode.ClampForever)
             {
                 if (f.PendingPose!=take) { f.PendingPose=take; f.PoseSince=phase; }
-                float settle=TaskPose(take) ? .14f : moving || TaskPose(previous) ? .05f : .09f;
-                if (phase-f.PoseSince<settle) return;
+                float settle=TaskPose(take) ? .14f : moving && pose.Speed>.5f ? 0 :
+                    moving || TaskPose(previous) ? .05f : .09f;
+                if (phase-f.PoseSince<settle)
+                {
+                    float outgoing=GaitSpeed(previous);
+                    if (outgoing>0) f.Pace=StrideRate(f,outgoing);
+                    return;
+                }
             }
             f.PendingPose=null;
-            if (leavingWindow || previous!=take)
+            if (!f.Placed || leavingWindow || previous!=take)
             {
-                // A grounded casualty must not stand up to replay the authored fall.
-                float start = take=="Dead" && GroundPose(previous) ? 1 :
-                    take=="Dive" ? .86f*f.Flat :
-                    once || take=="Signal" ? 0 : state.enabled && state.weight>0 ? state.normalizedTime :
-                    moving && f.Clip!=null ? Mathf.Repeat(f.Clip.normalizedTime,1) : f.Phase;
+                float start = f.Placed && state.enabled && state.weight>0 ? state.normalizedTime :
+                    take=="Dive" ? .86f*f.Flat : once || take=="Signal" ? 0 :
+                    !f.Placed || !moving ? f.Phase :
+                    GaitSpeed(previous)>0 ? Mathf.Repeat(f.Clip.normalizedTime,1) :
+                    // Leave the front boot loaded as the rear heel lifts.
+                    .22f*StanceTime(take,false)+.046f*f.Phase;
                 float duration=Transition(previous,take,leavingWindow);
+                if (f.Hit.Contact>0 && !GroundPose(take) && !once)
+                    duration=Mathf.Max(duration,.76f*f.Hit.Contact);
                 // Changing stride or starting to aim halfway through a rise
                 // must not collapse the remaining height into a short fade.
-                if ((!once || take=="Throw") && !down)
+                if (!once || take=="Throw")
                     duration=Mathf.Max(duration,GroundPose(take) ? .51f*(1-f.Flat) : .63f*f.Flat);
+                if (LevelTake(previous) && !once && (f.Depth==Depth(take) || moving))
+                    duration=TaskPose(take) || moving ? .22f : .14f;
                 f.Clip = state;
                 f.ClipName = take;
                 f.Blend.Begin(f,duration);
                 state.normalizedTime = start;
             }
             float gait=GaitSpeed(take);
-            f.Pace=gait>0 ? Mathf.Clamp(f.Speed/(gait*f.Stature),0,1.85f) : pace;
-        }
-
-        void Drive(Figure f,Vector2 at,Quaternion heading,Role role,float speed,float turn,float phase,bool digging)
-        {
-            float altitude = role == Role.Kestrel ? 7.1f : role == Role.Kite ? 5.4f : 0;
-            // Natural terrain is fixed. Trucks in Sites bypass Sample; other
-            // vehicles already sampled the centre for viewport culling.
-            bool moved = !f.Placed || !f.Point.Equals(at);
-            if (moved)
-                f.GroundHeight = f.SampleCuts>=0 && f.SamplePoint.Equals(at) ? f.SampleNatural : game.Map.Natural(at);
-            Quaternion attitude;
-            if (altitude > 0)
-            {
-                float drift = Mathf.Sin(phase*1.81f + f.Phase*10);
-                altitude += drift*.19f;
-                attitude = Quaternion.Euler(-speed*.42f,drift*2,drift*2-turn*13);
-                for (int i=0; i<f.Rotors.Length; ++i)
-                    f.Rotors[i].localRotation = Quaternion.Euler(0,phase*(i%2 == 0 ? 1 : -1)*1165,0);
-            }
-            else
-            {
-                if (moved)
-                {
-                    float x = game.Map.Natural(at+Vector2.left)-game.Map.Natural(at+Vector2.right);
-                    float z = game.Map.Natural(at+Vector2.down)-game.Map.Natural(at+Vector2.up);
-                    f.GroundTilt = Quaternion.FromToRotation(Vector3.up,new Vector3(x,2,z).normalized);
-                }
-                attitude = f.GroundTilt;
-                float travelled = f.Placed ? (at-f.Point).magnitude : 0;
-                float steer=-24*turn;
-                if (f.Wheels.Length>0 && (moved || f.Steering!=steer || f.Suspension!=groundBlend))
-                {
-                    f.Steering=steer;
-                    f.Suspension=groundBlend;
-                    float roll=f.Placed ? Vector2.Dot(at-f.Point,(heading*Vector3.back).Ground()) : 0;
-                    f.WheelAngle = Mathf.Repeat(f.WheelAngle-roll*Mathf.Rad2Deg/f.WheelRadius,360);
-                    var rotation = Quaternion.Euler(f.WheelAngle,0,0);
-                    var front=Quaternion.Euler(0,steer,0)*rotation;
-                    var chassis=attitude*heading;
-                    for (int i=0;i<f.Wheels.Length;i++)
-                    {
-                        var pivot=f.Axles[i];
-                        f.Wheels[i].localRotation=pivot.z<0 ? front : rotation;
-                        if (groundBlend>0)
-                        {
-                            var offset=chassis*pivot;
-                            float surface=game.Map.Natural(at+offset.Ground());
-                            float travel=surface+f.WheelRadius-(f.GroundHeight+.026f+offset.y);
-                            pivot.y+=Mathf.Clamp(travel,-.115f,.115f)*groundBlend;
-                        }
-                        f.Wheels[i].localPosition=pivot;
-                    }
-                }
-                f.LastPrint += travelled;
-                if (f.LastPrint >= .57f)
-                {
-                    f.LastPrint = 0;
-                    effects.Print(at,heading,true);
-                }
-            }
-            if (f.Boom)
-            {
-                float stroke = digging ? Mathf.Sin(phase*4.2f) : 0;
-                f.Boom.localRotation = Quaternion.Euler(digging ? stroke*9-6 : 3,0,0);
-                f.Scoop.localRotation = Quaternion.Euler(stroke*36,0,0);
-            }
-            f.DisplayPoint=at.World(f.GroundHeight+altitude+.026f);
-            f.Body.SetPositionAndRotation(f.DisplayPoint,attitude*heading);
+            f.Pace=gait>0 ? f.Feet.Cadence(f,StrideRate(f,gait)) : pace;
         }
 
         public void Dispose()

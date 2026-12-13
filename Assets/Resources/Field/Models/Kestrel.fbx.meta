@@ -9,6 +9,11 @@ ModelImporter:
       assembly: UnityEngine.CoreModule
       name: Field colors
     second: {fileID: 2100000, guid: 58dd62fc0b7c64773a1e5fffb68beeff, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: VehicleWorks
+    second: {fileID: 2100000, guid: d59d1588d29a34172a2672912de78aeb, type: 2}
   materials:
     materialImportMode: 2
     materialName: 0

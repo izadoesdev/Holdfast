@@ -88,6 +88,12 @@ namespace Siltline
     internal sealed partial class Person
     {
         public Person NextInSector, Target, Witness;
+        internal int DamageTick = -1;
+        // Cosmetic directions sampled on a direct observation or a gesture.
+        // Neither the renderer nor a missed observation follows a live actor.
+        internal const int ContactInterval=12;
+        internal Vector2 LookFacing, ShotFacing;
+        internal int LookUntil;
         public Stance Stance;
         public int FireUntil, ThrowUntil, DiveUntil, NextThrow, Grenades, NextRound, Burst, Bleeding;
         public bool Dragging;
@@ -144,6 +150,12 @@ namespace Siltline
 
         public void Acquire(Person target,int tick)
         {
+            if (target!=null)
+            {
+                LookFacing=(target.Aperture-Aperture).normalized;
+                LookUntil=tick+ContactInterval;
+            }
+            else LookUntil=0;
             if (Target==target) return;
             if (Target==null && target!=null)
             {
@@ -164,11 +176,19 @@ namespace Siltline
                 Facing=(from-Position).normalized;
         }
 
-        public void Wound(bool severe)
+        public void Wound(bool severe,int tick=-1)
         {
             if (!Mobile) return;
+            if (!Team.Stats.Human)
+            {
+                DamageTick=tick;
+                // Request a fresh report; normal radio delay still applies.
+                if (tick>=0) Team.NextReport=Mathf.Min(Team.NextReport,tick+1);
+            }
             ++Injuries;
             if (Injuries<Profile.Durability(Team.Role)) return;
+            if (!Team.Stats.Human) Team.Reserve=0;
+            SetInjuryCue();
             Health=!Team.Stats.Human ? Condition.Dead : severe || Health==Condition.Injured ? Condition.Unable : Condition.Injured;
             Aid=lastAid=0;
             Release();
@@ -180,13 +200,25 @@ namespace Siltline
             if (!Inside) Abandon();
         }
 
-        internal void ResolveInjury(Battlefield map,bool severe,float fate)
+        // Choose the visual endpoint and pose together, independently of the outcome rolls.
+        internal bool DirectHitCue(int tick, ref Vector3 endpoint)
+        {
+            if (!Team.Stats.Human || !Mobile) return false;
+            uint variant=unchecked((uint)(tick+Key*31)*2654435761u);
+            if ((variant >> 29)!=0) return false;
+            endpoint.y+=Stance==Stance.Prone || Ducked ? .12f : .24f;
+            return true;
+        }
+
+        internal void ResolveInjury(Battlefield map,bool severe,float fate,int tick=-1,
+            Vector2 direction=default,bool head=false)
         {
             if (!Mobile) return;
-            Wound(severe);
+            Wound(severe,tick);
             if (!Team.Stats.Human) return;
             if (Injuries>=4 || (severe && fate<.32f) || (Health==Condition.Unable && Injuries>=2 && fate<.18f))
                 Die(map);
+            if (tick>=0) SetInjuryCue(tick,direction,head);
         }
 
         // Someone who dies at a window is carried out to the door, not left
@@ -352,7 +384,7 @@ namespace Siltline
                 foreach (var team in red)
                     if (!team.Isolated && !team.Safe)
                         foreach (var p in team.People)
-                            if (!p.Recovered && Visible(p)) visible.Add(p);
+                            if (!p.Recovered && !p.WreckExpired(Ticks) && Visible(p)) visible.Add(p);
                 visibleAt=Ticks;
             }
             fraction=Mathf.Clamp01(fraction);
@@ -440,8 +472,10 @@ namespace Siltline
             if (enemy.Walking || enemy.DiveUntil>Ticks) chance*=.8f;
             bool hit=Roll()<chance;
             var aim=(enemy.Aperture-p.Aperture).normalized;
+            p.ShotFacing=aim;
             var muzzle=Point(p)+aim.World(0)*(heavy ? 2 : .68f);
             var impact=Point(enemy);
+            bool head=hit && enemy.DirectHitCue(Ticks,ref impact);
             if (!hit)
             {
                 var miss=enemy.Aperture+new Vector2(Roll()-.5f,Roll()-.5f)*(enemy.Inside ? 2 : 4.7f);
@@ -449,7 +483,7 @@ namespace Siltline
             }
             if (p.Team.Side>0 || Visible(p)) shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit));
             if (enemy.Inside) Damage(enemy.Building,heavy ? .049f : .0018f,impact.Ground());
-            if (hit) enemy.ResolveInjury(Map,Roll()<(heavy ? .24f : .065f),Roll());
+            if (hit) enemy.ResolveInjury(Map,Roll()<(heavy ? .24f : .065f),Roll(),Ticks,aim,head);
             var area=Nearby(impact.Ground(),4);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
@@ -486,6 +520,7 @@ namespace Siltline
             live.Add((round,building,shown));
             if (shown) grenades.Add(round);
             --p.Grenades;
+            p.ShotFacing=(at-p.Aperture).normalized;
             p.ThrowUntil=Ticks+20;
             p.NextThrow=Ticks+260+p.Key%65;
             p.NextRound=Ticks+26;
@@ -513,10 +548,11 @@ namespace Siltline
                     p.Dive(Map,at,Ticks);
         }
 
-        void Blast(Grenade round,Structure building)
+        internal void Blast(Grenade round,Structure building)
         {
             var at=round.Landing.Ground();
             Damage(building,.18f,at);
+            if (building==null) DamageFreight(at);
             foreach (var p in people)
             {
                 if (p.Team.Isolated || !p.Mobile || p.Team.Stats.Travel==Travel.Air) continue;
@@ -528,11 +564,11 @@ namespace Siltline
                 p.Team.Spacing=Mathf.Min(1,p.Team.Spacing+.3f);
                 p.Suppress(at,1.35f*(1-d/64),Ticks);
                 if (d>=4.5f*4.5f) continue;
-                if (Profile.Armored(p.Team.Role)) { p.Wound(false); continue; }
+                if (Profile.Armored(p.Team.Role)) { p.Wound(false,Ticks); continue; }
                 float chance=d<4 ? .96f : .68f;
                 if (p.Sheltered || p.Inside) chance*=.32f;
                 if (p.DiveUntil>Ticks) chance*=.25f;
-                if (Roll()<chance) p.ResolveInjury(Map,d<4 && Roll()<.87f,Roll());
+                if (Roll()<chance) p.ResolveInjury(Map,d<4 && Roll()<.87f,Roll(),Ticks,p.Position-at);
             }
         }
     }

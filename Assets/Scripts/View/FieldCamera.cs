@@ -63,7 +63,6 @@ namespace Siltline
             this.map = map;
             lens.orthographic = true;
             lens.nearClipPlane = .18f;
-            lens.farClipPlane = 470;
             lens.allowMSAA = true;
             Landscape.Sky(lens);
             Focus = goal = Battlefield.Clamp(map.Layout.home+new Vector2(9,-.75f));
@@ -180,6 +179,7 @@ namespace Siltline
             if (Span != applied.span)
             {
                 Lens.orthographicSize = Span*.5f;
+                Lens.farClipPlane = Mathf.Max(470,distance+Span*.5f+32);
                 RenderSettings.fogStartDistance = distance+Span*.29f;
                 RenderSettings.fogEndDistance = distance+Span*3.25f;
             }

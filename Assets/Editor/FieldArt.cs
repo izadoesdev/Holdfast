@@ -107,6 +107,11 @@ namespace Siltline.Editor
                     mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name + side };
                     AssetDatabase.CreateAsset(mat, path);
                 }
+                if (name=="Village" || name=="VehicleWorks" || name=="Uniform")
+                {
+                    mat.shader = Resources.Load<Shader>("Field/Glazing");
+                    mat.EnableKeyword(name=="Village" ? "_VILLAGE" : name=="VehicleWorks" ? "_VEHICLES" : "_UNIFORM");
+                }
                 mat.enableInstancing = true;
                 mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(image));
                 mat.SetFloat("_Smoothness", .2f);
@@ -124,7 +129,7 @@ namespace Siltline.Editor
             return first;
         }
 
-        static Material SetMaterial(string name, string paint, string shader = "Universal Render Pipeline/Lit")
+        static Material SetMaterial(string name, string paint, string shader = "Siltline/Glazed atlas")
         {
             var path = Folder + name + ".mat";
             var mat = AssetDatabase.LoadAssetAtPath<Material>(path);

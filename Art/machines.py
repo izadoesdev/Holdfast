@@ -60,14 +60,26 @@ def surface(key, livery):
         wear += np.where(noise(63)+.35*noise(8) > .92, 22, 0)
     if key in ("wood", "log", "crate", "plank"):
         wear += 18*noise(7, 97) + 12*noise(4, 23)
+        knot=np.hypot((x-79)*.34,y-146)
+        wear+=np.cos(knot*.87)*np.clip(24-knot,0,15)-17*(knot<5)
+        wear-=24*(noise(5,105)>.84)
     if key in ("earth", "gravel", "sod", "crete", "pad"):
         wear += 11*noise(8) + 11*noise(106) + grain*1.5
+        wear+=10*noise(21)+14*noise(142)-22*(grain<-6)
+    if key in ("canvas","flap","tarp","flag","bag"):
+        # Folded hems and intermittent thread catches inside the UV gutter.
+        wear+=12*(edge==8)-17*((edge==6)|(edge==13))
+        wear+=24*((edge==10)&((x+y)%8<5))
+        wear-=np.clip((y-174)*.32+noise(14,5)*12,0,29)
     if key == "dust":
         wear += (y-100)*.15 + 11*noise(46, 7)
     if key in ("glass", "visor"):
         wear = 12*np.cos((y+x*.26)/45) + 27*(y+.32*x < 147) + grain*.22
     if key in ("rib", "roof"):
         wear += np.interp(x % 22, [0, 4, 6, 10, 13, 17, 21], [-28,-26,15,12,0,0,-12])
+        wear+=rng.uniform(-9,9,12)[x//22]
+        wear-=np.clip(noise(49,4)-.37,0,1)*42
+        wear+=32*((x%22==9)&(y%64<3))
     if key in ("vent", "grille"):
         wear += np.where(y % 18 < 6, 35, -14)
     if key == "hazard":
@@ -99,11 +111,68 @@ def surface(key, livery):
             for radius, size, tint in ((85,7,"#21241f"), (53,8,"#373933"), (53,5,"#afaa96")):
                 a,b = 128+u*radius,128+v*radius
                 draw.ellipse((a-size,b-size,a+size,b+size),tint)
-    return paint.image(np.asarray(tile) + wear[:,:,None])
+    color = np.asarray(tile) + wear[:,:,None]
+    if key in ("hull", "armor", "panel", "cargo", "cream", "dust", "team", "olive"):
+        # Mineral splashes and rain streaks collect below the seams. Keep the
+        # pigments separate from the underlying side colours and markings.
+        runs = np.maximum(0, noise(47, 3)+.34*noise(109, 8)-.38)
+        mud = np.clip((y-153)/93 + .32*noise(9, 4) + .14*noise(81), 0, 1)
+        flecks = noise(96)+noise(24)*.36 > .76
+        deposits = np.clip(.31*mud**2 + .42*mud*flecks + .14*runs, 0, .68)
+        color += (paint.rgb("826646")-color)*deposits[:,:,None]
+        chip = (edge<2+noise(21)*3) & (noise(87)+.48*noise(12)>.38)
+        color[chip] = paint.rgb("66635a") + grain[chip,None]*2
+    if key in ("glass", "visor"):
+        # A cool sky band above a darker, broken horizon and rubber seal.
+        sky = np.clip((126-y-.19*x+6*noise(16, 3))/28,0,1)
+        color += sky[:,:,None]*np.array([4,14,22])
+        color += np.clip(1-abs(x+.46*y-126)/14,0,1)[:,:,None]*13
+        color *= np.clip(.56+edge*.055,.56,1)[:,:,None]
+    if key in ("tire", "coal", "rim"):
+        color += np.maximum(0,noise(14)+.6*noise(65)-.22)[:,:,None]*np.array([23,16,10])
+    return paint.image(color)
+
+
+def finish_normal(key):
+    """Tangent-space relief shared by all liveries. Paint, shadows and glass
+    reflections aren't height, so build this from physical features only."""
+    rng = np.random.default_rng(2539 + list(COLORS).index(key))
+    y,x = np.mgrid[:256,:256]
+    edge = np.minimum.reduce((x,y,255-x,255-y))-17
+    height = .05*paint.noise(rng,256,256,76)
+    if key in ("panel","cargo","flap","pad","grille"):
+        height += np.clip((edge-2)*.42,0,1.2)
+        if key in ("panel","cargo","flap"):
+            radius = np.hypot(np.minimum(x,256-x)-28,np.minimum(y,256-y)-28)
+            height += np.clip((5-radius)*.31,0,1)
+    if key in ("vent","grille","rib","roof"):
+        height += np.interp((x%22) if key in ("rib","roof") else (y%18),
+                            [0,3,6,9,15,18], [0,.9,.9,0,0,0])
+    if key in ("canvas","tarp","flap","bag","web","flag"):
+        height += .46*np.sin(.075*x+paint.noise(rng,256,256,4)*3)
+        height += .085*(np.sin(x*2)+np.sin(y*2))
+        height += .36*((edge>6)&(edge<13))
+    if key in ("earth","gravel","sod","crete","pad"):
+        height+=.23*paint.noise(rng,256,256,95)+.12*paint.noise(rng,256,256,158)
+    if key in ("plank","wood","log","crate"):
+        height+=.22*paint.noise(rng,256,256,6,92)
+    if key in ("tire","hub","rim"):
+        radius = np.hypot(x-128,y-128)
+        height += .24*np.cos(radius*.64) * np.clip((radius-80)/16,0,1)
+    if key in ("glass","visor","lamp","night"):
+        height *= 0
+    dy,dx = np.gradient(height)
+    normal = np.stack([-dx,dy,np.ones_like(dx)],axis=2)
+    normal /= np.linalg.norm(normal,axis=2,keepdims=True)
+    return paint.image(127.5+127.5*normal)
 
 
 @lru_cache(maxsize=1)
 def paint_fleet():
+    normals = Image.new("RGB", (2048, 2048), (128,128,255))
+    for key, (column, row) in ATLAS.tiles.items():
+        normals.paste(finish_normal(key), (column*256, row*256))
+    normals.save(MODELS / f"{ATLAS.name}_Normal.png")
     for suffix, livery in LIVERIES.items():
         sheet = Image.new("RGB", (2048, 2048))
         for key, (column, row) in ATLAS.tiles.items():
@@ -132,8 +201,83 @@ class FieldModel(Model):
             bake_space_transform=True, object_types={"MESH"}, use_triangles=True,
             bake_anim=False, path_mode="RELATIVE", add_leaf_bones=False)
         for obj in group.objects:
-            obj.hide_render = obj.name.endswith(("_Site", "_Frame"))
+            obj.hide_render = obj.name.endswith(("_Site", "_Frame", "_Debris", "_Breach"))
+            if obj.name.endswith(("_Debris", "_Breach")):
+                obj.hide_set(True)
         return group
+
+
+def breach(m, at, radius):
+    """A scorched opening and folded sheet edges. Its pivot also anchors smoke."""
+    part = m.joint("Breach", at)
+    center = part.pivot
+    def point(x, y, z):
+        return center + Vector((x,y,z))*radius
+
+    # A dark irregular recess, a split lip and peeled strips. Vary the tears
+    # per model; keep this a single hidden mesh until the vehicle is lost.
+    rim = circle(13, len(m.name)*.41)
+    size = [1+.19*sin(i*5.7+at[1]*4) for i in range(len(rim))]
+    part.sweep([[point(x*r*spread, h, z*r*spread*.86)
+                 for (x,z),r in zip(rim,size)] for h,spread in ((-.24,1.2),(.108,1))],
+               "coal", "night")
+    for i,(x,z) in enumerate(rim):
+        u,v = rim[(i+1)%len(rim)]
+        a = point(x*size[i],.08,z*size[i]*.86)
+        b = point(u*size[(i+1)%len(rim)],.08,v*size[(i+1)%len(rim)]*.86)
+        # Triangular folds with thickness, so both faces catch the light.
+        peak = point(x*1.19,.21+(.5+.5*sin(i*7.9+radius))**2*.81,z*.97)
+        inset = Vector((x,-.12,z))*(radius*.061)
+        part.sweep([[a,b,peak],[a+inset,b+inset,peak+inset]],
+                   "steel", ("trim","alloy","rust")[i%3])
+    if m.name != "Kite":
+        part.tube([point(-.78,.12,.38),point(-.89,.61,.29),point(-.71,.74,-.12),
+                   point(-.36,.32,-.33)],radius*.042,"coal",5)
+        part.bar(point(.27,.17,.74),point(.97,.6,.24),radius*.15,radius*.1,"steel")
+
+
+def debris(m, width, depth):
+    """Collapsed panels and loose fittings, shown only when the hull comes to rest."""
+    part = m.joint("Debris", (0,0,0))
+    if m.name == "Kite":
+        # Little snapped blade tips and pieces of the fairing, not the
+        # full-size sheet metal and hubs scattered around the ground fleet.
+        for i in range(9):
+            a = i*2.4
+            x,z = (width+.053*(i%3))*cos(a),(depth+.045*(i%4))*sin(a)
+            tilt = rotation(2+i%3,i*77,-4)
+            if i%3 == 0:
+                part.block((x,.009,z),(.059,.016,.092),"alloy",.009,tilt,top="trim")
+                part.block((x,.017,z),(.021,.004,.066),"steel",rot=tilt)
+            elif i%3 == 1:
+                part.pipe((x,0,z),(x,.019,z),.022,"trim",cap="hub",n=8)
+            else:
+                part.hull([(0,.119,.019,.005,0,0),(.008,.121,.016,.004,.008,0)],
+                          "coal","trim",rot=tilt,origin=(x,.003,z))
+        return
+    size = min(width, 1.7)
+    # Keep this as one cheap mesh. It rests on the ground plane independently
+    # of the rolled vehicle. The live model and roster portraits never draw it.
+    for i in range(13):
+        a = (i+len(m.name)*.7)*2.4
+        x = (width+(.16+i%3*.28)*size)*cos(a)
+        z = (depth+(.23+i%4*.21)*size)*sin(a)
+        tilt = rotation(6+i%3*4, i*77, -8)
+        if i%4 == 0:
+            part.block((x,size*.069,z),(size*.4,size*.082,size*.5),"rust",.04*size,tilt,top="trim")
+            part.block((x,size*.116,z),(size*.4,size*.03,size*.08),"steel",rot=tilt)
+        elif i%4 == 1:
+            part.pipe((x,0,z),(x,size*.094,z),size*.106,"alloy",cap="hub",n=8)
+            part.pipe((x,size*.09,z),(x,size*.125,z),size*.039,"coal",n=6)
+        else:
+            part.hull([(0,.18,.27,0,0,0),(.094,.068,.165,0,.063,.047)],
+                      "coal" if i%2 else "alloy","rust",rot=tilt,origin=(x,0,z))
+    for side in SIDES:
+        x = side*(width+.12*size)
+        z = side*depth*.37
+        part.rounded((x,.31,z),(.17,.88,1.15),"trim",.036,rotation(13,side*17,-side*53))
+        part.block((x+.16*side,.46,z),(.19,.68,.56),"rust",.038,rotation(-21,-12,-side*37))
+        part.bar((x,.09,z-.95),(x+side*.38,.27,z-.38),.085,.104,"steel")
 
 
 def wheels(m, stations, track, radius, width):
@@ -143,11 +287,14 @@ def wheels(m, stations, track, radius, width):
             p = m.joint(f"Wheel{int(s>0)}{i}", (x,radius,z))
             # Rounded shoulders, recessed painted wheel face, chunky alternating lugs.
             layers = []
-            for u,r in ((-.5,.83),(-.4,.96),(.38,.96),(.49,.84),(.51,.62),(.46,.56)):
+            for u,r in ((-.5,.83),(-.4,.96),(.38,.96),(.49,.84),(.52,.74),
+                        (.51,.62),(.54,.60),(.54,.56),(.43,.49)):
                 layers.append([(x+s*width*u,radius+radius*r*b,z+radius*r*a*s)
                                for a,b in circle(20)])
             p.sweep(layers, "tire", "hub", {(j,k):tile for j,tile in
-                    enumerate(("tire","coal","tire","rim","alloy")) for k in range(20)})
+                    enumerate(("tire","coal","tire","rim","tire","alloy","steel","armor")) for k in range(20)})
+            # The hub and fasteners sit on the recessed dish, not in mid-air.
+            p.pipe((x+s*width*.41,radius,z),(x+s*width*.49,radius,z),radius*.37,"rim",cap="armor",n=16)
             p.pipe((x+s*width*.45,radius,z),(x+s*width*.57,radius,z),radius*.18,"armor",cap="steel",n=10)
             for j in range(20):
                 a = j*pi/10
@@ -155,7 +302,7 @@ def wheels(m, stations, track, radius, width):
                         (width*.89,radius*.092,radius*.19),"tire",
                         rot=rotation(j*18,(-1)**j*9))
             for u,v in circle(8):
-                q = (x+s*width*.56,radius+u*radius*.3,z+v*radius*.3)
+                q = (x+s*width*.485,radius+u*radius*.3,z+v*radius*.3)
                 p.pipe(q,(q[0]+s*.03,q[1],q[2]),radius*.035,"steel",n=6)
             m.pipe((0,radius,z),(x,radius,z),.145,"coal",n=8)
 
@@ -248,16 +395,16 @@ def warden():
         for a in (-.62,0,.62):
             m.block((x+r*sin(a),2.425,z-r*cos(a)),(.226,.147,.133),"alloy",.016,
                     rotation(0,-a*180/pi),front="glass")
-    # Compact remotely operated station and separate offset optics housing.
+    # Keep the plinth fixed. The entire miniature on top turns as one piece.
     m.pipe((.268,2.287,-.122),(.268,2.445,-.122),.728,"trim",.66,"armor",16)
-    m.pipe((.268,2.445,-.122),(.268,2.582,-.122),.557,"armor",.45,"hull",12)
-    m.block((.268,2.753,-.183),(.635,.424,.924),"panel",.11,top="hull")
-    m.block((.664,2.737,-.127),(.302,.347,.674),"armor",.046,front="visor")
-    m.block((-.12,2.813,-.221),(.214,.451,.452),"armor",.035,front="glass")
-    m.pipe((.267,2.855,-.538),(.267,2.855,-1.04),.103,"trim",.065,n=8)
-    m.pipe((.267,2.855,-.987),(.267,2.855,-1.95),.045,"coal",n=8)
-    d = m.detail
-    # Autocannon: slotted muzzle brake, barrel collars, coaxial gun and smoke dischargers.
+    t = m.joint("Turret",(.268,2.445,-.122))
+    t.pipe((.268,2.445,-.122),(.268,2.582,-.122),.557,"armor",.45,"hull",12)
+    t.block((.268,2.753,-.183),(.635,.424,.924),"panel",.11,top="hull")
+    t.block((.664,2.737,-.127),(.302,.347,.674),"armor",.046,front="visor")
+    t.block((-.12,2.813,-.221),(.214,.451,.452),"armor",.035,front="glass")
+    t.pipe((.267,2.855,-.538),(.267,2.855,-1.04),.103,"trim",.065,n=8)
+    t.pipe((.267,2.855,-.987),(.267,2.855,-1.95),.045,"coal",n=8)
+    d = m.joint("Turret_Detail", t.pivot)
     d.lathe((.267,2.855,-1.95),(.267,2.855,-2.2),[(0,.06),(.1,.075),(.9,.075),(1,.06)],"coal",12,smooth=False)
     for z in (-2.02,-2.1):
         d.block((.267,2.855,z),(.17,.05,.03),"night")
@@ -270,6 +417,7 @@ def warden():
             d.pipe(q,q+Vector((s*.11,.04,-.17)),.042,"trim",cap="night",n=8)
     d.rounded((-.16,2.69,.28),(.32,.26,.42),"olive",.04)
     d.pipe((-.08,2.99,.26),(-.08,4.2,.4),.012,"coal",.006,n=5)
+    d = m.detail
     # Commander's and driver's hatches with hinges and handles; periscope hoods.
     for s in SIDES:
         for z in (1.28,2.74):
@@ -315,7 +463,12 @@ def hauler():
     m.bar((0,1.966,-4.081),(0,2.813,-3.806),.075,.071,"trim")
     lights(m,.956,1.334,-4.081)
     m.block((0,1.249,1.495),(2.486,.23,5.429),"dust",.04,top="plank")
-    m.block((0,1.675,4.171),(2.453,.602,.103),"panel",.04)
+    gate = m.joint("Gate",(0,1.365,4.171))
+    gate.block((0,1.675,4.171),(2.453,.602,.103),"panel",.04)
+    gate.block((0,1.739,4.23),(1.15,.159,.025),"hazard")
+    for s in SIDES:
+        gate.block((s*.87,1.86,4.26),(.24,.055,.064),"alloy")
+        gate.pipe((s*.76,1.36,4.223),(s*1.07,1.36,4.223),.047,"steel",n=8)
     m.block((0,1.003,4.089),(2.414,.19,.207),"trim",.028)
     for s in SIDES:
         for z in (-3.702,-2.016,-1.688):
@@ -341,7 +494,8 @@ def hauler():
                 m.block((s*1.272,1.644,z+.664),(.019,.44,1.198),"panel")
     m.pipe((.981,1.119,-1.365),(.981,3.071,-1.365),.087,"coal",cap="night")
     m.pipe((.981,1.463,-1.365),(.981,2.652,-1.365),.129,"alloy")
-    # Rolled rear curtain leaves a deep opening to see the removable load.
+    # The hoop frame stays when the canvas folds away over the empty bed.
+    canopy = m.joint("Canopy",(0,1.96,-1.174))
     outline = [(-1.22,1.96),(-1.22,2.738),(-1.107,2.971),(-.72,3.13),
                (0,3.21),(.72,3.13),(1.107,2.971),(1.22,2.738),(1.22,1.96)]
     for j in range(5):
@@ -354,18 +508,18 @@ def hauler():
                     sag = -.044 if k else 0
                     points = [(x,y+sag,a),(x,y-.044-sag,b),(u,v-.044-sag,b),(u,v+sag,a)]
                     for side in SIDES:
-                        start = len(m.verts)
-                        m.verts.extend((u*(1+side*.007),v+side*.009,w) for u,v,w in points)
-                        m.face(tuple(range(start,start+4))[::side],"team" if j==1 and k==0 else "canvas")
+                        start = len(canopy.verts)
+                        canopy.verts.extend((u*(1+side*.007),v+side*.009,w) for u,v,w in points)
+                        canopy.face(tuple(range(start,start+4))[::side],"team" if j==1 and k==0 else "canvas")
     m.block((0,2.416,-1.159),(2.359,1.012,.065),"canvas",.03)
     m.hull([(2.839,2.331,.073,0,0,-1.159),(3.115,1.551,.073,0,0,-1.159),
             (3.196,.242,.073,0,0,-1.159)],"canvas")
     for s in SIDES:
         for z in (-.504,.827,2.145,3.468):
-            m.block((s*1.234,2.08,z),(.035,.21,.055),"web")
-            m.block((s*1.252,2.028,z),(.035,.059,.074),"steel")
+            canopy.block((s*1.234,2.08,z),(.035,.21,.055),"web")
+            canopy.block((s*1.252,2.028,z),(.035,.059,.074),"steel")
         m.bar((s*.125,2.012,-4.084),(s*.925,2.371,-3.969),.029,.044,"coal")
-    m.pipe((-1.193,2.904,4.123),(1.193,2.904,4.123),.127,"tarp")
+    canopy.pipe((-1.193,2.904,4.123),(1.193,2.904,4.123),.127,"tarp")
     d = m.detail
     # Grille slats, bumper bolts, wipers, mirrors, steps, fuel tank straps,
     # spare wheel and the tilt's tie-down rope.
@@ -381,6 +535,7 @@ def hauler():
             d.rounded((s*1.27,.815,z),(.02,.66,.06),"coal",.008)
         d.rounded((s*.95,1.0,4.26),(.26,.13,.05),"red",.015)
         d.rounded((s*1.05,.42,3.95),(.5,.44,.02),"coal",.01)
+        d.tube([(s*1.16,1.95,-1.14),(s*1.16,2.34,-1.25),(s*1.16,2.34,-1.45)],.024,"web")
         for j in range(5):
             z = -.6+j*1.1
             d.tube([(s*1.25,2.08,z),(s*1.255,1.85,z+.2),(s*1.265,1.6,z+.1)],.01,"rope",4)
@@ -398,27 +553,50 @@ def hauler():
     return m
 
 
+def running_gear(m, pivots, edge, segments, pitch, height):
+    """The static tyre silhouette survives at any zoom. Only the close-up hubs
+    and the two runs of shoes need movable meshes, not one object per pad."""
+    for i,(y,z,r) in enumerate(pivots):
+        hub = m.joint(f"Roll{i}_Detail",(0,y,z))
+        for s in SIDES:
+            x = edge*s
+            hub.pipe((x,y,z),(x+s*.026,y,z),r,"alloy",cap="hub",n=14)
+            for a,b in circle(6):
+                v,w = y+r*a*.67,z+r*b*.67
+                hub.pipe((x+s*.023,v,w),(x+s*.052,v,w),.028,"steel",n=5)
+            hub.block((x+s*.041,y+.32*r,z),(.026,.4*r,.046),"cream")
+    for s,side in zip(SIDES,"LR"):
+        belt = m.joint("Belt"+side+"_Detail",(edge*s,height,0))
+        for j in range(segments):
+            z = pitch*(j-(segments-1)*.5)
+            belt.block((edge*s,height,z),(.098,.138,pitch*.68),"rim",.019)
+            belt.block(((edge+.045)*s,height,z),(.054,.055,.09),"alloy")
+
+
 def mole():
-    m = FieldModel("Mole")
-    m.block((0,.626,0),(2.279,.653,3.495),"alloy",.18)
+    frame = FieldModel("Mole")
+    frame.block((0,.626,0),(2.279,.653,3.495),"alloy",.18)
     for s in SIDES:
         x = s*1.127
-        m.block((x,.588,0),(.537,.982,3.654),"coal",.053)
+        frame.block((x,.588,0),(.537,.982,3.654),"coal",.053)
         for j in range(7):
             z = (j-3)*.602
             r = .472 if j in (0,6) else .289
             y = .58 if j in (0,6) else .38
-            m.pipe((s*.816,y,z),(s*1.463,y,z),r,"tire",cap="alloy",n=14)
-            m.pipe((s*1.46,y,z),(s*1.488,y,z),r*.786,"dust",cap="hub",n=14)
+            frame.pipe((s*.816,y,z),(s*1.463,y,z),r,"tire",cap="alloy",n=14)
+            frame.pipe((s*1.46,y,z),(s*1.488,y,z),r*.786,"dust",cap="hub",n=14)
         for j in range(16):
             for y in (.073,1.087):
-                m.block((x,y,(j-7.5)*.231),(.788,.146,.211),"tire")
-                m.block((x,y+(.074 if y>1 else -.054),(j-7.5)*.231),(.776,.038,.055),"alloy")
+                frame.block((x,y,(j-7.5)*.231),(.788,.146,.211),"tire")
+                frame.block((x,y+(.074 if y>1 else -.054),(j-7.5)*.231),(.776,.038,.055),"alloy")
         for end in SIDES:
             for a in range(-75,76,25):
-                m.block((x,.58+.499*sin(radians(a)),end*(1.832+.499*cos(radians(a)))),
-                        (.783,.204,.129),"tire",rot=rotation(-a*end))
-    m.pipe((0,1.011,0),(0,1.339,0),1.067,"trim",cap="alloy",n=18)
+                frame.block((x,.58+.499*sin(radians(a)),end*(1.832+.499*cos(radians(a)))),
+                            (.783,.204,.129),"tire",rot=rotation(-a*end))
+    running_gear(frame, [(.58 if j in (0,6) else .38, (j-3)*.602, .235) for j in range(7)],
+                 1.509,16,.231,.104)
+    frame.pipe((0,1.011,0),(0,1.339,0),1.067,"trim",cap="alloy",n=18)
+    m = frame.joint("Cab",(0,1.313,0))
     m.block((0,1.487,.27),(2.91,.337,3.97),"armor",.206,top="panel")
     m.hull([(1.591,2.896,2.096,.291,0,1.285),(2.278,2.906,2.114,.374,0,1.285),
             (2.462,2.755,1.986,.329,0,1.238)],"hull","armor")
@@ -454,19 +632,20 @@ def mole():
     for z in (-1.375,-.158):
         m.pipe((1.385,2.117,z),(1.385,2.82,z),.027,"alloy",n=6)
     m.pipe((1.385,2.82,-1.375),(1.385,2.82,-.158),.026,"alloy",n=6)
-    d = m.detail
-    # Grouser bars on every track pad, sprocket teeth, handrails, steps, cab
-    # wipers and the lifting eyes on the counterweight.
+    d = frame.joint("Cab_Detail",m.pivot)
     for s in SIDES:
         x = s*1.127
         for j in range(16):
             for y in (.0,1.16):
-                d.block((x,y,(j-7.5)*.231),(.8,.05,.03),"coal")
+                frame.detail.block((x,y,(j-7.5)*.231),(.8,.05,.03),"coal")
         for j in range(12):
             a = j*pi/6
-            d.block((s*1.49,.58+.5*sin(a),-1.832+.5*cos(a)),(.04,.09,.09),"alloy",rot=rotation(-a*180/pi))
+            frame.detail.block((s*1.49,.58+.5*sin(a),-1.832+.5*cos(a)),(.04,.09,.09),"alloy",rot=rotation(-a*180/pi))
         d.tube([(s*1.47,2.0,1.8),(s*1.5,2.6,1.75),(s*1.5,2.6,.6),(s*1.47,2.0,.55)],.025,"hazard",6)
-        d.lathe((s*.55,2.95,1.6),(s*.55,3.05,1.6),[(0,.07),(1,.05)],"steel",8)
+        # Mount the lifting eyes on the rear deck, not at cab-window height.
+        d.rounded((s*.55,2.513,1.6),(.21,.036,.24),"trim",.01)
+        d.tube([(s*.55,y,z) for y,z in ((2.52,1.53),(2.605,1.55),(2.63,1.6),
+                                         (2.605,1.65),(2.52,1.67))],.024,"steel",8)
     for y in (1.35,1.7):
         d.rounded((-1.55,y,-.2),(.22,.04,.4),"alloy",.01)
     d.tube([(-1.47,2.0,-1.75),(-1.5,3.2,-1.7),(-1.5,3.2,-.4)],.022,"hazard",6)
@@ -476,7 +655,7 @@ def mole():
     elbow = (.381,4.022,-3.293)
     tip = (.381,3.534,-5.778)
     wrist = (.381,1.215,-6.653)
-    arm = m.joint("Boom",pivot)
+    arm = frame.joint("Boom",pivot)
     for a,b,w,d in ((pivot,elbow,.527,.631),(elbow,tip,.471,.552),(tip,wrist,.37,.436)):
         arm.bar(a,b,w,d,"hull",.04)
     for a,b in ((.19,.41),(.45,.67)):
@@ -500,7 +679,7 @@ def mole():
         q = Vector((s*.12,.33,.05))
         arm.tube([Vector(pivot)+q,Vector(pivot).lerp(Vector(elbow),.5)+q,Vector(elbow)+q+Vector((0,.08,0)),
                   Vector(elbow).lerp(Vector(tip),.5)+q,Vector(tip)+q],.03,"coal",6)
-    bucket = m.joint("Bucket",wrist)
+    bucket = frame.joint("Bucket",wrist)
     for a,b in (((.381,1.306,-6.84),(.381,.699,-7.014)),
                 ((.381,.699,-7.014),(.381,.327,-6.78)),((.381,.327,-6.78),(.381,.304,-5.955))):
         bucket.bar(a,b,1.246,.136,"alloy")
@@ -516,7 +695,7 @@ def mole():
                     rot=rotation(-90-12),origin=(x,.279,-5.83))
     for s in SIDES:
         bucket.rounded((.381+s*.62,.42,-6.1),(.06,.25,.3),"steel",.02,rotation(-12))
-    return m
+    return frame
 
 
 def rotor(m, suffix, center, radius, count):
@@ -541,8 +720,10 @@ def kite():
             (.224,.152,.29,.046,0,.002)],"armor","hull")
     m.block((0,.225,.037),(.136,.019,.139),"team",.025,top="band")
     m.block((0,.19,-.144),(.135,.046,.041),"visor",.014)
-    m.bulb((0,.094,-.111),(.061,.058,.06),"alloy",12,7)
-    m.pipe((0,.094,-.14),(0,.094,-.186),.042,"night",cap="glass",n=16)
+    g = m.joint("Gimbal",(0,.094,-.111))
+    g.bulb(g.pivot,(.061,.058,.06),"alloy",12,7)
+    g.pipe((0,.094,-.14),(0,.094,-.186),.042,"night",cap="glass",n=16)
+    g.pipe((0,.094,-.185),(0,.094,-.189),.018,"steel",cap="visor",n=10)
     for i,(s,t) in enumerate(((1,1),(-1,1),(-1,-1),(1,-1))):
         x,z = .258*s,.249*t
         m.bar((.06*s,.157,.077*t),(x,.197,z),.044,.042,"coal",.008)
@@ -591,12 +772,20 @@ def kestrel():
     m.block((0,3.281,5.822),(5.728,.185,1.675),"armor",.372,top="hull")
     for s in SIDES:
         m.bar((s*1.27,2.36,-5.518),(s*1.493,2.443,-4.324),.084,.083,"armor")
+        # The glazed doors slide aft for the relief team. Keep the dark
+        # interior, jamb and sill on the fuselage, not on the sliding panel.
         m.block((s*1.536,2.138,-.675),(.126,2.108,3.394),"trim",.036)
-        m.block((s*1.593,2.138,-.675),(.067,1.972,3.262),"panel",.029)
+        m.block((s*1.603,2.138,-1.482),(.017,1.88,1.52),"night")
+        for z in (-2.18,-.79):
+            m.pipe((s*1.619,1.29,z),(s*1.619,3,z),.024,"alloy",n=6)
+        m.block((s*1.615,1.204,-1.48),(.036,.072,1.458),"hazard")
+        door = m.joint("Door"+("L" if s<0 else "R"),(s*1.66,2.138,-.675))
+        door.block((s*1.66,2.138,-.675),(.067,1.972,3.262),"panel",.029)
         for z in (-1.69,-.676,.338):
-            m.block((s*1.64,2.554,z),(.063,.588,.681),"alloy",.03)
-            m.block((s*1.675,2.554,z),(.032,.488,.576),"glass",.015)
-        m.block((s*1.64,1.886,-.675),(.051,.287,3.24),"team")
+            door.block((s*1.704,2.554,z),(.063,.588,.681),"alloy",.03)
+            door.block((s*1.739,2.554,z),(.032,.488,.576),"glass",.015)
+        door.block((s*1.704,1.886,-.675),(.051,.287,3.24),"team")
+        door.block((s*1.707,2.171,-2.1),(.05,.083,.222),"trim",.016)
         m.block((s*1.457,1.237,.166),(.754,.735,4.791),"armor",.321,top="panel")
         for z in (-4.316,1.374):
             x = (.533 if z<0 else 1.541)*s
@@ -609,21 +798,23 @@ def kestrel():
         m.block((s*2.889,3.708,-.299),(4.936,.316,2.143),"hull",.414,rotation(0,-s*6),top="panel")
         m.block((s*3.63,3.875,-.212),(.805,.029,2.094),"team",rot=rotation(0,-s*6))
         m.block((s*2.993,3.669,.892),(3.799,.174,.421),"armor",.069,rotation(0,-s*6))
-        # Hover configuration, engines vertical above a shrouded exhaust.
+        # The detail and rotor are parented to the same tilting nacelle at bind time.
         x = s*5.148
-        m.hull([(1.841,.914,1.264,.321,x,.144),(2.414,1.307,1.968,.392,x,.079),
+        side = "L" if s<0 else "R"
+        pod = m.joint("Tilt"+side,(x,3.708,-.299))
+        pod.hull([(1.841,.914,1.264,.321,x,.144),(2.414,1.307,1.968,.392,x,.079),
                 (4.653,1.413,2.029,.418,x,.045),(5.097,1.175,1.512,.381,x,-.104)],
                "armor","alloy", {(1,0):"vent",(1,2):"panel",(1,6):"panel"})
-        m.block((x,4.412,.043),(1.438,.265,2.037),"team",.439)
-        m.block((x+s*.703,3.683,.065),(.046,.823,1.132),"panel",.02)
-        m.block((x+s*.728,3.806,.244),(.021,.332,.585),"vent")
-        m.block((x+s*.697,2.817,.059),(.049,.075,1.141),"alloy")
-        m.block((x+s*.723,4.433,.039),(.077,.105,.228),"lamp",.03)
-        m.pipe((x,1.461,.217),(x,2.003,.217),.463,"alloy",.498,n=16)
-        m.pipe((x,5.063,-.232),(x,5.489,-.232),.523,"trim",.376,"steel",16)
-        m.pipe((x,5.421,-.232),(x,5.738,-.232),.204,"steel")
-        rotor(m,"L" if s<0 else "R",(x,5.766,-.232),3.84,4)
-        d = m.detail
+        pod.block((x,4.412,.043),(1.438,.265,2.037),"team",.439)
+        pod.block((x+s*.703,3.683,.065),(.046,.823,1.132),"panel",.02)
+        pod.block((x+s*.728,3.806,.244),(.021,.332,.585),"vent")
+        pod.block((x+s*.697,2.817,.059),(.049,.075,1.141),"alloy")
+        pod.block((x+s*.723,4.433,.039),(.077,.105,.228),"lamp",.03)
+        pod.pipe((x,1.461,.217),(x,2.003,.217),.463,"alloy",.498,n=16)
+        pod.pipe((x,5.063,-.232),(x,5.489,-.232),.523,"trim",.376,"steel",16)
+        pod.pipe((x,5.421,-.232),(x,5.738,-.232),.204,"steel")
+        rotor(m,side,(x,5.766,-.232),3.84,4)
+        d = m.joint("Tilt"+side+"_Detail",pod.pivot)
         d.lathe((x,4.2,-1.1),(x,4.2,-1.25),[(0,.5),(1,.55)],"trim",16,smooth=False)
         d.lathe((x,1.85,.15),(x,1.7,.15),[(0,.38),(1,.33)],"night",16,smooth=False)
         studs(d,(x+s*.72,2.4,-.8),(x+s*.72,2.4,.9),7,.03,"alloy",(s,0,0))
@@ -637,8 +828,9 @@ def kestrel():
         for z in (-2.2,-.8,.6):
             d.rounded((s*1.61,1.05,z),(.04,.05,.3),"steel",.015)
     d.pipe((0,3.33,5.0),(0,4.6,6.2),.015,"coal",.008,n=5)
-    m.bulb((0,1.201,-6.303),(.374,.358,.332),"trim",12,6)
-    m.block((0,1.187,-6.587),(.393,.178,.135),"glass",.049)
+    g = m.joint("Gimbal",(0,1.201,-6.303))
+    g.bulb(g.pivot,(.374,.358,.332),"trim",12,6)
+    g.block((0,1.187,-6.587),(.393,.178,.135),"glass",.049)
     return m
 
 
@@ -653,7 +845,34 @@ def service_van(medical):
     m.block((0,1.11,-2.79),(1.27,.42,.08),"vent")
     lights(m,.87,1.17,-2.78)
     m.block((0,1.32,1.13),(2.27,.96,3.12),finish,.06)
+    d = m.detail
+    m.block((0,.826,2.713),(1.461,.098,.428),"steel",.023,top="hazard")
+    d.block((0,1.497,-2.404),(1.07,.031,.24),"team")
+    d.block((0,1.52,-2.416),(.47,.03,.18),"flag")
+    # Follow the taper of the cab rather than leaving an unbroken glass box.
+    d.bar((0,1.43,-2.678),(0,2.29,-2.144),.049,.051,"trim")
+    d.rounded((0,.783,-2.766),(2.26,.176,.233),"alloy",.042)
+    for j in range(5):
+        d.block((0,.98+j*.068,-2.836),(1.225,.021,.027),"trim")
+    studs(d,(-.94,.85,-2.68),(.94,.85,-2.68),8,.04,"alloy",(0,0,-1))
     for s in SIDES:
+        d.bar((s*.98,1.43,-2.666),(s*.92,2.29,-2.13),.078,.071,finish)
+        d.bar((s*1.036,1.424,-.583),(s*.998,2.29,-.634),.075,.126,finish)
+        d.block((s*1.073,1.448,-1.521),(.046,.041,1.94),"trim")
+        # Rolled wheel arch lips, rear splash guards and side markers.
+        for z in (-1.73,1.53):
+            x=s*(1.138 if z<0 else 1.166)
+            arc=[(x,.49+.577*sin(j*pi/10),z+.606*cos(j*pi/10)) for j in range(11)]
+            d.tube(arc,.041,"trim",6)
+            d.block((s*.953,.377,z+.609),(.365,.437,.033),"tire")
+            d.block((x,1.177,z+.376),(.025,.057,.149),"amber" if z<0 else "red")
+        d.rounded((s*1.075,1.219,-1.364),(.084,.497,1.272),finish,.021)
+        d.bar((s*1.03,1.935,-2.02),(s*1.284,1.85,-2.073),.046,.045,"steel")
+        d.rounded((s*1.284,1.796,-2.073),(.12,.28,.085),"coal",.015)
+        d.block((s*1.284,1.796,-2.022),(.1,.245,.02),"glass")
+        d.block((s*1.13,1.353,-.89),(.05,.059,.215),"trim")
+        d.block((s*1.064,.58,-.576),(.19,.073,.876),"steel")
+        d.tube([(s*.12,1.505,-2.651),(s*.27,1.734,-2.56),(s*.723,1.902,-2.503)],.017,"coal",5)
         m.block((s*1.055,1.43,-1.45),(.06,1.88,.097),"alloy")
         m.block((s*1.084,1.08,-1.48),(.04,.23,1.64),"team")
         m.block((s*.91,.98,2.72),(.32,.16,.08),"red")
@@ -665,9 +884,29 @@ def service_van(medical):
             m.block((0,2.9+(w>1)*.01,1.12),(w,.032,d),"team")
             for s in SIDES:
                 m.block((s*(1.14+(w>1)*.01),2.08,1.08),(.04,w,d),"team")
-        m.block((0,2.51,-1.4),(1.4,.21,.32),"team",.06)
+        m.block((0,2.48,-1.4),(1.606,.17,.37),"alloy",.06)
+        m.block((0,1.912,2.708),(1.925,1.784,.065),"night")
+        for s,side in zip(SIDES,"LR"):
+            m.rounded((s*.568,2.596,-1.4),(.468,.19,.339),"team",.043)
+            m.block((s*.438,1.26,2.756),(.719,.395,.082),"cargo")
+            door = m.joint("Door"+side,(s*.969,1.894,2.84))
+            door.rounded((s*.485,1.915,2.84),(.962,1.794,.095),finish,.027)
+            door.rounded((s*.468,2.305,2.903),(.653,.497,.052),"visor",.025)
+            door.block((s*.487,1.663,2.908),(.944,.161,.049),"team")
+            door.block((s*.142,1.836,2.948),(.064,.233,.051),"steel")
+            for y in (1.239,2.62):
+                door.block((s*.947,y,2.891),(.122,.183,.062),"alloy")
     else:
         m.block((0,1.96,.29),(2.19,.88,1.23),"trim",.06,front="vent")
+        m.block((0,2.496,-1.437),(.305,.237,.305),"amber",.068)
+        bench = m.joint("Gate",(0,1.727,2.736))
+        bench.rounded((0,2.087,2.736),(1.601,.703,.083),"alloy",.021)
+        bench.block((0,2.311,2.784),(1.532,.194,.042),"hazard")
+        for s in SIDES:
+            bench.block((s*.68,2.029,2.794),(.081,.354,.063),"steel")
+            d.rounded((s*1.152,1.377,1.814),(.074,.662,.974),"panel",.027)
+            for h in (1.27,1.443):
+                d.block((s*1.194,h,1.814),(.051,.056,.797),"trim")
         for s in SIDES:
             m.block((s*.85,1.96,1.73),(.53,.5,1.63),"crate")
             for z in (-.23,2.41):
@@ -682,6 +921,8 @@ def service_van(medical):
 def tracks(m, count, gauge, width):
     # A dark inset behind the wheels keeps the tread silhouette solid at map scale.
     end = (count-1)*.42
+    running_gear(m, [(.59 if i in (0,count-1) else .5, i*.84-end, .314) for i in range(count)],
+                 gauge+width*.46+.081,3*(count-1),.28,.108)
     for s in SIDES:
         x = gauge*s
         edge = x+s*width*.46
@@ -726,22 +967,30 @@ def tank():
     lights(m,1.34,1.28,-3.548)
     m.block((0,1.515,-3.113),(1.47,.042,.664),"team",rot=rotation(-18.7))
     m.pipe((0,1.67,-.18),(0,1.86,-.18),1.39,"trim",n=20)
-    m.hull([(1.82,2.73,3.2,.55,0,-.18),(2.14,3.26,3.74,.76,0,-.26),
+    t = m.joint("Turret",(0,1.82,-.18))
+    t.hull([(1.82,2.73,3.2,.55,0,-.18),(2.14,3.26,3.74,.76,0,-.26),
             (2.61,2.65,3.09,.55,0,-.1),(2.68,2.53,2.96,.51,0,-.1)],
            "armor","hull",{(1,i):"panel" for i in (1,2,6,7)})
     # Single solid, faceted projection for the long silhouette in the field chart.
-    m.bar((0,2.23,-1.59),(0,2.38,-5.49),.279,.255,"armor",.057)
-    m.block((0,2.246,-2.04),(.71,.618,.72),"hull",.125,front="panel")
+    t.bar((0,2.23,-1.59),(0,2.38,-5.49),.279,.255,"armor",.057)
+    t.block((0,2.246,-2.04),(.71,.618,.72),"hull",.125,front="panel")
+    d = m.joint("Turret_Detail", t.pivot)
+    d.rounded((0,2.699,.401),(.411,.068,.649),"panel",.021)
     for s in SIDES:
-        roof_hatch(m,s*.62,2.68,-.37,.438)
+        roof_hatch(t,s*.62,2.68,-.37,.438)
         m.block((s*.79,1.728,2.555),(1.39,.095,1.32),"alloy",.06,top="vent")
         for z in (2.16,2.55,2.94):
             m.block((s*.79,1.79,z),(1.34,.064,.059),"armor")
-        m.rounded((s*.694,2.72,.834),(1.15,.103,.465),"team",.032)
-        m.rounded((s*1.49,2.362,.63),(.42,.482,1.235),"tarp",.092)
+        t.rounded((s*.694,2.72,.834),(1.15,.103,.465),"team",.032)
+        t.rounded((s*1.49,2.362,.63),(.42,.482,1.235),"tarp",.092)
         for z in (.26,.97):
-            m.block((s*1.49,2.37,z),(.433,.483,.077),"web",.04)
-        m.pipe((s*.95,2.66,.34),(s*1.02,3.56+s*.156,.54),.023,"coal",.009,n=6)
+            t.block((s*1.49,2.37,z),(.433,.483,.077),"web",.04)
+        t.pipe((s*.95,2.66,.34),(s*1.02,3.56+s*.156,.54),.023,"coal",.009,n=6)
+        d.tube([(s*1.33,2.552,.05),(s*1.53,2.72,.12),(s*1.53,2.72,1.116),(s*1.26,2.532,1.147)],.029,"alloy")
+        studs(d,(s*.22,2.685,-1.344),(s*.851,2.685,-1.344),5,.03,"steel",(0,1,0))
+        studs(m.detail,(s*1.829,1.325,-2.711),(s*1.829,1.325,2.711),14,.031,"steel",(s,0,0))
+        jerrycan(m.detail,(s*1.439,1.918,2.69),0,"olive")
+        cage(m.detail,s*1.34,1.28,-3.641,.418,.232)
         m.block((s*1.27,1.355,3.63),(.36,.111,.086),"red")
         grab(m,s*.79,.97,-3.519,.24,.19)
     return m
@@ -756,8 +1005,17 @@ def ifv():
     lights(m,1.065,1.351,-3.246)
     m.block((0,1.856,-2.47),(.63,.044,1.73),"team",rot=rotation(-28.8))
     m.block((.78,1.867,-2.461),(.686,.08,1.19),"alloy",.04,rotation(-28.8),top="vent")
-    m.block((0,1.495,3.214),(1.648,1.674,.147),"trim",.052)
-    m.block((0,1.495,3.298),(1.49,1.506,.074),"panel")
+    # The rear service hatch opens only when the parked vehicle shares stock.
+    m.block((0,1.495,3.289),(1.648,1.674,.147),"trim",.052)
+    gate=m.joint("Gate",(0,.746,3.487))
+    gate.block((0,1.495,3.487),(1.49,1.506,.074),"panel",.035)
+    for y in (.928,1.947):
+        gate.block((0,y,3.542),(1.38,.092,.046),"alloy")
+    for s in SIDES:
+        m.pipe((s*.42,.746,3.487),(s*.662,.746,3.487),.076,"steel",n=8)
+        for y in (1.14,1.774):
+            m.rounded((s*.351,y,3.394),(.661,.552,.093),"crate",.024)
+            m.block((s*.351,y,3.444),(.116,.549,.018),"web")
     for s in SIDES:
         for i in range(5):
             z = -.965+i*.872
@@ -772,12 +1030,22 @@ def ifv():
         m.pipe((s*1.138,2.4,2.87),(s*1.196,3.69+s*.17,3.02),.024,"coal",.009,n=6)
         m.block((s*1.115,1.937,3.228),(.35,.151,.096),"red")
     m.pipe((.166,2.399,0),(.166,2.595,0),.989,"trim",n=16)
-    m.hull([(2.556,1.97,2.12,.34,.166,0),(3.207,1.643,1.652,.302,.166,.157)],
+    t = m.joint("Turret",(.166,2.556,0))
+    t.hull([(2.556,1.97,2.12,.34,.166,0),(3.207,1.643,1.652,.302,.166,.157)],
            "hull","panel",{(0,0):"armor",(0,2):"team",(0,6):"team"})
-    roof_hatch(m,.313,3.207,.222,.459)
-    m.rounded((-.785,2.976,-.368),(.536,.615,.933),"armor",.06,top="panel")
-    m.block((-.785,3.042,-.843),(.431,.274,.044),"visor")
-    m.bar((.211,2.932,-.748),(.211,3.056,-2.996),.156,.156,"alloy",.035)
+    roof_hatch(t,.313,3.207,.222,.459)
+    t.rounded((-.785,2.976,-.368),(.536,.615,.933),"armor",.06,top="panel")
+    t.block((-.785,3.042,-.843),(.431,.274,.044),"visor")
+    t.bar((.211,2.932,-.748),(.211,3.056,-2.996),.156,.156,"alloy",.035)
+    d = m.joint("Turret_Detail", t.pivot)
+    for s in SIDES:
+        grab(d,.172+s*.625,3.262,-.295,.375,.189)
+        studs(d,(.156+s*.42,3.214,.78),(.156+s*.67,3.214,.78),3,.022,"alloy",(0,1,0))
+        studs(m.detail,(s*1.571,1.897,-1.31),(s*1.571,1.897,2.78),12,.028,"steel",(s,0,0))
+        m.detail.tube([(s*.979,2.43,1.82),(s*1.041,2.607,1.86),(s*1.041,2.607,2.707),
+                       (s*.979,2.43,2.752)],.023,"alloy")
+        for z in (1.831,2.603):
+            m.detail.rounded((s*.142,2.55,z),(.147,.061,.096),"steel",.021)
     return m
 
 
@@ -794,8 +1062,20 @@ def afv():
     m.bar((0,1.605,-1.034),(0,2.421,-.414),.081,.077,"armor")
     m.block((0,1.65,-1.441),(.626,.05,.764),"team")
     m.block((0,1.019,-2.328),(1.134,.366,.089),"grille",rot=rotation(-33))
-    roof_hatch(m,0,2.501,.371,.591)
+    # The relay carrier has a distinctive moving communications pod.
+    m.pipe((0,2.491,.371),(0,2.65,.371),.591,"trim",cap="armor",n=14)
+    t = m.joint("Turret",(0,2.65,.371))
+    t.rounded((0,2.767,.371),(.86,.274,.775),"armor",.051)
+    t.rounded((0,3.126,.325),(1.179,.542,.245),"hull",.072,rotation(-16),side={(1,0):"visor"})
+    t.block((0,3.129,.462),(.887,.209,.056),"team",.021,rotation(-16))
+    d = m.joint("Turret_Detail",t.pivot)
+    for x in (-.44,-.228,0,.228,.44):
+        d.block((x,3.096,.181),(.033,.348,.077),"alloy",rot=rotation(-16))
     for s in SIDES:
+        cage(m.detail,s*.802,1.313,-2.517,.44,.239)
+        m.detail.tube([(s*1.006,1.679,.387),(s*1.161,1.76,.471),(s*1.161,1.76,.896),
+                       (s*1.006,1.679,1.056)],.024,"alloy")
+        grab(m.detail,s*.477,2.566,1.521,.359,.183)
         m.block((s*1.066,1.822,.668),(.119,.53,2.395),"panel",.033,rotation(0,0,11*s))
         m.block((s*1.125,1.823,.667),(.034,.234,2.375),"team",rot=rotation(0,0,11*s))
         for z in (.42,1.249):
@@ -810,7 +1090,18 @@ def afv():
 
 
 def models():
-    for build in (warden, mole, kite, kestrel, hauler, tank, ifv, afv):
-        yield build()
-    yield service_van(True)
-    yield service_van(False)
+    # Footprint for scattered fragments; roof position and size of the torn panel.
+    for model,w,d,at,r in (
+            (warden(),1.46,3.8,             (.31,2.375,1.74), .78),
+            (mole(),1.48,2.24,              (.38,2.48,1.25), .68),
+            (kite(),.37,.319,               (0,.227,.017), .079),
+            (kestrel(),2.29,5.94,           (.04,4.094,-.74), 1.01),
+            (hauler(),1.25,4.16,            (.29,2.89,-2.56), .66),
+            (tank(),1.91,3.65,              (.48,1.785,2.48), .89),
+            (ifv(),1.57,3.21,               (.39,2.523,2.13), .74),
+            (afv(),1.24,2.44,               (.35,2.497,1.44), .49),
+            (service_van(True),1.15,2.73,   (.22,2.898,.67), .73),
+            (service_van(False),1.15,2.73,  (.08,2.836,1.34), .75)):
+        debris(model,w,d)
+        breach(model,at,r)
+        yield model

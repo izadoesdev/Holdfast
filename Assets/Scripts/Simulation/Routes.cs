@@ -11,6 +11,10 @@ namespace Siltline
         const int Width = Battlefield.Width, Height = Battlefield.Height;
         const int Count = Width * Height;
         readonly byte[] blocked = new byte[Count];
+        // Trees and fence samples can overlap each other and permanent objects.
+        // Keep the hot path on the combined byte mask, even after clearing.
+        readonly byte[] fixedMask = new byte[Count];
+        readonly ushort[] trunks = new ushort[Count], obstacles = new ushort[Count];
         readonly int[] previous = new int[Count];
         readonly int[] cost = new int[Count];
         readonly int[] priority = new int[Count];
@@ -80,7 +84,14 @@ namespace Siltline
             return true;
         }
 
-        public void Block(Vector2 at, float radius, Travel modes)
+        internal bool Buildable(Vector2 p) => Battlefield.Inside(p) && (fixedMask[Cell(p)] & (int)Travel.Foot)==0;
+
+        public void Block(Vector2 at, float radius, Travel modes) => Mark(at,radius,modes,0);
+
+        internal void Scenery(Vector2 at,float radius,Travel mode,bool remove) =>
+            Mark(at,radius,mode,remove ? -1 : 1);
+
+        void Mark(Vector2 at,float radius,Travel modes,int change)
         {
             int x0 = Mathf.Max(0, Mathf.FloorToInt(at.x - radius));
             int x1 = Mathf.Min(Width - 1, Mathf.CeilToInt(at.x + radius));
@@ -93,7 +104,11 @@ namespace Siltline
                 int i = x + y * Width;
                 if ((Center(i) - at).sqrMagnitude > radius * radius) continue;
                 var old = blocked[i];
-                blocked[i] |= (byte)modes;
+                if (change==0) fixedMask[i] |= (byte)modes;
+                else if (modes==Travel.Foot) trunks[i]=checked((ushort)(trunks[i]+change));
+                else obstacles[i]=checked((ushort)(obstacles[i]+change));
+                blocked[i]=(byte)(fixedMask[i] | (trunks[i]>0 ? (int)Travel.Foot : 0) |
+                    (obstacles[i]>0 ? (int)Travel.Wheel : 0));
                 changed |= old != blocked[i];
                 if (((old ^ blocked[i]) & (int)Travel.Foot) != 0) { foot = true; layers[0].Touch(i); }
                 if (((old ^ blocked[i]) & (int)Travel.Wheel) != 0) { wheel = true; layers[1].Touch(i); }

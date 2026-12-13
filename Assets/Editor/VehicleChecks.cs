@@ -1,0 +1,187 @@
+using System;
+using UnityEngine;
+
+namespace Siltline.Editor
+{
+    internal static class VehicleChecks
+    {
+        static void Require(bool valid,string reason)
+        {
+            if (!valid) throw new InvalidOperationException("Vehicles: "+reason);
+        }
+
+        internal static void Run()
+        {
+            var game=new Skirmish(Vale.Load());
+            Samples(game.Map);
+            Reports();
+            Traffic(game);
+            UnloadingBay();
+            FreightLoss();
+        }
+
+        static void Samples(Battlefield map)
+        {
+            Person Unit(Role role) => new Section(0,1,role,"Sample",map.Yard,-1,map,0).Leader;
+            var carrier=Unit(Role.Warden);
+            var pose=new Motion(carrier,1,0);
+            Require(pose.Wear==0 && pose.DamageTick==-1,"new carrier already damaged");
+            carrier.ResolveInjury(map,true,0,12);
+            carrier.Target=Unit(Role.Line);
+            carrier.ShotFacing=Vector2.left;
+            carrier.FireUntil=20;
+            pose=new Motion(carrier,1,13);
+            Require(!pose.Dead && pose.DamageTick==12 && Mathf.Approximately(pose.Wear,1f/3) &&
+                pose.InjuryTick==-1 && pose.ActionFacing==Vector2.left,"first damage or gesture lost");
+            Require(new Motion(carrier,1,20).ActionFacing==Vector2.zero,"idle vehicle revealed a heading");
+            carrier.Wound(false,21);
+            carrier.Wound(false,22);
+            carrier.Wound(false,23);
+            pose=new Motion(carrier,1,24);
+            Require(pose.Dead && pose.Wear==1 && pose.DamageTick==22 && !carrier.Mobile &&
+                !carrier.WreckExpired(22+Person.WreckTicks-1) && carrier.WreckExpired(22+Person.WreckTicks),
+                "wreck timestamp or lifetime changed");
+
+            var air=Unit(Role.Kestrel);
+            air.ResolveInjury(map,false,1,44);
+            pose=new Motion(air,1,45);
+            Require(pose.Dead && pose.DamageTick==44 && pose.Wear==1,"air loss not timestamped");
+            var truck=Unit(Role.Hauler);
+            truck.Team.Reserve=0;
+            Require(!new Motion(truck,1,0).Loaded,"empty cargo mesh");
+            truck.Team.Reserve=1;
+            Require(new Motion(truck,1,1).Loaded,"missing cargo mesh");
+            truck.Wound(false,2);
+            Require(!new Motion(truck,1,2).Loaded && truck.Team.Reserve==0,"lost cargo retained");
+        }
+
+        static void Reports()
+        {
+            var game=new Skirmish(Vale.Load());
+            var team=game.StageCheck(1,Role.Warden,game.Map.Yard);
+            var group=game.Groups[team.Id];
+            team.NextReport=1000;
+            team.Leader.Wound(false,game.Ticks);
+            Require(!group.Damaged && group.Hull==3 && team.NextReport==game.Ticks+1,
+                "damage skipped radio delay or failed to request a report");
+            for (int i=0;i<80 && !group.Damaged;i++) game.Tick();
+            Require(group.Ready && group.Damaged && group.Hull==2 && group.Wounded==0,
+                "vehicle damage missing or counted as a human casualty");
+
+            foreach (var role in new[]{Role.Hauler,Role.IFV})
+            {
+                var carrier=game.StageCheck(1,role,game.Map.Yard);
+                carrier.Reserve=0;
+                carrier.Leader.Position=game.Company.Sites[0].Position;
+                game.Company.Sites[0].Ammo=100;
+                game.Distribute(game.Company);
+                var pose=new Motion(carrier.Leader,1,game.Ticks);
+                Require(carrier.Reserve>0 && pose.Loaded==(role==Role.Hauler) && pose.Transferring &&
+                    !new Motion(carrier.Leader,1,game.Ticks+Production.TicksPerSecond).Transferring,
+                    $"{role} parked resupply gesture missing or never released");
+            }
+        }
+
+        static void Traffic(Skirmish game)
+        {
+            var team=game.Teams(1)[1];
+            var vehicle=team.Leader;
+            game.Tick();
+            var traffic=game.Map.Routes.Traffic;
+            Require(traffic.Contains(vehicle.Driver),"live driver missing");
+            int count=game.Company.Count;
+            vehicle.Position=game.Map.Opposite;
+            Require(game.FindBay(game.Company,Role.Hauler,out var at),"no open bay");
+            vehicle.Position=vehicle.Previous=at;
+            Require(!game.FindBay(game.Company,Role.Hauler,out var occupied) || occupied!=at,"spawned through driver");
+            vehicle.Wound(false,game.Ticks);
+            Require(game.FindBay(game.Company,Role.Hauler,out var free) && free==at,"wreck reserved a spawn bay");
+            game.Map.Routes.Block(at,1,Travel.Wheel);
+            game.Tick();
+            Require(team.Wiped && game.Company.Count==count-1 && !traffic.Contains(vehicle.Driver) &&
+                vehicle.Position==at,"wreck moved, held its slot or blocked traffic");
+            Require(vehicle.Scrapped && new Motion(vehicle,1,game.Ticks).Recovered,
+                "new works left a wreck inside their footprint");
+        }
+
+        static void UnloadingBay()
+        {
+            // The bay facing home is reachable only through the far end of a
+            // long yard. There are other bays just outside its two side walls.
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            layout.home=new Vector2(35,130);
+            var map=new Battlefield(layout);
+            var site=new Vector2(201.5f,40.5f);
+            var run=new SupplyRun(map,site,new Vector2(152.5f,52.5f));
+            var door=site-Vector2.right*9.5f;
+            var wall=site-Vector2.right*12;
+            for (int y=-3;y<=3;++y) map.Routes.Block(wall+Vector2.up*y,.51f,Travel.Wheel);
+            for (int x=1;x<=30;++x)
+            for (int sign=-1;sign<=1;sign+=2)
+                map.Routes.Block(wall+new Vector2(x,sign*3),.51f,Travel.Wheel);
+            Require(map.Routes.Reachable(run.Position,door,Travel.Wheel) &&
+                !map.Routes.OpenSegment(run.Position,door,Travel.Wheel),"detour fixture needs a reachable, indirect bay");
+            int searches=map.Routes.Searches;
+            for (int i=0;i<80 && !run.Moving;i++) run.Tick(map);
+            Require(run.Moving && run.Road.Count>1,"no accessible unloading bay");
+            float distance=0;
+            for (int i=1;i<run.Road.Count;i++)
+            {
+                Require(map.Routes.OpenSegment(run.Road[i-1],run.Road[i],Travel.Wheel),"bay shortcut crossed a wall");
+                distance+=Vector2.Distance(run.Road[i-1],run.Road[i]);
+            }
+            Require(distance<45 && Mathf.Abs(Vector2.Distance(run.Road[^1],site)-9.5f)<.01f &&
+                map.Routes.Searches-searches<=4,$"needless {distance:F1} m unloading detour or excessive searches");
+        }
+
+        static void FreightLoss()
+        {
+            // Same open road as RoadChecks, away from either side's starting units.
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            layout.home=new Vector2(35,130);
+            var game=new Skirmish(layout);
+            var site=new Site { Name="Freight check", Type=Works.ForwardBase, Position=new Vector2(225,40.5f) };
+            var run=site.Run=new SupplyRun(game.Map,site.Position,new Vector2(152.5f,52.5f));
+            game.Sites.Add(site);
+            game.Sites[0].Ammo=480;
+            var home=run.Position;
+            void Until(Freight phase)
+            {
+                for (int i=0;i<1200 && run.State!=phase;i++) game.Tick();
+                Require(run.State==phase,$"expected {phase}, got {run.State} at {run.Position}");
+            }
+            void Loss()
+            {
+                var point=run.Position.World(0);
+                game.Blast(new Grenade(point,point,-1,game.Ticks-Grenade.Fuse),null);
+            }
+
+            Until(Freight.Unloading);
+            Require(run.Loaded && run.Cargo==120 && run.DamageTick==-1 && site.Ammo==0,"premature credit");
+            int tick=game.Ticks;
+            Loss();
+            game.Tick();
+            Loss();
+            Require(run.Wrecked && run.DamageTick==tick && run.Cargo==0 && !run.Loaded && !run.Moving &&
+                !run.Linked && run.Speed==0 && !game.Map.Routes.Traffic.Contains(run.Driver),"loss not inert");
+            for (int i=1;i<SupplyRun.ReplacementTicks-1;i++) game.Tick();
+            Require(run.Wrecked && run.ReplacementRemaining==1 && run.Deliveries==0 && site.Ammo==0 &&
+                game.Inbound.Deliveries>0,"early recovery, phantom delivery or stopped edge schedule");
+            game.Tick();
+            Require(run.State==Freight.Loading && run.Position==home && run.Previous==home &&
+                run.DamageTick==-1 && !run.Linked,"replacement did not restart at yard");
+            int stores=game.Sites[0].Ammo;
+            game.Tick();
+            Require(game.Sites[0].Ammo==stores-120 && run.Cargo==120 &&
+                game.Map.Routes.Traffic.Contains(run.Driver),"replacement cargo or traffic registration");
+            Until(Freight.Homebound);
+            Require(run.Deliveries==1 && run.Linked && site.Ammo==120 && run.Cargo==0,"incorrect delivery credit");
+            Loss();
+            game.Tick();
+            Require(!run.Linked && run.Wrecked && run.Deliveries==1 && site.Ammo==120,
+                "return trip loss reverted a delivery or kept service active");
+        }
+    }
+}

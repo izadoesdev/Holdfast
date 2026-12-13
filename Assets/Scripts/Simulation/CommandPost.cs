@@ -106,6 +106,12 @@ namespace Siltline
                     if (!ReviewPending)
                         ReviewPending = (member.Key,member.Condition,member.Duty,member.Recovered,member.Ammo,member.Reserve)
                                      != (prior.Key,prior.Condition,prior.Duty,prior.Recovered,prior.Ammo,prior.Reserve);
+                    if (!g.Stats.Human && member.Condition!=Condition.Dead && member.Injuries>prior.Injuries)
+                    {
+                        ReviewPending=true;
+                        int strength=Profile.Durability(g.Role);
+                        LogAt(now,$"{g.Call} / hull {strength-member.Injuries}/{strength}",true);
+                    }
                     if (member.Condition==Condition.Dead && (g.Stats.Human
                         ? g.RecordDeath(member) : prior.Condition!=Condition.Dead))
                     {

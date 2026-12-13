@@ -70,6 +70,7 @@ namespace Siltline
         FieldMarks marks;
         Transform world;
         AudioSource tones;
+        FieldAmbience ambience;
         AudioClip select, confirm, fail;
         float remainder, toastTime;
         bool draggingMap, frameMap, following, focusTransition, steering;
@@ -137,6 +138,7 @@ namespace Siltline
             Landscape.Daylight(sun);
             tones = gameObject.AddComponent<AudioSource>();
             tones.playOnAwake = false;
+            ambience = new FieldAmbience(gameObject);
             select = Tone(550, 760, .075f);
             confirm = Tone(598, 908, .14f);
             fail = Tone(278, 165, .18f);
@@ -178,6 +180,7 @@ namespace Siltline
                 lens.tag = "MainCamera";
             }
             Game = new Skirmish(Vale.Load());
+            ambience.Reset();
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map);
             // Keys held through the end screen wait for a fresh press.
@@ -200,6 +203,7 @@ namespace Siltline
 
         void OnDestroy()
         {
+            ambience?.Dispose();
             View?.Dispose();
             marks?.Dispose();
             Destroy(select);
@@ -480,6 +484,7 @@ namespace Siltline
                 if (g.Target >= 0 && g.ActiveOrder) OpenRoofs.Add(g.Target);
             }
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
+            ambience.Update(Game.Map,Rig,Phase,stopped,Muted);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,Dragging && Mode==Tool.Build && Plan.Line ? Drawn() : null,BuildYaw,Invalid == null);
             FieldMs = Elapsed(ref started);
             marks.Render();

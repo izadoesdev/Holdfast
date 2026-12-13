@@ -128,6 +128,18 @@
       "start": 977,
       "end": 1016,
       "once": true
+    },
+    {
+      "name": "Lower",
+      "start": 1019,
+      "end": 1055,
+      "once": true
+    },
+    {
+      "name": "Rise",
+      "start": 1058,
+      "end": 1097,
+      "once": true
     }
   ]
 }

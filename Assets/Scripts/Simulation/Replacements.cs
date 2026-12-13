@@ -104,7 +104,8 @@ namespace Siltline
                     !Map.Routes.OpenSegment(s.Position,at,Travel.Foot)) continue;
                 bool clear=true;
                 foreach (var p in people)
-                    if (!p.Recovered && !p.Team.Safe && DistanceSquared(p.Position,at)<(p.Team.Stats.Human?1:9))
+                    if (!p.Recovered && !p.Team.Safe && (p.Team.Stats.Human || p.Mobile) &&
+                        DistanceSquared(p.Position,at)<(p.Team.Stats.Human?1:9))
                     { clear=false; break; }
                 if (clear) return true;
             }

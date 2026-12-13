@@ -19,6 +19,7 @@ Shader "Siltline/Earthworks"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
@@ -60,6 +61,7 @@ Shader "Siltline/Earthworks"
                 half3 albedo = i.color.rgb*(1+streak*resolved);
                 half3 n = normalize(i.normal);
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.world));
+                sun.color *= SampleMainLightCookie(i.world);
                 half diffuse = saturate(dot(sun.direction,n))*sun.shadowAttenuation;
                 half3 indirect = half3(.33,.401,.48)*(.78h+.22h*n.y);
                 // Galvanised sheet catches a little of the sky.

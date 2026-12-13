@@ -1,0 +1,271 @@
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+using System;
+using System.Collections;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class PlayerCheck
+    {
+        // Opt-in 30 fps clips of the actual rendered replay. Use a steady
+        // subject frame, not a changing tight crop of each animation pose.
+        sealed class DetailFilm : IDisposable
+        {
+            readonly Camera camera;
+            readonly RenderTexture buffer;
+            readonly Texture2D pixels;
+            readonly FileStream output;
+            int samples;
+
+            public static DetailFilm Open(Camera lens,RenderTexture target,string name) =>
+                Flag("-capture-detail") ? new DetailFilm(lens,target,name) : null;
+
+            DetailFilm(Camera lens,RenderTexture target,string name)
+            {
+                camera=lens;
+                buffer=target;
+                string folder=Path.GetFullPath(Path.Combine(Application.dataPath,"../../Footage"));
+                Directory.CreateDirectory(folder);
+                output=File.Create(Path.Combine(folder,name+".mjpeg"));
+                pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
+            }
+
+            void Write()
+            {
+                Capture(camera,buffer,pixels);
+                var jpg=pixels.EncodeToJPG(92);
+                output.Write(jpg,0,jpg.Length);
+            }
+
+            public void Frame(Vector3 center,float size)
+            {
+                if (samples++%2!=0) return;
+                var view=camera.transform;
+                var home=view.position;
+                float span=camera.orthographicSize;
+                try
+                {
+                    view.position=home+Vector3.ProjectOnPlane(center-home,view.forward);
+                    camera.orthographicSize=size;
+                    Write();
+                }
+                finally
+                {
+                    camera.orthographicSize=span;
+                    view.position=home;
+                }
+            }
+
+            public void Frame()
+            {
+                if (samples++%2==0) Write();
+            }
+
+            public static IEnumerator Observe(FieldGame field,RenderTexture target,string name,Person follow=null)
+            {
+                using var film=Open(field.Rig.Lens,target,name);
+                if (film==null) yield break;
+                for (int i=0;i<60*4;i++)
+                {
+                    if (follow!=null) field.Rig.Center(follow.Position);
+                    yield return null;
+                    film.Frame();
+                }
+            }
+
+            public void Dispose()
+            {
+                output.Dispose();
+                Destroy(pixels);
+            }
+        }
+
+        // Stage through the normal roster and presentation path. Only the clock
+        // and actor inputs are scripted; no substitute meshes or animation calls.
+        static IEnumerator ModelChecks(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool fleet)
+        {
+            var center=OpenField(field.Game,field.Rig.Right);
+            field.Rig.Inspect(center,true);
+            for (int i=0;i<90;i++) yield return null;
+            field.enabled=false;
+            hud.canvas.enabled=false;
+            field.Rig.Inset=0;
+            field.Rig.Center(center);
+            var cameraHome=lens.transform.position;
+            var roles=Enum.GetValues(typeof(Role)).Cast<Role>().Where(r=>Profile.Roster[(int)r].Human!=fleet).ToArray();
+            Require(roles.Length==(fleet ? 10 : 9) ? null : "Update the model replay for the changed roster");
+            var axis=field.Rig.Right;
+            var facing=(axis-field.Rig.North*.48f).normalized;
+            int count=fleet ? 1 : 3;
+            float phase=field.Phase;
+            void Display(int frame)
+            {
+                // Pause only on the last sample of a tick.
+                if (frame<0)
+                {
+                    field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
+                    return;
+                }
+                if (frame%3==0) field.Game.AdvancePoseClock();
+                const float dt=Skirmish.Step/3;
+                phase+=dt;
+                field.View.Display(lens,dt,phase,(frame%3+1f)/3,field.Picture,field.OpenRoofs);
+            }
+            var meshes=new System.Collections.Generic.HashSet<Mesh>();
+            for (int first=0;first<roles.Length;first+=count)
+            {
+                var actors=new Person[count];
+                var bodies=new Transform[count];
+                bool air=Profile.Roster[(int)roles[first]].Travel==Travel.Air;
+                lens.orthographicSize=fleet ? (air ? 7.5f : roles[first]==Role.Mole ? 5.6f : 4.2f) : 3.15f;
+                lens.transform.position=cameraHome+Vector3.up*(fleet ? (air ? 4 : 1.2f) : .8f);
+                for (int i=0;i<count;i++)
+                {
+                    var role=roles[first+i];
+                    var team=field.Game.StageCheck(1,role,center,"Photo"+role);
+                    foreach (var person in team.People)
+                        person.Previous=person.Position=center+axis*24;
+                    var p=actors[i]=team.People[0];
+                    var heading=role is Role.Ambulance or Role.Workshop or Role.Hauler or Role.IFV
+                        ? (axis+field.Rig.North*.85f).normalized : facing;
+                    p.Previous=p.Position=center+axis*((i-(count-1)*.5f)*2.35f)-heading*(fleet ? 1.2f : 1.15f);
+                    p.Facing=p.PreviousFacing=heading;
+                    if (role==Role.Hauler) team.Reserve=team.Stats.Cargo;
+                    p.Duty=Duty.Waiting;
+                }
+                for (int i=0;i<3;i++)
+                {
+                    Display(i);
+                    yield return null;
+                }
+                for (int i=0;i<count;i++)
+                {
+                    var role=roles[first+i];
+                    var instance=GameObject.Find($"Photo{role} 1");
+                    var asset=Resources.Load<GameObject>("Field/Models/"+role);
+                    Require(instance && asset ? null : $"{role}: missing model or staged instance");
+                    var body=bodies[i]=instance.transform;
+                    Mesh MainMesh(GameObject model) => fleet
+                        ? model.GetComponentsInChildren<MeshFilter>(true).Select(f=>f.sharedMesh)
+                            .Where(m=>m).OrderByDescending(m=>m.vertexCount).FirstOrDefault()
+                        : model.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(r=>r.sharedMesh)
+                            .Where(m=>m).OrderByDescending(m=>m.vertexCount).FirstOrDefault();
+                    var mesh=MainMesh(instance);
+                    Require(mesh && mesh.vertexCount>0 && mesh==MainMesh(asset) && meshes.Add(mesh)
+                        ? null : $"{role}: missing, duplicate or substituted mesh");
+                    foreach (var part in body.GetComponentsInChildren<Renderer>())
+                        Require(part.sharedMaterials.All(m=>m && m.shader && m.shader.isSupported)
+                            ? null : $"{role}: invalid material on {part.name}");
+                    Debug.Log($"MODEL {role}: {mesh.name}, {mesh.vertexCount} vertices");
+                }
+                if (fleet) yield return VehicleCheck(field,lens,target,actors[0],bodies[0],Display);
+                else yield return UnitCheck(field,lens,target,actors,bodies,Display);
+                foreach (var p in actors) p.Previous=p.Position=center+axis*24;
+            }
+            Debug.Log($"MODELS verified {meshes.Count} distinct {(fleet ? "vehicles" : "human roles")}");
+        }
+
+        // Fit just the photograph. The wider replay camera must still see the
+        // ground under a flying unit for the game's normal visibility test.
+        static void Photo(Camera lens,RenderTexture target,string name,params Transform[] subjects)
+        {
+            var camera=lens.transform;
+            var home=camera.position;
+            float size=lens.orthographicSize;
+            var min=Vector2.positiveInfinity;
+            var max=Vector2.negativeInfinity;
+            Mesh baked=null;
+            try
+            {
+                foreach (var subject in subjects)
+                foreach (var r in subject.GetComponentsInChildren<Renderer>())
+                {
+                    if (!r.enabled || r.forceRenderingOff || (lens.cullingMask & (1<<r.gameObject.layer))==0) continue;
+                    var local=camera.worldToLocalMatrix*r.transform.localToWorldMatrix;
+                    void Include(Vector3 vertex)
+                    {
+                        Vector2 point=local.MultiplyPoint3x4(vertex);
+                        min=Vector2.Min(min,point);
+                        max=Vector2.Max(max,point);
+                    }
+                    if (r is SkinnedMeshRenderer skin)
+                    {
+                        // The imported bounds cover every animation, not this pose.
+                        baked ??= new Mesh();
+                        skin.BakeMesh(baked);
+                        foreach (var vertex in baked.vertices) Include(vertex);
+                    }
+                    else if (r is MeshRenderer)
+                    {
+                        var box=r.localBounds;
+                        for (int k=0;k<8;k++)
+                            Include(new Vector3((k&1)==0 ? box.min.x : box.max.x,
+                                (k&2)==0 ? box.min.y : box.max.y,(k&4)==0 ? box.min.z : box.max.z));
+                    }
+                }
+                var span=max-min;
+                Require(span.x>.05f && span.y>.05f ? null : $"{name}: no mesh to frame");
+                var center=(max+min)*.5f;
+                camera.position=home+camera.right*center.x+camera.up*center.y;
+                lens.orthographicSize=.57f*Mathf.Max(span.y,span.x/lens.aspect);
+                Save(lens,target,name);
+            }
+            finally
+            {
+                camera.position=home;
+                lens.orthographicSize=size;
+                if (baked) Destroy(baked);
+            }
+        }
+
+        static bool Drawn(Transform body,Camera lens)
+        {
+            var planes=GeometryUtility.CalculateFrustumPlanes(lens);
+            return body.GetComponentsInChildren<Renderer>().Any(r=>r.enabled && !r.forceRenderingOff &&
+                (lens.cullingMask & (1<<r.gameObject.layer))!=0 && r.bounds.size.sqrMagnitude>.01f &&
+                GeometryUtility.TestPlanesAABB(planes,r.bounds));
+        }
+
+        static void MoveSample(Person p,float speed,Duty duty)
+        {
+            p.Previous=p.Position;
+            p.Velocity=p.Facing*speed;
+            p.Position+=p.Velocity*Skirmish.Step;
+            p.Duty=duty;
+        }
+
+        // Compare against a fixed sample, not just the previous frame: slow
+        // settling, spinning in place and cumulative drift must all be visible.
+        sealed class StillPose
+        {
+            readonly Transform[] parts;
+            readonly Vector3[] positions;
+            readonly Quaternion[] rotations;
+            public float Drift,Degrees;
+            public StillPose(Transform[] parts)
+            {
+                this.parts=parts;
+                positions=parts.Select(t=>t.position).ToArray();
+                rotations=parts.Select(t=>t.rotation).ToArray();
+            }
+
+            public void Sample()
+            {
+                for (int i=0;i<parts.Length;i++)
+                {
+                    Drift=Mathf.Max(Drift,Vector3.Distance(positions[i],parts[i].position));
+                    Degrees=Mathf.Max(Degrees,Quaternion.Angle(rotations[i],parts[i].rotation));
+                }
+            }
+
+            public void Check(string label,float distance,float angle)
+            {
+                Debug.Log($"STILL {label}: {Drift:F5} m, {Degrees:F3} degrees");
+                Require(Drift<=distance && Degrees<=angle ? null : $"{label}: drift {Drift:F5} m, {Degrees:F3} degrees");
+            }
+        }
+    }
+}
+#endif

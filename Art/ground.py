@@ -15,10 +15,25 @@ if sys.flags.isolated:
 from paint import image, noise, rgb
 
 OUT = Path(__file__).resolve().parents[1]/"Assets"/"Resources"/"Field"
-W, H = 320, 256
+W, H = 480, 384
+SPAN = W+64
+NORTH = H+(SPAN-H)//2
+AREA_SCALE = W*H/(320*256)
 HOME = (40,104)
-SITES = [(113,182),(161,128),(232,80)]
-BRIDGES = [43,108,192]
+SITES = [(155,268),(246,187),(339,118)]
+BRIDGES = [43,108,192,270,348]
+# Public ground shared by the district lots: clock square, freight court,
+# hill village common, low road threshing yard and wharf apron.
+COMMONS = [
+    [(144,102),(150,97),(166,97),(169,106),(153,110),(144,109)],
+    [(276,113),(285,113),(301,124),(295,134),(281,130)],
+    [(201,231),(211,222),(219,222),(218,232),(211,238),(204,237)],
+    [(142,34),(157,30),(163,42),(153,45),(141,41)],
+    [(77,152),(84,149),(91,147),(96,152),(94,158),(81,158),(78,161),(76,159)],
+    [(109,264),(128,264),(130,281),(110,281)],
+    [(342,212),(355,211),(364,224),(358,236),(344,233)],
+    [(303,321),(319,318),(325,331),(312,339),(299,332)]
+]
 ROADS = [
     (5.6,[(-40,94),(0,94),(25,94),(41,94),(58,107),(66,108),(80,108),(108,106),
           (131,111),(158,123),(180,125),(212,106),(236,92),(266,90),(356,75)]),
@@ -27,31 +42,111 @@ ROADS = [
     (4.2,[(19,-65),(23,18),(36,41),(54,43),(83,43),(119,45),(136,70),(139,104),
           (149,133),(132,162),(127,184),(128,219),(133,332)]),
     (4.1,[(240,-65),(242,33),(240,68),(238,90),(250,126),(246,145),(240,165),(232,222),(194,330)]),
-    (3.8,[(-50,195),(20,184),(45,190),(55,230),(51,310)]),
-    (3.3,[(186,55),(211,73),(232,74),(244,78),(257,96)]),
-    (3.2,[(79,108),(105,116),(109,144),(98,171),(106,190),(104,227)]),
-    (3.2,[(36,90),(30,73),(32,53),(43,43)]),
-    (3.1,[(125,180),(138,193),(166,203),(182,229),(222,252)]),
+    (3.8,[(-50,195),(20,184),(45,190),(51,207),(55,230),(51,310)]),
+    (3.3,[(186,55),(211,73),(232,74),(244,78),(254,91)]),
+    (3.2,[(83,108),(105,116),(109,144),(98,171),(106,190),(104,227),(110,239),(129,242)]),
+    (3.2,[(36,94),(30,73),(32,53),(43,43)]),
+    (3.1,[(127,180),(138,193),(166,203),(182,229),(225,253)]),
     (2.5,[(39,94),(48,99),(46,107),(40,116),(32,115)]),
     (2.2,[(48,100),(56,100),(63,106)]),
-    (2.0,[(43,112),(53,121),(54,145)]),
+    (2.0,[(43,112),(54,121),(57,133),(54,145),(42,150)]),
     (2.5,[(203,183),(214,159),(209,130),(212,106)]),
-    (2.8,[(279,160),(288,194),(320,204),(354,228)]),
+    (2.8,[(279,156),(288,194),(320,204),(354,228)]),
+    # The low road links the southern crossing to the eastern mill.
+    (3.6,[(119,45),(140,41),(164,39),(186,55),(207,56),(225,56),(240,68)]),
+    (2.8,[(164,39),(170,69),(162,98),(158,123)]),
+    # Town ring and the yard behind the clock hall.
+    (3.2,[(139,104),(149,99),(162,98),(174,103),(191,111),(201,113)]),
+    (2.9,[(174,103),(184,116),(180,125),(166,133),(149,133)]),
+    # North ridge, the orchard road, and the two riverfront approaches.
+    (3.4,[(182,229),(205,233),(232,222),(250,193),(270,174),(278,156)]),
+    (2.6,[(204,183),(215,207),(205,233),(201,265)]),
+    (2.6,[(105,116),(94,116),(91,128),(88,149),(98,171)]),
+    (2.4,[(42,163),(35,181),(20,184),(14,163),(16,141),(29,137),(40,138)]),
+    # Freight bypass around the eastern base, not through its build apron.
+    (3.6,[(266,90),(277,110),(271,132),(254,145),(246,145)]),
+    (2.8,[(277,110),(295,123),(310,143),(307,168),(288,194)]),
+    (2.6,[(242,33),(263,42),(266,65),(266,90)]),
+    # Upper Alder: a pair of new crossings with a connecting bank road.
+    (4.4,[(-35,261),(20,265),(53,270),(68,270),(95,270),(127,270),
+          (159,277),(201,286),(243,275),(294,253),(354,228)]),
+    (3.9,[(-40,355),(32,348),(57,348),(92,348),(132,351),
+          (166,341),(194,330),(246,320),(308,328),(359,348),(405,348),(512,364)]),
+    (3.1,[(51,310),(42,331),(32,348),(22,408)]),
+    (3.1,[(133,332),(132,351),(137,412)]),
+    (3.4,[(201,265),(201,286),(194,330),(169,402)]),
+    (2.9,[(20,265),(32,291),(42,331)]),
+    (2.8,[(127,270),(108,290),(101,314),(92,348)]),
+    (2.6,[(159,277),(164,309),(166,341)]),
+    # The freight road runs all the way from the old eastern farms to the
+    # new works, with a northbound branch through the high grain belt.
+    (5.1,[(360,140),(379,163),(368,194),(354,228),(346,277),(359,348),(383,411)]),
+    (4.2,[(356,75),(394,87),(432,81),(520,46)]),
+    (3.8,[(320,204),(329,176),(333,141),(330,102),(356,75),(368,34),(359,-35)]),
+    (3.6,[(379,163),(421,152),(442,114),(432,81),(420,33),(429,-45)]),
+    (4.5,[(354,228),(390,252),(419,283),(456,290),(512,295)]),
+    (3.7,[(421,152),(415,188),(430,229),(456,290),(447,351),(466,410)]),
+    (3.1,[(294,253),(301,290),(308,328),(285,403)]),
+    (2.8,[(243,275),(246,320),(240,410)]),
+    (3.1,[(232,222),(253,249),(294,253)]),
+    (2.8,[(242,33),(290,20),(328,38),(368,34),(420,33)]),
+    (2.8,[(368,194),(415,188),(503,192)]),
+    (2.5,[(390,252),(408,220),(430,229)]),
+    (2.8,[(346,277),(375,290),(405,348)]),
+    (2.6,[(379,163),(405,129),(394,87)]),
+    (2.5,[(288,194),(281,220),(294,253)]),
 ]
 
 # Centre, dimensions, bearing, crop. The old orchard, fallow strips and
 # harvested fields have different furrow spacing as well as different colour.
 FIELDS = [
-    (11,115,39,29,-8,1),(12,75,30,26,-10,3),(40,71,26,30,7,0),
-    (52,140,19,26,6,1),(24,151,27,37,-6,0),(29,170,25,13,-8,2),
+    (9,111,14,25,-8,1),(12,75,30,26,-10,3),(44,62,19,26,7,0),
+    (49,151,10,19,6,1),(27,149,18,24,-6,0),(25,170,14,13,-8,2),
     (97,89,25,19,11,3),(123,81,19,38,7,1),(118,139,13,34,1,0),
-    (153,60,25,51,-6,2),(184,82,34,43,19,0),(184,150,32,32,3,1),
-    (160,149,16,29,6,3),(116,210,14,29,-5,2),(150,222,21,34,8,1),
-    (222,125,15,39,12,2),(263,114,15,36,13,1),(302,108,40,41,9,3),
-    (263,212,32,44,-6,0),(209,195,32,12,-9,2),(130,28,68,15,1,0),
-    (200,23,36,47,5,3),(99,17,37,29,10,2),(109,65,27,15,6,0),
-    (301,178,29,43,9,1),(185,189,31,18,3,3),(18,221,41,42,6,1)
+    (154,66,17,34,-6,2),(185,78,24,30,14,0),(184,151,28,25,3,1),
+    (159,151,15,23,3,3),(116,223,14,21,-5,2),(150,222,21,34,8,1),
+    (224,126,14,34,12,2),(262,113,14,29,13,1),(302,101,29,22,9,3),
+    (271,211,24,34,-6,0),(231,187,17,24,-9,2),(137,25,48,18,1,0),
+    (200,23,36,41,5,3),(99,17,37,29,10,2),(109,65,27,15,6,0),
+    (296,174,14,19,9,1),(185,189,31,15,3,3),(18,221,41,42,6,1),
+    (96,145,10,25,-4,2),(117,166,11,19,-6,0),(205,84,11,22,14,1),
+    (254,57,13,23,7,0),(245,232,13,33,-5,1),(188,211,19,18,11,0),
+    (147,86,10,21,-5,1),(173,27,13,19,-8,2),(313,65,14,27,8,0),
+    (18,300,22,41,12,0),(20,328,23,11,8,2),(49,369,28,21,-4,1),
+    (115,308,19,40,-8,2),(146,315,19,34,-3,0),(180,297,16,27,6,3),
+    (218,304,29,18,5,1),(217,356,33,45,-6,2),(269,365,30,37,12,0),
+    (268,296,26,34,-6,1),(270,268,22,12,3,0),(322,280,26,43,7,2),
+    (326,311,23,20,7,1),(320,360,23,36,-8,0),(384,362,24,19,-5,3),
+    (372,315,15,32,14,2),(415,322,24,42,18,1),(464,319,17,30,-9,0),
+    (462,239,24,48,9,2),(438,207,19,17,4,1),(399,205,18,20,-8,0),
+    (350,174,22,28,-4,1),(394,175,18,19,8,2),(462,141,29,42,-9,3),
+    (382,115,24,32,7,0),(349,105,21,12,-4,1),(418,109,15,31,-9,0),
+    (456,51,19,33,12,1),(396,59,29,31,4,2),(342,56,17,23,-11,0),
+    (315,17,20,20,-8,1),(389,16,35,19,2,0),(386,262,19,19,-8,1)
 ]
+
+# Species, proxy colour, straw fraction. Keep near meshes and the aerial
+# terrain in agreement when switching from a close lens to the field chart.
+PLANTING = {
+    (44,62):"Maize", (49,151):"Sunflower", (25,170):"Lavender",
+    (123,81):"Flax", (118,139):"Lavender", (154,66):"Maize",
+    (185,78):"Sunflower", (116,223):"Flax", (150,222):"Lavender",
+    (224,126):"Maize", (262,113):"Sunflower", (231,187):"Lavender",
+    (99,17):"Flax", (109,65):"Sunflower", (296,174):"Maize",
+    (96,145):"Flax",(205,84):"Sunflower",(245,232):"Lavender",
+    (173,27):"Maize",(147,86):"Flax",
+    (18,300):"Flax",(49,369):"Maize",(115,308):"Lavender",(146,315):"Flax",
+    (217,356):"Lavender",(269,365):"Sunflower",(268,296):"Maize",
+    (322,280):"Maize",(320,360):"Sunflower",(372,315):"Flax",
+    (464,319):"Lavender",(462,239):"Sunflower",(399,205):"Flax",
+    (350,174):"Sunflower",(382,115):"Maize",(418,109):"Sunflower",
+    (396,59):"Maize",(342,56):"Flax",(389,16):"Lavender"
+}
+CROP_TINT = {"Maize":("859345",.25),"Sunflower":("a99a44",.44),
+             "Lavender":("837089",.23),"Flax":("73878a",.31)}
+CROWNS = {"Spruce":("42675d",12.5,2.27),"Copper":("a9673f",11.8,2.56),
+          "Willow":("829a53",8.9,2.92),"Blossom":("b0a178",8.1,2.52)}
+
 
 def river(z):
     middle = 66+10*np.sin((z-94)/21)+4.1*np.sin((z-107)/9)+.054*(z-100)
@@ -64,18 +159,44 @@ def river(z):
     return middle,radius
 
 
-def relief(rng):
+def deposits(x,z,center,shore):
+    """Inside bends collect silt. Leave the waterline and bridge beds fixed."""
+    curve=river(z+4)[0]+river(z-4)[0]-2*center
+    inside=np.clip((x-center)*curve*.24,0,1)
+    clear=np.minimum.reduce([np.clip((abs(z-b)-5)/5,0,1) for b in BRIDGES])
+    return inside*clear*np.exp(-((shore+.65)/2.25)**2)
+
+
+def relief(rng,props):
     z,x = np.mgrid[:H+1,:W+1]
     center,width = river(z)
     shore = abs(x-center)-width
-    hills = noise(rng,W+1,H+1,6)*4.25 + noise(rng,W+1,H+1,17)*.74
+    hills = noise(rng,W+1,H+1,9)*4.25 + noise(rng,W+1,H+1,25)*.74
+    for a,b,high in [(45,308,5),(198,367,7),(282,308,6),(360,257,4),
+                     (405,325,7),(460,96,6),(328,22,5),(378,206,4)]:
+        hills+=high*np.exp(-((x-a)**2/485+(z-b)**2/928))
     hills += 8*np.exp(-((x-184)**2+(z-231)**2)/764)
     hills += 6*np.exp(-((x-296)**2+(z-48)**2)/727)
-    for cx,cz in [HOME,(280,152),*SITES]:
+    # A broken escarpment north of the orchard road and low spurs separating
+    # the southern farms. Leave the main river floodplain flat.
+    hills += 4.3*np.exp(-((x-191+.46*(z-219))**2/295+(z-219)**2/1190))
+    hills += 3.8*np.exp(-((x-280)**2/546+(z-224)**2/355))
+    hills += 3*np.exp(-((x-178)**2/245+(z-19)**2/615))
+    for cx,cz in [HOME,(W-HOME[0],H-HOME[1]),*SITES]:
         hills *= np.clip((np.hypot(x-cx,z-cz)-18)/24,0,1)
     hills *= np.clip((shore-5)/20,0,1)
     y = 1.18+hills
     y = np.where(shore<4, np.interp(shore,[-4,-1.5,0,1.1,4],[-1.93,-.81,0,.45,1.18]),y)
+    # Cut level building pads into the slopes; ease back to the natural grade
+    # beyond the walls. Never pull the riverbank or a bridge approach uphill.
+    for p in props:
+        if p["radius"]<2: continue
+        a,b=round(p["x"]),round(p["z"])
+        distance=np.hypot(x-a,z-b)-p["radius"]
+        t=np.clip(1-distance/5,0,1)*np.clip((shore-4)/4,0,1)
+        y+=(y[b,a]-y)*t*t*(3-2*t)
+    # Taper off before the last few centimetres so quantization cannot expose land.
+    y *= 1-.55*deposits(x,z,center,shore)*np.clip((-y-.04)*6,0,1)
     return y.astype("f")
 
 
@@ -93,11 +214,11 @@ def path(nodes):
 
 
 def roadmask(n, verge=False):
-    unit=n/384
+    unit=n/SPAN
     road=Image.new("L",(n,n))
     rut=Image.new("L",(n,n))
     def xy(v):
-        return [tuple(p) for p in (v*np.array([1,-1])+np.array([32,320]))*unit]
+        return [tuple(p) for p in (v*np.array([1,-1])+np.array([32,NORTH]))*unit]
     for width,route in ROADS:
         p=path(route)
         tangent=np.gradient(p,axis=0)
@@ -118,6 +239,33 @@ def roadmask(n, verge=False):
     return road,rut
 
 
+def check_districts(props):
+    """Catch broken junctions, wet lanes and overlapping sites before export."""
+    from scipy.spatial import cKDTree
+    roads=[(width/2,cKDTree(path(route))) for width,route in ROADS]
+    for i,(_,nodes) in enumerate(ROADS):
+        for x,z in (nodes[0],nodes[-1]):
+            if 0<x<W and 0<z<H and not any(j!=i and road.query((x,z))[0]<=r
+                    for j,(r,road) in enumerate(roads)):
+                raise ValueError(f"Unconnected lane at {x},{z}")
+        radius,road=roads[i]
+        x,z=road.data.T
+        mid,width=river(z)
+        wet=(abs(x-mid)<width+radius) & (x>=0) & (x<W) & (z>=0) & (z<H)
+        for crossing in BRIDGES:
+            wet &= abs(z-crossing)>3
+        if wet.any():
+            raise ValueError(f"Lane {i} enters the river at {road.data[wet][0]}")
+    lots=[p for p in props if p["radius"]>1.5]
+    for i,p in enumerate(lots):
+        x,z,r=p["x"],p["z"],p["radius"]
+        if any(road.query((x,z))[0]<r+w for w,road in roads):
+            raise ValueError(f"Road through {p}")
+        for q in lots[:i]:
+            if hypot(q["x"]-x,q["z"]-z)<q["radius"]+r:
+                raise ValueError(f"Overlapping lots: {q}, {p}")
+
+
 def place_objects():
     rnd=Random(357)
     out=[]
@@ -127,68 +275,148 @@ def place_objects():
                         yaw=rnd.randrange(360) if yaw is None else yaw,radius=block))
         if block>=0 and name!="Tuft":
             keep.append((x,z,max(1.95,block+.5)))
-    for x,z in [HOME,(280,152),*SITES]:
+    for x,z in [HOME,(W-HOME[0],H-HOME[1]),*SITES]:
         keep.append((x,z,10))
     for cross in BRIDGES:
         x,_=river(cross)
         put("Bridge",float(x),cross,1,0,-1)
     for name,x,z,angle,r in [
         ("Farm",18,102,-6,3.6),("Barn",24,112,0,4.1),("Cistern",23,86,0,2.15),
-        ("Farm",37,130,-4,3.6),("Barn",45,130,-6,4),("Mill",103,94,8,4),
-        ("Hangar",99,125,3,5),("Farm",112,119,8,3.7),("Farm",119,116,-6,3.7),
-        ("Cistern",96,135,8,2.3),("Barn",92,102,0,4),("Ruin",98,150,-18,3.1),
-        ("Farm",117,198,0,3.7),("Barn",109,200,2,4.1),("Stores",97,180,0,1.7),
-        ("Mill",155,115,17,4),("Ruin",163,112,-8,3.2),("Barn",175,117,-8,4.25),
-        ("Farm",180,133,-8,3.66),("Ruin",195,119,25,3.1),
-        ("Hangar",219,91,-10,5.6),("Cistern",227,96,10,2.3),("Mill",221,64,5,3.6),
-        ("Farm",247,73,0,3.6),("Barn",257,81,4,4.3),("Farm",232,64,-8,3.8),
-        ("Hangar",262,166,5,5.9),("Cistern",275,142,15,2.4),("Ruin",286,161,5,3.1),
+        ("Farm",33,131,-82,3.6),("Barn",50,130,-6,4),("Mill",103,94,8,4),
+        ("Hangar",99,125,3,5),("Farm",111,114,8,3.7),("Farm",119,116,-6,3.7),
+        ("Cistern",96,135,8,2.3),("Barn",94,91,177,4),("Ruin",100,148,-18,3.1),
+        ("Farm",118,198,0,3.7),("Barn",115,207,88,4.1),("Stores",96,180,0,1.7),
+        ("Mill",140,124,17,4),("Ruin",166,111,-8,3.2),("Barn",173,116,-8,4.25),
+        ("Farm",180,133,-8,3.66),("Ruin",199,124,25,3.1),
+        ("Hangar",219,90,-10,5.6),("Cistern",230,101,10,2.3),("Mill",221,64,5,3.6),
+        ("Farm",247,73,0,3.6),("Barn",257,81,4,4.3),("Farm",230,67,-8,3.8),
+        ("Hangar",262,168,5,5.9),("Cistern",275,142,15,2.4),("Ruin",287,162,5,3.1),
         ("Barn",96,33,15,4.1),("Farm",86,50,11,3.6),("Ruin",139,50,13,3),
-        ("Mill",150,199,-7,4),("Farm",160,194,2,3.7),("Stores",179,168,2,2),
+        ("Mill",148,203,-7,4),("Farm",160,193,2,3.7),("Stores",179,168,2,2),
+        # The clock square, with shops facing the southern ring.
+        ("Farm",150,92,180,3.7),("Farm",172,94,158,3.7),
+        ("Farm",181,97,151,3.7),("Barn",194,104,159,4.1),
+        # Low road cooperative and its yard.
+        ("Mill",145,32,176,4),("Barn",158,46,-6,4.1),
+        ("Farm",183,45,139,3.7),("Cistern",193,49,8,2.2),
+        # Ridge village above the north fields.
+        ("Farm",201,225,172,3.7),("Farm",216,238,-14,3.7),
+        ("Barn",223,217,-115,4.1),("Mill",227,204,86,4),
+        ("Farm",256,204,75,3.7),("Farm",265,188,42,3.7),
+        # Freight court, with the wide hangar facing the bypass.
+        ("Hangar",292,133,-145,5.8),("Mill",286,104,103,4),
+        ("Stores",302,124,13,1.8),("Cistern",279,131,16,2.3),
+        # West bank and the wharf lane.
+        ("Farm",23,144,-21,3.7),("Barn",22,175,8,4.1),
+        ("Farm",95,154,80,3.7),("Stores",84,145,-91,1.8),
+        # Upper crossing, ferry village and the high pass.
+        ("Farm",109,262,-179,3.7),("Farm",120,262,178,3.7),("Barn",108,278,-130,4.2),
+        ("Mill",139,280,93,4),("Farm",33,275,116,3.7),("Barn",23,257,171,4.2),
+        ("Farm",105,358,-7,3.7),("Barn",118,342,175,4.2),("Mill",183,323,-159,4),
+        ("Stores",186,339,-106,1.7),("Farm",218,293,68,3.7),("Barn",228,289,18,4.2),
+        # Northern granaries and the inland freight junction.
+        ("Farm",300,318,-81,3.7),("Farm",315,319,98,3.7),("Barn",299,336,-94,4.2),
+        ("Mill",320,341,-25,4),("Hangar",337,224,-41,5.9),("Cistern",350,217,138,2.3),
+        ("Mill",367,226,152,4),("Stores",345,238,21,1.7),("Farm",387,239,-107,3.7),
+        ("Barn",407,235,64,4.2),("Farm",447,308,-100,3.7),("Hangar",419,302,-20,5.9),
+        ("Ruin",414,269,133,3.1),("Farm",395,337,-72,3.7),("Mill",417,356,-2,4),
+        # Eastern farmsteads and sawmill road.
+        ("Farm",380,148,129,3.7),("Barn",399,153,48,4.2),("Cistern",388,175,75,2.3),
+        ("Farm",348,92,40,3.7),("Barn",357,87,42,4.2),("Mill",382,77,164,4),
+        ("Farm",402,40,-2,3.7),("Farm",308,36,-30,3.7),("Barn",320,43,-21,4.2),
+        ("Ruin",451,161,178,3.1),
     ]: put(name,x,z,1,angle,r)
-    for x,z,angle,count in [(10,98,0,5),(19,121,0,4),(31,119,-4,5),(34,85,0,6),
+    for style,x,z,yaw,r in [
+        ("Windmill",37,70,-19,2.5), ("Windmill",96,186,24,2.5),
+        ("Windmill",234,151,-31,2.5), ("Granary",115,98,177,3),
+        ("Granary",287,179,102,3), ("Glasshouse",141,62,17,3.4),
+        ("Glasshouse",296,158,-35,3.4), ("ClockHall",148,106,-22,3.5),
+        ("Market",49,138,-96,2.46), ("Market",115,142,78,2.46),
+        ("Market",248,163,-5,2.46), ("Market",193,127,32,2.46),
+        ("Market",155,104,8,2.46),("Market",165,104,4,2.46),
+        ("Market",214,224,-67,2.46),("Granary",153,31,174,3),
+        ("Glasshouse",208,241,8,3.4),("Granary",284,126,35,3),
+        ("Market",123,281,42,2.46),("ClockHall",118,287,50,3.5),
+        ("Windmill",46,278,-6,2.5),("Glasshouse",126,337,-93,3.4),
+        ("Windmill",252,340,29,2.5),("Market",313,345,81,2.46),
+        ("Granary",312,311,102,3),("Glasshouse",347,132,176,3.4),
+        ("Windmill",434,54,-22,2.5),("Granary",450,82,19,3),("Windmill",285,248,-61,2.5)]:
+        put("Landmark",x,z,1,yaw,r)
+        if style!="Windmill": out[-1]["variety"]=style
+    fields,_ = roadmask(2*SPAN)
+    verges=fields.filter(ImageFilter.MaxFilter(7))
+    def on_lane(x,z):
+        return verges.getpixel((int((x+32)*2),int((NORTH-z)*2)))
+    for run,(x,z,angle,count) in enumerate([(10,98,0,5),(19,121,0,4),(31,119,-4,5),(34,85,0,6),
                             (44,124,0,5),(56,128,89,4),(75,97,8,5),(100,158,90,3),
                             (92,202,-11,5),(143,102,27,8),(160,141,0,8),(120,163,9,5),
-                            (207,96,-8,6),(95,66,11,6),(232,59,0,4),(270,107,78,6)]:
+                            (207,96,-8,6),(95,66,11,6),(232,59,0,4),(270,107,78,6)]):
         for i in range(count):
             if i==2: continue
             dx,dz=cos(radians(angle))*i*3.55,-sin(radians(angle))*i*3.55
-            if abs(x+dx-river(z+dz)[0])>river(z+dz)[1]+1:
+            if abs(x+dx-river(z+dz)[0])>river(z+dz)[1]+1 and not on_lane(x+dx,z+dz):
                 put("SplitRail",x+dx,z+dz,1,angle,1.15)
+                if run%3!=1:
+                    out[-1]["variety"]="Paling" if run%3==0 else "Paddock"
     # The feeder line follows a road; poles are ordered for the wire renderer.
     for x,z in [(6,89),(20,89),(34,89),(48,90),(60,99),(84,101),(96,101),(110,101),
                 (122,102),(136,108),(150,114),(164,118),(178,119),(194,115)]:
         put("Utility",x,z,1,-82,.2)
 
-    fields,_ = roadmask(768)
-    mid,rad=river(np.arange(-32,300))
+    mid,rad=river(np.arange(-32,H+44))
+    yards,_=farmyards(out,2*SPAN)
+    plots=Image.new("L",fields.size)
+    for cx,cz,w,h,yaw,_ in FIELDS:
+        c,s=cos(radians(yaw)),sin(radians(yaw))
+        ImageDraw.Draw(plots).polygon([((cx+c*u-s*v+32)*2,(NORTH-cz-s*u-c*v)*2)
+            for u,v in [(-w/2,-h/2),(w/2,-h/2),(w/2,h/2),(-w/2,h/2)]],255)
+    reserved=Image.fromarray(np.maximum.reduce([np.asarray(m) for m in (verges,yards,plots)]))
     def valid(x,z,r):
-        if not (-22<x<342 and -22<z<278): return False
+        if not (-22<x<W+22 and -22<z<H+22): return False
         if abs(mid[int(z)+32]-x)<rad[int(z)+32]+1.3: return False
-        if 0<x<64 and 89<z<116: return False
+        if (0<x<64 and 89<z<116) or (W-64<x<W and H-116<z<H-89): return False
         if 36<x<60 and 110<z<124: return False
-        if fields.getpixel((int((x+32)*2),int((320-z)*2))): return False
+        if reserved.getpixel((int((x+32)*2),int((NORTH-z)*2))): return False
         return not any(abs(x-a)<gap+r and abs(z-b)<gap+r and hypot(x-a,z-b)<gap+r for a,b,gap in keep)
 
     # A few deliberate cultivated windbreaks and two working orchards.
-    for x0,z0,nx,nz in [(10,129,5,3),(109,158,4,4),(125,202,5,3),(197,174,4,3)]:
+    for x0,z0,nx,nz in [(10,129,5,3),(109,158,4,4),(125,202,5,3),(197,174,4,3),
+                        (261,71,5,3),(219,240,4,3),(40,211,3,5),(173,133,6,2)]:
         for i in range(nx):
             for j in range(nz):
                 x=x0+5.6*i+rnd.uniform(-.45,.45)
                 z=z0+5.1*j+rnd.uniform(-.45,.45)
                 if valid(x,z,1.3): put("Aspen0",x,z,rnd.uniform(.54,.72))
+    # Double rows on the long approaches; interrupt at yards and junctions.
+    for a,b in [((138,71),(139,92)),((243,172),(236,211)),((115,191),(140,178)),
+                ((169,58),(164,87)),((39,142),(43,171)),((265,96),(274,113))]:
+        direction=np.subtract(b,a)
+        length=np.linalg.norm(direction)
+        direction=direction/length
+        for step in np.arange(0,length,5.7):
+            for side in (-1,1):
+                x,z=a+direction*step+side*direction[::-1]*(5.3,-5.3)
+                if valid(x,z,.9):
+                    put("Aspen1",float(x),float(z),rnd.uniform(.61,.83))
     for cx,cz,size in [(9,37,22),(4,74,11),(19,83,6),(29,129,6),(5,164,14),(36,223,13),
                        (65,160,12),(57,155,9),(83,127,9),(100,210,14),(65,249,16),(92,16,14),
                        (111,62,10),(131,128,13),(154,161,10),(150,18,17),(160,235,19),
                        (196,53,14),(211,128,12),(203,217,18),(257,53,14),(260,174,15),
                        (293,64,16),(294,211,19),(300,24,13),(278,119,7),(198,14,8),
-                       (78,65,9),(37,80,5),(69,78,5),(111,151,5),(173,140,5),(99,86,4)]:
+                       (78,65,9),(37,80,5),(69,78,5),(111,151,5),(173,140,5),(99,86,4),
+                       (14,253,15),(46,302,19),(50,336,12),(10,371,14),(86,373,18),
+                       (101,312,10),(143,286,13),(159,367,24),(179,312,16),(213,265,16),
+                       (228,334,12),(269,313,15),(285,282,17),(315,240,17),(337,379,19),
+                       (351,302,22),(388,335,15),(396,288,18),(441,365,24),(471,301,12),
+                       (407,243,13),(340,203,12),(384,207,16),(451,184,22),(461,103,18),
+                       (361,119,14),(330,80,10),(350,20,17),(412,36,11),(459,24,16),
+                       (376,62,9),(332,152,12),(298,278,9),(457,258,9),(246,373,13)]:
         for _ in range(int(size*5.6)):
             x,z=rnd.gauss(cx,size*.7),rnd.gauss(cz,size*.72)
             if not valid(x,z,.39): continue
             put(rnd.choice(["Aspen0","Fir0","Fir1","Fir2","Aspen1","Stone"]),x,z,rnd.uniform(.52,1.12))
-    for _ in range(620):
-        x,z=rnd.randrange(318),rnd.randrange(254)
+    for _ in range(round(620*H/256)):
+        x,z=rnd.randrange(W-2),rnd.randrange(H-2)
         edge=rad[z+32]*rnd.choice([-1,1])
         if min(abs(z-b) for b in BRIDGES)<4: continue
         x=mid[z+32]+edge*rnd.uniform(1.12,1.64)
@@ -199,15 +427,165 @@ def place_objects():
     for x,z in [(29,109),(31,116),(38,120),(46,126),(54,136),(59,122),(24,103),
                 (19,97),(22,81),(42,81),(57,85),(83,112),(90,118),(88,92),(90,98)]:
         put(rnd.choice(["Fir0","Aspen0","Aspen1"]),x,z,rnd.uniform(.65,1.04))
-    for _ in range(3300):
-        x,z = rnd.uniform(-6,326),rnd.uniform(-6,262)
-        if fields.getpixel((int((x+32)*2),int((320-z)*2))): continue
+    put("Aspen0",152,102,.51,35)
+    put("Aspen1",171,107,.74,70)
+    for _ in range(round(3300*AREA_SCALE)):
+        x,z = rnd.uniform(-6,W+6),rnd.uniform(-6,H+6)
+        if fields.getpixel((int((x+32)*2),int((NORTH-z)*2))): continue
         if abs(x-mid[int(z)+32])<rad[int(z)+32]: continue
         put("Brush" if rnd.random()<.088 else "Tuft",x,z,rnd.uniform(.38,1.16),block=-1)
     for _ in range(98):
         x,z=rnd.uniform(16,73),rnd.uniform(79,134)
         if (hypot(x-40,z-104)>9 and not (91<z<99) and x<mid[int(z)+32]-rad[int(z)+32]):
             put("Tuft",x,z,rnd.uniform(.55,1.04),block=-1)
+    # Windblown patches rather than isolated single plants. Append after the
+    # authored layout so the deterministic obstacle and road positions stay put.
+    for prop in list(out):
+        if prop["model"] not in ("Tuft","Stone","SplitRail"): continue
+        for _ in range(rnd.randrange(2,6)):
+            x=prop["x"]+rnd.gauss(0,.79)
+            z=prop["z"]+rnd.gauss(0,.42)
+            if not (1<x<W-1 and 1<z<H-1): continue
+            if abs(x-mid[int(z)+32])<rad[int(z)+32]+.25: continue
+            if fields.getpixel((int((x+32)*2),int((NORTH-z)*2))): continue
+            put("Tuft",x,z,rnd.uniform(.33,.92),block=-1)
+    # Broken stands of rushes follow the waterline, leaving bridge approaches clear.
+    for side in (-1,1):
+        for _ in range(round(44*H/256)):
+            center=rnd.uniform(3,H-3)
+            for _ in range(rnd.randrange(6,18)):
+                z=center+rnd.uniform(-2.2,2.2)
+                if min(abs(z-b) for b in BRIDGES)<5: continue
+                i=int(z)+32
+                bank=mid[i]+side*rad[i]
+                bank+=(mid[i+1]+side*rad[i+1]-bank)*(z-int(z))
+                put("Tuft",bank+side*rnd.uniform(-.31,.68),z,rnd.uniform(.78,1.34),block=-1)
+                if (int(z*.6)+side)%4:
+                    out[-1]["variety"]="Bulrush"
+    # Grass survives under the fence rails and around posts where a mower
+    # cannot reach. Respect authored gaps, roads and doors.
+    for rail in [p for p in out if p["model"]=="SplitRail"]:
+        angle=radians(rail["yaw"])
+        for _ in range(rnd.randrange(9,18)):
+            u=rnd.uniform(-1.78,1.78)
+            v=rnd.gauss(0,.21)
+            x=rail["x"]+u*cos(angle)+v*sin(angle)
+            z=rail["z"]-u*sin(angle)+v*cos(angle)
+            if fields.getpixel((int((x+32)*2),int((NORTH-z)*2))): continue
+            if any(hypot(x-a,z-b)<gap+.5 for a,b,gap in keep if gap>3): continue
+            put("Tuft",x,z,rnd.uniform(.58,1.26),block=-1)
+    # The floodplain, orchards and dry ridges have different plant communities.
+    # Repaint existing stems, without changing the collision or clearing map.
+    for p in out:
+        x,z=p["x"],p["z"]
+        if not (0<x<W and 0<z<H): continue
+        bank=abs(x-mid[int(z)+32])-rad[int(z)+32]
+        patch=sin(.14*x+.26*z)+cos(.23*x-.13*z)
+        if p["model"]=="Aspen0":
+            if bank<7.7:
+                p["variety"]="Willow"
+            elif p["size"]<.73 or patch>1.18:
+                p["variety"]="Blossom"
+        elif p["model"]=="Aspen1" and patch<-.17:
+            p["variety"]="Copper"
+        elif p["model"]=="Fir0" and patch<.38:
+            p["variety"]="Spruce"
+        elif p["model"]=="Stone":
+            if bank<8 or patch<-.83:
+                p["variety"]="Scree"
+            elif patch>.37:
+                p["variety"]="Ledge"
+        elif p["model"]=="Brush" and patch>.22:
+            p["variety"]="Briar"
+        elif p["model"]=="Tuft":
+            if bank<1.3 and patch<-.45:
+                p["variety"]="Iris"
+            elif 1.3<bank<6 and patch>.62:
+                p["variety"]="Fern"
+            elif bank>6 and patch>1.47:
+                p["variety"]="Goldenrod"
+            elif bank>6 and patch< -1.52:
+                p["variety"]="Thistle"
+
+    # Place flowers in colonies rather than scattering primary colours evenly.
+    blooms=Random(713)
+    for p in out:
+        if p["model"]!="Tuft" or "variety" in p: continue
+        x,z=p["x"],p["z"]
+        if abs(x-mid[int(z)+32])<rad[int(z)+32]+1: continue
+        bloom=sin(x*.72+z*.19)+cos(z*.64-x*.23)
+        if abs(bloom)>1.15 and blooms.random()<.62:
+            p["variety"]="Poppy" if bloom<0 else "Daisy"
+
+    out[:]=[p for p in out if p["model"] not in ("Tuft","Brush") or not
+            yards.getpixel((int((p["x"]+32)*2),int((NORTH-p["z"])*2)))]
+
+    # Grain is planted in the same local coordinates as the baked furrows.
+    # The outer strips are already harvested. Leave farm drives, tramlines,
+    # settlement footprints, tree trunks and roads unobstructed.
+    blocked=Image.fromarray(np.maximum(np.asarray(fields),np.asarray(yards)))
+    draw=ImageDraw.Draw(blocked)
+    for x,z,gap in keep:
+        a,b=(x+32)*2,(NORTH-z)*2
+        r=gap*2
+        draw.ellipse((a-r,b-r,a+r,b+r),255)
+    blocked=blocked.filter(ImageFilter.MaxFilter(3))
+    for index,(cx,cz,w,h,yaw,k) in enumerate(FIELDS):
+        if k==3: continue
+        crop=PLANTING.get((cx,cz),"Grain")
+        c,s=cos(radians(yaw)),sin(radians(yaw))
+        # Later fields repaint earlier ones in surface(). Respect those same
+        # rotated boundaries so adjacent crops never grow through one another.
+        overlaps=[(a,b,r/2+.55,d/2+.55,cos(radians(turn)),sin(radians(turn)))
+                  for a,b,r,d,turn,_ in FIELDS[index+1:]
+                  if hypot(cx-a,cz-b)<(hypot(w,h)+hypot(r,d))/2+1]
+        for u in np.arange(-w*.5+2,w*.5-1,3/3.25):
+            if abs(abs((u+3.6)%7.2-3.6)-.91)<.4: continue
+            # Stagger adjacent runs so repeated clumps don't form a checkerboard.
+            for v in np.arange(-h*.5+3+rnd.random()*.83,h*.5-2.8,1.07):
+                x,z=cx+c*u-s*v,cz+s*u+c*v
+                if not (1<x<W-1 and 1<z<H-1): continue
+                if abs(x-mid[int(z)+32])<rad[int(z)+32]+1.5: continue
+                if blocked.getpixel((int((x+32)*2),int((NORTH-z)*2))): continue
+                if any(abs((x-a)*co+(z-b)*si)<hw and abs((z-b)*co-(x-a)*si)<hd
+                       for a,b,hw,hd,co,si in overlaps): continue
+                if k==1 and u>w*.21: continue
+                vigour=.96+.08*sin(x*.74+z*.35)+.065*cos(z*1.28-x*.43)
+                bearing=-yaw+rnd.choice((0,180))+rnd.uniform(-6,6)
+                put("Tuft",x,z,round(vigour+rnd.uniform(-.07,.07),3),round(bearing,2),block=-1)
+                out[-1]["variety"]=crop
+    # Piers start at the zero contour and point towards the channel. Keep
+    # their skiffs parallel to the bank and the middle clear for river traffic.
+    for z,side,house in [(123,1,True),(157,-1,False),(164,1,True),(243,1,False),
+                         (281,1,True),(317,-1,False),(364,1,True)]:
+        x=mid[z+32]+side*rad[z+32]
+        out[:]=[p for p in out if not (p["model"]=="Tuft" and
+                abs(p["z"]-z)<2.25 and -.72<(x-p["x"])*side<4.99)]
+        put("Landing",x,z,1,-90*side,-1)
+        if house: out[-1]["variety"]="NetLoft" if z==123 else "Boathouse"
+        put("Landing",x-side*4.17,z,.91,180 if side<0 else 0,-1)
+        out[-1]["variety"]="Skiff"
+
+    # Road furniture follows spline tangents. Keep crossroads, driveways,
+    # bridge decks and existing solid scenery clear.
+    for width,route in ROADS:
+        if width<3.1: continue
+        points=path(route)
+        for j in range(16,len(points)-5,64):
+            dx,dz=points[j+4]-points[j-4]
+            length=hypot(dx,dz)
+            if length<.1: continue
+            side=(-1)**(j//64)
+            x,z=points[j]+np.array([dz,-dx])*side*(width*.5+.48)/length
+            if not (2<x<W-2 and 2<z<H-2): continue
+            if abs(x-mid[int(z)+32])<rad[int(z)+32]+5: continue
+            pixel=(int((x+32)*2),int((NORTH-z)*2))
+            if fields.getpixel(pixel) or yards.getpixel(pixel): continue
+            if any(hypot(x-a,z-b)<gap+.25 for a,b,gap in keep): continue
+            sign=j//64%5==2
+            bearing=np.degrees(np.arctan2(dx,dz))+(90 if sign else 0)
+            put("Waypost",x,z,1,round(float(bearing),1),-1)
+            if sign: out[-1]["variety"]="Fingerpost"
     return out
 
 
@@ -236,68 +614,124 @@ def saturate(a):
     return np.clip(a,0,1)
 
 
+def farmyards(props,n):
+    """Paint in building space, with swept approaches to nearby roads."""
+    yards=Image.new("L",(n,n))
+    tracks=Image.new("L",(n,n))
+    pad,ruts=ImageDraw.Draw(yards),ImageDraw.Draw(tracks)
+    roads=np.concatenate([path(route) for _,route in ROADS])
+    unit=n/SPAN
+    def pixels(points):
+        return list(map(tuple,((np.asarray(points)*(1,-1)+(32,NORTH))*unit).round().astype(int)))
+    for lot in COMMONS:
+        pad.polygon(pixels(lot),230)
+    for prop in props:
+        name=prop["model"]
+        if name not in ("Barn","Farm","Mill","Hangar","Cistern","Ruin","Landmark"): continue
+        center=np.array([prop["x"],prop["z"]])
+        yaw=radians(prop["yaw"])
+        front=np.array([-sin(yaw),-cos(yaw)])
+        side=np.array([cos(yaw),-sin(yaw)])
+        r=prop["radius"]
+        pad.polygon(pixels([center+r*(a*side+b*front) for a,b in
+                     [(-1,-1),(1,-1),(1.1,.91),(.48,1.55),(-.61,1.5),(-1.1,.84)]]),215)
+        if name in ("Cistern","Ruin"): continue
+        door=center+front*r
+        delta=roads-door
+        # Never cut back through the facade to reach a closer road behind it.
+        distance=np.where(delta@front>-.1,np.sum(delta**2,axis=1),np.inf)
+        index=distance.argmin()
+        if not 1<distance[index]<18**2: continue
+        t=np.linspace(0,1,36)[:,None]
+        route=door+front*min(8,distance[index]**.5)*t*(1-t)+delta[index]*t*t
+        middle,width=river(route[:,1])
+        if np.any(abs(route[:,0]-middle)<width+1.5): continue
+        pad.line(pixels(route),172,round(unit*2.75))
+        normal=np.gradient(route,axis=0)[:,::-1]*(1,-1)
+        normal/=np.maximum(.001,np.linalg.norm(normal,axis=1,keepdims=True))
+        for sign in (-1,1):
+            ruts.line(pixels(route+sign*.76*normal),210,round(unit*.32))
+    return yards,tracks
+
+
 def surface(props,rng):
     # Ground RGB stores the landscape tint; alpha selects exposed soil.
     # Cover stores straw, gravel, row intensity and the bearing (degrees + 128).
-    n=2048
+    n=2880
     def patch(cells):
         return noise(rng,n,n,cells)
     def mask(layer,blur):
         return np.asarray(layer.filter(ImageFilter.GaussianBlur(blur)),dtype="f")/255
-    unit=n/384
+    unit=n/SPAN
     x=(np.arange(n,dtype="f")[None,:]+.5)/unit-32
-    z=320-(np.arange(n,dtype="f")[:,None]+.5)/unit
+    z=NORTH-(np.arange(n,dtype="f")[:,None]+.5)/unit
     middle,width=river(z)
     shore=abs(x-middle)-width
     fine=patch(658)*.62+patch(358)*.48+patch(139)*.39
     broad=patch(12)*.78+patch(36)*.65+patch(88)*.48
     dry=saturate(.29+broad*.41+fine*.32)
-    exposure=1+broad*.057+fine*.091+patch(264)*.055+patch(1670)*.127
-    tint=rgb("627446")+(rgb("a19460")-rgb("627446"))*dry[:,:,None]
+    # Let the scans provide grain. At the map's 19 cm texel scale, vary
+    # moisture and plant density instead of adding coarse white speckles.
+    exposure=1+broad*.065+fine*.073+patch(264)*.045+patch(1670)*.048
+    tint=rgb("50643d")+(rgb("a39865")-rgb("50643d"))*dry[:,:,None]
     soil=np.zeros_like(dry)
     rows=np.zeros_like(dry)
     angle=np.full_like(dry,128)
     for cx,cz,w,h,yaw,k in FIELDS:
         # Paint in local field coordinates, restricting work to its bounding square.
         radius=hypot(w,h)/2+2
-        section=np.s_[int((320-cz-radius)*unit):int((320-cz+radius)*unit),
+        section=np.s_[int((NORTH-cz-radius)*unit):int((NORTH-cz+radius)*unit),
                       max(0,int((32+cx-radius)*unit)):int((32+cx+radius)*unit)]
         dx=x[:,section[1]]-cx
         dz=z[section[0]]-cz
         c,s=cos(radians(yaw)),sin(radians(yaw))
         u=dx*c+dz*s
         v=dz*c-dx*s
-        edge=np.minimum(w/2-abs(u),h/2-abs(v))
+        # Leave a slightly ragged unmown margin outside the headland.
+        edge=np.minimum(w/2-abs(u),h/2-abs(v))+.21*broad[section]
         cut=saturate(edge*2.1+fine[section]*.64)
         # Interrupted tramlines and rough headlands, distinct from the fine drill rows.
         lane=np.abs((u+3.6)%7.2-3.6)
-        worn=saturate(1-abs(lane-.91)*3.5+fine[section]*.3)*saturate(edge-.8)
+        turning=np.abs(h/2-abs(v)-2.25+.14*np.sin(u*.67))
+        wheel=np.minimum(abs(lane-.91),abs(turning-.91))
+        worn=saturate(1-wheel*3.5+fine[section]*.3)*saturate(edge-.8)
         # Broad passes remain visible on the aerial map after individual rows fade.
         passes=np.cos(u*(pi/3.6))*.039+np.sin(u*(pi/1.8)+.4)*.023
         exposure[section]*=1+passes*cut-.18*worn-.16*saturate(1-abs(edge+.22)*1.7)
-        color=rgb(("a39555","be9e62","7f8748","826348")[k])
+        color,straw=CROP_TINT.get(PLANTING.get((cx,cz)),
+                                  (("a39555","be9e62","7f8748","826348")[k],(.68,.95,.32,.08)[k]))
+        color=rgb(color)
+        if (cx,cz) in PLANTING:
+            # Footpaths and harvested headlands show soil beneath the flowers.
+            bare=np.maximum(worn,saturate((2.95-edge)*.57))
+            if k==1: bare=np.maximum(bare,saturate(u-w*.21))
+            color=color+(rgb("99875e")-color)*bare[:,:,None]
         tint[section]+=(color-tint[section])*cut[:,:,None]
-        dry[section]+=((.68,.95,.32,.08)[k]-dry[section])*cut
+        dry[section]+=(straw-dry[section])*cut
         soil[section]+=(float(k==3)-soil[section])*cut
         rows[section]*=1-cut
         rows[section]+=saturate(edge-.46)*(.56,.68,.46,1)[k]*(1-.8*worn)
         angle[section][edge>-.4]=128+yaw
 
     woods=Image.new("L",(n,n))
-    yards=Image.new("L",(n,n))
+    yards,access=farmyards(props,n)
     contact=Image.new("L",(n,n))
-    stamp_woods,stamp_yards,stamp_contact=map(ImageDraw.Draw,(woods,yards,contact))
+    stamp_woods,stamp_contact=map(ImageDraw.Draw,(woods,contact))
     for item in props:
         name=item["model"]
-        if name in ("Tuft","Bridge"): continue
-        a,b=(item["x"]+32)*unit,(320-item["z"])*unit
+        if name in ("Tuft","Bridge","Landing"): continue
+        a,b=(item["x"]+32)*unit,(NORTH-item["z"])*unit
+        if name=="SplitRail":
+            yaw=radians(item["yaw"])
+            dx,dz=1.72*unit*cos(yaw),1.72*unit*sin(yaw)
+            stamp_contact.line((a-dx,b-dz,a+dx,b+dz),155,3)
+            for s in (-1,1):
+                px,pz=a+s*dx,b+s*dz
+                stamp_contact.ellipse((px-2,pz-2,px+2,pz+2),255)
+            continue
         tree=name.startswith(("Fir","Aspen"))
-        r=unit*max(item["radius"],item["size"]*(1.56 if tree else .84))
+        r=unit*(.22 if name=="Waypost" else max(item["radius"],item["size"]*(1.56 if tree else .84)))
         stamp_contact.ellipse((a-r,b-r,a+r,b+r),255)
-        if name in ("Barn","Farm","Mill","Hangar","Cistern","Ruin"):
-            # Worn ground and access aprons extend past the doors.
-            r=item["radius"]*unit
-            stamp_yards.ellipse((a-1.32*r,b-r,a+1.32*r,b+1.48*r),203)
         if tree:
             stamp_woods.ellipse((a-r,b-r,a+r,b+r),255)
     litter=saturate(mask(woods,4)*(1.47+fine*.43))
@@ -306,16 +740,47 @@ def surface(props,rng):
     tint+=(rgb("68583f")-tint)*litter[:,:,None]
     road,tracks=roadmask(n,verge=True)
     lane=saturate(mask(road,1.18)*(1.23+fine*.26)-.11)
-    rut=mask(tracks,.76)
+    rut=np.maximum(mask(tracks,.65),mask(access,.72))
+    shoulder=saturate(mask(road,3.5)-lane)
+    berm=saturate(mask(tracks,1.95)-rut)
     gravel=saturate((9.55-np.hypot((x-HOME[0])*.93,z-HOME[1]))*.72+fine*.61)
-    bank=saturate(1.59-shore*.82+fine*.62)
+    silt=deposits(x,z,middle,shore)
+    bank=saturate(1.59-shore*.82+fine*.62+silt*1.75)
     wet=saturate(1.22-shore*1.42+fine*.32)
-    apron=saturate(mask(yards,4)*(1+fine*.52))
+    apron=saturate(mask(yards,2.6)*(1+fine*.52))
     earth=np.maximum(np.maximum(lane,bank),apron)
-    tint+=(rgb("ad936e")-tint)*earth[:,:,None]
-    tint+=(rgb("968d7b")-tint)*gravel[:,:,None]
-    # Keep wheel paths visible where the road crosses a gravel apron.
-    exposure*=1-rut*(.33+.11*gravel)-wet*.31-.06*bank
+    # Loose aggregate collects on lane edges and above the wet bank. The
+    # compacted wheel paths are finer, with darker pockets of damp earth.
+    loose=saturate(.65+fine*.49+broad*.25)
+    gravel=np.maximum(gravel,saturate(shoulder*1.42+berm+bank*(1-wet)*.84+apron*.49)*loose)
+    tint+=(rgb("a58b69")-tint)*earth[:,:,None]
+    tint+=(rgb("938978")-tint)*gravel[:,:,None]
+    tint+=(rgb("c2aa7c")-tint)*silt[:,:,None]
+    damp=saturate(wet+rut*saturate(.32-fine*.5-broad*.32))
+    tint+=(rgb("695441")-tint)*damp[:,:,None]*.68
+    # Patches of newly rolled stone and washed-out depressions in wheel tracks.
+    patchwork=saturate((broad*.58+fine*.19-.14)*3)*lane
+    hollows=saturate((-broad*.6+fine*.42-.29)*5)*rut
+    gravel=np.maximum(gravel,patchwork*.77)
+    tint+=(rgb("918472")-tint)*patchwork[:,:,None]*.74
+    tint+=(rgb("615d51")-tint)*hollows[:,:,None]
+    # Staggered stone courses distinguish the civic square from the compacted
+    # earth of the farm courts. The surrounding roads wear through the paving.
+    square=Image.new("L",(n,n))
+    ImageDraw.Draw(square).polygon([((a+32)*unit,(NORTH-b)*unit) for a,b in COMMONS[0]],255)
+    left,top,right,bottom=square.getbbox()
+    area=np.s_[top-6:bottom+6,left-6:right+6]
+    paving=mask(square,1.6)[area]*(1-.79*lane[area])
+    sx,sz=x[:,area[1]],z[area[0]]
+    u,v=sx+.16*sz,sz-.16*sx
+    course=np.floor(v/.53)
+    block=u/.93+.5*(course%2)
+    seam=np.minimum(.465-.93*abs(block%1-.5),.265-abs(v%.53-.265))
+    stone=.95+.055*np.sin(np.floor(block)*37+course*17)+.12*fine[area]-.24*saturate(1-seam*14)
+    tint[area]+=(rgb("a79f8b")*stone[:,:,None]-tint[area])*paving[:,:,None]
+    gravel[area]*=1-.74*paving
+    exposure*=1-.24*hollows+.093*patchwork-.18*shoulder
+    exposure*=1+berm*.23-rut*(.21+.12*gravel)-wet*.18-.06*bank
     ground=tint*exposure[:,:,None]
     atlas=image(ground)
     atlas.putalpha(image(255*np.maximum(soil,earth)))
@@ -328,7 +793,7 @@ def surface(props,rng):
 def far_cover(atlas,props):
     # Four pixels per metre. Stamp shadows separately so overlapping trees
     # share shade, then light the crown edges facing the afternoon sun.
-    proxy=atlas.resize((1536,1536),Image.Resampling.LANCZOS)
+    proxy=atlas.resize((4*SPAN,4*SPAN),Image.Resampling.LANCZOS)
     shade=Image.new("L",proxy.size)
     shadow=ImageDraw.Draw(shade)
     crowns=Image.new("RGBA",proxy.size)
@@ -338,19 +803,22 @@ def far_cover(atlas,props):
     for prop in props:
         name=prop["model"]
         if name not in heights: continue
-        x,y=4*(prop["x"]+32),4*(320-prop["z"])
+        x,y=4*(prop["x"]+32),4*(NORTH-prop["z"])
         scale=4*prop["size"]
         pine=name.startswith("Fir")
-        width=scale*(1 if name=="Brush" else 1.84 if pine else 2.19)
-        height=scale*heights[name]
-        # Light Euler(46,116,0): cast down and right in atlas space.
+        tone,h,radius=CROWNS.get(prop.get("variety"),
+                ("405338" if pine else "898445" if name=="Aspen1" else "69783f",
+                 heights[name],1 if name=="Brush" else 1.84 if pine else 2.19))
+        width=scale*radius
+        height=scale*h
+        # Light Euler(41,116,0): cast down and right in atlas space.
         for j in range(18):
             t=.21+.79*j/18
-            a=x+.87*height*t
-            b=y+.42*height*t
+            a=x+1.03*height*t
+            b=y+.50*height*t
             r=width*rnd.uniform(.73,1.12)*(1-t*.85 if pine else sin(pi*t)**.55)
             shadow.ellipse((a-r,b-r,a+r,b+r),104)
-        base=rgb("405338" if pine else "898445" if name=="Aspen1" else "69783f")
+        base=rgb(tone)
         base*=rnd.uniform(.83,1.08)
         for j in range(24):
             t=j*2.4
@@ -369,7 +837,8 @@ def bake():
     OUT.mkdir(parents=True,exist_ok=True)
     rng=np.random.default_rng(2757)
     props=place_objects()
-    heights=relief(rng)
+    check_districts(props)
+    heights=relief(rng,props)
     mid,width=river(np.arange(H+1))
     layout={"home":dict(x=HOME[0],y=HOME[1]),"props":props,"relays":[dict(x=x,y=z) for x,z in SITES],
             "bridges":BRIDGES,"middle":mid.round(3).tolist(),"halfWidth":width.round(3).tolist(),
@@ -383,23 +852,29 @@ def bake():
 
     # Orthographic plan. All relief, roads, wood lines and building footprints
     # come from the same dataset used to make the terrain, not a second map.
-    n=1280
+    n=4*W
     def plan(x,z): return round(x*4),round((H-z)*4)
     x=np.arange(n,dtype="f")[None,:]/4
-    z=H-np.arange(1024,dtype="f")[:,None]/4
+    z=H-np.arange(4*H,dtype="f")[:,None]/4
     mx,radius=river(z)
     shore=abs(x-mx)-radius
-    reliefmap=np.asarray(Image.fromarray(heights[::-1]).resize((n,1024)),dtype="f")
+    reliefmap=np.asarray(Image.fromarray(heights[::-1]).resize((n,4*H)),dtype="f")
     slope=np.gradient(reliefmap,axis=0)-np.gradient(reliefmap,axis=1)
     # Use the same plot boundaries and canopy footprints at both map scales.
     # Ink the wood lines as groups so they're legible even on the small chart.
-    land=Image.new("RGB",(n,1024),"#7b8566")
+    land=Image.new("RGB",(n,4*H),"#7b8566")
     d=ImageDraw.Draw(land)
     for cx,cz,w,h,yaw,k in FIELDS:
         c,s=cos(radians(yaw)),sin(radians(yaw))
         bounds=[plan(cx+a*w*c-b*h*s,cz+b*h*c+a*w*s)
                 for a,b in ((-.5,-.5),(.5,-.5),(.5,.5),(-.5,.5))]
-        d.polygon(bounds,["#939159","#ab9866","#889361","#907957"][k],outline="#696e4d",width=2)
+        crop=PLANTING.get((cx,cz))
+        ink="#"+CROP_TINT[crop][0] if crop else ["#939159","#ab9866","#889361","#907957"][k]
+        d.polygon(bounds,ink,outline="#696e4d",width=2)
+        for u in np.arange(-w/2+3,w/2,3.6):
+            d.line([plan(cx+c*u-s*v,cz+s*u+c*v) for v in (-h/2+.75,h/2-.75)],"#787950",1)
+    for lot in COMMONS:
+        d.polygon([plan(*corner) for corner in lot],"#a69979",outline="#71694f",width=2)
     woods=Image.new("L",land.size)
     wood=ImageDraw.Draw(woods)
     for tree in props:
@@ -422,9 +897,40 @@ def bake():
         d.line(p,"#474e3f",round(breadth*1.82+5),joint="curve")
         d.line(p,"#e8ce96" if breadth>=4 else "#c5b592",round(breadth*1.82),joint="curve")
     for item in props:
+        if item["model"]=="Landing" and item.get("variety")!="Skiff":
+            a,b=plan(item["x"],item["z"])
+            tip=a+13*(1 if item["yaw"]>0 else -1)
+            d.line((a,b,tip,b),"#ebd69e",6)
+            d.line((tip,b-6,tip,b+6),"#ebd69e",4)
+            if item.get("variety") in ("Boathouse","NetLoft"):
+                d.rectangle((a-6,b-6,a+6,b+6),"#c38357",outline="#38413b",width=2)
+            continue
+        if item["model"]=="Landmark":
+            a,b=plan(item["x"],item["z"])
+            style=item.get("variety","Windmill")
+            ink,paper="#24312e","#ffe4ac"
+            if style=="ClockHall":
+                d.ellipse((a-13,b-13,a+13,b+13),paper,outline=ink,width=3)
+                d.line((a-6,b-4,a,b,a,b-8),ink,3)
+            elif style=="Windmill":
+                for color,width in ((ink,8),(paper,4)):
+                    for s in (-1,1): d.line((a-10,b-10*s,a+10,b+10*s),color,width)
+            elif style=="Granary":
+                for x,y in ((-6,4),(6,4),(0,-6)):
+                    d.ellipse((a+x-6,b+y-6,a+x+6,b+y+6),paper,outline=ink,width=2)
+            else:
+                d.rectangle((a-10,b-8,a+10,b+8),paper,outline=ink,width=2)
+                for x in (-6,0,6):
+                    d.line((a+x,b-6,a+x,b+6),"#b15b41" if style=="Market" else "#59868a",3)
+            continue
         if item["radius"]<=2.2: continue
         a,b=plan(item["x"],item["z"])
-        d.rectangle((a-9,b-7,a+9,b+7),"#e1d9b9",outline="#242a2a",width=3)
+        w,h={"Hangar":(13,20),"Barn":(12,11),"Farm":(9,9),"Mill":(10,9)}.get(item["model"],(9,7))
+        angle=radians(item["yaw"])
+        c,s=cos(angle),sin(angle)
+        d.polygon([(a+x*c-y*s,b+x*s+y*c) for x,y in [(-w,-h),(w,-h),(w,h),(-w,h)]],
+                  "#e1d9b9",outline="#242a2a",width=3)
+        d.line((a-w*c,b-w*s,a+w*c,b+w*s),"#a47955",2)
     for a,b in map(lambda p:plan(*p),SITES):
         d.rectangle((a-11,b-8,a+11,b+8),"#e1d9b9",outline="#242a2a",width=3)
     for cross in BRIDGES:

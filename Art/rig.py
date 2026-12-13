@@ -5,26 +5,41 @@ start slightly bent in bind space, so skinning shares the cost of flexion
 and extension instead of collapsing a straight cylinder at full flexion.
 """
 import json
-from math import cos, exp, pi, radians, sin, sqrt
+from math import acos, cos, degrees, pi, radians, sin, sqrt
 
 import bpy
 from mathutils import Euler, Matrix, Quaternion, Vector
 
 from mesh import MODELS, ROOT, Part, blender
-from people import SIDES, paint_uniform
+from people import FIELD_KIT, PASSENGER_GRIP, SIDES
+from uniform import paint_uniform
 
 FPS = 30
 CLIPS = {"Stand":108,"Walk":26,"Run":18,"Limp":33,"Crouch":53,"Help":36,
          "Carry":32,"Down":49,"Work":27,"Scramble":17,"Signal":40,"Vault":24,
          "Sprint":16,"CrouchWalk":32,"Prone":64,"Crawl":48,"Aim":36,"KneelAim":36,
-         "ProneAim":36,"Throw":32,"Dive":25,"Drag":38,"Dig":48,"Build":31,"Dead":39}
-ONCE = {"Vault","Throw","Dive","Dead"}
-# Signed velocity, stance fraction, sole clearance, hip height.
-GAIT = {"Walk":(1.36,.58,.126,.876),"Run":(3.01,.34,.289,.858),
-        "Limp":(1.21,.60,.093,.827),"Scramble":(3.41,.32,.249,.701),
-        "Sprint":(5.15,.27,.399,.827),"CrouchWalk":(1.06,.61,.139,.636),
-        "Carry":(1.12,.63,.124,.811),"Drag":(-.77,.64,.092,.702)}
+         "ProneAim":36,"Throw":32,"Dive":25,"Drag":38,"Dig":48,"Build":31,"Dead":39,
+         "Lower":36,"Rise":39}
+LEVEL = ("Lower","Rise")
+ONCE = {"Vault","Throw","Dive","Dead",*LEVEL}
+# Signed velocity, stance fraction, sole clearance, midline hip height.
+GAIT = {"Walk":(1.36,.58,.076,.902),"Run":(3.01,.34,.224,.841),
+        "Limp":(1.21,.60,.071,.844),"Scramble":(3.41,.32,.195,.701),
+        "Sprint":(5.15,.27,.318,.801),"CrouchWalk":(1.06,.61,.088,.642),
+        "Carry":(1.12,.63,.072,.804),"Drag":(-.77,.64,.055,.677)}
 CRAWL_SPEED = .58
+KNEEL = ("Crouch","KneelAim","Help","Work","Build")
+KNEE = Vector((.179,-.014,.119))
+FAST = ("Run","Sprint","Scramble")
+# Resting chest height over the folded pack on level ground (metres).
+PACK = {"Line":.378,"Scout":.327,"Medic":.486,"Engineer":.475,
+        "Guard":.459,"AntiArmor":.48,"AirGuard":.5,"Sniper":.405,"Specialist":.467}
+# Height below the shoulders and two resting angles of the shared glove frame.
+HOLD = {"Line":(.205,-23,38), "Scout":(.236,-27,47),
+        "Medic":(.253,-19,55), "Engineer":(.237,-26,45),
+        "Guard":(.19,-15,34), "AntiArmor":(.178,-15,38),
+        "AirGuard":(.208,-18,36), "Sniper":(.214,-19,33),
+        "Specialist":(.203,-24,49)}
 PARENT = {"Hips":None,"Spine":"Hips","Chest":"Spine","Neck":"Chest","Head":"Neck"}
 for side,_ in SIDES:
     for root,chain in (("Hips",("Leg","Shin","Foot","Toe")),
@@ -47,6 +62,41 @@ def rot(pitch=0,roll=0,yaw=0):
 def ease(x):
     x = min(max(x,0),1)
     return x*x*(3-2*x)
+
+
+def stroke(t,start,peak,release,end):
+    """Cubic approach, dwell and recovery. Timing is shared by the body and hands."""
+    return ease((t-start)/(peak-start)) * ease((end-t)/(end-release))
+
+
+def level(clip,t):
+    # Both takes pass through the grounded knee at 1/3. The view can join
+    # or leave there, or reverse a partial movement without swapping poses.
+    return 1-t if clip=="Rise" else t
+
+
+def brace(p):
+    return stroke(p,1/3,.564,.758,.978)
+
+
+def fall_time(clip,t):
+    # The view maps its loss-of-support clock to .09 .. .74 of Dead. Speed
+    # builds into contact rather than easing to a stop above the ground.
+    if clip=="Down":
+        return 1
+    t = max(0,min(1,(t-.09)/.65))
+    return t*t*(1.86-.86*t)
+
+
+def effort(clip,t):
+    if clip=="Build":
+        return stroke(t,.04,.48,.54,.746)
+    if clip=="Dig":
+        return stroke(t,.1,.316,.44,.74)
+    if clip=="Work":
+        return stroke(t,.07,.48,.6,.95)
+    # Check, apply pressure, briefly check again.
+    return stroke(t,.12,.35,.51,.69)+.49*stroke(t,.69,.78,.81,.955)
 
 
 def arc(a,b,c,d,t):
@@ -174,104 +224,247 @@ def chain(origin,goal,pole,a,b):
 def step(clip,t,s):
     speed,stance,clearance,_ = GAIT[clip]
     phase = (t+(.5 if s>0 else 0))%1
+    fast = clip in FAST
+    land,release = (5,-32) if fast else (10,-21)
+    if clip in ("CrouchWalk","Carry"):
+        land,release = 6,-16
+    if clip=="Drag":
+        land,release = -11,7
     if clip=="Limp":
         stance += -.092*s
         if s>0:
-            clearance *= .4
+            clearance *= .45
+            land,release = 3,-8
     stride = speed*CLIPS[clip]/FPS
-    if phase<=stance:
-        return stride*(stance*.5-phase),0,0
-    u = (phase-stance)/(1-stance)
-    lift = sin(pi*u)**2
-    # Hermite return with matched landing and takeoff velocity.
+    u = max(0,(phase-stance)/(1-stance))
+    # Hermite recovery matches the root speed at both ends of the swing.
     forward = stride*(stance*.5-phase+ease(u))
-    pitch = (-52 if clearance>.18 else -27)*sin(2*pi*u)*sin(pi*u)
-    # Roll off the ground early enough to avoid snapping to full extension.
-    if clip in ("Run","Sprint"):
-        lift += (.15/clearance)*(1-exp(-11*lift))*(1-lift)**3
-    # Make room for the descending toe or heel while rotating in the air.
-    toe = .195 if pitch<0 else .087
-    up = max(clearance*lift,toe*abs(sin(radians(pitch)))+.095*(cos(radians(pitch))-1))
-    return forward,up,pitch
+    if phase<=stance:
+        v = phase/stance
+        pitch = land*ease(1-v/.23)+release*ease((v-.61)/.39)
+    else:
+        pitch = release+(land-release)*ease((u-.25)/.55)
+        pitch += release*(.83 if fast else .48)*stroke(u,0,.22,.26,.55)
+        pitch += land*.5*stroke(u,.53,.81,.82,1)
+    # Pivot around the heel on arrival and the ball of the foot on push-off.
+    # The second arc is the flexible sole past the Toe joint. Include the
+    # horizontal component so the contact patch stays put during the roll.
+    a = radians(pitch)
+    if pitch>0:
+        rock = -.084*(1-cos(a))-.095*sin(a)
+        up = .084*sin(a)+.095*(cos(a)-1)
+    else:
+        b = a*.36
+        rock = .112*(1-cos(a))-.059*sin(a)+.084*(1-cos(b))-.036*sin(b)
+        up = -.112*sin(a)+.059*(cos(a)-1)-.084*sin(b)+.036*(cos(b)-1)
+    # Tuck the heel early, then let the shin open out before contact. Keep
+    # zero clearance and zero vertical velocity at each end of the swing.
+    fold = 0 if clip=="Sprint" else .105 if fast else .048
+    lift = sin(pi*(u+fold*sin(pi*u)))**2
+    return forward+rock, up+clearance*lift, pitch
+
+
+def knee_height(side,fwd,hips):
+    hip = Vector((side,fwd,0))+hips @ Vector((.098,0,0))
+    return KNEE.z-hip.z+sqrt(.43**2-(hip.x-KNEE.x)**2-(hip.y-KNEE.y)**2)
+
+
+def level_body(clip,p):
+    """Transfer weight from the lead foot to the rear knee, then the palm.
+    On the way up the shoulders drive first and the pelvis follows them."""
+    kneel = ease((p-.024)/.309)
+    settle = ease((p-.543)/.392)
+    step = stroke(p,.012,.144,.186,.333)
+    plant = brace(p)
+    push = plant if clip=="Rise" else 0
+    side = -.019+.041*kneel-.041*settle-.056*step+.046*plant-.061*push
+    fwd = -.082*kneel-.148*settle+.089*plant+.044*push+.036*step
+    roll = -1+2.3*settle-6*step-9*plant+4*push
+    twist = -8+8*settle-5*step+16*plant-6*push
+    fold = ease((p-.323)/.264)
+    lean = -5-14*kneel-59*fold-11*step-10*plant+9*push
+    hips = rot(-1.5-4.2*kneel-72.3*ease((p-.362)/.49)-13*plant,
+               .45*roll,.45*twist)
+    spine = rot(-3.95-11.06*kneel-62.99*fold-8*step-11*plant+4*push,.75*roll,.48*twist)
+    chest = rot(lean,roll,twist)
+    z = .914+(knee_height(side,fwd,hips)-.914)*kneel
+    z += (.195-z)*settle+.006*stroke(p,.72,.852,.857,1)
+    # Look for the contact point, then lift the eyes before the shoulders.
+    look = -3-10*settle-35*stroke(p,1/3,.528,.55,.89)+7*push
+    head = rot(look,roll*.21,twist*.28*plant)
+    return Vector((side,fwd,z)),hips,spine,chest,head
 
 
 def body(clip,t,role):
+    if clip in LEVEL:
+        return level_body(clip,level(clip,t))
     wave = sin(2*pi*t)
     beat = cos(2*pi*t)
-    side,fwd,z = .024*wave,0,.907+.006*beat
-    lean,roll,twist = -6,1.8*beat,-8+3*wave
-    look,pan = -4,17*sin(2*pi*t+.46)+6*sin(6*pi*t)
+    # Shift, rest on one leg, then unload. Long glances and head turns are
+    # independent of this short, baked breathing cycle in the view.
+    rest = stroke(t,.03,.32,.55,.93)
+    side,fwd,z = -.019+.045*rest,.006*wave,.91+.004*beat-.006*rest
+    lean,roll,twist = -5+1.2*wave,-1+2.4*rest,-8+4*rest
+    look,pan = -3+1.1*wave,7*stroke(t,.12,.23,.44,.61)-5*stroke(t,.65,.77,.82,.97)
+    hip_roll = .45*roll
     if clip in GAIT:
-        _,stance,clearance,z = GAIT[clip]
-        fast = clearance>.18
+        _,stance,_,z = GAIT[clip]
+        fast = clip in FAST
+        support = cos(2*pi*(t-.46*stance))
+        step_beat = cos(4*pi*(t-.46*stance))
+        # Compression follows touchdown. The pack lags behind the hips;
+        # a light uneven cadence avoids a perfectly repeating piston stroke.
+        load = FIELD_KIT[role][1]/.087
+        catch = sin(4*pi*t-.27)*cos(4*pi*t-.27)
         if fast:
-            z -= .044*cos(4*pi*(t-stance*.5))
+            z -= .039*step_beat+.012*catch
         else:
-            z += .021*cos(4*pi*(t-.26))
-        side = (.019 if fast else .034)*sin(2*pi*(t+.02))
+            z += (.014 if clip in ("Carry","Drag") else .023)*step_beat-.007*catch
+        # Left stance begins at t=0. Move mass over that foot, while the free
+        # side of the pelvis drops and its opposite shoulder comes through.
+        side = -(.017 if fast else .037)*support
+        hip_roll = (2.8 if fast else 4.4)*support
+        fwd = .009*sin(4*pi*(t-.46*stance))
         lean = {"Sprint":-27,"Run":-17,"Scramble":-41,"Limp":-19,"Carry":-24,
-                "CrouchWalk":-32,"Drag":18}.get(clip,-10) + 2*sin(4*pi*t)
-        pan,twist,roll = 4*wave, (12 if fast else 7)*beat-6,3*wave
+                "CrouchWalk":-32,"Drag":13}.get(clip,-10)
+        lean += (2.3 if fast else 1.6)*sin(4*pi*t-.63)-load*2.8
+        twist = (13 if fast else 9.2)*(1-.29*load)*cos(2*pi*t-.27)-4
+        roll = -2.1*support+1.6*cos(2*pi*t-.68)
+        look,pan = -5+1.17*cos(4*pi*t-.85),1.3*wave
         if clip=="Limp":
-            z -= .053*max(0,-wave)
-            roll += 12-6*wave
+            buckle = stroke(t,.5,.644,.71,.94)
+            z -= .059*buckle
+            side -= .018
+            roll += 4+7*buckle
+            lean -= 5*buckle
+            look -= 8*buckle
         if clip=="Carry":
-            roll += 8
-            pan = 11
-    if clip in ("Crouch","KneelAim","Help","Work","Build","Dig"):
-        z,fwd = .512+.008*beat,-.063
-        lean,pan = -24,8*wave
+            twist *= .45
+            roll += 5
+            look,pan = -14+beat,9+3*wave
+        if clip=="Drag":
+            twist *= .37
+            look,pan = -22+beat,4*wave
+    if clip in KNEEL:
+        side,fwd = .022-.021*rest,-.082+.021*rest
+        lean,pan,look = -19+1.7*wave,6*wave,-3+wave
         if clip in ("Help","Work","Build"):
-            lean = -54+ (16 if clip=="Work" else 8)*wave
-            look,twist = -42,9*wave
-            fwd += .082*(1-wave)
-        if clip=="Dig":
-            z,fwd = .721+.091*wave,.057-.093*wave
-            lean,look,twist = -39+21*wave,-36,-16*beat
+            push = effort(clip,t)
+            if clip=="Build":
+                lean,twist,fwd = -51+19*push,6-22*push,.056-.094*push
+            elif clip=="Help":
+                lean,twist,fwd = -53-11*push,-6+6*push,.047+.065*push
+            else:
+                lean,twist,fwd = -43-16*push,-13+19*push,-.011+.079*push
+            side = .024-.013*push
+            look,pan = -56+3*wave,-4+5*beat
+    if clip=="Dig":
+        push,heave = effort(clip,t),stroke(t,.43,.67,.71,.99)
+        z,fwd = .768-.154*push+.015*heave,.012+.098*push-.046*heave
+        side,roll = .052*heave-.049*push,6*heave-4*push
+        lean,look,twist = -31-26*push-6*heave,-42-7*push,-11+25*heave+6*push
+        pan = twist*.74
     if clip in ("Aim","KneelAim"):
-        lean,pan,twist,look = -13,0,-12,0
+        lean,pan,twist,look = -13+.7*wave,0,-12,0
     if clip in ("Prone","Crawl","ProneAim"):
-        z,fwd = .175+.009*wave,-.23
-        lean,look,pan,roll,twist = -78,-13,5*wave,3*beat,0
+        z,fwd = .195+.003*wave,-.23
+        lean,look,pan,roll,twist = -78+.7*wave,-13,3*wave,1.3*beat,0
         if clip=="Crawl":
-            z += .05
-            roll,twist = 11*beat,8*wave
+            z += .037-.019*cos(4*pi*t-.56)
+            side,fwd = .047*wave,-.23+.032*sin(4*pi*t-.3)
+            roll,twist = 8*cos(2*pi*t-.47),11*wave
+            look,pan = -19+4*sin(4*pi*t-.8),-3*wave
     if clip in ("Down","Dead"):
-        fall = 1 if clip=="Down" else ease((t-.09)/.65)
+        fall = fall_time(clip,t)
         pain = wave if clip=="Down" else 0
-        z += (.199+.007*pain-z)*fall
-        side *= 1-fall
-        lean,roll,twist = 99*fall+1.5*pain,9*fall,7*fall
-        look,pan = lean+8*fall,fall*(23+9*pain)
-        fwd = .15*fall
+        buckle = sin(pi*fall)
+        shoulder = 1 if clip=="Down" else ease((t-.156)/.621)
+        # The taller packs carry more of the shoulders. Raise the pelvis
+        # only as much as the available spine length requires.
+        clearance = PACK[role]
+        seat = max(.208,clearance-.264)
+        support = degrees(acos((clearance-seat-.07)/.202))
+        z += (seat+.003*pain-z)*fall
+        side = side*(1-fall)-.047*buckle
+        lean,roll,twist = -5+104*shoulder+1.5*pain,9*shoulder+4*buckle,7*shoulder
+        look = 107 if clip=="Down" else -4+111*ease((t-.197)/.601)
+        pan = shoulder*(23+6*pain)
+        fwd = .15*fall-.105*buckle
         if clip=="Dead":
-            z += .029*sin(pi*ease((t-.74)/.19))
+            z += .017*stroke(t,.74,.81,.815,.93)
     if clip=="Vault":
         lift = sin(pi*t)**2
         z = .856+.554*lift
         lean,roll,twist = -17-51*lift,21*lift,-24*lift
         fwd,pan = .094*wave,0
+    if clip=="Signal":
+        attend = stroke(t,0,.23,.65,.93)
+        if role in ("Engineer","Specialist"):
+            roll -= 6*attend
+            look -= 12*attend
+        elif role in ("Scout","Sniper","AirGuard"):
+            look += (15 if role=="AirGuard" else 4)*attend
+            pan += 17*attend
+        else:
+            twist -= 9*attend
+            pan += 19*attend
     if clip=="Throw":
         twist = -41*sin(2*pi*t)*sin(pi*t)
         lean = -8+17*wave
         pan = 0
     if clip=="Dive":
+        # The emergency leap has a short compression and a one-foot launch.
+        # Turn onto the supporting side before the palm meets the floor.
         dive = ease((t-.09)/.81)
-        z = .841-.666*dive+.165*sin(pi*dive)
-        lean = -18-60*ease(t/.76)
-        look,pan,fwd,twist = -13,0,-.23*dive,0
+        drive = stroke(t,0,.112,.136,.354)
+        catch = stroke(t,.129,.553,.692,.955)
+        z = .841-.646*dive+.149*sin(pi*dive)-.052*drive
+        side = -.019-.036*drive-.024*catch
+        lean = -18-60*ease(t/.76)-7*catch
+        fwd = -.23*dive+.042*drive
+        roll,twist = -1+2.3*dive-7*catch,12*catch
+        look,pan = -13-15*catch,0
     prone = clip in ("Down","Dead","Prone","ProneAim","Crawl","Dive")
-    yaw = -twist*.67 if clip in GAIT else twist*.45
-    hips = rot(lean if prone else lean*.3,roll*.45,yaw)
+    yaw = -(9 if clip in FAST else 6)*beat if clip in GAIT else twist*.45
+    hips = rot(lean if prone else lean*.3,hip_roll if clip in GAIT else roll*.45,yaw)
+    if clip in KNEEL:
+        # Solve pelvis height from the planted right knee. Weight shifts and
+        # reaches now pivot over the pad, instead of lifting it off the dirt.
+        z = knee_height(side,fwd,hips)
     spine = rot(lean if prone else lean*.79,roll*.75,twist*.48)
     if clip in ("Down","Dead"):
         # Let the hips hit first, then settle the shoulders over the pack.
-        support = {"Medic":16,"Engineer":27,"Guard":34,"Scout":74}.get(role,60)
         hips = rot(36*fall,roll*.45,yaw)
-        spine = rot(support*fall,roll*.75,twist*.48)
+        spine = rot(support*fall-9*buckle,roll*.75,twist*.48)
     chest = rot(lean,roll,twist)
     head = rot(look,roll*.21,pan)
     return Vector((side,fwd,z)),hips,spine,chest,head
+
+
+def level_leg(clip,p,hip,s):
+    # The forward boot steps out, stays put through the knee bend, then
+    # sweeps *around* the planted hand. The rear knee unloads last.
+    if s<0:
+        step = ease(p/.147)
+        slide = ease((p-(.459 if clip=="Lower" else .421))/.411)
+        clear = sin(pi*slide)
+        width = .157+.056*step-.021*slide+.192*clear
+        reach = (.139+.147*step)*(1-slide)+(hip.y-.836+.04*clear)*slide
+        roll = ease(slide/.68)
+        up = .041*sin(pi*step)+.112*roll+.104*clear
+        pitch = -71*roll
+        pole = Vector((-.213-.177*step-.5*slide-1.2*clear,1,.03-.44*slide))
+    else:
+        step = ease((p-.097)/.207)
+        slide = ease((p-.617)/.319)
+        planted = KNEE.y-sqrt(.425**2-(.204-KNEE.z)**2)
+        width = .157+.022*step+.069*slide+.073*sin(pi*slide)
+        reach = -.139+(planted+.139)*step+(-1.028-planted)*slide
+        up = .109*step+.003*slide+.075*sin(pi*step)
+        pitch = -71*step
+        pole = Vector((.213,1,.03)).lerp((KNEE-hip).normalized(),step)
+        pole = pole.lerp(Vector((.89,1,-.41)),ease((p-.514)/.217))
+    return width,reach,up,pitch,14*s*slide,pole
 
 
 def legs(pose,clip,t):
@@ -279,13 +472,22 @@ def legs(pose,clip,t):
     for side,s in SIDES:
         hip = root + hips @ Vector((s*.098,0,0))
         reach,up,pitch = -.139*s,0,0
-        width = .164
+        width,bank,yaw = .157,0,-s*7
+        pole = Vector((s*.213,1,.03))
         if clip in GAIT:
             reach,up,pitch = step(clip,t,s)
             width = .092 if clip!="Drag" else .141
-        if clip in ("Crouch","KneelAim","Help","Work","Build"):
-            reach,up,pitch = (.276,0,0) if s<0 else (-.438,.12,-71)
-            width = .199
+            yaw = -s*(3 if clip in FAST else 6)
+        if clip in KNEEL:
+            width,reach = .213,.286
+            if s>0:
+                width,up,pitch = KNEE.x,.109,-71
+                reach = KNEE.y-sqrt(.425**2-(.095+up-KNEE.z)**2)
+                pole = KNEE-hip
+            else:
+                pole.x = -.39
+        if clip in LEVEL:
+            width,reach,up,pitch,bank,pole = level_leg(clip,level(clip,t),hip,s)
         if clip=="Vault":
             lift = sin(pi*max(0,min(1,t-.065*s)))**2
             reach += s*.334*lift
@@ -300,93 +502,154 @@ def legs(pose,clip,t):
                 # Pull the planted boot through at .58 m/s, recover on the alternate elbow.
                 stride = CRAWL_SPEED*CLIPS[clip]/FPS
                 bend = 1.125+stride*(ease((phase-.36)/.64)-phase)/.36
-            dive = ease(t/.845) if clip=="Dive" else 1
-            width += (.071+.153*int(crawl))*dive
-            reach = reach*(1-dive)+(-1.058+.36*bend)*dive
-            up = (.12+.054*sin(pi*max(0,(phase-.36)/.64))**2*int(crawl))*dive
-            pitch = -71*dive
+            dive = 1
             if clip=="Dive":
-                up += .274*sin(pi*dive)
+                dive = ease((t-.115)/.775) if s<0 else ease(t/.864)
+            width += (.063+.028*s+.128*int(crawl))*dive
+            reach = reach*(1-dive)+(-1.047+.019*s+.36*bend)*dive
+            up = (.112+.066*sin(pi*max(0,(phase-.36)/.64))**2*int(crawl))*dive
+            pitch = -71*dive
+            bank = 14*s*dive
+            pole = pole.lerp(Vector((s*.89,1,-.41)),dive)
+            if clip=="Dive":
+                up += (.165 if s<0 else .252)*sin(pi*dive)
         if clip in ("Down","Dead"):
-            fall = 1 if clip=="Down" else ease((t-.09)/.65)
-            shift = .07*sin(2*pi*t) if clip=="Down" else 0
-            reach += ((.934 if s<0 else .728+shift)-reach)*fall
-            pitch = (51 if s<0 else 17)*fall
-            up = .087*sin(radians(pitch))+.095*(cos(radians(pitch))-1)
-            width += .09*fall
+            # The heels let go separately after the knees give, then stay in
+            # place. Breathing is not an excuse for the feet to skate.
+            release = 1 if clip=="Down" else ease((t-(.194 if s<0 else .254))/.494)
+            reach += ((.963 if s<0 else .819)-reach)*release
+            pitch = (59 if s<0 else 32)*release
+            up = .087*sin(radians(pitch))+.095*(cos(radians(pitch))-1)+.004*release
+            width += (.048 if s<0 else .126)*release
+            bank = s*11*release
+            yaw -= s*(13 if s<0 else 22)*release
+            pole = pole.lerp(Vector((s*.56,1,.8)),release)
         goal = Vector((width*s,reach,.095+up))
-        pole = Vector((s*.213,1,.03))
-        if clip in ("Prone","Crawl","ProneAim","Dive"):
-            pole = Vector((s*.89,1,-.41))
-        if clip in ("Down","Dead"):
-            pole.z = .8
         leg,shin = chain(hip,goal,pole,.43,.425)
-        foot = rot(pitch,0,-s*6)
+        foot = rot(pitch,bank,yaw)
         pose["Leg"+side] = hip,leg
         knee = hip+leg @ (DOWN*.43)
         pose["Shin"+side] = knee,shin
         ankle = knee+shin @ (DOWN*.425)
         pose["Foot"+side] = ankle,foot
-        pose["Toe"+side] = ankle+foot @ Vector((0,.112,-.059)),rot(pitch*.68,0,-s*6)
+        toe = pitch * (.36 if pitch<0 else 1) if clip in GAIT else pitch*.68
+        pose["Toe"+side] = ankle+foot @ Vector((0,.112,-.059)),rot(toe,bank,yaw)
 
 
 def hands(pose,clip,t,role):
     chest,q = pose["Chest"]
     wave,beat = sin(2*pi*t),cos(2*pi*t)
     shoulder = chest+q @ Vector((0,0,.183))
-    fast = clip in ("Run","Sprint","Scramble")
     aiming = clip in ("Aim","KneelAim","ProneAim")
     flat = clip in ("Prone","ProneAim","Crawl")
-    firing = 0
-    if aiming:
-        for start in (.09,.245,.4):
-            dt = t-start
-            if 0<dt<.17:
-                firing += ease(dt/.035)*(1-ease((dt-.035)/.135))
-    grip = shoulder + Vector((.094,.292,-.23+.012*wave))
-    orientation = rot(-21+2*wave,-8,39+3*beat)
-    if clip in GAIT and not fast:
-        grip += Vector((.048*beat,.02*wave,.035*cos(4*pi*t+.33)))
-        orientation = rot(-22+6*wave,-14,52+9*beat)
-    if fast:
-        # Keep a single smooth arm swing per stride, slightly behind the chest.
-        pump = sin(2*pi*t-.19)
-        grip = shoulder + Vector((.10+.05*beat,.28+.075*pump,-.14+.09*pump))
-        orientation = rot(-30+16*pump,-12,50+9*beat)
+    drop,angle,cross = HOLD[role]
+    radius = FIELD_KIT[role][1]
+    # One shared frame drives both gloves. As the hands readjust their hold
+    # the grip never detaches, even for the wide/heavy silhouettes.
+    hitch = stroke(t,.47,.59,.64,.88) if clip in ("Stand","Crouch") else 0
+    grip = shoulder+Vector((.094-.024*hitch,.297-.018*hitch,-drop+.008*wave+.032*hitch))
+    orientation = rot(angle+4*hitch+wave,-8+4*hitch,cross-6*hitch+1.6*beat)
+    if clip=="Crouch":
+        grip.z += .042
+    if clip in GAIT:
+        # The shoulder leads the hands; the load follows a little later.
+        sweep = cos(2*pi*t-.49)
+        swing = cos(2*pi*t-.82)
+        slack = 1.27-6.2*radius
+        if clip in FAST:
+            grip = shoulder+Vector((.113,.286,-drop+.047))
+            grip += Vector((-.049*sweep,.052*sweep,.046*swing+.022*sin(4*pi*t)))*slack
+            orientation = rot(angle-7+10*swing*slack,-14-5*wave,cross+9+9*sweep*slack)
+        else:
+            grip += Vector((-.029*sweep,.023*sweep,.018*swing-.01*cos(4*pi*t)))*slack
+            orientation = rot(angle+4*swing*slack,-10-3*wave,cross+4+6*sweep*slack)
+            if clip=="Limp":
+                grip += Vector((-.043,-.016,.052))
+                orientation = rot(angle+4*swing,-18,cross+4*beat)
     if flat or aiming:
-        grip = shoulder+Vector((.109,.281-.048*firing,-.069+.007*wave))
-        orientation = rot(5*firing if aiming else -7,0,0 if aiming else 12)
+        # The sighting starts the turn. Only a live gesture in the view may
+        # add an impulse; holding this pose must not invent periodic jolts.
+        grip = shoulder+Vector((.104,.252 if flat else .284,-.061+.006*wave))
+        orientation = rot(0 if aiming or role=="AirGuard" else -6,0,0 if aiming else 12)
+        if clip=="Crawl":
+            # Keep the free elbow working opposite the planted hand.
+            grip += Vector((.033-.028*wave,.077*cos(2*pi*t-.23),.017*cos(2*pi*t+.68)))
+            orientation = rot(-4+3*wave,-7+6*beat,7-8*wave)
+    if clip in LEVEL:
+        p = level(clip,t)
+        plant = brace(p)
+        kneel = ease(3*p)
+        settle = ease((p-.322)/.544)
+        grip = shoulder+Vector((.094+.01*settle+.164*plant,.297-.045*settle-.025*plant,
+                                -drop+.042*kneel+(drop-.103)*settle-.034*plant))
+        grip.z = max(grip.z,.164)
+        angle += ((0 if role=="AirGuard" else -6)-angle)*settle+9*plant
+        orientation = rot(angle,-8*(1-settle)-19*plant,cross+1.6+(10.4-cross)*settle-31*plant)
     if clip=="Dive":
         dive = ease(t/.78)
-        grip = grip.lerp(shoulder+Vector((.109,.281,-.069)),dive)
-        orientation = orientation.slerp(rot(-7,0,12),dive)
+        plant = stroke(t,.305,.718,.755,.996)
+        grip = grip.lerp(shoulder+Vector((.104,.252,-.061)),dive)
+        grip.x += .141*plant
+        orientation = orientation.slerp(rot(0 if role=="AirGuard" else -6,0,12),dive)
     if clip=="Vault":
         lift = sin(pi*t)**2
         grip += Vector((.197,.037,.177))*lift
         orientation = orientation.slerp(rot(-4,0,7),lift)
-    if clip in ("Help","Work","Dig","Build","Carry","Drag","Down","Dead"):
-        grip = chest+q @ Vector((.271,-.113,.012))
-        orientation = q @ rot(-72,69,-14)
+    if clip in ("Help","Work","Dig","Build","Carry","Drag"):
+        grip = chest+q @ Vector((.232,-.294-radius,.228))
+        orientation = q @ rot(-96,31,0)
     pose["Prop"] = grip,orientation
     targets = {"R":grip,"L":grip+orientation @ Vector((0,.266,.036))}
-    if clip in ("Help","Work","Build"):
-        for side,s in SIDES:
-            targets[side] = shoulder+Vector((s*.116,.233+.066*s*beat,-.516+.059*s*wave))
-    if clip=="Build":
-        lift = (.5+.5*wave)**1.6
-        targets["R"] += Vector((.071,-.132,.408))*lift
-        pose["Mallet"] = targets["R"],rot(-82+95*lift)
+    palm_weight = 0
+    if clip in LEVEL or clip=="Dive":
+        # Clear the knee on the reach out, bend the elbow under load and
+        # leave the ground only once the other arm can accept the weight.
+        palm_weight = plant
+        palm_turn = rot(76,-9,9)
+        wrist = Vector((-.298,.556,.056))-palm_turn @ (DOWN*.072)
+        if clip=="Dive":
+            wrist.y += .16*(1-ease((t-.455)/.237))
+        targets["L"] = targets["L"].lerp(wrist,plant)
+        targets["L"].x -= .17*sin(pi*plant)
+    if clip=="Help":
+        press = effort(clip,t)
+        targets["L"] = Vector((-.076,.637,.314-.024*press))
+        targets["R"] = Vector((.112-.047*press,.557+.12*press,.421-.168*press))
+    elif clip=="Work":
+        reach = effort(clip,t)
+        targets["L"] = Vector((-.089,.582,.387))
+        targets["R"] = Vector((.179-.112*reach,.432+.245*reach,.652-.291*reach))
+    elif clip=="Build":
+        lift = effort(clip,t)+.063*stroke(t,.746,.81,.822,.915)
+        targets["L"] = Vector((-.079,.543,.419))
+        targets["R"] = Vector((.142+.09*lift,.573-.166*lift,.318+.479*lift))
+        pose["Mallet"] = targets["R"],rot(-111+101*lift,3,-6)
     if clip=="Dig":
-        right = shoulder+Vector((.172,.277,-.196+.126*wave))
-        tool = rot(23+17*wave,12+17*beat,12*beat)
+        push,heave = effort(clip,t),stroke(t,.43,.67,.71,.99)
+        right = Vector((.164-.052*push+.062*heave,.461+.048*push-.066*heave,1.007-.328*push))
+        tool = rot(26-16*push+9*heave,25-7*push-8*heave,6-7*push+28*heave)
         pose["Spade"] = right,tool
-        targets["R"],targets["L"] = right,right+tool @ (DOWN*.365)
+        targets["R"],targets["L"] = right,right+tool @ (DOWN*.346)
     elif role=="Engineer":
-        pose["Spade"] = chest+q @ Vector((-.035,-.367,-.048)),q @ rot(177,-32,0)
+        pose["Spade"] = chest+q @ Vector((-.023,-.367,-.15)),q @ rot(177,-30,0)
     if clip=="Signal":
-        # Wide arc, clear of the shoulder, so the elbow does not whip as it folds.
-        raised = shoulder+q @ Vector((-.34,.26,.40))
-        targets["L"] = targets["L"].lerp(raised,ease(sin(pi*t)))
+        # Survey, listen, beckon or signal a hold, all returning to the same
+        # two-hand contact. The neck starts turning ahead of the glove.
+        gesture = stroke(t,.058,.339,.648,.985)
+        point = stroke(t,.301,.51,.63,.817)
+        head,gaze = pose["Head"]
+        if role in ("Engineer","Specialist"):
+            raised = head+gaze @ Vector((-.143,.014,.079))
+        elif role in ("Scout","Sniper","AirGuard"):
+            raised = head+gaze @ Vector((-.078,.207,.128))
+        elif role=="Medic":
+            come = stroke(t,.292,.404,.429,.552)+stroke(t,.565,.672,.703,.795)
+            raised = shoulder+q @ Vector((-.389,.402-.187*come,.275+.072*come))
+        elif role in ("Guard","AntiArmor"):
+            raised = shoulder+q @ Vector((-.386,.244+.125*point,.273))
+        else:
+            raised = shoulder+q @ Vector((-.29-.167*point,.218+.144*point,.394-.19*point))
+        targets["L"] = targets["L"].lerp(raised,gesture)
     if clip=="Throw":
         ready = Vector((.18,.34,-.06))
         high = Vector((.25,.19,.32))
@@ -402,22 +665,34 @@ def hands(pose,clip,t,role):
         plant = Vector((-.226,.59-.81*(t-.31),1.134))
         targets["L"] = targets["L"].lerp(plant,ease(t/.31)*ease((1-t)/.35))
     if clip=="Carry":
-        pose["Passenger"] = shoulder+Vector((0,-.178,.097)),rot(-7,-5+3*wave,5*beat)
-        targets = {"L":shoulder+Vector((-.342,.01,-.268)),"R":shoulder+Vector((.368,-.022,-.314))}
+        load = shoulder+Vector((-.009,-.181,.102-.009*cos(4*pi*t-.43)))
+        sway = rot(-7+1.3*beat,-4+3*sin(2*pi*t-.64),3.4*sweep)
+        pose["Passenger"] = load,sway
+        for side,point in PASSENGER_GRIP.items():
+            targets[side] = load+sway @ Vector(blender(point))
     if clip=="Drag":
-        targets = {side:shoulder+Vector((s*.169,.489,-.371)) for side,s in SIDES}
+        targets = {side:Vector((s*.168,.344+.011*wave,.678-.012*beat)) for side,s in SIDES}
     if clip=="Crawl":
         phase = (t+.5)%1
         reach = CRAWL_SPEED*CLIPS[clip]/FPS*(ease((phase-.38)/.62)-phase)
-        targets["L"] = Vector((-.289,.739+reach,.071+.111*sin(pi*max(0,(phase-.38)/.62))**2))
+        targets["L"] = Vector((-.264,.712+reach,.078+.126*sin(pi*max(0,(phase-.38)/.62))**2))
     if clip in ("Down","Dead"):
-        fall = 1 if clip=="Down" else ease((t-.09)/.65)
+        fall = fall_time(clip,t)
+        release = 1 if clip=="Down" else ease((t-.106)/.615)
+        # Let the prop roll onto its side outside the elbow, instead of
+        # travelling upright through the torso as the shoulders settle.
+        loose = 1 if clip=="Down" else ease((t-.133)/.541)
+        end = Vector((.559,.093,radius+.004))
+        pose["Prop"] = grip.lerp(end,loose),orientation.slerp(rot(0,90,-11),loose)
         for side,s in SIDES:
-            reach = shoulder+Vector((s*(.55 if s<0 else .36),.28,-.15))
-            reach.z += (.078-reach.z)*fall
-            targets[side] = reach
+            rest = Vector((-.561,-.087,.077) if s<0 else (.39,.088,.076))
+            # Start the reach in the falling frame. A direct line from the
+            # grip to the floor would lock the elbow until the last instant.
+            rest.z += .85*(1-fall)
+            follow = Vector((s*.065,.065,.05))*sin(pi*release)
+            targets[side] = targets[side].lerp(rest,release)+follow
         if clip=="Down":
-            targets["R"] = chest+Vector((-.037,.266,.176+.025*wave))
+            targets["R"] = Vector((chest.x+.035,chest.y+.263,min(.542,chest.z+.147)+.009*wave))
     for side,s in SIDES:
         base = chest + q @ Vector((s*.042,0,.165))
         target = targets[side]
@@ -426,18 +701,28 @@ def hands(pose,clip,t,role):
         start = base+clavicle @ Vector((s*.181,0,.018))
         pose["Clavicle"+side] = base,clavicle
         pole = Vector((s*.62,-.72,-1))
-        if flat or clip=="Dive":
-            prone_pole = Vector((s*1.14,-.2,-.59))
-            pole = pole.lerp(prone_pole,ease(t/.78) if clip=="Dive" else 1)
+        if flat or clip=="Dive" or clip in LEVEL:
+            tuck = ease((level(clip,t)-.847)/.153) if clip in LEVEL or clip=="Dive" else 1
+            prone_pole = Vector((s*1.14,-.2,-.59-(.74*tuck if s<0 and clip!="Crawl" else 0)))
+            pole = pole.lerp(prone_pole,settle if clip in LEVEL else ease(t/.78) if clip=="Dive" else 1)
+            if palm_weight and s<0:
+                pole = pole.lerp(Vector((-1,-.52,-.21)),palm_weight)
         if clip in ("Down","Dead"):
-            pole = pole.lerp(Vector((s*.85,-.86,-.29)),fall)
+            # The low scout pack leaves less room for a tucked elbow.
+            elbow_drop = .45 if s>0 and role=="Scout" else .88 if s>0 else 1.1
+            pole = pole.lerp(Vector((s*.56,-.89,-elbow_drop)),fall)
+        if clip=="Carry":
+            pole = Vector((s*.12,.95,-1.18 if s>0 else -.79))
         if clip=="Signal" and s<0:
-            pole = Vector((-.7,.35,-.8))
+            pole = pole.lerp(Vector((-.71,.25,-.85)),gesture)
         if clip=="Throw" and s>0:
             pole = Vector((.45,-.15,-1))
         if clip=="Vault" and s<0:
             pole = Vector((-1,.1,.25))
-        upper,lower = chain(start,target,pole,.315,.342)
+        # At ground contact solve to the wrist, not through the glove. This
+        # leaves the palm flat while the forearm swivels over it.
+        palm = palm_weight if s<0 else 0
+        upper,lower = chain(start,target,pole,.315,.342-.072*palm)
         # Elbows point away from the ribs. Reverse the bend plane's lateral
         # axis on arms so that the forearm faces forward in the bind pose.
         upper,lower = upper @ rot(0,0,180),lower @ rot(0,0,180)
@@ -445,9 +730,12 @@ def hands(pose,clip,t,role):
         wrist = elbow + lower @ (DOWN*.27)
         pose["Arm"+side] = start,upper
         pose["Forearm"+side] = elbow,lower
-        wrist_turn = lower
-        if clip=="Signal" and s<0:
-            wrist_turn = lower.slerp(rot(164,0,26),ease(sin(pi*t)*1.15)*.72)
+        # Pronation about the length of the hand preserves the solved contact.
+        wrist_turn = lower @ rot(0,0,-s*(26 if clip in ("Help","Work","Drag","Carry") else 11))
+        if palm:
+            wrist_turn = wrist_turn.slerp(palm_turn,palm)
+        if clip=="Signal" and s<0 and role not in ("Engineer","Specialist","Scout","Sniper","AirGuard"):
+            wrist_turn = wrist_turn.slerp(rot(164,0,26),gesture*.72)
         pose["Hand"+side] = wrist,wrist_turn
 
 

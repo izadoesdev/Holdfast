@@ -230,7 +230,7 @@ namespace Siltline
         // Art/interior.py, which checks its furniture against these ways. Each post: where
         // it stands, its floor (1 upstairs), the spot beside the window to keep low at, and
         // the way in from the doorway as (x, z, floor) points. Posts alternate floors so
-        // a platoon holds both. Other models return no posts and use Layout.
+        // a squad holds both. Other models return no posts and use Layout.
         static Vector2 Rooms(string model, List<(Vector2, Vector2)> posts, List<(int, Vector3[], Vector2)> rooms)
         {
             void Post(float x, float z, float fx, float fz, int storey, float cx, float cz, params Vector3[][] via)

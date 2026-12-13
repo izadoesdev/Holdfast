@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 namespace Siltline
 {
     // Dust impressions are a bounded ring of decals. No per-footstep scene objects.
-    public sealed class FieldEffects
+    public sealed partial class FieldEffects
     {
         const int Count = 2400;
         readonly Battlefield map;
@@ -49,7 +49,8 @@ namespace Siltline
             }
             tracks.SetVertexBufferData(colors,0,0,colors.Length,1);
             tracks.triangles=triangles;
-            tracks.bounds = new Bounds(new Vector3(160,0,128),new Vector3(335,45,270));
+            tracks.bounds = new Bounds(new Vector3(Battlefield.Width*.5f,0,Battlefield.Height*.5f),
+                new Vector3(Battlefield.Width+15,45,Battlefield.Height+14));
             var home = map.Layout.home;
             vents.Add(home.World(map.Natural(home)) + Quaternion.Euler(0,-17,0)*new Vector3(2.48f,5.24f,2.83f));
             foreach (var prop in map.Layout.props)
@@ -73,15 +74,15 @@ namespace Siltline
             return mesh;
         }
 
-        public void Print(Vector2 point,Quaternion direction,bool truck)
+        public void Print(Vector2 point,Quaternion direction,bool truck,float track=1.176f,float halfWidth=.225f)
         {
             if (map.Sheltered(point)) return;
             var side = (direction*Vector3.right).Ground();
             var along = (direction*Vector3.back).Ground()*(truck ? .361f : .149f);
-            float size = truck ? .225f : .079f;
+            float size = truck ? halfWidth : .079f;
             for (int i=0; i<(truck ? 2 : 1); ++i)
             {
-                var p = point+side*(truck ? (i*2-1)*1.176f : cursor%2==0 ? .112f : -.112f);
+                var p = point+side*(truck ? (i*2-1)*track : cursor%2==0 ? .112f : -.112f);
                 float y = map.Elevation(p)+.044f;
                 var n = cursor*4;
                 imprints[n]=(p+along+side*size).World(y);
@@ -129,10 +130,11 @@ namespace Siltline
                 bool chimney = origin.y > 3.1f;
                 var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
                 float opacity=color.a;
+                float wind=.72f+.55f*Landscape.Gust(time,origin.x,origin.z);
                 for (int i=0; i<PuffCount; ++i)
                 {
                     float t=Mathf.Repeat(time*.144f+(float)i/PuffCount+index*.3f,1);
-                    var point=origin+new Vector3(t*t*9,t*6+Mathf.Sin(t*5)*.467f,t*1.75f);
+                    var point=origin+new Vector3(t*t*9*wind,t*6+Mathf.Sin(t*5)*.467f,t*1.75f*wind);
                     float size = (.23f + t*2.65f)*(chimney ? 1 : 1.72f);
                     var u=puffRight[i]*size;
                     var w=puffUp[i]*size;
@@ -142,13 +144,214 @@ namespace Siltline
             }
             // Impacts also add smoke. Clear the last streaks once when firing stops.
             bool firing=game.Shots.Count!=0 || game.Grenades.Count!=0;
-            if (firing || sparks.Count!=0)
+            bool clearing=map.Cleared.Count>0 && game.Ticks-map.Cleared[^1].tick<42;
+            float wildlife=1-Mathf.InverseLerp(14,32,camera.orthographicSize);
+            if (firing || sparks.Count!=0 || fleet.Count!=0 || clearing || wildlife>0)
             {
                 sparks.Clear(); sparkTint.Clear();
+                if (wildlife>0) BirdFlight(camera,time,wildlife);
+                if (camera.orthographicSize<20) Washing(camera,time);
+                if (camera.orthographicSize<14) Seeds(camera,time,right,up);
+                if (clearing) Clearing(camera,game.Ticks+fraction,time,right,up);
+                if (fleet.Count!=0) Fleet(camera,time,right,up);
                 if (firing) Gunfire(camera,game,game.Ticks+fraction,view.forward,right,up);
-                Upload(fire,sparks,sparkTint,false);
+                if (fire.vertexCount!=0 || sparks.Count!=0) Upload(fire,sparks,sparkTint,false);
             }
             Upload(clouds,vertices,shades,true);
+        }
+
+        // Washing is strung between two wall brackets. The pins stay on the
+        // sagging line; the loose hems move with the same gust as nearby grass.
+        void Washing(Camera camera,float time)
+        {
+            float opacity=1-Mathf.InverseLerp(13,20,camera.orthographicSize);
+            foreach (var house in map.Structures)
+            {
+                if (house.Model!="Farm" || house.Damaged || house.Fortification>0 || house.Id%4==3) continue;
+                var origin=house.Center.World(map.Natural(house.Center)+2.68f);
+                var rotation=Quaternion.Euler(0,house.Yaw,0);
+                var outward=rotation*Vector3.left*(house.Id%3==1 ? -1 : 1);
+                var along=rotation*Vector3.forward;
+                var center=origin+outward*3.43f;
+                var screen=camera.WorldToViewportPoint(center);
+                if (screen.x<-.4f || screen.x>1.4f || screen.y<-.4f || screen.y>1.4f) continue;
+                var down=Vector3.down;
+                var cord=new Color(.11f,.086f,.058f,opacity);
+                Vector3 Line(float x) => center+along*x+down*(.21f-.038f*x*x);
+                for (int end=-1;end<=1;end+=2)
+                {
+                    var p=Line(2.32f*end);
+                    var q=p-outward*.61f;
+                    Quad(q,q+down*.072f,p+down*.072f,p,cord,cord);
+                    Quad(q-along*.032f,q+along*.032f,p+along*.032f,p-along*.032f,cord,cord);
+                }
+                for (int i=0;i<8;i++)
+                {
+                    var p=Line((i-4)*.58f);
+                    var q=Line((i-3)*.58f);
+                    Quad(p,q,q+down*.021f,p+down*.021f,cord,cord);
+                }
+                for (int i=0;i<5;i++)
+                {
+                    int cloth=(house.Id+i*3)%5;
+                    float width=cloth==0 ? .85f : .61f;
+                    float height=.56f+.145f*cloth;
+                    var tint=cloth switch {
+                        1=>new Color(.27f,.38f,.45f,opacity),
+                        3=>new Color(.47f,.246f,.16f,opacity),
+                        _=>new Color(.79f,.732f,.586f,opacity)
+                    };
+                    Vector3 top=default,hem=default;
+                    for (int j=0;j<=6;j++)
+                    {
+                        float x=(i-2)*.87f+width*(j/6f-.5f);
+                        var a=Line(x);
+                        float wave=Mathf.Sin(time*4.2f+x*9+house.Id);
+                        float gust=Landscape.Gust(time,a.x,a.z);
+                        var b=a+down*(height-.1f*gust)+outward*(.15f+.22f*gust+.087f*wave);
+                        if (j>0)
+                        {
+                            var shade=tint*(.63f+.18f*wave);
+                            shade.a=opacity;
+                            Quad(top,a,b,hem,tint,shade);
+                        }
+                        top=a; hem=b;
+                    }
+                }
+            }
+        }
+
+        // Low river groups and higher swifts circling the fields in loose pairs.
+        // All flight paths use the game clock, including the staggered wingbeats.
+        void BirdFlight(Camera camera,float time,float opacity)
+        {
+            const float length=Battlefield.Height+80;
+            const int columns=Battlefield.Width/80, rows=Battlefield.Height/84;
+            for (int i=0;i<9+2*columns*rows;i++)
+            {
+                float t=time-i%3*.42f;
+                float bend=t*.97f+i*1.7f;
+                Vector3 p,ahead;
+                float fade=opacity;
+                if (i<9)
+                {
+                    float z=Mathf.Repeat(t*6.4f+(i/3)*length/3,length)-40;
+                    if (z<0 || z>=Battlefield.Height) continue;
+                    int row=(int)z;
+                    var river=map.Layout.middle;
+                    float x=Mathf.Lerp(river[row],river[row+1],z-row)+3.4f*Mathf.Sin(bend);
+                    p=new Vector3(x,6.8f+1.6f*Mathf.Sin(t*.72f+i),z);
+                    ahead=new Vector3(river[row+1]-river[row]+.52f*Mathf.Cos(bend),0,1).normalized;
+                    fade*=Mathf.Clamp01(Mathf.Min(z,Battlefield.Height-z)*.08f);
+                }
+                else
+                {
+                    int pair=(i-9)/2;
+                    float orbit=time*(.19f+.022f*(pair%4))+pair*4.7f+(i%2)*.18f;
+                    float a=Mathf.Cos(orbit),b=Mathf.Sin(orbit);
+                    p=new Vector3(39+80*(pair%columns)+a*(32+i%2*4),
+                        17+3*Mathf.Sin(t*.53f+i),(pair/columns+.5f)*Battlefield.Height/rows+b*29+5*Mathf.Cos(bend*.27f));
+                    ahead=new Vector3(-b,0,a).normalized;
+                }
+                var screen=camera.WorldToViewportPoint(p);
+                if (screen.x<-.05f || screen.x>1.05f || screen.y<-.05f || screen.y>1.05f) continue;
+                var side=Vector3.Cross(Vector3.up,ahead);
+                float flap=.22f+.88f*Mathf.Sin(t*26+i)*Mathf.Clamp01(Mathf.Sin(t*2.4f+i)*2);
+                var back=new Color(.044f,.052f,.066f,.9f*fade);
+                var edge=new Color(.21f,.196f,.16f,.88f*fade);
+                Quad(p-ahead*.23f,p-side*.06f,p+ahead*.15f,p+side*.06f,back,back);
+                for (int sign=-1;sign<=1;sign+=2)
+                {
+                    float lift=flap+sign*.44f*Mathf.Sin(bend);
+                    var elbow=p+side*(sign*.19f)+Vector3.up*(lift*.105f);
+                    var tip=p+side*(sign*.38f)-ahead*.14f+Vector3.up*(lift*.29f);
+                    Quad(p-ahead*.09f,p+ahead*.074f,elbow+ahead*.09f,elbow-ahead*.047f,back,back);
+                    Quad(elbow-ahead*.047f,elbow+ahead*.09f,tip+ahead*.013f,tip,back,edge);
+                }
+            }
+        }
+
+        // World-anchored cells keep floating seed heads still when the camera
+        // pans on pause. Fade to zero before recycling at the upwind edge.
+        void Seeds(Camera camera,float time,Vector3 right,Vector3 up)
+        {
+            var view=camera.transform;
+            var center=view.position-view.forward*(view.position.y/view.forward.y);
+            float reach=camera.orthographicSize*(camera.aspect+1)+5;
+            float opacity=1-Mathf.InverseLerp(5,14,camera.orthographicSize);
+            const int step=4;
+            for (int x=Mathf.FloorToInt((center.x-reach)/step)*step;x<center.x+reach;x+=step)
+            for (int z=Mathf.FloorToInt((center.z-reach)/step)*step;z<center.z+reach;z+=step)
+            {
+                float seed=x*.197f+z*.463f;
+                float age=Mathf.Repeat(time*.146f+Mathf.Sin(seed)*8,1);
+                var at=new Vector2(x+age*4.8f,z+1.7f*age+1.6f*Mathf.Cos(seed*5));
+                if (!Battlefield.Inside(at)) continue;
+                float gust=Landscape.Gust(time,at.x,at.y);
+                float height=1.32f+.76f*Mathf.Sin(seed*13+time*1.37f)+.56f*gust;
+                var p=at.World(Mathf.Max(0,map.Elevation(at))+height);
+                var screen=camera.WorldToViewportPoint(p);
+                if (screen.x<0 || screen.x>1 || screen.y<0 || screen.y>1) continue;
+                float alpha=opacity*Mathf.Sin(age*Mathf.PI)*(.24f+.45f*gust);
+                Puff(p,right*.047f,up*.042f,new Color(1.54f,1.31f,.79f,alpha));
+                if (x%12==0 && z%8==0 && map.Shore(at)>1)
+                {
+                    // Small, erratic flights between nearby plants. Vary both
+                    // the heading and wing angle so the wings catch the light.
+                    float a=time*2.6f+seed;
+                    var heading=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
+                    var span=Vector3.Cross(Vector3.up,heading);
+                    float beat=.52f+.46f*Mathf.Sin(37*time+seed*13);
+                    var body=p+span*.18f-Vector3.up*(height*.48f);
+                    var wing=seed%1>.5f ? new Color(1,.51f,.094f,alpha*1.5f) :
+                        new Color(1,.94f,.71f,alpha*1.5f);
+                    for (int sign=-1;sign<=1;sign+=2)
+                    {
+                        var tip=body+span*(sign*(.095f-.054f*beat))+Vector3.up*(beat*.082f);
+                        Quad(body-heading*.037f,body+heading*.031f,tip+heading*.062f,
+                            tip-heading*.03f,new Color(.17f,.082f,.033f,alpha),wing);
+                    }
+                }
+            }
+        }
+
+        // Keep clearing chips and drifting soil on the existing effect meshes.
+        // No particle objects, and no cues for unseen opposing work orders.
+        void Clearing(Camera camera,float tick,float phase,Vector3 right,Vector3 up)
+        {
+            int budget=32;
+            for (int i=map.Cleared.Count-1;i>=0 && budget>0;i--)
+            {
+                var item=map.Cleared[i];
+                float t=(tick-item.tick)/42;
+                if (t>=1) break;
+                if (item.side<0 || item.prop.model=="Tuft") continue;
+                var at=item.prop.Point;
+                var origin=at.World(map.Natural(at)+.08f);
+                var screen=camera.WorldToViewportPoint(origin);
+                if (screen.x<-.1f || screen.x>1.1f || screen.y<-.15f || screen.y>1.1f) continue;
+                --budget;
+                float wind=Landscape.Gust(phase,at.x,at.y);
+                float radius=.37f+1.42f*t;
+                var drift=new Vector3(.65f+wind,.93f,.31f)*t;
+                Puff(origin+drift,right*radius,up*(radius*.7f),new Color(.62f,.49f,.32f,.58f*(1-t)));
+                bool leaves=item.prop.model!="SplitRail";
+                for (int j=0;j<10;j++)
+                {
+                    float a=i*1.73f+j*2.4f;
+                    float u=t*(1.16f+j*.086f);
+                    if (u>=1) continue;
+                    var point=origin+drift*u+new Vector3(Mathf.Cos(a)*1.5f,
+                        (1-u)*(leaves ? 4.8f : 2.5f),Mathf.Sin(a)*1.5f)*u;
+                    float spin=a+u*11;
+                    var edge=(right*Mathf.Cos(spin)+up*Mathf.Sin(spin))*.054f;
+                    var side=(up*Mathf.Cos(spin)-right*Mathf.Sin(spin))*.021f;
+                    sparks.Add(point-edge-side); sparks.Add(point-edge+side);
+                    sparks.Add(point+edge+side); sparks.Add(point+edge-side);
+                    var tint=leaves && j%2==0 ? new Color(.38f,.43f,.15f,1-u) : new Color(.69f,.49f,.26f,1-u);
+                    for (int k=0;k<4;k++) sparkTint.Add(tint);
+                }
+            }
         }
 
         // Both layers use the same quad topology. Only positions and colours
@@ -203,7 +406,9 @@ namespace Siltline
                 bool friendly=shot.Side>0;
                 float age=(tick-shot.Tick)*Skirmish.Step;
                 float length = Vector3.Distance(from,to);
-                float flight=Mathf.Clamp(length/140,.08f,.42f);
+                // Reactions begin on the event tick. Keep the streak inside the
+                // initial flinch, with identical timing for hits and misses.
+                float flight=Mathf.Clamp(length/140,Skirmish.Step,2*Skirmish.Step);
                 if (age<0 || age>=flight+.36f) continue;
                 // A little above 1: bright after tonemapping without bleaching to white.
                 var hot = friendly ? new Color(1.9f,1.18f,.3f,1) : new Color(2,.62f,.2f,1);

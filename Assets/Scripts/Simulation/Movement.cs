@@ -10,6 +10,14 @@ namespace Siltline
         public readonly Vector2 Position, Facing;
         internal readonly Vector2 ActionFacing;
         internal readonly int ActionUntil;
+        internal readonly bool Aiming;
+        internal readonly float Wear;
+        internal readonly int DamageTick;
+        internal readonly bool Loaded, Transferring;
+        internal readonly int InjuryTick;
+        internal readonly bool HeadImpact;
+        internal readonly Vector2 ImpactDirection;
+        internal readonly bool Digging, BuildingWork, Shouldered, BeingDragged;
         public readonly float Speed, Turn, Effort, Lift;
         public readonly Duty Pose;
         public readonly Condition Health;
@@ -32,24 +40,61 @@ namespace Siltline
             Turn = actor.Turn;
             Pose = actor.Duty;
             Health = actor.Health;
+            InjuryTick = actor.InjuryTick;
+            HeadImpact = actor.HeadImpact;
+            ImpactDirection = actor.ImpactDirection;
             Stance = actor.Stance;
             Dead = Health == Condition.Dead;
-            Recovered=actor.Recovered;
+            Loaded = actor.Team.Role == Role.Hauler && actor.Team.Reserve > 0 && !Dead;
+            Transferring=tick<actor.Team.TransferUntil && !Dead && (!actor.Walking || actor.Team.Role==Role.Kestrel);
+            bool human=actor.Team.Stats.Human;
+            DamageTick = human ? -1 : actor.DamageTick;
+            Wear = human ? 0 : Dead ? 1 : Mathf.Clamp01((float)actor.Injuries/Profile.Durability(actor.Team.Role));
+            Recovered=actor.Recovered || actor.WreckExpired(tick);
             Indoors=actor.Inside;
             bool mobile = actor.Mobile;
             Diving = mobile && tick < actor.DiveUntil;
             Throwing = mobile && !Diving && tick < actor.ThrowUntil;
             Firing = mobile && !Diving && !Throwing && tick < actor.FireUntil;
-            ActionUntil = Throwing ? actor.ThrowUntil : Firing ? actor.FireUntil : 0;
-            ActionFacing = ActionUntil!=0 && actor.Team.Stats.Human && actor.Target!=null
-                ? (actor.Target.Aperture-actor.Aperture).normalized : Vector2.zero;
+            // A sighting starts the turn before the action. No target, future
+            // event time or continuously tracked position crosses into the view.
+            Aiming=Firing || !Diving && !Throwing && tick<actor.LookUntil &&
+                actor.CanShoot && !actor.Ducked && !actor.Pinned;
+            ActionUntil = Throwing ? actor.ThrowUntil : Firing ? actor.FireUntil : Aiming ? actor.LookUntil : 0;
+            ActionFacing = Throwing || Firing ? actor.ShotFacing : Aiming ? actor.LookFacing : Vector2.zero;
             Dragging = actor.Dragging && Pose == Duty.Carrying;
+            // Only the gesture, never the helper, job or its location.
+            bool transported=Pose==Duty.Evacuated && actor.Helper?.Duty==Duty.Carrying;
+            BeingDragged=transported && actor.Helper.Dragging;
+            Shouldered=transported && !BeingDragged;
+            var work=human && Pose==Duty.Working ? actor.Team.Work : null;
+            Digging=work?.Type==Works.Trench;
+            BuildingWork=work!=null && !Digging;
             Lift = actor.Inside && actor.Building != null ? actor.Building.Floor : 0;
             Building = Indoors ? actor.Building.Id : -1;
             Post = actor.AtPost && actor.Building != null ? actor.Post : -1;
             Storey = Indoors ? actor.Lift : 0;
             Ducked = actor.Ducked;
             Exposed = actor.Exposed;
+        }
+
+        // Scheduled deliveries and forward routes use the same visual driver as
+        // a player-owned hauler, without inventing an actor, order or observation.
+        internal Motion(Vector2 position,Vector2 facing,float speed,Freight state,bool loaded,int damageTick=-1)
+        {
+            this=default;
+            Position=position;
+            Facing=facing;
+            Speed=speed;
+            Dead=state==Freight.Wrecked;
+            Health=Dead ? Condition.Dead : Condition.Fit;
+            Wear=Dead ? 1 : 0;
+            DamageTick=damageTick;
+            InjuryTick=Building=Post=-1;
+            Loaded=loaded && !Dead;
+            Transferring=state is Freight.Loading or Freight.Unloading;
+            Pose=Transferring ? Duty.Working :
+                state is Freight.Outbound or Freight.Homebound ? Duty.Moving : Duty.Waiting;
         }
     }
 
@@ -61,6 +106,8 @@ namespace Siltline
         internal bool Moving;
         internal float Pace;
         internal RoadUser YieldingTo;
+        const int QueuedTicks=60;
+        RoadUser failedYield;
         Vector2 shoulder, lane, turn;
         int retry, yieldUntil, passAfter, askedAt=-1000;
         internal bool Waiting;
@@ -78,7 +125,7 @@ namespace Siltline
 
         internal void Begin(Vector2 at,Vector2 facing,bool moving,Vector2 next,float pace)
         {
-            if (!moving || (at-anchor).sqrMagnitude>1) { anchor=at; Still=0; }
+            if (!moving || (at-anchor).sqrMagnitude>1) { anchor=at; Still=0; failedYield=null; }
             else ++Still;
             At=at;
             Facing=facing;
@@ -88,7 +135,13 @@ namespace Siltline
             Waiting=false;
             HeldBy=null;
             Behind=null;
-            if (!moving || (next!=turn && next!=shoulder)) YieldingTo=null;
+            // Replanning can erase a blocked pull-over before its timeout.
+            // Give the other driver a chance instead of renewing it in place.
+            if (YieldingTo!=null && Still>=QueuedTicks && next!=turn && next!=shoulder)
+                failedYield=YieldingTo;
+            if (!moving || (next!=turn && next!=shoulder) ||
+                (YieldingTo!=null && (YieldingTo.vehicle!=null ? !YieldingTo.vehicle.Mobile : YieldingTo.truck.Wrecked)))
+                YieldingTo=null;
         }
 
         internal void Apply()
@@ -109,7 +162,9 @@ namespace Siltline
 
         bool Yield(Routes roads,RoadUser other,int tick)
         {
+            if (failedYield==other && tick<yieldUntil) return false;
             if (!roads.PullOver(At,Forward,out turn,out shoulder)) return false;
+            failedYield=null;
             lane=Forward;
             YieldingTo=other;
             yieldUntil=tick+400;
@@ -206,7 +261,7 @@ namespace Siltline
             // be just as much of an obstacle as a parked one, and so is one
             // creeping along at work (a dozer cutting a trench down the road)
             // once this driver has been held behind it for ten seconds.
-            if ((other.Moving && ((other.Still<60 && Still<200) || Still<40 || other.Waiting || other.YieldingTo!=null)) ||
+            if ((other.Moving && ((other.Still<QueuedTicks && Still<200) || Still<40 || other.Waiting || other.YieldingTo!=null)) ||
                 YieldingTo!=null || Waiting || tick<retry || !roads.Spare) return;
             retry=tick+40;
             if (vehicle!=null) vehicle.PassVehicle(roads,other.At,other.Facing,tick);
@@ -249,7 +304,7 @@ namespace Siltline
                 }
             foreach (var f in sides)
                 foreach (var site in f.Sites)
-                    if (site.Run != null && !site.Lost)
+                    if (site.Run != null && !site.Run.Wrecked && !site.Lost)
                     {
                         movers.Add((site.Run.Position,site.Run.Facing,site.Run.Moving,site.Run.Moving && site.Run.Throttle > .2f));
                         driving |= site.Run.Moving;
@@ -257,9 +312,14 @@ namespace Siltline
             for (int i=0; i<people.Count; ++i)
             {
                 var a = people[i];
+                // Wrecks have no driver. If new works claim their footprint,
+                // retire the visual there instead of teleporting it to a road.
+                if (a.Health==Condition.Dead && a.Team.Stats.Travel==Travel.Wheel &&
+                    (terrainChanged || a.DamageTick==Ticks-1) && !a.WreckExpired(Ticks) &&
+                    !Map.Routes.Free(a.Position,Travel.Wheel)) a.Scrapped=true;
                 // A trench changes the grid a metre at a time, well before
                 // job completion. Non-walkers can't step off a new cut.
-                if (terrainChanged && !a.Mobile && !a.Inside && !a.Recovered && !a.Team.Safe &&
+                if (terrainChanged && a.Team.Stats.Human && !a.Mobile && !a.Inside && !a.Recovered && !a.Team.Safe &&
                     !Map.Routes.Free(a.Position,a.Team.Stats.Travel) &&
                     Map.Routes.Nearest(a.Position,a.Team.Stats.Travel,out var free,16)) a.Position=free;
                 a.Previous = a.Position;
@@ -340,7 +400,7 @@ namespace Siltline
                 foreach (var site in f.Sites)
                 {
                     var run=site.Run;
-                    if (run==null || site.Lost) continue;
+                    if (run==null || run.Wrecked || site.Lost) continue;
                     run.Driver.Begin(run.Position,run.Facing,run.Moving && !f.Sites[0].Lost,run.RoadTarget,1);
                     if (run.Driver.Moving) Clearance(run.Driver,run.RoadTarget);
                     traffic.Add(run.Driver);
@@ -490,6 +550,11 @@ namespace Siltline
 
     internal sealed partial class Person
     {
+        internal const int WreckTicks = 75*20;
+        internal bool Scrapped;
+        internal bool WreckExpired(int tick) => !Team.Stats.Human && Health==Condition.Dead &&
+            (Scrapped || DamageTick>=0 && tick-DamageTick>=WreckTicks);
+
         public Vector2 Previous, Velocity, Steering;
         internal Vector2 PreviousFacing;
         public Person Neighbor;

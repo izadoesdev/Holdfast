@@ -645,10 +645,12 @@ namespace Siltline
                     Marker(car,"Supply",site.Run.State switch
                     {
                         Freight.Outbound => destination,
+                        Freight.Wrecked => site.Run.ReplacementRemaining>0
+                            ? Phrase("Lost / replace in {0}s",(site.Run.ReplacementRemaining+19)/20) : "Awaiting clear bay",
                         Freight.Loading => "Loading", Freight.Unloading => "Unloading", Freight.Homebound => "Homebound", _ => "Blocked"
-                    },9,amber,Action.Block,0,bounds,SupplyKey|i,alpha:near);
+                    },9,site.Run.Wrecked?accent:amber,Action.Block,0,bounds,SupplyKey|i,alpha:near);
                 }
-                if (wide>.01f) { opacity=wide; Vehicle(car); opacity=1; }
+                if (wide>.01f && !site.Run.Wrecked) { opacity=wide; Vehicle(car); opacity=1; }
             }
             for(int i=0;i<Game.Rival.Sites.Count;++i)
             {

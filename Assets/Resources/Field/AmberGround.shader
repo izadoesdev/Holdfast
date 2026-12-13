@@ -10,6 +10,7 @@ Shader "Siltline/Amber ground"
         _Shingle ("Shingle", 2D) = "gray" {}
         _Cover ("Cover", 2D) = "gray" {}
         _Canopy ("Far tree cover", 2D) = "white" {}
+        _FieldTime ("Wind clock", Float) = 0
     }
     SubShader
     {
@@ -21,6 +22,7 @@ Shader "Siltline/Amber ground"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
@@ -37,31 +39,41 @@ Shader "Siltline/Amber ground"
             TEXTURE2D(_Cover);
             TEXTURE2D(_Canopy);
             SAMPLER(sampler_Canopy);
+            float _FieldTime;
+            float4 _Vale;
 
             struct Varyings
             {
                 float4 clip : SV_POSITION;
                 float3 world : TEXCOORD0;
                 half3 normal : TEXCOORD1;
-                half2 dirtFog : TEXCOORD2;
+                half3 dirtFog : TEXCOORD2;
+                half breeze : TEXCOORD3;
             };
 
             Varyings Vert(float3 position : POSITION, half3 normal : NORMAL, half4 mask : COLOR)
             {
                 Varyings o;
                 o.world = TransformObjectToWorld(position);
+                // Same two waves as Landscape.Gust. Highlights travel across
+                // the standing crop even beyond the mesh draw distance.
+                float2 p=o.world.xz;
+                o.breeze=.38*sin(_FieldTime*1.36-dot(p,float2(.23,.09)))
+                        +.2*sin(_FieldTime*3.1-dot(p,float2(.47,-.38)));
                 o.clip = TransformWorldToHClip(o.world);
                 o.normal = TransformObjectToWorldNormal(normal);
-                o.dirtFog = half2(mask.r, ComputeFogFactor(o.clip.z));
+                o.dirtFog = half3(mask.r, ComputeFogFactor(o.clip.z),mask.g);
                 return o;
             }
 
             half4 Frag(Varyings i) : SV_Target
             {
                 float2 xy = i.world.xz;
-                float2 uv = saturate((xy+float2(32,64))/384);
+                float2 uv = saturate((xy+float2(32,_Vale.w))/_Vale.z);
                 half distant = smoothstep(72,104,unity_OrthoParams.y);
                 half3 albedo = 0;
+                half3 n = normalize(i.normal);
+                half wet = 0;
                 half dug = smoothstep(.045,.46,i.dirtFog.x);
                 if (distant < 1)
                 {
@@ -82,24 +94,50 @@ Shader "Siltline/Amber ground"
                     // A second, oblique octave breaks the repeat in large areas of pasture.
                     half blades = SAMPLE_TEXTURE2D(_Pasture,sampler_Pasture,
                         float2(.14*xy.x+.081*xy.y,.14*xy.y-.081*xy.x)).g;
+                    // Break up soft map boundaries with the actual blades and
+                    // stone edges, keeping fully covered texels unchanged.
+                    half soil = saturate(ground.a + ground.a*(1-ground.a)*(loam.r-grass.g)*2.4h);
+                    half stones = saturate(cover.g + cover.g*(1-cover.g)*(gravel.r-.24h)*3);
                     half3 detail = lerp(grass,straw,cover.r) * (.81h+.76h*blades);
-                    detail = lerp(detail,loam,ground.a);
-                    detail = lerp(detail,gravel,cover.g);
+                    detail = lerp(detail,loam,soil);
+                    detail = lerp(detail,gravel,stones);
                     albedo = ground.rgb * (4.12h + .73h*furrow)*detail;
+                    albedo *= 1+i.breeze*(1-soil)*(1-stones)*(.045h+.23h*cover.b);
                     dug = smoothstep(.045,.46,i.dirtFog.x*(.84h+.64h*loam.g));
                     albedo = lerp(albedo,half3(.36,.235,.157)*loam,dug);
+                    if (unity_OrthoParams.y < 34)
+                    {
+                        // Resolve a centimetre-scale height field in world space.
+                        // Reuse filtered scans; never displace gameplay geometry.
+                        float closeWeight = 1-smoothstep(11,34,unity_OrthoParams.y);
+                        float relief = lerp(detail.g,loam.g,dug)*lerp(.019,.035,stones)
+                                     + furrow*.009 + ground.g*.048 - soil*.012;
+                        float2 dx = ddx(xy), dz = ddy(xy);
+                        float det = dx.x*dz.y-dx.y*dz.x;
+                        float2 slope = (ddx(relief)*dz.yx - ddy(relief)*dx.yx)*float2(1,-1)
+                                     * sign(det)/max(abs(det),1e-8);
+                        n = normalize(n - float3(slope.x,0,slope.y)*closeWeight*rsqrt(1+dot(slope,slope)*5));
+                        wet = closeWeight*(1-smoothstep(.02,.51,i.world.y))*soil;
+                    }
                 }
                 if (distant>0)
                 {
                     half3 proxy = SAMPLE_TEXTURE2D(_Canopy,sampler_Canopy,uv).rgb;
+                    if (i.dirtFog.z>0)
+                        proxy = lerp(proxy,SAMPLE_TEXTURE2D_LOD(_BaseMap,sampler_BaseMap,uv,2).rgb,i.dirtFog.z);
                     albedo = lerp(albedo,lerp(proxy,half3(.09,.059,.039),dug),distant);
                 }
-                half3 n = normalize(i.normal);
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.world));
+                sun.color *= SampleMainLightCookie(i.world);
                 half diffuse = saturate(dot(sun.direction, n)) * sun.shadowAttenuation;
-                half3 indirect = half3(.33,.401,.48);
+                half3 indirect = half3(.31,.389,.493);
                 half3 color = albedo * (indirect + sun.color * diffuse * .59);
-                float outside = max(max(-xy.x,xy.x-320),max(-xy.y,xy.y-256));
+                if (wet>0)
+                {
+                    half3 h = SafeNormalize(sun.direction + GetWorldSpaceNormalizeViewDir(i.world));
+                    color += wet * sun.color * diffuse * .14h * pow(saturate(dot(n,h)),24);
+                }
+                float outside = max(max(-xy.x,xy.x-_Vale.x),max(-xy.y,xy.y-_Vale.y));
                 return half4(lerp(MixFog(color,i.dirtFog.y),unity_FogColor.rgb,smoothstep(0,8,outside)),1);
             }
             ENDHLSL

@@ -71,10 +71,9 @@ namespace Siltline
             post.LogAt(Ticks,$"{record.Call} / {text} / {record.Place}");
             network.Send(s,Supported(s),() =>
             {
-                if (intent == Intent.Airlift) --Company.Reserved;
                 if (serial <= s.LastOrder || !s.Leader.Mobile)
                 {
-                    if (intent == Intent.Airlift) { Company.Supplies += 35; Company.Personnel+=Profile.Roster[(int)Role.Line].Personnel; }
+                    if (intent==Intent.Airlift) ReleaseLift(s);
                     if (serial > s.LastOrder)
                     {
                         s.LastOrder = serial;
@@ -87,18 +86,7 @@ namespace Siltline
                 s.Response = "Copy: "+text.ToLowerInvariant();
                 if (intent == Intent.Airlift)
                 {
-                    if (Ticks < s.DropReady || !Map.Routes.Nearest(s.Position,Travel.Foot,out var ground,5))
-                    {
-                        Company.Supplies += 35;
-                        Company.Personnel+=Profile.Roster[(int)Role.Line].Personnel;
-                        s.Response = "No drop. Stores returned";
-                    }
-                    else
-                    {
-                        s.DropReady = int.MaxValue;
-                        Add(1,Role.Line,NextCall(Company,Role.Line),ground);
-                        s.Response = "Party deployed";
-                    }
+                    CompleteLift(s,serial==record.Issued);
                 }
                 else if (intent == Intent.Garrison)
                 {
@@ -331,20 +319,77 @@ namespace Siltline
             return null;
         }
 
-        public string Airlift(Group carrier)
+        internal const int LiftCost=35;
+        internal static int LiftStaff => Profile.Roster[(int)Role.Line].Personnel;
+        readonly Dictionary<Section,Site> lifts=new();
+
+        internal int PendingLifts(Force f)
         {
-            if (!CanOrder(carrier) || carrier.Role != Role.Kestrel) return "Select the tiltrotor";
+            int count=0;
+            foreach (var carrier in lifts.Keys)
+                if (Of(carrier.Side)==f) ++count;
+            return count;
+        }
+
+        internal static bool ReliefSite(Force f,Site site) =>
+            site!=null && site.Side==f.Side && site.Type==Works.ForwardBase && site!=f.Sites[0] &&
+            !site.Lost && site.Capture<=0 && site.Ammo>0 && site.Run!=null && site.Run.Linked &&
+            !f.Sites[0].Lost && f.Sites.Contains(site);
+
+        public string Airlift(Group carrier) => Airlift(Company,carrier,null);
+
+        internal string Airlift(Force f,Group carrier,Site site)
+        {
+            if (f!=Company && f!=Rival || Winner!=0 || carrier==null || !carrier.Ready ||
+                carrier.Party>=0 || carrier.Role!=Role.Kestrel || carrier.Id<0 ||
+                carrier.Id>=Teams(f.Side).Count || Desk(f.Side).Units[carrier.Id]!=carrier) return "Select the tiltrotor";
+            var s=Teams(f.Side)[carrier.Id];
             if (carrier.Pending) return "Waiting for aircrew acknowledgement";
-            if (blue[carrier.Id].DropReady > 0) return "No relief team aboard";
-            if (Company.Count+Company.Reserved >= Slots) return "Build another FOB to house more units";
-            if (Supplies < 35) return "Need 35 supplies";
-            int recruits=Profile.Roster[(int)Role.Line].Personnel;
-            if (Personnel<recruits) return $"Need {recruits} personnel";
-            Company.Supplies -= 35;
-            Company.Personnel-=recruits;
-            ++Company.Reserved;
-            Transmit(blue[carrier.Id],Intent.Airlift,carrier.Position,"Airlift");
+            if (s.DropReady>0 || !s.Leader.Mobile || s.Wiped || lifts.ContainsKey(s)) return "No relief team aboard";
+            if (f==Rival && (!ReliefSite(f,site) || carrier.EnRoute ||
+                (carrier.Position-site.Position).sqrMagnitude>16*16)) return "Need a supplied friendly post";
+            if (f.Count+f.Reserved>=f.Slots) return "Build another FOB to house more units";
+            if (f.Supplies<LiftCost) return $"Need {LiftCost} supplies";
+            if (f.Personnel<LiftStaff) return $"Need {LiftStaff} personnel";
+            f.Supplies-=LiftCost;
+            f.Personnel-=LiftStaff;
+            ++f.Reserved;
+            lifts.Add(s,site);
+            Transmit(s,Intent.Airlift,carrier.Position,"Airlift");
             return null;
+        }
+
+        void ReleaseLift(Section carrier,Section team=null)
+        {
+            if (!lifts.TryGetValue(carrier,out var site)) return;
+            lifts.Remove(carrier);
+            var f=Of(carrier.Side);
+            --f.Reserved;
+            if (team==null)
+            {
+                f.Supplies+=LiftCost;
+                f.Personnel+=LiftStaff;
+            }
+            if (f==Rival) resident.ReliefResult(site,team?.Id??-1,Ticks);
+        }
+
+        void CompleteLift(Section carrier,bool current)
+        {
+            var f=Of(carrier.Side);
+            if (!current || !lifts.TryGetValue(carrier,out var site) || carrier.DropReady!=0 || carrier.Wiped ||
+                f.Count+f.Reserved>f.Slots || !Map.Routes.Nearest(carrier.Position,Travel.Foot,out var ground,5) ||
+                f==Rival && (!ReliefSite(f,site) || carrier.Leader.Walking ||
+                    (ground-site.Position).sqrMagnitude>18*18))
+            {
+                ReleaseLift(carrier);
+                carrier.Response="No drop. Stores returned";
+                return;
+            }
+            carrier.DropReady=int.MaxValue;
+            var team=Add(f.Side,Role.Line,NextCall(f,Role.Line),ground);
+            carrier.BeginTransfer(Ticks);
+            ReleaseLift(carrier,team);
+            carrier.Response="Party deployed";
         }
 
         public static int Price(Works type, float length = 0)
@@ -355,18 +400,33 @@ namespace Siltline
 
         public static int StaffCost(Works type) => Blueprint.Of(type).Staff;
 
-        // The unit a placement goes to: the selected unit if it can build, else
-        // the nearest idle engineer crew, or an excavator for a trench.
+        // Keep the same distance preference in the placement preview and
+        // automatic dispatch. A close generalist can beat a distant specialist.
+        static float WorkerScore(Role role,Works type,float distanceSquared)
+        {
+            bool defence=Blueprint.Of(type).Defence;
+            return role switch
+            {
+                Role.Mole when type==Works.Trench=>distanceSquared*.25f,
+                Role.Specialist=>defence ? distanceSquared*.6f+2 : distanceSquared*1.5f+36,
+                Role.Engineer=>distanceSquared+(defence && type!=Works.Trench?36:0),
+                _=>float.PositiveInfinity
+            };
+        }
+
         public Group Worker(Works type, Vector2 at, Group selected = null)
         {
             var plan = Blueprint.Of(type);
             if (selected != null && CanOrder(selected) && plan.CanBuild(selected.Role)) return selected;
             Group nearest = null;
+            float best=float.PositiveInfinity;
             foreach (var g in Groups)
             {
                 if (!CanOrder(g) || g.Busy || g.Pending) continue;
-                if (!(g.Role == Role.Engineer || (g.Role == Role.Mole && type == Works.Trench))) continue;
-                if (nearest == null || DistanceSquared(g.Position,at) < DistanceSquared(nearest.Position,at)) nearest = g;
+                var s=blue[g.Id];
+                if (s.Queue.Count>0 || !s.Standby && (g.Garrison>=0 || g.ActiveOrder || Ticks-g.OrderedAt<=900)) continue;
+                float score=WorkerScore(g.Role,type,DistanceSquared(g.Position,at));
+                if (score<best) { best=score; nearest=g; }
             }
             return nearest;
         }
@@ -419,7 +479,7 @@ namespace Siltline
         // Whether a building fits: open, dry ground clear of other buildings,
         // planned work, trenches and the delivery lanes. People standing on the
         // spot are no obstacle; they step aside when the work is placed.
-        internal string Placement(Force f, Works type, Vector2 at, float yaw)
+        internal string Placement(Force f, Works type, Vector2 at, float yaw,bool clearGrowth=true)
         {
             var plan = Blueprint.Of(type);
             if (!Battlefield.Inside(at,plan.Radius+1)) return "Too close to the edge";
@@ -429,7 +489,7 @@ namespace Siltline
             {
                 var p = Footprint.ToWorld(new Vector2(x,z),at,yaw);
                 if (Map.Shore(p) < 1.48f || Map.Bridge(p,4)) return "Too near the water";
-                if (!Map.Routes.Free(p,Travel.Foot)) return "Obstructed ground";
+                if (!(clearGrowth ? Map.Routes.Buildable(p) : Map.Routes.Free(p,Travel.Foot))) return "Obstructed ground";
                 if (Map.CutWeight(p) > .45f) return "A trench is in the way";
                 if (Company.Inbound.Reserved(p,.2f) || Rival.Inbound.Reserved(p,.2f)) return "Leave the delivery road open";
             }
@@ -464,7 +524,7 @@ namespace Siltline
                     var p = Vector2.Lerp(path[i-1],path[i],leg > 0 ? m/leg : 0);
                     if (!Battlefield.Inside(p,1)) return "Too close to the edge";
                     if (Map.Shore(p) < 1.2f || Map.Bridge(p,4)) return "Too near the water";
-                    if (!Map.Routes.Free(p,Travel.Foot)) return "Obstructed ground";
+                    if (!Map.Routes.Buildable(p)) return "Obstructed ground";
                     if (!cut && Map.CutWeight(p) > .45f) return "A trench is in the way";
                     if (Company.Inbound.Reserved(p,0) || Rival.Inbound.Reserved(p,0)) return "Leave the delivery road open";
                     foreach (var side in sides)
@@ -711,13 +771,26 @@ namespace Siltline
             }
             if (job.Line)
             {
-                if (s.Role == Role.Mole) return Map.Routes.Nearest(Beside(job,job.Metres),s.Stats.Travel,out var m,4) ? m : Beside(job,job.Metres);
+                if (s.Role == Role.Mole)
+                {
+                    // An open cell beyond a grove may still be disconnected.
+                    // Start on a reachable shoulder before clearing the line.
+                    var face=job.Along(job.Metres);
+                    for (int flank=0;flank<2;flank++)
+                    {
+                        var beside=Beside(job,job.Metres);
+                        if (Map.Routes.NearestReachable(s.Leader.Position,beside,Travel.Wheel,out var m,4) &&
+                            (m-face).sqrMagnitude<=7.5f*7.5f) return m;
+                        job.Flank=-job.Flank;
+                    }
+                    return Beside(job,job.Metres);
+                }
                 float metres = job.Metres+(job.Length-job.Metres)*(i+.5f)/n;
                 var p = job.Along(metres);
                 var ahead = job.Along(metres+.6f)-p;
                 if (ahead.sqrMagnitude < .0001f) ahead = job.End-job.Start;
                 var spot = p+Vector2.Perpendicular(ahead).normalized*(job.Plan.Width*.5f+.5f);
-                return Map.Routes.Nearest(spot,Travel.Foot,out var q,3) ? q : spot;
+                return Map.Routes.NearestReachable(s.People[i].Position,spot,Travel.Foot,out var q,3) ? q : spot;
             }
             var plan = job.Plan;
             float hw = plan.Width*.5f+1f, hd = plan.Depth*.5f+1f;
@@ -725,7 +798,7 @@ namespace Siltline
             var local = t < 1 ? new Vector2(Mathf.Lerp(-hw,hw,t),-hd) : t < 2 ? new Vector2(hw,Mathf.Lerp(-hd,hd,t-1)) :
                 t < 3 ? new Vector2(Mathf.Lerp(hw,-hw,t-2),hd) : new Vector2(-hw,Mathf.Lerp(hd,-hd,t-3));
             var world = Footprint.ToWorld(local,job.Start,job.Yaw);
-            return Map.Routes.Nearest(world,s.Stats.Travel,out var r,4) ? r : world;
+            return Map.Routes.NearestReachable(s.People[i].Position,world,s.Stats.Travel,out var r,4) ? r : world;
         }
 
         // Where an excavator sits while it digs: on the open side of the whole
@@ -778,7 +851,7 @@ namespace Siltline
         ref int DispatchedRoster(int side) => ref (side > 0 ? ref companyRoster : ref rivalRoster);
 
         // Free builders take their queued jobs, then anything nobody has taken:
-        // excavators take trenches, engineer crews everything. Infantry build only
+        // excavators take trenches, engineers and specialists share other jobs. Other groups build only
         // when given the job. A crew the player sent elsewhere waits to be asked,
         // unless it has stood idle for 45 s since.
         void Dispatch(Force f, bool now = false)
@@ -811,14 +884,15 @@ namespace Siltline
                 if (claimed && (!level || job.Progress > .3f || Mole(f,job))) continue;
                 Section best = null;
                 float nearest = float.MaxValue;
+                var focus=job.Focus;
                 foreach (var s in teams)
                 {
+                    if (s.Role is not (Role.Engineer or Role.Specialist or Role.Mole)) continue;
                     if (!s.Standby || s.Queue.Count > 0 || !Available(s)) continue;
                     if (s.Stats.Human && s.Leader.UnderFire(Ticks)) continue;
-                    bool fits = claimed ? s.Role == Role.Mole :
-                        s.Role == Role.Engineer || (s.Role == Role.Mole && job.Type == Works.Trench);
-                    if (!fits || (s.Stuck == job && Ticks-s.StuckAt < 1200)) continue;
-                    float d = (s.Position-job.Focus).sqrMagnitude*(s.Role == Role.Mole && job.Type == Works.Trench ? .25f : 1);
+                    if (claimed && s.Role!=Role.Mole || s.Stuck==job && Ticks-s.StuckAt<1200) continue;
+                    float d=(s.Position-focus).sqrMagnitude;
+                    if (!claimed) d=WorkerScore(s.Role,job.Type,d);
                     if (d < nearest) { nearest = d; best = s; }
                 }
                 if (best != null) Send(best,job);
@@ -929,6 +1003,7 @@ namespace Siltline
                 w.CountedAt = Ticks;
                 w.Workers = 0;
             }
+            bool starting=w.Done==0;
             if (digger)
             {
                 // The excavator works its way along the zigzag from beside it,
@@ -966,6 +1041,7 @@ namespace Siltline
                 }
                 if (rate <= 0) { Leave(s); return; }
             }
+            if (starting && w.Done>0) Map.ClearGrowth(w,Ticks);
             // Trenches open up metre by metre behind the work.
             if (w.Type == Works.Trench)
             {

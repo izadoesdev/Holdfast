@@ -10,7 +10,7 @@ namespace Siltline
     // Build checks run only when launched with an explicit flag: -batchmode
     // -siltline-smoke for headless captures, -siltline-bench for a timed window.
     // A normal play session never starts either of them.
-    public sealed class PlayerCheck : MonoBehaviour
+    public sealed partial class PlayerCheck : MonoBehaviour
     {
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Install()
@@ -69,6 +69,10 @@ namespace Siltline
             Save(lens,target,"LowWater");
             if (Flag("-check-poses"))
                 yield return Poses(field,hud,lens,target);
+            else if (Flag("-check-casualties"))
+                yield return Casualties(field,hud,lens,target);
+            else if (Flag("-check-units") || Flag("-check-fleet"))
+                yield return ModelChecks(field,hud,lens,target,Flag("-check-fleet"));
             else if (Flag("-check-session"))
                 yield return PlaySession(field,hud,lens,target);
             else if (Flag("-check-engineers"))
@@ -886,7 +890,7 @@ namespace Siltline
             for (int i=0;i<60;i++) yield return null;
             Require(field.Rig.Wide ? null : "House capture never reached district zoom");
             int interiors=0;
-            foreach (var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+            foreach (var r in FindObjectsByType<MeshRenderer>())
                 if (r.enabled && r.name.Contains("_Rooms")) ++interiors;
             Debug.Log($"HOUSES district view draws {interiors} interiors");
             Require(interiors==0 ? null : $"{interiors} interiors drawn at district zoom");
@@ -1171,8 +1175,8 @@ namespace Siltline
             Debug.Log($"LOAD budgets passed: worst tick {tick:F2} ms, worst view frame {view:F2} ms");
         }
 
-        // The resident force raises its own base and walks out from it. A scout
-        // watches FOB Thorn grow; then the first attack comes at FOB Alder.
+        // A sighting near Thorn must not strand a checkpoint pair when the
+        // local response ends. Preserve the deadline and reject an early rush.
         static IEnumerator Enemy(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
@@ -1187,18 +1191,30 @@ namespace Siltline
             for (int i=0;i<40;i++) yield return null;
             Save(lens,target,"EnemyBase");
             Section raider=null;
+            float closest=float.PositiveInfinity;
             for (int i=0;i<20*600 && raider==null && game.Winner==0;i++)
             {
                 game.Tick();
                 if (i%20!=0) continue;
                 foreach (var s in game.Teams(-1))
-                    if (s.Role==Role.Line && !s.Safe && (s.Position-home).sqrMagnitude<48*48) { raider=s; break; }
+                {
+                    if (s.Role!=Role.Line || s.Wiped || !s.Leader.Mobile) continue;
+                    float distance=Vector2.Distance(s.Position,home);
+                    closest=Mathf.Min(closest,distance);
+                    if (distance<48) { raider=s; break; }
+                }
             }
-            Require(raider==null ? $"No attack reached FOB Alder by {game.Seconds:F0} s" : null);
+            int posts=game.Structures.Count(b=>b.BuiltBy<0 && !b.Collapsed && Vector2.Distance(b.Center,thorn)>50);
+            string progress=$"{game.Seconds:F0} s, {game.Resident.Secured} checkpoints, {posts} forward posts, "+
+                $"{game.Resident.Attacks} attacks, nearest mobile squad {closest:F1} m";
+            Debug.Log("ENEMY after scout distraction: "+progress);
+            Require(raider!=null && game.Resident.Secured==3 && posts>=2
+                ? null : "Thorn failed to consolidate and reach Alder: "+progress);
             for (int i=0;i<20*4;i++) game.Tick();
             field.Rig.Frame(Vector2.Lerp(home,raider.Position,.55f));
             for (int i=0;i<40;i++) yield return null;
             Save(lens,target,"EnemyAttack");
+            yield return DetailFilm.Observe(field,target,"Enemy");
             field.Act(Action.Chart);
             yield return null;
             Save(lens,target,"EnemyChart");
@@ -1216,114 +1232,6 @@ namespace Siltline
                 return q;
             }
             throw new Exception("No open field for replay");
-        }
-
-        // Drive the normal view with controlled 20 Hz movement samples. Leave
-        // Unity's animation, late foot fitting and gameplay camera rendering live.
-        static IEnumerator Poses(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
-        {
-            var game=field.Game;
-            var axis=field.Rig.Right;
-            var center=OpenField(game,axis);
-            field.Rig.Inspect(center,true);
-            for (int i=0;i<90;i++) yield return null;
-            field.enabled=false;
-            hud.canvas.enabled=false;
-            field.Rig.Inset=0;
-            field.Rig.Center(center);
-            Require(field.Rig.Span<8 ? null : "Pose camera did not reach inspection zoom");
-            var team=game.StageCheck(1,Role.Line,center);
-            var group=game.Groups[team.Id];
-            var actor=team.People[0];
-            var other=game.StageCheck(-1,Role.Scout,center-axis*10).Leader;
-            other.Previous=other.Position=center-axis*10;
-            for (int i=1;i<team.People.Length;i++)
-                team.People[i].Previous=team.People[i].Position=center+axis*(9+i);
-            actor.Previous=actor.Position=center-axis*1.5f;
-            actor.Facing=axis;
-            const int samples=3;
-            const float dt=Skirmish.Step/samples;
-            float phase=field.Phase;
-            void Display(float fraction)
-            {
-                phase+=dt;
-                field.View.Display(lens,dt,phase,fraction,field.Picture,field.OpenRoofs);
-            }
-            for (int i=0;i<36;i++)
-            {
-                if (i%samples==0) game.AdvancePoseClock();
-                Display((i%samples+1f)/samples);
-                yield return null;
-            }
-
-            // Sample the actual animated rig after LateUpdate, not the requested
-            // stance. Subtract root translation to isolate animation discontinuities.
-            var body=GameObject.Find($"{group.Call} 1").transform;
-            var bones=body.GetComponentsInChildren<Transform>();
-            var joints=new[]{"Head","HandL","HandR","FootL","FootR"}
-                .Select(name=>bones.Single(t=>t.name==name)).ToArray();
-            var previous=joints.Select(t=>t.position-body.position).ToArray();
-            float upright=previous[0].y, low=0, peak=0, stride=0, alignment=0;
-            int lowering=0,rising=0,worst=0;
-            string joint=null;
-            for (int frame=0;frame<300;frame++)
-            {
-                bool moving=frame>=30 && frame<150;
-                bool action=frame>=90 && frame<180;
-                if (frame%samples==0)
-                {
-                    game.AdvancePoseClock();
-                    actor.Previous=actor.Position;
-                    actor.Velocity=moving ? axis*1.5f : Vector2.zero;
-                    actor.Position+=actor.Velocity*Skirmish.Step;
-                    actor.Duty=moving ? Duty.Moving : Duty.Waiting;
-                    actor.Facing=moving || frame<90 ? axis : -axis;
-                    actor.Target=action ? other : null;
-                    if (action && (frame-90)%(9*samples)==0) actor.FireUntil=game.Ticks+12;
-                    actor.Seen=action ? new Sighting(other.Key,game.Ticks,"Replay",other.Position,axis,Role.Scout) : (Sighting?)null;
-                    actor.Stance=frame>=180 && frame<240 ? Stance.Prone : Stance.Stand;
-                }
-                Display((frame%samples+1f)/samples);
-                yield return null;
-                for (int i=0;i<joints.Length;i++)
-                {
-                    var point=joints[i].position;
-                    var screen=lens.WorldToViewportPoint(point);
-                    Require(screen.z>0 && screen.x>.02f && screen.x<.98f && screen.y>.02f && screen.y<.98f
-                        ? null : $"Pose {frame}: {joints[i].name} out of view at {screen}");
-                    var relative=point-body.position;
-                    float step=(relative-previous[i]).magnitude;
-                    if (step>peak) { peak=step; worst=frame; joint=joints[i].name; }
-                    previous[i]=relative;
-                }
-                float height=previous[0].y;
-                if (frame>=60 && frame<90)
-                    stride=Mathf.Max(stride,Mathf.Abs(Vector2.Dot((previous[3]-previous[4]).Ground(),axis)));
-                if (frame==149)
-                    alignment=Vector2.Dot(((previous[1]+previous[2])*.5f-previous[0]).Ground(),-axis);
-                if (frame==239) low=height;
-                if (height>.55f && height<upright-.22f)
-                {
-                    if (frame>=240) ++rising;
-                    else if (frame>=180) ++lowering;
-                }
-                string shot=frame switch
-                {
-                    29=>"Stand", 77=>"Move", 89=>"BeforeTurn", 90=>"TurnStart", 104=>"Turn", 149=>"MovingAction", 179=>"Action",
-                    188=>"Lower1", 196=>"Lower2", 204=>"Lower3", 239=>"Prone",
-                    248=>"Rise1", 256=>"Rise2", 264=>"Rise3", 299=>"Upright", _=>null
-                };
-                if (shot!=null)
-                {
-                    Debug.Log($"POSE {shot}: head {previous[0]}, feet {previous[3]}, {previous[4]}, root {body.position}");
-                    Save(lens,target,"Pose"+shot);
-                }
-            }
-            Debug.Log($"POSES head {upright:F2}/{low:F2}/{previous[0].y:F2}, intermediate frames down/up {lowering}/{rising}, "+
-                $"stride {stride:F2}, moving action hand projection {alignment:F2}, largest joint step {peak:F3} m ({joint}, frame {worst})");
-            Require(upright>1 && low<.65f && Mathf.Abs(previous[0].y-upright)<.22f ? null : "Pose endpoints incorrect");
-            Require(stride>.15f && alignment>.03f ? null : "Missing stride or action facing opposite travel");
-            Require(lowering>=3 && rising>=3 && peak<.38f ? null : $"Abrupt pose transition: {joint} at {worst}");
         }
 
         static IEnumerator Squad(FieldGame field,Camera lens,RenderTexture target)
@@ -1364,8 +1272,9 @@ namespace Siltline
                 Save(lens,target,name);
             }
 
+            using var film=DetailFilm.Open(lens,target,"Squad");
             bool captured=false;
-            int settled=0;
+            int settled=0, rolling=0;
             for (int frame=0;frame<60*45;frame++)
             {
                 yield return null;
@@ -1380,6 +1289,11 @@ namespace Siltline
                     arrived &= m.Speed<.15f && Vector2.Distance(m.Position,goal)<9;
                 }
                 mean/=start.Length;
+                if (film!=null && (moving>=3 || rolling>0) && rolling<60*7)
+                {
+                    film.Frame();
+                    ++rolling;
+                }
                 field.Rig.Center(mean);
                 if (!captured && moving>=5 && Vector2.Dot(mean-center,axis)>=-2)
                 {
@@ -1468,6 +1382,7 @@ namespace Siltline
                         field.Rig.Center(p.Position);
                         Save(lens,target,"FirefightRescue");
                         rescue=true;
+                        yield return DetailFilm.Observe(field,target,"Rescue",p);
                     }
                 if (rescue) break;
             }
@@ -2500,9 +2415,9 @@ namespace Siltline
 
         // Place the two sides of a controlled encounter without a cross-map
         // approach. Keep this opposing section out of the resident's orders.
-        internal Section StageCheck(int side,Role role,Vector2 center)
+        internal Section StageCheck(int side,Role role,Vector2 center,string call=null)
         {
-            var s=Add(side,role,side>0 ? role==Role.Medic ? "Field" : "Brook" : "Reed",center);
+            var s=Add(side,role,call ?? (side>0 ? role==Role.Medic ? "Field" : "Brook" : "Reed"),center);
             if (side<0)
             {
                 s.NextReport=int.MaxValue;

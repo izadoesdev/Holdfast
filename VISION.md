@@ -7,12 +7,12 @@ belongs to you before any story objective starts. The scheduled delivery truck
 is the only thing with a standing travel assignment. Nobody recruits, builds,
 or decides to cross the district on the player's behalf.
 
-The first meaningful choice is whether to spend the arrivals on a platoon,
+The first meaningful choice is whether to spend the arrivals on a squad,
 specialists, a vehicle or another base. Every new base gives the whole company
 more capacity. Better communications reach everyone automatically as the
 network grows. No individual upgrade shopping and no compulsory countdown.
 
-Once you opt into Low Water, you ask a platoon to bring two stranded crews
+Once you opt into Low Water, you ask a squad to bring two stranded crews
 home. A voice reports that one person has fallen behind. The last report
 from the mill is already old. You can wait, send help, or change the assignment. What
 you cannot do is pause, zoom in and discover everything the opposing commander knows.

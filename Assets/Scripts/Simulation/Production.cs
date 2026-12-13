@@ -24,6 +24,9 @@ namespace Siltline
     internal sealed partial class Section
     {
         public int Reserve;
+        internal int TransferUntil { get; private set; }
+        internal void BeginTransfer(int tick) =>
+            TransferUntil=tick+Production.TicksPerSecond*(Role==Role.Kestrel ? 2 : 1);
         public int Capacity => Stats.StockLimit(People.Length);
     }
 
@@ -191,14 +194,16 @@ namespace Siltline
                         if (depot.Lost || depot.Type is not (Works.ForwardBase or Works.Depot) || depot.Ammo<=0 ||
                             (depot.Position-s.Position).sqrMagnitude>400) continue;
                         Transfer(ref depot.Ammo,ref s.Reserve,s.Capacity,freight?36:18);
+                        if (freight) s.BeginTransfer(Ticks);
                         break;
                     }
-                    if (!freight)
+                    if (!freight && s.Reserve<s.Capacity)
                         foreach (var truck in vehicles)
                         {
                             if (truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Walking ||
                                 !truck.Mobile || truck.Team.Reserve==0 || (truck.Position-s.Position).sqrMagnitude>225) continue;
                             Transfer(ref truck.Team.Reserve,ref s.Reserve,s.Capacity,truck.Team.Role==Role.IFV?6:15);
+                            truck.Team.BeginTransfer(Ticks);
                             break;
                         }
                 }

@@ -1,0 +1,360 @@
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+using System.Collections;
+using System.Linq;
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class PlayerCheck
+    {
+        static IEnumerator UnitCheck(FieldGame field,Camera lens,RenderTexture target,Person[] actors,
+            Transform[] bodies,System.Action<int> display)
+        {
+            var label="Units"+string.Join("",actors.Select(p=>p.Team.Role.ToString()));
+            using var film=DetailFilm.Open(lens,target,label);
+            var joints=bodies.Select(body=>{
+                var bones=body.GetComponentsInChildren<Transform>();
+                var animation=body.GetComponentInChildren<Animation>();
+                foreach (var clip in new[]{"Stand","Walk","Help","Build","Dig","Work","Limp","Prone"})
+                    Require(animation && animation.GetClip(clip) && animation.GetClip(clip).length>0
+                        ? null : $"{body.name}: missing or empty {clip}");
+                return new[]{"Head","HandL","HandR","FootL","FootR"}.Select(n=>bones.Single(t=>t.name==n)).ToArray();
+            }).ToArray();
+            var previous=joints.Select(row=>row.Select(t=>t.position).ToArray()).ToArray();
+            var strides=new float[actors.Length];
+            var lowering=new int[actors.Length];
+            float peak=0;
+            for (int frame=0;frame<330;frame++)
+            {
+                if (frame%3==0)
+                foreach (var p in actors)
+                {
+                    if (frame==180)
+                    {
+                        p.Wound(false);
+                        p.InjuryTick=field.Game.Ticks+1;
+                        p.ImpactDirection=-p.Facing;
+                    }
+                    if (frame==240) p.Stance=Stance.Prone;
+                    bool work=frame>=120 && frame<180;
+                    float speed=frame>=60 && frame<120 ? 1.5f : frame>=180 && frame<240 ? .8f : 0;
+                    MoveSample(p,speed,work ? (p.Team.Role==Role.Medic ? Duty.Assisting : Duty.Working) :
+                        speed>0 ? Duty.Moving : Duty.Waiting);
+                }
+                display(frame);
+                yield return null;
+                film?.Frame(bodies[1].position+Vector3.up*.8f,2.52f);
+                string shot=frame switch { 59=>"Idle", 113=>"Walk", 179=>"Task", 236=>"Limp", 329=>"Prone", _=>null };
+                for (int i=0;i<actors.Length;i++)
+                {
+                    var row=joints[i];
+                    var p=actors[i];
+                    for (int j=0;j<row.Length;j++)
+                    {
+                        var point=row[j].position;
+                        var screen=lens.WorldToViewportPoint(point);
+                        Require(screen.z>0 && screen.x>0 && screen.x<1 && screen.y>0 && screen.y<1
+                            ? null : $"{p.Team.Role}: {row[j].name} outside frame {frame}");
+                        peak=Mathf.Max(peak,Vector3.Distance(previous[i][j],point));
+                        previous[i][j]=point;
+                    }
+                    float height=row[0].position.y-field.Game.Map.Natural(row[0].position.Ground());
+                    if (frame>=80 && frame<120)
+                        strides[i]=Mathf.Max(strides[i],Mathf.Abs(Vector2.Dot((row[3].position-row[4].position).Ground(),p.Facing)));
+                    if (frame>=240 && height>.65f && height<1.2f) ++lowering[i];
+                    if (shot==null) continue;
+                    Require(Drawn(bodies[i],lens) ? null : $"{p.Team.Role}: invisible in {shot}");
+                    var anim=bodies[i].GetComponentInChildren<Animation>();
+                    bool Active(string clip) => anim[clip].enabled && anim[clip].weight>.5f;
+                    bool valid=shot switch
+                    {
+                        "Idle"=>height>1,
+                        "Walk"=>Active("Walk") && strides[i]>.15f,
+                        "Task"=>p.Duty==Duty.Assisting ? Active("Help") : Active("Work") || Active("Dig") || Active("Build"),
+                        "Limp"=>Active("Limp") && p.Health==Condition.Injured,
+                        _=>Active("Prone") && height>-.1f && height<.65f && lowering[i]>=3
+                    };
+                    Require(valid ? null : $"{p.Team.Role}: invalid {shot}, head {height:F2}, stride {strides[i]:F2}, lowering {lowering[i]}");
+                }
+                if (shot!=null) Photo(lens,target,label+shot,bodies);
+                if (frame==188) Photo(lens,target,label+"Injury",bodies);
+            }
+            Debug.Log($"{label}: peak joint step {peak:F3} m");
+            Require(peak<.38f ? null : $"{label}: abrupt pose change {peak:F3} m");
+            if (actors[2].Team.Role==Role.Medic)
+            {
+                // A paired pose: return the medic to a kneel beside a downed
+                // scout rather than relying solely on the isolated Help take.
+                var medic=actors[2];
+                var patient=actors[1];
+                actors[0].Previous=actors[0].Position=patient.Position-field.Rig.Right*20;
+                patient.Wound(true);
+                patient.InjuryTick=field.Game.Ticks+1;
+                medic.Health=Condition.Fit;
+                medic.InjuryTick=-1;
+                medic.ImpactDirection=Vector2.zero;
+                medic.Stance=Stance.Stand;
+                medic.Facing=(patient.Position-medic.Position).normalized;
+                using var assistance=DetailFilm.Open(lens,target,"UnitsAssistance");
+                for (int frame=0;frame<120;frame++)
+                {
+                    if (frame%3==0) MoveSample(medic,frame>=36 && frame<84 ? 1.55f : 0,Duty.Assisting);
+                    display(frame);
+                    yield return null;
+                    assistance?.Frame((bodies[1].position+bodies[2].position)*.5f+Vector3.up*.66f,1.66f);
+                }
+                var help=bodies[2].GetComponentInChildren<Animation>()["Help"];
+                Require(help.enabled && help.weight>.5f && patient.Health==Condition.Unable &&
+                    Vector2.Distance(patient.Position,medic.Position)<1.3f && Drawn(bodies[1],lens) && Drawn(bodies[2],lens)
+                    ? null : "Missing close assistance pose");
+                Photo(lens,target,"UnitsAssistance",bodies[1],bodies[2]);
+            }
+        }
+
+        static IEnumerator Casualties(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var axis=field.Rig.Right.normalized;
+            var center=OpenField(game,axis);
+            field.Rig.Inspect(center,true);
+            for (int i=0;i<90;i++) yield return null;
+            field.enabled=false;
+            hud.canvas.enabled=false;
+            field.Rig.Inset=0;
+            Require(field.Rig.Span<8 ? null : "Casualty camera did not reach inspection zoom");
+
+            var team=game.StageCheck(1,Role.Line,center);
+            for (int i=0;i<team.People.Length;i++)
+            {
+                var p=team.People[i];
+                p.Previous=p.Position=center+axis*(i<3 ? (i-1)*9 : 16+i);
+                p.Facing=axis;
+                p.Duty=Duty.Waiting;
+            }
+
+            const int samples=3;
+            const float dt=Skirmish.Step/samples;
+            float phase=field.Phase;
+            void Display(int frame)
+            {
+                if (frame%samples==0) game.AdvancePoseClock();
+                phase+=dt;
+                field.View.Display(lens,dt,phase,(frame%samples+1f)/samples,field.Picture,field.OpenRoofs);
+            }
+
+            // Keep each subject in place, including after death. Measure in world
+            // space so a root jump or a floating body can't hide behind a low pose.
+            for (int slot=0;slot<3;slot++)
+            {
+                var actor=team.People[slot];
+                field.Rig.Center(actor.Position);
+                for (int i=0;i<60;i++) { Display(i); yield return null; }
+                var body=GameObject.Find($"{game.Groups[team.Id].Call} {slot+1}").transform;
+                var bones=body.GetComponentsInChildren<Transform>();
+                var joints=new[]{"Head","HandL","HandR","FootL","FootR"}
+                    .Select(name=>bones.Single(t=>t.name==name)).ToArray();
+                var previous=joints.Select(t=>t.position).ToArray();
+                float Height(Vector3 point) => point.y-game.Map.Natural(point.Ground());
+                float upright=Height(previous[0]);
+                Require(upright>1 ? null : $"Casualty {slot}: missing standing pose");
+
+                IEnumerator Stage(string name,Condition health,bool hit=false,bool head=false)
+                {
+                    using var film=DetailFilm.Open(lens,target,"Casualty"+name);
+                    bool wasLow=Height(previous[0])<.65f;
+                    bool low=health is Condition.Unable or Condition.Dead || actor.Stance==Stance.Prone;
+                    actor.Health=health;
+                    actor.InjuryTick=hit || health==Condition.Dead ? game.Ticks+1 : -1;
+                    actor.HeadImpact=head;
+                    actor.ImpactDirection=!hit ? Vector2.zero : head ? -axis : axis;
+                    float peak=0,highest=0;
+                    int intermediate=0;
+                    StillPose settled=null;
+                    for (int frame=0;frame<150;frame++)
+                    {
+                        Display(frame);
+                        yield return null;
+                        film?.Frame(actor.Position.World(game.Map.Natural(actor.Position)+.73f),1.45f);
+                        for (int j=0;j<joints.Length;j++)
+                        {
+                            var point=joints[j].position;
+                            var screen=lens.WorldToViewportPoint(point);
+                            Require(body.gameObject.activeInHierarchy && screen.z>0 && screen.x>0 && screen.x<1 && screen.y>0 && screen.y<1
+                                ? null : $"{name} {frame}: {joints[j].name} out of view");
+                            peak=Mathf.Max(peak,Vector3.Distance(previous[j],point));
+                            previous[j]=point;
+                        }
+                        if (frame==120) settled=new StillPose(bones);
+                        settled?.Sample();
+                        if (frame==17 && hit && low)
+                        {
+                            var paused=new StillPose(bones);
+                            for (int n=0;n<12;n++)
+                            {
+                                field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
+                                yield return null;
+                                paused.Sample();
+                            }
+                            paused.Check(name+" paused",.002f,.5f);
+                        }
+                        float height=Height(previous[0]);
+                        highest=Mathf.Max(highest,height);
+                        if (height>.65f && height<upright-.22f) ++intermediate;
+                        if (frame==5 || frame==24 || frame==149)
+                            Save(lens,target,"Casualty"+name+(frame==149 ? "" : frame.ToString()));
+                    }
+                    float end=Height(previous[0]);
+                    Debug.Log($"CASUALTY {name}: head {end:F3}, highest {highest:F3}, intermediate {intermediate}, peak step {peak:F3}, settled drift {settled.Drift:F4}");
+                    Require(peak<.38f ? null : $"{name}: abrupt joint step {peak:F3} m");
+                    Require(!low || previous.All(p=>Height(p)>-.18f && Height(p)<.65f)
+                        ? null : $"{name}: joints not near ground");
+                    Require(!wasLow || !low || highest<.75f ? null : $"{name}: rose during ground transition");
+                    Require(wasLow==low || intermediate>=3 ? null : $"{name}: skipped transition");
+                    if (health==Condition.Dead) settled.Check(name+" asleep",.01f,1);
+                    Require(low || Mathf.Abs(end-upright)<.35f ? null : $"{name}: failed to return upright");
+                }
+
+                if (slot==0)
+                {
+                    yield return Stage("Injured",Condition.Injured,hit:true);
+                    yield return Stage("Downed",Condition.Unable,hit:true);
+                    // Bleeding out gets a new timestamp but no impact direction.
+                    yield return Stage("Expired",Condition.Dead);
+                }
+                else if (slot==1)
+                {
+                    yield return Stage("BeforeAid",Condition.Unable,hit:true);
+                    yield return Stage("Recovery",Condition.Injured);
+                    yield return Stage("HeadImpact",Condition.Dead,hit:true,head:true);
+                }
+                else
+                {
+                    actor.Stance=Stance.Prone;
+                    yield return Stage("Prone",Condition.Fit);
+                    yield return Stage("ProneHit",Condition.Unable,hit:true);
+                }
+            }
+        }
+
+        // Drive the normal view with controlled 20 Hz movement samples. Leave
+        // Unity's animation, late foot fitting and gameplay camera rendering live.
+        static IEnumerator Poses(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var axis=field.Rig.Right;
+            var center=OpenField(game,axis);
+            field.Rig.Inspect(center,true);
+            for (int i=0;i<90;i++) yield return null;
+            field.enabled=false;
+            hud.canvas.enabled=false;
+            field.Rig.Inset=0;
+            field.Rig.Center(center);
+            Require(field.Rig.Span<8 ? null : "Pose camera did not reach inspection zoom");
+            var team=game.StageCheck(1,Role.Line,center);
+            var group=game.Groups[team.Id];
+            var actor=team.People[0];
+            var other=game.StageCheck(-1,Role.Scout,center-axis*10).Leader;
+            other.Previous=other.Position=center-axis*10;
+            for (int i=1;i<team.People.Length;i++)
+                team.People[i].Previous=team.People[i].Position=center+axis*(9+i);
+            actor.Previous=actor.Position=center-axis*1.5f;
+            actor.Facing=axis;
+            const int samples=3;
+            const float dt=Skirmish.Step/samples;
+            float phase=field.Phase;
+            void Display(float fraction)
+            {
+                phase+=dt;
+                field.View.Display(lens,dt,phase,fraction,field.Picture,field.OpenRoofs);
+            }
+            for (int i=0;i<36;i++)
+            {
+                if (i%samples==0) game.AdvancePoseClock();
+                Display((i%samples+1f)/samples);
+                yield return null;
+            }
+
+            // Sample the actual animated rig after LateUpdate, not the requested
+            // stance. Subtract root translation to isolate animation discontinuities.
+            var body=GameObject.Find($"{group.Call} 1").transform;
+            var bones=body.GetComponentsInChildren<Transform>();
+            var joints=new[]{"Head","HandL","HandR","FootL","FootR"}
+                .Select(name=>bones.Single(t=>t.name==name)).ToArray();
+            var previous=joints.Select(t=>t.position-body.position).ToArray();
+            float upright=previous[0].y, low=0, peak=0, stride=0, alignment=0;
+            int lowering=0,rising=0,worst=0;
+            string joint=null;
+            using var film=DetailFilm.Open(lens,target,"Pose");
+            for (int frame=0;frame<300;frame++)
+            {
+                bool moving=frame>=30 && frame<150;
+                bool action=frame>=90 && frame<180;
+                if (frame%samples==0)
+                {
+                    game.AdvancePoseClock();
+                    actor.Previous=actor.Position;
+                    actor.Velocity=moving ? axis*1.5f : Vector2.zero;
+                    actor.Position+=actor.Velocity*Skirmish.Step;
+                    actor.Duty=moving ? Duty.Moving : Duty.Waiting;
+                    actor.Facing=moving || frame<90 ? axis : -axis;
+                    actor.Acquire(action ? other : null,game.Ticks);
+                    if (action && frame>=120 && (frame-120)%(9*samples)==0)
+                    {
+                        actor.ShotFacing=actor.LookFacing;
+                        actor.FireUntil=game.Ticks+12;
+                    }
+                    actor.Seen=action ? new Sighting(other.Key,game.Ticks,"Replay",other.Position,axis,Role.Scout) : (Sighting?)null;
+                    actor.Stance=frame>=180 && frame<240 ? Stance.Prone : Stance.Stand;
+                }
+                Display((frame%samples+1f)/samples);
+                yield return null;
+                film?.Frame(body.position+Vector3.up*.74f,1.49f);
+                for (int i=0;i<joints.Length;i++)
+                {
+                    var point=joints[i].position;
+                    var screen=lens.WorldToViewportPoint(point);
+                    Require(screen.z>0 && screen.x>.02f && screen.x<.98f && screen.y>.02f && screen.y<.98f
+                        ? null : $"Pose {frame}: {joints[i].name} out of view at {screen}");
+                    var relative=point-body.position;
+                    float step=(relative-previous[i]).magnitude;
+                    if (step>peak) { peak=step; worst=frame; joint=joints[i].name; }
+                    previous[i]=relative;
+                }
+                float height=previous[0].y;
+                if (frame>=60 && frame<90)
+                    stride=Mathf.Max(stride,Mathf.Abs(Vector2.Dot((previous[3]-previous[4]).Ground(),axis)));
+                if (frame==119)
+                {
+                    var pose=game.FriendlyMotion(group,0,1);
+                    float reach=Vector2.Dot(((previous[1]+previous[2])*.5f-previous[0]).Ground(),-axis);
+                    Require(pose.Aiming && !pose.Firing && reach>.03f ? null : $"Hands still facing away before action ({reach:F3} m)");
+                }
+                if (frame==149)
+                    alignment=Vector2.Dot(((previous[1]+previous[2])*.5f-previous[0]).Ground(),-axis);
+                if (frame==239) low=height;
+                if (height>.55f && height<upright-.22f)
+                {
+                    if (frame>=240) ++rising;
+                    else if (frame>=180) ++lowering;
+                }
+                string shot=frame switch
+                {
+                    29=>"Stand", 77=>"Move", 89=>"BeforeTurn", 90=>"TurnStart", 104=>"Turn", 119=>"Ready", 149=>"MovingAction", 179=>"Action",
+                    188=>"Lower1", 196=>"Lower2", 204=>"Lower3", 239=>"Prone",
+                    248=>"Rise1", 256=>"Rise2", 264=>"Rise3", 299=>"Upright", _=>null
+                };
+                if (shot!=null)
+                {
+                    Debug.Log($"POSE {shot}: head {previous[0]}, feet {previous[3]}, {previous[4]}, root {body.position}");
+                    Save(lens,target,"Pose"+shot);
+                }
+            }
+            Debug.Log($"POSES head {upright:F2}/{low:F2}/{previous[0].y:F2}, intermediate frames down/up {lowering}/{rising}, "+
+                $"stride {stride:F2}, moving action hand projection {alignment:F2}, largest joint step {peak:F3} m ({joint}, frame {worst})");
+            Require(upright>1 && low<.65f && Mathf.Abs(previous[0].y-upright)<.22f ? null : "Pose endpoints incorrect");
+            Require(stride>.15f && alignment>.03f ? null : "Missing stride or action facing opposite travel");
+            Require(lowering>=3 && rising>=3 && peak<.38f ? null : $"Abrupt pose transition: {joint} at {worst}");
+        }
+    }
+}
+#endif

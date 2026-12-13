@@ -114,8 +114,9 @@ namespace Siltline
             var s = observer.Team;
             if (!observer.Mobile || s.Isolated) return;
             var look = new Look(observer);
-            float closestFriend = 16*16;
-            Person other = null, casualty = null, target = null, fallen=null;
+            bool available=observer.AvailableForAid(Ticks);
+            float bestAid=float.PositiveInfinity;
+            Person other = null, casualty = null, target = null;
             int count = 0;
             var area = Nearby(look.Eye,look.Radius);
             for (int y=area.yMin; y<area.yMax; ++y)
@@ -126,21 +127,13 @@ namespace Siltline
                 bool friendly = p.Team.Side == s.Side;
                 if (friendly)
                 {
-                    if (!s.Stats.Human || s.Party >= 0 || p.Helper != null || p.Inside || observer.Inside || !p.Team.Stats.Human) continue;
-                    if (p.Health==Condition.Dead)
-                    {
-                        if (s.Role==Role.Medic && !p.Recovered && !observer.UnderFire(Ticks) && !observer.Walking &&
-                            DistanceSquared(p.Position,observer.Position)<144 && Map.ClearView(observer.Position,1.5f,p.Position,.5f))
-                            fallen=p;
-                        continue;
-                    }
-                    bool medic = s.Role == Role.Medic && (p.Health == Condition.Injured || p.Health == Condition.Unable);
-                    bool buddy = p.Health == Condition.Unable &&
-                        (s == p.Team || p.Team.Party >= 0 || observer.Temper == Disposition.Kind);
-                    if (!medic && !buddy) continue;
-                    float gap = DistanceSquared(p.Position,look.Eye);
-                    if (gap < closestFriend && Map.ClearView(look.Eye,s.Stats.Eye,p.Position,p.Team.Stats.Eye))
-                    { closestFriend = gap; casualty = p; }
+                    if (!available || p.Health is Condition.Fit or Condition.Exhausted) continue;
+                    float cost=observer.AidCost(p,DistanceSquared(p.Position,look.Eye),Ticks);
+                    if (!float.IsFinite(cost) || cost>bestAid || (cost==bestAid && p.Key>=casualty.Key)) continue;
+                    bool fallen=p.Health==Condition.Dead;
+                    if (!Map.ClearView(look.Eye,fallen ? 1.5f : s.Stats.Eye,p.Position,fallen ? .5f : p.Team.Stats.Eye)) continue;
+                    bestAid=cost;
+                    casualty=p;
                     continue;
                 }
                 if (!p.Mobile) continue;
@@ -162,11 +155,11 @@ namespace Siltline
                 other = FirstVisible(look,count,3);
             }
             observer.Acquire(target,Ticks);
-            if (casualty!=null || fallen!=null)
+            if (casualty!=null)
             {
-                var person=casualty??fallen;
+                var person=casualty;
                 Vector2? returnTo=null;
-                if (s.Role==Role.Medic && person.Health is Condition.Unable or Condition.Dead)
+                if (s.Role==Role.Medic && !observer.HoldingStation && (person.Health is Condition.Unable or Condition.Dead))
                 {
                     var f=Of(s.Side);
                     var care=f.Depot;
@@ -196,6 +189,11 @@ namespace Siltline
         void StepSection(Section s, Radio radio)
         {
             if (s.Isolated || s.Safe || s.Wiped) return;
+            if (!s.Stats.Human && !s.Leader.Mobile)
+            {
+                Retire(s,radio);
+                return;
+            }
             var f = Of(s.Side);
             bool digging = s.Role == Role.Mole && s.Work?.Type == Works.Trench && !s.Leader.Walking && s.Work.Done > 0;
             if (s.Work?.Building!=null)
@@ -232,6 +230,7 @@ namespace Siltline
                 }
             }
             March(s);
+            if (s.Stats.Human) s.PaceEscort(Map.Routes,Ticks);
             foreach (var person in s.People)
             {
                 if (person.Health==Condition.Dead) continue;
@@ -242,7 +241,7 @@ namespace Siltline
                     Timings.Lap(Timings.Part.Sight,t0);
                     // Someone already engaging looks round less often; the shot
                     // itself checks the target is still in sight.
-                    person.NextCheck = Ticks+(person.Target != null ? 12 : 6);
+                    person.NextCheck = Ticks+(person.Target!=null ? Person.ContactInterval : 6);
                 }
                 // Base aid reaches the hurt only out of the fight: not under fire
                 // and not at a base being overrun.
@@ -301,8 +300,19 @@ namespace Siltline
             if (Ticks%70 == 0) s.Bound ^= 1;
         }
 
-        // A section with nobody left alive (or a wrecked vehicle) frees its slot
-        // and lets go of its work, so the job goes to someone else.
+        // Vehicles can retire on the next step. A foot section has to be
+        // checked as a whole: an incapacitated person can still be rescued.
+        void Retire(Section s,Radio radio)
+        {
+            s.Wiped=true;
+            --Of(s.Side).Count;
+            if (s.Role==Role.Kestrel) ReleaseLift(s);
+            Leave(s);
+            s.Queue.Clear();
+            s.Response=s.Stats.Human ? "No survivors" : "Destroyed";
+            radio.Report(s,Supported(s));
+        }
+
         void Reap()
         {
             if (Ticks%20 != 3) return;
@@ -313,13 +323,7 @@ namespace Siltline
                     bool gone = true;
                     foreach (var p in s.People)
                         if (p.Health != Condition.Dead && (s.Stats.Human || p.Mobile)) { gone = false; break; }
-                    if (!gone) continue;
-                    s.Wiped = true;
-                    --f.Count;
-                    Leave(s);
-                    s.Queue.Clear();
-                    s.Response = s.Stats.Human ? "No survivors" : "Destroyed";
-                    (s.Side>0?outbound:inland).Report(s,Supported(s));
+                    if (gone) Retire(s,s.Side>0?outbound:inland);
                 }
         }
 
@@ -364,6 +368,10 @@ namespace Siltline
                         break;
                     case Directive.ExpandFleet:
                         resident.PurchaseResult(Role.Hauler,OrderUnit(Rival,Role.Hauler,true),Ticks);
+                        break;
+                    case Directive.Airlift:
+                        if (Airlift(Rival,ResidentDesk.Units[d.Group],d.Post)!=null)
+                            resident.ReliefResult(d.Post,-1,Ticks);
                         break;
                     default:
                         red[d.Group].Standby = false;
@@ -509,6 +517,8 @@ namespace Siltline
             ReceiveDeliveries(Rival);
             t = Timings.Lap(Timings.Part.Deliveries,t);
             Bastions();
+            if (Winner!=0 && lifts.Count>0)
+                foreach (var carrier in new List<Section>(lifts.Keys)) ReleaseLift(carrier);
             t = Timings.Lap(Timings.Part.Bastions,t);
             if (!periodic && Winner==0 && ResidentDesk.ReviewPending) Command(false);
             t = Timings.Lap(Timings.Part.Commander,t);

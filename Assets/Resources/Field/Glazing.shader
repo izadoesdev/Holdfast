@@ -1,0 +1,135 @@
+Shader "Siltline/Glazed atlas"
+{
+    Properties
+    {
+        [MainTexture] _BaseMap("Atlas", 2D) = "white" {}
+        [MainColor] _BaseColor("Tint", Color) = (1,1,1,1)
+        [Normal] _BumpMap("Normal", 2D) = "bump" {}
+        _BumpScale("Relief", Float) = 1
+        _Smoothness("Body smoothness", Range(0,1)) = .2
+        _Metallic("Metallic", Range(0,1)) = 0
+        _Cutoff("Cutout", Range(0,1)) = .5
+        [HideInInspector] _AlphaClip("Clip", Float) = 1
+        [HideInInspector] _Cull("Cull", Float) = 2
+        [HideInInspector] _ZWrite("Depth", Float) = 1
+        [HideInInspector] _Surface("Surface", Float) = 0
+    }
+    SubShader
+    {
+        Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="TransparentCutout" "Queue"="AlphaTest" }
+        Pass
+        {
+            Name "ForwardLit"
+            Tags { "LightMode"="UniversalForwardOnly" }
+            Cull [_Cull]
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex LitPassVertex
+            #pragma fragment AtlasFragment
+            #pragma shader_feature_local _NORMALMAP
+            #pragma shader_feature_local_fragment _ALPHATEST_ON
+            #pragma shader_feature_local_fragment _ _VILLAGE _VEHICLES _UNIFORM
+            #pragma multi_compile_instancing
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _CLUSTER_LIGHT_LOOP
+            #pragma multi_compile_fragment _FOG_ANALYTIC _FOG_VOLUMETRIC
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitForwardPass.hlsl"
+            #include "ReflectedSky.hlsl"
+
+            // Art/mesh.py pads each swatch. Classify before mip filtering so
+            // small panes don't make neighbouring trim sparkle at map scale.
+            bool Pane(float2 uv, out float2 p, out half tint)
+            {
+                float2 grid=float2(uv.x,1-uv.y);
+                #if defined(_VILLAGE)
+                    grid*=float2(6,5);
+                #else
+                    grid*=8;
+                #endif
+                int id=int(grid.y)*8+int(grid.x);
+                p=(frac(grid)-.068)/.864;
+                #if defined(_VILLAGE)
+                    tint=1;
+                    return id==11;
+                #elif defined(_VEHICLES)
+                    tint=id==8 ? .84 : .46;
+                    return id==8 || id==9;
+                #elif defined(_UNIFORM)
+                    tint=.42;
+                    return id==18 || id==31 || id==50;
+                #else
+                    tint=id==22 ? .93 : .57;
+                    return id==7 || id==22;
+                #endif
+            }
+
+            void Glaze(float2 p, half tint, InputData data, inout SurfaceData surface)
+            {
+                float3 n=data.normalWS, eye=data.viewDirectionWS;
+                float3 ray=reflect(-eye,n);
+                float2 border=min(p,1-p);
+                half seal=smoothstep(0,.045,min(border.x,border.y));
+                half grazing=Pow4(1-saturate(dot(n,eye)));
+                // Virtual landscape reflected in a slightly bowed pane. Keep the
+                // horizon continuous across frames, even in orthographic views.
+                float3 scene=data.positionWS+ray*11;
+                float u=dot(scene.xz,float2(.72,.51))+.38*p.x;
+                float h=.86+.49*ray.y-1.12*p.y+.12*p.x+.06*sin(u*.7);
+                float ridge=.12*sin(u*1.7)+.065*sin(u*4.3)+.035*sin(u*8.2);
+                half sky=smoothstep(-.09,.09,h-ridge);
+                half cloud=SkyCloud(data.positionWS,ray);
+                half3 light=lerp(half3(.41,.58,.63),half3(.105,.26,.38),saturate(h*.8));
+                light+=cloud*half3(.29,.255,.21);
+                half3 reflection=lerp(half3(.043,.092,.091)*(1+.6*ridge),light,sky);
+                // Fine bevel and a broad travelling highlight across angled panels.
+                half shine=1-smoothstep(.015,.14,abs(p.x+.43*p.y+.54*ray.x-.67));
+                reflection+=shine*half3(.084,.107,.12)+.078*(1-smoothstep(.018,.034,border.y));
+                surface.albedo*=.29*tint;
+                surface.smoothness=lerp(.34,.84,seal);
+                surface.emission=reflection*(.28+.42*grazing)*tint*(.24+.76*seal);
+                #if defined(_VEHICLES)
+                    if (tint>.7)
+                    {
+                        // A recessed cab seen through smoked glass. The far
+                        // window shifts against the near seal as the cab turns.
+                        float2 view=float2(dot(eye,cross(n,float3(0,1,0))),eye.y);
+                        float2 farPane=p+view*.21/max(.45,dot(n,eye));
+                        float2 d=abs(farPane-.5);
+                        half aperture=1-smoothstep(.36,.43,max(d.x,d.y*1.15));
+                        half pillar=smoothstep(.016,.048,d.x);
+                        half dash=smoothstep(.76,.84,p.y-.065*view.x);
+                        surface.emission*=1-.32*dash;
+                        surface.emission+=half3(.037,.052,.052)*seal*aperture*pillar*(1-grazing);
+                    }
+                #endif
+            }
+
+            half4 AtlasFragment(Varyings input) : SV_Target
+            {
+                UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+                SurfaceData surface;
+                InitializeStandardLitSurfaceData(input.uv,surface);
+                InputData data;
+                InitializeInputData(input,surface.normalTS,data);
+                InitializeBakedGIData(input,data);
+                float2 pane;
+                half tint;
+                [branch] if (Pane(input.uv,pane,tint)) Glaze(pane,tint,data,surface);
+                half4 color=UniversalFragmentPBR(data,surface,IsSpecularSetup(),UseSpecularHighlights(),
+                    UseAlphaPremultiply(),UseClearCoat() || UseClearCoatMap(),ReceiveShadows(),
+                    IsSurfaceTypeTransparent(),UseEnvironmentReflections());
+                color.rgb=ClampExposed(data.preExposureMultiplier*BlendDistanceFog(color.rgb,input.positionCS));
+                return color;
+            }
+            ENDHLSL
+        }
+        UsePass "Universal Render Pipeline/Lit/ShadowCaster"
+        UsePass "Universal Render Pipeline/Lit/DepthOnly"
+        UsePass "Universal Render Pipeline/Lit/DepthNormals"
+    }
+}

@@ -24,6 +24,12 @@ def stores(m, x, z, scale=1):
         box(-.38+s*.416,1.155,0,.082,.594,1.149,"rope")
     if hasattr(m,"parts"):
         d = m.detail
+        # Uneven pallet slats, end cleats and a little paper inventory slip.
+        for j in range(5):
+            d.block((x+(j-2)*.472*scale,.112*scale,z-.728*scale),
+                    (.428*scale,.105*scale,.056*scale),"wood")
+        d.block((x-.19*scale,1.139*scale,z-.572*scale),(.251*scale,.161*scale,.014*scale),
+                "cream",rot=rotation(0,0,-7))
         for s in SIDES:
             for t in SIDES:
                 d.rounded((x+(s*.59+t*.56)*scale,.52*scale,z),(.04*scale,.72*scale,1.27*scale),"crate",.012*scale)
@@ -178,6 +184,13 @@ def tent(m,f,x,z,w,d,h,medical=False):
             m.block((a,1.361,b),(.067,.633,d*.147),"trim")
             m.block((a+s*.041,1.39,b),(.04,.488,d*.128),"visor")
             m.block((a+s*.063,1.725,b),(.161,.106,d*.164),"armor")
+            # Rolled weather flap, ties, and stitching over the window.
+            roll=a+s*.117
+            m.detail.pipe((roll,1.77,b-d*.078),(roll,1.77,b+d*.078),.074,cloth,n=7)
+            for side in SIDES:
+                strap=b+side*d*.053
+                m.detail.pipe((roll,1.77,strap-.028),(roll,1.77,strap+.028),.082,"web",n=7)
+            m.detail.block((a+s*.069,1.39,b),(.018,.492,.032),"steel")
         for j in (0,2,4):
             b = front+j*d/4
             a = x+s*(w*.5+.518)
@@ -189,6 +202,11 @@ def tent(m,f,x,z,w,d,h,medical=False):
         m.bar((x+s*.689,2.011,front-.147),(x+s*.867,.126,front-.211),.231,.179,cloth,.045)
     m.pipe((x-.974,2.153,front-.113),(x+.974,2.153,front-.113),.118,"team")
     det = m.detail
+    # Raised seams stay on the fly even where it dips between hoops.
+    for s in SIDES:
+        for u,v in ((.138,.971),(.432,.772)):
+            det.tube([(x+s*u*(w-.057*(j%2)),v*h-.057*(j%2)+.016,z+d*(j/8-.5))
+                      for j in range(9)],.019,"rope",5)
     for s in SIDES:
         det.lathe((x+s*.79,.15,front-.16),(x+s*.79,2.05,front-.16),[(0,.07),(.5,.085),(1,.07)],cloth,8)
         for j in (0,2,4):
@@ -244,6 +262,19 @@ def container(m,x,z,w,d,h,office=False):
         m.block((x,1.49,z-d*.5-.086),(.783,.751,.058),"visor")
         m.block((x+.39,.944,z-d*.5-.092),(.157,.068,.086),"steel")
         m.block((x,.067,z-d*.5-.309),(1.38,.134,.561),"alloy")
+        # A folded drip cap over the entrance and a caged porch light.
+        front=z-d*.5
+        det.block((x,2.165,front-.214),(1.39,.055,.465),"steel",rot=rotation(-9))
+        det.block((x-.741,1.83,front-.053),(.209,.293,.14),"trim",.025)
+        det.block((x-.741,1.83,front-.136),(.152,.232,.053),"lamp",.018)
+        for j in (-1,0,1):
+            det.block((x-.741,1.83+.07*j,front-.17),(.183,.014,.032),"steel")
+    else:
+        for s in SIDES:
+            for a in (.112,.376):
+                dx=x+s*w*a
+                det.block((dx,.836,z-d*.5-.115),(.124,.194,.073),"trim")
+                det.bar((dx,.83,z-d*.5-.163),(dx-s*.215,.76,z-d*.5-.187),.043,.039,"silver")
     m.block((x,h+.028,z+.177*d),(w,.052,.159*d),"team")
 
 
@@ -288,6 +319,17 @@ def base():
     for i in range(6):
         m.block((-.603,.071,-3.701-.224*i),(1.862,.091,.202),"wood")
     generator(m,-4.9,.4,90)
+    # A field noticeboard just outside the tent. Tilt the sheets independently.
+    for x in (-2.97,-1.86):
+        m.detail.block((x,.916,-3.123),(.086,1.85,.085),"wood")
+    m.detail.block((-2.414,1.34,-3.2),(1.41,.896,.087),"plank")
+    m.detail.block((-2.414,1.815,-3.24),(1.53,.069,.31),"armor",rot=rotation(-9))
+    for i in range(3):
+        x=-2.83+i*.414
+        m.detail.block((x,1.37,-3.25),(.329,.466,.022),"cream" if i!=1 else "bag",rot=rotation(0,0,i*5-4))
+        m.detail.pipe((x,1.563,-3.255),(x,1.563,-3.277),.023,"red",n=6)
+        for j in range(4):
+            m.detail.block((x,1.46-.068*j,-3.265),(.231-.019*j,.017,.011),"web")
     m.detail.lathe((2.2,.02,-2.9),(2.2,.55,-2.9),[(0,.3),(.1,.3),(.12,.12),(.88,.12),(.9,.3),(1,.3)],"wood",12)
     for s in SIDES:
         m.detail.pipe((s*.9,0,-4.0),(s*.9,2.3,-4.0),.035,"alloy",n=6)
