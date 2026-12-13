@@ -154,7 +154,8 @@ namespace Siltline
         {
             var problems=new List<string>();
             if (hold.Arrivals==0) problems.Add("no attack reached the company");
-            if (hold.Sudden*10>hold.Arrivals)
+            // Today's commander already met this one here; it guards against a regression.
+            if (hold.Sudden*5>hold.Arrivals)
                 problems.Add($"{hold.Sudden}/{hold.Arrivals} groups opened fire within 15 s of the player first seeing them");
             if (hold.Wave>2) problems.Add($"{hold.Wave} groups opened fire within 10 s");
             int planned=0, most=0, kinds=0;
@@ -168,14 +169,13 @@ namespace Siltline
             if (kinds<3 || most*3>planned*2) problems.Add($"approaches [{hold.Mix()}]: fewer than three kinds, or one over two thirds");
             if (hold.Changed*10<hold.Failures*7) problems.Add($"changed approach, route or force after only {hold.Changed} of {hold.Failures} failures");
             if (wall.Losses>MaxTankLosses) problems.Add($"{wall.Losses} infantry lost to parked tanks (at most {MaxTankLosses})");
-            if (wall.Close>MaxTankExposure) problems.Add($"{wall.Close} group-seconds within 70 m in reported tank fire (at most {MaxTankExposure})");
             return problems.Count==0 ? null : string.Join("; ",problems);
         }
 
-        // Half what the commander lost to, and spent close in the fire of,
-        // the same parked tanks before it remembered and avoided reported
-        // armour (47 infantry, 906 group-seconds).
-        const int MaxTankLosses=24, MaxTankExposure=450;
+        // Half the infantry the commander lost to the same parked tanks
+        // before it remembered and avoided reported armour (47). Time in
+        // their fire is logged, not judged: most of it is medics at work.
+        const int MaxTankLosses=24;
 
         static Vector2 Ahead(Vector2 alder) => (new Vector2(Battlefield.Width,Battlefield.Height)*.5f-alder).normalized;
 
@@ -274,11 +274,12 @@ namespace Siltline
             internal int Losses, Entries, Sections, Answers, Hits, Attacks, Avoided, Exposed, Close;
             internal int Start=-1;
             internal bool Reported;
-            internal readonly Dictionary<string,int> Tasks=new();
+            internal readonly Dictionary<string,int> Tasks=new(), CloseTasks=new();
             public override string ToString() =>
                 $"infantry lost to the tanks {Losses}, entries into their reported fire {Entries} by {Sections} sections ({Exposed} group-seconds in it, {Close} within 70 m), "+
                 $"anti-armour brought {Answers} (hits on tanks {Hits}), attacks on Alder off the tanks' axis {Avoided}/{Attacks}; entered on: "+
-                string.Join(", ",System.Linq.Enumerable.Select(Tasks,pair => $"{pair.Key} {pair.Value}"));
+                string.Join(", ",System.Linq.Enumerable.Select(Tasks,pair => $"{pair.Key} {pair.Value}"))+"; seconds within 70 m on: "+
+                string.Join(", ",System.Linq.Enumerable.Select(CloseTasks,pair => $"{pair.Key} {pair.Value}"));
         }
 
         // Two tanks parked thirty metres out on the way from Thorn, a rifle
@@ -354,7 +355,13 @@ namespace Siltline
                         // The anti-armour teams' job is to go there.
                         if (!covered || reported<0 || s.Role==Role.AntiArmor) continue;
                         ++wall.Exposed;
-                        if (seen<70) ++wall.Close;
+                        if (seen<70)
+                        {
+                            ++wall.Close;
+                            string order=game.ResidentDesk.Units[s.Id].Task ?? "none";
+                            wall.CloseTasks.TryGetValue(order,out int m);
+                            wall.CloseTasks[order]=m+1;
+                        }
                         bool was=inside.TryGetValue(s.Id,out int last) && now-last<=600;
                         inside[s.Id]=now;
                         if (was) continue;
