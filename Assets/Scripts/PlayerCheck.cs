@@ -231,6 +231,8 @@ namespace Siltline
                 yield return Squad(field,lens,target);
             else if (Flag("-check-zoom"))
                 yield return Zoom(field,lens,target);
+            else if (Flag("-check-camera"))
+                yield return CameraBreak(field,hud,lens,target);
             else if (Flag("-check-overview"))
             {
                 for (int i=0;i<3100;i++) game.Tick();
@@ -1741,6 +1743,537 @@ namespace Siltline
             Debug.Log($"ZOOM focus change: a held key stops panning ({drift:F2} px on screen in half a second)");
         }
 
+        // Tries every way found to break the camera or its input, with real
+        // Input System events and a stand-in for window focus. After each
+        // attempt the view must hold still for 2 s with no input (0.5 px),
+        // answer the next wheel notch and key on the very next frame, stay
+        // finite and on the map, and take input while the window has focus.
+        static IEnumerator CameraBreak(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        {
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            mouse.MakeCurrent();
+            var keyboard=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            keyboard.MakeCurrent();
+            var alarms=new System.Collections.Generic.List<string>();
+            void Listen(string text,string stack,LogType type)
+            {
+                if (text.StartsWith("Camera watchdog") || text.StartsWith("Camera recovered")) alarms.Add(text);
+            }
+            Application.logMessageReceived+=Listen;
+            FieldGame.FocusOverride=true;
+            int passed=0;
+            var game=field.Game;
+            var middle=new Vector2(Battlefield.Width,Battlefield.Height)*.5f;
+
+            void Need(bool ok,string what) { if (!ok) throw new Exception("Camera check: "+what); }
+            void Keys(params UnityEngine.InputSystem.Key[] keys) =>
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState(keys));
+            void Mouse(Vector2 at,float wheel=0,bool left=false,bool middleButton=false)
+            {
+                var state=new UnityEngine.InputSystem.LowLevel.MouseState{ position=at, scroll=new Vector2(0,wheel) };
+                if (left) state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left);
+                if (middleButton) state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Middle);
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state);
+            }
+            // A point on open ground (no HUD under it) near the given one.
+            Vector2 Open(Vector2 near)
+            {
+                for (int r=0;r<500;r+=16)
+                for (int k=0;k<8;k++)
+                {
+                    var p=near+new Vector2(Mathf.Cos(k*Mathf.PI/4),Mathf.Sin(k*Mathf.PI/4))*r;
+                    if (p.x<8 || p.y<8 || p.x>lens.pixelWidth-8 || p.y>lens.pixelHeight-8) continue;
+                    if (hud.Hit(p,out _).action==Action.Ground) return p;
+                }
+                throw new Exception($"Camera check: no open ground near {near}: modal {field.Modal}, menu {field.Menu}, winner {field.Game.Winner}, " +
+                    $"minimal {field.Minimal}, inset {hud.Inset}, hit {hud.Hit(near,out _).action}");
+            }
+            Vector2 Centre() => Open(new Vector2(lens.pixelWidth*(1-hud.Inset)*.5f,lens.pixelHeight*.5f));
+            void Finite(string label)
+            {
+                var rig=field.Rig;
+                var at=rig.Lens.transform.position;
+                bool ok=float.IsFinite(rig.Focus.x) && float.IsFinite(rig.Focus.y) && float.IsFinite(rig.Span) &&
+                    float.IsFinite(rig.Bearing) && float.IsFinite(at.x) && float.IsFinite(at.y) && float.IsFinite(at.z) &&
+                    rig.Focus.x>=0 && rig.Focus.y>=0 && rig.Focus.x<=Battlefield.Width && rig.Focus.y<=Battlefield.Height &&
+                    rig.Span>=4.29f && rig.Span<1000;
+                Need(ok,$"{label}: the view broke or left the map (focus {rig.Focus}, span {rig.Span}, bearing {rig.Bearing}, lens {at})");
+            }
+            // The player's view of a fixed spot on the ground.
+            Vector3 Mark(Vector2 screen) { var p=field.Rig.Intersect(screen); return p.World(field.Game.Map.Elevation(p)); }
+            Vector2 Seen(Vector3 mark) => field.Rig.Lens.WorldToScreenPoint(mark);
+            IEnumerator Frames(int n) { for (int i=0;i<n;i++) yield return null; }
+            IEnumerator Away(int frames)
+            {
+                FieldGame.FocusOverride=false;
+                for (int i=0;i<frames;i++) yield return null;
+                Need(!field.Live,"controls stayed on without focus");
+                FieldGame.FocusOverride=true;
+                yield return null;
+            }
+            // The pan key that heads toward the middle of the district.
+            UnityEngine.InputSystem.Key Inward() =>
+                Vector2.Dot(field.Rig.Right,middle-field.Rig.Focus)>=0 ? UnityEngine.InputSystem.Key.D : UnityEngine.InputSystem.Key.A;
+            IEnumerator Calm(string label)
+            {
+                Keys();
+                // The HUD redraws its hit areas a frame after a menu closes.
+                yield return null;
+                yield return null;
+                var here=Centre();
+                Mouse(here);
+                yield return null;
+                var rig=field.Rig;
+                Need(field.Live,$"{label}: controls are off in a focused window");
+                Need(!rig.Grabbing && !field.Dragging,$"{label}: a drag survived");
+                Finite(label);
+                var mark=Mark(here);
+                var seen=Seen(mark);
+                float worst=0;
+                // Two seconds of frames, and at least the scroll quiet in real time
+                // (frames here run far faster than the clock on the wall).
+                float wall=Time.unscaledTime;
+                for (int i=0;i<120 || Time.unscaledTime<wall+.3f;i++)
+                {
+                    yield return null;
+                    Finite(label);
+                    worst=Mathf.Max(worst,(Seen(mark)-seen).magnitude);
+                }
+                Need(worst<=.5f,$"{label}: the view drifted {worst:F2} px in 2 s with no input");
+                float span=rig.Span;
+                Mouse(here,span>20 ? 1 : -1);
+                yield return null;
+                Need(rig.Span!=span,$"{label}: a wheel notch did nothing on the next frame (span {span:F2})");
+                Mouse(here);
+                var focus=rig.Focus;
+                Keys(Inward());
+                yield return null;
+                Need((rig.Focus-focus).magnitude>.01f,$"{label}: a pan key did nothing on the next frame");
+                Keys();
+                yield return null;
+                ++passed;
+                Debug.Log($"CAMERA {label}: held still to {worst:F2} px over 2 s, answered the next notch and key at once");
+            }
+            // After a window switch the trackpad tail is swallowed for a moment,
+            // never longer: small scroll steps zoom again on every frame.
+            IEnumerator TrackpadAlive(string label)
+            {
+                float since=Time.unscaledTime;
+                while (Time.unscaledTime<since+.3f) yield return null;
+                var here=Centre();
+                for (int i=0;i<6;i++)
+                {
+                    float span=field.Rig.Span;
+                    Mouse(here,-.08f);
+                    yield return null;
+                    Need(field.Rig.Span>span,$"{label}: a small trackpad step was dropped {Time.unscaledTime-since:F2} s after the switch");
+                }
+                Mouse(here);
+                yield return null;
+            }
+
+            // Units to follow and lose.
+            while (game.Inbound.Deliveries<2) game.Tick();
+            game.Prebuild(Works.Barracks);
+            var squads=new System.Collections.Generic.List<Group>();
+            for (int n=0;n<3;n++)
+            {
+                for (int i=0;i<20*600 && game.RecruitError(Role.Line)!=null && game.RecruitError(Role.Line).StartsWith("Need");i++) game.Tick();
+                Require(game.Deploy(Role.Line,out var squad));
+                squads.Add(squad);
+            }
+            for (int i=0;i<20*20;i++) game.Tick();
+            field.Rig.Center(game.Map.Layout.home,true);
+            yield return Frames(10);
+            Debug.Log($"CAMERA frame times: deltaTime {Time.deltaTime:F4}, unscaled {Time.unscaledDeltaTime:F4}");
+            yield return Calm("at rest");
+
+            // 1. Focus lost mid-drag (middle button), then with Option and the left
+            // button. The releases go to another app; Option must not stay held.
+            var a=Centre();
+            var b=Open(a+new Vector2(140,70));
+            Mouse(a);
+            yield return null;
+            Mouse(a,0,false,true);
+            yield return null;
+            for (int i=1;i<=8;i++) { Mouse(Vector2.Lerp(a,b,i/8f),0,false,true); yield return null; }
+            Need(field.Rig.Grabbing,"a middle drag did not grab the ground");
+            FieldGame.FocusOverride=false;
+            for (int i=0;i<10;i++) { Mouse(b+new Vector2(i*9,0),0,false,true); yield return null; }
+            FieldGame.FocusOverride=true;
+            yield return null;
+            Need(!field.Rig.Grabbing && !mouse.middleButton.isPressed,"a drag survived a window switch");
+            yield return Calm("focus lost mid-drag");
+            Keys(UnityEngine.InputSystem.Key.LeftAlt);
+            Mouse(a);
+            yield return null;
+            Mouse(a,0,true);
+            yield return null;
+            for (int i=1;i<=6;i++) { Mouse(Vector2.Lerp(a,b,i/6f),0,true); yield return null; }
+            Need(field.Rig.Grabbing,"an Option drag did not grab the ground");
+            yield return Away(8);
+            Need(!keyboard.altKey.isPressed && !mouse.leftButton.isPressed,"Option or the button stayed held after a window switch");
+            Mouse(a);
+            yield return null;
+            Mouse(a,0,true);
+            yield return null;
+            Need(!field.Rig.Grabbing && field.Dragging,"after a switch a plain click still dragged the camera");
+            Mouse(a);
+            yield return null;
+            yield return Calm("focus lost mid Option drag");
+
+            // 2. Focus lost mid-zoom: a trackpad stream runs on through the switch
+            // and its momentum tail lands after it.
+            var spot=Centre();
+            float before=field.Rig.Span;
+            for (int i=0;i<10;i++) { Mouse(spot,.3f); yield return null; }
+            Need(field.Rig.Span<before,"a trackpad stream did not zoom");
+            FieldGame.FocusOverride=false;
+            for (int i=0;i<6;i++) { Mouse(spot,.3f); yield return null; }
+            FieldGame.FocusOverride=true;
+            for (float w=.25f;w>.004f;w*=.8f) { Mouse(spot,w); yield return null; }
+            yield return TrackpadAlive("focus lost mid-zoom");
+            yield return Calm("focus lost mid-zoom");
+
+            // 3. Focus lost mid-glide.
+            field.Act(Action.Enemy);
+            yield return Frames(3);
+            yield return Away(10);
+            yield return Calm("focus lost mid-glide");
+
+            // 4. Focus lost while following someone at 4x.
+            var rider=squads[0];
+            field.Selection.Clear();
+            field.Selection.Add(rider);
+            field.Act(Action.Speed);
+            field.Act(Action.Inspect,0);
+            game.Move(rider,rider.Position+new Vector2(30,10));
+            yield return Frames(60);
+            Need(field.Following && field.Fast,"I did not ride along at 4x");
+            yield return Away(10);
+            Need(!field.Following,"following survived a window switch");
+            field.Act(Action.Speed);
+            yield return Calm("focus lost mid-follow at 4x");
+
+            // 5. A key let go while Command is down: macOS may never deliver the
+            // release, so the key reads held. It must stop when Command comes up,
+            // and the watchdog must notice the ignored key within a second or two.
+            var d=UnityEngine.InputSystem.Key.D;
+            Keys(Inward());
+            yield return Frames(10);
+            var pan=Inward()==d ? d : UnityEngine.InputSystem.Key.A;
+            Keys(pan,UnityEngine.InputSystem.Key.LeftMeta);
+            yield return Frames(5);
+            Keys(pan);
+            yield return null;
+            var stuck=field.Rig.Focus;
+            float clock=Time.realtimeSinceStartup;
+            for (int i=0;i<150 || Time.realtimeSinceStartup<clock+2.2f;i++) yield return null;
+            Need(field.Rig.Focus==stuck,"a key whose release was lost under Command kept panning");
+            Need(field.Rig.Alarm!=null && field.Rig.Alarm.StartsWith("ignored"),"the watchdog missed a held key the camera ignored");
+            yield return Calm("key release lost under Command");
+
+            // 6. Command-Tab with keys and buttons held; the releases go to the switcher.
+            Keys(UnityEngine.InputSystem.Key.W,Inward(),UnityEngine.InputSystem.Key.LeftShift);
+            Mouse(a,0,true);
+            yield return Frames(10);
+            Keys(UnityEngine.InputSystem.Key.W,Inward(),UnityEngine.InputSystem.Key.LeftShift,UnityEngine.InputSystem.Key.LeftMeta);
+            yield return null;
+            Keys(UnityEngine.InputSystem.Key.W,Inward(),UnityEngine.InputSystem.Key.LeftShift,UnityEngine.InputSystem.Key.LeftMeta,UnityEngine.InputSystem.Key.Tab);
+            yield return null;
+            Need(!field.Dragging,"Command-Tab left a box drag running");
+            yield return Away(20);
+            Need(!keyboard.anyKey.isPressed && !mouse.leftButton.isPressed,"keys or buttons stayed held after Command-Tab");
+            yield return Calm("Command-Tab with keys and a button held");
+            // Control-Tab without leaving the window: the held key waits for a fresh press.
+            pan=Inward();
+            Keys(pan);
+            yield return Frames(5);
+            Keys(pan,UnityEngine.InputSystem.Key.LeftCtrl);
+            yield return null;
+            Keys(pan,UnityEngine.InputSystem.Key.LeftCtrl,UnityEngine.InputSystem.Key.Tab);
+            yield return null;
+            Keys(pan);
+            yield return null;
+            stuck=field.Rig.Focus;
+            yield return Frames(30);
+            Need(field.Rig.Focus==stuck,"a key held through Control-Tab kept panning");
+            yield return Calm("Control-Tab with a key held");
+            // A Tab that reads held (its release went elsewhere) must not switch the
+            // controls off when Option is held for a camera drag.
+            Keys(UnityEngine.InputSystem.Key.Tab);
+            yield return null;
+            Keys(UnityEngine.InputSystem.Key.Tab,UnityEngine.InputSystem.Key.LeftAlt);
+            Mouse(a);
+            yield return null;
+            Mouse(a,0,true);
+            yield return null;
+            Mouse(b,0,true);
+            yield return null;
+            Need(field.Live && field.Rig.Grabbing,"a stuck Tab with Option held switched the camera off");
+            Mouse(b);
+            yield return Calm("Option drag with a stuck Tab");
+
+            // 7. Trackpad streams: a fast stream, a momentum tail and a slow stream
+            // all zoom on every frame over the field; over the panel none of it
+            // zooms, and the tail carried onto the field is quiet only briefly.
+            field.Rig.Center(game.Map.Layout.home,true);
+            yield return null;
+            spot=Centre();
+            int dead=0, steps=0;
+            IEnumerator Stream(float wheel)
+            {
+                float span=field.Rig.Span;
+                Mouse(spot,wheel);
+                yield return null;
+                ++steps;
+                if (field.Rig.Span==span) ++dead;
+            }
+            for (int i=0;i<40;i++) yield return Stream(.1f);
+            for (float w=.1f;w>.006f;w*=.9f) yield return Stream(w);
+            for (int i=0;i<60;i++) yield return Stream(-.02f);
+            Need(dead==0,$"{dead} of {steps} trackpad steps over the field did not zoom");
+            yield return Calm("trackpad stream with a momentum tail");
+            var panel=new Vector2(lens.pixelWidth-30,lens.pixelHeight*.5f);
+            Need(hud.Hit(panel,out _).action!=Action.Ground,"no panel at the sidebar point");
+            before=field.Rig.Span;
+            for (int i=0;i<20;i++) { Mouse(panel,.2f); yield return null; }
+            Need(field.Rig.Span==before,"scrolling over a panel zoomed the field");
+            for (float w=.15f;w>.004f;w*=.8f) { Mouse(spot,w); yield return null; }
+            yield return TrackpadAlive("tail carried off a panel");
+            yield return Calm("trackpad tail carried off a panel");
+
+            // 8. Scrolling during a glide stops the glide and zooms by one notch.
+            field.Act(Action.Enemy);
+            yield return Frames(3);
+            before=field.Rig.Span;
+            Mouse(spot,1);
+            yield return null;
+            Need(Mathf.Abs(field.Rig.Span/before-Mathf.Exp(-.18f))<.01f,$"a notch during a glide zoomed {field.Rig.Span/before:F3}");
+            yield return Calm("scroll during a glide");
+
+            // 9. Zoom to both limits at the corners of the district, and pan into an edge.
+            foreach (var corner in new[]{ Vector2.zero,new Vector2(Battlefield.Width,Battlefield.Height),new Vector2(0,Battlefield.Height) })
+            {
+                field.Rig.Center(corner);
+                yield return null;
+                var at=Open(new Vector2(lens.pixelWidth*.15f,lens.pixelHeight*.2f));
+                for (int i=0;i<30;i++) { Mouse(at,3); yield return null; Finite("zoom in at a corner"); }
+                Need(field.Rig.Span<4.31f,$"zoom stopped short of the closest view ({field.Rig.Span:F2})");
+                at=Open(new Vector2(lens.pixelWidth*.6f,lens.pixelHeight*.85f));
+                for (int i=0;i<40;i++) { Mouse(at,-3); yield return null; Finite("zoom out at a corner"); }
+                float widest=field.Rig.Span;
+                for (int i=0;i<5;i++) { Mouse(at,-3); yield return null; }
+                Need(field.Rig.Span==widest,"zoom passed the widest view");
+                Mouse(at);
+                yield return Calm($"zoom limits at {corner}");
+            }
+            field.Rig.Center(new Vector2(Battlefield.Width,Battlefield.Height*.5f),true);
+            var outward=Inward()==d ? UnityEngine.InputSystem.Key.A : d;
+            Keys(outward,UnityEngine.InputSystem.Key.LeftShift);
+            yield return Frames(90);
+            Finite("pan into an edge");
+            yield return Calm("pan into an edge");
+
+            // 10. Rotation while zooming and dragging: the keys take over from the drag.
+            field.Rig.Center(middle,true);
+            yield return null;
+            spot=Centre();
+            float bearing=field.Rig.Bearing;
+            before=field.Rig.Span;
+            Mouse(spot,0,false,true);
+            yield return null;
+            for (int i=0;i<30;i++)
+            {
+                Keys(UnityEngine.InputSystem.Key.E);
+                Mouse(spot+new Vector2(i*5,i*2),.3f,false,true);
+                yield return null;
+            }
+            Need(field.Rig.Bearing!=bearing && field.Rig.Span<before,"rotation and zoom fought a drag");
+            Keys(UnityEngine.InputSystem.Key.Q);
+            for (int i=0;i<10;i++) { Mouse(spot,-.3f,false,true); yield return null; }
+            Mouse(spot);
+            yield return Calm("rotate while zooming and dragging");
+
+            // 11. Minimap drags, one across a window switch, one ended by a pan key.
+            var chart=Vector2.zero;
+            for (float x=0;x<lens.pixelWidth && chart==Vector2.zero;x+=12)
+            for (float y=0;y<lens.pixelHeight;y+=12)
+            {
+                var p=new Vector2(x,y);
+                if (hud.OverChart(p) && hud.Hit(p,out _).action==Action.Map) { chart=p; break; }
+            }
+            Need(chart!=Vector2.zero,"no minimap found");
+            Mouse(chart);
+            yield return null;
+            Mouse(chart,0,true);
+            yield return null;
+            var centred=field.Rig.Focus;
+            for (int i=1;i<=5;i++) { Mouse(chart+new Vector2(i*3,i*2),0,true); yield return null; }
+            Need(field.Rig.Focus!=centred,"a minimap drag did not move the view");
+            yield return Away(6);
+            yield return Calm("focus lost mid minimap drag");
+            Mouse(chart);
+            yield return null;
+            Mouse(chart,0,true);
+            yield return Frames(3);
+            Keys(Inward());
+            Mouse(chart+new Vector2(6,6),0,true);
+            yield return Frames(2);
+            Keys();
+            yield return null;
+            centred=field.Rig.Focus;
+            for (int i=1;i<=5;i++) { Mouse(chart+new Vector2(6+i*3,6),0,true); yield return null; }
+            Need(field.Rig.Focus==centred,"a minimap drag went on after a pan key ended it");
+            Mouse(chart);
+            yield return Calm("minimap drag ended by a pan key");
+
+            // 12. Following someone who dies, then someone whose unit is wiped out.
+            foreach (bool wholeUnit in new[]{ false,true })
+            {
+                var squad=squads[wholeUnit ? 2 : 1];
+                field.Selection.Clear();
+                field.Selection.Add(squad);
+                field.Act(Action.Inspect,0);
+                yield return Frames(40);
+                Need(field.Following,"I did not ride along");
+                Section unit=null;
+                foreach (var s in game.Sections(1)) if (s.Id==squad.Id) unit=s;
+                Need(unit!=null,"no section behind "+squad.Call);
+                foreach (var person in wholeUnit ? unit.People : new[]{ unit.People[0] })
+                    if (person.Health!=Condition.Dead) person.ResolveInjury(game.Map,true,0);
+                // The player learns of it by report, as in play.
+                for (int i=0;i<20*30 && squad.People[0].Condition!=Condition.Dead;i++) game.Tick();
+                Need(squad.People[0].Condition==Condition.Dead,"the death was never reported");
+                if (wholeUnit) for (int i=0;i<20*90 && !squad.Archived(game.Ticks);i++) game.Tick();
+                if (wholeUnit) Need(squad.Archived(game.Ticks),"the wiped-out unit was never archived");
+                yield return Frames(3);
+                Need(!field.Following,wholeUnit ? "following survived the unit's loss" : "following survived the person's death");
+                yield return Calm(wholeUnit ? "followed unit destroyed" : "followed person died");
+            }
+
+            // 13. Menus opened mid-gesture.
+            spot=Centre();
+            Mouse(spot,0,false,true);
+            yield return null;
+            Mouse(spot+new Vector2(20,0),0,false,true);
+            Keys(UnityEngine.InputSystem.Key.F1);
+            yield return Frames(2);
+            Need(field.Modal && !field.Live && !field.Rig.Grabbing,"the guide opened over a live drag");
+            centred=field.Rig.Focus;
+            for (int i=0;i<10;i++) { Mouse(spot+new Vector2(40+i*8,0),.4f,false,true); yield return null; }
+            Need(field.Rig.Focus==centred,"the camera moved under a menu");
+            Keys();
+            yield return null;
+            Keys(UnityEngine.InputSystem.Key.F1);
+            yield return null;
+            Mouse(spot);
+            yield return Calm("guide opened mid-drag");
+            pan=Inward();
+            Keys(pan);
+            yield return Frames(5);
+            Keys(pan,UnityEngine.InputSystem.Key.F1);
+            yield return Frames(2);
+            Keys(pan);
+            yield return Frames(2);
+            Keys(pan,UnityEngine.InputSystem.Key.F1);
+            yield return Frames(2);
+            Keys(pan);
+            Need(!field.Modal,"F1 did not close the guide");
+            stuck=field.Rig.Focus;
+            yield return Frames(20);
+            Need(field.Rig.Focus==stuck,"a key held across the guide panned once it closed");
+            yield return Calm("key held across the guide");
+            Mouse(spot);
+            yield return null;
+            Mouse(spot,0,true);
+            yield return null;
+            Mouse(spot+new Vector2(60,40),0,true);
+            yield return null;
+            Need(field.Dragging,"no box drag to interrupt");
+            field.Act(Action.Restart);
+            yield return Frames(2);
+            field.Act(Action.Back);
+            yield return null;
+            Need(!field.Dragging,"a box drag survived the restart question");
+            Mouse(spot+new Vector2(60,40));
+            yield return Calm("restart question mid box drag");
+
+            // 14. Window size changes and a full-screen switch while scrolling and dragging.
+            var shapes=new[]{ new RenderTexture(1000,900,24),new RenderTexture(1920,1080,24) };
+            foreach (var shape in shapes)
+            {
+                lens.targetTexture=shape;
+                spot=Centre();
+                Mouse(spot,0,false,true);
+                yield return null;
+                for (int i=0;i<6;i++) { Mouse(spot+new Vector2(i*7,i*3),.2f,false,true); yield return null; }
+                Mouse(spot);
+                yield return Calm($"window {shape.width}x{shape.height}");
+            }
+            spot=Centre();
+            Mouse(spot,0,false,true);
+            yield return null;
+            lens.rect=new Rect(0,0,0,0);
+            for (int i=0;i<5;i++) { Mouse(spot+new Vector2(i*9,0),.5f,false,true); yield return null; }
+            field.SendMessage("OnApplicationFocus",true);
+            lens.rect=new Rect(0,0,1,1);
+            lens.targetTexture=target;
+            Mouse(spot);
+            yield return null;
+            foreach (var shape in shapes) shape.Release();
+            yield return Calm("full-screen switch");
+
+            // 15. Very long and very short frames, and a stopped clock.
+            pan=Inward();
+            Keys(pan);
+            Time.captureFramerate=2;
+            for (int i=0;i<6;i++)
+            {
+                var from=field.Rig.Focus;
+                Mouse(spot,.3f);
+                yield return null;
+                Finite("half-second frames");
+                Need((field.Rig.Focus-from).magnitude<(field.Rig.Span*1.12f+5)*1.74f/20,"a long frame replayed the stall");
+            }
+            Time.captureFramerate=0;
+            System.Threading.Thread.Sleep(500);
+            yield return null;
+            Finite("a real half-second stall");
+            Time.captureFramerate=1000;
+            for (int i=0;i<30;i++) { Mouse(spot,.05f); yield return null; Finite("millisecond frames"); }
+            Time.captureFramerate=60;
+            Keys();
+            Mouse(spot);
+            yield return Calm("long and short frames");
+
+            // 16. The battle ends mid-drag with a key held; Enter starts again and
+            // the held key waits for a fresh press on the new field.
+            pan=Inward();
+            Keys(pan);
+            Mouse(spot,0,false,true);
+            yield return null;
+            Mouse(spot+new Vector2(30,0),0,false,true);
+            game.DeclareWinner(1);
+            yield return Frames(3);
+            Need(field.Modal && !field.Live && !field.Rig.Grabbing,"the end of the battle left a gesture live");
+            Keys(pan,UnityEngine.InputSystem.Key.Enter);
+            yield return Frames(2);
+            Keys(pan);
+            Need(field.Game!=game && !field.Modal,"Enter did not start a new battle");
+            stuck=field.Rig.Focus;
+            yield return Frames(20);
+            Need(field.Rig.Focus==stuck,"a key held through the end screen panned the new field");
+            Mouse(spot);
+            yield return Calm("end of battle mid-drag");
+
+            Application.logMessageReceived-=Listen;
+            FieldGame.FocusOverride=null;
+            var wrong=alarms.FindAll(t => !t.Contains("ignored 1 s"));
+            Need(wrong.Count==0,"unexpected camera alarms: "+string.Join(" | ",wrong));
+            Debug.Log($"CAMERA all {passed} break attempts held; watchdog lines: {alarms.Count} (expected: the ignored key under Command)");
+        }
+
         static void Point(UnityEngine.InputSystem.Mouse mouse,Vector2 at,float wheel = 0,bool left = false)
         {
             var state=new UnityEngine.InputSystem.LowLevel.MouseState{ position=at, scroll=new Vector2(0,wheel) };
@@ -1899,6 +2432,9 @@ namespace Siltline
     {
         // The pose replay supplies its own positions and actions, not AI.
         internal void AdvancePoseClock() => ++Ticks;
+
+        // The camera check ends the battle on the spot.
+        internal void DeclareWinner(int side) => Winner=side;
 
         // Place the two sides of a controlled encounter without a cross-map
         // approach. Keep this opposing section out of the resident's orders.
