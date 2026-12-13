@@ -144,7 +144,7 @@ namespace Siltline
                         else if (Ticks-item.BlockedSince>=Production.RefundSeconds*Production.TicksPerSecond)
                         {
                             Refund(f,i);
-                            if (f==Rival) resident.PurchaseResult(item.Role,"Blocked",Ticks);
+                            Planner(f)?.PurchaseResult(item.Role,"Blocked",Ticks);
                         }
                         continue;
                     }

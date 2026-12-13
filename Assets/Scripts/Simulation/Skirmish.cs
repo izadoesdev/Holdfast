@@ -364,53 +364,69 @@ namespace Siltline
 
         void Command(bool periodic)
         {
-            ResidentDesk.ReviewPending=false;
             LastCommandTick=Ticks;
+            ExecuteOrders(resident,Rival,ResidentDesk,red,periodic);
+        }
+
+        // Only a headless duel opts into a second commander. Its decisions
+        // use the same report delivery, order costs and radio as the resident.
+        Commander companyAI;
+        internal int CompanyCheckpoints => companyAI?.Secured ?? 0;
+        internal void EnableDuel()
+        {
+            companyAI=new Commander(Company,Map.Layout.relays,Map.Structures,Map);
+        }
+
+        Commander Planner(Force force) => force==Rival ? resident : companyAI;
+
+        void ExecuteOrders(Commander planner,Force force,CommandPost desk,List<Section> teams,bool periodic)
+        {
+            desk.ReviewPending=false;
             long t = Timings.Now;
-            resident.Think(ResidentDesk,Ticks,planEconomy:periodic);
+            planner.Think(desk,Ticks,planEconomy:periodic);
             t = Timings.Lap(Timings.Part.Planning,t);
-            foreach (var d in resident.Orders)
+            foreach (var d in planner.Orders)
             {
                 switch (d.Kind)
                 {
                     case Directive.Build:
                         t = Timings.Now;
-                        var spot = FindSite(Rival,d.Type,d.Point,d.Yaw,4);
-                        string error = spot.HasValue ? Commission(Rival,d.Type,spot.Value,null,d.Yaw,nobody,false) : "No room";
-                        resident.Placed(error == null,error != null && error.StartsWith("Need"));
+                        var spot = FindSite(force,d.Type,d.Point,d.Yaw,4);
+                        string error = spot.HasValue ? Commission(force,d.Type,spot.Value,null,d.Yaw,nobody,false) : "No room";
+                        planner.Placed(error == null,error != null && error.StartsWith("Need"));
                         t = Timings.Lap(Timings.Part.Siting,t);
                         break;
                     case Directive.Line:
                         t = Timings.Now;
                         // The staff try the line a few metres either side before
                         // reporting it can't go in (the company's works may be there).
-                        error = Commission(Rival,d.Type,d.Point,d.Path,0,nobody,false);
+                        error = Commission(force,d.Type,d.Point,d.Path,0,nobody,false);
                         var across = Vector2.Perpendicular(d.Path[d.Path.Count-1]-d.Path[0]).normalized;
                         for (int k = 1; k <= 8 && error != null && !error.StartsWith("Need"); ++k)
                         {
                             var shift = across*((k+1)/2*3.5f*(k%2 == 0 ? -1 : 1));
                             var moved = new List<Vector2>(d.Path.Count);
                             foreach (var p in d.Path) moved.Add(p+shift);
-                            error = Commission(Rival,d.Type,moved[0],moved,0,nobody,false);
+                            error = Commission(force,d.Type,moved[0],moved,0,nobody,false);
                         }
-                        resident.Placed(error == null,error != null && error.StartsWith("Need"));
+                        planner.Placed(error == null,error != null && error.StartsWith("Need"));
                         t = Timings.Lap(Timings.Part.Siting,t);
                         break;
                     case Directive.Recruit:
-                        resident.PurchaseResult(d.Role,OrderUnit(Rival,d.Role),Ticks);
+                        planner.PurchaseResult(d.Role,OrderUnit(force,d.Role),Ticks);
                         break;
                     case Directive.ExpandFleet:
-                        resident.PurchaseResult(Role.Hauler,OrderUnit(Rival,Role.Hauler,true),Ticks);
+                        planner.PurchaseResult(Role.Hauler,OrderUnit(force,Role.Hauler,true),Ticks);
                         break;
                     case Directive.Airlift:
-                        if (Airlift(Rival,ResidentDesk.Units[d.Group],d.Post)!=null)
-                            resident.ReliefResult(d.Post,-1,Ticks);
+                        if (Airlift(force,desk.Units[d.Group],d.Post)!=null)
+                            planner.ReliefResult(d.Post,-1,Ticks);
                         break;
                     default:
-                        red[d.Group].Standby = false;
+                        teams[d.Group].Standby = false;
                         if (d.Kind==Directive.Garrison)
-                            Transmit(red[d.Group],Intent.Garrison,d.Point,d.Reason,null,Map.Structures[d.Building]);
-                        else Transmit(red[d.Group],Intent.Move,d.Point,d.Reason);
+                            Transmit(teams[d.Group],Intent.Garrison,d.Point,d.Reason,null,Map.Structures[d.Building]);
+                        else Transmit(teams[d.Group],Intent.Move,d.Point,d.Reason);
                         break;
                 }
             }
@@ -538,6 +554,7 @@ namespace Siltline
             // Spend before production. Capture ticks (multiples of 20) never coincide.
             bool periodic=(Ticks-1)%100==0;
             if (periodic) Command(true);
+            if (periodic && companyAI!=null) ExecuteOrders(companyAI,Company,Headquarters,blue,true);
             t = Timings.Lap(Timings.Part.Commander,t);
             foreach (var s in blue) StepSection(s,outbound);
             t = Timings.Lap(Timings.Part.Company,t);
@@ -563,6 +580,8 @@ namespace Siltline
                 foreach (var carrier in new List<Section>(lifts.Keys)) ReleaseLift(carrier);
             t = Timings.Lap(Timings.Part.Bastions,t);
             if (!periodic && Winner==0 && ResidentDesk.ReviewPending) Command(false);
+            if (companyAI!=null && !periodic && Winner==0 && Headquarters.ReviewPending)
+                ExecuteOrders(companyAI,Company,Headquarters,blue,false);
             t = Timings.Lap(Timings.Part.Commander,t);
             Reap();
             t = Timings.Lap(Timings.Part.Reap,t);

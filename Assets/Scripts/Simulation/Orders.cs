@@ -349,7 +349,7 @@ namespace Siltline
             var s=Teams(f.Side)[carrier.Id];
             if (carrier.Pending) return "Waiting for aircrew acknowledgement";
             if (s.DropReady>0 || !s.Leader.Mobile || s.Wiped || lifts.ContainsKey(s)) return "No relief team aboard";
-            if (f==Rival && (!ReliefSite(f,site) || carrier.EnRoute ||
+            if (Planner(f)!=null && (!ReliefSite(f,site) || carrier.EnRoute ||
                 (carrier.Position-site.Position).sqrMagnitude>16*16)) return "Need a supplied friendly post";
             if (f.Count+f.Reserved>=f.Slots) return "Build another FOB to house more units";
             if (f.Supplies<LiftCost) return $"Need {LiftCost} supplies";
@@ -373,7 +373,7 @@ namespace Siltline
                 f.Supplies+=LiftCost;
                 f.Personnel+=LiftStaff;
             }
-            if (f==Rival) resident.ReliefResult(site,team?.Id??-1,Ticks);
+            Planner(f)?.ReliefResult(site,team?.Id??-1,Ticks);
         }
 
         void CompleteLift(Section carrier,bool current)
@@ -381,7 +381,7 @@ namespace Siltline
             var f=Of(carrier.Side);
             if (!current || !lifts.TryGetValue(carrier,out var site) || carrier.DropReady!=0 || carrier.Wiped ||
                 f.Count+f.Reserved>f.Slots || !Map.Routes.Nearest(carrier.Position,Travel.Foot,out var ground,5) ||
-                f==Rival && (!ReliefSite(f,site) || carrier.Leader.Walking ||
+                Planner(f)!=null && (!ReliefSite(f,site) || carrier.Leader.Walking ||
                     (ground-site.Position).sqrMagnitude>18*18))
             {
                 ReleaseLift(carrier);

@@ -123,6 +123,10 @@ namespace Siltline.Editor
         static void Shelter() => ShelterChecks.Run();
         static void Roster() => RosterChecks.Run();
         static string Load() => LoadChecks.Run();
+        static string Duel() => DuelChecks.Run();
+        static string Seed20967(Vale vale) => StressRun(vale,50,20967);
+        static string Seed317(Vale vale) => StressRun(vale,10,317);
+        static string Seed911(Vale vale) => StressRun(vale,10,911);
         static void Vehicles() => VehicleChecks.Run();
         static void Behavior() => BehaviorChecks.Run();
         static void Infantry() => InfantryChecks.Run();
