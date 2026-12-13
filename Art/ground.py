@@ -143,8 +143,10 @@ PLANTING = {
     (350,174):"Sunflower",(382,115):"Maize",(418,109):"Sunflower",
     (396,59):"Maize",(342,56):"Flax",(389,16):"Lavender"
 }
+# Ground under each crop: flax and lavender rows show green leaf and dry soil,
+# not the colour of their flowers, so the fields read as crops from any height.
 CROP_TINT = {"Maize":("859345",.25),"Sunflower":("a99a44",.44),
-             "Lavender":("837089",.23),"Flax":("73878a",.31)}
+             "Lavender":("857461",.23),"Flax":("6c8243",.31)}
 CROWNS = {"Spruce":("42675d",12.5,2.27),"Copper":("a9673f",11.8,2.56),
           "Willow":("829a53",8.9,2.92),"Blossom":("b0a178",8.1,2.52)}
 
@@ -675,6 +677,15 @@ def surface(props,rng):
     # moisture and plant density instead of adding coarse white speckles.
     exposure=1+broad*.065+fine*.073+patch(264)*.045+patch(1670)*.048
     tint=rgb("50643d")+(rgb("a39865")-rgb("50643d"))*dry[:,:,None]
+    # Meadow macro colour from its own seed, so every other baked noise is
+    # unchanged: lush hollows of deep green, sun-dried olive swells and
+    # sparse sorrel and clover drifts, at 5-40 m, the scale a player sees.
+    own=np.random.default_rng(6113)
+    lush=noise(own,n,n,9)*.55+noise(own,n,n,23)*.45+noise(own,n,n,61)*.25
+    tint+=(rgb("3f5b30")-tint)*saturate(lush*1.3)[:,:,None]*.42
+    tint+=(rgb("8f8a4c")-tint)*saturate(-lush*1.3)[:,:,None]*.3
+    drift=saturate((noise(own,n,n,140)*.6+noise(own,n,n,37)*.5-.42)*4)
+    tint+=(rgb("7a6a40")-tint)*drift[:,:,None]*.22
     soil=np.zeros_like(dry)
     rows=np.zeros_like(dry)
     angle=np.full_like(dry,128)
@@ -717,7 +728,9 @@ def surface(props,rng):
     woods=Image.new("L",(n,n))
     yards,access=farmyards(props,n)
     contact=Image.new("L",(n,n))
+    footing=Image.new("L",(n,n))
     stamp_woods,stamp_contact=map(ImageDraw.Draw,(woods,contact))
+    stamp_footing=ImageDraw.Draw(footing)
     for item in props:
         name=item["model"]
         if name in ("Tuft","Bridge","Landing"): continue
@@ -733,10 +746,16 @@ def surface(props,rng):
         tree=name.startswith(("Fir","Aspen"))
         r=unit*(.22 if name=="Waypost" else max(item["radius"],item["size"]*(1.56 if tree else .84)))
         stamp_contact.ellipse((a-r,b-r,a+r,b+r),255)
+        if not tree and name!="Brush":
+            # The skirt follows the footprint of the walls, not the plot circle.
+            f=r*(.72 if item["radius"]>2.2 else 1)
+            stamp_footing.ellipse((a-f,b-f,a+f,b+f),255)
         if tree:
             stamp_woods.ellipse((a-r,b-r,a+r,b+r),255)
     litter=saturate(mask(woods,4)*(1.47+fine*.43))
-    exposure*=1-.17*mask(contact,3.3)-.045*litter
+    # A tight dark contact line and a wide soft skirt: buildings, poles and
+    # stones sit in the ground instead of on it.
+    exposure*=1-.17*mask(contact,3.3)-.045*litter-.2*mask(footing,6)-.09*mask(footing,16)
     soil=np.maximum(soil,litter*.77)
     tint+=(rgb("68583f")-tint)*litter[:,:,None]
     road,tracks=roadmask(n,verge=True)

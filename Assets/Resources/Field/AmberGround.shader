@@ -51,6 +51,28 @@ Shader "Siltline/Amber ground"
                 half breeze : TEXCOORD3;
             };
 
+            // Smooth value noise, about one feature per `p` unit.
+            half Slow(float2 p)
+            {
+                float2 i=floor(p), f=frac(p);
+                f=f*f*(3-2*f);
+                float4 h=frac(sin(float4(dot(i,float2(127.1,311.7)),dot(i+float2(1,0),float2(127.1,311.7)),
+                                         dot(i+float2(0,1),float2(127.1,311.7)),dot(i+1,float2(127.1,311.7))))*43758.55);
+                return lerp(lerp(h.x,h.y,f.x),lerp(h.z,h.w,f.x),f.y);
+            }
+
+            // A scan tile read twice, the second time turned 37 degrees and
+            // scaled, mixed by slow noise. The contrast is restored around the
+            // tile's mean so blended patches don't go soft. No repeat and no
+            // feature of the scan (tyre lines in the loam) lines up across a field.
+            half3 Untiled(TEXTURE2D_PARAM(tile,smp), float2 uv, half mix)
+            {
+                half3 a=SAMPLE_TEXTURE2D(tile,smp,uv).rgb;
+                half3 b=SAMPLE_TEXTURE2D(tile,smp,float2(uv.x*.799-uv.y*.602,uv.x*.602+uv.y*.799)*.83+.37).rgb;
+                half3 mean=SAMPLE_TEXTURE2D_LOD(tile,smp,float2(.5,.5),10).rgb;
+                return max(0,mean+(lerp(a,b,mix)-mean)*rsqrt(mix*mix+(1-mix)*(1-mix)));
+            }
+
             Varyings Vert(float3 position : POSITION, half3 normal : NORMAL, half4 mask : COLOR)
             {
                 Varyings o;
@@ -88,8 +110,16 @@ Shader "Siltline/Amber ground"
                     half furrow = cos(phase*TWO_PI)*resolved*cover.b;
                     // Each tile has a mean reflectance of ~0.25 after sRGB decoding.
                     half3 grass = SAMPLE_TEXTURE2D(_Pasture,sampler_Pasture,xy/2.51).rgb;
+                    // Closing in, the sward gains contrast around its mean, so
+                    // blades, clover and bare spots read instead of a smooth green.
+                    half close = 1-smoothstep(16,46,unity_OrthoParams.y);
+                    half3 sward = SAMPLE_TEXTURE2D_LOD(_Pasture,sampler_Pasture,float2(.5,.5),10).rgb;
+                    grass = max(0,sward+(grass-sward)*(1+.75h*close));
                     half3 straw = SAMPLE_TEXTURE2D(_Straw,sampler_Pasture,local/float2(1.94,2.35)).rgb;
-                    half3 loam = SAMPLE_TEXTURE2D(_Loam,sampler_Pasture,local/2.17).rgb;
+                    // Roads and yards break the loam scan's tread marks into
+                    // sharp-edged patches; drilled fields keep them on the row axis.
+                    half mix = smoothstep(.4,.6,Slow(xy/3.1))*(1-saturate(cover.b*6));
+                    half3 loam = Untiled(TEXTURE2D_ARGS(_Loam,sampler_Pasture),local/2.17,mix);
                     half3 gravel = SAMPLE_TEXTURE2D(_Shingle,sampler_Pasture,xy/3.13).rgb;
                     // A second, oblique octave breaks the repeat in large areas of pasture.
                     half blades = SAMPLE_TEXTURE2D(_Pasture,sampler_Pasture,
@@ -110,7 +140,7 @@ Shader "Siltline/Amber ground"
                         // Resolve a centimetre-scale height field in world space.
                         // Reuse filtered scans; never displace gameplay geometry.
                         float closeWeight = 1-smoothstep(11,34,unity_OrthoParams.y);
-                        float relief = lerp(detail.g,loam.g,dug)*lerp(.019,.035,stones)
+                        float relief = lerp(detail.g,loam.g,dug)*lerp(.034,.044,stones)
                                      + furrow*.009 + ground.g*.048 - soil*.012;
                         float2 dx = ddx(xy), dz = ddy(xy);
                         float det = dx.x*dz.y-dx.y*dz.x;

@@ -27,6 +27,8 @@ namespace Siltline
             public readonly float PitchGain, RollGain, RideRate;
             readonly Vector3 boomScale, bucketScale;
             public readonly float Radius, Track, Pitch, Front, Rear;
+            // Half the hull's width and length on the ground, for its contact shadow.
+            public readonly Vector2 Half;
             public float Steering, Suspension, Sway, Pitching, Speed;
             public float Brake, YawRate, Load, Heave, LastPhase, Spill, DigCycle;
             public Vector3 RideVelocity, Bed;
@@ -50,6 +52,16 @@ namespace Siltline
                     if (name.Contains("_Wheel")) wheels.Add(child);
                     else if (name.Contains("_Roll")) hubs.Add(child);
                 }
+                var extent=new Bounds(Vector3.zero,Vector3.zero);
+                foreach (var filter in body.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    if (!filter.sharedMesh || filter.name.Contains("_Debris") || filter.name.Contains("_Breach")) continue;
+                    var b=filter.sharedMesh.bounds;
+                    for (int c=0;c<8;c++)
+                        extent.Encapsulate(body.InverseTransformPoint(filter.transform.TransformPoint(
+                            b.center+Vector3.Scale(b.extents,new Vector3((c&1)==0 ? -1 : 1,(c&2)==0 ? -1 : 1,(c&4)==0 ? -1 : 1)))));
+                }
+                Half=new Vector2(Mathf.Clamp(extent.extents.x,.6f,3),Mathf.Clamp(extent.extents.z,.9f,6));
                 Wheels=wheels.ToArray();
                 Hubs=hubs.ToArray();
                 // Presentation tuning: longitudinal and lateral compliance,
@@ -265,6 +277,9 @@ namespace Siltline
             {
                 // Retain the exact final pose through visibility changes.
                 f.DisplayPoint=f.Body.position;
+                var wreck=f.Body.position;
+                footing.Add(new Vector3(wreck.x,f.GroundHeight,wreck.z),
+                    f.GroundTilt*Quaternion.Euler(0,f.Body.eulerAngles.y,0),rig.Half,.7f*f.Opacity);
                 if (age<FieldEffects.SmokeSeconds)
                     effects.Motor(role,f.DisplayPoint,f.Body.rotation,pose,f.Phase,age,0,rig);
                 return;
@@ -316,6 +331,7 @@ namespace Siltline
             rig.Sunk=impact;
             f.DisplayPoint=pose.Position.World(height);
             f.Body.SetPositionAndRotation(f.DisplayPoint,rotation);
+            footing.Add(pose.Position.World(f.GroundHeight),f.GroundTilt*heading,rig.Half,f.Opacity*(pose.Dead ? .7f : 1));
             if (rig.Turret) Traverse(f,role,pose,rotation,last,phase,dt,impact);
             if (pose.Dead && age>.8f) rig.Work=0;
             rig.Deploy(role,pose,dt,impact,f.Placed,game.Map);

@@ -83,7 +83,7 @@ def spray(name, base, rnd):
     if name in ("lavender","iris","goldenrod","thistle","flax"):
         hue,highlight={"lavender":("#785794","#bca1db"),"iris":("#5455b0","#a9a7ee"),
                        "goldenrod":("#d69624","#ffe280"),"thistle":("#983f73","#df91af"),
-                       "flax":("#5281c5","#aecafa")}[name]
+                       "flax":("#6a8fc4","#c3d6f0")}[name]
         for j in range(17 if name!="iris" else 9):
             x=uniform(70,445)
             y=uniform(96,228)
@@ -94,7 +94,8 @@ def spray(name, base, rnd):
                 d.polygon([(foot,480),(x+side*24,b+28),(x+side*51,b-61),(x+side*42,b+51)],
                           tint(uniform(.64,1.21)))
             if name in ("flax","iris"):
-                r=31 if name=="iris" else 16
+                # Flax flowers are small against the leaf, so a field reads green.
+                r=31 if name=="iris" else 9
                 for i in range(5):
                     a=2*pi*i/5
                     d.line((x,y,x+r*cos(a),y+r*sin(a)),hue if i%2 else highlight,r)

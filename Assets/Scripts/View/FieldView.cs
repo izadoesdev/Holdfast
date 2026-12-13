@@ -18,6 +18,7 @@ namespace Siltline
         readonly Skirmish game;
         readonly Landscape land;
         readonly FieldEffects effects;
+        readonly Footing footing;
         internal int EffectSprites => effects.Sprites;
         internal int FractureMeshes
         {
@@ -291,6 +292,7 @@ namespace Siltline
             district.SetParent(parent,false);
             land = new Landscape(game.Map,district,friendly);
             effects = new FieldEffects(game.Map,root);
+            footing = new Footing(root);
             faded = Resources.Load<Material>("Field/Faded");
         }
 
@@ -651,6 +653,7 @@ namespace Siltline
         public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open,float inset=0)
         {
             tickFraction=fraction;
+            footing.Begin();
             foreach (var f in gesturing) f.Upper.Restore();
             gesturing.Clear();
             foreach (var f in grounded)
@@ -719,6 +722,7 @@ namespace Siltline
             }
             t=Timings.Lap(Timings.Part.Figures,t);
             Contacts(camera,fraction,phase,dt);
+            footing.End();
             t=Timings.Lap(Timings.Part.Contacts,t);
             effects.Render(camera,phase,game,fraction,open,this);
             Timings.Lap(Timings.Part.Effects,t);
