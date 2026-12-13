@@ -399,13 +399,13 @@ namespace Siltline
             {
                 case 1:
                     if (p.Inside) { p.LeaveRoom(Map); return; }
-                    if (!Map.Routes.Nearest(to.Position+(post.Position-to.Position).normalized*(to.Plan.Radius+3),Travel.Foot,out var door,8) ||
+                    if (!Map.Routes.Nearest(to.Position+(post.Position-to.Position).normalized*(to.Plan.Yard+3),Travel.Foot,out var door,8) ||
                         !p.Accept(Map,door,p.LastOrder)) { p.Errand=0; return; }
                     p.Errand=2;
                     return;
                 case 2:
                     if (Ticks-p.ErrandAt>3600) { p.Errand=0; return; }
-                    if ((p.Position-to.Position).sqrMagnitude>(to.Plan.Radius+6)*(to.Plan.Radius+6)) return;
+                    if ((p.Position-to.Position).sqrMagnitude>(to.Plan.Yard+6)*(to.Plan.Yard+6)) return;
                     Heard(post,p.ErrandStock,p.ErrandAt);
                     desk.LogAt(Ticks,$"Runner from {post.Name} / stores {p.ErrandStock}, {CommandPost.Age(Ticks-p.ErrandAt)} old");
                     p.Errand=3;

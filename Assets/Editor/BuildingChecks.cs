@@ -16,6 +16,9 @@ namespace Siltline.Editor
         public static string Run()
         {
             var report=new List<string>();
+            report.Add(Footprints());
+            report.Add(Placeable());
+            report.Add(Reasons());
             foreach (var type in new[]{ Works.MGNest, Works.Bunker, Works.Watchtower, Works.Outpost })
                 report.Add(Manned(type));
             report.Add(GunFires());
@@ -33,7 +36,116 @@ namespace Siltline.Editor
             game.Complete(new Assignment { Type=type, Side=1, Start=spot.Value, End=spot.Value });
             var b=game.Map.Structures[game.Map.Structures.Count-1];
             Require(b.BuiltBy==1,"not a built work: "+type);
+            // Every post and its cover stay inside the compact footprint, and the
+            // door is open ground a crew can walk to.
+            for (int i=0;i<b.Capacity;i++)
+                Require(b.Contains(b.Post(i),.05f) && b.Contains(b.Cover(i),.05f),$"{type} post {i} outside its {b.Radius*2:F1} m footprint");
+            Require(game.Map.Routes.Free(b.Door,Travel.Foot),$"{type} door blocked");
             return b;
+        }
+
+        // The models fill their footprints: drawn squeezed by Blueprint.Scale,
+        // no model spills more than a sandbag beyond the ground it reserves.
+        static string Footprints()
+        {
+            var sizes=new List<string>();
+            foreach (var plan in Blueprint.Catalog)
+            {
+                if (plan.Line || !plan.Placeable) continue;
+                var prefab=Resources.Load<GameObject>("Field/Models/"+plan.Model);
+                // The lookout and field school are compounds of other models.
+                if (prefab==null) { sizes.Add($"{plan.Name} {plan.Width:0.#}x{plan.Depth:0.#}"); continue; }
+                var copy=UnityEngine.Object.Instantiate(prefab);
+                copy.transform.localScale=new Vector3(plan.Scale,1,plan.Scale);
+                var bounds=new Bounds(copy.transform.position,Vector3.zero);
+                foreach (var r in copy.GetComponentsInChildren<Renderer>(true))
+                    if (!r.name.EndsWith("_Site") && !r.name.EndsWith("_Frame")) bounds.Encapsulate(r.bounds);
+                UnityEngine.Object.DestroyImmediate(copy);
+                float x=bounds.size.x, z=bounds.size.z;
+                Require(x<=plan.Width+.8f && z<=plan.Depth+.8f && x>=plan.Width*.6f && z>=plan.Depth*.6f,
+                    $"{plan.Name} model {x:F1}x{z:F1} m against a {plan.Width:F1}x{plan.Depth:F1} m footprint");
+                sizes.Add($"{plan.Name} {plan.Width:0.#}x{plan.Depth:0.#} (model {x:0.#}x{z:0.#})");
+            }
+            return "footprints "+string.Join(", ",sizes);
+        }
+
+        // Every blueprint goes up on ordinary ground: production and services
+        // inside the base area, field works there and beside a squad far out.
+        static string Placeable()
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            f.Supplies+=5000;
+            f.Personnel+=200;
+            var far=Vector2.Lerp(f.Yard,game.Map.Opposite,.42f);
+            Require(game.Map.Routes.Nearest(far,Travel.Foot,out far,12),"no open ground mid-map");
+            game.StageCheck(1,Role.Line,far);
+            int placed=0;
+            foreach (var plan in Blueprint.Catalog)
+            {
+                if (!plan.Placeable) continue;
+                foreach (var near in plan.NeedsBase ? new[]{ f.Yard } : new[]{ f.Yard, far })
+                {
+                    bool ok=false;
+                    if (plan.Line)
+                        for (int i=0;i<300 && !ok;i++)
+                        {
+                            var p=near+new Vector2(Mathf.Cos(i*2.39996f),Mathf.Sin(i*2.39996f))*(6+i*.06f);
+                            ok=game.CheckWork(plan.Type,p,p+new Vector2(10,0))==null;
+                        }
+                    else ok=game.FindSite(f,plan.Type,near,0,4)?.magnitude>0;
+                    Require(ok,$"no ordinary ground for a {plan.Name} near {(near==far ? "the squad" : "the HQ")}");
+                    ++placed;
+                }
+            }
+            Require(game.Placement(f,Works.Barracks,far,0)=="Outside build area","a barracks out beside the squad");
+            return $"{placed} placements on ordinary ground";
+        }
+
+        // Each refusal names one plain reason, found where it really applies.
+        static string Reasons()
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            f.Supplies+=5000;
+            var map=game.Map;
+            var mid=Vector2.Lerp(f.Yard,map.Opposite,.5f);
+            Require(game.Placement(f,Works.Barracks,mid,0)=="Outside build area","outside: "+game.Placement(f,Works.Barracks,mid,0));
+            // A squad whose leader is moved about makes any spot part of the area.
+            var squad=game.StageCheck(1,Role.Line,f.Yard+new Vector2(0,8));
+            string At(Vector2 p,Works type=Works.MGNest)
+            {
+                squad.Leader.Position=p;
+                return game.Placement(f,type,p,0);
+            }
+            var found=new HashSet<string>();
+            Structure house=null;
+            foreach (var b in game.Structures)
+                if (b.Model=="Farm" && (house==null || (b.Center-f.Yard).sqrMagnitude<(house.Center-f.Yard).sqrMagnitude)) house=b;
+            Require(At(house.Center)=="Blocked by "+house.Name,$"on {house.Name}: {At(house.Center)}");
+            found.Add("Blocked by "+house.Name);
+            var wanted=new[]{ "Too steep", "Too near the water", "On a road" };
+            for (int y=8;y<Battlefield.Height-8 && found.Count<4;y+=3)
+            for (int x=8;x<Battlefield.Width-8 && found.Count<4;x+=3)
+            {
+                var p=new Vector2(x,y);
+                string why=At(p);
+                if (Array.IndexOf(wanted,why)>=0) found.Add(why);
+            }
+            foreach (var why in wanted) Require(found.Contains(why),"never refused: "+why);
+            squad.Leader.Position=f.Yard+new Vector2(0,8);
+            var spot=game.FindSite(f,Works.Clinic,f.Yard,0,8);
+            Require(spot.HasValue,"no clinic site");
+            game.Headquarters.Contacts[-77]=new Sighting(-77,game.Ticks,"check",spot.Value+new Vector2(12,0),Vector2.left,Role.Line);
+            Require(game.Placement(f,Works.Clinic,spot.Value,0)=="Enemy too close","enemy near: "+game.Placement(f,Works.Clinic,spot.Value,0));
+            game.Headquarters.Contacts.Remove(-77);
+            f.Supplies=0;
+            string poor=game.CheckWork(Works.Clinic,spot.Value,spot.Value);
+            Require(poor!=null && poor.StartsWith("Need ",StringComparison.Ordinal),"no supplies: "+poor);
+            found.Add("Outside build area");
+            found.Add("Enemy too close");
+            found.Add(poor);
+            return "reasons: "+string.Join(", ",found);
         }
 
         static int Until(Skirmish game,int seconds,Func<bool> done)
