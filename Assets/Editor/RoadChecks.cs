@@ -7,9 +7,38 @@ namespace Siltline.Editor
     {
         public static void Run()
         {
+            WreckClearance();
             InterruptedPass();
             Crossing(new Vector2(185.5f,40.5f),true);
             Crossing(new Vector2(70.5f,40.5f),false);
+        }
+
+        static void WreckClearance()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            var game=new Skirmish(layout);
+            var at=new Vector2(185.5f,40.5f);
+            var wreck=game.StageCheck(1,Role.Hauler,at).Leader;
+            wreck.Wound(false,game.Ticks);
+            while (game.Ticks<Person.WreckTicks-2) game.AdvancePoseClock();
+
+            // Start in shallow contact. The last visible tick still separates
+            // the hulls, but the first clear tick must not push the IFV back.
+            var driver=game.StageCheck(1,Role.IFV,at-Vector2.right*5).Leader;
+            var start=driver.Position;
+            game.Tick();
+            float push=start.x-driver.Position.x;
+            if (push<=0 || push>.101f || wreck.Position!=at)
+                throw new InvalidOperationException($"Wreck separation: push {push:F3} m, wreck at {wreck.Position}");
+            var stopped=driver.Position;
+            game.Tick();
+            if (driver.Position!=stopped) throw new InvalidOperationException("Expired wreck still displaced a vehicle");
+            var goal=at+Vector2.right*12;
+            if (!driver.Accept(game.Map,goal,1)) throw new InvalidOperationException("Open lane refused");
+            for (int t=0;t<300 && driver.Walking;t++) game.Tick();
+            if (Vector2.Distance(driver.Position,goal)>.5f)
+                throw new InvalidOperationException($"Vehicle blocked by expired wreck at {driver.Position}");
         }
 
         static void InterruptedPass()
