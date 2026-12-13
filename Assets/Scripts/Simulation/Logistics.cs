@@ -315,10 +315,14 @@ namespace Siltline
         // the nearest spot, facing the given yaw, where it fits and nothing is planned.
         internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10)
         {
+            float edge = Blueprint.Of(type).Radius+1;
             for (int i = 0; i < 700; ++i)
             {
                 float angle = i*2.39996f, reach = from+i*.2f;
                 var p = near+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
+                // Most points of a crowded spiral fail on the ground at their
+                // middle: test that first, not a whole footprint at each.
+                if (!Battlefield.Inside(p,edge) || !Map.Routes.Free(p,Travel.Foot) || Map.Shore(p) < 1.48f) continue;
                 // Automatic siting favors open plots. A player's explicit plan
                 // can instead ask the crew to clear a wooded footprint.
                 if (Placement(f,type,p,yaw,clearGrowth:false) == null) return p;

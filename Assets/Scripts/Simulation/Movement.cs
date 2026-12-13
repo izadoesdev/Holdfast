@@ -273,7 +273,10 @@ namespace Siltline
             // be just as much of an obstacle as a parked one, and so is one
             // creeping along at work (a dozer cutting a trench down the road)
             // once this driver has been held behind it for ten seconds.
-            if ((other.Moving && ((other.Still<QueuedTicks && Still<200) || Still<40 || other.Waiting || other.YieldingTo!=null)) ||
+            // One waiting for a driver to pass, or pulled over for one, is passed
+            // too once this driver has been held ten seconds behind it: a queue
+            // behind a yield that never clears would otherwise never move.
+            if ((other.Moving && ((other.Still<QueuedTicks && Still<200) || Still<40 || ((other.Waiting || other.YieldingTo!=null) && Still<200))) ||
                 YieldingTo!=null || Waiting || tick<retry || !roads.Spare) return;
             retry=tick+40;
             if (vehicle!=null) vehicle.PassVehicle(roads,other.At,other.Facing,tick);
@@ -1025,7 +1028,10 @@ namespace Siltline
                 // Held by someone down in the road or a vehicle that doesn't
                 // move: a fresh plan would lead straight back into it.
                 if (mode==Travel.Wheel && Driver?.HeldBy is { } body) PassVehicle(nav,body.Position,Facing,tick,true);
-                else if (mode==Travel.Wheel && Driver?.Behind is { Moving: false } parked) PassVehicle(nav,parked.At,parked.Facing,tick);
+                // A vehicle under way but queued as long holds the road as a
+                // parked one: pass it too, rather than replan back behind it.
+                else if (mode==Travel.Wheel && Driver?.Behind is { } parked && (!parked.Moving || parked.Still>=60))
+                    PassVehicle(nav,parked.At,parked.Facing,tick);
                 else Replan(map);
                 if (!Walking) return;
             }
@@ -1072,6 +1078,8 @@ namespace Siltline
                     steps.Clear();
                     Velocity = Vector2.zero;
                     Duty = Duty.Waiting;
+                    // Arrived short of the spot: an outcome the order reports.
+                    Short = true;
                     return;
                 }
                 if ((left < 1.6f || (cursor==steps.Count-1 && stall >= 100 && left < 4.5f)) &&
