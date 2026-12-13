@@ -273,6 +273,32 @@ namespace Siltline
             if (s.NextReport <= Ticks) radio.Report(s,Supported(s));
         }
 
+        // The front follows recent reports and friendly units in contact, not
+        // the position of unseen opponents or a fixed line across the map.
+        internal MarchGround GroundFor(Section s)
+        {
+            bool supported=false;
+            var leader=s.Leader;
+            var at=leader.Position;
+            foreach (var contact in Desk(s.Side).Contacts.Values)
+                if (Ticks-contact.At<240 && DistanceSquared(at,contact.Position)<45*45)
+                    return MarchGround.Cover;
+            foreach (var team in Teams(s.Side))
+            {
+                if (team.Wiped || team.Safe || team.Isolated || team.Stats.Travel==Travel.Air) continue;
+                if (team!=s && DistanceSquared(at,team.Position)>50*50) continue;
+                foreach (var p in team.People)
+                {
+                    if (!p.Mobile) continue;
+                    float gap=DistanceSquared(at,p.Position);
+                    if ((team==s || gap<32*32) && (p.UnderFire(Ticks) || p.HasNews(Ticks) || p.Target!=null))
+                        return MarchGround.Cover;
+                    if (p!=leader && gap<24*24) supported=true;
+                }
+            }
+            return supported ? MarchGround.Road : MarchGround.Direct;
+        }
+
         // Pace and cover on the march, from what the section's members can see
         // of each other: how far the furthest trails its station, and whether
         // anyone has an enemy in sight or is under fire, so half covers the other.
@@ -283,6 +309,13 @@ namespace Siltline
             if (!s.Stats.Human) return;
             s.Spacing=Mathf.Max(0,s.Spacing-Step/180);
             var leader = s.Leader;
+            if (s.MarchOrder==s.LastOrder && Ticks>=s.NextGroundCheck)
+            {
+                s.NextGroundCheck=Ticks+9+s.Id%4;
+                var ground=GroundFor(s);
+                if (ground==MarchGround.Cover) s.CautiousUntil=Ticks+60;
+                s.PreferredGround=Ticks<s.CautiousUntil ? MarchGround.Cover : ground;
+            }
             if (!leader.Walking || leader.Duty != Duty.Moving) return;
             int alert = 0, mobile = 0;
             foreach (var p in s.People)
@@ -411,29 +444,32 @@ namespace Siltline
                         if (p.Team.Side == f.Side || !p.Mobile || p.Team.Safe || p.Team.Isolated) continue;
                         if (DistanceSquared(p.Position,site.Position) > 44*44) continue;
                         ++looks;
-                        // A building can't hide itself: look at the ground just
-                        // outside the wall that faces the scout, not through the
-                        // walls at its middle, which only a hill could see over.
-                        var away=p.Position-site.Position;
-                        float front=site.Plan.Radius+1;
-                        if (away.sqrMagnitude>front*front &&
-                            !Map.ClearView(p.Position,p.Team.Stats.Eye,site.Position+away.normalized*front,2f,null,null)) continue;
-                        Sighted(p,site,desk,index);
+                        // A building's own near wall can hide its centre.
+                        // Trace to the facing roof edge, not through the roof.
+                        var eye=p.Aperture;
+                        var edge=site.Position;
+                        if (site.Host==null)
+                        {
+                            var local=Footprint.ToLocal(eye,site.Position,site.Yaw);
+                            float scale=Mathf.Max(Mathf.Abs(local.x)/(site.Plan.Width*.5f+.7f),
+                                                  Mathf.Abs(local.y)/(site.Plan.Depth*.5f+.7f));
+                            edge+=(eye-site.Position)/Mathf.Max(1,scale);
+                        }
+                        if (!Map.ClearView(eye,p.Team.Stats.Eye+p.Lift,edge,3.3f,p.Inside?p.Building:null,site.Host)) continue;
+                        ReportSite(p.Team,desk,site,index);
                         break;
                     }
                 }
         }
 
-        // The sighting goes up the chain. Apart from the loop above, so the
-        // message's captured state is allocated only for a site actually seen,
-        // not for every site looked for in every tick.
-        void Sighted(Person p,Site site,CommandPost desk,int index)
+        // Only allocate a radio callback when a report actually goes out.
+        void ReportSite(Section team,CommandPost desk,Site site,int index)
         {
             site.Reporting=true;
             int at=Ticks;
             var location=site.Position;
             bool occupied=!site.Lost;
-            (p.Team.Side>0 ? outbound : inland).Send(p.Team,Supported(p.Team),() =>
+            (team.Side>0 ? outbound : inland).Send(team,Supported(team),() =>
             {
                 site.Reporting=false;
                 site.Seen=true;

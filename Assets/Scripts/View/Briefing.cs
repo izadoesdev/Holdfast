@@ -101,6 +101,7 @@ namespace Siltline
             GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Unit / all available","Delete","Cancel planned work");
             GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Inf / ground / air-log");
             GuideRow(x,y+454,"Space / X","Pause / hold","1-9, 0","Pick a raised card","F1 / F2","Guide / toggle HUD");
+            Text("Shift-right-click open ground or the map to run. Infantry tire faster. Right-click again for normal pace.",x,y+481,16,ice,max:r.width-58);
             Button(new Rect(x,y+503,152,43),"Restart",Action.Restart);
             Button(new Rect(x+166,y+503,129,43),play.Muted?"Sound off":"Sound on",Action.Sound);
             Button(new Rect(r.xMax-214,y+503,184,43),"Resume",Action.Back,true);

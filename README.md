@@ -69,6 +69,7 @@ can also fly relief to a supplied forward base.
 | Double-click a unit | Select visible units of the same role |
 | 1–9 / Tab | Select a roster row / all available units |
 | Right-click or Cmd/Ctrl-click | Move, occupy a building or help at a work site |
+| Shift + right-click or Shift + Cmd/Ctrl-click on ground or map | Run to this destination. Fit infantry accelerate and tire faster; vehicles keep their normal pace. A plain move restores normal pace. |
 | Option/Alt + right-click | Order engineers to fortify or repair a building (35 supplies) |
 | C / J | Regroup selected squads / locate the most distant member |
 | X | Halt and clear queued work; planned jobs remain |
@@ -110,7 +111,10 @@ person and the unit's per-member supply cost rounded up.
 Select a squad and press **I** to follow an individual. **J** finds the
 member farthest from the group; **C** regroups around its main body. The
 nine infantry roles have distinct kit, near and far models, and animations
-for movement, work, injury and aid. Falls combine authored poses with
+for movement, work, injury and aid. Within a role, each recruit keeps a
+face and headgear, clothing cut, pack, height and movement style. The
+inspection card shows their face, even after you zoom away and come back.
+Falls combine authored poses with
 spring-driven limb motion and ground contact, not a full rigid-body simulation.
 
 The ten vehicle roles share a visual driver. It animates wheels, tracks,
@@ -196,5 +200,6 @@ npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsourc
 
 Use `Art/bake.py --only people,machines` for model families or
 `Art/bake.py --only Mole,Kestrel` for individual models. These targeted
-bakes leave `Art/Siltline.blend` unchanged. Run `Art/hud.py --sheet-only`
+bakes leave `Art/Siltline.blend` unchanged. Baking infantry also updates
+the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
 after changing portraits, then **Siltline → Refresh field materials** in Unity.

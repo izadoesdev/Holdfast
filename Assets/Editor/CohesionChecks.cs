@@ -15,6 +15,7 @@ namespace Siltline.Editor
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
+            MarchSurface(flat);
             Recovery(flat);
             var game=new Skirmish(flat);
             var start=new Vector2(25.5f,139.5f);
@@ -73,6 +74,76 @@ namespace Siltline.Editor
             var held=tail.Position;
             for (int t=0;t<100;t++) game.Tick();
             Check((tail.Position-held).sqrMagnitude<.01f && !tail.Walking,"regroup overwrote hold");
+        }
+
+        static void MarchSurface(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            var map=game.Map;
+            var start=new Vector2(3.5f,98.5f);
+            var goal=new Vector2(29.5f,98.5f);
+            map.Fence(Works.Sandbags,new Vector2(3,102),new Vector2(28,102));
+            Check(map.OnRoad(new Vector2(14,94)) && !map.OnRoad(start),"west road mask misaligned");
+            var squad=game.StageCheck(1,Role.Line,start);
+            Check(game.GroundFor(squad)==MarchGround.Road,"no friendly march preference");
+            var report=new Sighting(991,0,"Scout",start+Vector2.right*34,Vector2.left,Role.Line);
+            game.Headquarters.Contacts[report.Key]=report;
+            Check(game.GroundFor(squad)==MarchGround.Cover,"nearby report did not override road");
+            game.Headquarters.Contacts.Clear();
+            squad.People[1].Seen=report;
+            Check(game.GroundFor(squad)==MarchGround.Cover,"local contact ignored");
+            squad.People[1].Seen=null;
+
+            int Walk(MarchGround ground)
+            {
+                var walkers=new Section(1,1,Role.Line,"March",start,-1,map,100);
+                var guide=walkers.Leader;
+                walkers.LastOrder=walkers.MarchOrder=1;
+                guide.MarchGoal=goal;
+                guide.Position=guide.Previous=start;
+                walkers.PreferredGround=ground;
+                Check(guide.Accept(map,goal,1),"march refused");
+                int samples=0;
+                for (int tick=1;tick<=700 && guide.Walking;tick++)
+                {
+                    guide.Previous=guide.Position;
+                    guide.CheckPassage(map.Routes);
+                    guide.Step(map,tick);
+                    Check(map.Routes.OpenSegment(guide.Previous,guide.Position,Travel.Foot),"invalid lane change");
+                    if (ground==MarchGround.Road ? map.OnRoad(guide.Position) : map.Sheltered(guide.Position))
+                        samples++;
+                }
+                Check((guide.Position-goal).sqrMagnitude<.25f && !guide.Stalled,"lane overrode destination");
+                return samples;
+            }
+            int road=Walk(MarchGround.Road), cover=Walk(MarchGround.Cover);
+            Check(road>30 && cover>30,$"preferred terrain ticks: road {road}, cover {cover}");
+
+            // Beyond the local steering radius, only a sustained strip pays
+            // for a detour. A short patch must not draw the walker off course.
+            start=new Vector2(280.5f,45.5f);
+            goal=start+Vector2.right*88;
+            var mask=new byte[Battlefield.Width*Battlefield.Height/8];
+            string original=flat.roads;
+            int Parallel(int length)
+            {
+                for (int y=51;y<=54;y++)
+                for (int x=292;x<292+length;x++)
+                {
+                    int cell=y*Battlefield.Width+x;
+                    mask[cell>>3]|=(byte)(1<<(cell&7));
+                }
+                flat.roads=Convert.ToBase64String(mask);
+                map=new Battlefield(flat);
+                Check(map.Routes.OpenSegment(start,goal,Travel.Foot),"parallel-road fixture obstructed");
+                return Walk(MarchGround.Road);
+            }
+            try
+            {
+                Check(Parallel(10)==0,"detoured for a short road fragment");
+                Check(Parallel(68)>100,"missed a faster parallel road");
+            }
+            finally { flat.roads=original; }
         }
 
         static void Recovery(Vale flat)

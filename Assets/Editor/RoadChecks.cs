@@ -40,6 +40,23 @@ namespace Siltline.Editor
             Approach(82);
             if (freight.YieldingTo!=null || relay.YieldingTo!=freight || freight.Pace!=0)
                 throw new InvalidOperationException("Blocked pull-over renewed instead of exchanging priority");
+
+            // Freight turns onto another road before crossing the relay's
+            // shoulder. A momentary bend must not break the agreement.
+            var away=center+Vector2.right*14+Vector2.up*14;
+            void TurnOff(int tick,Vector2 heading)
+            {
+                relay.Begin(a.Position,Vector2.right,true,a.RoadTarget,1);
+                freight.Begin(away,heading,true,away+heading*20,1);
+                freight.Meet(relay,map.Routes,tick);
+            }
+            for (int t=83;t<=100;t++) TurnOff(t,Vector2.up);
+            TurnOff(101,Vector2.left);
+            for (int t=102;t<=121;t++) TurnOff(t,Vector2.up);
+            if (relay.YieldingTo!=freight) throw new InvalidOperationException("Transient turn broke the pass");
+            TurnOff(122,Vector2.up);
+            if (relay.YieldingTo!=null || relay.Waiting || freight.Waiting)
+                throw new InvalidOperationException("Driver still waiting after the other route diverged");
         }
 
         static void Crossing(Vector2 center,bool straight)

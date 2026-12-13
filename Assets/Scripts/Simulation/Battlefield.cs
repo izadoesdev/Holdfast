@@ -22,6 +22,7 @@ namespace Siltline
         public Vector2[] relays;
         public float[] middle, halfWidth;
         public int[] bridges, levels;
+        public string roads;
 
         public static Vale Load() => JsonUtility.FromJson<Vale>(Resources.Load<TextAsset>("Field/Vale").text);
     }
@@ -57,12 +58,16 @@ namespace Siltline
         internal static bool Tree(string model) => model.StartsWith("Fir",StringComparison.Ordinal) ||
             model.StartsWith("Aspen",StringComparison.Ordinal);
         readonly bool[,] cover = new bool[Width*2,Height*2];
+        readonly byte[] roads;
         readonly float[,] surface = new float[Width+1, Height+1];
         // The highest the ground can stand anywhere in each one-metre cell: its
         // highest corner or a bridge deck, plus the most a trench's spoil
         // raises it. A sight line above it needs no exact height there.
         readonly float[] ceiling = new float[Width*Height];
         const float Spoil = .23f;
+        readonly bool[] dugTiles = new bool[(Width/4)*(Height/4)];
+        readonly bool[] crossingRows = new bool[Height];
+        static int Tile(Vector2 p) => ((int)p.y>>2)*(Width/4)+((int)p.x>>2);
         readonly bool[,] rails = new bool[Width*2,Height*2];
         // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
         readonly float[,] brush = new float[Width * 2 + 1, Height * 2 + 1];
@@ -71,6 +76,14 @@ namespace Siltline
         public Battlefield(Vale layout)
         {
             Layout = layout;
+            foreach (int bridge in layout.bridges)
+                for (int row=Mathf.Max(0,bridge-5);row<=Mathf.Min(Height-1,bridge+4);row++)
+                    crossingRows[row]=true;
+            if (!string.IsNullOrEmpty(layout.roads))
+            {
+                roads=Convert.FromBase64String(layout.roads);
+                if (roads.Length!=(Width*Height+7)/8) throw new ArgumentException("Road mask does not match the battlefield");
+            }
             for (int z = 0; z <= Height; ++z)
             for (int x = 0; x <= Width; ++x)
             {
@@ -286,7 +299,14 @@ namespace Siltline
 
         public bool AtEdge(Vector2 p) => Sheltered(p) || NearBarrier(p);
 
-        bool NearBarrier(Vector2 p)
+        internal bool OnRoad(Vector2 p)
+        {
+            if (roads==null || !Inside(p)) return false;
+            int cell=(int)p.y*Width+(int)p.x;
+            return (roads[cell>>3] & (1<<(cell&7)))!=0;
+        }
+
+        internal bool NearBarrier(Vector2 p)
         {
             if (!Inside(p,1.4f)) return false;
             if (Rail(p+Vector2.right*.85f) || Rail(p-Vector2.right*.85f) ||
@@ -410,6 +430,7 @@ namespace Siltline
 
         public bool Bridge(Vector2 p,float width = 3.25f)
         {
+            if (width<=5 && p.y>=0 && p.y<Height && !crossingRows[(int)p.y]) return false;
             foreach (int crossing in Layout.bridges)
                 if (Mathf.Abs(p.y-crossing)<width && Mathf.Abs(p.x-Layout.middle[crossing])<=11.8f)
                     return true;
@@ -434,7 +455,7 @@ namespace Siltline
 
         public float CutWeight(Vector2 p)
         {
-            if (!hasExcavation || !Inside(p)) return 0;
+            if (!hasExcavation || !Inside(p) || !dugTiles[Tile(p)]) return 0;
             float x = p.x*2, z = p.y*2;
             int i = (int)x, j = (int)z;
             return Mathf.Lerp(Mathf.Lerp(brush[i,j], brush[i+1,j], x-i),
@@ -509,6 +530,11 @@ namespace Siltline
             int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y)*2)-5);
             int x1 = Mathf.Min(Width*2, Mathf.CeilToInt(Mathf.Max(a.x, b.x)*2)+5);
             int z1 = Mathf.Min(Height*2, Mathf.CeilToInt(Mathf.Max(a.y, b.y)*2)+5);
+            // A lattice point on a tile boundary affects the preceding
+            // half-metre cell too. Keep both sides eligible for interpolation.
+            for (int z=Mathf.Max(0,z0-1)>>3;z<=Mathf.Min(Height/4-1,z1>>3);z++)
+            for (int x=Mathf.Max(0,x0-1)>>3;x<=Mathf.Min(Width/4-1,x1>>3);x++)
+                dugTiles[z*(Width/4)+x]=true;
             for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x)
             {

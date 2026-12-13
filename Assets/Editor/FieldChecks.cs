@@ -125,6 +125,7 @@ namespace Siltline.Editor
         static string Load() => LoadChecks.Run();
         static void Vehicles() => VehicleChecks.Run();
         static void Behavior() => BehaviorChecks.Run();
+        static void Infantry() => InfantryChecks.Run();
 
         public static string Verify()
         {
@@ -140,6 +141,7 @@ namespace Siltline.Editor
             Driving();
             Vehicles();
             Behavior();
+            Infantry();
             Vale vale=Vale.Load();
             Logistics(vale);
             Adaptations(vale);
@@ -324,6 +326,10 @@ namespace Siltline.Editor
                 var skins=model.GetComponentsInChildren<SkinnedMeshRenderer>();
                 Require(Array.Exists(skins,s=>s.name.EndsWith("_LOD1") && s.bones.Length>=13) &&
                     Array.Exists(skins,s=>!s.name.EndsWith("_LOD1") && s.bones.Length>=13),role+" near/far skins");
+                foreach (var skin in skins)
+                    foreach (var (kind,count) in new[]{("Face",12),("Dress",6),("Pack",6)})
+                        for (int i=1;i<count;i++)
+                            Require(FieldView.Individual.Shape(skin.sharedMesh,kind+i)>=0,skin.name+" missing "+kind+i);
                 var animation=model.GetComponentInChildren<Animation>();
                 foreach (string clip in new[]{"Stand","Walk","Run","Sprint","Limp","Crouch","Down","Help","Work","Build","Dig","Carry","Signal","Scramble","Vault",
                     "Throw","Dive","Drag","Dead","Prone","Crawl","Aim","KneelAim","ProneAim","CrouchWalk"})
@@ -1368,6 +1374,8 @@ namespace Siltline.Editor
             double worst=0, spent=0;
             int battles=0, wins=0, losses=0, played=0, orders=0, peak=0, peakShots=0, peakRadio=0, maxStuck=0, maxBlocked=0;
             long peakCells=0;
+            long movingTicks=0, delayedTicks=0, heldTicks=0;
+            int longestFoot=0, longestWheel=0;
             while (played<Total)
             {
                 var game=last=new Skirmish(vale);
@@ -1422,6 +1430,20 @@ namespace Siltline.Editor
                         if (!moving || (goal[i]-p.Destination).sqrMagnitude>1) { goal[i]=p.Destination; best[i]=d; route[i]=left; since[i]=game.Ticks; }
                         else if (d<best[i]-1 || left<route[i]-1) { best[i]=Mathf.Min(best[i],d); route[i]=Mathf.Min(route[i],left); since[i]=game.Ticks; }
                         maxStuck=Mathf.Max(maxStuck,game.Ticks-since[i]);
+                        // Count people-ticks, not whole-game ticks. An agreed
+                        // yield still costs time, but isn't a stationary walker.
+                        if (moving)
+                        {
+                            int gap=game.Ticks-since[i];
+                            ++movingTicks;
+                            if (travel==Travel.Foot) longestFoot=Mathf.Max(longestFoot,gap);
+                            else longestWheel=Mathf.Max(longestWheel,gap);
+                            if (gap>=200)
+                            {
+                                ++delayedTicks;
+                                if (p.Driver?.Waiting==true) ++heldTicks;
+                            }
+                        }
                         if (game.Ticks-since[i]==560)
                             Debug.Log($"Congestion: {p.ReportName} at {game.Seconds:F1}s: {p.Trace(game.Map.Routes)}");
                         if (game.Ticks-since[i]>1200) Require(false,$"{p.ReportName} ({p.Team.Role}) made no progress for 60 s, at {game.Seconds:F0} s of battle {battles}: {p.Trace(game.Map.Routes)}");
@@ -1462,7 +1484,9 @@ namespace Siltline.Editor
             Require(heapStart==0 || grown<LoadChecks.Budget.Heap,$"soak seed {seed}: managed heap grew {grown/1048576.0:F1} MB");
             budget.Require();
             return $"soak seed {seed}: {Total/1200} min over {battles} battles ({wins} won, {losses} lost, {battles-wins-losses} unresolved), {orders} player orders, peak {peak} people, {peakShots} tracers, radio backlog {peakRadio}, "+
-                $"longest stall {maxStuck*Skirmish.Step:F0} s, longest in blocked ground {maxBlocked} ticks, {average:F3} ms per tick (worst {worst:F1}), at most {peakCells} route cells in a tick; "+
+                $"longest stall {maxStuck*Skirmish.Step:F0} s (foot {longestFoot*Skirmish.Step:F1}, wheel {longestWheel*Skirmish.Step:F1}), "+
+                $"10s+ delay {delayedTicks}/{movingTicks} moving unit-ticks ({heldTicks} yielding), longest in blocked ground {maxBlocked} ticks, "+
+                $"{average:F3} ms per tick (worst {worst:F1}), at most {peakCells} route cells in a tick; "+
                 $"{budget.Summary}, heap {(heapStart==0 ? 0 : grown/1048576.0):+0.0;-0.0} MB";
         }
 

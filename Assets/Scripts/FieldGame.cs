@@ -624,23 +624,23 @@ namespace Siltline
                     return;
                 }
                 if (hit.action == Action.Tab || hit.action == Action.Blueprint) return;
-                bool queue = k != null && k.shiftKey.isPressed;
+                bool shift = k != null && k.shiftKey.isPressed;
                 bool fortify = k != null && k.altKey.isPressed;
-                if (hit.action == Action.Map) Issue(hud.ToMap(Pointer));
-                else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[0].Position);
-                else if (hit.action == Action.Casualty) Issue(hud.Casualties[hit.value].point);
-                else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.Groups[hit.value].Position);
-                else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value));
-                else if (HoveredStructure != null && (fortify || !queue || HoveredWork == null || First == null))
+                if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
+                else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[0].Position,shift);
+                else if (hit.action == Action.Casualty) Issue(hud.Casualties[hit.value].point,shift);
+                else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.Groups[hit.value].Position,shift);
+                else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value),shift);
+                else if (HoveredStructure != null && (fortify || !shift || HoveredWork == null || First == null))
                     Occupy(HoveredStructure,fortify);
                 else if (HoveredWork != null && First != null)
                 {
                     // Builders join a planned job; with Shift after what they are doing.
-                    bool sent = Game.Help(HoveredWork,Selection,queue);
+                    bool sent = Game.Help(HoveredWork,Selection,shift);
                     Result(sent ? null : "Nobody selected can build that",$"Helping build the {HoveredWork.Plan.Name.ToLowerInvariant()}");
                     if (sent) Mark(HoveredWork.Focus);
                 }
-                else if (!OverHud) Issue(WorldMouse);
+                else if (!OverHud) Issue(WorldMouse,shift);
                 return;
             }
             if (click)
@@ -1188,23 +1188,26 @@ namespace Siltline
                 (people > b.Capacity ? $"  /  {b.Capacity} posts, the rest in cover outside" : ""));
         }
 
-        public void Issue(Vector2 destination)
+        public void Issue(Vector2 destination,bool run=false)
         {
             if (First == null) { Notify("Select a group first"); return; }
             destination = Battlefield.Clamp(destination);
             int columns = Mathf.CeilToInt(Mathf.Sqrt(Selection.Count));
             int rows = Mathf.CeilToInt((float)Selection.Count/columns);
-            int sent = 0;
+            int sent = 0, runners = 0;
             for (int i = 0; i < Selection.Count; ++i)
             {
                 int row = i / columns;
                 int width = Mathf.Min(columns, Selection.Count-row*columns);
                 Vector2 offset = Rig.Right*(i%columns-(width-1)*.5f) + Rig.North*(row-(rows-1)*.5f);
-                if (Game.Move(Selection[i],destination+offset*6.5f)) ++sent;
+                if (!Game.Move(Selection[i],destination+offset*6.5f,run)) continue;
+                ++sent;
+                if (run && Selection[i].Stats.Human) ++runners;
             }
             if (sent > 0) Mark(destination);
             if (sent < Selection.Count) Notify(sent == 0 ? "No valid ground here / choose a bank or bridge" : "Some units cannot reach this point");
-            else Notify((sent==1?First.Call:sent+" units")+" to "+Game.Location(destination));
+            else Notify((sent==1?First.Call:sent+" units")+" to "+Game.Location(destination)+
+                (runners==0 ? "" : runners==sent ? "  /  Run" : "  /  Infantry run"));
             tones.PlayOneShot(sent == 0 ? fail : confirm);
         }
     }

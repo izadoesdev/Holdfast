@@ -110,6 +110,7 @@ namespace Siltline
         {
             resumeAfterAid=false;
             cursor = 0;
+            laneTick=0;
             tailCursor = -1;
             // A jammed walker's replacement route doesn't count as progress.
             if (!replanning) { stall = 0; bestGap = float.MaxValue; }
@@ -440,7 +441,9 @@ namespace Siltline
         void ConditionStep(Battlefield map, int tick)
         {
             Strain = Mathf.Max(0,Strain-.18f*Skirmish.Step);
-            Fatigue = Mathf.Clamp01(Fatigue + Skirmish.Step * (Walking ? .0063f : -.029f));
+            // Charge the extra effort for strides actually made, not for
+            // being in a queue behind a slow walker or waiting at a gap.
+            Fatigue = Mathf.Clamp01(Fatigue + Skirmish.Step * (!Walking ? -.029f : Running ? .037f : .0063f));
             if (Health == Condition.Fit && Fatigue > .91f) Health = Condition.Exhausted;
             if (Health == Condition.Exhausted && Fatigue < .5f) Health = Condition.Fit;
             bool resting = Duty == Duty.Resting;
@@ -477,7 +480,7 @@ namespace Siltline
                 }
                 return;
             }
-            if (alarmUntil > 0 && UnderFire(tick) && Withdrawing) return;
+            if (UnderFire(tick) && Withdrawing(tick)) return;
 
             // Injury and exhaustion share one condition slot. A wounded walker
             // still needs a physical break, without losing their injury.
@@ -536,7 +539,7 @@ namespace Siltline
             if (Team.Stats.Human) ConditionStep(map,tick);
             if (tick < DiveUntil) { DiveStep(map,tick); return; }
             // Pinned down, except a medic crawling to a casualty.
-            if (Pinned && Duty!=Duty.SeekingShelter && !Withdrawing && !Inside &&
+            if (Pinned && Duty!=Duty.SeekingShelter && !Withdrawing(tick) && !Inside &&
                 (patient == null || Team.Role != Role.Medic))
             {
                 if (patient!=null && tick-aidProgressAt>100 && (patient.Position-Position).sqrMagnitude>=2.38f)
@@ -589,6 +592,8 @@ namespace Siltline
         }
     }
 
+    internal enum MarchGround { Direct, Road, Cover }
+
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed partial class Section
     {
@@ -605,13 +610,15 @@ namespace Siltline
         // The way the last move order pointed, for keeping station on the march
         // and facing on arrival; zero for work and holds.
         public Vector2 Heading;
-        internal int MarchOrder=-1;
+        internal int MarchOrder=-1, RunOrder=-1;
         public int LastOrder, Radio, NextReport, FreeChannel, DropReady;
         // How far the furthest member trails its station behind the leader, and
         // which half of the section covers while the other moves under fire.
         internal float Straggle;
         internal int Bound;
         internal bool Overwatch, Wiped;
+        internal MarchGround PreferredGround;
+        internal int NextGroundCheck, CautiousUntil;
         public Assignment Work;
         // Jobs to take up after this one; whether idle builders pick up planned work by themselves.
         public readonly List<Assignment> Queue = new List<Assignment>();

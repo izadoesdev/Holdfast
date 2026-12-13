@@ -4,11 +4,109 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
-        // The previous golden-ratio step nearly repeated every 13 slots (the
-        // spacing between leaders). Keep a fixed-point sqrt(2)-1 sequence:
-        // neighbours differ by .414 cycles, consecutive leaders by .385.
-        static float MotionPhase(int key) =>
-            (unchecked((uint)key*0x6a09e667u+0x3e353f7du)>>8)*(1f/16777216);
+        // Fixed-point sequences keep neighbouring recruits apart even at
+        // replacement keys above a million. No dependency on spawn order in
+        // the view, frame count, a camera, or the simulation's random stream.
+        static float SampleKey(int key,uint step,uint origin) =>
+            (unchecked((uint)key*step+origin)>>8)*(1f/16777216);
+        static float MotionPhase(int key) => SampleKey(key,0x6a09e667u,0x3e353f7du);
+
+        internal readonly struct Individual
+        {
+            public readonly int Key, Face, Dress, Pack;
+            public readonly float Height, Drive, Bias, Curiosity;
+
+            // 12 bins, .618 cycles per person. Even the closest pair in
+            // any six consecutive identities is >1/12 of a cycle apart.
+            public static int Head(int key) => (int)(12*SampleKey(key,0x9e3779b9u,0x3ac9565fu));
+
+            public Individual(int key)
+            {
+                Key=key;
+                Face=Head(key);
+                Dress=(int)(6*SampleKey(key,0x2e39dc85u,0x10d39199u));
+                Pack=(int)(6*SampleKey(key,0xbb67ae85u,0x82d98319u));
+                Height=.939f+.122f*SampleKey(key,0x5e63152fu,0x76a5de43u);
+                // Keep mannerisms independent of appearance. Recruits with
+                // the same face needn't favour the same foot or look around
+                // at the same time.
+                uint bits=unchecked((uint)key+0x9e3779b9u);
+                bits=unchecked((bits^(bits>>16))*0x7feb352du);
+                bits=unchecked((bits^(bits>>15))*0x846ca68bu);
+                bits^=bits>>16;
+                Drive=(bits&255)*(2f/255)-1;
+                Bias=((bits>>8)&255)*(2f/255)-1;
+                Curiosity=((bits>>16)&255)*(2f/255)-1;
+            }
+
+            // Carry the cut of the coat into the single overview mesh.
+            public float Width => Dress switch
+            {
+                1 or 5 => 1.055f, 2 => 1.25f, 3 => 1.095f, 4 => 1.19f, _ => 1.13f
+            };
+
+            public float PushOff(string take,float phase)
+            {
+                // Limp and the two patient takes have a prescribed lead.
+                bool right=Bias>0 && take is "Walk" or "Run" or "Sprint" or "CrouchWalk" or "Scramble";
+                return (right ? .5f : 0)+.22f*StanceTime(take,right)+.046f*phase;
+            }
+
+            public void Wear(SkinnedMeshRenderer skin,Individual previous)
+            {
+                // Art/wardrobe.py: the role's default is the basis shape.
+                // Only set weights at enlistment or when a vacancy is filled.
+                Change(skin,"Face",previous.Face,Face);
+                Change(skin,"Dress",previous.Dress,Dress);
+                Change(skin,"Pack",previous.Pack,Pack);
+            }
+
+            static void Change(SkinnedMeshRenderer skin,string kind,int old,int next)
+            {
+                if (old==next) return;
+                if (old!=0) Set(skin,kind+old,0);
+                if (next!=0) Set(skin,kind+next,100);
+            }
+
+            static void Set(SkinnedMeshRenderer skin,string name,float weight)
+            {
+                int index=Shape(skin.sharedMesh,name);
+                if (index>=0) skin.SetBlendShapeWeight(index,weight);
+            }
+
+            internal static int Shape(Mesh mesh,string name)
+            {
+                int index=mesh.GetBlendShapeIndex(name);
+                if (index>=0) return index;
+                // An importer may retain the FBX deformer prefix.
+                string suffix="."+name;
+                for (int i=0;i<mesh.blendShapeCount;i++)
+                    if (mesh.GetBlendShapeName(i).EndsWith(suffix,System.StringComparison.Ordinal)) return i;
+                return -1;
+            }
+        }
+
+        static void Outfit(Figure f,int key)
+        {
+            var person=new Individual(key);
+            foreach (var renderer in f.Renderers)
+                if (renderer is SkinnedMeshRenderer skin) person.Wear(skin,f.Person);
+            f.Person=person;
+            f.Phase=MotionPhase(key);
+            f.Stature=person.Height;
+            f.Body.localScale=Vector3.one*f.Stature;
+            // Never carry the previous occupant's fall, task or gesture into
+            // a new roll call. Ordinary culling never comes through here.
+            f.Placed=f.WindowBlend=f.Striding=false;
+            f.ClipName=f.PendingPose=null;
+            f.Hit=default;
+            f.Fall=default;
+            f.Feet=default;
+            f.MotionDetail=default;
+            f.ActionUntil=0;
+            f.ActionFacing=Vector2.zero;
+            f.Pulse=f.ReachWeight=f.Transfer=f.Flat=f.Depth=f.Peek=f.VaultUntil=0;
+        }
 
         static string WorkTake(Role role,Motion pose,float seed)
         {
@@ -333,7 +431,16 @@ namespace Siltline
                 Interval=interval;
             }
 
-            public static BearingStyle For(Role role) => role switch
+            public static BearingStyle For(Role role,Individual person)
+            {
+                var style=Base(role);
+                float pack=person.Pack switch { 1=>-.14f, 2=>-.055f, 3=>.1f, 4=>.16f, 5=>.075f, _=>0 };
+                return new BearingStyle(Mathf.Clamp01(style.Load+pack-.065f*person.Drive),
+                    style.Sweep*(1+.22f*person.Curiosity),style.Lift+3.5f*person.Bias,
+                    style.Interval*(1-.18f*person.Curiosity+.06f*person.Bias));
+            }
+
+            static BearingStyle Base(Role role) => role switch
             {
                 Role.Scout      => new BearingStyle(.08f,29,  3,3.2f),
                 Role.Medic      => new BearingStyle(.37f,21,-15,3.9f),
@@ -388,7 +495,10 @@ namespace Siltline
                 }
                 Attention=Mathf.MoveTowards(Attention,alert,dt*(pose.Alert ? 5 : 1.2f));
                 Effort=Mathf.MoveTowards(Effort,effort,dt*(effort>Effort ? 2 : .55f));
-                BreathPhase=Mathf.Repeat(BreathPhase+dt*(1.76f+.38f*f.Phase+1.86f*Effort),2*Mathf.PI);
+                var person=f.Person;
+                float running=Mathf.InverseLerp(2.3f,5.2f,f.Speed);
+                BreathPhase=Mathf.Repeat(BreathPhase+dt*(1.76f+.38f*f.Phase+1.86f*Effort+
+                    running*(1.07f+.2f*person.Drive)),2*Mathf.PI);
                 float inhale=Mathf.Sin(BreathPhase);
                 AimBreath=inhale*(.38f+.7f*Effort)*Detail*(1-.7f*f.Flat);
                 float speed=Mathf.Clamp01(f.Speed/2.6f);
@@ -403,10 +513,10 @@ namespace Siltline
                 // Different periods break up the line even when a group stops together.
                 float cycle=phase/style.Interval+f.Phase*4;
                 float t=Mathf.Repeat(cycle,1);
-                float glance=Mathf.SmoothStep(0,1,t/.105f)*(1-Mathf.SmoothStep(0,1,(t-.3f)/.19f));
+                float glance=Mathf.SmoothStep(0,1,t/.105f)*(1-Mathf.SmoothStep(0,1,(t-.3f-.072f*person.Curiosity)/.19f));
                 float side=Mathf.Repeat(cycle,2)<1 ? -1 : 1;
                 float gaze=glance*free*(1-.72f*speed);
-                float shift=Mathf.Sin(phase*(1.08f-.32f*load)+f.Phase*15)*quiet*free;
+                float shift=Mathf.Sin(phase*(1.08f-.32f*load+.12f*person.Drive)+f.Phase*15)*quiet*free;
                 float pitch=-(load*5+Effort*7+Attention*3)+inhale*(.8f+Effort*2.1f);
                 float turn=Mathf.Clamp(f.Feet.Rate/245,-1,1);
                 float roll=shift*(1.7f+load)+turn*speed*(5-load*2);
@@ -420,9 +530,11 @@ namespace Siltline
                 // counter-rotates freely; a loaded one rolls more but twists less.
                 float stride=GaitSpeed(f.ClipName)>0 ? f.Clip.weight*Mathf.Min(1,speed*2) : 0;
                 float support=stride>0 ? stride*Mathf.Sin(f.Clip.normalizedTime*2*Mathf.PI) : 0;
-                yawBody+=support*(6-4*load);
-                roll+=support*(1+3*load+2*Effort);
-                pitch-=Effort*(4+3*quiet);
+                // Some run tall and economical, others drive forward and
+                // swing harder. Don't change foot timing to obtain the effect.
+                yawBody+=support*(6-4*load+person.Drive*(1+2*running));
+                roll+=support*(1+3*load+2*Effort)+person.Bias*(2.8f-1.45f*speed);
+                pitch-=Effort*(4+3*quiet)+person.Drive*(2.35f+running*3.5f);
                 // Leave a little suspension in the shoulders even at full
                 // reach. The arm pair and prop bank together over each foot.
                 AimRoll=Detail*(1-f.Flat)*(support*(1.35f+.95f*load)+turn*1.4f);
@@ -446,7 +558,7 @@ namespace Siltline
                     Support=Envelope(f.Flat,.61f,1)*(busy ? 1-f.Clip.weight : 1);
                 var torso=new Vector3(pitch,yawBody,roll);
                 var look=new Vector3(gaze*style.Lift-pitch*.55f-Effort*10-Aid*8-Tow*15,
-                    side*gaze*style.Sweep,-roll*.5f);
+                    side*gaze*style.Sweep+person.Bias*quiet*free*5,-roll*.5f);
                 float follow=f.Placed ? 1-Mathf.Exp(-dt*(12-load*6)) : 1;
                 Torso=Vector3.Lerp(Torso,torso,follow);
                 Look=Vector3.Lerp(Look,look,f.Placed ? 1-Mathf.Exp(-dt*14) : 1);

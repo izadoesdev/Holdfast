@@ -479,7 +479,7 @@ namespace Siltline
             {
                 Duty.Carrying => "Carrying", Duty.Assisting => "Helping", Duty.SeekingShelter => "To cover",
                 Duty.Working => "Working", Duty.Holding => "At post", Duty.Resting => "Resting",
-                Duty.Moving => "Moving", Duty.Recovering => "Recovering",
+                Duty.Moving => p.Running ? "Running" : "Moving", Duty.Recovering => "Recovering",
                 Duty.Returning => "Returning",
                 _ => p.Condition==Condition.Injured ? "Hurt" : p.Sheltered ? "In cover" : "Ready"
             };
@@ -498,9 +498,10 @@ namespace Siltline
             PanelPlate(r,ink);
             if (squadControls)
             {
-                float half=(r.width-22)*.5f;
+                float half=(r.width-210)*.5f;
                 Button(new Rect(r.x+8,r.yMax-34,half,27),"Regroup   C",Action.Regroup);
                 Button(new Rect(r.x+14+half,r.yMax-34,half,27),"Find farthest   J",Action.LocateStray);
+                Text("Shift-right-click ground to run",r.xMax-12,r.yMax-21,14,ice,align:Align.Right,max:178);
                 r.height-=34;
             }
             if (play.Selection.Count>1) { Several(r); return; }
@@ -629,7 +630,14 @@ namespace Siltline
             ref readonly var p = ref g.People[index];
             var frame = new Rect(r.x+8,r.y+8,100,100);
             Paint(frame,slate);
-            Portrait(Bust(g.Role),frame.x,frame.y,100);
+            // Art/bake.py packs the heads in people.LIVERY order. Use the
+            // reported identity, just like the name and rank on this card.
+            int row=g.Role switch
+            {
+                Role.AntiArmor=>5, Role.AirGuard=>6, Role.Sniper=>7, Role.Specialist=>8, _=>(int)g.Role
+            };
+            int slot=row*12+FieldView.Individual.Head(p.Key);
+            Paint(frame,Color.white,new Rect(4+slot%16*128,3204+slot/16*128,120,120));
             Block(frame.x,frame.yMax-3,frame.width,3,StatusTint(p));
             Hitbox(frame,Action.Frame,"Back to the unit   F");
             float left = r.x+120;

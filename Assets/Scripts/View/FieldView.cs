@@ -221,6 +221,7 @@ namespace Siltline
             public Reaction Hit;
             public FallDynamics Fall;
             public Carriage MotionDetail;
+            public Individual Person;
             public Footwork Feet;
             public bool Shouldered;
             public float Transfer;
@@ -369,8 +370,7 @@ namespace Siltline
                 f.Animation.cullingType = AnimationCullingType.AlwaysAnimate;
                 f.Animation.Stop();
                 f.Blend=new PoseBlend();
-                f.Stature=.963f + .009f*(key%9);
-                body.localScale = Vector3.one*f.Stature;
+                Outfit(f,key);
             }
             else f.Vehicle = new VehicleRig(body,model);
             return f;
@@ -387,7 +387,8 @@ namespace Siltline
                 string model=g.Role.ToString();
                 for (int i=0; i<figures.Length; ++i)
                 {
-                    Figure f = figures[i] = Create(model,g.Party < 0 ? 1 : 0,g.Id*13+i);
+                    int key=g.Stats.Human && g.People!=null ? g.People[i].Key : g.Id*13+i;
+                    Figure f = figures[i] = Create(model,g.Party < 0 ? 1 : 0,key);
                     f.Body.name = $"{g.Call} {i+1}";
                     Show(f,false);
                 }
@@ -648,7 +649,9 @@ namespace Siltline
                         continue;
                     }
                     var pose = game.FriendlyMotion(g,i,fraction);
-                    if (pose.Recovered) { Show(f,false); continue; }
+                    // A vacancy stays empty until the recruit's first report.
+                    if (pose.Recovered || g.People[i].Recovered) { Show(f,false); continue; }
+                    if (g.Stats.Human && f.Person.Key!=g.People[i].Key) Outfit(f,g.People[i].Key);
                     Count(pose);
                     Vector3 coordinate=Sample(f,pose.Position);
                     bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);
@@ -661,11 +664,12 @@ namespace Siltline
                         {
                             // Keep the individual motion in a single instanced draw.
                             // No animation graphs, skinning or hidden transform updates.
-                            float stride=pose.Speed>.22f ? Mathf.Sin(phase*13+f.Phase*11) : 0;
+                            float stride=pose.Speed>.22f ? Mathf.Sin(phase*13/f.Stature+f.Phase*11) : 0;
                             float stature=pose.Health==Condition.Unable || pose.Dead || pose.Stance==Stance.Prone ? .17f :
-                                pose.Stance==Stance.Crouch || pose.Pose==Duty.Resting || pose.Pose==Duty.Working ? .72f : 1+.044f*stride;
+                                pose.Stance==Stance.Crouch || pose.Pose==Duty.Resting || pose.Pose==Duty.Working ? .72f :
+                                1+(.024f+.032f*Mathf.Clamp01(pose.Speed/5))*stride;
                             distantPoses[distantCount++]=Matrix4x4.TRS(coordinate,
-                                Quaternion.LookRotation(-pose.Facing.World(0)),new Vector3(1.13f,stature,1.13f));
+                                Quaternion.LookRotation(-pose.Facing.World(0)),new Vector3(f.Person.Width,stature,1.13f)*f.Stature);
                         }
                         f.Placed=false;
                         continue;
@@ -802,7 +806,7 @@ namespace Siltline
                     f.Shouldered=shoulder;
                     foreach (var part in f.Renderers) part.forceRenderingOff=f.Shouldered;
                 }
-                var style=BearingStyle.For(role);
+                var style=BearingStyle.For(role,f.Person);
                 React(f,pose,fallen,phase,dt);
                 if (fallen)
                 {
@@ -1939,7 +1943,7 @@ namespace Siltline
             f.Striding=f.Speed>(f.Striding ? .14f : .29f);
             moving=f.Striding;
             string take;
-            float pace = 1.01f+f.Phase*.17f-style.Load*.23f;
+            float pace = 1.01f+f.Phase*.17f-style.Load*.23f+f.Person.Drive*.092f;
             if (duty == Duty.Carrying) take = pose.Dragging ? "Drag" : "Carry";
             else if (pose.Diving) { take="Dive"; pace=1.25f; }
             else if (pose.Throwing) { take="Throw"; pace=1.1f; }
@@ -1949,7 +1953,8 @@ namespace Siltline
                 if (pose.Stance==Stance.Prone) take="Crawl";
                 else if (health == Condition.Injured && !pose.Indoors && pose.Stance!=Stance.Crouch) take="Limp";
                 else if (pose.Indoors) take="CrouchWalk";
-                else if (duty == Duty.SeekingShelter) take="Scramble";
+                else if (duty == Duty.SeekingShelter ||
+                    pose.Stance==Stance.Crouch && f.Speed>(f.ClipName=="Scramble" ? 1.95f : 2.25f)) take="Scramble";
                 else if (pose.Stance==Stance.Crouch || duty==Duty.Assisting) take="CrouchWalk";
                 else if (f.Speed > (f.ClipName == "Sprint" ? 3.9f : 4.3f)) take="Sprint";
                 else if (f.Speed > (f.ClipName == "Run" ? 1.69f : 1.94f)) take="Run";
@@ -1966,7 +1971,8 @@ namespace Siltline
                 take="Crouch";
                 if (resting || health==Condition.Exhausted) pace=.62f+f.Phase*.14f;
             }
-            else if (signal || (health==Condition.Fit && !pose.Alert && Mathf.Repeat(phase+39*f.Phase,22)<1.29f))
+            else if (signal || (health==Condition.Fit && !pose.Alert &&
+                Mathf.Repeat(phase+39*f.Phase,22-5*f.Person.Curiosity)<1.29f))
                 take = "Signal";
             else take = "Stand";
 
@@ -2001,8 +2007,9 @@ namespace Siltline
                     take=="Dive" ? .86f*f.Flat : once || take=="Signal" ? 0 :
                     !f.Placed || !moving ? f.Phase :
                     GaitSpeed(previous)>0 ? Mathf.Repeat(f.Clip.normalizedTime,1) :
-                    // Leave the front boot loaded as the rear heel lifts.
-                    .22f*StanceTime(take,false)+.046f*f.Phase;
+                    // Individuals push off with a preferred foot; changes
+                    // between gaits retain the existing support phase above.
+                    f.Person.PushOff(take,f.Phase);
                 float duration=Transition(previous,take,leavingWindow);
                 if (f.Hit.Contact>0 && !GroundPose(take) && !once)
                     duration=Mathf.Max(duration,.76f*f.Hit.Contact);

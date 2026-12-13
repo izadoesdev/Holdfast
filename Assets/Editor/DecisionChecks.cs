@@ -77,12 +77,16 @@ namespace Siltline.Editor
                 !fresh.Orders.Exists(d=>d.Group>=2 && d.Reason=="Form up"),
                 "Small late roster stalled or reused unavailable groups");
             MixedRoster(vale,field);
+            ResponseCooldown(vale,field);
+            ObjectiveArrival(vale,field,false);
+            ObjectiveArrival(vale,field,true);
             ObjectiveCosts(vale,field);
             LocalObjectives(vale,field);
             ServiceRounds(vale,field);
             ServiceBudget(vale,field);
             Coverage(vale,field);
             Delivery();
+            AmbulanceArrival();
             Specialists(vale,field);
             PlayerLift();
             ResidentLift(false);
@@ -90,6 +94,59 @@ namespace Siltline.Editor
             NormalProgression(vale);
             InterruptedExpansion(vale);
             Debug.Log("Commander decision checks passed");
+        }
+
+        static void ObjectiveArrival(Vale vale,Battlefield field,bool losses)
+        {
+            var home=vale.home;
+            var goal=home+Vector2.right*100;
+            var desk=new CommandPost();
+            var ai=new Commander(new Force(-1,home,"Test",0),vale.relays);
+            for (int i=0;i<5;i++) Register(desk,field,Role.Line,home,1);
+            desk.BaseReport(0,goal,true,1);
+            void Review(int tick)
+            {
+                foreach (var g in desk.Units) g.ReportedAt=tick;
+                ai.Think(desk,tick,false);
+            }
+            Review(1);
+            var pair=ai.Orders.FindAll(d=>d.Reason=="Form up");
+            Require(pair.Count==2,"No objective pair");
+            foreach (var d in pair) desk.Units[d.Group].Position=d.Point;
+            Review(301);
+            Require(ai.Orders.Exists(d=>d.Reason=="Attack"),"Pair never left the staging point");
+            foreach (var d in pair) desk.Units[d.Group].Position=goal-Vector2.right*8;
+            Review(601);
+            Review(2101);
+            Require(!ai.Orders.Exists(d=>d.Reason=="Fall back"),"Arrival counted as a travel stall");
+            if (losses) desk.Units[pair[0].Group].Present=0;
+            Review(losses?2201:3001);
+            Require(ai.Orders.Exists(d=>d.Reason=="Fall back"),
+                losses?"Losses ignored at the objective":"Stalemate had no time limit");
+        }
+
+        static void ResponseCooldown(Vale vale,Battlefield field)
+        {
+            var home=vale.home;
+            var own=new Force(-1,home,"Test",0);
+            var reports=new CommandPost();
+            var ai=new Commander(own,vale.relays);
+            void Add(int id,int tick)
+            {
+                var group=new Section(id,-1,Role.Line,"Test "+id,home,-1,field,id*100);
+                reports.Register(group);
+                reports.Receive(new RollCall(group,tick),tick);
+            }
+            Add(0,1);
+            ai.Think(reports,1,false);
+            Require(ai.Orders.Exists(d=>d.Group==0),"Missing initial post order");
+            Add(1,21);
+            var at=home+Vector2.up*25;
+            reports.Receive(new Sighting(42,21,"Test",at,Vector2.left,Role.Line),21);
+            ai.Think(reports,21,false);
+            Require(ai.Orders.Exists(d=>d.Group==1 && d.Reason=="Defend the base" && d.Point==at),
+                "A suppressed order consumed the only response slot");
+            Require(!ai.Orders.Exists(d=>d.Group==0),"Response bypassed cooldown");
         }
 
         static void InterruptedExpansion(Vale vale)
@@ -327,6 +384,38 @@ namespace Siltline.Editor
             var record=game.ResidentDesk.Units[truck.Id];
             Require(record.Issued==1 && truck.Reserve<truck.Capacity && crew.Reserve>0,
                 $"No single-order delivery: {record.Issued} orders, {truck.Reserve} aboard, {crew.Reserve} delivered");
+        }
+
+        static void AmbulanceArrival()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var game=new Skirmish(flat);
+            var at=new Vector2(210,60);
+            // A straggler fell away from the squad's destination. Otherwise
+            // Alongside's formation spacing masks the occupied pickup point.
+            var crew=game.StageCheck(-1,Role.Engineer,at+Vector2.up*25);
+            var ambulance=game.StageCheck(-1,Role.Ambulance,at+Vector2.right*40);
+            var patient=crew.People[0];
+            patient.Health=Condition.Unable;
+            patient.Position=patient.Previous=at;
+            for (int i=1;i<crew.People.Length;i++)
+                crew.People[i].Position=crew.People[i].Previous=at+Vector2.up*(22+i*2);
+            for (int i=0;i<crew.People.Length;i++)
+                crew.LocalReports[i]=new PersonReport(crew.People[i],1);
+            crew.NextReport=ambulance.NextReport=2;
+            game.ResidentDesk.Receive(new RollCall(crew,1),1);
+            game.ResidentDesk.Receive(new RollCall(ambulance,1),1);
+            var driver=ambulance.Leader;
+            for (int tick=0;tick<390 && patient.Aid==0;tick++) game.Tick();
+            float gap=Vector2.Distance(driver.Position,patient.Position);
+            Require(patient.Aid>0 && patient.Helper==null && !driver.Walking && !driver.Stalled && gap>=6 && gap<=12,
+                $"Field care failed: aid {patient.Aid}, gap {gap}, walking {driver.Walking}, stalled {driver.Stalled}");
+            float aid=patient.Aid;
+            for (int i=0;i<40;i++) game.Tick();
+            Require(patient.Aid>aid && !driver.Walking && game.ResidentDesk.Units[ambulance.Id].Issued==1,
+                "Ambulance left the patient or received duplicate dispatches");
         }
 
         static Section Register(CommandPost desk,Battlefield field,Role role,Vector2 at,int tick,
