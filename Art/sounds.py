@@ -6,7 +6,7 @@ tree lines and buildings, then a rolling decay that loses its top as it fades.
 Near takes keep the blast; far takes are mostly echo, the way gunfire sounds
 from across the river. Every take is seeded, so a rebuild writes the same files.
 
-Engines, tracks, tyres, rotors and fire are loops the runtime plays for as long
+Engines, tracks, tyres and fire are loops the runtime plays for as long
 as the thing runs, pitched with its speed. Each is built around the circle, its
 noise filtered as a loop and its knocks wrapping past the end, so the last
 sample runs into the first and a loop never clicks or bumps where it repeats.
@@ -116,30 +116,20 @@ def rumble(rng, n, swell=.22, decay=1.1):
     return filtered(filtered(rng.standard_normal(n), "lowpass", 150, 4)*shape*roll, "highpass", 28)
 
 
-def gunshot(seed, far, body_tau, top, wash_tau, low, tail, tail_db, echo_db, drive, thump=0, roll=0):
-    """`thump`: the weight of a heavy gun's pressure pulse on the near take;
-    `roll`: the level of its far rumble, which also lengthens the far take."""
+def gunshot(seed, far, body_tau, top, wash_tau, low, tail, tail_db, echo_db, drive):
     rng = np.random.default_rng(seed)
     jitter = lambda v: v*rng.uniform(.88, 1.12)
     dry = blast(rng, int(.45*RATE), jitter(body_tau), jitter(top), jitter(wash_tau), low*(.45 if far else 1))
     if far:
         # Over a few hundred metres the air takes the top off gently and the
         # ground the low end: what is left is a crack and its echoes.
-        dry = filtered(filtered(dry, "lowpass", 3500, 1), "highpass", 400)
-        tail_db, echo_db, drive = tail_db+10, echo_db+5, 1.2
-    if thump and not far:
-        dry = dry+thump*np.max(np.abs(dry))*pressure(len(dry))
-    length = tail*1.35 if far and roll else tail
-    dry, wet = place(rng, dry, length, tail*1.05, tail*.62, tail*.34, tail_db, echo_db, .09, min(.9, tail*.6))
-    if far and roll:
-        far_off = rumble(np.random.default_rng(seed+77), len(wet))
-        wet = wet+roll*np.max(np.abs(dry))*far_off/np.max(np.abs(far_off))
-    # A loud report saturates the ear and any microphone: round the peaks off.
+        dry = filtered(filtered(dry, "lowpass", 2600), "highpass", 220)
+        tail_db, echo_db, drive = tail_db+7, echo_db+5, 1.4
+    dry, wet = place(rng, dry, tail, tail*1.05, tail*.62, tail*.34, tail_db-7, echo_db, .06, tail*.5)
     mix = np.tanh(drive*(dry+wet)/np.max(np.abs(dry+wet)))
-    if thump or roll:
-        # Keep the weight a heavy gun carries below the usual cut.
-        return finish(filtered(mix, "highpass", 32 if far else 26))
-    return finish(filtered(mix, "highpass", 400 if far else 45))
+    if far:
+        mix = filtered(mix, "lowpass", 3000)
+    return finish(filtered(mix, "highpass", 120 if far else 65))
 
 
 def grenade(seed, far):
@@ -171,57 +161,140 @@ def grenade(seed, far):
     return finish(filtered(mix, "highpass", 24), .95)
 
 
-def snap(seed):
-    """A round passing a metre away: the crack of its shock wave and a short
-    ring from the valley. No ground slap: a fixed echo that close rings like a spring."""
-    rng = np.random.default_rng(seed)
-    n = int(.55*RATE)
-    x = np.zeros(n)
-    width = int(rng.uniform(.0003, .00045)*RATE)
-    x[:width] = np.linspace(1, -1, width)
-    x += .5*filtered(rng.standard_normal(n), "highpass", 3000)*fade(n, .002)
-    # The crack is a few samples long: its short ring is set well below that peak.
-    dry, wet = place(rng, x, .55, .8, .5, .2, -40, -30, .06, .3, (.03, .08))
-    return finish(filtered(dry+wet, "highpass", 350), .8)
+def band(rng, n, lo, hi):
+    x = filtered(rng.standard_normal(n), "bandpass", (lo, hi))
+    return x/np.std(x)
 
 
-def thud(seed):
-    """A round into soil: a dull knock and a few grains of dirt."""
-    rng = np.random.default_rng(seed)
-    n = int(.3*RATE)
-    t = times(n)
-    x = 2*filtered(rng.standard_normal(n), "lowpass", rng.uniform(700, 1100))*fade(n, .011)
-    x += .4*filtered(rng.standard_normal(n), "bandpass", (2000, 6000))*fade(n, .002)
-    for _ in range(12):
-        at = int(rng.uniform(.02, .2)*RATE)
-        x[at:at+40] += filtered(rng.standard_normal(40), "highpass", 2500)*rng.uniform(.03, .1)
-    return finish(x*np.clip(t/.0004, 0, 1), .7)
-
-
-def launch(seed, far):
-    """An anti-tank or anti-air rocket leaving its tube: the thump of the
-    launch, then the motor's hissing roar falling in pitch as it flies off."""
-    rng = np.random.default_rng(seed)
-    n = int(1.1*RATE)
-    t = times(n)
-    pop = filtered(rng.standard_normal(n), "highpass", 1200)*fade(n, .002)
-    thump = 1.2*pressure(n, rng.uniform(58, 70), .012)+.9*filtered(rng.standard_normal(n), "lowpass", 300, 4)*fade(n, .03)
-    # The motor: a rough band of noise with a roaring core, whose pitch falls
-    # as the rocket goes away.
-    rate = 1.18-.34*np.clip(t/.85, 0, 1)
+def bend(rng, rate, centre, width):
+    """Move a noisy resonance without turning it into a pitched sine sweep."""
+    n = len(rate)
     raw = rng.standard_normal(2*n)
-    band = filtered(raw, "bandpass", (700, 4200), 2)
-    core = ring(raw, 1500, 160)
-    source = .6*band/np.std(band)+core/np.std(core)
-    motor = np.interp(np.cumsum(rate), np.arange(2*n), source)
-    sputter = np.clip(1+.35*wander(rng, n, 40), .3, 1.8)
-    burn = np.clip((t-.015)/.02, 0, 1)*np.exp(-np.clip(t-.18, 0, None)/.3)
-    dry = (pop+thump+.55*motor*sputter*burn)*np.clip(t/.0003, 0, 1)
+    core = ring(raw, centre, width)
+    return np.interp(np.cumsum(rate), np.arange(2*n), core/np.std(core))
+
+
+def scatter(rng, x, count, span, lo, hi, gain):
+    """A few hard pieces bounce late, smaller grains come down in a cluster."""
+    for _ in range(count):
+        delay = .018+span*rng.random()**1.6
+        size = int(min(len(x)-int(delay*RATE), RATE*rng.uniform(.005, .026)))
+        at = int(delay*RATE)
+        tick = band(rng, size, lo*rng.uniform(.5, 1), hi)*fade(size, size/RATE/5)
+        x[at:at+size] += gain*rng.uniform(.2, 1)*tick*np.exp(-delay/span)
+
+
+def plate(rng, n, scale):
+    """A cluster of damped, inharmonic modes rather than a bell note."""
+    x = np.zeros(n)
+    for freq in (370, 609, 915, 1490, 2070, 3200):
+        pitch = freq*scale*rng.uniform(.91, 1.09)
+        x += np.sin(2*np.pi*pitch*times(n))*fade(n, rng.uniform(.025, .075)/scale)
+    return x+.6*band(rng, n, 700, 5400)*fade(n, .024)
+
+
+def heavy(seed, far, name):
+    """Separate the stationary event and its reflections from the moving pass.
+    The far microphone catches a dark first arrival, then a much wider roll."""
+    rng = np.random.default_rng(seed)
+    n = int(1.2*RATE)
+    t = times(n)
+    scale = rng.uniform(.92, 1.08)
+    punch = pressure(n, 58*scale, .031)
+    edge = band(rng, n, 950, 8200)*fade(n, .004)
+    bark = band(rng, n, 170, 1900)*fade(n, .036)
+    weight = band(rng, n, 45, 225)*np.clip(t/.008, 0, 1)
+    if name == "Cannon":
+        # Hard initial rip, a broad second shove, two muted chassis knocks.
+        x = 1.1*edge+.9*bark+1.55*punch+.85*weight*fade(n, .105)
+        x += .45*band(rng, n, 210, 680)*np.clip(t/.021, 0, 1)*fade(n, .092)
+        for delay in (.116, .177):
+            at = int(delay*scale*RATE)
+            x[at:] += .11*plate(rng, n-at, .64)*fade(n-at, .028)
+        length = 2.8
+    elif name == "Autocannon":
+        x = 1.25*edge+bark+.72*punch+.6*weight*fade(n, .051)+.12*plate(rng, n, 1.15)
+        length = 1.45
+    elif name == "Launcher":
+        # Hollow pop opens into a torn, fluttering exhaust wash.
+        x = .75*edge+.65*bark+1.4*pressure(n, 94*scale, .019)
+        wash = .48*band(rng, n, 330, 4600)+.54*bend(rng, .76+.6*fade(n, .12), 690*scale, 210)
+        flutter = np.clip(1+.28*wander(rng, n, 55), .35, 1.65)
+        x += (wash*flutter+.4*weight)*np.clip((t-.012)/.028, 0, 1)*fade(n, .143)
+        length = 1.75
+    else:
+        # The landing has a shorter crack than the report. Keep the debris
+        # out of the reverb input's first peak.
+        x = edge+.7*bark+1.05*punch+.94*weight*fade(n, .142)
+        if name == "Crush":
+            x += .5*plate(rng, n, .69)
+            scatter(rng, x, 38, .62, 1500, 7100, .22)
+        else:
+            x += .18*band(rng, n, 360, 2200)*fade(n, .16)
+            scatter(rng, x, 87, .92, 540, 4200, .16)
+        length = 2.25
+    x *= np.clip(t/.00035, 0, 1)
     if far:
-        dry = filtered(filtered(dry, "lowpass", 2400, 1), "highpass", 120)
-    dry, wet = place(rng, dry, 1.1, 1.3, .8, .35, -12 if far else -19, -10 if far else -15, .1, .7)
-    mix = np.tanh(2*(dry+wet)/np.max(np.abs(dry+wet)))
-    return finish(filtered(mix, "highpass", 40))
+        x = filtered(x, "lowpass", 1600 if name != "Launcher" else 2350)
+        length *= 1.18
+    dry, wet = place(rng, x, length, length, length*.55, .45, -24 if far else -32,
+                     -13 if far else -17, .078, .56)
+    if far:
+        wet += 1.6*np.max(np.abs(x))*rumble(rng, len(wet), .18, length*.24)
+    mix = np.tanh((1.65 if far else 2.1)*(dry+wet)/np.max(np.abs(dry+wet)))
+    mix = filtered(mix, "lowpass", 1950 if far else 12200)
+    return finish(filtered(mix, "highpass", 56 if far else 31))
+
+
+def passing(seed, name):
+    """Approach, close crossing and a descending air wake. Keep the change
+    of pitch in the clip so it survives a fast camera or a slow frame."""
+    rng = np.random.default_rng(seed)
+    n = int(.59*RATE)
+    t = times(n)
+    centre, width, cross, decay = {
+        "Snap": (2350, 165, .023, .037),
+        "Rush": (720, 92, .038, .081),
+        "Trail": (1390, 240, .045, .115),
+    }[name]
+    u = t-cross
+    rate = 1-.43*np.tanh(u/(cross*.73))+.035*wander(rng, n, 62)
+    wake = bend(rng, rate, centre*rng.uniform(.84, 1.16), width)
+    wake += .7*band(rng, n, centre*.36, centre*2.6)
+    if name == "Rush":
+        wake += 1.25*band(rng, n, 85, 425)
+    if name == "Trail":
+        wake += bend(rng, rate, 365, 135)*np.clip(1+.4*wander(rng, n, 41), .2, 2)
+    x = wake*np.clip(t/cross, 0, 1)**1.55*np.exp(-np.maximum(0, u)/decay)
+    if name != "Trail":
+        at = int(cross*RATE)
+        x[at:] += (3 if name == "Snap" else 2)*band(rng, n-at, 850, 8500)*fade(n-at, .0028)
+    dry, wet = place(rng, x, .59, .71, .49, .28, -36, -21, .047, .19, (.09, .16))
+    return finish(np.tanh(2*(dry+wet)/np.max(np.abs(x))), .84)
+
+
+def impact(seed, name):
+    rng = np.random.default_rng(seed)
+    n = int(.62*RATE)
+    t = times(n)
+    if name == "Ricochet":
+        # A brief tearing chirr, skipping and losing its edge on the way out.
+        rate = .42+1.15*fade(n, .09)+.07*wander(rng, n, 48)
+        shiver = 1+.46*np.sin(2*np.pi*np.cumsum(rate)*26/RATE)
+        x = bend(rng, rate, rng.uniform(1850, 2900), 38)*shiver
+        x += .45*bend(rng, rate, 4200, 130)
+        x *= np.clip(t/.016, 0, 1)*fade(n, .094)
+    elif name == "Plate":
+        x = .6*plate(rng, n, rng.uniform(.95, 1.3))+1.5*band(rng, n, 740, 7200)*fade(n, .006)
+        scatter(rng, x, 9, .28, 2400, 7500, .23)
+    elif name == "Chip":
+        x = band(rng, n, 370, 2100)*fade(n, .014)+.85*band(rng, n, 1800, 7100)*fade(n, .004)
+        scatter(rng, x, 27, .38, 1000, 6150, .31)
+    else:
+        x = band(rng, n, 115, 790)*fade(n, .022)+.52*band(rng, n, 1250, 3900)*fade(n, .007)
+        scatter(rng, x, 17, .19, 500, 3300, .17)
+    dry, wet = place(rng, x*np.clip(t/.00028, 0, 1), .62, .66, .52, .24, -37, -19, .04, .24, (.08, .15))
+    return finish(filtered(np.tanh(1.7*(dry+wet)/np.max(np.abs(x))), "highpass", 82), .81)
 
 
 def collapse(seed):
@@ -282,18 +355,11 @@ def radio(seed):
 # Weapon voices: how fast the roar dies (s) and how bright it is (Hz), the
 # wash of near reflections (s), the weight of the blast, the take length (s),
 # how far below the peak the valley's tail and its echoes sit (dB), how hard
-# the report saturates, and for heavy guns the pressure pulse felt near them and
-# the rumble heard far off.
+# the report saturates.
 WEAPONS = {
     "Rifle": dict(body_tau=.035, top=9000, wash_tau=.12, low=.8, tail=1.6, tail_db=-22, echo_db=-14, drive=3),
     "Marksman": dict(body_tau=.045, top=8000, wash_tau=.16, low=1.1, tail=2.0, tail_db=-20, echo_db=-12, drive=3.5),
     "Machinegun": dict(body_tau=.03, top=8500, wash_tau=.1, low=.9, tail=1.2, tail_db=-24, echo_db=-16, drive=3),
-    "Cannon": dict(body_tau=.06, top=6000, wash_tau=.2, low=1.8, tail=2.4, tail_db=-18, echo_db=-12, drive=2.5,
-                   thump=.9, roll=.7),
-    # A 25-30 mm gun: sharper, shorter and lighter than the tank's, still far
-    # heavier than a machine gun.
-    "Autocannon": dict(body_tau=.038, top=7200, wash_tau=.14, low=1.35, tail=1.8, tail_db=-20, echo_db=-13, drive=2.8,
-                       thump=.4, roll=.35),
 }
 
 
@@ -303,14 +369,12 @@ TAKES = {
     "Rifle": [6, 21, 1], "RifleFar": [521, 506, 513],
     "Marksman": [1023, 1000, 1006], "MarksmanFar": [1513, 1506, 1516],
     "Machinegun": [2013, 2015, 2011], "MachinegunFar": [2500, 2507, 2510],
-    "Cannon": [3013, 3000, 3006], "CannonFar": [3521, 3511, 3505],
-    # The autocannon's and launcher's: the most noise-like three of 12 each.
-    "Autocannon": [4002, 4001, 4004], "AutocannonFar": [4510, 4502, 4501],
 }
-LAUNCHES = {"Launcher": [5004, 5010, 5005], "LauncherFar": [5504, 5510, 5508]}
 
 
 def write(name, x):
+    if not np.isfinite(x).all() or not .1 < np.max(np.abs(x)) < 1:
+        raise ValueError(f"Invalid level: {name}")
     wavfile.write(OUT/f"{name}.wav", RATE, (np.clip(x, -1, 1)*32767).astype(np.int16))
 
 
@@ -397,7 +461,23 @@ def diesel(seed, seconds, firing, bright, decay, chug, clatter, rumble_cut, whin
     return level(circular(x, "lowpass", 4200))
 
 
-def tracks(seed, seconds=2.0, links=22):
+def tracked(seed):
+    """Low, uneven paired pulses under the rougher engine and transmission.
+    Cyclic pitch drift avoids a stationary buzz when the vehicle is stopped."""
+    rng = np.random.default_rng(seed)
+    dry = diesel(seed, 4, 94, 860, .005, .62, 16, 155, .026)
+    n = len(dry)
+    growl = np.zeros(n)
+    for k in range(188):
+        at = int((k/47+rng.normal(0, .00047))*RATE)
+        pulse = pressure(int(.085*RATE), rng.uniform(71, 90), .013)
+        strike(growl, at, pulse*(.8 if k % 2 else 1.2))
+    throb = .48*tone(n, 47, 3, .013)+.32*tone(n, 94, 3, .013)+.2*tone(n, 141, 3, .013)
+    power = growl/np.std(growl)+throb
+    return level(dry/np.std(dry)+.77*power*(1+.13*drift(rng, n, 2)))
+
+
+def tracks(seed, seconds=4.0, links=19):
     """Track links slapping the sprocket and road wheels: a clank per link at a
     not-quite-even rate, a heavier knock as the sprocket takes every fourth, the
     rolling rumble, and every so often a dry metal squeal."""
@@ -416,10 +496,12 @@ def tracks(seed, seconds=2.0, links=22):
         if k % 4 == 0:
             clank += 2*knock(rng, size, 40, 260, .012)
         strike(loop, at, rng.uniform(.55, 1)*clank)
+        # A lower, loose second rattle, never perfectly in step.
+        strike(loop, at+int(rng.uniform(.009, .024)*RATE), .55*plate(rng, size, .51)*fade(size, .013))
     rumble = circular(rng.standard_normal(n), "lowpass", 120, 4)
     shriek = np.clip(drift(rng, n, 1.5)-1.1, 0, None)**1.5
     squeal = (ring(rng.standard_normal(n), 1700, 25)+.7*ring(rng.standard_normal(n), 2600, 35))*shriek
-    x = loop/np.std(loop)+.5*rumble/np.std(rumble)+.6*squeal/np.std(squeal)
+    x = loop/np.std(loop)+.8*rumble/np.std(rumble)+.24*squeal/np.std(squeal)
     return level(x)
 
 
@@ -437,39 +519,6 @@ def tyres(seed, seconds=2.0):
         crunch_at = int(rng.uniform(0, n))
         strike(crunch, crunch_at, rng.lognormal(0, .5)*knock(rng, size, 1500, 6000, size/RATE/4))
     x = rumble/np.std(rumble)+.45*tread/np.std(tread)+.5*crunch/np.std(crunch)
-    return level(x)
-
-
-def rotor(seed, seconds=2.0, blades=12):
-    """A tiltrotor overhead: the low beat of the blades slapping the air, the
-    turbines' whine and the rush of their exhaust."""
-    rng = np.random.default_rng(seed)
-    n = int(seconds*RATE)
-    beats = np.zeros(n)
-    count = int(round(blades*seconds))
-    for k in range(count):
-        size = int(.15*RATE)
-        wop = knock(rng, size, 60, 500, .028)+.35*knock(rng, size, 400, 1500, .008)
-        strike(beats, int(k/blades*RATE), (1+.18*np.cos(2*np.pi*k/3))*wop)
-    turbine = tone(n, round(3300*seconds)/seconds, 2, .002)+.3*tone(n, round(6600*seconds)/seconds, 2, .002)
-    rush = circular(rng.standard_normal(n), "bandpass", (800, 9000))
-    low = circular(rng.standard_normal(n), "lowpass", 90, 4)
-    x = beats/np.std(beats)+.12*turbine+.35*rush/np.std(rush)+.3*low/np.std(low)
-    return level(x)
-
-
-def drone(seed, seconds=2.0):
-    """A small quadrotor: four motors a few hertz apart, their props' harmonics
-    beating against each other, and the air they push."""
-    rng = np.random.default_rng(seed)
-    n = int(seconds*RATE)
-    t = times(n)
-    x = np.zeros(n)
-    for motor in (184, 188.5, 192, 196.5):
-        for k in range(1, 9):
-            x += tone(n, motor*k, 1, .003)/k**1.2*rng.uniform(.7, 1)
-    air = circular(rng.standard_normal(n), "bandpass", (400, 7000))*(1+.15*np.cos(2*np.pi*4.5*t))
-    x = x/np.std(x)+.4*air/np.std(air)
     return level(x)
 
 
@@ -522,14 +571,11 @@ def fire(seed, seconds=4.0):
 
 
 LOOPS = {
-    # A heavy tracked diesel (tank, IFV, excavator) at cruise: about 110 firings a second.
-    "EngineTrack": lambda: diesel(6000, 3.0, 110, 900, .004, .5, 18, 160, .04),
+    "EngineTrack": lambda: tracked(6000),
     # A wheeled truck or armoured car: lighter and rattlier, about 70 firings a second.
     "EngineTruck": lambda: diesel(6100, 3.0, 70, 1500, .003, .35, 55, 220, .05),
     "Tracks": lambda: tracks(6200),
     "Tyres": lambda: tyres(6300),
-    "Rotor": lambda: rotor(6400),
-    "Drone": lambda: drone(6500),
     "Turret": lambda: turret(6600),
     "Hydraulic": lambda: hydraulic(6700),
     "Fire": lambda: fire(6800),
@@ -538,21 +584,23 @@ LOOPS = {
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for old in OUT.glob("*.wav"):
-        old.unlink()
     for name, voice in WEAPONS.items():
         for take in range(3):
             write(f"{name}{take}", gunshot(TAKES[name][take], False, **voice))
             write(f"{name}Far{take}", gunshot(TAKES[name+"Far"][take], True, **voice))
     for take in range(3):
-        write(f"Launcher{take}", launch(LAUNCHES["Launcher"][take], False))
-        write(f"LauncherFar{take}", launch(LAUNCHES["LauncherFar"][take], True))
+        for i, name in enumerate(("Cannon", "Autocannon", "Launcher", "Burst", "Crush")):
+            seed = 3000+500*i+take
+            write(f"{name}{take}", heavy(seed, False, name))
+            write(f"{name}Far{take}", heavy(seed+250, True, name))
+        for i, name in enumerate(("Snap", "Rush", "Trail")):
+            write(f"{name}{take}", passing(7000+i*100+take, name))
+        for i, name in enumerate(("Thud", "Chip", "Plate", "Ricochet")):
+            write(f"{name}{take}", impact(8000+i*100+take, name))
         write(f"Collapse{take}", collapse(9800+take))
         write(f"Radio{take}", radio(9900+take))
         write(f"Grenade{take}", grenade(9000+take, False))
         write(f"GrenadeFar{take}", grenade(9500+take, True))
-        write(f"Snap{take}", snap(7000+take))
-        write(f"Thud{take}", thud(8000+take))
     for name, make in LOOPS.items():
         write(name, make())
     print("Sounds:", ", ".join(sorted(p.stem for p in OUT.glob("*.wav"))))
