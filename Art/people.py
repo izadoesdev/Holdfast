@@ -1,162 +1,325 @@
-"""The five field uniforms and the instanced far-view silhouette. Local forward is -Z."""
-from math import sin, cos, pi
+"""Alder Reach infantry. Metres, Y up, -Z forward, before conversion to Blender."""
+from math import cos, pi, sin
+from random import Random
 
-from mesh import Model, rotation
+import numpy as np
+from PIL import Image, ImageDraw
+from mesh import Atlas, Model, MODELS, rotation
+from mathutils import Vector
+from paint import noise, rgb
 
-SIDES = (-1, 1)
+# Each row is a fabric or hardware finish, with the same UVs on both teams.
+PALETTE = {
+    "cloth": ("b69f79","525b3d"), "lid": ("c2ab83","616946"),
+    "canvas": ("97815d","3e4835"), "web": ("6f6047","2e3527"),
+    "tape": ("227fec","f64c21"), "pad": ("605641","353829"),
+    "sole": ("302c27","242521"), "leather": ("776046","484539"),
+    "patch": ("e8dfca","e8dfca"), "molle": ("948060","464c34"),
+    "pocket": ("a18a65","515840"), "flap": ("b09a77","5f6745"),
+    "buckle": ("393930","272d27"), "scarf": ("695842","373f31"),
+    "glove": ("534738","282b25"), "lining": ("493f31","24261f"),
+    "carbon": ("252729","252729"), "metal": ("414541","414541"),
+    "lens": ("192527","192527"), "light": ("a3b5aa","a3b5aa"),
+    "face": ("bb805a","ae7552"), "shade": ("82513c","7a4f39"),
+    "wood": ("936134","836035"), "edge": ("989077","757668"),
+    "leaf": ("7a7947","444e2d"), "dust": ("c4b18c","7a7c57"),
+    "bag": ("86724e","404835"), "zip": ("59503c","272b21"),
+    "grip": ("332f28","21201e"), "radio": ("414238","242824"),
+    "trim": ("baa479","767a55"), "glass": ("45595a","45595a")
+}
+UNIFORM = Atlas("Uniform", PALETTE)
+SIDES = (("L",-1), ("R",1))
+
+
+def paint_uniform():
+    """Layer irregular islands of dye, weave, sun-faded ridges and stitched webbing."""
+    n = 256
+    y,x = np.mgrid[:n,:n]
+    for team, suffix in enumerate(("", "_Rival")):
+        rng = np.random.default_rng(743)
+        sheet = Image.new("RGB",(8*n,4*n))
+        for i,(key,pair) in enumerate(PALETTE.items()):
+            base = rgb(pair[team])
+            pixels = np.broadcast_to(base,(n,n,3)).copy()
+            if key in ("cloth","lid","bag"):
+                colors = (("868254","876748","c1b58b","514733","e1cca0"),
+                          ("374532","605139","74794f","262b23","92906a"))[team]
+                for k,tint in enumerate(colors):
+                    cells = (9,13,16,22,34)[k]
+                    dye = noise(rng,n,n,cells,2*cells) + .39*noise(rng,n,n,48,52)
+                    mask = np.clip((dye-(.08,.21,.26,.63,.68)[k])*14,0,1)
+                    pixels += mask[:,:,None]*(rgb(tint)-pixels)*(.33 if key=="bag" else .89)
+            value = rng.normal(0,3.5,(n,n)) + 6*noise(rng,n,n,7,8)
+            value += 2.1*np.cos((x+y)*pi*.78)
+            if key in ("cloth","scarf","lid","bag"):
+                folds = noise(rng,n,n,5,23)
+                value += folds*12 - 22*np.exp(-((folds+.6)/.14)**2)
+                value -= 24*np.exp(-((y-18)/21)**2)
+            if key in ("molle","pocket","web","flap","pad","tape","leather","grip"):
+                edge = np.minimum.reduce([x-17,y-17,238-x,238-y])
+                value += np.interp(edge,[0,4,8,14,28],[-30,7,-9,4,0])
+                value += 22*((abs(edge-10)<1.5)&((x+y)%10<6))
+            if key=="molle":
+                value += np.interp((y-18)%44,[0,5,14,17,20,42],[-19,-7,-18,17,5,2])
+                value -= 25*(((x-18)%36<3)&((y-18)%44>16))
+            if key=="lens":
+                value += np.interp(y,[0,58,79,102,147,230],[0,22,41,2,-10,5])
+            if key in ("metal","carbon","buckle"):
+                value += 20*(np.minimum.reduce((x,y,255-x,255-y))<23)
+            tile = Image.fromarray(np.clip(pixels+value[:,:,None],0,255).astype("uint8"))
+            draw = ImageDraw.Draw(tile)
+            if key=="patch":
+                draw.rectangle((21,21,234,234),outline="#ae9f83",width=5)
+                for a,b in ((36,95),(95,36)):
+                    draw.rectangle((a,b,255-a,255-b),fill="#bd2417")
+            if key=="pocket":
+                draw.line((19,70,126,86,236,70),fill="#302b22",width=8)
+                draw.line((19,65,126,81,236,65),fill="#b2a27c" if not team else "#797858",width=3)
+            sheet.paste(tile,(i%8*n,i//8*n))
+        sheet.save(MODELS/f"Uniform{suffix}.png")
+
+
+def garment(part, rows, tile, count=10, rumple=0):
+    start = len(part.verts)
+    part.cloth(rows,tile,count)
+    # Offset alternating folds along the bias so the trouser knees don't concertina.
+    if rumple:
+        for j in range(1,len(rows)-1):
+            for i in range(count):
+                k = start + count*j+i
+                x,y,z = part.verts[k]
+                a = 2*pi*i/count + j*1.7
+                part.verts[k] = x+rumple*cos(a), y+rumple*sin(a)*1.6, z+rumple*sin(a*2)
+
+
+def legs(m,side,s):
+    x = .098*s
+    thigh = m.joint("Leg"+side,(x,.95,0))
+    shin = m.joint("Shin"+side,(x,.52,0))
+    foot = m.joint("Foot"+side,(x,.095,0))
+    m.joint("Toe"+side,(x,.036,-.112))
+    # One uninterrupted trouser surface across the knee and boot cuff.
+    garment(thigh,[(x,y,z,w,d) for y,z,w,d in (
+        (.179,.003,.063,.071),(.216,.002,.078,.084),
+        (.269,.009,.081,.087),(.35,.018,.084,.094),(.432,.007,.073,.079),
+        (.473,.002,.08,.087),(.52,0,.082,.091),(.568,0,.083,.089),
+        (.593,-.005,.093,.104),(.686,.004,.097,.106),
+        (.81,.009,.106,.123),(.922,.002,.101,.113),(.976,0,.081,.102))],"cloth",8,.005)
+    thigh.block((s*.183,.728,.019),(.065,.162,.143),"pocket",.018,rotation(-6))
+    thigh.block((s*.187,.793,.012),(.07,.044,.151),"flap",.012,rotation(-6))
+    shin.bulb((x,.519,-.078),(.076,.1,.04),"pad",7,4)
+    shin.block((x,.516,-.115),(.091,.043,.009),"web")
+    garment(foot,[(x,y,z,w,d) for y,z,w,d in (
+        (.002,-.053,.064,.135),(.033,-.055,.069,.14),(.073,-.054,.069,.139),
+        (.101,-.025,.064,.107),(.146,.004,.058,.078),(.226,.006,.065,.077))],"leather",8)
+    foot.block((x,.018,-.052),(.14,.036,.28),"sole",.04)
+    foot.block((x,.128,-.085),(.087,.089,.018),"molle",rot=rotation(28))
+    foot.block((x,.183,-.056),(.114,.026,.054),"web")
+
+
+def arms(m,side,s,role):
+    x = s*.223
+    m.joint("Clavicle"+side,(s*.042,1.404,0))
+    sleeve = m.joint("Arm"+side,(x,1.422,0))
+    m.joint("Forearm"+side,(x,1.107,0))
+    hand = m.joint("Hand"+side,(x,.837,0))
+    garment(sleeve,[(x,y,z,w,d) for y,z,w,d in (
+        (.84,0,.048,.052),(.888,0,.061,.061),
+        (.97,0,.066,.073),(1.043,0,.074,.076),(1.083,.005,.064,.069),
+        (1.113,.004,.07,.077),(1.152,0,.069,.071),
+        (1.237,0,.074,.082),(1.336,0,.088,.097),(1.404,0,.097,.109),
+        (1.461,0,.079,.083),(1.487,0,.045,.052))],"cloth",8,.004)
+    sleeve.pipe((x,.844,0),(x,.884,0),.061,"web",n=8)
+    garment(sleeve,[(x,1.268,0,.088,.098),(x,1.356,0,.099,.108)],"tape",10)
+    if role=="Medic":
+        sleeve.block((s*.318,1.319,0),(.017,.076,.07),"patch")
+    if role=="Guard":
+        sleeve.bulb((s*.242,1.406,0),(.105,.101,.122),"pad",6,3)
+    garment(hand,[(x,.716,0,.029,.039),(x,.739,0,.046,.053),
+                  (x,.798,0,.048,.055),(x,.851,0,.04,.043)],"glove",6)
+    hand.bulb((x-s*.036,.792,-.028),(.023,.043,.026),"grip",5,3)
+    hand.block((x+s*.036,.774,0),(.018,.05,.074),"pad")
+    for i in range(4):
+        hand.block((x-s*.03,.756,-.033+i*.022),(.039,.062,.019),"glove",rot=rotation(0,0,-17*s))
+
+
+def headgear(m,role):
+    neck = m.joint("Neck",(0,1.462,0))
+    garment(neck,[(0,1.416,0,.107,.103),(0,1.507,-.008,.096,.094),
+                  (0,1.584,-.009,.087,.102)],"scarf")
+    h = m.joint("Head",(0,1.531,-.012))
+    skin = "shade" if role in ("Engineer","Scout") else "face"
+    garment(h,[(0,1.532,-.05,.057,.066),(0,1.571,-.043,.081,.093),
+               (0,1.62,-.034,.092,.113),(0,1.668,-.027,.095,.113),
+               (0,1.731,-.021,.091,.096)],skin,10)
+    h.bulb((0,1.627,-.142),(.02,.036,.023),skin,6,3)
+    garment(h,[(0,1.506,-.015,.085,.085),(0,1.534,-.032,.099,.117),
+               (0,1.567,-.047,.096,.122),(0,1.59,-.046,.088,.109)],"scarf",9,.004)
+    for s in (-1,1):
+        # Wraparound lenses, ear defenders and chin straps.
+        tilt = rotation(-6,-s*19)
+        h.block((s*.047,1.658,-.134),(.103,.05,.027),"carbon",.007,tilt)
+        h.block((s*.046,1.658,-.148),(.09,.039,.014),"lens",.005,tilt)
+        h.bar((s*.09,1.659,-.113),(s*.099,1.66,-.036),.012,.018,"carbon")
+        h.bar((s*.095,1.656,-.056),(s*.058,1.553,-.126),.014,.018,"web")
+        h.bulb((s*.108,1.635,-.01),(.032,.063,.052),"buckle",7,4)
+        h.block((s*.132,1.636,-.01),(.022,.073,.068),"pad")
+        h.bar((s*.133,1.647,.015),(s*.123,1.715,-.006),.01,.017,"metal")
+    h.pipe((.128,1.612,-.046),(.079,1.574,-.164),.005,"carbon",n=5)
+    h.bar((.079,1.574,-.164),(.027,1.578,-.171),.013,.017,"carbon")
+    garment(h,[(0,1.681,-.025,.123,.151),(0,1.718,-.02,.128,.158),
+               (0,1.769,-.017,.117,.14),(0,1.81,-.015,.084,.104),
+               (0,1.828,-.01,.05,.065)],"lid",12)
+    garment(h,[(0,1.675,-.025,.129,.158),(0,1.694,-.025,.132,.161)],"web",12)
+    garment(h,[(0,1.692,-.022,.129,.16),(0,1.745,-.02,.128,.157)],"tape",12)
+    h.block((0,1.729,-.18),(.064,.066,.018),"buckle",.006,rotation(-13))
+    h.block((0,1.726,-.192),(.038,.034,.018),"metal")
+    for s in (-1,1):
+        h.block((s*.125,1.701,-.017),(.017,.023,.14),"web")
+    h.block((0,1.735,.135),(.098,.048,.031),"web")
+    h.block((0,1.829,-.014),(.084,.009,.116),"patch" if role=="Medic" else "tape")
+    if role=="Scout":
+        rng = Random(47)
+        for i in range(28):
+            a = i*pi/14
+            p = Vector((.103*cos(a),1.771,.121*sin(a)-.018))
+            b = Vector((.177*cos(a),rng.uniform(1.671,1.769),.199*sin(a)-.014))
+            h.frond(p,b,(.021*sin(a),.018,-.021*cos(a)),rng.choice(("leaf","dust","bag","pad")))
+    if role=="Medic":
+        h.block((0,1.749,.157),(.09,.081,.009),"patch",rot=rotation(13))
+
+
+def carrier(m,role):
+    m.joint("Spine",(0,1.037,0))
+    chest = m.joint("Chest",(0,1.239,0))
+    garment(m,[(0,.86,.01,.138,.095),(0,.922,.013,.192,.128),
+                (0,.998,0,.176,.112),(0,1.084,0,.158,.111),
+                (0,1.22,0,.183,.129),(0,1.35,0,.208,.135),
+                (0,1.411,0,.221,.113),(0,1.468,0,.15,.094)],"cloth",12)
+    m.block((0,1.003,0),(.366,.062,.264),"web",.073)
+    m.block((0,1.003,-.135),(.074,.041,.015),"buckle")
+    for s in (-1,1):
+        m.block((s*.174,.966,.047),(.085,.119,.134),"pocket",.018)
+        chest.bar((s*.115,1.322,-.148),(s*.132,1.47,-.089),.071,.043,"web")
+        chest.bar((s*.132,1.47,-.106),(s*.124,1.459,.121),.069,.048,"flap")
+        chest.block((s*.127,1.419,-.122),(.074,.033,.043),"buckle")
+    chest.hull([(1.062,.349,.275,.056,0,0),(1.316,.397,.317,.07,0,0),
+                (1.422,.294,.258,.049,0,0)],"molle")
+    for i in range(3 if role=="Scout" else 4):
+        x = (i-1.5)*.078
+        chest.block((x,1.17,-.17),(.076,.156,.065),"pocket",.009)
+        chest.block((x,1.209,-.201),(.068,.051,.017),"flap")
+        chest.block((x,1.185,-.213),(.019,.046,.007),"web")
+    chest.block((.053,1.337,-.16),(.091,.064,.015),"patch" if role=="Medic" else "tape")
+    chest.block((-.123,1.347,-.157),(.055,.075,.041),"radio",.006,rotation(-9,0,12))
+    depth,width,top = {"Scout":(.109,.25,1.39),"Guard":(.229,.38,1.502),
+                       "Medic":(.254,.395,1.518),"Engineer":(.197,.349,1.438)}.get(role,(.16,.318,1.442))
+    z = .123+depth*.5
+    chest.hull([(1.069,width*.87,depth*.87,.043,0,z),
+                (1.11,width,depth,.042,0,z),(top-.062,width,depth,.046,0,z),
+                (top,width*.87,depth*.83,.052,0,z)],"bag")
+    back = z+depth*.5
+    chest.block((0,1.245,back),(.84*width,.239,.092),"pocket",.029)
+    for s in (-1,1):
+        chest.bar((s*width*.32,1.098,back+.041),(s*width*.32,top-.034,back+.031),.022,.023,"web")
+        chest.block((s*width*.32,1.186,back+.057),(.033,.045,.016),"buckle")
+    if role!="Medic":
+        chest.block((0,1.312,back+.049),(.098,.039,.008),"tape")
+    if role in ("Line","Scout"):
+        chest.block((-.149,1.294,.182),(.075,.221,.106),"radio")
+        chest.pipe((-.147,1.385,.198),(-.217,1.874 if role=="Scout" else 1.713,.254),.007,"carbon",.004,n=5)
+    if role=="Scout":
+        # Break up the shoulder line without obscuring the sleeve colours.
+        for s in (-1,1):
+            for i in range(6):
+                z = .048*i-.113
+                chest.frond((s*.132,1.484,z),(s*(.321-.005*i),1.389+.018*(i%3),z+.028),
+                            (0,.008,.034),("leaf","dust","bag")[i%3])
+    if role=="Medic":
+        chest.block((0,1.293,back+.062),(.191,.186,.017),"patch")
+        chest.block((0,top,.275),(.169,.013,.174),"patch")
+        for s in (-1,1):
+            chest.block((s*.21,1.261,z),(.101,.235,.171),"pocket",.03)
+    if role=="Engineer":
+        chest.block((.155,1.176,back+.023),(.178,.222,.154),"leather",.035)
+        for i in range(3):
+            chest.block((.112+i*.041,1.299,back+.056),(.026,.108,.026),"metal" if i else "wood")
+    if role=="Guard":
+        chest.pipe((-.257,1.534,.246),(.257,1.534,.246),.094,"bag",cap="web",n=8)
+        for s in (-1,1):
+            chest.pipe((s*.142,1.534,.246),(s*.181,1.534,.246),.099,"web",n=8)
+            chest.block((s*.197,1.153,-.051),(.111,.208,.154),"pocket")
+    return chest
+
+
+def props(m,role):
+    # Decorative game silhouettes. Their local origin is the right glove.
+    p = m.joint("Prop",(0,0,0))
+    long = role in ("Guard","Scout")
+    p.block((0,.068,-.091),(.063,.084,.446),"carbon")
+    p.block((0,.065,.186),(.059,.091,.158),"metal",rot=rotation(6))
+    p.block((0,.058,-.266),(.069,.071,.223),"metal",.011)
+    p.block((0,-.01,-.093),(.055,.124,.079),"buckle",rot=rotation(11))
+    p.block((0,.007,0),(.042,.109,.053),"carbon",rot=rotation(14))
+    p.pipe((0,.062,-.326),(0,.062,-(.718 if long else .536)),.024 if long else .017,"carbon",n=6)
+    p.pipe((0,.139,.059),(0,.139,-(.177 if role=="Scout" else .034)),.033,"carbon",cap="glass",n=8)
+    p.block((0,.116,-.013),(.047,.039,.083),"metal")
+    if role=="Guard":
+        p.block((.039,-.017,-.122),(.163,.163,.159),"pad")
+        p.block((0,.077,-.419),(.093,.091,.326),"metal")
+    if role=="Scout":
+        p.pipe((0,.138,-.132),(0,.138,-.226),.031,"metal",.048,"lens",n=8)
+        p.pipe((0,.065,-.367),(0,.065,-.57),.035,"bag",n=7)
+    spade = m.joint("Spade",(0,0,0))
+    spade.pipe((0,-.53,0),(0,.16,0),.018,"wood",n=6)
+    spade.block((0,.16,0),(.135,.032,.036),"grip")
+    spade.hull([(-.725,.084,.024,.009,0,-.017),(-.679,.173,.029,.009,0,-.009),
+                (-.523,.166,.036,.008,0,0)],"metal")
+    hammer = m.joint("Mallet",(0,0,0))
+    hammer.block((0,.105,0),(.03,.379,.031),"wood")
+    hammer.block((0,.278,0),(.058,.065,.151),"metal")
+    # A folded passenger appears only on Carry and shares the same draw call.
+    load = m.joint("Passenger",(0,0,0))
+    load.bar((-.211,.05,0),(.225,.051,0),.256,.318,"bag",.049)
+    load.bulb((-.341,-.062,0),(.124,.137,.119),"lid",7,3)
+    for s in (-1,1):
+        load.bar((.181,.06,s*.08),(.353,-.253,s*.098),.139,.153,"cloth")
+        load.bar((.353,-.238,s*.098),(.411,-.595,s*.09),.119,.146,"cloth")
+        load.block((.455,-.611,s*.09),(.21,.109,.117),"sole")
+        load.bar((-.208,.048,s*.154),(-.35,-.364,s*.174),.112,.109,"cloth")
+        load.block((-.353,-.391,s*.177),(.093,.139,.091),"glove")
 
 
 def trooper(role):
-    pelvis = Model(role)
-    m = pelvis.joint("Spine",(0,.967,0))
-    heavy = role == "Guard"
-    light = role == "Scout"
-    medic = role == "Medic"
-    tech = role == "Engineer"
-    suit = "olive" if tech else "camo"
-    jacket = "sand" if medic else "trim" if heavy else "field"
-    lid = "ochre" if tech else "olive" if heavy else "camo"
-    pelvis.cloth([(0,.82,.02,.173,.115),(0,.894,.023,.203,.142),
-                  (0,.967,0,.181,.127),(0,1.04,0,.164,.123)],suit)
-    pelvis.block((0,.997,0),(.401,.066,.303),"web",.089)
-    pelvis.block((0,.995,-.152),(.082,.051,.014),"alloy",.005)
-    for s in SIDES:
-        x, k, foot = s*.101, s*.135, s*.149
-        dz = 0
-        side = "L" if s < 0 else "R"
-        leg = pelvis.joint("Leg"+side,(x,.895,0))
-        leg.cloth([(k,.429,-.045+dz,.084,.085),(k,.501,-.046+dz,.087,.102),
-                   (k,.545,-.031+dz,.099,.113),(k,.581,-.024+dz,.086,.096),
-                   (k,.605,-.014+dz,.105,.105),(k,.67,dz*.79,.097,.111),
-                   (x,.842,.019,.114,.133),(x,.923,.018,.102,.113)],suit)
-        leg.block((s*.215,.687,dz*.76),(.069,.156,.151),"olive",.023,rotation(-6))
-        leg.block((s*.231,.754,dz*.74),(.051,.048,.153),"field",.017,rotation(-6))
-        shin = pelvis.joint("Shin"+side,(k,.469,-.045+dz))
-        shin.cloth([(foot,.151,.042+dz,.068,.077),(foot,.219,.037+dz,.081,.085),
-                    (foot,.232,.03+dz,.072,.077),(foot,.274,.025+dz,.088,.099),
-                    (foot,.348,.017+dz,.092,.096),(k,.454,-.021+dz,.078,.083),
-                    (k,.512,-.045+dz,.074,.087)],suit)
-        shin.bulb((k,.468,-.119+dz),(.083,.094,.051),jacket,10,5)
-        shin.block((k,.481,-.16+dz),(.098,.047,.018),"web",.008)
-        boot = pelvis.joint("Foot"+side,(foot,.115,.031))
-        boot.cloth([(foot,.038,-.019+dz,.069,.146),(foot,.083,-.024+dz,.073,.145),
-                    (foot,.11,.003+dz,.067,.111),(foot,.146,.031+dz,.063,.08),
-                    (foot,.22,.034+dz,.074,.083)],"boot")
-        boot.block((foot,.029,-.026+dz),(.146,.053,.293),"boot",.046)
-        for i in range(7):
-            boot.block((foot,.013,-.143+dz+i*.038),(.135,.023,.023),"tire")
-        for i in range(4):
-            boot.block((foot,.124+i*.02,-.088+dz+i*.012),(.09,.008,.011),"web",.004,rotation(-16))
-        pelvis.block((s*.177,.947,.027),(.087,.168,.143),jacket,.018)
-
-    m.cloth([(0,.972,0,.16,.118),(0,1.072,-.003,.18,.128),
-             (0,1.204,-.014,.187,.143),(0,1.338,-.031,.225,.154),
-             (0,1.426,-.035,.223,.127),(0,1.491,-.048,.117,.094)],suit,18)
-    m.hull([(1.048,.377,.309,.066,0,-.01),(1.299,.432,.345,.079,0,-.027),
-            (1.407,.352,.295,.074,0,-.046)],jacket)
-    for y in (1.069,1.131,1.195,1.262,1.312):
-        m.block((0,y,-.195),(.312,.022,.014),"web",.005)
-    for i in range(4):
-        x = -.121+i*.081
-        m.block((x,1.147,-.211),(.078,.126,.053),"olive",.011,rotation(-3))
-        m.block((x,1.187,-.242),(.07,.039,.012),"web")
-        m.block((x,1.176,-.249),(.022,.024,.006),"alloy")
-    m.block((.061,1.352,-.202),(.116,.057,.015),"aid" if medic else "band",.006)
-    # Sewn shoulder straps, wrinkled sleeves, cuffs and gripping hands.
-    for s in SIDES:
-        m.bar((s*.112,1.31,-.197),(s*.127,1.482,-.125),.059,.042,"web")
-        m.bar((s*.127,1.479,-.145),(s*.129,1.456,.119),.069,.044,jacket)
-        m.block((s*.124,1.415,-.166),(.071,.036,.049),"alloy",.006)
-        side = "L" if s < 0 else "R"
-        shoulder = pelvis.joint("Arm"+side,(s*.221,1.401,-.023))
-        shoulder.cloth([(s*.285,1.068,.008,.057,.064),(s*.287,1.114,.014,.077,.084),
-                        (s*.28,1.163,.008,.071,.068),(s*.274,1.194,.002,.081,.083),
-                        (s*.26,1.256,-.01,.075,.086),(s*.25,1.355,-.027,.091,.103),
-                        (s*.218,1.416,-.025,.092,.096),(s*.193,1.464,-.034,.048,.066)],suit)
-        shoulder.block((s*.329,1.32,-.023),(.026,.116,.111),jacket,.012,rotation(0,0,s*11))
-        shoulder.block((s*.346,1.333,-.024),(.01,.047,.098),"aid" if medic else "band",.004)
-        if heavy:
-            shoulder.bulb((s*.253,1.394,-.038),(.105,.108,.135),"field",10,5)
-        arm = pelvis.joint("Forearm"+side,(s*.284,1.111,.014))
-        arm.cloth([(s*.259,.854,-.061,.049,.045),(s*.271,.9,-.049,.067,.056),
-                   (s*.277,.942,-.042,.06,.054),(s*.28,1.018,-.025,.078,.07),
-                   (s*.284,1.077,.002,.082,.081),(s*.284,1.136,.013,.063,.06)],suit)
-        arm.bulb((s*.28,1.113,.067),(.072,.075,.038),"web",9,4)
-        arm.pipe((s*.264,.902,-.051),(s*.254,.84,-.075),.065,"web",.049)
-        arm.bulb((s*.251,.813,-.086),(.05,.073,.061),"boot",10,5)
-        for j in range(4):
-            arm.bulb((s*.242,.771,-.121+.022*j),(.038,.021,.016),"boot",7,4)
-        arm.bulb((s*.216,.808,-.125),(.019,.04,.024),"web",8,4)
-    # Keep the collar with the torso and articulate the covered head above it.
-    torso = m
-    # Balaclava, goggles, fabric-covered helmet and communication headset.
-    m.cloth([(0,1.413,-.044,.116,.102),(0,1.494,-.047,.093,.119),
-             (0,1.522,-.067,.081,.088),(0,1.559,-.077,.097,.089)],"web")
-    m = pelvis.joint("Head",(0,1.511,-.054))
-    m.bulb((0,1.634,-.083),(.113,.15,.129),"boot",16,9)
-    m.bulb((0,1.635,-.176),(.091,.067,.05),"blue",13,6)
-    m.bulb((0,1.581,-.159),(.093,.073,.076),"web",14,6)
-    for s in SIDES:
-        m.bulb((s*.051,1.669,-.202),(.064,.036,.033),"coal",11,6)
-        m.bulb((s*.051,1.671,-.213),(.058,.028,.027),"visor",12,5)
-        m.block((s*.114,1.658,-.113),(.027,.041,.146),"web",.011)
-        m.bulb((s*.121,1.628,-.072),(.034,.068,.056),"trim",10,6)
-        m.bulb((s*.138,1.628,-.072),(.025,.055,.042),"alloy",10,6)
-        m.bar((s*.103,1.689,-.102),(s*.066,1.539,-.182),.012,.015,"web")
-    m.pipe((.142,1.61,-.09),(.106,1.58,-.225),.006,"coal",n=6)
-    m.pipe((.106,1.58,-.225),(.037,1.584,-.235),.006,"coal",n=6)
-    m.bulb((.034,1.584,-.236),(.017,.011,.011),"coal",8,4)
-    m.cloth([(0,1.697,-.075,.139,.164),(0,1.747,-.071,.142,.171),
-             (0,1.806,-.069,.112,.134),(0,1.838,-.064,.058,.069),
-             (0,1.844,-.064,.018,.023)],lid,20)
-    m.pipe((0,1.692,-.077),(0,1.712,-.077),.145,"web",.147,n=20)
-    m.block((0,1.732,-.228),(.072,.06,.022),"trim",.008,rotation(-17))
-    if light:
-        m.bulb((0,1.703,-.074),(.204,.019,.217),"camo",18,4)
-    for s in SIDES:
-        m.block((s*.133,1.724,-.078),(.024,.037,.13),"web",.008)
-    # Layered daypack and role-specific gear.
-    m = torso
-    depth = .234 if heavy or medic else .15 if not light else .095
-    m.hull([(1.002,.295,depth,.043,0,.155+depth/2),(1.329,.356,depth,.054,0,.14+depth/2),
-            (1.479,.278,depth*.848,.047,0,.105+depth/2)],"canvas" if tech else "olive")
-    m.block((0,1.231,.158+depth),(.26,.263,.089),jacket,.032,rotation(5))
-    if medic:
-        m.block((0,1.277,.213+depth),(.113,.106,.018),"aid")
-    for s in SIDES:
-        m.bar((s*.113,1.07,.178+depth),(s*.11,1.451,.11+depth),.032,.052,"web")
-    if light or role == "Line":
-        m.block((-.157,1.316,.193),(.084,.219,.112),"trim",.021)
-        m.pipe((-.163,1.39,.218),(-.209,1.944 if light else 1.77,.254),.009,"coal",.005,n=6)
-    if tech:
-        m.pipe((-.189,1.469,.223),(.189,1.469,.223),.047,"sand",cap="wood",n=12)
-    if medic:
-        m.block((.09,1.201,.15+depth),(.236,.244,.158),"field",.047,rotation(4))
-        m.block((.09,1.209,.235+depth),(.143,.131,.014),"aid",.005)
-    if heavy:
-        m.pipe((-.18,1.51,.243),(.18,1.51,.243),.069,"camo",cap="web",n=16)
-    if light:
-        m.block((-.102,1.34,-.203),(.108,.146,.072),"web",.017,front="glass")
-    pelvis.articulated = True
-    return pelvis
+    m = Model(role,UNIFORM)
+    m.articulated = True
+    carrier(m,role)
+    for side,s in SIDES:
+        legs(m,side,s)
+        arms(m,side,s,role)
+    headgear(m,role)
+    props(m,role)
+    return m
 
 
 def distant_person():
-    """One instanced silhouette for the district view, without a skeleton."""
-    m = Model("DistantPerson")
-    for s in SIDES:
-        m.bar((s*.11,.91,0),(s*.16,.09,s*.156),.195,.19,"olive")
-        m.block((s*.16,.092,s*.156-.04),(.19,.18,.316),"boot")
-        m.bar((s*.237,1.39,-.02),(s*.283,1.02,-s*.16),.16,.185,"camo")
-        m.bar((s*.283,1.02,-s*.16),(s*.18,.991,-s*.16-.16),.12,.14,"web")
-    m.block((0,1.147,-.018),(.445,.621,.362),"field")
-    m.block((0,1.251,.197),(.414,.477,.247),"olive",top="bag")
-    m.pipe((0,1.445,-.068),(0,1.751,-.068),.144,"web",n=6)
-    m.pipe((0,1.649,-.07),(0,1.821,-.07),.192,"camo",.127,n=8)
+    m = Model("DistantPerson",UNIFORM)
+    for _,s in SIDES:
+        m.bar((s*.098,.94,0),(s*.153,.083,s*.139),.169,.181,"cloth")
+        m.block((s*.153,.083,s*.139-.049),(.15,.166,.289),"sole")
+        m.bar((s*.222,1.396,-.037),(s*.284,1.121,-.11),.16,.175,"cloth")
+        m.block((s*.253,1.313,-.064),(.185,.104,.188),"tape")
+        m.bar((s*.284,1.121,-.11),(s*.069,1.14+s*.056,-.376+s*.085),.117,.139,"web")
+    m.block((0,1.161,-.047),(.387,.597,.326),"canvas",.056)
+    m.block((0,1.254,.171),(.339,.396,.201),"bag")
+    m.pipe((0,1.434,-.116),(0,1.712,-.116),.12,"scarf",n=6)
+    m.pipe((0,1.637,-.116),(0,1.735,-.116),.157,"tape",n=8)
+    m.pipe((0,1.735,-.116),(0,1.806,-.116),.157,"lid",.103,n=8)
+    m.bar((.186,1.324,-.121),(-.269,1.003,-.703),.07,.087,"carbon")
     return m
 
 
 def models():
-    for role in ("Line", "Scout", "Medic", "Engineer", "Guard"):
+    for role in ("Line","Scout","Medic","Engineer","Guard"):
         yield trooper(role)
     yield distant_person()

@@ -3,7 +3,17 @@ guid: 2d049930970ab4e2899534f218b7b106
 ModelImporter:
   serializedVersion: 24600
   internalIDToNameTable: []
-  externalObjects: {}
+  externalObjects:
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Field colors
+    second: {fileID: 2100000, guid: 58dd62fc0b7c64773a1e5fffb68beeff, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Uniform
+    second: {fileID: 2100000, guid: 6543cf34c78e947cba39ab20a41f3129, type: 2}
   materials:
     materialImportMode: 2
     materialName: 0
@@ -93,7 +103,7 @@ ModelImporter:
     armTwist: 0.5
     foreArmTwist: 0.5
     upperLegTwist: 0.5
-    lowerLegTwist: 0.5
+    legTwist: 0.5
     armStretch: 0.05
     legStretch: 0.05
     feetSpacing: 0
