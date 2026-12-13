@@ -48,7 +48,6 @@ namespace Siltline
                 Require(field.Menu==Panel.Main ? null : "Setup did not return to the main menu");
             }
             else Require(field.Menu==Panel.Field ? null : "Scenario blocked by menu");
-            yield return null;
             if (Flag("-siltline-bench"))
             {
                 // Real window and swap chain, so the GPU and render thread count.
