@@ -8,7 +8,7 @@ seconds isolate the short sounds that are hardest to hear under a volley.
 import numpy as np
 from scipy.io import wavfile
 
-from sounds import LOOPS, OUT, RATE, times
+from sounds import LOOPS, OUT, RATE, band, bend, finish, scatter, times
 
 
 def db(amplitude):
@@ -50,8 +50,22 @@ def check():
     return bank
 
 
+def mortar_study():
+    """Offline sound design only. The game has no mortar event to bind to."""
+    rng = np.random.default_rng(482)
+    n = round(.84*RATE)
+    t = times(n)/.84
+    # An uneven wash with a narrow resonance, not a clean slide whistle.
+    hiss = band(rng, n, 290, 2400)
+    wind = bend(rng, 1.23-.52*t**3, 810, 96)
+    approach = finish((.45*hiss+wind)*t**3*np.clip((1-t)*35, 0, 1))
+    grit = np.zeros(round(1.5*RATE))
+    scatter(rng, grit, 112, 1.34, 670, 4900, .38)
+    return approach, finish(grit)
+
+
 def montage(bank):
-    mix = np.zeros((20*RATE, 2))
+    mix = np.zeros((24*RATE, 2))
 
     def add(at, name, gain, pan=0, end=None, duration=.119):
         x = bank[name]
@@ -87,6 +101,12 @@ def montage(bank):
     add(13.9, "Crush2", .26, -.52)
     add(16.5, "LauncherFar1", .11, -.31)
     add(16.66, "BurstFar1", .09, .4)
+    # Keep this preview outside Resources and out of the runtime bank.
+    bank["Approach"], bank["Grit"] = mortar_study()
+    add(19.85, "Approach", .11, -.44, -.12, .84)
+    add(20.68, "Burst2", .31, -.12)
+    add(20.77, "Grit", .046, -.25)
+    add(20.95, "BurstFar0", .052, .56)
     peak = np.max(np.abs(mix))
     assert peak < .5, peak
     out = OUT.parents[3]/"Builds"/"GroundSoundscape.wav"

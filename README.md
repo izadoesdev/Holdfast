@@ -7,7 +7,7 @@ FOB Thorn in the east. Choose the objective before deploying.
 
 ## Play
 
-On the development Mac, open `Builds/Detail/Siltline.app` if available.
+On the development Mac, Play opens `Builds/Local/Siltline.app`.
 To play from source, open the project in Unity **6000.7.0f1**, load
 `Assets/Scenes/LowWater.unity` and press Play. The scene generates the field
 at runtime. The imported art is included; you don't need Blender to play.
@@ -155,16 +155,15 @@ The field shows every enemy in plain sight of any of your people. Each of
 your people still acts only on what they notice themselves. An enemy who
 drops out of sight stays as a fading figure for about two seconds.
 
-Every shot and grenade on the field is heard, louder near the middle of the
-view and quieter as you zoom out. Fire from out of sight is heard only as
-rounds cracking past your people and a distant report. The toolbar's sound
-button mutes everything.
+Visible rounds pan past the camera. A near pass, a report and an impact
+can come from different places. Unseen fire gives away no direction to its
+source: you hear the landing and a muted, late report. Zooming out quiets
+small details. The toolbar's sound button mutes everything.
 
-Combat sound sits under the ambience and the interface: ten voices share one
-bus with a -6 dBFS ceiling. Only fire close to the middle of a close view
-keeps the crack of the muzzle; further off it is muffled and arrives late, as
-distance makes it. Each round of a squad's burst restarts that squad's voice
-instead of stacking another report. The fire swells by about 4 dB as the
+Six voices for reports, two for passes and four for impacts share a bus
+with a -6 dBFS ceiling. Distant reports use darker takes with longer echoes.
+Earth, masonry and metal sound different; a glancing ring is occasional,
+not part of every impact. The fire swells by about 4 dB as the
 fighting around the middle of the view hardens (our people pinned or shot at
 there, enemies in sight close by) and eases off over a few seconds after.
 
@@ -322,3 +321,13 @@ the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
 after changing portraits, then **Siltline → Refresh field materials** in Unity.
 `Art/sounds.py` synthesises the gunfire, grenade and passing-round sounds into
 `Assets/Resources/Field/Sounds`; it needs only NumPy and SciPy.
+Run `.art-env/bin/python Art/audition.py` to check the bank and make
+`Builds/GroundSoundscape.wav`. This is a stereo arrangement of original sounds,
+not a gameplay recording: passes and surfaces at 0:00, tracks at 0:05,
+tank at 0:07.5, launcher at 0:13.8 and a mortar sound study at 0:19.85.
+The mortar study is preview-only; there is no mortar unit.
+
+Listening references: [DICE on perspective and the mix](https://www.asoundeffect.com/battlefield-6-game-audio/),
+[impact material families](https://www.gamemasteraudio.com/product/bullet-impact-sounds/)
+and [mortar approaches and debris](https://sounddogs.com/search?category=Guns&subcategory=Explosions+Artillery+Mortar&RecordingTypeID=1).
+No recordings from these sources are included.
