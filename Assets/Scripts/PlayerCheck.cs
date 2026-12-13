@@ -56,7 +56,7 @@ namespace Siltline
             hud.canvas.planeDistance=1;
             for (int i=0;i<25;i++) yield return null;
             var game=field.Game;
-            if (game.Count!=3 || game.Started || game.Personnel!=0 ||
+            if (game.Count!=3 || game.Personnel!=0 ||
                 game.Groups[0].Issued+game.Groups[1].Issued+game.Groups[2].Issued!=0)
                 throw new Exception("Incorrect starting force or an unsolicited order");
             Save(lens,target,"LowWater");
@@ -66,6 +66,8 @@ namespace Siltline
                 yield return Base(field,lens,target);
             else if (Flag("-check-fire"))
                 yield return Firefight(field,lens,target);
+            else if (Flag("-check-enemy"))
+                yield return Enemy(field,lens,target);
             else if (Flag("-check-motion"))
                 yield return Crossing(field,target);
             else if (Flag("-check-overview"))
@@ -135,8 +137,9 @@ namespace Siltline
             game.Prebuild(Works.Barracks);
             game.Prebuild(Works.MotorPool);
             var company=new System.Collections.Generic.List<Group>();
-            var goals=new[]{ game.Search[0].Position+new Vector2(-6,0), game.Search[1].Position+new Vector2(-6,0),
-                new Vector2(122,109), game.Search[0].Position+new Vector2(-9,3), new Vector2(160,120),
+            var relays=game.Map.Layout.relays;
+            var goals=new[]{ relays[0]+new Vector2(-6,0), relays[Mathf.Min(1,relays.Length-1)]+new Vector2(-6,0),
+                new Vector2(122,109), relays[0]+new Vector2(-9,3), new Vector2(160,120),
                 new Vector2(200,100), new Vector2(149,115) };
             var roles=new[]{Role.Line,Role.Line,Role.Line,Role.Medic,Role.Warden,Role.Guard,Role.Scout};
             for (int n=0;n<roles.Length;n++)
@@ -159,7 +162,6 @@ namespace Siltline
                 var a=home+new Vector2(9,-14+z);
                 if (game.Commission(Works.Trench,a,a+new Vector2(9,0))==null) ++cuts;
             }
-            game.StartOperation();
             for (int i=0;i<company.Count;i++) game.Move(company[i],goals[(i+2)%goals.Length]);
             for (int i=0;i<200;i++) game.Tick();
             int people=0;
@@ -382,9 +384,8 @@ namespace Siltline
             Save(lens,target,"Holdings");
 
             // The other side takes a building; it shows only once seen.
-            game.StartOperation();
             Structure held=null;
-            for (int i=0;i<20*120 && held==null;i++)
+            for (int i=0;i<20*420 && held==null;i++)
             {
                 game.Tick();
                 foreach (var b in game.Structures) if (b.Side<0 && b.Inside>=3) held=b;
@@ -458,6 +459,61 @@ namespace Siltline
             field.Act(Action.Build);
             for (int i=0;i<10;i++) yield return null;
             Save(lens,target,"Defences");
+            field.Act(Action.Back);
+
+            // The two excavators dig a dragged line, then a branch dragged from
+            // beside it: the branch joins the line and both zigzag.
+            System.Collections.Generic.List<Vector2> line=null, branch=null;
+            for (int i=0;i<400 && branch==null;i++)
+            {
+                float angle=i*2.39996f, reach=20+i*.25f;
+                var p=site+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
+                var l=new System.Collections.Generic.List<Vector2>{ p, p+new Vector2(10,3), p+new Vector2(22,0) };
+                var br=new System.Collections.Generic.List<Vector2>{ p+new Vector2(11,5.5f), p+new Vector2(14,15) };
+                if (game.CheckPath(Works.Trench,l)==null && game.CheckPath(Works.Trench,br)==null) { line=l; branch=br; }
+            }
+            Require(line==null ? "No ground for the trench line" : null);
+            Require(game.Commission(Works.Trench,line[0],line,0,new[]{ game.Groups[1] },false));
+            Require(game.Commission(Works.Trench,branch[0],branch,0,new[]{ game.Groups[2] },false));
+            for (int i=0;i<20*150 && game.WorksInProgress.Exists(w => w.Type==Works.Trench);i++) game.Tick();
+            for (int i=0;i<20*3;i++) game.Tick();
+            field.Rig.Inspect(line[0]+new Vector2(11,5),false);
+            for (int i=0;i<40;i++) yield return null;
+            Save(lens,target,"Trenches");
+        }
+
+        // The resident force raises its own base and walks out from it. A scout
+        // watches FOB Thorn grow; then the first attack comes at FOB Alder.
+        static IEnumerator Enemy(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var home=game.Company.Yard;
+            var thorn=game.Rival.Sites[0].Position;
+            for (int i=0;i<20*270;i++) game.Tick();
+            var post=thorn+(home-thorn).normalized*40;
+            if (game.Map.Routes.Nearest(post,Travel.Foot,out var open,10)) post=open;
+            game.StageCheck(1,Role.Scout,post);
+            for (int i=0;i<20*3;i++) game.Tick();
+            field.Rig.Frame(Vector2.Lerp(thorn,post,.45f));
+            for (int i=0;i<40;i++) yield return null;
+            Save(lens,target,"EnemyBase");
+            Section raider=null;
+            for (int i=0;i<20*600 && raider==null && game.Winner==0;i++)
+            {
+                game.Tick();
+                if (i%20!=0) continue;
+                foreach (var s in game.Teams(-1))
+                    if (s.Role==Role.Line && !s.Safe && (s.Position-home).sqrMagnitude<48*48) { raider=s; break; }
+            }
+            Require(raider==null ? $"No attack reached FOB Alder by {game.Seconds:F0} s" : null);
+            for (int i=0;i<20*4;i++) game.Tick();
+            field.Rig.Frame(Vector2.Lerp(home,raider.Position,.55f));
+            for (int i=0;i<40;i++) yield return null;
+            Save(lens,target,"EnemyAttack");
+            field.Act(Action.Chart);
+            yield return null;
+            Save(lens,target,"EnemyChart");
+            field.Act(Action.Chart);
         }
 
         // Start in contact so captures can follow actual event times, rather
@@ -482,7 +538,6 @@ namespace Siltline
             var right=center+axis*7;
             game.Map.Fence(Works.Sandbags,right-axis-across*5,right-axis+across*4);
             for (int i=-4;i<2;i++) game.Map.Excavate(left-axis+i*across,left-axis+(i+1)*across);
-            game.StartOperation();
             var first=game.StageCheck(1,Role.Line,left);
             var second=game.StageCheck(-1,Role.Line,right);
             foreach (var p in second.People) p.Facing=-axis;
