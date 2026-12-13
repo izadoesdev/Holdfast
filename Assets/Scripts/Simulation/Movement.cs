@@ -149,6 +149,11 @@ namespace Siltline
             if (Health == Condition.Injured) speed *= .48f;
             if (Duty == Duty.Carrying) speed *= .53f;
             if (Duty == Duty.SeekingShelter && Health == Condition.Fit) speed *= 1.24f;
+            if (mode == Travel.Wheel)
+            {
+                Drive(map,next,distance,final,speed);
+                return;
+            }
             var heading = distance > .0001f ? delta/distance : Facing;
             Vector2 desired = heading*speed;
             if (mode == Travel.Foot)
@@ -212,6 +217,55 @@ namespace Siltline
             float radians = Mathf.Clamp(change,-arc,arc)*Mathf.Deg2Rad;
             Facing = (Facing*Mathf.Cos(radians) + Vector2.Perpendicular(Facing)*Mathf.Sin(radians)).normalized;
             if (Facing.sqrMagnitude < .5f) Facing = forward;
+        }
+
+        static Vector2 Rotate(Vector2 v,float degrees)
+        {
+            float r = degrees*Mathf.Deg2Rad;
+            return (v*Mathf.Cos(r)+Vector2.Perpendicular(v)*Mathf.Sin(r)).normalized;
+        }
+
+        // Vehicles roll along their own nose and steer toward the route, so they
+        // turn in arcs and slow for corners instead of sliding sideways round
+        // each waypoint. Wheels need way on to turn; tracks can pivot.
+        void Drive(Battlefield map,Vector2 next,float distance,bool final,float speed)
+        {
+            var nav = map.Routes;
+            Vector2 aim = next;
+            for (int i = cursor+1; i < steps.Count && (aim-Position).sqrMagnitude < 49; ++i)
+            {
+                if (!nav.OpenSegment(Position,steps[i],Travel.Wheel)) break;
+                aim = steps[i];
+            }
+            float bend = Vector2.SignedAngle(Facing,aim-Position);
+            bool tracked = Team.Role == Role.Mole;
+            float current = Mathf.Max(0,Vector2.Dot(Velocity,Facing));
+            float limit = speed*Mathf.Lerp(1,.26f,Mathf.InverseLerp(18,95,Mathf.Abs(bend)));
+            if (final) limit = Mathf.Min(limit,Mathf.Sqrt(2*4.5f*distance)+.15f);
+            current = Mathf.MoveTowards(current,limit,(current < limit ? 4.2f : 8.5f)*Skirmish.Step);
+            float rate = tracked ? 46 : Mathf.Max(16,current/6.4f*Mathf.Rad2Deg);
+            float turn = Mathf.Clamp(bend,-rate*Skirmish.Step,rate*Skirmish.Step);
+            Facing = Rotate(Facing,turn);
+            Turn = Mathf.Lerp(Turn,Mathf.Clamp(turn/(rate*Skirmish.Step),-1,1),.3f);
+            var candidate = Position+Facing*(current*Skirmish.Step);
+            if (!nav.OpenSegment(Position,candidate,Travel.Wheel))
+            {
+                // Squeeze along the planned line where the arc would clip an obstacle.
+                candidate = Vector2.MoveTowards(Position,next,Mathf.Max(current,1)*Skirmish.Step);
+                if (nav.Free(Position,Travel.Wheel) && !nav.OpenSegment(Position,candidate,Travel.Wheel))
+                {
+                    if (++jammed > 2) { Route(map,destination,Duty); jammed = 0; }
+                    Velocity = Vector2.zero;
+                    return;
+                }
+            }
+            jammed = 0;
+            Velocity = (candidate-Position)/Skirmish.Step;
+            Position = candidate;
+            float left = (next-Position).magnitude;
+            // Pass a waypoint near enough; stop at the last one, or beside it
+            // rather than circling when it lies off to the side.
+            if (!final ? left < 2.4f : left < .4f || (left < 3 && Mathf.Abs(bend) > 75)) ++cursor;
         }
     }
 }

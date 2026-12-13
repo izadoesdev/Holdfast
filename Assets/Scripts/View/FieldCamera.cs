@@ -88,8 +88,8 @@ namespace Siltline
 
         // Pitch rises as the view widens, so the field reads as a chart from afar.
         static float Pitch(float span) =>
-            42 - 15*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,26,span))) +
-            Mathf.SmoothStep(0,29,Mathf.InverseLerp(57,186,span));
+            50 - 14*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,26,span))) +
+            Mathf.SmoothStep(0,21,Mathf.InverseLerp(57,186,span));
 
         // Wide enough to show the whole district at any bearing, with room for the HUD.
         float Farthest(float bearing)

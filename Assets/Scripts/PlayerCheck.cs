@@ -62,6 +62,8 @@ namespace Siltline
             Save(lens,target,"LowWater");
             if (Flag("-check-buildings"))
                 yield return Buildings(field,lens,target);
+            else if (Flag("-check-base"))
+                yield return Base(field,lens,target);
             else if (Flag("-check-motion"))
                 yield return Crossing(field,target);
             else if (Flag("-check-overview"))
@@ -399,6 +401,61 @@ namespace Siltline
             field.Rig.Overview();
             for (int i=0;i<60;i++) yield return null;
             Save(lens,target,"EnemyChart");
+        }
+
+        // Build a base by hand the way a player does: the menu, the ghost under
+        // the cursor, the site, the frame, the finished barracks, a sandbag line
+        // and the first platoon mustering there.
+        static IEnumerator Base(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            while (game.Inbound.Deliveries<2) game.Tick();
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            mouse.MakeCurrent();
+            var home=game.Map.Layout.home;
+            Vector2 site=home;
+            for (int i=0;i<600;i++)
+            {
+                float angle=i*2.39996f, reach=16+i*.2f;
+                var p=home+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
+                if (game.CheckWork(Works.Barracks,p,p)==null) { site=p; break; }
+            }
+            field.Rig.Center(site+new Vector2(4,-2));
+            field.Act(Action.Build);
+            for (int i=0;i<20;i++) yield return null;
+            field.Act(Action.Blueprint,(int)Works.Barracks);
+            var spot=lens.WorldToScreenPoint(site.World(game.Map.Natural(site)));
+            UnityEngine.InputSystem.LowLevel.InputState.Change(mouse.position,(Vector2)spot);
+            for (int i=0;i<30;i++) yield return null;
+            Save(lens,target,"Placing");
+            float yaw=field.BuildYaw;
+            field.Act(Action.Back);
+            UnityEngine.InputSystem.LowLevel.InputState.Change(mouse.position,new Vector2(80,80));
+            Require(game.Commission(Works.Barracks,site,site,game.Groups[0],yaw));
+            Assignment job=game.WorksInProgress[game.WorksInProgress.Count-1];
+            for (int i=0;i<20*120 && job.Progress<.2f;i++) game.Tick();
+            for (int i=0;i<20;i++) yield return null;
+            Save(lens,target,"Site");
+            for (int i=0;i<20*120 && job.Progress<.65f;i++) game.Tick();
+            for (int i=0;i<20;i++) yield return null;
+            Save(lens,target,"Frame");
+            for (int i=0;i<20*120 && game.Producer(Works.Barracks)==null;i++) game.Tick();
+            Require(game.Producer(Works.Barracks)==null ? "Barracks never finished" : null);
+            for (int i=0;i<20*30 && game.BuildError(Works.Sandbags)!=null;i++) game.Tick();
+            var a=site+new Vector2(-7,-9);
+            var b=a+new Vector2(12,0);
+            for (int i=0;i<40 && game.CheckWork(Works.Sandbags,a,b)!=null;i++) { a+=new Vector2(1,-1); b=a+new Vector2(12,0); }
+            Require(game.Commission(Works.Sandbags,a,b));
+            for (int i=0;i<20*90 && game.Map.Defences.Count==0;i++) game.Tick();
+            field.Act(Action.Buy,(int)Role.Line);
+            for (int i=0;i<20*4;i++) game.Tick();
+            for (int i=0;i<30;i++) yield return null;
+            Save(lens,target,"Barracks");
+            field.Act(Action.Tab,1);
+            field.Act(Action.Build);
+            field.Act(Action.Build);
+            for (int i=0;i<10;i++) yield return null;
+            Save(lens,target,"Defences");
         }
 
         static IEnumerator Crossing(FieldGame field,RenderTexture target)

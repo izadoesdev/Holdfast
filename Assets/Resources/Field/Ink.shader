@@ -27,8 +27,9 @@ Shader "Siltline/Ink"
             }
             half4 Frag(Print i):SV_Target
             {
-                float texels = fwidth(i.uv.y)*2048;
-                if (i.uv.y >= .71875)
+                // The sheet is 2048 x 4096; letterforms fill its top 576 rows.
+                float texels = fwidth(i.uv.y)*4096;
+                if (i.uv.y >= 1-576.0/4096)
                 {
                     float field = SAMPLE_TEXTURE2D_LOD(_MainTex,sampler_MainTex,i.uv,0).a;
                     float edge = clamp(.045*texels,.032,.31);
