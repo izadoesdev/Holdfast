@@ -91,7 +91,9 @@ namespace Siltline
         public float Rate(Role role,float progress = 0) => role switch
         {
             Role.Engineer => 1,
-            Role.Mole => Type == Works.Trench ? 6 : Line || Garrison || Type == Works.Fortify ? 0 : progress < .4f ? 3 : 0,
+            // An excavator digs a trench two and a half times as fast as a whole
+            // crew, and levels a building's ground faster than one.
+            Role.Mole => Type == Works.Trench ? 10 : Line || Garrison || Type == Works.Fortify ? 0 : progress < .4f ? 5 : 0,
             Role.Warden or Role.Kite or Role.Kestrel => 0,
             _ => .45f
         };

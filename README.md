@@ -1,8 +1,10 @@
 # Siltline — Low Water
 
 An original single-player base-building RTS set on the Alder River in 2027.
-[VISION.md](VISION.md) describes the wider game. Free build is the default.
-Low Water is a separate optional operation using the company you assembled.
+[VISION.md](VISION.md) describes the wider game. Each battle is a live skirmish
+between two bases: your company at FOB Alder in the west and the resident force at
+FOB Thorn in the east. Take every enemy FOB to win; lose every one of yours and the
+battle is lost.
 
 ## Play
 
@@ -11,10 +13,23 @@ open this folder in Unity Hub with Unity **6000.7.0f1**, open
 `Assets/Scenes/LowWater.unity`, and press Play. The field is generated when the
 scene runs. All imported assets are included; Blender is not needed to play.
 
-**Start with one FOB, one four-person crew and two diggers.** The company waits
-for you. You have 100 supplies and no unassigned personnel. The first truck unloads
-15 seconds in, then every 45 seconds. Each adds 90 supplies and 12 people. Trucks
-operate automatically, but deliveries never spend your resources or dispatch troops.
+**Start with one FOB, one four-person crew and two diggers.** The battle is live
+from the first second; there is no start button. You have 100 supplies and no
+unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
+Each adds 90 supplies and 12 people. Trucks operate automatically, but deliveries
+never spend your resources or dispatch troops.
+
+**The resident force plays by the same rules.** It has its own FOB, crew, diggers
+and trucks from the east edge of the map, and builds through the same placements
+you use: a barracks, a trench line, an MG nest, a motor pool, sandbags, a bunker, a
+forward base, a clinic and a watchtower. It recruits from what it has built, mans
+its gun pits, holds a building near the crossroads, and marches on FOB Alder once
+three groups are ready, falling back when the attack loses most of its strength.
+Every unit walks out from a building; nothing appears on the field.
+
+**An FOB falls** when enemies stand within 11 m of it for 20 seconds and none of its
+own side are within 16 m. Both main FOBs are known from the start; any other
+building shows only after one of your people has seen it. **O** frames FOB Thorn.
 
 **The sidebar on the right is the command panel**: base name and comms, supplies,
 people and the next truck, the district chart, and four tabs of cards (Base,
@@ -23,11 +38,24 @@ supplies and people, and why it can't be had right now. The roster of every unit
 is at the top left; the selected unit's card is at the bottom left, with its fire
 teams, each person's rank and what they are doing.
 
-**Everything is built by hand.** Pick a building card (or press **Z** and a number)
-and a translucent footprint follows the cursor, green where it fits and red where it
-doesn't. Click to place it: the crew walks over, stakes out the site, raises the
-frame and finishes it; more engineers on site build faster, and **X** refunds the
-unfinished part. Hold **Shift** to place another of the same.
+**Everything is built by hand, by anyone on foot.** Pick a building card (or press
+**Z** and a number) and a translucent footprint follows the cursor, green where it
+fits and red where it doesn't; **Q** and **E** turn it. Click to place it. The
+selected units go and build it; with nobody selected, the nearest idle crew picks
+it up. Engineers build at full speed and riflemen at under half. An excavator
+levels a building's ground faster than a whole crew for the first part of the job,
+and digs a trench two and a half times as fast as one. Anyone standing on a new site steps off it, and stays off while it
+goes up.
+
+**Work queues.** Hold **Shift** while placing to add the job after the selected
+units' current one (and keep the tool for another). Right-click a planned job with
+units selected to send them to help. **Delete** cancels the job under the cursor and
+refunds what wasn't spent. Idle crews and excavators take planned work by themselves;
+a unit you give another order waits to be asked.
+
+**Lines are dragged.** Sandbags, wire, tank traps and trenches follow the path you
+drag, around corners. A trench zigzags in 4.5 m bays by itself and joins any trench
+it starts or ends beside.
 
 | Building | Cost | What it does |
 |---|---|---|
@@ -42,7 +70,7 @@ unfinished part. Hold **Shift** to place another of the same.
 | Sandbag wall | 2/m, drag | Cover on both sides; people vault it, vehicles can't cross |
 | Wire | 1/m, drag | Stops people on foot; vehicles roll over it |
 | Tank traps | 3/m, drag | Stops vehicles; people walk through |
-| Trench | 2/m, drag | Dug by an excavator; cover for anyone inside |
+| Trench | 2/m, drag | Zigzags and joins nearby trenches; cover for anyone inside |
 
 **Recruiting** uses the building that trains the unit: **R** raises the recruit keys
 on the Infantry tab (press **R** again for Vehicles), then a number buys that card;
@@ -65,11 +93,6 @@ with the number inside for yours, red **!** where the enemy was last seen, one a
 pip per level of fortification and a red bar for damage. Your own garrisons come from
 their roll calls; the enemy's only from sightings, so the badge shows how old that is.
 
-**O** opens a briefing. Only pressing **Launch operation** starts the nine-minute
-deadline and opposing commander. Send a ground unit to Orchard and Sawmill to
-bring both missing parties home. Survivors start home when found. A party's
-return marker follows its last reported straggler. Send help to anyone left behind.
-
 Press **M** for the command map or **backtick** to see the entire district.
 The number at the left of a roster row matches the badge on the unit and its
 destination pin. Gold orders await confirmation. Green orders are underway.
@@ -83,7 +106,7 @@ The field animates friendly people continuously between simulation ticks. The
 map and roster still show the last message received. Click a name to follow a person and compare their most
 recent direct observation with what they heard from colleagues. Press **F** to
 return to the command view. The other command post's recent messages become
-available only after the operation.
+available only after the battle.
 
 | Control | Action |
 |---|---|
@@ -91,17 +114,20 @@ available only after the operation.
 | Right-click or Cmd-click | Send an order; works on the map and mission labels |
 | 1–9 / Tab | Select the corresponding roster row or all available groups |
 | WASD / arrows / middle drag / Option-drag | Pan; the ground stays under the cursor |
-| Wheel or + / − / Q / E | Zoom towards the cursor, one step per notch; rotate |
+| Wheel or + / − / Q / E | Zoom towards the cursor, one step per notch; rotate (Q / E turn a building while placing it) |
 | Right-click a building | Hold it; with engineers, fortify it |
 | I / F / F2 | Follow a person until you pan, reframe, hide or restore overlays |
 | M / L | Expand the field chart or review the radio log |
 | Backtick / Home | District overview / main FOB |
-| O | Review the optional mission |
+| O | Frame the enemy's FOB Thorn |
 | Z, then 1–7 | Build keys on the Base tab; Z again for Defence |
 | T / B / H | Trench (drag), forward base, clinic |
+| Shift while placing | Queue the job after the current one and keep the tool |
+| Right-click a planned job | Send the selected units to help build it |
+| Delete / Backspace | Cancel the planned job under the cursor, with a refund |
 | R, then 1–5 | Recruit keys on the Infantry tab; R again for Vehicles |
 | G / V | Set or clear a rally point, request the tiltrotor's relief team |
-| X | Send a hold order; unfinished work is refunded when the order arrives |
+| X | Hold where you are and drop queued work; the job stays planned for others |
 | Space / 1× button | Pause or resume; switch between normal and 4× speed |
 | F1 / Escape | Briefing, cancel current tool, or restart |
 
@@ -112,7 +138,9 @@ independent position, route, condition, fatigue, local observations and activity
 Nearby contact creates abstract strain; prolonged stress can lead to injury.
 People who can see an enemy the command post already knows about kneel, go prone or
 aim from their window and fire; the tracers and dust show that exchange, never a
-position the player hasn't been told. Vehicles roll along their own nose and turn in
+position the player hasn't been told. Under fire they look for cover (trenches,
+sandbags, walls) before they are hit, duck behind it, are suppressed by near misses,
+throw grenades at enemies dug in close by, and dive away from grenades thrown at them. Vehicles roll along their own nose and turn in
 arcs; tracked excavators can pivot.
 People have individual temperaments and gain experience from assistance and
 completed work. Short fences can be vaulted on foot. A nearby teammate can
@@ -120,11 +148,10 @@ leave formation to move a casualty and stay with them; medics work faster.
 This is not a ballistics or medical simulator. Recovery teams, people looking for
 shelter and the opposing force all keep acting between player orders.
 
-`CommandPost` holds dated copies of reports. `Commander` receives the mission
-brief and one command post, not the world. The resident commander manages
-district assignments, checks reports and relieves sections during Low Water.
-There is no player-side automatic commander, external AI service, multiplayer
-or persistence.
+`CommandPost` holds dated copies of reports. `Commander` receives its own side's
+stock, buildings and one command post, not the world, and gives orders through
+the same calls the player uses. There is no player-side automatic commander,
+external AI service, multiplayer or persistence.
 
 The number of working engineers determines construction progress. Each building
 in `Blueprint.Catalog` (Company.cs) has its price, crew time, footprint and the
@@ -157,6 +184,7 @@ build takes about 1.7 ms (95th percentile 4–6 ms, worst 7–19 ms). Most of th
 rendering: one shadow cascade, depth priming so foliage is lit once per pixel, no SSAO,
 SMAA instead of MSAA, and one instanced draw per plant type. Route planning rejects
 unreachable goals without searching, and a platoon shares its leader's path.
+A simulation tick with both sides building and fighting costs about 0.2 ms.
 
 ```sh
 "Builds/Siltline.app/Contents/MacOS/Siltline 2027" -siltline-bench -screen-fullscreen 0 \
@@ -188,9 +216,12 @@ codesign --verify --strict Builds/Siltline.app
 ```
 
 The project builds with IL2CPP (Mac Build Support (IL2CPP) must be installed);
-pass no `-il2cpp` for a quicker Mono build while iterating. `-check-buildings`
-with `-batchmode -siltline-smoke` saves screenshots of a held, hovered, fortified
-and damaged farmhouse and of an enemy-held building.
+pass no `-il2cpp` for a quicker Mono build while iterating. With
+`-batchmode -siltline-smoke`, `-check-buildings` saves screenshots of a held,
+hovered, fortified and damaged farmhouse and of an enemy-held building;
+`-check-base` of placing, raising and finishing a barracks and of a dug trench line
+with a branch; `-check-enemy` of FOB Thorn's base and its first attack; and
+`-check-fire` of a firefight with a grenade, a dive and a rescue.
 
 Alternatively, with Unity open and the included Pipeline package active:
 
@@ -201,7 +232,8 @@ unity command build run --target StandaloneOSX --output-path Builds/Siltline.app
 ```
 
 The simulation checks are also available under **Siltline → Test FOB Alder**.
-They run on independent simulations. Player capture is limited to explicit
+They run on independent simulations; `-check <Name>` (for example `-check Battle`)
+runs one. Player capture is limited to explicit
 `-batchmode -siltline-smoke` runs, with optional `-check-overview` for the
 command chart and frame samples, or `-check-motion` for the first platoon's
 crossing. No player automation runs in a visible session.
