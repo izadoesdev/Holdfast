@@ -100,8 +100,40 @@ commander expands through checkpoints, builds posts, assigns vehicles to
 support groups and sends depleted units back for care or supplies. Both sides
 use the same construction, recruitment and delivery rules.
 
+When the resident commander attacks with two groups, it fights by fire and
+flank: one group goes to ground where it can see the objective, at rifle range,
+and fires on it; the other swings round the outside to come in from the side,
+out of the defenders' sight where the ground allows. Only then do both go in.
+
+## Sight, fire and sound
+
+People pick out someone standing in the open at about 105 m (scouts and
+snipers 140 m, vehicles 115 m). Someone crouched, prone or dug in is seen only
+closer, and anyone firing much further. Rifles reach 80 m and machine guns
+100 m, but hits fall off steeply with distance, so long-range fire mostly
+pins people down. Scouts watch and report instead of opening fire at range.
+The field shows every enemy in plain sight of any of your people. Each of
+your people still acts only on what they notice themselves. An enemy who
+drops out of sight stays as a fading figure for about two seconds.
+
+Every shot and grenade on the field is heard, louder near the middle of the
+view and quieter as you zoom out. Fire from out of sight is heard only as
+rounds cracking past your people and a distant report. The toolbar's sound
+button mutes everything.
+
+Combat sound sits under the ambience and the interface: ten voices share one
+bus with a -6 dBFS ceiling, and a sustained company firefight at the opening
+view measures about -23 LUFS. Only fire close to the middle of a close view
+keeps the crack of the muzzle; further off it is muffled and arrives late, as
+distance makes it. Each round of a squad's burst restarts that squad's voice
+instead of stacking another report. `FieldAudio.CombatVolume` (0 to 1) is the
+combat level for a settings slider beside the master volume.
+
 Each person has a route, condition and local observations. Medics can move
-casualties to care and recover the fallen. Death is permanent. After recovery
+casualties to care and recover the fallen without orders, so the field puts
+no label over the wounded: a unit's hurt count is on its counter and card, and
+the radio log reports each unit's first casualties and its losses once per
+report rather than each soldier. Death is permanent. After recovery
 and reporting, a depleted foot unit can take a replacement after 10 quiet
 seconds together at an active, supplied FOB. Each replacement costs one
 person and the unit's per-member supply cost rounded up.
@@ -157,6 +189,7 @@ camera benchmark, run the player with one of these commands:
 
 ```sh
 "$app/Contents/MacOS/Siltline 2027" -batchmode -siltline-smoke -check-squad
+"$app/Contents/MacOS/Siltline 2027" -batchmode -siltline-smoke -check-flank
 "$app/Contents/MacOS/Siltline 2027" -siltline-bench
 ```
 
@@ -178,6 +211,10 @@ environment below and `ffmpeg`/`ffprobe` on PATH.
 
 The squad, rescue and enemy sequences run the simulation. The close-ups
 step through scripted inputs using the same models and animation code.
+`-check-flank` plays the resident force's fire and flank on FOB Alder at
+normal speed and saves a frame every six seconds and `Flank.wav`, what the
+speakers played, next to the app.
+
 See [PlayerCheck.cs](Assets/Scripts/PlayerCheck.cs) for the other scenarios.
 
 ## Regenerate artwork
@@ -196,6 +233,7 @@ npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsourc
 .art-env/bin/python Art/ground.py
 .art-env/bin/python Art/icons.py
 .art-env/bin/python Art/hud.py
+.art-env/bin/python Art/sounds.py
 ```
 
 Use `Art/bake.py --only people,machines` for model families or
@@ -203,3 +241,5 @@ Use `Art/bake.py --only people,machines` for model families or
 bakes leave `Art/Siltline.blend` unchanged. Baking infantry also updates
 the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
 after changing portraits, then **Siltline → Refresh field materials** in Unity.
+`Art/sounds.py` synthesises the gunfire, grenade and passing-round sounds into
+`Assets/Resources/Field/Sounds`; it needs only NumPy and SciPy.

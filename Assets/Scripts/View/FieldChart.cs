@@ -338,7 +338,7 @@ namespace Siltline
             foreach (int key in expiredSlots) slots.Remove(key);
         }
         const int GroupKey=1<<16, ChartKey=2<<16, SiteKey=3<<16, SupplyKey=4<<16, EnemySiteKey=5<<16, ConvoyKey=6<<16,
-            RallyKey=7<<16, StructureKey=8<<16, JobKey=9<<16, CasualtyKey=10<<16;
+            RallyKey=7<<16, StructureKey=8<<16, JobKey=9<<16;
 
         Rect Candidate(int attempt,Vector2 point,float length,float height,float rise,Rect bounds)
         {
@@ -706,34 +706,14 @@ namespace Siltline
                         opacity=1;
                     }
                 }
-                // From afar the counter's red mark stands for the wounded.
-                if (near<=.01f && !(play.SelectedPerson>=0 && play.First==g)) continue;
-                for(int i=0;i<g.People.Length;i++)
-                {
-                    ref readonly var p=ref g.People[i];
-                    if (near<=.01f && i!=play.SelectedPerson) continue;
-                    bool selected=play.SelectedPerson==i && play.First==g;
-                    if (p.Condition==Condition.Dead || p.Recovered || p.Duty==Duty.Evacuated) continue;
-                    if (!selected && p.Condition!=Condition.Unable && p.Duty!=Duty.Carrying &&
-                        p.Duty!=Duty.Assisting && p.Duty!=Duty.SeekingShelter) continue;
-                    if(!Project(play.View.Member(g,i)+Vector3.up*2.56f,out var at)) continue;
-                    if (p.Condition==Condition.Unable)
-                    {
-                        int age=ReportAge(p.At);
-                        Marker(at,p.Name,age>0?Phrase("Needs aid / {0}s ago",age):"Needs aid",2,accent,Action.Casualty,Casualties.Count,bounds,CasualtyKey|(g.Id*32+i),alpha:near);
-                        Casualties.Add((g,i,p.Position));
-                    }
-                    else if (selected) Tag(PersonName(p),at,ice,14);
-                    else if (p.Duty==Duty.Carrying || p.Duty==Duty.Assisting || p.Duty==Duty.SeekingShelter)
-                    {
-                        var r=new Rect(at.x-50,at.y-16,100,32);
-                        if (!Clear(r)) continue;
-                        reserved.Add(r);
-                        opacity=near;
-                        Tag(p.Duty==Duty.Carrying?"I've got you.":p.Duty==Duty.Assisting?"On my way.":"Moving!",at,paper,14);
-                        opacity=1;
-                    }
-                }
+                // Only the person picked on the unit card is named in the field.
+                // The wounded and those helping them are the unit's business,
+                // shown on its counter and card: medics and mates see to them
+                // without orders, so a label over each in a fight is just noise.
+                if (play.First!=g || play.SelectedPerson<0 || play.SelectedPerson>=g.People.Length) continue;
+                ref readonly var picked=ref g.People[play.SelectedPerson];
+                if (picked.Condition==Condition.Dead || picked.Recovered || picked.Duty==Duty.Evacuated) continue;
+                if (Project(play.View.Member(g,play.SelectedPerson)+Vector3.up*2.56f,out var named)) Tag(PersonName(picked),named,ice,14);
             }
             if (near>.01f)
             {

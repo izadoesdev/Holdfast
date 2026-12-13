@@ -9,7 +9,7 @@ namespace Siltline
     public enum Panel { Field, Guide, Confirm }
     public enum Action
     {
-        Ground, Block, Map, Group, Casualty, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
+        Ground, Block, Map, Group, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
         Trench, ForwardBase, Clinic, Rally, Drop, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray
@@ -71,6 +71,7 @@ namespace Siltline
         Transform world;
         AudioSource tones;
         FieldAmbience ambience;
+        FieldAudio sounds;
         AudioClip select, confirm, fail;
         float remainder, toastTime;
         bool draggingMap, frameMap, following, focusTransition, steering;
@@ -139,6 +140,8 @@ namespace Siltline
             tones = gameObject.AddComponent<AudioSource>();
             tones.playOnAwake = false;
             ambience = new FieldAmbience(gameObject);
+            // Interface tones answer clicks even while the field is paused.
+            tones.ignoreListenerPause = true;
             select = Tone(550, 760, .075f);
             confirm = Tone(598, 908, .14f);
             fail = Tone(278, 165, .18f);
@@ -186,6 +189,7 @@ namespace Siltline
             // Keys held through the end screen wait for a fresh press.
             Rig.Halt();
             View = new FieldView(Game, world);
+            sounds = new FieldAudio(Game, world);
             marks = new FieldMarks(this, world);
             Selection.Clear();
             Picture.Clear();
@@ -485,6 +489,9 @@ namespace Siltline
             }
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
             ambience.Update(Game.Map,Rig,Phase,stopped,Muted);
+            // The field falls silent while it stands still.
+            AudioListener.pause = stopped;
+            sounds.Listen(Rig,Fast);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,Dragging && Mode==Tool.Build && Plan.Line ? Drawn() : null,BuildYaw,Invalid == null);
             FieldMs = Elapsed(ref started);
             marks.Render();
@@ -628,7 +635,6 @@ namespace Siltline
                 bool fortify = k != null && k.altKey.isPressed;
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
                 else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[0].Position,shift);
-                else if (hit.action == Action.Casualty) Issue(hud.Casualties[hit.value].point,shift);
                 else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.Groups[hit.value].Position,shift);
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value),shift);
                 else if (HoveredStructure != null && (fortify || !shift || HoveredWork == null || First == null))
@@ -804,11 +810,6 @@ namespace Siltline
                     hud.ExpandedMap=false;
                     hud.Dispatches = !hud.Dispatches;
                     break;
-                case Action.Casualty:
-                    var casualty = hud.Casualties[id];
-                    Choose(casualty.unit,false);
-                    Act(Action.Person,casualty.index);
-                    break;
                 case Action.Group:
                     var picked = Game.Groups[id];
                     if (picked.ReportedAt >= 0 && !picked.Safe)
@@ -882,7 +883,10 @@ namespace Siltline
                 case Action.Pause:
                     Paused=!Paused;
                     break;
-                case Action.Sound: tones.mute = !tones.mute; break;
+                case Action.Sound:
+                    tones.mute = !tones.mute;
+                    AudioListener.volume = tones.mute ? 0 : 1;
+                    break;
                 case Action.Speed: Fast = !Fast; break;
                 case Action.Guide:
                     bool show = Menu != Panel.Guide;

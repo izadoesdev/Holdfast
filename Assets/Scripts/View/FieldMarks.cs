@@ -17,6 +17,7 @@ namespace Siltline
         readonly Color blue = new Color(.033f,.425f,.564f,.965f);
         readonly Color yellow = new Color(.91f,.705f,.317f,.8f);
         readonly Color red = new Color(.89f,.188f,.117f);
+        readonly List<(Vector3 at,float alpha)> contacts = new List<(Vector3,float)>(64);
         float stroke, fade = 1;
 
         public FieldMarks(FieldGame play, Transform parent)
@@ -164,6 +165,16 @@ namespace Siltline
             fade = 1;
             if (play.Hovered != null && !play.Selection.Contains(play.Hovered))
                 Ring(play.View.Anchor(play.Hovered).Ground(), FieldView.Radius(play.Hovered), stroke, Color.white, 5);
+            // Enemies in sight of our people, ringed in red once the view is wide
+            // enough that a figure in the grass is a few pixels tall.
+            float wide = Mathf.InverseLerp(18,32,play.Rig.Span);
+            if (wide > 0)
+            {
+                play.View.ShownContacts(contacts);
+                foreach (var (at,alpha) in contacts)
+                    Ring(at.Ground(), Mathf.Max(.6f,play.Rig.Span*.012f), stroke*1.2f,
+                        new Color(red.r,red.g,red.b,.9f*alpha*wide));
+            }
             foreach (var b in play.Game.Structures)
                 if (!b.Collapsed && (play.HoveredStructure == b || play.OpenRoofs.Contains(b.Id)))
                     Outline(b,play.HoveredStructure == b ? Color.white : blue);

@@ -42,7 +42,6 @@ namespace Siltline
         Material printMaterial;
         float[][] widths;
         readonly List<(Rect rect,Action action,int id)> hits = new(96);
-        public readonly List<(Group unit,int index,Vector2 point)> Casualties = new();
         public override Texture mainTexture => sheet;
         public float Scale { get; private set; } = 1;
         public float Inset { get; private set; }
@@ -353,7 +352,6 @@ namespace Siltline
         {
             hits.Clear();
             fieldHits=0;
-            Casualties.Clear();
             chart=default;
             Inset = 0;
             if (!play || play.Game == null) return;

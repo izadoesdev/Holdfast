@@ -113,7 +113,7 @@ namespace Siltline
         {
             var s = observer.Team;
             if (!observer.Mobile || s.Isolated) return;
-            var look = new Look(observer);
+            var look = new Look(observer,Ticks);
             bool available=observer.AvailableForAid(Ticks);
             float bestAid=float.PositiveInfinity;
             Person other = null, casualty = null, target = null;
@@ -470,7 +470,9 @@ namespace Siltline
                     {
                         var p = people[(start+k)%people.Count];
                         if (p.Team.Side == f.Side || !p.Mobile || p.Team.Safe || p.Team.Isolated) continue;
-                        if (DistanceSquared(p.Position,site.Position) > 44*44) continue;
+                        // Sites are spotted as far as the scout sees, up to 80 m.
+                        float reach=Mathf.Min(p.Sight,80);
+                        if (DistanceSquared(p.Position,site.Position) > reach*reach) continue;
                         ++looks;
                         // A building's own near wall can hide its centre.
                         // Trace to the facing roof edge, not through the roof.

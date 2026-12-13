@@ -4,6 +4,7 @@ using System;
 using System.Collections;
 using System.IO;
 using System.Linq;
+using Unity.Collections;
 
 namespace Siltline
 {
@@ -146,7 +147,7 @@ namespace Siltline
                 for (int i=0;i<34;i++) yield return null;
                 float alpha=field.View.DisplayedAlpha(actor.Key,out _);
                 Require(alpha>0 && alpha<1 ? null : $"No intermediate fade: {alpha}");
-                for (int i=0;i<30;i++) yield return null;
+                for (int i=34;i<Mathf.CeilToInt(FieldView.FadeEnd*60)+2;i++) yield return null;
                 Require(field.View.DisplayedAlpha(actor.Key,out _)==0 ? null : "Expired pose remained");
                 Debug.Log("Last-pose check passed: brief loss, return, gradual fade and expiry");
             }
@@ -225,6 +226,8 @@ namespace Siltline
                 yield return Firefight(field,lens,target);
             else if (Flag("-check-enemy"))
                 yield return Enemy(field,lens,target);
+            else if (Flag("-check-flank"))
+                yield return Flank(field,lens,target);
             else if (Flag("-check-soak"))
                 yield return Soak(field,lens,target);
             else if (Flag("-check-load"))
@@ -1230,6 +1233,97 @@ namespace Siltline
             yield return null;
             Save(lens,target,"EnemyChart");
             field.Act(Action.Chart);
+        }
+
+        // The resident force's fire and flank on a company holding FOB Alder,
+        // seen and heard as a player would at 1x: a frame every six seconds
+        // (Flank0.png...) and everything the speakers played (Flank.wav).
+        static IEnumerator Flank(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var alder=game.Company.Sites[0].Position;
+            var ahead=(new Vector2(Battlefield.Width,Battlefield.Height)*.5f-alder).normalized;
+            var across=Vector2.Perpendicular(ahead);
+            var guns=game.StageCheck(1,Role.Guard,alder+ahead*16+across*6);
+            var rifles=game.StageCheck(1,Role.Line,alder+ahead*12-across*9);
+            game.Tick();
+            game.Stop(game.Groups[guns.Id]);
+            game.Stop(game.Groups[rifles.Id]);
+            var plan=game.Resident;
+            bool Near() => plan.Flanking && (plan.Mark-alder).sqrMagnitude<120*120;
+            for (int t=0;t<20*60*25 && game.Winner==0 && !Near();t++) game.Tick();
+            Require(Near() ? null : $"No fire and flank near FOB Alder by {game.Seconds/60:F1} min");
+            Debug.Log($"FLANK planned at {game.Seconds/60:F1} min: mark {plan.Mark}, fire {plan.FirePost}, wide {plan.FlankWay}, close {plan.FlankPost}");
+            // Keep the company's two sections and the resident pair in view, as
+            // a player would, at no more than three notches out from field zoom.
+            var middle=new Vector2(lens.pixelWidth*(1-field.Rig.Inset)*.5f,lens.pixelHeight*.5f);
+            var red=game.Sections(-1);
+            void Aim()
+            {
+                Vector2 low=new Vector2(float.MaxValue,float.MaxValue), high=-low;
+                void Add(Vector2 p) { low=Vector2.Min(low,p); high=Vector2.Max(high,p); }
+                Add(guns.Position);
+                Add(rifles.Position);
+                if (plan.Flanking) { Add(red[plan.Holding].Position); Add(red[plan.Turning].Position); }
+                field.Rig.Center((low+high)*.5f,true);
+                float span=Mathf.Clamp(Mathf.Max(high.y-low.y,(high.x-low.x)/1.4f)*1.3f,39,61);
+                int notches=Mathf.RoundToInt(Mathf.Log(span/field.Rig.Span)/Mathf.Log(1.16f));
+                if (notches!=0) field.Rig.Steer(1/60f,new CameraInput{ Wheel=-notches, Pointer=middle });
+            }
+            Aim();
+            int channels=AudioSettings.speakerMode switch
+            {
+                AudioSpeakerMode.Mono => 1, AudioSpeakerMode.Quad => 4, AudioSpeakerMode.Surround => 5,
+                AudioSpeakerMode.Mode5point1 => 6, AudioSpeakerMode.Mode7point1 => 8, _ => 2
+            };
+            bool recording=AudioRenderer.Start();
+            var sound=new System.Collections.Generic.List<float>(AudioSettings.outputSampleRate*channels*100);
+            int shots=0, unseen=0, phase=-1, frames=0, saved=0, startTick=game.Ticks, counted=game.Ticks;
+            void Hear()
+            {
+                if (!recording) return;
+                using var buffer=new NativeArray<float>(AudioRenderer.GetSampleCountForCaptureFrame()*channels,Allocator.Temp);
+                AudioRenderer.Render(buffer);
+                sound.AddRange(buffer);
+            }
+            for (;frames<60*100 && game.Winner==0 && (plan.Flanking || frames<60*20);++frames)
+            {
+                yield return null;
+                Hear();
+                foreach (var shot in game.Shots)
+                    if (shot.Tick>counted) { ++shots; if (!shot.Seen) ++unseen; }
+                counted=game.Ticks;
+                if (plan.Phase!=phase)
+                {
+                    phase=plan.Phase;
+                    Debug.Log($"FLANK phase {phase} at {game.Seconds/60:F2} min");
+                }
+                if (frames%360==0)
+                {
+                    Aim();
+                    yield return null;
+                    Hear();
+                    Save(lens,target,"Flank"+saved++);
+                }
+            }
+            if (recording) AudioRenderer.Stop();
+            Save(lens,target,"Flank"+saved++);
+            string wav=Path.GetFullPath(Path.Combine(Application.dataPath,"../../Flank.wav"));
+            if (recording) Wave(wav,sound,AudioSettings.outputSampleRate,channels);
+            float peak=0;
+            foreach (float v in sound) peak=Mathf.Max(peak,Mathf.Abs(v));
+            Debug.Log($"FLANK recorded {frames/60f:F0} s ({(game.Ticks-startTick)*Skirmish.Step:F0} s of battle), {shots} shots ({unseen} from out of sight), "+
+                $"audio {(recording ? $"{sound.Count/channels/(float)AudioSettings.outputSampleRate:F1} s, {channels} ch, peak {peak:F2}" : "unavailable")}, {saved} frames");
+        }
+
+        static void Wave(string path,System.Collections.Generic.List<float> samples,int rate,int channels)
+        {
+            using var file=new BinaryWriter(File.Create(path));
+            file.Write("RIFF".ToCharArray()); file.Write(36+samples.Count*2); file.Write("WAVE".ToCharArray());
+            file.Write("fmt ".ToCharArray()); file.Write(16); file.Write((short)1); file.Write((short)channels);
+            file.Write(rate); file.Write(rate*channels*2); file.Write((short)(channels*2)); file.Write((short)16);
+            file.Write("data".ToCharArray()); file.Write(samples.Count*2);
+            foreach (float v in samples) file.Write((short)Mathf.RoundToInt(Mathf.Clamp(v,-1,1)*32767));
         }
 
         static Vector2 OpenField(Skirmish game,Vector2 axis)

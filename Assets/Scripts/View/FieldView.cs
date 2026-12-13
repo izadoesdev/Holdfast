@@ -862,11 +862,22 @@ namespace Siltline
             return glass ? (int)glass.GetComponent<MeshFilter>().sharedMesh.GetIndexCount(0) : -1;
         }
 
-        // Presentation only. A lost contact leaves a frozen, fading copy
-        // at the last displayed location. It is not a live observation.
-        const float FadeEnd=.9f;
+        // Presentation only. A lost contact leaves a frozen copy at the last
+        // displayed location that holds for half a second, so someone ducking
+        // behind cover doesn't blink out, then fades over two. It is not a live
+        // observation.
+        internal const float FadeEnd=2.4f;
         internal static float ContactAlpha(float missing) =>
-            1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.25f,FadeEnd,missing));
+            1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.5f,FadeEnd,missing));
+
+        // Each enemy figure on screen, where it is drawn and how faded, for the
+        // marks that pick them out from the grass when the view is wide.
+        internal void ShownContacts(List<(Vector3 at,float alpha)> into)
+        {
+            into.Clear();
+            foreach (var f in activeContacts)
+                if (f.Shown && f.Placed) into.Add((f.DisplayPoint,f.Opacity));
+        }
 
         internal float DisplayedAlpha(int key,out Vector3 point)
         {

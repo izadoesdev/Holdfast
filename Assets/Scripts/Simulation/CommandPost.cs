@@ -39,7 +39,9 @@ namespace Siltline
         public readonly List<Dispatch> Log = new List<Dispatch>();
         public readonly Dictionary<int, Sighting> Contacts = new Dictionary<int, Sighting>();
         readonly List<int> expired = new List<int>();
-        readonly Dictionary<string, int> lastCall = new Dictionary<string, int>();
+        // When a sighting was last put on the radio log. One every fifteen
+        // seconds is news; one from every soldier who sees the same fight is not.
+        int lastSighting = int.MinValue;
 
         internal void LogAt(int tick, string text, bool urgent = false)
         {
@@ -59,14 +61,14 @@ namespace Siltline
             // Freshness itself affects which contact the commander prioritises.
             ReviewPending=true;
             Contacts[report.Key] = report;
-            if (!lastCall.TryGetValue(report.Source, out int time) || now-time >= 300)
+            if (now-lastSighting >= 300)
             {
                 string type = Profile.Roster[(int)report.Shape].Travel switch
                 {
                     Travel.Foot => "Movement", Travel.Wheel => "Vehicle", _ => "Aircraft"
                 };
                 LogAt(now, $"{report.Source} / {type}, {Age(now-report.At)} ago", true);
-                lastCall[report.Source] = now;
+                lastSighting = now;
             }
         }
 
@@ -96,9 +98,16 @@ namespace Siltline
                 report.Number>=g.Issued && report.Destination!=g.Destination;
             if (report.Number > g.Acknowledged && report.Number == g.Issued)
                 LogAt(now, $"{g.Call} / {report.Response ?? "Copy"}");
-            if (report.Wounded > g.Wounded && !first)
+            // Once when a unit starts taking casualties; after that its card
+            // and counter keep the count while medics and mates see to them.
+            if (report.Wounded > 0 && g.Wounded == 0 && !first)
                 LogAt(now, $"{g.Call} / {report.Wounded} need assistance", true);
             if (g.People != null)
+            {
+                // Losses are told once a report, for the unit; who is down and
+                // who is being carried is on its card, not a line per soldier.
+                string killed = null;
+                int deaths = 0;
                 for (int i=0; i<report.People.Length; ++i)
                 {
                     var member=report.People[i];
@@ -116,11 +125,13 @@ namespace Siltline
                         ? g.RecordDeath(member) : prior.Condition!=Condition.Dead))
                     {
                         if (g.Stats.Human) ++Fatalities;
-                        LogAt(now,g.Stats.Human?$"{g.Call} / {member.Name} killed":g.Call+" destroyed",true);
+                        killed = member.Name;
+                        ++deaths;
                     }
-                    if (member.Condition == Condition.Unable && prior.Condition != Condition.Unable)
-                        LogAt(now, $"{g.Call} / {member.Name} cannot walk",true);
                 }
+                if (deaths > 0)
+                    LogAt(now, !g.Stats.Human ? g.Call+" destroyed" : deaths == 1 ? $"{g.Call} / {killed} killed" : $"{g.Call} / {deaths} killed", true);
+            }
             if (report.Safe) LogAt(now, $"{g.Call} / All personnel home");
             if (first && g.Party >= 0) LogAt(now, $"{g.Call} / Contact restored", true);
             g.People = report.People;

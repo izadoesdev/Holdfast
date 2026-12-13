@@ -769,7 +769,7 @@ namespace Siltline
                 var box = new Rect(w-Side-404,12,392,55+count*27);
                 PanelPlate(box,ink);
                 Code("FIELD TRAFFIC",box.x+16,box.y+21,ice);
-                ToolIcon(new Rect(box.xMax-80,box.y+6,30,30),play.Muted?17:16,Action.Sound,"Radio sounds");
+                ToolIcon(new Rect(box.xMax-80,box.y+6,30,30),play.Muted?17:16,Action.Sound,play.Muted?"Sound off":"Sound on");
                 ToolIcon(new Rect(box.xMax-44,box.y+6,30,30),15,Action.Traffic,"Close   L");
                 for (int i=0;i<count;++i)
                 {

@@ -395,10 +395,12 @@ namespace Siltline
 
         void Gunfire(Camera camera,Skirmish game,float tick,Vector3 toward,Vector3 right,Vector3 up)
         {
-            // Keep fine strokes legible at field zoom without enlarging whole bursts.
+            // Keep tracers at least a pixel and a half wide and flashes a few
+            // pixels across however far out the view is, so a firefight reads
+            // at the zoom it is played at, without enlarging whole bursts up close.
             float pixel=2*camera.orthographicSize/Mathf.Max(1,camera.pixelHeight);
-            float stroke=Mathf.Clamp(pixel*.74f,.034f,.16f);
-            float scale=Mathf.Clamp(pixel*12,1,2.2f);
+            float stroke=Mathf.Clamp(pixel*1.6f,.034f,.3f);
+            float scale=Mathf.Clamp(pixel*24,1,3.5f);
             for (int i=0; i<game.Shots.Count; ++i)
             {
                 var shot=game.Shots[i];
@@ -410,6 +412,12 @@ namespace Siltline
                 // initial flinch, with identical timing for hits and misses.
                 float flight=Mathf.Clamp(length/140,Skirmish.Step,2*Skirmish.Step);
                 if (age<0 || age>=flight+.36f) continue;
+                // From out of sight: only where it lands.
+                if (!shot.Seen)
+                {
+                    if (age>=flight) Impact(to,(age-flight)/.36f,right,up,scale);
+                    continue;
+                }
                 // A little above 1: bright after tonemapping without bleaching to white.
                 var hot = friendly ? new Color(1.9f,1.18f,.3f,1) : new Color(2,.62f,.2f,1);
                 if (age < flight)

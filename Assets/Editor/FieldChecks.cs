@@ -824,7 +824,13 @@ namespace Siltline.Editor
             Require(house.Fortification==1,"sandbagged after one visit: "+house.Fortification);
             Require(game.Fortify(house,engineers)==null,"second visit");
             Advance(game,60);
-            Require(house.Fortification==Structure.Fortified && game.FortifyError(house,engineers)!=null,"bunkered and capped");
+            Require(house.Fortification==Structure.Fortified,"bunkered after two visits: "+house.Fortification);
+            // A third visit is only ever a repair. The resident scouts may have
+            // traded shots with the garrison by now, so judge it on whole walls.
+            float wear=house.Integrity;
+            house.Integrity=1;
+            Require(game.FortifyError(house,engineers)!=null,"fortification not capped");
+            house.Integrity=wear;
 
             game.Move(squad,house.Door+(house.Door-house.Center).normalized*12);
             // Both the crew and the squad can be posted here now.
@@ -1449,7 +1455,9 @@ namespace Siltline.Editor
                         // Progress: nearer the destination, or less of the route
                         // left to drive (a detour round the river is progress too).
                         float d=(p.Position-p.Destination).magnitude, left=p.RouteLeft;
-                        if (!moving || (goal[i]-p.Destination).sqrMagnitude>1) { goal[i]=p.Destination; best[i]=d; route[i]=left; since[i]=game.Ticks; }
+                        // A stop has no route left: whatever route the walker sets off on
+                        // again counts from its own length, not from that zero.
+                        if (!moving || (goal[i]-p.Destination).sqrMagnitude>1) { goal[i]=p.Destination; best[i]=d; route[i]=moving ? left : float.MaxValue; since[i]=game.Ticks; }
                         else if (d<best[i]-1 || left<route[i]-1) { best[i]=Mathf.Min(best[i],d); route[i]=Mathf.Min(route[i],left); since[i]=game.Ticks; }
                         maxStuck=Mathf.Max(maxStuck,game.Ticks-since[i]);
                         // Count people-ticks, not whole-game ticks. An agreed
@@ -2237,15 +2245,36 @@ namespace Siltline.Editor
             return summary;
         }
 
-        // Against a company that does nothing, the resident force takes FOB Alder.
+        // Against a company that does nothing, the resident force takes FOB Alder,
+        // by fire and flank rather than a rush down the middle: one group holds
+        // at rifle range, the other swings round outside the close ring and comes
+        // in from 75 to 110 degrees round, and only then do both go in.
         static string Conquest(Vale vale)
         {
             var game=new Skirmish(vale);
             string story="";
-            int attacks=0;
+            int attacks=0, flanks=0, assaults=0;
+            float turn=0, swing=float.MaxValue, hold=float.MaxValue;
+            bool flanking=false;
+            var alder=game.Company.Sites[0].Position;
             for (int t=0;t<20*60*20 && game.Winner==0;t++)
             {
                 game.Tick();
+                var plan=game.Resident;
+                if (plan.Flanking && (plan.Mark-alder).sqrMagnitude<100)
+                {
+                    var holder=game.Sections(-1)[plan.Holding];
+                    var mover=game.Sections(-1)[plan.Turning];
+                    if (!flanking)
+                    {
+                        ++flanks;
+                        turn=Vector2.Angle(plan.FirePost-plan.Mark,plan.FlankPost-plan.Mark);
+                    }
+                    if (plan.Phase==0) swing=Mathf.Min(swing,(mover.Position-plan.Mark).magnitude);
+                    if (plan.Phase<2) hold=Mathf.Min(hold,(holder.Position-plan.Mark).magnitude);
+                    else if (flanking && plan.Phase==2) assaults=Mathf.Max(assaults,flanks);
+                }
+                flanking=plan.Flanking && (plan.Mark-alder).sqrMagnitude<100;
                 if (game.Resident.Attacks!=attacks)
                 {
                     attacks=game.Resident.Attacks;
@@ -2258,7 +2287,10 @@ namespace Siltline.Editor
                 story+=$" [{g.Call} {g.Task} '{g.Feedback}' {(g.Position-game.Company.Yard).magnitude:F0} m from Alder, {g.Present} up {g.Wounded} hurt, pending {g.Pending} busy {g.Busy}]";
             foreach (var p in game.People) if (p.Team.Side>0) story+=$" ({p.Name} {p.Health} {p.Duty} {(p.Position-game.Company.Yard).magnitude:F0} m)";
             Require(game.Winner==-1,$"a passive company still held FOB Alder after {game.Seconds/60:F0} min ({game.Rival.Count} enemy units):"+story);
-            return $"passive company overrun at {game.Seconds/60:F1} min after {attacks} attacks";
+            Require(flanks>0 && assaults>0 && turn>=70 && turn<=115 && swing>=35 && hold>=30,
+                $"no fire and flank on FOB Alder: {flanks} planned, {assaults} carried in, flank {turn:F0} deg round, "+
+                $"flank group within {swing:F0} m on its way round, fire group within {hold:F0} m before the assault;"+story);
+            return $"passive company overrun at {game.Seconds/60:F1} min after {attacks} attacks, by fire from {hold:F0} m and a flank {turn:F0} deg round that kept {swing:F0} m out";
         }
 
         // A company dug in round FOB Alder (trenches, sandbags, a manned bunker,
