@@ -23,7 +23,8 @@ namespace Siltline
                             float age,float work,FieldView.VehicleRig rig)
         {
             if (pose.Dead ? age>=SmokeSeconds : pose.Wear==0 && pose.Speed<.25f && work==0 &&
-                !rig.TracksDirty && rig.Brake<.04f && rig.Speed<.25f && Mathf.Abs(rig.YawRate)<.07f &&
+                !rig.TracksDirty && rig.DustUntil<=rig.LastPhase &&
+                rig.Brake<.04f && rig.Speed<.25f && Mathf.Abs(rig.YawRate)<.07f &&
                 role!=Role.Ambulance) return;
             fleet.Add(new Wake { Role=role, Point=point, Frame=frame, Speed=pose.Speed, Rig=rig,
                 Wear=pose.Wear, Lost=pose.Dead, Seed=seed, Age=age, Work=work });
@@ -93,13 +94,21 @@ namespace Siltline
             }
         }
 
+        internal struct TyrePuff
+        {
+            public Vector3 Origin, Drift;
+            public float Born, Strength;
+            public bool Wet;
+        }
+
         void RoadDust(in Wake v,float clock,float size,Vector3 right,Vector3 up,Vector3 side)
         {
             var rig=v.Rig;
             bool tracked=rig.Hubs.Length>0;
             float scrub=Mathf.Abs(rig.YawRate)*rig.Track;
             float strength=Mathf.Clamp01((rig.Speed-.22f)*.19f+scrub*(tracked ? .47f : .16f)+rig.Brake*.31f);
-            if (strength<=0 || map.Bridge(v.Point.Ground())) return;
+            if (strength<=0 && rig.DustUntil<=rig.LastPhase) return;
+            if (map.Bridge(v.Point.Ground())) strength=0;
             int count=size>24 ? 1 : Particles/4;
             var aft=v.Frame*Vector3.forward;
             for (int s=-1;s<=1;s+=2)
@@ -107,33 +116,37 @@ namespace Siltline
                 float speed=rig.Speed+s*rig.YawRate*rig.Track;
                 var along=tracked && speed<0 ? -aft : aft;
                 var edge=v.Point+side*(s*rig.Track);
-                for (int station=0;station<(count>=3 ? 2 : 1);station++)
+                for (int i=0;i<count;i++)
                 {
-                    // Low, short-lived scrub at the leading contact, a wider
-                    // wake at the trailing one. Sample the tyre, not the hull.
-                    bool front=station!=0;
-                    var contact=edge+along*(front ? rig.Front : rig.Rear);
-                    var at=contact.Ground();
-                    if (map.Bridge(at)) continue;
-                    bool road=map.OnRoad(at);
-                    if (front && road) continue;
-                    contact.y=map.Bed(at);
-                    bool wet=contact.y<0 && map.Shore(at)<1.28f;
-                    if (wet) contact.y=.04f;
-                    float plume=strength*(front ? .61f : 1)*(road && !wet ? .34f : 1);
-                    int puffs=front ? 1 : count>=3 ? count-1 : count;
-                    for (int i=0;i<puffs;i++)
+                    // Stagger births in simulation time. Once released the
+                    // puff has no link to the next turn or stop of the tyre.
+                    ref var puff=ref rig.Dust[(s<0 ? 0 : 4)+i];
+                    bool front=i==2;
+                    float life=front ? .38f : .76f;
+                    float age=Mathf.Repeat(clock+(i*.41f+s*.17f)*life,life);
+                    if (age<rig.SampleStep && strength>0)
                     {
-                        float t=Mathf.Repeat(clock*(front ? 2.7f : 1.46f)+i*.41f+s*.17f,1);
-                        float r=(.2f+t*.83f)*(tracked ? 1.12f : .87f)*(.62f+plume*.54f);
-                        float trail=t*(.34f+Mathf.Abs(speed)*(front ? .19f : .56f));
-                        var p=contact+along*trail+side*(s*(.14f+t*(.34f+scrub*.23f))-rig.YawRate*trail*t*.22f);
-                        p+=Wind*(t*t*.61f);
-                        p.y+=.1f+t*(wet ? .72f : .47f);
-                        float opacity=plume*Mathf.Clamp01(t*9)*(1-t)*(1-t)*.64f;
-                        var tint=wet ? new Color(.69f,.82f,.86f,opacity) : Soil(opacity);
-                        Puff(p,right*r,up*(r*(wet ? .91f : .66f)),tint);
+                        var contact=edge+along*((front ? rig.Front : rig.Rear)+age*Mathf.Abs(speed));
+                        var at=contact.Ground();
+                        bool road=map.OnRoad(at);
+                        if (map.Bridge(at) || front && road) continue;
+                        contact.y=map.Bed(at);
+                        puff.Wet=contact.y<0 && map.Shore(at)<1.28f;
+                        if (puff.Wet) contact.y=.04f;
+                        puff.Origin=contact+side*(s*.14f);
+                        puff.Drift=side*(s*(.34f+scrub*.23f))+along*.16f;
+                        puff.Strength=strength*(front ? .61f : 1)*(road && !puff.Wet ? .34f : 1);
+                        puff.Born=rig.LastPhase-age;
+                        rig.DustUntil=Mathf.Max(rig.DustUntil,puff.Born+life);
                     }
+                    float t=(rig.LastPhase-puff.Born)/life;
+                    if (puff.Strength<=0 || t<0 || t>=1) continue;
+                    float r=(.2f+t*.83f)*(tracked ? 1.12f : .87f)*(.62f+puff.Strength*.54f);
+                    var p=puff.Origin+puff.Drift*t+Wind*(t*t*.61f);
+                    p.y+=.1f+t*(puff.Wet ? .72f : .47f);
+                    float opacity=puff.Strength*Mathf.Clamp01(t*9)*(1-t)*(1-t)*.64f;
+                    var tint=puff.Wet ? new Color(.69f,.82f,.86f,opacity) : Soil(opacity);
+                    Puff(p,right*r,up*(r*(puff.Wet ? .91f : .66f)),tint);
                 }
             }
         }
