@@ -13,7 +13,7 @@ namespace Siltline
         // A runner's trip with the outpost's report: 1 leaving the post, 2 on
         // the road to the parent site, 3 walking back.
         internal int Errand, ErrandStock, ErrandAt, ErrandOrder;
-        internal bool Gunner => Posting==PostDuty.Gunner && AtPost && PostedAt!=null && !PostedAt.Lost;
+        internal bool Gunner => Posting==PostDuty.Gunner && AtPost && PostedAt!=null && !PostedAt.Lost || OnGun;
         internal bool Spotter => Posting==PostDuty.Observer && AtPost && PostedAt!=null && !PostedAt.Lost;
     }
 

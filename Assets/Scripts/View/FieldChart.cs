@@ -681,10 +681,13 @@ namespace Siltline
                 {
                     if (b.Collapsed) continue;
                     bool focus=play.OpenRoofs.Contains(b.Id) || play.HoveredStructure==b;
-                    if (!focus && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
+                    // A work of ours that isn't working says why on its label.
+                    var crew=b.BuiltBy>0 ? Game.CrewStatus(b) : null;
+                    if (!focus && crew==null && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
                     if (!Roof(b,out var top)) continue;
                     var known=Known(b);
-                    Marker(top,b.Name,StructureStatus(b,known),30,known.side>0?unitBlue:known.side<0?accent:quiet,Action.Structure,b.Id,bounds,
+                    Marker(top,b.Service?.Name ?? b.Name,crew ?? StructureStatus(b,known),30,crew!=null?amber:known.side>0?unitBlue:known.side<0?accent:quiet,
+                        crew!=null && crew.StartsWith("Unmanned")?Action.Man:Action.Structure,b.Id,bounds,
                         StructureKey|b.Id,alpha:near);
                 }
             foreach(var job in Game.WorksInProgress)

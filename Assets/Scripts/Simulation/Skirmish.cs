@@ -626,6 +626,7 @@ namespace Siltline
             Bastions();
             // Captures and timed objectives settle on the same one-second boundary.
             if (Ticks%20==0) Result = Rules.Resolve(Ticks,Company,Rival);
+            Crews();
             if (Winner!=0 && lifts.Count>0)
                 foreach (var carrier in new List<Section>(lifts.Keys)) ReleaseLift(carrier);
             t = Timings.Lap(Timings.Part.Bastions,t);
