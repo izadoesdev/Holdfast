@@ -81,18 +81,19 @@ namespace Siltline.Editor
             for (int y=-20;y<=20;y++)
                 if (Math.Abs(y)>1) nav.Block(Center+Vector2.up*y,.51f,Travel.Foot);
             var offset=Vector2.right*19;
-            var east=game.StageCheck(1,Role.Line,Center-offset);
-            var west=game.StageCheck(1,Role.Line,Center+offset);
+            var rear=offset+Vector2.right*6;
+            var east=new[]{game.StageCheck(1,Role.Line,Center-offset),game.StageCheck(1,Role.Line,Center-rear)};
+            var west=new[]{game.StageCheck(1,Role.Line,Center+offset),game.StageCheck(1,Role.Line,Center+rear)};
             game.Tick();
-            game.Move(game.Groups[east.Id],Center+offset);
-            game.Move(game.Groups[west.Id],Center-offset);
+            foreach (var s in east) game.Move(game.Groups[s.Id],Center+offset);
+            foreach (var s in west) game.Move(game.Groups[s.Id],Center-offset);
             int crossed=0;
             for (int t=0;t<1200;t++)
             {
                 game.Tick();
                 crossed=0;
-                Check(east,1);
-                Check(west,-1);
+                foreach (var s in east) Check(s,1);
+                foreach (var s in west) Check(s,-1);
                 if (crossed==24) break;
             }
             void Check(Section section,int direction)

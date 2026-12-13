@@ -266,7 +266,8 @@ namespace Siltline
                 Role.AntiArmor=>"AT", Role.AirGuard=>"MANPADS",
                 Role.Tank=>"Tank", Role.IFV=>"IFV", Role.AFV=>"AFV",
                 Role.Engineer=>f.Side>0?"Crew":"Sappers", Role.Mole=>f.Side>0?"Digger":"Dozer",
-                Role.Line=>f.Side>0?"Platoon":"Rifles", Role.Scout=>f.Side>0?"Scout":"Pathfinders",
+                Role.Line=>f.Side>0?"Squad":"Rifles", Role.Scout=>f.Side>0?"Scout":"Pathfinders",
+                Role.Sniper=>"Sniper", Role.Specialist=>"Specialists",
                 Role.Medic=>f.Side>0?"Medic":"Aid", Role.Guard=>f.Side>0?"Guard":"Gunners",
                 Role.Warden=>f.Side>0?"Carrier":"Armour", Role.Kite=>f.Side>0?"Drone":"Eye",
                 Role.Hauler=>"Freight",Role.Ambulance=>"Ambulance",Role.Workshop=>"Workshop",_=>"Lift"
@@ -313,7 +314,7 @@ namespace Siltline
             var profile=Profile.Roster[(int)role];
             var origin=source?.Position ?? MusterPoint(f,role);
             bool air=profile.Travel==Travel.Air;
-            float radius=air ? 1.6f : profile.Members>=10 ? 4.3f : profile.Travel==Travel.Wheel ? 3.6f : 2.54f;
+            float radius=air ? 1.6f : profile.Members>=6 ? 4.3f : profile.Travel==Travel.Wheel ? 3.6f : 2.54f;
             for (int i=0;i<220;i++)
             {
                 float angle=i*2.39996f+.45f;

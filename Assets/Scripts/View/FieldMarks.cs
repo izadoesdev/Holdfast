@@ -58,14 +58,26 @@ namespace Siltline
             for (int i = 0; i < n; i++) Band(a + d*(i/(float)n), a + d*((i+.63f)/n), width, color);
         }
 
-        void Ring(Vector2 center, float radius, float width, Color color, int gap = 0)
+        static readonly Vector2[] nearRing=Circle(32), farRing=Circle(20);
+        static Vector2[] Circle(int n)
         {
-            int n = play.Rig.Span < 18 ? 32 : 20;
-            Vector2 last = center + Vector2.right*radius;
+            var directions=new Vector2[n+1];
+            directions[0]=Vector2.right;
             for (int i = 1; i <= n; ++i)
             {
                 float angle = 2*Mathf.PI*i/n;
-                Vector2 next = center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle))*radius;
+                directions[i]=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
+            }
+            return directions;
+        }
+
+        void Ring(Vector2 center, float radius, float width, Color color, int gap = 0)
+        {
+            var directions=play.Rig.Span < 18 ? nearRing : farRing;
+            Vector2 last = center + directions[0]*radius;
+            for (int i = 1; i < directions.Length; ++i)
+            {
+                Vector2 next = center + directions[i]*radius;
                 if (gap == 0 || i % gap != 0) Band(last, next, width, color);
                 last = next;
             }
@@ -75,10 +87,14 @@ namespace Siltline
         void Site(Vector2 at, Color color, float width, float depth, float yaw)
         {
             Vector2 Corner(float x, float z) => Footprint.ToWorld(new Vector2(x*width*.5f,z*depth*.5f),at,yaw);
-            Band(Corner(-1,-1), Corner(1,-1), stroke*1.6f, color);
-            Band(Corner(1,-1), Corner(1,1), stroke, color);
-            Band(Corner(1,1), Corner(-1,1), stroke, color);
-            Band(Corner(-1,1), Corner(-1,-1), stroke, color);
+            var a=Corner(-1,-1);
+            var b=Corner(1,-1);
+            var c=Corner(1,1);
+            var d=Corner(-1,1);
+            Band(a,b,stroke*1.6f,color);
+            Band(b,c,stroke,color);
+            Band(c,d,stroke,color);
+            Band(d,a,stroke,color);
         }
 
         void Path(System.Collections.Generic.List<Vector2> path, float width, Color color, bool band)
@@ -93,21 +109,32 @@ namespace Siltline
         // The footprint traced on the ground, a little outside the walls.
         void Outline(Structure b, Color color)
         {
-            var c = b.Center;
-            for (int i = 0; i < 4; ++i)
+            Vector2 Corner(int i)
             {
-                var a = b.Corner(i);
-                var d = b.Corner((i+1)%4);
-                Band(a+(a-c).normalized*.45f,d+(d-c).normalized*.45f,stroke*1.6f,color);
+                var p=b.Corner(i);
+                return p+(p-b.Center).normalized*.45f;
+            }
+            var first=Corner(0);
+            var last=first;
+            for (int i=1;i<=4;++i)
+            {
+                var next=i==4 ? first : Corner(i);
+                Band(last,next,stroke*1.6f,color);
+                last=next;
             }
         }
 
         void DrawOrder(Group g)
         {
-            if (g.Safe || g.ReportedAt < 0) return;
+            if (g.Safe || g.ReportedAt < 0 || g.Id>=play.View.VisibleGroups) return;
             for (int i = 0; i < g.People.Length; ++i)
-                if (play.SelectedPerson < 0 || (play.First == g && play.SelectedPerson == i))
-                    Ring(play.View.Member(g,i).Ground(),FieldView.Radius(g),stroke,blue,5);
+            {
+                ref readonly var person=ref g.People[i];
+                if (person.Condition==Condition.Dead || person.Recovered || person.Duty==Duty.Evacuated) continue;
+                bool focus=play.First==g && play.SelectedPerson==i;
+                if (play.SelectedPerson>=0 && !focus) continue;
+                Ring(play.View.Member(g,i).Ground(),FieldView.Radius(g),focus?stroke*1.5f:stroke,focus?yellow:blue,5);
+            }
             if ((!g.Pending && !g.EnRoute) || g.Course.Count==0) return;
             var tone = g.Pending ? yellow : blue;
             var from=play.View.Anchor(g).Ground();
@@ -121,10 +148,10 @@ namespace Siltline
 
         public void Render()
         {
+            if (points.Count!=0) mesh.Clear();
             points.Clear();
             indices.Clear();
             colors.Clear();
-            mesh.Clear();
             if (play.Minimal) return;
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
             // Ground routes fade out as the HUD's screen routes fade in.

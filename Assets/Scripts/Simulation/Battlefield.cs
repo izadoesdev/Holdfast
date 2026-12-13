@@ -50,6 +50,7 @@ namespace Siltline
         readonly bool[,] rails = new bool[Width*2,Height*2];
         // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
         readonly float[,] brush = new float[Width * 2 + 1, Height * 2 + 1];
+        bool hasExcavation;
 
         public Battlefield(Vale layout)
         {
@@ -99,18 +100,20 @@ namespace Siltline
                 BlockSite(prop.Point, rock ? 1.7f * prop.size : .55f, rock ? 1.9f*prop.size : 5.4f*prop.size);
             }
             // The two search sites stand on the outer relays: a farmhouse and a mill.
-            Routes.Nearest(layout.home,Travel.Foot,out var yard);
-            Yard = yard;
-            Routes.Nearest(Mirror(layout.home),Travel.Foot,out var opposite);
-            Opposite = opposite;
-            Structures.Add(new Structure(0,"Farm","Orchard",layout.relays[0],12,3.6f,Routes,yard));
-            Structures.Add(new Structure(1,"Mill","Sawmill",layout.relays[2],-34,3.6f,Routes,yard));
+            Structures.Add(new Structure(0,"Farm","Orchard",layout.relays[0],12,3.6f,Routes));
+            Structures.Add(new Structure(1,"Mill","Sawmill",layout.relays[2],-34,3.6f,Routes));
             foreach (var prop in enterable)
             {
                 string kind = prop.model == "Farm" ? "Farmhouse" : prop.model;
                 Structures.Add(new Structure(Structures.Count,prop.model,kind+" "+Skirmish.Grid(prop.Point),
-                    prop.Point,prop.yaw,prop.radius,Routes,yard));
+                    prop.Point,prop.yaw,prop.radius,Routes));
             }
+            // Label connected ground once, after every rotated footprint is solid.
+            Routes.Nearest(layout.home,Travel.Foot,out var yard);
+            Yard = yard;
+            Routes.Nearest(Mirror(layout.home),Travel.Foot,out var opposite);
+            Opposite = opposite;
+            foreach (var building in Structures) building.SetDoor(Routes,Yard);
         }
 
         public Structure StructureAt(Vector2 p, float margin = .4f)
@@ -180,9 +183,10 @@ namespace Siltline
             return false;
         }
 
-        public bool AtEdge(Vector2 p)
+        public bool AtEdge(Vector2 p) => Sheltered(p) || NearBarrier(p);
+
+        bool NearBarrier(Vector2 p)
         {
-            if (Sheltered(p)) return true;
             if (!Inside(p,1.4f)) return false;
             if (Rail(p+Vector2.right*.85f) || Rail(p-Vector2.right*.85f) ||
                 Rail(p+Vector2.up*.85f) || Rail(p-Vector2.up*.85f)) return true;
@@ -227,7 +231,7 @@ namespace Siltline
                 if (d>144 || d<.25f || d>=best || !Routes.Free(p,Travel.Foot) || Rail(p)) continue;
                 bool shelter=Sheltered(p);
                 float cost=d+(shelter ? 0 : 100);
-                if (cost>=best || (!shelter && !AtEdge(p))) continue;
+                if (cost>=best || (!shelter && !NearBarrier(p))) continue;
                 if (!Routes.OpenSegment(at,p,Travel.Foot))
                 {
                     if (shelter && d<indirect && RoomFor(walker,p)) { indirect=d; bend=p; }
@@ -328,7 +332,7 @@ namespace Siltline
 
         public float CutWeight(Vector2 p)
         {
-            if (!Inside(p)) return 0;
+            if (!hasExcavation || !Inside(p)) return 0;
             float x = p.x*2, z = p.y*2;
             int i = (int)x, j = (int)z;
             return Mathf.Lerp(Mathf.Lerp(brush[i,j], brush[i+1,j], x-i),
@@ -336,6 +340,7 @@ namespace Siltline
         }
 
         public static float Deformation(float w) =>
+            w <= .13f ? 0f :
             .225f * (Smooth(.13f, .776f, w) - Smooth(.776f, 1.15f, w)) - 1.23f*Smooth(.945f, 1.523f, w);
         public float Elevation(Vector2 p) => Natural(p) + Deformation(CutWeight(p));
         public bool Sheltered(Vector2 p) => CutWeight(p) > 1.09f || (Inside(p) && cover[(int)(p.x*2),(int)(p.y*2)]);
@@ -396,6 +401,7 @@ namespace Siltline
 
         public void Excavate(Vector2 a, Vector2 b)
         {
+            hasExcavation = true;
             Cuts.Add((a, b));
             int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-5);
             int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y)*2)-5);

@@ -96,6 +96,7 @@ namespace Siltline
         public float Range => Team.Role switch
         {
             Role.Line => 40, Role.Scout => 55, Role.Guard => 50,
+            Role.Sniper => 64, Role.Specialist => 36,
             Role.Warden or Role.Tank or Role.IFV or Role.AFV => 60,
             Role.AntiArmor or Role.AirGuard => 40, Role.Medic or Role.Engineer => 32, _ => 0
         };
@@ -423,7 +424,7 @@ namespace Siltline
         {
             bool heavy=Profile.Armored(p.Team.Role);
             bool guard=p.Team.Role==Role.Guard;
-            bool scout=p.Team.Role==Role.Scout;
+            bool scout=p.Team.Role is Role.Scout or Role.Sniper;
             if (p.Burst==0) p.Burst=heavy ? 3 : guard ? 7 : scout ? 1 : 2;
             p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : 3) : (guard ? 50 : 33)+(int)(Roll()*22));
             p.FireUntil=Ticks+12;

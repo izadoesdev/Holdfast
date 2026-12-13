@@ -24,10 +24,14 @@ namespace Siltline
         public readonly List<Group> Units = new List<Group>();
         internal readonly Dictionary<int,Vector2> KnownBases=new();
         readonly Dictionary<int,int> siteUpdates=new();
+        internal bool ReviewPending;
+
         internal void BaseReport(int index,Vector2 location,bool occupied,int observed)
         {
             if (siteUpdates.TryGetValue(index,out int previous) && previous>=observed) return;
             siteUpdates[index]=observed;
+            bool known=KnownBases.TryGetValue(index,out var old);
+            if (known!=occupied || occupied && old!=location) ReviewPending=true;
             if (occupied) KnownBases[index]=location;
             else KnownBases.Remove(index);
         }
@@ -52,6 +56,8 @@ namespace Siltline
         {
             if (now - report.At >= Expiry) return;
             if (Contacts.TryGetValue(report.Key, out var old) && old.At >= report.At) return;
+            // Freshness itself affects which contact the commander prioritises.
+            ReviewPending=true;
             Contacts[report.Key] = report;
             if (!lastCall.TryGetValue(report.Source, out int time) || now-time >= 300)
             {
@@ -80,7 +86,15 @@ namespace Siltline
             // An ordinary roll call and the final arrival can share a tick.
             // A slower routine packet must never undo a confirmed homecoming.
             if (g.Safe || report.At < g.ReportedAt || report.Number < g.Acknowledged) return;
+            if (report.At==g.ReportedAt && report.Number==g.Acknowledged && !report.Safe) return;
             bool first = g.ReportedAt < 0;
+            // A heartbeat still refreshes the map, but doesn't require a decision.
+            ReviewPending |= first || report.At-g.ReportedAt>=240 || report.Number!=g.Acknowledged ||
+                report.AtPoint!=g.Position || report.Present!=g.Present || report.Wounded!=g.Wounded ||
+                report.Dead!=g.Dead || report.Contact!=g.Contact || report.Moving!=g.EnRoute ||
+                report.Safe || report.Working!=g.Busy || report.Paused!=g.WorkPaused ||
+                report.Response!=g.Feedback || report.Garrison!=g.Garrison || report.Held!=g.Held ||
+                report.Number>=g.Issued && report.Destination!=g.Destination;
             if (report.Number > g.Acknowledged && report.Number == g.Issued)
                 LogAt(now, $"{g.Call} / {report.Response ?? "Copy"}");
             if (report.Wounded > g.Wounded && !first)
@@ -89,6 +103,10 @@ namespace Siltline
                 for (int i=0; i<report.People.Length; ++i)
                 {
                     var member=report.People[i];
+                    var prior=g.People[i];
+                    if (member.Key!=prior.Key || member.Condition!=prior.Condition || member.Duty!=prior.Duty ||
+                        member.Recovered!=prior.Recovered || member.Ammo!=prior.Ammo || member.Reserve!=prior.Reserve)
+                        ReviewPending=true;
                     if (member.Condition==Condition.Dead && (g.Stats.Human
                         ? g.RecordDeath(member) : g.People[i].Condition!=Condition.Dead))
                     {

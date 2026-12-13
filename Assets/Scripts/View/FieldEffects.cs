@@ -19,8 +19,9 @@ namespace Siltline
         readonly List<Vector2> tex = new List<Vector2>(512);
         readonly List<Color> shades = new List<Color>(512);
         readonly List<int> faces = new List<int>(768);
-        int cursor;
-        bool dirty;
+        const int PuffCount = 12;
+        readonly Vector3[] puffRight = new Vector3[PuffCount], puffUp = new Vector3[PuffCount];
+        int cursor, pending;
         float last;
 
         public FieldEffects(Battlefield map,Transform parent)
@@ -33,7 +34,11 @@ namespace Siltline
             clouds = Layer("Chimneys",parent,smoke);
             glow = new Material(Resources.Load<Shader>("Field/Orders"));
             fire = Layer("Gunfire",parent,glow);
-            tracks.vertices = imprints;
+            // Keep static colours separate so a print updates only its four positions.
+            tracks.SetVertexBufferParams(imprints.Length,
+                new VertexAttributeDescriptor(VertexAttribute.Position,VertexAttributeFormat.Float32,3,0),
+                new VertexAttributeDescriptor(VertexAttribute.Color,VertexAttributeFormat.UNorm8,4,1));
+            tracks.SetVertexBufferData(imprints,0,0,imprints.Length);
             var triangles = new int[Count*6];
             var colors = new Color32[Count*4];
             for (int i=0; i<Count; ++i)
@@ -43,8 +48,8 @@ namespace Siltline
                 triangles[t+3]=a; triangles[t+4]=a+2; triangles[t+5]=a+3;
                 for (int j=0;j<4;j++) colors[a+j] = new Color32(24,21,19,(byte)(j<2 ? 76 : 47));
             }
+            tracks.SetVertexBufferData(colors,0,0,colors.Length,1);
             tracks.triangles=triangles;
-            tracks.colors32=colors;
             tracks.bounds = new Bounds(new Vector3(160,0,128),new Vector3(335,45,270));
             var home = map.Layout.home;
             vents.Add(home.World(map.Natural(home)) + Quaternion.Euler(0,-17,0)*new Vector3(2.48f,5.24f,2.83f));
@@ -85,37 +90,52 @@ namespace Siltline
                 imprints[n+2]=(p-along-side*size).World(y);
                 imprints[n+3]=(p-along+side*size).World(y);
                 cursor=(cursor+1)%Count;
+                if (pending<Count) ++pending;
             }
-            dirty=true;
         }
 
         public void Render(Camera camera,float time,Skirmish game,float fraction)
         {
-            if (dirty && time-last > .081f)
+            if (pending>0 && time-last > .081f)
             {
-                tracks.SetVertices(imprints,0,imprints.Length,MeshUpdateFlags.DontRecalculateBounds);
+                // Split only when the dirty interval crosses the end of the ring.
+                int start=pending==Count ? 0 : (cursor+Count-pending)%Count;
+                int first=Mathf.Min(pending,Count-start);
+                tracks.SetVertexBufferData(imprints,start*4,start*4,first*4,0,MeshUpdateFlags.DontRecalculateBounds);
+                if (pending>first)
+                    tracks.SetVertexBufferData(imprints,0,0,(pending-first)*4,0,MeshUpdateFlags.DontRecalculateBounds);
                 last=time;
-                dirty=false;
+                pending=0;
             }
             vertices.Clear(); shades.Clear();
             var right = camera.transform.right;
             var up = camera.transform.up;
             int index=0;
+            bool axesReady=false;
             foreach (var origin in vents)
             {
                 ++index;
                 var v = camera.WorldToViewportPoint(origin);
                 if (v.x < -.49f || v.x > 1.4f || v.y < -.63f || v.y > 1.1f) continue;
-                bool chimney = origin.y > 3.1f;
-                for (int i=0; i<12; ++i)
+                if (!axesReady)
                 {
-                    float t=Mathf.Repeat(time*.144f+i/12f+index*.3f,1);
-                    float spin=i*2.17f+time*.182f;
+                    for (int i=0; i<PuffCount; ++i)
+                    {
+                        float spin=i*2.17f+time*.182f;
+                        float cos=Mathf.Cos(spin),sin=Mathf.Sin(spin);
+                        puffRight[i]=right*cos+up*sin;
+                        puffUp[i]=up*cos-right*sin;
+                    }
+                    axesReady=true;
+                }
+                bool chimney = origin.y > 3.1f;
+                for (int i=0; i<PuffCount; ++i)
+                {
+                    float t=Mathf.Repeat(time*.144f+(float)i/PuffCount+index*.3f,1);
                     var point=origin+new Vector3(t*t*9,t*6+Mathf.Sin(t*5)*.467f,t*1.75f);
                     float size = (.23f + t*2.65f)*(chimney ? 1 : 1.72f);
-                    float cos=Mathf.Cos(spin),sin=Mathf.Sin(spin);
-                    var u=(right*cos+up*sin)*size;
-                    var w=(up*cos-right*sin)*size;
+                    var u=puffRight[i]*size;
+                    var w=puffUp[i]*size;
                     var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
                     color.a *= (1-t)*Mathf.Clamp01(t*18);
                     Puff(point,u,w,color);

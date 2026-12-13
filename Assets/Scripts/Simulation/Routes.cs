@@ -40,8 +40,9 @@ namespace Siltline
         static int Cell(Vector2 p) => Mathf.Clamp((int)p.y, 0, Height - 1) * Width
                                    + Mathf.Clamp((int)p.x, 0, Width - 1);
         static Vector2 Center(int cell) => new Vector2(cell % Width + .5f, cell / Width + .5f);
+        // Inside already bounds both indices; no need to clamp again.
         public bool Free(Vector2 p, Travel mode) => Battlefield.Inside(p)
-                                                 && (blocked[Cell(p)] & (int)mode) == 0;
+                                                 && (blocked[(int)p.y * Width + (int)p.x] & (int)mode) == 0;
 
         // Supercover grid traversal. A swept segment cannot skip a one-cell
         // obstacle or squeeze diagonally through a closed corner.
@@ -50,6 +51,7 @@ namespace Siltline
             if (!Free(a,mode) || !Free(b,mode)) return false;
             if (mode == Travel.Air) return true;
             int x = (int)a.x, y = (int)a.y, ex = (int)b.x, ey = (int)b.y;
+            if (x == ex && y == ey) return true;
             int stepX = b.x >= a.x ? 1 : -1, stepY = b.y >= a.y ? 1 : -1;
             float dx = Mathf.Abs(b.x-a.x), dy = Mathf.Abs(b.y-a.y);
             float toX = (stepX > 0 ? x+1-a.x : a.x-x) * dy;
@@ -141,12 +143,15 @@ namespace Siltline
             int cell = Cell(result);
             int x = cell % Width, y = cell / Width;
             float best = float.PositiveInfinity;
-            for (int j = Mathf.Max(0, y - radius); j <= Mathf.Min(y + radius, Height - 1); ++j)
-            for (int i = Mathf.Max(0, x - radius); i <= Mathf.Min(x + radius, Width - 1); ++i)
+            int x0 = Mathf.Max(0, x - radius), x1 = Mathf.Min(x + radius, Width - 1);
+            int y1 = Mathf.Min(y + radius, Height - 1);
+            for (int j = Mathf.Max(0, y - radius); j <= y1; ++j)
+            for (int i = x0; i <= x1; ++i)
             {
-                var check = Center(i + j * Width);
+                if ((blocked[i + j * Width] & (int)mode) != 0) continue;
+                var check = new Vector2(i + .5f, j + .5f);
                 float d = (check - at).sqrMagnitude;
-                if (d >= best || !Free(check, mode)) continue;
+                if (d >= best) continue;
                 best = d;
                 result = check;
             }

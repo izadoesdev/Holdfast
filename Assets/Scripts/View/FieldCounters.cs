@@ -18,8 +18,9 @@ namespace Siltline
         struct Track
         {
             public Vector3 World;      // smoothed centre of the unit, lifted to chest height
+            public float[] Influence;  // contribution of each member to the main body
             public float Rise;         // eased height of heads above the label point, in metres
-            public Vector2 Anchor;     // World projected this frame (HUD units)
+            public Vector2 Ground, Anchor; // projected centre and preferred counter position
             public Vector2 Raw;        // the unsmoothed centre projected, for checks
             public Vector2 Label;
             public bool LabelVisible;
@@ -51,16 +52,68 @@ namespace Siltline
 
         static float Lift(Group g) => g.Stats.Travel == Travel.Air ? .45f : 1.05f;
 
-        Vector3 Centre(Group g)
+        // Share the friendly display positions across the field and both maps.
+        // Keep detached people even when the unit centre is outside the view.
+        readonly System.Collections.Generic.List<(Group group,int index,Vector3 point,bool picked,bool apart)> memberMarks=new(64);
+
+        // A leader can be the one left behind. Only search for the most
+        // central mobile member when the squad actually spans a large gap.
+        Vector2 SquadCore(Group g)
+        {
+            var core=play.View.Anchor(g).Ground();
+            for (int i=0;i<g.People.Length;i++)
+            {
+                if (g.People[i].Condition==Condition.Dead || g.People[i].Recovered ||
+                    (play.View.Member(g,i).Ground()-core).sqrMagnitude<=9*9) continue;
+                float best=float.PositiveInfinity;
+                for (int j=0;j<g.People.Length;j++)
+                {
+                    if (g.People[j].Condition is Condition.Unable or Condition.Dead) continue;
+                    var candidate=play.View.Member(g,j).Ground();
+                    float cost=0;
+                    for (int k=0;k<g.People.Length;k++)
+                        if (g.People[k].Condition is not (Condition.Unable or Condition.Dead))
+                            cost+=Vector2.Distance(candidate,play.View.Member(g,k).Ground());
+                    if (cost>=best) continue;
+                    best=cost;
+                    core=candidate;
+                }
+                break;
+            }
+            return core;
+        }
+
+        Vector3 Centre(Group g,ref Track track)
         {
             int n = g.People.Length;
             Vector3 sum = Vector3.zero;
-            int count = 0;
+            float count = 0;
+            bool human=g.Stats.Human;
+            bool picked=human && play.Selection.Contains(g);
+            bool squad=human && n>1 && g.Party<0 && g.Ready;
+            var core=squad ? SquadCore(g) : default;
+            bool fresh=!track.Known || track.Influence==null || track.Influence.Length!=n;
+            if (squad && fresh) track.Influence=new float[n];
             for (int i = 0; i < n; ++i)
             {
-                if (g.People[i].Condition == Condition.Dead) continue;
-                sum += play.View.Member(g,i);
-                ++count;
+                ref readonly var person=ref g.People[i];
+                if (person.Condition==Condition.Dead || person.Recovered || person.Duty==Duty.Evacuated) continue;
+                var point=play.View.Member(g,i);
+                // Beyond even the outer station of a six-person line. Don't
+                // let one distant member drag the plate off the main body.
+                bool apart=squad && (point.Ground()-core).sqrMagnitude>9*9;
+                if (picked || apart) memberMarks.Add((g,i,point,picked,apart));
+                // The badge switches immediately, but dropping a whole member
+                // in one frame would jerk this unit and every clustered neighbour.
+                float weight=1;
+                if (squad)
+                {
+                    float target=apart?0:1;
+                    weight=fresh ? target : Mathf.MoveTowards(track.Influence[i],target,frameDt*1.5f);
+                    track.Influence[i]=weight;
+                }
+                sum += point*weight;
+                count += weight;
             }
             if (count == 0) return play.View.Anchor(g);
             return sum/count+Vector3.up*Lift(g);
@@ -95,6 +148,7 @@ namespace Siltline
             labelFrame = frame;
             TrimSlots();
             wideness = play.Rig.Wideness;
+            memberMarks.Clear();
             int count = play.View.VisibleGroups;
             if (tracks.Length < count)
             {
@@ -116,12 +170,17 @@ namespace Siltline
                 t.Previous = t.Cluster;
                 t.Cluster = -1;
                 if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) { t.Known = t.Shown = false; continue; }
-                var centre = Centre(g);
+                var centre = Centre(g,ref t);
                 bool fresh = !t.Known || (t.World-centre).sqrMagnitude > 64;
                 t.World = fresh ? centre : Vector3.Lerp(t.World,centre,settle);
                 t.Known = true;
-                Place(centre,out t.Raw);
-                t.Shown = Place(t.World,out t.Anchor) && t.Anchor.x > -60 && t.Anchor.x < w+60 && t.Anchor.y > -60 && t.Anchor.y < h+60;
+                t.Shown = Place(t.World,out t.Ground) && t.Ground.x > -60 && t.Ground.x < w+60 && t.Ground.y > -60 && t.Ground.y < h+60;
+                t.Anchor=t.Ground;
+                // Lift before clustering so the layout accounts for the space
+                // above selected infantry and leaves their actual positions clear.
+                if (t.Shown && g.Stats.Human && play.Selection.Contains(g)) t.Anchor.y-=29;
+                if (t.World.Equals(centre)) t.Raw=t.Ground;
+                else Place(centre,out t.Raw);
                 // Heads near the label point lift the label above them, eased
                 // in metres so it follows the zoom exactly but never bobs.
                 float rise = 0;
@@ -149,12 +208,14 @@ namespace Siltline
             return i;
         }
 
-        void Join(int a,int b)
+        bool Join(int a,int b)
         {
             a = Root(a);
             b = Root(b);
+            if (a == b) return false;
             if (a < b) parent[b] = a;
-            else if (b < a) parent[a] = b;
+            else parent[a] = b;
+            return true;
         }
 
         // Counters that would touch join one cluster; a pair that was together
@@ -202,15 +263,11 @@ namespace Siltline
                 for (int b = a+1; b < shownCount; ++b)
                 {
                     int i = shown[a], j = shown[b];
-                    if (Root(i) == Root(j)) continue;
                     var r = tracks[i].Target+tracks[i].Anchor;
                     var s = tracks[j].Target+tracks[j].Anchor;
                     float margin=tracks[i].Previous>=0 && tracks[i].Previous==tracks[j].Previous ? 10 : 0;
                     if (Mathf.Abs(r.x-s.x) < CounterWidth+3+margin && Mathf.Abs(r.y-s.y) < CounterHeight+5+margin)
-                    {
-                        Join(i,j);
-                        merged = true;
-                    }
+                        merged |= Join(i,j);
                 }
                 if (!merged) break;
             }
@@ -281,13 +338,16 @@ namespace Siltline
             for (int k = 0; k < shownCount; ++k)
             {
                 ref var t = ref tracks[shown[k]];
-                if (t.Offset.sqrMagnitude < 49) continue;
+                if ((t.Rect.center-t.Ground).sqrMagnitude < 49) continue;
                 var r = t.Rect;
-                var end = new Vector2(Mathf.Clamp(t.Anchor.x,r.x+3,r.xMax-3),Mathf.Clamp(t.Anchor.y,r.y,r.yMax));
-                Stroke(t.Anchor,end,2.6f,shadow);
-                Stroke(t.Anchor,end,1.1f,paper);
-                Dot(t.Anchor,6,ink);
-                Dot(t.Anchor,3.5f,unitBlue);
+                var end = new Vector2(Mathf.Clamp(t.Ground.x,r.x+3,r.xMax-3),Mathf.Clamp(t.Ground.y,r.y,r.yMax));
+                Stroke(t.Ground,end,2.6f,shadow);
+                Stroke(t.Ground,end,1.1f,paper);
+                if (t.Ground==t.Anchor)
+                {
+                    Dot(t.Ground,6,ink);
+                    Dot(t.Ground,3.5f,unitBlue);
+                }
             }
             int over = -1;
             if (live && !pointerOnPanel)
@@ -377,8 +437,13 @@ namespace Siltline
                 int side = (t.Line+attempt)%3;
                 var line = side == 0 ? new Rect(block.xMax+6,r.y+1,width,20) :
                     side == 1 ? new Rect(block.x-6-width,r.y+1,width,20) : new Rect(r.center.x-width*.5f,block.yMax+7,width,20);
-                for (int stack = 0; stack < 4 && side == 2 && !LineClear(line,placed,g.Id); ++stack) line.y += 23;
-                if (!LineClear(line,placed,g.Id)) continue;
+                bool clear=LineClear(line,placed,g.Id);
+                for (int stack = 0; stack < 4 && side == 2 && !clear; ++stack)
+                {
+                    line.y += 23;
+                    clear=LineClear(line,placed,g.Id);
+                }
+                if (!clear) continue;
                 t.Line = side;
                 line = Snap(line);
                 lines[placed] = line;
@@ -399,6 +464,20 @@ namespace Siltline
                 if (shown[k] != self && Grow(tracks[shown[k]].Rect,2).Overlaps(line)) return false;
             for (int i = 0; i < placed; ++i) if (lines[i].Overlaps(line)) return false;
             return true;
+        }
+
+        static readonly Vector2[] ringOffsets=BuildRingOffsets();
+        static Vector2[] BuildRingOffsets()
+        {
+            var offsets=new Vector2[25];
+            for (int i=0;i<offsets.Length;i++) offsets[i]=RingOffset(i);
+            return offsets;
+        }
+
+        static Vector2 RingOffset(float step)
+        {
+            float angle=step/24f*Mathf.PI*2;
+            return new Vector2(Mathf.Sin(angle),-Mathf.Cos(angle))*11.2f;
         }
 
         // Enemy reports as round red counters: the shape that was seen and a
@@ -444,11 +523,12 @@ namespace Siltline
                 Dot(p,27,ink);
                 Dot(p,25,Fade(accent,.28f),true);
                 float left = enemyInSight[m] ? 1 : 1-Mathf.Clamp01(enemyAge[m]/(float)CommandPost.Expiry);
-                int steps = Mathf.CeilToInt(24*left);
+                float extent=24*left;
+                int steps = Mathf.CeilToInt(extent);
                 for (int s = 0; s < steps; ++s)
                 {
-                    float a0 = s/24f*Mathf.PI*2, a1 = Mathf.Min(s+1,24*left)/24f*Mathf.PI*2;
-                    Stroke(p+new Vector2(Mathf.Sin(a0),-Mathf.Cos(a0))*11.2f,p+new Vector2(Mathf.Sin(a1),-Mathf.Cos(a1))*11.2f,2.4f,accent);
+                    var end=s+1<=extent ? ringOffsets[s+1] : RingOffset(extent);
+                    Stroke(p+ringOffsets[s],p+end,2.4f,accent);
                 }
                 if (hot) Dot(p,19,raised);
                 Icon((int)c.Shape,p.x-7,p.y-7,14,accent);

@@ -11,20 +11,22 @@ namespace Siltline
         // Number keys pick sidebar cards while Z (build) or R (recruit) has them raised.
         public bool Keys;
         public int Tab;
-        static readonly Works[] baseCards = { Works.ForwardBase, Works.Barracks, Works.MotorPool, Works.Helipad, Works.Clinic, Works.Depot, Works.Relay, Works.Bunkhouse };
+        static readonly Works[] baseCards = { Works.ForwardBase, Works.Barracks, Works.MotorPool, Works.Helipad, Works.Clinic, Works.Depot, Works.Relay, Works.Bunkhouse, Works.Lookout, Works.FieldSchool };
         static readonly Works[] defenceCards = { Works.Trench, Works.Sandbags, Works.Wire, Works.TankTraps, Works.MGNest, Works.Watchtower, Works.Bunker };
-        static readonly Role[] infantryCards = { Role.Line, Role.Scout, Role.Medic, Role.Engineer, Role.Guard, Role.AntiArmor, Role.AirGuard };
+        static readonly Role[] infantryCards = { Role.Line, Role.Scout, Role.Medic, Role.Engineer, Role.Guard, Role.AntiArmor, Role.AirGuard, Role.Sniper, Role.Specialist };
         static readonly Role[] groundCards = { Role.Tank, Role.IFV, Role.AFV, Role.Warden, Role.Mole };
         static readonly Role[] supportCards = { Role.Kite, Role.Kestrel, Role.Hauler, Role.Ambulance, Role.Workshop };
         const int SupportTab = 4;
         Role[] RecruitCards => Tab switch { 2=>infantryCards, 3=>groundCards, _=>supportCards };
         bool FleetCard(int i) => Tab==SupportTab && i==supportCards.Length;
         static int ArtSlot(Role role) => role switch { Role.Hauler=>17, Role.Ambulance=>31, Role.Workshop=>32,
+            Role.Sniper=>1,Role.Specialist=>3,
             Role.AntiArmor=>33,Role.AirGuard=>34,Role.Tank=>38,Role.IFV=>39,Role.AFV=>40,_=>(int)role };
-        static int Bust(Role role) => role==Role.AntiArmor?35:role==Role.AirGuard?36:9+(int)role;
+        static int Bust(Role role) => role==Role.AntiArmor?35:role==Role.AirGuard?36:9+ArtSlot(role);
         static int Insignia(Role role) => role switch
         {
             Role.AntiArmor=>43,Role.AirGuard=>44,Role.Ambulance=>45,Role.Workshop=>46,
+            Role.Sniper=>1,Role.Specialist=>3,
             Role.Tank=>47,Role.IFV=>48,Role.AFV=>49,_=>(int)role
         };
         static readonly string[] tabNames = { "BASE", "DEFENCE", "INF", "GROUND", "AIR/LOG" };
@@ -36,6 +38,7 @@ namespace Siltline
         static readonly int[] gradeAt = { 0, 12, 30, 60, 100 };
         readonly System.Collections.Generic.List<Site> lanes = new System.Collections.Generic.List<Site>();
         Rect roster, card, ticker;
+        float rosterPitch;
 
         int CardCount => Tab switch
         {
@@ -55,6 +58,7 @@ namespace Siltline
         {
             Works.Trench => 14, Works.ForwardBase => 18, Works.Clinic => 16, Works.Barracks => 19,
             Works.Depot=>15, Works.Relay=>28, Works.Bunkhouse=>37,
+            Works.Lookout=>22, Works.FieldSchool=>37,
             Works.MotorPool => 20, Works.Helipad => 21, Works.Watchtower => 22, Works.Bunker => 23,
             Works.MGNest => 24, Works.Sandbags => 25, Works.Wire => 26, Works.TankTraps => 27, _ => 29
         };
@@ -63,13 +67,16 @@ namespace Siltline
         {
             Works.ForwardBase => 10, Works.Clinic => 2, Works.Barracks => 32, Works.MotorPool => 33,
             Works.Depot=>11, Works.Relay=>27, Works.Bunkhouse=>30,
+            Works.Lookout=>35, Works.FieldSchool=>3,
             Works.Helipad => 34, Works.Watchtower => 35, Works.Bunker => 36, Works.MGNest => 37,
             Works.Sandbags => 38, Works.Wire => 39, Works.TankTraps => 40, Works.Trench => 41, _ => 3
         };
 
         static string Brief(Role role) => role switch
         {
-            Role.Line => "12 people, one order",
+            Role.Line => "6 people, one order",
+            Role.Sniper => "Extended reach",
+            Role.Specialist => "Fast field defences",
             Role.Scout => "Fast, sees far",
             Role.Medic => "Recovers casualties",
             Role.Engineer => "Builds and fortifies",
@@ -102,11 +109,11 @@ namespace Siltline
             {
                 if (site.Lost || lanes.Contains(site)) continue;
                 if (site.Type==Works.ForwardBase ? site==Game.Company.Depot :
-                    (site.Type is Works.Barracks or Works.MotorPool or Works.Helipad) && Game.Producer(site.Type)==site)
+                    (site.Type is Works.Barracks or Works.MotorPool or Works.Helipad or Works.Lookout or Works.FieldSchool) && Game.Producer(site.Type)==site)
                     lanes.Add(site);
             }
-            // Leave room for the chart, tabs, four card rows and footer at 676px.
-            float room=h-118-72-92-250-56;
+            // Reserve enough space for five compact rows on the longer tabs.
+            float room=h-118-72-92-(CardCount>8?274:250)-56;
             int rowsAvailable=Mathf.Max(1,Mathf.FloorToInt((room+.01f)/22));
             int columns=Mathf.Max(1,(lanes.Count+rowsAvailable-1)/rowsAvailable);
             float width=(Side-22)/columns;
@@ -177,7 +184,8 @@ namespace Siltline
             NetworkLabel(Game.NetworkTier,x+48,42,ice);
             Code(Phrase("{0} AMMO",Game.Company.Depot.Ammo),x+153,42,ice,10);
             int used=Game.Count+Game.Company.Reserved;
-            Code(Pair(used,Game.Slots),x+Side-14,22,used>=Game.Slots?accent:paper,14,Align.Right);
+            int slots=Game.Slots;
+            Code(Pair(used,slots),x+Side-14,22,used>=slots?accent:paper,14,Align.Right);
             int dead=Game.Headquarters.Fatalities;
             Code(dead>0?Phrase("{0} KIA",dead):"UNITS",x+Side-14,42,dead>0?accent:quiet,10,Align.Right);
             Block(x+12,56,Side-24,1,steel);
@@ -195,10 +203,11 @@ namespace Siltline
             Block(clock.x+4,clock.yMax-4,(clock.width-8)*due,2,amber);
             Block(x+12,114,Side-24,1,steel);
 
-            // The chart. It shrinks on short windows so four rows of cards still fit.
+            // The chart shrinks on short windows to keep every card reachable.
+            int rows = Mathf.Max(4,(CardCount+1)/2);
             float top = ProductionRows(x);
             float mapW = Side-24, mapH = mapW*.8f;
-            float room = h-top-72-56-(4*80+18);
+            float room = h-top-72-56-(rows*80+(rows-1)*6);
             if (mapH > room)
             {
                 mapH = Mathf.Max(92,room);
@@ -238,13 +247,20 @@ namespace Siltline
             var area = new Rect(x+12,y,Side-24,h-56-y);
             const float gap = 6;
             float cw = (area.width-gap)*.5f;
-            float ch = Mathf.Clamp((area.height-gap*3)/4,58,124);
+            float ch = Mathf.Clamp((area.height-gap*(rows-1))/rows,50,124);
+            // Share scans across cards, never across HUD updates (even when paused).
+            if (Tab<=1)
+            {
+                System.Array.Clear(buildCounts,0,buildCounts.Length);
+                foreach (var job in Game.WorksInProgress) ++buildCounts[(int)job.Type];
+            }
+            else System.Array.Clear(muster,0,muster.Length);
             for (int i=0;i<CardCount;i++)
             {
                 var c = new Rect(area.x+(i%2)*(cw+gap),area.y+(i/2)*(ch+gap),cw,ch);
                 if (Tab<=1) BuildCard(c,Tab==0?baseCards[i]:defenceCards[i],i);
-                else if (FleetCard(i)) RecruitCard(c,Role.Hauler,i,true);
-                else RecruitCard(c,RecruitCards[i],i);
+                else if (FleetCard(i)) RecruitCard(c,Role.Hauler,i,used>=slots,true);
+                else RecruitCard(c,RecruitCards[i],i,used>=slots);
             }
 
             float fy = h-46;
@@ -270,11 +286,16 @@ namespace Siltline
             Code(value,r.x+25,r.y+31,white,18);
         }
 
+        readonly int[] buildCounts=new int[Blueprint.Catalog.Length];
+        readonly (Site source,int depth,bool checkedSite)[] muster=new (Site,int,bool)[Blueprint.Catalog.Length];
+        (Works type,string error) buildHintKey;
+        string buildHint;
+
         // Ask the simulation for the wording only when its inputs change.
         // The forward-base limit also depends on lost and unfinished posts.
-        readonly (Works type,int supplies,int people,string error,bool valid)[] buildChecks=new (Works,int,int,string,bool)[8];
+        readonly (Works type,int supplies,int people,string error,bool valid)[] buildChecks=new (Works,int,int,string,bool)[Blueprint.Catalog.Length];
         readonly (Role role,int supplies,int people,bool full,Site source,int depth,string error,bool valid)[] recruitChecks=
-            new (Role,int,int,bool,Site,int,string,bool)[8];
+            new (Role,int,int,bool,Site,int,string,bool)[Profile.Roster.Length];
 
         void BuildCard(Rect c,Works type,int index)
         {
@@ -287,17 +308,23 @@ namespace Siltline
             string error = check.error;
             bool active = play.Mode==Tool.Build && play.Construction==type;
             bool over = Hitbox(c,Action.Blueprint,null,(int)type);
-            if (over) hint = plan.Name+"  /  "+plan.Description+(error!=null?"  /  "+error:"");
-            if (over && plan.Adaptable)
-                hint=$"{plan.Description}  /  Convert: {plan.ConversionCost} supplies + 1 person";
-            int building = 0;
-            foreach (var job in Game.WorksInProgress) if (job.Type==type) ++building;
+            if (over)
+            {
+                if (buildHint==null || buildHintKey!=(type,error))
+                {
+                    buildHintKey=(type,error);
+                    buildHint=plan.Adaptable ? $"{plan.Description}  /  Convert: {plan.ConversionCost} supplies + 1 person" :
+                        plan.Name+"  /  "+plan.Description+(error!=null?"  /  "+error:"");
+                }
+                hint=buildHint;
+            }
+            int building=buildCounts[(int)type];
             Card(c,Picture(type),plan.Name,plan.Line?Phrase("{0}/m",plan.Cost):Number(plan.Cost),
                 plan.Staff,plan.Adaptable && Game.Supplies>=plan.ConversionCost && Game.Personnel>0?null:error,
                 over,active,index,building>0?Phrase("{0} BUILDING",building):plan.Adaptable?"ADAPT":"");
         }
 
-        void RecruitCard(Rect c,Role role,int index,bool fleet=false)
+        void RecruitCard(Rect c,Role role,int index,bool full,bool fleet=false)
         {
             var unit = Profile.Roster[(int)role];
             string error;
@@ -306,11 +333,16 @@ namespace Siltline
             {
                 ref var check=ref recruitChecks[index];
                 int supplies=(int)Game.Supplies;
-                bool full=Game.Count+Game.Company.Reserved>=Game.Slots;
-                var source=Game.Company.ProductionSite(Blueprint.Trains(role),out int depth);
+                var trains=Blueprint.Trains(role);
+                ref var lane=ref muster[(int)trains];
+                if (!lane.checkedSite)
+                {
+                    lane.source=Game.Company.ProductionSite(trains,out lane.depth);
+                    lane.checkedSite=true;
+                }
                 if (!check.valid || check.role!=role || check.supplies!=supplies || check.people!=Game.Personnel ||
-                    check.full!=full || check.source!=source || check.depth!=depth)
-                    check=(role,supplies,Game.Personnel,full,source,depth,Game.RecruitError(role),true);
+                    check.full!=full || check.source!=lane.source || check.depth!=lane.depth)
+                    check=(role,supplies,Game.Personnel,full,lane.source,lane.depth,Game.RecruitError(role),true);
                 error=check.error;
             }
             bool over = Hitbox(c,fleet?Action.Fleet:Action.Buy,null,(int)role);
@@ -352,6 +384,8 @@ namespace Siltline
                     "Build a barracks first"=>"NEEDS BARRACKS",
                     "Build a motor pool first"=>"NEEDS MOTOR POOL",
                     "Build a helipad first"=>"NEEDS HELIPAD",
+                    "Build a lookout first"=>"NEEDS LOOKOUT",
+                    "Build a field school first"=>"NEEDS FIELD SCHOOL",
                     _=>"NEEDS UNIT SLOTS"
                 };
                 Text(need,band.xMax-4,band.center.y,10,accent,Type.Mono,Align.Right,max:band.width-26);
@@ -369,11 +403,11 @@ namespace Siltline
             }
             if (active) Border(c,amber,2);
             else if (over) Border(c,Fade(paper,.5f));
-            if (Keys && index<9)
+            if (Keys && index<10)
             {
                 var key = new Rect(c.x+5,c.y+5,17,17);
                 Paint(key,ink);
-                Code(Number(index+1),key.center.x,key.center.y,amber,11,Align.Center);
+                Code(Number((index+1)%10),key.center.x,key.center.y,amber,11,Align.Center);
             }
         }
 
@@ -382,8 +416,8 @@ namespace Siltline
         {
             int count = 0;
             foreach (var g in Units) if (g.Party<0 && !g.Archived(Game.Ticks)) ++count;
-            float pitch = Mathf.Clamp((h-240)/Mathf.Max(1,count),20,29);
-            roster = new Rect(0,0,252,18+count*pitch);
+            rosterPitch = Mathf.Clamp((h-240)/Mathf.Max(1,count),20,29);
+            roster = new Rect(0,0,252,18+count*rosterPitch);
             var first = play.First;
             card = default;
             if (first==null)
@@ -392,7 +426,7 @@ namespace Siltline
             }
             else
             {
-                float ph = play.Selection.Count>6 || first.Stats.Human && first.People.Length>6 ? 166 : 138;
+                float ph = SelectionHeight;
                 card = new Rect(0,h-ph-18,Mathf.Min(610,w-Side-36)+20,ph+18);
             }
             float cx = Mathf.Max(472,(w-Side)*.5f);
@@ -419,9 +453,7 @@ namespace Siltline
         // Every unit, top left. The number matches its field label and destination pin.
         void Roster()
         {
-            int count = 0;
-            foreach (var g in Units) if (g.Party<0 && !g.Archived(Game.Ticks)) ++count;
-            float pitch = Mathf.Clamp((h-240)/Mathf.Max(1,count),20,29);
+            float pitch = rosterPitch;
             int slot = 0;
             foreach (var g in Units)
             {
@@ -440,7 +472,6 @@ namespace Siltline
                 Text(warning??g.Activity,row.xMax-8,row.center.y,13,warning!=null?amber:g.ActiveOrder||g.Wounded>0?tint:quiet,align:Align.Right,max:96);
                 ++slot;
             }
-            roster = new Rect(0,0,252,18+slot*pitch);
         }
 
         static string Rank(in PersonReport p) => p.Grade switch { "Sgt" => "SGT", "Cpl" => "CPL", "LCpl" => "LCPL", _ => "PVT" };
@@ -480,6 +511,17 @@ namespace Siltline
             p.Duty==Duty.SeekingShelter || p.Duty==Duty.Carrying || p.Duty==Duty.Assisting ? amber :
             p.Condition==Condition.Exhausted ? quiet : calm;
 
+        bool SquadControls
+        {
+            get
+            {
+                foreach (var g in play.Selection)
+                    if (g.Stats.Human && Game.CanOrder(g)) return true;
+                return false;
+            }
+        }
+        float SelectionHeight => (play.Selection.Count>6 ? 166 : 138) + (SquadControls ? 34 : 0);
+
         void Selection()
         {
             var g = play.First;
@@ -489,11 +531,17 @@ namespace Siltline
                 if (Game.Count<=3 && Game.Seconds<240 && play.Mode==Tool.Select && !ExpandedMap) Opening();
                 return;
             }
-            bool platoon = play.Selection.Count>6 || g.Stats.Human && g.People.Length>6;
-            float pw = Mathf.Min(610,w-Side-36), ph = platoon ? 166 : 138;
+            float pw = Mathf.Min(610,w-Side-36), ph = SelectionHeight;
             var r = new Rect(12,h-ph-12,pw,ph);
             card = new Rect(0,r.y-6,r.xMax+8,h-r.y+6);
             PanelPlate(r,ink);
+            if (SquadControls)
+            {
+                float half=(r.width-22)*.5f;
+                Button(new Rect(r.x+8,r.yMax-34,half,27),"Regroup   C",Action.Regroup);
+                Button(new Rect(r.x+14+half,r.yMax-34,half,27),"Find farthest   J",Action.LocateStray);
+                r.height-=34;
+            }
             if (play.Selection.Count>1) { Several(r); return; }
             if (play.SelectedPerson>=0 && g.Stats.Human) { Soldier(r,g,play.SelectedPerson); return; }
             Unit(r,g);
@@ -693,7 +741,7 @@ namespace Siltline
             Text(status,r.xMax-14,r.y+20,14,paper,align:Align.Right,max:150);
             Text("Pick a building on the right; the crew walks over and builds it. Any unit can build.",r.x+16,r.y+46,14,paper,max:r.width-30);
             Text("The resident force is building at FOB Thorn in the east and will come for you.",r.x+16,r.y+67,14,quiet,max:r.width-30);
-            Text("INF: AT and MANPADS need barracks. GROUND: build a motor pool.",r.x+16,r.y+88,14,quiet,max:r.width-30);
+            Text("Lookout trains sniper pairs. Field school trains specialists.",r.x+16,r.y+88,14,quiet,max:r.width-30);
         }
 
         // The battle at a glance: both sides' FOBs, and how far any of them is from

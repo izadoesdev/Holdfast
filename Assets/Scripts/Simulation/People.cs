@@ -74,7 +74,11 @@ namespace Siltline
         {
             if (number < LastOrder) return false;
             if (number==LastOrder && at==Goal && (Duty==Duty.SeekingShelter || Duty==Duty.Resting)) return true;
-            if (number > LastOrder) retries = 0;
+            if (number > LastOrder)
+            {
+                retries = nextRegroup = catchUpUntil = 0;
+                regrouped = false;
+            }
             LastOrder = number;
             Goal = at;
             if (Relocate(at)) return true;
@@ -90,7 +94,9 @@ namespace Siltline
             tailCursor = -1;
             if (!replanning) { stall = 0; bestGap = float.MaxValue; }
             destination = point;
-            Short = Stalled = false;
+            // Replanning a fallback leg does not make it the ordered station.
+            Short = next==Duty.Moving && point!=Goal && OnMarch;
+            Stalled = false;
             var mode = Team.Stats.Travel;
             plannedAt = map.Routes.RevisionOf(mode);
             if ((Position-point).sqrMagnitude < .02f)
@@ -113,32 +119,43 @@ namespace Siltline
                 {
                     steps.Clear();
                     Duty = Duty.Waiting;
+                    if (next==Duty.Moving && OnMarch) Short=true;
                     return false;
                 }
-                Short = (near-point).sqrMagnitude > 6.25f;
+                Short |= (near-point).sqrMagnitude > 6.25f;
                 destination = near;
             }
             Duty = next;
             return true;
         }
 
-        // Join the leader's planned path where it is in sight and leave it where the
-        // own end point is, instead of searching the whole district again. A platoon
-        // order costs one search, not twelve, and the column follows one road.
+        // Share difficult legs, not the guide's final parking spot.
         bool Borrow(Routes nav, Vector2 point)
         {
+            if (Team.Stats.Travel != Travel.Foot || (Team.People[0] == this && Mobile)) return false;
             var guide = Team.Leader;
-            if (guide == this || guide.LastOrder != LastOrder || !guide.Walking || Team.Stats.Travel != Travel.Foot ||
+            if (guide == this || guide.LastOrder != LastOrder || !guide.Walking ||
                 (point-guide.destination).sqrMagnitude > 15*15 || !nav.Free(Position,Travel.Foot) ||
                 !nav.Nearest(point,Travel.Foot,out var end,3)) return false;
             var path = guide.steps;
+            if (OnMarch && nav.Cruise(Position,end,Travel.Foot))
+            {
+                steps.Clear();
+                steps.Add(end);
+                return true;
+            }
             int entry = -1, exit = -1;
             for (int i = Mathf.Min(path.Count-1,guide.cursor+3); i >= guide.cursor && entry < 0; --i)
                 if (nav.OpenSegment(Position,path[i],Travel.Foot)) entry = i;
-            for (int i = path.Count-1; i >= entry && entry >= 0 && exit < 0; --i)
+            for (int k=0; entry>=0 && entry+k<path.Count && exit<0; ++k)
+            {
+                int i=OnMarch ? entry+k : path.Count-1-k;
                 if (nav.OpenSegment(path[i],end,Travel.Foot)) exit = i;
+            }
             if (exit < 0) return false;
             steps.Clear();
+            int capacity = exit-entry+2; // Include room for the optional endpoint.
+            if (steps.Capacity < capacity) steps.Capacity = Mathf.Max(capacity,Mathf.Max(4,steps.Capacity*2));
             for (int i = entry; i <= exit; ++i) steps.Add(path[i]);
             if ((steps[steps.Count-1]-end).sqrMagnitude > .0001f) steps.Add(end);
             return true;
@@ -400,6 +417,8 @@ namespace Siltline
 
         public void Step(Battlefield map, int tick)
         {
+            if (Walking && OnMarch) Team.PrepareMarch(map.Routes,tick);
+            else Marching=false;
             // On the way to, or waiting outside, a building that has come down.
             if (Building != null && Building.Collapsed && !Inside) Abandon();
             if (!Mobile)
@@ -433,6 +452,9 @@ namespace Siltline
                 nextCover = Mathf.Max(nextCover,committedUntil);
                 Route(map,Goal,Team.Party >= 0 ? Duty.Returning : Duty.Moving);
             }
+            if ((tick+Key)%40==0 && tick>=nextRegroup && OnMarch &&
+                !UnderFire(tick) && !HasNews(tick) && HullGap>=36 && !Team.Overwatch)
+                Regroup(map,tick);
             TravelStep(map,tick);
             if (Building != null && !Walking && patient == null && Duty != Duty.Resting) Approach(map,tick);
         }
@@ -454,6 +476,7 @@ namespace Siltline
         // The way the last move order pointed, for keeping station on the march
         // and facing on arrival; zero for work and holds.
         public Vector2 Heading;
+        internal int MarchOrder=-1;
         public int LastOrder, Radio, NextReport, FreeChannel, DropReady;
         // How far the furthest member trails its station behind the leader, and
         // which half of the section covers while the other moves under fire.
@@ -513,8 +536,7 @@ namespace Siltline
             "Roland","Salim","Chase","Burke","Parkes","Kato","Nash","Wood","Khan","Tate","Long","Cruz" };
         internal static string Surname(int key) => names[key % names.Length];
 
-        // Irregular arrival area, reseeded for each order. A platoon is one
-        // selectable group but its members don't march in a rigid triangle.
+        // Initial muster and non-march offsets.
         public Vector2 Slot(int i,Vector2 heading,int order=0)
         {
             if (i == 0) return Vector2.zero;

@@ -34,6 +34,7 @@ namespace Siltline
         readonly Transform parent;
         readonly Material material;
         readonly List<Run> runs = new List<Run>();
+        bool rebuildPending;
         // Where one trench joins another, and the direction the joining trench leaves in.
         readonly List<(Vector2 at, Vector2 toward)> openings = new List<(Vector2,Vector2)>();
         readonly List<Vector3> positions = new List<Vector3>(8192);
@@ -100,6 +101,7 @@ namespace Siltline
                 run.Dirty.Add(true);
             }
             run.Dirty[chunk] = true;
+            rebuildPending = true;
             // The cap at the old end comes off.
             if (chunk > 0 && cut%ChunkCuts == 0) run.Dirty[chunk-1] = true;
             Touch(b,(a-b).normalized,run);
@@ -108,15 +110,18 @@ namespace Siltline
         // Rebuild what changed: at most a few chunks a frame.
         public void Update()
         {
+            if (!rebuildPending) return;
             int budget = 4;
             foreach (var run in runs)
-                for (int c = 0; c < run.Meshes.Count && budget > 0; ++c)
+                for (int c = 0; c < run.Meshes.Count; ++c)
                 {
                     if (!run.Dirty[c]) continue;
+                    if (budget == 0) return;
                     run.Dirty[c] = false;
                     Build(run,c);
                     --budget;
                 }
+            rebuildPending = false;
         }
 
         // A trench that starts on, or reaches, another one opens a gap in it.
@@ -171,7 +176,7 @@ namespace Siltline
         static readonly Color[] bags = { Rgb(146,128,92), Rgb(128,118,84), Rgb(138,122,90), Rgb(116,106,78), Rgb(154,138,102), Rgb(124,110,86) };
         static readonly Color post = Rgb(86,70,54), soil = Rgb(92,72,54);
 
-        static Color Rgb(int r, int g, int b) => new Color(r/255f,g/255f,b/255f);
+        static Color Rgb(int r, int g, int b) => new Color(r/255f,g/255f,b/255f).linear;
 
         uint seed;
         int piece;
@@ -181,14 +186,14 @@ namespace Siltline
             ++piece;
             var c = palette[(int)(Roll(seed,piece,7)*palette.Length)%palette.Length];
             float shade = (1-vary+2*vary*Roll(seed,piece,13))*Mathf.Lerp(.5f,1,Mathf.Clamp01((y-floor)/Depth));
-            return (Color32)(c.linear*shade);
+            return (Color32)(c*shade);
         }
 
         Color32 Tone(Color c, float y, float floor, float vary = .1f)
         {
             ++piece;
             float shade = (1-vary+2*vary*Roll(seed,piece,13))*Mathf.Lerp(.5f,1,Mathf.Clamp01((y-floor)/Depth));
-            return (Color32)(c.linear*shade);
+            return (Color32)(c*shade);
         }
 
         void Build(Run run, int chunk)
@@ -205,7 +210,6 @@ namespace Siltline
             mesh.SetColors(colors);
             mesh.SetUVs(0,grains);
             mesh.SetTriangles(triangles,0);
-            mesh.RecalculateBounds();
         }
 
         // One dug metre: its stretch of floor, both walls, the parapet and, at
@@ -378,7 +382,7 @@ namespace Siltline
                     float size = .12f+Roll(seed,i,790+k)*.16f;
                     var along = Rotate(dir,Roll(seed,i,795+k)*3);
                     Bag(spot.World(lip-size*.12f),along.World(0)*size*1.4f,Vector3.up*size*.5f,Vector2.Perpendicular(along).World(0)*size,
-                        Tone(soil,lip+.5f,floor,.1f),3,1);
+                        Tone(soil,lip+.5f,floor,.1f),3);
                 }
             }
         }
@@ -536,20 +540,36 @@ namespace Siltline
         }
 
         // A soft, rounded sandbag: three rings of a squared ellipse and two caps.
-        void Bag(Vector3 c, Vector3 along, Vector3 up, Vector3 across, Color32 tint, int kind = 1, float round = .32f)
+        static readonly Vector3[] bagProfile = Profile(.32f), spoilProfile = Profile(1);
+
+        static Vector3[] Profile(float round)
         {
-            int k = positions.Count;
+            var profile = new Vector3[24];
             float[] heights = { -1, -.1f, .66f };
             float[] scales = { .9f, 1, .86f };
+            for (int j = 0; j < 8; ++j)
+            {
+                float angle = (j+.5f)*Mathf.PI/4;
+                float x = Mathf.Cos(angle), z = Mathf.Sin(angle);
+                x = Mathf.Sign(x)*Mathf.Pow(Mathf.Abs(x),round);
+                z = Mathf.Sign(z)*Mathf.Pow(Mathf.Abs(z),round);
+                for (int r = 0; r < 3; ++r)
+                    profile[r*8+j] = new Vector3(x*scales[r],heights[r],z*scales[r]);
+            }
+            return profile;
+        }
+
+        void Bag(Vector3 c, Vector3 along, Vector3 up, Vector3 across, Color32 tint, int kind = 1)
+        {
+            int k = positions.Count;
+            var profile = kind == 3 ? spoilProfile : bagProfile;
             var ax = along.normalized; var ay = up.normalized; var az = across.normalized;
             float lx = along.magnitude, ly = up.magnitude, lz = across.magnitude;
             for (int r = 0; r < 3; ++r)
                 for (int j = 0; j < 8; ++j)
                 {
-                    float angle = (j+.5f)*Mathf.PI/4;
-                    float cx = Mathf.Sign(Mathf.Cos(angle))*Mathf.Pow(Mathf.Abs(Mathf.Cos(angle)),round)*scales[r];
-                    float cz = Mathf.Sign(Mathf.Sin(angle))*Mathf.Pow(Mathf.Abs(Mathf.Sin(angle)),round)*scales[r];
-                    float cy = heights[r];
+                    var p = profile[r*8+j];
+                    float cx = p.x, cy = p.y, cz = p.z;
                     positions.Add(c+along*cx+up*cy+across*cz);
                     normals.Add((ax*cx/lx+ay*cy*1.4f/ly+az*cz/lz).normalized);
                     colors.Add(tint);

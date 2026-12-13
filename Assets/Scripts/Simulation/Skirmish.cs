@@ -323,11 +323,17 @@ namespace Siltline
                 }
         }
 
-        // The resident commander's plan for the next few seconds, carried out
-        // through the same orders, placements and purchases the player uses.
+        internal int LastCommandTick { get; private set; }
+
         void Command()
         {
-            resident.Think(ResidentDesk,Ticks);
+            // Both radios have drained this tick. A scheduled review consumes
+            // the same batch, so it never triggers a second planning pass.
+            bool periodic=(Ticks-1)%100==0;
+            if (!periodic && !ResidentDesk.ReviewPending) return;
+            ResidentDesk.ReviewPending=false;
+            LastCommandTick=Ticks;
+            resident.Think(ResidentDesk,Ticks,planEconomy:periodic);
             foreach (var d in resident.Orders)
             {
                 switch (d.Kind)
@@ -468,7 +474,7 @@ namespace Siltline
             Stamp(0);
             outbound.Advance(Ticks);
             inland.Advance(Ticks);
-            if (Ticks%100 == 1) Command();
+            Command();
             Stamp(1);
             foreach (var s in blue) StepSection(s,outbound);
             foreach (var s in red) StepSection(s,inland);

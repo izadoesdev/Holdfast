@@ -153,6 +153,12 @@ namespace Siltline
                     if (job?.Building!=null) s.Garrison=job.Building;
                     Vector2 heading = at-s.Position;
                     s.Heading = intent == Intent.Move && heading.sqrMagnitude > 1 ? heading.normalized : Vector2.zero;
+                    if (intent==Intent.Move && s.Stats.Human && s.Party<0)
+                    {
+                        s.MarchOrder=serial;
+                        var forward=s.Heading==Vector2.zero ? s.Leader.Facing : s.Heading;
+                        AssignMarch(s,forward,at);
+                    }
                     for (int i = 0; i < s.People.Length; ++i)
                     {
                         Person person = s.People[i];
@@ -175,7 +181,8 @@ namespace Siltline
                             else network.Local(person,i,serial,Join);
                             continue;
                         }
-                        Vector2 point = intent == Intent.Wait ? (person==s.Leader?s.Destination:person.Position) : at+s.Slot(i,heading,serial);
+                        Vector2 point = intent == Intent.Wait ? (person==s.Leader?s.Destination:person.Position) :
+                            s.MarchOrder==serial ? person.MarchGoal : at+s.Slot(i,heading,serial);
                         if (job != null) point = WorkSpot(job,s,i);
                         if (person == s.Leader)
                         {
@@ -195,12 +202,52 @@ namespace Siltline
                         }
                         else network.Local(person,i,serial,() =>
                         {
-                            if (intent!=Intent.Work || job!=null && s.Work==job) person.Accept(Map,point,serial);
+                            if (intent!=Intent.Work || job!=null && s.Work==job)
+                                person.Accept(Map,intent==Intent.Wait && s.Stats.Human ? person.Position : point,serial);
                         });
                     }
                 }
                 network.Report(s,Supported(s));
             });
+        }
+
+        // Reserve distinct, mutually accessible endpoints before the local
+        // messages go out. Fold a blocked wing around the destination rather
+        // than snapping several walkers onto the same side of a wall.
+        void AssignMarch(Section s,Vector2 forward,Vector2 at)
+        {
+            var guide=s.Leader;
+            guide.MarchGoal=at;
+            guide.MarchOffset=Vector2.zero;
+            if (Map.Routes.Nearest(at,Travel.Foot,out var free)) at=free;
+            int rank=0;
+            foreach (var p in s.People)
+            {
+                if (p==guide) continue;
+                p.MarchGoal=at;
+                p.MarchOffset=Vector2.zero;
+                if (!p.Mobile) continue;
+                ++rank;
+                float phase=p.Key*2.4f+s.LastOrder*.83f;
+                float side=rank%2==1 ? 1 : -1;
+                float width=rank==5 ? 0 : side*(rank<=2 ? 2.1f : 3.45f);
+                float depth=rank==5 ? 4.45f : rank<=2 ? 1.2f : 3.45f;
+                p.MarchOffset=new Vector2(width+.26f*Mathf.Sin(phase),depth+.34f*side+.18f*Mathf.Cos(phase))*(1+.36f*s.Spacing);
+                var offset=Vector2.Perpendicular(forward)*p.MarchOffset.x-forward*p.MarchOffset.y;
+                for (int k=0;k<32;k++)
+                {
+                    float angle=phase+k*2.4f;
+                    var spot=k==0 ? at+offset : at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(1.9f+.13f*k);
+                    if (!Map.Routes.OpenSegment(at,spot,Travel.Foot)) continue;
+                    bool taken=false;
+                    foreach (var other in s.People)
+                    {
+                        if (other==p) break;
+                        if (other.Mobile && (spot-other.MarchGoal).sqrMagnitude<3.24f) { taken=true; break; }
+                    }
+                    if (!taken) { p.MarchGoal=spot; break; }
+                }
+            }
         }
 
         // Project a plan using only the company's own report and public terrain.
@@ -234,7 +281,8 @@ namespace Siltline
         Vector2 Alongside(Section s, Vector2 at)
         {
             if (s.Stats.Travel == Travel.Air) return at;
-            float Size(Section t) => t.Stats.Members >= 10 ? 4.6f : t.Stats.Travel == Travel.Wheel ? 3.5f : 2.6f;
+            // A six-person squad is about seven metres wide at its destination.
+            float Size(Section t) => t.Stats.Members >= 6 || t.Stats.Travel == Travel.Wheel ? 3.5f : 2.6f;
             bool Taken(Vector2 p)
             {
                 foreach (var other in Teams(s.Side))

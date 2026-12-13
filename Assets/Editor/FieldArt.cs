@@ -35,6 +35,10 @@ namespace Siltline.Editor
 
             var motion = JsonUtility.FromJson<Timeline>(
                 AssetDatabase.LoadAssetAtPath<TextAsset>("Assets/Editor/Motions.json").text);
+            // Remapped materials aren't embedded subassets. A clean import can have
+            // the old remap but no generated material, leaving a magenta model.
+            var vehiclePaint=Paint("VehicleWorks");
+            if (!vehiclePaint) throw new InvalidOperationException("Missing VehicleWorks paint");
             foreach (var id in AssetDatabase.FindAssets("t:Model", new[] { Folder + "Models" }))
             {
                 string path = AssetDatabase.GUIDToAssetPath(id);
@@ -54,6 +58,9 @@ namespace Siltline.Editor
                     });
                 }
                 importer.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), "Field colors"), main);
+                foreach (var slot in importer.GetExternalObjectMap().Keys)
+                    if (slot.type==typeof(Material) && slot.name=="VehicleWorks")
+                        importer.AddRemap(slot,vehiclePaint);
                 // Any other material slot N is painted from Models/N.png (see Paint below).
                 foreach (var embedded in AssetDatabase.LoadAllAssetRepresentationsAtPath(path))
                     if (embedded is Material slot && slot.name != "Field colors" && Paint(slot.name) is Material own)

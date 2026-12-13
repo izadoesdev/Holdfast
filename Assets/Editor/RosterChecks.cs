@@ -10,6 +10,26 @@ namespace Siltline.Editor
             if (!ok) throw new InvalidOperationException(message);
         }
 
+        static void CheckInfantry(Role role,Works producer,int members)
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            f.Supplies=500;
+            f.Personnel=20;
+            var stats=Profile.Roster[(int)role];
+            Require(stats.Human && stats.Members==members,"Incorrect profile: "+role);
+            Require(Blueprint.Trains(role)==producer && game.Enqueue(role)!=null,"Missing training gate: "+role);
+            var site=game.Prebuild(producer);
+            Require(site!=null && game.Enqueue(role)==null && f.Queue[0].Source==site,"Wrong producer: "+role);
+            Require(f.Supplies==500-stats.Cost && f.Personnel==20-members && f.Reserved==1,"Incorrect debit: "+role);
+            var units=game.Sections(f.Side);
+            int start=units.Count;
+            f.Queue[0].Left=1;
+            game.Tick();
+            Require(f.Reserved==0 && f.Queue.Count==0 && units.Count==start+1 &&
+                units[start].Role==role && units[start].People.Length==members,"Failed muster: "+role);
+        }
+
         public static void Run()
         {
             var game=new Skirmish(Vale.Load());
@@ -18,6 +38,16 @@ namespace Siltline.Editor
             f.Personnel=50;
             var roles=new[]{ Role.Tank, Role.IFV, Role.AFV };
             Require(Profile.Roster.Length==Enum.GetValues(typeof(Role)).Length,"Missing profile");
+            foreach (Role role in Enum.GetValues(typeof(Role)))
+            {
+                var profile=Profile.Roster[(int)role];
+                if (profile.Human) Require(profile.Members>0 && profile.Members<=6 && profile.Personnel==profile.Members,
+                    "Invalid infantry headcount: "+role);
+            }
+            var line=Profile.Roster[(int)Role.Line];
+            Require(line.Members==6 && line.Cost==60 && Skirmish.Duration(Role.Line)==12,"Incorrect rifle squad");
+            CheckInfantry(Role.Sniper,Works.Lookout,2);
+            CheckInfantry(Role.Specialist,Works.FieldSchool,4);
             Require(Blueprint.Trains(Role.AntiArmor)==Works.Barracks && Blueprint.Trains(Role.AirGuard)==Works.Barracks,
                 "Specialists must train at barracks");
             for (int i=0;i<roles.Length;i++)
@@ -70,7 +100,7 @@ namespace Siltline.Editor
             Require(!game.MobileRelay(rival),"Relay crossed sides");
             relay.Leader.Health=Condition.Dead;
             Require(!game.MobileRelay(infantry),"Lost relay still active");
-            Debug.Log("ROSTER OK: motor pool, IFV stock and AFV relay");
+            Debug.Log("ROSTER OK: infantry sizes and training, motor pool, IFV stock and AFV relay");
         }
     }
 }

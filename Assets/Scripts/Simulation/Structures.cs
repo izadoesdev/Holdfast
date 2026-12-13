@@ -18,7 +18,8 @@ namespace Siltline
         public readonly Vector2 Center;
         public readonly float Yaw, Radius;
         // Door is the walkable step outside the opening, Doorway the first step in.
-        public readonly Vector2 Door, Doorway;
+        public Vector2 Door { get; private set; }
+        public readonly Vector2 Doorway;
         readonly Vector2[] posts, facings;
         // Per post: the way in from the doorway (world x, floor height, world y; the last
         // point is the post) and the spot beside the window where its holder keeps low.
@@ -83,6 +84,12 @@ namespace Siltline
             model == "Farm" || model == "Mill" || model == "Barn" || model == "Hangar" || model == "Ruin";
 
         internal Structure(int id, string model, string name, Vector2 center, float yaw, float radius, Routes routes, Vector2 anchor)
+            : this(id,model,name,center,yaw,radius,routes)
+        {
+            SetDoor(routes,anchor);
+        }
+
+        internal Structure(int id, string model, string name, Vector2 center, float yaw, float radius, Routes routes)
         {
             Id = id;
             Model = model;
@@ -121,11 +128,27 @@ namespace Siltline
                 way[via.Length+1] = new Vector3(posts[i].x,i < rooms.Count ? rooms[i].storey*Upstairs : 0,posts[i].y);
                 covers[i] = i < rooms.Count ? FromModel(rooms[i].cover) : posts[i];
             }
-            Door = Doorstep(routes,anchor);
+            BlockFootprint(routes);
             // A watchtower's deck; a bunker's floor is dug a metre below the ground.
             Floor = model == "Watchtower" ? 4.6f : model == "Bunker" ? -1 : 0;
             Fortification = model == "Bunker" ? Fortified : model == "MGNest" ? 1 : 0;
         }
+
+        // Routes classifies a whole metre cell by its centre. Test overlap on
+        // both world and model axes so even a sliver of a rotated corner is solid.
+        void BlockFootprint(Routes routes)
+        {
+            float c=Mathf.Abs(cos), s=Mathf.Abs(sin);
+            float dx=c*half.x+s*half.y, dy=s*half.x+c*half.y;
+            for (int y=Mathf.CeilToInt(Center.y-dy)-1;y<=Mathf.FloorToInt(Center.y+dy);++y)
+            for (int x=Mathf.CeilToInt(Center.x-dx)-1;x<=Mathf.FloorToInt(Center.x+dx);++x)
+            {
+                var cell=new Vector2(x+.5f,y+.5f);
+                if (Contains(cell,.5f*(c+s))) routes.Block(cell,0,Travel.Foot|Travel.Wheel);
+            }
+        }
+
+        internal void SetDoor(Routes routes,Vector2 anchor) => Door=Doorstep(routes,anchor);
 
         // The nearest open ground in front of the opening that connects to the
         // rest of the district, widening out past fences, stones and trees.
@@ -137,7 +160,7 @@ namespace Siltline
                     var p = FromModel(new Vector2((k+1)/2*(k%2 == 0 ? .9f : -.9f),-Radius-reach));
                     if (routes.Reachable(p,anchor,Travel.Foot)) return p;
                 }
-            routes.Nearest(FromModel(new Vector2(0,-Radius-1.2f)),Travel.Foot,out var door,4);
+            routes.Nearest(FromModel(new Vector2(0,-Radius-1.2f)),Travel.Foot,out var door);
             return door;
         }
 
@@ -710,8 +733,14 @@ namespace Siltline
             after = null;
             Abandon();
             var spot = edge+new Vector2(Mathf.Sin(Key*2.4f),Mathf.Cos(Key*2.4f))*.52f;
-            if (!map.Routes.Nearest(spot,Travel.Foot,out spot,5)) spot=door;
-            Goal=Previous=Position=spot;
+            var routes=map.Routes;
+            // A window can face a fenced pocket; a later work can also block
+            // the original doorstep. Never recover to an unchecked door.
+            if (!routes.NearestReachable(door,spot,Travel.Foot,out spot,5) &&
+                !routes.Nearest(door,Travel.Foot,out spot))
+                routes.Nearest(door,Travel.Foot,out spot,Battlefield.Width);
+            Short=Stalled=false;
+            destination=Goal=Previous=Position=spot;
             Velocity = Vector2.zero;
             Duty = Mobile ? Duty.Waiting : Duty.Recovering;
         }

@@ -60,7 +60,9 @@ namespace Siltline
                 game.Groups[0].Issued+game.Groups[1].Issued+game.Groups[2].Issued!=0)
                 throw new Exception("Incorrect starting force or an unsolicited order");
             Save(lens,target,"LowWater");
-            if (Flag("-check-session"))
+            if (Flag("-check-poses"))
+                yield return Poses(field,hud,lens,target);
+            else if (Flag("-check-session"))
                 yield return PlaySession(field,hud,lens,target);
             else if (Flag("-check-engineers"))
             {
@@ -218,6 +220,8 @@ namespace Siltline
                 yield return CloseUp(field,lens,target);
             else if (Flag("-check-motion"))
                 yield return Crossing(field,target);
+            else if (Flag("-check-squad"))
+                yield return Squad(field,lens,target);
             else if (Flag("-check-zoom"))
                 yield return Zoom(field,lens,target);
             else if (Flag("-check-overview"))
@@ -433,21 +437,24 @@ namespace Siltline
             return n==0 ? "-" : $"p50 {sorted[n/2]:F2} p95 {sorted[n*95/100]:F2} p99 {sorted[n*99/100]:F2} max {sorted[n-1]:F2}";
         }
 
-        // A platoon holds the nearest farmhouse: roof lifted while selected,
+        // Two squads hold the nearest farmhouse: roof lifted while selected,
         // hover outline and hint, two engineer visits, damage, then the chart.
         static IEnumerator Buildings(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
             while (game.Inbound.Deliveries<2) game.Tick();
             game.Prebuild(Works.Barracks);
-            Require(game.Deploy(Role.Line,out var platoon));
+            Require(game.Deploy(Role.Line,out var squad));
+            Require(game.Deploy(Role.Line,out var extra));
             Structure house=null;
             foreach (var b in game.Structures)
-                if (b.Model=="Farm" && (house==null || (b.Door-platoon.Position).sqrMagnitude<(house.Door-platoon.Position).sqrMagnitude)) house=b;
-            if (!game.Garrison(platoon,house)) throw new Exception("Hold order refused");
-            for (int i=0;i<20*90 && house.Inside<Mathf.Min(house.Capacity,12);i++) game.Tick();
+                if (b.Model=="Farm" && (house==null || (b.Door-squad.Position).sqrMagnitude<(house.Door-squad.Position).sqrMagnitude)) house=b;
+            if (!game.Garrison(squad,house) || !game.Garrison(extra,house)) throw new Exception("Hold order refused");
+            int expected=Mathf.Min(house.Capacity,squad.People.Length+extra.People.Length);
+            for (int i=0;i<20*90 && house.Inside<expected;i++) game.Tick();
             for (int i=0;i<20*20;i++) game.Tick();
-            field.Act(Action.Group,platoon.Id);
+            Require(house.Inside==expected ? null : $"Only {house.Inside}/{expected} reached {house.Name}");
+            field.Act(Action.Group,squad.Id);
             field.Rig.Inspect(house.Center,false);
             for (int i=0;i<60;i++) yield return null;
             Save(lens,target,"Garrison");
@@ -488,7 +495,7 @@ namespace Siltline
                 foreach (var b in game.Structures) if (b.Side<0 && b.Inside>=3) held=b;
             }
             if (held==null) throw new Exception("Resident commander held no building");
-            game.Move(platoon,held.Door+(held.Door-held.Center).normalized*18);
+            game.Move(squad,held.Door+(held.Door-held.Center).normalized*18);
             bool seen=false;
             for (int i=0;i<20*240 && !seen;i++)
             {
@@ -503,8 +510,8 @@ namespace Siltline
             Save(lens,target,"EnemyChart");
         }
 
-        // Two platoons hold one two-storey farmhouse: the first fills windows on both
-        // floors, the second waits in cover outside. The roof lifts on the garrison with
+        // Four squads hold one two-storey farmhouse: the first pair takes windows on both
+        // floors, the second fills the rest and spills outside. The roof lifts on the garrison with
         // the upper floor, then the ground floor under a hovered window; engineers
         // sandbag and board it; a resident section opens fire and the garrison ducks
         // below the sills between rounds. Empty houses show their furnishings.
@@ -517,18 +524,21 @@ namespace Siltline
             Point(mouse,away);
             while (game.Inbound.Deliveries<2) game.Tick();
             game.Prebuild(Works.Barracks);
-            var platoons=new Group[2];
-            for (int n=0;n<2;n++)
+            var squads=new Group[4];
+            for (int n=0;n<squads.Length;n++)
             {
                 for (int i=0;i<20*600 && game.RecruitError(Role.Line)!=null && game.RecruitError(Role.Line).StartsWith("Need");i++) game.Tick();
-                Require(game.Deploy(Role.Line,out platoons[n]));
+                Require(game.Deploy(Role.Line,out squads[n]));
             }
             Structure house=null;
             foreach (var b in game.Structures)
-                if (b.Model=="Farm" && (house==null || (b.Door-platoons[0].Position).sqrMagnitude<(house.Door-platoons[0].Position).sqrMagnitude)) house=b;
-            Require(game.Garrison(platoons[0],house) ? null : "Hold order refused");
-            for (int i=0;i<20*120 && house.Inside<12;i++) game.Tick();
-            Require(game.Garrison(platoons[1],house) ? null : "Second hold order refused");
+                if (b.Model=="Farm" && (house==null || (b.Door-squads[0].Position).sqrMagnitude<(house.Door-squads[0].Position).sqrMagnitude)) house=b;
+            for (int n=0;n<squads.Length;n++)
+            {
+                Require(game.Garrison(squads[n],house) ? null : $"Squad {n} hold order refused");
+                if (n==1)
+                    for (int i=0;i<20*120 && house.Inside<squads[0].People.Length+squads[1].People.Length;i++) game.Tick();
+            }
             for (int i=0;i<20*60;i++) game.Tick();
             int upstairs=0;
             for (int i=0;i<house.Capacity;i++) if (house.Holders[i]!=null && house.Holders[i].Inside && house.Storey(i)>1) ++upstairs;
@@ -545,7 +555,7 @@ namespace Siltline
                 for (int i=0;i<frames;i++) yield return null;
                 Save(lens,target,name);
             }
-            field.Act(Action.Group,platoons[0].Id);
+            field.Act(Action.Group,squads[0].Id);
             field.Rig.Inspect(house.Center,false);
             for (int i=0;i<60;i++) yield return null;
             yield return Shot("HouseUpper",Window(Find(true)));
@@ -564,22 +574,31 @@ namespace Siltline
             foreach (var other in game.Structures)
                 if (other!=house && other.Model=="Farm" && other.Inside==0)
                     Require(field.View.GlassIndices(other,false)>0 ? null : "Shared glass changed on another house");
-            var anchors=new Vector2[platoons[0].People.Length];
-            for (int n=0;n<anchors.Length;n++) anchors[n]=field.View.Member(platoons[0],n).Ground();
+            var anchors=new System.Collections.Generic.List<(Group group,int index,Vector2 at)>();
+            foreach (var group in squads)
+                for (int i=0;i<group.People.Length;i++)
+                    if (game.FriendlyMotion(group,i,1).Building==house.Id)
+                        anchors.Add((group,i,field.View.Member(group,i).Ground()));
+            Require(anchors.Count==house.Capacity ? null : $"Only {anchors.Count} window anchors");
             float movement=0;
             for (int n=0;n<180;++n)
             {
                 yield return null;
-                for (int i=0;i<anchors.Length;i++)
-                    movement=Mathf.Max(movement,(field.View.Member(platoons[0],i).Ground()-anchors[i]).magnitude);
+                foreach (var anchor in anchors)
+                    movement=Mathf.Max(movement,(field.View.Member(anchor.group,anchor.index).Ground()-anchor.at).magnitude);
             }
             Debug.Log($"SASH maximum planted movement {movement:F3} m");
             Require(movement<=.16f ? null : "Foot sliding at window");
-            for (int i=0;i<platoons[1].People.Length;i++)
+            int overflow=0;
+            foreach (var group in squads)
+            for (int i=0;i<group.People.Length;i++)
             {
-                var m=game.FriendlyMotion(platoons[1],i,1);
-                if (m.Building<0) Debug.Log($"HOUSES overflow {i}: {m.Pose} {m.Stance} {(m.Position-house.Center).magnitude:F1} m from the centre");
+                var m=game.FriendlyMotion(group,i,1);
+                if (m.Building>=0) continue;
+                ++overflow;
+                Debug.Log($"HOUSES overflow {group.Id}/{i}: {m.Pose} {m.Stance} {(m.Position-house.Center).magnitude:F1} m from the centre");
             }
+            Require(overflow>0 && overflow+house.Inside==squads.Sum(g=>g.People.Length) ? null : $"Unexpected overflow: {overflow}");
             field.Selection.Clear();
             field.Rig.Frame(house.Center);
             yield return Shot("HouseOverflow",away,60);
@@ -591,7 +610,7 @@ namespace Siltline
                 for (int i=0;i<20*90 && house.Fortification<=visit;i++) game.Tick();
                 Require(house.Fortification==visit+1 ? null : $"House work stalled: {crew.Activity} / {crew.Feedback}");
                 for (int i=0;i<20*4;i++) game.Tick();
-                field.Act(Action.Group,platoons[0].Id);
+                field.Act(Action.Group,squads[0].Id);
                 field.Rig.Inspect(house.Center,true);
                 for (int i=0;i<50;i++) yield return null;
                 yield return Shot(visit==0 ? "HouseSandbags" : "HouseBunkered",Window(Find(false)));
@@ -668,7 +687,7 @@ namespace Siltline
 
         // Build a base by hand the way a player does: the menu, the ghost under
         // the cursor, the site, the frame, the finished barracks, a sandbag line
-        // and the first platoon mustering there.
+        // and the first squad mustering there.
         static IEnumerator Base(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
@@ -745,7 +764,7 @@ namespace Siltline
             Save(lens,target,"TrenchJunction");
         }
 
-        // Model detail at the closest zooms: a platoon and a carrier at the
+        // Model detail at the closest zooms: a squad and a carrier at the
         // forward base, the command post, and a farmhouse.
         static IEnumerator CloseUp(FieldGame field,Camera lens,RenderTexture target)
         {
@@ -754,16 +773,16 @@ namespace Siltline
             game.Prebuild(Works.Barracks);
             game.Prebuild(Works.MotorPool);
             var home=game.Map.Layout.home;
-            Group platoon=null, carrier=null;
+            Group squad=null, carrier=null;
             foreach (Role type in new[]{ Role.Line,Role.Warden })
             {
                 Require(game.Deploy(type,out var group));
                 game.Move(group,home+new Vector2(type==Role.Line ? 6 : 12,-8));
-                if (type==Role.Line) platoon=group; else carrier=group;
+                if (type==Role.Line) squad=group; else carrier=group;
             }
             var parked=home+new Vector2(12,-8);
             for (int i=0;i<20*150 && (carrier.Position-parked).magnitude>3;i++) game.Tick();
-            var shots=new (string,Vector2,bool)[]{ ("CloseSoldiers",platoon.Position,true), ("CloseCarrier",carrier.Position,true),
+            var shots=new (string,Vector2,bool)[]{ ("CloseSoldiers",squad.Position,true), ("CloseCarrier",carrier.Position,true),
                 ("CloseBase",home,false) };
             foreach (var (name,at,person) in shots)
             {
@@ -919,6 +938,213 @@ namespace Siltline
             field.Act(Action.Chart);
         }
 
+        static Vector2 OpenField(Skirmish game,Vector2 axis)
+        {
+            for (int z=47;z<216;z+=2)
+            for (int x=32;x<95;x+=2)
+            {
+                var q=new Vector2(x,z);
+                if ((q-game.Map.Layout.home).sqrMagnitude<45*45 || !game.Map.ClearPlot(q,12)) continue;
+                if (!game.Map.ClearView(q-axis*10,1.5f,q+axis*10,1.5f)) continue;
+                return q;
+            }
+            throw new Exception("No open field for replay");
+        }
+
+        // Drive the normal view with controlled 20 Hz movement samples. Leave
+        // Unity's animation, late foot fitting and gameplay camera rendering live.
+        static IEnumerator Poses(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var axis=field.Rig.Right;
+            var center=OpenField(game,axis);
+            field.Rig.Inspect(center,true);
+            for (int i=0;i<90;i++) yield return null;
+            field.enabled=false;
+            hud.canvas.enabled=false;
+            field.Rig.Inset=0;
+            field.Rig.Center(center);
+            Require(field.Rig.Span<8 ? null : "Pose camera did not reach inspection zoom");
+            var team=game.StageCheck(1,Role.Line,center);
+            var group=game.Groups[team.Id];
+            var actor=team.People[0];
+            var other=game.StageCheck(-1,Role.Scout,center-axis*10).Leader;
+            other.Previous=other.Position=center-axis*10;
+            for (int i=1;i<team.People.Length;i++)
+                team.People[i].Previous=team.People[i].Position=center+axis*(9+i);
+            actor.Previous=actor.Position=center-axis*1.5f;
+            actor.Facing=axis;
+            const int samples=3;
+            const float dt=Skirmish.Step/samples;
+            float phase=field.Phase;
+            void Display(float fraction)
+            {
+                phase+=dt;
+                field.View.Display(lens,dt,phase,fraction,field.Picture,field.OpenRoofs);
+            }
+            for (int i=0;i<36;i++)
+            {
+                if (i%samples==0) game.AdvancePoseClock();
+                Display((i%samples+1f)/samples);
+                yield return null;
+            }
+
+            // Sample the actual animated rig after LateUpdate, not the requested
+            // stance. Subtract root translation to isolate animation discontinuities.
+            var body=GameObject.Find($"{group.Call} 1").transform;
+            var bones=body.GetComponentsInChildren<Transform>();
+            var joints=new[]{"Head","HandL","HandR","FootL","FootR"}
+                .Select(name=>bones.Single(t=>t.name==name)).ToArray();
+            var previous=joints.Select(t=>t.position-body.position).ToArray();
+            float upright=previous[0].y, low=0, peak=0, stride=0, alignment=0;
+            int lowering=0,rising=0,worst=0;
+            string joint=null;
+            for (int frame=0;frame<300;frame++)
+            {
+                bool moving=frame>=30 && frame<150;
+                bool action=frame>=90 && frame<180;
+                if (frame%samples==0)
+                {
+                    game.AdvancePoseClock();
+                    actor.Previous=actor.Position;
+                    actor.Velocity=moving ? axis*1.5f : Vector2.zero;
+                    actor.Position+=actor.Velocity*Skirmish.Step;
+                    actor.Duty=moving ? Duty.Moving : Duty.Waiting;
+                    actor.Facing=moving || frame<90 ? axis : -axis;
+                    actor.Target=action ? other : null;
+                    if (action && (frame-90)%(9*samples)==0) actor.FireUntil=game.Ticks+12;
+                    actor.Seen=action ? new Sighting(other.Key,game.Ticks,"Replay",other.Position,axis,Role.Scout) : (Sighting?)null;
+                    actor.Stance=frame>=180 && frame<240 ? Stance.Prone : Stance.Stand;
+                }
+                Display((frame%samples+1f)/samples);
+                yield return null;
+                for (int i=0;i<joints.Length;i++)
+                {
+                    var point=joints[i].position;
+                    var screen=lens.WorldToViewportPoint(point);
+                    Require(screen.z>0 && screen.x>.02f && screen.x<.98f && screen.y>.02f && screen.y<.98f
+                        ? null : $"Pose {frame}: {joints[i].name} out of view at {screen}");
+                    var relative=point-body.position;
+                    float step=(relative-previous[i]).magnitude;
+                    if (step>peak) { peak=step; worst=frame; joint=joints[i].name; }
+                    previous[i]=relative;
+                }
+                float height=previous[0].y;
+                if (frame>=60 && frame<90)
+                    stride=Mathf.Max(stride,Mathf.Abs(Vector2.Dot((previous[3]-previous[4]).Ground(),axis)));
+                if (frame==149)
+                    alignment=Vector2.Dot(((previous[1]+previous[2])*.5f-previous[0]).Ground(),-axis);
+                if (frame==239) low=height;
+                if (height>.55f && height<upright-.22f)
+                {
+                    if (frame>=240) ++rising;
+                    else if (frame>=180) ++lowering;
+                }
+                string shot=frame switch
+                {
+                    29=>"Stand", 77=>"Move", 89=>"BeforeTurn", 90=>"TurnStart", 104=>"Turn", 149=>"MovingAction", 179=>"Action",
+                    188=>"Lower1", 196=>"Lower2", 204=>"Lower3", 239=>"Prone",
+                    248=>"Rise1", 256=>"Rise2", 264=>"Rise3", 299=>"Upright", _=>null
+                };
+                if (shot!=null)
+                {
+                    Debug.Log($"POSE {shot}: head {previous[0]}, feet {previous[3]}, {previous[4]}, root {body.position}");
+                    Save(lens,target,"Pose"+shot);
+                }
+            }
+            Debug.Log($"POSES head {upright:F2}/{low:F2}/{previous[0].y:F2}, intermediate frames down/up {lowering}/{rising}, "+
+                $"stride {stride:F2}, moving action hand projection {alignment:F2}, largest joint step {peak:F3} m ({joint}, frame {worst})");
+            Require(upright>1 && low<.65f && Mathf.Abs(previous[0].y-upright)<.22f ? null : "Pose endpoints incorrect");
+            Require(stride>.15f && alignment>.03f ? null : "Missing stride or action facing opposite travel");
+            Require(lowering>=3 && rising>=3 && peak<.38f ? null : $"Abrupt pose transition: {joint} at {worst}");
+        }
+
+        static IEnumerator Squad(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var axis=field.Rig.Right;
+            var center=OpenField(game,axis);
+            var goal=center+axis*8;
+            var team=game.StageCheck(1,Role.Line,center-axis*8);
+            var group=game.Groups[team.Id];
+            Require(group.People.Length==6 ? null : $"Expected six squad members, got {group.People.Length}");
+            field.Act(Action.Group,group.Id);
+            field.Rig.Inspect(center,false);
+            for (int i=0;i<60;i++) yield return null;
+            var start=new Vector2[group.People.Length];
+            for (int i=0;i<start.Length;i++) start[i]=game.FriendlyMotion(group,i,1).Position;
+            field.Issue(goal);
+
+            void Shot(string name)
+            {
+                float closest=float.MaxValue, widest=0;
+                for (int i=0;i<start.Length;i++)
+                {
+                    var point=field.View.Member(group,i);
+                    var screen=lens.WorldToViewportPoint(point);
+                    Require(screen.z>0 && screen.x>.05f && screen.x<.95f && screen.y>.15f && screen.y<.95f ?
+                        null : $"{name}: member {i} out of frame at {screen}");
+                    for (int j=0;j<i;j++)
+                    {
+                        float gap=Vector2.Distance(point.Ground(),field.View.Member(group,j).Ground());
+                        Require(gap>=.85f ? null : $"{name}: members {i}/{j} only {gap:F2} m apart");
+                        closest=Mathf.Min(closest,gap);
+                        widest=Mathf.Max(widest,gap);
+                    }
+                }
+                Require(widest>=3 && widest<=14 ? null : $"{name}: squad spread {widest:F2} m");
+                Debug.Log($"{name}: span {field.Rig.Span:F1}, pair distances {closest:F2}–{widest:F2} m");
+                Save(lens,target,name);
+            }
+
+            bool captured=false;
+            int settled=0;
+            for (int frame=0;frame<60*45;frame++)
+            {
+                yield return null;
+                var mean=Vector2.zero;
+                int moving=0;
+                bool arrived=!group.ActiveOrder;
+                for (int i=0;i<start.Length;i++)
+                {
+                    var m=game.FriendlyMotion(group,i,1);
+                    mean+=m.Position;
+                    if (m.Speed>.5f && Vector2.Dot(m.Position-start[i],axis)>2) ++moving;
+                    arrived &= m.Speed<.15f && Vector2.Distance(m.Position,goal)<9;
+                }
+                mean/=start.Length;
+                field.Rig.Center(mean);
+                if (!captured && moving>=5 && Vector2.Dot(mean-center,axis)>=-2)
+                {
+                    Shot("SquadMoving");
+                    captured=true;
+                }
+                settled=arrived ? settled+1 : 0;
+                if (settled<30) continue;
+                Require(captured ? null : "Squad arrived without a moving capture");
+                Shot("SquadArrival");
+                // Displace the leader to the clear starting point. Both commands
+                // should use the bulk of the squad rather than its first member.
+                var stray=team.People[0];
+                stray.Position=stray.Previous=center-axis*8;
+                field.Rig.Frame(center);
+                for (int i=0;i<24;i++) yield return null;
+                Save(lens,target,"SquadSeparated");
+                field.Act(Action.LocateStray);
+                Require(field.SelectedPerson==0 ? null : "Did not locate the separated leader");
+                int serial=group.Issued;
+                field.Act(Action.Regroup);
+                Require(group.Issued>serial && Vector2.Distance(group.Destination,goal)<8 ?
+                    null : "Regroup failed to select the main body");
+                for (int i=0;i<600;i++) game.Tick();
+                foreach (var p in team.People)
+                    Require(Vector2.Distance(p.Position,group.Destination)<9 ? null : "Regroup left a member behind");
+                Debug.Log("Squad: located displaced leader and regrouped all six");
+                yield break;
+            }
+            throw new Exception($"Squad failed to settle at {goal}: {group.Activity}");
+        }
+
         // Start in contact so captures can follow actual event times, rather
         // than guessing when distant reinforcements will reach a building.
         static IEnumerator Firefight(FieldGame field,Camera lens,RenderTexture target)
@@ -926,17 +1152,7 @@ namespace Siltline
             var game=field.Game;
             var axis=field.Rig.Right;
             var across=field.Rig.North;
-            Vector2 center=default;
-            for (int z=47;z<216 && center==default;z+=2)
-            for (int x=32;x<95;x+=2)
-            {
-                var q=new Vector2(x,z);
-                if ((q-game.Map.Layout.home).sqrMagnitude<45*45 || !game.Map.ClearPlot(q,12)) continue;
-                if (!game.Map.ClearView(q-axis*10,1.5f,q+axis*10,1.5f)) continue;
-                center=q;
-                break;
-            }
-            Require(center==default ? "No open field for combat check" : null);
+            var center=OpenField(game,axis);
             var left=center-axis*7;
             var right=center+axis*7;
             game.Map.Fence(Works.Sandbags,right-axis-across*5,right-axis+across*4);
@@ -1426,8 +1642,8 @@ namespace Siltline
             for (int i=0;i<20*Skirmish.Duration(Role.Line);++i) field.Game.Tick();
             field.Act(Action.Group,field.Game.Groups.Count-1);
             var group=field.First;
-            if (group==null || group.ActiveOrder || group.People.Length!=12)
-                throw new Exception("Recruitment should muster an idle platoon");
+            if (group==null || group.Role!=Role.Line || group.ActiveOrder || group.People.Length!=6)
+                throw new Exception("Recruitment should muster an idle six-person squad");
             Time.captureFramerate=30;
             field.Rig.Inspect(group.Position,false);
             var pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
@@ -1478,6 +1694,9 @@ namespace Siltline
 {
     public sealed partial class Skirmish
     {
+        // The pose replay supplies its own positions and actions, not AI.
+        internal void AdvancePoseClock() => ++Ticks;
+
         // Place the two sides of a controlled encounter without a cross-map
         // approach. Keep this opposing section out of the resident's orders.
         internal Section StageCheck(int side,Role role,Vector2 center)
@@ -1538,22 +1757,22 @@ namespace Siltline
             return company;
         }
 
-        // A crowded front for the stress benchmark: platoons of both sides staged
+        // A crowded front for the stress benchmark: squads of both sides staged
         // a few hundred metres apart, the company's marched across the river into
         // the resident's, while both commanders' own forces keep playing.
-        internal int StageStress(int platoons)
+        internal int StageStress(int squads)
         {
             var west=Map.Layout.home;
             var east=Battlefield.Mirror(west);
             var targets=new System.Collections.Generic.List<Vector2>();
-            for (int i=0;i<platoons;i++)
+            for (int i=0;i<squads;i++)
             {
                 var offset=new Vector2(26+(i%3)*12,-55+(i/3)*28);
                 var red=StageCheck(-1,Role.Line,east-new Vector2(offset.x,-offset.y));
                 targets.Add(red.Destination);
             }
             var marchers=new System.Collections.Generic.List<Section>();
-            for (int i=0;i<platoons;i++)
+            for (int i=0;i<squads;i++)
             {
                 var offset=new Vector2(26+(i%3)*12,-55+(i/3)*28);
                 marchers.Add(StageCheck(1,Role.Line,west+offset));

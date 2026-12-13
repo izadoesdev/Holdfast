@@ -91,10 +91,10 @@ namespace Siltline
                 else if (Hitbox(badge,Action.LocateBase,null,i)) hint=site.Lost?site.Name+" (lost)":site.Name;
                 var run=site.Run;
                 if (run==null || site.Lost || Game.Sites[0].Lost) continue;
-                for(int j=1;j<run.Road.Count;j++)
-                    Stroke(MapPoint(run.Road[j-1]),MapPoint(run.Road[j]),1.35f,run.Linked?calm:amber);
-                Vehicle(MapPoint(run.Position));
-                if ((MapPoint(run.Position)-mouse).sqrMagnitude<81) hint=$"{site.Name} / {run.State} / {run.Cargo} ammo";
+                MapPath(run.Road,1.35f,run.Linked?calm:amber);
+                var vehicle=MapPoint(run.Position);
+                Vehicle(vehicle);
+                if ((vehicle-mouse).sqrMagnitude<81) hint=$"{site.Name} / {run.State} / {run.Cargo} ammo";
             }
             // Enemy buildings show once someone has seen them; FOB Thorn is known from the start.
             foreach(var site in Game.Rival.Sites)
@@ -111,7 +111,7 @@ namespace Siltline
             }
             foreach(var job in Game.WorksInProgress)
             {
-                if(job.Line) for(int j=1;j<job.Path.Count;j++) Stroke(MapPoint(job.Path[j-1]),MapPoint(job.Path[j]),ExpandedMap?2.6f:1.3f,amber);
+                if(job.Line) MapPath(job.Path,ExpandedMap?2.6f:1.3f,amber);
                 else Dot(MapPoint(job.Start),ExpandedMap?9:6,amber,true);
             }
             if(Game.Inbound.Visible) Vehicle(MapPoint(Game.Inbound.Position));
@@ -151,6 +151,25 @@ namespace Siltline
                 Dot(p,11,ink);
                 Dot(p,8,accent,Game.Ticks-contact.At>130 && !play.View.InSight.Contains(contact.Key));
             }
+            foreach (var mark in memberMarks)
+            {
+                var p=MapPoint(mark.point.Ground());
+                if (!chart.Contains(p)) continue;
+                if (!mark.apart)
+                {
+                    // At sidebar scale the tight formation is already a single dot.
+                    if (!ExpandedMap) continue;
+                    Dot(p,6,ink);
+                    Dot(p,4,white);
+                    continue;
+                }
+                float size=ExpandedMap?13:9;
+                p.x=Mathf.Clamp(p.x,chart.x+size/2,chart.xMax-size/2);
+                p.y=Mathf.Clamp(p.y,chart.y+size/2,chart.yMax-size/2);
+                DetachedMark(p,size,mark.picked);
+                if (ExpandedMap) reserved.Add(new Rect(p.x-7,p.y-7,14,14));
+                if ((p-mouse).sqrMagnitude<49) MemberHint(mark.group,mark.index);
+            }
             if(!ExpandedMap) return;
             var inside=new Rect(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
             foreach(var g in Units)
@@ -163,6 +182,18 @@ namespace Siltline
                 Marker(p,g.Call,g.Activity,Insignia(g.Role),play.Selection.Contains(g)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
             }
             PaintLabels();
+        }
+
+        void MapPath(List<Vector2> path,float width,Color32 tint)
+        {
+            if (path.Count<2) return;
+            var last=MapPoint(path[0]);
+            for(int i=1;i<path.Count;i++)
+            {
+                var next=MapPoint(path[i]);
+                Stroke(last,next,width,tint);
+                last=next;
+            }
         }
 
         void Vehicle(Vector2 p)
@@ -268,8 +299,9 @@ namespace Siltline
                 visible=Project(point.World(Game.Map.Elevation(point)),out var b);
                 if (Mathf.Max(a.x,b.x)>0 && Mathf.Min(a.x,b.x)<w && Mathf.Max(a.y,b.y)>0 && Mathf.Min(a.y,b.y)<h)
                 {
-                    float length=(b-a).magnitude;
-                    var step=(b-a).normalized;
+                    var delta=b-a;
+                    float length=delta.magnitude;
+                    var step=length>Vector2.kEpsilon ? delta/length : Vector2.zero;
                     float first=0,last=length;
                     // Offscreen endpoints can be arbitrarily far away. Keep
                     // the dash phase anchored to the original course.
@@ -454,6 +486,85 @@ namespace Siltline
 
         int labelFrame;
 
+        void MemberHint(Group group,int index)
+        {
+            ref readonly var person=ref group.People[index];
+            hint=group.Call+" / "+person.Name+(person.Condition==Condition.Unable?" / Needs aid":" / Separated");
+        }
+
+        void DetachedMark(Vector2 p,float size,bool picked)
+        {
+            Dot(p,size,ink);
+            Dot(p,size-2,amber,true);
+            Dot(p,size*.4f,picked?white:unitBlue);
+        }
+
+        readonly Vector2[] bearings=new Vector2[12];
+        int bearingCount;
+
+        // Intersect a ray from the usable field centre with the HUD edge.
+        // Shrink it to the near face of any panel in the way.
+        void Bearing(Vector2 target,Group group,int index)
+        {
+            if (bearingCount>=bearings.Length) return;
+            var centre=new Vector2((w-Side)*.5f,h*.5f);
+            var dir=(target-centre).normalized;
+            if (dir==Vector2.zero) return;
+            float distance=Mathf.Min((centre.x-18)/Mathf.Max(.001f,Mathf.Abs(dir.x)),
+                                     (centre.y-18)/Mathf.Max(.001f,Mathf.Abs(dir.y)));
+            for (int i=0;i<3;i++)
+            {
+                var panel=i==0?roster:i==1?card:ticker;
+                if (panel.width<=0) continue;
+                var start=centre-panel.min+Vector2.one*14;
+                float enter=0,exit=distance;
+                if (ClipAxis(start.x,dir.x,panel.width+28,ref enter,ref exit) &&
+                    ClipAxis(start.y,dir.y,panel.height+28,ref enter,ref exit) && enter>0)
+                    distance=enter;
+            }
+            var at=centre+dir*distance;
+            for (int i=0;i<bearingCount;i++) if ((bearings[i]-at).sqrMagnitude<28*28) return;
+            bearings[bearingCount++]=at;
+            reserved.Add(new Rect(at.x-14,at.y-14,28,28));
+            Dot(at,24,ink);
+            var tip=at+dir*6;
+            var wing=Vector2.Perpendicular(dir)*6;
+            Stroke(at-dir*3+wing,tip,3,amber);
+            Stroke(at-dir*3-wing,tip,3,amber);
+            if ((at-mouse).sqrMagnitude<144) MemberHint(group,index);
+        }
+
+        void FieldMembers(Rect bounds)
+        {
+            bearingCount=0;
+            foreach (var mark in memberMarks)
+            {
+                var g=mark.group;
+                bool focus=play.First==g && play.SelectedPerson==mark.index;
+                float height=g.People[mark.index].Condition==Condition.Unable ? .55f : 1.92f;
+                // Constant screen clearance even when a person is only a pixel tall.
+                bool front=Place(mark.point+Vector3.up*height,out var at);
+                at.y-=6;
+                if (!front || !bounds.Contains(at) || roster.Contains(at) || card.Contains(at) || ticker.Contains(at))
+                {
+                    if (mark.picked && mark.apart) Bearing(at,g,mark.index);
+                    continue;
+                }
+                if (mark.apart)
+                {
+                    DetachedMark(at,mark.picked?17:13,mark.picked);
+                    if ((at-mouse).sqrMagnitude<81) MemberHint(g,mark.index);
+                }
+                else
+                {
+                    float size=focus?13:Mathf.Lerp(9,6,wideness);
+                    Dot(at,size,ink);
+                    Dot(at,size-3,focus?amber:white);
+                }
+                reserved.Add(new Rect(at.x-7,at.y-7,14,14));
+            }
+        }
+
         void FieldLabels()
         {
             reserved.Clear();
@@ -463,6 +574,7 @@ namespace Siltline
             reserved.Add(ticker);
             float wide=wideness, near=1-wide;
             var bounds=new Rect(6,6,w-Side-14,h-12);
+            FieldMembers(bounds);
             if (wide>0)
             {
                 // Buildings can't move, labels can: badges claim their place first.
@@ -476,7 +588,6 @@ namespace Siltline
                     if (!focus && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
                     if (!Roof(b,out var top)) continue;
                     var known=Known(b);
-                    if (!focus && known.side==0 && b.Fortification==0 && !b.Damaged) continue;
                     Badge(top,b,known.side,known.held);
                 }
                 opacity=1;
@@ -495,7 +606,7 @@ namespace Siltline
                     if(!track.LabelVisible || p.x<2 || p.x>w-2 || p.y<2 || p.y>h-2) continue;
                     var color=selected && !g.Pending && g.Wounded==0?white:UnitTint(g);
                     string detail=g.ActiveOrder || g.Wounded>0 ? g.Activity:null;
-                    float rise=Mathf.Max(16,tracks[g.Id].Rise*h/Mathf.Max(1,play.Rig.Span)+12);
+                    float rise=Mathf.Max(16,tracks[g.Id].Rise*h/Mathf.Max(1,play.Rig.Span)+(selected?19:12));
                     Marker(p,g.Call,detail,Insignia(g.Role),color,Action.Unit,g.Id,bounds,GroupKey|g.Id,rise:rise,alpha:closeness);
                 }
             ReserveCounters();
@@ -563,9 +674,8 @@ namespace Siltline
                     if (!focus && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
                     if (!Roof(b,out var top)) continue;
                     var known=Known(b);
-                    if (focus || known.side!=0 || b.Fortification>0 || b.Damaged)
-                        Marker(top,b.Name,StructureStatus(b,known),30,known.side>0?unitBlue:known.side<0?accent:quiet,Action.Structure,b.Id,bounds,
-                            StructureKey|b.Id,alpha:near);
+                    Marker(top,b.Name,StructureStatus(b,known),30,known.side>0?unitBlue:known.side<0?accent:quiet,Action.Structure,b.Id,bounds,
+                        StructureKey|b.Id,alpha:near);
                 }
             foreach(var job in Game.WorksInProgress)
             {
@@ -601,6 +711,7 @@ namespace Siltline
                     ref readonly var p=ref g.People[i];
                     if (near<=.01f && i!=play.SelectedPerson) continue;
                     bool selected=play.SelectedPerson==i && play.First==g;
+                    if (p.Condition==Condition.Dead || p.Recovered || p.Duty==Duty.Evacuated) continue;
                     if (!selected && p.Condition!=Condition.Unable && p.Duty!=Duty.Carrying &&
                         p.Duty!=Duty.Assisting && p.Duty!=Duty.SeekingShelter) continue;
                     if(!Project(play.View.Member(g,i)+Vector3.up*2.56f,out var at)) continue;

@@ -37,6 +37,7 @@ namespace Siltline
             return indices;
         }
         Mesh sheetMesh;
+        int indexedVertices;
         Texture2D sheet;
         Material printMaterial;
         float[][] widths;
@@ -52,6 +53,8 @@ namespace Siltline
         Vector2 mouse;
         Rect chart;
         string hint;
+        (string name,string progress) workHintKey;
+        string workHint;
         int fieldHits;
         bool pointerOnPanel;
         // Multiplies the alpha of everything drawn while it is below one, so a
@@ -321,12 +324,20 @@ namespace Siltline
                 // The canvas reads 16-bit indices only.
                 sheetMesh = new Mesh { name = "Field notes" };
                 sheetMesh.MarkDynamic();
+                indexedVertices=-1;
             }
-            sheetMesh.Clear();
+            // Quad indices only change with the count. Moving labels still change bounds.
+            bool resize=indexedVertices!=vertexCount;
+            if (resize) sheetMesh.Clear();
             sheetMesh.SetVertices(positions,0,vertexCount);
             sheetMesh.SetColors(tints,0,vertexCount);
             sheetMesh.SetUVs(0,coordinates,0,vertexCount);
-            sheetMesh.SetTriangles(triangles,0,vertexCount/4*6,0);
+            if (resize)
+            {
+                sheetMesh.SetTriangles(triangles,0,vertexCount/4*6,0);
+                indexedVertices=vertexCount;
+            }
+            else if (vertexCount>0) sheetMesh.RecalculateBounds();
             canvasRenderer.SetMesh(sheetMesh);
             BuildMs = FieldGame.Elapsed(ref started);
         }
@@ -371,8 +382,17 @@ namespace Siltline
                 (play.Hovered == null || play.Hovered.Garrison == play.HoveredStructure.Id))
                 hint = StructureHint(play.HoveredStructure);
             if (hint == null && play.HoveredWork != null && !play.OverHud)
-                hint = play.HoveredWork.Plan.Name+"  /  "+(play.HoveredWork.Progress>0?Percent(play.HoveredWork.Progress):"planned")+
-                    "  /  Right-click with units to help  /  Delete cancels";
+            {
+                var work=play.HoveredWork;
+                var key=(work.Plan.Name,work.Progress>0?Percent(work.Progress):"planned");
+                if (workHintKey!=key)
+                {
+                    workHintKey=key;
+                    workHint=workHintKey.name+"  /  "+workHintKey.progress+
+                        "  /  Right-click with units to help  /  Delete cancels";
+                }
+                hint=workHint;
+            }
             if (hint != null) Tooltip(hint);
             else if (play.Mode != Tool.Select) Placement();
             else if (play.Message != null) Toast(play.Message);

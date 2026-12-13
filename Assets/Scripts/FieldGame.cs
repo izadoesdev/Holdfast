@@ -11,7 +11,8 @@ namespace Siltline
     {
         Ground, Block, Map, Group, Casualty, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
         Trench, ForwardBase, Clinic, Rally, Drop, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
-        Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction
+        Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
+        Regroup, LocateStray
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -512,6 +513,7 @@ namespace Siltline
             }
             // With the build or recruit keys up (Z or R), numbers pick sidebar
             // cards; otherwise they pick units from the roster.
+            if (hud.Keys && k.digit0Key.wasPressedThisFrame) hud.Press(9);
             for (int i = 0; i < 9; ++i)
             {
                 if (!k[Key.Digit1 + i].wasPressedThisFrame) continue;
@@ -529,6 +531,11 @@ namespace Siltline
                 plainTab=false;
             }
             if (k.fKey.wasPressedThisFrame) Act(Action.Frame);
+            if (Mode==Tool.Select && !k.ctrlKey.isPressed && !k.leftMetaKey.isPressed && !k.rightMetaKey.isPressed)
+            {
+                if (k.cKey.wasPressedThisFrame) Act(Action.Regroup);
+                if (k.jKey.wasPressedThisFrame) Act(Action.LocateStray);
+            }
             if (k.xKey.wasPressedThisFrame) Act(Action.Halt);
             if (k.tKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Trench);
             if (k.bKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.ForwardBase);
@@ -787,7 +794,7 @@ namespace Siltline
                     {
                         BeginNavigation(id);
                         hud.ExpandedMap=false;
-                        Rig.Look(First.People[id].Position);
+                        Rig.Look(Game.FriendlyMotion(First,id,1).Position);
                     }
                     break;
                 case Action.Inspect:
@@ -875,6 +882,20 @@ namespace Siltline
                 case Action.Drop:
                     Result(Game.Airlift(Selection.Find(g => g.Role == Role.Kestrel)), "Airlift requested");
                     break;
+                case Action.Regroup:
+                    int sent=0;
+                    foreach (var squad in Selection)
+                    {
+                        if (!Game.CanOrder(squad) || !squad.Stats.Human || squad.Busy ||
+                            squad.Garrison>=0 || squad.Target>=0) continue;
+                        if (SquadCenter(squad,out var at) && Game.Move(squad,at)) ++sent;
+                    }
+                    Result(sent==0 ? "Select mobile infantry outside buildings" : null,
+                        sent==1 ? "Squad regrouping" : $"{sent} squads regrouping");
+                    break;
+                case Action.LocateStray:
+                    LocateStray();
+                    break;
                 case Action.Halt:
                     foreach (var g in Selection) Game.Stop(g);
                     Cancel();
@@ -897,6 +918,54 @@ namespace Siltline
                 case Action.Confirm: Restart(); break;
                 case Action.Back: Cancel(); break;
             }
+        }
+
+        // Pick an occupied point, not a centroid that might lie in a wall or river.
+        // One distant member (even the leader) shouldn't drag everyone back.
+        bool SquadCenter(Group squad,out Vector2 center)
+        {
+            center=default;
+            float best=float.PositiveInfinity;
+            for (int i=0;i<squad.People.Length;i++)
+            {
+                var candidate=Game.FriendlyMotion(squad,i,1);
+                if (candidate.Health is Condition.Dead or Condition.Unable) continue;
+                float cost=0;
+                for (int j=0;j<squad.People.Length;j++)
+                {
+                    var other=Game.FriendlyMotion(squad,j,1);
+                    if (other.Health is not (Condition.Dead or Condition.Unable))
+                        cost+=Vector2.Distance(candidate.Position,other.Position);
+                }
+                if (cost>=best || !Game.Map.PassableGoal(candidate.Position,Travel.Foot)) continue;
+                best=cost;
+                center=candidate.Position;
+            }
+            return best<float.PositiveInfinity;
+        }
+
+        void LocateStray()
+        {
+            Group found=null;
+            int member=-1;
+            float farthest=0;
+            foreach (var squad in Selection.Count==0 ? Game.Groups : Selection)
+            {
+                if (!Game.CanOrder(squad) || !squad.Stats.Human || !SquadCenter(squad,out var center)) continue;
+                for (int i=0;i<squad.People.Length;i++)
+                {
+                    var p=Game.FriendlyMotion(squad,i,1);
+                    float distance=(p.Position-center).sqrMagnitude;
+                    if (p.Health==Condition.Dead || distance<=farthest) continue;
+                    farthest=distance;
+                    found=squad;
+                    member=i;
+                }
+            }
+            if (found==null) { Notify("No separated members found"); return; }
+            Choose(found,false);
+            Act(Action.Person,member);
+            Notify($"{found.Call} / {found.People[member].Name} / {Mathf.Sqrt(farthest):0} m from squad");
         }
 
         void SelectNumber(int slot)
