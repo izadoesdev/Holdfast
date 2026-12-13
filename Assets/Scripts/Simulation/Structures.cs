@@ -69,7 +69,8 @@ namespace Siltline
             Holders = new Person[posts.Length];
             Doorway = FromModel(new Vector2(0,-half.y+.45f));
             Door = Doorstep(routes,anchor);
-            Floor = model == "Watchtower" ? 4.6f : 0;
+            // A watchtower's deck; a bunker's floor is dug a metre below the ground.
+            Floor = model == "Watchtower" ? 4.6f : model == "Bunker" ? -1 : 0;
             Fortification = model == "Bunker" ? Fortified : model == "MGNest" ? 1 : 0;
         }
 

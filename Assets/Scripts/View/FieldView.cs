@@ -65,7 +65,7 @@ namespace Siltline
             public Renderer[] Renderers;
             public bool Shown = true;
             public float WheelAngle, Phase, Speed, LastPrint;
-            public float VaultUntil;
+            public float VaultUntil, NextShot;
             public bool Placed;
             public Vector2 Point;
             public Vector3 DisplayPoint;
@@ -211,7 +211,7 @@ namespace Siltline
         public int VisibleGroups => groups.Count;
         public static float Radius(Group group) => group.Role switch
         {
-            Role.Kite => 1.5f, Role.Kestrel => 5, Role.Warden => 3.51f, Role.Mole => 3.1f, _ => .67f
+            Role.Kite => 1.1f, Role.Kestrel => 8.4f, Role.Warden => 4.1f, Role.Mole => 3.9f, _ => .67f
         };
 
         Building Raise(Structure data)
@@ -285,8 +285,52 @@ namespace Siltline
             }
         }
 
+        Dictionary<int,Sighting> known;
+
+        // The nearest enemy the command post already knows about, fresh and in
+        // rifle range. Firing never points at anything the player hasn't been told.
+        bool Threat(Vector2 at,out Vector2 target)
+        {
+            target = default;
+            float best = 46*46;
+            foreach (var c in known.Values)
+            {
+                if (game.Ticks-c.At > 130 || c.Shape == Role.Kite) continue;
+                float d = (c.Position-at).sqrMagnitude;
+                if (d < best) { best = d; target = c.Position; }
+            }
+            return best < 46*46;
+        }
+
+        // The nearest of our people an enemy in view could be shooting at.
+        bool Exposed(Vector2 at,out Vector2 target)
+        {
+            target = default;
+            float best = 46*46;
+            for (int id = 0; id < groups.Count; ++id)
+                foreach (var f in groups[id])
+                {
+                    if (!f.Shown || !f.Placed) continue;
+                    float d = (f.Point-at).sqrMagnitude;
+                    if (d < best) { best = d; target = f.Point; }
+                }
+            return best < 46*46;
+        }
+
+        void Fire(Figure f,Vector2 at,Vector2 target,float lift,float phase,bool friendly,float height)
+        {
+            if (phase < f.NextShot) return;
+            f.NextShot = phase+Random.Range(.55f,1.9f);
+            var aim = (target-at).normalized;
+            var muzzle = at.World(game.Map.Elevation(at)+lift+height)+aim.World(0)*.62f;
+            var spread = new Vector2(Random.Range(-1.4f,1.4f),Random.Range(-1.4f,1.4f));
+            var land = target+spread;
+            effects.Shot(muzzle,land.World(game.Map.Elevation(land)+Random.Range(.2f,1.2f)),phase,friendly);
+        }
+
         public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open)
         {
+            known = picture;
             land.Render(camera);
             Buildings(Time.deltaTime,open);
             SyncGroups();
@@ -329,10 +373,18 @@ namespace Siltline
                         f.Placed=false;
                         continue;
                     }
-                    var heading = Heading(f,pose.Facing,dt,g.Stats.Human);
+                    Vector2 target = default;
+                    bool engaged = g.Stats.Human && pose.Health != Condition.Unable && pose.Speed < .3f &&
+                        pose.Pose != Duty.Carrying && pose.Pose != Duty.Assisting && pose.Pose != Duty.Working &&
+                        Threat(pose.Position,out target);
+                    var facing = engaged ? target-pose.Position : pose.Facing;
+                    var heading = Heading(f,facing,dt,g.Stats.Human);
                     if (g.Stats.Human)
-                        Walk(f,pose.Position,heading,pose.Speed,pose.Pose,pose.Health,
-                            pose.Turn,phase,dt,clock,g.Pending && i==0,pose.Lift);
+                    {
+                        float muzzle = Walk(f,pose.Position,heading,pose.Speed,pose.Pose,pose.Health,
+                            pose.Turn,phase,dt,clock,g.Pending && i==0,pose.Lift,pose.Alert,engaged,pose.Low);
+                        if (engaged) Fire(f,pose.Position,target,pose.Lift,phase,true,muzzle);
+                    }
                     else Drive(f,pose.Position,heading,g.Role,pose.Speed,pose.Turn,phase,pose.Pose == Duty.Working);
                     f.DisplayPoint=f.Body.position;
                     f.Point = pose.Position;
@@ -385,8 +437,15 @@ namespace Siltline
                 var stats = Profile.Roster[(int)record.Shape];
                 Vector2 point = blend ? Vector2.MoveTowards(f.Point,record.Position,stats.Speed*dt) : record.Position;
                 float speed = !blend || dt <= 0 ? 0 : (point-f.Point).magnitude/dt;
-                var heading = Heading(f,record.Facing,dt,stats.Human);
-                if (stats.Human) Walk(f,point,heading,speed,Duty.Waiting,Condition.Fit,0,phase,dt,clock,false);
+                // An enemy in view fires at the nearest of our people within range.
+                Vector2 victim = default;
+                bool firing = stats.Human && speed < .3f && game.Ticks-record.At < 60 && Exposed(point,out victim);
+                var heading = Heading(f,firing ? victim-point : record.Facing,dt,stats.Human);
+                if (stats.Human)
+                {
+                    float muzzle = Walk(f,point,heading,speed,Duty.Waiting,Condition.Fit,0,phase,dt,clock,false,0,firing,firing,false);
+                    if (firing) Fire(f,point,victim,0,phase,false,muzzle);
+                }
                 else Drive(f,point,heading,record.Shape,speed,0,phase,false);
                 f.Point = point;
                 f.Placed = true;
@@ -562,19 +621,22 @@ namespace Siltline
             return t;
         }
 
-        void Walk(Figure f, Vector2 point, Quaternion heading, float speed, Duty duty,
-                  Condition health,float turn,float phase,float dt,float clock,bool signal,float lift = 0)
+        // Picks the take for what someone is doing and plays it at the speed their
+        // feet move. Returns the muzzle height of the pose for any shots fired.
+        float Walk(Figure f, Vector2 point, Quaternion heading, float speed, Duty duty,
+                  Condition health,float turn,float phase,float dt,float clock,bool signal,float lift = 0,
+                  bool alert = false,bool engaged = false,bool low = false)
         {
             f.Speed = Mathf.MoveTowards(f.Speed,speed,dt*13);
             bool moving = f.Speed > .22f;
             float height = game.Map.Elevation(point)+lift;
             bool trench = game.Map.Sheltered(point);
-            if (trench) height = Mathf.Max(height,game.Map.Natural(point)-.95f);
+            if (trench && lift == 0) height = Mathf.Max(height,game.Map.Natural(point)-.95f);
             if (moving && duty != Duty.Carrying && health == Condition.Fit && phase>f.VaultUntil+.65f
                 && game.Map.CrossesRail(point,(heading*Vector3.back).Ground()))
                 f.VaultUntil = phase+.807f;
             float sway = Mathf.Sin(phase*1.32f+f.Phase*12);
-            var tilt = Quaternion.Euler(0,moving ? turn*7 : sway*6,moving ? -turn*8 : 0);
+            var tilt = Quaternion.Euler(0,moving || engaged ? turn*7 : sway*6,moving ? -turn*8 : 0);
             f.Body.SetPositionAndRotation(point.World(height),heading*tilt);
             if (f.Placed && moving)
             {
@@ -587,35 +649,49 @@ namespace Siltline
             }
 
             string take;
-            float pace = .89f+f.Phase*.23f;
+            float pace = .89f+f.Phase*.23f, muzzle = 1.38f;
+            bool steady = f.Phase > .5f;
             if (duty == Duty.Evacuated || health == Condition.Unable) take = "Down";
-            else if (duty == Duty.Carrying) take = "Carry";
+            else if (duty == Duty.Carrying) { take = "Carry"; pace = moving ? f.Speed/1.12f : .5f; }
             else if (phase < f.VaultUntil) { take = "Vault"; pace = 1; }
             else if (moving)
             {
                 if (health == Condition.Injured) { take = "Limp"; pace = f.Speed/1.21f; }
                 else if (duty == Duty.SeekingShelter) { take = "Scramble"; pace = f.Speed/3.41f; }
-                else if (f.Speed > (f.Clip?.name == "Run" ? 1.69f : 1.94f))
-                    { take = "Run"; pace = f.Speed/3.01f; }
+                else if (f.Speed > (f.Clip?.name == "Sprint" ? 3.9f : 4.3f)) { take = "Sprint"; pace = f.Speed/5.15f; }
+                else if (f.Speed > (f.Clip?.name == "Run" ? 1.69f : 1.94f)) { take = "Run"; pace = f.Speed/3.01f; }
+                else if (alert || trench) { take = "CrouchWalk"; pace = f.Speed/1.06f; }
                 else { take = "Walk"; pace = f.Speed/1.36f; }
             }
             else if (duty == Duty.Assisting) take = "Help";
-            else if (duty == Duty.Working) take = "Work";
-            else if (duty == Duty.Resting || trench || health == Condition.Injured) take = "Crouch";
+            else if (duty == Duty.Working) take = steady ? "Build" : "Dig";
+            else if (engaged)
+            {
+                // Behind a wall, in a trench or a gun pit people kneel to shoot;
+                // in the open some go prone; at a window or on a tower they stand.
+                if (low || trench || (duty != Duty.Holding && lift == 0 && steady)) { take = "KneelAim"; muzzle = .98f; }
+                else if (duty != Duty.Holding && lift == 0 && f.Phase < .22f) { take = "ProneAim"; muzzle = .32f; }
+                else take = "Aim";
+            }
+            else if (duty == Duty.Resting) take = alert ? "Prone" : "Crouch";
+            else if (low || trench || health == Condition.Injured || alert) take = "Crouch";
             else if (signal || Mathf.Repeat(phase+39*f.Phase,22)<1.29f) take = "Signal";
             else take = "Stand";
 
-            if (f.Clip == null || f.Clip.name != take || !f.Animation.isPlaying)
+            if (f.Animation[take] == null) take = moving ? "Walk" : "Stand";
+            if (f.Clip == null || f.Clip.name != take || !f.Animation.isPlaying && f.Clip.wrapMode != WrapMode.ClampForever)
             {
                 var state = f.Animation[take];
-                float start = take == "Signal" || take == "Vault" ? 0 : f.Clip == null ? f.Phase :
+                bool once = state.wrapMode == WrapMode.ClampForever || take == "Signal";
+                float start = once ? 0 : f.Clip == null ? f.Phase :
                     moving ? Mathf.Repeat(f.Clip.normalizedTime,1) : f.Phase;
                 if (f.Clip == null) f.Animation.Play(take);
-                else f.Animation.CrossFade(take,take == "Down" ? .42f : .16f);
+                else f.Animation.CrossFade(take,take == "Down" || take == "Prone" || take == "ProneAim" ? .42f : .16f);
                 state.normalizedTime = start;
                 f.Clip = state;
             }
             f.Clip.speed = Mathf.Clamp(pace,.46f,1.49f)*clock;
+            return muzzle;
         }
 
         void Drive(Figure f,Vector2 at,Quaternion heading,Role role,float speed,float turn,float phase,bool digging)

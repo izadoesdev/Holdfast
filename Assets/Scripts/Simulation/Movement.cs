@@ -2,17 +2,21 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // A presentation sample for an already known friendly actor. This carries no
-    // observations, targets, order state, contact identities or route data.
+    // A presentation sample for an already known friendly actor. It carries no
+    // observations, targets, order state, contact identities or route data: only
+    // whether the person has just seen a threat (Alert), not what or where.
     public readonly struct Motion
     {
         public readonly Vector2 Position, Facing;
         public readonly float Speed, Turn, Effort, Lift;
         public readonly Duty Pose;
         public readonly Condition Health;
+        public readonly bool Alert, Low;
 
-        internal Motion(Person actor, float fraction)
+        internal Motion(Person actor, float fraction, int tick)
         {
+            Alert = actor.Seen.HasValue && tick-actor.Seen.Value.At < 40;
+            Low = actor.Inside && actor.Building != null && (actor.Building.Model == "Bunker" || actor.Building.Model == "MGNest");
             Position = Vector2.LerpUnclamped(actor.Previous,actor.Position,fraction);
             Facing = actor.Facing;
             Speed = Vector2.Distance(actor.Previous,actor.Position)/Skirmish.Step;
@@ -33,7 +37,7 @@ namespace Siltline
         {
             if (group.ReportedAt < 0 || group.Id >= Groups.Count || Groups[group.Id] != group)
                 throw new System.ArgumentException("An active friendly report is required.");
-            return new Motion(blue[group.Id].People[index], Mathf.Clamp01(fraction));
+            return new Motion(blue[group.Id].People[index], Mathf.Clamp01(fraction), Ticks);
         }
 
         void PrepareMotion()
