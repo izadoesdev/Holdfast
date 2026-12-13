@@ -18,6 +18,13 @@ namespace Siltline.Editor
         public static string Run()
         {
             var vale = Vale.Load();
+            // The editor compiles generic code the first time any path runs it,
+            // which an IL2CPP player does ahead. The first five seconds of each
+            // battle are left out for that, but on the 480 m map the commanders'
+            // first decisions come later: play the same battle once unmeasured.
+            var warm = new Skirmish(vale);
+            warm.StageWorst(12);
+            for (int i = 0; i < 60*20; ++i) warm.Tick();
             var game = new Skirmish(vale);
             game.StageWorst(12);
             return Measure(game,Minutes*60*20,"worst case");

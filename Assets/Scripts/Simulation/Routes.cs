@@ -34,8 +34,10 @@ namespace Siltline
         }
         // Grid cells a tick may expand on optional replanning (a route someone is
         // already walking that a new obstacle crossed, a jam, a stall). Orders and
-        // first plans always run; optional ones wait for the next tick.
-        public const int Budget = 6000;
+        // first plans always run; optional ones wait for the next tick. A piece
+        // the guide settles costs about what a cell does and counts the same:
+        // on a big map the guide is a third of a long search.
+        public const int Budget = 4000;
         public bool Spare => spent < Budget;
         public void NewTick() { spent = 0; Largest = default; }
         // The search that expanded most cells this tick, for the load check's spike report.
@@ -348,8 +350,9 @@ namespace Siltline
             // leaves out: lean on it harder for them.
             int lean = mode == Travel.Wheel ? 10 : 9;
             // A detour round bodies in the road is optional work: it gives up
-            // when the tick's share runs out, unless it is the tick's first.
-            bool optional = temporary.Count != 0 && spent > 0;
+            // when the tick's share runs out. The tick's first may use all of it,
+            // never more: a way round a queue that long is not worth a stall.
+            bool optional = temporary.Count != 0;
             Push(first, -1, 0, 0);
             while (open > 0)
             {
@@ -695,9 +698,13 @@ namespace Siltline
             while (guideOpen > 0)
             {
                 int node = GuidePop();
+                ++spent;
                 guideFloor = guideRank[node];
                 if (guideFloor > stop) break;
-                if (node == start) stop = guideFloor+Side*10;
+                // Settle two blocks round the start as well: cells in pieces the
+                // guide never settled fall back to the straight line, and a long
+                // search would flood the ground about its start.
+                if (node == start) stop = guideFloor+Side*20;
                 int block = node/Parts, cost = guideCost[node];
                 for (int dir = 0; dir < 4; ++dir)
                 {
