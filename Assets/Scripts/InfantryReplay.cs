@@ -60,6 +60,7 @@ namespace Siltline
         {
             for (int i=0;i<actors.Length;i++) Wardrobe(actors[i],bodies[i]);
             var label="Units"+string.Join("",actors.Select(p=>p.Team.Role.ToString()));
+            var starts=actors.Select(p=>p.Position).ToArray();
             using var film=DetailFilm.Open(lens,target,label);
             var joints=bodies.Select(body=>{
                 var bones=body.GetComponentsInChildren<Transform>();
@@ -158,6 +159,32 @@ namespace Siltline
                     ? null : "Missing close assistance pose");
                 Photo(lens,target,"UnitsAssistance",bodies[1],bodies[2]);
             }
+
+            // The role packs have very different depths. Check all of them,
+            // including oblique impacts from a knee, with the live close skin.
+            for (int i=0;i<actors.Length;i++)
+            {
+                var p=actors[i];
+                p.Previous=p.Position=starts[i];
+                p.Health=Condition.Fit;
+                p.InjuryTick=-1;
+                p.Stance=i==1 ? Stance.Crouch : Stance.Stand;
+                MoveSample(p,0,Duty.Waiting);
+            }
+            for (int frame=0;frame<150;frame++)
+            {
+                if (frame==60)
+                    foreach (var p in actors)
+                    {
+                        p.Health=Condition.Dead;
+                        p.InjuryTick=field.Game.Ticks+1;
+                        p.ImpactDirection=(-p.Facing+Vector2.Perpendicular(p.Facing)*.6f).normalized;
+                    }
+                display(frame);
+                yield return null;
+            }
+            for (int i=0;i<actors.Length;i++)
+                CheckContact(field.Game.Map,lens,target,bodies[i],actors[i].Team.Role.ToString());
         }
 
         // A straight approach to Alder and the climb east of the orchard.
@@ -216,6 +243,65 @@ namespace Siltline
             }
         }
 
+        // A joint can be a long way above the surface supporting it, especially
+        // at a pack or a turned boot. Measure the actual close skin in the player.
+        static void CheckContact(Battlefield map,Camera lens,RenderTexture target,Transform body,string label)
+        {
+            var skin=body.GetComponentsInChildren<SkinnedMeshRenderer>()
+                .Single(r=>(lens.cullingMask & (1<<r.gameObject.layer))!=0);
+            Require(skin.shadowCastingMode!=UnityEngine.Rendering.ShadowCastingMode.Off && skin.receiveShadows
+                ? null : $"{label}: missing skinned shadow caster or receiver");
+            var shade=GameObject.Find("Contact shade").GetComponent<MeshFilter>().sharedMesh;
+            Require(shade.vertices.Any(p=>(p.Ground()-body.position.Ground()).sqrMagnitude<.36f)
+                ? null : $"{label}: missing ground occlusion");
+            var bones=body.GetComponentsInChildren<Transform>();
+            var names=new[]{"Hips","Chest","Head","FootL","FootR","HandL","HandR","ShinL","ShinR","ForearmL","ForearmR"};
+            var joints=names.Select(name=>bones.Single(t=>t.name==name).position.Ground()).ToArray();
+            var gaps=names.Select(_=>float.PositiveInfinity).ToArray();
+            var world=skin.transform.localToWorldMatrix;
+            float depth=float.PositiveInfinity;
+            var mesh=new Mesh();
+            try
+            {
+                skin.BakeMesh(mesh);
+                foreach (var vertex in mesh.vertices)
+                {
+                    var p=world.MultiplyPoint3x4(vertex);
+                    float gap=p.y-map.Elevation(p.Ground());
+                    depth=Mathf.Min(depth,gap);
+                    for (int i=0;i<joints.Length;i++)
+                        if ((p.Ground()-joints[i]).sqrMagnitude<.19f*.19f) gaps[i]=Mathf.Min(gaps[i],gap);
+                }
+            }
+            finally { Destroy(mesh); }
+            string measured=$"{label}: deepest {depth:F3} m, "+string.Join(", ",names.Select((n,i)=>$"{n} {gaps[i]:F3}"));
+            Debug.Log("CONTACT "+measured);
+            // One low accessory must not make an unsupported body pass.
+            // Require separated patches at the torso, lower and upper limbs.
+            bool supported=Mathf.Min(gaps[0],gaps[1])<.045f && Mathf.Max(gaps[3],gaps[4])<.04f &&
+                Mathf.Min(gaps[5],gaps[6])<.04f;
+            Require(supported && depth>-.05f ? null : "Bad skin contact: "+measured);
+
+            // Low side view: gaps that disappear in a plan view are obvious here.
+            var view=lens.transform;
+            var home=view.position;
+            var angle=view.rotation;
+            float span=lens.orthographicSize;
+            try
+            {
+                view.rotation=Quaternion.LookRotation(Vector3.Cross(joints[0].World(0)-joints[2].World(0),
+                    Vector3.up).normalized-Vector3.up*.46f);
+                view.position=body.position+Vector3.up*.31f-view.forward*8;
+                lens.orthographicSize=.86f;
+                Save(lens,target,"Contact"+label);
+            }
+            finally
+            {
+                view.SetPositionAndRotation(home,angle);
+                lens.orthographicSize=span;
+            }
+        }
+
         static IEnumerator Casualties(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool hillside=false)
         {
             var game=field.Game;
@@ -262,6 +348,7 @@ namespace Siltline
                 var joints=new[]{"Head","HandL","HandR","FootL","FootR"}
                     .Select(name=>bones.Single(t=>t.name==name)).ToArray();
                 var previous=joints.Select(t=>t.position).ToArray();
+                var hips=bones.Single(t=>t.name=="Hips");
                 float Height(Vector3 point) => point.y-game.Map.Natural(point.Ground());
                 float upright=Height(previous[0]);
                 Require(upright>1 ? null : $"Casualty {slot}: missing standing pose");
@@ -276,6 +363,7 @@ namespace Siltline
                     actor.HeadImpact=head;
                     actor.ImpactDirection=!hit ? Vector2.zero : head ? -axis : axis;
                     float peak=0,highest=0,clearance=float.PositiveInfinity;
+                    float startHeight=Height(hips.position),first=0,early=0;
                     int intermediate=0;
                     StillPose settled=null;
                     for (int frame=0;frame<150;frame++)
@@ -298,21 +386,38 @@ namespace Siltline
                         if (frame==17 && hit && low)
                         {
                             var paused=new StillPose(bones);
+                            var home=lens.transform.position;
                             for (int n=0;n<12;n++)
                             {
+                                if (n==5) lens.transform.position+=lens.transform.right*56;
+                                if (n==6) lens.transform.position=home;
                                 field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
                                 yield return null;
+                                if (n==5)
+                                {
+                                    Require(!Drawn(body,lens) ? null : "Offscreen casualty remained visible");
+                                    continue;
+                                }
                                 paused.Sample();
                             }
                             paused.Check(name+" paused",.002f,.5f);
                         }
                         float height=Height(previous[0]);
+                        if (frame==0) first=startHeight-Height(hips.position);
+                        if (frame==5) early=startHeight-Height(hips.position);
                         highest=Mathf.Max(highest,height);
                         if (height>.65f && height<upright-.22f) ++intermediate;
                         if (frame==5 || frame==24 || frame==149)
                             Save(lens,target,"Casualty"+name+(frame==149 ? "" : frame.ToString()));
                     }
                     float end=Height(previous[0]);
+                    if (health is Condition.Unable or Condition.Dead)
+                        CheckContact(game.Map,lens,target,body,name);
+                    if (hit && low && !wasLow)
+                    {
+                        Debug.Log($"DROP {name}: hip drop first frame {first:F3} m, after 100 ms {early:F3} m");
+                        Require(first>.002f && early>(head ? .11f : .06f) ? null : $"{name}: delayed loss of support");
+                    }
                     Debug.Log($"CASUALTY {name}: head {end:F3}, highest {highest:F3}, intermediate {intermediate}, peak step {peak:F3}, settled drift {settled.Drift:F4}");
                     if (hillside)
                     {
@@ -325,6 +430,8 @@ namespace Siltline
                     Require(!wasLow || !low || highest<.75f ? null : $"{name}: rose during ground transition");
                     Require(wasLow==low || intermediate>=3 ? null : $"{name}: skipped transition");
                     if (health==Condition.Dead) settled.Check(name+" asleep",.01f,1);
+                    if (health==Condition.Unable)
+                        Require(settled.Drift>.0005f && settled.Drift<.08f ? null : $"{name}: missing or excessive movement at rest");
                     Require(low || Mathf.Abs(end-upright)<.35f ? null : $"{name}: failed to return upright");
                 }
 
