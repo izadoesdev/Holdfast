@@ -145,7 +145,7 @@ namespace Siltline
             }
         }
 
-        public void Render(Camera camera,float time,Skirmish game,float fraction,HashSet<int> openRoofs,FieldView view)
+        public void Render(Camera camera,float time,Skirmish game,float fraction,HashSet<int> openRoofs,FieldView field)
         {
             Jolt=0;
             float tick=game.Ticks+fraction;
@@ -178,7 +178,7 @@ namespace Siltline
             }
             Chimneys(camera,time,openRoofs);
             float pixel=2*camera.orthographicSize/Mathf.Max(1,camera.pixelHeight);
-            Spawn(camera,game,tick,view);
+            Spawn(camera,game,tick,field);
             // Birds, washing, seeds, clearing dust and the vehicles' wakes,
             // damage smoke and burning wrecks (FleetEffects).
             Burning.Clear();
@@ -191,7 +191,7 @@ namespace Siltline
             if (collapses.Count!=0) Rubble(camera,tick,right,up);
             if (fleet.Count!=0) Fleet(camera,time,right,up);
             if (tick<=quietAfter) Motes(tick,toward,pixel);
-            if (game.Shots.Count!=0 || game.Grenades.Count!=0) Gunfire(game,tick,toward,right,up,pixel,view);
+            if (game.Shots.Count!=0 || game.Grenades.Count!=0) Gunfire(game,tick,toward,right,up,pixel,field);
             if (sparks.Count!=0 || fire.vertexCount!=0) Upload(fire,sparks,sparkTint,false);
             Upload(clouds,vertices,shades,true);
         }

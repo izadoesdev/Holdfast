@@ -19,8 +19,13 @@ namespace Siltline
             public readonly Transform[] Wheels, Hubs;
             public readonly Vector3[] Axles;
             readonly Vector3 boomScale, bucketScale;
-            public readonly float Radius, Track, Pitch;
-            public float Roll, LeftRun, RightRun, Steering, Suspension, Sway, Pitching, Speed;
+            public readonly float Radius, Track, Pitch, Front, Rear;
+            public float Steering, Suspension, Sway, Pitching, Speed;
+            public float Brake, YawRate, Load, RoadPhase, LastPhase, Spill;
+            public Vector2 RideVelocity;
+            // Negative and positive local X respectively. The model faces -Z.
+            public Vector2 Roll, EndRoll, Run;
+            public bool TracksDirty;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover;
             public int WreckTick=-1;
             public bool Settled;
@@ -44,11 +49,19 @@ namespace Siltline
                 {
                     Radius=Mathf.Clamp(Axles[0].y,.4f,.8f);
                     Track=Mathf.Abs(Axles[0].x);
+                    foreach (var axle in Axles)
+                    {
+                        Front=Mathf.Min(Front,axle.z);
+                        Rear=Mathf.Max(Rear,axle.z);
+                    }
                 }
-                else
+                else if (Hubs.Length>0)
                 {
                     Track=model switch { "Mole"=>1.127f, "IFV"=>1.255f, _=>1.49f };
                     Pitch=model=="Mole" ? .231f : .28f;
+                    Radius=model=="Mole" ? .289f : .411f;
+                    foreach (var hub in Hubs) Rear=Mathf.Max(Rear,hub.localPosition.z);
+                    Front=-Rear;
                 }
 
                 Transform Part(string suffix,Transform parent=null)
@@ -91,9 +104,9 @@ namespace Siltline
 
             // Attach these points to the imported moving pieces, not the hull.
             public Vector3 CabLight => Cab.TransformPoint(new Vector3(1.19f,2.34f,.016f));
-            public Vector3 BucketEdge => Bucket.TransformPoint(new Vector3(0,-.94f,-.13f));
+            public Vector3 BucketEdge => Bucket.TransformPoint(new Vector3(0,-.94f,.82f));
 
-            void MoveBucket(Vector3 target)
+            void MoveBucket(Vector3 target,float blend)
             {
                 // The cab slews about the chassis centre, but the boom is mounted
                 // off-centre. Keep that lateral offset when aiming the wrist.
@@ -101,13 +114,13 @@ namespace Siltline
                 var pivot=Boom.localPosition;
                 float forward=Mathf.Sqrt(Mathf.Max(0,local.x*local.x+local.z*local.z-pivot.x*pivot.x));
                 var aim=new Vector3(pivot.x,local.y,-forward);
-                Cab.localRotation=Quaternion.AngleAxis(Vector2.SignedAngle(local.Ground(),aim.Ground()),Vector3.up);
+                Cab.localRotation=Quaternion.AngleAxis(blend*Vector2.SignedAngle(local.Ground(),aim.Ground()),Vector3.up);
                 var reach=aim-pivot;
                 var wrist=Vector3.Scale(Bucket.localPosition,boomScale);
-                Boom.localRotation=Quaternion.FromToRotation(wrist,reach);
+                Boom.localRotation=Quaternion.Slerp(Quaternion.Euler(5,0,0),Quaternion.FromToRotation(wrist,reach),blend);
                 // Telescope the arm, not the scoop. Limit reach if the tracks
                 // are held up by an obstacle alongside the trench.
-                float extension=Mathf.Clamp(reach.magnitude/wrist.magnitude,.55f,1.35f);
+                float extension=Mathf.Lerp(1,Mathf.Clamp(reach.magnitude/wrist.magnitude,.55f,1.35f),blend);
                 Boom.localScale=boomScale*extension;
                 Bucket.localScale=bucketScale/extension;
             }
@@ -119,28 +132,53 @@ namespace Siltline
                 Stopped=stopped ? Mathf.Min(Stopped+dt,1) : 0;
                 bool service=pose.Pose==Duty.Working || pose.Transferring && stopped ||
                     Stopped>.7f && role is Role.Ambulance or Role.Workshop;
+                float previous=Work;
                 Work=Mathf.MoveTowards(Work,service && !pose.Dead ? 1 : 0,dt*(stopped || service ? 1.3f : 2.6f));
                 float w=Mathf.SmoothStep(0,1,Work);
                 if (Cab)
                 {
-                    // Sweep only the upper carriage. The bucket curls a little
-                    // before the lift and opens again at the end of the sweep.
-                    float stroke=clock*2.64f;
+                    // When the cut goes away, fold from the last actual reach,
+                    // not a fresh sweep around the chassis centre.
+                    if (!service && !pose.Dead && previous>0)
+                    {
+                        if (dt<=0) return;
+                        float fold=1-w/Mathf.SmoothStep(0,1,previous);
+                        Cab.localRotation=Quaternion.Slerp(Cab.localRotation,Quaternion.identity,fold);
+                        Boom.localRotation=Quaternion.Slerp(Boom.localRotation,Quaternion.Euler(5,0,0),fold);
+                        Bucket.localRotation=Quaternion.Slerp(Bucket.localRotation,Quaternion.identity,fold);
+                        Boom.localScale=Vector3.Lerp(Boom.localScale,boomScale,fold);
+                        Bucket.localScale=bucketScale*(boomScale.x/Boom.localScale.x);
+                        Spill=0;
+                        return;
+                    }
+                    // Bite, curl, lift, tip to the side and return empty. Keep
+                    // the loaded wrist over the cut until it clears the lip.
+                    float stroke=Mathf.Repeat(clock*.39f,1);
+                    float lift=Ramp(.24f,.53f)-Ramp(.8f,1);
+                    float swing=Ramp(.42f,.65f)-Ramp(.72f,.96f);
+                    float curl=Ramp(.09f,.32f)-Ramp(.61f,.76f);
+                    float Ramp(float a,float b) => Mathf.SmoothStep(0,1,(stroke-a)/(b-a));
+                    Spill=w*(Ramp(.64f,.71f)-Ramp(.75f,.84f));
                     if (!pose.Dead && pose.BucketOffset is Vector2 offset)
                     {
                         var cut=pose.Position+offset;
-                        MoveBucket(cut.World(map.Natural(cut)+.8f+.65f*Mathf.Sin(stroke)));
+                        var spill=Vector2.Perpendicular(offset.normalized)*(1.86f*swing);
+                        MoveBucket((cut+spill).World(map.Natural(cut)+.74f+1.68f*lift),w);
                     }
                     else
                     {
-                        Cab.localRotation=Quaternion.Euler(0,w*19*Mathf.Sin(stroke-.8f)+17*impact,0);
-                        Boom.localRotation=Quaternion.Euler(Mathf.Lerp(5,5.7f+9.2f*Mathf.Sin(stroke),w)-8*impact,0,0);
+                        Cab.localRotation=Quaternion.Euler(0,w*(32*swing-9)+17*impact,0);
+                        Boom.localRotation=Quaternion.Euler(Mathf.Lerp(5,-5+18*lift,w)-8*impact,0,0);
                         Boom.localScale=boomScale;
                         Bucket.localScale=bucketScale;
                     }
-                    Bucket.localRotation=Quaternion.Euler(w*(29*Mathf.Sin(stroke+.83f)-5)+23*impact,0,0);
+                    Bucket.localRotation=Quaternion.Euler(w*(12-53*curl+16*swing)+23*impact,0,0);
                 }
-                if (Gate) Gate.localRotation=Quaternion.Euler(88*w+59*impact,0,0);
+                if (Gate)
+                {
+                    float open=role==Role.Workshop ? 90 : role==Role.Hauler ? 104 : 88;
+                    Gate.localRotation=Quaternion.Euler(open*w+59*impact,0,0);
+                }
                 if (Cargo)
                 {
                     if (Cargo.gameObject.activeSelf!=pose.Loaded) Cargo.gameObject.SetActive(pose.Loaded);
@@ -151,8 +189,9 @@ namespace Siltline
                 if (LeftDoor)
                 {
                     float hand=Mathf.Sign(LeftDoor.localPosition.x);
-                    LeftDoor.localRotation=Quaternion.Euler(0,-hand*(112*w+57*impact),0);
-                    RightDoor.localRotation=Quaternion.Euler(0,hand*(103*w*w+23*impact),0);
+                    // Hinges sit outside the handles: swing aft, then out.
+                    LeftDoor.localRotation=Quaternion.Euler(0,hand*(112*Mathf.SmoothStep(0,1,Work*1.24f)+57*impact),0);
+                    RightDoor.localRotation=Quaternion.Euler(0,-hand*(103*Mathf.SmoothStep(0,1,(Work-.18f)*1.22f)+23*impact),0);
                 }
             }
         }
@@ -184,9 +223,18 @@ namespace Siltline
                 // Retain the exact final pose through visibility changes.
                 f.DisplayPoint=f.Body.position;
                 if (age<FieldEffects.SmokeSeconds)
-                    effects.Motor(role,f.DisplayPoint,f.Body.rotation,pose,f.Phase,age,age,0,rig);
+                    effects.Motor(role,f.DisplayPoint,f.Body.rotation,pose,f.Phase,age,0,rig);
                 return;
             }
+            // A contact can go missing briefly without losing its figure.
+            // Never take a derivative or lay prints across that gap.
+            if (rig.Track>0 && !pose.Dead && phase-rig.LastPhase>dt+.01f)
+            {
+                f.Placed=false;
+                rig.Stopped=0;
+                rig.Work=pose.Pose==Duty.Working || pose.Transferring ? 1 : 0;
+            }
+            rig.LastPhase=phase;
             bool moved=!f.Placed || !f.Point.Equals(pose.Position);
             var last=f.Bearing;
             var heading=pose.Dead && f.Placed ? last : Heading(f,pose.Facing,dt,false);
@@ -201,16 +249,10 @@ namespace Siltline
             }
             float clock=phase+f.Phase*11.3f;
             float impact=pose.Dead ? Mathf.SmoothStep(0,1,age/.34f) : 0;
-            float speed=pose.Dead ? 0 : pose.Speed;
-            float mass=role is Role.Tank or Role.Mole or Role.IFV ? .55f : 1;
-            float response=1-Mathf.Exp(-dt*6);
-            float acceleration=f.Placed ? Mathf.Clamp(speed-rig.Speed,-3,3) : 0;
-            rig.Speed=f.Placed ? Mathf.Lerp(rig.Speed,speed,response) : speed;
-            rig.Pitching=Mathf.Lerp(rig.Pitching,acceleration*mass*1.45f,response);
-            rig.Sway=Mathf.Lerp(rig.Sway,pose.Dead ? 0 : pose.Turn*(6*mass),response);
             float sign=f.Phase>.5f ? 1 : -1;
             float shock=eventTick>=0 && age<.46f ? Mathf.Sin(age*29)*(1-age/.46f)*(1-age/.46f) : 0;
             float height=f.GroundHeight+.026f;
+            bool rolling=GroundRide(f,pose,heading,last,dt,ref height);
             // A gun's recoil rocks the hull back for a moment after each
             // round: a tank's main gun about two degrees, lighter guns less.
             float recoil=0;
@@ -228,7 +270,7 @@ namespace Siltline
             if (pose.Dead && age>=.68f) { pitch=-2; bank=sign*4.2f; }
             var rotation=f.GroundTilt*heading*Quaternion.Euler(pitch,0,bank);
             height+=Mathf.Abs(shock)*.046f-impact*(rig.Wheels.Length==0 ? .115f : .225f);
-            RunningGear(f,pose,heading,last,rotation,height,moved,dt,impact);
+            RunningGear(f,pose,rotation,height,moved || rolling,impact);
             rig.Sunk=impact;
             f.DisplayPoint=pose.Position.World(height);
             f.Body.SetPositionAndRotation(f.DisplayPoint,rotation);
@@ -253,7 +295,7 @@ namespace Siltline
                 rig.Tint=tint;
                 Opacity(f,f.Opacity,true);
             }
-            effects.Motor(role,f.DisplayPoint,rotation,pose,f.Phase,age,age,pose.Transferring ? 1 : rig.Work,rig);
+            effects.Motor(role,f.DisplayPoint,rotation,pose,f.Phase,age,pose.Transferring ? 1 : rig.Work,rig);
             rig.Settled=pose.Dead && age>=.94f;
         }
 
@@ -332,65 +374,149 @@ namespace Siltline
 
         internal Vector3 LaunchPoint(in Shot shot) => ShotRig(shot)?.Launch ?? shot.Muzzle;
 
-        void RunningGear(Figure f,in Motion pose,Quaternion heading,Quaternion previous,Quaternion chassis,
-                         float height,bool moved,float dt,float impact)
+        bool GroundRide(Figure f,in Motion pose,Quaternion heading,Quaternion previous,float dt,ref float height)
         {
             var v=f.Vehicle;
-            var offset=f.Placed && !pose.Dead ? pose.Position-f.Point : Vector2.zero;
-            float travel=Vector2.Dot(offset,(heading*Vector3.back).Ground());
-            float turn=f.Placed && !pose.Dead ? Vector3.SignedAngle(previous*Vector3.back,heading*Vector3.back,Vector3.up) : 0;
-            if (v.Wheels.Length>0)
+            bool tracked=v.Hubs.Length>0;
+            float speed=pose.Dead ? 0 : pose.Speed;
+            float load=pose.Loaded ? 1 : 0;
+            if (!f.Placed)
             {
-                float steer=Mathf.MoveTowards(v.Steering,pose.Dead ? 0 : -24*pose.Turn,dt*91);
-                if (moved || turn!=0 || v.Steering!=steer || v.Suspension!=groundBlend || v.Sunk!=impact ||
-                    Mathf.Abs(v.Pitching)+Mathf.Abs(v.Sway)>.02f)
+                v.Speed=speed;
+                v.Load=load;
+                v.Steering=v.Brake=v.Pitching=v.Sway=v.YawRate=f.LastPrint=0;
+                v.RideVelocity=Vector2.zero;
+            }
+            bool advance=f.Placed && !pose.Dead && dt>0;
+            var offset=advance ? pose.Position-f.Point : Vector2.zero;
+            var forward=heading*Vector3.back;
+            float travel=Vector2.Dot(offset,forward.Ground());
+            float turn=advance && !previous.Equals(heading) ?
+                Mathf.Atan2(-Vector3.Dot(previous*Vector3.right,forward),Vector3.Dot(previous*Vector3.back,forward)) : 0;
+            bool rolling=travel!=0 || turn!=0;
+            if (rolling)
+            {
+                // The outside tyre has farther to go. On a skid turn one
+                // track can reverse even as the centre moves forward.
+                float arc=turn*v.Track;
+                var run=new Vector2(travel-arc,travel+arc);
+                v.Roll=Wrap(v.Roll-run*(Mathf.Rad2Deg/v.Radius),360);
+                if (tracked)
                 {
-                    v.Steering=steer;
-                    v.Suspension=groundBlend;
-                    v.Roll=Mathf.Repeat(v.Roll-travel*Mathf.Rad2Deg/v.Radius,360);
-                    var rotation=Quaternion.Euler(v.Roll,0,0);
-                    var front=Quaternion.Euler(0,steer,0)*rotation;
-                    for (int i=0;i<v.Wheels.Length;i++)
+                    v.Run=Wrap(v.Run+run,v.Pitch);
+                    if (v.Cab) v.EndRoll=Wrap(v.EndRoll-run*(Mathf.Rad2Deg/.472f),360);
+                    v.TracksDirty=true;
+                }
+                v.RoadPhase=Mathf.Repeat(v.RoadPhase+travel*2.2f,Mathf.PI*4);
+                // Retain spacing at fast forward; never backfill a teleport.
+                const float spacing=.59f;
+                float distance=offset.magnitude;
+                f.LastPrint+=distance;
+                if (distance>0 && f.LastPrint>=spacing)
+                {
+                    int count=Mathf.Min(3,(int)(f.LastPrint/spacing));
+                    f.LastPrint=Mathf.Repeat(f.LastPrint,spacing);
+                    var rear=pose.Position-forward.Ground()*v.Rear;
+                    for (int i=0;i<count;i++)
                     {
-                        var pivot=v.Axles[i];
-                        var local=pivot.z<0 ? front : rotation;
-                        if (impact>0) local=Quaternion.Euler(0,0,Mathf.Sign(pivot.x)*impact*(i%2==0 ? 21 : 11))*local;
-                        if (groundBlend>0)
-                        {
-                            var point=chassis*pivot;
-                            float surface=game.Map.Natural(pose.Position+point.Ground());
-                            float suspension=surface+v.Radius-(height+point.y);
-                            pivot.y+=Mathf.Clamp(suspension,-.115f,.115f)*groundBlend;
-                        }
-                        v.Wheels[i].SetLocalPositionAndRotation(pivot,local);
+                        var at=rear-offset*((f.LastPrint+spacing*i)/distance);
+                        if (!game.Map.Bridge(at))
+                            effects.Print(at,heading,true,v.Track,tracked ? .34f : .202f);
                     }
                 }
             }
-            else if (v.Hubs.Length!=0 && (travel!=0 || turn!=0))
+
+            float response=1-Mathf.Exp(-dt*6);
+            // Use the filtered change per second, not the gap between
+            // samples, so longer fast-forward frames don't amplify braking.
+            float push=dt>0 ? Mathf.Clamp((speed-v.Speed)*response/(6*dt),-1,1) : 0;
+            v.Speed=Mathf.Lerp(v.Speed,speed,response);
+            v.YawRate=Mathf.Lerp(v.YawRate,dt>0 ? turn/dt : 0,response);
+            if (Mathf.Abs(v.YawRate)<.001f) v.YawRate=0;
+            v.Brake=Mathf.Lerp(v.Brake,Mathf.Clamp01((-push-.08f)*1.9f),response);
+            float steer=Mathf.MoveTowards(v.Steering,Mathf.Clamp(v.YawRate*38,-29,29),dt*117);
+            bool changing=rolling || steer!=v.Steering || v.Load!=load;
+            v.Steering=steer;
+            v.Load=Mathf.MoveTowards(v.Load,load,dt*1.8f);
+
+            // A damped spring in pitch and roll. The closed form gives the
+            // same settling time at 4x, without frame-dependent integration.
+            var target=new Vector2(push*2.5f,Mathf.Clamp(-v.YawRate*v.Speed*1.25f,-4,4));
+            target*=tracked ? .43f : 1+.13f*v.Load;
+            var angles=new Vector2(v.Pitching,v.Sway);
+            if (dt>0 && (target.sqrMagnitude+angles.sqrMagnitude+v.RideVelocity.sqrMagnitude>1e-6f))
             {
-                v.Roll=Mathf.Repeat(v.Roll-travel*Mathf.Rad2Deg/.41f,360);
-                float delta=turn*Mathf.Deg2Rad*v.Track;
-                v.LeftRun=Mathf.Repeat(v.LeftRun+travel-delta,v.Pitch);
-                v.RightRun=Mathf.Repeat(v.RightRun+travel+delta,v.Pitch);
+                float decay=Mathf.Exp(-6*dt), c=decay*Mathf.Cos(10*dt), s=decay*Mathf.Sin(10*dt)*.1f;
+                var error=angles-target;
+                angles=target+error*(c+6*s)+v.RideVelocity*s;
+                v.RideVelocity=v.RideVelocity*(c-6*s)-error*(136*s);
+                v.Pitching=angles.x;
+                v.Sway=angles.y;
+                changing=true;
+            }
+            height-=.047f*v.Load;
+            if (groundBlend>0 && v.Speed>.05f && !pose.Dead)
+            {
+                float rough=game.Map.OnRoad(pose.Position) ? .28f : 1;
+                float t=v.RoadPhase+f.Phase*9;
+                height+=groundBlend*rough*Mathf.Clamp01(v.Speed*.34f)*(tracked ? .011f : .026f)*
+                    (Mathf.Sin(t)+.4f*Mathf.Sin(t*2.5f));
+            }
+            return changing;
+
+            static Vector2 Wrap(Vector2 value,float length) =>
+                new Vector2(Mathf.Repeat(value.x,length),Mathf.Repeat(value.y,length));
+        }
+
+        void RunningGear(Figure f,in Motion pose,Quaternion chassis,float height,bool moved,float impact)
+        {
+            var v=f.Vehicle;
+            if (v.Wheels.Length==0 || !moved && v.Suspension==groundBlend && v.Sunk==impact) return;
+            v.Suspension=groundBlend;
+            var minus=Quaternion.Euler(v.Roll.x,0,0);
+            var plus=Quaternion.Euler(v.Roll.y,0,0);
+            for (int i=0;i<v.Wheels.Length;i++)
+            {
+                var pivot=v.Axles[i];
+                var local=pivot.x<0 ? minus : plus;
+                if (pivot.z<0 && v.Steering!=0)
+                {
+                    // Inner tyre cuts tighter. A second steering axle closer
+                    // to the rear bogie needs less lock than the leading pair.
+                    float lockAngle=v.Steering*(v.Rear-pivot.z)/(v.Rear-v.Front);
+                    lockAngle*=1-pivot.x*lockAngle*Mathf.Deg2Rad/(v.Rear-v.Front);
+                    local=Quaternion.Euler(0,lockAngle,0)*local;
+                }
+                if (impact>0) local=Quaternion.Euler(0,0,Mathf.Sign(pivot.x)*impact*(i%2==0 ? 21 : 11))*local;
                 if (groundBlend>0)
                 {
-                    var rotation=Quaternion.Euler(v.Roll,0,0);
-                    foreach (var hub in v.Hubs) hub.localRotation=rotation;
-                    Slide(v.LeftBelt,v.LeftRun-v.Pitch*.5f);
-                    Slide(v.RightBelt,v.RightRun-v.Pitch*.5f);
+                    var point=chassis*pivot;
+                    float surface=game.Map.Natural(pose.Position+point.Ground());
+                    float suspension=surface+v.Radius-(height+point.y);
+                    pivot.y+=Mathf.Clamp(suspension,-.155f,.155f)*groundBlend;
                 }
+                v.Wheels[i].SetLocalPositionAndRotation(pivot,local);
             }
-            f.LastPrint+=offset.magnitude;
-            if (f.LastPrint>=.57f)
-            {
-                f.LastPrint=0;
-                effects.Print(pose.Position,heading,true,v.Track,v.Hubs.Length==0 ? .202f : .34f);
-            }
+        }
 
-            static void Slide(Transform belt,float z)
+        // Each imported hub spans BOTH sides of its axle. Display the phase
+        // of the facing side, switching only when the hub is seen edge-on.
+        internal static void DrawTracks(VehicleRig v,Quaternion chassis,Camera camera)
+        {
+            if (!v.TracksDirty || camera.orthographicSize>=DetailSize) return;
+            v.TracksDirty=false;
+            bool minus=Vector3.Dot(chassis*Vector3.right,camera.transform.forward)>0;
+            var wheel=Quaternion.Euler(minus ? v.Roll.x : v.Roll.y,0,0);
+            var end=v.Cab ? Quaternion.Euler(minus ? v.EndRoll.x : v.EndRoll.y,0,0) : wheel;
+            foreach (var hub in v.Hubs)
+                hub.localRotation=v.Cab && Mathf.Abs(hub.localPosition.z)>v.Rear-.1f ? end : wheel;
+            Slide(v.LeftBelt);
+            Slide(v.RightBelt);
+
+            void Slide(Transform belt)
             {
                 var point=belt.localPosition;
-                point.z=z;
+                point.z=(point.x<0 ? v.Run.x : v.Run.y)-v.Pitch*.5f;
                 belt.localPosition=point;
             }
         }

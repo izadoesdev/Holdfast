@@ -15,7 +15,7 @@ namespace Siltline
     public sealed partial class PlayerCheck
     {
         static IEnumerator VehicleCheck(FieldGame field,Camera lens,RenderTexture target,Person p,
-            Transform body,Action<int,Action> render)
+            Transform body,System.Action<int,System.Action> render)
         {
             void display(int frame) => render(frame,null);
             var game=field.Game;

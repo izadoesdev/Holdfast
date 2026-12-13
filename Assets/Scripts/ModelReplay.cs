@@ -100,7 +100,7 @@ namespace Siltline
             var facing=(axis-field.Rig.North*.48f).normalized;
             int batch=fleet ? 1 : 3;
             float phase=field.Phase;
-            void Display(int frame,Action afterTick)
+            void Display(int frame,System.Action afterTick)
             {
                 // Pause only on the last sample of a tick.
                 if (frame<0)

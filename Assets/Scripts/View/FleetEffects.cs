@@ -14,18 +14,19 @@ namespace Siltline
             public FieldView.VehicleRig Rig;
             public Vector3 Point;
             public Quaternion Frame;
-            public float Speed, Wear, Seed, Age, Landed, Work;
+            public float Speed, Wear, Seed, Age, Work;
             public bool Lost;
         }
         readonly List<Wake> fleet=new(32);
 
         internal void Motor(Role role,Vector3 point,Quaternion frame,in Motion pose,float seed,
-                            float age,float landed,float work,FieldView.VehicleRig rig)
+                            float age,float work,FieldView.VehicleRig rig)
         {
-            if (pose.Dead ? landed>=SmokeSeconds : pose.Wear==0 && pose.Speed<.45f && work==0 &&
+            if (pose.Dead ? age>=SmokeSeconds : pose.Wear==0 && pose.Speed<.25f && work==0 &&
+                !rig.TracksDirty && rig.Brake<.04f && rig.Speed<.25f && Mathf.Abs(rig.YawRate)<.07f &&
                 role!=Role.Ambulance) return;
             fleet.Add(new Wake { Role=role, Point=point, Frame=frame, Speed=pose.Speed, Rig=rig,
-                Wear=pose.Wear, Lost=pose.Dead, Seed=seed, Age=age, Landed=landed, Work=work });
+                Wear=pose.Wear, Lost=pose.Dead, Seed=seed, Age=age, Work=work });
         }
 
         void Fleet(Camera camera,float time,Vector3 right,Vector3 up)
@@ -39,45 +40,116 @@ namespace Siltline
                     Wreck(v,right,up,size,wind);
                     continue;
                 }
-                var aft=v.Frame*Vector3.forward;
                 var side=v.Frame*Vector3.right;
                 float offset=time+v.Seed*4;
                 if (v.Wear>0) Damage(v,right,up,size,wind);
                 if (size>36) continue;
+                if (v.Rig.TracksDirty) FieldView.DrawTracks(v.Rig,v.Frame,camera);
                 if (v.Role==Role.Ambulance)
                 {
                     var roof=v.Point+v.Frame*new Vector3(0,2.695f,-1.4f);
                     for (int s=-1;s<=1;s+=2)
-                        Beacon(roof+side*(s*.57f),right,up,.205f,offset*1.28f+s*.17f,new Color(.48f,1.39f,3.8f));
-                }
-                else if (v.Work>0 && v.Role is Role.Hauler or Role.IFV)
-                {
-                    // Loading marks at the existing rear light clusters.
-                    var lamp=v.Role==Role.IFV ? new Vector3(1.115f,1.94f,3.31f) : new Vector3(1.04f,1.025f,4.32f);
-                    for (int s=-1;s<=1;s+=2)
-                        Beacon(v.Point+v.Frame*new Vector3(s*lamp.x,lamp.y,lamp.z),right,up,
-                            .156f*v.Work,offset,new Color(3.2f,.48f,.054f));
+                        Beacon(roof+side*(s*.57f),right,up,.205f,offset*1.28f+s*.25f,new Color(.48f,1.39f,3.8f));
+                    if (v.Work>.6f)
+                        Puff(v.Point+v.Frame*new Vector3(0,2.65f,2.78f),right*.56f,up*.24f,
+                            new Color(1.42f,1.31f,.98f,(v.Work-.6f)*.87f));
                 }
                 else if (v.Work>0 && v.Role is Role.Workshop or Role.Mole)
                 {
                     bool digging=v.Role==Role.Mole;
                     var lamp=digging ? v.Rig.CabLight : v.Point+v.Frame*new Vector3(0,2.61f,-1.437f);
-                    Beacon(lamp,right,up,.188f*v.Work,offset,new Color(3.4f,1.42f,.26f));
-                    if (digging) Surface(v.Rig.BucketEdge,right,up,offset,v.Work);
+                    Beacon(lamp,right,up,.188f*v.Work,offset*(digging ? .87f : 1.17f),new Color(3.4f,1.42f,.26f));
+                    if (digging)
+                    {
+                        var teeth=v.Rig.BucketEdge;
+                        Surface(teeth,right,up,offset,v.Work);
+                        if (v.Rig.Spill>0 && size<22) Spoil(teeth,v.Rig.Spill,offset,right,up);
+                    }
                 }
-                float strength=Mathf.Clamp01((v.Speed-.5f)*.19f);
-                if (strength<=0 || map.Bridge(v.Point.Ground())) continue;
-                float length=v.Role is Role.Hauler or Role.Warden ? 3.38f : 2.22f;
-                for (int i=0;i<6;i++)
-                {
-                    float t=Mathf.Repeat(offset*1.15f+i*.382f,1);
-                    float r=(.22f+t*.69f)*(.57f+strength*.56f);
-                    var point=v.Point+aft*(length+t*v.Speed*.31f)+side*((i%2==0?1:-1)*(1.075f+t*.34f));
-                    point.y+=.15f+t*.49f;
-                    Puff(point,right*r,up*(r*.76f),new Color(.58f,.45f,.311f,.36f*strength*(1-t)*(1-t)));
-                }
+                if (v.Role!=Role.Mole && (v.Rig.Brake>.04f || v.Work>0 && v.Role is Role.Hauler or Role.IFV))
+                    TailLights(v,offset,right,up);
+                RoadDust(v,offset,size,right,up,side);
             }
             fleet.Clear();
+        }
+
+        void TailLights(in Wake v,float clock,Vector3 right,Vector3 up)
+        {
+            // Rear clusters in vehicle space. Steady under braking, paired
+            // loading flashes on the two vehicles with cargo gates.
+            var lamp=v.Role switch
+            {
+                Role.Hauler=>new Vector3(.95f,1,4.29f), Role.IFV=>new Vector3(1.115f,1.94f,3.31f),
+                Role.Warden=>new Vector3(1,1.48f,3.98f), Role.AFV=>new Vector3(.805f,1.32f,2.54f),
+                Role.Tank=>new Vector3(1.27f,1.355f,3.7f), _=>new Vector3(.91f,.98f,2.79f)
+            };
+            for (int s=-1;s<=1;s+=2)
+            {
+                var p=v.Point+v.Frame*new Vector3(s*lamp.x,lamp.y,lamp.z);
+                if (v.Rig.Brake>.04f)
+                    Puff(p,right*.29f,up*.18f,new Color(3.8f,.15f,.045f,.88f*v.Rig.Brake));
+                if (v.Work>0 && v.Role is Role.Hauler or Role.IFV)
+                    Beacon(p,right,up,.156f*v.Work,clock,new Color(3.2f,.48f,.054f));
+            }
+        }
+
+        void RoadDust(in Wake v,float clock,float size,Vector3 right,Vector3 up,Vector3 side)
+        {
+            var rig=v.Rig;
+            bool tracked=rig.Hubs.Length>0;
+            float scrub=Mathf.Abs(rig.YawRate)*rig.Track;
+            float strength=Mathf.Clamp01((rig.Speed-.22f)*.19f+scrub*(tracked ? .47f : .16f)+rig.Brake*.31f);
+            if (strength<=0 || map.Bridge(v.Point.Ground())) return;
+            int count=size>24 ? 1 : Particles/4;
+            var aft=v.Frame*Vector3.forward;
+            for (int s=-1;s<=1;s+=2)
+            {
+                float speed=rig.Speed+s*rig.YawRate*rig.Track;
+                var along=tracked && speed<0 ? -aft : aft;
+                var edge=v.Point+side*(s*rig.Track);
+                for (int station=0;station<(count>=3 ? 2 : 1);station++)
+                {
+                    // Low, short-lived scrub at the leading contact, a wider
+                    // wake at the trailing one. Sample the tyre, not the hull.
+                    bool front=station!=0;
+                    var contact=edge+along*(front ? rig.Front : rig.Rear);
+                    var at=contact.Ground();
+                    if (map.Bridge(at)) continue;
+                    bool road=map.OnRoad(at);
+                    if (front && road) continue;
+                    contact.y=map.Bed(at);
+                    bool wet=contact.y<0 && map.Shore(at)<1.28f;
+                    if (wet) contact.y=.04f;
+                    float plume=strength*(front ? .61f : 1)*(road && !wet ? .34f : 1);
+                    int puffs=front ? 1 : count>=3 ? count-1 : count;
+                    for (int i=0;i<puffs;i++)
+                    {
+                        float t=Mathf.Repeat(clock*(front ? 2.7f : 1.46f)+i*.41f+s*.17f,1);
+                        float r=(.2f+t*.83f)*(tracked ? 1.12f : .87f)*(.62f+plume*.54f);
+                        float trail=t*(.34f+Mathf.Abs(speed)*(front ? .19f : .56f));
+                        var p=contact+along*trail+side*(s*(.14f+t*(.34f+scrub*.23f))-rig.YawRate*trail*t*.22f);
+                        p+=Wind*(t*t*.61f);
+                        p.y+=.1f+t*(wet ? .72f : .47f);
+                        float opacity=plume*Mathf.Clamp01(t*9)*(1-t)*(1-t)*.64f;
+                        var tint=wet ? new Color(.69f,.82f,.86f,opacity) : Soil(opacity);
+                        Puff(p,right*r,up*(r*(wet ? .91f : .66f)),tint);
+                    }
+                }
+            }
+        }
+
+        void Spoil(Vector3 lip,float amount,float clock,Vector3 right,Vector3 up)
+        {
+            float drop=lip.y-map.Elevation(lip.Ground());
+            if (drop<=.12f || map.Bridge(lip.Ground())) return;
+            for (int i=0;i<Particles;i++)
+            {
+                float t=Mathf.Repeat(clock*1.95f+i*.381f,1);
+                var p=lip+new Vector3((i%5-2)*(.11f+.09f*t),-drop*t*t,(i%3-1)*.19f);
+                float scale=(.039f+.014f*(i%4))*amount;
+                var soil=new Color(.23f,.14f,.073f,Mathf.Clamp01((1-t)*6));
+                Quad(p-right*scale,p+up*scale,p+right*scale,p-up*scale*1.6f,soil,soil);
+            }
         }
 
         // Only the part of the scoop stroke close to the ground disturbs it.
@@ -92,7 +164,7 @@ namespace Siltline
             if (strength<=0) return;
             source.y=height;
             var tint=spray ? new Color(.67f,.82f,.89f) : new Color(.58f,.45f,.31f);
-            for (int i=0;i<6;i++)
+            for (int i=0;i<Particles/2;i++)
             {
                 float t=Mathf.Repeat(clock*1.38f+i*.371f,1);
                 float a=i*2.4f+clock*.25f;
