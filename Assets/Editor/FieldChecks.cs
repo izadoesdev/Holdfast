@@ -1509,13 +1509,14 @@ namespace Siltline.Editor
             // which an IL2CPP player does ahead. Run first in a fresh editor, the
             // soak's first commander decisions (site choice at tick 301) paid
             // for it, though after other checks they cost nothing: play the
-            // first two minutes of a scripted battle once, unmeasured.
+            // first six minutes of a scripted battle once, unmeasured: long
+            // enough for the resident commander to plan its first attack.
             if (!soakWarmed)
             {
                 soakWarmed=true;
                 var warm=new Skirmish(vale);
                 var script=new Player(warm,seed);
-                for (int t=0;t<2*60*20 && warm.Winner==0;t++)
+                for (int t=0;t<6*60*20 && warm.Winner==0;t++)
                 {
                     if (warm.Ticks%200==0) script.Act();
                     warm.Tick();
