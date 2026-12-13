@@ -394,10 +394,15 @@ namespace Siltline
 
         // Walls of the building someone looks out of, or into, don't block that
         // look: a window does. Every other building, rise and treeline still does.
-        public bool ClearView(Vector2 a, float aHeight, Vector2 b, float bHeight, Structure from = null, Structure into = null)
+        public bool ClearView(Vector2 a, float aHeight, Vector2 b, float bHeight, Structure from = null, Structure into = null) =>
+            ClearView(a,aHeight,b,bHeight,1.5f,from,into);
+
+        // `density` samples per metre: 1.5 for anyone looking; planning a route
+        // or a post can make do with a sample every two metres.
+        public bool ClearView(Vector2 a, float aHeight, Vector2 b, float bHeight, float density, Structure from = null, Structure into = null)
         {
             float start = Elevation(a)+aHeight, end = Elevation(b)+bHeight;
-            int steps = Mathf.CeilToInt((a-b).magnitude*1.5f);
+            int steps = Mathf.CeilToInt((a-b).magnitude*density);
             for (int i = 1; i < steps; ++i)
             {
                 float t = i/(float)steps;

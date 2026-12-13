@@ -1097,6 +1097,11 @@ namespace Siltline
         // 75 to 110 degrees round from it: the pair of wide and close points whose
         // way in is most hidden from the target. Planned on the starting
         // terrain, like every route.
+        // Sight samples per metre when planning: a post or a flank is chosen
+        // on approximate cover; a hundred long sight lines at full density cost
+        // the commander 2.7 ms in one decision.
+        const float Planning = .5f;
+
         bool PlanFlank(CommandPost reports,Vector2 target,Vector2 from,Vector2? hold=null)
         {
             if (map==null) return false;
@@ -1109,7 +1114,8 @@ namespace Siltline
                 for (float reach=FireReach;reach>=FireReach-14;reach-=14)
                 {
                     if (!Ground(target+Turn(back,angle)*reach,start,out var at)) continue;
-                    if (!map.ClearView(at,1.5f,target+(at-target).normalized*7,1.2f)) continue;
+                    // Planning on the starting terrain: a sample every two metres.
+                    if (!map.ClearView(at,1.5f,target+(at-target).normalized*7,1.2f,Planning)) continue;
                     float score=(map.AtEdge(at) ? 12 : 0)-Danger(at)*25-Recent(reports,at,now)*20-Mathf.Abs(angle)*.08f;
                     if (score>best) { best=score; firePost=at; }
                 }
@@ -1128,11 +1134,11 @@ namespace Siltline
                     !Ground(target+dir*CloseReach,start,out var close) ||
                     Battlefield.DistanceToLine(target,firePost,wide)<clear) continue;
                 float hidden=0;
-                for (int k=1;k<=8;++k)
+                for (int k=1;k<=4;++k)
                 {
-                    var q=Vector2.Lerp(close,wide,k/8f);
-                    if (!map.ClearView(target+dir*6,1.6f,q,1.4f)) hidden+=1;
-                    if (map.Sheltered(q)) hidden+=.5f;
+                    var q=Vector2.Lerp(close,wide,k/4f);
+                    if (!map.ClearView(target+dir*6,1.6f,q,1.4f,Planning)) hidden+=2;
+                    if (map.Sheltered(q)) hidden+=1;
                 }
                 float score=hidden*10-(Danger(wide)+Danger(close))*25-
                     (Recent(reports,wide,now)+Recent(reports,close,now))*15-Mathf.Abs(angle-90)*.12f;
