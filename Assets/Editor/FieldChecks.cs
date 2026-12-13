@@ -54,6 +54,33 @@ namespace Siltline.Editor
             var summary=report.summary;
             Debug.Log($"Siltline build {summary.result} {(il2cpp?"IL2CPP":"Mono")} {summary.totalSize/1048576f:F0} MB in {summary.totalTime}");
             if (summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded) EditorApplication.Exit(1);
+            DeclareGameMode(output);
+        }
+
+        // macOS gives a game top CPU and GPU priority and holds back background
+        // work (Game Mode) when it runs in full screen, if its Info.plist says it
+        // supports Game Mode: LSSupportsGameMode on macOS 26, GCSupportsGameMode
+        // before that. Unity writes neither, so add both and sign the bundle again.
+        static void DeclareGameMode(string app)
+        {
+            string plist=System.IO.Path.Combine(app,"Contents","Info.plist");
+            foreach (var key in new[]{ "LSSupportsGameMode","GCSupportsGameMode" })
+            {
+                Run("/usr/libexec/PlistBuddy",$"-c \"Delete :{key}\" \"{plist}\"",false);
+                Run("/usr/libexec/PlistBuddy",$"-c \"Add :{key} bool true\" \"{plist}\"");
+            }
+            Run("/usr/bin/codesign",$"--force --deep --sign - \"{app}\"");
+            Run("/usr/bin/codesign",$"--verify --strict \"{app}\"");
+            Debug.Log("Siltline build declares Game Mode support and is signed");
+        }
+
+        static void Run(string tool,string arguments,bool required=true)
+        {
+            using var process=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(tool,arguments)
+                { UseShellExecute=false, RedirectStandardError=true, RedirectStandardOutput=true });
+            string error=process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            if (required && process.ExitCode!=0) throw new InvalidOperationException($"{System.IO.Path.GetFileName(tool)} failed: {error}");
         }
 
         // Headless tick cost of the benchmark's mid-game company and of a crowded
