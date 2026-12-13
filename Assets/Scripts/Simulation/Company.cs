@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Siltline
 {
     public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Kite, Kestrel }
-    public enum Works { Trench, ForwardBase, Clinic, Fortify }
+    public enum Works { Trench, ForwardBase, Clinic, Fortify, Barracks, MotorPool, Helipad, Watchtower, Bunker, MGNest, Sandbags, Wire, TankTraps }
     public enum Condition { Fit, Injured, Exhausted, Unable }
     public enum Duty { Waiting, Moving, SeekingShelter, Resting, Assisting, Working, Returning, Recovering, Carrying, Evacuated, Holding }
     public enum Disposition { Careful, Steady, Resolute, Impulsive, Kind }
@@ -42,6 +42,87 @@ namespace Siltline
             new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105, 3.35f),
             new Profile("Quadrotor", "An airborne observer. Sends dated reports to command.", Travel.Air, 1, 55, 9.5f),
             new Profile("Tiltrotor", "Place a platoon from reserve at its location.", Travel.Air, 1, 155, 13.2f, 3)
+        };
+    }
+
+    // Everything the company can build by hand. Engineers walk to the site and
+    // work; the more of them on site, the sooner it stands. Lines are laid
+    // along a dragged path and priced per metre. Production buildings decide
+    // where each kind of unit musters and whether it can be recruited at all.
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+    public sealed class Blueprint
+    {
+        public readonly Works Type;
+        public readonly string Name, Model, Description;
+        public readonly bool Defence, Line;
+        public readonly Role Builder;
+        // Supplies (per metre for lines), personnel taken from the pool.
+        public readonly int Cost, Staff;
+        // Seconds of a full crew's work (per metre for lines).
+        public readonly float Seconds;
+        // Footprint radius: placement clearance, blocked ground and work ring.
+        public readonly float Radius;
+        public readonly int Slots;
+        public bool Placeable => Type != Works.Fortify;
+        public bool Garrison => Type == Works.Watchtower || Type == Works.Bunker || Type == Works.MGNest;
+
+        Blueprint(Works type, string name, string model, string description, bool defence, Role builder,
+                  int cost, int staff, float seconds, float radius, bool line = false, int slots = 0)
+        {
+            Type = type;
+            Name = name;
+            Model = model;
+            Description = description;
+            Defence = defence;
+            Builder = builder;
+            Cost = cost;
+            Staff = staff;
+            Seconds = seconds;
+            Radius = radius;
+            Line = line;
+            Slots = slots;
+        }
+
+        public static Blueprint Of(Works type) => Catalog[(int)type];
+
+        // The building that trains each role. FOB Alder always counts as a forward base.
+        public static Works Trains(Role role) => role switch
+        {
+            Role.Line or Role.Guard => Works.Barracks,
+            Role.Warden or Role.Mole => Works.MotorPool,
+            Role.Kite or Role.Kestrel => Works.Helipad,
+            _ => Works.ForwardBase
+        };
+
+        public static readonly Blueprint[] Catalog =
+        {
+            new Blueprint(Works.Trench, "Trench", "Cut", "An excavator digs a fighting trench. Cover for anyone inside.",
+                true, Role.Mole, 2, 0, 1, 1.65f, line: true),
+            new Blueprint(Works.ForwardBase, "Forward base", "Command",
+                "Musters engineers, scouts and medics. Three more unit slots, its own supply road and better comms.",
+                false, Role.Engineer, 125, 4, 30, 6.7f, slots: 3),
+            new Blueprint(Works.Clinic, "Clinic", "Clinic", "Casualties nearby recover far faster.",
+                false, Role.Engineer, 65, 2, 18, 3.75f),
+            new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
+                true, Role.Engineer, Structure.Price, 0, 12, 0),
+            new Blueprint(Works.Barracks, "Barracks", "Barracks", "Trains light platoons and guards. Two more unit slots.",
+                false, Role.Engineer, 90, 2, 26, 5.6f, slots: 2),
+            new Blueprint(Works.MotorPool, "Motor pool", "MotorPool", "Builds armored carriers and excavators.",
+                false, Role.Engineer, 110, 2, 30, 6.6f, slots: 1),
+            new Blueprint(Works.Helipad, "Helipad", "Helipad", "Launches quadrotors and the tiltrotor.",
+                false, Role.Engineer, 100, 2, 24, 7.8f, slots: 1),
+            new Blueprint(Works.Watchtower, "Watchtower", "Watchtower", "Four people on top see over hedges and walls.",
+                true, Role.Engineer, 45, 0, 16, 2.1f),
+            new Blueprint(Works.Bunker, "Bunker", "Bunker", "A roofed, dug-in post for five. Very hard to break.",
+                true, Role.Engineer, 70, 0, 24, 3),
+            new Blueprint(Works.MGNest, "MG nest", "MGNest", "A sandbagged gun pit for a crew of three.",
+                true, Role.Engineer, 35, 0, 10, 2),
+            new Blueprint(Works.Sandbags, "Sandbag wall", "Sandbags", "Waist-high cover. People vault it; vehicles can't cross.",
+                true, Role.Engineer, 2, 0, .8f, 1, line: true),
+            new Blueprint(Works.Wire, "Wire", "Wire", "Concertina wire stops people on foot. Vehicles roll over it.",
+                true, Role.Engineer, 1, 0, .4f, .8f, line: true),
+            new Blueprint(Works.TankTraps, "Tank traps", "TankTraps", "Steel hedgehogs stop vehicles. People walk through.",
+                true, Role.Engineer, 3, 0, .6f, 1.2f, line: true),
         };
     }
 
@@ -193,17 +274,24 @@ namespace Siltline
         public Works Type;
         public Vector2 Start, End;
         public int Paid, Staff, Done, Length, Workers;
-        public float Elapsed, Reach;
+        public float Elapsed, Reach, Yaw;
         public Structure Building;
-        public float Progress => Type == Works.Trench ? (float)Done / Length : Mathf.Min(1, Elapsed / 12);
+        public Blueprint Plan => Blueprint.Of(Type);
+        public bool Line => Plan.Line;
+        public float Seconds => Plan.Line ? Plan.Seconds*Mathf.Max(1,Length) : Plan.Seconds;
+        public float Progress => Type == Works.Trench ? (float)Done / Length : Mathf.Min(1, Elapsed / Seconds);
+        // Where the crew works now: the site, or the next metre of a line.
+        public Vector2 Focus => Line && Length > 0 ? Vector2.Lerp(Start, End, Mathf.Min(1,(Done+.5f)/Length)) : Start;
     }
 
     public sealed class Site
     {
         public Works Type;
         public Vector2 Position;
+        public float Yaw;
         public SupplyRun Run;
         public string Name;
+        public Blueprint Plan => Blueprint.Of(Type);
     }
 
     public sealed class SearchSite

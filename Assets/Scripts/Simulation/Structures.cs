@@ -21,6 +21,13 @@ namespace Siltline
         readonly float cos, sin;
         internal readonly Person[] Holders;
         public int Fortification { get; internal set; }
+        // Height of the floor people hold: the platform of a watchtower.
+        public readonly float Floor;
+        // Roof line for labels and picking.
+        public float Height => Model switch
+        {
+            "Hangar" => 6.4f, "Watchtower" => 7.2f, "Bunker" => 1.9f, "MGNest" => 1.6f, _ => 5.3f
+        };
         public float Integrity { get; internal set; } = 1;
         public bool Collapsed => Integrity <= 0;
         public bool Damaged => Integrity < .5f;
@@ -35,7 +42,7 @@ namespace Siltline
             FromModel(new Vector2(i == 0 || i == 3 ? -half.x : half.x,i < 2 ? -half.y : half.y));
         // Where someone at a post looks out: just beyond the wall at the window,
         // or over the low rubble of a ruin.
-        public Vector2 Window(int i) => posts[i]+facings[i]*(Model == "Ruin" ? 1.6f : 1.05f);
+        public Vector2 Window(int i) => posts[i]+facings[i]*(Model == "Ruin" ? 1.6f : Model == "MGNest" || Model == "Watchtower" ? .6f : 1.05f);
 
         public static bool Enterable(string model) =>
             model == "Farm" || model == "Mill" || model == "Barn" || model == "Hangar" || model == "Ruin";
@@ -62,6 +69,8 @@ namespace Siltline
             Holders = new Person[posts.Length];
             Doorway = FromModel(new Vector2(0,-half.y+.45f));
             Door = Doorstep(routes,anchor);
+            Floor = model == "Watchtower" ? 4.6f : 0;
+            Fortification = model == "Bunker" ? Fortified : model == "MGNest" ? 1 : 0;
         }
 
         // The nearest open ground in front of the opening that connects to the
@@ -115,6 +124,23 @@ namespace Siltline
                     for (int z = -5; z <= 5; z += 2) { Window(-4.1f,z,-1,0); Window(4.1f,z,1,0); }
                     Window(-2,-6.35f,0,-1); Window(2,-6.35f,0,-1);
                     return new Vector2(4.1f,6.35f);
+                case "Watchtower":
+                    // Four on the platform, one to a side.
+                    posts.Add((new Vector2(0,1),Vector2.up));
+                    posts.Add((new Vector2(1,0),Vector2.right));
+                    posts.Add((new Vector2(-1,0),Vector2.left));
+                    posts.Add((new Vector2(0,-1),Vector2.down));
+                    return new Vector2(1.5f,1.5f);
+                case "Bunker":
+                    // Three at the front slit, one at each side slit. The way in is at the back.
+                    foreach (float x in new[]{-1.5f,0,1.5f}) Window(x,2,0,1);
+                    Window(-2.5f,.4f,-1,0); Window(2.5f,.4f,1,0);
+                    return new Vector2(2.5f,2);
+                case "MGNest":
+                    posts.Add((new Vector2(0,.9f),Vector2.up));
+                    posts.Add((new Vector2(-1,.35f),new Vector2(-.6f,.8f)));
+                    posts.Add((new Vector2(1,.35f),new Vector2(.6f,.8f)));
+                    return new Vector2(1.75f,1.75f);
                 case "Ruin":
                     posts.Add((new Vector2(-1.5f,1.95f),Vector2.up));
                     posts.Add((new Vector2(.1f,1.95f),Vector2.up));

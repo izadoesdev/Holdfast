@@ -27,7 +27,9 @@ namespace Siltline
         public readonly List<(Group unit,int index,Vector2 point)> Casualties = new List<(Group,int,Vector2)>();
         public override Texture mainTexture => sheet;
         public float Scale { get; private set; } = 1;
-        public bool ExpandedMap, Dispatches, Building;
+        public bool ExpandedMap, Dispatches;
+        // The draw sheet is 2048 wide and 4096 tall (Art/hud.py).
+        const float SheetWidth = 2048, SheetHeight = 4096;
         float w, h;
         Vector2 mouse;
         Rect chart;
@@ -82,7 +84,7 @@ namespace Siltline
 
         public void Fold()
         {
-            Dispatches = ExpandedMap = Building = false;
+            Dispatches = ExpandedMap = Keys = false;
         }
 
         Vector2 ToHud(Vector2 screen) => new Vector2(screen.x,h*Scale-screen.y)/Scale;
@@ -121,7 +123,7 @@ namespace Siltline
             int k = positions.Count;
             if (k > 65532) return;
             var uv = src.size == Vector2.zero ? new Rect(7,605,1,1) : src;
-            float l = uv.x/2048, r = uv.xMax/2048, t = 1-uv.y/2048, bottom = 1-uv.yMax/2048;
+            float l = uv.x/SheetWidth, r = uv.xMax/SheetWidth, t = 1-uv.y/SheetHeight, bottom = 1-uv.yMax/SheetHeight;
             positions.Add(new Vector3(a.x*Scale,-a.y*Scale));
             positions.Add(new Vector3(b.x*Scale,-b.y*Scale));
             positions.Add(new Vector3(c.x*Scale,-c.y*Scale));
@@ -169,8 +171,10 @@ namespace Siltline
             if (block) Hitbox(r,Action.Block);
         }
 
+        // Icons 0-31 sit beside the chart; 32 and up in the block below the portraits.
         void Icon(int i,float x,float y,float size,Color32 tint) =>
-            Paint(new Rect(x,y,size,size),tint,new Rect((i%8)*128,640+(i/8)*128,128,128));
+            Paint(new Rect(x,y,size,size),tint,i < 32 ? new Rect((i%8)*128,640+(i/8)*128,128,128) :
+                new Rect(((i-32)%8)*128,2732+((i-32)/8)*128,128,128));
         void Dot(Vector2 p,float size,Color32 tint,bool ring = false) =>
             Paint(new Rect(p.x-size/2,p.y-size/2,size,size),tint,new Rect(ring?1847:1697,647,134,134));
         void Portrait(int slot,float x,float y,float size,float alpha = 1) =>
@@ -292,19 +296,21 @@ namespace Siltline
             mouse = ToHud(play.Pointer);
             hint = null;
             if (play.Modal) { Modal(); return; }
+            // Panels claim their places first; field labels keep clear of them.
+            Measure();
             if (!ExpandedMap && play.Mode==Tool.Select) FieldLabels();
             fieldHits=hits.Count;
             if (ExpandedMap)
             {
-                var backdrop=new Rect(0,0,w,h);
-                Paint(backdrop,new Color32(11,17,21,161));
+                var backdrop=new Rect(0,0,w-Side,h);
+                Paint(backdrop,new Color32(11,15,14,161));
                 Hitbox(backdrop,Action.Chart);
             }
-            Mission();
-            TimeAndTraffic();
-            SectionStrip();
+            Roster();
+            Traffic();
             Selection();
-            Commands();
+            Objective();
+            Sidebar();
             Map();
             if (hint == null && play.HoveredStructure != null && !play.OverHud &&
                 (play.Hovered == null || play.Hovered.Garrison == play.HoveredStructure.Id))

@@ -53,11 +53,12 @@ namespace Siltline.Editor
             Intel(vale);
             Rescue(vale);
             Construction(vale);
+            string defences=Defences(vale);
             string buildings=Buildings(vale);
             string movement=Movement(vale);
             var idle=Complete(vale,false);
             var active=Complete(vale,true);
-            return $"Alder passed: {camera}, quiet opening, deliveries, purchases, comms, independent orders, rescue, earthworks, {buildings}, {movement}, {idle}, {active}.";
+            return $"Alder passed: {camera}, quiet opening, barracks by hand, purchases, comms, independent orders, rescue, earthworks, {defences}, {buildings}, {movement}, {idle}, {active}.";
         }
 
         // The camera moves only when steered, zooms a fixed step per notch about
@@ -198,11 +199,32 @@ namespace Siltline.Editor
                 if(i==300) Require(game.Supplies==190 && game.Personnel==12,"first arrival");
             }
             Require(game.Personnel==24 && game.Supplies==280,"next arrival");
+            // Platoons come from a barracks the crew builds by hand.
+            Require(game.Deploy(Role.Line,out _)=="Build a barracks first","barracks gate");
+            var site=ClearSite(game,Works.Barracks,vale.home);
+            Require(game.Commission(Works.Barracks,site,site)==null,"barracks order");
+            Require(game.Supplies==190 && game.Personnel==22,"barracks price");
+            var crew=game.Groups[0];
+            float walked=0;
+            for (int t=0;t<20*120 && game.Producer(Works.Barracks)==null;t++)
+            {
+                var before=crew.Position;
+                game.Tick();
+                walked+=(crew.Position-before).magnitude;
+            }
+            Require(game.Producer(Works.Barracks)!=null && game.Slots==9,"barracks built by hand");
+            Require(walked>5 && (crew.Position-site).magnitude<12,$"crew walked {walked:F0} m to the site");
+            float supplies=game.Supplies;
+            int people=game.Personnel;
             Require(game.Deploy(Role.Line,out var recruits)==null && recruits.People.Length==12,"platoon size");
+            Require((recruits.Position-site).magnitude<30,"platoon mustered at the barracks");
+            Require(game.Deploy(Role.Warden,out _)=="Build a motor pool first","motor pool gate");
+            game.Prebuild(Works.MotorPool);
             Require(game.Deploy(Role.Warden,out var carrier)==null,"vehicle purchase");
-            Require(game.Personnel==10 && game.Supplies==40,"both prices charged");
+            Require(game.Personnel==people-14 && game.Supplies==supplies-240,"both prices charged");
             Advance(game,10);
-            Require(!recruits.ActiveOrder && !carrier.ActiveOrder && game.Deploy(Role.Mole,out _)!=null,"idle recruits and no overspending");
+            Require(!recruits.ActiveOrder && !carrier.ActiveOrder,"idle recruits");
+            Require(game.Supplies>=Profile.Roster[(int)Role.Mole].Cost || game.Deploy(Role.Mole,out _)!=null,"no overspending");
             Advance(game,600);
             Require(game.Winner==0 && !game.Started && game.ResidentDesk.Units.Count==0,"no involuntary mission timer");
             while (game.Count<game.Slots)
@@ -213,6 +235,58 @@ namespace Siltline.Editor
             }
             int personnel=game.Personnel;
             Require(game.Deploy(Role.Scout,out _)!=null && game.Personnel==personnel,"over-cap purchase");
+        }
+
+        // Open ground for a building near a point, the way a player would pick it.
+        static Vector2 ClearSite(Skirmish game,Works type,Vector2 near,Vector2 run=default)
+        {
+            for (int i=0;i<600;i++)
+            {
+                float angle=i*2.39996f, reach=14+i*.2f;
+                var p=near+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
+                if (game.CheckWork(type,p,p+run)==null) return p;
+            }
+            throw new InvalidOperationException("Field check failed: no site for "+type+": "+game.BuildError(type));
+        }
+
+        // Engineers lay a sandbag wall and wire and raise a bunker by hand.
+        // Sandbags give cover and stop vehicles; wire stops people on foot;
+        // a platoon then mans the bunker's five firing posts.
+        static string Defences(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            Advance(game,100);
+            var a=ClearSite(game,Works.Sandbags,vale.home+new Vector2(0,24),new Vector2(8,0));
+            var b=a+new Vector2(8,0);
+            Require(game.Commission(Works.Sandbags,a,b)==null,"sandbag order");
+            for (int t=0;t<20*90 && game.Map.Defences.Count==0;t++) game.Tick();
+            Require(game.Map.Defences.Count==1,"sandbag wall built");
+            var middle=(a+b)*.5f;
+            var beside=middle+Vector2.up*.9f;
+            Require(game.Map.Sheltered(beside) && game.Map.Routes.Free(beside,Travel.Foot),"cover behind the wall");
+            Require(!game.Map.Routes.Free(middle,Travel.Wheel),"vehicles stopped by sandbags");
+            // The crew is free again once its report of the finished job reaches the command post.
+            for (int t=0;t<20*40 && game.BuildError(Works.Wire)!=null;t++) game.Tick();
+            var c=ClearSite(game,Works.Wire,vale.home+new Vector2(-6,-26),new Vector2(0,10));
+            var d=c+new Vector2(0,10);
+            Require(game.Commission(Works.Wire,c,d)==null,"wire order");
+            for (int t=0;t<20*90 && game.Map.Defences.Count<2;t++) game.Tick();
+            Require(game.Map.Defences.Count==2 && !game.Map.Routes.Free((c+d)*.5f,Travel.Foot) && game.Map.Routes.Free((c+d)*.5f,Travel.Wheel),"wire stops people, not vehicles");
+            int structures=game.Structures.Count;
+            for (int t=0;t<20*40 && game.BuildError(Works.Bunker)!=null;t++) game.Tick();
+            var spot=ClearSite(game,Works.Bunker,vale.home+new Vector2(10,20));
+            Require(game.Commission(Works.Bunker,spot,spot)==null,"bunker order");
+            for (int t=0;t<20*120 && game.Structures.Count==structures;t++) game.Tick();
+            Require(game.Structures.Count==structures+1,"bunker built");
+            var bunker=game.Structures[structures];
+            Require(bunker.Capacity==5 && bunker.Fortification==Structure.Fortified,"bunker posts and protection");
+            game.Prebuild(Works.Barracks);
+            Advance(game,50);
+            Require(game.Deploy(Role.Line,out var line)==null,"platoon for the bunker");
+            Require(game.Garrison(line,bunker),"man the bunker");
+            for (int t=0;t<20*90 && bunker.Inside<5;t++) game.Tick();
+            Require(bunker.Inside==5 && bunker.Side==1,$"bunker manned by {bunker.Inside}");
+            return $"sandbags, wire, {bunker.Name} manned by {bunker.Inside}";
         }
 
         static void Orders(Vale vale)
@@ -312,6 +386,7 @@ namespace Siltline.Editor
         static string Buildings(Vale vale)
         {
             var game=new Skirmish(vale);
+            game.Prebuild(Works.Barracks);
             Require(game.Structures.Count>=25,"enterable buildings on the map: "+game.Structures.Count);
             foreach (var b in game.Structures)
             {
@@ -362,6 +437,7 @@ namespace Siltline.Editor
             // reaches the company's map only once someone sees them at a window;
             // sustained fire then brings the building down on them.
             var siege=new Skirmish(vale);
+            siege.Prebuild(Works.Barracks);
             Advance(siege,200);
             siege.StartOperation();
             Structure held=null;
@@ -425,6 +501,7 @@ namespace Siltline.Editor
         static string Movement(Vale vale)
         {
             var game=new Skirmish(vale);
+            game.Prebuild(Works.Barracks);
             Advance(game,15);
             Require(game.Deploy(Role.Line,out var team)==null,"platoon recruitment");
             game.Move(team,new Vector2(149,115));
@@ -524,7 +601,7 @@ namespace Siltline.Editor
             string error=game.Commission(Works.ForwardBase,site,site);
             Require(error==null,"FOB placement: "+error);
             Require(game.Personnel==8 && game.Supplies==37,"FOB cost");
-            Advance(game,53);
+            for (int t=0;t<20*80 && game.Bases<2;t++) game.Tick();
             Require(game.Bases==2 && game.NetworkTier==1 && game.Slots==10,"base progression");
             foreach(var g in game.Groups) Require(g.Radio==1,"company service");
             Require(game.Commission(Works.Clinic,site,site)!=null,"duplicate site");

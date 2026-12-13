@@ -122,10 +122,17 @@ namespace Siltline
                     {
                         Person person = s.People[i];
                         Vector2 point = intent == Intent.Wait ? person.Position : at+s.Slot(i,heading,serial);
-                        if (job != null && job.Type != Works.Trench)
+                        if (job != null && job.Line && job.Type != Works.Trench)
+                        {
+                            // Spread the crew along the line, on the near side, a step off it.
+                            var along = job.End-job.Start;
+                            var side = Vector2.Perpendicular(along).normalized*1.3f;
+                            point = Vector2.Lerp(job.Start,job.End,(i+.5f)/s.People.Length) + side;
+                        }
+                        else if (job != null && job.Type != Works.Trench)
                         {
                             float angle = i*2*Mathf.PI/s.People.Length + .38f;
-                            point = at + new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(job.Reach > 0 ? job.Reach : BuildRadius(job.Type));
+                            point = at + new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(job.Reach > 0 ? job.Reach : BuildRadius(job.Type)+.9f);
                         }
                         if (person == s.Leader)
                         {
@@ -176,13 +183,13 @@ namespace Siltline
             string error=RecruitError(role);
             if (error!=null) return error;
             var unit=Profile.Roster[(int)role];
-            if (!FindBay(unit,out Vector2 entry)) return "No open muster space. Select another base.";
+            if (!FindBay(role,out Vector2 entry)) return "No open muster space. Select another base.";
             Supplies -= unit.Cost;
             Personnel -= unit.Personnel;
             var s = Add(1,role,NextCall(role),entry);
             result = Groups[s.Id];
-            result.Place=DepotName;
-            Headquarters.LogAt(Ticks,$"{s.Call} ready at {DepotName}");
+            result.Place=MusterName(role);
+            Headquarters.LogAt(Ticks,$"{s.Call} ready at {result.Place}");
             if (HasRally) Move(result,Rally);
             return null;
         }
@@ -203,19 +210,18 @@ namespace Siltline
             return null;
         }
 
-        public static int Price(Works type, float distance = 0) => type switch
+        public static int Price(Works type, float distance = 0)
         {
-            Works.Trench => Mathf.CeilToInt(distance)*2,
-            Works.ForwardBase => 125,
-            _ => 65
-        };
+            var plan = Blueprint.Of(type);
+            return plan.Line ? Mathf.CeilToInt(distance)*plan.Cost : plan.Cost;
+        }
 
-        public static int StaffCost(Works type) => type == Works.Trench ? 0 : type == Works.ForwardBase ? 4 : 2;
-        static float BuildRadius(Works type) => type == Works.ForwardBase ? 6.7f : 3.75f;
+        public static int StaffCost(Works type) => Blueprint.Of(type).Staff;
+        static float BuildRadius(Works type) => Blueprint.Of(type).Radius;
 
         public Group Worker(Works type, Vector2 at, Group selected = null)
         {
-            var role = type == Works.Trench ? Role.Mole : Role.Engineer;
+            var role = Blueprint.Of(type).Builder;
             Group nearest = null;
             foreach (var g in Groups)
             {
@@ -227,15 +233,35 @@ namespace Siltline
             return nearest;
         }
 
+        // Why a blueprint can't be started right now, before anyone picks a spot.
+        public string BuildError(Works type, Group selected = null)
+        {
+            var plan = Blueprint.Of(type);
+            if (Winner != 0) return "Operation closed";
+            if (Worker(type,Depot,selected) == null)
+                return plan.Builder == Role.Mole ? "Need an available excavator" : "Need available engineers";
+            if (!plan.Line && Supplies < plan.Cost) return $"Need {plan.Cost-(int)Supplies} more supplies";
+            if (plan.Line && Supplies < plan.Cost*3) return $"Need {plan.Cost*3-(int)Supplies} more supplies";
+            if (Personnel < plan.Staff) return $"Need {plan.Staff-Personnel} more personnel";
+            if (type == Works.ForwardBase)
+            {
+                int posts = forwardBases;
+                foreach (var w in WorksInProgress) if (w.Type == Works.ForwardBase) ++posts;
+                if (posts >= 3) return "All four FOBs commissioned";
+            }
+            return null;
+        }
+
         public string CheckWork(Works type, Vector2 a, Vector2 b, Group selected=null)
         {
-            bool cut = type == Works.Trench;
+            var plan = Blueprint.Of(type);
+            bool line = plan.Line, cut = type == Works.Trench;
             var worker=Worker(type,a,selected);
             if (worker == null) return cut ? "Need an available excavator" : "Need available engineers";
-            if (!cut) b = a;
+            if (!line) b = a;
             float length = (a-b).magnitude;
-            if (cut && (length < 3 || length > 32)) return "Choose a line between 3 and 32 m";
-            if (Supplies < Price(type,length)) return "Insufficient supplies";
+            if (line && (length < 3 || length > 40)) return "Choose a line between 3 and 40 m";
+            if (Supplies < Price(type,length)) return $"Need {Price(type,length)-(int)Supplies} more supplies";
             if (Personnel<StaffCost(type)) return $"Needs {StaffCost(type)} personnel";
             if (type == Works.ForwardBase)
             {
@@ -243,11 +269,11 @@ namespace Siltline
                 foreach (var w in WorksInProgress) if (w.Type == Works.ForwardBase) ++posts;
                 if (posts >= 3) return "All four FOBs commissioned";
             }
-            float pad = cut ? 1.65f : BuildRadius(type);
+            float pad = BuildRadius(type);
             // A new footprint must not push another idle group out of place.
             foreach (var team in blue)
             {
-                if (team.Id==worker.Id || team.Safe || team.Stats.Travel==Travel.Air || (cut && team.Stats.Human)) continue;
+                if (team.Id==worker.Id || team.Safe || team.Stats.Travel==Travel.Air || (line && team.Stats.Human)) continue;
                 float clearance=pad+(team.Stats.Travel==Travel.Wheel ? 1.3f : .25f);
                 foreach (var p in team.People)
                     if (Battlefield.DistanceToLine(p.Position,a,b)<clearance) return team.Call+" occupies this site";
@@ -259,23 +285,27 @@ namespace Siltline
                 if (Inbound.Reserved(p,pad)) return "Leave the delivery road open";
                 if (!Map.ClearPlot(p,pad)) return "Obstructed ground";
                 foreach (var w in WorksInProgress)
-                    if (Battlefield.DistanceToLine(p,w.Start,w.End) < pad + (w.Type == Works.Trench ? 1.7f : BuildRadius(w.Type)))
+                    if (Battlefield.DistanceToLine(p,w.Start,w.End) < pad + BuildRadius(w.Type) + (Blueprint.Of(w.Type).Line ? .05f : 0))
                         return "Work area reserved";
+                foreach (var site in Sites)
+                    if ((site.Position-p).magnitude < pad + site.Plan.Radius) return "Too close to "+site.Name;
             }
             return null;
         }
 
-        public string Commission(Works type, Vector2 a, Vector2 b, Group selected = null)
+        public string Commission(Works type, Vector2 a, Vector2 b, Group selected = null, float yaw = 0)
         {
-            if (type != Works.Trench) b = a;
+            var plan = Blueprint.Of(type);
+            if (!plan.Line) b = a;
             string error = CheckWork(type,a,b,selected);
             if (error != null) return error;
             int length = Mathf.CeilToInt((a-b).magnitude);
-            var job = new Assignment { Type = type, Start = a, End = b, Length = length, Paid = Price(type,length), Staff = StaffCost(type) };
+            var job = new Assignment { Type = type, Start = a, End = b, Length = length, Paid = Price(type,length),
+                Staff = StaffCost(type), Yaw = yaw };
             Supplies -= job.Paid;
             Personnel -= job.Staff;
             WorksInProgress.Add(job);
-            string task = type == Works.Trench ? "Dig trench" : type == Works.Clinic ? "Build clinic" : "Build FOB";
+            string task = type == Works.Trench ? "Dig trench" : "Build "+plan.Name.ToLowerInvariant();
             Transmit(blue[Worker(type,a,selected).Id],Intent.Work,a,task,job);
             return null;
         }
@@ -307,8 +337,10 @@ namespace Siltline
                 outbound.Report(s,Supported(s));
                 return;
             }
-            float reach=(w.Reach > 0 ? w.Reach : BuildRadius(w.Type))+1.35f;
-            if (w.Elapsed == 0 && DistanceSquared(leader.Position,w.Start) > reach*reach)
+            float reach=(w.Reach > 0 ? w.Reach : BuildRadius(w.Type)+.9f)+1.35f;
+            float Away(Vector2 p) => w.Line ? Battlefield.DistanceToLine(p,w.Start,w.End) : (p-w.Start).magnitude;
+            if (w.Line && w.Type != Works.Trench) reach = 3.1f;
+            if (w.Elapsed == 0 && Away(leader.Position) > reach && !leader.Walking)
             {
                 CancelJob(w);
                 s.Work = null;
@@ -335,25 +367,21 @@ namespace Siltline
                 w.Workers = 0;
                 foreach (var p in s.People)
                 {
-                    if (!p.Mobile || p.Walking || p.Duty == Duty.Resting || DistanceSquared(p.Position,w.Start)>reach*reach) continue;
+                    if (!p.Mobile || p.Walking || p.Duty == Duty.Resting || Away(p.Position) > reach) continue;
                     ++w.Workers;
                     p.Duty = Duty.Working;
-                    p.Facing = (w.Start-p.Position).normalized;
+                    var target = w.Line ? Battlefield.NearestOnLine(p.Position,w.Start,w.End) : w.Start;
+                    if ((target-p.Position).sqrMagnitude > .01f) p.Facing = (target-p.Position).normalized;
                 }
                 w.Elapsed += Step * w.Workers/s.People.Length;
+                if (w.Line) w.Done = Mathf.Min(w.Length,Mathf.FloorToInt(w.Progress*w.Length));
                 if (w.Progress < 1) return;
                 if (w.Type == Works.Fortify)
                 {
                     w.Building.Fortification = Mathf.Min(Structure.Fortified,w.Building.Fortification+1);
                     w.Building.Integrity = 1;
                 }
-                else
-                {
-                    Map.BlockSite(w.Start,w.Type==Works.ForwardBase ? 6 : 3.28f);
-                    var site = new Site { Type = w.Type, Position = w.Start, Name="Clinic" };
-                    Sites.Add(site);
-                    if (w.Type == Works.ForwardBase) Establish(site);
-                }
+                else Complete(w);
             }
             WorksInProgress.Remove(w);
             s.Work = null;
@@ -366,7 +394,7 @@ namespace Siltline
             }
             s.Response = w.Type == Works.ForwardBase ? "FOB complete" :
                 w.Type == Works.Fortify ? (w.Building.Fortification == Structure.Fortified ? w.Building.Name+" bunkered" : w.Building.Name+" sandbagged") :
-                $"{w.Type} complete";
+                w.Plan.Name+" complete";
             Headquarters.LogAt(Ticks,$"{s.Call} / {s.Response}");
             outbound.Report(s,Supported(s));
         }

@@ -70,7 +70,15 @@ namespace Siltline
         public int Personnel { get; private set; }
         public int Bases => 1+forwardBases;
         public int NetworkTier => Mathf.Min(2,forwardBases);
-        public int Slots => 7+forwardBases*3;
+        public int Slots
+        {
+            get
+            {
+                int slots = 7;
+                foreach (var site in Sites) slots += site.Plan.Slots;
+                return slots;
+            }
+        }
         public int Count { get; private set; }
         public int DeploymentBase { get; private set; }
         public Vector2 Depot => BasePosition(DeploymentBase);
@@ -117,26 +125,53 @@ namespace Siltline
             return name+" "+(++serials[(int)role]).ToString("00");
         }
 
+        // The finished building that trains a role, nearest the active base.
+        // FOB Alder and every forward base muster the small foot teams.
+        public Site Producer(Works type)
+        {
+            Site best = null;
+            foreach (var site in Sites)
+                if (site.Type == type && (best == null ||
+                    (site.Position-Depot).sqrMagnitude < (best.Position-Depot).sqrMagnitude)) best = site;
+            return best;
+        }
+
+        public Vector2 MusterPoint(Role role)
+        {
+            var type = Blueprint.Trains(role);
+            return type == Works.ForwardBase ? Depot : Producer(type)?.Position ?? Depot;
+        }
+
+        public string MusterName(Role role)
+        {
+            var type = Blueprint.Trains(role);
+            return type == Works.ForwardBase ? DepotName : Producer(type)?.Name ?? DepotName;
+        }
+
         public string RecruitError(Role role)
         {
             var profile=Profile.Roster[(int)role];
             if (Winner!=0) return "Operation closed";
+            var trains=Blueprint.Trains(role);
+            if (trains!=Works.ForwardBase && Producer(trains)==null) return "Build a "+Blueprint.Of(trains).Name.ToLowerInvariant()+" first";
             if (Count+reservedDrops>=Slots) return "Build a forward base to house more units";
             if (Personnel<profile.Personnel) return $"Need {profile.Personnel-Personnel} more personnel";
             if (Supplies<profile.Cost) return $"Need {profile.Cost-(int)Supplies} more supplies";
             return null;
         }
 
-        bool FindBay(Profile profile,out Vector2 at)
+        bool FindBay(Role role,out Vector2 at)
         {
             // Aircraft hover over the yard, so they need open sky, not a clear
             // 6 m circle of ground; that rule made drones impossible to buy at FOB Alder.
+            var profile=Profile.Roster[(int)role];
+            var origin=MusterPoint(role);
             bool air=profile.Travel==Travel.Air;
             float radius=air ? 1.6f : profile.Members>=10 ? 4.3f : profile.Travel==Travel.Wheel ? 3.6f : 2.54f;
-            for (int i=0;i<80;i++)
+            for (int i=0;i<220;i++)
             {
                 float angle=i*2.39996f+.45f;
-                at=Depot+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(11+i*.16f);
+                at=origin+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(11+i*.16f);
                 if (air ? !Battlefield.Inside(at,6) : !Map.ClearPlot(at,radius) || Inbound.Reserved(at,radius)) continue;
                 bool available=true;
                 foreach (var team in blue)
@@ -149,8 +184,57 @@ namespace Siltline
                 }
                 if (available) return true;
             }
-            at=Depot;
+            at=origin;
             return false;
+        }
+
+        // Check and benchmark fixture: a finished building near the main yard, as
+        // if the crew had built it earlier. Play always goes through Commission.
+        internal Site Prebuild(Works type)
+        {
+            var plan = Blueprint.Of(type);
+            var home = Map.Layout.home;
+            for (int i = 0; i < 500; ++i)
+            {
+                float angle = i*2.39996f, reach = 15+i*.22f;
+                var p = home+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
+                if (!Map.ClearPlot(p,plan.Radius) || Inbound.Reserved(p,plan.Radius)) continue;
+                bool clear = true;
+                foreach (var site in Sites) clear &= (site.Position-p).magnitude > plan.Radius+site.Plan.Radius;
+                foreach (var team in blue)
+                    foreach (var person in team.People) clear &= (person.Position-p).magnitude > plan.Radius+2;
+                if (!clear) continue;
+                Complete(new Assignment { Type = type, Start = p, End = p });
+                return Sites[Sites.Count-1];
+            }
+            return null;
+        }
+
+        // A finished job changes the ground for everyone: footprints block,
+        // defences stand, and production buildings open new kinds of recruits.
+        internal void Complete(Assignment w)
+        {
+            var plan = w.Plan;
+            if (plan.Line)
+            {
+                Map.Fence(w.Type,w.Start,w.End);
+                return;
+            }
+            if (plan.Garrison)
+            {
+                Map.BlockSite(w.Start,plan.Radius*.8f,w.Type == Works.Watchtower ? 7 : 1.3f);
+                Map.Structures.Add(new Structure(Map.Structures.Count,plan.Model,plan.Name+" "+Grid(w.Start),
+                    w.Start,w.Yaw,plan.Radius,Map.Routes,Map.Yard));
+                return;
+            }
+            Map.BlockSite(w.Start,plan.Radius*.9f);
+            int same = 0;
+            foreach (var other in Sites) if (other.Type == w.Type) ++same;
+            var site = new Site { Type = w.Type, Position = w.Start, Yaw = w.Yaw,
+                Name = same == 0 ? plan.Name : plan.Name+" "+(same+1) };
+            Sites.Add(site);
+            if (w.Type == Works.ForwardBase) Establish(site);
+            else Headquarters.LogAt(Ticks,site.Name+" ready");
         }
 
         void Establish(Site site)

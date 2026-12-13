@@ -13,25 +13,24 @@ namespace Siltline
         Vector2 MapPoint(Vector2 p) => new Vector2(chart.x+p.x/Battlefield.Width*chart.width,
                                                     chart.yMax-p.y/Battlefield.Height*chart.height);
 
+        // The chart: in its sidebar slot (set by Sidebar), or large over the field on M.
         void Map()
         {
-            float bottom=play.First==null?18:142;
-            float available=h-bottom-116;
-            float wide=ExpandedMap?Mathf.Min(w-548,(available-42)/.8f):221;
-            var frame=ExpandedMap
-                ? new Rect((w-wide-14)*.5f,116+(available-wide*.8f-42)*.5f,wide+14,wide*.8f+42)
-                : new Rect(18,h-wide*.8f-60,wide+14,wide*.8f+42);
-            chart=new Rect(frame.x+7,frame.y+35,wide,wide*.8f);
-            PanelPlate(frame,ink);
-            Icon(28,frame.x+11,frame.y+9,17,ice);
-            Code(play.SelectedPerson>=0?"LOCAL VIEW":"ALDER REACH",frame.x+35,frame.y+17,paper,12);
             if (ExpandedMap)
-                Text("Click to center    /    Right-click to send selected units",frame.x+164,frame.y+17,15,quiet,max:wide-254);
-            var overview=new Rect(frame.xMax-81,frame.y+4,34,27);
-            ToolIcon(overview,18,Action.Overview,"Zoom to district   `");
-            var toggle=new Rect(frame.xMax-43,frame.y+4,37,27);
-            bool hot=Hitbox(toggle,Action.Chart,"Expand or close map   M");
-            Code(ExpandedMap?"- M":"+ M",toggle.center.x,toggle.center.y,hot?amber:paper,12,Align.Center);
+            {
+                float big=Mathf.Min(w-Side-70,(h-120)/.8f);
+                var frame=new Rect((w-Side-big-14)*.5f,(h-big*.8f-42)*.5f,big+14,big*.8f+42);
+                chart=new Rect(frame.x+7,frame.y+35,big,big*.8f);
+                PanelPlate(frame,ink);
+                Icon(28,frame.x+11,frame.y+9,17,ice);
+                Code(play.SelectedPerson>=0?"LOCAL VIEW":"ALDER REACH",frame.x+35,frame.y+17,paper,12);
+                Text("Click to center    /    Right-click to send selected units",frame.x+164,frame.y+17,15,quiet,max:big-254);
+                ToolIcon(new Rect(frame.xMax-81,frame.y+4,34,27),18,Action.Overview,"Zoom to district   `");
+                var toggle=new Rect(frame.xMax-43,frame.y+4,37,27);
+                bool hot=Hitbox(toggle,Action.Chart,"Close map   M");
+                Code("- M",toggle.center.x,toggle.center.y,hot?amber:paper,12,Align.Center);
+            }
+            float wide=chart.width;
             Hitbox(chart,Action.Map);
             Paint(chart,white,new Rect(1040,640,640,512));
             if (ExpandedMap)
@@ -58,6 +57,8 @@ namespace Siltline
             Icon(24,north.x-6,north.y-7,12,white);
             reserved.Clear();
             foreach(var cut in Game.Map.Cuts) Stroke(MapPoint(cut.a),MapPoint(cut.b),ExpandedMap?4:1.8f,ink);
+            foreach(var line in Game.Map.Defences)
+                Stroke(MapPoint(line.a),MapPoint(line.b),ExpandedMap?3:1.4f,line.type==Works.Wire?Fade(paper,.8f):line.type==Works.TankTraps?quiet:amber);
             foreach(var b in Game.Structures)
             {
                 if (b.Collapsed) continue;
@@ -69,15 +70,17 @@ namespace Siltline
             }
             for(int i=0;i<=Game.Sites.Count;++i)
             {
-                bool clinic=i>0 && Game.Sites[i-1].Type==Works.Clinic;
+                var type=i==0?Works.ForwardBase:Game.Sites[i-1].Type;
+                bool muster=type==Works.ForwardBase;
                 var p=MapPoint(Game.BasePosition(i));
                 var badge=new Rect(p.x-8,p.y-8,16,16);
                 reserved.Add(badge);
                 Paint(badge,ink);
-                var color=clinic?calm:i==Game.DeploymentBase?amber:unitBlue;
+                var color=type==Works.Clinic?calm:i==Game.DeploymentBase?amber:unitBlue;
                 Border(badge,color);
-                Icon(clinic?2:10,p.x-6,p.y-6,12,color);
-                if(!clinic) Hitbox(badge,Action.Base,"Muster here and clear the rally point",i);
+                Icon(Glyph(type),p.x-6,p.y-6,12,color);
+                if(muster) Hitbox(badge,Action.Base,"Muster here and clear the rally point",i);
+                else Hitbox(badge,Action.LocateBase,Game.Sites[i-1].Name,i);
                 var run=i>0?Game.Sites[i-1].Run:null;
                 if (run==null) continue;
                 for(int j=1;j<run.Road.Count;j++)
@@ -324,15 +327,12 @@ namespace Siltline
         void FieldLabels()
         {
             reserved.Clear();
-            float boardBottom=78+Game.Count*RowPitch;
-            reserved.Add(new Rect(0,0,259,boardBottom+6));
-            reserved.Add(new Rect(w-532,0,532,Dispatches?375:113));
-            reserved.Add(new Rect(0,h-248,262,248));
-            reserved.Add(new Rect(w-329,h-(Building?361:127),329,Building?361:127));
-            if (play.First!=null) reserved.Add(new Rect(w/2-294,h-169,588,169));
-            if(Game.Started) reserved.Add(new Rect(262,0,302,77));
+            reserved.Add(roster);
+            reserved.Add(new Rect(w-Side-8,0,Side+8,h));
+            if (card.width>0) reserved.Add(card);
+            reserved.Add(ticker);
             bool wide=play.Rig.Wide;
-            var bounds=new Rect(6,6,w-12,h-12);
+            var bounds=new Rect(6,6,w-Side-14,h-12);
             if (wide)
             {
                 // Buildings can't move, labels can: badges claim their place first.
@@ -382,11 +382,10 @@ namespace Siltline
             {
                 var site=i==0?null:Game.Sites[i-1];
                 Vector2 center=site?.Position??Game.Map.Layout.home;
-                if(Project(center.World(Game.Map.Natural(center)+4.23f),out var p))
-                {
-                    bool clinic=site?.Type==Works.Clinic;
-                    Marker(p,site?.Name??"FOB Alder",null,clinic?2:10,clinic?calm:ice,clinic?Action.Block:Action.Base,i,bounds);
-                }
+                var type=site?.Type??Works.ForwardBase;
+                if((wide || type==Works.ForwardBase || play.Rig.Span<40) && Project(center.World(Game.Map.Natural(center)+4.23f),out var p))
+                    Marker(p,site?.Name??"FOB Alder",null,Glyph(type),type==Works.Clinic?calm:ice,
+                        type==Works.ForwardBase?Action.Base:Action.Block,i,bounds);
                 if (site?.Run!=null && Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car))
                     Marker(car,"Supply",site.Run.State switch
                     {
@@ -409,8 +408,8 @@ namespace Siltline
                 }
             foreach(var job in Game.WorksInProgress)
             {
-                if(!Project(job.Start.World(Game.Map.Natural(job.Start)+1.8f),out var at)) continue;
-                Marker(at,job.Type==Works.ForwardBase?"FOB":job.Type==Works.Clinic?"Clinic":job.Type==Works.Fortify?"Fortify":"Trench",job.Workers==0?"Assigned":Percent(job.Progress),3,amber,Action.Block,0,bounds);
+                if(!Project(job.Focus.World(Game.Map.Natural(job.Focus)+1.8f),out var at)) continue;
+                Marker(at,job.Plan.Name,job.Workers==0?"Crew on the way":Percent(job.Progress),Glyph(job.Type),amber,Action.Block,0,bounds);
             }
             foreach (var g in Game.Groups)
             {
@@ -476,7 +475,7 @@ namespace Siltline
         }
 
         bool Roof(Structure b,out Vector2 top) =>
-            Project(b.Center.World(Game.Map.Natural(b.Center)+(b.Model=="Hangar"?6.4f:5.3f)),out top);
+            Project(b.Center.World(Game.Map.Natural(b.Center)+b.Height),out top);
 
         // What the command post knows about who is in a building: its own
         // garrisons from roll calls, the other side's only from sightings.
@@ -548,25 +547,27 @@ namespace Siltline
             Tag(text,new Vector2(Mathf.Clamp(mouse.x,length*.5f+6,w-length*.5f-6),mouse.y<107?mouse.y+38:mouse.y-32),paper,15);
         }
 
-        void Toast(string text) => Tag(text,new Vector2(w*.5f,play.SelectedPerson>=0?h-194:h-152),paper,16);
+        // Messages sit centred over the field, above the unit card.
+        void Toast(string text) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,16);
 
         void Placement()
         {
-            string text=play.Mode==Tool.Trench?"Drag to excavate":play.Mode==Tool.Rally?"Place rally marker":
-                play.Mode==Tool.Clinic?"Place field clinic":"Place forward base";
+            var plan=play.Plan;
+            string text=play.Mode==Tool.Rally?"Place rally marker":
+                plan.Line?"Drag to lay "+plan.Name.ToLowerInvariant():"Place "+plan.Name.ToLowerInvariant();
             Color32 tint=amber;
-            if (!play.OverHud && (play.Mode!=Tool.Trench || play.Dragging))
+            if (!play.OverHud && (play.Mode!=Tool.Build || !plan.Line || play.Dragging))
             {
                 if (play.Invalid!=null) { text=play.Invalid; tint=accent; }
-                else if(play.Mode==Tool.Trench)
+                else if(play.Mode==Tool.Build && plan.Line)
                 {
                     int length=Mathf.CeilToInt(Vector2.Distance(play.WorldMouse,play.DigFrom));
-                    text=$"{length} m   /   {Skirmish.Price(Works.Trench,length)} supplies";
+                    text=$"{length} m   /   {Skirmish.Price(play.Construction,length)} supplies";
                 }
-                else if (play.Mode!=Tool.Rally)
-                    text+=$"   /   {Skirmish.Price(play.Construction)} supplies   {Skirmish.StaffCost(play.Construction)} personnel";
+                else if (play.Mode==Tool.Build)
+                    text+=$"   /   {plan.Cost} supplies"+(plan.Staff>0?$"   {plan.Staff} people":"");
             }
-            Tag(text+"    [Esc]",new Vector2(w*.5f,h-168),tint,16);
+            Tag(text+"    [Esc]",new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),tint,16);
         }
     }
 }

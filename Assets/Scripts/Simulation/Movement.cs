@@ -7,7 +7,7 @@ namespace Siltline
     public readonly struct Motion
     {
         public readonly Vector2 Position, Facing;
-        public readonly float Speed, Turn, Effort;
+        public readonly float Speed, Turn, Effort, Lift;
         public readonly Duty Pose;
         public readonly Condition Health;
 
@@ -20,6 +20,7 @@ namespace Siltline
             Turn = actor.Turn;
             Pose = actor.Duty;
             Health = actor.Health;
+            Lift = actor.Inside && actor.Building != null ? actor.Building.Floor : 0;
         }
     }
 

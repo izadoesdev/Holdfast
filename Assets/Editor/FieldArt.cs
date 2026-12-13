@@ -19,7 +19,7 @@ namespace Siltline.Editor
                 if (importer == null) continue;
                 importer.npotScale = TextureImporterNPOTScale.None;
                 importer.anisoLevel = 4;
-                importer.maxTextureSize = image == "Ground" ? 4096 : 2048;
+                importer.maxTextureSize = image == "Ground" || image == "Print" ? 4096 : 2048;
                 if (image == "Wear") importer.textureType = TextureImporterType.NormalMap;
                 if (image == "Print") importer.mipMapsPreserveCoverage = false;
                 importer.alphaIsTransparency = image != "Wear" && image != "Ground" && image != "Canopy" && image != "Grit";

@@ -11,7 +11,8 @@ from scipy.ndimage import distance_transform_edt
 ROOT = Path(__file__).resolve().parents[1]
 FIELD = ROOT/"Assets"/"Resources"/"Field"
 FONTS = ROOT/".art-tools"/"node_modules"/"@fontsource"
-sheet = Image.new("RGBA",(2048,2048),(255,255,255,0))
+# 2048 wide, 4096 tall: glyphs, icons and chart on top, portraits below, extra icons under them.
+sheet = Image.new("RGBA",(2048,4096),(255,255,255,0))
 draw = ImageDraw.Draw(sheet)
 metrics = {}
 notices = {}
@@ -63,9 +64,36 @@ icon(29,[(2,8,12,3,22,8,12,13,2,8),(3,12,12,17,21,12),(3,16,12,21,21,16)])
 icon(30,[(2,11,12,3,22,11),(5,9,5,21,19,21,19,9),(10,21,10,15,14,15,14,21)])
 icon(31,[(3,6,21,6),(3,12,21,12),(3,18,21,18),(8,3,8,9),(16,9,16,15),(7,15,7,21)])
 
+
+# Icons 32 and up live in their own block below the portraits (FieldHud.Icon).
+def extra(index, strokes):
+    x,y = ((index-32)%8)*128,2732+((index-32)//8)*128
+    for stroke in strokes:
+        points = [(x+a*5+4,y+b*5+4) for a,b in zip(stroke[::2],stroke[1::2])]
+        draw.line(points,"white",10,joint="curve")
+
+
+extra(32,[(2,20,12,5,22,20,2,20),(9,20,12,14,15,20),(12,5,12,1,17,2,12,3)])            # barracks tent
+extra(33,[(2,21,2,9,12,3,22,9,22,21),(6,21,6,13,18,13,18,21),(6,17,18,17)])            # motor pool
+extra(34,[(12,2,19,5,22,12,19,19,12,22,5,19,2,12,5,5,12,2),(8,7,8,17),(16,7,16,17),(8,12,16,12)])  # helipad
+extra(35,[(7,22,9,9),(17,22,15,9),(6,9,18,9,18,5,6,5,6,9),(5,5,12,1,19,5),(8,16,16,12)])   # watchtower
+extra(36,[(2,19,5,12,12,8,19,12,22,19,2,19),(8,14,16,14)])                               # bunker
+extra(37,[(3,19,5,13,12,10,19,13,21,19),(12,14,21,5),(12,14,9,20),(12,14,15,20)])         # MG nest
+extra(38,[(3,19,21,19),(3,14,21,14),(6,9,18,9),(9,14,9,19),(15,14,15,19),(12,9,12,14)])  # sandbags
+extra(39,[(2,16,5,9,8,16,11,9,14,16,17,9,20,16,22,12),(2,20,22,20)])                     # wire
+extra(40,[(5,19,19,5),(5,5,19,19),(12,2,12,22)])                                          # tank traps
+extra(41,[(2,9,22,9),(2,15,22,15),(6,9,6,15),(12,9,12,15),(18,9,18,15)])                 # trench
+extra(42,[(12,2,21,6,20,15,12,22,4,15,3,6,12,2)])                                         # defence
+
+# Portrait slots, in the order CommandPanels.Picture and the role numbers expect.
 models = ["Line","Scout","Medic","Engineer","Guard","Warden","Mole","Kite","Kestrel"]
-for i,name in enumerate(models+["Bust"+key for key in models[:5]]+["Cut","Depot","Clinic","Hauler","Command"]):
-    img = Image.open(FIELD/"Portraits"/(name+".png")).convert("RGBA")
+PORTRAITS = models+["Bust"+key for key in models[:5]]+["Cut","Depot","Clinic","Hauler","Command",
+    "Barracks","MotorPool","Helipad","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Relay","Frame","Stores"]
+for i,name in enumerate(PORTRAITS):
+    source = FIELD/"Portraits"/(name+".png")
+    if not source.exists():
+        continue
+    img = Image.open(source).convert("RGBA")
     sheet.paste(img.resize((236,236),Image.Resampling.LANCZOS),(8+i%8*254,1196+i//8*254))
 
 # Dot, circular border and a soft mask for map labels and unobtrusive shadows.

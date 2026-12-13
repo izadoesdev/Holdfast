@@ -18,14 +18,29 @@ namespace Siltline
         readonly Matrix4x4[] distantPoses = new Matrix4x4[256];
         readonly List<Figure[]> groups = new List<Figure[]>();
         readonly Dictionary<int,Figure> sightings = new Dictionary<int,Figure>();
-        readonly Dictionary<Assignment,Transform> construction = new Dictionary<Assignment,Transform>();
+        readonly Dictionary<Assignment,Project> construction = new Dictionary<Assignment,Project>();
         readonly List<Assignment> finished = new List<Assignment>();
         readonly Dictionary<SupplyRun,Figure> freight = new Dictionary<SupplyRun,Figure>();
         readonly Figure inbound;
-        readonly Building[] buildings;
+        readonly List<Building> buildings = new List<Building>();
+        readonly List<Transform> lines = new List<Transform>();
         readonly Material faded;
         readonly MaterialPropertyBlock fade = new MaterialPropertyBlock();
-        int completed;
+        readonly MaterialPropertyBlock ghostTint = new MaterialPropertyBlock();
+        readonly Dictionary<string,Transform> ghosts = new Dictionary<string,Transform>();
+        readonly List<Transform> ghostLine = new List<Transform>();
+        Transform ghost;
+        int completed, fences;
+
+        // A building going up: stakes and stacked materials first, then its frame,
+        // then the finished building once the crew completes it.
+        sealed class Project
+        {
+            public Transform Body;
+            public Renderer[] Site, Frame;
+            public readonly List<Transform> Segments = new List<Transform>();
+            public int Shown = -1;
+        }
 
         // One enterable building: its shell, roof, sandbags, timber and damage
         // are separate meshes from the same Blender model, switched by state.
@@ -33,6 +48,7 @@ namespace Siltline
         {
             public Structure Data;
             public Transform Body, Ruin;
+            public readonly List<Renderer> Shells = new List<Renderer>();
             public Renderer Shell, ShellDamaged, Roof, RoofDamaged, Sandbags, Bunker, Rubble;
             public Material Paint;
             public float Open;
@@ -70,13 +86,13 @@ namespace Siltline
             land = new Landscape(game.Map,district,friendly);
             effects = new FieldEffects(game.Map,root);
             var home = game.Map.Layout.home;
-            Place("Command",home,1,-17);
-            Place("Stores",home+new Vector2(3,-7.6f),1,-19);
-            Place("Stores",home+new Vector2(-8,2),1,71);
-            Place("Relay",game.Map.Layout.relays[1],0,0);
+            Finished("Command",home,-17);
+            Finished("Stores",home+new Vector2(3,-7.6f),-19);
+            Finished("Stores",home+new Vector2(-8,2),71);
+            foreach (var r in Place("Relay",game.Map.Layout.relays[1],0,0).GetComponentsInChildren<Renderer>())
+                if (Stage(r)) r.enabled = false;
             faded = Resources.Load<Material>("Field/Faded");
-            buildings = new Building[game.Structures.Count];
-            for (int i = 0; i < buildings.Length; ++i) buildings[i] = Raise(game.Structures[i]);
+            foreach (var structure in game.Structures) buildings.Add(Raise(structure));
             inbound=Create("Hauler",1,0);
             Show(inbound,false);
             SyncGroups();
@@ -85,7 +101,11 @@ namespace Siltline
         Transform Make(string name, int side)
         {
             if (!library.TryGetValue(name,out var model))
-                library.Add(name,model = Resources.Load<GameObject>("Field/Models/"+name));
+            {
+                // A blueprint whose model hasn't been made yet borrows the construction frame.
+                model = Resources.Load<GameObject>("Field/Models/"+name) ?? Resources.Load<GameObject>("Field/Models/Frame");
+                library.Add(name,model);
+            }
             var t = Object.Instantiate(model,root,false).transform;
             t.name = name;
             foreach (var renderer in t.GetComponentsInChildren<Renderer>())
@@ -116,6 +136,16 @@ namespace Siltline
         {
             var item = Make(name,side);
             item.SetPositionAndRotation(at.World(game.Map.Natural(at)),Quaternion.Euler(0,angle,0));
+            return item;
+        }
+
+        static bool Stage(Renderer r) => r.name.EndsWith("_Site") || r.name.EndsWith("_Frame");
+
+        // A finished building shows none of its construction stages.
+        Transform Finished(string name,Vector2 at,float angle)
+        {
+            var item = Place(name,at,1,angle);
+            foreach (var r in item.GetComponentsInChildren<Renderer>()) if (Stage(r)) r.enabled = false;
             return item;
         }
 
@@ -191,13 +221,18 @@ namespace Siltline
             foreach (var r in b.Body.GetComponentsInChildren<Renderer>())
             {
                 string name = r.name;
-                if (name.EndsWith("_RoofDamaged")) b.RoofDamaged = r;
+                if (Stage(r)) r.enabled = false;
+                else if (name.EndsWith("_RoofDamaged")) b.RoofDamaged = r;
                 else if (name.EndsWith("_Roof")) b.Roof = r;
                 else if (name.EndsWith("_ShellDamaged")) b.ShellDamaged = r;
                 else if (name.EndsWith("_Sandbags")) b.Sandbags = r;
                 else if (name.EndsWith("_Bunker")) b.Bunker = r;
                 else if (name.EndsWith("_Rubble")) b.Rubble = r;
-                else b.Shell = r;
+                else
+                {
+                    b.Shell = r;
+                    b.Shells.Add(r);
+                }
             }
             b.Paint = b.Shell ? b.Shell.sharedMaterial : friendly;
             return b;
@@ -212,6 +247,7 @@ namespace Siltline
         // Roofs fade for the buildings the player is looking into.
         void Buildings(float dt,HashSet<int> open)
         {
+            while (buildings.Count < game.Structures.Count) buildings.Add(Raise(game.Structures[buildings.Count]));
             foreach (var b in buildings)
             {
                 var s = b.Data;
@@ -220,12 +256,16 @@ namespace Siltline
                 {
                     b.Shown = state;
                     bool broken = s.Damaged && !s.Collapsed;
-                    Toggle(b.Shell,!s.Collapsed && !(broken && b.ShellDamaged));
+                    foreach (var shell in b.Shells) Toggle(shell,!s.Collapsed && !(broken && b.ShellDamaged));
                     Toggle(b.ShellDamaged,broken);
                     Toggle(b.Rubble,broken);
                     Toggle(b.Sandbags,!s.Collapsed && s.Fortification >= 1);
                     Toggle(b.Bunker,!s.Collapsed && s.Fortification >= 2);
-                    if (s.Collapsed && !b.Ruin) b.Ruin = Place("Ruin",s.Center,1,s.Yaw);
+                    if (s.Collapsed && !b.Ruin)
+                    {
+                        b.Ruin = Place("Ruin",s.Center,1,s.Yaw);
+                        if (!Structure.Enterable(s.Model)) b.Ruin.localScale = new Vector3(1,.5f,1)*Mathf.Clamp(s.Radius/3.2f,.4f,1);
+                    }
                 }
                 var roof = s.Collapsed ? null : s.Damaged && b.RoofDamaged ? b.RoofDamaged : b.Roof;
                 b.Open = Mathf.MoveTowards(b.Open,open.Contains(s.Id) ? 1 : 0,dt*5.5f);
@@ -292,7 +332,7 @@ namespace Siltline
                     var heading = Heading(f,pose.Facing,dt,g.Stats.Human);
                     if (g.Stats.Human)
                         Walk(f,pose.Position,heading,pose.Speed,pose.Pose,pose.Health,
-                            pose.Turn,phase,dt,clock,g.Pending && i==0);
+                            pose.Turn,phase,dt,clock,g.Pending && i==0,pose.Lift);
                     else Drive(f,pose.Position,heading,g.Role,pose.Speed,pose.Turn,phase,pose.Pose == Duty.Working);
                     f.DisplayPoint=f.Body.position;
                     f.Point = pose.Position;
@@ -369,8 +409,13 @@ namespace Siltline
             while (completed < game.Sites.Count)
             {
                 var site = game.Sites[completed++];
-                Place(site.Type==Works.ForwardBase?"Command":"Clinic",site.Position,1,-15);
+                Finished(site.Plan.Model,site.Position,site.Yaw);
                 if (site.Run != null) freight.Add(site.Run,Create("Hauler",1,completed));
+            }
+            while (fences < game.Map.Defences.Count)
+            {
+                var line = game.Map.Defences[fences++];
+                Lay(line.type,line.a,line.b,1,lines);
             }
             foreach (var item in freight)
             {
@@ -384,33 +429,145 @@ namespace Siltline
             }
             foreach (var work in game.WorksInProgress)
             {
-                if (work.Type == Works.Trench || work.Type == Works.Fortify || work.Elapsed <= 0) continue;
-                string stage = work.Progress < .29f ? "Stores" : "Frame";
-                if (construction.TryGetValue(work,out var t))
-                {
-                    if (stage == t.name) continue;
-                    Object.Destroy(t.gameObject);
-                }
-                construction[work] = Place(stage,work.Start,1,-15);
-                if (work.Type==Works.ForwardBase && stage=="Frame")
-                    construction[work].localScale=new Vector3(1.55f,1.24f,1.47f);
+                if (work.Type == Works.Trench || work.Type == Works.Fortify) continue;
+                if (!construction.TryGetValue(work,out var project))
+                    construction.Add(work,project = Begin(work));
+                Advance(work,project);
             }
             foreach (var pair in construction)
                 if (!game.WorksInProgress.Contains(pair.Key)) finished.Add(pair.Key);
             foreach (var work in finished)
             {
-                Object.Destroy(construction[work].gameObject);
+                var project = construction[work];
+                if (project.Body) Object.Destroy(project.Body.gameObject);
+                foreach (var segment in project.Segments) Object.Destroy(segment.gameObject);
                 construction.Remove(work);
             }
             finished.Clear();
         }
 
+        static float Segment(Works type) => type == Works.Sandbags ? 2 : 4;
+
+        // Segments laid end to end along a line, stretched slightly to fit exactly.
+        void Lay(Works type,Vector2 a,Vector2 b,float share,List<Transform> into,int side = 1)
+        {
+            var plan = Blueprint.Of(type);
+            float length = (b-a).magnitude;
+            int count = Mathf.Max(1,Mathf.RoundToInt(length/Segment(type)));
+            int shown = Mathf.FloorToInt(count*share+.001f);
+            var along = (b-a)/Mathf.Max(.01f,length);
+            var turn = Quaternion.LookRotation(along.World(0));
+            for (int i = into.Count; i < shown; ++i)
+            {
+                var at = a+along*((i+.5f)*length/count);
+                var piece = Make(plan.Model,side);
+                piece.SetPositionAndRotation(at.World(game.Map.Natural(at)),turn);
+                piece.localScale = new Vector3(1,1,length/count/Segment(type));
+                into.Add(piece);
+            }
+        }
+
+        Project Begin(Assignment work)
+        {
+            var project = new Project();
+            if (work.Line) return project;
+            project.Body = Place(work.Plan.Model,work.Start,1,work.Yaw);
+            var site = new List<Renderer>();
+            var frame = new List<Renderer>();
+            foreach (var r in project.Body.GetComponentsInChildren<Renderer>())
+            {
+                if (r.name.EndsWith("_Site")) site.Add(r);
+                else if (r.name.EndsWith("_Frame")) frame.Add(r);
+            }
+            project.Site = site.ToArray();
+            project.Frame = frame.ToArray();
+            return project;
+        }
+
+        // Stakes and stacked materials when the site is marked out, the frame
+        // once the crew is a third of the way, the building when they finish.
+        void Advance(Assignment work,Project project)
+        {
+            if (work.Line)
+            {
+                Lay(work.Type,work.Start,work.End,work.Progress,project.Segments);
+                return;
+            }
+            bool staged = project.Site.Length+project.Frame.Length > 0;
+            int stage = work.Progress < .34f ? 0 : 1;
+            if (stage == project.Shown) return;
+            project.Shown = stage;
+            foreach (var r in project.Body.GetComponentsInChildren<Renderer>())
+            {
+                bool site = r.name.EndsWith("_Site"), frame = r.name.EndsWith("_Frame");
+                // Older models without stages show as a low frame that rises.
+                r.enabled = staged ? site || (frame && stage >= 1) : true;
+            }
+            if (!staged) project.Body.localScale = new Vector3(1,stage == 0 ? .25f : .7f,1);
+        }
+
+        // The blueprint under the cursor: translucent green where it can go, red where it can't.
+        public void Ghost(Blueprint plan,Vector2 at,Vector2 from,float yaw,bool valid,bool dragging)
+        {
+            if (ghost) ghost.gameObject.SetActive(false);
+            foreach (var piece in ghostLine) piece.gameObject.SetActive(false);
+            if (plan == null || plan.Type == Works.Trench) return;
+            ghostTint.SetColor("_BaseColor",valid ? new Color(.55f,1,.62f,.42f) : new Color(1,.38f,.3f,.42f));
+            ghostTint.SetTexture("_BaseMap",Texture2D.whiteTexture);
+            if (plan.Line)
+            {
+                if (!dragging) return;
+                float length = (at-from).magnitude;
+                if (length < .5f) return;
+                int count = Mathf.Max(1,Mathf.RoundToInt(length/Segment(plan.Type)));
+                var along = (at-from)/length;
+                var turn = Quaternion.LookRotation(along.World(0));
+                for (int i = 0; i < count && i < 24; ++i)
+                {
+                    if (i >= ghostLine.Count) ghostLine.Add(Translucent(Make(plan.Model,1)));
+                    var piece = ghostLine[i];
+                    if (piece.name != plan.Model)
+                    {
+                        Object.Destroy(piece.gameObject);
+                        piece = ghostLine[i] = Translucent(Make(plan.Model,1));
+                    }
+                    var p = from+along*((i+.5f)*length/count);
+                    piece.gameObject.SetActive(true);
+                    piece.SetPositionAndRotation(p.World(game.Map.Natural(p)+.03f),turn);
+                    piece.localScale = new Vector3(1,1,length/count/Segment(plan.Type));
+                    foreach (var r in piece.GetComponentsInChildren<Renderer>()) r.SetPropertyBlock(ghostTint);
+                }
+                return;
+            }
+            if (!ghosts.TryGetValue(plan.Model,out ghost))
+            {
+                ghost = Translucent(Make(plan.Model,1));
+                foreach (var r in ghost.GetComponentsInChildren<Renderer>()) if (Stage(r)) r.enabled = false;
+                ghosts.Add(plan.Model,ghost);
+            }
+            ghost.gameObject.SetActive(true);
+            ghost.SetPositionAndRotation(at.World(game.Map.Natural(at)+.03f),Quaternion.Euler(0,yaw,0));
+            foreach (var r in ghost.GetComponentsInChildren<Renderer>()) r.SetPropertyBlock(ghostTint);
+        }
+
+        Transform Translucent(Transform t)
+        {
+            foreach (var r in t.GetComponentsInChildren<Renderer>())
+            {
+                var slots = r.sharedMaterials;
+                for (int i = 0; i < slots.Length; ++i) slots[i] = faded;
+                r.sharedMaterials = slots;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            return t;
+        }
+
         void Walk(Figure f, Vector2 point, Quaternion heading, float speed, Duty duty,
-                  Condition health,float turn,float phase,float dt,float clock,bool signal)
+                  Condition health,float turn,float phase,float dt,float clock,bool signal,float lift = 0)
         {
             f.Speed = Mathf.MoveTowards(f.Speed,speed,dt*13);
             bool moving = f.Speed > .22f;
-            float height = game.Map.Elevation(point);
+            float height = game.Map.Elevation(point)+lift;
             bool trench = game.Map.Sheltered(point);
             if (trench) height = Mathf.Max(height,game.Map.Natural(point)-.95f);
             if (moving && duty != Duty.Carrying && health == Condition.Fit && phase>f.VaultUntil+.65f

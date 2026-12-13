@@ -26,15 +26,13 @@ namespace Siltline
                 Button(new Rect(w/2+10,h/2+33,170,44),"Restart",Action.Confirm,true);
                 return;
             }
-            bool reserves=play.Menu==Panel.Reinforcements;
             var r=new Rect((w-920)/2,(h-572)/2,920,572);
             PanelPlate(r,ink);
             Block(r.x,r.y,r.width,3,amber);
-            Code(reserves?"LOGISTICS   /   02":"COMMAND   /   01",r.x+27,r.y+27,amber);
-            Text(reserves?"Recruit units":play.Menu==Panel.Operation?"Low Water":"Field guide",r.x+26,r.y+60,32,white,Type.Heavy);
+            Code("COMMAND   /   01",r.x+27,r.y+27,amber);
+            Text(play.Menu==Panel.Operation?"Low Water":"Field guide",r.x+26,r.y+60,32,white,Type.Heavy);
             ToolIcon(new Rect(r.xMax-59,r.y+20,37,37),15,Action.Back,"Close");
-            if (reserves) ReserveList(r);
-            else Guide(r);
+            Guide(r);
         }
 
         void AfterAction()
@@ -68,49 +66,6 @@ namespace Siltline
             Button(new Rect(r.center.x-111,r.yMax-76,222,46),"New operation    [Enter]",Action.Confirm,true);
         }
 
-        void ReserveList(Rect r)
-        {
-            Code($"{(int)Game.Supplies} SUPPLIES     {Game.Personnel} PEOPLE    {Game.Count}/{Game.Slots} UNITS",r.xMax-87,r.y+32,amber,14,Align.Right);
-            if(Game.Bases>1) Button(new Rect(r.x+239,r.y+32,187,44),Game.DepotName+"   /   Change",Action.CycleBase);
-            string status=play.Paused?"Paused":$"Next truck in {Game.Inbound.Remaining}s";
-            Text(status+"    +90 supplies   +12 personnel",r.xMax-87,r.y+60,15,quiet,align:Align.Right);
-            for (int i=0;i<Profile.Roster.Length;i++)
-            {
-                var unit=Profile.Roster[i];
-                var card=new Rect(r.x+25+293*(i%3),r.y+98+140*(i/3),283,130);
-                bool hot=Hitbox(card,Action.Buy,null,i);
-                bool can=Game.RecruitError((Role)i)==null;
-                Paint(card,hot?raised:slate);
-                if (hot) Border(card,can?amber:accent,2);
-                Portrait(i,card.x+4,card.y+16,101,can?1:.53f);
-                Code((i+1).ToString(),card.x+10,card.y+14,quiet);
-                Text(unit.Name,card.x+110,card.y+27,20,white,Type.Heavy,max:165);
-                string desc=i switch
-                {
-                    0 => "12 people, one order",
-                    1 => "Fast on foot",
-                    2 => "Casualty recovery",
-                    3 => "Site construction",
-                    4 => "Steady under strain",
-                    5 => "Ground transport",
-                    6 => "Earthworks",
-                    7 => "Aerial reports",
-                    _ => "One relief party"
-                };
-                Text(desc,card.x+110,card.y+55,16,quiet,max:163);
-                var cash=Game.Supplies>=unit.Cost?amber:accent;
-                var staff=Game.Personnel>=unit.Personnel?ice:accent;
-                Icon(11,card.x+110,card.y+92,17,cash);
-                Code(unit.Cost.ToString(),card.x+134,card.y+101,cash,14);
-                Icon(12,card.x+194,card.y+92,17,staff);
-                Code(unit.Personnel.ToString(),card.x+218,card.y+101,staff,14);
-            }
-            Text(play.Message??(Game.Count>=Game.Slots?"Complete another FOB to increase capacity.":
-                 $"1-9 to recruit at {Game.DepotName}. "+(Game.HasRally?"New units go to the rally point.":"New units wait for orders.")),
-                r.x+27,r.yMax-27,16,play.Message!=null?amber:quiet);
-            Code("ESC   BACK",r.xMax-26,r.yMax-27,paper,12,Align.Right);
-        }
-
         void Guide(Rect r)
         {
             float x=r.x+29,y=r.y;
@@ -123,17 +78,17 @@ namespace Siltline
                 Dot(center,26,amber);
                 Text(i==0?"A":"B",center.x,center.y,16,ink,Type.Heavy,Align.Center);
             }
-            Text(mission?"Bring two parties home in nine minutes.":"Build at your own pace.",x+305,y+116,25,paper,Type.Heavy);
-            Text(mission?"Launching starts the clock and activates resident forces.":"One crew builds bases and clinics. Two diggers excavate trenches.",x+305,y+158,17,quiet);
-            Text(mission?"Order a ground unit to Orchard and Sawmill.":"Trucks unload 90 supplies and 12 people at the main FOB.",x+305,y+181,17,quiet);
-            Text(mission?"Each party walks home when found. Send help to anyone left behind.":"Every new FOB adds three slots and improves company comms.",x+305,y+204,17,quiet);
+            Text(mission?"Bring two parties home in nine minutes.":"Build your base by hand.",x+305,y+116,25,paper,Type.Heavy);
+            Text(mission?"Launching starts the clock and activates resident forces.":"Engineers walk to each site and build it. More of them, sooner done.",x+305,y+158,17,quiet);
+            Text(mission?"Order a ground unit to Orchard and Sawmill.":"Barracks train platoons. The motor pool builds vehicles. The helipad flies.",x+305,y+181,17,quiet);
+            Text(mission?"Each party walks home when found. Send help to anyone left behind.":"Trucks unload 90 supplies and 12 people at FOB Alder every 45 s.",x+305,y+204,17,quiet);
             Text(mission?"Your units wait for orders.":"Nothing deploys unless you order it.",x+305,y+246,17,ice);
             Text("Click a unit to select. Right-click to move. Click again to locate.",x+305,y+269,17,quiet);
-            Text("Right-click a house to hold it. Engineers sandbag and shore it.",x+305,y+292,17,quiet);
+            Text("Right-click a house, bunker or tower to hold it. Engineers sandbag it.",x+305,y+292,17,quiet);
             Block(x,y+340,r.width-58,1,steel);
             GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + drag","Dig trench");
             GuideRow(x,y+396,"Q / E","Rotate","1-9 / Tab","Select unit / all","B / H","FOB / clinic");
-            GuideRow(x,y+425,"M / L","Map / radio log","Z / O","Build / operation","R / G / V","Recruit / rally / lift");
+            GuideRow(x,y+425,"M / L","Map / radio log","Z, then 1-7","Build keys","R, then 1-5","Recruit keys");
             GuideRow(x,y+454,"Space / X","Pause / hold","F2","Toggle HUD","Cmd-click","Move on Mac");
             if(play.Menu==Panel.Operation)
             {

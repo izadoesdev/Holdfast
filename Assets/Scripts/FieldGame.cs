@@ -5,13 +5,13 @@ using UnityEngine.SceneManagement;
 
 namespace Siltline
 {
-    public enum Tool { Select, Trench, ForwardBase, Clinic, Rally }
-    public enum Panel { Field, Reinforcements, Guide, Confirm, Operation }
+    public enum Tool { Select, Build, Rally }
+    public enum Panel { Field, Guide, Confirm, Operation }
     public enum Action
     {
         Ground, Block, Map, Group, Casualty, Search, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
         Trench, ForwardBase, Clinic, Rally, Drop, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
-        Operation, StartOperation, Overview, LocateBase, Structure
+        Operation, StartOperation, Overview, LocateBase, Structure, Tab, Blueprint
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -46,7 +46,10 @@ namespace Siltline
         // Buildings whose roofs are lifted: the one under the cursor and those
         // the selected units hold or are heading for.
         public readonly HashSet<int> OpenRoofs = new HashSet<int>();
-        public Works Construction => (Works)((int)Mode-1);
+        public Works Construction { get; private set; }
+        public Blueprint Plan => Blueprint.Of(Construction);
+        // Buildings face the camera so their fronts are in view when placed.
+        public float BuildYaw => Mathf.Round((Rig.Bearing+180)/15)*15;
         public Group First => Selection.Count > 0 ? Selection[0] : null;
         // Milliseconds spent in parts of the last frame, read by the player benchmark.
         internal double SimulationMs, FieldMs, MarksMs;
@@ -179,11 +182,11 @@ namespace Siltline
             if (Mouse.current != null) MouseOrders(Mouse.current, hit);
 
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
-            else if (Mode != Tool.Select)
-                Invalid = Game.CheckWork(Construction, Mode == Tool.Trench && Dragging ? DigFrom : WorldMouse, WorldMouse,First);
+            else if (Mode == Tool.Build)
+                Invalid = Game.CheckWork(Construction, Plan.Line && Dragging ? DigFrom : WorldMouse, WorldMouse,First);
             else Invalid = null;
 
-            bool stopped = Paused || Game.Winner!=0 || (Modal && Menu!=Panel.Reinforcements);
+            bool stopped = Paused || Game.Winner!=0 || Modal;
             float elapsed = stopped ? 0 : dt * (Fast ? 4 : 1);
             Phase += elapsed;
             remainder += elapsed;
@@ -218,6 +221,7 @@ namespace Siltline
                 if (g.Target >= 0 && g.ActiveOrder) OpenRoofs.Add(g.Target);
             }
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs);
+            View.Ghost(Mode == Tool.Build && !OverHud && !Modal ? Plan : null,WorldMouse,DigFrom,BuildYaw,Invalid == null,Dragging);
             FieldMs = Elapsed(ref started);
             marks.Render();
             MarksMs = Elapsed(ref started);
@@ -262,29 +266,31 @@ namespace Siltline
             if (k.escapeKey.wasPressedThisFrame)
             {
                 if (Minimal) { Minimal = false; return; }
-                if (hud.Building || hud.ExpandedMap || hud.Dispatches) { hud.Fold(); return; }
+                if (Mode != Tool.Select) { Cancel(); return; }
+                if (hud.Keys || hud.ExpandedMap || hud.Dispatches) { hud.Fold(); return; }
                 if (SelectedPerson >= 0 && !Modal) { Act(Action.Frame); return; }
                 if (Mode != Tool.Select || Modal || Dragging) Cancel();
                 else Menu = Panel.Guide;
                 return;
             }
             if (k.f1Key.wasPressedThisFrame) Act(Action.Guide);
-            if (k.rKey.wasPressedThisFrame && (Menu == Panel.Field || Menu == Panel.Reinforcements))
-                Act(Action.Recruit);
-            for (int i = 0; i < Profile.Roster.Length; ++i)
+            if (Modal) return;
+            if (k.rKey.wasPressedThisFrame) Act(Action.Recruit);
+            // With the build or recruit keys up (Z or R), numbers pick sidebar
+            // cards; otherwise they pick units from the roster.
+            for (int i = 0; i < 9; ++i)
             {
                 if (!k[Key.Digit1 + i].wasPressedThisFrame) continue;
-                if (Menu == Panel.Reinforcements) Act(Action.Buy, i);
-                else if (!Modal) SelectNumber(i);
+                if (hud.Keys) hud.Press(i);
+                else SelectNumber(i);
             }
-            if (Modal) return;
             if (k.spaceKey.wasPressedThisFrame) Act(Action.Pause);
             if (k.tabKey.wasPressedThisFrame) Act(Action.All);
             if (k.fKey.wasPressedThisFrame) Act(Action.Frame);
             if (k.xKey.wasPressedThisFrame) Act(Action.Halt);
-            if (k.tKey.wasPressedThisFrame) Act(Action.Trench);
-            if (k.bKey.wasPressedThisFrame) Act(Action.ForwardBase);
-            if (k.hKey.wasPressedThisFrame) Act(Action.Clinic);
+            if (k.tKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Trench);
+            if (k.bKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.ForwardBase);
+            if (k.hKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Clinic);
             if (k.vKey.wasPressedThisFrame) Act(Action.Drop);
             if (k.gKey.wasPressedThisFrame) Act(Action.Rally);
             if (k.oKey.wasPressedThisFrame) Act(Action.Operation);
@@ -308,6 +314,7 @@ namespace Siltline
             {
                 if (Game.Winner != 0) return;
                 if (Modal || Mode != Tool.Select || Dragging) { Cancel(); return; }
+                if (hit.action == Action.Tab || hit.action == Action.Blueprint || hit.action == Action.Buy) return;
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer));
                 else if (hit.action == Action.Search)
                 {
@@ -367,15 +374,16 @@ namespace Siltline
             }
             else
             {
-                var from = Mode == Tool.Trench ? DigFrom : WorldMouse;
+                var from = Plan.Line ? DigFrom : WorldMouse;
                 var builder = Game.Worker(Construction,from,First);
-                string error = Game.Commission(Construction,from,WorldMouse,builder);
-                Result(error,$"{builder?.Call} assigned to {Skirmish.Grid(from)}");
+                string error = Game.Commission(Construction,from,WorldMouse,builder,BuildYaw);
+                Result(error,$"{builder?.Call} to build {Plan.Name.ToLowerInvariant()} at {Skirmish.Grid(from)}");
                 if (error == null)
                 {
                     Choose(builder, false);
                     Mark(from);
-                    Cancel();
+                    // Shift keeps the tool for another of the same.
+                    if (k == null || !k.shiftKey.isPressed) Cancel();
                 }
             }
         }
@@ -393,14 +401,26 @@ namespace Siltline
             hud.Fold();
             Mode = Mode == tool ? Tool.Select : tool;
             Dragging = false;
-            if (Mode == Tool.Select || Mode == Tool.Rally) return;
-            var worker = Game.Worker(Construction,Rig.Focus,First);
-            if (worker != null) Choose(worker, false);
-            else
-            {
-                Result(tool == Tool.Trench ? "Need an available excavator" : "Need available engineers", null);
-                Cancel();
-            }
+        }
+
+        // Pick a blueprint from the sidebar or a hotkey: check it can start at all,
+        // then follow the cursor with its footprint until the player places it.
+        void BeginBuild(Works type)
+        {
+            if (Mode == Tool.Build && Construction == type) { Cancel(); return; }
+            string error = Game.BuildError(type,First);
+            if (error != null) { Result(error,null); return; }
+            bool keys = hud.Keys;
+            int tab = hud.Tab;
+            Cancel();
+            hud.Keys = keys;
+            hud.Tab = tab;
+            Construction = type;
+            Mode = Tool.Build;
+            var worker = Game.Worker(type,Rig.Focus,First);
+            if (worker != null && (First == null || First.Role != Blueprint.Of(type).Builder)) Choose(worker,false);
+            Notify(Blueprint.Of(type).Line ? "Drag to lay "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Shift keeps the tool" :
+                "Click to place the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Shift keeps the tool");
         }
 
         internal void Act(Action action, int id = 0)
@@ -408,9 +428,18 @@ namespace Siltline
             switch (action)
             {
                 case Action.Build:
-                    bool showBuild = !hud.Building;
+                    // Z raises the build keys on the Base tab, then Defence, then lowers them.
+                    bool building = hud.Keys && hud.Tab <= 1;
+                    int next = !building ? 0 : hud.Tab == 0 ? 1 : -1;
                     Cancel();
-                    hud.Building = showBuild;
+                    hud.Keys = next >= 0;
+                    hud.Tab = next >= 0 ? next : hud.Tab;
+                    break;
+                case Action.Tab:
+                    hud.Tab = id;
+                    break;
+                case Action.Blueprint:
+                    BeginBuild((Works)id);
                     break;
                 case Action.Chart:
                     bool showChart=!hud.ExpandedMap;
@@ -501,22 +530,21 @@ namespace Siltline
                     if (show) Menu = Panel.Guide;
                     break;
                 case Action.Recruit:
-                    bool open = Menu != Panel.Reinforcements;
+                    // R raises the recruit keys on Infantry, then Vehicles, then lowers them.
+                    bool recruiting = hud.Keys && hud.Tab >= 2;
+                    int page = !recruiting ? 2 : hud.Tab == 2 ? 3 : -1;
                     Cancel();
-                    if (open) Menu = Panel.Reinforcements;
+                    hud.Keys = page >= 0;
+                    hud.Tab = page >= 0 ? page : hud.Tab;
                     break;
                 case Action.Buy:
                     string error = Game.Deploy((Role)id, out var unit);
-                    Result(error,$"{unit?.Call} at {Game.DepotName} / "+(Game.HasRally?"Proceeding to rally":"Waiting for orders"));
-                    if (error == null)
-                    {
-                        Cancel();
-                        Choose(unit, false);
-                    }
+                    Result(error,$"{unit?.Call} at {unit?.Place} / "+(Game.HasRally?"Proceeding to rally":"Waiting for orders"));
+                    if (error == null) Choose(unit, false);
                     break;
-                case Action.Trench: BeginTool(Tool.Trench); break;
-                case Action.ForwardBase: BeginTool(Tool.ForwardBase); break;
-                case Action.Clinic: BeginTool(Tool.Clinic); break;
+                case Action.Trench: BeginBuild(Works.Trench); break;
+                case Action.ForwardBase: BeginBuild(Works.ForwardBase); break;
+                case Action.Clinic: BeginBuild(Works.Clinic); break;
                 case Action.Rally:
                     if (Game.HasRally)
                     {

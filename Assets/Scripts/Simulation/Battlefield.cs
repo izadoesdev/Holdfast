@@ -38,7 +38,12 @@ namespace Siltline
         public readonly Routes Routes = new Routes();
         public readonly List<(Vector2 a, Vector2 b)> Cuts = new List<(Vector2, Vector2)>();
         public readonly List<Structure> Structures = new List<Structure>();
+        // Finished sandbag walls, wire and tank traps, for the view and the chart.
+        public readonly List<(Works type, Vector2 a, Vector2 b)> Defences = new List<(Works, Vector2, Vector2)>();
+        // Open ground next to the main yard that every doorstep must connect to.
+        public Vector2 Yard { get; }
         readonly float[,] silhouettes = new float[Width, Height];
+        readonly bool[,] cover = new bool[Width*2,Height*2];
         readonly float[,] surface = new float[Width+1, Height+1];
         readonly bool[,] rails = new bool[Width*2,Height*2];
         // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
@@ -93,6 +98,7 @@ namespace Siltline
             }
             // The two search sites stand on the outer relays: a farmhouse and a mill.
             Routes.Nearest(layout.home,Travel.Foot,out var yard);
+            Yard = yard;
             Structures.Add(new Structure(0,"Farm","Orchard",layout.relays[0],12,3.6f,Routes,yard));
             Structures.Add(new Structure(1,"Mill","Sawmill",layout.relays[2],-34,3.6f,Routes,yard));
             foreach (var prop in enterable)
@@ -255,7 +261,39 @@ namespace Siltline
         public static float Deformation(float w) =>
             .225f * (Smooth(.13f, .776f, w) - Smooth(.776f, 1.15f, w)) - 1.23f*Smooth(.945f, 1.523f, w);
         public float Elevation(Vector2 p) => Natural(p) + Deformation(CutWeight(p));
-        public bool Sheltered(Vector2 p) => CutWeight(p) > 1.09f;
+        public bool Sheltered(Vector2 p) => CutWeight(p) > 1.09f || (Inside(p) && cover[(int)(p.x*2),(int)(p.y*2)]);
+
+        public static Vector2 NearestOnLine(Vector2 p, Vector2 a, Vector2 b)
+        {
+            var d = b-a;
+            float t = Mathf.Clamp01(Vector2.Dot(p-a, d) / Mathf.Max(.0001f, d.sqrMagnitude));
+            return a + d*t;
+        }
+
+        // A finished line of defences. Sandbags give cover on both sides and stop
+        // vehicles, but people vault them like a fence; wire stops people on
+        // foot and lets vehicles through; tank traps do the opposite.
+        public void Fence(Works type, Vector2 a, Vector2 b)
+        {
+            Defences.Add((type, a, b));
+            int steps = Mathf.Max(1, Mathf.CeilToInt((b-a).magnitude*4));
+            for (int i = 0; i <= steps; ++i)
+            {
+                var p = Vector2.Lerp(a, b, i/(float)steps);
+                if (!Inside(p, .5f)) continue;
+                if (type == Works.Wire) { Routes.Block(p, .8f, Travel.Foot); continue; }
+                Routes.Block(p, type == Works.TankTraps ? 1.5f : 1.25f, Travel.Wheel);
+                if (type != Works.Sandbags) continue;
+                rails[(int)(p.x*2),(int)(p.y*2)] = true;
+                silhouettes[(int)p.x,(int)p.y] = Mathf.Max(silhouettes[(int)p.x,(int)p.y], Natural(p)+1.15f);
+            }
+            if (type != Works.Sandbags) return;
+            int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-4), x1 = Mathf.Min(Width*2-1, Mathf.CeilToInt(Mathf.Max(a.x, b.x)*2)+4);
+            int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y)*2)-4), z1 = Mathf.Min(Height*2-1, Mathf.CeilToInt(Mathf.Max(a.y, b.y)*2)+4);
+            for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x)
+                if (DistanceToLine(new Vector2(x*.5f+.25f, z*.5f+.25f), a, b) < 1.35f) cover[x,z] = true;
+        }
 
         public static float DistanceToLine(Vector2 p, Vector2 a, Vector2 b)
         {

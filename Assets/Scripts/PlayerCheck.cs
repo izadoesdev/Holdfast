@@ -67,6 +67,8 @@ namespace Siltline
             else if (Flag("-check-overview"))
             {
                 for (int i=0;i<3100;i++) game.Tick();
+                game.Prebuild(Works.Barracks);
+                game.Prebuild(Works.MotorPool);
                 foreach (Role type in new[]{ Role.Line,Role.Line,Role.Medic,Role.Warden })
                 {
                     string problem=game.Deploy(type,out var group);
@@ -126,6 +128,8 @@ namespace Siltline
             }
             Require(game.Commission(Works.ForwardBase,site,site));
             for (int i=0;i<20*120 && game.Bases<2;i++) game.Tick();
+            game.Prebuild(Works.Barracks);
+            game.Prebuild(Works.MotorPool);
             var company=new System.Collections.Generic.List<Group>();
             var goals=new[]{ game.Search[0].Position+new Vector2(-6,0), game.Search[1].Position+new Vector2(-6,0),
                 new Vector2(122,109), game.Search[0].Position+new Vector2(-9,3), new Vector2(160,120),
@@ -332,6 +336,7 @@ namespace Siltline
         {
             var game=field.Game;
             while (game.Inbound.Deliveries<2) game.Tick();
+            game.Prebuild(Works.Barracks);
             Require(game.Deploy(Role.Line,out var platoon));
             Structure house=null;
             foreach (var b in game.Structures)

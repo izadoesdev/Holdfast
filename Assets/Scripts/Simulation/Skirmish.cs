@@ -114,7 +114,7 @@ namespace Siltline
             bool air = s.Stats.Travel == Travel.Air;
             // At a window people see further over the walls and fences around them.
             var window = observer.Inside ? observer.Building : null;
-            float radius = (air ? 52 : s.Role == Role.Scout ? 41 : 33) + (window != null ? 8+4*window.Fortification : 0);
+            float radius = (air ? 52 : s.Role == Role.Scout ? 41 : 33) + (window != null ? 8+4*window.Fortification+2.4f*window.Floor : 0);
             var eye = window != null ? window.Window(observer.Post) : observer.Position;
             float closest = radius*radius, closestFriend = 16*16;
             Person other = null, casualty = null;
@@ -139,7 +139,8 @@ namespace Siltline
                 if (p.Inside && d > radius*radius*.38f) continue;
                 if (!air && !friendly && d > 7*7 && Vector2.Dot(observer.Facing,delta.normalized) < -.18f)
                     continue;
-                if (!Map.ClearView(eye,s.Stats.Eye,target,p.Team.Stats.Eye,window,p.Inside ? p.Building : null)) continue;
+                if (!Map.ClearView(eye,s.Stats.Eye+(window?.Floor ?? 0),target,p.Team.Stats.Eye+(p.Inside ? p.Building.Floor : 0),
+                        window,p.Inside ? p.Building : null)) continue;
                 if (friendly) { closestFriend = d; casualty = p; }
                 else { closest = d; other = p; }
             }

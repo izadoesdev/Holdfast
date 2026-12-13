@@ -70,11 +70,12 @@ namespace Siltline
             }
         }
 
-        void Site(Vector2 at, Color color, bool full = false)
+        // A square footprint turned to the building's yaw.
+        void Site(Vector2 at, Color color, float radius, float yaw = 45)
         {
-            float radius=full ? 6.45f : 3.5f;
-            Vector2 a = new Vector2(radius, radius);
-            Vector2 b = new Vector2(-radius, radius);
+            var turn = Quaternion.Euler(0,yaw-45,0);
+            Vector2 a = (turn*new Vector3(radius,0,radius)).Ground();
+            Vector2 b = (turn*new Vector3(-radius,0,radius)).Ground();
             Band(at+a, at+b, stroke, color);
             Band(at+b, at-a, stroke, color);
             Band(at-a, at-b, stroke, color);
@@ -131,7 +132,7 @@ namespace Siltline
             foreach (var job in play.Game.WorksInProgress)
             {
                 if (job.Type == Works.Fortify) Outline(job.Building,yellow);
-                else if (job.Type != Works.Trench) Site(job.Start,yellow,job.Type==Works.ForwardBase);
+                else if (!job.Line) Site(job.Start,yellow,job.Plan.Radius*.75f,job.Yaw);
                 else Dashes(Vector2.Lerp(job.Start, job.End, job.Progress), job.End, stroke*2, yellow);
             }
             if (play.Pulse > 0) Ring(play.Marker, 2.95f-play.Pulse*2.81f, stroke*2, yellow, 10);
@@ -139,7 +140,7 @@ namespace Siltline
             {
                 Vector2 p = play.WorldMouse;
                 Color c = play.Invalid == null ? blue : red;
-                if (play.Mode == Tool.Trench)
+                if (play.Mode == Tool.Build && play.Plan.Line)
                 {
                     if (play.Dragging)
                     {
@@ -151,7 +152,7 @@ namespace Siltline
                     Ring(p, .56f, stroke, play.Dragging ? c : yellow);
                 }
                 else if (play.Mode == Tool.Rally) Ring(p, 1.8f, stroke, yellow);
-                else Site(p,c,play.Mode==Tool.ForwardBase);
+                else Site(p,c,play.Plan.Radius*.75f,play.BuildYaw);
             }
             if (points.Count==0) return;
             mesh.SetVertices(points);
