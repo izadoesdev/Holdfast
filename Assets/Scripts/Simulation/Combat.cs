@@ -340,7 +340,7 @@ namespace Siltline
             }
             foreach (var p in people)
             {
-                if (MissionTime<=Step) p.NextCheck=Ticks+1+p.Key%6;
+                if (Ticks<=1) p.NextCheck=Ticks+1+p.Key%6;
                 if (p.Target==null || !p.CanShoot || Ticks<p.NextRound || Ticks<p.ThrowUntil || Ticks<p.DiveUntil) continue;
                 var enemy=p.Target;
                 float distance=Vector2.Distance(p.Aperture,enemy.Aperture);

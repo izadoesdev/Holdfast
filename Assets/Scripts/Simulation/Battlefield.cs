@@ -39,9 +39,10 @@ namespace Siltline
         public readonly List<(Vector2 a, Vector2 b)> Cuts = new List<(Vector2, Vector2)>();
         public readonly List<Structure> Structures = new List<Structure>();
         // Finished sandbag walls, wire and tank traps, for the view and the chart.
-        public readonly List<(Works type, Vector2 a, Vector2 b)> Defences = new List<(Works, Vector2, Vector2)>();
-        // Open ground next to the main yard that every doorstep must connect to.
+        public readonly List<(Works type, Vector2 a, Vector2 b, int side)> Defences = new List<(Works, Vector2, Vector2, int)>();
+        // Open ground next to each main yard that every doorstep must connect to.
         public Vector2 Yard { get; }
+        public Vector2 Opposite { get; }
         readonly float[,] silhouettes = new float[Width, Height];
         readonly bool[,] cover = new bool[Width*2,Height*2];
         readonly float[,] surface = new float[Width+1, Height+1];
@@ -99,6 +100,8 @@ namespace Siltline
             // The two search sites stand on the outer relays: a farmhouse and a mill.
             Routes.Nearest(layout.home,Travel.Foot,out var yard);
             Yard = yard;
+            Routes.Nearest(Mirror(layout.home),Travel.Foot,out var opposite);
+            Opposite = opposite;
             Structures.Add(new Structure(0,"Farm","Orchard",layout.relays[0],12,3.6f,Routes,yard));
             Structures.Add(new Structure(1,"Mill","Sawmill",layout.relays[2],-34,3.6f,Routes,yard));
             foreach (var prop in enterable)
@@ -147,6 +150,22 @@ namespace Siltline
                 int x = (int)center.x+i, z = (int)center.y+j;
                 if (x < 0 || x >= Width || z < 0 || z >= Height || i*i+j*j > radius*radius) continue;
                 silhouettes[x,z] = Mathf.Max(silhouettes[x,z], top);
+            }
+        }
+
+        // A building's rectangle: people can't walk through it, vehicles keep further
+        // off, and it hides what is behind it up to its height.
+        public void BlockRect(Vector2 center, float yaw, float width, float depth, float high = 3.3f)
+        {
+            float top = Natural(center)+high;
+            for (float z = -depth*.5f; z <= depth*.5f+.01f; z += .7f)
+            for (float x = -width*.5f; x <= width*.5f+.01f; x += .7f)
+            {
+                var p = Footprint.ToWorld(new Vector2(x,z),center,yaw);
+                if (!Inside(p)) continue;
+                Routes.Block(p,.75f,Travel.Foot);
+                Routes.Block(p,1.9f,Travel.Wheel);
+                silhouettes[(int)p.x,(int)p.y] = Mathf.Max(silhouettes[(int)p.x,(int)p.y],top);
             }
         }
 
@@ -273,9 +292,9 @@ namespace Siltline
         // A finished line of defences. Sandbags give cover on both sides and stop
         // vehicles, but people vault them like a fence; wire stops people on
         // foot and lets vehicles through; tank traps do the opposite.
-        public void Fence(Works type, Vector2 a, Vector2 b)
+        public void Fence(Works type, Vector2 a, Vector2 b, int side = 1)
         {
-            Defences.Add((type, a, b));
+            Defences.Add((type, a, b, side));
             int steps = Mathf.Max(1, Mathf.CeilToInt((b-a).magnitude*4));
             for (int i = 0; i <= steps; ++i)
             {

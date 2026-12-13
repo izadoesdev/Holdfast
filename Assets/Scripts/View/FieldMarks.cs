@@ -70,16 +70,24 @@ namespace Siltline
             }
         }
 
-        // A square footprint turned to the building's yaw.
-        void Site(Vector2 at, Color color, float radius, float yaw = 45)
+        // A building's footprint turned to its yaw, with a tick on its front.
+        void Site(Vector2 at, Color color, float width, float depth, float yaw)
         {
-            var turn = Quaternion.Euler(0,yaw-45,0);
-            Vector2 a = (turn*new Vector3(radius,0,radius)).Ground();
-            Vector2 b = (turn*new Vector3(-radius,0,radius)).Ground();
-            Band(at+a, at+b, stroke, color);
-            Band(at+b, at-a, stroke, color);
-            Band(at-a, at-b, stroke, color);
-            Band(at-b, at+a, stroke, color);
+            Vector2 Corner(float x, float z) => Footprint.ToWorld(new Vector2(x*width*.5f,z*depth*.5f),at,yaw);
+            Band(Corner(-1,-1), Corner(1,-1), stroke*1.6f, color);
+            Band(Corner(1,-1), Corner(1,1), stroke, color);
+            Band(Corner(1,1), Corner(-1,1), stroke, color);
+            Band(Corner(-1,1), Corner(-1,-1), stroke, color);
+            Band(Corner(0,-1), Footprint.ToWorld(new Vector2(0,-depth*.5f-1.2f),at,yaw), stroke*1.6f, color);
+        }
+
+        void Path(System.Collections.Generic.List<Vector2> path, float width, Color color, bool band)
+        {
+            for (int i = 1; i < path.Count; ++i)
+            {
+                if (band) Band(path[i-1], path[i], width, new Color(color.r, color.g, color.b, .3f));
+                Dashes(path[i-1], path[i], stroke*2, color);
+            }
         }
 
         // The footprint traced on the ground, a little outside the walls.
@@ -132,8 +140,8 @@ namespace Siltline
             foreach (var job in play.Game.WorksInProgress)
             {
                 if (job.Type == Works.Fortify) Outline(job.Building,yellow);
-                else if (!job.Line) Site(job.Start,yellow,job.Plan.Radius*.75f,job.Yaw);
-                else Dashes(Vector2.Lerp(job.Start, job.End, job.Progress), job.End, stroke*2, yellow);
+                else if (!job.Line) Site(job.Start,yellow,job.Plan.Width,job.Plan.Depth,job.Yaw);
+                else Path(job.Path, job.Plan.Width, play.HoveredWork == job ? Color.white : yellow, false);
             }
             if (play.Pulse > 0) Ring(play.Marker, 2.95f-play.Pulse*2.81f, stroke*2, yellow, 10);
             if (!play.OverHud && play.Mode != Tool.Select && !play.Modal)
@@ -142,17 +150,12 @@ namespace Siltline
                 Color c = play.Invalid == null ? blue : red;
                 if (play.Mode == Tool.Build && play.Plan.Line)
                 {
-                    if (play.Dragging)
-                    {
-                        Vector2 side = Vector2.Perpendicular(p-play.DigFrom).normalized*1.33f;
-                        Dashes(play.DigFrom-side, p-side, stroke*2, c);
-                        Dashes(play.DigFrom+side, p+side, stroke*2, c);
-                        Band(play.DigFrom, p, 2.63f, new Color(c.r, c.g, c.b, .33f));
-                    }
+                    // The path as it will be dug or laid: trenches already zigzag and join.
+                    if (play.Dragging) Path(play.Game.Route(play.Construction,play.Drawn()), play.Plan.Width, c, true);
                     Ring(p, .56f, stroke, play.Dragging ? c : yellow);
                 }
                 else if (play.Mode == Tool.Rally) Ring(p, 1.8f, stroke, yellow);
-                else Site(p,c,play.Plan.Radius*.75f,play.BuildYaw);
+                else Site(p,c,play.Plan.Width,play.Plan.Depth,play.BuildYaw);
             }
             if (points.Count==0) return;
             mesh.SetVertices(points);

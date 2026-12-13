@@ -86,7 +86,9 @@ namespace Siltline
             Side = side;
             Yard = yard;
             Inbound = new DeliverySchedule(yard,side);
-            Sites.Add(new Site { Type = Siltline.Works.ForwardBase, Side = side, Position = yard, Yaw = yaw, Name = name, Seen = side < 0 });
+            // Both sides know where the other's main FOB stands; later buildings
+            // have to be found.
+            Sites.Add(new Site { Type = Siltline.Works.ForwardBase, Side = side, Position = yard, Yaw = yaw, Name = name, Seen = true });
         }
 
         public int Bases
@@ -154,7 +156,7 @@ namespace Siltline
         public bool HasRally => Company.HasRally;
         public Vector2 Rally => Company.Rally;
         Force Of(int side) => side > 0 ? Company : Rival;
-        List<Section> Teams(int side) => side > 0 ? blue : red;
+        internal List<Section> Teams(int side) => side > 0 ? blue : red;
         CommandPost Desk(int side) => side > 0 ? Headquarters : ResidentDesk;
 
         public bool SetRally(Vector2 position)
@@ -292,7 +294,8 @@ namespace Siltline
             var f = Of(w.Side);
             if (plan.Line)
             {
-                for (int i = 1; i < w.Path.Count; ++i) Map.Fence(w.Type,w.Path[i-1],w.Path[i]);
+                for (int i = 1; i < w.Path.Count; ++i) Map.Fence(w.Type,w.Path[i-1],w.Path[i],w.Side);
+                StepOff(w);
                 return;
             }
             if (plan.Garrison)
@@ -300,9 +303,11 @@ namespace Siltline
                 Map.BlockRect(w.Start,w.Yaw,plan.Width-.5f,plan.Depth-.5f,w.Type == Works.Watchtower ? 7 : 1.3f);
                 Map.Structures.Add(new Structure(Map.Structures.Count,plan.Model,plan.Name+" "+Grid(w.Start),
                     w.Start,w.Yaw,plan.Radius,Map.Routes,w.Side > 0 ? Map.Yard : Map.Opposite));
+                StepOff(w);
                 return;
             }
             Map.BlockRect(w.Start,w.Yaw,plan.Width,plan.Depth,3.3f);
+            StepOff(w);
             int same = 0;
             foreach (var other in f.Sites) if (other.Type == w.Type) ++same;
             var site = new Site { Type = w.Type, Side = w.Side, Position = w.Start, Yaw = w.Yaw,
@@ -310,6 +315,22 @@ namespace Siltline
             f.Sites.Add(site);
             if (w.Type == Works.ForwardBase) Establish(f,site);
             else Desk(f.Side).LogAt(Ticks,site.Name+" ready");
+        }
+
+        // Anyone left on ground that has just been built over or dug out steps
+        // off it to the nearest open ground, so nobody is walled in.
+        void StepOff(Assignment w)
+        {
+            float margin = (w.Line ? w.Plan.Width*.5f : 0)+2.5f;
+            foreach (var p in people)
+            {
+                if (!p.Mobile || p.Inside || w.Away(p.Position) > margin) continue;
+                var travel = p.Team.Stats.Travel;
+                if (travel == Travel.Air || Map.Routes.Free(p.Position,travel)) continue;
+                if (!Map.Routes.Nearest(p.Position,travel,out var free,8)) continue;
+                p.Position = free;
+                if (p.Walking) p.Accept(Map,p.Goal,p.LastOrder);
+            }
         }
 
         void Establish(Force f,Site site)
@@ -374,7 +395,6 @@ namespace Siltline
                         Desk(f.Side).LogAt(Ticks,site.Name+" is being overrun",true);
                     if (site.Capture < 1) continue;
                     site.Lost = true;
-                    site.Run = null;
                     Desk(f.Side).LogAt(Ticks,site.Name+" lost",true);
                     Desk(-f.Side).LogAt(Ticks,site.Name+" taken",true);
                     if (f.Bases == 0) Winner = -f.Side;

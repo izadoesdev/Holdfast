@@ -88,7 +88,6 @@ namespace Siltline
             land = new Landscape(game.Map,district,friendly);
             effects = new FieldEffects(game.Map,root);
             var home = game.Map.Layout.home;
-            Finished("Command",home,-17);
             Finished("Stores",home+new Vector2(3,-7.6f),-19);
             Finished("Stores",home+new Vector2(-8,2),71);
             foreach (var r in Place("Relay",game.Map.Layout.relays[1],0,0).GetComponentsInChildren<Renderer>())
@@ -144,9 +143,9 @@ namespace Siltline
         static bool Stage(Renderer r) => r.name.EndsWith("_Site") || r.name.EndsWith("_Frame");
 
         // A finished building shows none of its construction stages.
-        Transform Finished(string name,Vector2 at,float angle)
+        Transform Finished(string name,Vector2 at,float angle,int side = 1)
         {
-            var item = Place(name,at,1,angle);
+            var item = Place(name,at,side,angle);
             foreach (var r in item.GetComponentsInChildren<Renderer>()) if (Stage(r)) r.enabled = false;
             return item;
         }
@@ -372,9 +371,14 @@ namespace Siltline
             f.Placed=true;
         }
 
+        // Enemies any of our people can see right now, by identity, for the HUD.
+        public readonly HashSet<int> InSight = new HashSet<int>();
+
         void Contacts(Camera camera,float fraction,float phase,float dt,float clock)
         {
             game.VisibleEnemies(fraction,visible);
+            InSight.Clear();
+            foreach (var enemy in visible) InSight.Add(enemy.Key);
             foreach (var enemy in visible)
             {
                 var point=enemy.Motion.Position;
@@ -407,16 +411,12 @@ namespace Siltline
                 inbound.Placed=true;
             }
             else inbound.Placed=false;
-            while (completed < game.Sites.Count)
-            {
-                var site = game.Sites[completed++];
-                Finished(site.Plan.Model,site.Position,site.Yaw);
-                if (site.Run != null) freight.Add(site.Run,Create("Hauler",1,completed));
-            }
+            Bases(game.Company,companySites);
+            Bases(game.Rival,rivalSites);
             while (fences < game.Map.Defences.Count)
             {
                 var line = game.Map.Defences[fences++];
-                Lay(line.type,line.a,line.b,1,lines);
+                Lay(line.type,line.a,line.b,1,lines,line.side);
             }
             foreach (var item in freight)
             {
@@ -447,7 +447,64 @@ namespace Siltline
             finished.Clear();
         }
 
+        readonly List<Transform> companySites = new List<Transform>(), rivalSites = new List<Transform>();
+        readonly HashSet<Site> ruined = new HashSet<Site>();
+
+        // Each side's buildings: the company's as they stand, the resident force's
+        // once one of our people has seen them. A lost FOB is left a ruin.
+        void Bases(Force f,List<Transform> bodies)
+        {
+            while (bodies.Count < f.Sites.Count) bodies.Add(null);
+            for (int i = 0; i < f.Sites.Count; ++i)
+            {
+                var site = f.Sites[i];
+                if (bodies[i] == null && (f.Side > 0 || site.Seen))
+                {
+                    bodies[i] = Finished(site.Plan.Model,site.Position,site.Yaw,f.Side);
+                    if (site.Run != null && f.Side > 0) freight.Add(site.Run,Create("Hauler",1,i+1));
+                }
+                if (!site.Lost || bodies[i] == null || ruined.Contains(site)) continue;
+                ruined.Add(site);
+                Object.Destroy(bodies[i].gameObject);
+                bodies[i] = Place("Ruin",site.Position,0,site.Yaw);
+                bodies[i].localScale = new Vector3(site.Plan.Width/5.8f,.55f,site.Plan.Depth/5.8f);
+                if (site.Run != null && freight.TryGetValue(site.Run,out var truck))
+                {
+                    Show(truck,false);
+                    freight.Remove(site.Run);
+                }
+            }
+        }
+
         static float Segment(Works type) => type == Works.Sandbags ? 2 : 4;
+
+        // Segments along a drawn path, leg by leg; the first share of them only.
+        void LayPath(Works type,List<Vector2> path,float share,List<Transform> into)
+        {
+            float total = 0;
+            for (int i = 1; i < path.Count; ++i) total += (path[i]-path[i-1]).magnitude;
+            float shown = total*share, laid = 0;
+            int index = 0;
+            for (int i = 1; i < path.Count && laid < shown; ++i)
+            {
+                var a = path[i-1];
+                var b = path[i];
+                float leg = (b-a).magnitude;
+                int count = Mathf.Max(1,Mathf.RoundToInt(leg/Segment(type)));
+                var along = (b-a)/Mathf.Max(.01f,leg);
+                var turn = Quaternion.LookRotation(along.World(0));
+                for (int k = 0; k < count && laid+leg*(k+1)/count <= shown+.01f; ++k, ++index)
+                {
+                    if (index < into.Count) continue;
+                    var at = a+along*((k+.5f)*leg/count);
+                    var piece = Make(Blueprint.Of(type).Model,1);
+                    piece.SetPositionAndRotation(at.World(game.Map.Natural(at)),turn);
+                    piece.localScale = new Vector3(1,1,leg/count/Segment(type));
+                    into.Add(piece);
+                }
+                laid += leg;
+            }
+        }
 
         // Segments laid end to end along a line, stretched slightly to fit exactly.
         void Lay(Works type,Vector2 a,Vector2 b,float share,List<Transform> into,int side = 1)
@@ -491,7 +548,7 @@ namespace Siltline
         {
             if (work.Line)
             {
-                Lay(work.Type,work.Start,work.End,work.Progress,project.Segments);
+                LayPath(work.Type,work.Path,work.Progress,project.Segments);
                 return;
             }
             bool staged = project.Site.Length+project.Frame.Length > 0;
@@ -507,8 +564,9 @@ namespace Siltline
             if (!staged) project.Body.localScale = new Vector3(1,stage == 0 ? .25f : .7f,1);
         }
 
-        // The blueprint under the cursor: translucent green where it can go, red where it can't.
-        public void Ghost(Blueprint plan,Vector2 at,Vector2 from,float yaw,bool valid,bool dragging)
+        // The blueprint under the cursor: translucent green where it can go, red
+        // where it can't; lines show their segments along the dragged path.
+        public void Ghost(Blueprint plan,Vector2 at,List<Vector2> path,float yaw,bool valid)
         {
             if (ghost) ghost.gameObject.SetActive(false);
             foreach (var piece in ghostLine) piece.gameObject.SetActive(false);
@@ -517,26 +575,32 @@ namespace Siltline
             ghostTint.SetTexture("_BaseMap",Texture2D.whiteTexture);
             if (plan.Line)
             {
-                if (!dragging) return;
-                float length = (at-from).magnitude;
-                if (length < .5f) return;
-                int count = Mathf.Max(1,Mathf.RoundToInt(length/Segment(plan.Type)));
-                var along = (at-from)/length;
-                var turn = Quaternion.LookRotation(along.World(0));
-                for (int i = 0; i < count && i < 24; ++i)
+                if (path == null || path.Count < 2) return;
+                int index = 0;
+                for (int i = 1; i < path.Count; ++i)
                 {
-                    if (i >= ghostLine.Count) ghostLine.Add(Translucent(Make(plan.Model,1)));
-                    var piece = ghostLine[i];
-                    if (piece.name != plan.Model)
+                    var a = path[i-1];
+                    var b = path[i];
+                    float leg = (b-a).magnitude;
+                    if (leg < .3f) continue;
+                    int count = Mathf.Max(1,Mathf.RoundToInt(leg/Segment(plan.Type)));
+                    var along = (b-a)/leg;
+                    var turn = Quaternion.LookRotation(along.World(0));
+                    for (int k = 0; k < count && index < 40; ++k, ++index)
                     {
-                        Object.Destroy(piece.gameObject);
-                        piece = ghostLine[i] = Translucent(Make(plan.Model,1));
+                        if (index >= ghostLine.Count) ghostLine.Add(Translucent(Make(plan.Model,1)));
+                        var piece = ghostLine[index];
+                        if (piece.name != plan.Model)
+                        {
+                            Object.Destroy(piece.gameObject);
+                            piece = ghostLine[index] = Translucent(Make(plan.Model,1));
+                        }
+                        var p = a+along*((k+.5f)*leg/count);
+                        piece.gameObject.SetActive(true);
+                        piece.SetPositionAndRotation(p.World(game.Map.Natural(p)+.03f),turn);
+                        piece.localScale = new Vector3(1,1,leg/count/Segment(plan.Type));
+                        foreach (var r in piece.GetComponentsInChildren<Renderer>()) r.SetPropertyBlock(ghostTint);
                     }
-                    var p = from+along*((i+.5f)*length/count);
-                    piece.gameObject.SetActive(true);
-                    piece.SetPositionAndRotation(p.World(game.Map.Natural(p)+.03f),turn);
-                    piece.localScale = new Vector3(1,1,length/count/Segment(plan.Type));
-                    foreach (var r in piece.GetComponentsInChildren<Renderer>()) r.SetPropertyBlock(ghostTint);
                 }
                 return;
             }

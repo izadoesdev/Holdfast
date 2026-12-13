@@ -299,6 +299,8 @@ namespace Siltline
         // Work done in engineer-seconds; Length in metres along the path.
         public float Done, Length, Reach, Yaw;
         public Structure Building;
+        internal Section ClaimedBy;
+        internal int ClaimedAt, CountedAt = -1;
         public Blueprint Plan => Blueprint.Of(Type);
         public bool Line => Plan.Line;
         public float Total => Line ? Plan.Work*Mathf.Max(1,Length) : Plan.Work;

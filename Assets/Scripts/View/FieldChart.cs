@@ -68,24 +68,42 @@ namespace Siltline
                 Paint(new Rect(p.x-size*.5f-1,p.y-size*.5f-1,size+2,size+2),ink);
                 Paint(new Rect(p.x-size*.5f,p.y-size*.5f,size,size),known.side>0?unitBlue:known.side<0?accent:Fade(paper,.6f));
             }
-            for(int i=0;i<=Game.Sites.Count;++i)
+            for(int i=0;i<Game.Sites.Count;++i)
             {
-                var type=i==0?Works.ForwardBase:Game.Sites[i-1].Type;
-                bool muster=type==Works.ForwardBase;
-                var p=MapPoint(Game.BasePosition(i));
+                var site=Game.Sites[i];
+                bool muster=site.Type==Works.ForwardBase && !site.Lost;
+                var p=MapPoint(site.Position);
                 var badge=new Rect(p.x-8,p.y-8,16,16);
                 reserved.Add(badge);
                 Paint(badge,ink);
-                var color=type==Works.Clinic?calm:i==Game.DeploymentBase?amber:unitBlue;
+                var color=site.Lost?quiet:site.Type==Works.Clinic?calm:i==Game.DeploymentBase?amber:unitBlue;
                 Border(badge,color);
-                Icon(Glyph(type),p.x-6,p.y-6,12,color);
+                Icon(site.Lost?15:Glyph(site.Type),p.x-6,p.y-6,12,color);
                 if(muster) Hitbox(badge,Action.Base,"Muster here and clear the rally point",i);
-                else Hitbox(badge,Action.LocateBase,Game.Sites[i-1].Name,i);
-                var run=i>0?Game.Sites[i-1].Run:null;
-                if (run==null) continue;
+                else Hitbox(badge,Action.LocateBase,site.Name+(site.Lost?" (lost)":""),i);
+                var run=site.Run;
+                if (run==null || site.Lost) continue;
                 for(int j=1;j<run.Road.Count;j++)
                     Stroke(MapPoint(run.Road[j-1]),MapPoint(run.Road[j]),1.35f,run.Linked?calm:amber);
                 Vehicle(MapPoint(run.Position));
+            }
+            // Enemy buildings show once someone has seen them; FOB Thorn is known from the start.
+            foreach(var site in Game.Rival.Sites)
+            {
+                if(!site.Seen) continue;
+                var p=MapPoint(site.Position);
+                var badge=new Rect(p.x-8,p.y-8,16,16);
+                reserved.Add(badge);
+                Paint(badge,ink);
+                var color=site.Lost?quiet:accent;
+                Border(badge,color);
+                Icon(site.Lost?15:Glyph(site.Type),p.x-6,p.y-6,12,color);
+                Hitbox(badge,Action.Enemy,"Enemy "+site.Name+(site.Lost?" (taken)":""),0);
+            }
+            foreach(var job in Game.WorksInProgress)
+            {
+                if(job.Line) for(int j=1;j<job.Path.Count;j++) Stroke(MapPoint(job.Path[j-1]),MapPoint(job.Path[j]),ExpandedMap?2.6f:1.3f,amber);
+                else Dot(MapPoint(job.Start),ExpandedMap?9:6,amber,true);
             }
             if(Game.Inbound.Visible) Vehicle(MapPoint(Game.Inbound.Position));
             if(Game.HasRally)
@@ -122,20 +140,8 @@ namespace Siltline
             {
                 Vector2 p=MapPoint(contact.Position);
                 Dot(p,11,ink);
-                Dot(p,8,accent,Game.Ticks-contact.At>130);
+                Dot(p,8,accent,Game.Ticks-contact.At>130 && !play.View.InSight.Contains(contact.Key));
             }
-            if(Game.Started)
-                for(int i=0;i<2;++i)
-                {
-                    var site=Game.Search[i];
-                    var p=MapPoint(site.Position);
-                    Dot(p,21,ink);
-                    Dot(p,17,site.Home?calm:site.NeedsAid?accent:amber);
-                    Text(i==0?"A":"B",p.x,p.y,14,ink,Type.Heavy,Align.Center);
-                    var badge=new Rect(p.x-11,p.y-11,22,22);
-                    reserved.Add(badge);
-                    Hitbox(badge,Action.Search,site.Name+" / "+site.State,i);
-                }
             if(!ExpandedMap) return;
             var inside=new Rect(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
             foreach(var g in Game.Groups)
@@ -371,27 +377,27 @@ namespace Siltline
                     }
                 Marker(p,g.Call,detail,(int)g.Role,color,Action.Group,g.Id,bounds,rise:rise);
             }
-            if(Game.Started)
-                for(int i=0;i<Game.Search.Length;i++)
-                {
-                    var site=Game.Search[i];
-                    if(Project(site.Position.World(Game.Map.Natural(site.Position)+5.3f),out var p))
-                        Marker(p,site.Name,site.State,20,site.Home?calm:amber,Action.Search,i,bounds);
-                }
-            for(int i=0;i<=Game.Sites.Count;++i)
+            for(int i=0;i<Game.Sites.Count;++i)
             {
-                var site=i==0?null:Game.Sites[i-1];
-                Vector2 center=site?.Position??Game.Map.Layout.home;
-                var type=site?.Type??Works.ForwardBase;
-                if((wide || type==Works.ForwardBase || play.Rig.Span<40) && Project(center.World(Game.Map.Natural(center)+4.23f),out var p))
-                    Marker(p,site?.Name??"FOB Alder",null,Glyph(type),type==Works.Clinic?calm:ice,
-                        type==Works.ForwardBase?Action.Base:Action.Block,i,bounds);
-                if (site?.Run!=null && Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car))
+                var site=Game.Sites[i];
+                var type=site.Type;
+                string status=site.Lost?"Lost":site.Capture>0?Percent(site.Capture).Replace("done","overrun"):null;
+                if((wide || type==Works.ForwardBase || play.Rig.Span<40) && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
+                    Marker(p,site.Name,status,Glyph(type),site.Lost||site.Capture>0?accent:type==Works.Clinic?calm:ice,
+                        type==Works.ForwardBase&&!site.Lost?Action.Base:Action.Block,i,bounds);
+                if (site.Run!=null && !site.Lost && Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car))
                     Marker(car,"Supply",site.Run.State switch
                     {
-                        Freight.Outbound => site.Name == "FOB Birch" ? "To FOB Birch" : site.Name == "FOB Cedar" ? "To FOB Cedar" : "To FOB Drift",
+                        Freight.Outbound => "To "+site.Name,
                         Freight.Loading => "Loading", Freight.Unloading => "Unloading", Freight.Homebound => "Homebound", _ => "Blocked"
                     },9,amber,Action.Block,0,bounds);
+            }
+            foreach(var site in Game.Rival.Sites)
+            {
+                if(!site.Seen || (!wide && site.Type!=Works.ForwardBase && play.Rig.Span>=40)) continue;
+                string status=site.Lost?"Taken":site.Capture>0?Percent(site.Capture).Replace("done","taken"):"Enemy";
+                if(Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
+                    Marker(p,site.Name,status,Glyph(site.Type),site.Capture>0||site.Lost?calm:accent,Action.Enemy,0,bounds);
             }
             if(Game.Inbound.Visible && Project(Game.Inbound.Position.World(3.7f),out var dock))
                 Marker(dock,"Convoy",Game.Inbound.Activity,9,amber,Action.Block,0,bounds);
@@ -409,7 +415,8 @@ namespace Siltline
             foreach(var job in Game.WorksInProgress)
             {
                 if(!Project(job.Focus.World(Game.Map.Natural(job.Focus)+1.8f),out var at)) continue;
-                Marker(at,job.Plan.Name,job.Workers==0?"Crew on the way":Percent(job.Progress),Glyph(job.Type),amber,Action.Block,0,bounds);
+                Marker(at,job.Plan.Name,job.Workers>0?Percent(job.Progress):job.Progress>0?"Waiting, "+Percent(job.Progress):"Waiting for builders",
+                    Glyph(job.Type),amber,Action.Block,0,bounds);
             }
             foreach (var g in Game.Groups)
             {
@@ -447,6 +454,8 @@ namespace Siltline
             }
             foreach(var contact in play.Picture.Values)
             {
+                // An enemy in plain view needs no last-seen tag.
+                if (play.View.InSight.Contains(contact.Key)) continue;
                 int age=Game.Ticks-contact.At;
                 float lift=Profile.Roster[(int)contact.Shape].Travel==Travel.Air?7.4f:2.86f;
                 if(!Project(contact.Position.World(Game.Map.Elevation(contact.Position)+lift),out var q)) continue;

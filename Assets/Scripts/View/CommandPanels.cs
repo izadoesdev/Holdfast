@@ -84,16 +84,13 @@ namespace Siltline
                 "Supplies pay for units and buildings. Trucks bring 90 every 45 s.");
             Stock(new Rect(x+102,62,82,48),12,"PEOPLE",Number(Game.Personnel),ice,
                 "People join the company with each truck, 12 at a time.");
-            int left = Mathf.CeilToInt(Skirmish.Limit-Game.MissionTime);
-            bool started = Game.Started;
             var clock = new Rect(x+188,62,Side-200,48);
-            Hitbox(clock,Action.LocateBase,started ? "Time left to bring both parties home" : "Next delivery at FOB Alder",0);
-            Code(started?"TIME LEFT":"NEXT TRUCK",clock.x+4,clock.y+11,quiet,10);
-            Code(Minutes(started?left:Game.Inbound.Remaining),clock.x+4,clock.y+31,started&&left<90?accent:amber,18);
-            float due = started ? Mathf.Clamp01(Game.MissionTime/Skirmish.Limit) :
-                1-Mathf.Clamp01(Game.Inbound.Remaining/(float)(Game.Inbound.Deliveries==0 ? DeliverySchedule.First : DeliverySchedule.Period));
+            Hitbox(clock,Action.LocateBase,"Next delivery at "+Game.Company.Sites[0].Name,0);
+            Code("NEXT TRUCK",clock.x+4,clock.y+11,quiet,10);
+            Code(Minutes(Game.Inbound.Remaining),clock.x+4,clock.y+31,amber,18);
+            float due = 1-Mathf.Clamp01(Game.Inbound.Remaining/(float)(Game.Inbound.Deliveries==0 ? DeliverySchedule.First : DeliverySchedule.Period));
             Block(clock.x+4,clock.yMax-4,clock.width-8,2,Fade(steel,1.6f));
-            Block(clock.x+4,clock.yMax-4,(clock.width-8)*due,2,started?accent:amber);
+            Block(clock.x+4,clock.yMax-4,(clock.width-8)*due,2,amber);
             Block(x+12,114,Side-24,1,steel);
 
             // The chart. It shrinks on short windows so four rows of cards still fit.
@@ -155,11 +152,10 @@ namespace Siltline
             ToolIcon(new Rect(x+94,fy,38,34),26,Action.Traffic,"Radio log   L");
             ToolIcon(new Rect(x+135,fy,38,34),31,Action.Guide,"Field guide and settings   F1");
             var op = new Rect(x+178,fy,Side-190,34);
-            bool overOp = Hitbox(op,started?Action.Guide:Action.Operation,
-                started?"Operation briefing   F1":"Optional mission. Build freely until you launch it.   O");
+            bool overOp = Hitbox(op,Action.Enemy,"Look at the enemy's main FOB   O");
             Paint(op,overOp?raised:slate);
-            Icon(29,op.x+8,op.y+9,16,started?ice:amber);
-            Text(started?"BRIEFING":"OPERATION",op.x+30,op.center.y,13,started?paper:amber,Type.Heavy,spacing:.6f);
+            Icon(10,op.x+8,op.y+9,16,accent);
+            Text(Upper(Game.Rival.Sites[0].Name),op.x+30,op.center.y,13,paper,Type.Heavy,spacing:.6f,max:op.width-36);
         }
 
         void Stock(Rect r,int icon,string label,string value,Color32 tint,string help)
@@ -241,7 +237,7 @@ namespace Siltline
             card = default;
             if (first==null)
             {
-                if (Game.Count<=3 && !Game.Started && play.Mode==Tool.Select && !ExpandedMap) card = new Rect(0,h-128,472,128);
+                if (Game.Count<=3 && Game.Seconds<240 && play.Mode==Tool.Select && !ExpandedMap) card = new Rect(0,h-128,472,128);
             }
             else
             {
@@ -250,7 +246,7 @@ namespace Siltline
             }
             float cx = (w-Side)*.5f;
             ticker = Dispatches ? new Rect(w-Side-410,0,410,60+Mathf.Min(10,Game.Headquarters.Log.Count)*27) :
-                new Rect(cx-220,0,440,Game.Started?130:76);
+                new Rect(cx-220,0,440,130);
         }
 
         void ToolIcon(Rect rect,int icon,Action action,string help)
@@ -309,7 +305,7 @@ namespace Siltline
             card = default;
             if (g==null)
             {
-                if (Game.Count<=3 && !Game.Started && play.Mode==Tool.Select && !ExpandedMap) Opening();
+                if (Game.Count<=3 && Game.Seconds<240 && play.Mode==Tool.Select && !ExpandedMap) Opening();
                 return;
             }
             bool platoon = g.Stats.Human && g.People.Length>6;
@@ -337,7 +333,9 @@ namespace Siltline
             string call = Upper(g.Call);
             Text(call,left+30,r.y+22,19,white,Type.Heavy,spacing:.6f);
             Text(g.Stats.Name,left+38+Length(call,19,Type.Heavy,.6f),r.y+23,14,quiet,max:150);
-            string detail = g.Activity+(g.ActiveOrder && g.Party<0 && !g.EnRoute && g.Place!=null?"  /  "+g.Place:"");
+            int queued = Game.Queued(g);
+            string detail = g.Activity+(g.ActiveOrder && g.Party<0 && !g.EnRoute && g.Place!=null?"  /  "+g.Place:"")+
+                (queued>0?Phrase("  /  {0} more queued",queued):"");
             Text(detail,left,r.y+45,15,g.Pending?amber:g.Wounded>0?accent:ice,max:r.xMax-left-56);
             float cx = r.xMax-44;
             if (g.Party<0) ToolIcon(new Rect(cx,r.y+8,36,30),19,Action.Halt,"Hold   X");
@@ -460,36 +458,51 @@ namespace Siltline
             Block(r.x,r.y,3,r.height,amber);
             string status = Game.Inbound.Deliveries==0 ? Phrase("First truck in {0}s",Game.Inbound.Remaining) :
                 Game.Personnel>0 ? "Supplies and people ready" : "Waiting for people";
-            Text("BUILD YOUR BASE",r.x+16,r.y+20,16,amber,Type.Heavy,spacing:.8f);
+            Text("BUILD YOUR BASE, THEN TAKE THEIRS",r.x+16,r.y+20,16,amber,Type.Heavy,spacing:.8f);
             Text(status,r.xMax-14,r.y+20,14,paper,align:Align.Right);
-            Text("Pick a building on the right. Crew 01 walks over and builds it by hand.",r.x+16,r.y+46,14,paper,max:r.width-30);
-            Text("Barracks train platoons, the motor pool builds vehicles, the helipad flies drones.",r.x+16,r.y+67,14,quiet,max:r.width-30);
-            Text("Right-click a house with infantry to hold it.  T digs trenches.",r.x+16,r.y+88,14,quiet,max:r.width-30);
+            Text("Pick a building on the right; the crew walks over and builds it. Any unit can build.",r.x+16,r.y+46,14,paper,max:r.width-30);
+            Text("The resident force is building at FOB Thorn in the east and will come for you.",r.x+16,r.y+67,14,quiet,max:r.width-30);
+            Text("Barracks train platoons. T draws a zigzag trench. Shift queues work.",r.x+16,r.y+88,14,quiet,max:r.width-30);
         }
 
-        // Low Water's two parties and the clock, centred over the field.
+        // The battle at a glance: both sides' FOBs, and how far any of them is from
+        // falling. Click a side to look at its main FOB.
         void Objective()
         {
             float cx = (w-Side)*.5f;
-            ticker = new Rect(cx-200,12,400,0);
-            if (!Game.Started) return;
-            var r = new Rect(cx-196,12,392,46);
+            var r = new Rect(cx-200,12,400,46);
+            ticker = new Rect(cx-200,64,400,0);
             PanelPlate(r,ink);
-            Block(r.x,r.y,r.width,2,amber);
+            Block(r.x,r.y,r.width,2,Game.Winner!=0?amber:steel);
+            Force[] sides = { Game.Company, Game.Rival };
             for (int i=0;i<2;i++)
             {
-                var site = Game.Search[i];
-                var cell = new Rect(r.x+6+i*150,r.y+6,146,36);
-                if (Hitbox(cell,Action.Search,"Click to locate. Right-click to send selected units.",i)) Paint(cell,raised);
-                var tint = site.Home?calm:site.NeedsAid?accent:site.Party==null?amber:ice;
-                Code(i==0?"A":"B",cell.x+10,cell.center.y,tint,16,Align.Center);
-                Text(site.Name,cell.x+24,cell.y+12,15,paper,Type.Heavy);
-                Code(site.State,cell.x+24,cell.y+28,tint,10);
+                var f = sides[i];
+                var cell = new Rect(r.x+6+i*196,r.y+6,192,36);
+                bool over = Hitbox(cell,i==0?Action.LocateBase:Action.Enemy,i==0?"Your FOBs. Lose them all and you lose.":
+                    "The resident force's FOBs. Take them all to win: stand in one with nobody defending it.",0);
+                if (over) Paint(cell,raised);
+                var tint = i==0?unitBlue:accent;
+                Icon(10,cell.x+6,cell.y+9,18,tint);
+                Text(i==0?"YOUR FOBS":"ENEMY FOBS",cell.x+30,cell.y+12,13,paper,Type.Heavy,spacing:.5f);
+                int known = 0, held = 0;
+                float danger = 0;
+                foreach (var site in f.Sites)
+                {
+                    if (site.Type!=Works.ForwardBase || (i==1 && !site.Seen)) continue;
+                    ++known;
+                    if (!site.Lost) ++held;
+                    if (!site.Lost) danger = Mathf.Max(danger,site.Capture);
+                }
+                string state = danger>0 ? (i==0 ? Percent(danger).Replace("done","overrun") : Percent(danger).Replace("done","taken")) :
+                    Phrase(i==0?"{0} HELD":"{0} STANDING",held);
+                Code(state,cell.x+30,cell.y+28,danger>0?(i==0?accent:calm):quiet,10);
+                if (danger>0)
+                {
+                    Block(cell.x+128,cell.y+26,58,4,Fade(steel,1.6f));
+                    Block(cell.x+128,cell.y+26,58*danger,4,i==0?accent:calm);
+                }
             }
-            int left = Mathf.CeilToInt(Skirmish.Limit-Game.MissionTime);
-            Code("LEFT",r.xMax-50,r.y+15,quiet,10,Align.Center);
-            Code(Minutes(left),r.xMax-50,r.y+33,left<90?accent:amber,15,Align.Center);
-            ticker = new Rect(cx-200,64,400,0);
         }
 
         // Fresh radio traffic under the objective; the whole log on L.
@@ -513,7 +526,7 @@ namespace Siltline
                 ticker = new Rect(ticker.x,ticker.y,0,0);
                 return;
             }
-            float y = Game.Started ? 64 : 12;
+            float y = 64;
             float height = 0;
             for (int i=0;i<Mathf.Min(2,log.Count);i++)
             {

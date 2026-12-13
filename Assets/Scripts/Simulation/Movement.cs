@@ -213,7 +213,9 @@ namespace Siltline
                 candidate = Vector2.MoveTowards(Position,next,speed*Skirmish.Step);
                 if (onGround && nav.Free(Position,mode) && !nav.OpenSegment(Position,candidate,mode))
                 {
-                    if (++jammed > 2) { Route(map,destination,Duty); jammed = 0; }
+                    // Clipped a corner: plan again from here at once, then give a
+                    // fresh plan a few steps before planning again.
+                    if (jammed++ % 4 == 0) Route(map,destination,Duty);
                     Velocity = Vector2.zero;
                     return;
                 }

@@ -242,6 +242,7 @@ namespace Siltline
         public bool Garrison(Group g, Structure b)
         {
             if (!CanOrder(g) || b == null || b.Collapsed || !g.Stats.Human) return false;
+            blue[g.Id].Standby = false;
             Transmit(blue[g.Id],Intent.Garrison,b.Door,"Hold "+b.Name,null,b);
             return true;
         }
@@ -262,11 +263,11 @@ namespace Siltline
         {
             string error = FortifyError(b,selected);
             if (error != null) return error;
-            var job = new Assignment { Type = Works.Fortify, Start = b.Center, End = b.Center, Paid = Structure.Price,
+            var job = new Assignment { Type = Works.Fortify, Side = 1, Start = b.Center, End = b.Center, Paid = Structure.Price,
                 Reach = b.Radius+1.3f, Building = b };
-            Supplies -= job.Paid;
-            WorksInProgress.Add(job);
-            Transmit(blue[Worker(Works.Fortify,b.Door,selected).Id],Intent.Work,b.Center,"Fortify "+b.Name,job);
+            Company.Supplies -= job.Paid;
+            Company.Works.Add(job);
+            Send(blue[Worker(Works.Fortify,b.Door,selected).Id],job);
             return null;
         }
 

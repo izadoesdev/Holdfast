@@ -28,6 +28,8 @@ namespace Siltline
         // Share of the screen's width the HUD sidebar covers on the right: the
         // view centres on the open field to its left.
         public float Inset { get; set; }
+        // Q and E belong to the build tool while a building is being placed.
+        public bool SpinLocked { get; set; }
         float Shift => Inset*Span*Lens.aspect*.5f;
         public float Bearing { get; private set; } = 27;
         public bool Wide => Span >= 60;
@@ -179,7 +181,7 @@ namespace Siltline
                 input.Pan = new Vector2(
                     (key.dKey.isPressed || key.rightArrowKey.isPressed ? 1 : 0)-(key.aKey.isPressed || key.leftArrowKey.isPressed ? 1 : 0),
                     (key.wKey.isPressed || key.upArrowKey.isPressed ? 1 : 0)-(key.sKey.isPressed || key.downArrowKey.isPressed ? 1 : 0));
-                input.Spin = (key.eKey.isPressed ? 1 : 0)-(key.qKey.isPressed ? 1 : 0);
+                if (!SpinLocked) input.Spin = (key.eKey.isPressed ? 1 : 0)-(key.qKey.isPressed ? 1 : 0);
                 input.KeyZoom = (key.equalsKey.isPressed ? 1 : 0)-(key.minusKey.isPressed ? 1 : 0);
                 input.Fast = key.shiftKey.isPressed;
             }

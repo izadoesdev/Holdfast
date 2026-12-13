@@ -6,12 +6,12 @@ using UnityEngine.SceneManagement;
 namespace Siltline
 {
     public enum Tool { Select, Build, Rally }
-    public enum Panel { Field, Guide, Confirm, Operation }
+    public enum Panel { Field, Guide, Confirm }
     public enum Action
     {
-        Ground, Block, Map, Group, Casualty, Search, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
+        Ground, Block, Map, Group, Casualty, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
         Trench, ForwardBase, Clinic, Rally, Drop, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
-        Operation, StartOperation, Overview, LocateBase, Structure, Tab, Blueprint
+        Overview, LocateBase, Structure, Tab, Blueprint, Enemy
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -49,7 +49,11 @@ namespace Siltline
         public Works Construction { get; private set; }
         public Blueprint Plan => Blueprint.Of(Construction);
         // Buildings face the camera so their fronts are in view when placed.
-        public float BuildYaw => Mathf.Round((Rig.Bearing+180)/15)*15;
+        public float BuildYaw => Mathf.Round((Rig.Bearing+180)/15)*15+turn;
+        // The path being drawn for a line of work, and the job under the cursor.
+        public readonly List<Vector2> Path = new List<Vector2>();
+        public Assignment HoveredWork { get; private set; }
+        float turn;
         public Group First => Selection.Count > 0 ? Selection[0] : null;
         // Milliseconds spent in parts of the last frame, read by the player benchmark.
         internal double SimulationMs, FieldMs, MarksMs;
@@ -174,6 +178,8 @@ namespace Siltline
             var hit = hud.Hit(Pointer,out bool fieldLabel);
             OverHud = hit.action != Action.Ground;
             Rig.Inset = hud.Inset;
+            // While placing a building, Q and E turn it instead of the camera.
+            Rig.SpinLocked = Mode == Tool.Build && !Plan.Line;
             if (!Modal) Rig.Update(dt, OverHud && !fieldLabel);
             if (Rig.Steered) following = false;
             WorldMouse = Rig.Intersect(Pointer);
@@ -184,7 +190,8 @@ namespace Siltline
 
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
             else if (Mode == Tool.Build)
-                Invalid = Game.CheckWork(Construction, Plan.Line && Dragging ? DigFrom : WorldMouse, WorldMouse,First);
+                Invalid = Plan.Line ? Dragging ? Game.CheckPath(Construction,Drawn()) : null :
+                    Game.CheckWork(Construction,WorldMouse,WorldMouse,First,BuildYaw);
             else Invalid = null;
 
             bool stopped = Paused || Game.Winner!=0 || Modal;
@@ -222,7 +229,8 @@ namespace Siltline
                 if (g.Target >= 0 && g.ActiveOrder) OpenRoofs.Add(g.Target);
             }
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs);
-            View.Ghost(Mode == Tool.Build && !OverHud && !Modal ? Plan : null,WorldMouse,DigFrom,BuildYaw,Invalid == null,Dragging);
+            View.Ghost(Mode == Tool.Build && !OverHud && !Modal ? Plan : null,WorldMouse,Dragging ? Drawn() : null,BuildYaw,Invalid == null);
+            HoveredWork = OverHud || Modal || Mode != Tool.Select ? null : Game.WorkAt(WorldMouse);
             FieldMs = Elapsed(ref started);
             marks.Render();
             MarksMs = Elapsed(ref started);
@@ -294,7 +302,14 @@ namespace Siltline
             if (k.hKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Clinic);
             if (k.vKey.wasPressedThisFrame) Act(Action.Drop);
             if (k.gKey.wasPressedThisFrame) Act(Action.Rally);
-            if (k.oKey.wasPressedThisFrame) Act(Action.Operation);
+            if (k.oKey.wasPressedThisFrame) Act(Action.Enemy);
+            if (Mode == Tool.Build && !Plan.Line)
+            {
+                if (k.qKey.wasPressedThisFrame) turn -= 15;
+                if (k.eKey.wasPressedThisFrame) turn += 15;
+            }
+            if ((k.deleteKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame) && HoveredWork != null)
+                Game.Cancel(HoveredWork);
             if (k.homeKey.wasPressedThisFrame) Act(Action.LocateBase);
             if (k.backquoteKey.wasPressedThisFrame) Act(Action.Overview);
             if (k.mKey.wasPressedThisFrame) Act(Action.Chart);
@@ -317,15 +332,18 @@ namespace Siltline
                 if (Modal || Mode != Tool.Select || Dragging) { Cancel(); return; }
                 if (hit.action == Action.Tab || hit.action == Action.Blueprint || hit.action == Action.Buy) return;
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer));
-                else if (hit.action == Action.Search)
-                {
-                    var site = Game.Search[hit.value];
-                    Issue(site.Party?.Position ?? site.Position+new Vector2(-6,0));
-                }
+                else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[0].Position);
                 else if (hit.action == Action.Casualty) Issue(hud.Casualties[hit.value].point);
                 else if (hit.action == Action.Group) Issue(Game.Groups[hit.value].Position);
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value));
                 else if (hit.action == Action.Structure) Occupy(Game.Structures[hit.value]);
+                else if (!OverHud && HoveredWork != null && First != null)
+                {
+                    // Builders join a planned job; with Shift after what they are doing.
+                    bool sent = Game.Help(HoveredWork,Selection,k != null && k.shiftKey.isPressed);
+                    Result(sent ? null : "Nobody selected can build that",$"Helping build the {HoveredWork.Plan.Name.ToLowerInvariant()}");
+                    if (sent) Mark(HoveredWork.Focus);
+                }
                 else if (!OverHud && HoveredStructure != null) Occupy(HoveredStructure);
                 else if (!OverHud) Issue(WorldMouse);
                 return;
@@ -339,8 +357,13 @@ namespace Siltline
                     Dragging = true;
                     DragStart = Pointer;
                     DigFrom = WorldMouse;
+                    Path.Clear();
+                    Path.Add(WorldMouse);
                 }
             }
+            // A line of work follows the cursor: a point every couple of metres.
+            if (Dragging && Mode == Tool.Build && Plan.Line && (WorldMouse-Path[Path.Count-1]).sqrMagnitude > 2.4f*2.4f)
+                Path.Add(WorldMouse);
             if (draggingMap)
             {
                 SelectedPerson = -1;
@@ -375,18 +398,32 @@ namespace Siltline
             }
             else
             {
-                var from = Plan.Line ? DigFrom : WorldMouse;
-                var builder = Game.Worker(Construction,from,First);
-                string error = Game.Commission(Construction,from,WorldMouse,builder,BuildYaw);
-                Result(error,$"{builder?.Call} to build {Plan.Name.ToLowerInvariant()} at {Skirmish.Grid(from)}");
+                // The selected builders take the job (after their current one with
+                // Shift); with none selected the nearest idle crew picks it up.
+                bool shift = k != null && k.shiftKey.isPressed;
+                var path = Plan.Line ? Drawn() : null;
+                var at = Plan.Line ? path[0] : WorldMouse;
+                int crews = 0;
+                foreach (var g in Selection) if (Game.CanOrder(g) && Plan.CanBuild(g.Role)) ++crews;
+                string error = Game.Commission(Construction,at,path,BuildYaw,Selection,shift);
+                Result(error,(crews > 0 ? (crews == 1 ? First.Call : crews+" units")+(shift ? " will build" : " to build") :
+                    "Planned: the next free crew builds")+$" the {Plan.Name.ToLowerInvariant()} at {Skirmish.Grid(at)}");
                 if (error == null)
                 {
-                    Choose(builder, false);
-                    Mark(from);
+                    Mark(at);
                     // Shift keeps the tool for another of the same.
-                    if (k == null || !k.shiftKey.isPressed) Cancel();
+                    if (!shift) Cancel();
                 }
             }
+        }
+
+        // The dragged path with the cursor's current spot as its end.
+        public List<Vector2> Drawn()
+        {
+            var path = new List<Vector2>(Path);
+            if (path.Count == 0 || (WorldMouse-path[path.Count-1]).sqrMagnitude > .25f) path.Add(WorldMouse);
+            if (path.Count == 1) path.Add(path[0]+Vector2.right*.01f);
+            return path;
         }
 
         void Cancel()
@@ -418,10 +455,9 @@ namespace Siltline
             hud.Tab = tab;
             Construction = type;
             Mode = Tool.Build;
-            var worker = Game.Worker(type,Rig.Focus,First);
-            if (worker != null && (First == null || First.Role != Blueprint.Of(type).Builder)) Choose(worker,false);
-            Notify(Blueprint.Of(type).Line ? "Drag to lay "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Shift keeps the tool" :
-                "Click to place the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Shift keeps the tool");
+            turn = 0;
+            Notify(Blueprint.Of(type).Line ? "Drag to draw the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Shift queues it" :
+                "Click to place the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Q and E turn it  /  Shift queues it");
         }
 
         internal void Act(Action action, int id = 0)
@@ -470,13 +506,6 @@ namespace Siltline
                         Mode = Tool.Select;
                     }
                     break;
-                case Action.Search:
-                    var site = Game.Search[id];
-                    SelectedPerson = -1;
-                    hud.ExpandedMap=false;
-                    Rig.Frame(site.Party?.Position ?? site.Position);
-                    if (site.Party != null && !site.Home) Choose(site.Party,false);
-                    break;
                 case Action.Person:
                     if (First != null && id >= 0 && id < First.People.Length)
                     {
@@ -509,16 +538,10 @@ namespace Siltline
                     hud.ExpandedMap=false;
                     Rig.Overview();
                     break;
-                case Action.Operation:
-                    if (!Game.Started) { Cancel(); Menu=Panel.Operation; }
-                    break;
-                case Action.StartOperation:
-                    if (Menu!=Panel.Operation) break;
-                    Game.StartOperation();
-                    Cancel();
-                    Paused=false;
-                    Fast=false;
-                    Notify("Low Water started / Your units are awaiting orders");
+                case Action.Enemy:
+                    SelectedPerson=-1;
+                    hud.ExpandedMap=false;
+                    Rig.Frame(Game.Rival.Sites[0].Position);
                     break;
                 case Action.Pause:
                     Paused=!Paused;

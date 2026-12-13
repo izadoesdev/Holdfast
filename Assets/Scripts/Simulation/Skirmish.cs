@@ -49,6 +49,7 @@ namespace Siltline
             var f = Of(side);
             var teams = Teams(side);
             var desk = Desk(side);
+            if (Map.Routes.Nearest(at,Profile.Roster[(int)role].Travel,out var open,8)) at = open;
             var team = new Section(teams.Count,side,role,call,at,party,Map,people.Count);
             team.Radio = f.NetworkTier;
             ++f.Count;
@@ -162,10 +163,12 @@ namespace Siltline
                 {
                     case Directive.Build:
                         var spot = FindSite(Rival,d.Type,d.Point,d.Yaw,4);
-                        if (spot.HasValue) Commission(Rival,d.Type,spot.Value,null,d.Yaw,nobody,false);
+                        string error = spot.HasValue ? Commission(Rival,d.Type,spot.Value,null,d.Yaw,nobody,false) : "No room";
+                        resident.Placed(error == null,error != null && error.StartsWith("Need"));
                         break;
                     case Directive.Line:
-                        Commission(Rival,d.Type,d.Point,d.Path,0,nobody,false);
+                        error = Commission(Rival,d.Type,d.Point,d.Path,0,nobody,false);
+                        resident.Placed(error == null,error != null && error.StartsWith("Need"));
                         break;
                     case Directive.Recruit:
                         Deploy(Rival,d.Role,out _);
@@ -212,10 +215,12 @@ namespace Siltline
             if (Ticks%100 == 1) Command();
             foreach (var s in blue) StepSection(s,outbound);
             foreach (var s in red) StepSection(s,inland);
-            if (Started) CombatStep();
+            CombatStep();
             Siege();
             Dispatch(Company);
             Dispatch(Rival);
+            ClearSites(Company);
+            ClearSites(Rival);
             ReceiveDeliveries(Company);
             ReceiveDeliveries(Rival);
             Bastions();

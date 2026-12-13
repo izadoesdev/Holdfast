@@ -256,6 +256,12 @@ namespace Siltline
         public Vector2 Destination;
         public int LastOrder, Radio, NextReport, FreeChannel, DropReady;
         public Assignment Work;
+        // Jobs to take up after this one; whether idle builders pick up planned work by themselves.
+        public readonly List<Assignment> Queue = new List<Assignment>();
+        // The last job this unit could not reach, so it isn't sent straight back.
+        internal Assignment Stuck;
+        internal int StuckAt;
+        public bool Standby = true;
         public Structure Garrison;
         public bool Safe, Isolated;
         public string Response;

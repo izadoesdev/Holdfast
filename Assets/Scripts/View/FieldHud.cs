@@ -318,6 +318,9 @@ namespace Siltline
             if (hint == null && play.HoveredStructure != null && !play.OverHud &&
                 (play.Hovered == null || play.Hovered.Garrison == play.HoveredStructure.Id))
                 hint = StructureHint(play.HoveredStructure);
+            if (hint == null && play.HoveredWork != null && !play.OverHud)
+                hint = play.HoveredWork.Plan.Name+"  /  "+(play.HoveredWork.Progress>0?Percent(play.HoveredWork.Progress):"planned")+
+                    "  /  Right-click with units to help  /  Delete cancels";
             if (hint != null) Tooltip(hint);
             else if (play.Mode != Tool.Select) Placement();
             else if (play.Message != null) Toast(play.Message);

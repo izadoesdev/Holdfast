@@ -21,7 +21,7 @@ namespace Siltline
         {
             foreach (var f in new[]{ Company, Rival })
                 foreach (var site in f.Sites)
-                    if (site.Seen && (site.Position-at).sqrMagnitude < 9*9) return site.Name;
+                    if ((site.Seen || f == Company) && (site.Position-at).sqrMagnitude < 9*9) return site.Name;
             foreach (var b in Map.Structures)
                 if ((b.Door-at).sqrMagnitude<2.5f || b.Contains(at)) return b.Name;
             return Grid(at);
@@ -138,6 +138,7 @@ namespace Siltline
                             if (!person.Accept(Map,job == null && intent != Intent.Wait ? at : point,serial))
                             {
                                 s.Response = "Cannot reach destination";
+                                if (job != null) { s.Stuck = job; s.StuckAt = Ticks; }
                                 Leave(s);
                                 break;
                             }
@@ -391,7 +392,7 @@ namespace Siltline
             Clear(f,job);
             foreach (var crew in crews)
             {
-                if (queue && crew.Work != null) crew.Queue.Add(job);
+                if (queue && Engaged(f,crew)) crew.Queue.Add(job);
                 else
                 {
                     crew.Queue.Clear();
@@ -411,7 +412,7 @@ namespace Siltline
             {
                 if (!CanOrder(g) || !job.Plan.CanBuild(g.Role) || (g.Role == Role.Mole && job.Plan.Rate(Role.Mole,job.Progress) <= 0)) continue;
                 var crew = blue[g.Id];
-                if (queue && crew.Work != null && crew.Work != job) crew.Queue.Add(job);
+                if (queue && Engaged(Company,crew) && crew.Work != job) crew.Queue.Add(job);
                 else
                 {
                     crew.Queue.Clear();
@@ -432,6 +433,9 @@ namespace Siltline
 
         // Jobs the selected unit will take up after its current one.
         public int Queued(Group g) => g != null && g.Id < blue.Count && blue[g.Id].Call == g.Call ? blue[g.Id].Queue.Count : 0;
+
+        // How a dragged line will be built: trenches joined and zigzagged.
+        public List<Vector2> Route(Works type, List<Vector2> path) => type == Works.Trench ? Trace(path) : path;
 
         // Trenches join any trench they start or finish near, then zigzag.
         List<Vector2> Trace(List<Vector2> path)
@@ -491,22 +495,38 @@ namespace Siltline
         }
 
         // Anyone standing where the work goes steps out of the way.
-        void Clear(Force f, Assignment job)
+        // People standing on a new site step aside. While it goes up, anyone who
+        // stops on it is moved off too; people passing through keep walking.
+        void Clear(Force f, Assignment job, bool standing = false)
         {
             float margin = job.Line ? job.Plan.Width*.5f+.4f : .9f;
             foreach (var team in Teams(f.Side))
             {
-                if (team.Safe || team.Isolated) continue;
-                foreach (var p in team.People)
+                if (team.Safe || team.Isolated || team.Stats.Travel == Travel.Air) continue;
+                if (standing && team.Work == job) continue;
+                // Everyone takes their own shortest way off, so the leader moves
+                // last: before it walks, nobody follows its path across the site.
+                for (int i = team.People.Length-1; i >= -1; --i)
                 {
-                    if (!p.Mobile || p.Inside || job.Away(p.Position) > margin) continue;
-                    p.Accept(Map,Aside(job,p.Position,team.Stats.Travel == Travel.Wheel ? 4.5f : 2),p.LastOrder);
+                    var p = i >= 0 ? team.People[i] : team.Leader;
+                    if ((i >= 0 && p == team.Leader) || !p.Mobile || p.Inside || (standing && (p.Walking || p.Duty == Duty.Working)) ||
+                        job.Away(p.Position) > margin) continue;
+                    p.Accept(Map,Aside(job,p.Position,team.Stats.Travel),p.LastOrder);
                 }
             }
         }
 
-        Vector2 Aside(Assignment job, Vector2 p, float clearance)
+        // Keep sites clear while they are built.
+        void ClearSites(Force f)
         {
+            if (Ticks%40 != 13) return;
+            foreach (var job in f.Works)
+                if (job.Type != Works.Fortify && job.Type != Works.Trench) Clear(f,job,true);
+        }
+
+        Vector2 Aside(Assignment job, Vector2 p, Travel travel)
+        {
+            float clearance = travel == Travel.Wheel ? 4.5f : 2;
             Vector2 target;
             if (job.Line)
             {
@@ -523,7 +543,7 @@ namespace Siltline
                 else local.y = (local.y < 0 ? -1 : 1)*hd;
                 target = Footprint.ToWorld(local,job.Start,job.Yaw);
             }
-            return Map.Routes.Nearest(target,Travel.Foot,out var free,5) ? free : target;
+            return Map.Routes.Nearest(target,travel,out var free,5) ? free : target;
         }
 
         static Vector2 NearestOnPath(Assignment job, Vector2 p)
@@ -558,7 +578,7 @@ namespace Siltline
             }
             if (job.Line)
             {
-                if (s.Role == Role.Mole) return job.Focus;
+                if (s.Role == Role.Mole) return Map.Routes.Nearest(Beside(job,job.Metres),s.Stats.Travel,out var m,4) ? m : Beside(job,job.Metres);
                 float metres = job.Metres+(job.Length-job.Metres)*(i+.5f)/n;
                 var p = job.Along(metres);
                 var ahead = job.Along(metres+.6f)-p;
@@ -572,7 +592,15 @@ namespace Siltline
             var local = t < 1 ? new Vector2(Mathf.Lerp(-hw,hw,t),-hd) : t < 2 ? new Vector2(hw,Mathf.Lerp(-hd,hd,t-1)) :
                 t < 3 ? new Vector2(Mathf.Lerp(hw,-hw,t-2),hd) : new Vector2(-hw,Mathf.Lerp(hd,-hd,t-3));
             var world = Footprint.ToWorld(local,job.Start,job.Yaw);
-            return Map.Routes.Nearest(world,Travel.Foot,out var r,4) ? r : world;
+            return Map.Routes.Nearest(world,s.Stats.Travel,out var r,4) ? r : world;
+        }
+
+        // Where an excavator sits while it digs: one side of the whole line, clear of the cut.
+        static Vector2 Beside(Assignment job, float metres)
+        {
+            var across = Vector2.Perpendicular(job.End-job.Start);
+            if (across.sqrMagnitude < .0001f) across = Vector2.up;
+            return job.Along(metres)+across.normalized*(job.Plan.Width*.5f+1.8f);
         }
 
         void Send(Section s, Assignment job)
@@ -583,11 +611,15 @@ namespace Siltline
             Transmit(s,Intent.Work,job.Line ? job.Focus : job.Start,task,job);
         }
 
-        bool Claimed(Force f, Assignment job)
+        // Whether someone who can finish the job has it. An excavator levelling a
+        // building's ground helps, but doesn't keep the builders away.
+        bool Claimed(Force f, Assignment job, bool helpers = false)
         {
+            bool Counts(Section s) => helpers || job.Type == Works.Trench || s.Role != Role.Mole;
             foreach (var s in Teams(f.Side))
-                if (s.Work == job || s.Queue.Contains(job)) return true;
-            return job.ClaimedBy != null && Ticks-job.ClaimedAt < 300 && Desk(job.Side).Units[job.ClaimedBy.Id].Pending;
+                if ((s.Work == job || s.Queue.Contains(job)) && Counts(s)) return true;
+            return job.ClaimedBy != null && Counts(job.ClaimedBy) && Ticks-job.ClaimedAt < 300 &&
+                Desk(job.Side).Units[job.ClaimedBy.Id].Pending;
         }
 
         // Free builders take their queued jobs, then anything nobody has taken:
@@ -609,23 +641,45 @@ namespace Siltline
                 if (s.Queue.Count == 0) continue;
                 var next = s.Queue[0];
                 s.Queue.RemoveAt(0);
-                Send(s,next);
+                if (s.Stuck != next) Send(s,next);
             }
             foreach (var job in f.Works)
             {
-                if (Claimed(f,job)) continue;
+                // Unclaimed work goes to the nearest idle crew, or excavator for a
+                // trench; a building already in hand gets an idle excavator to level it.
+                bool level = !job.Line && job.Type != Works.Fortify && job.Plan.Rate(Role.Mole,job.Progress) > 0;
+                bool claimed = Claimed(f,job);
+                if (claimed && (!level || job.Progress > .3f || Mole(f,job))) continue;
                 Section best = null;
                 float nearest = float.MaxValue;
                 foreach (var s in teams)
                 {
                     if (s.Work != null || s.Queue.Count > 0 || !s.Standby || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
-                    bool fits = s.Role == Role.Engineer || (s.Role == Role.Mole && job.Plan.Rate(Role.Mole,job.Progress) > 0);
-                    if (!fits || desk.Units[s.Id].Pending) continue;
+                    bool fits = claimed ? s.Role == Role.Mole :
+                        s.Role == Role.Engineer || (s.Role == Role.Mole && job.Type == Works.Trench);
+                    if (!fits || desk.Units[s.Id].Pending || (s.Stuck == job && Ticks-s.StuckAt < 1200)) continue;
                     float d = (s.Position-job.Focus).sqrMagnitude*(s.Role == Role.Mole && job.Type == Works.Trench ? .25f : 1);
                     if (d < nearest) { nearest = d; best = s; }
                 }
                 if (best != null) Send(best,job);
             }
+        }
+
+        // Working, or sent to a job by an order still on the radio.
+        bool Engaged(Force f, Section s)
+        {
+            if (s.Work != null) return true;
+            if (!Desk(f.Side).Units[s.Id].Pending) return false;
+            foreach (var job in f.Works)
+                if (job.ClaimedBy == s && Ticks-job.ClaimedAt < 300) return true;
+            return false;
+        }
+
+        bool Mole(Force f, Assignment job)
+        {
+            foreach (var s in Teams(f.Side))
+                if (s.Role == Role.Mole && (s.Work == job || (job.ClaimedBy == s && Desk(f.Side).Units[s.Id].Pending))) return true;
+            return false;
         }
 
         // A crew given another order leaves its job; the job stays planned for
@@ -686,14 +740,15 @@ namespace Siltline
             }
             if (digger)
             {
-                // The excavator works its way along the zigzag.
-                if (w.Away(leader.Position) > 3.5f && w.Done <= 0) return;
+                // The excavator works its way along the zigzag from beside it,
+                // never standing in the ground it has opened.
+                if (w.Away(leader.Position) > 6 && w.Done <= 0) return;
                 leader.Duty = Duty.Working;
                 w.Done += w.Plan.Rate(Role.Mole)*Step;
                 var p = w.Along(w.Metres);
                 var ahead = w.Along(w.Metres+.6f)-p;
                 if (ahead.sqrMagnitude > .0001f) leader.Facing = ahead.normalized;
-                leader.Position = p;
+                leader.Position = Vector2.MoveTowards(leader.Position,Beside(w,w.Metres),s.Stats.Speed*Step*1.5f);
                 leader.Velocity = leader.Facing;
                 ++w.Workers;
             }
@@ -740,6 +795,7 @@ namespace Siltline
                 w.Building.Integrity = 1;
             }
             else if (w.Type != Works.Trench) Complete(w);
+            else StepOff(w);
             f.Works.Remove(w);
             string response = w.Type == Works.ForwardBase ? "FOB complete" :
                 w.Type == Works.Fortify ? (w.Building.Fortification == Structure.Fortified ? w.Building.Name+" bunkered" : w.Building.Name+" sandbagged") :

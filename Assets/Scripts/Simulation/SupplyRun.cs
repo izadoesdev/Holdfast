@@ -25,9 +25,9 @@ namespace Siltline
         int cursor, revision = -1;
         float wait = 3;
 
-        public SupplyRun(Battlefield map,Vector2 site)
+        public SupplyRun(Battlefield map,Vector2 site,Vector2 yard)
         {
-            home = map.Layout.home + new Vector2(3,-12);
+            home = yard + new Vector2(3*Mathf.Sign(site.x-yard.x+.001f),-12);
             baseCenter=site;
             map.Routes.Nearest(home,Travel.Wheel,out var entry);
             Position = Previous = entry;
