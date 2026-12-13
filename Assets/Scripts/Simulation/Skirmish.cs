@@ -82,40 +82,39 @@ namespace Siltline
         {
             var s = observer.Team;
             if (!observer.Mobile || s.Isolated) return;
-            bool air = s.Stats.Travel == Travel.Air;
-            // At a window people see further over the walls and fences around them.
-            var window = observer.Inside ? observer.Building : null;
-            float radius = (air ? 52 : s.Role == Role.Scout ? 41 : 33) + (window != null ? 8+4*window.Fortification+2.4f*window.Floor : 0);
-            var eye = window != null ? window.Window(observer.Post) : observer.Position;
-            float closest = radius*radius, closestFriend = 16*16;
-            Person other = null, casualty = null;
-            foreach (var p in people)
+            var look = new Look(observer);
+            float closest = look.Radius*look.Radius, closestFriend = 16*16, best = float.MaxValue;
+            Person other = null, casualty = null, target = null;
+            var area = Nearby(look.Eye,look.Radius);
+            for (int y=area.yMin; y<area.yMax; ++y)
+            for (int x=area.xMin; x<area.xMax; ++x)
+            for (var p=sectors[y*Columns+x]; p!=null; p=p.NextInSector)
             {
-                if (p == observer || p.Team.Safe || p.Team.Isolated) continue;
+                if (p == observer) continue;
                 bool friendly = p.Team.Side == s.Side;
                 if (friendly)
                 {
-                    if (!s.Stats.Human || s.Party >= 0 || p.Helper != null || p.Inside || window != null) continue;
+                    if (!s.Stats.Human || s.Party >= 0 || p.Helper != null || p.Inside || observer.Inside || !p.Team.Stats.Human) continue;
                     bool medic = s.Role == Role.Medic && (p.Health == Condition.Injured || p.Health == Condition.Unable);
                     bool buddy = p.Health == Condition.Unable &&
                         (s == p.Team || p.Team.Party >= 0 || observer.Temper == Disposition.Kind);
                     if (!medic && !buddy) continue;
-                }
-                else if (!p.Mobile) continue;
-                // Someone behind a window shows only a head and a muzzle.
-                var target = p.Inside ? p.Building.Window(p.Post) : p.Position;
-                var delta = target-eye;
-                float d = delta.sqrMagnitude;
-                if (d > (friendly ? closestFriend : closest)) continue;
-                if (p.Inside && d > radius*radius*.38f) continue;
-                if (!air && !friendly && d > 7*7 && Vector2.Dot(observer.Facing,delta.normalized) < -.18f)
+                    float gap = DistanceSquared(p.Position,look.Eye);
+                    if (gap < closestFriend && Map.ClearView(look.Eye,s.Stats.Eye,p.Position,p.Team.Stats.Eye))
+                    { closestFriend = gap; casualty = p; }
                     continue;
-                if (!Map.ClearView(eye,s.Stats.Eye+(window?.Floor ?? 0),target,p.Team.Stats.Eye+(p.Inside ? p.Building.Floor : 0),
-                        window,p.Inside ? p.Building : null)) continue;
-                if (friendly) { closestFriend = d; casualty = p; }
-                else { closest = d; other = p; }
+                }
+                if (!p.Mobile) continue;
+                float d = DistanceSquared(look.Eye,p.Aperture);
+                if (d > look.Radius*look.Radius) continue;
+                float score = observer.TargetScore(p,d);
+                if ((d >= closest && score >= best) || !look.Sees(Map,p)) continue;
+                if (score < best) { best = score; target = p; }
+                if (d < closest) { closest = d; other = p; }
             }
+            observer.Acquire(target,Ticks);
             if (casualty != null) observer.Assist(Map,casualty);
+            other = target ?? other;
             if (other == null) return;
             string source = observer.ReportName;
             var report = new Sighting(other.Key,Ticks,source,
@@ -213,6 +212,7 @@ namespace Siltline
             if (Ticks%100 == 1) Command();
             foreach (var s in blue) StepSection(s,outbound);
             foreach (var s in red) StepSection(s,inland);
+            if (Started) CombatStep();
             Siege();
             Dispatch(Company);
             Dispatch(Rival);

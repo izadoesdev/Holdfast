@@ -5,7 +5,8 @@ namespace Siltline
 {
     public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Kite, Kestrel }
     public enum Works { Trench, ForwardBase, Clinic, Fortify, Barracks, MotorPool, Helipad, Watchtower, Bunker, MGNest, Sandbags, Wire, TankTraps }
-    public enum Condition { Fit, Injured, Exhausted, Unable }
+    public enum Condition { Fit, Injured, Exhausted, Unable, Dead }
+    public enum Stance { Stand, Crouch, Prone }
     public enum Duty { Waiting, Moving, SeekingShelter, Resting, Assisting, Working, Returning, Recovering, Carrying, Evacuated, Holding }
     public enum Disposition { Careful, Steady, Resolute, Impulsive, Kind }
     public enum Intent { Move, Wait, Work, Airlift, Garrison }
@@ -147,6 +148,9 @@ namespace Siltline
         public readonly Condition Condition;
         public readonly Duty Duty;
         public readonly float Fatigue, Strain;
+        public float Suppression => Strain;
+        public readonly Stance Stance;
+        public readonly int Grenades;
         public readonly Disposition Temper;
         public readonly int Experience, Injuries, Building;
         public string Grade => Experience >= 60 ? "Sgt" : Experience >= 30 ? "Cpl" : Experience >= 12 ? "LCpl" : "Pvt";
@@ -166,6 +170,8 @@ namespace Siltline
             Condition = p.Health;
             Fatigue = p.Fatigue;
             Strain = p.Strain;
+            Stance = p.Stance;
+            Grenades = p.Grenades;
             Temper = p.Temper;
             Experience = p.Experience;
             Injuries = p.Injuries;
