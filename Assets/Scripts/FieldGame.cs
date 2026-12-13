@@ -146,6 +146,10 @@ namespace Siltline
             QualitySettings.vSyncCount = 1;
 #endif
             Prefs = new Preferences();
+            // The incremental collector works in 3 ms slices whenever allocation
+            // calls for one, landing inside whatever tick allocated: over the 2 ms
+            // tick budget on its own. Short slices, as the editor checks assume.
+            UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds=200_000;
             // Plain lines in Player.log: the slow-frame notes below are read by people.
             Application.SetStackTraceLogType(LogType.Log,StackTraceLogType.None);
             Debug.Log($"Siltline started: vsync={QualitySettings.vSyncCount}, cap={Application.targetFrameRate}");
