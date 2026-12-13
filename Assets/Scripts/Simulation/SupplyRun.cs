@@ -24,7 +24,8 @@ namespace Siltline
         public float Speed => Vector2.Distance(Position,Previous)/Skirmish.Step;
         public bool Linked => deliveredSinceLoss && State != Freight.Blocked;
         public bool Loaded => outbound && State != Freight.Loading && !Wrecked;
-        public bool Moving => State == Freight.Outbound || State == Freight.Homebound;
+        // Retarget can set Homebound before this truck gets its planning slot.
+        public bool Moving => (State == Freight.Outbound || State == Freight.Homebound) && cursor < route.Count;
         internal readonly RoadUser Driver;
         internal Vector2 RoadTarget => Moving && cursor < route.Count ? route[cursor] : Position;
         // For the progress watchdog: where this leg ends and how far is left.
@@ -178,7 +179,7 @@ namespace Siltline
 
         bool Plan(Routes roads)
         {
-            if (!outbound) return roads.Plan(Position,home,Travel.Wheel,route);
+            if (!outbound) return roads.YardRoute(Position,home,route);
             // Start with the nearest bay. If a wall forces a big detour, sample
             // its neighbours while there is search budget, keeping a valid
             // route even when no optional search completes.
@@ -202,7 +203,7 @@ namespace Siltline
                 bool optional=best<float.PositiveInfinity;
                 if (optional && (!roads.Spare || alternatives--==0)) break;
                 var path=optional ? bypass : route;
-                if (!roads.Plan(Position,bay,Travel.Wheel,path)) continue;
+                if (!roads.YardRoute(Position,bay,path)) continue;
                 float length=0;
                 var from=Position;
                 foreach (var point in path)
