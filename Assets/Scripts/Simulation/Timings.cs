@@ -1,11 +1,16 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace Siltline
 {
-    // Wall-clock cost of each simulation and view system per tick or frame, kept
-    // as the worst sample and a fixed histogram for the 99th percentile, so
+    // Main-thread CPU cost of each simulation and view system per tick or frame,
+    // kept as the worst sample and a fixed histogram for the 99th percentile, so
     // measuring allocates nothing. Off unless a check turns it on or the game is
     // launched with -siltline-timings (then the game logs it every 30 seconds).
+    // CPU time, like the editor's LoadChecks: another process taking the core
+    // (a dozen Unity runs on this Mac) doesn't count against our budgets. A tick
+    // whose wall time runs well past its CPU time waited on something else; it
+    // is counted apart as a stall (freeze candidate), never as over budget.
     public static class Timings
     {
         public enum Part
@@ -33,25 +38,69 @@ namespace Siltline
         static readonly int[] samples = new int[Parts], worstAt = new int[Parts];
         static readonly double[] total = new double[Parts];
         static readonly int[] histogram = new int[Parts*Buckets];
-        static readonly double toMs = 1000.0/Stopwatch.Frequency;
+        const double toMs = 1e-6;
         // The tick or frame being measured, to say when the worst sample happened.
         public static int Clock;
 
-        public static long Now => On ? Stopwatch.GetTimestamp() : 0;
+        const int ThreadCpu = 16; // CLOCK_THREAD_CPUTIME_ID
+        // Looked up at run time in both runtimes. IL2CPP's "__Internal" would
+        // redeclare the function against <time.h> and fail to compile.
+#if ENABLE_IL2CPP
+        [DllImport("/usr/lib/libSystem.B.dylib")]
+#else
+        [DllImport("libc")]
+#endif
+        static extern ulong clock_gettime_nsec_np(int clock);
+        static readonly bool threadClock = Probe();
+        static bool Probe()
+        {
+            try { return clock_gettime_nsec_np(ThreadCpu) > 0; }
+            catch (System.Exception) { return false; }
+        }
+
+        // Wall clock in nanoseconds.
+        public static long Wall => (long)(Stopwatch.GetTimestamp()*(1e9/Stopwatch.Frequency));
+        // This thread's CPU time in nanoseconds; the wall clock where the call is missing.
+        public static long Cpu => threadClock ? (long)clock_gettime_nsec_np(ThreadCpu) : Wall;
+        public static bool MeasuresCpu => threadClock;
+
+        public static long Now => On ? Cpu : 0;
+
+        // Starts a tick: returns the CPU stamp for Lap and remembers the wall
+        // clock, so Close can tell work from waiting.
+        public static long Start()
+        {
+            if (!On) return 0;
+            tickWall = Wall;
+            return Cpu;
+        }
+
+        // Ticks whose wall time exceeded their CPU time by more than this.
+        public const double StallMs = 5;
+        static long tickWall;
+        static int stalls, worstStallAt;
+        static double worstStallWall, worstStallCpu;
+        public static int Stalls => stalls;
+        // "N ticks waited ..." or null when none did.
+        public static string StallReport() => stalls == 0 ? null :
+            $"{stalls} ticks waited over {StallMs:F0} ms beyond their CPU time; worst {worstStallWall:F1} ms wall for " +
+            $"{worstStallCpu:F2} ms CPU at tick {worstStallAt}";
 
         // Adds the time since `since` to a part and returns now, so stages chain.
         public static long Lap(Part part,long since)
         {
             if (!On) return 0;
-            long now = Stopwatch.GetTimestamp();
-            pending[(int)part] += now-since;
+            long now = Cpu;
+            // A lap is never negative: a stamp taken while timings were off is 0,
+            // and a bucket index must never go below zero.
+            if (now > since) pending[(int)part] += now-since;
             return now;
         }
 
         // Adds a cost measured elsewhere, in milliseconds.
         public static void Add(Part part,double ms)
         {
-            if (On) pending[(int)part] += (long)(ms/toMs);
+            if (On && ms > 0) pending[(int)part] += (long)(ms/toMs);
         }
 
         // Ends the current tick (Tick..Routes) or frame (Frame..Counters): every
@@ -61,13 +110,23 @@ namespace Siltline
             if (!On) return;
             for (int p = (int)first; p <= (int)last; ++p)
             {
-                long spent = pending[p];
+                long spent = System.Math.Max(0,pending[p]);
                 pending[p] = 0;
                 latest[p] = spent;
                 ++samples[p];
                 total[p] += spent*toMs;
                 if (spent > worst[p]) { worst[p] = spent; worstAt[p] = Clock; }
                 ++histogram[p*Buckets+Bucket(spent*toMs)];
+            }
+            if (first == Part.Tick && tickWall != 0)
+            {
+                double wall = (Wall-tickWall)*toMs, cpu = latest[(int)Part.Tick]*toMs;
+                tickWall = 0;
+                if (wall-cpu > StallMs)
+                {
+                    ++stalls;
+                    if (wall > worstStallWall) { worstStallWall = wall; worstStallCpu = cpu; worstStallAt = Clock; }
+                }
             }
         }
 
@@ -89,6 +148,8 @@ namespace Siltline
             System.Array.Clear(samples,0,Parts);
             System.Array.Clear(total,0,Parts);
             System.Array.Clear(histogram,0,histogram.Length);
+            stalls = 0;
+            worstStallWall = worstStallCpu = 0;
         }
 
         // The part's cost in the tick or frame closed last.

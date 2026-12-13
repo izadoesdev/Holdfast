@@ -86,6 +86,8 @@ namespace Siltline
         // The field takes camera and order input this frame: the window has
         // focus and no menu or end-of-battle screen is up.
         public bool Live { get; private set; }
+        // Another app has focus: the battle is paused and the window draws slowly.
+        public bool Away { get; private set; }
         // Player checks stand in for the window's focus; null reads the window.
         internal static bool? FocusOverride;
         VideoSettings video;
@@ -366,7 +368,12 @@ namespace Siltline
         // Focus and pause messages only mark a transition. Whether the window has
         // focus is read fresh every frame in Update, so a message that never
         // arrives can't leave the controls switched off while the game is in front.
-        void OnApplicationFocus(bool focused) => focusTransition = true;
+        void OnApplicationFocus(bool focused)
+        {
+            focusTransition = true;
+            // Back to full-rate drawing as early in the frame as Unity tells us.
+            if (focused) UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = 1;
+        }
         void OnApplicationPause(bool paused) => focusTransition = true;
 
         // The window changed hands. A release that happened in another app
@@ -386,11 +393,14 @@ namespace Siltline
         // and the gameplay time caps. Background time never enters percentiles.
         int collections, gapCount, steeringFrames, slowSteering, slowRun, longestRun;
         double previousUpdate, lastNote, focusedMs, gapMs;
+        long previousCpu;
         bool inGap;
         double gpuSum, gpuWorst;
         int gpuSamples;
         readonly List<float> frameTimes = new List<float>(4096);
-        readonly FrameTiming[] timing = new FrameTiming[1];
+        // The last five seconds of input and camera, dumped to the log on F8, on
+        // unprompted camera motion and on stalls (see FlightRecorder).
+        public readonly FlightRecorder Recorder = new FlightRecorder();
 
         void NoteFrame(bool gap)
         {
@@ -412,6 +422,9 @@ namespace Siltline
                     sampleSimulation=0;
                 }
             }
+            long cpuNow = Timings.Cpu;
+            float cpu = previousCpu != 0 ? (cpuNow-previousCpu)*1e-6f : 0;
+            previousCpu = cpuNow;
             if (Timings.On)
             {
                 if (!gap) Timings.Add(Timings.Part.Frame,wall);
@@ -435,23 +448,20 @@ namespace Siltline
                 }
                 else slowRun = 0;
                 double gpu = -1;
-                if ((Time.frameCount%15 == 0 || wall > 30) && FrameTimingManager.IsFeatureEnabled())
+                // The recorder captures frame timings once a frame.
+                if ((Time.frameCount%15 == 0 || wall > 30) && Recorder.Gpu >= 0)
                 {
-                    FrameTimingManager.CaptureFrameTimings();
-                    if (FrameTimingManager.GetLatestTimings(1,timing) > 0)
-                    {
-                        gpu = timing[0].gpuFrameTime;
-                        gpuSum += gpu;
-                        ++gpuSamples;
-                        gpuWorst = System.Math.Max(gpuWorst,gpu);
-                    }
+                    gpu = Recorder.Gpu;
+                    gpuSum += gpu;
+                    ++gpuSamples;
+                    gpuWorst = System.Math.Max(gpuWorst,gpu);
                 }
                 if (wall > 30 && now-lastNote >= 2)
                 {
                     lastNote = now;
                     int people = 0;
                     foreach (var g in Game.Groups) people += g.People.Length;
-                    Debug.Log($"Slow frame {Time.frameCount}: {wall:F0} ms at {Game.Seconds:F0} s" +
+                    Debug.Log($"Slow frame {Time.frameCount}: {wall:F0} ms ({cpu:F0} ms main-thread CPU) at {Game.Seconds:F0} s" +
                         (steering ? " (steering)" : "") +
                         $"; last frame sim {SimulationMs:F1} ms ({StepsThisFrame} ticks), field {FieldMs:F1}, marks {MarksMs:F1}, " +
                         $"hud {hud.BuildMs:F1}, gpu {gpu:F1}, collections {gc-collections}; span {Rig.Span:F0} m" +
@@ -507,6 +517,15 @@ namespace Siltline
                 Debug.Log($"Siltline focus: {(focused ? "back" : "lost")} at {Time.realtimeSinceStartup:F1} s");
             }
             if (focusTransition) ResetSessionInput();
+            // Behind another app the window keeps drawing (runInBackground), so
+            // it never looks hung, at about 12 frames a second; the battle stays
+            // paused under a "Paused" card. Only rendering is throttled: vsync
+            // and the frame cap stay as MacFramePacing set them, since switching
+            // those costs a hitch. The first focused frame draws at full rate.
+            Away = !focused;
+            int interval = focused ? 1 : BackgroundInterval();
+            if (UnityEngine.Rendering.OnDemandRendering.renderFrameInterval != interval)
+                UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = interval;
             bool acceptInput = !arriving && focused && !focusTransition;
             var keyboard=Keyboard.current;
             // Command, Control or Option with Tab hands the window to a switcher:
@@ -526,6 +545,7 @@ namespace Siltline
             steering = false;
             // Discard the window switch interval; bound catch-up even at 4x.
             float dt = arriving || focusTransition ? 0 : Mathf.Min(Time.deltaTime, .05f);
+            bool resumed = focusTransition;
             focusTransition = false;
             if (toastTime > 0 && (toastTime -= dt) <= 0) Message = null;
             Pulse = Mathf.Max(0, Pulse - dt);
@@ -575,6 +595,9 @@ namespace Siltline
             // A keyboard transition invalidates the hit from the previous panel.
             if (controls && mouse!=null && Menu==before && Modal==wasModal)
                 MouseOrders(mouse, hit, fieldLabel);
+            // Recorded before the loading screen returns early, so a long frame
+            // while the field is being prepared is caught too.
+            Recorder.Record(Rig, focused, Live, Following, Modal, resumed, arriving);
             if (loading!=null) return;
 
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
@@ -588,7 +611,7 @@ namespace Siltline
             float elapsed = stopped ? 0 : dt * (Fast ? Prefs.Fast.Value : 1);
             Phase += elapsed;
             remainder += elapsed;
-            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            long started = Timings.Cpu;
             StepsThisFrame = 0;
             while (remainder >= Skirmish.Step && Game.Winner == 0)
             {
@@ -656,10 +679,19 @@ namespace Siltline
             hud.SetVerticesDirty();
         }
 
+        // Updates per drawn frame for about 12 drawn frames a second at the loop's rate.
+        static int BackgroundInterval()
+        {
+            double rate = QualitySettings.vSyncCount > 0 ? Screen.currentResolution.refreshRateRatio.value/QualitySettings.vSyncCount :
+                Application.targetFrameRate > 0 ? Application.targetFrameRate : 120;
+            return Mathf.Max(1,Mathf.RoundToInt((float)(rate/12)));
+        }
+
         internal static double Elapsed(ref long since)
         {
-            long now = System.Diagnostics.Stopwatch.GetTimestamp();
-            double ms = (now-since)*1000.0/System.Diagnostics.Stopwatch.Frequency;
+            // Main-thread CPU time: waits for the GPU or another process don't count.
+            long now = Timings.Cpu;
+            double ms = (now-since)*1e-6;
             since = now;
             return ms;
         }

@@ -14,7 +14,15 @@ namespace Siltline
         public Vector2 Pointer;  // screen position of the cursor
         public bool Grab;        // the ground under the cursor is held (middle or Option drag)
         public bool Fast;
+        // The wheel is a trackpad or Magic Mouse momentum tail winding down after
+        // the fingers lifted (see FieldCamera.Classify): it zooms about the point
+        // its gesture began on and never counts as the player steering.
+        public bool Tail;
+        // Where the wheel zooms about; the pointer when not given.
+        public Vector2? WheelAt;
     }
+
+    public enum WheelKind : byte { None, Deliberate, Tail, Swallowed }
 
     // The camera only moves when the player moves it or a command asks it to.
     // Commands glide; any player input takes over at once. The pivot eases to
@@ -38,6 +46,16 @@ namespace Siltline
         // unit labels into counters over this band instead of switching at once.
         public float Wideness => Mathf.SmoothStep(0,1,Mathf.InverseLerp(46,62,Span));
         public bool Grabbing { get; private set; }
+        public bool Gliding => gliding;
+        public bool Turning => turning;
+        public bool Anchored => zoomAt.HasValue;
+        public float Pivot => pivot;
+        // This frame's wheel: what the device sent, what zoomed, and how it was read.
+        public float RawWheel { get; private set; }
+        public float AppliedWheel { get; private set; }
+        public WheelKind Wheel { get; private set; }
+        // Seconds the view has moved with no deliberate input and no recent command.
+        public float Drift => drift;
         // True on a frame in which the player panned, dragged or rotated the view.
         public bool Steered { get; private set; }
         public Vector2 Right => new Vector2(Mathf.Cos(Bearing*Mathf.Deg2Rad),-Mathf.Sin(Bearing*Mathf.Deg2Rad));
@@ -357,11 +375,37 @@ namespace Siltline
                 input.Fast = (Held(key,Key.LeftShift) | Held(key,Key.RightShift)) != 0;
             }
             else heldAtHalt.Clear();
+            RawWheel = AppliedWheel = 0;
+            Wheel = WheelKind.None;
             if (mouse != null)
             {
+                // The player's scroll direction setting applies before anything reads the wheel.
                 float wheel = mouse.scroll.ReadValue().y * (ReverseWheel ? -1 : 1);
-                if (wheel != 0 && overPanel) quietUntil = Time.unscaledTime+.25f;
-                else if (wheel != 0 && (Time.unscaledTime >= quietUntil || Mathf.Abs(wheel) >= 1)) input.Wheel = wheel;
+                RawWheel = wheel;
+                // A new gesture: after a pause, a reversal, a wheel notch, or fingers
+                // back on the pad while a tail still runs.
+                bool wasTail = falling >= TailAfter;
+                if (previousWheel == 0 || Mathf.Abs(previousWheel) >= 1 || (wheel != 0 && Mathf.Sign(wheel) != Mathf.Sign(previousWheel)))
+                    gestureAnchored = false;
+                // Every sample is classified, swallowed ones too, so a tail that
+                // outlasts a window switch or a panel is known as one when it lands.
+                var kind = Classify(ref wheel,dt);
+                if (wasTail && kind == WheelKind.Deliberate) gestureAnchored = false;
+                if (wheel != 0 && overPanel) { quietUntil = Time.unscaledTime+.25f; kind = WheelKind.Swallowed; }
+                else if (wheel != 0 && (Time.unscaledTime >= quietUntil || Mathf.Abs(wheel) >= 1))
+                {
+                    input.Wheel = wheel;
+                    input.Tail = kind == WheelKind.Tail;
+                    // One smooth scroll gesture, momentum included, zooms about the
+                    // point where it first zoomed: a cursor moved mid-gesture (a Magic
+                    // Mouse slid while its momentum runs) never turns the zoom into a
+                    // pan. Each mouse wheel notch zooms about the cursor where it is.
+                    if (!gestureAnchored || Mathf.Abs(wheel) >= 1) gestureAt = input.Pointer;
+                    gestureAnchored = true;
+                    input.WheelAt = gestureAt;
+                }
+                else if (wheel != 0) kind = WheelKind.Swallowed;
+                Wheel = kind;
                 if (!Grabbing)
                     optionDrag = !mouse.middleButton.wasPressedThisFrame && key != null && key.altKey.isPressed;
                 var button = optionDrag ? mouse.leftButton : mouse.middleButton;
@@ -371,6 +415,45 @@ namespace Siltline
                 if (input.Pan!=Vector2.zero || input.Spin!=0) input.Grab=false;
             }
             Steer(dt,input);
+            AppliedWheel = input.Wheel;
+        }
+
+        // macOS keeps sending scroll for up to a second or two after the fingers
+        // leave a trackpad or Magic Mouse, and Unity's input carries no gesture
+        // phase. That momentum decays smoothly; fingers never do. Six falling
+        // samples in a row in one direction mark a tail. The tail finishes the
+        // zoom it belongs to, fading out over 0.15 s, and never
+        // starts or extends one: a rise, a reversal, a mouse notch or a pause in
+        // the stream makes the next scroll deliberate again. Slow deliberate
+        // scrolling (steady or uneven small steps) never reads as a tail.
+        const int TailAfter = 6;
+        const float TailFade = .15f, GestureGap = .12f;
+        float previousWheel, wheelIdle, tailFor;
+        int falling;
+        Vector2 gestureAt;
+        bool gestureAnchored;
+
+        public WheelKind Classify(ref float wheel, float dt)
+        {
+            float size = Mathf.Abs(wheel);
+            if (size < .005f)
+            {
+                wheel = 0;
+                // The fade runs on the clock: tail events may come every other frame.
+                if (falling >= TailAfter) tailFor += dt;
+                if ((wheelIdle += dt) > GestureGap) { falling = 0; previousWheel = 0; }
+                return WheelKind.None;
+            }
+            wheelIdle = 0;
+            float before = Mathf.Abs(previousWheel);
+            bool sameWay = previousWheel != 0 && Mathf.Sign(wheel) == Mathf.Sign(previousWheel);
+            if (size >= 1 || !sameWay || size > before*1.02f) falling = 0;
+            else if (size < before*.995f && falling < TailAfter) ++falling;
+            previousWheel = wheel;
+            if (falling < TailAfter) { tailFor = 0; return WheelKind.Deliberate; }
+            tailFor += dt;
+            wheel *= Mathf.Clamp01(1-tailFor/TailFade);
+            return WheelKind.Tail;
         }
 
         public void Steer(float dt, CameraInput input)
@@ -400,7 +483,8 @@ namespace Siltline
             if (SpinLocked || input.Grab) input.Spin = 0;
             if (input.Grab) input.Pan = Vector2.zero;
             bool zoom = input.Wheel != 0 || input.KeyZoom != 0;
-            sawInput |= zoom || input.Grab || input.Pan != Vector2.zero || input.Spin != 0;
+            // A momentum tail is the end of a gesture already made, not new input.
+            sawInput |= (input.Wheel != 0 && !input.Tail) || input.KeyZoom != 0 || input.Grab || input.Pan != Vector2.zero || input.Spin != 0;
             Steered = input.Pan != Vector2.zero || input.Spin != 0 || input.Grab;
             if ((Steered || (zoom && !ZoomOnFocus)) && (gliding || turning))
                 StopMotion();
@@ -413,10 +497,11 @@ namespace Siltline
             if (Steered || ZoomOnFocus || input.KeyZoom != 0) zoomAt = null;
             if (input.Grab && !Grabbing)
                 held = PointerPoint(input.Pointer);
-            if (input.Wheel != 0 && !Steered && !ZoomOnFocus && zoomAt != input.Pointer)
+            var wheelAt = input.WheelAt ?? input.Pointer;
+            if (input.Wheel != 0 && !Steered && !ZoomOnFocus && zoomAt != wheelAt)
             {
-                zoomAt = input.Pointer;
-                held = PointerPoint(input.Pointer);
+                zoomAt = wheelAt;
+                held = PointerPoint(wheelAt);
             }
 
             if (turning)

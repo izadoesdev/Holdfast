@@ -38,6 +38,8 @@ namespace Siltline
                 yield break;
             }
             var warmup=states.WarmUp();
+            // Hand the jobs to the worker threads now, not at the next sync point.
+            Unity.Jobs.JobHandle.ScheduleBatchedJobs();
             while (!warmup.IsCompleted) yield return "Preparing shaders";
             warmup.Complete();
             Debug.Log($"Siltline warmup: {states.completedWarmupCount}/{states.totalGraphicsStateCount} pipeline states " +

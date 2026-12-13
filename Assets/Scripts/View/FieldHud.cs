@@ -327,7 +327,7 @@ namespace Siltline
 
         protected override void UpdateGeometry()
         {
-            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            long started = Timings.Cpu;
             vertexCount=0;
             Populate();
             if (!sheetMesh)
@@ -386,6 +386,20 @@ namespace Siltline
                 Hitbox(new Rect(0,0,w,h),Action.Block);
                 return;
             }
+            if (play.Away && !play.Modal)
+            {
+                // The battle waits while another app has focus: say so, so a
+                // paused field never reads as a hang. A menu already says it.
+                Inset = 0;
+                Paint(new Rect(0,0,w,h),new Color32(5,10,15,150));
+                var card=new Rect(w/2-211,h/2-70,422,140);
+                PanelPlate(card,ink);
+                Block(card.x,card.y,card.width,3,amber);
+                Text("Paused",w/2,h/2-22,30,paper,Type.Heavy,Align.Center);
+                Text("Click the window to return",w/2,h/2+22,19,quiet,align:Align.Center);
+                Performance();
+                return;
+            }
             if (play.Modal) { Modal(); Performance(); return; }
             long counted = Timings.Now;
             TrackUnits();
@@ -420,7 +434,8 @@ namespace Siltline
             else if (play.Mode != Tool.Select) Placement();
             else if (play.Message != null) Toast(play.Message);
             else if (play.Paused) Toast("Paused   /   Space to resume");
-            else if (play.Following) Toast(play.FollowLabel);
+            // Riding along moves the view by itself, so it is always named.
+            if (play.Following) Tag(play.FollowLabel,new Vector2(Mathf.Max(472,(w-Side)*.5f),80),amber,15);
             Performance();
         }
 

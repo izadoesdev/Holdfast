@@ -585,7 +585,7 @@ namespace Siltline
             ++Ticks;
             Timings.Clock = Ticks;
             Map.Routes.NewTick();
-            long start = Timings.Now, t = start;
+            long start = Timings.Start(), t = start;
             PrepareMotion();
             t = Timings.Lap(Timings.Part.Motion,t);
             outbound.Advance(Ticks);
