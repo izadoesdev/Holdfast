@@ -1001,12 +1001,21 @@ namespace Siltline
             // back and forth or reissuing the same order must not restart the clock.
             float direct=(destination-Position).magnitude;
             float remaining=Remaining();
-            if (confined==0 || (destination-progressGoal).sqrMagnitude>1)
+            if (confined==0 || (destination-progressGoal).sqrMagnitude>225)
             {
                 progressGoal=destination;
                 closestGoal=direct;
                 shortestRoute=remaining;
                 confined=0;
+            }
+            // A goal nudged a few metres (a commander refining a flank or a
+            // staging point) is the same errand: measure progress from the new
+            // point but keep the clock, or a stuck vehicle never reports.
+            else if ((destination-progressGoal).sqrMagnitude>1)
+            {
+                progressGoal=destination;
+                closestGoal=direct;
+                shortestRoute=remaining;
             }
             else if (direct<closestGoal-1 || remaining<shortestRoute-1)
             {

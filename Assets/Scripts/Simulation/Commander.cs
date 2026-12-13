@@ -1114,10 +1114,12 @@ namespace Siltline
                 for (float reach=FireReach;reach>=FireReach-14;reach-=14)
                 {
                     if (!Ground(target+Turn(back,angle)*reach,start,out var at)) continue;
+                    float score=(map.AtEdge(at) ? 12 : 0)-Danger(at)*25-Recent(reports,at,now)*20-Mathf.Abs(angle)*.08f;
+                    // The sight line only filters: skip it for a post that can't win.
+                    if (score<=best) continue;
                     // Planning on the starting terrain: a sample every two metres.
                     if (!map.ClearView(at,1.5f,target+(at-target).normalized*7,1.2f,Planning)) continue;
-                    float score=(map.AtEdge(at) ? 12 : 0)-Danger(at)*25-Recent(reports,at,now)*20-Mathf.Abs(angle)*.08f;
-                    if (score>best) { best=score; firePost=at; }
+                    best=score; firePost=at;
                 }
             if (best==float.MinValue) return false;
             best=float.MinValue;
@@ -1133,6 +1135,11 @@ namespace Siltline
                 if (!Ground(target+Turn(line,hand*angle*.7f)*WideReach,start,out var wide) ||
                     !Ground(target+dir*CloseReach,start,out var close) ||
                     Battlefield.DistanceToLine(target,firePost,wide)<clear) continue;
+                float rest=-(Danger(wide)+Danger(close))*25-
+                    (Recent(reports,wide,now)+Recent(reports,close,now))*15-Mathf.Abs(angle-90)*.12f;
+                // Four samples score at most 3 hidden each: skip the sight lines
+                // for a way round that can't beat the best even fully hidden.
+                if (120+rest<=best) continue;
                 float hidden=0;
                 for (int k=1;k<=4;++k)
                 {
@@ -1140,8 +1147,7 @@ namespace Siltline
                     if (!map.ClearView(target+dir*6,1.6f,q,1.4f,Planning)) hidden+=2;
                     if (map.Sheltered(q)) hidden+=1;
                 }
-                float score=hidden*10-(Danger(wide)+Danger(close))*25-
-                    (Recent(reports,wide,now)+Recent(reports,close,now))*15-Mathf.Abs(angle-90)*.12f;
+                float score=hidden*10+rest;
                 if (score>best) { best=score; flankWay=wide; flankPost=close; }
             }
             if (best==float.MinValue) return false;
