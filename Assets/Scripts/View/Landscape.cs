@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 
 namespace Siltline
 {
-    // Terrain vertices and vegetation are rebuilt only for patches touched by a new cut.
+    // Terrain vertices and vegetation are rebuilt only where a new cut changed the ground.
     public sealed class Landscape
     {
         // The afternoon sun and sky light for the whole field.
@@ -40,13 +40,21 @@ namespace Siltline
         readonly Battlefield field;
         readonly Transform parent;
         readonly Material turf, paint;
-        readonly Dictionary<Vector2Int, Mesh> tiles = new Dictionary<Vector2Int, Mesh>();
-        readonly HashSet<Vector2Int> dirty = new HashSet<Vector2Int>();
+        readonly Dictionary<Vector2Int, Tile> tiles = new Dictionary<Vector2Int, Tile>();
+        // Patches with ground to recompute this frame, and natural patches next
+        // to digging, to be given half-metre vertices before a cut reaches them.
+        readonly List<Tile> changed = new List<Tile>();
+        readonly List<Tile> ahead = new List<Tile>();
         readonly Dictionary<Vector2Int, List<Batch>> plants = new Dictionary<Vector2Int, List<Batch>>();
         readonly Dictionary<string, Kind> kinds = new Dictionary<string, Kind>();
         readonly Plane[] planes = new Plane[6];
         readonly Grid natural = new Grid(Size);
-        readonly Grid disturbed = new Grid(Edges);
+        static readonly int[] fineTriangles = new Grid(Edges).Triangles;
+        // Heights of a patch's half-metre lattice and one point beyond each edge, for normals.
+        readonly float[] heights = new float[(Edges+3)*(Edges+3)];
+        readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
+        // What one frame may spend giving natural patches near digging their fine vertices.
+        const double AheadMs = .5;
         readonly Trenchworks trenches;
         readonly Mesh cables;
         readonly Material cablePaint;
@@ -54,7 +62,21 @@ namespace Siltline
         readonly Mesh channel;
         int renderedCuts;
         int plantMask=-1;
-        readonly System.Predicate<Matrix4x4> onCut;
+
+        // One 32 m patch of ground. A natural patch keeps the one-metre mesh it
+        // was built with. The first cut near it gives it half-metre vertices,
+        // which it keeps, so later cuts recompute only the ground they changed.
+        sealed class Tile
+        {
+            public Vector2Int Key;
+            public Mesh Mesh;
+            public Vector3[] Vertices, Normals;
+            public Color32[] Colors;
+            // Lattice points (inclusive) to recompute, when Pending.
+            public int X0, Z0, X1, Z1;
+            public bool Pending, Ahead;
+            public bool Fine => Vertices != null;
+        }
 
         sealed class Batch
         {
@@ -109,7 +131,6 @@ namespace Siltline
         public Landscape(Battlefield map, Transform root, Material company)
         {
             field = map;
-            onCut=m => field.CutWeight(new Vector2(m.m03,m.m23))>0;
             parent = root;
             paint = company;
             turf = new Material(Resources.Load<Material>("Field/Meadow"));
@@ -124,8 +145,10 @@ namespace Siltline
             {
                 var key = new Vector2Int(x,z);
                 var mesh = new Mesh { name = $"Land {x}/{z}" };
-                tiles.Add(key, mesh);
-                Fill(key, mesh, true);
+                var patch = new Tile { Key = key, Mesh = mesh };
+                tiles.Add(key, patch);
+                if (field.Cuts.Count > 0 && Battlefield.Inside((Vector2)key*Size)) Refine(patch);
+                else Fill(key, mesh);
                 var tile = MeshObject(mesh, turf, $"Land {x}/{z}", parent);
                 tile.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
             }
@@ -252,12 +275,12 @@ namespace Siltline
             return obj.transform;
         }
 
-        void Fill(Vector2Int key, Mesh mesh, bool initial)
+        // The one-metre mesh of untouched ground, or the border's silhouette.
+        void Fill(Vector2Int key, Mesh mesh)
         {
             Vector2 start = (Vector2)key*Size;
             if (!Battlefield.Inside(start))
             {
-                if (!initial) return;
                 // The non-playable border needs a silhouette only. Keep dense
                 // shared edges and taper the rest of each tile towards its centre.
                 int n = 4*Edges;
@@ -281,24 +304,172 @@ namespace Siltline
                 mesh.RecalculateNormals();
                 return;
             }
-            var grid=initial && field.Cuts.Count==0 ? natural : disturbed;
-            float step=(float)Size/grid.Edges;
+            var grid=natural;
             for (int z = 0; z <= grid.Edges; ++z)
             for (int x = 0; x <= grid.Edges; ++x)
             {
                 int i = z*(grid.Edges+1)+x;
-                var p = start + new Vector2(x*step,z*step);
-                float mask = grid==natural ? 0 : field.CutWeight(p);
-                grid.Vertices[i] = p.World(field.Bed(p) + Battlefield.Deformation(mask));
-                grid.Colors[i] = new Color(Mathf.Clamp01(mask*.88f), 0, 0);
+                var p = start + new Vector2(x,z);
+                grid.Vertices[i] = p.World(field.Bed(p));
+                grid.Colors[i] = new Color32(0,0,0,255);
             }
-            bool rebuild=mesh.vertexCount!=grid.Vertices.Length;
-            if (rebuild) mesh.Clear();
             mesh.vertices = grid.Vertices;
             mesh.colors32 = grid.Colors;
-            if (rebuild) mesh.triangles = grid.Triangles;
+            mesh.triangles = grid.Triangles;
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
+        }
+
+        // Half-metre vertices for a patch, from the ground as it stands now.
+        // The cut's shape is exact, and untouched ground lies where the
+        // one-metre mesh had it, so the change shows nowhere.
+        void Refine(Tile patch)
+        {
+            int side = Edges+1;
+            patch.Vertices = new Vector3[side*side];
+            patch.Normals = new Vector3[side*side];
+            patch.Colors = new Color32[side*side];
+            Recompute(patch,0,0,Edges,Edges);
+            patch.Mesh.Clear();
+            Upload(patch);
+            patch.Mesh.triangles = fineTriangles;
+            patch.Mesh.RecalculateBounds();
+        }
+
+        // Heights, colours and normals for lattice points x0..x1, z0..z1 of a
+        // fine patch. Normals come from the heights on either side, across
+        // patch edges too, so neighbouring patches shade alike at the seam.
+        void Recompute(Tile patch, int x0, int z0, int x1, int z1)
+        {
+            Vector2 start = (Vector2)patch.Key*Size;
+            const float step = .5f;
+            int span = x1-x0+3;
+            for (int z = z0-1; z <= z1+1; ++z)
+            for (int x = x0-1; x <= x1+1; ++x)
+            {
+                var p = start+new Vector2(x*step,z*step);
+                float mask = field.CutWeight(p);
+                float h = field.Bed(p)+Battlefield.Deformation(mask);
+                heights[(z-z0+1)*span+(x-x0+1)] = h;
+                if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+                int i = z*(Edges+1)+x;
+                patch.Vertices[i] = p.World(h);
+                patch.Colors[i] = new Color(Mathf.Clamp01(mask*.88f), 0, 0);
+            }
+            for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x)
+            {
+                int c = (z-z0+1)*span+(x-x0+1);
+                patch.Normals[z*(Edges+1)+x] = new Vector3(heights[c-1]-heights[c+1],2*step,heights[c-span]-heights[c+span]).normalized;
+            }
+        }
+
+        void Upload(Tile patch)
+        {
+            patch.Mesh.vertices = patch.Vertices;
+            patch.Mesh.normals = patch.Normals;
+            patch.Mesh.colors32 = patch.Colors;
+        }
+
+        // A cut changes the ground up to 2.2 m from its line (the brush), the
+        // lattice interpolates another half metre, and normals one more point.
+        const float Reach = 3.25f;
+
+        void Mark(Vector2 a, Vector2 b)
+        {
+            var low = Vector2.Min(a,b)-Vector2.one*Reach;
+            var high = Vector2.Max(a,b)+Vector2.one*Reach;
+            var first = Chunk(low);
+            var last = Chunk(high);
+            for (int z = first.y; z <= last.y; ++z)
+            for (int x = first.x; x <= last.x; ++x)
+            {
+                if (!tiles.TryGetValue(new Vector2Int(x,z),out var patch) || !Battlefield.Inside((Vector2)patch.Key*Size)) continue;
+                Vector2 start = (Vector2)patch.Key*Size;
+                int x0 = Mathf.Clamp(Mathf.FloorToInt((low.x-start.x)*2),0,Edges), x1 = Mathf.Clamp(Mathf.CeilToInt((high.x-start.x)*2),0,Edges);
+                int z0 = Mathf.Clamp(Mathf.FloorToInt((low.y-start.y)*2),0,Edges), z1 = Mathf.Clamp(Mathf.CeilToInt((high.y-start.y)*2),0,Edges);
+                if (!patch.Pending)
+                {
+                    patch.Pending = true;
+                    patch.X0 = x0; patch.Z0 = z0; patch.X1 = x1; patch.Z1 = z1;
+                    changed.Add(patch);
+                }
+                else
+                {
+                    patch.X0 = Mathf.Min(patch.X0,x0); patch.Z0 = Mathf.Min(patch.Z0,z0);
+                    patch.X1 = Mathf.Max(patch.X1,x1); patch.Z1 = Mathf.Max(patch.Z1,z1);
+                }
+            }
+        }
+
+        // Every changed patch takes this frame's cuts in the same frame, so no
+        // seam opens between them: a fine patch recomputes the changed ground
+        // only, and a natural one (a cut where nobody dug nearby) is refined
+        // whole. Natural patches round any digging are refined ahead of the
+        // trench, nearest the camera first, a little each frame.
+        void Rebuild(Camera camera)
+        {
+            foreach (var patch in changed)
+            {
+                patch.Pending = false;
+                if (!patch.Fine) Refine(patch);
+                else
+                {
+                    Recompute(patch,patch.X0,patch.Z0,patch.X1,patch.Z1);
+                    Upload(patch);
+                    patch.Mesh.RecalculateBounds();
+                }
+                RemoveGrass(patch);
+                for (int dz = -1; dz <= 1; ++dz)
+                for (int dx = -1; dx <= 1; ++dx)
+                    if (tiles.TryGetValue(patch.Key+new Vector2Int(dx,dz),out var near) && !near.Fine && !near.Ahead &&
+                        Battlefield.Inside((Vector2)near.Key*Size))
+                    {
+                        near.Ahead = true;
+                        ahead.Add(near);
+                    }
+            }
+            changed.Clear();
+            if (ahead.Count == 0) return;
+            clock.Restart();
+            var eye = camera.transform.position.Ground();
+            while (ahead.Count > 0 && clock.Elapsed.TotalMilliseconds < AheadMs)
+            {
+                int nearest = 0;
+                float best = float.MaxValue;
+                for (int i = 0; i < ahead.Count; ++i)
+                {
+                    float d = ((Vector2)ahead[i].Key*Size+Vector2.one*(Size*.5f)-eye).sqrMagnitude;
+                    if (d < best) { best = d; nearest = i; }
+                }
+                var patch = ahead[nearest];
+                ahead.RemoveAt(nearest);
+                if (!patch.Fine) Refine(patch);
+            }
+        }
+
+        // Grass doesn't grow in a cut: drop the tufts the patch's new ground took.
+        void RemoveGrass(Tile patch)
+        {
+            if (!plants.TryGetValue(patch.Key, out var list)) return;
+            Vector2 start = (Vector2)patch.Key*Size;
+            Vector2 low = start+new Vector2(patch.X0,patch.Z0)*.5f, high = start+new Vector2(patch.X1,patch.Z1)*.5f;
+            foreach (var b in list)
+            {
+                if (!b.Kind.Grass) continue;
+                var poses = b.Poses;
+                int kept = 0;
+                for (int i = 0; i < poses.Count; ++i)
+                {
+                    var m = poses[i];
+                    var at = new Vector2(m.m03,m.m23);
+                    if (at.x >= low.x && at.x <= high.x && at.y >= low.y && at.y <= high.y && field.CutWeight(at) > 0) continue;
+                    poses[kept++] = m;
+                }
+                if (kept == poses.Count) continue;
+                poses.RemoveRange(kept,poses.Count-kept);
+                plantMask = -1;
+            }
         }
 
         void FitCut(int i)
@@ -309,28 +480,17 @@ namespace Siltline
 
         public void Render(Camera camera,float inset)
         {
+            long rebuilt=Timings.Now;
             while (renderedCuts < field.Cuts.Count)
             {
-                Vector2 point = field.Cuts[renderedCuts].a;
-                var low = Chunk(point-Vector2.one*3.5f);
-                var high = Chunk(point+Vector2.one*3.5f);
-                for (int z = low.y; z <= high.y; ++z)
-                for (int x = low.x; x <= high.x; ++x)
-                    dirty.Add(new Vector2Int(x,z));
+                var (a,b) = field.Cuts[renderedCuts];
+                Mark(a,b);
                 FitCut(renderedCuts++);
             }
-            trenches.Update();
-            foreach (var key in dirty)
-            {
-                Fill(key, tiles[key], false);
-                if (!plants.TryGetValue(key, out var list)) continue;
-                foreach (var b in list)
-                {
-                    if (!b.Kind.Grass) continue;
-                    if (b.Poses.RemoveAll(onCut)>0) plantMask=-1;
-                }
-            }
-            dirty.Clear();
+            Rebuild(camera);
+            rebuilt=Timings.Lap(Timings.Part.Earthworks,rebuilt);
+            trenches.Update(camera);
+            Timings.Lap(Timings.Part.Trenches,rebuilt);
             GeometryUtility.CalculateFrustumPlanes(camera, planes);
             float size = camera.orthographicSize;
             // Motion within the same set of patches doesn't change the instance
@@ -399,7 +559,7 @@ namespace Siltline
             Object.Destroy(water);
             Object.Destroy(channel);
             Object.Destroy(turf);
-            foreach (var mesh in tiles.Values) Object.Destroy(mesh);
+            foreach (var patch in tiles.Values) Object.Destroy(patch.Mesh);
         }
     }
 }

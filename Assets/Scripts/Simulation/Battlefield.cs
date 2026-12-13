@@ -47,6 +47,11 @@ namespace Siltline
         readonly float[,] silhouettes = new float[Width, Height];
         readonly bool[,] cover = new bool[Width*2,Height*2];
         readonly float[,] surface = new float[Width+1, Height+1];
+        // The highest the ground can stand anywhere in each one-metre cell: its
+        // highest corner or a bridge deck, plus the most a trench's spoil
+        // raises it. A sight line above it needs no exact height there.
+        readonly float[] ceiling = new float[Width*Height];
+        const float Spoil = .23f;
         readonly bool[,] rails = new bool[Width*2,Height*2];
         // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
         readonly float[,] brush = new float[Width * 2 + 1, Height * 2 + 1];
@@ -68,6 +73,15 @@ namespace Siltline
                     Routes.Block(point,.51f,Travel.Foot);
                 if ((bank<1.24f || Bridge(point,4.5f)) && !Bridge(point,1.75f))
                     Routes.Block(point,.51f,Travel.Wheel);
+            }
+            for (int z = 0; z < Height; ++z)
+            for (int x = 0; x < Width; ++x)
+            {
+                float high = Mathf.Max(Mathf.Max(surface[x,z],surface[x+1,z]),Mathf.Max(surface[x,z+1],surface[x+1,z+1]));
+                foreach (int crossing in layout.bridges)
+                    if (Mathf.Abs(z+.5f-crossing) < 3.75f && Mathf.Abs(x+.5f-layout.middle[crossing]) <= 12.3f)
+                        high = Mathf.Max(high,DeckHeight);
+                ceiling[z*Width+x] = high+Spoil;
             }
             BlockSite(layout.home, 6);
             BlockSite(Mirror(layout.home), 6);
@@ -114,6 +128,8 @@ namespace Siltline
             Routes.Nearest(Mirror(layout.home),Travel.Foot,out var opposite);
             Opposite = opposite;
             foreach (var building in Structures) building.SetDoor(Routes,Yard);
+            // Split the ground into pieces now, not in the first tick that asks.
+            Routes.Prepare();
         }
 
         public Structure StructureAt(Vector2 p, float margin = .4f)
@@ -285,9 +301,10 @@ namespace Siltline
                 float h = Mathf.Lerp(start,end,t);
                 // Buildings, trees and walls first: a table lookup, where the
                 // ground height takes interpolation.
-                if (silhouettes[(int)p.x,(int)p.y] > h &&
+                int x = (int)p.x, y = (int)p.y;
+                if (silhouettes[x,y] > h &&
                     !((from != null && from.Contains(p,.8f)) || (into != null && into.Contains(p,.8f)))) return false;
-                if (Elevation(p) > h) return false;
+                if (ceiling[y*Width+x] > h && Elevation(p) > h) return false;
             }
             return true;
         }

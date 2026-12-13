@@ -292,6 +292,7 @@ namespace Siltline
         public void Think(CommandPost reports, int tick, bool planEconomy=true)
         {
             now=tick;
+            ++decision;
             Orders.Clear();
             claimed.Clear();
             rebuilding=placingPost=false;
@@ -1079,11 +1080,27 @@ namespace Siltline
             return best;
         }
 
-        static bool Hostile(Structure b, CommandPost reports, int tick)
+        // Whether a recent report places hostile people inside a building,
+        // worked out once per building per decision: every section's choice
+        // asks it of every building, and a fight brings a hundred reports.
+        int[] hostileAt = System.Array.Empty<int>();
+        int decision;
+        bool[] hostile = System.Array.Empty<bool>();
+
+        bool Hostile(Structure b, CommandPost reports, int tick)
         {
+            if (b.Id >= hostileAt.Length)
+            {
+                System.Array.Resize(ref hostileAt,Mathf.Max(b.Id+1,hostileAt.Length*2));
+                System.Array.Resize(ref hostile,hostileAt.Length);
+            }
+            if (hostileAt[b.Id] == decision) return hostile[b.Id];
+            bool inside = false;
             foreach (var report in reports.Contacts.Values)
-                if (tick-report.At < 450 && b.Contains(report.Position,.5f)) return true;
-            return false;
+                if (tick-report.At < 450 && b.Contains(report.Position,.5f)) { inside = true; break; }
+            hostileAt[b.Id] = decision;
+            hostile[b.Id] = inside;
+            return inside;
         }
     }
 }

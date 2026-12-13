@@ -223,6 +223,8 @@ namespace Siltline
                 yield return Enemy(field,lens,target);
             else if (Flag("-check-soak"))
                 yield return Soak(field,lens,target);
+            else if (Flag("-check-load"))
+                yield return Load(field,lens,target);
             else if (Flag("-check-closeup"))
                 yield return CloseUp(field,lens,target);
             else if (Flag("-check-motion"))
@@ -1017,6 +1019,7 @@ namespace Siltline
             var home=game.Company.Yard;
             var thorn=game.Rival.Sites[0].Position;
             var middle=Vector2.Lerp(home,thorn,.45f);
+            Timings.Reset();
             game.Company.Supplies+=4000;
             game.Company.Personnel+=500;
             game.Prebuild(Works.Barracks);
@@ -1107,6 +1110,65 @@ namespace Siltline
             }
             slow.Sort((a,b) => b.ms.CompareTo(a.ms));
             for (int i=0;i<Mathf.Min(25,slow.Count);i++) Debug.Log("SOAK slow "+slow[i].what);
+            if (Timings.On)
+            {
+                Debug.Log("SOAK simulation per tick "+Timings.Report(Timings.Part.Tick,Timings.Part.Routes));
+                Debug.Log("SOAK view per frame "+Timings.Report(Timings.FirstView,Timings.Part.Counters));
+            }
+        }
+
+        // The heaviest moment the checks know (Skirmish.StageWorst) at 4x, the
+        // camera moving between the fight at the bridge, the digging and the
+        // whole district. Logs what every simulation and view system cost.
+        static IEnumerator Load(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            game.StageWorst(12);
+            field.Act(Action.Speed);
+            int row=game.Map.Layout.bridges[0];
+            foreach (int z in game.Map.Layout.bridges)
+                if (Mathf.Abs(z-Battlefield.Height/2)<Mathf.Abs(row-Battlefield.Height/2)) row=z;
+            var bridge=new Vector2(game.Map.Layout.middle[row],row);
+            var home=game.Company.Yard;
+            var thorn=game.Rival.Sites[0].Position;
+            // Staging puts both armies down at once, which play never does: let
+            // a second pass for every figure to be made before measuring.
+            field.Rig.Frame(bridge);
+            for (int i=0;i<60;i++) yield return null;
+            Timings.On=true;
+            Timings.Reset();
+            var frames=new System.Collections.Generic.List<double>(4000);
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            double last=0;
+            for (int frame=0;frame<3600 && game.Winner==0;frame++)
+            {
+                if (frame%300==0)
+                    switch (frame/300%5)
+                    {
+                        case 0: field.Rig.Frame(bridge); break;
+                        case 1: field.Rig.Inspect(Vector2.Lerp(home,bridge,.3f),false); break;
+                        case 2: field.Rig.Overview(); break;
+                        case 3: field.Rig.Frame(Vector2.Lerp(thorn,bridge,.3f)); break;
+                        default: field.Rig.Inspect(bridge,false); break;
+                    }
+                yield return null;
+                double now=clock.Elapsed.TotalMilliseconds;
+                frames.Add(now-last);
+                last=now;
+                if (frame==1800) Save(lens,target,"Load");
+            }
+            frames.Sort();
+            int n=frames.Count;
+            Debug.Log($"LOAD {n} frames to {game.Seconds:F0} s, {game.People.Count} people: frame p50 {frames[n/2]:F2} p99 {frames[n*99/100]:F2} max {frames[n-1]:F1} ms");
+            Debug.Log("LOAD simulation per tick "+Timings.Report(Timings.Part.Tick,Timings.Part.Routes));
+            Debug.Log("LOAD view per frame "+Timings.Report(Timings.FirstView,Timings.Part.Counters));
+            // The game's own work on the main thread: no tick over 2 ms, and no
+            // frame whose drawing work (field, marks, HUD) takes over 4 ms.
+            double tick=Timings.Max(Timings.Part.Tick), view=Timings.Max(Timings.Part.View);
+            if (tick>2) throw new Exception($"Load: worst tick {tick:F2} ms at tick {Timings.MaxAt(Timings.Part.Tick)}, over 2 ms");
+            if (view>4) throw new Exception($"Load: the view's worst frame took {view:F2} ms at tick {Timings.MaxAt(Timings.Part.View)}, over 4 ms: "+
+                Timings.Report(Timings.FirstView,Timings.Part.Counters));
+            Debug.Log($"LOAD budgets passed: worst tick {tick:F2} ms, worst view frame {view:F2} ms");
         }
 
         // The resident force raises its own base and walks out from it. A scout
@@ -2522,14 +2584,82 @@ namespace Siltline
             return people.Count;
         }
 
-        // Where the time goes, per stage of the tick, over the next ticks.
+        // The heaviest moment the checks know: two full armies meeting at the
+        // middle bridge, both sides digging and building behind them, and trucks
+        // and armour pushing over that bridge from both banks at once, while both
+        // commanders keep playing. Returns the vehicles in the convoy.
+        internal System.Collections.Generic.List<Person> StageWorst(int squads)
+        {
+            foreach (var f in sides) { f.Supplies+=8000; f.Personnel+=800; }
+            Prebuild(Works.Barracks);
+            Prebuild(Works.MotorPool);
+            Prebuild(Rival,Works.Barracks);
+            Prebuild(Rival,Works.MotorPool);
+            int row=Map.Layout.bridges[0];
+            foreach (int z in Map.Layout.bridges)
+                if (Mathf.Abs(z-Battlefield.Height/2)<Mathf.Abs(row-Battlefield.Height/2)) row=z;
+            var bridge=new Vector2(Map.Layout.middle[row],row+.5f);
+            var blueLine=new System.Collections.Generic.List<Section>();
+            var redLine=new System.Collections.Generic.List<Section>();
+            for (int i=0;i<squads;i++)
+            {
+                var offset=new Vector2(34+(i%3)*10,(i/3-(squads/3-1)*.5f)*22);
+                blueLine.Add(StageCheck(1,i%4==3 ? Role.Guard : Role.Line,bridge-offset));
+                redLine.Add(StageCheck(-1,i%4==3 ? Role.Guard : Role.Line,bridge+offset));
+            }
+            var convoy=new System.Collections.Generic.List<Person>();
+            var vehicles=new[]{ Role.Hauler,Role.Tank,Role.Hauler,Role.IFV,Role.Ambulance,Role.Hauler };
+            for (int i=0;i<vehicles.Length;i++)
+            {
+                var back=new Vector2(70+i*9,(i%2)*8-4);
+                var west=StageCheck(1,vehicles[i],bridge-back);
+                var east=StageCheck(-1,vehicles[i],bridge+back);
+                convoy.Add(west.Leader);
+                convoy.Add(east.Leader);
+                Transmit(west,Intent.Move,bridge+back,"Move");
+                Transmit(east,Intent.Move,bridge-back,"Move");
+            }
+            // Diggers and engineers at work behind each line.
+            foreach (var f in sides)
+            {
+                var home=f.Yard;
+                var toward=(bridge-home).normalized;
+                var across=Vector2.Perpendicular(toward);
+                var crews=new System.Collections.Generic.List<Section>();
+                for (int i=0;i<3;i++) crews.Add(StageCheck(f.Side,Role.Mole,home+toward*(30+i*6)+across*(i*8-8)));
+                for (int i=0;i<3;i++)
+                {
+                    var a=home+toward*(46+i*12)+across*(i*14-28);
+                    Commission(f,Works.Trench,a,new System.Collections.Generic.List<Vector2>{ a,a+across*18,a+across*30+toward*4 },0,
+                        new System.Collections.Generic.List<Section>{ crews[i] },false);
+                }
+                var engineers=StageCheck(f.Side,Role.Engineer,home+toward*24);
+                foreach (var type in new[]{ Works.Bunker,Works.Clinic,Works.Watchtower })
+                {
+                    var spot=FindSite(f,type,home+toward*40,f.Side>0 ? 0 : 180,6);
+                    if (spot.HasValue) Commission(f,type,spot.Value,null,f.Side>0 ? 0 : 180,
+                        new System.Collections.Generic.List<Section>{ engineers },true);
+                }
+            }
+            Tick();
+            for (int i=0;i<blueLine.Count;i++)
+            {
+                Transmit(blueLine[i],Intent.Move,redLine[(i*5)%redLine.Count].Position,"Move");
+                Transmit(redLine[i],Intent.Move,blueLine[(i*7)%blueLine.Count].Position,"Move");
+            }
+            return convoy;
+        }
+
+        // Where the time goes, per system, over the next ticks.
         internal string Breakdown(int ticks)
         {
-            Costs=new long[7];
+            bool was=Timings.On;
+            Timings.On=true;
+            Timings.Reset();
             for (int i=0;i<ticks;i++) Tick();
-            double unit=1000.0/System.Diagnostics.Stopwatch.Frequency/ticks;
-            string text=$"motion {Costs[0]*unit:F3} orders {Costs[1]*unit:F3} sections {Costs[2]*unit:F3} (sight {Costs[5]*unit:F3}, people {Costs[6]*unit:F3}) combat {Costs[3]*unit:F3} upkeep {Costs[4]*unit:F3} ms/tick";
-            Costs=null;
+            string text=Timings.Report(Timings.Part.Tick,Timings.Part.Routes);
+            Timings.Reset();
+            Timings.On=was;
             return text;
         }
 

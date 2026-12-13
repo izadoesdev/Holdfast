@@ -493,11 +493,15 @@ namespace Siltline
         void Buildings(Camera camera,float dt,HashSet<int> open)
         {
             bool near = camera.orthographicSize < DetailSize;
+            long t = Timings.Now;
             while (buildings.Count < game.Structures.Count) buildings.Add(Raise(game.Structures[buildings.Count]));
+            Timings.Lap(Timings.Part.Raising,t);
             foreach (var b in buildings)
             {
                 var s = b.Data;
+                t = Timings.Now;
                 b.Settle();
+                Timings.Lap(Timings.Part.Fracturing,t);
                 int state = s.Collapsed ? 99 : s.Stage*10 + s.Fortification;
                 bool changed=state!=b.Shown || near!=b.Near;
                 if (state != b.Shown)
@@ -617,11 +621,14 @@ namespace Siltline
             }
             grounded.Clear();
             groundBlend=Mathf.Clamp01((PersonSize-camera.orthographicSize)/7);
+            long t=Timings.Now;
             Levels(camera);
             land.Render(camera,inset);
+            t=Timings.Lap(Timings.Part.Ground,t);
             Buildings(camera,Time.deltaTime,open);
             SyncGroups();
             Sites(fraction,dt,phase);
+            t=Timings.Lap(Timings.Part.Buildings,t);
             bool overview=camera.orthographicSize>=45;
             int distantCount=0;
             for (int id = 0; id < groups.Count; ++id)
@@ -670,8 +677,11 @@ namespace Siltline
                 var batch=new RenderParams(distantPaint) { camera=camera, receiveShadows=false };
                 Graphics.RenderMeshInstanced(batch,distantPerson,0,distantPoses,distantCount);
             }
+            t=Timings.Lap(Timings.Part.Figures,t);
             Contacts(camera,fraction,phase,dt);
+            t=Timings.Lap(Timings.Part.Contacts,t);
             effects.Render(camera,phase,game,fraction);
+            Timings.Lap(Timings.Part.Effects,t);
         }
 
         // Hide without deactivating: re-enabling a skinned, animated body costs

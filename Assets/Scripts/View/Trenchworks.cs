@@ -28,13 +28,13 @@ namespace Siltline
             public readonly List<bool> Dirty = new List<bool>();
             public uint Seed;
             public int Front;
+            public int Waiting;
         }
 
         readonly Battlefield field;
         readonly Transform parent;
         readonly Material material;
         readonly List<Run> runs = new List<Run>();
-        bool rebuildPending;
         // Where one trench joins another, and the direction the joining trench leaves in.
         readonly List<(Vector2 at, Vector2 toward)> openings = new List<(Vector2,Vector2)>();
         readonly List<Vector3> positions = new List<Vector3>(8192);
@@ -98,30 +98,59 @@ namespace Siltline
                 renderer.sharedMaterial = material;
                 renderer.shadowCastingMode = ShadowCastingMode.On;
                 run.Meshes.Add(mesh);
-                run.Dirty.Add(true);
+                run.Dirty.Add(false);
             }
-            run.Dirty[chunk] = true;
-            rebuildPending = true;
+            Mark(run,chunk);
             // The cap at the old end comes off.
-            if (chunk > 0 && cut%ChunkCuts == 0) run.Dirty[chunk-1] = true;
+            if (chunk > 0 && cut%ChunkCuts == 0) Mark(run,chunk-1);
             Touch(b,(a-b).normalized,run);
         }
 
-        // Rebuild what changed: at most a few chunks a frame.
-        public void Update()
+        void Mark(Run run, int chunk)
         {
-            if (!rebuildPending) return;
-            int budget = 4;
-            foreach (var run in runs)
-                for (int c = 0; c < run.Meshes.Count; ++c)
+            if (run.Dirty[chunk]) return;
+            run.Dirty[chunk] = true;
+            ++run.Waiting;
+            ++waiting;
+        }
+
+        int waiting;
+        readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
+        // What one frame may spend rebuilding trench meshes. At least one goes each frame.
+        const double FrameMs = .6;
+
+        // Rebuild what changed, nearest the camera first, within a frame's
+        // share of time. The ground is already cut, so a stretch whose boards
+        // and bags follow a frame or two later shows nothing missing.
+        public void Update(Camera camera = null)
+        {
+            if (waiting == 0) return;
+            clock.Restart();
+            var eye = camera != null ? camera.transform.position.Ground() : Vector2.zero;
+            do
+            {
+                Run nearest = null;
+                int chunk = 0;
+                float best = float.MaxValue;
+                foreach (var run in runs)
                 {
-                    if (!run.Dirty[c]) continue;
-                    if (budget == 0) return;
-                    run.Dirty[c] = false;
-                    Build(run,c);
-                    --budget;
+                    if (run.Waiting == 0) continue;
+                    for (int c = 0; c < run.Meshes.Count; ++c)
+                    {
+                        if (!run.Dirty[c]) continue;
+                        float d = camera == null ? 0 : (run.Points[Mathf.Min(c*ChunkCuts,run.Points.Count-1)]-eye).sqrMagnitude;
+                        if (d >= best) continue;
+                        best = d;
+                        nearest = run;
+                        chunk = c;
+                    }
                 }
-            rebuildPending = false;
+                nearest.Dirty[chunk] = false;
+                --nearest.Waiting;
+                --waiting;
+                Build(nearest,chunk);
+            }
+            while (waiting > 0 && (camera == null || clock.Elapsed.TotalMilliseconds < FrameMs));
         }
 
         // A trench that starts on, or reaches, another one opens a gap in it.
@@ -135,7 +164,7 @@ namespace Siltline
                     if (Battlefield.DistanceToLine(p,other.Points[i-1],other.Points[i]) > .35f) continue;
                     openings.Add((p,toward));
                     for (int c = Mathf.Max(0,(i-2)/ChunkCuts); c <= Mathf.Min(other.Meshes.Count-1,i/ChunkCuts); ++c)
-                        other.Dirty[c] = true;
+                        Mark(other,c);
                     break;
                 }
             }

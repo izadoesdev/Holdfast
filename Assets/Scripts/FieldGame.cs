@@ -265,6 +265,11 @@ namespace Siltline
             double now = Time.realtimeSinceStartupAsDouble;
             float wall = (float)((now-previousUpdate)*1000);
             previousUpdate = now;
+            if (Timings.On)
+            {
+                if (!gap) Timings.Add(Timings.Part.Frame,wall);
+                Timings.Close(Timings.FirstView,Timings.Part.Counters);
+            }
             if (Time.frameCount > 180 && Game != null && gap)
             {
                 if (!inGap) ++gapCount;
@@ -314,6 +319,12 @@ namespace Siltline
                         $"max {frameTimes[n-1]:F0}, {over} over 25 ms; gpu mean {(gpuSamples > 0 ? gpuSum/gpuSamples : 0):F1} ms, worst {gpuWorst:F1}; " +
                         $"steering {slowSteering}/{steeringFrames} over 25 ms, longest run {longestRun}; " +
                         $"excluded {gapCount} focus gaps ({gapMs:F0} ms); at {Game.Seconds:F0} s{(Fast ? ", 4x" : "")}");
+                    if (Timings.On)
+                    {
+                        Debug.Log("Timings simulation per tick: "+Timings.Report(Timings.Part.Tick,Timings.Part.Routes));
+                        Debug.Log("Timings view per frame: "+Timings.Report(Timings.FirstView,Timings.Part.Counters));
+                        Timings.Reset();
+                    }
                     frameTimes.Clear();
                     focusedMs = gapMs = 0;
                     gapCount = steeringFrames = slowSteering = slowRun = longestRun = 0;
@@ -437,6 +448,7 @@ namespace Siltline
                 ++StepsThisFrame;
             }
             SimulationMs = Elapsed(ref started);
+            Timings.Add(Timings.Part.Simulation,SimulationMs);
             for (int i=Selection.Count-1;i>=0;i--)
                 if (Selection[i].Safe || Selection[i].Archived(Game.Ticks))
                 {
@@ -472,6 +484,9 @@ namespace Siltline
             FieldMs = Elapsed(ref started);
             marks.Render();
             MarksMs = Elapsed(ref started);
+            Timings.Add(Timings.Part.Display,FieldMs);
+            Timings.Add(Timings.Part.Marks,MarksMs);
+            Timings.Add(Timings.Part.View,FieldMs+MarksMs);
             hud.SetVerticesDirty();
         }
 

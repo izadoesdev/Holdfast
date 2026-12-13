@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using UnityEngine;
+using Part = Siltline.Timings.Part;
+
+namespace Siltline.Editor
+{
+    // Main-thread budgets for the simulation under the heaviest load the checks
+    // know (Skirmish.StageWorst) and in the long soak: no tick over 2 ms, a 4x
+    // frame's ticks within 6 ms, a low 99th percentile, memory that stops
+    // growing, and every vehicle making progress. Fails instead of letting a
+    // spike or a creep in, and says which system and which search it was.
+    public static class LoadChecks
+    {
+        const int Minutes = 4;
+
+        public static string Run()
+        {
+            var vale = Vale.Load();
+            var game = new Skirmish(vale);
+            game.StageWorst(12);
+            return Measure(game,Minutes*60*20,"worst case");
+        }
+
+        // Ticks a staged battle with the timings on and checks it against the budgets.
+        internal static string Measure(Skirmish game,int ticks,string name)
+        {
+            var budget = new Budget(name);
+            long heapStart = 0, heapEnd = 0;
+            try
+            {
+                for (int i = 0; i < ticks && game.Winner == 0; ++i)
+                {
+                    budget.Tick(game);
+                    // Memory from the second minute, once the battle is joined
+                    // and every list has grown to its working size.
+                    if (i == 1200 || i == ticks-1)
+                    {
+                        long heap = GC.GetTotalMemory(true);
+                        if (i == 1200) heapStart = heap; else heapEnd = heap;
+                    }
+                }
+                budget.Report(game);
+                Require(heapEnd-heapStart < Budget.Heap,$"{name}: managed heap grew {(heapEnd-heapStart)/1048576.0:F1} MB");
+                budget.Require();
+                return $"{name} {game.People.Count} people: {budget.Summary}, heap {(heapEnd-heapStart)/1048576.0:+0.0;-0.0} MB";
+            }
+            finally { budget.Dispose(); }
+        }
+
+        // What each tick costs the main thread, measured in the thread's own CPU
+        // time so another process taking the core doesn't count, and leaving out
+        // the first five seconds of each battle (the editor compiles each method
+        // on first use, which an IL2CPP player never does) and any tick in which
+        // the editor's garbage collector ran (its heap is the whole editor's).
+        internal sealed class Budget : IDisposable
+        {
+            internal const double TickMax = 2, FrameMax = 6, TickP99 = 1;
+            internal const long Heap = 8L<<20;
+            const int Warm = 100;
+            const int ThreadCpu = 16;
+            [DllImport("libc")] static extern ulong clock_gettime_nsec_np(int clock);
+
+            readonly string name;
+            readonly bool was;
+            readonly ulong slice;
+            long allocated, worstAllocation;
+            readonly List<(double ms,string what)> spikes = new();
+            internal readonly Progress Vehicles;
+            internal double Worst, WorstFrame;
+            int frameTicks, measured, collected;
+            double frame;
+            string worstWhat = "none";
+
+            // The editor compiles each method the first time it runs, which can
+            // take milliseconds in whatever tick first takes a rare path; the
+            // player has every method compiled ahead. Compile them all first.
+            static bool compiled;
+
+            static void Compile()
+            {
+                if (compiled) return;
+                compiled = true;
+                const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly;
+                foreach (var type in typeof(Skirmish).Assembly.GetTypes())
+                {
+                    if (type.ContainsGenericParameters) continue;
+                    foreach (var method in type.GetMethods(all))
+                        if (!method.IsAbstract && !method.ContainsGenericParameters && method.GetMethodBody() != null)
+                            try { System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(method.MethodHandle); } catch (Exception) { }
+                    foreach (var constructor in type.GetConstructors(all))
+                        if (constructor.GetMethodBody() != null)
+                            try { System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(constructor.MethodHandle); } catch (Exception) { }
+                }
+            }
+
+            internal Budget(string name)
+            {
+                Compile();
+                this.name = name;
+                Vehicles = new Progress(name);
+                // The incremental collector works in 3 ms slices whenever
+                // allocation calls for one, which would land in whatever system
+                // allocated. Keep slices short here and count the allocation itself.
+                slice = UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds;
+                UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds = 100_000;
+                was = Timings.On;
+                Timings.On = true;
+                Timings.Reset();
+            }
+
+            public void Dispose()
+            {
+                UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds = slice;
+                Timings.Reset();
+                Timings.On = was;
+            }
+
+            internal void Tick(Skirmish game)
+            {
+                var routes = game.Map.Routes;
+                int searches = routes.Searches, collections = GC.CollectionCount(0);
+                long cells = routes.Expanded, heap = GC.GetTotalMemory(false);
+                ulong start = clock_gettime_nsec_np(ThreadCpu);
+                game.Tick();
+                double cpu = (clock_gettime_nsec_np(ThreadCpu)-start)/1e6;
+                long bytes = GC.GetTotalMemory(false)-heap;
+                Vehicles.Watch(game);
+                if (game.Ticks <= Warm) return;
+                if (GC.CollectionCount(0) != collections) { ++collected; frameTicks = 0; frame = 0; return; }
+                ++measured;
+                if (bytes > 0) { allocated += bytes; worstAllocation = Math.Max(worstAllocation,bytes); }
+                frame += cpu;
+                if (++frameTicks == 3)
+                {
+                    WorstFrame = Math.Max(WorstFrame,frame);
+                    frame = 0;
+                    frameTicks = 0;
+                }
+                if (cpu <= TickMax*.75) { Worst = Math.Max(Worst,cpu); return; }
+                string what = $"tick {game.Ticks} {cpu:F2} ms: {Heaviest()}; {routes.Searches-searches} route searches over {routes.Expanded-cells} cells, largest {routes.Largest}";
+                spikes.Add((cpu,what));
+                if (cpu > Worst) { Worst = cpu; worstWhat = what; }
+            }
+
+            internal void Report(Skirmish game)
+            {
+                spikes.Sort((a,b) => b.ms.CompareTo(a.ms));
+                for (int i = 0; i < Math.Min(12,spikes.Count); ++i) Debug.Log($"LOAD {name} spike {spikes[i].what}");
+                Debug.Log($"LOAD {name}: {game.People.Count} people, {measured} ticks measured ({collected} with a collection left out), "+
+                    $"{spikes.Count} over {TickMax*.75:F1} ms; {Summary}; longest vehicle stall {Vehicles.Longest*Skirmish.Step:F0} s ({Vehicles.Worst}); "+
+                    Timings.Report(Part.Tick,Part.Routes));
+            }
+
+            internal string Summary =>
+                $"worst tick {Worst:F2} ms, tick p99 {Timings.Percentile(Part.Tick,.99):F2} ms, worst 4x frame {WorstFrame:F2} ms, "+
+                $"{(measured == 0 ? 0 : allocated/measured)} bytes allocated per tick (most {worstAllocation}), vehicle stall {Vehicles.Longest*Skirmish.Step:F0} s";
+
+            internal void Require()
+            {
+                LoadChecks.Require(Worst <= TickMax,$"{name}: worst tick over {TickMax} ms: {worstWhat}");
+                LoadChecks.Require(WorstFrame <= FrameMax,$"{name}: worst 4x frame's ticks took {WorstFrame:F2} ms, over {FrameMax} ms");
+                double p99 = Timings.Percentile(Part.Tick,.99);
+                LoadChecks.Require(p99 <= TickP99,$"{name}: tick p99 {p99:F2} ms over {TickP99} ms; {Timings.Report(Part.Tick,Part.Routes)}");
+                Vehicles.Require();
+            }
+        }
+
+        // Every vehicle under orders keeps getting nearer along its route. A new,
+        // longer route is not progress, and neither is standing behind another
+        // driver, waiting on a shoulder or holding a stalled order.
+        internal sealed class Progress
+        {
+            const int Limit = 30*20;
+            readonly string name;
+            readonly Dictionary<Person,(Vector2 goal,float best,int since)> tracks = new();
+            internal int Longest;
+            internal string Worst = "none";
+
+            internal Progress(string name) => this.name = name;
+
+            internal void Watch(Skirmish game)
+            {
+                int now = game.Ticks;
+                foreach (var p in game.People)
+                {
+                    if (p.Team.Stats.Travel != Travel.Wheel) continue;
+                    bool underway = p.Mobile && !p.Team.Safe &&
+                        (p.Walking ? p.Duty == Duty.Moving || p.Duty == Duty.Returning : p.Stalled);
+                    float left = p.Walking ? p.RouteLeft : float.MaxValue;
+                    if (!tracks.TryGetValue(p,out var t) || !underway || (t.goal-p.Goal).sqrMagnitude > 1 || now < t.since) t = (p.Goal,left,now);
+                    else if (t.best == float.MaxValue || left > t.best+3) t.best = left;
+                    else if (left < t.best-1) { t.best = left; t.since = now; }
+                    tracks[p] = t;
+                    int held = now-t.since;
+                    // A stalled order has no route or driver state to show; keep
+                    // what held the vehicle while it still had one.
+                    if (held > Longest)
+                    {
+                        if (Longest == 0 || p.Walking || !Worst.StartsWith(p.ReportName)) Worst = $"{p.ReportName} ({p.Team.Role}): {p.Trace(game.Map.Routes)}";
+                        Longest = held;
+                    }
+                    if (held == Limit || held == 2*Limit) Debug.Log($"{name}: no progress for {held*Skirmish.Step:F0} s: {p.ReportName} ({p.Team.Role}): {p.Trace(game.Map.Routes)}");
+                }
+            }
+
+            internal void Require() =>
+                LoadChecks.Require(Longest <= Limit,$"{name}: a vehicle made no progress for {Longest*Skirmish.Step:F0} s: {Worst}");
+        }
+
+        // The systems that took most of the last tick.
+        static string Heaviest()
+        {
+            var parts = new List<(double ms,Part part)>();
+            for (var p = Part.Motion; p <= Part.Routes; ++p)
+                if (Timings.Last(p) > .2) parts.Add((Timings.Last(p),p));
+            parts.Sort((a,b) => b.ms.CompareTo(a.ms));
+            return string.Join(", ",parts.ConvertAll(x => $"{x.part} {x.ms:F2}"));
+        }
+
+        internal static void Require(bool ok,string detail)
+        {
+            if (!ok) throw new InvalidOperationException("Load check failed: "+detail);
+        }
+    }
+}

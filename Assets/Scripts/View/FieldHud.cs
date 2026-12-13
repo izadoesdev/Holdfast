@@ -345,6 +345,8 @@ namespace Siltline
             else if (vertexCount>0) sheetMesh.RecalculateBounds();
             canvasRenderer.SetMesh(sheetMesh);
             BuildMs = FieldGame.Elapsed(ref started);
+            Timings.Add(Timings.Part.Hud,BuildMs);
+            Timings.Add(Timings.Part.View,BuildMs);
         }
 
         void Populate()
@@ -366,11 +368,13 @@ namespace Siltline
             mouse = ToHud(play.Pointer);
             hint = null;
             if (play.Modal) { Modal(); return; }
+            long counted = Timings.Now;
             TrackUnits();
             ReadGarrisons();
             // Panels claim their places first; field labels keep clear of them.
             Measure();
             if (!ExpandedMap && play.Mode==Tool.Select) FieldLabels();
+            Timings.Lap(Timings.Part.Counters,counted);
             fieldHits=hits.Count;
             if (ExpandedMap)
             {

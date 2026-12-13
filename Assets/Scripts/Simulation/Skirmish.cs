@@ -237,9 +237,9 @@ namespace Siltline
                 if (person.Health==Condition.Dead) continue;
                 if (person.NextCheck <= Ticks)
                 {
-                    long t0 = Costs != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    long t0 = Timings.Now;
                     Observe(person);
-                    if (Costs != null) Costs[5] += System.Diagnostics.Stopwatch.GetTimestamp()-t0;
+                    Timings.Lap(Timings.Part.Sight,t0);
                     // Someone already engaging looks round less often; the shot
                     // itself checks the target is still in sight.
                     person.NextCheck = Ticks+(person.Target != null ? 12 : 6);
@@ -260,9 +260,9 @@ namespace Siltline
                 }
                 if (!digging)
                 {
-                    long t0 = Costs != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    long t0 = Timings.Now;
                     person.Step(Map,Ticks);
-                    if (Costs != null) Costs[6] += System.Diagnostics.Stopwatch.GetTimestamp()-t0;
+                    Timings.Lap(Timings.Part.Walking,t0);
                 }
             }
             if (s.Work != null && s.Leader.Mobile && !s.Leader.Walking) AdvanceWork(s);
@@ -329,17 +329,22 @@ namespace Siltline
         {
             ResidentDesk.ReviewPending=false;
             LastCommandTick=Ticks;
+            long t = Timings.Now;
             resident.Think(ResidentDesk,Ticks,planEconomy:periodic);
+            t = Timings.Lap(Timings.Part.Planning,t);
             foreach (var d in resident.Orders)
             {
                 switch (d.Kind)
                 {
                     case Directive.Build:
+                        t = Timings.Now;
                         var spot = FindSite(Rival,d.Type,d.Point,d.Yaw,4);
                         string error = spot.HasValue ? Commission(Rival,d.Type,spot.Value,null,d.Yaw,nobody,false) : "No room";
                         resident.Placed(error == null,error != null && error.StartsWith("Need"));
+                        t = Timings.Lap(Timings.Part.Siting,t);
                         break;
                     case Directive.Line:
+                        t = Timings.Now;
                         // The staff try the line a few metres either side before
                         // reporting it can't go in (the company's works may be there).
                         error = Commission(Rival,d.Type,d.Point,d.Path,0,nobody,false);
@@ -352,6 +357,7 @@ namespace Siltline
                             error = Commission(Rival,d.Type,moved[0],moved,0,nobody,false);
                         }
                         resident.Placed(error == null,error != null && error.StartsWith("Need"));
+                        t = Timings.Lap(Timings.Part.Siting,t);
                         break;
                     case Directive.Recruit:
                         resident.PurchaseResult(d.Role,OrderUnit(Rival,d.Role),Ticks);
@@ -369,54 +375,63 @@ namespace Siltline
             }
         }
 
-        // The other side's buildings show once one of a side's people has seen them.
+        // The other side's buildings show once one of a side's people has seen
+        // them. Each site is looked for once a second, each on its own tick of
+        // the second, so a field full of works doesn't all look in one tick.
+        // Each look tries a few of the people near the site, starting further
+        // round the roster each time, so a crowd round an unseen site takes its
+        // turns over a few seconds.
+        const int ScoutLooks = 4;
+
         void Scout()
         {
-            if (Ticks%20 != 11) return;
+            if (people.Count == 0) return;
+            int start = Ticks/20*7%people.Count;
             foreach (var f in sides)
-                foreach (var site in f.Sites)
+                for (int index = 0; index < f.Sites.Count; ++index)
                 {
+                    if ((Ticks+index*7+(f.Side > 0 ? 0 : 10))%20 != 11) continue;
+                    var site = f.Sites[index];
                     if (site.Reporting) continue;
                     var desk=Desk(-f.Side);
-                    int index=f.Sites.IndexOf(site);
                     if (site.Seen && (site.Type!=Works.ForwardBase ||
                         desk.KnownBases.ContainsKey(index)!=site.Lost)) continue;
-                    foreach (var p in people)
+                    int looks = 0;
+                    for (int k = 0; k < people.Count && looks < ScoutLooks; ++k)
                     {
+                        var p = people[(start+k)%people.Count];
                         if (p.Team.Side == f.Side || !p.Mobile || p.Team.Safe || p.Team.Isolated) continue;
                         if (DistanceSquared(p.Position,site.Position) > 44*44) continue;
+                        ++looks;
                         if (!Map.ClearView(p.Position,p.Team.Stats.Eye,site.Position,3.5f,null,null)) continue;
-                        site.Reporting=true;
-                        int at=Ticks;
-                        var location=site.Position;
-                        bool occupied=!site.Lost;
-                        (p.Team.Side>0 ? outbound : inland).Send(p.Team,Supported(p.Team),() =>
-                        {
-                            site.Reporting=false;
-                            site.Seen=true;
-                            if (site.Type==Works.ForwardBase) desk.BaseReport(index,location,occupied,at);
-                            desk.LogAt(Ticks,"Enemy "+site.Plan.Name.ToLowerInvariant()+" seen at "+Grid(location),true);
-                        });
+                        Sighted(p,site,desk,index);
                         break;
                     }
                 }
+        }
+
+        // The sighting goes up the chain. Apart from the loop above, so the
+        // message's captured state is allocated only for a site actually seen,
+        // not for every site looked for in every tick.
+        void Sighted(Person p,Site site,CommandPost desk,int index)
+        {
+            site.Reporting=true;
+            int at=Ticks;
+            var location=site.Position;
+            bool occupied=!site.Lost;
+            (p.Team.Side>0 ? outbound : inland).Send(p.Team,Supported(p.Team),() =>
+            {
+                site.Reporting=false;
+                site.Seen=true;
+                if (site.Type==Works.ForwardBase) desk.BaseReport(index,location,occupied,at);
+                desk.LogAt(Ticks,"Enemy "+site.Plan.Name.ToLowerInvariant()+" seen at "+Grid(location),true);
+            });
         }
 
         internal IReadOnlyList<Person> People => people;
         internal IReadOnlyList<Section> Sections(int side) => Teams(side);
         internal int Backlog => outbound.Backlog+inland.Backlog;
         internal Commander Resident => resident;
-        // Time spent in each stage of the tick (motion, radio and orders, sections,
-        // combat, upkeep), for the benchmark only; null unless it asks.
-        internal long[] Costs;
-        long stamp;
-        void Stamp(int stage)
-        {
-            if (Costs == null) return;
-            long now = System.Diagnostics.Stopwatch.GetTimestamp();
-            if (stage >= 0) Costs[stage] += now-stamp;
-            stamp = now;
-        }
 
         // A sampled digest of world and command state, not a replay snapshot.
         internal ulong StateHash()
@@ -462,34 +477,47 @@ namespace Siltline
         {
             if (Winner != 0) return;
             ++Ticks;
+            Timings.Clock = Ticks;
             Map.Routes.NewTick();
-            Stamp(-1);
+            long start = Timings.Now, t = start;
             PrepareMotion();
-            Stamp(0);
+            t = Timings.Lap(Timings.Part.Motion,t);
             outbound.Advance(Ticks);
             inland.Advance(Ticks);
+            t = Timings.Lap(Timings.Part.Radios,t);
             // Spend before production. Capture ticks (multiples of 20) never coincide.
             bool periodic=(Ticks-1)%100==0;
             if (periodic) Command(true);
-            Stamp(1);
+            t = Timings.Lap(Timings.Part.Commander,t);
             foreach (var s in blue) StepSection(s,outbound);
+            t = Timings.Lap(Timings.Part.Company,t);
             foreach (var s in red) StepSection(s,inland);
+            t = Timings.Lap(Timings.Part.Resident,t);
             ResolveBodies();
-            Stamp(2);
+            t = Timings.Lap(Timings.Part.Bodies,t);
             CombatStep();
-            Stamp(3);
+            t = Timings.Lap(Timings.Part.Combat,t);
             Siege();
+            t = Timings.Lap(Timings.Part.Siege,t);
             Dispatch(Company);
             Dispatch(Rival);
+            t = Timings.Lap(Timings.Part.Dispatch,t);
             ClearSites(Company);
             ClearSites(Rival);
+            t = Timings.Lap(Timings.Part.Sites,t);
             ReceiveDeliveries(Company);
             ReceiveDeliveries(Rival);
+            t = Timings.Lap(Timings.Part.Deliveries,t);
             Bastions();
+            t = Timings.Lap(Timings.Part.Bastions,t);
             if (!periodic && Winner==0 && ResidentDesk.ReviewPending) Command(false);
+            t = Timings.Lap(Timings.Part.Commander,t);
             Reap();
+            t = Timings.Lap(Timings.Part.Reap,t);
             Scout();
-            Stamp(4);
+            t = Timings.Lap(Timings.Part.Scout,t);
+            Timings.Lap(Timings.Part.Tick,start);
+            Timings.Close(Timings.Part.Tick,Timings.Part.Routes);
         }
     }
 }

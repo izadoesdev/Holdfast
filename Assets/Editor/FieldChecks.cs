@@ -122,6 +122,7 @@ namespace Siltline.Editor
         static void Driving() => DrivingChecks.Run();
         static void Shelter() => ShelterChecks.Run();
         static void Roster() => RosterChecks.Run();
+        static string Load() => LoadChecks.Run();
 
         public static string Verify()
         {
@@ -164,8 +165,9 @@ namespace Siltline.Editor
             string offensive=Offensive(vale);
             string recovery=Recovery(vale);
             string soak=Soak(vale);
+            string load=Load();
             return $"Alder passed: {camera}, quiet opening, barracks by hand, purchases, comms, independent orders, rescue, {combat}, earthworks, {works}, {defences}, {buildings}, {movement}, {battle}; "+
-                $"edges: {edges}; {formation}; {bounding}; determinism {determinism}; {conquest}; {fortress}; {offensive}; {recovery}; {soak}.";
+                $"edges: {edges}; {formation}; {bounding}; determinism {determinism}; {conquest}; {fortress}; {offensive}; {recovery}; {soak}; {load}.";
         }
 
         // The camera moves only when steered, zooms a fixed step per notch about
@@ -1261,13 +1263,15 @@ namespace Siltline.Editor
         static string StressRun(Vale vale,int minutes,uint seed)
         {
             int Total=minutes*60*20;
-            var clock=new System.Diagnostics.Stopwatch();
+            using var budget=new LoadChecks.Budget($"soak seed {seed}");
+            Skirmish last=null;
+            long heapStart=0;
             double worst=0, spent=0;
             int battles=0, wins=0, losses=0, played=0, orders=0, peak=0, peakShots=0, peakRadio=0, maxStuck=0, maxBlocked=0;
             long peakCells=0;
             while (played<Total)
             {
-                var game=new Skirmish(vale);
+                var game=last=new Skirmish(vale);
                 var player=new Player(game,seed+(uint)battles*7919u);
                 ++battles;
                 var goal=new List<Vector2>();
@@ -1279,9 +1283,10 @@ namespace Siltline.Editor
                 {
                     if (game.Ticks%200==0) player.Act();
                     long cells=game.Map.Routes.Expanded;
-                    clock.Restart();
-                    game.Tick();
-                    double cost=clock.Elapsed.TotalMilliseconds;
+                    budget.Tick(game);
+                    double cost=Timings.Last(Timings.Part.Tick);
+                    // Memory from the second minute, once every list has grown to its working size.
+                    if (played==2400) heapStart=GC.GetTotalMemory(true);
                     peakCells=Math.Max(peakCells,game.Map.Routes.Expanded-cells);
                     spent+=cost;
                     worst=Math.Max(worst,cost);
@@ -1311,9 +1316,8 @@ namespace Siltline.Editor
                         else if (d<best[i]-1 || left<route[i]-1) { best[i]=Mathf.Min(best[i],d); route[i]=Mathf.Min(route[i],left); since[i]=game.Ticks; }
                         maxStuck=Mathf.Max(maxStuck,game.Ticks-since[i]);
                         if (game.Ticks-since[i]==560)
-                            Debug.Log($"Congestion: {p.ReportName} at {game.Seconds:F1}s, {p.Duty}, {p.Position} -> {p.Destination}, remaining {left:F1}, stall {p.Stall}, jam {p.Jammed}, speed {p.Velocity.magnitude:F2}, waiting {p.Driver?.Waiting}");
-                        if (game.Ticks-since[i]>1200) Require(false,$"{p.ReportName} ({p.Team.Role}, {p.Duty}) made no progress for 60 s towards {p.Destination} from {p.Position}, at {game.Seconds:F0} s of battle {battles}: "+
-                            $"stall {p.Stall} jammed {p.Jammed} legs {p.StepsLeft} speed {p.Velocity.magnitude:F2} headway {p.Headway:F2} free {game.Map.Routes.Free(p.Position,travel)} facing {p.Facing}");
+                            Debug.Log($"Congestion: {p.ReportName} at {game.Seconds:F1}s: {p.Trace(game.Map.Routes)}");
+                        if (game.Ticks-since[i]>1200) Require(false,$"{p.ReportName} ({p.Team.Role}) made no progress for 60 s, at {game.Seconds:F0} s of battle {battles}: {p.Trace(game.Map.Routes)}");
                     }
                     if (game.Ticks%100!=0) continue;
                     peak=Mathf.Max(peak,people.Count);
@@ -1342,9 +1346,16 @@ namespace Siltline.Editor
                 else if (game.Winner<0) ++losses;
             }
             double average=spent/played;
-            Require(average<2.5 && worst<60,$"tick cost {average:F3} ms average, {worst:F1} ms worst");
+            long grown=GC.GetTotalMemory(true)-heapStart;
+            budget.Report(last);
+            // The worst tick is held to the budget in the thread's own CPU time;
+            // wall time here also counts whatever else the machine was doing.
+            Require(average<2.5,$"tick cost {average:F3} ms average, {worst:F1} ms worst");
+            Require(heapStart==0 || grown<LoadChecks.Budget.Heap,$"soak seed {seed}: managed heap grew {grown/1048576.0:F1} MB");
+            budget.Require();
             return $"soak seed {seed}: {Total/1200} min over {battles} battles ({wins} won, {losses} lost, {battles-wins-losses} unresolved), {orders} player orders, peak {peak} people, {peakShots} tracers, radio backlog {peakRadio}, "+
-                $"longest stall {maxStuck*Skirmish.Step:F0} s, longest in blocked ground {maxBlocked} ticks, {average:F3} ms per tick (worst {worst:F1}), at most {peakCells} route cells in a tick";
+                $"longest stall {maxStuck*Skirmish.Step:F0} s, longest in blocked ground {maxBlocked} ticks, {average:F3} ms per tick (worst {worst:F1}), at most {peakCells} route cells in a tick; "+
+                $"{budget.Summary}, heap {(heapStart==0 ? 0 : grown/1048576.0):+0.0;-0.0} MB";
         }
 
         // Two battles given the same orders at the same ticks stay identical.

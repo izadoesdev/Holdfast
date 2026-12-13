@@ -62,9 +62,14 @@ namespace Siltline
         internal float Pace;
         internal RoadUser YieldingTo;
         Vector2 shoulder, lane, turn;
-        int retry, yieldUntil, passAfter;
+        int retry, yieldUntil, passAfter, askedAt=-1000;
         internal bool Waiting;
         internal int Still;
+        // What stopped this driver last tick, for the checks: someone in the
+        // lane ahead, or the road user it is braking behind.
+        internal Person HeldBy;
+        internal RoadUser Behind;
+        internal string Name => vehicle != null ? $"{vehicle.ReportName} ({vehicle.Team.Role})" : "supply truck";
         Vector2 anchor;
         readonly Person vehicle;
         readonly SupplyRun truck;
@@ -81,6 +86,8 @@ namespace Siltline
             Forward=moving && (next-at).sqrMagnitude>.01f ? (next-at).normalized : facing;
             Pace=pace;
             Waiting=false;
+            HeldBy=null;
+            Behind=null;
             if (!moving || (next!=turn && next!=shoulder)) YieldingTo=null;
         }
 
@@ -169,8 +176,8 @@ namespace Siltline
                     float first=(a+alignment*b)/divisor, second=(b+alignment*a)/divisor;
                     if (first>=0 && second>=0 && first<18 && second<18)
                     {
-                        if (first<=second) other.Brake(second,7);
-                        else Brake(first,7);
+                        if (first<=second) { other.Brake(second,7); if (other.Pace<.05f) other.Behind=this; }
+                        else { Brake(first,7); if (Pace<.05f) Behind=other; }
                         return;
                     }
                 }
@@ -191,9 +198,15 @@ namespace Siltline
             if (other.Moving && Vector2.Dot(delta,other.Forward)>0 &&
                 Vector2.Dot(Forward,other.Forward)<.5f && across>2.9f) return;
             Brake(along,truck!=null || other.truck!=null ? 8.9f : 6.8f);
+            if (Pace<.05f) Behind=other;
+            // Held ten seconds behind a vehicle that isn't going anywhere: ask
+            // it to pull over, as a driver would.
+            if (!other.Moving && Still>=200 && tick>=other.askedAt+100) { other.askedAt=tick; other.vehicle?.MakeWay(Forward,tick); }
             // Intent to move is not motion. A driver stuck in a queue may
-            // be just as much of an obstacle as a parked one.
-            if ((other.Moving && (other.Still<60 || Still<40 || other.Waiting || other.YieldingTo!=null)) ||
+            // be just as much of an obstacle as a parked one, and so is one
+            // creeping along at work (a dozer cutting a trench down the road)
+            // once this driver has been held behind it for ten seconds.
+            if ((other.Moving && ((other.Still<60 && Still<200) || Still<40 || other.Waiting || other.YieldingTo!=null)) ||
                 YieldingTo!=null || Waiting || tick<retry || !roads.Spare) return;
             retry=tick+40;
             if (vehicle!=null) vehicle.PassVehicle(roads,other.At,other.Facing,tick);
@@ -402,12 +415,22 @@ namespace Siltline
                 // Someone alongside the hull stops it too, until they step clear;
                 // people pressed to the side of a lane let it pass.
                 if (along < -2.6f || along > 10 || side > (along < 3.4f ? 1.45f : 1.55f)) continue;
-                if (!b.Mobile && along>0 && Battlefield.DistanceToLine(b.Position,at,target)<4.4f)
+                // Someone down can't step clear, but a vehicle driving away
+                // from them (they lie by the rear half of the hull) may go.
+                if (!b.Mobile && along<=0) continue;
+                if (!b.Mobile && Battlefield.DistanceToLine(b.Position,at,target)<4.4f)
                 {
                     if (d.sqrMagnitude<nearest) { nearest=d.sqrMagnitude; obstacle=b; }
                     driver.Pace=Mathf.Min(driver.Pace,Mathf.Clamp01((along-6)/4));
                 }
-                else driver.Pace=Mathf.Min(driver.Pace,Mathf.Clamp01((along-3.4f)/5));
+                else
+                {
+                    driver.Pace=Mathf.Min(driver.Pace,Mathf.Clamp01((along-3.4f)/5));
+                    // Someone who has not stepped clear in five seconds (at a
+                    // firing position, at work) is driven round like a body.
+                    if (driver.Still>=100 && along>0 && d.sqrMagnitude<nearest) { nearest=d.sqrMagnitude; obstacle=b; }
+                }
+                if (driver.Pace<.05f && driver.HeldBy==null) driver.HeldBy=b;
             }
             if (obstacle!=null) driver.AvoidBody(Map.Routes,obstacle.Position,Ticks);
         }
@@ -485,6 +508,15 @@ namespace Siltline
 
         internal int Stall => stall;
         internal int Jammed => jammed;
+        // What a check reports about a traveller that has stopped making progress.
+        internal string Trace(Routes nav) =>
+            $"{Duty} at {Position} to {destination}, step {cursor}/{steps.Count}{(Walking ? $" next {steps[cursor]}" : "")}, "+
+            $"route left {(Walking ? Remaining() : 0):F0} m, speed {Velocity.magnitude:F2}, headway {Headway:F2}, stall {stall}, confined {confined}, jam {jammed}, "+
+            $"stalled {Stalled} (retries {retries}), free {nav.Free(Position,Team.Stats.Travel)}, planned {plannedAt}/{nav.RevisionOf(Team.Stats.Travel)}"+
+            (detourTried >= 0 ? $", way round {(detourFound ? "found" : "not found")} at tick {detourTried}" : "")+
+            (Driver == null ? "" : $", driver waiting {Driver.Waiting}, yielding to {Driver.YieldingTo?.Name ?? "nobody"}, still {Driver.Still}, pace {Driver.Pace:F2}"+
+                (Driver.HeldBy != null ? $", held by {Driver.HeldBy.ReportName} ({Driver.HeldBy.Team.Role}, {Driver.HeldBy.Duty}{(Driver.HeldBy.Mobile ? "" : ", down")}) {(Driver.HeldBy.Position-Position).magnitude:F1} m away" : "")+
+                (Driver.Behind != null ? $", behind {Driver.Behind.Name}{(Driver.Behind.Moving ? "" : " (parked)")} {(Driver.Behind.At-Position).magnitude:F1} m away" : ""));
         internal float RouteLeft => Walking ? Remaining() : 0;
 
         // Metres of route left: to the next waypoint, then along the rest.
@@ -729,6 +761,19 @@ namespace Siltline
                     if (mode == Travel.Foot && !Stalled) face = Team.Heading;
                 }
                 if (Duty == Duty.Working || Inside) face = Vector2.zero;
+                if (wayAt >= 0 && mode == Travel.Wheel && Duty is Duty.Waiting or Duty.Holding)
+                {
+                    wayAt = -1;
+                    // It parks on the shoulder, backing towards the other driver
+                    // if it must, else going on ahead of them, and stays there.
+                    if ((nav.PullOver(Position,wayFor,out _,out var shoulder) || nav.PullOver(Position,-wayFor,out _,out shoulder)) &&
+                        (shoulder-Position).sqrMagnitude > 1)
+                    {
+                        Goal = shoulder;
+                        Route(map,shoulder,Duty.Moving);
+                        return;
+                    }
+                }
                 // Keep the order through a temporary obstruction. Stagger
                 // retries and back off, even when the next search fails.
                 if (Stalled && (heldDuty==Duty.Moving || heldDuty==Duty.Returning) &&
@@ -791,7 +836,11 @@ namespace Siltline
             if ((confined>=100 || stall>=80) && tick>=nextReplan && tick>=detourAt && nav.Spare)
             {
                 nextReplan=tick+80+Key%13;
-                Replan(map);
+                // Held by someone down in the road or a vehicle that doesn't
+                // move: a fresh plan would lead straight back into it.
+                if (mode==Travel.Wheel && Driver?.HeldBy is { } body) PassVehicle(nav,body.Position,Facing,tick,true);
+                else if (mode==Travel.Wheel && Driver?.Behind is { Moving: false } parked) PassVehicle(nav,parked.At,parked.Facing,tick);
+                else Replan(map);
                 if (!Walking) return;
             }
             if (confined>=200 && Duty==Duty.SeekingShelter)
@@ -828,8 +877,19 @@ namespace Siltline
             else if (!covering && (mode != Travel.Foot || (Headway >= .6f && Steering.sqrMagnitude <= 1) ||
                      (tick+Key)%2 == 0) && ++stall >= 60)
             {
-                if (cursor==steps.Count-1 && (left < 1.6f || (stall >= 100 && left < 4.5f)) &&
-                    nav.OpenSegment(Position,steps[cursor],mode))
+                // Within a few lengths of the spot and held by something that
+                // isn't moving off it (a vehicle parked or stuck there, someone
+                // down in the road): park here, short of it.
+                if (mode == Travel.Wheel && left < 20 && (Duty == Duty.Moving || Duty == Duty.Returning) &&
+                    (Driver?.Behind is { } ahead && (!ahead.Moving || ahead.Still >= 60) || Driver?.HeldBy is { Mobile: false }))
+                {
+                    steps.Clear();
+                    Velocity = Vector2.zero;
+                    Duty = Duty.Waiting;
+                    return;
+                }
+                if ((left < 1.6f || (cursor==steps.Count-1 && stall >= 100 && left < 4.5f)) &&
+                    nav.OpenSegment(Position,steps[steps.Count-1],mode))
                 {
                     steps.Clear();
                     Velocity = Vector2.zero;
@@ -848,6 +908,14 @@ namespace Siltline
                 }
             }
 
+            // Held a metre short of the spot: that is arriving.
+            if (mode == Travel.Wheel && Headway < .05f && left < 1.6f && nav.OpenSegment(Position,steps[steps.Count-1],mode))
+            {
+                steps.Clear();
+                Velocity = Vector2.zero;
+                if (Duty == Duty.Moving || Duty == Duty.Returning) Duty = Duty.Waiting;
+                return;
+            }
             // Cut corners whenever the waypoint after next is in clear sight, so
             // a borrowed or grid-shaped path straightens out as people walk it.
             if (mode!=Travel.Wheel && tick>=detourAt && cursor + 1 < steps.Count && ((steps[cursor]-Position).sqrMagnitude < 6 || (tick+Key)%5 == 0) &&
@@ -972,9 +1040,26 @@ namespace Siltline
             return (v*Mathf.Cos(r)+Vector2.Perpendicular(v)*Mathf.Sin(r)).normalized;
         }
 
+        // A driver held up behind this parked vehicle asked it to pull over,
+        // out of the lane they are driving along.
+        Vector2 wayFor;
+        int wayAt=-1;
+        internal void MakeWay(Vector2 lane,int tick)
+        {
+            if (Walking || !Mobile || Inside || Building!=null || Team.Work!=null || !(Duty is Duty.Waiting or Duty.Holding)) return;
+            wayFor=lane;
+            wayAt=tick;
+        }
+
         System.Collections.Generic.List<Vector2> bypass;
+        // The last search for a way round something in the road, for the checks.
+        int detourTried=-1;
+        bool detourFound;
         internal RoadUser Driver;
-        internal Vector2 RoadTarget => Walking ? steps[cursor] : Position;
+        // Where the driver is heading: past a waypoint less than a metre off,
+        // which says nothing about the way on.
+        internal Vector2 RoadTarget => !Walking ? Position :
+            cursor+1 < steps.Count && (steps[cursor]-Position).sqrMagnitude < 1 ? steps[cursor+1] : steps[cursor];
         internal void PullOver(Vector2 turn,Vector2 shoulder)
         {
             steps.Insert(cursor,turn);
@@ -988,8 +1073,11 @@ namespace Siltline
             if (Team.Stats.Human && Battlefield.DistanceToLine(center,Position,steps[cursor])>3.25f) return;
             detourAt=tick+40;
             bypass ??= new(12);
+            detourTried=tick;
+            detourFound=false;
             if (nav.Around(Position,steps[steps.Count-1],center,axis,Team.Stats.Travel,bypass,pedestrian))
             {
+                detourFound=true;
                 // A temporary obstruction on a bridge shouldn't send a walker
                 // all the way to the next crossing, then back on the next tick.
                 if (Team.Stats.Human && confined<160)
@@ -1004,6 +1092,9 @@ namespace Siltline
                 cursor=0;
                 tailCursor=-1;
                 detourAt=tick+100;
+                // Progress now counts along the way round, which is longer;
+                // finding it again and again without moving is no progress.
+                bestGap=Remaining();
                 return;
             }
             if (Team.Stats.Human || pedestrian) return;
@@ -1043,6 +1134,16 @@ namespace Siltline
         {
             var nav = map.Routes;
             float current = Velocity.magnitude;
+            // A waypoint under a metre off (the middle of the cell a fresh route
+            // or a way round starts from) isn't worth pivoting round, and a
+            // driver held still beside it would never reach it: aim past it.
+            while (!final && distance<.75f && ((int)Position.x==(int)next.x && (int)Position.y==(int)next.y ||
+                   nav.OpenSegment(Position,steps[cursor+1],Travel.Wheel)))
+            {
+                next=steps[++cursor];
+                distance=(next-Position).magnitude;
+                final=cursor==steps.Count-1;
+            }
             if (!final && distance<Mathf.Clamp(current*.26f,.25f,1.3f) &&
                 Driver?.YieldingTo==null && tick>=detourAt && nav.Cruise(Position,steps[cursor+1]))
             {
