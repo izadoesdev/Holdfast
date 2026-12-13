@@ -411,7 +411,13 @@ namespace Siltline
                         if (p.Team.Side == f.Side || !p.Mobile || p.Team.Safe || p.Team.Isolated) continue;
                         if (DistanceSquared(p.Position,site.Position) > 44*44) continue;
                         ++looks;
-                        if (!Map.ClearView(p.Position,p.Team.Stats.Eye,site.Position,3.5f,null,null)) continue;
+                        // A building can't hide itself: look at the ground just
+                        // outside the wall that faces the scout, not through the
+                        // walls at its middle, which only a hill could see over.
+                        var away=p.Position-site.Position;
+                        float front=site.Plan.Radius+1;
+                        if (away.sqrMagnitude>front*front &&
+                            !Map.ClearView(p.Position,p.Team.Stats.Eye,site.Position+away.normalized*front,2f,null,null)) continue;
                         Sighted(p,site,desk,index);
                         break;
                     }

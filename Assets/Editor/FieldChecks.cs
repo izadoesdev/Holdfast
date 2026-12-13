@@ -2294,7 +2294,11 @@ namespace Siltline.Editor
             game.Company.Supplies+=300;
             game.Company.Personnel+=20;
             var spot=ClearSite(game,Works.ForwardBase,new Vector2(104,150));
-            game.Complete(new Assignment{ Type=Works.ForwardBase,Side=1,Start=spot,End=spot });
+            // Built as a crew would: its ground cleared of trees first, whose
+            // canopy otherwise hides it from every side.
+            var build=new Assignment{ Type=Works.ForwardBase,Side=1,Start=spot,End=spot };
+            game.Map.ClearGrowth(build,game.Ticks);
+            game.Complete(build);
             var outpost=game.Sites[game.Sites.Count-1];
             int seenAt=-1, pincer=0, escorted=0, alone=0, samples=0;
             string lonely="";
