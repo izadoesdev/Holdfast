@@ -1942,11 +1942,11 @@ namespace Siltline
                     assaultFrom=tick;
                 }
                 attacking = tick;
-                // A direct advance on one axis goes in by fire and movement:
-                // the group that led covers from its position for the first
-                // half minute while the other assaults, then follows it in.
+                // A direct advance goes in by fire and movement: the group that
+                // led covers from its position for the first half minute while
+                // the other assaults, then follows it in.
                 int cover=-1;
-                if (plan==Approach.Advance && released>=0 && approaches.Count==1 && assault.Count>=2 && tick-assaultFrom<400)
+                if (plan==Approach.Advance && released>=0 && assault.Count>=2 && tick-assaultFrom<400)
                 {
                     cover=int.MaxValue;
                     foreach (int id in assault) cover=Mathf.Min(cover,id);
