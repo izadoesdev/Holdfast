@@ -109,7 +109,7 @@ namespace Siltline
         const int QueuedTicks=60;
         RoadUser failedYield;
         Vector2 shoulder, lane, turn;
-        int retry, yieldUntil, passAfter, askedAt=-1000;
+        int retry, yieldUntil, passAfter, divergingSince, askedAt=-1000;
         internal bool Waiting;
         internal int Still;
         // What stopped this driver last tick, for the checks: someone in the
@@ -168,6 +168,7 @@ namespace Siltline
             lane=Forward;
             YieldingTo=other;
             yieldUntil=tick+400;
+            divergingSince=0;
             if (vehicle!=null) vehicle.PullOver(turn,shoulder);
             else truck.PullOver(turn,shoulder);
             return true;
@@ -179,7 +180,18 @@ namespace Siltline
             {
                 var waiting=YieldingTo==other ? this : other;
                 var passing=waiting.YieldingTo;
+                // A new destination can take the other driver away without
+                // ever crossing our shoulder. Require sustained separation
+                // from the return lane, not just a turn at one waypoint.
+                var offset=passing.At-waiting.turn;
+                bool clear=offset.sqrMagnitude>12*12 &&
+                    (passing.At-waiting.At).sqrMagnitude>12*12 &&
+                    Vector2.Dot(offset,passing.Forward)>0 &&
+                    Vector2.Dot(passing.Forward,waiting.lane)>-.5f;
+                if (!clear) waiting.divergingSince=0;
+                else if (waiting.divergingSince==0) waiting.divergingSince=tick;
                 if (!passing.Moving || tick>=waiting.yieldUntil || Vector2.Dot(passing.At-waiting.shoulder,waiting.lane)<-7 ||
+                    (clear && tick-waiting.divergingSince>=20) ||
                     (passing.At-waiting.At).sqrMagnitude>2500)
                 {
                     waiting.YieldingTo=null;
@@ -659,6 +671,13 @@ namespace Siltline
             Mobile && Team.Work==null && Team.Garrison==null && Building==null && !Inside &&
             patient==null && Helper==null && Goal==MarchGoal;
 
+        // The pace belongs to one delivered march. It doesn't spread ahead
+        // of the local radio, to a carry, or to the next move or regroup.
+        float RunEffort => Team.RunOrder==LastOrder && Duty==Duty.Moving && Walking &&
+            Health==Condition.Fit && Stance==Stance.Stand && !Pinned && !Team.Overwatch && OnMarch
+                ? Mathf.InverseLerp(.81f,.4f,Fatigue) : 0;
+        internal bool Running => RunEffort>.05f && Velocity.sqrMagnitude>3.4f*3.4f;
+
         int nextRegroup, catchUpUntil;
         bool regrouped;
 
@@ -792,6 +811,84 @@ namespace Siltline
                 Headway = Mathf.Min(Headway,Mathf.Clamp01((Mathf.Abs(along)-3.3f)*.3f));
         }
 
+        int laneTick, laneRevision;
+        Vector2 laneAim, laneEnd;
+        MarchGround laneGround;
+
+        // Bias a short stretch of an already passable leg. Keep the original
+        // corners, endpoint, congestion bypasses and formation assignments.
+        Vector2 MarchHeading(Battlefield map,int tick,Vector2 end,Vector2 forward,float distance,MarchGround ground)
+        {
+            if (ground==MarchGround.Direct || distance<4 || InPassage || tick<detourAt ||
+                confined>35 || Headway<.65f || Steering.sqrMagnitude>1) return forward;
+            int revision=map.Routes.RevisionOf(Travel.Foot);
+            if (tick>=laneTick || end!=laneEnd || ground!=laneGround || revision!=laneRevision)
+            {
+                laneRevision=revision;
+                laneTick=tick+7+Key%3;
+                laneEnd=end;
+                laneGround=ground;
+                float lead=Mathf.Min(6,distance*.55f);
+                var straight=Position+forward*lead;
+                var across=Vector2.Perpendicular(forward);
+                laneAim=straight;
+                float best=0;
+                float ceiling=ground==MarchGround.Road ? 1.85f : 1.35f*1.85f;
+                bool directional=ground==MarchGround.Cover && tick<alarmUntil;
+                for (int i=0;i<=12;i++)
+                {
+                    float offset=((i+1)/2)*.85f*(i%2==0 ? 1 : -1);
+                    // Ordered by increasing deviation. No wider lane can
+                    // improve on a continuous strip of the best terrain.
+                    float penalty=.105f*Mathf.Abs(offset);
+                    if (Mathf.Abs(offset)>lead*.9f || ceiling-penalty<=best) break;
+                    var point=straight+across*offset;
+                    float score=GroundScore(map,point,ground);
+                    if (score==0) continue;
+                    if (directional && score==1 && !Screens(map,point,danger)) continue;
+                    score+=GroundScore(map,point+forward*1.75f,ground)*.5f;
+                    score+=GroundScore(map,point-forward*1.75f,ground)*.35f;
+                    score-=penalty;
+                    if (score<=best || (i!=0 && (!map.Routes.OpenSegment(Position,point,Travel.Foot) ||
+                        !map.Routes.OpenSegment(point,end,Travel.Foot)))) continue;
+                    best=score;
+                    laneAim=point;
+                }
+                // On a long open leg, join a parallel road only if it persists
+                // far enough for the speed gain to repay both diagonal joins.
+                if (best==0 && ground==MarchGround.Road && distance>=48)
+                {
+                    float reach=Mathf.Min(84,distance-12);
+                    for (int i=0;i<8;i++)
+                    {
+                        float offset=(4+i/2*2)*(i%2==0 ? 1 : -1);
+                        var join=Position+forward*12+across*offset;
+                        if (!map.OnRoad(join)) continue;
+                        float extra=2*(Mathf.Sqrt(144+offset*offset)-12);
+                        float run=0;
+                        while (run+6<=reach-12 && map.OnRoad(join+forward*(run+6))) run+=6;
+                        if (run<18 || extra>run*(1-1/1.12f) ||
+                            !map.Routes.OpenSegment(Position,join,Travel.Foot) ||
+                            !map.Routes.OpenSegment(join,join+forward*run,Travel.Foot) ||
+                            !map.Routes.OpenSegment(join,end,Travel.Foot)) continue;
+                        laneAim=join;
+                        laneTick=tick+20;
+                        break;
+                    }
+                }
+            }
+            var aim=laneAim-Position;
+            return Vector2.Dot(aim,forward)>1 ? aim.normalized : forward;
+        }
+
+        static float GroundScore(Battlefield map,Vector2 p,MarchGround ground)
+        {
+            if (ground==MarchGround.Road) return map.OnRoad(p) ? 1 : 0;
+            if (map.Sheltered(p)) return 1.35f;
+            // A riverbank also blocks walking, but isn't a wall or tree.
+            return map.NearBarrier(p) && map.Shore(p)>1.8f ? 1 : 0;
+        }
+
         void TravelStep(Battlefield map,int tick)
         {
             var nav = map.Routes;
@@ -919,7 +1016,10 @@ namespace Siltline
                 (Duty==Duty.Moving || Duty==Duty.Returning) && (steps[cursor]-Position).sqrMagnitude>2.25f)
                 StepAround(nav,tick);
             if (confined>=100) independentUntil=tick+140;
-            if ((confined>=100 || stall>=80) && tick>=nextReplan && tick>=detourAt && nav.Spare)
+            // A blocked formation typically hits its retry threshold together.
+            // Spread discretionary foot retries across four ticks (<=150 ms).
+            if ((confined>=100 || stall>=80) && tick>=nextReplan && tick>=detourAt && nav.Spare &&
+                (mode!=Travel.Foot || ((tick+Key)&3)==0))
             {
                 nextReplan=tick+80+Key%13;
                 // Held by someone down in the road or a vehicle that doesn't
@@ -955,7 +1055,7 @@ namespace Siltline
             // Under fire, half the section covers while the other half moves,
             // except over the last few metres.
             bool covering = mode == Travel.Foot && Duty == Duty.Moving && Team.Overwatch && Slot%2 == Team.Bound &&
-                            !Withdrawing && Health == Condition.Fit && left > 6;
+                            !Withdrawing(tick) && Health == Condition.Fit && left > 6;
             if (!covering && left < bestGap-.6f) { bestGap = left; stall = 0; }
             // People held up by people rather than ground (a queue at a bridge
             // or a gap) wait it out twice as long before giving up; a
@@ -1018,11 +1118,12 @@ namespace Siltline
             Vector2 next = steps[cursor], delta = next-Position;
             float distance = delta.magnitude;
             bool final = cursor == steps.Count-1;
-            float speed = Team.Stats.Speed*PersonalPace*(1-Fatigue*.3f);
+            float run=RunEffort;
+            float speed = (Team.Stats.Speed+1.94f*run)*PersonalPace*(1-Fatigue*.3f);
             if (Health == Condition.Injured) speed *= .48f;
             if (Duty == Duty.Carrying) speed *= .53f;
             if (Duty == Duty.SeekingShelter && Health == Condition.Fit) speed *= 1.24f;
-            if (Pinned && !Withdrawing) speed *= .35f;
+            if (Pinned && !Withdrawing(tick)) speed *= .35f;
             if (mode == Travel.Wheel)
             {
                 Drive(map,next,distance,final,speed,tick);
@@ -1031,6 +1132,13 @@ namespace Siltline
             var heading = distance > .0001f ? delta/distance : Facing;
             if (mode==Travel.Foot)
             {
+                if (Duty==Duty.Moving && OnMarch)
+                {
+                    var ground=UnderFire(tick) || HasNews(tick) || Target!=null || Team.Overwatch
+                        ? MarchGround.Cover : Team.PreferredGround;
+                    heading=MarchHeading(map,tick,next,heading,distance,ground);
+                    if (ground==MarchGround.Road && map.OnRoad(Position)) speed*=1.12f;
+                }
                 float slope=Mathf.Abs(map.Elevation(Position+heading*.62f)-map.Elevation(Position));
                 speed*=Mathf.Lerp(1,.46f,Mathf.InverseLerp(.12f,.82f,slope));
             }
@@ -1066,7 +1174,10 @@ namespace Siltline
                     if (nav.OpenSegment(Position,coast,mode)) Position=OutsideHull(coast,nav);
                     return;
                 }
-                desired = Vector2.ClampMagnitude(desired,speed*1.4f);
+                // Don't stack the road and catch-up bonuses into an
+                // unplayably fast sprint. Bound the fallback step as well.
+                if (run>0) speed=Mathf.Min(speed,6.4f);
+                desired = Vector2.ClampMagnitude(desired,run>0 ? Mathf.Min(speed*1.4f,6.4f) : speed*1.4f);
             }
             bool onGround = mode != Travel.Air;
             float acceleration = onGround ? 9 : 12;
@@ -1226,7 +1337,9 @@ namespace Siltline
             // A waypoint under a metre off (the middle of the cell a fresh route
             // or a way round starts from) isn't worth pivoting round, and a
             // driver held still beside it would never reach it: aim past it.
-            while (!final && distance<.75f && ((int)Position.x==(int)next.x && (int)Position.y==(int)next.y ||
+            // Meet holds the passing driver until this vehicle is within
+            // 40 cm of the shoulder. Never skip that waypoint at 75 cm.
+            while (!final && Driver?.YieldingTo==null && distance<.75f && ((int)Position.x==(int)next.x && (int)Position.y==(int)next.y ||
                    nav.OpenSegment(Position,steps[cursor+1],Travel.Wheel)))
             {
                 next=steps[++cursor];

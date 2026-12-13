@@ -273,6 +273,39 @@ namespace Siltline
             if (s.NextReport <= Ticks) radio.Report(s,Supported(s));
         }
 
+        // The front follows recent reports and friendly units in contact, not
+        // the position of unseen opponents or a fixed line across the map.
+        internal MarchGround GroundFor(Section s)
+        {
+            bool supported=false;
+            var leader=s.Leader;
+            var at=leader.Position;
+            foreach (var contact in Desk(s.Side).Contacts.Values)
+                if (Ticks-contact.At<240 && DistanceSquared(at,contact.Position)<45*45)
+                    return MarchGround.Cover;
+            // Own reports still count even if the section is strung out.
+            // Other teams need only the existing local spatial index.
+            foreach (var p in s.People)
+            {
+                if (!p.Mobile) continue;
+                if (p.UnderFire(Ticks) || p.HasNews(Ticks) || p.Target!=null) return MarchGround.Cover;
+                if (p!=leader && DistanceSquared(at,p.Position)<24*24) supported=true;
+            }
+            var area=Nearby(at,32);
+            for (int y=area.yMin;y<area.yMax;y++)
+            for (int x=area.xMin;x<area.xMax;x++)
+            for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
+            {
+                var team=p.Team;
+                if (team==s || team.Side!=s.Side || team.Wiped || !p.Mobile || team.Stats.Travel==Travel.Air) continue;
+                float gap=DistanceSquared(at,p.Position);
+                if (gap>=32*32 || DistanceSquared(at,team.Position)>50*50) continue;
+                if (p.UnderFire(Ticks) || p.HasNews(Ticks) || p.Target!=null) return MarchGround.Cover;
+                if (gap<24*24) supported=true;
+            }
+            return supported ? MarchGround.Road : MarchGround.Direct;
+        }
+
         // Pace and cover on the march, from what the section's members can see
         // of each other: how far the furthest trails its station, and whether
         // anyone has an enemy in sight or is under fire, so half covers the other.
@@ -283,6 +316,18 @@ namespace Siltline
             if (!s.Stats.Human) return;
             s.Spacing=Mathf.Max(0,s.Spacing-Step/180);
             var leader = s.Leader;
+            if (s.MarchOrder==s.LastOrder && Ticks>=s.NextGroundCheck)
+            {
+                s.NextGroundCheck=Ticks+9+s.Id%4;
+                foreach (var walker in s.People)
+                {
+                    if (!walker.Walking || walker.Duty!=Duty.Moving || !walker.OnMarch) continue;
+                    var ground=GroundFor(s);
+                    if (ground==MarchGround.Cover) s.CautiousUntil=Ticks+60;
+                    s.PreferredGround=Ticks<s.CautiousUntil ? MarchGround.Cover : ground;
+                    break;
+                }
+            }
             if (!leader.Walking || leader.Duty != Duty.Moving) return;
             int alert = 0, mobile = 0;
             foreach (var p in s.People)
@@ -331,53 +376,69 @@ namespace Siltline
 
         void Command(bool periodic)
         {
-            ResidentDesk.ReviewPending=false;
             LastCommandTick=Ticks;
+            ExecuteOrders(resident,Rival,ResidentDesk,red,periodic);
+        }
+
+        // Only a headless duel opts into a second commander. Its decisions
+        // use the same report delivery, order costs and radio as the resident.
+        Commander companyAI;
+        internal int CompanyCheckpoints => companyAI?.Secured ?? 0;
+        internal void EnableDuel()
+        {
+            companyAI=new Commander(Company,Map.Layout.relays,Map.Structures,Map);
+        }
+
+        Commander Planner(Force force) => force==Rival ? resident : companyAI;
+
+        void ExecuteOrders(Commander planner,Force force,CommandPost desk,List<Section> teams,bool periodic)
+        {
+            desk.ReviewPending=false;
             long t = Timings.Now;
-            resident.Think(ResidentDesk,Ticks,planEconomy:periodic);
+            planner.Think(desk,Ticks,planEconomy:periodic);
             t = Timings.Lap(Timings.Part.Planning,t);
-            foreach (var d in resident.Orders)
+            foreach (var d in planner.Orders)
             {
                 switch (d.Kind)
                 {
                     case Directive.Build:
                         t = Timings.Now;
-                        var spot = FindSite(Rival,d.Type,d.Point,d.Yaw,4);
-                        string error = spot.HasValue ? Commission(Rival,d.Type,spot.Value,null,d.Yaw,nobody,false) : "No room";
-                        resident.Placed(error == null,error != null && error.StartsWith("Need"));
+                        var spot = FindSite(force,d.Type,d.Point,d.Yaw,4);
+                        string error = spot.HasValue ? Commission(force,d.Type,spot.Value,null,d.Yaw,nobody,false) : "No room";
+                        planner.Placed(error == null,error != null && error.StartsWith("Need"));
                         t = Timings.Lap(Timings.Part.Siting,t);
                         break;
                     case Directive.Line:
                         t = Timings.Now;
                         // The staff try the line a few metres either side before
                         // reporting it can't go in (the company's works may be there).
-                        error = Commission(Rival,d.Type,d.Point,d.Path,0,nobody,false);
+                        error = Commission(force,d.Type,d.Point,d.Path,0,nobody,false);
                         var across = Vector2.Perpendicular(d.Path[d.Path.Count-1]-d.Path[0]).normalized;
                         for (int k = 1; k <= 8 && error != null && !error.StartsWith("Need"); ++k)
                         {
                             var shift = across*((k+1)/2*3.5f*(k%2 == 0 ? -1 : 1));
                             var moved = new List<Vector2>(d.Path.Count);
                             foreach (var p in d.Path) moved.Add(p+shift);
-                            error = Commission(Rival,d.Type,moved[0],moved,0,nobody,false);
+                            error = Commission(force,d.Type,moved[0],moved,0,nobody,false);
                         }
-                        resident.Placed(error == null,error != null && error.StartsWith("Need"));
+                        planner.Placed(error == null,error != null && error.StartsWith("Need"));
                         t = Timings.Lap(Timings.Part.Siting,t);
                         break;
                     case Directive.Recruit:
-                        resident.PurchaseResult(d.Role,OrderUnit(Rival,d.Role),Ticks);
+                        planner.PurchaseResult(d.Role,OrderUnit(force,d.Role),Ticks);
                         break;
                     case Directive.ExpandFleet:
-                        resident.PurchaseResult(Role.Hauler,OrderUnit(Rival,Role.Hauler,true),Ticks);
+                        planner.PurchaseResult(Role.Hauler,OrderUnit(force,Role.Hauler,true),Ticks);
                         break;
                     case Directive.Airlift:
-                        if (Airlift(Rival,ResidentDesk.Units[d.Group],d.Post)!=null)
-                            resident.ReliefResult(d.Post,-1,Ticks);
+                        if (Airlift(force,desk.Units[d.Group],d.Post)!=null)
+                            planner.ReliefResult(d.Post,-1,Ticks);
                         break;
                     default:
-                        red[d.Group].Standby = false;
+                        teams[d.Group].Standby = false;
                         if (d.Kind==Directive.Garrison)
-                            Transmit(red[d.Group],Intent.Garrison,d.Point,d.Reason,null,Map.Structures[d.Building]);
-                        else Transmit(red[d.Group],Intent.Move,d.Point,d.Reason);
+                            Transmit(teams[d.Group],Intent.Garrison,d.Point,d.Reason,null,Map.Structures[d.Building]);
+                        else Transmit(teams[d.Group],Intent.Move,d.Point,d.Reason);
                         break;
                 }
             }
@@ -411,29 +472,32 @@ namespace Siltline
                         if (p.Team.Side == f.Side || !p.Mobile || p.Team.Safe || p.Team.Isolated) continue;
                         if (DistanceSquared(p.Position,site.Position) > 44*44) continue;
                         ++looks;
-                        // A building can't hide itself: look at the ground just
-                        // outside the wall that faces the scout, not through the
-                        // walls at its middle, which only a hill could see over.
-                        var away=p.Position-site.Position;
-                        float front=site.Plan.Radius+1;
-                        if (away.sqrMagnitude>front*front &&
-                            !Map.ClearView(p.Position,p.Team.Stats.Eye,site.Position+away.normalized*front,2f,null,null)) continue;
-                        Sighted(p,site,desk,index);
+                        // A building's own near wall can hide its centre.
+                        // Trace to the facing roof edge, not through the roof.
+                        var eye=p.Aperture;
+                        var edge=site.Position;
+                        if (site.Host==null)
+                        {
+                            var local=Footprint.ToLocal(eye,site.Position,site.Yaw);
+                            float scale=Mathf.Max(Mathf.Abs(local.x)/(site.Plan.Width*.5f+.7f),
+                                                  Mathf.Abs(local.y)/(site.Plan.Depth*.5f+.7f));
+                            edge+=(eye-site.Position)/Mathf.Max(1,scale);
+                        }
+                        if (!Map.ClearView(eye,p.Team.Stats.Eye+p.Lift,edge,3.3f,p.Inside?p.Building:null,site.Host)) continue;
+                        ReportSite(p.Team,desk,site,index);
                         break;
                     }
                 }
         }
 
-        // The sighting goes up the chain. Apart from the loop above, so the
-        // message's captured state is allocated only for a site actually seen,
-        // not for every site looked for in every tick.
-        void Sighted(Person p,Site site,CommandPost desk,int index)
+        // Only allocate a radio callback when a report actually goes out.
+        void ReportSite(Section team,CommandPost desk,Site site,int index)
         {
             site.Reporting=true;
             int at=Ticks;
             var location=site.Position;
             bool occupied=!site.Lost;
-            (p.Team.Side>0 ? outbound : inland).Send(p.Team,Supported(p.Team),() =>
+            (team.Side>0 ? outbound : inland).Send(team,Supported(team),() =>
             {
                 site.Reporting=false;
                 site.Seen=true;
@@ -502,6 +566,7 @@ namespace Siltline
             // Spend before production. Capture ticks (multiples of 20) never coincide.
             bool periodic=(Ticks-1)%100==0;
             if (periodic) Command(true);
+            if (periodic && companyAI!=null) ExecuteOrders(companyAI,Company,Headquarters,blue,true);
             t = Timings.Lap(Timings.Part.Commander,t);
             foreach (var s in blue) StepSection(s,outbound);
             t = Timings.Lap(Timings.Part.Company,t);
@@ -527,6 +592,8 @@ namespace Siltline
                 foreach (var carrier in new List<Section>(lifts.Keys)) ReleaseLift(carrier);
             t = Timings.Lap(Timings.Part.Bastions,t);
             if (!periodic && Winner==0 && ResidentDesk.ReviewPending) Command(false);
+            if (companyAI!=null && !periodic && Winner==0 && Headquarters.ReviewPending)
+                ExecuteOrders(companyAI,Company,Headquarters,blue,false);
             t = Timings.Lap(Timings.Part.Commander,t);
             Reap();
             t = Timings.Lap(Timings.Part.Reap,t);

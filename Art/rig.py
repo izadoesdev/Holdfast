@@ -13,6 +13,7 @@ from mathutils import Euler, Matrix, Quaternion, Vector
 from mesh import MODELS, ROOT, Part, blender
 from people import FIELD_KIT, PASSENGER_GRIP, SIDES
 from uniform import paint_uniform
+import wardrobe
 
 FPS = 30
 CLIPS = {"Stand":108,"Walk":26,"Run":18,"Limp":33,"Crouch":53,"Help":36,
@@ -177,6 +178,7 @@ def make_skin(model,group,material):
 def skin_mesh(model,name,joints,rest,rig,group,material):
     skin = Part(name,atlas=model.atlas)
     weights = []
+    lining = []
     for part in model.parts:
         bone = "Hips" if part is model else part.name.split("_",1)[1]
         offset = len(skin.verts)
@@ -194,7 +196,10 @@ def skin_mesh(model,name,joints,rest,rig,group,material):
             q = rest[a][1].slerp(rest[b][1],w[b])
             x,y,z = target + q @ (p-pivot)
             skin.verts.append((x,z,-y))
+            lining.append(target + q @ (wardrobe.lining(bone,part,p)-pivot)
+                          if hasattr(part,"options") else (x,y,z))
     mesh = skin.object(material,group)
+    wardrobe.dress(mesh,model,lining)
     mesh.parent = rig
     slots = {key:mesh.vertex_groups.new(name=key) for key in PARENT}
     for i,weights_at_vertex in enumerate(weights):
@@ -811,7 +816,7 @@ def export_character(model,material):
     bpy.context.view_layer.update()
     bpy.ops.export_scene.fbx(filepath=str(MODELS/f"{model.name}.fbx"),use_selection=True,
         axis_forward="-Z",axis_up="Y",apply_scale_options="FBX_SCALE_ALL",
-        object_types={"MESH","ARMATURE"},add_leaf_bones=False,use_triangles=True,
+        object_types={"MESH","ARMATURE"},add_leaf_bones=False,use_triangles=True,use_mesh_modifiers=False,
         bake_anim=True,bake_anim_use_all_actions=False,bake_anim_use_nla_strips=False,
         bake_anim_force_startend_keying=True,bake_anim_simplify_factor=.1,path_mode="RELATIVE")
     for obj in group.objects:

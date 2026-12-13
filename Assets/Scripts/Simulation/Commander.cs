@@ -98,9 +98,10 @@ namespace Siltline
             public readonly Service Kind;
             public readonly Vector2 At;
             public readonly int Priority, Team;
-            public Request(Service kind,Vector2 at,int priority,int team=-1)
+            public readonly bool Immobile;
+            public Request(Service kind,Vector2 at,int priority,int team=-1,bool immobile=false)
             {
-                Kind=kind; At=at; Priority=priority; Team=team;
+                Kind=kind; At=at; Priority=priority; Team=team; Immobile=immobile;
             }
         }
         // One record per responder. Route trouble belongs to the pairing,
@@ -135,7 +136,17 @@ namespace Siltline
         // Each attacking section's approach: where it forms up, and where it was sent.
         readonly Dictionary<int,Vector2> axis = new Dictionary<int,Vector2>(), sent = new Dictionary<int,Vector2>();
         readonly List<Vector2> approaches = new List<Vector2>(2), patrol = new List<Vector2>();
-        int step, attempts, launched = -1, strength, attacking = -1, regroupUntil, leg;
+        // The commander's terrain is immutable. Keep only the most recent
+        // objective's nine public-map samples; rescore reports on each visit.
+        readonly List<(float angle,float terrain,Vector2 at)> approachesOnMap=new(9);
+        Vector2 sampledObjective;
+        int step, attempts, launched = -1, strength, attacking = -1, regroupUntil;
+        struct PatrolProgress
+        {
+            public int Leg, LastProgress;
+            public float Best;
+        }
+        readonly Dictionary<int,PatrolProgress> patrols=new Dictionary<int,PatrolProgress>();
         bool rebuilding;
         int now, retryConstruction, failedBuilds;
         readonly int[] purchaseAfter=new int[Profile.Roster.Length];
@@ -255,7 +266,7 @@ namespace Siltline
             // A distant report offers only the next stop, never the final site.
             // Prefer a direct local visit unless it entails a costly detour.
             if (needsStop) Consider(0,stops[secured],60+Mathf.Min(3,stopRetries)*12);
-            checkpoint=needsStop && objectiveKey==0;
+            checkpoint=needsStop && objectiveKey==0 && best<float.PositiveInfinity;
             if (checkpoint || objectiveKey!=0) return true;
             if (known) return false;
             objective=patrol[nextVisit];
@@ -289,6 +300,8 @@ namespace Siltline
             // company's main FOB where it would put a forward base, then back
             // through the middle of the district.
             foreach (var post in posts) patrol.Add(post);
+            if (posts.Length>1 && (posts[0]-home).sqrMagnitude>(posts[posts.Length-1]-home).sqrMagnitude)
+                patrol.Reverse();
             var company = Battlefield.Mirror(home);
             for (int i=0;i<stops.Length;++i)
             {
@@ -299,6 +312,7 @@ namespace Siltline
             }
             forward=stops[1]-ahead*15;
             patrol.Add(company+(home-company).normalized*70+side*45);
+            patrol.Add(company+(home-company).normalized*70);
             patrol.Add(company+(home-company).normalized*70-side*45);
             patrol.Add((home+company)*.5f);
         }
@@ -421,6 +435,7 @@ namespace Siltline
             // One pickup per team. Prefer living patients, then the oldest
             // roster slot. Already served rooms do not summon an ambulance.
             int priority=0;
+            bool immobile=false;
             Vector2 at=default;
             foreach (var p in g.People)
             {
@@ -430,12 +445,13 @@ namespace Siltline
                 int rank=p.Condition==Condition.Unable?100:p.Condition==Condition.Injured?90:50;
                 if (rank<=priority || rank>50 && Covered(p.Position,false)) continue;
                 priority=rank;
+                immobile=p.Condition==Condition.Unable;
                 at=p.Position;
             }
             if (priority>0)
             {
                 if (priority>50) ++fieldPatients;
-                requests.Add(new Request(priority>50?Service.Aid:Service.Recovery,at,priority,g.Id));
+                requests.Add(new Request(priority>50?Service.Aid:Service.Recovery,at,priority,g.Id,immobile));
             }
             if (!g.Ready) return;
             if (secured>0 && !g.EnRoute && !g.Pending && !g.Busy && (g.Role is Role.Line or Role.Guard) &&
@@ -585,8 +601,32 @@ namespace Siltline
             if (!g.EnRoute && (g.Position-request.At).sqrMagnitude<=9*9) return;
             if (same && run.Issued>=0 && !g.EnRoute && now-run.Issued<600 &&
                 (g.Destination-request.At).sqrMagnitude<12*12) return;
-            if (same && g.EnRoute && (g.Destination-request.At).sqrMagnitude<10*10) return;
+            bool park=request.Immobile && g.Role==Role.Ambulance;
+            float gap=(g.Destination-request.At).sqrMagnitude;
+            if (same && g.EnRoute && gap<10*10 && (!park || gap>=6*6)) return;
             var goal=request.At;
+            // Keep the patient as the job's progress reference, but park
+            // outside the driver's collision buffer and inside aid range.
+            if (park)
+            {
+                var approach=(g.Position-goal).normalized;
+                if (approach==Vector2.zero) approach=ahead;
+                goal+=approach*8;
+                if (map!=null)
+                {
+                    for (int i=0;i<4;i++)
+                    {
+                        var candidate=request.At+approach*8;
+                        if (map.Routes.NearestReachable(g.Position,candidate,Travel.Wheel,out var open,2) &&
+                            (open-request.At).sqrMagnitude is >=36 and <100)
+                        {
+                            goal=open;
+                            break;
+                        }
+                        approach=Vector2.Perpendicular(approach);
+                    }
+                }
+            }
             if (request.Kind==Service.Workshop) goal+=(g.Position-goal).normalized*9;
             if (request.Kind==Service.Relay) goal+=(home-goal).normalized*9;
             string reason=request.Kind switch
@@ -967,11 +1007,32 @@ namespace Siltline
                 approaches.Add(target+back*40);
                 return;
             }
-            map.Routes.Nearest(home,Travel.Foot,out var start,8);
             float best = float.MinValue, second = float.MinValue;
             Vector2 first = default, other = default;
             float firstAngle = 0;
-            var scores = new List<(float angle, float score, Vector2 at)>();
+            if (sampledObjective!=target || approachesOnMap.Count==0) SampleApproaches(target,back);
+            System.Span<float> scores=stackalloc float[9];
+            for (int i=0;i<approachesOnMap.Count;i++)
+            {
+                var c=approachesOnMap[i];
+                float score=c.terrain-Danger(c.at)*25-Danger(Vector2.Lerp(target,c.at,.5f))*25;
+                scores[i]=score;
+                if (score>best) { best=score; first=c.at; firstAngle=c.angle; }
+            }
+            for (int i=0;i<approachesOnMap.Count;i++)
+            {
+                var c=approachesOnMap[i];
+                if (Mathf.Abs(c.angle-firstAngle)>=50 && scores[i]>second) { second=scores[i]; other=c.at; }
+            }
+            approaches.Add(approachesOnMap.Count>0 ? first : target+back*40);
+            if (second>float.MinValue && second>best-40) approaches.Add(other);
+        }
+
+        void SampleApproaches(Vector2 target,Vector2 back)
+        {
+            sampledObjective=target;
+            approachesOnMap.Clear();
+            map.Routes.Nearest(home,Travel.Foot,out var start,8);
             for (float angle = -80; angle <= 80; angle += 20)
             {
                 float r = angle*Mathf.Deg2Rad;
@@ -984,14 +1045,8 @@ namespace Siltline
                     if (!map.ClearView(target,1.6f,q,1.4f)) cover += 1;
                     if (map.Sheltered(q)) cover += .5f;
                 }
-                float score = cover*10-Mathf.Abs(angle)*.06f-Danger(at)*25-Danger(Vector2.Lerp(target,at,.5f))*25;
-                scores.Add((angle,score,at));
+                approachesOnMap.Add((angle,cover*10-Mathf.Abs(angle)*.06f,at));
             }
-            foreach (var c in scores) if (c.score > best) { best = c.score; first = c.at; firstAngle = c.angle; }
-            foreach (var c in scores)
-                if (Mathf.Abs(c.angle-firstAngle) >= 50 && c.score > second) { second = c.score; other = c.at; }
-            approaches.Add(scores.Count > 0 ? first : target+back*40);
-            if (second > float.MinValue && second > best-40) approaches.Add(other);
         }
 
         static int Recent(CommandPost reports,Vector2 center,int tick)
@@ -1011,8 +1066,9 @@ namespace Siltline
                 if (visiting>=0) visitedStructures.Add(visiting);
                 diversion=null;
                 nextDiversion=now+400;
-                progressAt=now;
-                bestDistance=float.PositiveInfinity;
+                // Pause the travel clock only for the scheduled visit.
+                // Repeated reports must not reset the entire leg's progress.
+                progressAt+=800;
             }
             if (!diversion.HasValue && now>=nextDiversion)
             {
@@ -1063,7 +1119,8 @@ namespace Siltline
                 float shift=stopRetries==0 ? 0 : stopRetries%2==1 ? 14 : -14;
                 for (int i=0;i<2;++i)
                 {
-                    var at=Vector2.Lerp(Frontier,objective,.55f)+side*(shift+(i==0?-5:5));
+                    var stage=Vector2.MoveTowards(Frontier,objective,Mathf.Min(48,Vector2.Distance(Frontier,objective)*.55f));
+                    var at=stage+side*(shift+(i==0?-5:5));
                     if (map!=null && map.Routes.NearestReachable(Frontier,at,Travel.Foot,out var open,12)) at=open;
                     approaches.Add(at);
                 }
@@ -1223,9 +1280,13 @@ namespace Siltline
                 var at=danger.Value;
                 int quota=(pressed!=null || Recent(reports,at,tick)>4 ? 2 : 1)-pendingDefenders;
                 int budget=MemberLimit-pendingMembers;
+                // Reserve a place only for an order we can actually send,
+                // or a group already at (or bound for) the requested point.
+                bool CanRespond(Group g) => g!=null && g.Present<=budget &&
+                    (AtOrHeadingTo(g,at) || CanTask(g,tick,120,true));
                 void Assign(ref Group group)
                 {
-                    if (quota<=0 || group==null || group.Present>budget) return;
+                    if (quota<=0 || !CanRespond(group)) return;
                     Task(group,new Direction(group.Id,at,"Defend the base"),tick,120,true);
                     budget-=group.Present;
                     group=null;
@@ -1237,7 +1298,7 @@ namespace Siltline
                 {
                     Group nearest=null;
                     foreach (var g in available)
-                        if (g.Present<=budget && (!assault.Contains(g.Id) || pressed!=null) && (nearest==null ||
+                        if (CanRespond(g) && (!assault.Contains(g.Id) || pressed!=null) && (nearest==null ||
                             (g.Position-at).sqrMagnitude<(nearest.Position-at).sqrMagnitude)) nearest=g;
                     if (nearest==null) break;
                     assault.Remove(nearest.Id);
@@ -1325,12 +1386,23 @@ namespace Siltline
                 distance+=Vector2.Distance(g.Position,attacking<0?stage:objective);
             }
             distance/=assault.Count;
-            if (distance<bestDistance-5)
+            if (!diversion.HasValue && distance<bestDistance-5)
             {
                 bestDistance=distance;
                 progressAt=tick;
             }
-            if (left*10 < strength*6 || arrived<0 && (tick-progressAt>=1400 || tick-launched>5400))
+            // Once reports place the group on the objective, closing another
+            // five metres may be impossible. Bound the contest separately
+            // from the march; never waive the strength check.
+            if (objectiveKey!=0 && attacking>=0 && arrived<0 && distance<11)
+            {
+                arrived=tick;
+                diversion=null;
+            }
+            bool timedOut=arrived<0
+                ? tick-launched>5400 || (!diversion.HasValue && tick-progressAt>=1400)
+                : objectiveKey!=0 && (tick-arrived>=2400 || distance>22 && tick-progressAt>=1400);
+            if (left*10 < strength*6 || timedOut)
             {
                 foreach (var g in reports.Units)
                     if (assault.Contains(g.Id)) Task(g,new Direction(g.Id,secured>0?Frontier:home+ahead*30,"Fall back"),tick,0);
@@ -1344,7 +1416,10 @@ namespace Siltline
                 if (arrived<0) arrived=tick;
                 // Placement only queues a job. Wait for the completed map
                 // object, with a bounded delay if builders cannot get there.
-                if (tick-arrived>=400 && (PostComplete() || tick-arrived>=2000) && distance<22 &&
+                // At the far end of the supply line don't leave a whole
+                // group waiting for builders to cross the enlarged valley.
+                int waitLimit=secured==stops.Length-1 ? 1200 : 2000;
+                if (tick-arrived>=400 && (PostComplete() || tick-arrived>=waitLimit) && distance<22 &&
                     Recent(reports,objective,tick)==0)
                 {
                     ++secured;
@@ -1435,10 +1510,30 @@ namespace Siltline
         // skip any where its sections were recently hurt.
         void Scout(Group g, int tick)
         {
-            var at = patrol[leg%patrol.Count];
-            for (int tries = 0; tries < patrol.Count && Danger(at) > 0; ++tries) at = patrol[++leg%patrol.Count];
-            bool advance=(g.Position-at).sqrMagnitude<15*15 || lastTask.TryGetValue(g.Id,out int last) && tick-last>1600;
-            if (advance) at=patrol[++leg%patrol.Count];
+            // Reissuing an order isn't progress. Conversely, a long crossing
+            // shouldn't time out while reports keep getting closer.
+            if (!patrols.TryGetValue(g.Id,out var state))
+                state=new PatrolProgress { Leg=patrols.Count%patrol.Count, Best=float.PositiveInfinity };
+            var at=patrol[state.Leg];
+            float distance=Vector2.Distance(g.Position,at);
+            if (distance<state.Best-5)
+            {
+                state.LastProgress=tick;
+                state.Best=distance;
+            }
+            bool advance=distance<15 || tick-state.LastProgress>1600 || Danger(at)>0;
+            if (advance)
+            {
+                for (int i=0;i<patrol.Count;i++)
+                {
+                    state.Leg=(state.Leg+1)%patrol.Count;
+                    at=patrol[state.Leg];
+                    if (Danger(at)==0 && (g.Position-at).sqrMagnitude>=15*15) break;
+                }
+                state.Best=Vector2.Distance(g.Position,at);
+                state.LastProgress=tick;
+            }
+            patrols[g.Id]=state;
             Task(g,new Direction(g.Id,at,"Scout"),tick,advance?100:600);
         }
 
@@ -1470,17 +1565,21 @@ namespace Siltline
             return avoidBuildings.TryGetValue(b.Id,out int until) && tick<until;
         }
 
+        bool CanTask(Group g,int tick,int patience,bool urgent) =>
+            !g.Pending && (!lastTask.TryGetValue(g.Id,out int last) || tick-last>=Mathf.Max(urgent?100:200,patience));
+
+        static bool AtOrHeadingTo(Group g,Vector2 point) => g.EnRoute
+            ? (g.Destination-point).sqrMagnitude<40 : (g.Position-point).sqrMagnitude<12;
+
         void Task(Group g, Direction d, int tick, int patience, bool urgent=false)
         {
-            int cooldown=Mathf.Max(urgent?100:200,patience);
-            if (g.Pending || lastTask.TryGetValue(g.Id,out int last) && tick-last<cooldown) return;
+            if (!CanTask(g,tick,patience,urgent)) return;
             if (d.Building>=0)
             {
                 if (g.Garrison==d.Building || g.EnRoute && g.Target==d.Building) return;
                 claimed.Add(d.Building);
             }
-            else if ((!g.EnRoute && (g.Position-d.Point).sqrMagnitude<12) ||
-                     (g.EnRoute && (g.Destination-d.Point).sqrMagnitude<40)) return;
+            else if (AtOrHeadingTo(g,d.Point)) return;
             Orders.Add(d);
             lastTask[g.Id] = tick;
         }

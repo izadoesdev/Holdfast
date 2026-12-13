@@ -28,14 +28,15 @@ namespace Siltline
         }
 
         // A point off the map means its edge; open water is refused.
-        public bool Move(Group g, Vector2 at)
+        public bool Move(Group g, Vector2 at, bool run=false)
         {
             if (!CanOrder(g)) return false;
             at = new Vector2(Mathf.Clamp(at.x,1.5f,Battlefield.Width-1.5f),Mathf.Clamp(at.y,1.5f,Battlefield.Height-1.5f));
             if (!Map.PassableGoal(at,g.Stats.Travel)) return false;
             blue[g.Id].Standby = false;
             blue[g.Id].Queue.Clear();
-            Transmit(blue[g.Id],Intent.Move,at,"Move");
+            run &= g.Stats.Human;
+            Transmit(blue[g.Id],Intent.Move,at,run ? "Run" : "Move",run:run);
             return true;
         }
 
@@ -49,7 +50,8 @@ namespace Siltline
 
         public static string RadioName(int tier) => tier == 0 ? "Voice" : tier == 1 ? "Buffered" : "Data link";
 
-        void Transmit(Section s, Intent intent, Vector2 at, string text, Assignment job = null, Structure building = null)
+        void Transmit(Section s, Intent intent, Vector2 at, string text, Assignment job = null, Structure building = null,
+            bool run=false)
         {
             bool friendly = s.Side > 0;
             var network = friendly ? outbound : inland;
@@ -143,6 +145,7 @@ namespace Siltline
                     if (intent==Intent.Move && s.Stats.Human && s.Party<0)
                     {
                         s.MarchOrder=serial;
+                        s.RunOrder=run ? serial : -1;
                         var forward=s.Heading==Vector2.zero ? s.Leader.Facing : s.Heading;
                         AssignMarch(s,forward,at);
                     }
@@ -346,7 +349,7 @@ namespace Siltline
             var s=Teams(f.Side)[carrier.Id];
             if (carrier.Pending) return "Waiting for aircrew acknowledgement";
             if (s.DropReady>0 || !s.Leader.Mobile || s.Wiped || lifts.ContainsKey(s)) return "No relief team aboard";
-            if (f==Rival && (!ReliefSite(f,site) || carrier.EnRoute ||
+            if (Planner(f)!=null && (!ReliefSite(f,site) || carrier.EnRoute ||
                 (carrier.Position-site.Position).sqrMagnitude>16*16)) return "Need a supplied friendly post";
             if (f.Count+f.Reserved>=f.Slots) return "Build another FOB to house more units";
             if (f.Supplies<LiftCost) return $"Need {LiftCost} supplies";
@@ -370,7 +373,7 @@ namespace Siltline
                 f.Supplies+=LiftCost;
                 f.Personnel+=LiftStaff;
             }
-            if (f==Rival) resident.ReliefResult(site,team?.Id??-1,Ticks);
+            Planner(f)?.ReliefResult(site,team?.Id??-1,Ticks);
         }
 
         void CompleteLift(Section carrier,bool current)
@@ -378,7 +381,7 @@ namespace Siltline
             var f=Of(carrier.Side);
             if (!current || !lifts.TryGetValue(carrier,out var site) || carrier.DropReady!=0 || carrier.Wiped ||
                 f.Count+f.Reserved>f.Slots || !Map.Routes.Nearest(carrier.Position,Travel.Foot,out var ground,5) ||
-                f==Rival && (!ReliefSite(f,site) || carrier.Leader.Walking ||
+                Planner(f)!=null && (!ReliefSite(f,site) || carrier.Leader.Walking ||
                     (ground-site.Position).sqrMagnitude>18*18))
             {
                 ReleaseLift(carrier);

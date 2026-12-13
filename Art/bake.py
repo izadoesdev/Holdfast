@@ -1,12 +1,16 @@
 """Build the model library, Unity FBXs, team paint and in-game portraits in one pass."""
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import bpy
 import numpy as np
 from mathutils import Vector
+from PIL import Image
 
 from mesh import MODELS, RESOURCES, ROOT, paint
 from rig import export_character
+from wardrobe import FACES
 import district
 import landmarks
 import machines
@@ -115,6 +119,41 @@ def studio(scene):
     scene.camera.data.type = "ORTHO"
 
 
+def muster(scene, group):
+    """Render the same head choices as the two skins. Patch just this role
+    on a selective bake. Only the combined HUD sheet goes into the player."""
+    path = ROOT/"Art"/"Muster.png"
+    sheet = Image.open(path).convert("RGBA") if path.exists() else Image.new("RGBA",(2048,896))
+    first = list(people.LIVERY).index(group.name)*len(FACES)
+    body = next(o for o in group.objects if o.type=="MESH" and not o.hide_render)
+    faces = body.data.shape_keys.key_blocks
+    cam = scene.camera
+    view = Vector((.39,1,.16)).normalized()
+    cam.rotation_euler = view.to_track_quat("Z","Y").to_euler()
+    cam.data.ortho_scale = .546
+    cam.location = Vector((0,.057,1.598)) + view*38
+    render = scene.render
+    original = render.resolution_x,render.resolution_y,render.filepath,scene.cycles.samples
+    try:
+        render.resolution_x = render.resolution_y = 180
+        scene.cycles.samples = 16
+        with TemporaryDirectory() as tmp:
+            render.filepath = str(Path(tmp)/"face.png")
+            for n in range(len(FACES)):
+                if n:
+                    faces[f"Face{n}"].value = 1
+                bpy.ops.render.render(write_still=True)
+                slot = first+n
+                with Image.open(render.filepath) as image:
+                    sheet.paste(image.resize((120,120),Image.Resampling.LANCZOS),
+                                (4+slot%16*128,4+slot//16*128))
+                if n:
+                    faces[f"Face{n}"].value = 0
+        sheet.save(path)
+    finally:
+        render.resolution_x,render.resolution_y,render.filepath,scene.cycles.samples = original
+
+
 def portrait(scene, group):
     folder = RESOURCES / "Portraits"
     folder.mkdir(exist_ok=True)
@@ -144,6 +183,8 @@ def portrait(scene, group):
         scene.cycles.samples = 32
         bpy.ops.render.render(write_still=True)
         scene.cycles.samples = samples
+        if group.name in people.LIVERY:
+            muster(scene,group)
 
 
 def triangles(group):

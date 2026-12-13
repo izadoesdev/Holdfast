@@ -38,7 +38,7 @@ namespace Siltline
             Cargo = cargo;
             Cost = cost;
             Travel = travel;
-            Speed = speed;
+            Speed = travel==Travel.Foot ? speed*1.22f : speed;
         }
 
         public static readonly Profile[] Roster =
@@ -207,7 +207,7 @@ namespace Siltline
         public readonly Sighting? Direct, Shared;
         public int SawAt => Direct?.At ?? -1;
         public int HeardAt => Shared?.At ?? -1;
-        public readonly bool Sheltered, Recovered;
+        public readonly bool Sheltered, Recovered, Running;
 
         internal PersonReport(Person p, int tick)
         {
@@ -217,6 +217,7 @@ namespace Siltline
             Position = p.Position;
             Facing = p.Facing;
             Duty = p.Duty;
+            Running = p.Running;
             Condition = p.Health;
             Fatigue = p.Fatigue;
             Strain = p.Strain;
@@ -336,10 +337,11 @@ namespace Siltline
                 if (Pending) return Task=="Move" ? Label("Sent to ",Place) : Label("Sent: ",Task);
                 if (Busy) return WorkPaused ? "Taking shelter" : EnRoute ? Label("To site ",Place) : Task;
                 if (Garrison >= 0 && !EnRoute) return Label(Contact ? "Under fire in " : "Holding ",GarrisonName);
-                if (EnRoute && People[0].Duty==Duty.Moving) return Label("Moving to ",Place);
+                if (EnRoute && People[0].Duty==Duty.Moving) return Label(People[0].Running ? "Running to " : "Moving to ",Place);
                 bool resting=false;
                 foreach (var p in People)
                 {
+                    if (EnRoute && p.Running) return Label("Running to ",Place);
                     if (p.Duty==Duty.Carrying) return "Moving casualty";
                     if (p.Duty==Duty.Assisting) return "Helping";
                     if (p.Duty==Duty.SeekingShelter) return "Seeking shelter";

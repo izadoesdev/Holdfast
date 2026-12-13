@@ -27,7 +27,7 @@ namespace Siltline
                 PanelPlate(frame,ink);
                 Icon(28,frame.x+11,frame.y+9,17,ice);
                 Code(play.SelectedPerson>=0?"LOCAL VIEW":"ALDER REACH",frame.x+35,frame.y+17,paper,12);
-                Text("Click to center    /    Right-click to send selected units",frame.x+164,frame.y+17,15,quiet,max:big-254);
+                Text("Click to center   /   Right-click to move   /   Shift-right-click to run",frame.x+164,frame.y+17,15,quiet,max:big-254);
                 ToolIcon(new Rect(frame.xMax-81,frame.y+4,34,27),18,Action.Overview,"Zoom to district   `");
                 var toggle=new Rect(frame.xMax-43,frame.y+4,37,27);
                 bool hot=Hitbox(toggle,Action.Chart,"Close map   M");

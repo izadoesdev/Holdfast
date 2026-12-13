@@ -132,8 +132,8 @@ namespace Siltline
         }
         float lastAid;
         Vector2 danger, diveGoal;
-        bool Withdrawing => Walking && (Duty==Duty.Returning || Duty==Duty.Carrying ||
-            (Duty==Duty.Moving && Vector2.Dot(Goal-Position,danger-Position)<0));
+        bool Withdrawing(int tick) => Walking && (Duty==Duty.Returning || Duty==Duty.Carrying ||
+            (Duty==Duty.Moving && tick<alarmUntil && Vector2.Dot(Goal-Position,danger-Position)<0));
 
         public float TargetScore(Person p,float distance)
         {
@@ -246,7 +246,7 @@ namespace Siltline
             bool alert=tick<alarmUntil || Strain>=.3f;
             Sheltered=Inside || map.Sheltered(Position) || (!Walking && map.AtEdge(Position) &&
                 (!alert || Screens(map,Position,danger)));
-            Stance=Inside ? Stance.Crouch : Pinned && !Withdrawing ? Stance.Prone :
+            Stance=Inside ? Stance.Crouch : Pinned && !Withdrawing(tick) ? Stance.Prone :
                 alert || Sheltered || patient!=null || Health==Condition.Injured ? Stance.Crouch : Stance.Stand;
             if (!alert || Inside || Walking || Pinned || patient!=null || Team.Work!=null ||
                 Building!=null || Team.Party>=0 || tick<DiveUntil) return;

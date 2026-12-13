@@ -115,6 +115,7 @@ namespace Siltline
         {
             resumeAfterAid=false;
             cursor = 0;
+            laneTick=0;
             tailCursor = -1;
             pendingWait = 0;
             // A jammed walker's replacement route doesn't count as progress.
@@ -148,7 +149,8 @@ namespace Siltline
                 Duty = next;
                 return true;
             }
-            if (!borrowed && !map.Routes.Plan(Position,point,mode,steps))
+            if (!borrowed && !(mode==Travel.Foot && next==Duty.Moving && ApproachYard(map,point)) &&
+                !map.Routes.Plan(Position,point,mode,steps))
             {
                 if (next==Duty.SeekingShelter)
                 {
@@ -172,6 +174,29 @@ namespace Siltline
             return true;
         }
 
+        // A station behind a main yard's blocked footprint can make the
+        // cross-map search fan out over thousands of near-equal cells. Solve
+        // that last turn locally and use the coarse guide for the long leg.
+        bool ApproachYard(Battlefield map,Vector2 point)
+        {
+            var home=map.Layout.home;
+            if ((point-home).sqrMagnitude>144) home=Battlefield.Mirror(home);
+            if ((point-home).sqrMagnitude>144 || (Position-home).sqrMagnitude<80*80) return false;
+            var nav=map.Routes;
+            const Travel foot=Travel.Foot;
+            if (!nav.Nearest(point,foot,out var end) ||
+                !nav.Nearest(home+(Position-home).normalized*11,foot,out var entry,4) ||
+                nav.OpenSegment(entry,end,foot) || !nav.Reachable(entry,end,foot)) return false;
+            bypass ??= new(12);
+            if (!nav.Plan(entry,end,foot,bypass)) return false;
+            float length=0;
+            var from=entry;
+            foreach (var leg in bypass) { length+=Vector2.Distance(from,leg); from=leg; }
+            if (length>38 || !nav.Plan(Position,entry,foot,steps)) return false;
+            steps.AddRange(bypass);
+            return true;
+        }
+
         // Share difficult legs, not the guide's final parking spot.
         bool Borrow(Routes nav, Vector2 point)
         {
@@ -191,6 +216,14 @@ namespace Siltline
             int entry = -1, exit = -1;
             for (int i = Mathf.Min(path.Count-1,guide.cursor+3); i >= guide.cursor && entry < 0; --i)
                 if (nav.OpenSegment(Position,path[i],Travel.Foot)) entry = i;
+            // Around a tight corner followers can see the guide but not
+            // its next bend. Use that short connector rather than launching
+            // another cross-valley search for each radio recipient.
+            bool joinGuide=entry<0 && marching && guide.plannedAt==plannedAt &&
+                (guide.Position-Position).sqrMagnitude<12*12 &&
+                nav.OpenSegment(Position,guide.Position,Travel.Foot) &&
+                nav.OpenSegment(guide.Position,path[guide.cursor],Travel.Foot);
+            if (joinGuide) entry=guide.cursor;
             for (int k=0; entry>=0 && entry+k<path.Count && exit<0; ++k)
             {
                 int i=marching ? entry+k : path.Count-1-k;
@@ -198,8 +231,9 @@ namespace Siltline
             }
             if (exit < 0) return false;
             steps.Clear();
-            int capacity = exit-entry+2; // Include room for the optional endpoint.
+            int capacity = exit-entry+(joinGuide?3:2);
             if (steps.Capacity < capacity) steps.Capacity = Mathf.Max(capacity,Mathf.Max(4,steps.Capacity*2));
+            if (joinGuide) steps.Add(guide.Position);
             for (int i = entry; i <= exit; ++i) steps.Add(path[i]);
             if ((steps[steps.Count-1]-end).sqrMagnitude > .0001f) steps.Add(end);
             return true;
@@ -463,7 +497,9 @@ namespace Siltline
         void ConditionStep(Battlefield map, int tick)
         {
             Strain = Mathf.Max(0,Strain-.18f*Skirmish.Step);
-            Fatigue = Mathf.Clamp01(Fatigue + Skirmish.Step * (Walking ? .0063f : -.029f));
+            // Charge the extra effort for strides actually made, not for
+            // being in a queue behind a slow walker or waiting at a gap.
+            Fatigue = Mathf.Clamp01(Fatigue + Skirmish.Step * (!Walking ? -.029f : Running ? .037f : .0063f));
             if (Health == Condition.Fit && Fatigue > .91f) Health = Condition.Exhausted;
             if (Health == Condition.Exhausted && Fatigue < .5f) Health = Condition.Fit;
             bool resting = Duty == Duty.Resting;
@@ -500,7 +536,7 @@ namespace Siltline
                 }
                 return;
             }
-            if (alarmUntil > 0 && UnderFire(tick) && Withdrawing) return;
+            if (UnderFire(tick) && Withdrawing(tick)) return;
 
             // Injury and exhaustion share one condition slot. A wounded walker
             // still needs a physical break, without losing their injury.
@@ -559,7 +595,7 @@ namespace Siltline
             if (Team.Stats.Human) ConditionStep(map,tick);
             if (tick < DiveUntil) { DiveStep(map,tick); return; }
             // Pinned down, except a medic crawling to a casualty.
-            if (Pinned && Duty!=Duty.SeekingShelter && !Withdrawing && !Inside &&
+            if (Pinned && Duty!=Duty.SeekingShelter && !Withdrawing(tick) && !Inside &&
                 (patient == null || Team.Role != Role.Medic))
             {
                 if (patient!=null && tick-aidProgressAt>100 && (patient.Position-Position).sqrMagnitude>=2.38f)
@@ -612,6 +648,8 @@ namespace Siltline
         }
     }
 
+    internal enum MarchGround { Direct, Road, Cover }
+
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed partial class Section
     {
@@ -628,13 +666,15 @@ namespace Siltline
         // The way the last move order pointed, for keeping station on the march
         // and facing on arrival; zero for work and holds.
         public Vector2 Heading;
-        internal int MarchOrder=-1;
+        internal int MarchOrder=-1, RunOrder=-1;
         public int LastOrder, Radio, NextReport, FreeChannel, DropReady;
         // How far the furthest member trails its station behind the leader, and
         // which half of the section covers while the other moves under fire.
         internal float Straggle;
         internal int Bound;
         internal bool Overwatch, Wiped;
+        internal MarchGround PreferredGround;
+        internal int NextGroundCheck, CautiousUntil;
         public Assignment Work;
         // Jobs to take up after this one; whether idle builders pick up planned work by themselves.
         public readonly List<Assignment> Queue = new List<Assignment>();

@@ -116,6 +116,8 @@ draw.ellipse((1850,650,1978,778),outline="white",width=11)
 for j in range(256):
     draw.line((1700,840+j,2020,840+j),fill=(255,255,255,round(255*(1-j/255)**1.67)))
 
+# 9 roles × 12 individual portraits, 4 px of padding around each face.
+sheet.paste(Image.open(ROOT/"Art"/"Muster.png"),(0,3200))
 sheet.save(FIELD/"Print.png")
 if "--sheet-only" not in sys.argv:
     (FIELD/"Widths.json").write_text(json.dumps(metrics,indent=1))

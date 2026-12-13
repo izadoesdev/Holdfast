@@ -1,4 +1,5 @@
 """Alder reach. Generate the walkable surface, relief, road paint and chart together."""
+import base64
 import json
 import sys
 from math import cos, sin, pi, hypot, radians
@@ -840,7 +841,13 @@ def bake():
     check_districts(props)
     heights=relief(rng,props)
     mid,width=river(np.arange(H+1))
+    # One bit per metre cell, south row first. Sample the same splines and
+    # widths as the painted surface, before adding gravel or grassy verges.
+    lanes,_=roadmask(2*SPAN)
+    road=np.asarray(lanes)[2*(NORTH-H):2*NORTH,64:64+2*W][::-1]
+    cells=road.reshape(H,2,W,2).mean(axis=(1,3))>=128
     layout={"home":dict(x=HOME[0],y=HOME[1]),"props":props,"relays":[dict(x=x,y=z) for x,z in SITES],
+            "roads":base64.b64encode(np.packbits(cells,bitorder="little")).decode("ascii"),
             "bridges":BRIDGES,"middle":mid.round(3).tolist(),"halfWidth":width.round(3).tolist(),
             "levels":np.rint(heights*100).astype(int).ravel().tolist()}
     (OUT/"Vale.json").write_text(json.dumps(layout,separators=(",",":")),encoding="utf8")
