@@ -157,6 +157,7 @@ namespace Siltline.Editor
             CasualtyLatency(vale);
             RadioCaptions(vale);
             TankGun(vale);
+            Mortars(vale);
             HullsApart(vale);
             MotorTraffic(vale);
             Composition(vale);
@@ -2009,6 +2010,111 @@ namespace Siltline.Editor
             Require(shortest>=120,$"two tank rounds only {shortest} ticks apart");
             Require(first-start>=40,$"the tank fired {first-start} ticks after the target appeared, before its turret could swing 90 degrees");
             return $"{rounds} rounds in a minute, first after {(first-start)*Skirmish.Step:F1} s, at least {shortest*Skirmish.Step:F1} s apart";
+        }
+
+        // A 60 mm mortar team, against the M224's published figures: no round
+        // inside 70 m, ten to twenty seconds of flight, the tube laid before the
+        // first round, rounds walked onto a target an observer can see and then
+        // six fired for effect close around it; without an observer two lost
+        // rounds and fire for effect where the data says. Fragments hurt people
+        // standing in the open far more than people lying flat.
+        static string Mortars(Vale vale)
+        {
+            Require(!Skirmish.Ballistics(60,out _,out _,out _),"a 60 mm round fired inside its 70 m minimum");
+            Require(Skirmish.Ballistics(100,out _,out float steep,out float near) && steep>78*Mathf.Deg2Rad && near>10 && near<15,
+                $"100 m: {steep*Mathf.Rad2Deg:F0} degrees, {near:F1} s");
+            Require(Skirmish.Ballistics(560,out _,out float elevation,out float far) && far>14 && far<21 && elevation>=45*Mathf.Deg2Rad,
+                $"560 m: {elevation*Mathf.Rad2Deg:F0} degrees, {far:F1} s");
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            (int adjusting,int effect,float miss,int first,int lost) Mission(bool observed)
+            {
+                var game=new Skirmish(flat);
+                Vector2 Open(Vector2 near)
+                {
+                    Require(game.Map.Routes.Nearest(near,Travel.Foot,out var open,12),"no open ground near "+near);
+                    return open;
+                }
+                var at=Open(new Vector2(80.5f,50.5f));
+                var target=Open(new Vector2(80.5f,320.5f));
+                var crew=game.StageCheck(1,Role.Mortar,at);
+                if (observed) game.StageCheck(1,Role.Scout,Open(target+new Vector2(0,-85)));
+                var team=game.Groups[crew.Id];
+                for (int i=0;i<4;i++) game.Tick();
+                Require(game.FireMission(team,at+new Vector2(0,45))!=null,"a mission inside the minimum range was accepted");
+                Require(game.FireMission(team,target)==null,"fire mission refused");
+                int start=game.Ticks, firstRound=-1, adjust=0, ffe=0;
+                float worst=0;
+                var counted=new HashSet<int>();
+                for (int t=0;t<20*240 && ffe<Skirmish.EffectRounds;t++)
+                {
+                    game.Tick();
+                    foreach (var round in game.Shells)
+                    {
+                        if (round.Explosion!=game.Ticks || !counted.Add(round.Tick)) continue;
+                        if (firstRound<0) firstRound=round.Tick;
+                        float flight=round.Flight*Skirmish.Step;
+                        Require(flight>10 && flight<20,$"a {Vector2.Distance(at,target):F0} m round flew {flight:F1} s");
+                        if (round.Adjusting) { ++adjust; continue; }
+                        ++ffe;
+                        worst=Mathf.Max(worst,Vector2.Distance(round.Landing.Ground(),target));
+                    }
+                }
+                int lost=0;
+                foreach (var line in game.Headquarters.Log) if (line.Text.Contains("Lost, repeat")) ++lost;
+                return (adjust,ffe,worst,firstRound-start,lost);
+            }
+            var seen=Mission(true);
+            Require(seen.first>=Skirmish.LayTicks,$"the first round left {seen.first} ticks after the order, before the tube was laid");
+            Require(seen.effect==Skirmish.EffectRounds,$"{seen.effect} rounds fired for effect");
+            Require(seen.adjusting>=1 && seen.adjusting<=6,$"{seen.adjusting} adjusting rounds with an observer");
+            Require(seen.miss<65,$"a round for effect landed {seen.miss:F0} m from an observed target");
+            var blind=Mission(false);
+            Require(blind.adjusting==2 && blind.lost>=1 && blind.effect==Skirmish.EffectRounds,
+                $"unobserved: {blind.adjusting} adjusting, {blind.lost} lost calls, {blind.effect} for effect");
+
+            // Two dozen people 12 m from repeated bursts: half standing, half flat.
+            var range=new Skirmish(flat);
+            // Open ground: clear of buildings and walls in every direction for 15 m.
+            var point=Vector2.zero;
+            for (int y=40;y<Battlefield.Height-40 && point==Vector2.zero;y+=6)
+            for (int x=40;x<Battlefield.Width-40 && point==Vector2.zero;x+=6)
+            {
+                var spot=new Vector2(x+.5f,y+.5f);
+                bool open=!range.Map.Sheltered(spot);
+                for (int k=0;k<16 && open;k++)
+                {
+                    float a=k*Mathf.PI/8;
+                    var ring=spot+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*12;
+                    open=range.Map.Routes.Free(ring,Travel.Foot) && !range.Map.Sheltered(ring) &&
+                        range.Map.ClearView(spot,.6f,ring,.8f);
+                }
+                if (open) point=spot;
+            }
+            Require(point!=Vector2.zero,"no open ground for the fragment test");
+            var standing=new List<Person>();
+            var prone=new List<Person>();
+            for (int i=0;i<4;i++)
+            {
+                float angle=i*Mathf.PI*.5f;
+                var squad=range.StageCheck(-1,Role.Line,point+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*12);
+                (i%2==0 ? standing : prone).AddRange(squad.People);
+            }
+            int standHits=0, proneHits=0;
+            for (int trial=0;trial<150;trial++)
+            {
+                foreach (var p in standing) { p.Health=Condition.Fit; p.Injuries=0; p.Stance=Stance.Stand; p.Sheltered=false; p.Position=point+(p.Position-point).normalized*12; }
+                foreach (var p in prone) { p.Health=Condition.Fit; p.Injuries=0; p.Stance=Stance.Prone; p.Sheltered=false; p.Position=point+(p.Position-point).normalized*12; }
+                range.Detonate(point,1);
+                foreach (var p in standing) if (p.Injuries>0) ++standHits;
+                foreach (var p in prone) if (p.Injuries>0) ++proneHits;
+            }
+            float standRate=standHits/(150f*standing.Count), proneRate=proneHits/(150f*prone.Count);
+            Require(standRate>.33f && standRate<.53f,$"{standRate:P0} of people standing 12 m away were hit");
+            Require(proneRate*2.2f<standRate,$"lying flat: {proneRate:P0} hit against {standRate:P0} standing");
+            return $"observed: {seen.adjusting} adjusting, effect within {seen.miss:F0} m; unobserved {blind.adjusting}+{blind.effect}; "+
+                $"hit at 12 m {standRate:P0} standing, {proneRate:P0} prone";
         }
 
         // Vehicles of either side never end up inside each other, and nobody is

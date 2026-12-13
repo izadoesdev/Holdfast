@@ -1,5 +1,5 @@
-"""Field sounds, synthesised: gunfire, grenades, rounds landing close, the
-machines of the field and the radio.
+"""Field sounds, synthesised: gunfire, grenades, mortars, rounds landing close,
+the machines of the field and the radio.
 
 A shot is a short blast at the muzzle played into the valley: a few echoes off
 tree lines and buildings, then a rolling decay that loses its top as it fades.
@@ -332,6 +332,105 @@ def collapse(seed):
     return finish(filtered(dry+wet, "highpass", 30))
 
 
+def resonate(x, freq, q):
+    """A causal tuned body, such as an air column, ringing after it is struck."""
+    b, a = signal.iirpeak(freq, q, fs=RATE)
+    return signal.lfilter(b, a, x)
+
+
+def mortar_launch(seed, far):
+    """A round leaving a light mortar. The charge goes off at the bottom of a
+    metre of tube, and its air column answers with a hollow pop that settles
+    and rings out, its odd overtone giving the pipe its hollowness. Propellant
+    gas hisses out after the round. The round leaves below the speed of sound
+    and the blast is small, so there is no crack."""
+    rng = np.random.default_rng(seed)
+    n = int(1.1*RATE)
+    t = times(n)
+    scale = rng.uniform(.9, 1.1)
+    pipe = 122*scale
+    strike = band(rng, n, 60, 900)*fade(n, .003)
+    column = resonate(strike, pipe, 4.2)+.32*resonate(strike, pipe*3.04, 7)
+    column = column/np.max(np.abs(column))
+    pop = pressure(n, pipe*.93, .046)
+    body = band(rng, n, 160, 760)*fade(n, .028)
+    # The gas follows the round out, torn and uneven rather than a steady jet.
+    flutter = np.clip(1+.34*wander(rng, n, 38), .3, 1.7)
+    hiss = (band(rng, n, 1300, 6800)*fade(n, .05)
+            + .7*band(rng, n, 420, 2600)*np.clip((t-.008)/.03, 0, 1)*fade(n, .11))*flutter
+    x = 1.45*column+1.2*pop+.5*body+.34*hiss
+    x *= np.clip(t/.0028, 0, 1)
+    length = 2.1
+    if far:
+        x = filtered(x, "lowpass", 700, 4)
+        length *= 1.2
+    dry, wet = place(rng, x, length, length*.95, length*.5, .4, -23 if far else -30,
+                     -12 if far else -17, .09, .62)
+    if far:
+        wet += .9*np.max(np.abs(x))*rumble(rng, len(wet), .14, length*.2)
+    mix = np.tanh((1.5 if far else 1.7)*(dry+wet)/np.max(np.abs(dry+wet)))
+    mix = filtered(mix, "lowpass", 1500 if far else 9000)
+    return finish(filtered(mix, "highpass", 52 if far else 34))
+
+
+def mortar_incoming(seed):
+    """The last second of a mortar round coming down: a rush of air over the
+    body and fins that rises out of nothing, ragged and gusting, and gets
+    brighter as it closes. A broad, wandering resonance, never a whistle. The
+    clip ends where the round lands, so the burst can start on its last sample."""
+    rng = np.random.default_rng(seed)
+    seconds = rng.uniform(1.16, 1.26)
+    n = int(seconds*RATE)
+    u = times(n)/seconds
+    # The pitch climbs while the round closes, then sags as it passes overhead.
+    rate = .82+.5*u**2-.2*np.clip((u-.86)/.14, 0, 1)**2+.03*wander(rng, n, 9)
+    rush = bend(rng, rate, rng.uniform(470, 560), 190)
+    air = band(rng, n, 230, 3100)
+    tear = band(rng, n, 1900, 7400)*u**2.2
+    shove = band(rng, n, 70, 320)*u**5
+    flutter = np.clip(1+.38*wander(rng, n, 13), .25, 1.8)
+    gust = np.clip(1+.45*wander(rng, n, 3.2), .3, 1.8)
+    x = (.75*rush+.65*air+.5*tear+.6*shove)*flutter*gust*u**2.8
+    x *= np.clip((1-u)*48, 0, 1)
+    # A faint answer from the valley, so the approach doesn't sit in a void.
+    space = signal.fftconvolve(x, valley(rng, .9, .8, .5, .25))[:n]
+    tail = slice(int(.7*n), n)
+    x += space*.14*np.sqrt(np.mean(x[tail]**2)/np.mean(space[tail]**2))
+    return finish(filtered(x, "highpass", 60), .84)
+
+
+def mortar_blast(seed, far):
+    """A mortar round bursting on the ground: a hard crack, a heavier and
+    longer boom than a hand grenade, then earth and fragments coming down for
+    a second and a half, clods first and fine grit last."""
+    rng = np.random.default_rng(seed)
+    n = int(2.1*RATE)
+    t = times(n)
+    scale = rng.uniform(.92, 1.08)
+    crack = 1.35*band(rng, n, 950, 9000)*fade(n, .0032)
+    boom = 1.25*band(rng, n, 70, 720)*fade(n, rng.uniform(.085, .11))
+    punch = 1.7*pressure(n, 46*scale, .042)
+    weight = band(rng, n, 32, 190)*np.clip(t/.006, 0, 1)*fade(n, .21)
+    x = crack+boom+punch+weight
+    # A shower of soil over the next second and a half, heavier clods first.
+    shower = np.clip(t/.08, 0, 1)*np.exp(-np.clip(t-.16, 0, None)/.42)*np.clip((1.72-t)/.25, 0, 1)
+    x += .1*band(rng, n, 700, 5200)*shower*np.clip(1+.5*wander(rng, n, 17), .2, 2)
+    scatter(rng, x, 26, .7, 140, 1100, .3)
+    scatter(rng, x, 150, 1.4, 640, 5600, .21)
+    x *= np.clip(t/.0003, 0, 1)
+    length = 3.1
+    if far:
+        x = filtered(x, "lowpass", 1250)
+        length *= 1.15
+    dry, wet = place(rng, x, length, length, length*.5, .5, -21 if far else -28,
+                     -12 if far else -16, .11, 1.0)
+    if far:
+        wet += 1.5*np.max(np.abs(x))*rumble(rng, len(wet), .2, length*.26)
+    mix = np.tanh((1.7 if far else 2.2)*(dry+wet)/np.max(np.abs(dry+wet)))
+    mix = filtered(mix, "lowpass", 1900 if far else 11500)
+    return finish(filtered(mix, "highpass", 50 if far else 26), .95)
+
+
 def radio(seed):
     """The radio as a unit answers: the key clicks on, a breath of squelch, the
     key clicks off. Kept in the voice band and short."""
@@ -601,6 +700,12 @@ def main():
         write(f"Radio{take}", radio(9900+take))
         write(f"Grenade{take}", grenade(9000+take, False))
         write(f"GrenadeFar{take}", grenade(9500+take, True))
+        write(f"MortarLaunch{take}", mortar_launch(10000+take, False))
+        write(f"MortarBlast{take}", mortar_blast(11000+take, False))
+    for take in range(2):
+        write(f"MortarLaunchFar{take}", mortar_launch(10250+take, True))
+        write(f"MortarIncoming{take}", mortar_incoming(10500+take))
+        write(f"MortarBlastFar{take}", mortar_blast(11250+take, True))
     for name, make in LOOPS.items():
         write(name, make())
     print("Sounds:", ", ".join(sorted(p.stem for p in OUT.glob("*.wav"))))

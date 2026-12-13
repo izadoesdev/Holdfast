@@ -762,6 +762,8 @@ namespace Siltline
                     if (backlogWork) Need(Role.Workshop);
                     if (secured>=1) Need(Role.Hauler);
                     if (secured>=2 && minutes>=10 && medic>0) Need(Role.Ambulance);
+                    // A mortar behind the held ground answers the contacts the line reports.
+                    if (secured>=1 && minutes>=9) Need(Role.Mortar);
                     if (secured>=2 && minutes>=12) Need(Role.Sniper);
                 }
             }
@@ -1314,7 +1316,7 @@ namespace Siltline
         // sighting. Keep a posting across several reports before reconsidering.
         bool Cover(Group g,CommandPost reports)
         {
-            if (g.Role is not (Role.Sniper or Role.AntiArmor)) return false;
+            if (g.Role is not (Role.Sniper or Role.AntiArmor or Role.Mortar)) return false;
             bool first=posted.Add(g.Role);
             if (coverage.TryGetValue(g.Id,out var post) && now<post.until) return true;
             var anchor=first && secured>0 ? Frontier : own.Depot.Position;
@@ -1334,11 +1336,12 @@ namespace Siltline
                     }
                 }
             }
-            var point=anchor+(g.Role==Role.Sniper ? side*9 : -side*13);
+            // The mortar sits well back, out of sight of the enemy's line.
+            var point=g.Role==Role.Mortar ? Frontier-ahead*30+side*6 : anchor+(g.Role==Role.Sniper ? side*9 : -side*13);
             if (g.Feedback!=null && g.Feedback.Contains("Cannot reach") && (post.point-point).sqrMagnitude<9)
                 point=anchor-(point-anchor);
             coverage[g.Id]=(point,now+600);
-            Task(g,new Direction(g.Id,point,g.Role==Role.Sniper?"Observe post":"Cover services"),now,200);
+            Task(g,new Direction(g.Id,point,g.Role==Role.Sniper?"Observe post":g.Role==Role.Mortar?"Mortar position":"Cover services"),now,200);
             return true;
         }
 

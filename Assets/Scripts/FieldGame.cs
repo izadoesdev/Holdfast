@@ -847,6 +847,8 @@ namespace Siltline
                 if (hit.action == Action.Tab || hit.action == Action.Blueprint) return;
                 bool shift = k != null && k.shiftKey.isPressed;
                 bool fortify = k != null && k.altKey.isPressed;
+                if (fortify && (hit.action == Action.Map || !OverHud) &&
+                    FireMission(hit.action == Action.Map ? hud.ToMap(Pointer) : WorldMouse)) return;
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
                 else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[0].Position,shift);
                 else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.Groups[hit.value].Position,shift);
@@ -1445,6 +1447,27 @@ namespace Siltline
             Result(holding == 0 ? "Cannot reach "+b.Name : null,
                 (holding == 1 ? unit : holding+" units")+(people > 0 ? " to hold " : " to the door of ")+b.Name+
                 (people > b.Capacity ? $"  /  {b.Capacity} posts, the rest in cover outside" : ""));
+        }
+
+        // Alt/Option + right-click: every selected mortar team fires on the
+        // point. False when none is selected, so the click means what it did.
+        bool FireMission(Vector2 at)
+        {
+            int mortars=0, sent=0;
+            string error=null, unit=null;
+            foreach (var g in Selection)
+            {
+                if (g.Role!=Role.Mortar) continue;
+                ++mortars;
+                string refused=Game.FireMission(g,at);
+                if (refused!=null) { error=refused; continue; }
+                ++sent;
+                unit??=g.Call;
+            }
+            if (mortars==0) return false;
+            if (sent>0) Mark(at);
+            Result(sent>0 ? null : error,(sent==1 ? unit : sent+" mortars")+" / Fire mission / "+Game.Location(at));
+            return true;
         }
 
         public void Issue(Vector2 destination,bool run=false)

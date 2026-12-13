@@ -29,7 +29,7 @@ namespace Siltline
                 new(Works.Trench),new(Works.Sandbags),new(Works.Wire),new(Works.TankTraps),new(Works.MGNest),new(Works.Watchtower),new(Works.Bunker),new(Works.Outpost) }),
             ("INF",34,"Infantry squads and specialist teams   R",new Choice[] {
                 new(Role.Line),new(Role.Scout),new(Role.Medic),new(Role.Engineer),new(Role.Guard),
-                new(Role.AntiArmor),new(Role.Sniper),new(Role.Specialist) }),
+                new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Specialist) }),
             ("GROUND",61,"Ground vehicles   R twice",new Choice[] {
                 new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole) }),
             ("SUPPORT",61,"Support vehicles and convoy trucks   R three times",new Choice[] {
@@ -59,12 +59,16 @@ namespace Siltline
         static int Insignia(Role role) => role switch
         {
             Role.Hauler=>9, Role.Ambulance=>45, Role.Workshop=>46, Role.AntiArmor=>43,
-            Role.Tank=>47, Role.IFV=>48, Role.AFV=>49, Role.Sniper=>50, Role.Specialist=>51, _=>(int)role
+            Role.Tank=>47, Role.IFV=>48, Role.AFV=>49, Role.Sniper=>50, Role.Specialist=>51, Role.Mortar=>52, _=>(int)role
         };
         static int InfantryIndex(Role role) => role switch
         {
-            Role.AntiArmor=>5, Role.Sniper=>6, Role.Specialist=>7, _=>(int)role
+            Role.AntiArmor=>5, Role.Sniper=>6, Role.Specialist=>7, Role.Mortar=>8, _=>(int)role
         };
+        // The mortar team came after the building portraits filled their rows,
+        // so its team portrait and bust sit after them.
+        static int Picture(Role role) => role==Role.Mortar ? 40 : (int)role;
+        static int Bust(Role role) => role==Role.Mortar ? 41 : 16+InfantryIndex(role);
 
         static (int picture,int icon) Art(Works type) => type switch
         {
@@ -355,7 +359,7 @@ namespace Siltline
                 first.Left<=0?"BLOCKED":Phrase("{0}s left",first.Seconds);
             string need=error!=null && error.StartsWith("Build",System.StringComparison.Ordinal) ?
                 source==null ? Upper(Blueprint.Of(trains).Name) : "UNIT SLOTS" : null;
-            Card(c,(int)role,fleet?"Convoy truck":unit.Name,complete?"MAX":Number(price),
+            Card(c,Picture(role),fleet?"Convoy truck":unit.Name,complete?"MAX":Number(price),
                 complete?0:fleet?3:unit.Personnel,error,over,n>0,index,note,need);
         }
 
@@ -512,7 +516,7 @@ namespace Siltline
         {
             var frame = new Rect(r.x+8,r.y+8,100,100);
             Paint(frame,slate);
-            Portrait(g.Stats.Human?16+InfantryIndex(g.Role):(int)g.Role,frame.x,frame.y,100);
+            Portrait(g.Stats.Human?Bust(g.Role):(int)g.Role,frame.x,frame.y,100);
             int strength=Profile.Durability(g.Role);
             if (strength==1)
                 Block(frame.x,frame.yMax-3,frame.width,3,g.Wounded>0 || g.Dead>0?accent:unitBlue);

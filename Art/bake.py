@@ -125,6 +125,11 @@ def muster(scene, group):
     path = ROOT/"Art"/"Muster.png"
     rows = (len(people.LIVERY)*len(FACES)+15)//16
     sheet = Image.open(path).convert("RGBA") if path.exists() else Image.new("RGBA",(2048,rows*128))
+    if sheet.height < rows*128:
+        # A new role adds a row. Keep every face already on the sheet where it is.
+        grown = Image.new("RGBA",(2048,rows*128))
+        grown.paste(sheet,(0,0))
+        sheet = grown
     first = list(people.LIVERY).index(group.name)*len(FACES)
     body = next(o for o in group.objects if o.type=="MESH" and not o.hide_render)
     faces = body.data.shape_keys.key_blocks

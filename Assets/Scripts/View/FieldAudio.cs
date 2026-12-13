@@ -331,6 +331,7 @@ namespace Siltline
             }
             foreach (var round in game.Grenades)
                 if (round.Explosion > heardTo && round.Explosion <= now) Hear(rig,round.Landing.Ground(),"Grenade",1);
+            foreach (var round in game.Shells) Mortar(rig,round,now,fast);
             Collapses(rig);
             heardTo = now;
             if (heard.Count > 0)
@@ -437,6 +438,19 @@ namespace Siltline
             origin[slot] = item.At;
             envelopes.TryGetValue(clip,out shapes[slot]);
             return true;
+        }
+
+        // The hollow thump of the tube, from where it stands when seen and as a
+        // muffled report when not; the rush of the round in the last second
+        // and a bit of its fall, timed to end on the burst; then the burst.
+        void Mortar(FieldCamera rig,in Shell round,int now,bool fast)
+        {
+            if (round.Tick > heardTo && round.Tick <= now)
+                Hear(rig,round.Muzzle.Ground(),"MortarLaunch",round.Launch ? .78f : .34f,delay:round.Launch ? 0 : .2f,distant:!round.Launch);
+            var at = round.Landing.Ground();
+            int warn = round.Explosion-Mathf.RoundToInt(1.15f/Skirmish.Step*(fast ? 4 : 1));
+            if (warn > heardTo && warn <= now) Hear(rig,at,"MortarIncoming",.62f,Pass);
+            if (round.Explosion > heardTo && round.Explosion <= now) Hear(rig,at,"MortarBlast",1.2f);
         }
 
         // A building coming down is heard like a blast.

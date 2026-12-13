@@ -72,7 +72,7 @@ staff and unmet requirements. For the full catalogue see `Profile.Roster`,
 `Blueprint.Catalog` and the producer mapping in [Company.cs](Assets/Scripts/Simulation/Company.cs).
 
 - FOBs recruit engineers, scouts and medics. Barracks unlock rifle squads,
-  guards and AT teams.
+  guards, AT teams and mortar teams.
 - A **lookout** (105 supplies, 2 people) trains sniper pairs (95 supplies,
   2 people). A watchtower is an observation post, not a training building.
 - A **field school** (115 supplies, 2 people) trains specialists (105 supplies,
@@ -109,7 +109,7 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | 1–9 / Tab | Select a roster row / all available units |
 | Right-click or Cmd/Ctrl-click | Move, occupy a building or help at a work site |
 | Shift + right-click or Shift + Cmd/Ctrl-click on ground or map | Run to this destination. Fit infantry accelerate and tire faster; vehicles keep their normal pace. A plain move restores normal pace. |
-| Option/Alt + right-click | Order engineers to fortify or repair a building (35 supplies) |
+| Option/Alt + right-click | Order engineers to fortify or repair a building (35 supplies), or selected mortar teams to fire on the point |
 | C / J | Regroup selected squads / locate the most distant member |
 | X | Halt and clear queued work; planned jobs remain |
 | Z / R | Cycle Base and Defence / Inf, Ground and Support; press the displayed card number (1–9) |
@@ -196,6 +196,41 @@ push a ring of dust along the ground, throw soil and burning fragments, light
 the ground, leave a scorch and hanging smoke, and jolt a close view. All of it
 is quads in four meshes with the field's two existing materials, so it adds no
 shader or pipeline state to warm up.
+
+### Mortars
+
+A mortar team is three people with a 60 mm mortar, after the US M224: 120
+supplies from a barracks. Its figures follow the published ones:
+- It must halt and lay the tube first, about 30 seconds for a full crew.
+- It reaches 70 to 600 m; the real weapon reaches 3.5 km, more than the district.
+- Each round leaves the tube at the lowest of five charges that reaches,
+  between 45 and 85 degrees, and flies for 10 to 20 seconds.
+- Rounds land a few metres apart across the line of fire and about three times
+  that along it, more at longer range.
+- Each round uses 8 of a crew member's ammunition, about 18 rounds a crew.
+  The team restocks like any other unit.
+
+A team fires on its own at the freshest group of enemies the command post has
+heard of in range, never within 45 m of our own people. With Option/Alt +
+right-click it fires where it is told. Either way the mission goes by radio and
+follows the real procedure:
+- The first round carries the error of the target's location, tens of metres.
+- Whoever on that side can see the burst calls a correction ("Drop 50, left
+  20"), and the team fires again.
+- Once a round lands within 50 m of the target, six follow for effect at the
+  burst rate of 30 a minute.
+- An observer who sees the target but not the burst calls a large correction
+  back toward it. With nobody watching, after two lost rounds the team fires
+  for effect where the data says.
+
+Those close to a round hear it in its last second and most throw themselves
+flat, and their unit calls "Incoming". Fragments thin out with the square of
+the distance: at 12 m about two in five people standing in the open are hit,
+and far fewer lying flat. A trench stops all but a near-direct hit, and walls
+stop them all unless the round comes through the roof. Everyone within 55 m
+is shaken. The tube's thump, the rush of the round coming in and the burst
+each have their own sound. The burst throws a fountain of earth and smoke,
+fragments and a scorch.
 
 Each person has a route, condition and local observations. Medics can move
 casualties to care and recover the fallen without orders, so the field puts
@@ -319,13 +354,13 @@ Use `Art/bake.py --only people,machines` for model families or
 bakes leave `Art/Siltline.blend` unchanged. Baking infantry also updates
 the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
 after changing portraits, then **Siltline → Refresh field materials** in Unity.
-`Art/sounds.py` synthesises the gunfire, grenade and passing-round sounds into
+`Art/sounds.py` synthesises the gunfire, grenade, mortar and passing-round sounds into
 `Assets/Resources/Field/Sounds`; it needs only NumPy and SciPy.
 Run `.art-env/bin/python Art/audition.py` to check the bank and make
 `Builds/GroundSoundscape.wav`. This is a stereo arrangement of original sounds,
 not a gameplay recording: passes and surfaces at 0:00, tracks at 0:05,
-tank at 0:07.5, launcher at 0:13.8 and a mortar sound study at 0:19.85.
-The mortar study is preview-only; there is no mortar unit.
+tank at 0:07.5, launcher at 0:13.8 and mortars at 0:18.9: a launch close by,
+a far launch, a round coming in and bursting, then one landing far off.
 
 Listening references: [DICE on perspective and the mix](https://www.asoundeffect.com/battlefield-6-game-audio/),
 [impact material families](https://www.gamemasteraudio.com/product/bullet-impact-sounds/)

@@ -267,7 +267,7 @@ namespace Siltline
                 Role.Tank=>"Tank", Role.IFV=>"IFV", Role.AFV=>"AFV",
                 Role.Engineer=>f.Side>0?"Crew":"Sappers", Role.Mole=>f.Side>0?"Digger":"Dozer",
                 Role.Line=>f.Side>0?"Squad":"Rifles", Role.Scout=>f.Side>0?"Scout":"Pathfinders",
-                Role.Sniper=>"Sniper", Role.Specialist=>"Specialists",
+                Role.Sniper=>"Sniper", Role.Specialist=>"Specialists", Role.Mortar=>"Mortar",
                 Role.Medic=>f.Side>0?"Medic":"Aid", Role.Guard=>f.Side>0?"Guard":"Gunners",
                 Role.Warden=>f.Side>0?"Carrier":"Armour",
                 Role.Hauler=>"Freight",Role.Ambulance=>"Ambulance",Role.Workshop=>"Workshop",

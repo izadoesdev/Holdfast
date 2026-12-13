@@ -154,8 +154,8 @@ namespace Siltline
             Role.Sniper => 130, Role.Specialist => 70,
             Role.Warden or Role.Tank or Role.IFV or Role.AFV => 110,
             Role.AntiArmor => 75,
-            // Medics and engineers carry rifles to defend themselves close in.
-            Role.Medic or Role.Engineer => 40, _ => 0
+            // Medics, engineers and mortar crews carry rifles to defend themselves close in.
+            Role.Medic or Role.Engineer or Role.Mortar => 40, _ => 0
         }+(Gunner ? 14 : 0);
         public bool CanShoot => Mobile && Target!=null && patient==null && Duty!=Duty.Working &&
             (!Inside || Duty==Duty.Holding) && Helper==null;
@@ -520,6 +520,7 @@ namespace Siltline
                 }
                 Shoot(p,enemy,distance);
             }
+            MortarStep();
         }
 
         Vector3 Point(Person p)

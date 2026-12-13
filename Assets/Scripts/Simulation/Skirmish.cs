@@ -567,7 +567,13 @@ namespace Siltline
                 Mix(post.Fatalities);
                 foreach (var c in post.Contacts.Values) { Mix(c.Key); Mix(c.At); Real(c.Position.x); Real(c.Position.y); }
                 foreach (var g in post.Units) { Mix(g.Issued); Mix(g.Acknowledged); Mix(g.ReportedAt); Mix(g.Garrison); }
-                foreach (var s in Teams(f.Side)) { Mix(s.Reserve); Real(s.Spacing); Mix(s.NextAreaEvent); }
+                foreach (var s in Teams(f.Side))
+                {
+                    Mix(s.Reserve); Real(s.Spacing); Mix(s.NextAreaEvent);
+                    if (s.Role!=Role.Mortar) continue;
+                    Mix(s.LaidAt); Mix(s.NextMortar);
+                    if (s.Mission!=null) { Real(s.Mission.Offset.x); Real(s.Mission.Offset.y); Mix(s.Mission.Rounds); }
+                }
             }
             foreach (var b in Structures) { Real(b.Integrity); Real(b.PendingDamage); Mix(b.Inside); Mix(b.Fortification); }
             foreach (var p in people)
@@ -577,7 +583,7 @@ namespace Siltline
                 Mix(p.Ammo); Mix(p.Injuries); Mix(p.Bleeding); Mix(p.Helper?.Key??-1); Mix(p.Recovered?1:0);
             }
             Mix(Headquarters.Contacts.Count); Mix(ResidentDesk.Contacts.Count);
-            Mix(Map.Routes.Revision); Mix(shots.Count); Mix(live.Count);
+            Mix(Map.Routes.Revision); Mix(shots.Count); Mix(live.Count); Mix(shells.Count);
             return h;
         }
 

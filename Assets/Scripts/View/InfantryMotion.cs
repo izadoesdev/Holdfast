@@ -456,6 +456,8 @@ namespace Siltline
                 Role.AntiArmor  => new BearingStyle(1,   11, -3,5.5f),
                 Role.Sniper     => new BearingStyle(.29f, 9,  2,7.8f),
                 Role.Specialist => new BearingStyle(.46f,18, -9,3.4f),
+                // Tube, baseplate and rounds: the heaviest loads on foot.
+                Role.Mortar     => new BearingStyle(.94f,12, -6,5.8f),
                 _               => new BearingStyle(.32f,17,  1,4.6f)
             };
         }
