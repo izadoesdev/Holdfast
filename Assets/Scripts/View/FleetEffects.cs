@@ -173,6 +173,8 @@ namespace Siltline
             Plume(source,right,up,age,v.Seed,scale*1.32f,Mathf.Clamp01((SmokeSeconds-age)/15),wind);
             float fire=1-Mathf.SmoothStep(0,1,(age-2)/8);
             if (fire<=0) return;
+            // Heard as a crackle while it burns (FieldAudio).
+            Burning.Add(source);
             // The cool, dark column is submitted before the short hot curls
             // at its base, with a separate clock for each tongue of flame.
             int count=zoom<42 ? 9 : 4;

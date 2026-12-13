@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
 
 namespace Siltline
 {
@@ -76,11 +77,27 @@ namespace Siltline
         // full-screen transition reports none for a few frames.
         float lastAspect = 1.6f;
         (Vector2 focus, float pivot, float bearing, float span, float shift) applied;
+        // A blast close to the middle of a close view jolts the picture for a
+        // moment. Only the rendered picture moves: the lens is offset while the
+        // camera draws and put straight back after, so Focus, Span, picking,
+        // labels and the HUD's layout all keep the steady view.
+        float shake, shakeClock;
+        Vector3 tremor;
+        bool shaken;
+        static FieldCamera current;
+        static bool hooked;
 
         public FieldCamera(Camera lens, Battlefield map)
         {
             Lens = lens;
             this.map = map;
+            current = this;
+            if (!hooked)
+            {
+                hooked = true;
+                RenderPipelineManager.beginCameraRendering += Jolted;
+                RenderPipelineManager.endCameraRendering += Steadied;
+            }
             lens.orthographic = true;
             lens.nearClipPlane = .18f;
             lens.allowMSAA = true;
@@ -226,6 +243,37 @@ namespace Siltline
             // The title shot changed the lens without changing the steering pose.
             applied = default;
             Apply();
+        }
+
+        public void Shake(float strength) => shake = Mathf.Max(shake,Mathf.Clamp01(strength));
+
+        // Once a frame, after the view is placed: the jolt dies away in about
+        // a third of a second, most of it in the first tenth.
+        public void Settle(float dt)
+        {
+            if (shake <= 0) { tremor = Vector3.zero; return; }
+            shake = Mathf.Max(0,shake-Mathf.Min(dt,.1f)*2.8f);
+            shakeClock += dt;
+            var lens = Lens.transform;
+            float reach = shake*shake*Span*.0085f;
+            tremor = (lens.right*(Mathf.PerlinNoise(shakeClock*23,.37f)-.5f)+
+                      lens.up*(Mathf.PerlinNoise(.71f,shakeClock*23)-.5f))*(2*reach);
+        }
+
+        static void Jolted(ScriptableRenderContext context,Camera camera)
+        {
+            var rig = current;
+            if (rig == null || camera != rig.Lens || rig.shaken || rig.tremor == Vector3.zero) return;
+            camera.transform.position += rig.tremor;
+            rig.shaken = true;
+        }
+
+        static void Steadied(ScriptableRenderContext context,Camera camera)
+        {
+            var rig = current;
+            if (rig == null || camera != rig.Lens || !rig.shaken) return;
+            camera.transform.position -= rig.tremor;
+            rig.shaken = false;
         }
 
         // Pick the actual relief once, then reuse that height throughout the

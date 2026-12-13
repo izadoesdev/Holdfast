@@ -49,6 +49,48 @@ namespace Siltline
             if (Log.Count > 24) Log.RemoveAt(24);
         }
 
+        // A line from a unit, unless it spoke less than `gap` ticks ago.
+        bool Caption(Group g, int now, string text, bool urgent, int gap)
+        {
+            if (now - g.CaptionAt < gap) return false;
+            g.CaptionAt = now;
+            LogAt(now, $"{g.Call} / {text}", urgent);
+            return true;
+        }
+
+        // What a unit calls in by itself, through its own reports and so with
+        // the radio's delay: coming under fire, being pinned down, reaching
+        // where it was sent. Each fight is told once, and a unit says at most
+        // one such line every eight seconds.
+        void Chatter(Group g, in RollCall report, int now)
+        {
+            if (g.People == null || report.Safe) return;
+            float worst = 0;
+            int pinned = 0, present = 0;
+            foreach (var p in report.People)
+            {
+                if (p.Condition is Condition.Dead or Condition.Unable || p.Recovered) continue;
+                ++present;
+                worst = Mathf.Max(worst, p.Strain);
+                if (p.Strain >= .7f) ++pinned;
+            }
+            if (worst < .08f) g.UnderFire = false;
+            if (pinned == 0) g.PinnedDown = false;
+            if (!g.PinnedDown && present > 0 && pinned*2 >= present && Caption(g, now, "Pinned down", true, 160))
+            {
+                g.PinnedDown = g.UnderFire = true;
+                return;
+            }
+            if (!g.UnderFire && worst >= .3f && Caption(g, now, "Taking fire", true, 160))
+            {
+                g.UnderFire = true;
+                return;
+            }
+            if (g.EnRoute && !report.Moving && !report.Working && report.Number == g.Issued &&
+                (report.AtPoint - report.Destination).sqrMagnitude < 64)
+                Caption(g, now, "In position", false, 60);
+        }
+
         internal void Register(Section s,int rosterNumber=0)
         {
             Units.Add(new Group(s.Id,s.Call,s.Role,s.Party,rosterNumber));
@@ -96,12 +138,15 @@ namespace Siltline
                 report.Working!=g.Busy || report.Paused!=g.WorkPaused || report.Response!=g.Feedback ||
                 report.Garrison!=g.Garrison || report.Held!=g.Held ||
                 report.Number>=g.Issued && report.Destination!=g.Destination;
+            // The unit's answer to the latest order always gets through: the
+            // player has to know an order landed.
             if (report.Number > g.Acknowledged && report.Number == g.Issued)
-                LogAt(now, $"{g.Call} / {report.Response ?? "Copy"}");
+                Caption(g, now, report.Response ?? "Copy", false, 0);
+            else if (!first) Chatter(g, report, now);
             // Once when a unit starts taking casualties; after that its card
             // and counter keep the count while medics and mates see to them.
             if (report.Wounded > 0 && g.Wounded == 0 && !first)
-                LogAt(now, $"{g.Call} / {report.Wounded} need assistance", true);
+                Caption(g, now, $"{report.Wounded} need assistance", true, 0);
             if (g.People != null)
             {
                 // Losses are told once a report, for the unit; who is down and
@@ -130,7 +175,10 @@ namespace Siltline
                     }
                 }
                 if (deaths > 0)
+                {
                     LogAt(now, !g.Stats.Human ? g.Call+" destroyed" : deaths == 1 ? $"{g.Call} / {killed} killed" : $"{g.Call} / {deaths} killed", true);
+                    g.CaptionAt = now;
+                }
             }
             if (report.Safe) LogAt(now, $"{g.Call} / All personnel home");
             if (first && g.Party >= 0) LogAt(now, $"{g.Call} / Contact restored", true);

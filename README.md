@@ -165,12 +165,42 @@ rounds cracking past your people and a distant report. The toolbar's sound
 button mutes everything.
 
 Combat sound sits under the ambience and the interface: ten voices share one
-bus with a -6 dBFS ceiling, and a sustained company firefight at the opening
-view measures about -23 LUFS. Only fire close to the middle of a close view
+bus with a -6 dBFS ceiling. Only fire close to the middle of a close view
 keeps the crack of the muzzle; further off it is muffled and arrives late, as
 distance makes it. Each round of a squad's burst restarts that squad's voice
-instead of stacking another report. `FieldAudio.CombatVolume` (0 to 1) is the
-combat level for a settings slider beside the master volume.
+instead of stacking another report. The fire swells by about 4 dB as the
+fighting around the middle of the view hardens (our people pinned or shot at
+there, enemies in sight close by) and eases off over a few seconds after.
+
+Engines are a quiet bed under the fire: the three loudest vehicles in earshot
+each run an engine loop, with track clatter or tyre noise, whose pitch and
+level follow their speed. Tiltrotors have a rotor beat and drones a whine; an
+excavator digging adds its hydraulics, and a tank or IFV watching for targets
+traverses its turret now and then. Engines fade zoomed out, at 4x and under
+heavy fighting. Buildings that fall rumble, burning wrecks crackle, and every
+new line on the radio log gets a short squelch. `FieldAudio.CombatVolume` and
+`FieldAudio.EffectsVolume` (0 to 1) are the levels for "Combat volume" and
+"Effects volume" sliders beside the master volume.
+
+Units speak up on the radio log in their own words: the answer to each order,
+"In position" when they get there, and "Taking fire" or "Pinned down" once
+when a fight reaches them, at most one such line every eight seconds a unit.
+
+Rounds you can see fly as glowing tracers; machine guns and tank guns add a
+bright slug and a muzzle star. Tanks fire their main gun with a dust ring
+round the muzzle and a rock of the hull; IFVs, armoured cars and carriers fire
+quicker, smaller autocannon bursts; anti-tank and anti-air teams fire rockets
+with a backblast, a motor glow and a smoke trail. Armour that is hit sparks,
+flashes and glows where it was struck; its own damage smoke and a burning
+wreck follow. Heavy rounds into a building blow out brick and plaster.
+
+Where a round lands it kicks up soil, clods and drifting dust, chips plaster off walls, sparks off bridges and armour, and
+sometimes glances off as a ricochet. It leaves a pock in the ground or a hole
+in the wall, which stays until the building falls. Grenades and tank rounds
+push a ring of dust along the ground, throw soil and burning fragments, light
+the ground, leave a scorch and hanging smoke, and jolt a close view. All of it
+is quads in four meshes with the field's two existing materials, so it adds no
+shader or pipeline state to warm up.
 
 Each person has a route, condition and local observations. Medics can move
 casualties to care and recover the fallen without orders, so the field puts
@@ -256,7 +286,17 @@ The squad, rescue and enemy sequences run the simulation. The close-ups
 step through scripted inputs using the same models and animation code.
 `-check-flank` plays the resident force's fire and flank on FOB Alder at
 normal speed and saves a frame every six seconds and `Flank.wav`, what the
-speakers played, next to the app.
+speakers played, next to the app. It also logs the field's view work per
+frame against its 4 ms budget. `-check-fire` also stages a tank and IFV duel
+with an anti-tank team and fails unless cannon, autocannon and rockets all
+fire (`Armor.wav`). With `-clip` it films the close firefight and the duel
+for 12 s each at 30 frames a second (`Clip000.jpg`..., `Clip.wav`,
+`Armor000.jpg`..., `Armor.wav`); join a film with
+`ffmpeg -framerate 30 -i Clip%03d.jpg -i Clip.wav -pix_fmt yuv420p clip.mp4`.
+`-check-convoy` records four tanks driving past at mid zoom (`Convoy.wav`) and
+`-check-depot` a busy base with trucks and a digging excavator (`Depot.wav`).
+`-combat-volume` and `-effects-volume` set the two sliders for a run, so
+`-effects-volume 0` records the mix without engines, fires and the radio.
 
 See [PlayerCheck.cs](Assets/Scripts/PlayerCheck.cs) for the other scenarios.
 

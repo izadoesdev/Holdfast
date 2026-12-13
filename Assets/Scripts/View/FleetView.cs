@@ -240,7 +240,17 @@ namespace Siltline
             }
             else
             {
-                float pitch=rig.Pitching+shock*3-2*impact;
+                // A gun's recoil rocks the hull back for a moment after each
+                // round: a tank's main gun about two degrees, lighter guns less.
+                float recoil=0;
+                if (pose.Firing && !pose.Dead && Profile.Armored(role))
+                {
+                    float since=(game.Ticks+tickFraction-(pose.ActionUntil-12))*Skirmish.Step;
+                    if (since>=0 && since<.9f)
+                        recoil=role==Role.Tank ? 3*Mathf.Exp(-since*5)*Mathf.Cos(since*11)*Mathf.Clamp01(since*25)
+                            : .6f*Mathf.Exp(-since*7)*Mathf.Cos(since*15)*Mathf.Clamp01(since*25);
+                }
+                float pitch=rig.Pitching+shock*3-2*impact+recoil;
                 float bank=rig.Sway+sign*(4.2f*impact+shock*5);
                 if (pose.Dead && landed>=.68f) { pitch=-2; bank=sign*4.2f; }
                 rotation=f.GroundTilt*heading*Quaternion.Euler(pitch,0,bank);
@@ -304,9 +314,12 @@ namespace Siltline
                 float range=role==Role.AFV ? 51 : role==Role.Warden ? 29 : 20;
                 target=(Mathf.Sin(sweep)+.27f*Mathf.Sin(sweep*2.37f))*range/(1+v.Speed*.57f);
             }
-            float rate=gesture ? 126 : role==Role.AFV ? 54 : 32;
+            // A tank's heavy turret swings at about 40 degrees a second, the
+            // pace the simulation allows it before it fires on a new target.
+            bool heavyTurret=role==Role.Tank;
+            float rate=gesture ? (heavyTurret ? 42 : 126) : role==Role.AFV ? 54 : 32;
             float delta=Mathf.DeltaAngle(v.Yaw,target);
-            float step=Mathf.Clamp(delta*(1-Mathf.Exp(-dt*(gesture ? 8 : 3))),-rate*dt,rate*dt);
+            float step=Mathf.Clamp(delta*(1-Mathf.Exp(-dt*(gesture ? (heavyTurret ? 4 : 8) : 3))),-rate*dt,rate*dt);
             v.Yaw=f.Placed ? v.Yaw+step : target;
             v.Turret.localRotation=Quaternion.Euler(0,v.Yaw,0);
         }

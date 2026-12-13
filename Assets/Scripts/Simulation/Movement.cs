@@ -395,14 +395,17 @@ namespace Siltline
                 a.Neighbor=cells[key];
                 if (a.Neighbor==null) occupiedCells.Add(key);
                 cells[key]=a;
-                // Anyone near a vehicle's path steps aside for it, either side's.
-                if (!mobile || (!walking && !driving)) continue;
+                // Anyone near a vehicle's path steps aside for it, either side's,
+                // and nobody stays standing inside a hull, parked or not.
+                if (!mobile) continue;
+                bool stepping=walking || driving;
                 foreach (var m in movers)
-                    if ((m.moving || walking) && (m.at-a.Position).sqrMagnitude < 81)
-                    {
-                        if (!m.moving) a.PassVehicle(Map.Routes,m.at,m.facing,Ticks);
-                        a.GiveWay(m.at,m.facing,m.moving,m.rolling);
-                    }
+                {
+                    float near=(m.at-a.Position).sqrMagnitude;
+                    if (stepping ? !((m.moving || walking) && near < 81) : near >= 16) continue;
+                    if (stepping && !m.moving) a.PassVehicle(Map.Routes,m.at,m.facing,Ticks);
+                    a.GiveWay(m.at,m.facing,m.moving,m.rolling);
+                }
             }
             var traffic=Map.Routes.Traffic;
             traffic.Clear();
@@ -430,6 +433,40 @@ namespace Siltline
         }
 
         int lastTerrain=-1;
+
+        // Two hulls never share ground, whichever side they are on: a vehicle
+        // that ends a tick overlapping another, or a wreck, is eased clear, at
+        // most 10 cm a tick and only onto ground it may drive. Each hull is two
+        // circles along its length.
+        void ResolveHulls()
+        {
+            const float Radius=1.55f, Offset=1.35f;
+            for (int i=0;i<vehicles.Count;i++)
+            {
+                var a=vehicles[i];
+                if (!a.Mobile || a.Team.Safe || a.Team.Stats.Travel!=Travel.Wheel) continue;
+                for (int j=0;j<vehicles.Count;j++)
+                {
+                    var b=vehicles[j];
+                    if (j==i || b.Team.Safe || b.Recovered || b.Team.Stats.Travel!=Travel.Wheel ||
+                        (a.Position-b.Position).sqrMagnitude>=36) continue;
+                    Vector2 push=Vector2.zero;
+                    for (int u=-1;u<=1;u+=2)
+                    for (int v=-1;v<=1;v+=2)
+                    {
+                        var d=a.Position+a.Facing*(u*Offset)-(b.Position+b.Facing*(v*Offset));
+                        float gap=d.magnitude;
+                        if (gap>=2*Radius) continue;
+                        push+=(gap>.01f ? d/gap : (a.Key<b.Key ? Vector2.left : Vector2.right))*(2*Radius-gap);
+                    }
+                    if (push==Vector2.zero) continue;
+                    // Two moving hulls each give half the way; a wreck gives none.
+                    float share=b.Mobile ? .5f : 1;
+                    var next=a.Position+Vector2.ClampMagnitude(push*share,.1f);
+                    if (Map.Routes.Free(next,Travel.Wheel)) a.Position=next;
+                }
+            }
+        }
 
         // Resolve body overlap after motion, including dives and units that
         // have stopped steering. The broad phase uses the same 3 m cells.

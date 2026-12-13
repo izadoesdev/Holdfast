@@ -28,6 +28,10 @@ namespace Siltline
                 return count;
             }
         }
+        // How hard this frame's blasts should jolt the view, 0 to 1.
+        public float Jolt => effects.Jolt;
+        // Wrecks burning now, for the crackle of their fires.
+        public IReadOnlyList<Vector3> Burning => effects.Burning;
         FieldPosePass posePass;
         readonly List<Figure> grounded = new List<Figure>(32);
         readonly List<Figure> gesturing = new List<Figure>(32);
@@ -252,6 +256,8 @@ namespace Siltline
             public Quaternion Bearing = Quaternion.identity;
             public Renderer[] Renderers;
             public bool Shown = true;
+            // An enemy figure that is dead or down: no ring, and a body fades.
+            public bool Down;
             public float Phase, Speed, LastPrint;
             public float Stature=1;
             public Leg Left, Right;
@@ -911,7 +917,7 @@ namespace Siltline
         {
             into.Clear();
             foreach (var f in activeContacts)
-                if (f.Shown && f.Placed) into.Add((f.DisplayPoint,f.Opacity));
+                if (f.Shown && f.Placed && !f.Down) into.Add((f.DisplayPoint,f.Opacity));
         }
 
         internal float DisplayedAlpha(int key,out Vector3 point)
@@ -963,8 +969,57 @@ namespace Siltline
             f.Placed=false;
         }
 
+        // Enemy bodies stay where they fell for 100 s, or until 50 newer ones
+        // lie on the map, then fade over 10 s: never popped out in view. Our
+        // own dead stay until medics bring them in.
+        const float BodySeconds=100, BodyFade=10;
+        const int Bodies=50;
+        readonly Dictionary<int,float> bodyFade=new();
+        readonly List<int> bodyTicks=new(64);
+        int bodyCheck=-1, bodyCutoff=int.MinValue;
+
+        // The death tick before which enemy bodies start to fade for the cap,
+        // refreshed once a second.
+        void BodyCap()
+        {
+            if (game.Ticks<bodyCheck) return;
+            bodyCheck=game.Ticks+20;
+            bodyTicks.Clear();
+            foreach (var s in game.Teams(-1))
+                foreach (var p in s.People)
+                    if (p.Health==Condition.Dead && !p.Recovered) bodyTicks.Add(p.InjuryTick);
+            bodyTicks.Sort();
+            bodyCutoff=bodyTicks.Count>Bodies ? bodyTicks[bodyTicks.Count-Bodies] : int.MinValue;
+        }
+
+        // 1 while a body lies, down to 0 as it fades.
+        float BodyAlpha(int key,int died,float now)
+        {
+            if (!bodyFade.TryGetValue(key,out float from))
+            {
+                from=died+BodySeconds/Skirmish.Step;
+                bodyFade[key]=from;
+            }
+            if (died<bodyCutoff && now<from) bodyFade[key]=from=now;
+            return 1-Mathf.Clamp01((now-from)*Skirmish.Step/BodyFade);
+        }
+
+        internal int DrawnBodies(out float oldest)
+        {
+            oldest=0;
+            int count=0;
+            foreach (var f in activeContacts)
+                if (f.Down && f.Shown && f.Opacity>.01f) ++count;
+            foreach (var s in game.Teams(-1))
+                foreach (var p in s.People)
+                    if (p.Health==Condition.Dead && sightings.TryGetValue(p.Key,out var f) && f.ActiveIndex>=0 && f.Shown && f.Opacity>.01f)
+                        oldest=Mathf.Max(oldest,(game.Ticks-p.InjuryTick)*Skirmish.Step);
+            return count;
+        }
+
         void Contacts(Camera camera,float fraction,float phase,float dt)
         {
+            BodyCap();
             game.VisibleEnemies(fraction,visible);
             float elapsed=dt>0?Mathf.Min(Time.deltaTime,.1f):0;
             InSight.Clear();
@@ -987,6 +1042,14 @@ namespace Siltline
                     f.ActiveIndex=activeContacts.Count;
                     activeContacts.Add(f);
                 }
+                f.Down=enemy.Motion.Dead || enemy.Motion.Health==Condition.Unable;
+                float body=enemy.Motion.Dead ? BodyAlpha(enemy.Key,enemy.Motion.InjuryTick,game.Ticks+fraction) : 1;
+                if (body<=0)
+                {
+                    HideContact(f);
+                    Show(f,false);
+                    continue;
+                }
                 Show(f,true);
                 if (f.Missing>0 && f.Animation)
                 {
@@ -995,7 +1058,7 @@ namespace Siltline
                     if (f.Placed && !enemy.Motion.Indoors && f.LastRoom<0 && gap.sqrMagnitude<2.25f)
                         f.RejoinOffset=gap;
                 }
-                Opacity(f,Mathf.MoveTowards(f.Opacity,1,elapsed*7));
+                Opacity(f,Mathf.Min(body,Mathf.MoveTowards(f.Opacity,1,elapsed*7)));
                 f.Missing=0;
                 f.SeenAt=Time.frameCount;
                 Animate(f,enemy.Role,enemy.Motion,phase,dt,false);

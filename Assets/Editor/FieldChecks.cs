@@ -155,6 +155,9 @@ namespace Siltline.Editor
             Adaptations(vale);
             ShelterOrders(vale);
             CasualtyLatency(vale);
+            RadioCaptions(vale);
+            TankGun(vale);
+            HullsApart(vale);
             MotorTraffic(vale);
             Composition(vale);
             string camera=Camera(vale);
@@ -1977,6 +1980,126 @@ namespace Siltline.Editor
             Require(game.Map.Routes.Searches-searches<30,"people kept walking to the rubble");
             Require(squad.Feedback!=null && squad.Feedback.Contains("collapsed"),"collapse not reported: "+squad.Feedback);
             return "collapse with overflow";
+        }
+
+        // A tank fires one heavy round at a time: never a burst, at least six
+        // seconds between rounds, and only after its turret has had time to
+        // swing onto the target.
+        static string TankGun(Vale vale)
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var game=new Skirmish(flat);
+            var at=new Vector2(60.5f,120.5f);
+            var tank=game.StageCheck(1,Role.Tank,at);
+            // The target stands off the tank's side: the turret has to swing.
+            var target=game.StageCheck(-1,Role.Line,at+new Vector2(0,40));
+            foreach (var p in tank.People) p.Facing=Vector2.right;
+            int start=game.Ticks, first=-1, last=-1, rounds=0, shortest=int.MaxValue;
+            for (int i=0;i<20*60;i++)
+            {
+                game.Tick();
+                foreach (var shot in game.Shots)
+                {
+                    if (shot.Tick!=game.Ticks || shot.Side<0) continue;
+                    Require(shot.Weapon==Weapon.Cannon,"a tank fired "+shot.Weapon);
+                    if (first<0) first=shot.Tick;
+                    if (last>=0) shortest=Mathf.Min(shortest,shot.Tick-last);
+                    last=shot.Tick;
+                    ++rounds;
+                }
+            }
+            Require(rounds>=3,$"the tank fired {rounds} rounds in a minute");
+            Require(shortest>=120,$"two tank rounds only {shortest} ticks apart");
+            Require(first-start>=40,$"the tank fired {first-start} ticks after the target appeared, before its turret could swing 90 degrees");
+            return $"{rounds} rounds in a minute, first after {(first-start)*Skirmish.Step:F1} s, at least {shortest*Skirmish.Step:F1} s apart";
+        }
+
+        // Vehicles of either side never end up inside each other, and nobody is
+        // left standing inside a parked hull.
+        static string HullsApart(Vale vale)
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var game=new Skirmish(flat);
+            var at=new Vector2(60.5f,160.5f);
+            var ours=game.StageCheck(1,Role.Tank,at);
+            var theirs=game.StageCheck(-1,Role.Tank,at+new Vector2(.6f,.4f));
+            var squad=game.StageCheck(1,Role.Line,at+new Vector2(14,0));
+            var parked=game.StageCheck(1,Role.Hauler,at+new Vector2(14,12));
+            var stander=squad.People[0];
+            stander.Position=stander.Previous=parked.Leader.Position+parked.Leader.Facing*.4f;
+            for (int i=0;i<20*20;i++) game.Tick();
+            float apart=Vector2.Distance(ours.Leader.Position,theirs.Leader.Position);
+            var local=stander.Position-parked.Leader.Position;
+            float along=Mathf.Abs(Vector2.Dot(local,parked.Leader.Facing));
+            float side=Mathf.Abs(Vector2.Dot(local,Vector2.Perpendicular(parked.Leader.Facing)));
+            Require(apart>=2.9f,$"two tanks still overlap {apart:F2} m apart");
+            Require(along>=2.9f || side>=1.45f,$"a soldier stayed inside a parked truck ({along:F2} m along, {side:F2} m across)");
+            return $"tanks {apart:F1} m apart, soldier {Mathf.Max(along-2.9f,side-1.45f):F2} m clear of the truck";
+        }
+
+        // A unit's own lines on the radio: its answer to an order, "In
+        // position" once it gets there, "Taking fire" once when it comes under
+        // fire, and otherwise never more than one line every eight seconds.
+        static string RadioCaptions(Vale vale)
+        {
+            // Open, level ground, so the two squads see each other.
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var game=new Skirmish(flat);
+            Vector2 Open(Vector2 near)
+            {
+                Require(game.Map.Routes.Nearest(near,Travel.Foot,out var open,12),"no open ground near "+near);
+                return open;
+            }
+            var start=Open(new Vector2(40.5f,120.5f));
+            var squad=game.StageCheck(1,Role.Line,start);
+            var group=game.Groups[squad.Id];
+            var lines=new List<(int at,string text)>();
+            string own=group.Call+" / ";
+            void Run(int ticks)
+            {
+                for (int i=0;i<ticks;i++)
+                {
+                    game.Tick();
+                    foreach (var d in game.Headquarters.Log)
+                        if (d.At==game.Ticks && d.Text.StartsWith(own)) lines.Insert(0,(d.At,d.Text.Substring(own.Length)));
+                }
+            }
+            int Find(string text) => lines.FindIndex(l => l.text.StartsWith(text));
+            Run(20);
+            var goal=Open(start+new Vector2(0,24));
+            int ordered=game.Ticks;
+            Require(game.Move(group,goal),"move refused");
+            for (int i=0;i<90 && Find("In position")<0;i++) Run(20);
+            int answer=Find("Copy"), arrived=Find("In position");
+            Require(answer>=0,"no answer to the move order: "+string.Join(" | ",lines.ConvertAll(l => l.text)));
+            Require(arrived>=0 && lines[arrived].at>lines[answer].at,"no In position after the answer: "+string.Join(" | ",lines.ConvertAll(l => l.text)));
+            int calm=lines.Count;
+            // An enemy squad opens up from 45 m.
+            var enemy=game.StageCheck(-1,Role.Line,Open(goal+new Vector2(45,0)));
+            foreach (var p in enemy.People) p.Facing=Vector2.left;
+            float strain=0;
+            int incoming=0;
+            for (int i=0;i<60;i++)
+            {
+                Run(20);
+                foreach (var p in squad.People) strain=Mathf.Max(strain,p.Strain);
+                foreach (var shot in game.Shots) if (shot.Side<0 && shot.Tick>game.Ticks-20) ++incoming;
+            }
+            var heard=lines.GetRange(0,lines.Count-calm);
+            int fire=heard.FindAll(l => l.text=="Taking fire").Count, pinned=heard.FindAll(l => l.text=="Pinned down").Count;
+            Require(fire+pinned>=1,$"never reported coming under fire (strain up to {strain:F2}, about {incoming} rounds at it): "+
+                string.Join(" | ",heard.ConvertAll(l => l.text)));
+            Require(fire<=1 && pinned<=1,"reported the same fight twice: "+string.Join(" | ",heard.ConvertAll(l => l.text)));
+            var chatter=heard.FindAll(l => l.text is "Taking fire" or "Pinned down" or "In position");
+            for (int i=1;i<chatter.Count;i++)
+                Require(chatter[i-1].at-chatter[i].at>=160,$"two lines {chatter[i-1].at-chatter[i].at} ticks apart: {chatter[i].text}, {chatter[i-1].text}");
+            return $"answer {lines[answer].at-ordered} ticks after the order, in position, then {fire} taking fire and {pinned} pinned down in a minute under fire";
         }
 
         static string CasualtyLatency(Vale vale)

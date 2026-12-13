@@ -178,6 +178,13 @@ namespace Siltline
             return new Vector2(-(d.x*cos-d.y*sin),d.x*sin+d.y*cos);
         }
 
+        // Half the footprint's length and width, along the building's own axes.
+        public Vector2 Half => half;
+
+        // ToLocal turned back: the building's own frame to the world.
+        public Vector2 ToWorld(Vector2 local) =>
+            Center+new Vector2(-local.x*cos+local.y*sin,local.x*sin+local.y*cos);
+
         public bool Contains(Vector2 world, float margin = 0)
         {
             var p = ToLocal(world);

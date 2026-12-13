@@ -300,6 +300,10 @@ namespace Siltline
         public bool Busy { get; internal set; }
         public bool WorkPaused { get; internal set; }
         public bool Contact { get; internal set; }
+        // The unit's last line on the radio, and whether it has already called
+        // in the fire or the pinning it is under now, so a fight is told once.
+        internal int CaptionAt = -100000;
+        internal bool UnderFire, PinnedDown;
         public bool Ready => Present > 0 && !Safe;
         // Last received damage report, not the live actor behind a delayed link.
         internal int Hull => Stats.Human || People==null || Dead>0 ? 0 :

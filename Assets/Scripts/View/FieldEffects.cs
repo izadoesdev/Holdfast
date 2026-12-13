@@ -4,28 +4,63 @@ using UnityEngine.Rendering;
 
 namespace Siltline
 {
-    // Dust impressions are a bounded ring of decals. No per-footstep scene objects.
+    // Footprints and battle scars are bounded rings of decals; smoke, dust,
+    // clods and sparks a bounded pool of particles. All of it is quads in four
+    // meshes with the two materials the field already warms up: no scene
+    // object per footstep or round, and no new shader or pipeline state.
     public sealed partial class FieldEffects
     {
-        const int Count = 2400;
+        const int Count = 2400, ScarCount = 4096, MoteCount = 3072;
         internal int Particles=12;
+        // Dust and smoke drift with the chimney smoke.
+        static readonly Vector3 Wind = new Vector3(.8f,0,.16f);
+        static readonly Color Spark = new Color(3,1.9f,.7f,1), Fragment = new Color(3.4f,1.5f,.4f,1);
         readonly Battlefield map;
         readonly Vector3[] imprints = new Vector3[Count*4];
-        readonly Mesh tracks, clouds, fire;
+        // Bullet holes, pocks and scorch marks. The owner is a building's id
+        // plus one, so its holes go when it falls; 0 for marks on the ground.
+        readonly Vector3[] scarAt = new Vector3[ScarCount*4];
+        readonly Color32[] scarTint = new Color32[ScarCount*4];
+        readonly int[] scarOwner = new int[ScarCount];
+        readonly Mote[] motes = new Mote[MoteCount];
+        readonly Mesh tracks, scars, clouds, fire;
         readonly Material dust, smoke;
-        readonly List<Vector3> sparks = new List<Vector3>(256);
-        readonly List<Color> sparkTint = new List<Color>(256);
+        readonly List<Vector3> sparks = new List<Vector3>(8192);
+        readonly List<Color> sparkTint = new List<Color>(8192);
         readonly List<(Vector3 origin,bool ruin,Structure house)> vents = new();
         readonly List<(Vector3 origin,int tick,float radius)> collapses=new(16);
         internal int Sprites => (vertices.Count+sparks.Count)/4;
-        readonly List<Vector3> vertices = new List<Vector3>(512);
-        readonly List<Vector2> tex = new List<Vector2>(512);
-        readonly List<Color> shades = new List<Color>(512);
-        readonly List<int> faces = new List<int>(768);
+        readonly List<Vector3> vertices = new List<Vector3>(8192);
+        readonly List<Vector2> tex = new List<Vector2>(8192);
+        readonly List<Color> shades = new List<Color>(8192);
+        readonly List<int> faces = new List<int>(12288);
         const int PuffCount = 16;
         readonly Vector3[] puffRight = new Vector3[PuffCount], puffUp = new Vector3[PuffCount];
-        int cursor, pending;
-        float last;
+        readonly Vector3[] rim = new Vector3[8];
+        bool[] fallen = new bool[64];
+        int cursor, pending, scarCursor, scarPending, nextMote;
+        bool swept, started;
+        float last, scarLast, lastTick, quietAfter = float.MinValue;
+        uint noise = 0x2545f491;
+
+        // How hard this frame's blasts should jolt the view, 0 to 1.
+        public float Jolt { get; private set; }
+
+        // Wrecks burning now, for the crackle of their fires (FleetEffects.Wreck).
+        public readonly List<Vector3> Burning = new List<Vector3>(6);
+
+        enum Kind : byte { Puff, Chip, Spark }
+
+        // Born is a game tick, so the field's effects pause and speed up with
+        // the battle; the rest are seconds, metres and metres per second.
+        struct Mote
+        {
+            public Vector3 At, Velocity;
+            public Color Tint;
+            public float Born, Life, Size, Grow, Fall, Drag, Floor, Land, Trail;
+            public Kind Kind;
+            public byte Turn;
+        }
 
         public FieldEffects(Battlefield map,Transform parent)
         {
@@ -34,26 +69,14 @@ namespace Siltline
             smoke = new Material(Resources.Load<Shader>("Field/Weather"));
             smoke.mainTexture = Resources.Load<Texture2D>("Field/Vapour");
             tracks = Layer("Tracks",parent,dust);
+            scars = Layer("Scars",parent,dust);
             clouds = Layer("Chimneys",parent,smoke);
             fire = Layer("Gunfire",parent,dust);
-            // Keep static colours separate so a print updates only its four positions.
-            tracks.SetVertexBufferParams(imprints.Length,
-                new VertexAttributeDescriptor(VertexAttribute.Position,VertexAttributeFormat.Float32,3,0),
-                new VertexAttributeDescriptor(VertexAttribute.Color,VertexAttributeFormat.UNorm8,4,1));
-            tracks.SetVertexBufferData(imprints,0,0,imprints.Length);
-            var triangles = new int[Count*6];
+            // Footprints keep one colour, so a print updates only its four positions.
             var colors = new Color32[Count*4];
-            for (int i=0; i<Count; ++i)
-            {
-                int a=i*4, t=i*6;
-                triangles[t]=a; triangles[t+1]=a+1; triangles[t+2]=a+2;
-                triangles[t+3]=a; triangles[t+4]=a+2; triangles[t+5]=a+3;
-                for (int j=0;j<4;j++) colors[a+j] = new Color32(24,21,19,(byte)(j<2 ? 76 : 47));
-            }
-            tracks.SetVertexBufferData(colors,0,0,colors.Length,1);
-            tracks.triangles=triangles;
-            tracks.bounds = new Bounds(new Vector3(Battlefield.Width*.5f,0,Battlefield.Height*.5f),
-                new Vector3(Battlefield.Width+15,45,Battlefield.Height+14));
+            for (int i=0; i<Count*4; ++i) colors[i] = new Color32(24,21,19,(byte)(i%4<2 ? 76 : 47));
+            Ring(tracks,imprints,colors);
+            Ring(scars,scarAt,scarTint);
             var home = map.Layout.home;
             vents.Add((home.World(map.Natural(home)) + Quaternion.Euler(0,-17,0)*new Vector3(2.48f,5.24f,2.83f),false,null));
             foreach (var prop in map.Layout.props)
@@ -79,6 +102,28 @@ namespace Siltline
             return mesh;
         }
 
+        // A ring of quads over the whole map: positions in one stream and
+        // byte colours in another, so a mark rewrites only its own entries.
+        static void Ring(Mesh mesh,Vector3[] points,Color32[] tints)
+        {
+            int quads = points.Length/4;
+            mesh.SetVertexBufferParams(points.Length,
+                new VertexAttributeDescriptor(VertexAttribute.Position,VertexAttributeFormat.Float32,3,0),
+                new VertexAttributeDescriptor(VertexAttribute.Color,VertexAttributeFormat.UNorm8,4,1));
+            mesh.SetVertexBufferData(points,0,0,points.Length);
+            mesh.SetVertexBufferData(tints,0,0,tints.Length,1);
+            var triangles = new int[quads*6];
+            for (int i=0; i<quads; ++i)
+            {
+                int a=i*4, t=i*6;
+                triangles[t]=a; triangles[t+1]=a+1; triangles[t+2]=a+2;
+                triangles[t+3]=a; triangles[t+4]=a+2; triangles[t+5]=a+3;
+            }
+            mesh.triangles=triangles;
+            mesh.bounds = new Bounds(new Vector3(Battlefield.Width*.5f,0,Battlefield.Height*.5f),
+                new Vector3(Battlefield.Width+15,45,Battlefield.Height+14));
+        }
+
         public void Print(Vector2 point,Quaternion direction,bool truck,float track=1.176f,float halfWidth=.225f)
         {
             if (map.Sheltered(point)) return;
@@ -101,21 +146,71 @@ namespace Siltline
 
         public void Render(Camera camera,float time,Skirmish game,float fraction,HashSet<int> openRoofs)
         {
+            Jolt=0;
+            float tick=game.Ticks+fraction;
             if (pending>0 && time-last > .081f)
             {
-                // Split only when the dirty interval crosses the end of the ring.
-                int start=pending==Count ? 0 : (cursor+Count-pending)%Count;
-                int first=Mathf.Min(pending,Count-start);
-                tracks.SetVertexBufferData(imprints,start*4,start*4,first*4,0,MeshUpdateFlags.DontRecalculateBounds);
-                if (pending>first)
-                    tracks.SetVertexBufferData(imprints,0,0,(pending-first)*4,0,MeshUpdateFlags.DontRecalculateBounds);
+                Rewrite(tracks,imprints,null,cursor,pending,Count);
                 last=time;
                 pending=0;
             }
-            vertices.Clear(); shades.Clear();
+            Fallen(game);
+            if ((scarPending>0 || swept) && time-scarLast > .081f)
+            {
+                if (swept) Rewrite(scars,scarAt,scarTint,0,ScarCount,ScarCount);
+                else Rewrite(scars,scarAt,scarTint,scarCursor,scarPending,ScarCount);
+                scarLast=time;
+                scarPending=0;
+                swept=false;
+            }
+            vertices.Clear(); shades.Clear(); sparks.Clear(); sparkTint.Clear();
             var view = camera.transform;
             var right = view.right;
             var up = view.up;
+            var toward = view.forward;
+            for (int i=0; i<PuffCount; ++i)
+            {
+                float spin=i*2.17f+time*.182f;
+                float cos=Mathf.Cos(spin),sin=Mathf.Sin(spin);
+                puffRight[i]=right*cos+up*sin;
+                puffUp[i]=up*cos-right*sin;
+            }
+            Chimneys(camera,time,openRoofs);
+            float pixel=2*camera.orthographicSize/Mathf.Max(1,camera.pixelHeight);
+            Spawn(camera,game,tick);
+            // Birds, washing, seeds, clearing dust and the vehicles' wakes,
+            // damage smoke and burning wrecks (FleetEffects).
+            Burning.Clear();
+            bool clearing=map.Cleared.Count>0 && game.Ticks-map.Cleared[^1].tick<42;
+            float wildlife=1-Mathf.InverseLerp(14,32,camera.orthographicSize);
+            if (wildlife>0) BirdFlight(camera,time,wildlife);
+            if (camera.orthographicSize<20) Washing(camera,time);
+            if (camera.orthographicSize<14) Seeds(camera,time,right,up);
+            if (clearing) Clearing(camera,tick,time,right,up);
+            if (collapses.Count!=0) Rubble(camera,tick,right,up);
+            if (fleet.Count!=0) Fleet(camera,time,right,up);
+            if (tick<=quietAfter) Motes(tick,toward,pixel);
+            if (game.Shots.Count!=0 || game.Grenades.Count!=0) Gunfire(game,tick,toward,right,up,pixel);
+            if (sparks.Count!=0 || fire.vertexCount!=0) Upload(fire,sparks,sparkTint,false);
+            Upload(clouds,vertices,shades,true);
+        }
+
+        // Upload the entries written since the last upload, splitting only
+        // where they cross the end of the ring.
+        static void Rewrite(Mesh mesh,Vector3[] points,Color32[] tints,int cursor,int pending,int count)
+        {
+            const MeshUpdateFlags keep = MeshUpdateFlags.DontRecalculateBounds;
+            int start=pending==count ? 0 : (cursor+count-pending)%count;
+            int first=Mathf.Min(pending,count-start);
+            mesh.SetVertexBufferData(points,start*4,start*4,first*4,0,keep);
+            if (tints!=null) mesh.SetVertexBufferData(tints,start*4,start*4,first*4,1,keep);
+            if (pending<=first) return;
+            mesh.SetVertexBufferData(points,0,0,(pending-first)*4,0,keep);
+            if (tints!=null) mesh.SetVertexBufferData(tints,0,0,(pending-first)*4,1,keep);
+        }
+
+        void Chimneys(Camera camera,float time,HashSet<int> openRoofs)
+        {
             int index=0;
             foreach (var vent in vents)
             {
@@ -135,16 +230,6 @@ namespace Siltline
                 }
                 var v = camera.WorldToViewportPoint(origin);
                 if (v.x < -.49f || v.x > 1.4f || v.y < -.63f || v.y > 1.1f) continue;
-                if (vertices.Count==0)
-                {
-                    for (int i=0; i<Particles; ++i)
-                    {
-                        float spin=i*2.17f+time*.182f;
-                        float cos=Mathf.Cos(spin),sin=Mathf.Sin(spin);
-                        puffRight[i]=right*cos+up*sin;
-                        puffUp[i]=up*cos-right*sin;
-                    }
-                }
                 var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
                 float opacity=color.a;
                 float wind=.72f+.55f*Landscape.Gust(time,origin.x,origin.z);
@@ -153,29 +238,10 @@ namespace Siltline
                     float t=Mathf.Repeat(time*.144f+(float)i/Particles+index*.3f,1);
                     var point=origin+new Vector3(t*t*9*wind,t*6+Mathf.Sin(t*5)*.467f,t*1.75f*wind);
                     float size = (.23f + t*2.65f)*(chimney ? 1 : 1.72f);
-                    var u=puffRight[i]*size;
-                    var w=puffUp[i]*size;
                     color.a = opacity*((1-t)*Mathf.Clamp01(t*18));
-                    Puff(point,u,w,color);
+                    Puff(point,puffRight[i]*size,puffUp[i]*size,color);
                 }
             }
-            // Impacts also add smoke. Clear the last streaks once when firing stops.
-            bool firing=game.Shots.Count!=0 || game.Grenades.Count!=0;
-            bool clearing=map.Cleared.Count>0 && game.Ticks-map.Cleared[^1].tick<42;
-            float wildlife=1-Mathf.InverseLerp(14,32,camera.orthographicSize);
-            if (firing || sparks.Count!=0 || fleet.Count!=0 || clearing || wildlife>0 || collapses.Count!=0)
-            {
-                sparks.Clear(); sparkTint.Clear();
-                if (wildlife>0) BirdFlight(camera,time,wildlife);
-                if (camera.orthographicSize<20) Washing(camera,time);
-                if (camera.orthographicSize<14) Seeds(camera,time,right,up);
-                if (clearing) Clearing(camera,game.Ticks+fraction,time,right,up);
-                if (collapses.Count!=0) Rubble(camera,game.Ticks+fraction,right,up);
-                if (fleet.Count!=0) Fleet(camera,time,right,up);
-                if (firing) Gunfire(camera,game,game.Ticks+fraction,view.forward,right,up);
-                if (fire.vertexCount!=0 || sparks.Count!=0) Upload(fire,sparks,sparkTint,false);
-            }
-            Upload(clouds,vertices,shades,true);
         }
 
         // Washing is strung between two wall brackets. The pins stay on the
@@ -405,15 +471,22 @@ namespace Siltline
             }
         }
 
-        // Both layers use the same quad topology. Only positions and colours
-        // change while the number of quads stays constant.
+        // Both layers use the same quad topology. The vertex count grows in
+        // steps of 128 quads, so the index buffer is rebuilt only when a fight
+        // gets much busier, not every time a mote comes or goes.
         void Upload(Mesh mesh,List<Vector3> points,List<Color> colors,bool textured)
         {
             int count=points.Count;
-            bool resize=mesh.vertexCount!=count;
+            int size=count==0 ? 0 : (count/4+127)/128*128*4;
+            if (size>count)
+            {
+                var rest=points[count-1];
+                for (int i=count; i<size; ++i) { points.Add(rest); colors.Add(Color.clear); }
+            }
+            bool resize=mesh.vertexCount!=size;
             if (resize) mesh.Clear();
-            if (count==0) return;
-            mesh.SetVertices(points,0,count,MeshUpdateFlags.DontRecalculateBounds);
+            if (size==0) return;
+            mesh.SetVertices(points,0,size,MeshUpdateFlags.DontRecalculateBounds);
             mesh.SetColors(colors);
             if (!resize)
             {
@@ -422,13 +495,13 @@ namespace Siltline
             }
             if (textured)
             {
-                while (tex.Count<count)
+                while (tex.Count<size)
                 {
                     tex.Add(Vector2.zero); tex.Add(Vector2.up); tex.Add(Vector2.one); tex.Add(Vector2.right);
                 }
-                mesh.SetUVs(0,tex,0,count);
+                mesh.SetUVs(0,tex,0,size);
             }
-            int indices=count/4*6;
+            int indices=size/4*6;
             while (faces.Count<indices)
             {
                 int k=faces.Count/6*4;
@@ -439,61 +512,53 @@ namespace Siltline
 
         void Puff(Vector3 point,Vector3 u,Vector3 w,Color color)
         {
+            if (vertices.Count>=60000) return;
             vertices.Add(point-u-w); vertices.Add(point-u+w);
             vertices.Add(point+u+w); vertices.Add(point+u-w);
             for(int j=0;j<4;j++) shades.Add(color);
         }
 
-        void Gunfire(Camera camera,Skirmish game,float tick,Vector3 toward,Vector3 right,Vector3 up)
+        // a and b take the first colour, c and d the second: a streak fades to its tail.
+        void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color first,Color second) => Quad(a,b,c,d,first,first,second,second);
+
+        void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color ca,Color cb,Color cc,Color cd)
         {
-            // Keep tracers at least a pixel and a half wide and flashes a few
-            // pixels across however far out the view is, so a firefight reads
-            // at the zoom it is played at, without enlarging whole bursts up close.
-            float pixel=2*camera.orthographicSize/Mathf.Max(1,camera.pixelHeight);
-            float stroke=Mathf.Clamp(pixel*1.6f,.034f,.3f);
-            float scale=Mathf.Clamp(pixel*24,1,3.5f);
-            for (int i=0; i<game.Shots.Count; ++i)
-            {
-                var shot=game.Shots[i];
-                Vector3 from=shot.Muzzle,to=shot.Impact;
-                bool friendly=shot.Side>0;
-                float age=(tick-shot.Tick)*Skirmish.Step;
-                float length = Vector3.Distance(from,to);
-                // Reactions begin on the event tick. Keep the streak inside the
-                // initial flinch, with identical timing for hits and misses.
-                float flight=Mathf.Clamp(length/140,Skirmish.Step,2*Skirmish.Step);
-                if (age<0 || age>=flight+.36f) continue;
-                // From out of sight: only where it lands.
-                if (!shot.Seen)
-                {
-                    if (age>=flight) Impact(to,(age-flight)/.36f,right,up,scale);
-                    continue;
-                }
-                // A little above 1: bright after tonemapping without bleaching to white.
-                var hot = friendly ? new Color(1.9f,1.18f,.3f,1) : new Color(2,.62f,.2f,1);
-                if (age < flight)
-                {
-                    var along = (to-from)/Mathf.Max(.01f,length);
-                    float travel=length*age/flight;
-                    var head=from+along*travel;
-                    var tail=head-along*Mathf.Min(travel,Mathf.Min(length*.32f,3.6f));
-                    var side=Vector3.Cross(along,toward).normalized*stroke;
-                    hot.a=.88f;
-                    Quad(tail-side*.32f,tail+side*.32f,head+side,head-side,new Color(hot.r*.6f,hot.g*.5f,hot.b*.5f,0),hot);
-                }
-                if (age < .085f)
-                {
-                    float fade=1-age/.085f;
-                    float size=(.08f+.1f*fade)*scale;
-                    var flash=new Color(2,1.28f,.46f,fade);
-                    Quad(from-right*size,from+up*size*.68f,from+right*size,from-up*size*.68f,flash,flash);
-                    hot.a=.48f*fade;
-                    Puff(from,right*size*2.4f,up*size*2.4f,hot);
-                }
-                if (age>=flight) Impact(to,(age-flight)/.36f,right,up,scale);
-            }
-            for (int i=0;i<game.Grenades.Count;i++)
-                Explosion(game.Grenades[i],tick,right*scale,up*scale);
+            if (sparks.Count>=60000) return;
+            sparks.Add(a); sparks.Add(b); sparks.Add(c); sparks.Add(d);
+            sparkTint.Add(ca); sparkTint.Add(cb); sparkTint.Add(cc); sparkTint.Add(cd);
+        }
+
+        void Streak(Vector3 tail,Vector3 head,Vector3 toward,float width,Color cold,Color lit)
+        {
+            var side=Vector3.Cross(head-tail,toward);
+            if (side.sqrMagnitude<1e-10f) side=Vector3.Cross(Vector3.up,toward);
+            side=side.normalized*width;
+            Quad(tail-side*.4f,tail+side*.4f,head+side,head-side,cold,lit);
+        }
+
+        float Noise()
+        {
+            noise^=noise<<13; noise^=noise>>17; noise^=noise<<5;
+            return (noise&0xffffff)/16777216f;
+        }
+
+        Vector3 Scatter() => new Vector3(Noise()*2-1,Noise()*2-1,Noise()*2-1);
+
+        // A random direction along the ground, up to a metre long.
+        Vector3 Spread()
+        {
+            float a=Noise()*6.2832f, r=Mathf.Sqrt(Noise());
+            return new Vector3(Mathf.Cos(a)*r,0,Mathf.Sin(a)*r);
+        }
+
+        static Color Soil(float alpha) => new Color(.58f,.46f,.32f,alpha);
+
+        static Color Tracer(int side) => side>0 ? new Color(1.9f,1.18f,.3f,1) : new Color(2,.62f,.2f,1);
+
+        static bool InView(Camera camera,Vector3 point)
+        {
+            var v=camera.WorldToViewportPoint(point);
+            return v.x>-.25f && v.x<1.25f && v.y>-.3f && v.y<1.3f;
         }
 
         bool InRiver(Vector3 point)
@@ -503,24 +568,655 @@ namespace Siltline
             return point.y<.25f && map.Shore(p)<1.28f && map.Natural(p)<0;
         }
 
-        void Impact(Vector3 point,float t,Vector3 right,Vector3 up,float scale)
+        // A blast close to the middle of a close view jolts it.
+        void Shake(Camera camera,Vector3 at,float strength)
         {
-            float fade=(1-t)*(1-t);
-            float spread=(.16f+.48f*(1-fade))*scale;
-            if (InRiver(point))
+            var v=camera.WorldToViewportPoint(at);
+            float off=new Vector2((v.x-.5f)*camera.aspect,v.y-.5f).magnitude;
+            float zoom=Mathf.InverseLerp(100,38,2*camera.orthographicSize);
+            Jolt=Mathf.Max(Jolt,strength*Mathf.Clamp01(1-off/.95f)*zoom);
+        }
+
+        static float Speed(Weapon weapon) => weapon switch
+        {
+            Weapon.Marksman => 230, Weapon.Cannon => 200, Weapon.Autocannon => 175, Weapon.Launcher => 90,
+            Weapon.Machinegun => 145, _ => 150
+        };
+
+        // Seconds a round's tracer takes to reach where it lands. Reactions
+        // begin on the event tick, so every round, rockets included, lands
+        // within two ticks: the same timing for hits and misses.
+        static float Flight(in Shot shot) =>
+            Mathf.Clamp(Vector3.Distance(shot.Muzzle,shot.Impact)/Speed(shot.Weapon),Skirmish.Step,2*Skirmish.Step);
+
+        // What happened since the last frame: rounds fired and landed, and
+        // grenades gone off. Each happens once, at its own moment.
+        void Spawn(Camera camera,Skirmish game,float tick)
+        {
+            float before=started && tick>=lastTick ? lastTick : tick;
+            started=true;
+            lastTick=tick;
+            if (tick<=before) return;
+            var shots=game.Shots;
+            for (int i=0; i<shots.Count; ++i)
             {
-                point.y=.05f;
-                var foam=new Color(.78f,.92f,.96f,.8f*fade);
-                Puff(point,right*spread,up*(spread*.32f),foam);
-                float rise=.14f+1.6f*t*(1-t);
-                Puff(point+Vector3.up*rise,right*(.12f*scale),up*rise,foam);
+                var shot=shots[i];
+                if (shot.Seen && shot.Tick>before && shot.Tick<=tick) Fired(camera,shot);
+                float lands=shot.Tick+Flight(shot)/Skirmish.Step;
+                if (lands>before && lands<=tick) Landed(camera,game,shot,lands);
+            }
+            var rounds=game.Grenades;
+            for (int i=0; i<rounds.Count; ++i)
+                if (rounds[i].Explosion>before && rounds[i].Explosion<=tick)
+                    Blast(camera,rounds[i].Landing,rounds[i].Explosion,1);
+        }
+
+        // Lower particle quality thins every burst: the mote written then is a
+        // spare that is never drawn.
+        Mote spare;
+
+        ref Mote Add(Kind kind,Vector3 at,Vector3 velocity,float born,float life,float size,Color tint)
+        {
+            if (Particles<12 && Noise()*12>=Particles)
+            {
+                spare=default;
+                return ref spare;
+            }
+            ref var m=ref motes[nextMote];
+            nextMote=(nextMote+1)%MoteCount;
+            m=default;
+            m.Kind=kind; m.At=at; m.Velocity=velocity; m.Born=born; m.Life=life; m.Size=size; m.Tint=tint;
+            m.Land=float.MaxValue; m.Floor=float.MinValue;
+            m.Turn=(byte)(Noise()*PuffCount);
+            quietAfter=Mathf.Max(quietAfter,born+life/Skirmish.Step);
+            return ref m;
+        }
+
+        // Smoke or dust that slows as it spreads and drifts with the wind.
+        void Cloud(Vector3 at,Vector3 velocity,float born,float life,float size,float grow,float drag,Color tint)
+        {
+            ref var m=ref Add(Kind.Puff,at,velocity,born,life,size,tint);
+            m.Grow=grow;
+            m.Drag=drag;
+        }
+
+        // A clod, chip or drop thrown up: it falls back to `floor` and lies
+        // there for `rest` seconds.
+        void Clod(Vector3 at,Vector3 velocity,float born,float floor,float size,Color tint,float rest=.35f)
+        {
+            float land=Landing(at.y,velocity.y,floor,9.8f);
+            ref var m=ref Add(Kind.Chip,at,velocity,born,land+rest,size,tint);
+            m.Fall=9.8f; m.Floor=floor; m.Land=land;
+        }
+
+        // A spark or fragment, drawn as the streak it leaves in `trail` seconds.
+        void Ember(Vector3 at,Vector3 velocity,float born,float life,float fall,float floor,float trail,Color tint)
+        {
+            ref var m=ref Add(Kind.Spark,at,velocity,born,life,0,tint);
+            m.Fall=fall; m.Floor=floor; m.Trail=trail;
+            if (fall>0) m.Land=Landing(at.y,velocity.y,floor,fall);
+        }
+
+        static float Landing(float y,float rise,float floor,float fall) =>
+            (rise+Mathf.Sqrt(Mathf.Max(0,rise*rise+2*fall*(y-floor))))/fall;
+
+        // A glancing round goes on as a short bright streak.
+        void Ricochet(Vector3 at,Vector3 along,Vector3 normal,float born,int side)
+        {
+            var off=(Vector3.Reflect(along,normal)+Scatter()*.45f+Vector3.up*.25f).normalized;
+            Ember(at,off*(45+Noise()*25),born,.12f+Noise()*.06f,0,float.MinValue,.05f,Tracer(side));
+        }
+
+        void Fired(Camera camera,in Shot shot)
+        {
+            bool rocket=shot.Weapon==Weapon.Launcher;
+            if (!InView(camera,shot.Muzzle) && !(rocket && InView(camera,shot.Impact))) return;
+            var along=shot.Impact-shot.Muzzle;
+            along=along.sqrMagnitude>.01f ? along.normalized : Vector3.forward;
+            float born=shot.Tick;
+            switch (shot.Weapon)
+            {
+                case Weapon.Cannon:
+                    // A heavy round: a big rolling cloud out of the muzzle, the
+                    // blast throwing up the dust all round the tank, a hard jolt.
+                    Cloud(shot.Muzzle+along*1.4f,along*4.2f+Vector3.up*.5f,born,4,.45f,1.1f,2,new Color(.7f,.69f,.66f,.48f));
+                    Cloud(shot.Muzzle+along*.6f,along*1.6f+Vector3.up*.3f,born,3,.3f,.8f,2.4f,new Color(.62f,.6f,.57f,.36f));
+                    Kick(shot.Muzzle,born,12,4.5f,.4f,Soil(.5f));
+                    Shake(camera,shot.Muzzle,.7f);
+                    return;
+                case Weapon.Autocannon:
+                    Cloud(shot.Muzzle+along*.6f,along*2+Vector3.up*.35f,born,1.8f,.12f,.5f,2.3f,new Color(.7f,.69f,.66f,.28f));
+                    Kick(shot.Muzzle,born,4,1.8f,.18f,Soil(.3f));
+                    Shake(camera,shot.Muzzle,.12f);
+                    return;
+                case Weapon.Launcher:
+                    Launch(shot,along,born);
+                    Shake(camera,shot.Muzzle,.15f);
+                    return;
+                default:
+                {
+                    // A wisp of powder smoke; a machine gun's builds into a haze.
+                    bool gun=shot.Weapon==Weapon.Machinegun;
+                    Cloud(shot.Muzzle+along*.3f,along*1.3f+Vector3.up*.3f,born,gun ? 1.5f : 1.1f,gun ? .07f : .06f,gun ? .36f : .3f,2.4f,
+                        new Color(.7f,.7f,.68f,gun ? .2f : .16f));
+                    return;
+                }
+            }
+        }
+
+        // The dust a gun's blast throws up around the vehicle.
+        void Kick(Vector3 muzzle,float born,int count,float speed,float size,Color tint)
+        {
+            var foot=muzzle.Ground();
+            var ground=foot.World(map.Elevation(foot)+.3f);
+            float turn=Noise()*6.2832f;
+            for (int k=0; k<count; ++k)
+            {
+                float a=turn+k*6.2832f/count;
+                var away=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
+                Cloud(ground+away*.8f,away*(speed+Noise()*speed*.5f)+Vector3.up*.25f,born,1.3f+Noise()*.5f,size,size*3.2f,3,tint);
+            }
+        }
+
+        // A rocket's launch: a flash and a backblast behind the tube, then a
+        // smoke trail laid along its path, each puff showing as it passes.
+        void Launch(in Shot shot,Vector3 along,float born)
+        {
+            var tube=shot.Muzzle;
+            Cloud(tube-along*.5f,Vector3.zero,born,.09f,.2f,6,0,new Color(3.4f,2.1f,.8f,.9f));
+            for (int k=0; k<6; ++k)
+                Cloud(tube-along*(.8f+Noise()*.6f),-along*(3+Noise()*3)+Spread()*1.4f+Vector3.up*.4f,born,1.1f+Noise()*.6f,.22f,1.1f,3,
+                    new Color(.68f,.64f,.57f,.55f));
+            float length=Vector3.Distance(shot.Muzzle,shot.Impact), flight=Flight(shot);
+            int puffs=Mathf.Min(70,(int)(length/1.1f));
+            for (int k=1; k<=puffs; ++k)
+            {
+                float d=k*length/(puffs+1);
+                Cloud(tube+along*d+Scatter()*.05f,Vector3.up*.12f+Scatter()*.1f,born+d/length*flight/Skirmish.Step,1.6f+Noise()*.7f,.09f,.36f,1.2f,
+                    new Color(.8f,.79f,.76f,.5f));
+            }
+        }
+
+        void Landed(Camera camera,Skirmish game,in Shot shot,float born)
+        {
+            var point=shot.Impact;
+            var along=point-shot.Muzzle;
+            along=along.sqrMagnitude>.01f ? along.normalized : Vector3.forward;
+            if (shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher)
+            {
+                Shell(camera,game,shot,point,along,born);
                 return;
             }
-            var p=point.Ground();
-            bool hard=map.Bridge(p) || point.y>map.Elevation(p)+.25f;
-            var dustColor=hard ? new Color(.67f,.64f,.57f,.42f*fade) : new Color(.61f,.47f,.31f,.68f*fade);
-            if (hard) spread*=.68f;
-            Puff(point+new Vector3(.18f*t,.08f+.38f*t,0),right*spread,up*(spread*.8f),dustColor);
+            bool shown=InView(camera,point);
+            switch (shot.Strike)
+            {
+                case Strike.Person:
+                    if (shown) Cloud(point,Vector3.up*.35f-along*.3f,born,.5f,.06f,.32f,2.5f,new Color(.44f,.4f,.35f,.5f));
+                    return;
+                case Strike.Armor:
+                {
+                    if (!shown) return;
+                    float floor=map.Elevation(point.Ground());
+                    for (int k=0; k<6; ++k)
+                    {
+                        var d=(-along*.5f+Vector3.up*.55f+Scatter()*.75f).normalized;
+                        Ember(point,d*(3+Noise()*5),born,.18f+Noise()*.2f,9.8f,floor,.035f,Spark);
+                    }
+                    if (Noise()<.5f) Ricochet(point,along,(-along+Vector3.up).normalized,born,shot.Side);
+                    Cloud(point,Vector3.up*.3f,born,.8f,.08f,.4f,2,new Color(.3f,.28f,.26f,.45f));
+                    return;
+                }
+                case Strike.Wall:
+                {
+                    if (!Wall(game,shot.Muzzle,point,out var at,out var normal,out int owner))
+                    {
+                        if (shown) Cloud(point,Vector3.up*.3f,born,.7f,.08f,.35f,2.4f,new Color(.7f,.68f,.62f,.4f));
+                        return;
+                    }
+                    Hole(at,normal,owner);
+                    if (!shown) return;
+                    float floor=map.Elevation(at.Ground());
+                    var plaster=new Color(.7f,.66f,.58f,1);
+                    for (int k=0; k<4; ++k)
+                        Clod(at+normal*.05f,normal*(1+Noise()*1.4f)+Vector3.up*(.6f+Noise()*1.6f)+Scatter()*.5f,born,floor,.04f+Noise()*.025f,plaster);
+                    Cloud(at+normal*.12f,normal*.9f+Vector3.up*.12f,born,1.5f+Noise()*.5f,.16f,.6f,2.4f,new Color(.72f,.68f,.6f,.6f));
+                    if (Noise()<.3f)
+                        for (int k=0; k<2; ++k)
+                            Ember(at,(Vector3.Reflect(along,normal)+Scatter()*.6f).normalized*(3+Noise()*4),born,.15f+Noise()*.12f,9.8f,floor,.03f,Spark);
+                    if (Noise()<.2f) Ricochet(at,along,normal,born,shot.Side);
+                    return;
+                }
+                default:
+                    Dirt(point,along,born,shown,shot.Side);
+                    return;
+            }
+        }
+
+        // A heavy round: high explosive on the ground, on people and on walls,
+        // and on armour a piercing hit that leaves the vehicle smoking.
+        void Shell(Camera camera,Skirmish game,in Shot shot,Vector3 point,Vector3 along,float born)
+        {
+            float size=shot.Weapon==Weapon.Cannon ? .7f : shot.Weapon==Weapon.Launcher ? .5f : .3f;
+            switch (shot.Strike)
+            {
+                case Strike.Armor:
+                    if (shot.Weapon==Weapon.Launcher) Blast(camera,point,born,.4f);
+                    else Shake(camera,point,size*.6f);
+                    if (InView(camera,point)) Pierce(point,along,born,size,shot.Side);
+                    Holed(point,born,size);
+                    return;
+                case Strike.Wall:
+                    if (Wall(game,shot.Muzzle,point,out var at,out var normal,out int owner))
+                    {
+                        Breach(at,normal,owner,born,size,InView(camera,at));
+                        Blast(camera,at+normal*.3f,born,size*.8f);
+                    }
+                    else Blast(camera,point,born,size);
+                    return;
+                default:
+                    Blast(camera,point,born,size);
+                    return;
+            }
+        }
+
+        // Armour-piercing on armour: a spray of sparks and a white-hot spall
+        // flash. The glowing hit mark and the smoke go with the vehicle (Holed).
+        void Pierce(Vector3 point,Vector3 along,float born,float size,int side)
+        {
+            float floor=map.Elevation(point.Ground());
+            int count=4+(int)(12*size);
+            for (int k=0; k<count; ++k)
+                Ember(point,(-along*.35f+Vector3.up*.45f+Scatter()*.9f).normalized*(4+Noise()*7),born,.22f+Noise()*.3f,9.8f,floor,.04f,Spark);
+            Cloud(point-along*.2f,Vector3.zero,born,.1f,.12f+.2f*size,3+8*size,0,new Color(4,3.4f,2.4f,1));
+            Cloud(point,Vector3.up*.4f-along*.3f,born,1.3f,.1f+.12f*size,.55f,1.8f,new Color(.24f,.22f,.2f,.5f));
+            if (Noise()<.3f) Ricochet(point,along,(-along+Vector3.up).normalized,born,side);
+        }
+
+        // Where a heavy round holes a vehicle the metal glows and cools for a
+        // couple of seconds; the vehicle's own wear smoke (FleetEffects) follows.
+        void Holed(Vector3 point,float born,float size)
+        {
+            for (int j=0; j<3; ++j)
+            {
+                ref var m=ref Add(Kind.Chip,point+Scatter()*.12f,Vector3.zero,born,1.6f+Noise()*.6f,.05f+.03f*size,new Color(3,1.3f,.3f,1));
+                m.Land=0;
+            }
+        }
+
+        // A heavy round into a wall: a bigger hole, a breach puff and chunks of
+        // plaster and brick.
+        void Breach(Vector3 at,Vector3 normal,int owner,float born,float size,bool shown)
+        {
+            var across=Vector3.Cross(Vector3.up,normal).normalized;
+            Mark(at,across,Vector3.up,.45f+.4f*size,6,new Color32(176,164,142,150),owner,false);
+            Mark(at+normal*.005f,across,Vector3.up,.2f+.25f*size,6,new Color32(14,11,9,235),owner,false);
+            if (!shown) return;
+            float floor=map.Elevation(at.Ground());
+            int chunks=5+(int)(10*size);
+            for (int k=0; k<chunks; ++k)
+            {
+                bool brick=Noise()<.55f;
+                Clod(at+normal*.1f+Scatter()*.2f,normal*(1.5f+Noise()*3.5f)+Vector3.up*(1+Noise()*3)+Scatter()*1.2f,born,floor,
+                    .06f+Noise()*.08f*(.5f+size),brick ? new Color(.52f,.26f,.18f,1) : new Color(.74f,.7f,.62f,1),.8f);
+            }
+            for (int k=0; k<3; ++k)
+                Cloud(at+normal*(.3f+k*.2f),normal*(1.2f+Noise())+Vector3.up*.3f+Scatter()*.3f,born,2.2f+Noise(),.3f+.3f*size,.9f,2,
+                    new Color(.72f,.67f,.58f,.6f));
+        }
+
+        // A round into the ground: a pock that stays, and where it can be
+        // seen a jet of soil, a cloud that hangs and drifts, and clods.
+        void Dirt(Vector3 point,Vector3 along,float born,bool shown,int side)
+        {
+            if (InRiver(point))
+            {
+                if (!shown) return;
+                point.y=.05f;
+                Cloud(point,Vector3.up*(2.4f+Noise()*1.2f),born,.55f,.05f,.4f,3.2f,new Color(.8f,.92f,.97f,.75f));
+                Cloud(point,Spread()*.4f+Vector3.up*.2f,born,.9f,.12f,.45f,2,new Color(.8f,.92f,.97f,.45f));
+                for (int k=0; k<4; ++k)
+                    Clod(point,Spread()*.7f+Vector3.up*(1.8f+Noise()*1.6f),born,.03f,.025f,new Color(.85f,.94f,1,.9f),.05f);
+                return;
+            }
+            var spot=point.Ground();
+            float floor=map.Elevation(spot);
+            bool hard=map.Bridge(spot);
+            Mark(spot.World(floor+.05f),Vector3.right,Vector3.forward,.16f+Noise()*.08f,4,
+                hard ? new Color32(70,66,60,185) : new Color32(30,23,17,210),0,true);
+            if (!shown) return;
+            var away=new Vector3(along.x,0,along.z).normalized;
+            if (hard)
+            {
+                for (int k=0; k<3; ++k)
+                    Ember(point,(Vector3.up*.6f+away*.5f+Scatter()*.6f).normalized*(3+Noise()*4),born,.15f+Noise()*.15f,9.8f,floor,.03f,Spark);
+                Cloud(point,Vector3.up*.6f+away*.3f,born,.8f,.07f,.4f,2.6f,new Color(.66f,.63f,.57f,.45f));
+                if (Noise()<.35f) Ricochet(point,along,Vector3.up,born,side);
+                return;
+            }
+            Cloud(point+Vector3.up*.05f,Vector3.up*(3+Noise()*2)+away*.8f,born,.6f+Noise()*.15f,.13f,.95f,3.2f,new Color(.47f,.37f,.26f,.9f));
+            for (int k=0; k<2; ++k)
+                Cloud(point+Vector3.up*.1f,away*(.4f+Noise()*.5f)+Spread()*.4f+Vector3.up*.35f,born,1.7f+Noise()*.9f,.22f,.75f,1.6f,Soil(.55f));
+            int clods=3+(int)(Noise()*3);
+            for (int k=0; k<clods; ++k)
+                Clod(point+Vector3.up*.04f,Spread()*(.5f+Noise()*1.1f)+away*.6f+Vector3.up*(2+Noise()*2),born,floor,.045f+Noise()*.035f,
+                    new Color(.2f,.15f,.1f,1));
+        }
+
+        // A grenade (size 1) or a tank round (smaller): the ring of dust the
+        // blast pushes along the ground, soil thrown high, burning fragments,
+        // smoke that hangs afterwards, a scorch that stays, and a jolt.
+        void Blast(Camera camera,Vector3 center,float born,float size)
+        {
+            bool water=InRiver(center);
+            var spot=center.Ground();
+            float floor=water ? 0 : map.Elevation(spot);
+            if (!water && center.y<floor+.6f)
+            {
+                var mid=spot.World(floor+.05f);
+                Mark(mid,Vector3.right,Vector3.forward,1.5f*size,8,new Color32(20,16,13,200),0,true);
+                Mark(mid,Vector3.right,Vector3.forward,.68f*size,6,new Color32(10,8,7,225),0,true);
+            }
+            if (!InView(camera,center)) return;
+            Shake(camera,center,size);
+            if (size<1)
+            {
+                Cloud(center+Vector3.up*.3f,Vector3.zero,born,.12f,.5f,9,0,new Color(3.5f,2.2f,.8f,.9f));
+                // The fireball, lingering a moment longer than the flash.
+                Cloud(center+Vector3.up*.4f,Vector3.up*1.2f,born,.35f,.2f+.3f*size,1+4*size,1.5f,new Color(3,1.3f,.35f,.85f));
+            }
+            if (water)
+            {
+                var surface=new Vector3(center.x,.1f,center.z);
+                var foam=new Color(.82f,.93f,.97f,.7f);
+                for (int k=0; k<5; ++k)
+                    Cloud(surface+Spread()*.4f,Vector3.up*(3.5f+Noise()*3)*size+Spread()*.6f,born,1.2f+Noise()*.4f,.22f,.7f,1.9f,foam);
+                for (int k=0; k<12*size; ++k)
+                    Clod(surface,Spread()*(1.2f+Noise()*2)+Vector3.up*(3+Noise()*4)*size,born,.03f,.035f,new Color(.85f,.94f,1,.9f),.05f);
+                return;
+            }
+            var ground=spot.World(floor+.15f);
+            float turn=Noise()*6.2832f;
+            int ring=(int)(14*size);
+            for (int k=0; k<ring; ++k)
+            {
+                float a=turn+k*6.2832f/ring;
+                var away=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
+                Cloud(ground+away*.5f,away*(6+Noise()*2.5f)*size+Vector3.up*.2f,born,1.2f+Noise()*.5f,.45f*size,1.5f*size,3.4f,Soil(.6f));
+            }
+            for (int k=0; k<16*size; ++k)
+                Clod(center+Vector3.up*.2f,Spread()*(1.5f+Noise()*3)+Vector3.up*(4.5f+Noise()*4.5f)*size,born,floor,.05f+Noise()*.045f,
+                    new Color(.16f,.12f,.08f,1),.5f);
+            for (int k=0; k<7*size; ++k)
+                Ember(center+Vector3.up*.3f,(Spread()+Vector3.up*(.4f+Noise()*.6f)).normalized*(6+Noise()*6),born,.3f+Noise()*.25f,9.8f,floor,.05f,Fragment);
+            for (int k=0; k<6*size; ++k)
+                Cloud(center+Vector3.up*(.4f+k*.3f)+Spread()*.3f,Vector3.up*(1+Noise()*1.3f)+Spread()*.4f,born,(4+Noise()*1.8f)*(.5f+.5f*size),
+                    (.5f+Noise()*.2f)*size,.42f,.75f,new Color(.25f,.23f,.21f,.42f));
+        }
+
+        // Where a round fired at someone behind a window meets that building's
+        // wall, carried on past them until it does, and which way the wall
+        // faces. False when it flies clear or the building has none.
+        bool Wall(Skirmish game,Vector3 from,Vector3 to,out Vector3 at,out Vector3 normal,out int owner)
+        {
+            at=normal=default;
+            owner=0;
+            Structure wall=null;
+            float best=float.MaxValue;
+            var end=to.Ground();
+            var all=game.Structures;
+            for (int i=0; i<all.Count; ++i)
+            {
+                var s=all[i];
+                if (s.Collapsed || !s.Contains(end,1.5f)) continue;
+                float d=(s.Center-end).sqrMagnitude;
+                if (d<best) { best=d; wall=s; }
+            }
+            if (wall==null || wall.Model=="Watchtower") return false;
+            // A slab test on the footprint, in the building's own frame.
+            var a=wall.ToLocal(from.Ground());
+            var path=(wall.ToLocal(end)-a)*3;
+            var half=wall.Half;
+            float enter=0, exit=1;
+            int face=-1;
+            for (int k=0; k<2; ++k)
+            {
+                if (Mathf.Abs(path[k])<1e-5f)
+                {
+                    if (Mathf.Abs(a[k])>half[k]) return false;
+                    continue;
+                }
+                float near=(-half[k]-a[k])/path[k], far=(half[k]-a[k])/path[k];
+                if (near>far) (near,far)=(far,near);
+                if (near>enter) { enter=near; face=k; }
+                exit=Mathf.Min(exit,far);
+            }
+            if (face<0 || enter>exit) return false;
+            var hit=a+path*enter;
+            var outward=face==0 ? new Vector2(Mathf.Sign(hit.x),0) : new Vector2(0,Mathf.Sign(hit.y));
+            var point=wall.ToWorld(hit);
+            normal=(wall.ToWorld(outward)-wall.Center).World(0).normalized;
+            float ground=map.Elevation(point);
+            float y=Mathf.Clamp(Mathf.Lerp(from.y,from.y+(to.y-from.y)*3,enter),ground+.2f,ground+Mathf.Max(.5f,wall.Height-.4f));
+            at=point.World(y)+normal*.03f;
+            owner=wall.Id+1;
+            return true;
+        }
+
+        void Hole(Vector3 at,Vector3 normal,int owner)
+        {
+            var across=Vector3.Cross(Vector3.up,normal).normalized;
+            Mark(at,across,Vector3.up,.17f,4,new Color32(190,178,155,140),owner,false);
+            Mark(at+normal*.005f,across,Vector3.up,.075f+Noise()*.03f,4,new Color32(14,11,9,235),owner,false);
+        }
+
+        // A mark that stays: a fan of triangles, `core` in the middle and clear
+        // at the rim, lying on the ground or flat on a wall across u and v.
+        void Mark(Vector3 center,Vector3 u,Vector3 v,float radius,int sides,Color32 core,int owner,bool ground)
+        {
+            float turn=Noise()*6.2832f;
+            for (int k=0; k<sides; ++k)
+            {
+                float a=turn+k*6.2832f/sides;
+                var p=center+(u*Mathf.Cos(a)+v*Mathf.Sin(a))*(radius*(.75f+.5f*Noise()));
+                if (ground) p.y=map.Elevation(p.Ground())+.05f;
+                rim[k]=p;
+            }
+            var clear=core;
+            clear.a=0;
+            for (int k=0; k<sides; ++k)
+            {
+                int n=scarCursor*4;
+                scarAt[n]=center; scarAt[n+1]=center; scarAt[n+2]=rim[k]; scarAt[n+3]=rim[(k+1)%sides];
+                scarTint[n]=core; scarTint[n+1]=core; scarTint[n+2]=clear; scarTint[n+3]=clear;
+                scarOwner[scarCursor]=owner;
+                scarCursor=(scarCursor+1)%ScarCount;
+                if (scarPending<ScarCount) ++scarPending;
+            }
+        }
+
+        // A building that falls takes its bullet holes with it.
+        void Fallen(Skirmish game)
+        {
+            var all=game.Structures;
+            if (fallen.Length<all.Count) System.Array.Resize(ref fallen,all.Count+16);
+            for (int i=0; i<all.Count; ++i)
+            {
+                bool down=all[i].Collapsed;
+                if (down==fallen[i]) continue;
+                fallen[i]=down;
+                if (!down) continue;
+                int owner=all[i].Id+1;
+                for (int q=0; q<ScarCount; ++q)
+                {
+                    if (scarOwner[q]!=owner) continue;
+                    scarOwner[q]=0;
+                    for (int j=0; j<4; ++j) scarTint[q*4+j].a=0;
+                    swept=true;
+                }
+            }
+        }
+
+        static Vector3 Where(in Mote m,float age)
+        {
+            float t=Mathf.Min(age,m.Land);
+            float travel=m.Drag>0 ? (1-Mathf.Exp(-m.Drag*t))/m.Drag : t;
+            var p=m.At+m.Velocity*travel;
+            p.y-=.5f*m.Fall*t*t;
+            if (m.Kind==Kind.Puff) p+=Wind*age;
+            return p;
+        }
+
+        void Motes(float tick,Vector3 toward,float pixel)
+        {
+            // Clods and sparks stay a pixel or so across however far out the view is.
+            float speck=pixel*1.3f, thread=Mathf.Max(.012f,pixel*.9f), scale=Mathf.Clamp(pixel*24,1,3.5f);
+            for (int i=0; i<MoteCount; ++i)
+            {
+                ref var m=ref motes[i];
+                if (m.Life<=0) continue;
+                float age=(tick-m.Born)*Skirmish.Step;
+                if (age<0) continue;
+                if (age>=m.Life) { m.Life=0; continue; }
+                float k=age/m.Life;
+                var p=Where(m,age);
+                var c=m.Tint;
+                switch (m.Kind)
+                {
+                    case Kind.Puff:
+                    {
+                        float size=(m.Size+m.Grow*age)*scale;
+                        c.a*=Mathf.Clamp01(age*14)*(1-k)*(1-.4f*k);
+                        Puff(p,puffRight[m.Turn]*size,puffUp[m.Turn]*size,c);
+                        break;
+                    }
+                    case Kind.Chip:
+                    {
+                        float s=Mathf.Max(m.Size,speck);
+                        if (age>m.Land) c.a*=1-(age-m.Land)/Mathf.Max(.01f,m.Life-m.Land);
+                        var u=puffRight[m.Turn]*s;
+                        var w=puffUp[m.Turn]*(s*.7f);
+                        Quad(p-u,p+w,p+u,p-w,c,c);
+                        break;
+                    }
+                    default:
+                    {
+                        c.a*=1-k;
+                        var cold=c;
+                        cold.a=0;
+                        Streak(Where(m,Mathf.Max(0,age-m.Trail)),p,toward,thread,cold,c);
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Rounds in flight and the flash of the guns that fired them. Rounds
+        // from out of sight show only where they land.
+        void Gunfire(Skirmish game,float tick,Vector3 toward,Vector3 right,Vector3 up,float pixel)
+        {
+            // Keep tracers at least a pixel and a half wide and flashes a few
+            // pixels across however far out the view is, so a firefight reads
+            // at the zoom it is played at, without enlarging whole bursts up close.
+            float stroke=Mathf.Clamp(pixel*1.6f,.034f,.3f);
+            float scale=Mathf.Clamp(pixel*24,1,3.5f);
+            for (int i=0; i<game.Shots.Count; ++i)
+            {
+                var shot=game.Shots[i];
+                if (!shot.Seen) continue;
+                Vector3 from=shot.Muzzle,to=shot.Impact;
+                float age=(tick-shot.Tick)*Skirmish.Step;
+                if (age<0) continue;
+                float length=Vector3.Distance(from,to);
+                var along=(to-from)/Mathf.Max(.01f,length);
+                float flight=Flight(shot);
+                bool marksman=shot.Weapon==Weapon.Marksman, cannon=shot.Weapon==Weapon.Cannon, gun=shot.Weapon==Weapon.Machinegun,
+                    auto=shot.Weapon==Weapon.Autocannon, rocket=shot.Weapon==Weapon.Launcher;
+                // A little above 1: bright after tonemapping without bleaching to white.
+                var hot=Tracer(shot.Side);
+                if (age<flight)
+                {
+                    float travel=length*age/flight;
+                    var head=from+along*travel;
+                    if (rocket) Rocket(head,along,toward,right,up,stroke,scale);
+                    else
+                    {
+                        float tail=cannon ? 5.5f : auto ? 4.2f : gun ? 3.6f : marksman ? 4 : 2.6f;
+                        float width=stroke*(cannon ? 3 : auto ? 2.1f : gun ? 1.6f : marksman ? 1.1f : 1.35f);
+                        Round(head-along*Mathf.Min(travel,Mathf.Min(length*.32f,tail)),head,along,toward,width,
+                            cannon ? 3.2f : auto ? 3.4f : gun ? 3.6f : 2.8f,hot,gun || cannon || auto);
+                    }
+                }
+                // A tank round leaves a hot line along its path for a moment.
+                if (cannon && age<flight+.35f)
+                {
+                    float fade=age<flight ? 1 : 1-(age-flight)/.35f;
+                    var end=age<flight ? from+along*(length*age/flight) : to;
+                    var glow=new Color(hot.r*1.2f,hot.g*1.1f,hot.b,.5f*fade*fade);
+                    Streak(from,end,toward,stroke*1.6f,new Color(glow.r,glow.g,glow.b,.08f*fade),glow);
+                }
+                // A marksman's round leaves a faint trail that lingers a moment.
+                if (marksman && age<flight+.45f)
+                {
+                    float fade=age<flight ? 1 : 1-(age-flight)/.45f;
+                    var end=age<flight ? from+along*(length*age/flight) : to;
+                    var trail=new Color(1.3f,1.25f,1.15f,.14f*fade);
+                    Streak(from,end,toward,stroke*.5f,new Color(trail.r,trail.g,trail.b,0),trail);
+                }
+                float flash=gun ? .06f : cannon ? .16f : auto ? .07f : rocket ? .1f : .085f;
+                if (age<flash)
+                    Muzzle(from,along,toward,right,up,1-age/flash,scale*(cannon ? 3.4f : auto ? 1.7f : rocket ? 1.6f : gun ? 1.15f : 1),gun || cannon || auto,hot);
+            }
+            for (int i=0;i<game.Grenades.Count;i++)
+                Explosion(game.Grenades[i],tick,right*scale,up*scale);
+        }
+
+        // A rocket in flight: a dark body ahead of its motor's flame and glow.
+        // Its smoke trail is laid down as motes when it is fired (Launch).
+        void Rocket(Vector3 head,Vector3 along,Vector3 toward,Vector3 right,Vector3 up,float stroke,float scale)
+        {
+            Streak(head-along*(.9f*scale),head,toward,stroke*1.6f,new Color(3,1,.2f,0),new Color(3.4f,1.9f,.6f,.95f));
+            float glow=.22f*scale;
+            Puff(head,right*glow,up*glow,new Color(3.6f,2.2f,.8f,.9f));
+            var body=new Color(.12f,.12f,.12f,1);
+            Streak(head,head+along*.5f,toward,stroke*.9f,body,body);
+        }
+
+        // A round in flight: a hot core fading to its tail inside a soft glow,
+        // and for heavier guns the bright slug at its head.
+        void Round(Vector3 tail,Vector3 head,Vector3 along,Vector3 toward,float width,float glow,Color hot,bool slug)
+        {
+            var side=Vector3.Cross(along,toward).normalized;
+            var clear=new Color(hot.r,hot.g,hot.b,0);
+            var halo=new Color(hot.r,hot.g,hot.b,.3f);
+            var g=side*(width*glow);
+            Quad(tail-g*.4f,tail,head,head-g,clear,clear,halo,clear);
+            Quad(tail,tail+g*.4f,head+g,head,clear,clear,clear,halo);
+            var s=side*width;
+            var lit=hot;
+            lit.a=.9f;
+            Quad(tail-s*.32f,tail+s*.32f,head+s,head-s,new Color(hot.r*.6f,hot.g*.5f,hot.b*.5f,0),lit);
+            if (slug) Quad(head-s*1.3f,head+along*(width*1.8f),head+s*1.3f,head-along*(width*1.8f),lit,lit);
+        }
+
+        // The flash: a bright core, the flame out along the shot and, for
+        // guns with a muzzle brake, a short star to the sides.
+        void Muzzle(Vector3 from,Vector3 along,Vector3 toward,Vector3 right,Vector3 up,float fade,float scale,bool brake,Color hot)
+        {
+            float size=(.08f+.1f*fade)*scale;
+            var light=new Color(2,1.28f,.46f,fade);
+            var clear=new Color(2,1.28f,.46f,0);
+            Quad(from-right*size,from+up*size*.68f,from+right*size,from-up*size*.68f,light,light);
+            var side=Vector3.Cross(along,toward).normalized;
+            var tip=from+along*(size*(3.4f+fade*1.4f));
+            Quad(from-side*(size*.55f),from+side*(size*.55f),tip,tip,light,clear);
+            if (brake)
+            {
+                var narrow=along*(size*.22f);
+                Quad(from-narrow,from+narrow,from+side*(size*1.7f),from+side*(size*1.7f),light,clear);
+                Quad(from-narrow,from+narrow,from-side*(size*1.7f),from-side*(size*1.7f),light,clear);
+            }
+            hot.a=.48f*fade;
+            Puff(from,right*size*2.4f,up*size*2.4f,hot);
         }
 
         void Explosion(Grenade round,float tick,Vector3 right,Vector3 up)
@@ -539,6 +1235,7 @@ namespace Siltline
             }
             bool water=InRiver(center);
             if (water) center.y=0;
+            var floor=center;
             center+=Vector3.up*.38f;
             float flash=Mathf.Clamp01(1-age/.17f);
             float fade=Mathf.Clamp01(1-age/(water ? .72f : 1.55f));
@@ -563,19 +1260,17 @@ namespace Siltline
                 Quad(grit-right*.052f,grit+up*.071f,grit+right*.052f,grit-radial*.33f,c,c);
             }
             if (flash>0)
+            {
                 Puff(center+up*.37f,right*1.54f,up*1.54f,new Color(4,2.86f,1.13f,flash));
-        }
-
-        // a and b take the first colour, c and d the second: a streak fades to its tail.
-        void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color first,Color second)
-        {
-            sparks.Add(a); sparks.Add(b); sparks.Add(c); sparks.Add(d);
-            sparkTint.Add(first); sparkTint.Add(first); sparkTint.Add(second); sparkTint.Add(second);
+                // The flash lights the ground around it.
+                if (!water) floor.y=map.Elevation(floor.Ground());
+                Puff(floor+Vector3.up*.12f,Vector3.right*3.2f,Vector3.forward*3.2f,new Color(3,1.7f,.55f,.55f*flash));
+            }
         }
 
         public void Dispose()
         {
-            Object.Destroy(tracks); Object.Destroy(clouds); Object.Destroy(fire);
+            Object.Destroy(tracks); Object.Destroy(scars); Object.Destroy(clouds); Object.Destroy(fire);
             Object.Destroy(dust); Object.Destroy(smoke);
         }
     }
