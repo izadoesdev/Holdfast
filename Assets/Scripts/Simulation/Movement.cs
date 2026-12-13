@@ -435,7 +435,7 @@ namespace Siltline
         int lastTerrain=-1;
 
         // Two hulls never share ground, whichever side they are on: a vehicle
-        // that ends a tick overlapping another, or a wreck, is eased clear, at
+        // that ends a tick overlapping another, or a visible wreck, is eased clear, at
         // most 10 cm a tick and only onto ground it may drive. Each hull is two
         // circles along its length.
         void ResolveHulls()
@@ -449,7 +449,7 @@ namespace Siltline
                 {
                     var b=vehicles[j];
                     if (j==i || b.Team.Safe || b.Recovered || b.Team.Stats.Travel!=Travel.Wheel ||
-                        (a.Position-b.Position).sqrMagnitude>=36) continue;
+                        (a.Position-b.Position).sqrMagnitude>=36 || b.WreckExpired(Ticks)) continue;
                     Vector2 push=Vector2.zero;
                     for (int u=-1;u<=1;u+=2)
                     for (int v=-1;v<=1;v+=2)
