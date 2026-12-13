@@ -193,7 +193,9 @@ the display's refresh (120 Hz on ProMotion) instead of a 60 fps timer.
 a FOB, the opposing force) through four camera passes in a window and logs frame,
 stage and GPU times. On the M4 Max at the default zoom, the previous Mono build took
 6.9–10.4 ms per typical frame (95th percentile 15–18 ms, worst 27–54 ms); this IL2CPP
-build takes about 1.7 ms (95th percentile 4–6 ms, worst 7–19 ms). Most of the gain is
+build takes about 1.7 ms (95th percentile 4–6 ms, worst 7–19 ms). With the detailed
+models and new trenches, a typical frame takes 1.1–1.3 ms and the GPU 1.1–1.9 ms (3.8 ms
+at 4× speed), well inside a 120 Hz frame. Most of the gain is
 rendering: one shadow cascade, depth priming so foliage is lit once per pixel, no SSAO,
 SMAA instead of MSAA, and one instanced draw per plant type. Route planning rejects
 unreachable goals without searching, and a platoon shares its leader's path.
@@ -264,6 +266,10 @@ Signal, Scramble and Dead. The Unity importer splits the FBX timeline using
 owns one family: `people.py` (soldiers, `rig.py`), `machines.py` (vehicles), `works.py`
 (everything the company builds, each with `_Site` and `_Frame` construction stages),
 `valley.py` (trees, brush, rocks) and `district.py` (houses, barns, bridge, fences).
+Detail costs nothing from afar: close-up parts are separate meshes named `<Model>_Detail`
+(buildings and vehicles show them below camera size 32, soldiers below 24) and plants
+have a cheaper `<Model>_LOD1` used from size 24 out. Trenches are not a model: they are
+built along each dug line at run time (`Assets/Scripts/View/Trenchworks.cs`).
 `Art/bake.py --only <module>` rebuilds one family. An FBX material slot named N is
 painted from `Models/N.png`, with `N_Rival.png` and `N_Neutral.png` for the other sides.
 Ground textures are CC0 from Poly Haven; see `Assets/StreamingAssets/Texture credits.txt`.
