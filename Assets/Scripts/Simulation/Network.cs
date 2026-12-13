@@ -32,7 +32,9 @@ namespace Siltline
 
         sealed class Posting { public Section Team; public Site Post; public int Serial; }
         readonly List<Posting> postings = new();
-        readonly Dictionary<(SupplyRun,Site),Vector2> pads = new();
+        // Only forward pickups use this list. There are a handful per battle;
+        // avoid first-use tuple hashing on the tick that plans the first trip.
+        readonly List<(SupplyRun run,Site source,Vector2 pad)> pads = new(8);
         readonly List<(int due,Site site,int stock,int at)> stockReports = new();
         readonly int[] wheelSeen = { -1, -1 }, waited = new int[2];
 
@@ -110,12 +112,11 @@ namespace Siltline
         Vector2 Pad(Force f,SupplyRun run,Site source)
         {
             if (source==f.Sites[0]) return run.Base;
-            if (!pads.TryGetValue((run,source),out var pad))
-            {
-                var toward=(f.Sites[0].Position-source.Position).normalized;
-                pad=Map.Routes.LoadingPad(source.Position+toward*12);
-                pads.Add((run,source),pad);
-            }
+            foreach (var entry in pads)
+                if (entry.run==run && entry.source==source) return entry.pad;
+            var toward=(f.Sites[0].Position-source.Position).normalized;
+            var pad=Map.Routes.LoadingPad(source.Position+toward*12);
+            pads.Add((run,source,pad));
             return pad;
         }
 

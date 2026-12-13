@@ -86,15 +86,25 @@ namespace Siltline
             float dx = Mathf.Abs(b.x-a.x), dy = Mathf.Abs(b.y-a.y);
             float toX = (stepX > 0 ? x+1-a.x : a.x-x) * dy;
             float toY = (stepY > 0 ? y+1-a.y : a.y-y) * dx;
-            while (x != ex || y != ey)
+            int cell=x+y*Width, row=stepY*Width, end=ex+ey*Width;
+            while (x != ex && y != ey)
             {
-                bool advanceX = x != ex && (y == ey || toX <= toY);
-                bool advanceY = y != ey && (x == ex || toY <= toX);
-                if (advanceX && advanceY && ((blocked[x+stepX+y*Width] | blocked[x+(y+stepY)*Width]) & (int)mode) != 0)
-                    return false;
-                if (advanceX) { x += stepX; toX += dy; }
-                if (advanceY) { y += stepY; toY += dx; }
-                if ((blocked[x+y*Width] & (int)mode) != 0) return false;
+                if (toX<toY) { x+=stepX; cell+=stepX; toX+=dy; }
+                else if (toY<toX) { y+=stepY; cell+=row; toY+=dx; }
+                else
+                {
+                    if (((blocked[cell+stepX]|blocked[cell+row])&(int)mode)!=0) return false;
+                    x+=stepX; y+=stepY; cell+=stepX+row;
+                    toX+=dy; toY+=dx;
+                }
+                if ((blocked[cell] & (int)mode)!=0) return false;
+            }
+            // Once either axis arrives, only a straight run remains.
+            int stride=x==ex ? row : stepX;
+            while (cell!=end)
+            {
+                cell+=stride;
+                if ((blocked[cell] & (int)mode)!=0) return false;
             }
             return true;
         }
@@ -602,6 +612,9 @@ namespace Siltline
         // pieces do, without flooding the whole field after each new obstacle.
         // Only blocks whose ground changed are split again.
         const int Side = 8, Across = Width/Side, Down = Height/Side, Blocks = Across*Down, Parts = 16;
+        // Only follow an offset when the corresponding edge mask is nonzero;
+        // Join never links across the edge of the map.
+        static readonly int[] neighbour = { Parts, Across*Parts, -Parts, -Across*Parts };
 
         static int BlockOf(int cell) => cell/Width/Side*Across+cell%Width/Side;
 
@@ -623,6 +636,10 @@ namespace Siltline
             readonly byte[] parts = new byte[Blocks];
             // Per piece and direction, the pieces it touches in that neighbouring block, as bits.
             internal readonly ushort[] touch = new ushort[Blocks*Parts*4];
+            // Almost every block has just one piece. Cache its four two-hop
+            // masks together, in the same order the guide visits them.
+            readonly ushort[] corners = new ushort[Blocks*4];
+            readonly bool[] cornersReady = new bool[Blocks];
             readonly int[] area = new int[Blocks*Parts];
             // What crossing each piece costs against open ground, in percent:
             // wheels pay for every cell beside a wall or fence (see Tight).
@@ -657,7 +674,19 @@ namespace Siltline
                 foreach (int b in dirty) Split(b);
                 foreach (int b in dirty)
                 {
-                    for (int dir = 0; dir < 4; ++dir) Join(b,dir);
+                    // Join writes both sides. A marked neighbour still has
+                    // its turn to come, so leave that edge to it.
+                    for (int dir = 0; dir < 4; ++dir)
+                    {
+                        int other=Beside(b,dir);
+                        if (other>=0 && !marked[other]) Join(b,dir,other);
+                    }
+                    // A changed block can be the start, middle or end of
+                    // a diagonal, including while a truck reserves ground.
+                    int x=b%Across, y=b/Across;
+                    for (int j=y>0 ? y-1 : y;j<=y+1 && j<Down;j++)
+                    for (int i=x>0 ? x-1 : x;i<=x+1 && i<Across;i++)
+                        cornersReady[j*Across+i]=false;
                     marked[b] = false;
                 }
                 dirty.Clear();
@@ -710,11 +739,10 @@ namespace Siltline
                 for (int k = 0; k < parts[b]; ++k) weight[b*Parts+k] = (short)(100+70*tight[k]/Mathf.Max(1,size[k]));
             }
 
-            void Join(int b, int dir)
+            void Join(int b, int dir,int other)
             {
-                int other = Beside(b,dir), back = (dir+2)%4;
+                int back = (dir+2)%4;
                 for (int k = 0; k < Parts; ++k) touch[(b*Parts+k)*4+dir] = 0;
-                if (other < 0) return;
                 for (int k = 0; k < Parts; ++k) touch[(other*Parts+k)*4+back] = 0;
                 int x0 = b%Across*Side, y0 = b/Across*Side;
                 for (int i = 0; i < Side; ++i)
@@ -733,6 +761,32 @@ namespace Siltline
                 }
             }
 
+            int Through(int node,int first,int second)
+            {
+                int bits=touch[node*4+first];
+                if (bits==0) return 0;
+                int other=node/Parts*Parts+neighbour[first];
+                if (bits==1) return touch[other*4+second];
+                int reach=0;
+                for (int j=0;bits!=0;++j,bits>>=1)
+                    if ((bits&1)!=0) reach|=touch[(other+j)*4+second];
+                return reach;
+            }
+
+            internal int Diagonal(int node,int h,int v)
+            {
+                if (node%Parts!=0) return Through(node,h,v)|Through(node,v,h);
+                int block=node/Parts;
+                if (!cornersReady[block])
+                {
+                    for (int x=0;x<=2;x+=2)
+                    for (int y=1;y<=3;y+=2)
+                        corners[block*4+x+y/2]=(ushort)(Through(node,x,y)|Through(node,y,x));
+                    cornersReady[block]=true;
+                }
+                return corners[block*4+h+v/2];
+            }
+
             // Number the connected areas, piece by piece.
             void Label()
             {
@@ -748,12 +802,12 @@ namespace Siltline
                     stack[top++] = seed;
                     while (top > 0)
                     {
-                        int node = stack[--top], block = node/Parts;
+                        int node = stack[--top], first = node/Parts*Parts;
                         for (int dir = 0; dir < 4; ++dir)
                         {
                             int bits = touch[node*4+dir];
                             if (bits == 0) continue;
-                            int other = Beside(block,dir)*Parts;
+                            int other = first+neighbour[dir];
                             for (int j = 0; bits != 0; ++j, bits >>= 1)
                                 if ((bits & 1) != 0 && area[other+j] == 0)
                                 {
@@ -849,12 +903,12 @@ namespace Siltline
                     // guide never settled fall back to the straight line, and a long
                     // search would flood the ground about its start.
                     if (node == guideStart) guideStop = guideFloor + Side * 20;
-                    int block = node / Parts, cost = guideCost[node];
+                    int first = node / Parts * Parts, cost = guideCost[node];
                     for (int dir = 0; dir < 4; ++dir)
                     {
                         int bits = layer.touch[node * 4 + dir];
                         if (bits == 0) continue;
-                        int other = Beside(block, dir) * Parts;
+                        int other = first+neighbour[dir];
                         for (int j = 0; bits != 0; ++j, bits >>= 1)
                             if ((bits & 1) != 0) GuideReach(other + j, node, cost, Side*10);
                     }
@@ -862,15 +916,10 @@ namespace Siltline
                     for (int h = 0; h <= 2; h += 2)
                         for (int v = 1; v <= 3; v += 2)
                         {
-                            int across = Beside(block, h), along = Beside(block, v);
-                            if (across < 0 || along < 0) continue;
-                            int corner = Beside(across, v), reach = 0;
-                            for (int bits = layer.touch[node * 4 + h], j = 0; bits != 0; ++j, bits >>= 1)
-                                if ((bits & 1) != 0) reach |= layer.touch[(across * Parts + j) * 4 + v];
-                            for (int bits = layer.touch[node * 4 + v], j = 0; bits != 0; ++j, bits >>= 1)
-                                if ((bits & 1) != 0) reach |= layer.touch[(along * Parts + j) * 4 + h];
+                            int reach=layer.Diagonal(node,h,v);
+                            int corner=first+neighbour[h]+neighbour[v];
                             for (int j = 0; reach != 0; ++j, reach >>= 1)
-                                if ((reach & 1) != 0) GuideReach(corner * Parts + j, node, cost, Side*14);
+                                if ((reach & 1) != 0) GuideReach(corner + j, node, cost, Side*14);
                         }
                 }
                 return true;

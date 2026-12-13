@@ -18,6 +18,7 @@ namespace Siltline.Editor
             MarchSurface(flat);
             Recovery(flat);
             ResidentOrders(flat);
+            GuideEdits();
             var game=new Skirmish(flat);
             var start=new Vector2(25.5f,139.5f);
             var goal=start+Vector2.up*78;
@@ -145,6 +146,42 @@ namespace Siltline.Editor
                 Check(Parallel(68)>100,"missed a faster parallel road");
             }
             finally { flat.roads=original; }
+        }
+
+        // A wall across several block boundaries changes diagonal links
+        // even in blocks that contain no edited cells.
+        static void GuideEdits()
+        {
+            var nav=new Routes();
+            var fresh=new Routes();
+            var start=new Vector2(3.5f,3.5f);
+            var goal=new Vector2(99.5f,99.5f);
+            var path=new System.Collections.Generic.List<Vector2>();
+            var expected=new System.Collections.Generic.List<Vector2>();
+            var barrier=new Vector2(18.5f,18.5f);
+            nav.Block(barrier,2,Travel.Foot);
+            fresh.Block(barrier,2,Travel.Foot);
+            Check(nav.Plan(start,goal,Travel.Foot,path),"could not prime diagonal guide");
+            void Wall(Routes routes,bool remove)
+            {
+                for (int y=32;y<80;y++)
+                    routes.Scenery(new Vector2(51.5f,y+.5f),.51f,Travel.Foot,remove);
+            }
+            void Compare(Routes reference)
+            {
+                nav.NewTick();
+                reference.NewTick();
+                Check(nav.Plan(start,goal,Travel.Foot,path) && reference.Plan(start,goal,Travel.Foot,expected) &&
+                    nav.Largest==reference.Largest && path.Count==expected.Count,"stale guide after terrain change");
+                for (int i=0;i<path.Count;i++) Check(path[i]==expected[i],"guide changed the route");
+            }
+            Wall(nav,false);
+            Wall(fresh,false);
+            Compare(fresh);
+            Wall(nav,true);
+            var clear=new Routes();
+            clear.Block(barrier,2,Travel.Foot);
+            Compare(clear);
         }
 
         static void ResidentOrders(Vale flat)
