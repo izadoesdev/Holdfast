@@ -209,6 +209,12 @@ namespace Siltline
             Save(lens,target,"LowWater");
             if (Flag("-check-poses"))
                 yield return Poses(field,hud,lens,target);
+            else if (Flag("-check-terrain"))
+            {
+                TerrainPace(game.Map.Layout);
+                yield return Poses(field,hud,lens,target,trench:true);
+                yield return Casualties(field,hud,lens,target,hillside:true);
+            }
             else if (Flag("-check-casualties"))
                 yield return Casualties(field,hud,lens,target);
             else if (Flag("-check-units") || Flag("-check-fleet"))

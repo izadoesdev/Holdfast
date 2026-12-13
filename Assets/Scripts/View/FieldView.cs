@@ -1708,10 +1708,20 @@ namespace Siltline
                 // ease the pin away as the heel lifts, rather than snapping it
                 // back to the clip on the first frame the foot leaves the dirt.
                 float pin=1-Mathf.SmoothStep(0,1,(clearance-.011f)/.052f);
+                float reach=.065f;
+                if (f.Feet.Steering)
+                {
+                    // In a fast reversal the turning hip sweeps a wider arc
+                    // over the same footprint. Absorb it through the knee
+                    // until toe-off, without allowing the legs to cross.
+                    pin*=f.Feet.SolePin(right);
+                    float turn=Mathf.InverseLerp(90,270,Mathf.Abs(f.Feet.Rate));
+                    reach=Mathf.Lerp(.092f,.21f*f.Stature,turn);
+                }
                 if (plantedAt!=Time.frameCount-1 || pin<=0 || f.Feet.Pivoting) plant=at;
                 else
                 {
-                    var slip=Vector2.ClampMagnitude(plant-at,stepping ? .092f : .065f);
+                    var slip=Vector2.ClampMagnitude(plant-at,reach);
                     if (stepping)
                     {
                         var outside=(f.Bearing*Vector3.right).Ground()*side;
@@ -1725,7 +1735,7 @@ namespace Siltline
                 var sample=Vector2.Lerp(at,plant,pin);
                 float floor=terrain ? map.Natural(sample) : origin.y;
                 var target=sample.World(floor+sole+Mathf.Max(0,clearance));
-                target=goal+Vector3.ClampMagnitude(target-goal,.125f)*contact;
+                target=goal+Vector3.ClampMagnitude(target-goal,Mathf.Max(.125f,reach))*contact;
 
                 if (terrain)
                 {

@@ -183,7 +183,7 @@ namespace Siltline
             public Vector3 Course, Shift;
             public float Rate, Lead;
             float delta, remaining, redirect, strideWeight;
-            Vector2 leadTime, flare;
+            Vector2 leadTime, flare, soleLoad;
             float leftYaw, rightYaw, startYaw, endYaw, swing, lift;
             int freeFoot;
             public bool Steering => strideWeight>.0001f;
@@ -191,6 +191,7 @@ namespace Siltline
             public bool Turning => strideWeight>.025f || freeFoot!=0 || Pivoting && Mathf.Abs(Rate)>12;
             public float SoleRoll(Figure f) =>
                 1-.78f*strideWeight*(1-Vector3.Dot(Course,f.Bearing*Vector3.back));
+            public float SolePin(bool right) => soleLoad[right ? 1 : 0];
 
             public void Face(Figure f,Motion pose,Vector2 forward,BearingStyle style,float dt)
             {
@@ -277,6 +278,11 @@ namespace Siltline
                     float u=Mathf.Clamp01((t-stance)/(1-stance));
                     leadTime[i]+=(stance*.5f-t+Mathf.SmoothStep(0,1,u))*period*weight;
                     flare[i]+=Mathf.Sin(u*Mathf.PI)*weight;
+                    // A low side step can skim the ground in flight. Don't
+                    // pin it there: load after heel strike, release on toe-off
+                    // using the same fractions of stance as Art/rig.py step.
+                    float v=t/stance;
+                    soleLoad[i]+=Mathf.SmoothStep(0,1,Mathf.Min((v-.07f)/.16f,(1-v)/.39f))*weight;
                 }
             }
 
@@ -334,12 +340,13 @@ namespace Siltline
                 if (detail<=0 && redirect==0 && !Pivoting && Mathf.Abs(Rate)<32) return;
                 if (redirect>0)
                 {
-                    leadTime=flare=Vector2.zero;
+                    leadTime=flare=soleLoad=Vector2.zero;
                     f.Blend.Strides(f);
                     if (Steering)
                     {
                         leadTime/=strideWeight;
                         flare/=strideWeight;
+                        soleLoad/=strideWeight;
                         strideWeight*=redirect;
                         Shift=Vector3.down*(.052f*f.Stature*strideWeight*detail);
                     }
