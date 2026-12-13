@@ -95,18 +95,18 @@ namespace Siltline
             }
             Text("Take FOB Thorn. Keep FOB Alder.",x+305,y+116,25,paper,Type.Heavy);
             Text("An FOB falls when enemies stand in it for 20 s with nobody defending.",x+305,y+158,17,quiet);
-            Text("Trucks start at 45s intervals. Add convoy trucks to reach 28s.",x+305,y+181,17,quiet);
+            Text("AIR/LOG: add convoy trucks to cut deliveries from 45s to 28s.",x+305,y+181,17,quiet,max:550);
             Text("Buildings train in parallel. Click X or a waiting icon for a refund.",x+305,y+204,17,quiet);
             Text("Placing a building: Q/E turn 15 degrees, R turns 90, or drag to face.",x+305,y+227,17,ice,max:550);
             Text("Click to select, again to locate. Right-click to move or hold a house.",x+305,y+249,17,quiet,max:550);
             Text(engineerHelp,x+305,y+271,17,ice,max:550);
             Text("Right-click a site to help. Shift-right-click queues help, even on houses.",x+305,y+293,17,quiet,max:550);
-            Text("Restock near an FOB or parked hauler. Medics help the wounded.",x+305,y+315,17,quiet,max:550);
-            Text("Casualties reflect the last radio report. Its age includes radio delay.",x,y+330,12,quiet,max:550);
+            Text("INF: build barracks for AT and MANPADS teams (R, then 6 or 7).",x+305,y+315,17,quiet,max:550);
+            Text("GROUND: the motor pool builds heavy tanks, IFVs and AFVs. Park IFVs to restock infantry. AFVs relay messages on the move.",x,y+331,13,ice,max:r.width-58);
             Block(x,y+340,r.width-58,1,steel);
             GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + drag","Draw a trench");
             GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Select unit / all","Delete","Cancel planned work");
-            GuideRow(x,y+425,"M / L","Map / radio log","Z, then 1-7","Build keys","R, then 1-8","Recruit keys");
+            GuideRow(x,y+425,"M / L","Map / radio log","Z, then 1-8","Build keys","R / R twice","Infantry / ground");
             GuideRow(x,y+454,"Space / X","Pause / hold","F2","Toggle HUD","Cmd-click","Move on Mac");
             Button(new Rect(x,y+503,152,43),"Restart",Action.Restart);
             Button(new Rect(x+166,y+503,129,43),play.Muted?"Sound off":"Sound on",Action.Sound);

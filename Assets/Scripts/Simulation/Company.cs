@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Kite, Kestrel, Hauler, Ambulance, Workshop, AntiArmor, AirGuard }
+    public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Kite, Kestrel, Hauler, Ambulance, Workshop, AntiArmor, AirGuard, Tank, IFV, AFV }
     public enum Works { Trench, ForwardBase, Clinic, Fortify, Barracks, MotorPool, Helipad, Watchtower, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse }
     public enum Condition { Fit, Injured, Exhausted, Unable, Dead }
     public enum Stance { Stand, Crouch, Prone }
@@ -15,18 +15,25 @@ namespace Siltline
     public sealed class Profile
     {
         public readonly string Name, Description;
-        public readonly int Members, Cost, Personnel;
+        public readonly int Members, Cost, Personnel, Cargo;
+        public int StockLimit(int members) => Human ? members*12 : Cargo;
         public readonly float Speed;
         public readonly Travel Travel;
         public bool Human => Travel == Travel.Foot;
+        public static bool Armored(Role role) => role is Role.Warden or Role.Tank or Role.IFV or Role.AFV;
+        public static int Durability(Role role) => role switch
+        {
+            Role.Tank=>5, Role.Warden or Role.IFV=>3, Role.AFV=>2, _=>1
+        };
         public float Eye => Travel == Travel.Air ? 8 : Human ? 1.59f : 2.24f;
 
-        Profile(string name, string description, Travel travel, int members, int cost, float speed, int crew = 0)
+        Profile(string name, string description, Travel travel, int members, int cost, float speed, int crew = 0, int cargo = 0)
         {
             Name = name;
             Description = description;
             Members = members;
             Personnel = crew > 0 ? crew : members;
+            Cargo = cargo;
             Cost = cost;
             Travel = travel;
             Speed = speed;
@@ -43,11 +50,14 @@ namespace Siltline
             new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105, 3.35f),
             new Profile("Quadrotor", "An airborne observer. Sends dated reports to command.", Travel.Air, 1, 55, 9.5f),
             new Profile("Tiltrotor", "Place a platoon from reserve at its location.", Travel.Air, 1, 155, 13.2f, 3),
-            new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,6.8f,2),
+            new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,6.8f,2,360),
             new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,8.4f,3),
             new Profile("Workshop", "Park beside builders for 35% faster construction. Does not stack.", Travel.Wheel,1,115,6.2f,2),
             new Profile("AT team", "Specialists with an advantage against armor.", Travel.Foot,3,115,2.48f),
-            new Profile("MANPADS team", "Air guard specialists. Counters aircraft.", Travel.Foot,3,120,2.56f)
+            new Profile("MANPADS team", "Air guard specialists. Counters aircraft.", Travel.Foot,3,120,2.56f),
+            new Profile("Heavy tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,4.6f,4),
+            new Profile("IFV · Badger", "Park to share a small reserve with nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
+            new Profile("AFV · Swift", "Mobile relay. Speeds nearby friendly messages.", Travel.Wheel,1,160,8.1f,2)
         };
     }
 
@@ -102,8 +112,7 @@ namespace Siltline
             // An excavator digs a trench two and a half times as fast as a whole
             // crew, and levels a building's ground faster than one.
             Role.Mole => Type == Works.Trench ? 10 : Line || Garrison || Type == Works.Fortify ? 0 : progress < .4f ? 5 : 0,
-            Role.Warden or Role.Kite or Role.Kestrel or Role.Hauler or Role.Ambulance or Role.Workshop => 0,
-            _ => .45f
+            _ => Profile.Roster[(int)role].Human ? .45f : 0
         };
 
         public bool CanBuild(Role role) => role == Role.Mole ? Rate(role) > 0 : Rate(role) > 0;
@@ -112,7 +121,8 @@ namespace Siltline
         public static Works Trains(Role role) => role switch
         {
             Role.Line or Role.Guard or Role.AntiArmor or Role.AirGuard => Works.Barracks,
-            Role.Warden or Role.Mole or Role.Hauler or Role.Ambulance or Role.Workshop => Works.MotorPool,
+            Role.Warden or Role.Mole or Role.Hauler or Role.Ambulance or Role.Workshop or
+                Role.Tank or Role.IFV or Role.AFV => Works.MotorPool,
             Role.Kite or Role.Kestrel => Works.Helipad,
             _ => Works.ForwardBase
         };
@@ -128,9 +138,9 @@ namespace Siltline
                 false, 65, 2, 72, 9, 7),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
                 true, Structure.Price, 0, 48, 0, 0),
-            new Blueprint(Works.Barracks, "Barracks", "Barracks", "Trains light platoons and guards. Two more unit slots.",
+            new Blueprint(Works.Barracks, "Barracks", "Barracks", "Trains platoons, guards, AT and MANPADS teams. Adds two slots.",
                 false, 90, 2, 104, 12, 9, slots: 2),
-            new Blueprint(Works.MotorPool, "Motor pool", "MotorPool", "Builds armored carriers and excavators.",
+            new Blueprint(Works.MotorPool, "Motor pool", "MotorPool", "Builds tanks, IFVs, AFVs, carriers, excavators and support vehicles.",
                 false, 110, 2, 120, 14, 10, slots: 1),
             new Blueprint(Works.Helipad, "Helipad", "Helipad", "Launches quadrotors and the tiltrotor.",
                 false, 100, 2, 96, 16, 16, slots: 1),

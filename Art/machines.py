@@ -115,9 +115,12 @@ class FieldModel(Model):
     """Keep hand-chamfered profiles and tyre treads within budget, without auto-bevels."""
     def __init__(self, name):
         super().__init__(name, ATLAS)
+        self.refresh_paint = True
 
     def export(self, material):
-        paint_fleet()
+        if self.refresh_paint or not all((MODELS / f"{ATLAS.name}{suffix}.png").exists()
+                                         for suffix in LIVERIES):
+            paint_fleet()
         group = bpy.data.collections.new(self.name)
         bpy.context.scene.collection.children.link(group)
         bpy.ops.object.select_all(action="DESELECT")
@@ -676,8 +679,138 @@ def service_van(medical):
     return m
 
 
+def tracks(m, count, gauge, width):
+    # A dark inset behind the wheels keeps the tread silhouette solid at map scale.
+    end = (count-1)*.42
+    for s in SIDES:
+        x = gauge*s
+        edge = x+s*width*.46
+        m.block((x,.59,0),(width*.64,1.01,end*2+.12),"night")
+        for i in range(count):
+            z = i*.84-end
+            y = .59 if i in (0,count-1) else .5
+            m.pipe((x,y,z),(edge,y,z),.411,"coal",cap="tire",n=16)
+            m.pipe((edge,y,z),(edge+s*.045,y,z),.354,"dust",cap="hub",n=16)
+            m.pipe((edge+s*.04,y,z),(edge+s*.08,y,z),.109,"armor",cap="steel",n=8)
+        for j in range(3*(count-1)):
+            z = .28*j-end+.14
+            for y in (.06,1.12):
+                m.block((x,y,z),(width,.12,.264),"tire")
+                m.block((edge,y,z),(.092,.13,.16),"alloy")
+        for sign in SIDES:
+            for a in range(-75,76,30):
+                p = (x,.59+.53*sin(radians(a)),sign*(end+.53*cos(radians(a))))
+                m.block(p,(width,.266,.12),"tire",rot=rotation(-sign*a))
+        m.rounded((x,1.24,0),(width+.09,.18,2*end+1.26),"dust",.042,top="hull")
+        for i in range(count):
+            z = i*.84-end
+            m.rounded((edge+s*.06,1.19,z),(.159,.66,.816),"armor",.036,
+                      side={(1,2 if s>0 else 6):"panel"})
+            m.block((edge+s*.146,1.25,z),(.02,.24,.804),"team" if i in (2,3) else "hull")
+            m.block((edge+s*.147,1.459,z),(.045,.058,.31),"alloy")
+
+
+def roof_hatch(m, x, y, z, r):
+    m.pipe((x,y-.02,z),(x,y+.052,z),r,"trim",n=14)
+    m.pipe((x,y+.051,z),(x,y+.12,z),r*.94,"armor",cap="panel",n=14)
+    m.block((x,y+.144,z),(r,.058,.082),"steel")
+    m.block((x,y+.134,z-r*.78),(r,.167,.165),"alloy",.026,front="glass")
+
+
+def tank():
+    m = FieldModel("Tank")
+    tracks(m,8,1.49,.84)
+    m.hull([(.32,2.06,6.13,.3,0,0),(1.13,2.3,7.28,.29,0,0),
+            (1.32,3.73,7.32,.39,0,0),(1.69,3.29,5.95,.38,0,.41)],
+           "armor","hull",{(2,0):"hull",(0,0):"dust"})
+    lights(m,1.34,1.28,-3.548)
+    m.block((0,1.515,-3.113),(1.47,.042,.664),"team",rot=rotation(-18.7))
+    m.pipe((0,1.67,-.18),(0,1.86,-.18),1.39,"trim",n=20)
+    m.hull([(1.82,2.73,3.2,.55,0,-.18),(2.14,3.26,3.74,.76,0,-.26),
+            (2.61,2.65,3.09,.55,0,-.1),(2.68,2.53,2.96,.51,0,-.1)],
+           "armor","hull",{(1,i):"panel" for i in (1,2,6,7)})
+    # Single solid, faceted projection for the long silhouette in the field chart.
+    m.bar((0,2.23,-1.59),(0,2.38,-5.49),.279,.255,"armor",.057)
+    m.block((0,2.246,-2.04),(.71,.618,.72),"hull",.125,front="panel")
+    for s in SIDES:
+        roof_hatch(m,s*.62,2.68,-.37,.438)
+        m.block((s*.79,1.728,2.555),(1.39,.095,1.32),"alloy",.06,top="vent")
+        for z in (2.16,2.55,2.94):
+            m.block((s*.79,1.79,z),(1.34,.064,.059),"armor")
+        m.rounded((s*.694,2.72,.834),(1.15,.103,.465),"team",.032)
+        m.rounded((s*1.49,2.362,.63),(.42,.482,1.235),"tarp",.092)
+        for z in (.26,.97):
+            m.block((s*1.49,2.37,z),(.433,.483,.077),"web",.04)
+        m.pipe((s*.95,2.66,.34),(s*1.02,3.56+s*.156,.54),.023,"coal",.009,n=6)
+        m.block((s*1.27,1.355,3.63),(.36,.111,.086),"red")
+        grab(m,s*.79,.97,-3.519,.24,.19)
+    return m
+
+
+def ifv():
+    m = FieldModel("IFV")
+    tracks(m,7,1.255,.684)
+    m.hull([(.38,1.79,5.39,.22,0,.14),(1.21,1.98,6.54,.24,0,.02),
+            (1.39,3.12,6.59,.27,0,0),(2.29,2.75,4.87,.21,0,.786),
+            (2.42,2.57,4.67,.16,0,.812)],"armor","hull",{(2,0):"hull"})
+    lights(m,1.065,1.351,-3.246)
+    m.block((0,1.856,-2.47),(.63,.044,1.73),"team",rot=rotation(-28.8))
+    m.block((.78,1.867,-2.461),(.686,.08,1.19),"alloy",.04,rotation(-28.8),top="vent")
+    m.block((0,1.495,3.214),(1.648,1.674,.147),"trim",.052)
+    m.block((0,1.495,3.298),(1.49,1.506,.074),"panel")
+    for s in SIDES:
+        for i in range(5):
+            z = -.965+i*.872
+            m.rounded((s*1.466,1.886,z),(.18,.73,.841),"panel",.034,rotation(0,0,11*s))
+            if i<2:
+                m.block((s*1.557,1.909,z),(.034,.32,.83),"team",rot=rotation(0,0,11*s))
+            else:
+                m.rounded((s*1.481,2.265,z),(.304,.42,.707),"olive",.073)
+                m.block((s*1.487,2.27,z),(.315,.427,.096),"web",.03)
+        m.rounded((s*.56,2.463,2.189),(1.044,.124,1.438),"panel",.041)
+        m.block((s*.56,2.541,2.338),(1.019,.032,.437),"team")
+        m.pipe((s*1.138,2.4,2.87),(s*1.196,3.69+s*.17,3.02),.024,"coal",.009,n=6)
+        m.block((s*1.115,1.937,3.228),(.35,.151,.096),"red")
+    m.pipe((.166,2.399,0),(.166,2.595,0),.989,"trim",n=16)
+    m.hull([(2.556,1.97,2.12,.34,.166,0),(3.207,1.643,1.652,.302,.166,.157)],
+           "hull","panel",{(0,0):"armor",(0,2):"team",(0,6):"team"})
+    roof_hatch(m,.313,3.207,.222,.459)
+    m.rounded((-.785,2.976,-.368),(.536,.615,.933),"armor",.06,top="panel")
+    m.block((-.785,3.042,-.843),(.431,.274,.044),"visor")
+    m.bar((.211,2.932,-.748),(.211,3.056,-2.996),.156,.156,"alloy",.035)
+    return m
+
+
+def afv():
+    m = FieldModel("AFV")
+    wheels(m,(-1.577,1.47),1.039,.61,.462)
+    m.hull([(.464,1.429,3.832,.206,0,0),(1.134,1.664,4.848,.23,0,0),
+            (1.292,2.445,4.963,.24,0,0),(1.627,2.249,4.274,.235,0,.285)],
+           "armor","hull",{(2,0):"panel"})
+    lights(m,.802,1.313,-2.42)
+    m.hull([(1.588,2.169,3.037,.226,0,.516),(2.386,1.844,2.204,.178,0,.679)],
+           "glass","armor",{(0,i):"hull" for i in (1,3,4,5,7)})
+    m.rounded((0,2.427,.68),(1.964,.147,2.38),"hull",.047,cut=.191)
+    m.bar((0,1.605,-1.034),(0,2.421,-.414),.081,.077,"armor")
+    m.block((0,1.65,-1.441),(.626,.05,.764),"team")
+    m.block((0,1.019,-2.328),(1.134,.366,.089),"grille",rot=rotation(-33))
+    roof_hatch(m,0,2.501,.371,.591)
+    for s in SIDES:
+        m.block((s*1.066,1.822,.668),(.119,.53,2.395),"panel",.033,rotation(0,0,11*s))
+        m.block((s*1.125,1.823,.667),(.034,.234,2.375),"team",rot=rotation(0,0,11*s))
+        for z in (.42,1.249):
+            m.block((s*.998,2.227,z),(.079,.45,.083),"armor",rot=rotation(0,0,11*s))
+        m.block((s*1.098,1.069,-.031),(.371,.101,1.688),"steel",.04,top="vent")
+        m.block((s*.68,2.513,1.289),(.376,.041,.961),"team")
+        jerrycan(m,(s*.82,1.867,2.103),90)
+        m.block((s*.805,1.321,2.453),(.302,.146,.123),"red")
+    m.pipe((0,1.77,1.915),(0,1.77,2.388),.546,"tire",cap="hub",n=18)
+    m.pipe((-.72,2.48,1.617),(-.792,3.49,1.879),.025,"coal",.009,n=6)
+    return m
+
+
 def models():
-    for build in (warden, mole, kite, kestrel, hauler):
+    for build in (warden, mole, kite, kestrel, hauler, tank, ifv, afv):
         yield build()
     yield service_van(True)
     yield service_van(False)

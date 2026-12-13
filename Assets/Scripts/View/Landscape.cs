@@ -307,7 +307,7 @@ namespace Siltline
             trenches.Add(a,b);
         }
 
-        public void Render(Camera camera)
+        public void Render(Camera camera,float inset)
         {
             while (renderedCuts < field.Cuts.Count)
             {
@@ -335,7 +335,8 @@ namespace Siltline
             float size = camera.orthographicSize;
             // Motion within the same set of patches doesn't change the instance
             // lists. Close trees alone also depend on the exact lens position.
-            int mask=(size<8 ? 1 : 0) | (size<=27 ? 2 : 0) | (size<=40 ? 4 : 0) | (size<=52 ? 8 : 0);
+            const float cutaway=14;
+            int mask=(size<cutaway ? 1 : 0) | (size<=27 ? 2 : 0) | (size<=40 ? 4 : 0) | (size<=52 ? 8 : 0);
             bool rebuild=mask!=plantMask;
             plantMask=mask;
             foreach (var groups in plants.Values)
@@ -345,7 +346,7 @@ namespace Siltline
                 if (visible!=patch.InFrame) rebuild=true;
                 patch.InFrame=visible;
             }
-            if (rebuild || size<8) Collect(camera,size,rebuild);
+            if (rebuild || size<cutaway) Collect(camera,size,rebuild,(1-inset)*.5f,size<cutaway);
             var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };
             foreach (var kind in kinds.Values)
             {
@@ -358,7 +359,7 @@ namespace Siltline
             }
         }
 
-        void Collect(Camera camera,float size,bool rebuild)
+        void Collect(Camera camera,float size,bool rebuild,float center,bool close)
         {
             float width=size*camera.aspect;
             foreach (var kind in kinds.Values)
@@ -373,7 +374,7 @@ namespace Siltline
                     if ((kind.Grass && size > 27) || (kind.Brush && size > 40) || (kind.Tree && size > 52)) continue;
                     if (kind.Count == 0) kind.Bounds = batch.Bounds;
                     else kind.Bounds.Encapsulate(batch.Bounds);
-                    if (!kind.Tree || size>=8)
+                    if (!kind.Tree || !close)
                     {
                         batch.Poses.CopyTo(kind.Visible,kind.Count);
                         kind.Count+=batch.Poses.Count;
@@ -383,7 +384,7 @@ namespace Siltline
                     {
                         var q = camera.WorldToViewportPoint(pose.GetColumn(3));
                         float bottom = (q.y-.5f)*size*2;
-                        if (Mathf.Abs(q.x-.5f)*width*2 < 2.9f && bottom < .44f && bottom > -14.2f) continue;
+                        if (Mathf.Abs(q.x-center)*width*2 < 4.1f && bottom < 1.4f && bottom > -12) continue;
                         kind.Visible[kind.Count++]=pose;
                     }
                 }

@@ -76,7 +76,61 @@ namespace Siltline.Editor
             Require(fresh.Attacks==1 && fresh.Orders.FindAll(d=>d.Reason=="Form up").Count==2 &&
                 !fresh.Orders.Exists(d=>d.Group>=2 && d.Reason=="Form up"),
                 "Small late roster stalled or reused unavailable groups");
+            MixedRoster(vale,field);
             Debug.Log("Commander decision checks passed");
+        }
+
+        static void MixedRoster(Vale vale,Battlefield field)
+        {
+            const int tick=14*60*20;
+            var own=new Force(-1,vale.home,"Test",0) { Supplies=1000, Personnel=80 };
+            var pool=new Site { Side=-1,Type=Works.MotorPool,Position=vale.home };
+            own.Sites.Add(pool);
+            own.Sites.Add(new Site { Side=-1,Type=Works.Barracks,Position=vale.home });
+            own.Sites.Add(new Site { Side=-1,Type=Works.Barracks,Position=vale.home });
+            var reports=new CommandPost();
+            void Add(Role role)
+            {
+                int id=own.Count++;
+                // Do not start all four vehicles on the same blocked FOB cell:
+                // the first could already be at the proposed meeting point.
+                var start=vale.home+(Profile.Roster[(int)role].Travel==Travel.Wheel ?
+                    new Vector2(5+(id-7)*6,-18) : Vector2.right*12);
+                var team=new Section(id,-1,role,"Test "+id,start,-1,field,id*100);
+                reports.Register(team);
+                reports.Receive(new RollCall(team,tick),tick);
+            }
+            Add(Role.Engineer);
+            for (int i=0;i<5;++i) Add(Role.Line);
+            Add(Role.Guard);
+            var buyer=new Commander(own,vale.relays);
+            var models=new[]{Role.Warden,Role.IFV,Role.AFV,Role.Tank};
+            foreach (var role in models)
+            {
+                buyer.Think(reports,tick);
+                Require(buyer.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==role),
+                    "Missing model or duplicate queued purchase: "+role);
+                own.Queue.Add(new Production { Role=role,Source=pool,Left=200 });
+                ++own.Reserved;
+            }
+            own.Queue.Clear();
+            own.Reserved=0;
+            foreach (var role in models) Add(role);
+            reports.BaseReport(0,vale.home+Vector2.right*100,true,tick);
+            var ai=new Commander(own,vale.relays);
+            ai.Think(reports,tick);
+            int members=0,groups=0,support=0;
+            foreach (var d in ai.Orders)
+            {
+                Require(d.Kind!=Directive.Recruit || d.Role!=Role.Line,"Expanded a saturated Line roster");
+                if (d.Reason.StartsWith("Support ")) ++support;
+                if (d.Reason!="Form up") continue;
+                ++groups;
+                members+=reports.Units[d.Group].Present;
+            }
+            Require(groups==2 && members==17 && support==1,$"Expected one Line, one Guard and one vehicle: {groups} groups, {members} members, {support} support; "+string.Join(", ",ai.Orders.ConvertAll(d=>$"{d.Group}:{d.Reason}")));
+            ai.Think(reports,tick+100);
+            Require(!ai.Orders.Exists(d=>d.Group>=0),"Mixed roster reordered after five seconds");
         }
     }
 }

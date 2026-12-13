@@ -32,9 +32,10 @@ def catalogue(chosen):
                 yield model
 
 
-def materials():
-    paint.paint_kit(MODELS)
+def materials(refresh=True):
     source = MODELS / "kit.png"
+    if refresh or not source.exists() or not (RESOURCES / "Wear.png").exists():
+        paint.paint_kit(MODELS)
 
     mat = bpy.data.materials.new("Field colors")
     mat.use_nodes = True
@@ -149,14 +150,16 @@ def triangles(group):
 def bake():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    mat = Paints(materials())
+    chosen = selection()
+    mat = Paints(materials(refresh=chosen is None))
     studio(scene)
     groups = []
-    chosen = selection()
     for m in catalogue(chosen):
+        if isinstance(m, machines.FieldModel):
+            m.refresh_paint = chosen is None or "machines" in chosen or "works" in chosen
         group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
         groups.append(group)
-        if m.name in {"Bunkhouse","AntiArmor","AirGuard","Ambulance","Workshop","Line","Medic","Guard","Engineer","Scout","Mole","Warden","Kestrel",
+        if m.name in {"Tank","IFV","AFV","Bunkhouse","AntiArmor","AirGuard","Ambulance","Workshop","Line","Medic","Guard","Engineer","Scout","Mole","Warden","Kestrel",
                       "Kite","Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Helipad","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"} and "--skip-portraits" not in sys.argv:
             portrait(scene, group)
         group.hide_render = True

@@ -225,18 +225,26 @@ namespace Siltline
             }
         }
 
+        internal bool MobileRelay(Section s)
+        {
+            foreach (var vehicle in vehicles)
+                if (vehicle.Team.Side==s.Side && vehicle.Team.Role==Role.AFV && vehicle.Mobile &&
+                    !vehicle.Team.Safe && !vehicle.Team.Isolated && (vehicle.Position-s.Position).sqrMagnitude<35*35)
+                    return true;
+            return false;
+        }
+
         string NextCall(Force f,Role role)
         {
-            string name=role==Role.AntiArmor?"AT":role==Role.AirGuard?"Air guard":f.Side>0 ? role switch
+            string name=role switch
             {
-                Role.Engineer=>"Crew", Role.Mole=>"Digger", Role.Line=>"Platoon", Role.Scout=>"Scout",
-                Role.Medic=>"Medic", Role.Guard=>"Guard", Role.Warden=>"Carrier", Role.Kite=>"Drone",
+                Role.AntiArmor=>"AT", Role.AirGuard=>"MANPADS",
+                Role.Tank=>"Tank", Role.IFV=>"IFV", Role.AFV=>"AFV",
+                Role.Engineer=>f.Side>0?"Crew":"Sappers", Role.Mole=>f.Side>0?"Digger":"Dozer",
+                Role.Line=>f.Side>0?"Platoon":"Rifles", Role.Scout=>f.Side>0?"Scout":"Pathfinders",
+                Role.Medic=>f.Side>0?"Medic":"Aid", Role.Guard=>f.Side>0?"Guard":"Gunners",
+                Role.Warden=>f.Side>0?"Carrier":"Armour", Role.Kite=>f.Side>0?"Drone":"Eye",
                 Role.Hauler=>"Freight",Role.Ambulance=>"Ambulance",Role.Workshop=>"Workshop",_=>"Lift"
-            } : role switch
-            {
-                Role.Engineer=>"Sappers", Role.Mole=>"Dozer", Role.Line=>"Rifles", Role.Scout=>"Pathfinders",
-                Role.Medic=>"Aid", Role.Guard=>"Gunners", Role.Warden=>"Armour", Role.Kite=>"Eye",
-                _=>"Lift"
             };
             return name+" "+(++f.Serials[(int)role]).ToString("00");
         }

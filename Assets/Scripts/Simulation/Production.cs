@@ -22,7 +22,7 @@ namespace Siltline
     internal sealed partial class Section
     {
         public int Reserve;
-        public int Capacity => Role==Role.Hauler ? 360 : People.Length*12;
+        public int Capacity => Stats.StockLimit(People.Length);
     }
 
     public sealed partial class Skirmish
@@ -31,7 +31,8 @@ namespace Siltline
         {
             Role.Scout or Role.Medic => 9, Role.Engineer or Role.Kite => 12,
             Role.Guard or Role.Ambulance => 16, Role.Line or Role.Workshop => 20,
-            Role.Warden => 32, Role.Kestrel => 38, _ => 18
+            Role.Warden => 32, Role.Kestrel => 38,
+            Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };
 
         internal static int TruckPrice(Force f) => 150+(f.Inbound.Fleet-1)*75;
@@ -155,7 +156,7 @@ namespace Siltline
             foreach (var s in Teams(f.Side))
             {
                 if (s.Wiped || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
-                bool freight=s.Role==Role.Hauler;
+                bool freight=s.Stats.Cargo>0;
                 if (freight ? s.Leader.Walking : !s.Stats.Human) continue;
                 if (s.Reserve<s.Capacity)
                 {
@@ -169,9 +170,9 @@ namespace Siltline
                     if (!freight)
                         foreach (var truck in vehicles)
                         {
-                            if (truck.Team.Side!=f.Side || truck.Team.Role!=Role.Hauler || truck.Walking ||
+                            if (truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Walking ||
                                 !truck.Mobile || truck.Team.Reserve==0 || (truck.Position-s.Position).sqrMagnitude>225) continue;
-                            Transfer(ref truck.Team.Reserve,ref s.Reserve,s.Capacity,15);
+                            Transfer(ref truck.Team.Reserve,ref s.Reserve,s.Capacity,truck.Team.Role==Role.IFV?6:15);
                             break;
                         }
                 }

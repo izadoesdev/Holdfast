@@ -195,7 +195,9 @@ namespace Siltline
 
         void BeginNavigation(int person = -1)
         {
-            HaltInput();
+            ReleasePointer();
+            lastClicked=null;
+            Rig.CancelNavigation();
             following = false;
             SelectedPerson = person;
         }
@@ -203,6 +205,7 @@ namespace Siltline
         void OnApplicationFocus(bool focused)
         {
             focusTransition = true;
+            following=false;
             HaltInput();
         }
 
@@ -321,8 +324,8 @@ namespace Siltline
             if (acceptInput && !wasModal)
             {
                 float cameraDt = Mathf.Min(dt, 1f/30);
-                if (draggingMap) Rig.Steer(cameraDt, default);
-                else Rig.Update(cameraDt, Dragging || (OverHud && !fieldLabel));
+                Rig.Update(cameraDt, draggingMap || Dragging || (OverHud && !fieldLabel));
+                if (Rig.Steered && draggingMap) ReleasePointer();
                 steering = Rig.Steered || draggingMap;
                 if (Rig.Steered) following = false;
             }
@@ -394,7 +397,7 @@ namespace Siltline
                 if (g.Garrison >= 0) OpenRoofs.Add(g.Garrison);
                 if (g.Target >= 0 && g.ActiveOrder) OpenRoofs.Add(g.Target);
             }
-            View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs);
+            View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,Dragging && Mode==Tool.Build && Plan.Line ? Drawn() : null,BuildYaw,Invalid == null);
             FieldMs = Elapsed(ref started);
             marks.Render();
@@ -439,8 +442,9 @@ namespace Siltline
             }
             if (k.escapeKey.wasPressedThisFrame)
             {
+                if (Following) { following=false; SelectedPerson=-1; HaltInput(); return; }
+                if (Rig.Steered || Rig.Grabbing) { HaltInput(); return; }
                 if (Modal || Mode != Tool.Select || Dragging || draggingMap) { Cancel(); return; }
-                if (Rig.Grabbing) { HaltInput(); return; }
                 if (Minimal) { Minimal = false; return; }
                 if (hud.Keys || hud.ExpandedMap || hud.Dispatches) { hud.Fold(); return; }
                 if (SelectedPerson >= 0)
@@ -566,7 +570,8 @@ namespace Siltline
             }
             if (draggingMap)
             {
-                if (hit.action != Action.Map) { ReleasePointer(); return; }
+                // Keep the gesture captured across base badges and unit labels.
+                if (!hud.OverChart(Pointer)) { ReleasePointer(); Rig.CancelNavigation(); return; }
                 steering = true;
                 if (frameMap) Rig.Frame(hud.ToMap(Pointer));
                 else Rig.Center(hud.ToMap(Pointer));
@@ -783,9 +788,9 @@ namespace Siltline
                     if (show) { HaltInput(); Menu = Panel.Guide; }
                     break;
                 case Action.Recruit:
-                    // R raises the recruit keys on Infantry, then Vehicles, then lowers them.
+                    // R cycles infantry, ground vehicles and air/logistics.
                     bool recruiting = hud.Keys && hud.Tab >= 2;
-                    int page = !recruiting ? 2 : hud.Tab == 2 ? 3 : -1;
+                    int page = !recruiting ? 2 : hud.Tab < 4 ? hud.Tab+1 : -1;
                     Cancel();
                     hud.Keys = page >= 0;
                     hud.Tab = page >= 0 ? page : hud.Tab;
@@ -855,6 +860,7 @@ namespace Siltline
 
         void Choose(Group g, bool additive)
         {
+            if (following) BeginNavigation();
             SelectedPerson = -1;
             if (!additive) Selection.Clear();
             if (g == null || g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) return;

@@ -110,6 +110,8 @@ namespace Siltline
         }
 
         Vector2 ToHud(Vector2 screen) => new Vector2(screen.x,h*Scale-screen.y)/Scale;
+        public bool OverChart(Vector2 point) => chart.Contains(ToHud(point));
+
         public Vector2 ToMap(Vector2 point)
         {
             var uv = Rect.PointToNormalized(chart,ToHud(point));

@@ -88,10 +88,14 @@ namespace Siltline.Editor
         static void Replace() => ReplacementChecks.Run();
         static void Decisions() => DecisionChecks.Run();
         static void Traffic() => RoadChecks.Run();
+        static void Shelter() => ShelterChecks.Run();
+        static void Roster() => RosterChecks.Run();
 
         public static string Verify()
         {
             Steering();
+            Shelter();
+            Roster();
             Congestion();
             Replace();
             Decisions();
@@ -1704,7 +1708,7 @@ namespace Siltline.Editor
         static string MotorTraffic(Vale vale)
         {
             int arrived=0;
-            foreach (var role in new[]{Role.Hauler,Role.Ambulance,Role.Workshop,Role.Warden,Role.Mole})
+            foreach (var role in new[]{Role.Hauler,Role.Ambulance,Role.Workshop,Role.Warden,Role.Mole,Role.Tank,Role.IFV,Role.AFV})
             {
                 var g=new Skirmish(vale);
                 var start=new Vector2(38,91);
@@ -2041,7 +2045,7 @@ namespace Siltline.Editor
                 // nearer the company's FOB than every infantry section.
                 foreach (var c in game.Sections(-1))
                 {
-                    if (c.Role!=Role.Warden || !c.Leader.Mobile || (c.Position-game.Rival.Yard).magnitude<70) continue;
+                    if (!Profile.Armored(c.Role) || !c.Leader.Mobile || (c.Position-game.Rival.Yard).magnitude<70) continue;
                     float gap=float.MaxValue, lead=float.MaxValue;
                     foreach (var s in game.Sections(-1))
                     {
@@ -2050,6 +2054,7 @@ namespace Siltline.Editor
                         lead=Mathf.Min(lead,(s.Position-game.Company.Yard).magnitude);
                     }
                     if (gap<30) ++escorted;
+                    else if (t%200==0) lonely+=$" {game.Seconds:F0}s {c.Role} {c.Position} gap {gap:F0} {game.ResidentDesk.Units[c.Id].Task} {c.Leader.Stall};";
                     if ((c.Position-game.Company.Yard).magnitude<lead-5 && ++alone<8)
                         lonely+=$" {game.Seconds:F0}s {game.ResidentDesk.Units[c.Id].Task} {(c.Position-game.Company.Yard).magnitude:F0} m from Alder, infantry {lead:F0} m;";
                     ++samples;

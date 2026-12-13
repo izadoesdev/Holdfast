@@ -360,7 +360,8 @@ namespace Siltline
         public int VisibleGroups => groups.Count;
         public static float Radius(Group group) => group.Role switch
         {
-            Role.Kite => 1.1f, Role.Kestrel => 8.4f, Role.Warden => 4.1f, Role.Mole => 3.9f, _ => .67f
+            Role.Kite => 1.1f, Role.Kestrel => 8.4f, Role.Tank => 4.5f, Role.Warden or Role.IFV => 4.1f,
+            Role.Mole => 3.9f, Role.Hauler => 4.3f, Role.AFV or Role.Ambulance or Role.Workshop => 3.3f, _ => .67f
         };
 
         Building Raise(Structure data)
@@ -542,10 +543,10 @@ namespace Siltline
             else ++buildings[pose.Building].Downstairs;
         }
 
-        public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open)
+        public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open,float inset=0)
         {
             Levels(camera);
-            land.Render(camera);
+            land.Render(camera,inset);
             Buildings(camera,Time.deltaTime,open);
             SyncGroups();
             Sites(fraction,dt,phase);

@@ -1,6 +1,7 @@
 """Pack the field chart, Blender portraits, insignia and OFL type into one draw sheet."""
 import io
 import json
+import sys
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
@@ -88,12 +89,17 @@ extra(43,[(2,20,9,4,16,20),(5,14,13,14),(11,4,23,4),(19,4,19,20)])
 extra(44,[(2,15,12,3,22,15),(6,20,12,13,18,20),(2,8,8,8),(16,8,22,8)])
 extra(45,[(3,4,21,4,21,20,3,20,3,4),(7,12,17,12),(12,7,12,17)])
 extra(46,[(15,3,11,5,10,10,2,18,6,22,14,14,19,13,22,8,17,10,14,7,15,3)])
+extra(47,[(2,13,22,13,19,19,5,19,2,13),(5,13,8,7,15,7,18,13),(15,8,23,6),(8,16,16,16)])
+extra(48,[(2,7,14,7,22,13,19,19,5,19,2,13,2,7),(2,13,22,13),(7,7,7,4,13,4,13,7),(6,10,10,10)])
+extra(49,[(2,16,2,9,6,5,14,5,17,10,22,12,22,16,20,16),(10,16,14,16),(11,5,11,10,17,10),
+          (4,16,7,13,10,16,7,19,4,16),(14,16,17,13,20,16,17,19,14,16)])
 
 # Portrait slots, in the order CommandPanels.Picture and the role numbers expect.
 models = ["Line","Scout","Medic","Engineer","Guard","Warden","Mole","Kite","Kestrel"]
 PORTRAITS = models+["Bust"+key for key in models[:5]]+["Cut","Depot","Clinic","Hauler","Command",
     "Barracks","MotorPool","Helipad","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Relay","Frame","Stores",
-    "Ambulance","Workshop","AntiArmor","AirGuard","BustAntiArmor","BustAirGuard","Bunkhouse"]
+    "Ambulance","Workshop","AntiArmor","AirGuard","BustAntiArmor","BustAirGuard","Bunkhouse",
+    "Tank","IFV","AFV"]
 for i,name in enumerate(PORTRAITS):
     source = FIELD/"Portraits"/(name+".png")
     if not source.exists():
@@ -108,7 +114,8 @@ for j in range(256):
     draw.line((1700,840+j,2020,840+j),fill=(255,255,255,round(255*(1-j/255)**1.67)))
 
 sheet.save(FIELD/"Print.png")
-(FIELD/"Widths.json").write_text(json.dumps(metrics,indent=1))
-streaming = ROOT/"Assets"/"StreamingAssets"
-streaming.mkdir(parents=True,exist_ok=True)
-(streaming/"Typeface licenses.txt").write_text("\n\n".join(notices.values()),encoding="utf8")
+if "--sheet-only" not in sys.argv:
+    (FIELD/"Widths.json").write_text(json.dumps(metrics,indent=1))
+    streaming = ROOT/"Assets"/"StreamingAssets"
+    streaming.mkdir(parents=True,exist_ok=True)
+    (streaming/"Typeface licenses.txt").write_text("\n\n".join(notices.values()),encoding="utf8")

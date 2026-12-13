@@ -38,6 +38,7 @@ namespace Siltline
         public readonly Routes Routes = new Routes();
         public readonly List<(Vector2 a, Vector2 b)> Cuts = new List<(Vector2, Vector2)>();
         public readonly List<Structure> Structures = new List<Structure>();
+        internal readonly List<Section> Residents = new List<Section>();
         // Finished sandbag walls, wire and tank traps, for the view and the chart.
         public readonly List<(Works type, Vector2 a, Vector2 b, int side)> Defences = new List<(Works, Vector2, Vector2, int)>();
         // Open ground next to each main yard that every doorstep must connect to.
@@ -189,6 +190,61 @@ namespace Siltline
                    !Routes.Free(p-Vector2.right*1.24f,Travel.Foot) ||
                    !Routes.Free(p+Vector2.up*1.24f,Travel.Foot) ||
                    !Routes.Free(p-Vector2.up*1.24f,Travel.Foot);
+        }
+
+        // Live slots double as reservations: changing orders, arriving or replacing
+        // a member never leaves an orphan claim in the map.
+        internal bool RoomFor(Person walker, Vector2 point)
+        {
+            foreach (var team in Residents)
+            {
+                if (team.Safe || team.Wiped) continue;
+                foreach (var other in team.People)
+                {
+                    if (other==walker || other.Inside || other.Health==Condition.Dead) continue;
+                    if ((other.Position-point).sqrMagnitude<1.96f ||
+                        (other.Walking && (other.Destination-point).sqrMagnitude<1.96f)) return false;
+                }
+            }
+            return true;
+        }
+
+        readonly List<Vector2> shelterPath = new List<Vector2>();
+
+        internal Vector2 Refuge(Person walker)
+        {
+            var at=walker.Position;
+            var result=at;
+            var bend=at;
+            float best=float.PositiveInfinity, indirect=float.PositiveInfinity;
+            // Prefer purpose-made shelter. Keep a directly accessible edge as
+            // fallback and try at most one local detour per decision.
+            for (int j=-12;j<=12;++j)
+            for (int i=-12;i<=12;++i)
+            {
+                var p=new Vector2((int)at.x+i+.5f,(int)at.y+j+.5f);
+                float d=(p-at).sqrMagnitude;
+                if (d>144 || d<.25f || d>=best || !Routes.Free(p,Travel.Foot) || Rail(p)) continue;
+                bool shelter=Sheltered(p);
+                float cost=d+(shelter ? 0 : 100);
+                if (cost>=best || (!shelter && !AtEdge(p))) continue;
+                if (!Routes.OpenSegment(at,p,Travel.Foot))
+                {
+                    if (shelter && d<indirect && RoomFor(walker,p)) { indirect=d; bend=p; }
+                    continue;
+                }
+                if (!RoomFor(walker,p)) continue;
+                best=cost;
+                result=p;
+            }
+            if (indirect<best && Routes.Spare && Routes.Plan(at,bend,Travel.Foot,shelterPath))
+            {
+                float length=0;
+                var last=at;
+                foreach (var point in shelterPath) { length+=(point-last).magnitude; last=point; }
+                if (length<=14 && length*length<best) return bend;
+            }
+            return result;
         }
 
         // Find a reachable edge of actual occupied ground. Changes to a work site

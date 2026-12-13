@@ -19,7 +19,35 @@ namespace Siltline.Editor
         public static void Run()
         {
             Bypass();
+            ParkedQueue();
             Counterflow();
+        }
+
+        static void ParkedQueue()
+        {
+            var game=Fixture();
+            var nav=game.Map.Routes;
+            var site=Center+Vector2.right*39.5f;
+            var run=new SupplyRun(game.Map,site,Center+new Vector2(-33,12));
+            game.Sites.Add(new Site { Name="Queue check",Type=Works.ForwardBase,Position=site,Run=run });
+            var parked=new[] { game.StageCheck(1,Role.Hauler,Center-new Vector2(5,1)).Leader,
+                               game.StageCheck(1,Role.Hauler,Center+new Vector2(5,1)).Leader };
+            int revision=nav.Revision;
+            for (int tick=0;tick<700 && run.Deliveries==0;tick++)
+            {
+                game.Tick();
+                if (!nav.OpenSegment(run.Previous,run.Position,Travel.Wheel))
+                    throw new InvalidOperationException($"Queue bypass crossed terrain at {run.Position}");
+                foreach (var p in parked)
+                {
+                    float Yaw(Vector2 axis) => Mathf.Atan2(axis.x,axis.y)*Mathf.Rad2Deg;
+                    if (Footprint.Overlap(run.Position,Yaw(run.Facing),2.6f,8.4f,
+                        p.Position,Yaw(p.Facing),2.6f,8.4f,.05f))
+                        throw new InvalidOperationException($"Queue bypass overlapped a parked vehicle at tick {tick}");
+                }
+            }
+            if (run.Deliveries==0 || nav.Revision!=revision || !nav.OpenSegment(Center-Vector2.right*10,Center+Vector2.right*10,Travel.Wheel))
+                throw new InvalidOperationException($"Queue bypass: {run.State} at {run.Position}, terrain revision {revision} -> {nav.Revision}");
         }
 
         static void Bypass()

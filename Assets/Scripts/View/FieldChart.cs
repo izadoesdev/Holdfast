@@ -354,7 +354,7 @@ namespace Siltline
                     var candidate=Candidate(attempt,point,length,height,rise,bounds);
                     float cost=(candidate.center-now).magnitude+attempt*2;
                     // A margin, so the new place is not lost again a moment later.
-                    if (cost<best && Clear(Grow(candidate,12))) { best=cost; chosen=attempt; }
+                    if (cost<best && Clear(Grow(candidate,action==Action.Unit?22:12))) { best=cost; chosen=attempt; }
                 }
                 for(int attempt=0;attempt<52 && chosen<0;attempt++)
                     if (Clear(Grow(Candidate(attempt,point,length,height,rise,bounds),1))) chosen=attempt;
@@ -385,7 +385,7 @@ namespace Siltline
                     slot.Preferred=better;
                     slot.Home+=frameDt;
                     bool moving=action==Action.Unit && Game.Groups[id].EnRoute;
-                    if (slot.Home>(moving?2.6f:chosen>=8?.25f:1.2f)) { chosen=better; slot.Home=0; }
+                    if (slot.Home>(moving?4f:chosen>=8?.25f:1.2f)) { chosen=better; slot.Home=0; }
                 }
                 else slot.Home=0;
             }

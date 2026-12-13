@@ -14,16 +14,23 @@ namespace Siltline
         static readonly Works[] baseCards = { Works.ForwardBase, Works.Barracks, Works.MotorPool, Works.Helipad, Works.Clinic, Works.Depot, Works.Relay, Works.Bunkhouse };
         static readonly Works[] defenceCards = { Works.Trench, Works.Sandbags, Works.Wire, Works.TankTraps, Works.MGNest, Works.Watchtower, Works.Bunker };
         static readonly Role[] infantryCards = { Role.Line, Role.Scout, Role.Medic, Role.Engineer, Role.Guard, Role.AntiArmor, Role.AirGuard };
-        static readonly Role[] vehicleCards = { Role.Warden, Role.Mole, Role.Kite, Role.Kestrel, Role.Hauler, Role.Ambulance, Role.Workshop };
+        static readonly Role[] groundCards = { Role.Tank, Role.IFV, Role.AFV, Role.Warden, Role.Mole };
+        static readonly Role[] supportCards = { Role.Kite, Role.Kestrel, Role.Hauler, Role.Ambulance, Role.Workshop };
+        const int SupportTab = 4;
+        Role[] RecruitCards => Tab switch { 2=>infantryCards, 3=>groundCards, _=>supportCards };
+        bool FleetCard(int i) => Tab==SupportTab && i==supportCards.Length;
         static int ArtSlot(Role role) => role switch { Role.Hauler=>17, Role.Ambulance=>31, Role.Workshop=>32,
-            Role.AntiArmor=>33,Role.AirGuard=>34,_=>(int)role };
+            Role.AntiArmor=>33,Role.AirGuard=>34,Role.Tank=>38,Role.IFV=>39,Role.AFV=>40,_=>(int)role };
         static int Bust(Role role) => role==Role.AntiArmor?35:role==Role.AirGuard?36:9+(int)role;
         static int Insignia(Role role) => role switch
         {
-            Role.AntiArmor=>43,Role.AirGuard=>44,Role.Ambulance=>45,Role.Workshop=>46,_=>(int)role
+            Role.AntiArmor=>43,Role.AirGuard=>44,Role.Ambulance=>45,Role.Workshop=>46,
+            Role.Tank=>47,Role.IFV=>48,Role.AFV=>49,_=>(int)role
         };
-        static readonly string[] tabNames = { "BASE", "DEFENCE", "INFANTRY", "VEHICLES" };
-        static readonly string[] tabHelp = { "Buildings   Z", "Defences   Z twice", "Infantry   R", "Vehicles   R twice" };
+        static readonly string[] tabNames = { "BASE", "DEFENCE", "INF", "GROUND", "AIR/LOG" };
+        static readonly float[] tabWidths = { 42, 62, 34, 61, 61 };
+        static readonly string[] tabHelp = { "Buildings   Z", "Defences   Z twice", "Infantry / AT and MANPADS teams   R",
+            "Ground vehicles / Tank, IFV, AFV, carrier and excavator   R twice", "Aviation and logistics / Aircraft, support vehicles and convoy trucks" };
         static readonly string[] teamNames = { "ALPHA", "BRAVO", "CHARLIE" };
         static readonly string[] grades = { "PVT", "LCPL", "CPL", "SGT" };
         static readonly int[] gradeAt = { 0, 12, 30, 60, 100 };
@@ -32,15 +39,15 @@ namespace Siltline
 
         int CardCount => Tab switch
         {
-            0 => baseCards.Length, 1 => defenceCards.Length, 2 => infantryCards.Length, _ => vehicleCards.Length+1
+            0 => baseCards.Length, 1 => defenceCards.Length, _ => RecruitCards.Length+(Tab==SupportTab?1:0)
         };
 
         public void Press(int i)
         {
             if (i < 0 || i >= CardCount) return;
-            if (Tab==3 && i==vehicleCards.Length) play.Act(Action.Fleet);
+            if (FleetCard(i)) play.Act(Action.Fleet);
             else if (Tab <= 1) play.Act(Action.Blueprint,(int)(Tab == 0 ? baseCards[i] : defenceCards[i]));
-            else play.Act(Action.Buy,(int)(Tab == 2 ? infantryCards[i] : vehicleCards[i]));
+            else play.Act(Action.Buy,(int)RecruitCards[i]);
         }
 
         // Slots in the Print sheet's portrait block (see Art/hud.py PORTRAITS).
@@ -68,13 +75,16 @@ namespace Siltline
             Role.Engineer => "Builds and fortifies",
             Role.Guard => "Steady, heavier kit",
             Role.Warden => "Armored transport",
+            Role.Tank => "Heavy armor",
+            Role.IFV => "Infantry supply",
+            Role.AFV => "Mobile relay",
             Role.Mole => "Digs trenches",
             Role.Kite => "Aerial reports",
             Role.Hauler => "Mobile supply",
             Role.Ambulance => "Mobile aid",
             Role.Workshop => "Construction support",
             Role.AntiArmor => "AT team",
-            Role.AirGuard => "Air guard",
+            Role.AirGuard => "MANPADS team",
             _ => "Flies in a relief team"
         };
 
@@ -177,7 +187,7 @@ namespace Siltline
             Stock(new Rect(x+102,62,82,48),12,"PEOPLE",Number(Game.Personnel),ice,
                 "People join the company with each truck, 12 at a time.");
             var clock = new Rect(x+188,62,Side-200,48);
-            Hitbox(clock,Action.LocateBase,Phrase("Main FOB / {0}s delivery cycle / Add trucks under Vehicles",Game.Inbound.Interval),0);
+            Hitbox(clock,Action.LocateBase,Phrase("Main FOB / {0}s delivery cycle / Add trucks under AIR/LOG",Game.Inbound.Interval),0);
             Code(Phrase("FLEET {0}/4",Game.Inbound.Fleet),clock.x+4,clock.y+11,quiet,10);
             Code(Game.Sites[0].Lost?"OFFLINE":Minutes(Game.Inbound.Remaining),clock.x+4,clock.y+31,amber,18);
             float due = 1-Mathf.Clamp01(Game.Inbound.Remaining/(float)(Game.Inbound.Deliveries==0 ? DeliverySchedule.First : Game.Inbound.Interval));
@@ -212,15 +222,16 @@ namespace Siltline
             else chart = slot;
 
             float y = slot.yMax+12;
-            float tw = (Side-24+3)/4f;
-            for (int i=0;i<4;i++)
+            float tabX = x+12;
+            for (int i=0;i<tabNames.Length;i++)
             {
-                var r = new Rect(x+12+i*tw,y,tw-3,28);
+                var r = new Rect(tabX,y,tabWidths[i],28);
+                tabX += r.width+3;
                 bool on = Tab==i;
                 bool over = Hitbox(r,Action.Tab,tabHelp[i],i);
                 Paint(r,on?raised:over?slate:Fade(slate,.55f));
                 if (on) Block(r.x,r.yMax-2,r.width,2,Keys?amber:paper);
-                Text(tabNames[i],r.center.x,r.center.y,12,on?white:quiet,Type.Heavy,Align.Center,.5f,r.width-6);
+                Text(tabNames[i],r.center.x,r.center.y,11,on?white:quiet,Type.Heavy,Align.Center,.2f,r.width-4);
             }
             y += 34;
 
@@ -232,8 +243,8 @@ namespace Siltline
             {
                 var c = new Rect(area.x+(i%2)*(cw+gap),area.y+(i/2)*(ch+gap),cw,ch);
                 if (Tab<=1) BuildCard(c,Tab==0?baseCards[i]:defenceCards[i],i);
-                else if (Tab==3 && i==vehicleCards.Length) RecruitCard(c,Role.Hauler,i,true);
-                else RecruitCard(c,Tab==2?infantryCards[i]:vehicleCards[i],i);
+                else if (FleetCard(i)) RecruitCard(c,Role.Hauler,i,true);
+                else RecruitCard(c,RecruitCards[i],i);
             }
 
             float fy = h-46;
@@ -396,12 +407,12 @@ namespace Siltline
             Icon(icon,rect.center.x-9,rect.center.y-9,18,hot?amber:paper);
         }
 
-        static int StockLimit(Group g) => g.Role==Role.Hauler?360:g.Stats.Human?g.People.Length*12:0;
+        static int StockLimit(Group g) => g.Stats.StockLimit(g.People.Length);
 
         static string StockAlert(Group g)
         {
             if (g.People==null || g.People.Length==0 || !g.Ready || StockLimit(g)==0) return null;
-            if (g.People[0].Reserve==0) return g.Role==Role.Hauler?"Empty":"No reserve";
+            if (g.People[0].Reserve==0) return g.Stats.Cargo>0?"Empty":"No reserve";
             return g.People[0].Reserve<=StockLimit(g)/4?"Low stock":null;
         }
 
@@ -510,7 +521,7 @@ namespace Siltline
             {
                 string alert=StockAlert(g);
                 var stock=new Rect(cx-118,r.y+11,110,22);
-                Hitbox(stock,Action.Block,g.Role==Role.Hauler?"Park at a stocked FOB to reload":"Resupply near a stocked FOB or parked hauler");
+                Hitbox(stock,Action.Block,g.Stats.Cargo>0?"Park at a stocked FOB or depot to reload":"Resupply at a stocked FOB, depot, parked truck or IFV");
                 Text(alert??"Reserve",stock.x,stock.center.y,12,alert==null?quiet:amber,max:55);
                 Code(Pair(g.People[0].Reserve,capacity),stock.xMax,stock.center.y,alert==null?ice:amber,10,Align.Right);
             }
@@ -682,7 +693,7 @@ namespace Siltline
             Text(status,r.xMax-14,r.y+20,14,paper,align:Align.Right,max:150);
             Text("Pick a building on the right; the crew walks over and builds it. Any unit can build.",r.x+16,r.y+46,14,paper,max:r.width-30);
             Text("The resident force is building at FOB Thorn in the east and will come for you.",r.x+16,r.y+67,14,quiet,max:r.width-30);
-            Text("Barracks train platoons. T draws a zigzag trench. Shift queues work.",r.x+16,r.y+88,14,quiet,max:r.width-30);
+            Text("INF: AT and MANPADS need barracks. GROUND: build a motor pool.",r.x+16,r.y+88,14,quiet,max:r.width-30);
         }
 
         // The battle at a glance: both sides' FOBs, and how far any of them is from

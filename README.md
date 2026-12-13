@@ -41,8 +41,8 @@ Losing every FOB ends the match. Both main FOBs are known from the start; any ot
 building shows only after one of your people has seen it. **O** frames FOB Thorn.
 
 **The sidebar on the right is the command panel**: base name and comms, supplies,
-people and the next truck, the district chart, and four tabs of cards (Base,
-Defence, Infantry, Vehicles). Each card shows the rendered model, its price in
+people and the next truck, the district chart, and five tabs of cards (Base,
+Defence, Inf, Ground, Air/Log). Each card shows the rendered model, its price in
 supplies and people, and why it can't be had right now. The roster of every unit
 is at the top left; the selected unit's card is at the bottom left, with its fire
 teams, each person's rank and what they are doing.
@@ -82,7 +82,7 @@ the radio station 30 and the bunkhouse 35. Losing the building disables its serv
 |---|---|---|
 | Forward base | 125, 4 people | Musters engineers, scouts and medics; three more unit slots, its own supply road and truck; the first two improve company comms |
 | Barracks | 90, 2 people | Trains light platoons, guards, AT and MANPADS teams; two more unit slots |
-| Motor pool | 110, 2 people | Builds carriers, diggers, ambulances, workshops, field supply and convoy trucks |
+| Motor pool | 110, 2 people | Builds tanks, IFVs, AFVs, carriers, diggers and support trucks |
 | Helipad | 100, 2 people | Launches quadrotors and the tiltrotor |
 | Clinic | 65, 2 people | Casualties nearby recover far faster |
 | Supply depot | 80, 2 people | Receives ammo by truck from the main yard; distributes it locally |
@@ -97,10 +97,15 @@ the radio station 30 and the bunkhouse 35. Losing the building disables its serv
 | Trench | 2/m, drag | Zigzags and joins nearby trenches; cover for anyone inside |
 
 **Recruiting** uses the building that trains the unit: **R** raises the recruit keys
-on the Infantry tab (press **R** again for Vehicles), then a number buys that card;
+on the Inf tab (including AT and MANPADS). Press **R** twice for Ground or
+three times for Air/Log. Then a number buys that card;
 clicking a card does the same. Units muster beside the nearest building of that kind
 and wait for orders unless you set a rally point with **G**. Click a FOB label or its
 chart square to make it the active muster base.
+
+**Ground:** the heavy tank is slow and durable. The Badger IFV can distribute
+its 120-point reserve while parked. The Swift AFV provides mobile radio support.
+All three use the motor pool's production queue.
 
 **Production** reserves supplies, staff and one unit slot at order time. Each
 producer works through up to four orders in sequence; separate buildings work

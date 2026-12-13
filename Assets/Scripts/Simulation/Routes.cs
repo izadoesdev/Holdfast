@@ -223,31 +223,26 @@ namespace Siltline
             return false;
         }
 
+        internal readonly List<RoadUser> Traffic=new();
+
         // A parked body is a temporary obstacle for one search, not a
         // terrain revision. Save only the bits we set and never cache them.
         readonly List<int> temporary=new(128);
         internal bool Around(Vector2 start,Vector2 goal,Vector2 center,Vector2 facing,Travel mode,List<Vector2> result,bool pedestrian=false)
         {
             if (!Free(start,mode) || !Free(goal,mode) || !Reachable(start,goal,mode)) return false;
-            float margin=mode==Travel.Wheel ? 2.6f : .22f;
             byte mask=(byte)mode;
             int first=Cell(start),last=Cell(goal);
             try
             {
-                for (int y=Mathf.Max(0,(int)center.y-7);y<=Mathf.Min(Height-1,(int)center.y+7);y++)
-                for (int x=Mathf.Max(0,(int)center.x-7);x<=Mathf.Min(Width-1,(int)center.x+7);x++)
+                if (!Reserve(center,facing,pedestrian)) return false;
+                // Route around the whole queue, not alternately through each
+                // of two parked neighbours. Ignore the requesting driver.
+                foreach (var user in Traffic)
                 {
-                    int cell=x+y*Width;
-                    if (cell==first || (blocked[cell]&mask)!=0) continue;
-                    var d=Center(cell)-center;
-                    // A truck can pivot on a bend. Reserve its half-diagonal
-                    // plus half a grid cell around a person who can't step away.
-                    if (pedestrian ? d.sqrMagnitude>5.2f*5.2f :
-                        Mathf.Abs(Vector2.Dot(d,facing))>3+margin ||
-                        Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(facing)))>1.5f+margin) continue;
-                    if (cell==last) return false;
-                    temporary.Add(cell);
-                    blocked[cell]|=mask;
+                    if (user.At==start || user.At==center || (user.At-start).sqrMagnitude>32*32 ||
+                        (user.Moving && user.Still<60)) continue;
+                    if (!Reserve(user.At,user.Facing,false)) return false;
                 }
                 return Plan(start,goal,mode,result);
             }
@@ -256,16 +251,40 @@ namespace Siltline
                 foreach (int cell in temporary) blocked[cell]&=(byte)~mask;
                 temporary.Clear();
             }
+
+            bool Reserve(Vector2 at,Vector2 axis,bool person)
+            {
+                float margin=mode==Travel.Wheel ? 4.65f : .55f;
+                var away=start-at;
+                for (int y=Mathf.Max(0,(int)at.y-10);y<=Mathf.Min(Height-1,(int)at.y+10);y++)
+                for (int x=Mathf.Max(0,(int)at.x-10);x<=Mathf.Min(Width-1,(int)at.x+10);x++)
+                {
+                    int cell=x+y*Width;
+                    if (cell==first || (blocked[cell]&mask)!=0) continue;
+                    var d=Center(cell)-at;
+                    // A truck can pivot on a bend. Reserve its half-diagonal
+                    // plus half a grid cell around a person who can't step away.
+                    if (person ? d.sqrMagnitude>5.2f*5.2f :
+                        Mathf.Abs(Vector2.Dot(d,axis))>3+margin ||
+                        Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(axis)))>1.5f+margin) continue;
+                    // When already inside the buffer leave a way to back out.
+                    if (Vector2.Dot(d,away)>=away.sqrMagnitude) continue;
+                    if (cell==last) return false;
+                    temporary.Add(cell);
+                    blocked[cell]|=mask;
+                }
+                return true;
+            }
         }
 
         // Prefer room on both sides of a vehicle. A narrow compulsory
         // crossing is still valid, but smoothing must not shave off a bend.
-        internal bool Cruise(Vector2 from,Vector2 to)
+        internal bool Cruise(Vector2 from,Vector2 to,Travel mode=Travel.Wheel)
         {
-            var offset=Vector2.Perpendicular((to-from).normalized)*.68f;
-            return OpenSegment(from,to,Travel.Wheel) &&
-                OpenSegment(from+offset,to+offset,Travel.Wheel) &&
-                OpenSegment(from-offset,to-offset,Travel.Wheel);
+            if (!OpenSegment(from,to,mode)) return false;
+            if (mode==Travel.Air) return true;
+            var offset=Vector2.Perpendicular((to-from).normalized)*(mode==Travel.Wheel?.68f:.32f);
+            return OpenSegment(from+offset,to+offset,mode) && OpenSegment(from-offset,to-offset,mode);
         }
 
         bool Tight(int cell)
@@ -278,7 +297,7 @@ namespace Siltline
         {
             path.Clear();
             if (!Nearest(to, mode, out var end) || !Nearest(from, mode, out var start)) return false;
-            if (mode==Travel.Wheel ? Cruise(start,end) : OpenSegment(start,end,mode))
+            if (Cruise(start,end,mode))
             {
                 if (start != from) path.Add(start);
                 path.Add(end);
@@ -356,7 +375,7 @@ namespace Siltline
             while (first < path.Count)
             {
                 int next = first;
-                while (next+1 < path.Count && (mode==Travel.Wheel ? Cruise(p,path[next+1]) : OpenSegment(p,path[next+1],mode))) ++next;
+                while (next+1 < path.Count && Cruise(p,path[next+1],mode)) ++next;
                 p = path[next];
                 path[written++] = p;
                 first = next+1;

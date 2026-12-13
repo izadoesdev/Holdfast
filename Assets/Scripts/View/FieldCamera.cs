@@ -190,10 +190,17 @@ namespace Siltline
         // again, so the view never sets off on its own.
         public void Halt()
         {
-            StopMotion();
-            Steered = false;
+            CancelNavigation();
             armed.Clear();
             suppressScroll = true;
+        }
+
+        // A minimap click or recenter is not a focus loss. A held direction
+        // must still take over on the next frame, without another key-down.
+        public void CancelNavigation()
+        {
+            StopMotion();
+            Steered=false;
         }
 
         void StopMotion()
@@ -248,7 +255,8 @@ namespace Siltline
                 if (!Grabbing)
                     optionDrag = !mouse.middleButton.wasPressedThisFrame && key != null && key.altKey.isPressed;
                 var button = optionDrag ? mouse.leftButton : mouse.middleButton;
-                input.Grab = button.isPressed && (Grabbing || (!overUI && button.wasPressedThisFrame));
+                input.Grab = button.isPressed && (!optionDrag || key!=null && key.altKey.isPressed) &&
+                    (Grabbing || (!overUI && button.wasPressedThisFrame));
             }
             Steer(dt,input);
         }
@@ -267,6 +275,8 @@ namespace Siltline
             Steered = input.Pan != Vector2.zero || input.Spin != 0 || input.Grab;
             if ((Steered || (zoom && !ZoomOnFocus)) && (gliding || turning))
                 StopMotion();
+            if (!zoom && !input.Grab && (input.Pan!=Vector2.zero || input.Spin!=0))
+                spanGoal=Span;
 
             // Releasing a drag mid-zoom keeps the last held point, not the
             // cursor's subsequent motion, as the remaining zoom's anchor.
@@ -296,7 +306,7 @@ namespace Siltline
             if (zoom || turning || input.Spin != 0 || Span != spanGoal)
                 spanGoal = Mathf.Clamp(spanGoal,Closest,Farthest(bearingGoal));
             bool resizing = Span != spanGoal;
-            Span = Mathf.Lerp(Span,spanGoal,1-Mathf.Exp(-16*dt));
+            Span = Mathf.Lerp(Span,spanGoal,1-Mathf.Exp(-(gliding?16:28)*dt));
             if (Mathf.Abs(spanGoal-Span) <= .002f) Span = spanGoal;
 
             if (gliding)

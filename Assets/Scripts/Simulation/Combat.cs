@@ -95,7 +95,8 @@ namespace Siltline
         public Vector2 Aperture => Inside ? Building.Window(Post) : Position;
         public float Range => Team.Role switch
         {
-            Role.Line => 40, Role.Scout => 55, Role.Guard => 50, Role.Warden => 60,
+            Role.Line => 40, Role.Scout => 55, Role.Guard => 50,
+            Role.Warden or Role.Tank or Role.IFV or Role.AFV => 60,
             Role.AntiArmor or Role.AirGuard => 40, Role.Medic or Role.Engineer => 32, _ => 0
         };
         public bool CanShoot => Mobile && Target!=null && patient==null && Duty!=Duty.Working &&
@@ -131,8 +132,8 @@ namespace Siltline
         {
             if (distance>Range*Range || Range==0) return float.MaxValue;
             if (p.Team.Stats.Travel==Travel.Air) return Team.Role==Role.AirGuard ? distance*.2f : float.MaxValue;
-            if (p.Team.Role==Role.Warden && Team.Role==Role.AntiArmor) return distance*.2f;
-            if (p.Team.Role==Role.Warden && Team.Role!=Role.Warden &&
+            if (Profile.Armored(p.Team.Role) && Team.Role==Role.AntiArmor) return distance*.2f;
+            if (Profile.Armored(p.Team.Role) && !Profile.Armored(Team.Role) &&
                 (Grenades==0 || distance<64 || distance>576)) return float.MaxValue;
             // Prefer an existing contact and spread the section's attention.
             // Engage the escort before the evacuees it is bringing home.
@@ -166,7 +167,7 @@ namespace Siltline
         {
             if (!Mobile) return;
             ++Injuries;
-            if (Team.Role==Role.Warden && Injuries<3) return;
+            if (Injuries<Profile.Durability(Team.Role)) return;
             Health=!Team.Stats.Human ? Condition.Dead : severe || Health==Condition.Injured ? Condition.Unable : Condition.Injured;
             Aid=lastAid=0;
             Release();
@@ -397,7 +398,7 @@ namespace Siltline
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
                 if (p.Grenades>0 && distance>=8 && distance<=24 && Ticks>=p.NextThrow && Ticks>=p.Team.NextAreaEvent &&
                     !p.Pinned && TryThrow(p,enemy)) continue;
-                if (enemy.Team.Role==Role.Warden && p.Team.Role!=Role.Warden && p.Team.Role!=Role.AntiArmor)
+                if (Profile.Armored(enemy.Team.Role) && !Profile.Armored(p.Team.Role) && p.Team.Role!=Role.AntiArmor)
                 { p.NextRound=Ticks+6; continue; }
                 if (p.Team.Stats.Human)
                 {
@@ -420,7 +421,7 @@ namespace Siltline
 
         void Shoot(Person p,Person enemy,float distance)
         {
-            bool heavy=p.Team.Role==Role.Warden;
+            bool heavy=Profile.Armored(p.Team.Role);
             bool guard=p.Team.Role==Role.Guard;
             bool scout=p.Team.Role==Role.Scout;
             if (p.Burst==0) p.Burst=heavy ? 3 : guard ? 7 : scout ? 1 : 2;
@@ -462,7 +463,7 @@ namespace Siltline
         {
             var at=enemy.Aperture;
             p.NextThrow=Ticks+80+KeyDelay(p);
-            if (!enemy.Sheltered && enemy.Team.Role!=Role.Warden)
+            if (!enemy.Sheltered && !Profile.Armored(enemy.Team.Role))
             {
                 bool cluster=false;
                 foreach (var q in enemy.Team.People)
@@ -526,7 +527,7 @@ namespace Siltline
                 p.Team.Spacing=Mathf.Min(1,p.Team.Spacing+.3f);
                 p.Suppress(at,1.35f*(1-d/64),Ticks);
                 if (d>=4.5f*4.5f) continue;
-                if (p.Team.Role==Role.Warden) { p.Wound(false); continue; }
+                if (Profile.Armored(p.Team.Role)) { p.Wound(false); continue; }
                 float chance=d<4 ? .96f : .68f;
                 if (p.Sheltered || p.Inside) chance*=.32f;
                 if (p.DiveUntil>Ticks) chance*=.25f;

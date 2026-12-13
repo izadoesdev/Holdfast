@@ -110,6 +110,10 @@ namespace Siltline
         bool rebuilding;
         int now, retryConstruction, failedBuilds;
         readonly int[] purchaseAfter=new int[Profile.Roster.Length];
+        readonly int[] roster=new int[Profile.Roster.Length];
+        readonly Role[] vehicleMix={Role.Warden,Role.IFV,Role.AFV,Role.Tank};
+        int escort=-1;
+        const int MemberLimit=24;
         readonly Dictionary<int,int> avoidBuildings=new();
         // Site indices are stable. Positive keys are reported bases, negative
         // keys our own sites (both one-based); zero is a public map visit.
@@ -134,6 +138,7 @@ namespace Siltline
                 failures.Add((objectiveKey,now+1800));
             }
             assault.Clear();
+            escort=-1;
             axis.Clear();
             sent.Clear();
             launched=attacking=-1;
@@ -266,52 +271,48 @@ namespace Siltline
         void Economy(CommandPost reports, int tick)
         {
             float minutes = tick*Skirmish.Step/60;
-            int line = 0, guard = 0, medic = 0, scout = 0, armour = 0, crews = 0;
-            int atTeams=0,airTeams=0,casualties=0,shortages=0,freight=0;
+            System.Array.Clear(roster,0,roster.Length);
+            int casualties=0,shortages=0;
             int sawAir=0,sawArmor=0;
             foreach (var c in reports.Contacts.Values)
             {
                 if (tick-c.At>600) continue;
                 if (Profile.Roster[(int)c.Shape].Travel==Travel.Air) ++sawAir;
-                if (c.Shape==Role.Warden) ++sawArmor;
+                if (IsVehicle(c.Shape)) ++sawArmor;
             }
             foreach (var g in reports.Units)
             {
-                if (!g.Stats.Human && g.Role==Role.Hauler && g.Ready) ++freight;
+                if (g.Party>=0 || g.Safe) continue;
                 if (g.Stats.Human && g.ReportedAt>=0 && tick-g.ReportedAt<240)
                 {
                     foreach (var p in g.People) if (p.Condition is Condition.Injured or Condition.Unable || (p.Condition==Condition.Dead && !p.Recovered)) ++casualties;
                     if (g.Ready && StockLow(g)) ++shortages;
                 }
-                if (g.Party >= 0 || g.Present == 0 || g.Safe) continue;
-                if (g.Role==Role.AntiArmor) ++atTeams;
-                if (g.Role==Role.AirGuard) ++airTeams;
-                if (g.Role == Role.Line && g.Present*2>=g.People.Length) ++line;
-                else if (g.Role == Role.Guard) ++guard;
-                else if (g.Role == Role.Medic) ++medic;
-                else if (g.Role == Role.Scout) ++scout;
-                else if (g.Role == Role.Warden) ++armour;
-                else if (g.Role == Role.Engineer) ++crews;
+                // A depleted group still occupies a slot and can receive replacements.
+                if (g.ReportedAt<0 || g.Dead<g.People.Length) ++roster[(int)g.Role];
             }
             foreach (var job in own.Queue)
+                if (!job.Fleet) ++roster[(int)job.Role];
+            int line=roster[(int)Role.Line], guard=roster[(int)Role.Guard], crews=roster[(int)Role.Engineer];
+            int medic=roster[(int)Role.Medic], airTeams=roster[(int)Role.AirGuard], atTeams=roster[(int)Role.AntiArmor];
+            bool full=own.Count+own.Reserved>=own.Slots;
+            // Save across deliveries. Unlock one of each model, including jobs
+            // already paid for, instead of filling every spare slot with Line.
+            Role? vehicle=null;
+            if (!full && line>=2 && crews>0 && own.ProductionSite(Works.MotorPool,out int depth)!=null && depth<4)
             {
-                if (job.Fleet) continue;
-                switch (job.Role)
+                int unlocked=guard==0?1:Mathf.Clamp(1+Mathf.FloorToInt((minutes-4)/3),1,vehicleMix.Length);
+                for (int i=0;i<unlocked;++i)
                 {
-                    case Role.Line: line++; break;
-                    case Role.Guard: guard++; break;
-                    case Role.Scout: scout++; break;
-                    case Role.Medic: medic++; break;
-                    case Role.Warden: armour++; break;
-                    case Role.Engineer: crews++; break;
-                    case Role.AntiArmor: atTeams++; break;
-                    case Role.AirGuard: airTeams++; break;
-                    case Role.Hauler: freight++; break;
+                    var role=vehicleMix[i];
+                    if (roster[(int)role]!=0 || tick<purchaseAfter[(int)role] || own.Personnel<Profile.Roster[(int)role].Personnel) continue;
+                    vehicle=role;
+                    break;
                 }
             }
-            // Rebuild what was lost first: a barracks, motor pool, clinic or
-            // forward base taken by the company, if none of its kind stands.
-            bool full=own.Count+own.Reserved>=own.Slots;
+            bool saveForUnit=vehicle.HasValue || (!full && line>=2 && guard==0 && Ready(Works.MotorPool) &&
+                own.ProductionSite(Works.Barracks,out int backlog)!=null && backlog<4 &&
+                own.Personnel>=Profile.Roster[(int)Role.Guard].Personnel && tick>=purchaseAfter[(int)Role.Guard]);
             if (tick>=retryConstruction && full && Ready(Works.MotorPool) && own.Works.Count==0 && own.Slots<16 && own.Supplies>=Blueprint.Of(Works.Barracks).Cost &&
                 own.Personnel>=Blueprint.Of(Works.Barracks).Staff && Ready(Works.Barracks) && minutes>4)
             {
@@ -326,7 +327,7 @@ namespace Siltline
             }
             else if (tick>=retryConstruction && own.Works.Count < 2 && Rebuild(minutes)) { }
             // One new job at a time, so the crews aren't spread thin.
-            else if (step < program.Length && own.Works.Count < 2)
+            else if (!saveForUnit && step < program.Length && own.Works.Count < 2)
             {
                 var next = program[step];
                 var plan = Blueprint.Of(next.Type);
@@ -351,10 +352,7 @@ namespace Siltline
                 staff-=plan.Staff;
             }
             bool motor=Ready(Works.MotorPool);
-            // A cheap substitute every delivery can starve the motor pool
-            // indefinitely. Bank a delivery for the first missing capability.
-            bool firstVehicle=motor && armour==0 && line>=2 && crews>0 && !full;
-            if (!firstVehicle && own.Works.Count<2 && line>=2 && crews>0 && Orders.Count==0 && step<program.Length && minutes>=program[step].Minutes)
+            if (!saveForUnit && own.Works.Count<2 && line>=2 && crews>0 && Orders.Count==0 && step<program.Length && minutes>=program[step].Minutes)
             {
                 var next=program[step];
                 var plan=Blueprint.Of(next.Type);
@@ -364,14 +362,13 @@ namespace Siltline
             }
             bool expanding=false;
             foreach (var job in own.Queue) expanding|=job.Fleet;
-            if (motor && !firstVehicle && !expanding && tick>=purchaseAfter[(int)Role.Hauler] && !own.Sites[0].Lost && own.Inbound.Fleet<4 &&
+            if (motor && !saveForUnit && !expanding && tick>=purchaseAfter[(int)Role.Hauler] && !own.Sites[0].Lost && own.Inbound.Fleet<4 &&
                 minutes>=5*own.Inbound.Fleet && staff>=6 && cash>=Skirmish.TruckPrice(own)+110)
             {
                 Orders.Add(Direction.Fleet());
                 return;
             }
             if (full) return;
-            int wanted = Mathf.Min(7,2+Mathf.FloorToInt(minutes/2.5f));
             Role? recruit = null;
             int best=0;
             void Offer(Role role,int score)
@@ -387,17 +384,22 @@ namespace Siltline
             if (casualties>=2 && medic<1) Offer(Role.Medic,135);
             if (airTeams<Mathf.Min(2,(sawAir+1)/2)) Offer(Role.AirGuard,126-18*airTeams);
             if (atTeams<Mathf.Min(2,(sawArmor+1)/2)) Offer(Role.AntiArmor,125-18*atTeams);
-            if (firstVehicle && !recruit.HasValue && cash<Profile.Roster[(int)Role.Warden].Cost && own.Works.Count<2 && !own.Sites[0].Lost) return;
-            if (line<wanted) Offer(Role.Line,line<2?112:70+2*(wanted-line));
-            if (scout==0 && minutes>3) Offer(Role.Scout,104);
-            if (armour<1) Offer(Role.Warden,firstVehicle?110:93);
-            if (shortages>0 && freight==0) Offer(Role.Hauler,100);
-            if (line>=2 && medic<(line+1)/3) Offer(Role.Medic,68+Mathf.Min(30,casualties*4));
-            if (guard<line/2) Offer(Role.Guard,60);
-            if (armour<Mathf.Min(2,line/2)) Offer(Role.Warden,54);
+            if (vehicle.HasValue)
+            {
+                Offer(vehicle.Value,119);
+                if (!recruit.HasValue && !own.Sites[0].Lost) return;
+            }
+            if (line<2) Offer(Role.Line,112);
+            if (roster[(int)Role.Scout]==0 && minutes>3) Offer(Role.Scout,104);
+            if (shortages>0 && roster[(int)Role.Hauler]==0) Offer(Role.Hauler,100);
+            if (line>=2 && guard<(minutes>=8?2:1)) Offer(Role.Guard,guard==0?103:78);
+            if (saveForUnit && !recruit.HasValue) return;
+            if (line>=2 && medic==0) Offer(Role.Medic,68+Mathf.Min(30,casualties*4));
             if (crews<2 && minutes>5) Offer(Role.Engineer,46);
             if (recruit.HasValue) Orders.Add(Direction.Recruit(recruit.Value));
         }
+
+        static bool IsVehicle(Role role) => role is Role.Warden or Role.IFV or Role.AFV or Role.Tank;
 
         static bool StockLow(Group group)
         {
@@ -536,6 +538,7 @@ namespace Siltline
             armour.Clear();
             assignedPatients.Clear();
             Group defender = null, holder = null;
+            int pendingDefenders=0, pendingMembers=0;
             foreach (var g in reports.Units)
             {
                 if (g.Party>=0 || !g.Ready || g.Safe || g.Busy || g.ReportedAt<0 || tick-g.ReportedAt>=CommandPost.Expiry)
@@ -543,7 +546,12 @@ namespace Siltline
                     assault.Remove(g.Id);
                     continue;
                 }
-                if (g.Pending) continue;
+                if (IsVehicle(g.Role)) { armour.Add(g); continue; }
+                if (g.Pending)
+                {
+                    if (g.Task=="Defend the base") { ++pendingDefenders; pendingMembers+=g.Present; }
+                    continue;
+                }
                 if (g.Role == Role.Mole || g.Role == Role.Engineer || g.Role == Role.Kite || g.Role == Role.Kestrel) continue;
                 if (g.Role==Role.Hauler)
                 {
@@ -596,7 +604,7 @@ namespace Siltline
                     }
                     continue;
                 }
-                if (g.Role == Role.Warden) { armour.Add(g); continue; }
+                if (!g.Stats.Human) continue;
                 if (g.Role == Role.Scout && !threat.HasValue) { scouts.Add(g); continue; }
                 if (defender == null && g.Role != Role.Scout && !assault.Contains(g.Id)) { defender = g; continue; }
                 if (holder == null && !assault.Contains(g.Id)) { holder = g; continue; }
@@ -618,16 +626,19 @@ namespace Siltline
             if (danger.HasValue)
             {
                 var at = pressed?.Position ?? danger.Value;
-                int quota=Mathf.Clamp((Recent(reports,at,tick)+3)/4,pressed==null?1:2,4);
-                if (defender != null)
+                int quota=Mathf.Clamp((Recent(reports,at,tick)+3)/4,pressed==null?1:2,2)-pendingDefenders;
+                int budget=MemberLimit-pendingMembers;
+                if (quota>0 && defender!=null && defender.Present<=budget)
                 {
-                    Task(defender,new Direction(defender.Id,at,"Defend the base"),tick,120);
+                    Task(defender,new Direction(defender.Id,at,"Defend the base"),tick,120,true);
+                    budget-=defender.Present;
                     defender=null;
                     --quota;
                 }
-                if (quota>0 && holder!=null)
+                if (quota>0 && holder!=null && holder.Present<=budget)
                 {
-                    Task(holder,new Direction(holder.Id,at,"Defend the base"),tick,120);
+                    Task(holder,new Direction(holder.Id,at,"Defend the base"),tick,120,true);
+                    budget-=holder.Present;
                     holder=null;
                     --quota;
                 }
@@ -635,17 +646,20 @@ namespace Siltline
                 {
                     Group nearest=null;
                     foreach (var g in available)
-                        if ((!assault.Contains(g.Id) || pressed!=null) && (nearest==null ||
+                        if (g.Present<=budget && (!assault.Contains(g.Id) || pressed!=null) && (nearest==null ||
                             (g.Position-at).sqrMagnitude<(nearest.Position-at).sqrMagnitude)) nearest=g;
                     if (nearest==null) break;
                     assault.Remove(nearest.Id);
                     available.Remove(nearest);
-                    Task(nearest,new Direction(nearest.Id,at,"Defend the base"),tick,120);
+                    budget-=nearest.Present;
+                    Task(nearest,new Direction(nearest.Id,at,"Defend the base"),tick,120,true);
                 }
                 if (pressed!=null && assault.Count==0)
                 {
                     if (launched>=0) Finish(false);
-                    foreach (var g in armour) Task(g,new Direction(g.Id,at,"Support the defence"),tick,200);
+                    if (armour.Count>0)
+                        Task(armour[0],new Direction(armour[0].Id,at,"Support the defence"),tick,200);
+                    HoldVehicles(tick,armour.Count>0?armour[0].Id:-1);
                     return;
                 }
             }
@@ -653,7 +667,7 @@ namespace Siltline
             if (launched>=0 && assault.Count==0) Finish(true);
             float minutes = tick*Skirmish.Step/60;
             bool canStart=assault.Count==0 && tick>=regroupUntil;
-            if (canStart && holder!=null && !danger.HasValue && (minutes>10 || lost))
+            if (canStart && holder!=null && !danger.HasValue && (minutes>7 || lost))
             {
                 if (minutes>12 && available.Count==0 && defender!=null && reports.KnownBases.Count>0)
                 {
@@ -664,6 +678,13 @@ namespace Siltline
                 {
                     available.Add(holder);
                     holder=null;
+                }
+                else if (available.Count>=2 && holder.Role==Role.Line && !available.Exists(g=>g.Role==Role.Line))
+                {
+                    // Keep one of the smaller groups on the post instead.
+                    var swap=available[0];
+                    available[0]=holder;
+                    holder=swap;
                 }
             }
             if (defender != null) Defend(defender,tick,reports);
@@ -683,7 +704,7 @@ namespace Siltline
                 axis.Clear();
                 sent.Clear();
                 strength = 0;
-                int n = 0;
+                int members=0;
                 // Prefer rested groups, then reported strength. Stable IDs break
                 // ties even when the report collection arrives in a different order.
                 available.Sort((a,b)=>
@@ -694,13 +715,21 @@ namespace Siltline
                     return score!=0?score:a.Id.CompareTo(b.Id);
                 });
                 lastCommitment.Clear();
+                // Prefer two different roles. Two full Line groups are the
+                // fallback for a homogeneous roster, never four platoons.
+                for (int pass=0;pass<2 && assault.Count<2;++pass)
                 foreach (var g in available)
                 {
-                    if (assault.Count==4) break;
+                    if (assault.Count==2) break;
+                    if (assault.Contains(g.Id) || members+g.Present>MemberLimit) continue;
+                    if (pass==0 && assault.Count>0 && g.Role==available[0].Role) continue;
+                    var stage = approaches[assault.Count%approaches.Count];
+                    if (approaches.Count==1 && assault.Count>0)
+                        stage+=Vector2.Perpendicular((stage-objective).normalized)*10;
                     assault.Add(g.Id);
+                    members+=g.Present;
                     lastCommitment.Add(g.Id);
                     strength += Strength(g);
-                    var stage = approaches[n++%approaches.Count];
                     axis[g.Id] = stage;
                     Task(g,new Direction(g.Id,stage,"Form up"),tick,0);
                 }
@@ -713,7 +742,7 @@ namespace Siltline
             }
             if (assault.Count == 0)
             {
-                foreach (var g in armour) Task(g,new Direction(g.Id,home+ahead*26,"Hold the yard"),tick,600);
+                HoldVehicles(tick,-1);
                 return;
             }
             int left = 0, near = 0;
@@ -741,7 +770,13 @@ namespace Siltline
                 return;
             }
             bool go = attacking >= 0 || near*3 >= assault.Count*2 || (near>0 && tick-launched > 1200);
-            if (!go) { Escort(reports,tick); return; }
+            if (!go)
+            {
+                foreach (var g in available)
+                    if (assault.Contains(g.Id)) Task(g,new Direction(g.Id,axis[g.Id],"Form up"),tick,600);
+                Escort(reports,tick);
+                return;
+            }
             if (attacking < 0 || tick-attacking > 600)
             {
                 if (attacking<0)
@@ -752,7 +787,7 @@ namespace Siltline
                 attacking = tick;
                 foreach (var g in reports.Units)
                 {
-                    if (!assault.Contains(g.Id) || g.Pending) continue;
+                    if (!assault.Contains(g.Id)) continue;
                     // Each comes in from its own approach, so the company is hit
                     // from more than one side at once.
                     var from = axis.TryGetValue(g.Id,out var stage) ? stage : home;
@@ -764,28 +799,44 @@ namespace Siltline
                         point = axis[g.Id];
                     }
                     sent[g.Id] = point;
-                    Task(g,new Direction(g.Id,point,"Attack"),tick,0);
                 }
             }
+            foreach (var g in available)
+                if (assault.Contains(g.Id) && sent.TryGetValue(g.Id,out var goal))
+                    Task(g,new Direction(g.Id,goal,"Attack"),tick,g.Task=="Attack"?600:200);
             Escort(reports,tick);
         }
 
-        // Armour moves with the infantry: each carrier a little behind the
-        // nearest attacking section, never on its own ahead of them.
+        void HoldVehicles(int tick,int except)
+        {
+            for (int i=0;i<armour.Count;++i)
+            {
+                var g=armour[i];
+                if (g.Id!=except) Task(g,new Direction(g.Id,home+ahead*26+side*(i*10-15),"Hold the yard"),tick,600);
+            }
+        }
+
+        // Keep one stable vehicle assignment even while its order is pending.
         void Escort(CommandPost reports, int tick)
         {
+            if (armour.Count==0) return;
+            if (!armour.Exists(g=>g.Id==escort)) escort=armour[(Attacks-1)%armour.Count].Id;
+            HoldVehicles(tick,escort);
             foreach (var c in armour)
             {
+                if (c.Id!=escort) continue;
                 Group lead = null;
                 foreach (var g in reports.Units)
                     if (assault.Contains(g.Id) && g.Ready && (lead == null || (g.Position-c.Position).sqrMagnitude < (lead.Position-c.Position).sqrMagnitude)) lead = g;
                 if (lead == null) continue;
                 var goal = sent.TryGetValue(lead.Id,out var point) ? point : axis.TryGetValue(lead.Id,out var stage) ? stage : lead.Position;
                 var back = (lead.Position-goal).sqrMagnitude > 1 ? (lead.Position-goal).normalized : (home-goal).normalized;
-                // Stay with the section: a few metres behind where it last
-                // reported, never out in front of it.
-                var at = lead.Position+back*7;
-                Task(c,new Direction(c.Id,at,"Support "+lead.Call),tick,100);
+                // A destination can be an entire report cycle behind the
+                // walkers. Refresh a stale rendezvous, not a nearby one.
+                bool trailing=(lead.Position-c.Position).sqrMagnitude>18*18;
+                var at = lead.Position+back*(trailing?2:7);
+                bool refresh=trailing && c.EnRoute && (c.Destination-at).sqrMagnitude>12*12;
+                Task(c,new Direction(c.Id,at,"Support "+lead.Call),tick,refresh?100:200,refresh);
             }
         }
 
@@ -833,9 +884,10 @@ namespace Siltline
             return avoidBuildings.TryGetValue(b.Id,out int until) && tick<until;
         }
 
-        void Task(Group g, Direction d, int tick, int patience)
+        void Task(Group g, Direction d, int tick, int patience, bool urgent=false)
         {
-            if (g.Pending || lastTask.TryGetValue(g.Id,out int last) && tick-last < Mathf.Max(100,patience)) return;
+            int cooldown=Mathf.Max(urgent?100:200,patience);
+            if (g.Pending || lastTask.TryGetValue(g.Id,out int last) && tick-last<cooldown) return;
             if (d.Building>=0)
             {
                 if (g.Garrison==d.Building || g.EnRoute && g.Target==d.Building) return;

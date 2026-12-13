@@ -60,7 +60,9 @@ namespace Siltline
                 game.Groups[0].Issued+game.Groups[1].Issued+game.Groups[2].Issued!=0)
                 throw new Exception("Incorrect starting force or an unsolicited order");
             Save(lens,target,"LowWater");
-            if (Flag("-check-engineers"))
+            if (Flag("-check-session"))
+                yield return PlaySession(field,hud,lens,target);
+            else if (Flag("-check-engineers"))
             {
                 var crew=game.Groups[0];
                 Structure house=null;
@@ -994,6 +996,91 @@ namespace Siltline
         // Measures how steadily unit labels and counters follow their units
         // with the camera still and while the wheel zooms out, records the
         // zoom-out, saves the three zooms and picks units by their counters.
+        static IEnumerator PlaySession(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        {
+            var keyboard=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            keyboard.MakeCurrent();
+            mouse.MakeCurrent();
+            var point=new Vector2(520,400);
+            Point(mouse,point);
+            void Keys(params UnityEngine.InputSystem.Key[] keys) =>
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState(keys));
+            IEnumerator Tap(UnityEngine.InputSystem.Key key)
+            {
+                Keys(key);
+                yield return null;
+                Keys();
+                yield return null;
+            }
+            var game=field.Game;
+            var rig=field.Rig;
+            for(int i=0;i<10;i++) yield return null;
+            Keys(UnityEngine.InputSystem.Key.D);
+            for(int i=0;i<12;i++) yield return null;
+            var start=rig.Focus;
+            Keys(UnityEngine.InputSystem.Key.D,UnityEngine.InputSystem.Key.Home);
+            yield return null;
+            Keys(UnityEngine.InputSystem.Key.D);
+            for(int i=0;i<22;i++) yield return null;
+            Require(Vector2.Dot(rig.Focus-start,rig.Right)>4?null:"Recenter disabled a held pan key");
+            Keys();
+            yield return null;
+            for(int i=0;i<7;i++) { Point(mouse,point,-1); yield return null; }
+            Keys(UnityEngine.InputSystem.Key.W);
+            for(int i=0;i<12;i++) yield return null;
+            Keys();
+            yield return null;
+            var before=rig.Focus;
+            var span=rig.Span;
+            for(int i=0;i<90;i++) yield return null;
+            Require((before-rig.Focus).magnitude<.01f && Mathf.Abs(span-rig.Span)<.01f ? null : "Zoom tail moved the camera after pan stopped");
+            Debug.Log($"SESSION: held pan survived Home, post-release drift {(before-rig.Focus).magnitude:F4} m");
+            yield return Tap(UnityEngine.InputSystem.Key.Home);
+            for (int i=0;i<60;i++) yield return null;
+            while(game.Inbound.Deliveries<2) game.Tick();
+            yield return Tap(UnityEngine.InputSystem.Key.Z);
+            yield return Tap(UnityEngine.InputSystem.Key.Digit3);
+            Require(field.Mode==Tool.Build && field.Construction==Works.MotorPool?null:"Z 3 failed");
+            var site=game.FindSite(game.Company,Works.MotorPool,game.Depot,field.BuildYaw,16);
+            Require(site.HasValue?null:"No place for motor pool");
+            rig.Center(site.Value);
+            yield return null;
+            var at=(Vector2)lens.WorldToScreenPoint(site.Value.World(game.Map.Natural(site.Value)));
+            yield return Click(mouse,at);
+            Require(game.WorksInProgress.Count>0?null:"Click missed the motor pool: "+field.Message);
+            for (int i=0;i<2400 && game.Producer(Works.MotorPool)==null;i++) game.Tick();
+            Require(game.Producer(Works.MotorPool)!=null?null:"Motor pool did not finish");
+            for (int i=0;i<9000 && game.Inbound.Deliveries<9 && game.Winner==0;i++) game.Tick();
+            Require(game.Inbound.Deliveries>=9?null:"Delivery schedule blocked before recruitment");
+            yield return Tap(UnityEngine.InputSystem.Key.R);
+            Require(hud.Tab==2?null:"Infantry tab");
+            Save(lens,target,"SessionInfantry");
+            yield return Tap(UnityEngine.InputSystem.Key.R);
+            Require(hud.Tab==3?null:"Ground tab");
+            foreach (var key in new[]{UnityEngine.InputSystem.Key.Digit1,UnityEngine.InputSystem.Key.Digit2,UnityEngine.InputSystem.Key.Digit3})
+                yield return Tap(key);
+            Require(game.Company.Queue.Count==3?null:"Ground queue: "+field.Message);
+            Save(lens,target,"SessionOrders");
+            yield return Tap(UnityEngine.InputSystem.Key.R);
+            Require(hud.Tab==4?null:"Air and logistics tab");
+            yield return Tap(UnityEngine.InputSystem.Key.R);
+            for (int i=0;i<2800 && game.Company.Queue.Count>0;i++) game.Tick();
+            for (int i=0;i<25;i++) yield return null;
+            Require(game.Groups.Count>=6 && game.Groups[3].Role==Role.Tank && game.Groups[4].Role==Role.IFV && game.Groups[5].Role==Role.AFV?null:"Production did not muster all vehicles");
+            for (int id=3;id<=5;id++)
+            {
+                yield return Tap(UnityEngine.InputSystem.Key.Digit1+id);
+                yield return Tap(UnityEngine.InputSystem.Key.F);
+                for (int i=0;i<50;i++) yield return null;
+                Point(mouse,new Vector2(560,450),5);
+                yield return null;
+                for (int i=0;i<40;i++) yield return null;
+                Save(lens,target,"Session"+game.Groups[id].Role);
+            }
+            Debug.Log("SESSION: constructed motor pool, paid for and selected all three ground vehicles");
+        }
+
         static IEnumerator Zoom(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;

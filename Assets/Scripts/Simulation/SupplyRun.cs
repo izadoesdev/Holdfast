@@ -136,9 +136,21 @@ namespace Siltline
                 float target=Mathf.Min(6.77f*Throttle*turnLimit,Mathf.Sqrt(11*remaining));
                 speed=Mathf.MoveTowards(speed,target,(speed<target?4:9)*Skirmish.Step);
                 if (Mathf.Abs(bend)>=40 || Throttle<=0) speed=0;
-                Position=Vector2.MoveTowards(Position,to,Skirmish.Step*speed);
+                var next=Vector2.MoveTowards(Position,to,Skirmish.Step*speed);
+                if ((next-to).sqrMagnitude<=.001f) next=to;
+                // The centre must reach the bend before starting the next
+                // segment. Even a small early turn can cut a blocked corner.
+                if (map.Routes.Free(Position,Travel.Wheel) && !map.Routes.OpenSegment(Position,next,Travel.Wheel))
+                {
+                    speed=0;
+                    revision=-1;
+                    return 0;
+                }
+                Position=next;
             }
-            if ((Position-to).sqrMagnitude > .001f || ++cursor < route.Count) return 0;
+            else if (map.Routes.OpenSegment(Position,to,Travel.Wheel)) Position=to;
+            else { revision=-1; return 0; }
+            if (Position!=to || ++cursor < route.Count) return 0;
             State = outbound ? Freight.Unloading : Freight.Loading;
             wait = outbound ? 4 : 17;
             outbound = true;

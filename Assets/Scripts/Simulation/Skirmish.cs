@@ -82,7 +82,7 @@ namespace Siltline
                 float reach = i == 0 ? 40 : site.Run != null && site.Run.Linked ? 52 : 0;
                 if (reach > 0 && DistanceSquared(site.Position,s.Position) < reach*reach) return true;
             }
-            return false;
+            return MobileRelay(s);
         }
 
         // Enemies within an observer's sight radius, ranked before any line of
