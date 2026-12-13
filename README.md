@@ -54,8 +54,10 @@ refunds what wasn't spent. Idle crews and excavators take planned work by themse
 a unit you give another order waits to be asked.
 
 **Lines are dragged.** Sandbags, wire, tank traps and trenches follow the path you
-drag, around corners. A trench zigzags in 4.5 m bays by itself and joins any trench
-it starts or ends beside.
+drag, around corners. A trench zigzags by itself in uneven bays of 3.4 to 5.8 m,
+each line with its own rhythm, and joins any trench it starts or ends beside. Dug
+trenches are revetted bay by bay with planks, corrugated sheet or woven stakes,
+floored with duckboards, and sandbagged along the side facing the enemy.
 
 | Building | Cost | What it does |
 |---|---|---|
