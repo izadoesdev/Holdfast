@@ -424,6 +424,17 @@ namespace Siltline
             yield return Leg("district",150,() => rig.Overview());
             yield return Leg("river",150,() => rig.Frame(river));
             yield return Leg("home",120,() => rig.Frame(home));
+            // The rest of the district, close up: one look at each kind of
+            // scenery, crop and building (glasshouses, mills, launches, the new
+            // villages), near enough for shadows, so each is drawn once.
+            var kinds=new System.Collections.Generic.HashSet<string>();
+            foreach (var prop in game.Map.Layout.props)
+            {
+                var at=prop.Point;
+                if (!Battlefield.Inside(at) || !kinds.Add(prop.model+" "+prop.variety)) continue;
+                yield return Leg("see "+(prop.model+" "+prop.variety).Trim(),40,() => { rig.Center(at); rig.Inspect(at,false); });
+            }
+            yield return Leg("home again",90,() => rig.Frame(home));
 
             // Mid-game: a forward base, barracks, motor pool and helipad, seven
             // units across the district, then every kind of unit of both sides.
