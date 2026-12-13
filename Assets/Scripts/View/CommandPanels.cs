@@ -341,7 +341,7 @@ namespace Siltline
             if (g.Party<0) ToolIcon(new Rect(cx,r.y+8,36,30),19,Action.Halt,"Hold   X");
             ToolIcon(new Rect(cx,r.y+42,36,30),18,Action.Frame,"Focus   F");
             if (g.Role==Role.Kestrel) ToolIcon(new Rect(cx,r.y+76,36,30),25,Action.Drop,"Airlift   V");
-            else ToolIcon(new Rect(cx,r.y+76,36,30),1,Action.Person,"Inspect a person   I");
+            else ToolIcon(new Rect(cx,r.y+76,36,30),1,Action.Inspect,"Follow a person   I");
             var area = new Rect(left,r.y+58,cx-left-10,r.yMax-r.y-64);
             if (g.Stats.Human) Squad(area,g);
             else

@@ -79,6 +79,10 @@ namespace Siltline
         }
 
         public void Inspect(Vector2 at, bool person) => Glide(at,person ? 6.7f : 18);
+        // Glide to a point at the present zoom.
+        public void Look(Vector2 at) => Glide(at,spanGoal);
+        // Zoom about the focus instead of the cursor (while following someone).
+        public bool ZoomOnFocus;
         public void Frame(Vector2 at) => Glide(at,Opening);
 
         public void Overview()
@@ -217,7 +221,7 @@ namespace Siltline
             if (input.Wheel != 0 || input.KeyZoom != 0)
             {
                 spanGoal *= Mathf.Exp(-.18f*input.Wheel-1.66f*input.KeyZoom*dt);
-                zoomAt = input.Wheel != 0 ? input.Pointer : new Vector2(Lens.pixelWidth,Lens.pixelHeight)*.5f;
+                zoomAt = ZoomOnFocus ? null : input.Wheel != 0 ? input.Pointer : new Vector2(Lens.pixelWidth,Lens.pixelHeight)*.5f;
             }
             spanGoal = Mathf.Clamp(spanGoal,Closest,Farthest(Bearing));
             if (Mathf.Abs(spanGoal-Span) > .002f)

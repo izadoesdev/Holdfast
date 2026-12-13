@@ -11,7 +11,7 @@ namespace Siltline
     {
         Ground, Block, Map, Group, Casualty, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
         Trench, ForwardBase, Clinic, Rally, Drop, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
-        Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit
+        Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -27,6 +27,9 @@ namespace Siltline
         public bool Fast { get; private set; }
         public bool Minimal { get; private set; }
         public int SelectedPerson { get; private set; } = -1;
+        // The camera rides along with the selected person (I); any steering ends it.
+        public bool Following => following && SelectedPerson >= 0 && First != null;
+        public string FollowLabel { get; private set; }
         public bool Muted => tones.mute;
         public bool Modal => Menu != Panel.Field || Game.Winner != 0;
         public string Message { get; private set; }
@@ -88,6 +91,8 @@ namespace Siltline
             // timer against a 120 Hz panel showed frames for uneven lengths of time.
             Application.targetFrameRate = -1;
             QualitySettings.vSyncCount = 1;
+            // Plain lines in Player.log: the slow-frame notes below are read by people.
+            Application.SetStackTraceLogType(LogType.Log,StackTraceLogType.None);
             var sun = FindAnyObjectByType<Light>();
             if (!sun) sun = new GameObject("Afternoon").AddComponent<Light>();
             Landscape.Daylight(sun);
@@ -164,8 +169,34 @@ namespace Siltline
             if (!focused) Dragging = draggingMap = false;
         }
 
+        // A frame that took far longer than the display's refresh leaves one line in
+        // Player.log saying where its time went, at most once a second, so a stall
+        // in play can be traced afterwards.
+        int collections, lastNote;
+        readonly FrameTiming[] timing = new FrameTiming[1];
+
+        void NoteSlowFrame()
+        {
+            int gc = System.GC.CollectionCount(0);
+            float wall = Time.unscaledDeltaTime*1000;
+            if (wall > 60 && Time.frameCount > 180 && Time.frameCount-lastNote > 60 && Game != null)
+            {
+                lastNote = Time.frameCount;
+                FrameTimingManager.CaptureFrameTimings();
+                double gpu = FrameTimingManager.GetLatestTimings(1,timing) > 0 ? timing[0].gpuFrameTime : -1;
+                int people = 0;
+                foreach (var g in Game.Groups) people += g.People.Length;
+                Debug.Log($"Slow frame {Time.frameCount}: {wall:F0} ms at {Game.Seconds:F0} s; last frame sim {SimulationMs:F1} ms " +
+                    $"({StepsThisFrame} ticks), field {FieldMs:F1}, marks {MarksMs:F1}, hud {hud.BuildMs:F1}, gpu {gpu:F1}, collections {gc-collections}; " +
+                    $"span {Rig.Span:F0} m{(Following ? ", following" : "")}{(Fast ? ", 4x" : "")}, {Game.Groups.Count} units, {people} people, " +
+                    $"focused {Application.isFocused}");
+            }
+            collections = gc;
+        }
+
         void Update()
         {
+            NoteSlowFrame();
             int pixels=Screen.width*Screen.height;
             if (!Application.isEditor && pixels>0 && screenPixels!=pixels)
             {
@@ -185,6 +216,8 @@ namespace Siltline
             Rig.Inset = hud.Inset;
             // While placing a building, Q and E turn it instead of the camera.
             Rig.SpinLocked = Mode == Tool.Build && !Plan.Line;
+            // While riding along with someone, the wheel zooms on them, not on the cursor.
+            Rig.ZoomOnFocus = Following;
             if (!Modal) Rig.Update(dt, OverHud && !fieldLabel);
             if (Rig.Steered) following = false;
             WorldMouse = Rig.Intersect(Pointer);
@@ -322,8 +355,7 @@ namespace Siltline
             if (k.zKey.wasPressedThisFrame) Act(Action.Build);
             if (k.lKey.wasPressedThisFrame) Act(Action.Traffic);
             if (k.f2Key.wasPressedThisFrame) Minimal = !Minimal;
-            if (k.iKey.wasPressedThisFrame && First != null)
-                Act(Action.Person,(SelectedPerson+1)%First.People.Length);
+            if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,(SelectedPerson+1)%First.People.Length);
         }
 
         void MouseOrders(Mouse mouse, (Action action, int value) hit, bool fieldLabel)
@@ -519,12 +551,26 @@ namespace Siltline
                     Click(Game.Groups[id], Keyboard.current != null && Keyboard.current.shiftKey.isPressed);
                     break;
                 case Action.Person:
+                    // A name on the card: that person's own picture of the field, and
+                    // one look at where they are. The camera stays yours.
+                    if (First != null && id >= 0 && id < First.People.Length)
+                    {
+                        hud.ExpandedMap=false;
+                        SelectedPerson = id;
+                        following = false;
+                        Rig.Look(First.People[id].Position);
+                    }
+                    break;
+                case Action.Inspect:
+                    // I: close in on one person and ride along until the view is steered.
                     if (First != null && id >= 0 && id < First.People.Length)
                     {
                         hud.ExpandedMap=false;
                         SelectedPerson = id;
                         following = true;
-                        Rig.Inspect(First.People[id].Position,First.Stats.Human);
+                        var person = First.People[id];
+                        FollowLabel = $"Following {person.Grade} {person.Name}   /   Esc or W A S D to stop";
+                        Rig.Inspect(person.Position,First.Stats.Human);
                     }
                     break;
                 case Action.Base:
@@ -609,6 +655,7 @@ namespace Siltline
                     foreach (var g in Selection) center += g.Position;
                     hud.ExpandedMap=false;
                     SelectedPerson = -1;
+                    following = false;
                     Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Map.Layout.home);
                     break;
                 case Action.Restart: Menu = Panel.Confirm; break;

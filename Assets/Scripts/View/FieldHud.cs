@@ -348,6 +348,7 @@ namespace Siltline
             else if (play.Mode != Tool.Select) Placement();
             else if (play.Message != null) Toast(play.Message);
             else if (play.Paused) Toast("Paused   /   Space to resume");
+            else if (play.Following) Toast(play.FollowLabel);
         }
     }
 }

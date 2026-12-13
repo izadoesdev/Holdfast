@@ -116,9 +116,11 @@ The command map is a record of received messages. A sighting stays at the locati
 its report. Old observations turn into question marks and eventually disappear.
 Your own sections also take time to check in. An order is not an acknowledgement.
 The field animates friendly people continuously between simulation ticks. The
-map and roster still show the last message received. Click a name to follow a person and compare their most
-recent direct observation with what they heard from colleagues. Press **F** to
-return to the command view. The other command post's recent messages become
+map and roster still show the last message received. Click a name on the unit card to
+see the field as that person knows it (their most recent direct observation and what
+they heard from colleagues); the camera looks once and stays yours. Press **I** to ride
+along with them: the wheel then zooms on that person, and Esc, panning or the minimap
+end it. Press **F** to return to the command view. The other command post's recent messages become
 available only after the battle.
 
 | Control | Action |
@@ -129,7 +131,7 @@ available only after the battle.
 | WASD / arrows / middle drag / Option-drag | Pan; the ground stays under the cursor |
 | Wheel or + / − / Q / E | Zoom towards the cursor, one step per notch; rotate (Q / E turn a building while placing it) |
 | Right-click a building | Hold it; with engineers, fortify it |
-| I / F / F2 | Follow a person until you pan, reframe, hide or restore overlays |
+| I / F / F2 | Ride along with a person until you pan or press Esc; command view; hide overlays |
 | M / L | Expand the field chart or review the radio log |
 | Backtick / Home | District overview / main FOB |
 | O | Frame the enemy's FOB Thorn |

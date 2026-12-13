@@ -68,6 +68,8 @@ namespace Siltline
                 yield return Firefight(field,lens,target);
             else if (Flag("-check-enemy"))
                 yield return Enemy(field,lens,target);
+            else if (Flag("-check-soak"))
+                yield return Soak(field,lens,target);
             else if (Flag("-check-closeup"))
                 yield return CloseUp(field,lens,target);
             else if (Flag("-check-motion"))
@@ -526,6 +528,110 @@ namespace Siltline
             }
         }
 
+        // A long session the way a player has one: a well-stocked company builds
+        // up, digs in and pushes east while the resident force builds and
+        // attacks; the camera roams between ground, field and district views at
+        // 4x. Every slow frame is logged with where its time went, and the game
+        // minute by minute, so a stall or a slow creep shows up with its cause.
+        static IEnumerator Soak(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var hud=FindAnyObjectByType<FieldHud>();
+            var home=game.Company.Yard;
+            var thorn=game.Rival.Sites[0].Position;
+            var middle=Vector2.Lerp(home,thorn,.45f);
+            game.Company.Supplies+=4000;
+            game.Company.Personnel+=500;
+            game.Prebuild(Works.Barracks);
+            game.Prebuild(Works.MotorPool);
+            field.Act(Action.Speed);
+            var roles=new[]{ Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Line,Role.Warden,Role.Line,Role.Scout,Role.Line,Role.Guard,Role.Line,Role.Medic };
+            int next=0, dug=0, gc=GC.CollectionCount(0);
+            float acted=-99, moved=-99, camera=-99;
+            int shot=0;
+            var frames=new System.Collections.Generic.List<double>(20000);
+            var minutes=new System.Collections.Generic.List<double>[60];
+            var slow=new System.Collections.Generic.List<(double ms,string what)>();
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            double last=clock.Elapsed.TotalMilliseconds;
+            for (int frame=0;frame<14000 && game.Winner==0 && game.Seconds<16*60;frame++)
+            {
+                float t=game.Seconds;
+                if (t-acted>5)
+                {
+                    acted=t;
+                    if (next<roles.Length && game.Deploy(roles[next],out var unit)==null)
+                    {
+                        ++next;
+                        game.Move(unit,home+new Vector2(18+next*2,(next%5-2)*7));
+                    }
+                    // The diggers lay a trench line a little further out each time.
+                    if (dug<6 && t>40)
+                    {
+                        var at=home+new Vector2(26+dug*9,-24+(dug%2)*48);
+                        var line=new System.Collections.Generic.List<Vector2>{ at,at+new Vector2(4,14),at+new Vector2(-2,30) };
+                        if (game.CheckPath(Works.Trench,line)==null &&
+                            game.Commission(Works.Trench,at,line,0,new[]{ game.Groups[1+dug%2] },true)==null) ++dug;
+                        else ++dug;
+                    }
+                }
+                if (t-moved>40)
+                {
+                    moved=t;
+                    // Push to the middle, then on to FOB Thorn after six minutes.
+                    var goal=t<360 ? middle : thorn;
+                    for (int i=3;i<game.Groups.Count;i++)
+                        if (game.Groups[i].Ready && !game.Groups[i].Safe)
+                            game.Move(game.Groups[i],goal+new Vector2((i%4-1.5f)*9,(i/4-1)*9));
+                }
+                if (frame-camera>150)
+                {
+                    camera=frame;
+                    // Ground, field and district views over home, the front and the enemy.
+                    switch ((frame/150)%6)
+                    {
+                        case 0: field.Rig.Frame(home); break;
+                        case 1: if (game.Groups.Count>3) field.Rig.Inspect(game.FriendlyMotion(game.Groups[game.Groups.Count-1],0,1).Position,true); break;
+                        case 2: field.Rig.Overview(); break;
+                        case 3: field.Rig.Frame(middle); break;
+                        case 4: field.Rig.Frame(thorn); break;
+                        default: if (game.Groups.Count>4) field.Rig.Inspect(game.FriendlyMotion(game.Groups[4],0,1).Position,false); break;
+                    }
+                }
+                yield return null;
+                double now=clock.Elapsed.TotalMilliseconds;
+                double ms=now-last;
+                last=now;
+                int collections=GC.CollectionCount(0);
+                frames.Add(ms);
+                int minute=Mathf.Clamp((int)(game.Seconds/60),0,59);
+                (minutes[minute]??=new System.Collections.Generic.List<double>()).Add(ms);
+                if (ms>20)
+                {
+                    int people=0;
+                    foreach (var g in game.Groups) people+=g.People.Length;
+                    slow.Add((ms,$"frame {frame} at {game.Seconds:F0}s: {ms:F1} ms = sim {field.SimulationMs:F1} ({field.StepsThisFrame} ticks) "+
+                        $"field {field.FieldMs:F1} marks {field.MarksMs:F1} hud {hud.BuildMs:F1}, gc {collections-gc}; span {field.Rig.Span:F0} m, "+
+                        $"{game.Groups.Count} groups {people} people, {game.Map.Cuts.Count} cuts, {game.Shots.Count} shots, {game.WorksInProgress.Count} jobs"));
+                }
+                gc=collections;
+                if (shot<3 && frame>0 && frame%4000==0) { Save(lens,target,"Soak"+(++shot)); last=clock.Elapsed.TotalMilliseconds; }
+            }
+            frames.Sort();
+            int n=frames.Count;
+            Debug.Log($"SOAK {n} frames to {game.Seconds/60:F1} game minutes, winner {game.Winner}: frame p50 {frames[n/2]:F2} p95 {frames[n*95/100]:F2} p99 {frames[n*99/100]:F2} max {frames[n-1]:F1} ms, "+
+                $"{slow.Count} over 20 ms");
+            for (int m=0;m<minutes.Length;m++)
+            {
+                if (minutes[m]==null) continue;
+                minutes[m].Sort();
+                int k=minutes[m].Count;
+                Debug.Log($"SOAK minute {m}: p50 {minutes[m][k/2]:F2} p95 {minutes[m][k*95/100]:F2} max {minutes[m][k-1]:F1} ms over {k} frames");
+            }
+            slow.Sort((a,b) => b.ms.CompareTo(a.ms));
+            for (int i=0;i<Mathf.Min(25,slow.Count);i++) Debug.Log("SOAK slow "+slow[i].what);
+        }
+
         // The resident force raises its own base and walks out from it. A scout
         // watches FOB Thorn grow; then the first attack comes at FOB Alder.
         static IEnumerator Enemy(FieldGame field,Camera lens,RenderTexture target)
@@ -783,6 +889,7 @@ namespace Siltline
             Require(field.Selection.Count==orderable ? null : $"a box around the counters picked {field.Selection.Count} of {orderable}");
             Debug.Log($"ZOOM box around the counters picked all {orderable} units");
 
+
             // The enemy comes into view; reports age once it is out of sight.
             for (int i=0;i<20*120 && game.Headquarters.Contacts.Count<2;i++) game.Tick();
             Debug.Log($"ZOOM {game.Headquarters.Contacts.Count} enemy reports at {game.Seconds:F0} s");
@@ -801,6 +908,31 @@ namespace Siltline
             for (int i=0;i<90;i++) yield return null;
             Save(lens,target,"ZoomDistrict");
             Destroy(pixels);
+
+            // A name on the card looks once and leaves the camera free; I rides
+            // along, the wheel then zooms on that person, and panning ends it.
+            field.Selection.Clear();
+            field.Selection.Add(game.Groups[3]);
+            field.Act(Action.Person,2);
+            for (int i=0;i<40;i++) yield return null;
+            Require(!field.Following && field.SelectedPerson==2 ? null : "a name on the card started following");
+            field.Act(Action.Inspect,2);
+            for (int i=0;i<60;i++) yield return null;
+            Require(field.Following && field.Rig.Span<8 ? null : $"I did not ride along (span {field.Rig.Span:F1})");
+            var rider=game.FriendlyMotion(game.Groups[3],2,1).Position;
+            field.Rig.Steer(1/60f,new CameraInput{ Wheel=-3, Pointer=new Vector2(40,40) });
+            for (int i=0;i<40;i++) yield return null;
+            float off=(field.Rig.Focus-game.FriendlyMotion(game.Groups[3],2,1).Position).magnitude;
+            Require(field.Following && off<3 ? null : $"zooming while following lost the person ({off:F1} m off)");
+            Require(field.Rig.Span>8 ? null : "the wheel did not zoom while following");
+            var keyboard=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            UnityEngine.InputSystem.LowLevel.InputState.Change(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.D));
+            for (int i=0;i<6;i++) yield return null;
+            UnityEngine.InputSystem.LowLevel.InputState.Change(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            for (int i=0;i<6;i++) yield return null;
+            Require(!field.Following ? null : "panning did not end following");
+            Debug.Log($"ZOOM following: a name looks once, I rides along, the wheel zooms on the person ({off:F1} m off), panning ends it; started at {rider}");
+            field.Act(Action.Frame);
         }
 
         static void Point(UnityEngine.InputSystem.Mouse mouse,Vector2 at,float wheel = 0,bool left = false)
