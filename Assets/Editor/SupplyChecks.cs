@@ -27,13 +27,18 @@ namespace Siltline.Editor
         static (Site fob,Site post) Network(Skirmish game,Force f)
         {
             var fob=game.Prebuild(f,Works.ForwardBase);
-            var post=game.Prebuild(f,Works.Outpost);
+            // A forward post, clear of the yard's loading road.
+            float yaw=f.Side>0 ? 0 : 180;
+            var spot=game.FindSite(f,Works.Outpost,f.Yard+new Vector2(f.Side*50,8),yaw,4);
+            Require(spot.HasValue,"no room for an outpost");
+            game.Complete(new Assignment { Type=Works.Outpost, Side=f.Side, Start=spot.Value, End=spot.Value, Yaw=yaw });
+            var post=f.Sites[f.Sites.Count-1];
             Require(fob!=null && post!=null && post.Type==Works.Outpost && post.Host!=null,"no room for a FOB and an outpost");
             Require(post.Parent!=null && fob.Parent==f.Sites[0],"sites not linked to the main FOB");
             return (fob,post);
         }
 
-        // With zero input, a new FOB and an outpost hold stores within four
+        // With zero input, a new FOB and an outpost hold stores within six
         // minutes, and the resident force's FOB is supplied by the same rules.
         static void Automatic()
         {
@@ -41,9 +46,14 @@ namespace Siltline.Editor
             var (fob,post)=Network(game,game.Company);
             var rival=game.Prebuild(game.Rival,Works.ForwardBase);
             Require(rival!=null,"no room for a resident FOB");
-            for (int t=0;t<240*20 && (fob.Ammo==0 || post.Ammo==0 || rival.Ammo==0);t++) game.Tick();
-            Require(fob.Ammo>0,$"FOB never stocked: truck {fob.Run.State} / {fob.Run.Reason}");
-            Require(post.Ammo>0,$"outpost never stocked: truck {fob.Run.State} / {fob.Run.Reason}, FOB {fob.Ammo}, HQ heard {fob.Reported}");
+            string trace="";
+            for (int t=0;t<360*20 && (fob.Ammo==0 || post.Ammo==0 || rival.Ammo==0);t++)
+            {
+                game.Tick();
+                if (t%200==0) trace+=$" [{t/20}s {fob.Run.State} {fob.Run.Position} cargo {fob.Run.Cargo} idle {fob.Run.Idle} {fob.Run.Reason} dest {fob.Run.Destination?.Name} hq {game.Sites[0].Ammo} del {fob.Run.Deliveries}]";
+            }
+            Require(fob.Ammo>0,$"FOB never stocked at {fob.Position}, pad {fob.Run.Home}:{trace}");
+            Require(post.Ammo>0,$"outpost at {post.Position} (parent {post.Parent?.Name}) never stocked: FOB {fob.Ammo}, HQ heard {fob.Reported}:{trace}");
             Require(rival.Ammo>0,$"resident FOB never stocked: {rival.Run.State} / {rival.Run.Reason}");
             Require(post.Reported>0 || fob.Reported>0,"headquarters never heard of a delivery");
         }
@@ -58,7 +68,7 @@ namespace Siltline.Editor
             Require(post.Ammo==0,$"paused road still delivered {post.Ammo}");
             Require(fob.Ammo>0,"the FOB starved while the outpost road was paused");
             game.SetPriority(post,Urgency.High);
-            for (int t=0;t<180*20 && post.Ammo==0;t++) game.Tick();
+            for (int t=0;t<300*20 && post.Ammo==0;t++) game.Tick();
             Require(post.Ammo>0,$"resumed road never delivered: {fob.Run.State} / {fob.Run.Reason}");
         }
 

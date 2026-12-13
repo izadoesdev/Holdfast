@@ -122,7 +122,10 @@ namespace Siltline
                 int available=(from==f.Sites[0] ? from.Ammo : Known(f,from))-Floor(f,from);
                 if (available<=0) { if (best==null) reason=$"Waiting: no stores at {from.Name}"; continue; }
                 float distance=Vector2.Distance(run.Position,from.Position)+Vector2.Distance(from.Position,n.Position);
-                float score=Mathf.Min(need,Load)*(n.Priority==Urgency.High ? 3 : 1)/(60+distance);
+                // The emptier a site is against its target, the sooner it is served:
+                // a near, half-full FOB must not starve an empty outpost.
+                float shortfall=Mathf.Clamp01(need/(float)Mathf.Max(1,n.Goal));
+                float score=Mathf.Min(need,Load)*(.25f+3*shortfall*shortfall)*(n.Priority==Urgency.High ? 3 : 1)/(60+distance);
                 if (score<=top) continue;
                 top=score;
                 best=n;
