@@ -1359,9 +1359,27 @@ namespace Siltline.Editor
             return longRun;
         }
 
+        static bool soakWarmed;
+
         static string StressRun(Vale vale,int minutes,uint seed)
         {
             int Total=minutes*60*20;
+            // The editor compiles generic code the first time any path runs it,
+            // which an IL2CPP player does ahead. Run first in a fresh editor, the
+            // soak's first commander decisions (site choice at tick 301) paid
+            // for it, though after other checks they cost nothing: play the
+            // first two minutes of a scripted battle once, unmeasured.
+            if (!soakWarmed)
+            {
+                soakWarmed=true;
+                var warm=new Skirmish(vale);
+                var script=new Player(warm,seed);
+                for (int t=0;t<2*60*20 && warm.Winner==0;t++)
+                {
+                    if (warm.Ticks%200==0) script.Act();
+                    warm.Tick();
+                }
+            }
             using var budget=new LoadChecks.Budget($"soak seed {seed}");
             Skirmish last=null;
             long heapStart=0;
