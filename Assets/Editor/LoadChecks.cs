@@ -158,12 +158,13 @@ namespace Siltline.Editor
                 for (int i = 0; i < Math.Min(12,spikes.Count); ++i) Debug.Log($"LOAD {name} spike {spikes[i].what}");
                 Debug.Log($"LOAD {name}: {game.People.Count} people, {measured} ticks measured ({collected} with a collection left out), "+
                     $"{spikes.Count} over {TickMax*.75:F1} ms; {Summary}; longest vehicle stall {Vehicles.Longest*Skirmish.Step:F0} s ({Vehicles.Worst}); "+
+                    $"longest freight stall {Vehicles.FreightLongest*Skirmish.Step:F0} s ({Vehicles.FreightWorst}); "+
                     Timings.Report(Part.Tick,Part.Routes));
             }
 
             internal string Summary =>
                 $"worst tick {Worst:F2} ms, tick p99 {Timings.Percentile(Part.Tick,.99):F2} ms, worst 4x frame {WorstFrame:F2} ms, "+
-                $"{(measured == 0 ? 0 : allocated/measured)} bytes allocated per tick (most {worstAllocation}), vehicle stall {Vehicles.Longest*Skirmish.Step:F0} s";
+                $"{(measured == 0 ? 0 : allocated/measured)} bytes allocated per tick (most {worstAllocation}), vehicle stall {Vehicles.Longest*Skirmish.Step:F0} s, freight stall {Vehicles.FreightLongest*Skirmish.Step:F0} s";
 
             internal void Require()
             {
@@ -183,6 +184,12 @@ namespace Siltline.Editor
             const int Limit = 30*20;
             readonly string name;
             readonly Dictionary<Person,(Vector2 goal,float best,int since)> tracks = new();
+            // Supply trucks drive through their own road users, not as people.
+            // Measured and reported, not yet required: on the 480 m map trucks
+            // still swap between two blocked detours (seed 20967: 283 s).
+            readonly Dictionary<SupplyRun,(Vector2 goal,float best,int since)> freight = new();
+            internal int FreightLongest;
+            internal string FreightWorst = "none";
             internal int Longest;
             internal string Worst = "none";
 
@@ -210,6 +217,27 @@ namespace Siltline.Editor
                         Longest = held;
                     }
                     if (held == Limit || held == 2*Limit) Debug.Log($"{name}: no progress for {held*Skirmish.Step:F0} s: {p.ReportName} ({p.Team.Role}): {p.Trace(game.Map.Routes)}");
+                }
+                foreach (var side in new[]{ game.Company,game.Rival })
+                foreach (var site in side.Sites)
+                {
+                    var run = site.Run;
+                    if (run == null) continue;
+                    float left = run.RouteLeft;
+                    if (!freight.TryGetValue(run,out var t) || !run.Moving || site.Lost || (t.goal-run.LegEnd).sqrMagnitude > 1 || now < t.since)
+                        t = (run.LegEnd,left,now);
+                    else if (left < t.best-1) { t.best = left; t.since = now; }
+                    freight[run] = t;
+                    int held = now-t.since;
+                    if (held > FreightLongest)
+                    {
+                        FreightLongest = held;
+                        var d = run.Driver;
+                        FreightWorst = $"supply truck of {site.Name} ({run.State}) at {run.Position} to {run.LegEnd}, {left:F0} m left, speed {run.Speed:F2}, throttle {run.Throttle:F2}, "+
+                            $"next {run.RoadTarget}, waiting {d.Waiting}, yielding to {d.YieldingTo?.Name ?? "nobody"}, still {d.Still}"+
+                            (d.HeldBy != null ? $", held by {d.HeldBy.ReportName} ({d.HeldBy.Team.Role}, {d.HeldBy.Duty}) {(d.HeldBy.Position-run.Position).magnitude:F1} m away" : "")+
+                            (d.Behind != null ? $", behind {d.Behind.Name}{(d.Behind.Moving ? "" : " (parked)")} {(d.Behind.At-run.Position).magnitude:F1} m away" : "");
+                    }
                 }
             }
 

@@ -27,6 +27,18 @@ namespace Siltline
         public bool Moving => State == Freight.Outbound || State == Freight.Homebound;
         internal readonly RoadUser Driver;
         internal Vector2 RoadTarget => Moving ? route[cursor] : Position;
+        // For the progress watchdog: where this leg ends and how far is left.
+        internal Vector2 LegEnd => route.Count > 0 ? route[route.Count-1] : Position;
+        internal float RouteLeft
+        {
+            get
+            {
+                if (!Moving || cursor >= route.Count) return 0;
+                float left = (route[cursor]-Position).magnitude;
+                for (int i = cursor+1; i < route.Count; ++i) left += (route[i]-route[i-1]).magnitude;
+                return left;
+            }
+        }
         internal float Throttle = 1;
         public readonly List<Vector2> Road = new List<Vector2>();
         readonly Vector2 home, baseCenter;
@@ -87,6 +99,21 @@ namespace Siltline
         readonly List<Vector2> bypass=new();
         internal void PassVehicle(Routes roads,Vector2 at,Vector2 facing,bool pedestrian=false)
         {
+            // Nearly home with vehicles parked across the way in (armour holding
+            // the yard): park and load here. Detouring to the other approach,
+            // held too, sent a truck round the yard for fourteen minutes.
+            if (!outbound && State == Freight.Homebound && (Position-home).sqrMagnitude < 45*45 && (at-home).sqrMagnitude < 45*45)
+            {
+                State = Freight.Loading;
+                wait = 17;
+                outbound = true;
+                revision = -1;
+                speed = 0;
+                route.Clear();
+                cursor = 0;
+                Road.Clear();
+                return;
+            }
             if (!roads.Around(Position,route[route.Count-1],at,facing,Travel.Wheel,bypass,pedestrian)) return;
             route.Clear();
             route.AddRange(bypass);
