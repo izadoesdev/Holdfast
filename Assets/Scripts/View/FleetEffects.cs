@@ -42,12 +42,7 @@ namespace Siltline
                 var aft=v.Frame*Vector3.forward;
                 var side=v.Frame*Vector3.right;
                 float offset=time+v.Seed*4;
-                if (v.Wear>0)
-                {
-                    var source=v.Rig.Breach.position;
-                    Plume(source,right,up,v.Age,v.Seed,.4f+v.Wear*.55f,.35f+.56f*v.Wear,wind);
-                    if (v.Age<.3f && size<42) Embers(source,right,up,v.Age,v.Seed,1,1-v.Age/.3f);
-                }
+                if (v.Wear>0) Damage(v,right,up,size,wind);
                 if (size>36) continue;
                 if (v.Role==Role.Ambulance)
                 {
@@ -121,90 +116,208 @@ namespace Siltline
             Quad(point-u,point+w,point+u,point-w,tint,tint);
         }
 
+        enum Scrap { Plate, Tread, Sheet }
+
+        // Scale around the authored opening, not the vehicle's overall length.
+        static (Scrap material,float scale) Breakup(Role role) => role switch
+        {
+            Role.Tank => (Scrap.Plate,1.22f),
+            Role.IFV => (Scrap.Plate,1.04f),
+            Role.Mole => (Scrap.Plate,.94f),
+            Role.Warden => (Scrap.Tread,1.06f),
+            Role.AFV => (Scrap.Tread,.74f),
+            Role.Hauler => (Scrap.Sheet,.98f),
+            Role.Workshop => (Scrap.Sheet,.9f),
+            Role.Ambulance => (Scrap.Sheet,.82f),
+            _ => (Scrap.Sheet,1f)
+        };
+
+        int Detail(float zoom) => zoom<42 ? Particles : Particles/2;
+
+        void Damage(in Wake v,Vector3 right,Vector3 up,float zoom,float wind)
+        {
+            // The recess mesh is hidden until death. Lay soot and a cooling
+            // seam on its roof pivot so they turn and pitch with the vehicle.
+            var breach=v.Rig.Breach;
+            var source=breach.position;
+            float scale=Breakup(v.Role).scale*(.35f+.67f*v.Wear);
+            float heat=Mathf.Clamp01(1-v.Age/1.35f);
+            if (zoom<42)
+            {
+                var across=breach.right*scale;
+                var along=breach.forward*scale;
+                Puff(source,across*.93f,along*.68f,new Color(.023f,.017f,.012f,.84f));
+                var lip=Color.Lerp(new Color(.055f,.035f,.021f,.86f),new Color(3.4f,.72f,.11f,1),heat*heat);
+                Quad(source-across*.53f,source+along*.12f,source+across*.4f-along*.09f,
+                    source-along*.16f,lip,lip);
+            }
+            Plume(source,v.Age,v.Seed,scale,.28f+.72f*v.Wear,wind,Detail(zoom),v.Wear);
+            if (v.Age<.45f) Rupture(source,right,up,v.Age,v.Seed,scale,zoom);
+        }
+
         void Wreck(in Wake v,Vector3 right,Vector3 up,float zoom,float wind)
         {
-            float age=v.Landed;
-            float scale=v.Role switch { Role.Kite=>.165f, Role.Kestrel=>1.39f, Role.Tank=>1.13f, Role.AFV=>.78f, _=>1 };
-            // Authored on the outer skin, including the moving excavator cab.
-            // The effect must not disappear inside a tall body or float above a drone.
+            float age=v.Age;
+            var (material,scale)=Breakup(v.Role);
             var source=v.Rig.Breach.position;
-            if (age<0)
-            {
-                Plume(source,right,up,v.Age,v.Seed,scale*.74f,.82f,wind);
-                return;
-            }
+            int detail=Detail(zoom);
             bool water=InRiver(v.Point);
-            if (water) source.y=.1f;
-            if (age<1.1f)
+            if (age<2)
             {
-                float glow=Mathf.Clamp01(1-age/.29f);
-                float fade=Mathf.Clamp01(1-age/1.1f);
-                var dirt=water ? new Color(.73f,.87f,.9f,.65f) : new Color(.32f,.245f,.172f,.56f);
-                var heat=water ? dirt : Color.Lerp(dirt,new Color(3.1f,.78f,.14f,.96f),glow);
-                heat.a*=fade;
-                for (int i=0;i<12;i++)
-                {
-                    float a=i*2.4f+v.Seed*11;
-                    var radial=new Vector3(Mathf.Cos(a),.35f+(i%3)*.46f,Mathf.Sin(a));
-                    float size=scale*(.75f+age*1.26f)*(1+(i%3)*.13f);
-                    var ring=source+scale*radial*(.16f+(1-fade*fade)*2.29f);
-                    Puff(ring,right*size,up*size,heat);
-                    if (zoom>42) continue;
-                    var metal=source+scale*age*(radial*(4+i%5)-Vector3.up*age*10);
-                    if (metal.y<v.Point.y+.07f) continue;
-                    var chip=Color.Lerp(new Color(.09f,.074f,.05f,fade),heat,glow);
-                    Quad(metal-right*(.076f*scale),metal+up*(.11f*scale),metal+right*(.076f*scale),metal-radial*(.29f*scale),chip,chip);
-                }
+                var ground=v.Rig.Debris.position;
+                Impact(ground,right,up,v,material,scale,detail,water);
+                if (!water && zoom<42) ScatterScrap(source,ground,right,up,v,material,scale,detail);
             }
             if (water) return;
-            Plume(source,right,up,age,v.Seed,scale*1.32f,Mathf.Clamp01((SmokeSeconds-age)/15),wind);
+
+            // Oily black smoke lightens to grey as the flames die down.
+            float smoke=1-Mathf.SmoothStep(0,1,(age-9)/(SmokeSeconds-9));
             float fire=1-Mathf.SmoothStep(0,1,(age-2)/8);
+            float soot=material==Scrap.Sheet ? .55f : 1;
+            float growth=Mathf.SmoothStep(0,1,age/.65f);
+            Plume(source,v.Age,v.Seed,scale*(.78f+.51f*growth),smoke,wind,detail,soot*fire);
             if (fire<=0) return;
-            // Heard as a crackle while it burns (FieldAudio).
             Burning.Add(source);
-            // The cool, dark column is submitted before the short hot curls
-            // at its base, with a separate clock for each tongue of flame.
-            int count=zoom<42 ? 9 : 4;
-            for (int i=0;i<count;i++)
+            Burn(source,right,up,v,scale,wind,fire,detail,zoom<42);
+            if (age<.45f) Rupture(source,right,up,age,v.Seed,scale*1.75f,zoom);
+            // A second vent through the torn deck after the heavy hull drops.
+            float vent=age-.38f-v.Seed*.24f;
+            if (material==Scrap.Plate && vent>=0 && vent<.45f)
+                Rupture(source+Vector3.up*(.42f*scale),right,up,vent,1-v.Seed,scale,zoom);
+        }
+
+        void Rupture(Vector3 source,Vector3 right,Vector3 up,float age,float seed,float scale,float zoom)
+        {
+            float t=age/.45f;
+            var core=source+Vector3.up*(scale*t*.82f);
+            float radius=scale*(.58f+1.34f*t);
+            Puff(core,right*radius,up*(radius*1.2f),new Color(3.8f,1.84f*(1-t),.24f,(1-t)*(1-t)));
+            if (zoom>=42) return;
+            var toward=Vector3.Cross(right,up);
+            for (int i=0;i<Particles;i++)
+            {
+                float a=seed*13+i*2.4f;
+                var jet=new Vector3(Mathf.Cos(a),.31f+.29f*(i%5)-t*.56f,Mathf.Sin(a));
+                var tip=source+jet*(scale*(.14f+t*(1.1f+i%4*.44f)));
+                Streak(tip-jet*(scale*.45f*(1-t)),tip,toward,.023f*scale,
+                    new Color(2.8f,.3f,.02f,0),new Color(4,1.7f,.38f,1-t*t));
+            }
+        }
+
+        // Low pressure front at the footprint, independent of the roof fire.
+        // Spray goes up and comes back down; dust rolls out and hangs.
+        void Impact(Vector3 ground,Vector3 right,Vector3 up,in Wake v,Scrap material,float scale,int detail,bool water)
+        {
+            float t=v.Age/(water ? 1.18f : material==Scrap.Plate ? 1.8f : 1.32f);
+            if (t>=1) return;
+            float travel=1-(1-t)*(1-t)*(1-t);
+            bool deck=!water && map.Bridge(ground.Ground());
+            var dust=water ? new Color(.72f,.88f,.95f,.81f) :
+                deck ? new Color(.52f,.51f,.48f,.32f) : Soil(.61f);
+            dust.a*=1-t*t;
+            var side=v.Rig.Debris.right;
+            var aft=v.Rig.Debris.forward;
+            for (int i=0;i<detail;i++)
+            {
+                float a=v.Seed*9+i*2.4f;
+                var outward=side*Mathf.Cos(a)+aft*(Mathf.Sin(a)*1.5f);
+                var p=ground+outward*(scale*(.8f+travel*(2.8f+.42f*(i%4))));
+                float r=scale*(.51f+1.77f*t+.19f*(i%3));
+                if (water) p.y=.06f+scale*t*(1-t)*(5+2*(i%4));
+                else p.y=map.Elevation(p.Ground())+r*(.19f+.11f*(i%3));
+                Puff(p,right*r,up*(r*(water ? 1.56f : .62f)),dust);
+            }
+        }
+
+        // Reconstruct each flight and skip from age. The landing point is
+        // fixed in the debris frame, even while the chassis is still rocking.
+        void ScatterScrap(Vector3 source,Vector3 ground,Vector3 right,Vector3 up,in Wake v,Scrap material,float scale,int detail)
+        {
+            bool heavy=material==Scrap.Plate;
+            float reach=heavy ? 3.1f : 3.7f;
+            var paint=v.Role switch
+            {
+                Role.Ambulance => new Color(.67f,.61f,.46f),
+                Role.Hauler => new Color(.39f,.25f,.13f),
+                Role.Mole => new Color(.58f,.32f,.07f),
+                _ => new Color(.29f,.32f,.33f)
+            };
+            for (int i=0;i<detail;i++)
+            {
+                bool rubber=material==Scrap.Tread && i%2==0;
+                float age=v.Age-(i%3)*(heavy ? .115f : .056f);
+                float flight=(heavy ? .61f : .78f)+.091f*(i%5);
+                float after=age-flight;
+                if (age<0 || after>=.62f) continue;
+                float a=v.Seed*17+i*2.4f;
+                var dir=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
+                var across=new Vector3(-dir.z,0,dir.x);
+                var end=ground+dir*(scale*(reach+.51f*(i%4)));
+                end.y=map.Elevation(end.Ground())+.04f*scale;
+                if (InRiver(end)) continue;
+                float t=Mathf.Clamp01(age/flight);
+                float hop=Mathf.Clamp01(after/(rubber ? .4f : .21f));
+                var p=Vector3.Lerp(source,end,t)+dir*(scale*hop*(heavy ? .21f : .63f));
+                if (hop>0) p.y=map.Elevation(p.Ground())+.04f*scale;
+                p.y+=scale*(t*(1-t)*(heavy ? 3.6f : 6.4f)+hop*(1-hop)*(rubber ? 1.44f : .49f));
+                if (after>=0 && after<.36f && i%2==0)
+                {
+                    float r=scale*(.21f+after*1.4f);
+                    Puff(end+Vector3.up*(r*.25f),right*r,up*(r*.68f),Soil(.46f*(1-after/.36f)));
+                }
+                float spin=(t-1)*(heavy ? 7 : 15+i%4)+Mathf.Sin(hop*Mathf.PI)*1.7f;
+                float length=scale*(.19f+.045f*(i%3));
+                var u=(dir*Mathf.Cos(spin)+Vector3.up*Mathf.Sin(spin))*length;
+                var w=across*(length*(rubber ? .34f : .57f));
+                float alpha=1-Mathf.SmoothStep(0,1,(after-.24f)/.38f);
+                var face=rubber ? new Color(.034f,.029f,.025f) : paint*(.42f+.53f*Mathf.Abs(Mathf.Cos(spin)));
+                var edge=Color.Lerp(face*.24f,new Color(3.4f,.72f,.09f),Mathf.Clamp01(1-age/.24f));
+                face.a=edge.a=alpha;
+                Quad(p-u-w,p-u*.62f+w,p+u+w*.61f,p+u*.83f-w,face,edge);
+            }
+        }
+
+        void Burn(Vector3 source,Vector3 right,Vector3 up,in Wake v,float scale,float wind,float fire,int detail,bool close)
+        {
+            float age=v.Age, phase=age*9+v.Seed*31;
+            float pulse=.89f+.13f*Mathf.Sin(phase)+.09f*Mathf.Sin(phase*2.33f);
+            float radius=scale*fire*pulse;
+            var root=source+Vector3.up*(scale*.21f);
+            Puff(root,right*radius,up*(radius*.78f),new Color(3.5f,.97f,.06f,.91f*fire));
+            for (int i=0;i<detail*3/4;i++)
             {
                 float t=Mathf.Repeat(age*(1.24f+i*.107f)+v.Seed+i*.39f,1);
-                float r=scale*fire*(.29f+.48f*(1-t));
-                float drift=Mathf.Sin(i*2.4f+t*6)*.16f+t*t*.61f;
-                var point=source+new Vector3((i%3-1)*.37f+drift,.23f+t*(1.78f+i%4*.29f),
-                    (i%2-.5f)*.63f)*scale*fire;
-                var tint=new Color(2.68f-.95f*t,.062f+.56f*(1-t)*(1-t),.012f,fire*(1-t*t));
-                Puff(point,right*r,up*(r*1.63f),tint);
-            }
-            if (zoom<42) Embers(source,right,up,age,v.Seed,scale,fire);
-        }
-
-        void Embers(Vector3 source,Vector3 right,Vector3 up,float age,float seed,float scale,float fade)
-        {
-            for (int i=0;i<11;i++)
-            {
-                float t=Mathf.Repeat(age*(.89f+.09f*i)+seed+i*.69f,1);
-                if (t>age*2) continue;
-                float r=(.014f+.014f*(1-t))*scale;
-                var p=source+new Vector3(Mathf.Sin(i*31)*(.23f+t)+t*t*2.04f,
-                    t*(2.8f+i%4*.43f),Mathf.Cos(i*17)*(.34f+t*.49f))*scale;
-                var glow=new Color(2.57f,.81f,.13f,fade*(1-t*t));
-                Quad(p-right*r,p+up*r*2,p+right*r,p-up*r*2,glow,glow);
+                float r=radius*(.25f+.45f*(1-t));
+                var drift=Wind*(t*t*wind)+new Vector3((i%3-1)*.38f+Mathf.Sin(phase+i)*.14f,
+                    t*(1.73f+i%4*.34f),(i%2-.5f)*.63f);
+                var tint=new Color(2.85f-1.37f*t,.048f+.79f*(1-t)*(1-t),.012f,fire*(1-t*t));
+                Puff(root+drift*(scale*fire),right*r,up*(r*1.72f),tint);
+                if (!close) continue;
+                float rise=Mathf.Repeat(age*(.63f+.073f*i)+v.Seed+i*.69f,1);
+                if (rise>age) continue;
+                var spark=root+(Wind*(wind*rise*rise*2.7f)+new Vector3(Mathf.Sin(i*31+rise*5)*(.26f+rise),
+                    rise*(2.8f+i%4*.43f),Mathf.Cos(i*17)*(.34f+rise*.49f)))*scale;
+                var glow=new Color(2.87f,.83f,.1f,fire*(1-rise*rise));
+                var width=right*(scale*.023f);
+                var height=up*(scale*.056f);
+                Quad(spark-width,spark+height,spark+width,spark-height,glow,glow);
             }
         }
 
-        void Plume(Vector3 source,Vector3 right,Vector3 up,float age,float seed,float scale,float opacity,float gust)
+        void Plume(Vector3 source,float age,float seed,float scale,float opacity,float gust,int count,float soot)
         {
-            const int count=13;
             for (int i=0;i<count;i++)
             {
                 float t=Mathf.Repeat(age*.286f+seed+i/(float)count,1);
                 if (t>age*.286f) continue;
-                float wind=t*t*gust;
-                var point=source+new Vector3(wind*5.1f+.28f*Mathf.Sin(i+t*8),t*6.37f,1.43f*wind)*scale;
-                float radius=(.62f+2.71f*t)*scale;
-                float shade=.026f+.092f*t;
-                var tint=new Color(shade,shade*.92f,shade*.87f,opacity*(1-t*t)*Mathf.Clamp01(t*13));
-                Puff(point,right*radius,up*(radius*1.13f),tint);
+                float curl=i*2.4f+t*7+seed*11;
+                float spread=t*(.61f+t*.68f);
+                var drift=Wind*(t*t*gust*6.3f)+new Vector3(Mathf.Sin(curl)*spread,
+                    t*6.37f,Mathf.Cos(curl)*spread);
+                float radius=(.59f+t*(2.47f+.32f*(i%3)))*scale;
+                float shade=.026f+.105f*t+.14f*(1-soot);
+                var tint=new Color(shade,shade*.94f,shade*.89f,opacity*(1-t*t)*Mathf.Clamp01(t*13));
+                Puff(source+drift*scale,puffRight[i]*radius,puffUp[i]*(radius*1.13f),tint);
             }
         }
     }
