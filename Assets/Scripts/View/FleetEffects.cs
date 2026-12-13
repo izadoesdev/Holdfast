@@ -271,7 +271,7 @@ namespace Siltline
                 float a=seed*13+i*2.4f;
                 var jet=new Vector3(Mathf.Cos(a),.31f+.29f*(i%5)-t*.56f,Mathf.Sin(a));
                 var tip=source+jet*(scale*(.14f+t*(1.1f+i%4*.44f)));
-                Streak(tip-jet*(scale*.45f*(1-t)),tip,toward,.023f*scale,
+                Streak(tip-jet*(scale*.28f*(1-t)),tip,toward,.008f*scale,
                     new Color(2.8f,.3f,.02f,0),new Color(4,1.7f,.38f,1-t*t));
             }
         }

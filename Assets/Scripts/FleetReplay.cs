@@ -34,6 +34,7 @@ namespace Siltline
                 };
                 var focus=body.position+Vector3.up*height;
                 if (role==Role.Mole) focus-=body.forward*1.78f;
+                if (role==Role.Tank) focus+=lens.transform.right*1.04f;
                 film.Frame(focus,span);
             }
             var parts=body.GetComponentsInChildren<Transform>(true);
@@ -68,7 +69,9 @@ namespace Siltline
             void Shot(string state)
             {
                 Require(Drawn(body,lens) ? null : $"{role}: invisible at {state}");
-                Photo(lens,target,"Fleet"+role+state,body);
+                if (armored && state is "Flash" or "Recoil")
+                    Save(lens,target,"Fleet"+role+state);
+                else Photo(lens,target,"Fleet"+role+state,body);
             }
 
             for (int frame=0;frame<(armored ? 240 : 150);frame++)

@@ -1190,17 +1190,34 @@ namespace Siltline
                     {
                         from=rig.Emitter.position;
                         along=-rig.Emitter.forward;
-                        float fade=1-age/flash;
-                        float radius=(cannon ? .72f : .29f)*fade;
-                        var core=from+along*radius;
-                        Puff(core,right*radius,up*radius,new Color(4,2.8f,1.18f,.95f*fade));
-                        Puff(core+along*radius,right*radius*1.6f,up*radius*1.6f,new Color(3.1f,.76f,.12f,.58f*fade));
+                        Plume(from,along,right,up,1-age/flash,(cannon ? .81f : .34f)*Mathf.Sqrt(scale),shot.Tick);
+                        continue;
                     }
                     Muzzle(from,along,toward,right,up,1-age/flash,scale*(cannon ? 3.4f : auto ? 1.7f : rocket ? 1.6f : gun ? 1.15f : 1),gun || cannon || auto,hot);
                 }
             }
             for (int i=0;i<game.Grenades.Count;i++)
                 Explosion(game.Grenades[i],tick,right*scale,up*scale);
+        }
+
+        // The visible tip stays hot briefly, but the expanding fringe cools
+        // first. Rotate the smoke texture per lobe; keep the shape on pause.
+        void Plume(Vector3 tip,Vector3 axis,Vector3 right,Vector3 up,float fade,float size,int seed)
+        {
+            float light=fade*fade;
+            var core=tip+axis*(size*.38f);
+            var front=core+axis*(size*(1.85f-fade));
+            Puff(front,right*size*2,up*size*1.62f,new Color(2.7f,.47f,.055f,.66f*fade));
+            for (int i=0;i<Particles/2;i++)
+            {
+                int k=(i*5+seed)%PuffCount;
+                float radius=size*(.47f+.17f*(i%3));
+                var at=front+axis*(size*.33f*(i%3))+puffRight[k]*(size*(.79f-.38f*fade));
+                Puff(at,puffRight[k]*radius,puffUp[k]*radius,new Color(3.6f,.68f,.075f,.86f*light));
+            }
+            Puff(front,right*size,up*size,new Color(4,1.93f,.46f,fade));
+            Puff(core,right*size*.79f,up*size*.79f,new Color(5,3.1f,1.45f,fade));
+            Puff(tip+axis*size*.14f,right*size*.36f,up*size*.36f,new Color(5,4,2.1f,fade));
         }
 
         // A rocket in flight: a dark body ahead of its motor's flame and glow.
