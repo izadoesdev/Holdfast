@@ -57,7 +57,7 @@ namespace Siltline.Editor
         static void Still(FieldCamera rig)
         {
             var before = (rig.Focus,rig.Bearing,rig.Span,rig.Lens.transform.position);
-            RunFrames(rig,240,new CameraInput { Wheel = .04f });
+            RunFrames(rig,240,new CameraInput { Wheel = .004f });
             Require(before == (rig.Focus,rig.Bearing,rig.Span,rig.Lens.transform.position),
                 "idle drift or residual scroll");
         }

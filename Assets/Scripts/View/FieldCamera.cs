@@ -52,6 +52,9 @@ namespace Siltline
         // for a moment after a window switch or a scroll over a panel, never longer,
         // so zooming on the field can't go dead while a gesture winds down.
         float quietUntil;
+        // The last usable width-to-height ratio: a minimised window or a
+        // full-screen transition reports none for a few frames.
+        float lastAspect = 1.6f;
         (Vector2 focus, float pivot, float bearing, float span, float shift) applied;
 
         public FieldCamera(Camera lens, Battlefield map)
@@ -66,12 +69,14 @@ namespace Siltline
             Focus = goal = Battlefield.Clamp(map.Layout.home+new Vector2(9,-.75f));
             pivot = GroundHeight(Focus);
             Apply();
+            watched = (Focus,pivot,Bearing,Span);
         }
 
         // Immediate: dragging the minimap, following a target, scripted checks.
         public void Center(Vector2 at,bool fieldZoom=false)
         {
             StopMotion();
+            sinceCommand = 0;
             if (fieldZoom) Span=spanGoal=Opening;
             Focus = goal = Bound(at);
             pivot = GroundHeight(Focus);
@@ -84,6 +89,7 @@ namespace Siltline
             zoomAt = null;
             goal = Bound(at);
             gliding = true;
+            sinceCommand = 0;
         }
 
         public void Inspect(Vector2 at, bool person) => Glide(at,person ? 6.7f : 18);
@@ -101,11 +107,13 @@ namespace Siltline
             goal = new Vector2(Battlefield.Width,Battlefield.Height)*.5f;
             spanGoal = Farthest(0);
             gliding = true;
+            sinceCommand = 0;
         }
 
         void Glide(Vector2 at, float span)
         {
             StopMotion();
+            sinceCommand = 0;
             goal = Bound(at);
             gliding = true;
             spanGoal = Mathf.Clamp(span,Closest,Farthest(bearingGoal));
@@ -122,7 +130,14 @@ namespace Siltline
             float b = bearing*Mathf.Deg2Rad, c = Mathf.Abs(Mathf.Cos(b)), s = Mathf.Abs(Mathf.Sin(b));
             float across = Battlefield.Width*c+Battlefield.Height*s;
             float depth = Battlefield.Width*s+Battlefield.Height*c;
-            return Mathf.Max(across/Mathf.Max(.6f,Lens.aspect*(1-Inset)),depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
+            return Mathf.Max(across/Mathf.Max(.6f,Aspect()*(1-Inset)),depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
+        }
+
+        float Aspect()
+        {
+            float aspect = Lens.aspect;
+            if (aspect > .2f && aspect < 10) lastAspect = aspect;
+            return lastAspect;
         }
 
         static Vector2 Bound(Vector2 p) =>
@@ -142,20 +157,22 @@ namespace Siltline
 
         void Apply()
         {
-            // A broken number anywhere would freeze the view for good: recover it.
+            // A broken number anywhere would freeze the view for good: go back to
+            // the last picture that was fine, so the view doesn't jump.
             if (!(float.IsFinite(Focus.x) && float.IsFinite(Focus.y) && float.IsFinite(Span) && Span > 0 &&
                   float.IsFinite(pivot) && float.IsFinite(Bearing)))
             {
                 Debug.LogWarning($"Camera recovered from an invalid state: focus {Focus}, span {Span}, pivot {pivot}, bearing {Bearing}");
-                Focus = goal = Battlefield.Clamp(map.Layout.home+new Vector2(9,-.75f));
-                Span = spanGoal = Opening;
-                Bearing = bearingGoal = 27;
-                pivot = GroundHeight(Focus);
+                bool known = applied.span > 0;
+                Focus = goal = known ? applied.focus : Battlefield.Clamp(map.Layout.home+new Vector2(9,-.75f));
+                Span = spanGoal = known ? applied.span : Opening;
+                Bearing = bearingGoal = known ? applied.bearing : 27;
+                pivot = known ? applied.pivot : GroundHeight(Focus);
                 gliding = turning = Grabbing = false;
                 zoomAt = null;
-                applied = default;
             }
-            float shift = Inset*Span*Lens.aspect*.5f;
+            float shift = Inset*Span*Aspect()*.5f;
+            if (!float.IsFinite(shift)) shift = 0;
             var pose = (Focus,pivot,Bearing,Span,shift);
             if (applied.Equals(pose)) return;
             var rotation = Quaternion.Euler(Pitch(Span),Bearing,0);
@@ -237,12 +254,18 @@ namespace Siltline
         public void Halt()
         {
             CancelNavigation();
-            var keyboard=Keyboard.current;
             heldAtHalt.Clear();
-            if (keyboard!=null)
-                foreach (var key in navigationKeys)
-                    if (keyboard[key].isPressed) heldAtHalt.Add(key);
+            Quarantine(Keyboard.current,true);
             quietUntil = Time.unscaledTime+.25f;
+        }
+
+        // Keys that read held now count again only once released or pressed anew.
+        void Quarantine(Keyboard keyboard, bool modifiers)
+        {
+            if (keyboard == null) return;
+            foreach (var key in navigationKeys)
+                if ((modifiers || key is not (Key.LeftShift or Key.RightShift)) && keyboard[key].isPressed)
+                    heldAtHalt.Add(key);
         }
 
         // A minimap click or recenter is not a focus loss. A held direction
@@ -279,13 +302,22 @@ namespace Siltline
             return pressed && !heldAtHalt.Contains(name) ? 1 : 0;
         }
 
-        public void Update(float dt, bool overUI)
+        // overPanel: the cursor is on the HUD, where the wheel never zooms.
+        // pointerBusy: the left button is drawing a box, a line or a minimap
+        // drag, so no camera drag may start; the wheel still zooms.
+        public void Update(float dt, bool overPanel, bool pointerBusy)
         {
             var key = Keyboard.current;
             var mouse = Mouse.current;
             var input = new CameraInput { Pointer = mouse?.position.ReadValue() ?? Vector2.zero };
             if (key != null)
             {
+                // macOS may not deliver a key's release while Command is down,
+                // so a key let go during a Command chord could read as held for
+                // good and pan forever. When Command comes up, keys that still
+                // read held wait for a fresh press.
+                if (key.leftMetaKey.wasReleasedThisFrame || key.rightMetaKey.wasReleasedThisFrame)
+                    Quarantine(key,false);
                 // Every key is read every frame, so none misses its press.
                 int right = Held(key,Key.D) | Held(key,Key.RightArrow), left = Held(key,Key.A) | Held(key,Key.LeftArrow);
                 int up = Held(key,Key.W) | Held(key,Key.UpArrow), down = Held(key,Key.S) | Held(key,Key.DownArrow);
@@ -305,13 +337,13 @@ namespace Siltline
             if (mouse != null)
             {
                 float wheel = mouse.scroll.ReadValue().y;
-                if (wheel != 0 && overUI) quietUntil = Time.unscaledTime+.25f;
+                if (wheel != 0 && overPanel) quietUntil = Time.unscaledTime+.25f;
                 else if (wheel != 0 && (Time.unscaledTime >= quietUntil || Mathf.Abs(wheel) >= 1)) input.Wheel = wheel;
                 if (!Grabbing)
                     optionDrag = !mouse.middleButton.wasPressedThisFrame && key != null && key.altKey.isPressed;
                 var button = optionDrag ? mouse.leftButton : mouse.middleButton;
                 input.Grab = button.isPressed && (!optionDrag || key!=null && key.altKey.isPressed) &&
-                    (Grabbing || (!overUI && button.wasPressedThisFrame));
+                    (Grabbing || (!overPanel && !pointerBusy && button.wasPressedThisFrame));
                 // A stuck mouse button cannot block keyboard takeover.
                 if (input.Pan!=Vector2.zero || input.Spin!=0) input.Grab=false;
             }
@@ -322,13 +354,30 @@ namespace Siltline
         {
             Steered = false;
             if (!(dt > 0)) return;
+            // No picture (a minimised window, a full-screen transition): every
+            // ray through the screen is undefined, so nothing can be held.
+            if (Lens.pixelWidth < 2 || Lens.pixelHeight < 2)
+            {
+                Grabbing = false;
+                zoomAt = null;
+                return;
+            }
             // A held key sampled after a stall says nothing about how long
             // it was down during the stall. Never replay that missing time.
             dt = Mathf.Min(dt,1f/20);
-            input.Wheel = Mathf.Abs(input.Wheel) >= .06f ? Mathf.Clamp(input.Wheel,-3,3) : 0;
+            // A trackpad sends small steps, smaller still on a 120 Hz display:
+            // only a step too small to see is noise. A cut-off per frame
+            // dropped slow scrolling entirely at high frame rates.
+            input.Wheel = Mathf.Abs(input.Wheel) >= .005f ? Mathf.Clamp(input.Wheel,-3,3) : 0;
+            if (!(float.IsFinite(input.Pointer.x) && float.IsFinite(input.Pointer.y)))
+            {
+                input.Pointer = new Vector2(Lens.pixelWidth*(1-Inset),Lens.pixelHeight)*.5f;
+                input.Grab = false;
+            }
             if (SpinLocked || input.Grab) input.Spin = 0;
             if (input.Grab) input.Pan = Vector2.zero;
             bool zoom = input.Wheel != 0 || input.KeyZoom != 0;
+            sawInput |= zoom || input.Grab || input.Pan != Vector2.zero || input.Spin != 0;
             Steered = input.Pan != Vector2.zero || input.Spin != 0 || input.Grab;
             if ((Steered || (zoom && !ZoomOnFocus)) && (gliding || turning))
                 StopMotion();
@@ -401,6 +450,70 @@ namespace Siltline
             Grabbing = input.Grab;
             lastPointer = input.Pointer;
             Apply();
+        }
+
+        // Watchdog, run once a frame by the game. It writes one line to the
+        // player's log, with the camera's state, the first time the view moves
+        // for over a second with no input and no command, or the player steers
+        // (keys or wheel) in a focused window for over a second and the camera
+        // receives none of it. ready: the window has focus and no menu is up.
+        bool sawInput, reportedDrift, reportedIgnored;
+        float sinceCommand, drift, ignored, sinceIgnored;
+        (Vector2, float, float, float) watched;
+        public string Alarm { get; private set; }
+
+        public void Watch(float dt, bool ready, bool overPanel)
+        {
+            // One long frame (loading, a stall) never counts as a second on its own.
+            dt = Mathf.Min(dt,.1f);
+            var pose = (Focus,pivot,Bearing,Span);
+            bool moved = !pose.Equals(watched);
+            watched = pose;
+            sinceCommand += dt;
+            // A command glides for well under a second; following repeats its command every frame.
+            drift = moved && !sawInput && sinceCommand > 1.5f ? drift+dt : 0;
+            if (sawInput || !ready) ignored = 0;
+            else if (Intent(overPanel)) { ignored += dt; sinceIgnored = 0; }
+            else if ((sinceIgnored += dt) > .5f) ignored = 0;
+            sawInput = false;
+            if (drift > 1 && !reportedDrift)
+            {
+                reportedDrift = true;
+                Report("moved for 1 s with no input or command");
+            }
+            if (ignored > 1 && !reportedIgnored)
+            {
+                reportedIgnored = true;
+                Report("ignored 1 s of keys or wheel in a focused window");
+            }
+        }
+
+        // What the devices say the player is doing, before any gating.
+        bool Intent(bool overPanel)
+        {
+            var key = Keyboard.current;
+            if (key != null)
+                foreach (var name in navigationKeys)
+                    if (name is not (Key.LeftShift or Key.RightShift) && !(SpinLocked && name is Key.Q or Key.E) && key[name].isPressed)
+                        return true;
+            var mouse = Mouse.current;
+            return mouse != null && !overPanel && Mathf.Abs(mouse.scroll.ReadValue().y) >= .005f;
+        }
+
+        void Report(string what)
+        {
+            var pressed = new System.Collections.Generic.List<Key>();
+            var key = Keyboard.current;
+            if (key != null)
+                foreach (var name in navigationKeys)
+                    if (key[name].isPressed) pressed.Add(name);
+            Alarm = what;
+            Debug.LogWarning($"Camera watchdog: {what} at {Time.realtimeSinceStartup:F1} s; focus {Focus}, span {Span:F2}, " +
+                $"bearing {Bearing:F1}, pivot {pivot:F2}, gliding {gliding}, turning {turning}, grabbing {Grabbing}, " +
+                $"zoom anchor {zoomAt}, spin locked {SpinLocked}, zoom on focus {ZoomOnFocus}, " +
+                $"quiet {Mathf.Max(0,quietUntil-Time.unscaledTime):F2} s, keys down [{string.Join(",",pressed)}], " +
+                $"waiting for a fresh press [{string.Join(",",heldAtHalt)}], lens {Lens.pixelWidth}x{Lens.pixelHeight}, " +
+                $"window focused {Application.isFocused}");
         }
 
         void Pan(float dt, CameraInput input)

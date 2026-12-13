@@ -73,7 +73,12 @@ namespace Siltline
         AudioClip select, confirm, fail;
         float remainder, toastTime;
         bool draggingMap, frameMap, following, focusTransition, steering;
-        bool plainTab, switching, hadFocus = true;
+        bool plainTab, hadFocus = true;
+        // The field takes camera and order input this frame: the window has
+        // focus and no menu or end-of-battle screen is up.
+        public bool Live { get; private set; }
+        // Player checks stand in for the window's focus; null reads the window.
+        internal static bool? FocusOverride;
         int screenPixels;
         // A unit's counter or label pressed at the start of a drag; it is
         // chosen on release unless the drag became a box.
@@ -175,6 +180,8 @@ namespace Siltline
             Game = new Skirmish(Vale.Load());
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map);
+            // Keys held through the end screen wait for a fresh press.
+            Rig.Halt();
             View = new FieldView(Game, world);
             marks = new FieldMarks(this, world);
             Selection.Clear();
@@ -226,15 +233,20 @@ namespace Siltline
         // Focus and pause messages only mark a transition. Whether the window has
         // focus is read fresh every frame in Update, so a message that never
         // arrives can't leave the controls switched off while the game is in front.
-        void OnApplicationFocus(bool focused) => ResetSessionInput();
-        void OnApplicationPause(bool paused) => ResetSessionInput();
+        void OnApplicationFocus(bool focused) => focusTransition = true;
+        void OnApplicationPause(bool paused) => focusTransition = true;
 
+        // The window changed hands. A release that happened in another app
+        // never reaches this one, so a key, modifier or button would read as
+        // held until pressed again: a stuck Command turns every click into an
+        // order, a stuck Option every click into a camera drag. Start with
+        // everything released (the cursor keeps its place) and stop all motion.
         void ResetSessionInput()
         {
-            focusTransition = true;
-            switching=false;
             following=false;
             HaltInput();
+            if (Keyboard.current != null) InputSystem.ResetDevice(Keyboard.current);
+            if (Mouse.current != null) InputSystem.ResetDevice(Mouse.current);
         }
 
         // Measure the previous Update interval, independent of captureFramerate
@@ -318,25 +330,28 @@ namespace Siltline
             Pace();
             if (Time.frameCount==120 || Time.frameCount==600)
                 Debug.Log($"Siltline rendering: frame {Time.frameCount}, focused={Application.isFocused}");
-            bool focused = Application.isFocused || Application.isBatchMode;
+            bool focused = FocusOverride ?? (Application.isFocused || Application.isBatchMode);
             if (focused != hadFocus)
             {
                 hadFocus = focused;
-                ResetSessionInput();
+                focusTransition = true;
                 Debug.Log($"Siltline focus: {(focused ? "back" : "lost")} at {Time.realtimeSinceStartup:F1} s");
             }
+            if (focusTransition) ResetSessionInput();
             bool acceptInput = focused && !focusTransition;
             var keyboard=Keyboard.current;
-            bool systemChord=keyboard!=null && keyboard.tabKey.isPressed &&
+            // Command, Control or Option with Tab hands the window to a switcher:
+            // stop every gesture on the press. Only the press counts: a Tab whose
+            // release went to another app must not switch the controls off later
+            // whenever a modifier (Option for a camera drag) is held.
+            if (acceptInput && keyboard!=null && keyboard.tabKey.wasPressedThisFrame &&
                 (keyboard.leftMetaKey.isPressed || keyboard.rightMetaKey.isPressed ||
-                 keyboard.ctrlKey.isPressed || keyboard.altKey.isPressed);
-            if (systemChord && !switching)
+                 keyboard.ctrlKey.isPressed || keyboard.altKey.isPressed))
             {
-                HaltInput();
                 following=false;
+                HaltInput();
             }
-            switching=systemChord;
-            bool controls = acceptInput && !switching;
+            bool controls = acceptInput;
             if (!controls || keyboard==null) plainTab=false;
             NoteFrame(!acceptInput);
             steering = false;
@@ -368,10 +383,14 @@ namespace Siltline
             // While riding along with someone, the wheel zooms on them, not on the cursor.
             Rig.ZoomOnFocus = Following;
             bool wasModal = Modal;
-            if (controls && !wasModal)
+            // One place turns the field's input off: losing focus, a menu or the
+            // end of the battle all stop every gesture as they begin.
+            bool live = controls && !wasModal;
+            if (Live && !live) HaltInput();
+            Live = live;
+            if (live)
             {
-                float cameraDt = Mathf.Min(dt, 1f/30);
-                Rig.Update(cameraDt, draggingMap || Dragging || (OverHud && !fieldLabel));
+                Rig.Update(Mathf.Min(dt, 1f/30), OverHud && !fieldLabel, draggingMap || Dragging);
                 if (Rig.Steered && draggingMap) ReleasePointer();
                 steering = Rig.Steered || draggingMap;
                 if (Rig.Steered) following = false;
@@ -418,7 +437,6 @@ namespace Siltline
                 ++StepsThisFrame;
             }
             SimulationMs = Elapsed(ref started);
-            if (Game.Winner != 0 && !wasModal) HaltInput();
             for (int i=Selection.Count-1;i>=0;i--)
                 if (Selection[i].Safe || Selection[i].Archived(Game.Ticks))
                 {
@@ -437,8 +455,11 @@ namespace Siltline
                 var person = First.People[SelectedPerson];
                 Remember(person.Shared);
                 Remember(person.Direct);
+                // The ride-along ends where the person falls; their picture stays.
+                if (following && person.Condition == Condition.Dead) BeginNavigation(SelectedPerson);
                 if (following && acceptInput && !Modal && First.Id < View.VisibleGroups) Rig.Follow(View.Member(First,SelectedPerson).Ground());
             }
+            Rig.Watch(Time.unscaledDeltaTime, focused && !Modal, OverHud && !fieldLabel);
             OpenRoofs.Clear();
             if (HoveredStructure != null) OpenRoofs.Add(HoveredStructure.Id);
             foreach (var g in Selection)
@@ -523,7 +544,8 @@ namespace Siltline
             if (k.spaceKey.wasPressedThisFrame) Act(Action.Pause);
             // Commit only on a matching unmodified release. A focus switch,
             // modifier or menu between press and release cancels the gesture.
-            if (k.altKey.isPressed || k.shiftKey.isPressed) plainTab=false;
+            if (k.altKey.isPressed || k.shiftKey.isPressed || k.ctrlKey.isPressed ||
+                k.leftMetaKey.isPressed || k.rightMetaKey.isPressed) plainTab=false;
             else if (k.tabKey.wasPressedThisFrame) plainTab=true;
             if (k.tabKey.wasReleasedThisFrame)
             {
@@ -845,7 +867,7 @@ namespace Siltline
                 case Action.Guide:
                     bool show = Menu != Panel.Guide;
                     Cancel();
-                    if (show) { HaltInput(); Menu = Panel.Guide; }
+                    if (show) Menu = Panel.Guide;
                     break;
                 case Action.Recruit:
                     // R cycles infantry, ground vehicles and air/logistics.
@@ -914,7 +936,7 @@ namespace Siltline
                     hud.ExpandedMap=false;
                     Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Map.Layout.home);
                     break;
-                case Action.Restart: HaltInput(); Menu = Panel.Confirm; break;
+                case Action.Restart: Menu = Panel.Confirm; break;
                 case Action.Confirm: Restart(); break;
                 case Action.Back: Cancel(); break;
             }

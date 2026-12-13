@@ -240,6 +240,29 @@ namespace Siltline.Editor
                 var edge=rig.Focus;
                 Run(20,new CameraInput{Pointer=center,Pan=Vector2.left});
                 Require((rig.Focus-edge).magnitude>2,"stuck at the district edge");
+
+                // A slow trackpad scroll on a 120 Hz display zooms: it isn't noise.
+                rig.Center(new Vector2(Battlefield.Width,Battlefield.Height)*.5f);
+                float wide=rig.Span;
+                for (int i=0;i<60;i++) rig.Steer(1/120f,new CameraInput{Pointer=center,Wheel=.03f});
+                Require(Mathf.Abs(rig.Span/wide-Mathf.Exp(-.18f*1.8f))<.01f,$"slow trackpad scroll zoomed {rig.Span/wide:F3}");
+                // A window with no picture (minimised, mid full-screen) holds and
+                // moves nothing, and the first frame with a picture steers again.
+                var kept=(rig.Focus,rig.Span);
+                lens.rect=new Rect(0,0,0,0);
+                rig.Steer(dt,new CameraInput{Pointer=center,Grab=true,Wheel=1});
+                rig.Steer(dt,new CameraInput{Pointer=center*1.2f,Grab=true});
+                Require(kept==(rig.Focus,rig.Span) && !rig.Grabbing,"a window without a picture moved the view");
+                lens.rect=new Rect(0,0,1,1);
+                rig.Steer(dt,new CameraInput{Pointer=center,Wheel=1});
+                Require(rig.Span<kept.Span,"zoom did not resume once the picture came back");
+                // A cursor reported as not-a-number zooms about the middle.
+                rig.Steer(dt,new CameraInput{Pointer=new Vector2(float.NaN,float.NaN),Wheel=-1});
+                Require(float.IsFinite(rig.Focus.x) && float.IsFinite(rig.Focus.y) && float.IsFinite(rig.Span),"a broken cursor broke the view");
+                // The watchdog stays quiet through a command's glide and an idle view.
+                rig.Frame(new Vector2(60,60));
+                for (int i=0;i<300;i++) { rig.Steer(dt,new CameraInput{Pointer=center}); rig.Watch(dt,true,false); }
+                Require(rig.Alarm==null,"watchdog alarm: "+rig.Alarm);
                 return $"camera steady, {1-Mathf.Exp(-.18f):P0} zoom per notch, cursor held to {slip:F1} px, pan even to {lift:P0}";
             }
             finally { UnityEngine.Object.DestroyImmediate(lens.gameObject); }
