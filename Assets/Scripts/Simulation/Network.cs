@@ -115,17 +115,19 @@ namespace Siltline
         {
             Site best=null, own=null;
             float top=0;
-            string reason="Waiting: all sites stocked";
+            // Why it waits, as a kind and a site: the text is made only when it changes.
+            int wait=0;
+            Site about=null;
             foreach (var s in f.Sites) if (s.Run==run) { own=s; break; }
             foreach (var n in f.Sites)
             {
                 if (!n.Node || n.Lost || n.Parent==null) continue;
                 int need=n.Goal-Known(f,n)-Pending(f,n,run);
                 if (need<30) continue;
-                if (n.Priority==Urgency.Paused) { if (best==null) reason=$"Waiting: road to {n.Name} paused"; continue; }
+                if (n.Priority==Urgency.Paused) { if (best==null) { wait=1; about=n; } continue; }
                 var from=n.Parent;
                 int available=(from==f.Sites[0] ? from.Ammo : Known(f,from))-Floor(f,from);
-                if (available<30) { if (best==null) reason=$"Waiting: no stores at {from.Name}"; continue; }
+                if (available<30) { if (best==null) { wait=2; about=from; } continue; }
                 float distance=Vector2.Distance(run.Position,from.Position)+Vector2.Distance(from.Position,n.Position);
                 // The emptier a site is against its target, the sooner it is served:
                 // a near, half-full FOB must not starve an empty outpost.
@@ -151,7 +153,13 @@ namespace Siltline
             if (best==null)
             {
                 run.Idle=true;
-                run.Reason=reason;
+                if (run.Reason==null || run.WaitKind!=wait || run.WaitAbout!=about)
+                {
+                    run.WaitKind=wait;
+                    run.WaitAbout=about;
+                    run.Reason=wait==1 ? $"Waiting: road to {about.Name} paused" :
+                        wait==2 ? $"Waiting: no stores at {about.Name}" : "Waiting: all sites stocked";
+                }
                 run.Destination=null;
                 return;
             }

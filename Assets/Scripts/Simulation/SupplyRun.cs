@@ -53,6 +53,8 @@ namespace Siltline
         // The pad at the main yard this truck was first given.
         internal readonly Vector2 Base;
         internal bool Decided;
+        internal int WaitKind=-1;
+        internal Site WaitAbout;
         readonly List<Vector2> route = new List<Vector2>();
         bool outbound = true, deliveredSinceLoss;
         int cursor, revision = -1;

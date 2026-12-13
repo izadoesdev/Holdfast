@@ -27,6 +27,8 @@ namespace Siltline
             public bool Auto = true, Lost;
             public Crewing State = Crewing.Manned;
             public string Reason;
+            public Section Who;
+            public int Need;
         }
 
         readonly Dictionary<Structure,Crew> crews = new();
@@ -95,11 +97,11 @@ namespace Siltline
             if (b.Inside > 0 && b.Side == b.BuiltBy) { Set(b,c,Crewing.Manned,null); c.Lost = false; return; }
             if (c.Team != null && Ticks - c.SentAt < 1800)
             {
-                Set(b,c,Crewing.OnTheWay,$"Manning: {c.Team.Call} on the way");
+                Set(b,c,Crewing.OnTheWay,c.Team);
                 return;
             }
             c.Team = null;
-            if (!c.Auto) { Set(b,c,Crewing.Off,$"Unmanned: auto-crew off"); return; }
+            if (!c.Auto) { Set(b,c,Crewing.Off,null); return; }
             Staff(b,c,CrewReach);
         }
 
@@ -138,8 +140,7 @@ namespace Siltline
             }
             if (best == null)
             {
-                Set(b,c,c.Lost ? Crewing.CrewDown : Crewing.Unmanned,
-                    c.Lost ? $"Crew down: needs {b.Capacity}" : $"Unmanned: needs {b.Capacity}");
+                Set(b,c,c.Lost ? Crewing.CrewDown : Crewing.Unmanned,null);
                 return false;
             }
             var reason = (b.Service is { Type: Works.Outpost } ? "Post at " : "Man ") + (b.Service?.Name ?? b.Name);
@@ -153,7 +154,7 @@ namespace Siltline
             c.Team = best;
             c.Serial = desk.Units[best.Id].Issued;
             c.SentAt = Ticks;
-            Set(b,c,Crewing.OnTheWay,c.Lost ? $"Crew down: re-manning ({best.Call})" : $"Manning: {best.Call} on the way");
+            Set(b,c,Crewing.OnTheWay,best);
             return true;
         }
 
@@ -164,11 +165,27 @@ namespace Siltline
         }
 
         // One radio notice when a work stops working or can't be manned, never a stream.
-        void Set(Structure b,Crew c,Crewing state,string reason)
+        // The label text is built only when what it says changes: crews are
+        // reviewed every tick and must not leave garbage behind each time.
+        void Set(Structure b,Crew c,Crewing state,Section who)
         {
             var old = c.State;
+            int need = b.Capacity;
+            if (state != old || who != c.Who || need != c.Need || c.Reason == null && state != Crewing.Manned)
+            {
+                c.Who = who;
+                c.Need = need;
+                c.Reason = state switch
+                {
+                    Crewing.OnTheWay => c.Lost ? $"Crew down: re-manning ({who.Call})" : $"Manning: {who.Call} on the way",
+                    Crewing.CrewDown => $"Crew down: needs {need}",
+                    Crewing.Unmanned => $"Unmanned: needs {need}",
+                    Crewing.Off => "Unmanned: auto-crew off",
+                    _ => null
+                };
+            }
             c.State = state;
-            c.Reason = reason;
+            var reason = c.Reason;
             if (state == old || state is Crewing.Manned or Crewing.OnTheWay) return;
             if (c.NotifiedAt >= 0 && Ticks - c.NotifiedAt < 1200) return;
             c.NotifiedAt = Ticks;
