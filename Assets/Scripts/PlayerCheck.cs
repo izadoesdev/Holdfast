@@ -792,6 +792,33 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"InfantryOrders");
+                yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Supply));
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"SupplyStart");
+                float beforeTruck=f.Supplies;
+                int beforeStaff=f.Personnel;
+                f.Personnel=0;
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyOrder));
+                Require(f.Queue.Count==0 && f.Supplies==beforeTruck?null:"Failed truck order spent supplies");
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"SupplyNoStaff");
+                f.Personnel=beforeStaff;
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyOrder));
+                Require(f.Queue.Count==1 && f.Queue[0].Role==Role.Hauler && !f.Queue[0].Fleet && f.Supplies<beforeTruck?
+                    null:"Supply did not order a field truck");
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"SupplyQueued");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyOrder));
+                Require(f.Queue.Count==0 && f.Supplies==beforeTruck && f.Personnel==beforeStaff?null:"Supply truck refund failed");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplySite,0));
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"SupplyYard");
+                field.Act(Action.Chart);
+                yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Sniper));
                 yield return Click(mouse,hud.ControlCenter(Action.Tab,4));
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Hauler));
@@ -869,10 +896,37 @@ namespace Siltline
                 Require(hud.ExpandedMap ? null : "Control map did not open");
                 Save(lens,target,"ControlMap");
                 yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Supply));
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"SupplyOverview");
+                var center=hud.ControlCenter(Action.Map);
+                var sample=center+new Vector2(131,0);
+                float extent=Vector2.Distance(hud.ToMap(center),hud.ToMap(sample));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,-1));
+                Require(Vector2.Distance(hud.ToMap(center),hud.ToMap(sample))>extent?null:"Supply zoom did not move the map");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,3));
+                Require(Vector2.Distance(hud.ToMap(center),hud.ToMap(sample))>extent*2?null:"District locator did not zoom out");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,0));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,-1));
+                var ground=hud.ToMap(center);
+                var pan=center+new Vector2(245,-232);
+                yield return Drag(mouse,pan,pan+new Vector2(-60,0));
+                Require((ground-hud.ToMap(center)).sqrMagnitude>1?null:"Supply drag did not pan");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,0));
+                Require(Mathf.Abs(Vector2.Distance(hud.ToMap(center),hud.ToMap(sample))-extent)<.01f?null:"Fit network failed");
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,hauler.Id));
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyStep,1));
                 yield return Click(mouse,hud.ControlCenter(Action.SupplySite,0));
                 yield return Click(mouse,hud.ControlCenter(Action.SupplySite,f.Sites.IndexOf(post)));
+                Require(game.SupplyFor(hauler)==null?null:"Inspecting an outpost dispatched a truck");
+                int postId=f.Sites.IndexOf(post);
+                yield return Click(mouse,hud.ControlCenter(Action.Route,postId));
+                Require(post.Priority==Urgency.High?null:"Cannot raise road priority");
+                yield return Click(mouse,hud.ControlCenter(Action.Route,postId));
+                Require(post.Priority==Urgency.Paused && !hud.HasPanelControl(Action.QuickSupply,0)?null:"Paused road still offered dispatch");
+                yield return Click(mouse,hud.ControlCenter(Action.Route,postId));
+                Require(post.Priority==Urgency.Normal?null:"Cannot resume road deliveries");
+                yield return Click(mouse,hud.ControlCenter(Action.QuickSupply));
                 Require(game.SupplyFor(hauler)?.Destination==post ? null : "Failed to assign truck to ring");
                 Point(mouse,new Vector2(8,24));
                 yield return null;
@@ -882,8 +936,15 @@ namespace Siltline
                 Require(assigned.Paused && game.SupplyFor(hauler)==assigned?null:"Pause lost truck assignment");
                 yield return Click(mouse,hud.ControlCenter(Action.PauseSupply));
                 Require(!assigned.Paused?null:"Truck did not resume");
-                yield return Click(mouse,hud.ControlCenter(Action.SupplyStep,2));
+                yield return Click(mouse,hud.ControlCenter(Action.EditSupply));
+                Require(!hud.HasPanelControl(Action.QuickSupply,0)?null:"Replacing an unchanged route would lose delivery history");
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,sniper.Id));
+                Require(game.SupplyFor(hauler)==assigned?null:"Inspecting a route replaced its current assignment");
+                yield return Click(mouse,hud.ControlCenter(Action.CancelSupply));
+                Require(game.SupplyFor(hauler)==assigned?null:"Cancelling a draft detached the truck");
+                yield return Click(mouse,hud.ControlCenter(Action.EditSupply));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,sniper.Id));
+                yield return Click(mouse,hud.ControlCenter(Action.QuickSupply));
                 Require(game.SupplyFor(hauler)?.Target==sniper ? null : "Failed to resupply moving group");
                 var compactMap=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
                 lens.targetTexture=compactMap;
@@ -904,6 +965,13 @@ namespace Siltline
                 Save(lens,target,"SupplyPreview");
                 yield return Click(mouse,hud.ControlCenter(Action.QuickSupply));
                 Require(game.SupplyFor(hauler)?.Destination==post?null:"Quick dispatch did not reach selected outpost");
+                var trip=game.SupplyFor(hauler);
+                for (int i=0;i<240 && trip.Delivered==0;i++) game.Tick();
+                Require(trip.Delivered>0 && post.Ammo>0?null:"Assigned field truck did not supply the selected outpost");
+                for (int i=0;i<100 && game.ReportedStores(post)<post.Goal;i++) game.Tick();
+                Require(game.ReportedStores(post)>=post.Goal && trip.Delivered>0?null:"Stock report never reached Supply");
+                for (int i=0;i<4;i++) yield return null;
+                Save(lens,target,"SupplyDelivery");
                 yield return Click(mouse,hud.ControlCenter(Action.PinLayer,(int)MapLayer.Supply));
                 Require(!hud.ExpandedMap && hud.FieldLayer==MapLayer.Supply?null:"Failed to overlay supply on the field");
                 Point(mouse,new Vector2(8,24));
@@ -925,6 +993,20 @@ namespace Siltline
                 Point(mouse,point);
                 yield return null;
                 Require(sniper.Issued>issued && sniper.Target==post.Host.Id ? null : "Right-click did not send the selected team to the post");
+
+                // A forward base contributes an automatic truck independently of the player fleet.
+                var forward=game.Prebuild(Works.ForwardBase);
+                Require(forward?.Run!=null?null:"No automatic supply truck at forward base");
+                for (int i=0;i<500 && forward.Run.State!=Freight.Outbound;i++) game.Tick();
+                Require(forward.Run.Destination==forward && forward.Run.Cargo>0 && forward.Run.State==Freight.Outbound?
+                    null:"No automatic load left the yard");
+                field.Act(Action.MapLayer,(int)MapLayer.Supply);
+                yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.SupplySite,f.Sites.IndexOf(forward)));
+                Require(game.SupplyFor(hauler)==null && game.ReportedStores(forward)==0?null:"Inspecting inbound freight credited it early");
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"SupplyInbound");
             }
             else if (Flag("-check-service"))
             {

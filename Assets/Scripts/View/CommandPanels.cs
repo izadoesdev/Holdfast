@@ -686,8 +686,9 @@ namespace Siltline
         static string StockAlert(Group g)
         {
             if (g.People==null || g.People.Length==0 || !g.Ready || StockLimit(g)==0) return null;
-            if (g.People[0].Reserve==0) return g.Stats.Cargo>0?"Empty":"No reserve";
-            return g.People[0].Reserve<=StockLimit(g)/4?"Low stock":null;
+            int stock=g.ReportedReserve;
+            if (stock==0) return g.Stats.Cargo>0?"Empty":"No reserve";
+            return stock>0 && stock<=StockLimit(g)/4?"Low stock":null;
         }
 
         // Every unit, top left. The number matches its field label and destination pin.
@@ -986,7 +987,7 @@ namespace Siltline
                 if (Game.CanSupplyGroup(g)) Hitbox(stock,Action.SupplyGroup,"Preview a truck for this group",g.Id);
                 else Hitbox(stock,Action.MapLayer,"Manage trucks in Supply",(int)MapLayer.Supply);
                 Text(alert??"Reserve",stock.x,stock.center.y,12,alert==null?quiet:amber,max:55);
-                Code(Pair(g.People[0].Reserve,capacity),stock.xMax,stock.center.y,alert==null?ice:amber,10,Align.Right);
+                Code(Pair(g.ReportedReserve,capacity),stock.xMax,stock.center.y,alert==null?ice:amber,10,Align.Right);
             }
             int queued = Game.Queued(g);
             float end=cx-8;

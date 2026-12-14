@@ -285,6 +285,25 @@ namespace Siltline
         public readonly Role Role;
         public Profile Stats => Profile.Roster[(int)Role];
         public PersonReport[] People { get; internal set; }
+
+        // Every member reports the shared reserve. A casualty can leave the
+        // first slot with an older report than the rest of the group.
+        internal int ReportedReserve
+        {
+            get
+            {
+                if (People==null) return -1;
+                int latest=-1,stock=-1;
+                for (int i=0;i<People.Length;i++)
+                {
+                    ref readonly var report=ref People[i];
+                    if (report.At<=latest) continue;
+                    latest=report.At;
+                    stock=report.Reserve;
+                }
+                return stock;
+            }
+        }
         internal ServiceRecord[] Service;
         public Vector2 Position { get; internal set; }
         public Vector2 Destination { get; internal set; }

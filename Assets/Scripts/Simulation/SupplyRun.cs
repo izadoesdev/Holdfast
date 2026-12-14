@@ -418,7 +418,8 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
-        const int DepotReach=20, TruckReach=15, FreightRate=36, TruckRate=15;
+        internal const int DepotReach=20, TruckReach=15;
+        const int FreightRate=36, TruckRate=15;
 
         public SupplyLine SupplyFor(Group truck) =>
             truck!=null && truck.Id>=0 && truck.Id<Groups.Count && Groups[truck.Id]==truck ? blue[truck.Id].Supply : null;
@@ -433,6 +434,10 @@ namespace Siltline
 
         public bool CanSupplyTo(Site site) => site!=null && site.Node && site.Side==Company.Side &&
             !site.Lost && site.Host?.Collapsed!=true && Company.Sites.Contains(site);
+
+        // A partly loaded truck already in reach tops up before starting the trip.
+        internal static bool PickupFirst(int cargo,int capacity,Vector2 at,Site source) =>
+            cargo<=0 || cargo<capacity && DistanceSquared(at,source.Position)<=DepotReach*DepotReach;
 
         public string AssignSupply(Group truck,Site source,Site destination=null,Group target=null)
         {
@@ -449,7 +454,7 @@ namespace Siltline
             s.Queue.Clear();
             s.Supply=new SupplyLine(truck,source,destination,target)
             {
-                Loading=s.Reserve==0 || s.Reserve<s.Capacity && DistanceSquared(s.Position,source.Position)<=DepotReach*DepotReach
+                Loading=PickupFirst(s.Reserve,s.Capacity,s.Position,source)
             };
             if (s.Leader.Walking || s.InboundOrder || s.LastOrder!=truck.Issued)
                 Transmit(s,Intent.Wait,s.Position,"Hold",supplyOrder:true);

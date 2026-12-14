@@ -83,6 +83,10 @@ namespace Siltline
         public string FleetError() => OrderError(Company,Role.Hauler,true,null,out _);
         public string RecruitError(Role role,Site post=null) => OrderError(Company,role,false,post,out _);
 
+        // Supply quotes the same pickup, price and staff that production will reserve.
+        internal string FieldTruckQuote(out (Site source,bool waiting,int cost,int staff) order) =>
+            OrderError(Company,Role.Hauler,false,null,out order);
+
         string OrderError(Force f,Role role,bool fleet,Site post,
             out (Site source,bool waiting,int cost,int staff) order)
         {

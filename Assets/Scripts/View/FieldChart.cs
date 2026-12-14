@@ -23,15 +23,17 @@ namespace Siltline
 
         string ChartTitle => play.SelectedPerson>=0?"LOCAL VIEW":Upper(Game.Map.Layout.Name);
 
+        static Rect SurveyArt(Vale layout) => layout.Id switch
+        {
+            District.Frostmill => new Rect(1040,2732,560,448),
+            District.DryHollow => new Rect(1612,2732,430,216),
+            District.WhiteBasin => new Rect(1612,2960,430,216),
+            _ => new Rect(1040,640,640,512)
+        };
+
         void Survey(Rect box,Vale layout)
         {
-            Paint(box,white,layout.Id switch
-            {
-                District.Frostmill => new Rect(1040,2732,560,448),
-                District.DryHollow => new Rect(1612,2732,430,216),
-                District.WhiteBasin => new Rect(1612,2960,430,216),
-                _ => new Rect(1040,640,640,512)
-            });
+            Paint(box,white,SurveyArt(layout));
             if (layout.Id!=District.Frostmill) return;
             float sx=box.width/Battlefield.Width,sy=box.height/Battlefield.Height;
             foreach (var street in Vale.Streets)
@@ -95,13 +97,15 @@ namespace Siltline
                 Icon(28,frame.x+11,frame.y+9,17,ice);
                 Code(ChartTitle,frame.x+35,frame.y+17,paper,12);
                 LayerTabs(new Rect(frame.center.x-138,frame.y+2,276,31));
-                ToolIcon(new Rect(frame.xMax-81,frame.y+4,34,27),18,Action.Overview,"Zoom to district   `");
+                if (SupplyOpen) SupplyZoomButtons(new Rect(frame.xMax-202,frame.y+3,152,29));
+                else ToolIcon(new Rect(frame.xMax-81,frame.y+4,34,27),18,Action.Overview,"Zoom to district   `");
                 var toggle=new Rect(frame.xMax-43,frame.y+4,37,27);
                 bool hot=Hitbox(toggle,Action.Chart,"Close map   M");
                 Code("- M",toggle.center.x,toggle.center.y,hot?amber:paper,12,Align.Center);
             }
             float wide=chart.width;
             Hitbox(chart,Action.Map);
+            if (SupplyOpen) { SupplyChart(); return; }
             Survey(chart,Game.Map.Layout);
             if (ExpandedMap && layer==MapLayer.Control || FieldLayer==MapLayer.Control) ControlOverlay();
             if (FieldLayer==MapLayer.Supply)
@@ -109,7 +113,6 @@ namespace Siltline
                     if (Game.SupplyFor(group) is SupplyLine line)
                         RouteStroke(line.Source.Position,line.Destination?.Position??line.Target.Position,line.Paused?quiet:amber);
             if (play.Mode==Tool.Build) ConstructionAreas();
-            if (ExpandedMap && layer==MapLayer.Supply) Paint(chart,Fade(ink,.43f));
             if (ExpandedMap)
             {
                 Block(chart.x,chart.y,chart.width,22,Fade(ink,.65f));
@@ -138,8 +141,7 @@ namespace Siltline
             if (ExpandedMap && layer!=MapLayer.Field)
             {
                 var space=new Rect(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
-                if (layer==MapLayer.Control) ControlMarkers(space);
-                else SupplyMarkers(space);
+                ControlMarkers(space);
                 PaintLabels();
                 return;
             }
@@ -847,7 +849,7 @@ namespace Siltline
                     if (FieldLayer==MapLayer.Supply && g.People is { Length:>0 } && StockLimit(g)>0)
                     {
                         color=StoreTint(g);
-                        detail=Game.SupplyFor(g)?.Status??UnitStores(g);
+                        detail=Game.SupplyFor(g) is SupplyLine service?Join(service.Status," / ",Pair(g.ReportedReserve,g.Stats.Cargo)):UnitStores(g);
                     }
                     float rise=Mathf.Max(16,tracks[g.Id].Rise*h/Mathf.Max(1,play.Rig.Span)+(selected?19:12));
                     Marker(p,g.Call,detail,Insignia(g.Role),color,Action.Unit,g.Id,bounds,GroupKey|g.Id,rise:rise,alpha:closeness);
@@ -881,12 +883,18 @@ namespace Siltline
                         site.Capture>0 ? Phrase("{0}% overrun",Mathf.Min(99,Mathf.RoundToInt(site.Capture*100))) : null;
                     // Stock as headquarters last heard it, and the road's priority.
                     bool node=site.Node && i>0;
+                    if (status==null && i==0 && FieldLayer==MapLayer.Supply) status=StockReport(site);
                     if (status==null && node)
                         status=Join(site.Reported<0?"Awaiting report":Pair(site.Reported,site.Goal),site.Reported<0?null:" stores",
                             site.Priority==Urgency.Paused?" / paused":site.Priority==Urgency.High?" / high":null,
                             Game.RadioCut(site)?" / radio cut":null);
                     var tint=site.Lost||site.Capture>0?accent:type==Works.Clinic?calm:
                         node && (site.Priority==Urgency.Paused || site.Reported<0)?quiet:node && site.Reported*4<site.Goal?amber:ice;
+                    if (FieldLayer==MapLayer.Supply && site.Node && !site.Lost && site.Capture<=0)
+                    {
+                        int stock=Game.ReportedStores(site);
+                        tint=stock<0 || site.Priority==Urgency.Paused?quiet:stock*4<=site.Goal?accent:calm;
+                    }
                     var action=site.Lost ? Action.Block : type switch
                     {
                         Works.ForwardBase=>Action.Base, Works.Outpost=>Action.Outpost,

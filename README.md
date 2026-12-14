@@ -193,16 +193,29 @@ known sites and the last 30 seconds of reports. Hover to inspect the area
 within 60 m. In Town Control, flags take precedence inside each capture circle.
 Click a town in the list to focus the camera there.
 
-**Supply** shows reported stock, automatic roads and active trucks. Click a
-group’s reserve, **Add supply truck** at an outpost, or a destination on the
-supply map to preview an idle truck and pickup site. Check the suggested route
-and click **Dispatch truck** to start it. To set a route manually, select a
-truck, choose **Load at**, then click a different base, depot, outpost or group.
+**Supply** opens on your network. Scroll to zoom, drag to pan, or click the
+district inset to see the whole map. **Fit network** brings everyone back into
+view. Click the selected destination at the top of the sidebar to frame its
+trip. **Stock** puts unserved shortages first. The time beside a count tells
+you how old the report is. Stores on the way appear separately until unloading
+and the next report.
 
-An assigned truck repeats trips, follows a moving group and retries blocked
-roads. **Pause** keeps its cargo and assignment. **Resume** restarts the line.
-**Detach** or a direct order ends it. Trucks move field stores. Construction
-supplies and recruits arrive separately on the main delivery schedule.
+Blue circles mark local supply from stocked sites and parked, loaded field
+trucks. Green lines show automatic roads. A forward base or depot adds an
+automatic truck that can serve other sites too. Change road priority on the
+destination card. Pausing a road also suspends field truck drops at that site.
+
+Select a group or site in **Stock** or on the map to preview a repeating
+shuttle. A group’s reserve and **Add supply truck** at an outpost open the
+same preview. Check the suggested idle truck and load point or change them
+under **Trucks** and **Pickups**. If no truck is free, order one here. The
+amber dashed line shows the proposed route. Click **Dispatch** to start it.
+
+A truck follows a moving group and retries blocked roads. **Pause** keeps the
+cargo and assignment. **Reroute** previews a change while the old line runs.
+**Replace route** confirms it and **Cancel** keeps the original line.
+**Detach** or a direct order ends the assignment. Field trucks move stores.
+Construction supplies and recruits arrive separately at the main FOB.
 
 ## Research
 

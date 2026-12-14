@@ -260,13 +260,20 @@ namespace Siltline
                 var color=site.Priority==Urgency.Paused || stores<0?Color.gray:
                     site.Run?.State==Freight.Blocked || stores*4<=site.Goal?red:green;
                 Ring(site.Position,site.Plan.Radius+1,stroke*2,color);
+                if (stores>0) Ring(site.Position,Skirmish.DepotReach,stroke,blue,3);
                 if (site.Parent is { Lost:false }) Dashes(site.Parent.Position,site.Position,stroke*1.8f,color);
                 if (site.Run is { Idle:false } run) Path(run.Road,stroke*2,color,false);
             }
             foreach (var g in game.Groups)
             {
-                if (g.Role!=Role.Hauler || game.SupplyFor(g) is not SupplyLine line) continue;
-                var tint=line.Paused?Color.gray:yellow;
+                if (g.Role!=Role.Hauler) continue;
+                if (game.SupplyFor(g) is not SupplyLine line)
+                {
+                    if (game.CanHaul(g) && !g.ActiveOrder && g.ReportedReserve>0)
+                        Ring(g.Position,Skirmish.TruckReach,stroke,blue,3);
+                    continue;
+                }
+                var tint=line.Paused || line.Destination?.Priority==Urgency.Paused?Color.gray:yellow;
                 Dashes(line.Source.Position,line.Target?.Position??line.Destination.Position,stroke*3,tint);
                 if (g.ActiveOrder) Path(g.Course,stroke*2,tint,false);
             }

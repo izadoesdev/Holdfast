@@ -16,7 +16,7 @@ namespace Siltline
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
         Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
-        CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply,
+        CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone
     }
@@ -996,6 +996,8 @@ namespace Siltline
                 return;
             }
             if (Rig.Grabbing) return;
+            if (hud.SupplyOpen && hud.OverChart(Pointer) && !draggingMap && Rig.RawWheel!=0)
+                hud.ZoomSupply(Pointer,Mathf.Clamp(Rig.RawWheel,-1,1));
             var k = Keyboard.current;
             bool modifier = Prefs.Modifier.Enabled && k != null && (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
             bool click = mouse.leftButton.wasPressedThisFrame;
@@ -1073,6 +1075,7 @@ namespace Siltline
                 {
                     BeginNavigation();
                     draggingMap = true;
+                    if (hud.SupplyOpen) hud.StartMapDrag(Pointer);
                     frameMap = Rig.Span > 180;
                 }
                 else if (OverHud && !unit) Act(hit.action, hit.value);
@@ -1102,7 +1105,8 @@ namespace Siltline
                 // Keep the gesture captured across base badges and unit labels.
                 if (!hud.OverChart(Pointer)) { ReleasePointer(); Rig.CancelNavigation(); return; }
                 steering = true;
-                Rig.Center(hud.ToMap(Pointer),frameMap);
+                if (!hud.SupplyOpen || hud.DragSupply(Pointer,mouse.leftButton.wasReleasedThisFrame))
+                    Rig.Center(hud.ToMap(Pointer),frameMap);
             }
             if (!mouse.leftButton.wasReleasedThisFrame) return;
             draggingMap = false;
@@ -1420,7 +1424,6 @@ namespace Siltline
                 case Action.PinLayer:
                     hud.PinLayer((MapLayer)id);
                     break;
-                    break;
                 case Action.FindGround:
                     if (Mode!=Tool.Build) break;
                     var near=Game.NearestArea(Plan,Rig.Focus);
@@ -1438,6 +1441,9 @@ namespace Siltline
                     if (!hud.ExpandedMap) Act(Action.Chart);
                     hud.ShowLayer((MapLayer)id);
                     break;
+                case Action.EditSupply:
+                case Action.SupplyOrder:
+                case Action.SupplyZoom:
                 case Action.SupplyUnit:
                 case Action.SupplySite:
                 case Action.SupplyStep:

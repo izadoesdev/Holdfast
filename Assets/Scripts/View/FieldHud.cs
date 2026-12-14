@@ -134,7 +134,8 @@ namespace Siltline
         public Vector2 ToMap(Vector2 point)
         {
             var uv = Rect.PointToNormalized(chart,ToHud(point));
-            return new Vector2(uv.x*Battlefield.Width,(1-uv.y)*Battlefield.Height);
+            var at=new Vector2(uv.x*Battlefield.Width,(1-uv.y)*Battlefield.Height);
+            return SupplyOpen ? supplyWindow.min+at/supplyZoom : at;
         }
 
         // Panels win over the field. Among field marks under the pointer the

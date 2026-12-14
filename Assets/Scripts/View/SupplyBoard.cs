@@ -1,0 +1,565 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class FieldHud
+    {
+        // Quantities are reports, not live inventories. A truck's load is not
+        // stock at its destination until the simulation unloads it.
+        readonly struct SupplyPoint
+        {
+            public readonly Site Site;
+            public readonly Group Group;
+            public readonly int Stock, Goal, Inbound, Id;
+            public readonly SupplyLine Service;
+            public readonly SupplyRun Road;
+            public bool Interrupted => Road!=null && (Road.TurnedBack || Road.State==Freight.Blocked);
+            public bool Valid => Site!=null || Group!=null;
+            public bool Truck => Group?.Role==Role.Hauler;
+            public bool Low => Stock>=0 && Stock*4<=Goal;
+            public bool Paused => Site?.Priority==Urgency.Paused;
+            public bool Covered => Inbound>0 || Service!=null || Road?.State==Freight.Loading;
+            public int Missing => Stock<0?0:Mathf.Max(0,Goal-Stock-Inbound);
+            public string Name => Site?.Name??Group?.Call;
+            public Vector2 Position => Site?.Position??Group.Position;
+            public Action Command => Site!=null?Action.SupplySite:Action.SupplyUnit;
+            public int Icon => Site!=null?Glyph(Site.Type):Insignia(Group.Role);
+            public bool Same(SupplyPoint p) => Site==p.Site && Group==p.Group;
+
+            public SupplyPoint(Site site,Group group,int id,int stock,int goal,int inbound,SupplyLine service,SupplyRun road=null)
+            {
+                Site=site; Group=group; Id=id; Stock=stock; Goal=goal; Inbound=inbound; Service=service; Road=road;
+            }
+
+            // Unserved shortages first. A paused or blocked route still needs attention.
+            int Rank => Paused || Interrupted || Service?.Paused==true || Service?.Status=="Road blocked" ? 1 :
+                Low && !Covered ? 0 : Low ? 2 : Stock<0 ? 3 : Missing>0 ? 4 : 5;
+            public static int Compare(SupplyPoint a,SupplyPoint b)
+            {
+                int order=a.Rank.CompareTo(b.Rank);
+                if (order==0) order=(a.Stock*b.Goal).CompareTo(b.Stock*a.Goal);
+                if (order==0) order=((int)a.Command).CompareTo((int)b.Command);
+                return order!=0?order:a.Id.CompareTo(b.Id);
+            }
+        }
+
+        const int Trucks=0,Origins=1,Destinations=2;
+        readonly List<SupplyPoint> stops=new(48),fleet=new(12),origins=new(12);
+        readonly List<SupplyLine> shuttles=new(12);
+        SupplyPoint destination;
+        Group truck;
+        Site pickup;
+        SupplyLine editing;
+        bool pickedTruck,hasRoadTruck;
+        int routeStep,routePage,available;
+        string routeNotice;
+        Production truckOrder;
+        internal bool SupplyOpen => ExpandedMap && layer==MapLayer.Supply;
+        SupplyLine Operating => editing==null?Game.SupplyFor(truck):null;
+        bool ChangedTrip => editing==null || editing.Source!=pickup || editing.Destination!=destination.Site || editing.Target!=destination.Group;
+        bool DraftReady => ChangedTrip && destination.Valid && !destination.Paused && pickup!=null &&
+            (editing!=null?Game.SupplyFor(truck)==editing:IdleTruck(truck));
+
+        string UnitStores(Group g)
+        {
+            int stock=g.ReportedReserve;
+            return stock<0?"Awaiting report":Join(Pair(stock,StockLimit(g)),g.Role==Role.Hauler?" cargo":" stores");
+        }
+
+        Color32 StoreTint(Group g)
+        {
+            int stock=g.ReportedReserve;
+            return stock<0?quiet:stock*4<=StockLimit(g)?accent:g.Role==Role.Hauler?amber:ice;
+        }
+
+        Color32 PointTint(SupplyPoint p) => p.Stock<0 || p.Paused?quiet:p.Truck?amber:p.Low?accent:p.Site!=null?calm:ice;
+        bool IdleTruck(Group g) => Game.CanHaul(g) && !g.ActiveOrder && Game.SupplyFor(g)==null;
+
+        void ReadNetwork()
+        {
+            stops.Clear();
+            fleet.Clear();
+            origins.Clear();
+            shuttles.Clear();
+            available=0;
+            hasRoadTruck=false;
+            foreach (var site in Game.Sites)
+                if (!site.Lost && site.Run is { Wrecked:false }) { hasRoadTruck=true; break; }
+            truckOrder=null;
+            foreach (var job in Game.Company.Queue)
+                if (job.Role==Role.Hauler && !job.Fleet) { truckOrder=job; break; }
+            foreach (var g in Units)
+            {
+                if (!Game.CanHaul(g)) continue;
+                var route=Game.SupplyFor(g);
+                if (route!=null) shuttles.Add(route);
+                else if (!g.ActiveOrder) available++;
+                fleet.Add(new SupplyPoint(null,g,g.Id,g.ReportedReserve,g.Stats.Cargo,0,route));
+            }
+            SupplyLine Serving(Site site,Group group)
+            {
+                foreach (var route in shuttles)
+                    if (route.Destination==site && route.Target==group) return route;
+                return null;
+            }
+            for (int i=0;i<Game.Sites.Count;i++)
+            {
+                var site=Game.Sites[i];
+                if (!Game.CanSupplyTo(site)) continue;
+                int coming=0;
+                SupplyRun assigned=null;
+                // Automatic trucks can be reassigned away from their home site.
+                foreach (var owner in Game.Sites)
+                {
+                    var run=owner.Run;
+                    if (run==null || run.Destination!=site || owner.Lost || Game.Sites[0].Lost || run.Idle || run.Wrecked) continue;
+                    assigned??=run;
+                    if (!run.TurnedBack && run.State is Freight.Outbound or Freight.Unloading)
+                    {
+                        coming+=run.Cargo;
+                        assigned=run;
+                    }
+                }
+                var point=new SupplyPoint(site,null,i,Game.ReportedStores(site),site.Goal,coming,Serving(site,null),assigned);
+                stops.Add(point);
+                if (Game.CanSupplyFrom(site)) origins.Add(point);
+            }
+            foreach (var g in Units)
+                if (Game.CanSupplyGroup(g) && g.People is { Length:>0 } && g.ReportedAt>=0 && g.LostAt<0)
+                    stops.Add(new SupplyPoint(null,g,g.Id,g.ReportedReserve,StockLimit(g),0,Serving(null,g)));
+            stops.Sort(SupplyPoint.Compare);
+        }
+
+        SupplyPoint FindStop(Site site,Group group)
+        {
+            foreach (var stop in stops)
+                if (stop.Site==site && stop.Group==group) return stop;
+            return default;
+        }
+
+        void ResetSupply()
+        {
+            destination=default;
+            truck=null;
+            pickup=null;
+            editing=null;
+            pickedTruck=false;
+            routeStep=Destinations;
+            routePage=0;
+            routeNotice=null;
+        }
+
+        SupplyPoint FirstStop()
+        {
+            foreach (var stop in stops) if (stop.Site!=Game.Sites[0]) return stop;
+            return stops.Count==0?default:stops[0];
+        }
+
+        void OpenSupply()
+        {
+            ReadNetwork();
+            FitNetwork();
+            if (Game.CanHaul(play.First)) InspectTruck(play.First);
+            else if (stops.Count!=0) InspectStop(FirstStop());
+        }
+
+        internal void SuggestDelivery(Site site,Group group)
+        {
+            InspectStop(FindStop(site,group));
+            if (destination.Valid) FitNetwork(true);
+        }
+
+        void InspectTruck(Group g)
+        {
+            if (!Game.CanHaul(g)) { routeNotice="Truck no longer available"; return; }
+            truck=g;
+            editing=null;
+            pickedTruck=IdleTruck(g);
+            if (Game.SupplyFor(truck) is SupplyLine line)
+            {
+                destination=FindStop(line.Destination,line.Target);
+                pickup=line.Source;
+            }
+            else if (!destination.Valid && stops.Count>0) InspectStop(FirstStop(),true);
+            routeStep=Destinations;
+            routePage=0;
+        }
+
+        void InspectStop(SupplyPoint next,bool keepTruck=false)
+        {
+            if (!next.Valid) { routeNotice="Destination unavailable"; return; }
+            destination=next;
+            if (!keepTruck && next.Service!=null) { InspectTruck(next.Service.Truck); return; }
+            if (!keepTruck) { editing=null; truck=null; pickedTruck=false; }
+            if (!keepTruck || !Game.CanSupplyFrom(pickup) || pickup==next.Site)
+            {
+                pickup=null;
+                float best=float.PositiveInfinity;
+                foreach (var origin in origins)
+                {
+                    if (origin.Site==next.Site) continue;
+                    float distance=(origin.Position-next.Position).magnitude;
+                    if (Game.ReportedSurplus(origin.Site)==0) distance+=Battlefield.Width+Battlefield.Height;
+                    if (distance<best) { pickup=origin.Site; best=distance; }
+                }
+            }
+            if (truck==null) SuggestTruck();
+        }
+
+        void SuggestTruck()
+        {
+            if (pickup==null || !destination.Valid) return;
+            float best=float.PositiveInfinity;
+            foreach (var vehicle in fleet)
+            {
+                if (!IdleTruck(vehicle.Group)) continue;
+                float distance=Skirmish.PickupFirst(vehicle.Stock,vehicle.Goal,vehicle.Position,pickup)?
+                    (vehicle.Position-pickup.Position).magnitude+(pickup.Position-destination.Position).magnitude:
+                    (vehicle.Position-destination.Position).magnitude;
+                if (distance<best) { best=distance; truck=vehicle.Group; }
+            }
+        }
+
+        internal void RouteAction(Action action,int id)
+        {
+            routeNotice=null;
+            var line=Operating;
+            switch (action)
+            {
+                case Action.SupplyZoom:
+                    if (id==0) FitNetwork();
+                    else if (id==2) FitNetwork(true);
+                    else if (id==3) SetSupplyZoom(supplyWindow.center,1);
+                    else SetSupplyZoom(supplyWindow.center,supplyZoom*(id>0?1.6f:.625f));
+                    return;
+                case Action.SupplyPage: routePage=Mathf.Max(0,routePage+id); return;
+                case Action.SupplyStep: routeStep=id; routePage=0; return;
+                case Action.SupplyOrder:
+                    if (truckOrder!=null) Game.CancelProduction(Game.Company.Queue.IndexOf(truckOrder));
+                    else routeNotice=Game.Enqueue(Role.Hauler);
+                    return;
+                case Action.PauseSupply:
+                    if (line!=null) Game.PauseSupply(truck,!line.Paused);
+                    return;
+                case Action.CancelSupply:
+                    if (editing!=null) { InspectTruck(truck); return; }
+                    Game.CancelSupply(truck);
+                    truck=null;
+                    pickedTruck=false;
+                    routeNotice="Truck detached. Cargo stays on board.";
+                    return;
+                case Action.EditSupply:
+                    editing=line;
+                    routeStep=Destinations;
+                    routePage=0;
+                    return;
+                case Action.QuickSupply:
+                    // Selecting a map point only previews a line. Replacing an
+                    // old line always takes an explicit second action.
+                    if (!DraftReady)
+                    { routeNotice="Choose an available truck"; return; }
+                    routeNotice=Game.AssignSupply(truck,pickup,destination.Site,destination.Group);
+                    if (routeNotice==null) { editing=null; pickedTruck=false; routeStep=Destinations; routePage=0; }
+                    return;
+                case Action.SupplyUnit:
+                    if (Game.Groups[id].Role==Role.Hauler) InspectTruck(Game.Groups[id]);
+                    else InspectStop(FindStop(null,Game.Groups[id]),editing!=null || pickedTruck);
+                    break;
+                case Action.SupplySite:
+                    var site=Game.Sites[id];
+                    if (routeStep==Origins)
+                    {
+                        if (!Game.CanSupplyFrom(site) || site==destination.Site)
+                        { routeNotice="Choose a different FOB or depot"; return; }
+                        if (line!=null) editing=line;
+                        pickup=site;
+                        routeStep=Destinations;
+                        routePage=0;
+                        if (truck==null) SuggestTruck();
+                    }
+                    else InspectStop(FindStop(site,null),editing!=null || pickedTruck);
+                    break;
+            }
+            if (destination.Valid && !supplyWindow.Contains(destination.Position)) FitNetwork(true);
+        }
+
+        void RefreshRoute()
+        {
+            ReadNetwork();
+            if (truck!=null && (!Game.CanHaul(truck) || editing!=null && Game.SupplyFor(truck)!=editing))
+            {
+                truck=null;
+                pickedTruck=false;
+                editing=null;
+                routeNotice="Truck unavailable. Choose another truck.";
+            }
+            if (pickup!=null && !Game.CanSupplyFrom(pickup)) pickup=null;
+            if (destination.Valid)
+            {
+                destination=FindStop(destination.Site,destination.Group);
+                if (!destination.Valid) { ResetSupply(); routeNotice="Destination no longer available"; }
+            }
+            if (truck==null && routeNotice==null) SuggestTruck();
+        }
+
+        string StockText(SupplyPoint stop) => stop.Stock<0?"No report":
+            stop.Stock>stop.Goal || stop.Site==Game.Sites[0]?Phrase("{0} stores",stop.Stock):Pair(stop.Stock,stop.Goal);
+
+        string ServiceText(SupplyPoint p)
+        {
+            if (p.Truck)
+                return p.Service!=null?Join(p.Service.Destination?.Name??p.Service.Target.Call,"  /  ",p.Service.Status):
+                    p.Group.ActiveOrder?"On orders":"Available";
+            if (p.Paused) return p.Inbound>0?Phrase("Road paused  /  {0} inbound",p.Inbound):"Road paused";
+            if (p.Service!=null) return Join(p.Service.Truck.Call,"  /  ",p.Service.Status);
+            if (p.Inbound>0) return Phrase("{0} inbound by road",p.Inbound);
+            if (p.Interrupted) return p.Road.TurnedBack?"Road blocked  /  Returning":"Road blocked";
+            if (p.Road?.State==Freight.Loading) return p.Road.Cargo>0?Phrase("Loading {0} stores",p.Road.Cargo):"Truck at pickup";
+            if (p.Stock<0) return "Awaiting stock report";
+            if (p.Site==Game.Sites[0]) return Phrase("Next FOB delivery in {0}s",Game.Inbound.Remaining);
+            if (p.Missing==0) return "Fully stocked";
+            return p.Low?Phrase("Short by {0}  /  None inbound",p.Missing):Phrase("Short by {0}",p.Missing);
+        }
+
+        string RoadSummary(SupplyPoint stop)
+        {
+            if (Game.Sites[0].Lost) return "Main FOB lost";
+            if (stop.Site.Parent==null) return "No road connection";
+            if (!hasRoadTruck) return "No automatic truck";
+            if (stop.Inbound>0 && stop.Service!=null) return Phrase("{0} inbound by road",stop.Inbound);
+            if (stop.Interrupted) return "Road interrupted";
+            return Join("Auto  /  ",stop.Site.Parent.Name);
+        }
+
+        void StockBar(Rect r,SupplyPoint stop)
+        {
+            Paint(r,steel);
+            if (stop.Stock<0 || stop.Goal<=0) return;
+            float width=r.width*Mathf.Min(1,(float)stop.Stock/stop.Goal);
+            if (width>0) Block(r.x,r.y,width,r.height,PointTint(stop));
+            float extra=Mathf.Min(r.width-width,r.width*stop.Inbound/stop.Goal);
+            if (extra>1) Block(r.x+width+1,r.y,extra-1,r.height,ice);
+        }
+
+        void SupplyArt(SupplyPoint stop,Vector2 center,float size)
+        {
+            if (stop.Site?.Type==Works.Outpost) RingPortrait(center,size);
+            else Portrait(stop.Site!=null?Art(stop.Site.Type).picture:Picture(stop.Group.Role),
+                center.x-size*.5f,center.y-size*.5f,size);
+        }
+
+        void RoutePanel(Rect r)
+        {
+            RefreshRoute();
+            float x=r.x,y=r.y;
+            Text("Supply",x+3,y+17,24,white,Type.Heavy);
+            var summary=new Rect(r.xMax-176,y,176,34);
+            if (Hitbox(summary,Action.SupplyStep,"See the truck roster",Trucks)) Paint(summary,slate);
+            Icon(9,summary.x+12,y+7,20,available>0?calm:quiet);
+            Text(fleet.Count==0?"No field trucks":Join(Pair(available,fleet.Count)," trucks free"),
+                r.xMax-5,y+17,16,available>0?calm:quiet,Type.Heavy,Align.Right);
+            y+=41;
+            var header=new Rect(x,y,r.width,98);
+            Shade(header,slate,new Color32(22,34,42,255));
+            if (destination.Valid)
+            {
+                var stop=destination;
+                bool focus=Hitbox(header,Action.SupplyZoom,"Frame this delivery on the map",2);
+                if (focus) Border(header,ice);
+                SupplyArt(stop,new Vector2(x+44,y+43),78);
+                Text(stop.Name,x+89,y+22,20,white,Type.Heavy,max:r.width-125);
+                Icon(18,r.xMax-28,y+12,18,focus?amber:quiet);
+                string quantity=stop.Stock<0?"Stock unknown":stop.Site==Game.Sites[0]?StockText(stop):
+                    Join(Number(stop.Stock)," / ",Number(stop.Goal)," stores");
+                int stamp=stop.Site!=null?stop.Site.ReportedAt:stop.Group.ReportedAt;
+                bool remote=stop.Site!=Game.Sites[0] && stamp>=0 && stop.Stock>=0;
+                Text(quantity,x+89,y+46,17,PointTint(stop),Type.Heavy,max:r.width-(remote?177:97));
+                if (remote) Text(ReportAge(stamp)==0?"Just now":Phrase("{0}s ago",ReportAge(stamp)),
+                    r.xMax-10,y+46,14,quiet,align:Align.Right,max:73);
+                Text(stop.Site==Game.Sites[0]?"Main supply yard":ServiceText(stop),x+89,y+68,14,paper,max:r.width-97);
+                StockBar(new Rect(x+10,y+85,r.width-20,5),stop);
+            }
+            else
+            {
+                Text("Choose a destination",x+13,y+28,20,white,Type.Heavy);
+                Text("Select a group or site on the map or list.",x+13,y+59,15,quiet);
+            }
+            y+=104;
+            var line=Operating;
+            var site=destination.Site;
+            bool road=site!=null && site!=Game.Sites[0];
+            if (road)
+            {
+                string priority=site.Priority==Urgency.High?"High":site.Priority==Urgency.Paused?"Paused":"Normal";
+                Hitbox(new Rect(x,y,r.width-130,30),Action.Block,hasRoadTruck?
+                    "Automatic trucks serve sites by priority and demand. Field trucks run your assigned routes.":
+                    "A forward base or depot adds an automatic truck. You can also dispatch a field truck.");
+                Text(RoadSummary(destination),x+4,y+15,14,!hasRoadTruck || destination.Interrupted?amber:quiet,max:r.width-135);
+                StationButton(new Rect(r.xMax-126,y,126,30),Join("Road  /  ",priority),Action.Route,destination.Id,
+                    site.Priority==Urgency.Paused?amber:ice,"Change road priority. Pausing also stops truck drops here.");
+                y+=37;
+            }
+
+            if (site==Game.Sites[0] && pickup==null && editing==null)
+            {
+                var inbound=Game.Inbound;
+                Text("FOB deliveries",x+6,y+22,17,paper,Type.Heavy);
+                Code(Minutes(inbound.Remaining),r.xMax-6,y+22,amber,16,Align.Right);
+                Block(x+6,y+43,r.width-12,4,steel);
+                Block(x+6,y+43,(r.width-12)*inbound.CycleProgress,4,amber);
+                Text(Join(Phrase("{0} supplies   /   ",Game.Company.DeliveryStores),
+                    Phrase("{0} people",Game.Company.NextRecruits)),
+                    x+6,y+70,16,white,Type.Heavy);
+                Text("Choose a group or site to send stores from here.",x+6,y+103,14,quiet,max:r.width-10);
+                StockList(new Rect(x,y+133,r.width,r.yMax-177-y));
+                PinButton(r);
+                return;
+            }
+
+            var link=new Rect(x,y,r.width,84);
+            Block(x+16,y+20,2,44,steel);
+            for (int i=0;i<2;i++)
+            {
+                int step=i==0?Origins:Trucks;
+                var cell=new Rect(x,y+42*i,r.width,40);
+                bool over=Hitbox(cell,Action.SupplyStep,i==0?"Choose a different pickup":"Select a field truck",step);
+                if (over) Paint(cell,raised);
+                Dot(new Vector2(x+17,cell.center.y),14,ink);
+                Dot(new Vector2(x+17,cell.center.y),10,i==0?calm:amber,i==0);
+                Text(i==0?"Load at":"Truck",x+33,cell.center.y,15,quiet,Type.Heavy);
+                string label=i==0?pickup?.Name:truck?.Call;
+                Text(label??(i==0?"Choose pickup":available==0?"None free":"Choose truck"),x+101,cell.center.y,16,
+                    label==null?quiet:paper,Type.Heavy,max:r.width-186);
+                string amount=i==0?pickup==null?null:Game.ReportedStores(pickup)<0?"No report":Phrase("{0} free",Game.ReportedSurplus(pickup)):
+                    truck==null?null:truck.ReportedReserve<0?"No report":Pair(truck.ReportedReserve,truck.Stats.Cargo);
+                if (amount!=null) Text(amount,r.xMax-4,cell.center.y,14,i==0 && Game.ReportedSurplus(pickup)>0?calm:amber,Type.Heavy,Align.Right,max:80);
+                Block(x+31,cell.yMax,r.width-31,1,steel);
+            }
+            y=link.yMax+4;
+            var command=new Rect(x,y,r.width,39);
+            string note=routeNotice;
+            if (line!=null)
+            {
+                StationButton(new Rect(x,y,104,39),line.Paused?"Resume":"Pause",Action.PauseSupply,0,line.Paused?calm:ice);
+                StationButton(new Rect(x+108,y,96,39),"Reroute",Action.EditSupply,0,paper);
+                StationButton(new Rect(x+208,y,r.width-208,39),"Detach",Action.CancelSupply,0,accent,"Keep the cargo and stop the shuttle");
+                note??=destination.Paused?"Resume the road to allow drops here.":line.Paused?"Cargo stays on board while paused.":
+                    Phrase("{0} stores delivered on this line",line.Delivered);
+            }
+            else if (editing!=null)
+            {
+                StationButton(new Rect(x,y,91,39),"Cancel",Action.CancelSupply,0,quiet);
+                var replace=new Rect(x+96,y,r.width-96,39);
+                if (DraftReady) DispatchButton(replace,"Replace route");
+                else if (destination.Paused) StationButton(replace,"Resume road",Action.Route,destination.Id,amber);
+                else StationButton(replace,pickup==null?"Choose pickup":"Choose destination",Action.SupplyStep,pickup==null?Origins:Destinations,ice);
+                note??=destination.Paused?"This site has paused deliveries.":"The old route runs until you replace it.";
+            }
+            else if (truck==null && available==0)
+            {
+                if (truckOrder!=null)
+                {
+                    string status=truckOrder.Left<=0?BlockReason(truckOrder):truckOrder.Waiting?"Queued":Minutes(truckOrder.Seconds);
+                    Text(Join("Truck  /  ",status),x+4,y+16,16,paper,Type.Heavy,max:r.width-108);
+                    Block(x+4,y+33,r.width-110,4,steel);
+                    Block(x+4,y+33,(r.width-110)*truckOrder.Progress,4,amber);
+                    StationButton(new Rect(r.xMax-94,y,94,39),"Cancel",Action.SupplyOrder,0,accent,"Cancel training and refund the truck");
+                    note??=Join(truckOrder.Waiting?"Queued at ":"Training at ",truckOrder.Source.Name);
+                }
+                else
+                {
+                    string error=Game.FieldTruckQuote(out var order);
+                    string cost=order.source==null?"Order truck":Join(Phrase("Order truck   /   {0} supplies",order.cost),Phrase("   {0} people",order.staff));
+                    StationButton(command,cost,Action.SupplyOrder,0,error==null?amber:quiet,error??Join("Train a supply truck at ",order.source.Name));
+                    note??=error??(fleet.Count>0?"All trucks busy. Select one to see its orders.":
+                        destination.Group!=null && destination.Missing==0?"Fully stocked. A truck can follow this group.":"Order a field truck to run a shuttle.");
+                }
+            }
+            else if (truck==null || !IdleTruck(truck))
+            {
+                StationButton(command,"Choose a free truck",Action.SupplyStep,Trucks,ice);
+                note??="Trucks on other orders stay on their current job.";
+            }
+            else if (pickup==null || !destination.Valid)
+            {
+                bool missing=!destination.Valid;
+                StationButton(command,missing?"Choose a destination":"Choose another pickup",Action.SupplyStep,missing?Destinations:Origins,ice);
+                note??=missing?"Select a group or site to supply.":"Pickup and destination must be different.";
+            }
+            else if (destination.Paused)
+            {
+                StationButton(command,"Resume road",Action.Route,destination.Id,amber);
+                note??="This site has paused deliveries.";
+            }
+            else
+            {
+                DispatchButton(command,Join("Dispatch  ",truck.Call));
+                note??=destination.Service!=null?"Another truck is already assigned here.":
+                    destination.Inbound>0?destination.Missing>0?Phrase("Still needs {0} after the delivery.",destination.Missing):
+                        "The incoming load covers this shortage.":
+                    Game.ReportedSurplus(pickup)==0 && truck.ReportedReserve<=0?"No surplus reported. The truck may wait.":
+                    destination.Road?.State==Freight.Loading?"An automatic truck is loading for this site.":
+                    destination.Group!=null?"The truck follows this group and refills it.":
+                    destination.Missing>0?"Repeats deliveries until the site is stocked.":"Truck will wait here for demand.";
+            }
+            Text(note,x+4,y+55,14,routeNotice==null?quiet:amber,max:r.width-8);
+            y+=77;
+            StockList(new Rect(x,y,r.width,r.yMax-44-y));
+            PinButton(r);
+        }
+
+        void DispatchButton(Rect r,string label)
+        {
+            bool hot=Hitbox(r,Action.QuickSupply,"Start a repeating supply line");
+            Paint(r,hot?white:amber);
+            Icon(9,r.x+12,r.center.y-11,22,ink);
+            Text(label,r.center.x+8,r.center.y,17,ink,Type.Heavy,Align.Center,max:r.width-56);
+        }
+
+        void StockList(Rect r)
+        {
+            float width=r.width/3;
+            for (int i=0;i<3;i++)
+            {
+                int step=(i+2)%3;
+                var tab=new Rect(r.x+i*width,r.y,width,32);
+                bool selected=routeStep==step;
+                if (Hitbox(tab,Action.SupplyStep,null,step)) Paint(tab,slate);
+                Text(i==0?"Stock":i==1?"Trucks":"Pickups",tab.center.x,tab.center.y,16,selected?amber:paper,Type.Heavy,Align.Center);
+                Block(tab.x,tab.yMax-2,width,selected?3:1,selected?amber:steel);
+            }
+            var list=routeStep==Destinations?stops:routeStep==Origins?origins:fleet;
+            float top=r.y+38;
+            int rows=Mathf.Max(1,Mathf.FloorToInt((r.height-38)/48));
+            if (list.Count>rows) rows=Mathf.Max(1,Mathf.FloorToInt((r.height-72)/48));
+            int pages=Mathf.Max(1,(list.Count+rows-1)/rows);
+            routePage=Mathf.Min(routePage,pages-1);
+            float pitch=Mathf.Min(60,(r.height-(pages>1?72:38))/rows);
+            if (list.Count==0)
+                Text(routeStep==Trucks?"No field trucks yet":routeStep==Origins?"No active pickup site":"Waiting for reports",
+                    r.center.x,top+22,16,quiet,Type.Heavy,Align.Center);
+            for (int i=0;i<rows && i+rows*routePage<list.Count;i++)
+            {
+                var stop=list[i+rows*routePage];
+                var row=new Rect(r.x,top+i*pitch,r.width,pitch-1);
+                bool selected=routeStep==Origins?stop.Site==pickup:stop.Truck?stop.Group==truck:stop.Same(destination);
+                bool hot=Hitbox(row,stop.Command,routeStep==Origins?"Choose as pickup":stop.Truck?"Inspect truck":"Inspect delivery",stop.Id);
+                if (hot || selected) Paint(row,hot?raised:slate);
+                if (selected) Block(row.x,row.y,3,row.height,amber);
+                float x=row.x,y=row.center.y;
+                SupplyArt(stop,new Vector2(x+30,y),Mathf.Min(48,pitch));
+                Text(stop.Name,x+59,y-9,16,white,Type.Heavy,max:r.width-166);
+                Text(StockText(stop),row.xMax-6,y-9,14,PointTint(stop),Type.Heavy,Align.Right,max:100);
+                string status=routeStep==Origins?stop.Site==destination.Site?"Current destination":
+                    Phrase("{0} available to load",Game.ReportedSurplus(stop.Site)):ServiceText(stop);
+                Text(status,x+59,y+8,13,stop.Low && !stop.Covered && !stop.Truck?accent:quiet,max:r.width-67);
+                StockBar(new Rect(x+59,row.yMax-4,r.width-65,2),stop);
+            }
+            if (pages<=1) return;
+            Code(Pair(routePage+1,pages),r.center.x,r.yMax-16,quiet,14,Align.Center);
+            if (routePage>0) StationButton(new Rect(r.x,r.yMax-31,84,30),"Previous",Action.SupplyPage,-1,ice);
+            if (routePage+1<pages) StationButton(new Rect(r.xMax-84,r.yMax-31,84,30),"Next",Action.SupplyPage,1,ice);
+        }
+    }
+}
