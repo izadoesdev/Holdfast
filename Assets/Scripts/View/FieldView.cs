@@ -1159,8 +1159,11 @@ namespace Siltline
             bodyCheck=game.Ticks+20;
             bodyTicks.Clear();
             foreach (var s in game.Teams(-1))
+            {
+                if (!s.Stats.Human) continue;
                 foreach (var p in s.People)
                     if (p.Health==Condition.Dead && !p.Recovered) bodyTicks.Add(p.InjuryTick);
+            }
             bodyTicks.Sort();
             bodyCutoff=bodyTicks.Count>Bodies ? bodyTicks[bodyTicks.Count-Bodies] : int.MinValue;
         }
@@ -1182,11 +1185,14 @@ namespace Siltline
             oldest=0;
             int count=0;
             foreach (var f in activeContacts)
-                if (f.Down && f.Shown && f.Opacity>.01f) ++count;
+                if (f.Vehicle==null && f.Down && f.Shown && f.Opacity>.01f) ++count;
             foreach (var s in game.Teams(-1))
+            {
+                if (!s.Stats.Human) continue;
                 foreach (var p in s.People)
                     if (p.Health==Condition.Dead && sightings.TryGetValue(p.Key,out var f) && f.ActiveIndex>=0 && f.Shown && f.Opacity>.01f)
                         oldest=Mathf.Max(oldest,(game.Ticks-p.InjuryTick)*Skirmish.Step);
+            }
             return count;
         }
 
@@ -1197,8 +1203,13 @@ namespace Siltline
             float elapsed=dt>0?Mathf.Min(Time.deltaTime,.1f):0;
             InSight.Clear();
             foreach (var enemy in visible)
-            {
                 InSight.Add(enemy.Key);
+            // Remember only the final observed pose. Never add remembered
+            // wrecks to InSight, radar, targeting or the live audio contacts.
+            foreach (var wreck in game.WitnessedWrecks)
+                if (!InSight.Contains(wreck.Key)) visible.Add(wreck);
+            foreach (var enemy in visible)
+            {
                 if (enemy.Motion.Building>=0) buildings[enemy.Motion.Building].OpenWindow(enemy.Motion.Post);
                 var point=enemy.Motion.Position;
                 sightings.TryGetValue(enemy.Key,out var f);
@@ -1217,8 +1228,11 @@ namespace Siltline
                     f.ActiveIndex=activeContacts.Count;
                     activeContacts.Add(f);
                 }
+                bool wrecked=enemy.Motion.Dead && f.Vehicle!=null;
                 f.Down=enemy.Motion.Dead || enemy.Motion.Health==Condition.Unable;
-                float body=enemy.Motion.Dead ? BodyAlpha(enemy.Key,enemy.Motion.InjuryTick,game.Ticks+fraction) : 1;
+                if (wrecked && f.Vehicle.WreckTick<0)
+                    f.Vehicle.DiscoveredWreck=!game.WitnessedLoss(enemy.Key,enemy.Motion.DamageTick);
+                float body=enemy.Motion.Dead && !wrecked ? BodyAlpha(enemy.Key,enemy.Motion.InjuryTick,game.Ticks+fraction) : 1;
                 if (body<=0)
                 {
                     HideContact(f);
@@ -1233,7 +1247,7 @@ namespace Siltline
                     if (f.Placed && !enemy.Motion.Indoors && f.LastRoom<0 && gap.sqrMagnitude<2.25f)
                         f.RejoinOffset=gap;
                 }
-                Opacity(f,Mathf.Min(body,Mathf.MoveTowards(f.Opacity,1,elapsed*7)));
+                Opacity(f,wrecked ? 1 : Mathf.Min(body,Mathf.MoveTowards(f.Opacity,1,elapsed*7)));
                 f.Missing=0;
                 f.SeenAt=Time.frameCount;
                 Animate(f,enemy.Role,enemy.Motion,phase,dt,false);
@@ -1242,6 +1256,7 @@ namespace Siltline
             {
                 var f=activeContacts[i];
                 if (f.SeenAt==Time.frameCount) continue;
+                if (f.Vehicle is { WreckTick: >=0 }) { HideContact(f); continue; }
                 f.SmokeSeconds=f.SmokeWeight=0;
                 f.Missing+=elapsed;
                 if (f.Missing<FadeEnd && (f.LastRoom<0 || !buildings[f.LastRoom].Data.Collapsed &&

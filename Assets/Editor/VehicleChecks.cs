@@ -15,12 +15,50 @@ namespace Siltline.Editor
             var game=new Skirmish(Vale.Load());
             RunningGear();
             Samples(game.Map);
+            WitnessedLoss();
             Reports();
             Traffic(game);
             YardLeg();
             UnloadingBay();
             YardLift();
             FreightLoss();
+        }
+
+        static void WitnessedLoss()
+        {
+            var game=new Skirmish(Vale.Load());
+            var observer=game.Teams(1)[0].Leader;
+            var truck=game.StageCheck(-1,Role.Hauler,observer.Position).Leader;
+            var hidden=game.StageCheck(-1,Role.Hauler,game.Map.Opposite).Leader;
+            while (game.Ticks*Skirmish.Step<120) game.AdvancePoseClock();
+            int death=game.Ticks;
+            truck.Position=truck.Previous=observer.Position;
+            truck.Wound(false,death);
+            hidden.Wound(false,death);
+            game.RecordWrecks();
+            game.RecordWrecks();
+            Require(game.WitnessedWrecks.Count==1 && game.WitnessedLoss(truck.Key,death) &&
+                !game.WitnessedLoss(hidden.Key,death),"hidden, duplicate or missing vehicle blast");
+            var wreck=game.WitnessedWrecks[0];
+            Require(wreck.Motion.Dead && wreck.Motion.InjuryTick<0 && wreck.Motion.DamageTick==death,
+                "vehicle loss used the infantry clock");
+            // A skipped frame at high speed still crosses the loss exactly
+            // once; paused frames and returning to the area do not.
+            Require(FieldAudio.NewLoss(true,death,death-1,death+4) &&
+                !FieldAudio.NewLoss(false,death,death-1,death) &&
+                !FieldAudio.NewLoss(true,death,death,death) &&
+                !FieldAudio.NewLoss(true,death,death+4,death+24),"vehicle sound replay or dropped loss");
+            foreach (var s in game.Teams(1))
+                foreach (var p in s.People) p.Position=game.Map.Opposite;
+            game.AdvancePoseClock();
+            game.RecordWrecks();
+            var visible=new System.Collections.Generic.List<VisibleEnemy>();
+            game.VisibleEnemies(1,visible);
+            Require(!visible.Exists(e=>e.Key==truck.Key) && game.WitnessedLoss(truck.Key,death) &&
+                !game.WitnessedLoss(hidden.Key,death),"wreck memory leaked into live contacts or replayed a hidden kill");
+            while (game.Ticks<death+Person.WreckTicks) game.AdvancePoseClock();
+            game.RecordWrecks();
+            Require(game.WitnessedWrecks.Count==0,"expired wreck retained");
         }
 
         // Use the shipped pivots, including the Warden's second steering axle.

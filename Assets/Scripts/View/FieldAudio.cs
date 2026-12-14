@@ -28,11 +28,11 @@ namespace Siltline
         // Each constant starts a non-overlapping range. A shower of debris
         // cannot consume the voices reserved for the events that caused it.
         const int Pass=6, Landing=8, Heavy=11, Grenade=14, Collapse=16,
-            Incoming=18, Blast=20, Voices=22, Beds=3;
+            Incoming=18, Blast=20, WreckBoom=22, WreckMetal=26, Voices=30, Beds=3;
         static int EndOfLane(int lane) => lane switch
         {
             0=>Pass, Pass=>Landing, Landing=>Heavy, Heavy=>Grenade, Grenade=>Collapse,
-            Collapse=>Incoming, Incoming=>Blast, Blast=>Voices,
+            Collapse=>Incoming, Incoming=>Blast, Blast=>WreckBoom, WreckBoom=>WreckMetal, WreckMetal=>Voices,
             _=>throw new System.ArgumentOutOfRangeException(nameof(lane))
         };
         const float IncomingSeconds = 1.6f;
@@ -134,7 +134,7 @@ namespace Siltline
                 voices[i]=Voice(out air[i]);
                 // Unity also ranks the entire scene against its real voice
                 // limit, independently of our per-category slot allocation.
-                if (i>=Heavy) voices[i].priority=96;
+                if (i>=Heavy) voices[i].priority=i>=WreckBoom ? 48 : 96;
             }
             for (int i = 0; i < Beds; ++i)
             {
@@ -374,6 +374,7 @@ namespace Siltline
             foreach (var round in game.Shells) Mortar(rig,round,now,speed,fraction);
             lastSpeed=speed;
             Collapses(rig);
+            if (now>heardTo) VehicleLosses(rig,now);
             heardTo = now;
             if (heard.Count > 0)
             {
@@ -436,7 +437,8 @@ namespace Siltline
             if (!remote && !takes.TryGetValue(item.Sound,out clips)) return false;
             float delay = item.Delay;
             float start = time+delay;
-            float gain = item.Gain*Bus*Mathf.Lerp(Calm,1,intensity)*(fast ? .8f : 1)*
+            bool wreck=item.Lane>=WreckBoom;
+            float gain = wreck ? item.Gain*Bus : item.Gain*Bus*Mathf.Lerp(Calm,1,intensity)*(fast ? .8f : 1)*
                 (remote && item.Lane!=Blast ? .76f : 1);
             int end = EndOfLane(item.Lane);
             int slot = -1;
@@ -445,7 +447,7 @@ namespace Siltline
             {
                 if (item.Lane==Incoming && active[v].Explosion>game.Ticks) continue;
                 if (time >= endsAt[v]) { slot = v; weakest = 0; continue; }
-                if (active[v].Sound == item.Sound && Mathf.Abs(start-startedAt[v]) < (fast ? .11f : .064f) &&
+                if (!wreck && active[v].Sound == item.Sound && Mathf.Abs(start-startedAt[v]) < (fast ? .11f : .064f) &&
                     (active[v].At-item.At).sqrMagnitude < 64) return false;
                 if (weakest == 0) continue;
                 // Keep the attack intact and steal quiet tails first. Only
@@ -467,7 +469,8 @@ namespace Siltline
             var clip = clips[take];
             voice.Stop();
             voice.clip = clip;
-            voice.pitch = item.Lane == Incoming ? clip.length/IncomingSeconds : .94f+Roll()*.12f;
+            voice.pitch = item.Lane == Incoming ? clip.length/IncomingSeconds :
+                item.Lane==WreckBoom ? .72f+.06f*Roll() : .94f+Roll()*.12f;
             voice.panStereo = item.Pan;
             if (item.Offset>0) voice.time=item.Offset*voice.pitch;
             if (air[slot]) air[slot].cutoffFrequency = Mathf.Min(Muffle(item.Distance),Mathf.Lerp(19500,3100,Mathf.Clamp01(perspective*1.4f)));
@@ -561,6 +564,46 @@ namespace Siltline
                 Pan=pan, EndPan=pan, CenterPan=pan, ListenerGain=listenerGain, Delay=delay,
                 Offset=incoming ? Mathf.Min(IncomingSeconds-.01f,(now-warn+fraction)*Skirmish.Step/speed) : 0
             });
+        }
+
+        internal static bool NewLoss(bool dead,int damageTick,int heardThrough,int now) =>
+            dead && damageTick>=0 && damageTick>heardThrough && damageTick<=now;
+
+        // Use the simulation clock, not creation of a visible rig. A pan can
+        // change the mix of a tail but never start a second explosion.
+        void VehicleLosses(FieldCamera rig,int now)
+        {
+            foreach (var wreck in game.WitnessedWrecks)
+                if (NewLoss(true,wreck.Motion.DamageTick,heardTo,now)) Detonate(rig,wreck.Motion.Position);
+            foreach (var team in game.Teams(1))
+            {
+                if (team.Stats.Travel!=Travel.Wheel || team.Safe || team.Isolated) continue;
+                var p=team.Leader;
+                if (NewLoss(p.Health==Condition.Dead,p.DamageTick,heardTo,now)) Detonate(rig,p.Position);
+            }
+            foreach (var site in game.Sites)
+                if (site.Run is { Wrecked:true } run && NewLoss(true,run.DamageTick,heardTo,now))
+                    Detonate(rig,run.Position);
+        }
+
+        void Detonate(FieldCamera rig,Vector2 at)
+        {
+            var (gain,pan,distance,ground)=Place(rig,at);
+            // Keep on-screen losses audible even at district zoom. Low boom
+            // first, then the shell of the vehicle tearing apart. Both pass
+            // through the normal combat slider, listener tracking and limiter.
+            var screen=rig.Lens.WorldToViewportPoint(at.World(game.Map.Elevation(at)));
+            if (screen.z>0 && screen.x>=0 && screen.x<=1 && screen.y>=0 && screen.y<=1)
+                gain=Mathf.Max(.48f,gain);
+            if (gain<.06f) return;
+            var cue=new Heard { Sound="MortarBlast", Lane=WreckBoom, At=at, Gain=gain*1.85f,
+                ListenerGain=gain, CenterPan=pan, Pan=pan, EndPan=pan, Distance=distance, Ground=ground };
+            heard.Add(cue);
+            cue.Sound="Crush";
+            cue.Lane=WreckMetal;
+            cue.Gain=gain*.95f;
+            cue.Delay=.046f;
+            heard.Add(cue);
         }
 
         // A building coming down is heard like a blast.

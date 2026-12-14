@@ -41,6 +41,7 @@ namespace Siltline
             public bool Latched, FreightChanged;
             public FreightLift Lift;
             public int WreckTick=-1;
+            public bool DiscoveredWreck;
             public bool Settled;
             public Color Tint=Color.white;
 
@@ -278,6 +279,7 @@ namespace Siltline
                 // The road service reuses the truck model for a replacement
                 // back at the yard. Don't interpolate or print across the map.
                 rig.WreckTick=-1;
+                rig.DiscoveredWreck=false;
                 rig.Settled=f.Placed=false;
                 rig.Work=rig.Stopped=rig.Sunk=rig.Sway=rig.Pitching=rig.Steering=0;
                 f.LastPrint=0;
@@ -292,6 +294,8 @@ namespace Siltline
             }
             int eventTick=pose.Dead ? rig.WreckTick : pose.DamageTick;
             float age=Mathf.Max(0,(game.Ticks-Mathf.Max(0,eventTick)+tickFraction)*Skirmish.Step);
+            // Seeing the remains for the first time isn't witnessing the blast.
+            if (pose.Dead && rig.DiscoveredWreck) age=Mathf.Max(2,age);
             if (rig.Settled)
             {
                 // Retain the exact final pose through visibility changes.
