@@ -285,6 +285,28 @@ namespace Siltline
                     if (!taken) { p.MarchGoal=spot; break; }
                 }
             }
+            // Keep the guide on the order point. Swap a pair of other
+            // stations only when it shortens their combined squared travel.
+            // Do this once, before anyone receives a route, so runners on
+            // opposite wings needn't cross through each other to reach it.
+            bool swapped;
+            do
+            {
+                swapped=false;
+                for (int i=guide.Slot+1;i<s.People.Length;i++)
+                {
+                    var a=s.People[i];
+                    if (!a.Mobile) continue;
+                    for (int j=i+1;j<s.People.Length;j++)
+                    {
+                        var b=s.People[j];
+                        if (!b.Mobile || Vector2.Dot(a.Position-b.Position,a.MarchGoal-b.MarchGoal)>=-.01f) continue;
+                        (a.MarchGoal,b.MarchGoal)=(b.MarchGoal,a.MarchGoal);
+                        (a.MarchOffset,b.MarchOffset)=(b.MarchOffset,a.MarchOffset);
+                        swapped=true;
+                    }
+                }
+            } while (swapped);
         }
 
         // Project a plan using only the company's own report and public terrain.

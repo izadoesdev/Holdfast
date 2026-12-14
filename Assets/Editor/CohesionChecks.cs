@@ -16,6 +16,7 @@ namespace Siltline.Editor
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
             BarrierDetour(flat);
+            Approach(flat);
             MarchSurface(flat);
             Recovery(flat);
             ResidentOrders(flat);
@@ -77,6 +78,42 @@ namespace Siltline.Editor
             var held=tail.Position;
             for (int t=0;t<100;t++) game.Tick();
             Check((tail.Position-held).sqrMagnitude<.01f && !tail.Walking,"regroup overwrote hold");
+        }
+
+        static void Approach(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            var start=new Vector2(25.5f,139.5f);
+            var goal=start+Vector2.up*16;
+            var team=game.StageCheck(1,Role.Line,start);
+            // Reverse both wings relative to the roster. There is no reason
+            // for either pair to trade sides on this clear stretch.
+            var offsets=new[]{Vector2.zero,new Vector2(2,-1),new Vector2(-2,-1),
+                new Vector2(3.5f,-3),new Vector2(-3.5f,-3),new Vector2(0,-4.5f)};
+            foreach (var p in team.People)
+            {
+                p.Position=p.Previous=p.Goal=start+offsets[p.Slot];
+                p.Facing=Vector2.down;
+            }
+            game.Tick();
+            Check(game.Move(game.Groups[team.Id],goal),"open approach refused");
+            var leader=team.Leader;
+            int braking=0;
+            for (int t=0;t<400;t++)
+            {
+                float prior=leader.Velocity.magnitude;
+                game.Tick();
+                float speed=leader.Velocity.magnitude;
+                if ((leader.Position-goal).sqrMagnitude<1 && speed>.1f && speed<prior-.04f) braking++;
+                if (team.LastOrder>0 && Array.TrueForAll(team.People,p=>!p.Walking && p.LastOrder==team.LastOrder)) break;
+            }
+            Check((leader.Position-goal).sqrMagnitude<.01f && braking>=4,"guide failed to brake into position");
+            foreach (var p in team.People)
+            {
+                float side=offsets[p.Slot].x;
+                Check(!p.Walking && !p.Stalled && (p.Position-p.MarchGoal).sqrMagnitude<.16f &&
+                    (side==0 || (p.Position.x-goal.x)*side>0),"wing crossed or stopped short: "+p.Name);
+            }
         }
 
         static void BarrierDetour(Vale flat)

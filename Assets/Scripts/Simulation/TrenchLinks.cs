@@ -217,6 +217,21 @@ namespace Siltline
                         reservedLine.Add(person.Position);
             }
 
+            // Use the usual personal space when the connected run permits
+            // it. Only pack closer if the whole selection would not fit.
+            int occupied=reservedLine.Count;
+            FillPosts(start,needed,places,Battlefield.SlotGapSquared);
+            if (places.Count<needed)
+            {
+                reservedLine.RemoveRange(occupied,reservedLine.Count-occupied);
+                places.Clear();
+                FillPosts(start,needed,places,1.15f*1.15f);
+            }
+            return needed;
+        }
+
+        void FillPosts(Vector2Int start,int needed,List<Vector2> places,float gapSquared)
+        {
             frontier.Clear();
             visitedLine.Clear();
             frontier.Enqueue(start);
@@ -228,7 +243,7 @@ namespace Siltline
                 if (Map.CutWeight(point)<Battlefield.TrenchFloor || !Map.Routes.Free(point,Travel.Foot)) continue;
                 bool free=true;
                 foreach (var taken in reservedLine)
-                    if ((point-taken).sqrMagnitude<1.15f*1.15f) { free=false; break; }
+                    if ((point-taken).sqrMagnitude<gapSquared) { free=false; break; }
                 if (free)
                 {
                     places.Add(point);
@@ -246,7 +261,6 @@ namespace Siltline
                     }
                 }
             }
-            return needed;
         }
 
         int InfantryCount(List<Group> selection)

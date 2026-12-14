@@ -2131,7 +2131,12 @@ namespace Siltline
                 }
                 float sole=.095f*f.Stature;
                 float clearance=goal.y-origin.y-sole;
-                if (blend<=0 || clearance>.105f || clearance<-.12f)
+                var ground=f.Fall.Surface;
+                bool bank=f.Contact.Detail>0 && f.LastRoom<0 && f.SampleWeight>.13f;
+                // A boot in mid-swing can already be below the next patch
+                // of rising ground. Compare against the bank before culling it.
+                float air=bank ? Mathf.Min(clearance,goal.y-sole-ground.WalkFloor(goal)) : clearance;
+                if (blend<=0 || air>.105f || clearance<-.12f)
                 {
                     plantedAt=-2;
                     if (stepping) Solve(ankle,goal,rotation,Vector3.up,origin.y,0);
@@ -2184,7 +2189,7 @@ namespace Siltline
                     plant=at+slip;
                 }
                 plantedAt=Time.frameCount;
-                float contact=blend*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.018f,.105f,clearance)));
+                float contact=blend*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.018f,.105f,air)));
                 var sample=Vector2.Lerp(at,plant,pin);
                 if (!gather)
                 {
@@ -2193,14 +2198,14 @@ namespace Siltline
                 }
                 float floor=terrain ? map.Natural(sample) : origin.y;
                 var target=sample.World(floor+sole+Mathf.Max(0,clearance));
-                var ground=f.Fall.Surface;
                 if (f.Contact.Detail>0)
                 {
                     var inside=ground.Inside(target,.105f*f.Stature);
-                    floor=Mathf.Lerp(floor,ground.Floor(inside),f.Contact.Detail);
+                    floor=Mathf.Lerp(floor,ground.WalkFloor(inside),f.Contact.Detail);
                     target=Vector3.Lerp(target,inside,f.Contact.Detail);
-                    target.y=floor+sole+Mathf.Max(0,clearance);
+                    target.y=floor+sole+Mathf.Max(0,air);
                 }
+                if (bank) reach=Mathf.Max(reach,.32f*f.Contact.Detail);
                 target=goal+Vector3.ClampMagnitude(target-goal,Mathf.Max(.125f,reach))*contact;
 
                 if (f.Contact.Detail>0)
@@ -2406,12 +2411,10 @@ namespace Siltline
             bool trench = !pose.Indoors && f.SampleWeight>1.09f;
             bool peeking=trench && (pose.Exposed || pose.Aiming) && pose.Stance!=Stance.Prone && !moving && !pose.Low;
             f.Peek=Mathf.MoveTowards(f.Peek,peeking?1:0,dt*(peeking?6:4));
-            // Rise over the lip by changing stance. Lifting the entire rig
-            // for a look left even the standing boots airborne.
-            if (trench && !f.Hit.Fallen) height=Mathf.Max(height,
-                (f.SamplePoint.Equals(point) ? f.SampleNatural : game.Map.Natural(point))+LandingSurface.Boards);
-            if (f.Placed && (point-f.Point).sqrMagnitude<1.44f)
-                height=Mathf.MoveTowards(f.DisplayPoint.y,height,dt*(2.1f+f.Speed*.68f));
+            bool continuous=f.Placed && (point-f.Point).sqrMagnitude<1.44f;
+            float travel=continuous ? dt*(2.1f+f.Speed*.68f) : float.PositiveInfinity;
+            float cut=pose.Indoors || f.Hit.Fallen ? 0 : f.SampleWeight;
+            height=f.Fall.Surface.WalkHeight(game.Map,point.World(height),cut,f.DisplayPoint.y,travel,land.Trenches);
             if (moving && !trench && !pose.Indoors && !pose.Diving && !pose.Aiming && f.Flat<.1f && pose.Stance!=Stance.Prone &&
                 duty != Duty.Carrying && health == Condition.Fit && phase>f.VaultUntil+.65f
                 && game.Map.CrossesRail(point,(heading*Vector3.back).Ground()))

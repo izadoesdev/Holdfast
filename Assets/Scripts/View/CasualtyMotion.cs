@@ -83,6 +83,21 @@ namespace Siltline
             return true;
         }
 
+        // The pelvis and both boots use the same triangles. On a steep
+        // bank, limit vertical lag to what a planted leg can absorb.
+        Trenchworks rim;
+        public float WalkFloor(Vector3 at) => rim==null ? Floor(at) : rim.Support(at.Ground(),Floor(at));
+
+        public float WalkHeight(Battlefield map,Vector3 at,float weight,float previous,float travel,Trenchworks trenches=null)
+        {
+            rim=weight>.13f && weight<Battlefield.TrenchFloor ? trenches : null;
+            if (travel==0) return previous;
+            if (weight<=.13f) return Mathf.MoveTowards(previous,at.y,travel);
+            Sample(map,at,false,weight,true);
+            float floor=WalkFloor(at);
+            return Mathf.Clamp(Mathf.MoveTowards(previous,floor,travel),floor-.055f,floor+.055f);
+        }
+
         public Vector3 Inside(Vector3 p,float radius)
         {
             if (enclosure!=null)

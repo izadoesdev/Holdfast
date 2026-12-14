@@ -90,7 +90,7 @@ namespace Siltline
         readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
         // What one frame may spend giving natural patches near digging their fine vertices.
         const double AheadMs = .5;
-        readonly Trenchworks trenches;
+        internal readonly Trenchworks Trenches;
         Mesh cables;
         Material cablePaint;
         readonly Material water;
@@ -233,7 +233,7 @@ namespace Siltline
                 outerSwan=MeshObject(swan.sharedMesh,feathers,"Alder swan",root);
                 innerSwan=MeshObject(swan.sharedMesh,feathers,"Alder swan",root);
             }
-            trenches = new Trenchworks(map,root);
+            Trenches = new Trenchworks(map,root);
         }
 
         // Bound work between loading frames, even when the district grows.
@@ -354,7 +354,7 @@ namespace Siltline
                 kind.Count=0;
             }
             while (renderedCuts < field.Cuts.Count) FitCut(renderedCuts++);
-            trenches.Update();
+            Trenches.Update();
         }
 
         // A seamless density mask in the directional light's plane. It shades
@@ -770,7 +770,7 @@ namespace Siltline
         void FitCut(int i)
         {
             (Vector2 a, Vector2 b) = field.Cuts[i];
-            trenches.Add(a,b);
+            Trenches.Add(a,b);
         }
 
         // Short-lived poses only: clearing, canopy and pathing all belong to
@@ -893,8 +893,8 @@ namespace Siltline
         {
             if (field.Layout.Id==District.Frostmill)
             {
-                trenches.HarborTime(phase);
-                trenches.LiftTime(phase);
+                Trenches.HarborTime(phase);
+                Trenches.LiftTime(phase);
             }
             if (sunlight)
             {
@@ -934,7 +934,7 @@ namespace Siltline
             }
             Rebuild(camera);
             rebuilt=Timings.Lap(Timings.Part.Earthworks,rebuilt);
-            trenches.Update(camera);
+            Trenches.Update(camera);
             Timings.Lap(Timings.Part.Trenches,rebuilt);
             GeometryUtility.CalculateFrustumPlanes(camera, planes);
             float size = camera.orthographicSize;
@@ -1060,7 +1060,7 @@ namespace Siltline
             if (sun && sun.cookie==cloudCover) sun.cookie=null;
             if (cloudCover) Object.Destroy(cloudCover);
             Snow?.Dispose();
-            trenches.Dispose();
+            Trenches.Dispose();
             Object.Destroy(cablePaint);
             Object.Destroy(cables);
             Object.Destroy(water);

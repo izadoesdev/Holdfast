@@ -28,7 +28,7 @@ namespace Siltline
         internal readonly PersonalKit Kit;
         public readonly bool Alert, Low;
         public readonly Stance Stance;
-        internal readonly float SmokeSeconds;
+        internal readonly float SmokeSeconds, FlinchAge;
         public readonly bool Firing, Throwing, Diving, Dragging, Dead, Recovered, Indoors;
         public readonly int Building, Post;
         public readonly float Storey;
@@ -70,13 +70,20 @@ namespace Siltline
             Indoors=actor.Inside;
             CrossingDoor=actor.CrossingDoor;
             bool mobile = actor.Mobile;
+            FlinchAge=mobile && human ? (tick-actor.FlinchTick+fraction)*Skirmish.Step : -1;
             Diving = mobile && tick < actor.DiveUntil;
             Throwing = mobile && !Diving && tick < actor.ThrowUntil;
             Firing = mobile && !Diving && !Throwing && tick < actor.FireUntil;
+            // A sustained sighting needn't hold everyone at full height.
+            // Settle between actions after a nearby impact, leaving enough
+            // time for the animated rise. Preserve explicit stance orders.
+            Ducked=actor.Ducked || mobile && human && !Indoors && actor.Sheltered && !actor.Walking &&
+                !Firing && !Diving && !Throwing && Stance==Stance.Crouch && actor.Team.OrderedStance==null &&
+                FlinchAge<1.5f+(actor.Key&3)*.23f && actor.NextRound-tick>8;
             // A sighting starts the turn before the action. No target, future
             // event time or continuously tracked position crosses into the view.
             Aiming=Firing || !Diving && !Throwing && tick<actor.LookUntil &&
-                actor.CanShoot && !actor.Ducked && !actor.Pinned;
+                actor.CanShoot && !Ducked && !actor.Pinned;
             ActionUntil = Throwing ? actor.ThrowUntil : Firing ? actor.FireUntil : Aiming ? actor.LookUntil : 0;
             // Keep tracking through recoil, but preserve the last shot gesture
             // when the contact disappears. Throws stay committed to their arc.
@@ -96,7 +103,6 @@ namespace Siltline
             Building = Indoors ? actor.Building.Id : -1;
             Post = actor.AtPost && actor.Building != null ? actor.Post : -1;
             Storey = Indoors ? actor.Lift : 0;
-            Ducked = actor.Ducked;
             // A quiet watch alternates between squad members. Keep it a
             // gesture, independent of window exposure and contact reports.
             bool lookout=actor.InTrench && actor.Team.OrderedStance==null &&
@@ -488,7 +494,8 @@ namespace Siltline
                     float near = d.sqrMagnitude;
                     // People standing still only shuffle apart when they stand
                     // on top of each other; anyone walking keeps their distance.
-                    if (near >= 5.29f) continue;
+                    const float range=2.3f;
+                    if (near >= range*range) continue;
                     bool otherWalking=b.Walking;
                     if (!walking && !otherWalking && near >= .64f) continue;
                     float dist = Mathf.Sqrt(near);
@@ -499,17 +506,22 @@ namespace Siltline
                     // displace a standing unit just because someone walks by.
                     bool bothWalking=walking && otherWalking;
                     bool queue=bothWalking && (a.InPassage || b.InPassage);
-                    var af=queue ? a.Leg : a.Facing;
-                    var bf=queue ? b.Leg : b.Facing;
+                    var af=walking ? a.Leg : a.Facing;
+                    var bf=otherWalking ? b.Leg : b.Facing;
                     float alignment=bothWalking ? Vector2.Dot(af,bf) : 0;
                     if (alignment>.55f)
                     {
-                        float room=queue ? Mathf.Clamp((dist-.58f)*1.8f,.1f,1) : Mathf.Clamp((dist-.25f)*.55f,.18f,1);
+                        float room=queue ? Mathf.Clamp(dist-.8f,.15f,1) : Mathf.Clamp((dist-.25f)*.55f,.18f,1);
                         if (Vector2.Dot(af,-axis)>.78f) a.Headway=Mathf.Min(a.Headway,room);
                         if (Vector2.Dot(bf,axis)>.78f) b.Headway=Mathf.Min(b.Headway,room);
                     }
-                    float gap = !walking && !otherWalking ? .8f : queue ? .96f :
-                        a.Team != b.Team ? 1.24f : 1.38f+.12f*(int)a.Temper+a.Team.Spacing*.52f;
+                    if (walking!=otherWalking && a.Team==b.Team && mobile && b.Mobile)
+                    {
+                        if (walking) a.PassStationary(-d,range-dist);
+                        else b.PassStationary(d,range-dist);
+                    }
+                    float gap = !walking && !otherWalking ? .8f : queue || a.Team!=b.Team ? 1.24f :
+                        1.38f+.12f*(int)a.Temper+a.Team.Spacing*.52f;
                     if (alignment<-.3f && Vector2.Dot(af,-axis)>0 &&
                         (queue || (a.Team!=b.Team && dist<gap)))
                     {
@@ -601,6 +613,8 @@ namespace Siltline
             }
         }
 
+        internal const float BodyGap=.69f;
+
         // Resolve body overlap after motion, including dives and units that
         // have stopped steering. The broad phase uses the same 3 m cells.
         void ResolveBodies()
@@ -622,10 +636,10 @@ namespace Siltline
                     if (d2>5) continue;
                     bool mobile=b.Mobile;
                     bool extended=b.Stance==Stance.Prone || !mobile;
-                    if (!low && !extended && d2>=.69f*.69f) continue;
+                    if (!low && !extended && d2>=BodyGap*BodyGap) continue;
                     float d=Mathf.Sqrt(d2);
                     var dir=d>.001f?delta/d:(a.Key<b.Key?Vector2.left:Vector2.right);
-                    float reach=.69f;
+                    float reach=BodyGap;
                     if (low) reach+=Mathf.Max(0,Vector2.Dot(dir,a.Facing))*.85f;
                     if (extended) reach+=Mathf.Max(0,-Vector2.Dot(dir,b.Facing))*.85f;
                     if (d>=reach) continue;
@@ -836,6 +850,20 @@ namespace Siltline
                 (!other.Delayed || confined<60)) return;
             if (Vector2.Dot(other.Position-Position,leg)>0 &&
                 Battlefield.DistanceToLine(other.Position,Position,steps[cursor])<.85f) Blocker=other;
+        }
+
+        // When a teammate has already arrived, start curving past their
+        // shoulder before the normal separation push would stop us head-on.
+        internal void PassStationary(Vector2 ahead,float proximity)
+        {
+            if (InPassage || Duty!=Duty.Moving || !OnMarch) return;
+            float along=Vector2.Dot(ahead,Leg);
+            if (along<=0 || (steps[cursor]-Position).sqrMagnitude<=along*along) return;
+            var side=Vector2.Perpendicular(Leg);
+            float offset=Vector2.Dot(ahead,side);
+            float clearance=1.25f-Mathf.Abs(offset);
+            if (clearance>0)
+                Steering-=side*(Mathf.Sign(offset)*clearance*Mathf.Min(1.7f,proximity*3));
         }
 
         // Separation alone cannot escape a head-on stop: the forward-progress
@@ -1700,7 +1728,8 @@ namespace Siltline
                 return;
             }
             var heading = distance > .0001f ? delta/distance : Facing;
-            if (Duty==Duty.Moving && OnMarch)
+            bool marching=Duty==Duty.Moving && OnMarch;
+            if (marching)
             {
                 var ground=UnderFire(tick) || HasNews(tick) || Target!=null || Team.Overwatch
                     ? MarchGround.Cover : Team.PreferredGround;
@@ -1714,11 +1743,13 @@ namespace Siltline
             float slope=Mathf.Abs(map.Elevation(Position+heading*.62f)-map.Elevation(Position));
             speed*=Mathf.Lerp(1,.46f,Mathf.InverseLerp(.12f,.82f,slope));
             Vector2 desired = heading*speed;
-            if (Marching && OnMarch && Duty==Duty.Moving &&
+            if (Marching && marching &&
                 !InPassage && distance>2 && tick>=independentUntil && tick>=detourAt)
             {
                 float blend=Mathf.InverseLerp(2,7,distance);
-                float pace=MarchPace/Mathf.Lerp(1,PersonalPace,.82f)+.08f*PaceVariation(tick);
+                // The formation already corrects distance along the route.
+                // Preserve some of each walker's stride even on a clear road.
+                float pace=MarchPace/Mathf.Lerp(1,PersonalPace,.6f)+.12f*PaceVariation(tick);
                 if (tick<catchUpUntil && Health==Condition.Fit && Fatigue<.75f &&
                     Headway>.9f && Steering.sqrMagnitude<.1f && left>7)
                     pace=Mathf.Max(pace,1.25f);
@@ -1761,12 +1792,27 @@ namespace Siltline
             // unplayably fast sprint. Bound the fallback step as well.
             if (run>0) speed=Mathf.Min(speed,6.4f);
             desired = Vector2.ClampMagnitude(desired,run>0 ? Mathf.Min(speed*1.4f,6.4f) : speed*1.4f);
-            const float acceleration = 9;
             var incoming=Velocity;
-            if (final) desired = Vector2.ClampMagnitude(desired,Mathf.Sqrt(2*acceleration*distance));
+            // Take shorter steps while pivoting into an ordinary move.
+            // Intentional backsteps while watching a contact keep their pace.
+            bool relaxed=marching && Target==null && tick>=glanceUntil && !UnderFire(tick);
+            if (relaxed && !InPassage)
+            {
+                float turn=Vector2.Dot(heading,Facing);
+                if (turn<.6f) desired=Vector2.ClampMagnitude(desired,Mathf.Lerp(.48f,speed,Mathf.InverseLerp(-.8f,.6f,turn)));
+            }
+            float acceleration=relaxed && run==0 && !InPassage && incoming.sqrMagnitude<desired.sqrMagnitude ? 6 : 9;
+            if (final)
+            {
+                // Start braking a stride out. Allow for the whole tick spent
+                // at the new speed, so the last step lands without a snap.
+                float brake=relaxed ? 5 : acceleration;
+                float halfStep=brake*Skirmish.Step*.5f;
+                desired=Vector2.ClampMagnitude(desired,Mathf.Sqrt(2*brake*distance+halfStep*halfStep)-halfStep);
+            }
             Velocity = Vector2.MoveTowards(Velocity,desired,acceleration*Skirmish.Step);
             var candidate = Position+Velocity*Skirmish.Step;
-            bool reached=distance < Mathf.Max(.055f,Velocity.magnitude*Skirmish.Step) &&
+            bool reached=distance < Mathf.Max(final ? .013f : .055f,Velocity.magnitude*Skirmish.Step) &&
                 nav.OpenSegment(Position,next,mode);
             if (reached)
             {

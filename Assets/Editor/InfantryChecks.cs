@@ -136,6 +136,16 @@ namespace Siltline.Editor
             Check(FieldView.Tread(map,at,false)==FoleyTone.Boards,"trench did not sound like the deck");
             Check(ground.Sample(map,p,false,map.CutWeight(at),true) &&
                 Mathf.Abs(ground.Floor(p)-p.y-LandingSurface.Boards)<.001f,"boot missed the duckboards");
+            float y=p.y;
+            for (int n=-20;n<=20;n++)
+            {
+                var xy=at+Vector2.right*(n*.1f);
+                var q=xy.World(map.Elevation(xy));
+                float weight=map.CutWeight(xy);
+                y=ground.WalkHeight(map,q,weight,y,.12f);
+                Check(Mathf.Abs(y-ground.Floor(q))<.06f,"pelvis left the boot surface on the bank");
+                Check(ground.WalkHeight(map,q,weight,y,0)==y,"paused boot contact drifted");
+            }
             p.y+=2;
             Check(ground.Sample(map,p,true,0,true) && ground.Floor(p)==p.y && ground.Wall==Vector3.zero,
                 "room inherited the trench floor");
@@ -320,6 +330,27 @@ namespace Siltline.Editor
 
         static void Temperaments(Section team)
         {
+            var sentry=new Person("Watch",team,Vector2.zero,8,0) { Duty=Duty.Holding, FireUntil=40 };
+            var recruit=new FieldView.Individual(sentry.Key);
+            float Tuck(int tick) => FieldView.Flinch(new Motion(sentry,0,tick),recruit);
+            Check(Tuck(10)==0,"spontaneous impact reaction");
+            sentry.Suppress(Vector2.right,.12f,10);
+            float peak=Tuck(15);
+            sentry.Suppress(Vector2.right,.12f,15);
+            Check(peak>.75f && Tuck(15)==peak && Tuck(33)==0,"startle lost, repeated or stuck while aiming");
+            sentry.Suppress(Vector2.right,.12f,51);
+            Check(Tuck(56)==peak,"fresh impact after recovery ignored");
+            sentry.DiveUntil=60;
+            Check(Tuck(56)==0,"double reaction during dive");
+            sentry.Sheltered=true;
+            sentry.Stance=Stance.Crouch;
+            sentry.NextRound=80;
+            sentry.Acquire(team.Leader,60);
+            var tucked=new Motion(sentry,1,61);
+            sentry.Acquire(team.Leader,72);
+            var risen=new Motion(sentry,1,73);
+            Check(tucked.Ducked && !tucked.Aiming && risen.Aiming && !risen.Ducked,
+                "held sighting prevented settling or returning to the watch");
             // Give the same rig and the same delay to all five dispositions.
             var person=new FieldView.Individual(1_000_001);
             int responses=0;
@@ -363,6 +394,23 @@ namespace Siltline.Editor
         static void Footwork(Battlefield map,Vector2 start)
         {
             var p=new Section(0,1,Role.Line,"Motion",start,-1,map,0).Leader;
+            // A 1.65 m landing fits here, but the leading arm would pass
+            // through the end of the trench. Extend it and try again.
+            var bank=new Battlefield(map.Layout);
+            bank.Excavate(start-Vector2.up*2,start+Vector2.up*1.7f);
+            var watcher=new Section(0,1,Role.Line,"Bank",start,-1,bank,0);
+            foreach (var other in watcher.People) other.Position=start-Vector2.up*(2*other.Slot);
+            var guard=watcher.Leader;
+            guard.InTrench=true;
+            guard.Dive(bank,start-Vector2.up,10);
+            Check(guard.DiveUntil==0,"dived through a closed end");
+            bank.Excavate(start+Vector2.up*1.7f,start+Vector2.up*5);
+            watcher.People[1].Position=start+Vector2.up;
+            guard.Dive(bank,start-Vector2.up,25);
+            Check(guard.DiveUntil==0,"dived through a neighbour");
+            watcher.People[1].Position=start-Vector2.up*2;
+            guard.Dive(bank,start-Vector2.up,40);
+            Check(guard.DiveUntil>40,"clear landing still blocked");
             p.Position=p.Previous=start;
             p.Facing=Vector2.right;
             p.Suppress(start+Vector2.left*20,.1f,0);

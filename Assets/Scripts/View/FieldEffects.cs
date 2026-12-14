@@ -371,10 +371,14 @@ namespace Siltline
                 // The simulation carries the centre. Only the lighter curls
                 // shear away in the wind as they rise through the bank.
                 var shear=Wind*(.09f+.12f*gust);
-                var low=new Color(.36f,.37f,.38f,opacity);
-                var high=new Color(.72f,.71f,.67f,opacity*.85f);
+                var low=new Color(.28f,.29f,.29f,opacity);
+                var high=new Color(.64f,.63f,.59f,opacity*.78f);
                 Volume(center,radius*.87f,low,high,turn,age);
-                Volume(center+(shear+Vector3.up*.32f)*radius,radius*.59f,low,high,turn+1,age*.83f);
+                // The centre carries the full density. Overlapping folds at
+                // the boundary should leave gaps as they peel off downwind.
+                low.a*=.56f;
+                high.a*=.44f;
+                Volume(center+(shear+Vector3.up*.26f)*radius,radius*.56f,low,high,turn+1,age*.83f);
 
                 // Keep the same silhouette at every quality and zoom. The
                 // finer outer folds fade out when they become too small.
@@ -387,8 +391,8 @@ namespace Siltline
                     float rise=Mathf.Sin(roll), sweep=Mathf.Cos(roll);
                     float angle=(seed+i/6f)*2*Mathf.PI+.22f*(n-.5f);
                     var radial=new Vector3(Mathf.Cos(angle),0,Mathf.Sin(angle));
-                    var offset=radial*(.56f+.067f*sweep)+Vector3.up*(.14f*rise-.089f);
-                    float width=radius*(.47f+.107f*n);
+                    var offset=radial*(.56f+.09f*sweep)+Vector3.up*(.14f*rise-.11f)+shear*(.5f+.5f*rise);
+                    float width=radius*(.4f+.15f*n);
                     var p=center+offset*radius;
                     Volume(p,width,low,high,turn+2+i,age);
                     if (detail<=0 || i%3>=rimPairs) continue;
@@ -1497,7 +1501,7 @@ namespace Siltline
                     born,1.06f+Noise()*.8f,.14f+Noise()*.08f,.48f+.23f*Noise(),1.6f,Soil(.37f));
             int clods=3+(int)(Noise()*3);
             for (int k=0; k<clods; ++k)
-                Clod(point+Vector3.up*.04f,Spread()*(.5f+Noise()*1.1f)+away*.6f+Vector3.up*(2+Noise()*2),born,floor,.045f+Noise()*.035f,
+                Clod(point+Vector3.up*.04f,Spread()*(.5f+Noise()*1.1f)+away*.6f+Vector3.up*(2+Noise()*2),born,floor,.023f+Noise()*.024f,
                     new Color(.2f,.15f,.1f,1));
         }
 
@@ -1549,7 +1553,7 @@ namespace Siltline
                         floor,.034f+Noise()*.067f,new Color(.79f,.85f,.94f,1),.28f);
             }
             for (int k=0; k<16*size; ++k)
-                Clod(center+Vector3.up*.2f,Spread()*(1.5f+Noise()*3)+Vector3.up*(4.5f+Noise()*4.5f)*size,born,floor,.05f+Noise()*.045f,
+                Clod(center+Vector3.up*.2f,Spread()*(1.5f+Noise()*3)+Vector3.up*(4.5f+Noise()*4.5f)*size,born,floor,.03f+Noise()*.045f,
                     new Color(.16f,.12f,.08f,1),.5f);
             for (int k=0; k<7*size; ++k)
                 Ember(center+Vector3.up*.3f,(Spread()+Vector3.up*(.4f+Noise()*.6f)).normalized*(6+Noise()*6),born,.3f+Noise()*.25f,9.8f,floor,.05f,Fragment);
@@ -1716,7 +1720,13 @@ namespace Siltline
                         if (age>m.Land) c.a*=1-(age-m.Land)/Mathf.Max(.01f,m.Life-m.Land);
                         var u=puffRight[m.Turn]*s;
                         var w=puffUp[m.Turn]*(s*.7f);
-                        if (m.Fall>0 && age>=m.Land)
+                        if (m.Fall==0)
+                        {
+                            // The hot seam on a vehicle stays emissive.
+                            Quad(p-u,p+w,p+u,p-w,c,c);
+                            break;
+                        }
+                        if (age>=m.Land)
                         {
                             // At rest the chip lies along the slope and stays
                             // put as the camera moves, instead of facing it.
@@ -1727,7 +1737,21 @@ namespace Siltline
                             w=Vector3.Cross(u,n)*.7f;
                             p.y-=.42f*m.Size;
                         }
-                        Quad(p-u,p+w,p+u,p-w,c,c);
+                        else
+                        {
+                            // A short exposure follows the actual arc, including the bounce.
+                            var travel=Vector3.ProjectOnPlane(p-Where(m,Mathf.Max(0,age-.0125f)),toward);
+                            if (travel.sqrMagnitude>.00001f)
+                            {
+                                var axis=travel.normalized*s;
+                                u=axis+travel*.5f;
+                                w=Vector3.Cross(toward,axis)*.65f;
+                                p-=travel*.5f;
+                            }
+                        }
+                        // Draw loose grit with the weather mesh so smoke can
+                        // soften its edges instead of solid diamonds on top.
+                        Puff(p,u,w,c);
                         break;
                     }
                     default:

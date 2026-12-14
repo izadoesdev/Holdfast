@@ -152,6 +152,7 @@ namespace Siltline
     {
         public Person NextInSector, Target, Witness;
         internal int DamageTick = -1;
+        internal int FlinchTick = -1000;
         // Cosmetic directions sampled on a direct observation or a gesture.
         // Neither the renderer nor a missed observation follows a live actor.
         internal const int ContactInterval=12, ContactMemory=ContactInterval*2;
@@ -370,6 +371,9 @@ namespace Siltline
         public void Suppress(Vector2 from,float amount,int tick)
         {
             if (!Mobile || !Team.Stats.Human) return;
+            // One visible startle per cluster of nearby impacts. A second
+            // impact during recovery must not restart the same gesture.
+            if (amount>.056f+.005f*(Key&7) && tick-FlinchTick>22+(Key&15)) FlinchTick=tick;
             Strain=Mathf.Clamp01(Strain+amount*(Sheltered ? .38f : Stance==Stance.Prone ? .74f : 1));
             if (amount<=.01f && tick<pressureUntil) return;
             danger=from;
@@ -525,15 +529,29 @@ namespace Siltline
             if (away==Vector2.zero) away=-Facing;
             for (int i=0;i<6;i++)
             {
-                var end=Position+Rotate(away,i%3==0 ? 0 : i%3==1 ? 48 : -48)*(i<3 ? 3.1f : 1.65f);
+                var dir=Rotate(away,i%3==0 ? 0 : i%3==1 ? 48 : -48);
+                var end=Position+dir*(i<3 ? 3.1f : 1.65f);
+                // Leave room for the leading shoulder and hands, especially
+                // against the closed end of a trench.
+                var front=end+dir*.72f;
+                if (InTrench && map.CutWeight(front+dir*Battlefield.TrenchFloorRadius)<Battlefield.TrenchFloor) continue;
                 if (Mathf.Abs(map.Elevation(end)-map.Elevation(Position))>.45f ||
                     Mathf.Abs(map.Elevation((Position+end)*.5f)-map.Elevation(Position))>.45f) continue;
-                if (!map.Routes.OpenSegment(Position,end,Travel.Foot) || map.CrossesRail(Position,end-Position)) continue;
+                if (!map.Routes.OpenSegment(Position,front,Travel.Foot) || map.CrossesRail(Position,front-Position)) continue;
+                bool crowded=false;
+                foreach (var other in Team.People)
+                {
+                    if (other==this || other.Recovered || other.Inside) continue;
+                    var at=tick<other.DiveUntil ? other.diveGoal : other.Position;
+                    if (Battlefield.DistanceToLine(at,Position,front)<.78f) { crowded=true; break; }
+                }
+                if (crowded) continue;
                 diveGoal=end;
                 DiveUntil=tick+14;
                 face=(end-Position).normalized;
                 return;
             }
+            FlinchTick=tick;
         }
 
         void DiveStep(Battlefield map,int tick)

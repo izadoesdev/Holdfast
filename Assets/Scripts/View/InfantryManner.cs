@@ -4,6 +4,16 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
+        // The field clock also freezes this response on pause. A brief tuck
+        // of the head leads the slower return of the shoulders and hips.
+        internal static float Flinch(in Motion pose,Individual person)
+        {
+            if (pose.FlinchAge<=0 || pose.FlinchAge>1.08f || pose.Diving || pose.Throwing ||
+                pose.Pose is Duty.Carrying or Duty.Assisting or Duty.Working) return 0;
+            float t=pose.FlinchAge-.08f-.055f*person.Curiosity;
+            return Stroke(t,0,.135f,.25f-.05f*person.Drive,.81f-.13f*person.Drive);
+        }
+
         internal enum Habit : byte
         {
             None, Survey, Recheck, Hitch, SquareUp, Fidget, CheckBack, Recover, Signal

@@ -28,6 +28,7 @@ namespace Siltline
             public readonly List<Vector2> Points = new List<Vector2>();
             public readonly List<int> Bays = new List<int>();
             public readonly List<Mesh> Meshes = new List<Mesh>();
+            public readonly List<List<Vector2>> BagPositions = new();
             public readonly List<bool> Dirty = new List<bool>();
             public readonly List<(int chunk,Vector2 foot,Vector2 sill)> Steps = new();
             public uint Seed;
@@ -48,6 +49,8 @@ namespace Siltline
         readonly List<Color32> colors = new List<Color32>(8192);
         readonly List<Vector2> grains = new List<Vector2>(8192);
         readonly List<int> triangles = new List<int>(16384);
+        readonly Dictionary<Vector2Int,List<FieldView.ContactShape>> parapets = new();
+        List<Vector2> laying;
 
         public Trenchworks(Battlefield map, Transform root)
         {
@@ -106,6 +109,7 @@ namespace Siltline
                 renderer.sharedMaterial = material;
                 renderer.shadowCastingMode = ShadowCastingMode.On;
                 run.Meshes.Add(mesh);
+                run.BagPositions.Add(new List<Vector2>(32));
                 run.Dirty.Add(false);
             }
             Mark(run,chunk);
@@ -282,6 +286,16 @@ namespace Siltline
         void Build(Run run, int chunk)
         {
             positions.Clear(); normals.Clear(); colors.Clear(); grains.Clear(); triangles.Clear();
+            // A new junction can remove part of a parapet. Retire the old
+            // contacts together with the mesh, including its upper course.
+            laying=run.BagPositions[chunk];
+            foreach (var point in laying)
+            {
+                var cell=parapets[Vector2Int.FloorToInt(point)];
+                for (int i=cell.Count-1;i>=0;i--)
+                    if (cell[i].At.Equals(point)) { cell.RemoveAt(i); break; }
+            }
+            laying.Clear();
             seed = run.Seed;
             int cuts = run.Points.Count-1;
             int from = chunk*ChunkCuts, to = Mathf.Min(cuts,from+ChunkCuts);
@@ -452,15 +466,13 @@ namespace Siltline
                 float lip = field.Natural(spot)+LipRise;
                 float yaw = (Roll(seed,i,730+k)-.5f)*.35f;
                 var along = Rotate(dir,yaw);
-                Bag(spot.World(lip+.06f),along.World(0)*.27f,Vector3.up*.065f,Vector2.Perpendicular(along).World(0)*.15f,
-                    Tone(bags,lip,floor,.1f));
+                LayBag(spot.World(lip+.06f),along,.27f,.065f,.15f,Tone(bags,lip,floor,.1f));
                 if (!front || Roll(seed,i,740+k) < .38f) continue;
                 // A second course sits across the joints of the first.
                 var upper = spot+dir*.25f+outward*.04f;
                 if (Open(upper,1.4f)) continue;
                 along = Rotate(dir,(Roll(seed,i,750+k)-.5f)*.3f);
-                Bag(upper.World(lip+.18f),along.World(0)*.26f,Vector3.up*.062f,Vector2.Perpendicular(along).World(0)*.145f,
-                    Tone(bags,lip+.15f,floor,.1f));
+                LayBag(upper.World(lip+.18f),along,.26f,.062f,.145f,Tone(bags,lip+.15f,floor,.1f));
             }
             if (!front && Roll(seed,i,760+side) < .45f)
             {
@@ -475,6 +487,36 @@ namespace Siltline
                         Tone(soil,lip+.5f,floor,.1f),3);
                 }
             }
+        }
+
+        void LayBag(Vector3 at,Vector2 along,float half,float rise,float width,Color32 color)
+        {
+            Bag(at,along.World(0)*half,Vector3.up*rise,Vector2.Perpendicular(along).World(0)*width,color);
+            var p=at.Ground();
+            var key=Vector2Int.FloorToInt(p);
+            if (!parapets.TryGetValue(key,out var cell)) parapets.Add(key,cell=new());
+            cell.Add(new FieldView.ContactShape { At=p, Along=along, Half=half-width*.5f, Radius=width, Top=at.y+rise });
+            laying.Add(p);
+        }
+
+        // Ease the toe onto the actual filled bags. Gaps, open junctions
+        // and the bare back of the cut keep the ordinary earth height.
+        internal float Support(Vector2 at,float floor)
+        {
+            float height=floor;
+            for (int y=(int)(at.y-.6f);y<=(int)(at.y+.6f);y++)
+            for (int x=(int)(at.x-.6f);x<=(int)(at.x+.6f);x++)
+            {
+                if (!parapets.TryGetValue(new Vector2Int(x,y),out var cell)) continue;
+                foreach (var bag in cell)
+                {
+                    float d=(bag.Closest(at)-at).sqrMagnitude;
+                    if (d>.16f || bag.Top<=height) continue;
+                    float t=Mathf.InverseLerp(.4f,bag.Radius,Mathf.Sqrt(d));
+                    height=Mathf.Max(height,Mathf.SmoothStep(floor,bag.Top,t));
+                }
+            }
+            return height;
         }
 
         // Bits of trench life at the start of some bays: a ladder up the back

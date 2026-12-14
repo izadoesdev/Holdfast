@@ -887,6 +887,10 @@ namespace Siltline
         }
 
         internal const float TrenchFloor=1.523f;
+        const float CutRadius=2.2f;
+        // The brush rounds the end of a cut. The timber cap is at the
+        // endpoint, one floor radius before that rounded surface runs out.
+        internal const float TrenchFloorRadius=CutRadius-TrenchFloor;
         public static float Deformation(float w) =>
             w <= .13f ? 0f :
             .225f * (Smooth(.13f, .776f, w) - Smooth(.776f, 1.15f, w)) - 1.23f*Smooth(.945f, TrenchFloor, w);
@@ -970,7 +974,7 @@ namespace Siltline
             for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x)
             {
-                float weight = 2.2f - DistanceToLine(new Vector2(x*.5f, z*.5f), a, b);
+                float weight = CutRadius - DistanceToLine(new Vector2(x*.5f, z*.5f), a, b);
                 brush[x,z] = Mathf.Max(brush[x,z], weight);
             }
         }

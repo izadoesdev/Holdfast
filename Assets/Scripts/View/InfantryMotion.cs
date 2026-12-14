@@ -660,7 +660,7 @@ namespace Siltline
             public Vector3 Torso, Look;
             Vector3 shoulders;
             Manner manner;
-            float wind;
+            float wind, brace, settle;
             bool following;
             public bool Signalling => manner.Current==Habit.Signal;
 
@@ -688,6 +688,7 @@ namespace Siltline
                 float exertion=pose.Health==Condition.Exhausted ? 1 : Mathf.Max(pose.Effort,continuous ? Effort : 0);
                 manner.Advance(pose,f.Person,style,exertion,available,dt);
                 Detail=f.Hit.Fallen ? detail*(1-Mathf.SmoothStep(0,1,f.Hit.Progress*3)) : detail;
+                brace=settle=0;
                 Support=AimBreath=AimRoll=0;
                 shoulders=Vector3.zero;
                 if (Detail<=0 || !f.Placed)
@@ -728,6 +729,19 @@ namespace Siltline
                 float load=style.Load;
                 bool busy=carrying || TaskPose(f.ClipName) || LevelTake(f.ClipName) ||
                     f.ClipName is "Throw" or "Signal" or "Vault" or "Dive";
+                if (!busy && !f.Hit.Active && f.Flat==0)
+                {
+                    brace=Flinch(pose,person)*Detail*(.96f-.16f*style.Drive)*(1-.46f*speed);
+                    // A held pose replaces the authored spine. Keep a small
+                    // weight transfer through it, easing out on each action.
+                    settle=quiet*Detail*f.ReachWeight*(1-f.Pulse)*(.53f*inhale+.47f*person.Bias);
+                    if (!f.WindowBlend && RestFeet(f.ClipName))
+                    {
+                        float drop=Depth(f.ClipName)==KneeDepth ? .056f : .13f;
+                        f.Feet.Shift+=f.Bearing*new Vector3(.046f*brace*person.Bias+.033f*settle,
+                            -drop*brace-.021f*Mathf.Abs(settle),.045f*brace)*f.Stature;
+                    }
+                }
                 float free=busy ? 0 : 1-Attention*.76f;
                 bool watch=pose.Pose==Duty.Holding || pose.Exposed;
                 bool resting=pose.Pose is Duty.Resting or Duty.Recovering;
@@ -830,20 +844,27 @@ namespace Siltline
                 float support=free*Support;
                 float lead=active*f.Feet.Lead*(1-.65f*f.Flat)*(1-.63f*f.ReachWeight);
                 float low=f.Hit.Fallen ? 0 : free*f.Flat;
-                if (weight<=0 && support<=0 && lead==0 && low<=0) return;
+                if (weight<=0 && support<=0 && lead==0 && low<=0 && brace==0 && settle==0) return;
                 var frame=f.Body.rotation;
                 var inv=Quaternion.Inverse(frame);
                 var bend=Torso*weight;
                 bend.y+=free*f.Flat*f.Feet.Lead*.29f;
+                float tuck=brace*(1-.6f*f.Pulse);
+                var fold=new Vector3(-19*tuck-4*settle,0,8*tuck*f.Person.Bias+5*settle);
+                bend+=fold;
                 if (support>0)
                 {
                     bend.x-=support*(f.Hit.Contact>0 && !f.Hit.FaceDown ? 27 : 19);
                     bend.z+=support*9;
                 }
                 bones[0].rotation=frame*Quaternion.Euler(bend)*inv*bones[0].rotation;
+                // Keep the hands together as the chest counter-rotates.
+                if (f.ReachWeight>0 && (brace>0 || settle!=0))
+                    bones[1].rotation=frame*Quaternion.Euler(fold*(-.78f*f.ReachWeight))*inv*bones[1].rotation;
                 if (shoulders.sqrMagnitude>0 && weight>0)
                     bones[1].rotation=frame*Quaternion.Euler(shoulders*weight)*inv*bones[1].rotation;
                 var glance=Look*weight+new Vector3(9*support,.73f*lead,-5*support);
+                glance+=new Vector3(-16*tuck,9*tuck*f.Person.Bias+5*settle,-6*tuck*f.Person.Bias);
                 // Stay watchful on the elbows without rocking either grip.
                 if (low>0) glance+=new Vector3(AimBreath*1.8f,Look.y*.62f,Look.z*.27f)*low;
                 bones[2].rotation=frame*Quaternion.Euler(glance*.38f)*inv*bones[2].rotation;

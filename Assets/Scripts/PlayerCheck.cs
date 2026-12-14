@@ -2428,11 +2428,19 @@ namespace Siltline
             Require(group.TrenchPosts!=null ? null : "Right-click missed the trench");
             Point(mouse,new Vector2(1090,50));
             if (film==null) for (int i=0;i<500;i++) game.Tick();
+            float crest=0;
             for (int i=0;i<1500 && group.Activity!="Holding trench";i++)
             {
                 yield return null;
                 film?.Frame();
+                if (film!=null)
+                    for (int j=0;j<team.People.Length;j++)
+                    {
+                        var foot=field.View.Member(group,j);
+                        crest=Mathf.Max(crest,foot.y-game.Map.Natural(foot.Ground()));
+                    }
             }
+            if (film!=null) Require(crest>.26f ? null : $"No step over the parapet, peak rise {crest:F3} m");
             for (int i=0;i<80;i++)
             {
                 yield return null;
@@ -2520,12 +2528,12 @@ namespace Siltline
                 game.Map.Fence(Works.Sandbags,a,b);
                 Require(game.Move(group,goal) ? null : "Barrier move refused");
                 using var detour=DetailFilm.Open(lens,target,"Detour");
-                float closest=float.MaxValue;
+                float closest=float.MaxValue, gap=float.MaxValue;
                 int tick=game.Ticks, rest=0;
                 for (int frame=0;frame<60*30;frame++)
                 {
                     yield return null;
-                    detour?.Frame();
+                    if (team.LastOrder==group.Issued) detour?.Frame();
                     if (game.Ticks==tick) continue;
                     Require(game.Ticks==tick+1 ? null : "Barrier replay skipped a tick");
                     tick=game.Ticks;
@@ -2535,11 +2543,14 @@ namespace Siltline
                         Require(game.Map.Routes.OpenSegment(p.Previous,p.Position,Travel.Foot) ? null :
                             $"Barrier crossing by {p.Name} at {p.Position}");
                         closest=Mathf.Min(closest,Battlefield.DistanceToLine(p.Position,a,b));
+                        for (int j=0;j<p.Slot;j++)
+                            gap=Mathf.Min(gap,Vector2.Distance(p.Position,team.People[j].Position));
                         done &= !p.Walking && Vector2.Dot(p.Position-center,axis)>2 && !p.Stalled;
                     }
                     rest=done ? rest+1 : 0;
                     if (rest<20) continue;
-                    Debug.Log($"Barrier: all six settled, minimum centreline distance {closest:F3} m");
+                    Require(gap>=Skirmish.BodyGap ? null : $"Runners overlapped at {gap:F3} m");
+                    Debug.Log($"Barrier: all six settled, minimum centreline distance {closest:F3} m, closest pair {gap:F3} m");
                     yield break;
                 }
                 throw new Exception("Squad failed to clear the wall");
@@ -2649,13 +2660,22 @@ namespace Siltline
             var left=center-axis*7;
             var right=center+axis*7;
             game.Map.Fence(Works.Sandbags,right-axis-across*5,right-axis+across*4);
-            for (int i=-4;i<2;i++) game.Map.Excavate(left-axis+i*across,left-axis+(i+1)*across);
-            var first=game.StageCheck(1,Role.Line,left);
+            for (int i=-5;i<5;i++) game.Map.Excavate(left+i*across,left+(i+1)*across);
+            // Let the real order settle before contact. A normal muster pattern
+            // straddles the lip and puts some boots on the parapet.
+            var first=game.StageCheck(1,Role.Line,left-axis*3);
+            var squad=new System.Collections.Generic.List<Group>{game.Groups[first.Id]};
+            var posts=new System.Collections.Generic.List<Vector2>();
+            game.Tick();
+            Require(game.PlanOccupation(squad,left,posts)==first.People.Length && game.OccupyTrench(squad,posts,false)
+                ? null : "Could not occupy the trench");
+            for (int i=0;i<500 && !first.People.All(p=>p.AtTrench);i++) game.Tick();
+            Require(first.People.All(p=>p.AtTrench) ? null : "Trench squad still on the bank");
             var second=game.StageCheck(-1,Role.Line,right);
             foreach (var p in second.People) p.Facing=-axis;
             foreach (var p in first.People) p.Facing=axis;
-            var focus=left+axis*1.65f-across*.44f;
-            const float portrait=8.35f;
+            var focus=left+axis*1.35f;
+            const float portrait=10.5f;
             if (close) field.Rig.Frame(focus,portrait);
             else
             {
@@ -2686,7 +2706,7 @@ namespace Siltline
                         else standing++;
                     }
                 }
-                if (filming && exchange && filmed<ClipFrames)
+                if (filming && (close || exchange) && filmed<ClipFrames)
                 {
                     if (filmed==0) { Time.captureFramerate=30; hearing=AudioRenderer.Start(); }
                     if (hearing)
@@ -2696,7 +2716,11 @@ namespace Siltline
                         sound.AddRange(buffer);
                     }
                     Save(lens,target,$"Clip{filmed:000}",true);
-                    if (close) PullBack(field.Rig,filmed-109,focus,center,portrait,17);
+                    if (close)
+                    {
+                        PullBack(field.Rig,filmed-51,focus,center,portrait,15);
+                        PullBack(field.Rig,filmed-215,center,right-axis*.85f,15,portrait);
+                    }
                     if (++filmed==ClipFrames)
                     {
                         Time.captureFramerate=pace;
@@ -2707,7 +2731,7 @@ namespace Siltline
                         }
                     }
                 }
-                if (!exchange && frame>=55)
+                if (!exchange && (close || frame>=55))
                 {
                     bool blue=false,red=false;
                     foreach (var shot in game.Shots)
@@ -2724,7 +2748,7 @@ namespace Siltline
                 if (!dive)
                     foreach (var p in first.People)
                         if (p.DiveUntil-game.Ticks==7) { Save(lens,target,"FirefightDive"); dive=true; break; }
-                if (!exchange || !smoke || !flight) continue;
+                if (!exchange || !smoke || !flight || filming && filmed<ClipFrames) continue;
                 // A casualty on the open flank. The section must notice,
                 // assign a helper and find its own route back to cover.
                 if (frame>=390 && flank==null)
@@ -2732,7 +2756,6 @@ namespace Siltline
                     flank=game.StageCheck(1,Role.Medic,left+across*7);
                     flank.People[1].Wound(true);
                 }
-                if (filming && filmed<ClipFrames) continue;
                 foreach (var p in (flank ?? first).People)
                     if (!rescue && p.Duty==Duty.Carrying)
                     {
@@ -2750,7 +2773,7 @@ namespace Siltline
             if (filming)
             {
                 var report=game.ResidentDesk.Units[second.Id];
-                Debug.Log($"Wall squad after opening two seconds: {moving} moving, {standing} stationary samples, orders {second.LastOrder}/{report.Issued}");
+                Debug.Log($"Wall squad after opening two seconds: {moving} moving, {standing} stationary samples, orders {second.LastOrder}/{report.Issued} {report.Task}");
             }
             yield return Armor(field,lens,target,filming);
         }
