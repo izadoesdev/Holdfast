@@ -258,6 +258,53 @@ class Release(unittest.TestCase):
         self.assertEqual(tool.main(["build"]), 0)
         self.assertEqual(self.unity.call_count, 5)
 
+    def test_undo_failed_local_build_rechecks_signature_and_requested_checks(self):
+        args = ["build"]
+        self.assertEqual(tool.main(args), 0)
+        record = tool.CHECK_APP.with_name(".Check.app.build")
+        verified = record.read_bytes()
+        self.source.write_text("broken")
+        self.unity.side_effect = tool.Failure("compile failed")
+        for _ in range(2):
+            self.assertEqual(tool.main(args), 1)
+        self.assertTrue(tool.matches(record, "incomplete"))
+        self.source.write_text("one")
+        with patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "codesign")):
+            self.assertEqual(tool.main(args), 1)
+        self.assertTrue(tool.matches(record, "incomplete"))
+        self.unity.side_effect = None
+        checked = args+["--check", "Art"]
+        with patch("subprocess.run") as verify:
+            self.unity.return_value = ("Art FAILED: missing", "")
+            self.assertEqual(tool.main(checked), 1)
+            self.assertTrue(tool.matches(record, "incomplete"))
+            self.unity.return_value = ("Art passed in 0 s: ok", "")
+            self.assertEqual(tool.main(checked), 0)
+            self.assertEqual(verify.call_count, 2)
+            verify.assert_called_with(["codesign", "--verify", "--deep", "--strict", tool.CHECK_APP], check=True)
+            self.assertEqual([c.args[0].split(".")[-1] for c in self.unity.call_args_list],
+                             ["Build", "Build", "Build", "Run", "Run"])
+        self.assertEqual(verified, record.read_bytes())
+
+    def test_local_recovery_refuses_a_modified_bundle_or_failed_force(self):
+        args = ["build"]
+        self.assertEqual(tool.main(args), 0)
+        self.source.write_text("broken")
+        self.unity.side_effect = tool.Failure("compile failed")
+        self.assertEqual(tool.main(args), 1)
+        self.source.write_text("one")
+        player = Path(tool.executable(tool.CHECK_APP))
+        player.write_bytes(b"bad")
+        self.unity.side_effect = self.fake_build
+        with patch("subprocess.run", side_effect=AssertionError("attempted recovery")):
+            self.assertEqual(tool.main(args), 0)
+            self.assertEqual(player.read_bytes(), b"exe")
+            self.unity.side_effect = tool.Failure("force failed")
+            self.assertEqual(tool.main(args+["--force"]), 1)
+            self.unity.side_effect = self.fake_build
+            self.assertEqual(tool.main(args), 0)
+            self.assertEqual(self.unity.call_count, 5)
+
     def test_custom_builds_include_output_and_backend(self):
         first = ["build", "--reuse", "--out", str(tool.ROOT/"First.app")]
         second = ["build", "--reuse", "--out", str(tool.ROOT/"Second.app")]

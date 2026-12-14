@@ -448,6 +448,28 @@ It stages saved Unity files and removes deleted inputs automatically.
 Mac checks use `Library/AlderBuild`. Windows and Web releases keep separate
 imports in `Library/WindowsBuild` and `Library/WebBuild`.
 
+For a series of C# edits, start a foreground watch session after the first
+Mac editor check. Leave it in a terminal while you save scripts.
+
+```sh
+python3 Tools/siltline.py watch Art,SpatialAudio
+```
+
+One windowless editor runs the named checks on startup and on each save.
+An error stays visible until the next edit. A save during a run invalidates
+that result and triggers a new run. The session holds this checkout's stage
+and one Unity slot. It yields after a run when another command needs the
+stage. Ctrl-C stops it. It closes after two idle minutes (`--idle` in seconds)
+or 30 minutes total (`--timeout`). Restart for new or removed files, changes
+to assets, importers, serialized data layouts, packages or project settings.
+
+Use watch for feedback on editor code and game logic. It loads new game
+and test assemblies into the existing editor, with the current Mac editor
+defines and references. It skips Unity's import pipeline, analyzers, source
+generators and player compilation on saves. Run `compile` for both targets
+and `check` for normal editor validation, including budgets. A watch session
+never publishes a player or records a build or compile cache hit.
+
 For a quick pass, run the affected checks and make the player in one editor
 session. A failed check stops the build. Local Mono players under `Builds/`
 are reused when their contents, saved inputs and settings match. Requested
@@ -461,12 +483,18 @@ Use `build --force` to rebuild the check player. Use `check` alone for the
 full editor suite. After the first Mac check or build, `compile` checks
 scripts without opening Unity. With Unity's reference assemblies, changing
 a method body can reuse the editor tools while recompiling both game DLLs.
+The compiler keeps one previous successful version of each assembly for
+undo and redo. It checks inputs and DLL contents before reuse.
 See [timings and benchmarks](Tools/BENCHMARKS.md).
 
 When collecting captures in a new folder under `Builds/`, a plain Mono build
 can clone the last verified player with the same app name. This also works
 with `--check`. The runner reruns the requested checks, revalidates the
 inputs and verifies the copy and signature before publishing it.
+After a failed local Mono rebuild, undoing the change lets the runner
+recover the existing app if all inputs and outputs match and its signature
+passes verification. Requested checks still run. A forced rebuild clears
+that recovery record.
 Development builds keep their symbols.
 Paths outside `Builds/` and releases opt into reuse with `--reuse`. To test an
 IL2CPP release directly and avoid switching backends, run

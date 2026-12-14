@@ -12,6 +12,53 @@ namespace Siltline.Editor
         // -check <Name> runs one field check, e.g. -check Battle.
         public static void Run() => RunChecks(Environment.GetCommandLineArgs(),prepared:false);
 
+        // A foreground "watch" command owns this batch editor and its compiler.
+        // Input closes with the runner. Each run gets fresh game and test statics.
+        public static void Watch()
+        {
+            var args=Environment.GetCommandLineArgs();
+            int at=Array.IndexOf(args,"-watchCompiler");
+            if (!Application.isBatchMode || at<0) throw new InvalidOperationException("Use Tools/siltline.py watch");
+            string folder=args[at+1], sdk=args[at+2], roslyn=args[at+3];
+            var start=new System.Diagnostics.ProcessStartInfo(sdk,
+                $"exec --depsfile \"{roslyn}/csc.deps.json\" \"{folder}/WatchCompiler.dll\" \"{folder}\"")
+                { UseShellExecute=false, RedirectStandardInput=true, RedirectStandardOutput=true };
+            using var compiler=System.Diagnostics.Process.Start(start);
+            using var input=new System.IO.StreamReader(Console.OpenStandardInput());
+            // Importers and their serializable types belong to the host editor.
+            FieldArt.Prepare();
+            Debug.Log("Watch ready");
+            while (input.ReadLine() is string id)
+            {
+                compiler.StandardInput.WriteLine(id);
+                string status;
+                while ((status=compiler.StandardOutput.ReadLine())!="ready" && status!="failed")
+                {
+                    if (status==null) throw new InvalidOperationException("Watch compiler stopped");
+                    Debug.Log(status);
+                }
+                if (status=="ready")
+                {
+                    try
+                    {
+                        UnityEngine.Assemblies.CurrentAssemblies.LoadFromBytes(System.IO.File.ReadAllBytes(folder+"/game.dll"));
+                        var checks=UnityEngine.Assemblies.CurrentAssemblies.LoadFromBytes(System.IO.File.ReadAllBytes(folder+"/editor.dll"));
+                        var target=checks.GetType(typeof(FieldChecks).FullName,true);
+                        target.GetMethod(nameof(RunChecks),System.Reflection.BindingFlags.NonPublic|
+                            System.Reflection.BindingFlags.Static).Invoke(null,new object[]{args,true});
+                    }
+                    catch (Exception e)
+                    {
+                        Debug.Log("Watch failed: "+e.GetBaseException());
+                        status="failed";
+                    }
+                }
+                Debug.Log("Watch finished "+id+" "+status);
+            }
+            compiler.StandardInput.Close();
+            compiler.WaitForExit();
+        }
+
         static void RunChecks(string[] args,bool prepared)
         {
             int at=Array.IndexOf(args,"-check");

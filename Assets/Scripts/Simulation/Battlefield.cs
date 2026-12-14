@@ -1,3 +1,6 @@
+#if SILTLINE_WATCH
+extern alias Imported;
+#endif
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -92,13 +95,17 @@ namespace Siltline
         // Batch editors and grouped captures have fixed inputs for the life
         // of the process. Keep the decoded survey private. Tests legitimately
         // flatten terrain, remove props and change roads on their own copy.
+#if !SILTLINE_WATCH
         static Vale batchSurvey;
+#endif
         public static Vale Load(bool winter=false) => Load(winter ? District.Frostmill : District.Alder);
 
         public static Vale Load(District id)
         {
+#if !SILTLINE_WATCH
             bool grouped=Application.isBatchMode && (Application.isEditor || SavedOptions.Flag("-siltline-scenarios"));
             if (grouped && id==District.Alder) return (batchSurvey??=ReadSurvey(id)).CopySurvey();
+#endif
             return ReadSurvey(id);
         }
 
@@ -117,7 +124,19 @@ namespace Siltline
         static Vale ReadSurvey(District id)
         {
             string path=id==District.Alder ? "Field/Vale" : "Field/"+id;
+#if SILTLINE_WATCH
+            // JsonUtility only recognizes nested Prop records registered during
+            // import. Decode with the editor's type, then run the new game code.
+            // Use the host cache only for Alder. Other districts need raw data
+            // so station and district setup run in the current assembly.
+            var data=id!=District.Alder ? JsonUtility.FromJson<Imported::Siltline.Vale>(Resources.Load<TextAsset>(path).text)
+                            : Imported::Siltline.Vale.Load();
+            var map=new Vale { home=data.home, relays=data.relays, middle=data.middle, halfWidth=data.halfWidth,
+                bridges=data.bridges, levels=data.levels, roads=data.roads, props=Array.ConvertAll(data.props,
+                    p=>new Prop { model=p.model,variety=p.variety,x=p.x,z=p.z,size=p.size,yaw=p.yaw,radius=p.radius }) };
+#else
             var map=JsonUtility.FromJson<Vale>(Resources.Load<TextAsset>(path).text);
+#endif
             map.Id=id;
             if (map.levels.Length!=(Battlefield.Width+1)*(Battlefield.Height+1) ||
                 (map.HasRiver ? map.middle.Length!=Battlefield.Height+1 : map.bridges.Length!=0 || !map.OpenCountry) ||

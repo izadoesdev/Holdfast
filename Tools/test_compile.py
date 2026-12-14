@@ -1,8 +1,12 @@
 """python3 -m unittest discover -s Tools -p test_compile.py (no Unity needed)."""
+from contextlib import ExitStack
+import io
 import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -127,6 +131,34 @@ if not Path("no-output").exists():
         (cli.STAGE/"no-output").unlink()
         self.compile("editor", "tools")
 
+    def test_undo_restores_only_verified_outputs_and_keeps_one_previous_edit(self):
+        all_targets = ("player", "editor", "tools")
+        self.compile(*all_targets)
+        self.game.write_text("class B {}")
+        self.compile(*all_targets)
+        self.game.write_text("class A {}")
+        self.compile()
+        self.game.write_text("class B {}")
+        self.compile()
+        archived = cli.LOGS/"compile/player/previous/Assembly-CSharp.dll"
+        archived.write_bytes(b"corrupted")
+        self.game.write_text("class A {}")
+        self.compile("player")
+        self.game.write_text("class C {}")
+        self.compile(*all_targets)
+        self.game.write_text("class B {}")
+        self.compile(*all_targets)
+
+    def test_repeated_failed_edits_keep_last_good_result(self):
+        self.compile("player", "editor", "tools")
+        (cli.STAGE/"fail").touch()
+        self.game.write_text("class B {}")
+        self.compile("player", "editor", fails=True)
+        self.compile("editor", fails=True)
+        (cli.STAGE/"fail").unlink()
+        self.game.write_text("class A {}")
+        self.compile()
+
     def test_unknown_inputs_disable_reuse(self):
         self.graph(2, game="@extra.rsp")
         for _ in range(2):
@@ -216,10 +248,18 @@ class ReferenceAssemblyTests(unittest.TestCase):
             with patch.object(cli, "assembly_sources", return_value=([game], [tools])):
                 self.assertIn("0 reused", cli.compile_scripts(root))
                 initial = reference.read_bytes()
+                assembly = root/"editor"/"Assembly-CSharp.dll"
+                first = assembly.read_bytes()
                 edit(2)
                 self.assertIn("1 reused", cli.compile_scripts(root))
+                second = assembly.read_bytes()
+                self.assertNotEqual(first, second)
                 self.assertEqual(initial, reference.read_bytes())
                 self.assertIn("3 reused", cli.compile_scripts(root))
+                for value, expected in [(1, first), (2, second)]:
+                    edit(value)
+                    self.assertIn("3 reused", cli.compile_scripts(root))
+                    self.assertEqual(expected, assembly.read_bytes())
                 for damage in (lambda: reference.write_bytes(b"damaged"), reference.unlink):
                     damage()
                     self.assertIn("2 reused", cli.compile_scripts(root))
@@ -228,9 +268,104 @@ class ReferenceAssemblyTests(unittest.TestCase):
                 with patch.object(cli, "say") as report, self.assertRaisesRegex(cli.Failure, "editor-tools"):
                     cli.compile_scripts(root)
                 self.assertIn("CS0117", str(report.call_args))
+                edit(2)
+                self.assertIn("3 reused", cli.compile_scripts(root))
+                self.assertEqual(second, assembly.read_bytes())
+                self.assertEqual(initial, reference.read_bytes())
                 edit(4)
                 cli.compile_scripts(root)
                 self.assertIn("3 reused", cli.compile_scripts(root))
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS file notifications")
+class WatchTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        self.log = root/"watch.log"
+        self.log.touch()
+        for name in cli.INPUTS:
+            (root/name).mkdir()
+        self.script = root/"Assets/Game.cs"
+        self.script.write_text("first")
+        self.asset = root/"Assets/Map.json"
+        self.asset.write_text("{}")
+        stack.enter_context(patch.multiple(cli, ROOT=root, LOGS=root, STAGE=root/"Library/Stage",
+                                           wait_until_not_playing=lambda: None))
+        self.lock = stack.enter_context(cli.StageLock("watch"))
+        self.watch = cli.WatchSession(SimpleNamespace(names=["Art"], idle=30), stack, self.lock)
+        self.requests = io.BytesIO()
+        self.lines = ["Watch ready"]
+
+    def poll(self, *lines):
+        self.lines.extend(lines)
+        with self.log.open("a") as log:
+            log.write("\n".join(lines)+"\n")
+        self.watch.poll(self.requests, self.log, self.lines)
+
+    def test_replaced_script_and_saves_during_checks(self):
+        self.poll()
+        old = self.script.stat()
+        replacement = self.script.with_name(".save")
+        replacement.write_text("other")
+        os.utime(replacement, ns=(old.st_atime_ns, old.st_mtime_ns))
+        replacement.replace(self.script)
+        self.poll("Art passed in 0 s: old", "Watch finished 1 ready")
+        self.assertFalse(self.watch.passed)
+        self.assertEqual(self.requests.getvalue(), b"1\n2\n")
+        self.poll("error CS1234", "Watch finished 2 failed")
+        self.assertFalse(self.watch.passed)
+        self.script.write_text("fixed")
+        self.poll()
+        self.poll()
+        self.assertEqual(self.requests.getvalue(), b"1\n2\n3\n")
+        self.poll("Art passed in 0 s: fixed", "Watch finished 3 ready")
+        self.assertTrue(self.watch.passed)
+
+    def test_changed_asset_rejects_a_passing_result(self):
+        self.poll()
+        self.asset.write_text('{"changed":1}')
+        with self.assertRaisesRegex(cli.Failure, "Restart watch"):
+            self.poll("Art passed in 0 s: old", "Watch finished 1 ready")
+
+    def test_new_source_requires_a_new_assembly_graph(self):
+        self.poll()
+        self.script.with_name("More.cs").write_text("class Added {}")
+        with self.assertRaisesRegex(cli.Failure, "Restart watch"):
+            self.poll("Art passed in 0 s: old", "Watch finished 1 ready")
+
+    def test_waiting_build_yields_only_after_current_check(self):
+        self.poll()
+        waiting = threading.Event()
+
+        def build():
+            with cli.StageLock("build"):
+                pass
+
+        with patch.object(cli, "say", side_effect=lambda _: waiting.set()):
+            worker = threading.Thread(target=build)
+            worker.start()
+            try:
+                self.assertTrue(waiting.wait(3))
+                self.assertTrue(self.lock.requested())
+                self.assertFalse(self.requests.closed)
+                self.poll("Art passed in 0 s: first", "Watch finished 1 ready")
+                self.assertTrue(self.requests.closed)
+                self.assertTrue(worker.is_alive())
+            finally:
+                self.lock.file.close()
+                worker.join(3)
+            self.assertFalse(worker.is_alive())
+
+    def test_cannot_reuse_prior_pass_after_incomplete_batch(self):
+        self.poll()
+        self.poll("Art passed in 0 s: first", "Watch finished 1 ready")
+        self.script.write_text("second")
+        self.poll()
+        self.poll()
+        with self.assertRaisesRegex(cli.Failure, "incomplete"):
+            self.poll("Watch finished 2 ready")
 
 
 class DiagnosticTests(unittest.TestCase):
