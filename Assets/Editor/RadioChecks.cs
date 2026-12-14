@@ -62,6 +62,9 @@ namespace Siltline.Editor
                 }
             }
             List<RadioCall> Of(Section s) => calls.FindAll(c => c.Unit==s.Id);
+            bool Addressed((string speaker,string caption) line,Section unit,string spokenName) =>
+                line.speaker=="Command" && (line.caption.StartsWith(spokenName+", ") ||
+                    (voices.Recorded>0 && line.caption.StartsWith($"[{unit.Call}] ")));
             try
             {
                 Run(20);
@@ -70,13 +73,13 @@ namespace Siltline.Editor
                 Run(200);
                 game.Stop(game.Groups[second.Id]);
                 Run(100);
-                Check(heard.Exists(h => h.speaker=="Command" && h.caption.StartsWith("Squad Two Zero, ")),
+                Check(heard.Exists(h => Addressed(h,second,"Squad Two Zero")),
                     "lost a digit of the reinforcement's call sign: "+Transcript(heard));
                 var own=Of(squad);
                 int order=own.FindIndex(c => c.Say==Say.Order), ack=own.FindIndex(c => c.Say==Say.Ack);
                 Check(order>=0 && ack>order && own[ack].Task==Tasking.Move,"move order not sent and answered: "+Describe(own));
                 Check(own.Exists(c => c.Say==Say.InPosition),"no arrival call: "+Describe(own));
-                Check(heard.Count>=2 && heard[0].speaker=="Command" && heard[0].caption.StartsWith("Squad One, "),
+                Check(heard.Count>=2 && Addressed(heard[0],squad,"Squad One"),
                     "no addressed order: "+Transcript(heard));
                 Check(heard[1].speaker=="Squad 01" && !heard[1].caption.Contains("Squad One"),
                     "expected a direct answer without echoing the name: "+Transcript(heard));

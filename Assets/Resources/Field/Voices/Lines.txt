@@ -441,17 +441,17 @@ MedicHere|2|Hang on, we hear you!
 MedicHere|3|Got it. Stay on the line.
 Gone|0|They're gone! We lost them!
 Gone|1|Did you see that? They're gone!
-OrderMove|0|move to the marker.
-OrderMove|1|move up, now.
-OrderMove|2|get moving to the marker.
-OrderRun|0|move fast to the marker.
-OrderRun|1|double time to the marker.
+OrderMove|0|let's move.
+OrderMove|1|move up.
+OrderMove|2|get moving.
+OrderRun|0|pick it up!
+OrderRun|1|come on, hurry!
 OrderHold|0|hold where you are.
-OrderHold|1|stay put, hold there.
+OrderHold|1|stop right there.
 OrderBuilding|0|get into that building and hold it.
 OrderBuilding|1|take the house and hold it.
-OrderWork|0|start on the work site.
-OrderWork|1|get to work on the site.
+OrderWork|0|go ahead and start.
+OrderWork|1|get to work.
 OrderTrench|0|occupy the trench.
 OrderTrench|1|get in that trench.
 OrderFire|0|fire mission, stand by.
@@ -459,18 +459,18 @@ OrderFire|1|fire mission, target follows.
 Copy|0|Copy.
 Copy|1|Understood.
 Copy|2|Copy that.
-CopyUrgent|0|Copy, hold on!
-CopyUrgent|1|Understood, stay in cover!
-CopyUrgent|2|Copy, keep your heads down!
-CopyWounded|0|Copy, get your wounded under cover.
-CopyWounded|1|Copy, look after your wounded.
+CopyUrgent|0|I'm here! I can hear you!
+CopyUrgent|1|Keep talking to me!
+CopyUrgent|2|I hear you. Stay with me!
+CopyWounded|0|Okay, I'm listening.
+CopyWounded|1|I hear you. Stay with them.
 CopyContact|0|Copy contact.
 CopyContact|1|Copy, marking it.
 CopyIncoming|0|Copy incoming, stay down.
 WellDone|0|Good work. Stay sharp.
 WellDone|1|Copy. Stay alert.
-Check|0|do you copy?
-Check|1|come in, over.
-Check|2|talk to me.
+Check|0|you still there?
+Check|1|can you hear me?
+Check|2|come on, talk to me!
 Lost|0|Nothing. We've lost them.
-Lost|1|No answer. They're gone.
+Lost|1|Still no answer.

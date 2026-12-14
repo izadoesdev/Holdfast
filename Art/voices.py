@@ -3,7 +3,9 @@
 For a private performance outside Assets, use --pack takes.tsv --out LocalRadio.silt.
 Each tab-separated row is speaker, phrase key, caption, source audio path relative
 to the table, start seconds, end seconds. Use the in-game speaker ("Squad 01"),
-"Command" or "Command@Squad 01" for an addressed order. Repeated keys rotate.
+"Command" or "Command@Squad 01" for an addressed order. A plain "Command"
+order is a complete, unnamed take for any unit without its own recording.
+Repeated keys rotate.
 Set SILTLINE_RADIO_PACK to the result or put LocalRadio.silt in the game's
 persistentDataPath. Keep third-party recordings outside distributable builds.
 
@@ -62,7 +64,7 @@ AudioImporter:
 # Field voices by slot: a squad keeps one voice for the whole battle. Command
 # is the signaller at the command post who speaks for the player.
 FIELD = ["am_eric", "am_fenrir", "bm_fable", "am_liam", "bm_daniel", "am_michael", "bf_emma"]
-COMMAND = "am_onyx"
+COMMAND = "Command"
 
 # Spoken call signs: the player's units and the command post.
 CALLS = {
@@ -130,22 +132,22 @@ SQUAD = {
 # What the command post says for the player.
 CHIEF = {
     # Orders, after the call sign.
-    "OrderMove": ["move to the marker.", "move up, now.", "get moving to the marker."],
-    "OrderRun": ["move fast to the marker.", "double time to the marker."],
-    "OrderHold": ["hold where you are.", "stay put, hold there."],
+    "OrderMove": ["let's move.", "move up.", "get moving."],
+    "OrderRun": ["pick it up!", "come on, hurry!"],
+    "OrderHold": ["hold where you are.", "stop right there."],
     "OrderBuilding": ["get into that building and hold it.", "take the house and hold it."],
-    "OrderWork": ["start on the work site.", "get to work on the site."],
+    "OrderWork": ["go ahead and start.", "get to work."],
     "OrderTrench": ["occupy the trench.", "get in that trench."],
     "OrderFire": ["fire mission, stand by.", "fire mission, target follows."],
     # Answers to a squad.
     "Copy": ["Copy.", "Understood.", "Copy that."],
-    "CopyUrgent": ["Copy, hold on!", "Understood, stay in cover!", "Copy, keep your heads down!"],
-    "CopyWounded": ["Copy, get your wounded under cover.", "Copy, look after your wounded."],
+    "CopyUrgent": ["I'm here! I can hear you!", "Keep talking to me!", "I hear you. Stay with me!"],
+    "CopyWounded": ["Okay, I'm listening.", "I hear you. Stay with them."],
     "CopyContact": ["Copy contact.", "Copy, marking it."],
     "CopyIncoming": ["Copy incoming, stay down."],
     "WellDone": ["Good work. Stay sharp.", "Copy. Stay alert."],
-    "Check": ["do you copy?", "come in, over.", "talk to me."],
-    "Lost": ["Nothing. We've lost them.", "No answer. They're gone."],
+    "Check": ["you still there?", "can you hear me?", "come on, talk to me!"],
+    "Lost": ["Nothing. We've lost them.", "Still no answer."],
 }
 
 URGENT = {"ContactMen", "ContactArmour", "Close", "TakingFire", "Pinned", "Flanked", "Surrounded", "Swarmed",
@@ -178,6 +180,9 @@ def trim(x, sr):
 
 def render(model, voice, text, rate):
     lang = "en-gb" if voice.startswith("b") else "en-us"
+    if voice == COMMAND:
+        # Keep the same vocal identity from the first syllable to the reply.
+        voice = .6*model.get_voice_style("am_puck") + .4*model.get_voice_style("am_michael")
     samples, sr = model.create(text, voice=voice, speed=rate, lang=lang)
     x = trim(np.asarray(samples, dtype=np.float64), sr)
     return signal.resample_poly(x, RATE, sr)
@@ -233,6 +238,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-dir", type=Path, default=Path.home()/".cache"/"siltline-voice")
     parser.add_argument("--changes-only", action="store_true", help="reuse unchanged dialogue clips")
+    parser.add_argument("--refresh-command", action="store_true", help="also recast unchanged Command lines and names")
     parser.add_argument("--pack", type=Path, help="import a table of whole spoken lines")
     parser.add_argument("--out", type=Path, help="private output file for --pack")
     options = parser.parse_args()
@@ -244,6 +250,9 @@ def main():
     previous = set(table.read_text().splitlines()) if options.changes_only and table.exists() else set()
     written = set()
     captions = []
+    def needs_take(path, row):
+        return ((options.refresh_command and path.parent.name == COMMAND)
+                or "|".join(map(str, row)) not in previous or not path.exists())
     # Adjacent squads get different voices. Only Command and the speaker
     # need these takes. The comma cues the voice to keep speaking.
     for role, (name, pronunciation) in enumerate(CALLS.items()):
@@ -258,7 +267,7 @@ def main():
             for folder, voice, variant, rate in (("Command", COMMAND, 0, 1.16),
                     (f"Field{slot}", FIELD[slot], 0, 1.16), (f"Field{slot}", FIELD[slot], 1, 1.36)):
                 path = OUT/folder/f"{key}{variant}.ogg"
-                if "|".join(map(str, row)) not in previous or not path.exists():
+                if needs_take(path, row):
                     write(path, render(model, voice, text, rate))
                 written.add(path)
         print(name, "call signs")
@@ -271,7 +280,7 @@ def main():
         for line, variants in lines.items():
             for n, text in enumerate(variants):
                 path = folder/f"{line}{n}.ogg"
-                if f"{line}|{n}|{text}" not in previous or not path.exists():
+                if needs_take(path, (line, n, text)):
                     write(path, render(model, voice, text, speed(line, n)))
                 written.add(path)
                 if (line, n, text) not in captions:

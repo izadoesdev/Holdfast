@@ -16,7 +16,7 @@ namespace Siltline
     // the message), then put through the handset: driven harder the more
     // frightened the speaker, band-limited, with the hiss of a weak link and,
     // for a unit under fire, its own fight behind the voice. The caption is
-    // the text of exactly the clips that play.
+    // the spoken words, with a bracketed recipient for unnamed orders.
     public sealed class SquadVoices
     {
         // Player's "Radio voices" level, 0 to 1.
@@ -626,9 +626,16 @@ namespace Siltline
             int end = 0;
             if (performances != null)
             {
-                string speaker = line.Unit < 0 && line.NamedUnit >= 0
-                    ? "Command@"+game.Headquarters.Units[line.NamedUnit].Call : line.Speaker;
-                end = performances.Mix(speaker,line,mix,start,words);
+                // Prefer a single addressed read. For an uncommon unit, keep
+                // the same speaker and identify the recipient in the caption.
+                bool addressed = line.Unit < 0 && line.NamedUnit >= 0;
+                string recipient = addressed ? game.Headquarters.Units[line.NamedUnit].Call : null;
+                if (addressed) end = performances.Mix("Command@"+recipient,line,mix,start,words);
+                if (end == 0)
+                {
+                    end = performances.Mix(line.Speaker,line,mix,start,words);
+                    if (addressed && end > 0) line.Caption = $"[{recipient}] {line.Caption}";
+                }
             }
             bool recorded = end > 0;
             if (!recorded) end = Stitch(line,Introduce(line),start);
@@ -670,18 +677,24 @@ namespace Siltline
 
         int Stitch(Line line,int slot,int at)
         {
+            int gap = 0;
             foreach (var part in line.Parts)
             {
+                // The source takes already include a short fade at either
+                // end. Don't put a phrase break inside a long serial number.
+                bool digit = part.Line.StartsWith("Number");
+                if (!digit) at += gap;
                 var clip = Clip(slot,part);
                 if (clip == null || clip.channels != 1) return 0;
                 int n = Mathf.Min(clip.samples,take.Length);
                 if (at+n >= mix.Length-Rate) return 0;
                 if (!clip.GetData(new System.Span<float>(take,0,n),0)) return 0;
-                bool call = part.Line.StartsWith("Call") || part.Line.StartsWith("Number");
                 for (int i=0;i<n;i++) mix[at+i] += take[i];
-                at += n + (int)(Rate*(call ? (line.Urgency > 0 ? .015f : .045f) : .065f));
+                at += n;
+                bool call = digit || part.Line.StartsWith("Call");
+                gap = (int)(Rate*(call ? (line.Urgency > 0 ? .015f : .045f) : .065f));
             }
-            return at;
+            return at + gap;
         }
 
         // Both sources use the same radio, background sounds and peak control.
@@ -699,16 +712,19 @@ namespace Siltline
                     for (int i=0;i<n && offset+i<end;i++) mix[offset+i] += take[i*clip.channels]*gain;
                 }
             var g = line.Unit >= 0 ? game.Headquarters.Units[line.Unit] : null;
-            float drive = command ? 1.4f : line.Urgency >= 2 ? 2.6f : line.Urgency == 1 ? 2.2f : 1.9f;
+            float drive = command ? (line.Urgency > 0 ? 2f : 1.65f)
+                                  : line.Urgency >= 2 ? 2.6f : line.Urgency == 1 ? 2.2f : 1.9f;
             // A weak link hisses: voice radios more than data links, and far,
             // slow links more than near ones.
-            float hiss = command ? .001f : .004f + (2-g.Radio)*.003f + Mathf.Min(.009f,g.LinkSeconds*.002f);
-            int tail = command ? 0 : (int)(Rate*.048f);
+            float hiss = command ? .002f : .004f + (2-g.Radio)*.003f + Mathf.Min(.009f,g.LinkSeconds*.002f);
+            // The command post has a cleaner link, but still keys the radio.
+            float click = command ? .08f : .25f, release = command ? .05f : .11f;
+            int tail = (int)(Rate*(command ? .025f : .048f));
             int total = Mathf.Min(mix.Length,end+tail+(int)(Rate*.03f));
-            var high = new Biquad(command ? 180 : 290,Rate,true);
-            var high2 = new Biquad(command ? 180 : 290,Rate,true);
-            var low = new Biquad(command ? 5200 : 3550,Rate,false);
-            var low2 = new Biquad(command ? 5200 : 3550,Rate,false);
+            var high = new Biquad(command ? 235 : 290,Rate,true);
+            var high2 = high;
+            var low = new Biquad(command ? 3950 : 3550,Rate,false);
+            var low2 = low;
             float norm = Tanh(drive), peak = 0;
             uint noise = (uint)(line.Caption.Length*2654435761u) | 1;
             for (int i=0;i<total;i++)
@@ -718,9 +734,9 @@ namespace Siltline
                 float x = mix[i];
                 float keyed = i < start ? Mathf.Clamp01(i/(Rate*.015f)) : 1;
                 // Squelch: the carrier opens with a click and closes with a burst.
-                if (!command && i < (int)(Rate*.012f)) x += white*.25f*(1-i/(Rate*.012f));
+                if (i < (int)(Rate*.012f)) x += white*click*(1-i/(Rate*.012f));
                 // Then silence: nothing after the squelch.
-                if (i >= end) x = i < end+tail ? white*.11f*(1-(i-end)/(float)tail) : 0;
+                if (i >= end) x = i < end+tail ? white*release*(1-(i-end)/(float)tail) : 0;
                 else x += white*hiss*keyed;
                 x = Tanh(x*drive)/norm;
                 x = low2.Run(low.Run(high2.Run(high.Run(x))));
