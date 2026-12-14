@@ -754,8 +754,10 @@ namespace Siltline
         // Seconds a round's tracer takes to reach where it lands. Reactions
         // begin on the event tick, so every round, rockets included, lands
         // within two ticks: the same timing for hits and misses.
-        static float Flight(in Shot shot) =>
+        internal static float Flight(in Shot shot) =>
             Mathf.Clamp(Vector3.Distance(shot.Muzzle,shot.Impact)/Speed(shot.Weapon),Skirmish.Step,2*Skirmish.Step);
+
+        internal static float LandingTick(in Shot shot) => shot.Tick+Flight(shot)/Skirmish.Step;
 
         // What happened since the last frame: rounds fired and landed, and
         // grenades gone off. Each happens once, at its own moment.
@@ -773,7 +775,7 @@ namespace Siltline
             for (int i=0; i<shots.Count; ++i)
             {
                 var shot=shots[i];
-                float lands=shot.Tick+Flight(shot)/Skirmish.Step;
+                float lands=LandingTick(shot);
                 bool fire=shot.Seen && shot.Tick>previous && shot.Tick<=game.Ticks;
                 bool land=lands>before && lands<=tick;
                 if (!fire && !land) continue;

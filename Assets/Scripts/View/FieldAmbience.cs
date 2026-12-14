@@ -143,7 +143,7 @@ namespace Siltline
         {
             if (!start && !voice.Source.isPlaying) return;
             level*=Mathf.InverseLerp(radius,0,(point.Ground()-Ear.Focus).magnitude);
-            if (level<=0) { voice.Source.Stop(); return; }
+            if (level<=0) { voice.Release(); return; }
             var path=Ear.Trace(point);
             voice.Set(level*path.Gain,path.Pan,path.Cutoff);
             if (start) voice.Source.Play();
@@ -154,13 +154,17 @@ namespace Siltline
             var map=game.Map;
             var at=rig.Focus;
             Ear.Listen(map,at,rig.Right,rig.Span,stopped || muted,game.Sites);
-            Foley.Begin(phase,fast);
-            if (Ear.Silent && !paused) Stop();
-            if (Ear.Cut && !paused)
+            Foley.Begin(phase,fast,stopped || muted);
+            if (stopped || muted)
             {
-                // Reposition the continuous loops without restarting them.
-                clearing.Source.Stop();
-                song.Source.Stop();
+                if (!paused) Stop();
+            }
+            else if (Ear.Silent)
+            {
+                wind.Release();
+                river.Release();
+                clearing.Release();
+                song.Release();
             }
             bool entering=paused || Ear.Cut;
             float near=Mathf.InverseLerp(92,10,rig.Span);
@@ -169,8 +173,8 @@ namespace Siltline
             {
                 var item=map.Cleared[heard++];
                 RemovePerch(item.prop);
+                if (songAt.Ground()==item.prop.Point) songAt=default;
                 if (entering || item.side<0 || item.prop.model=="Tuft" || near<=0) continue;
-                if (songAt.Ground()==item.prop.Point) song.Source.Stop();
                 float distance=(item.prop.Point-at).magnitude;
                 if (distance>=closest) continue;
                 closest=distance;
@@ -184,7 +188,7 @@ namespace Siltline
             var air=Ear.Trace(upstream.World(map.Elevation(upstream)+1.6f));
             float breeze=(.12f+.19f*near)*(.7f+.46f*gust)*Mathf.InverseLerp(150,92,rig.Span);
             wind.Set(breeze*air.Gain,air.Pan*.24f,air.Cutoff);
-            if (paused) wind.Source.Play();
+            if (!wind.Source.isPlaying) wind.Source.Play();
             float water=.37f*near*Mathf.InverseLerp(18,0,map.Shore(at));
             if (water>0)
             {
@@ -194,7 +198,7 @@ namespace Siltline
                 river.Set(water*flow.Gain,flow.Pan*.72f,flow.Cutoff);
                 if (!river.Source.isPlaying) river.Source.Play();
             }
-            else if (river.Source.isPlaying) river.Source.Stop();
+            else river.Release();
             bool sing=false;
             if (phase>=nextSong)
             {
@@ -207,7 +211,7 @@ namespace Siltline
                     song.Source.timeSamples=phrase%3==0 ? song.Source.clip.samples/2 : 0;
                 }
             }
-            Local(song,songAt,.058f*near,36,sing);
+            Local(song,songAt,songAt==default ? 0 : .058f*near,36,sing);
             Local(clearing,clearingAt,.72f*near,38,closest<38);
             paused=false;
         }

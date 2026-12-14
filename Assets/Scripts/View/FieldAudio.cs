@@ -25,11 +25,20 @@ namespace Siltline
     // rumble, wrecks crackle, and each line on the radio gets a squelch.
     public sealed class FieldAudio
     {
-        // Keep both halves of the incoming cue out of the report budget.
-        // Two blasts can overlap without cutting off the previous decay.
-        const int Pass = 6, Landing = 8, Incoming = 12, Blast = 14, Voices = 16, Beds = 3;
+        // Each constant starts a non-overlapping range. A shower of debris
+        // cannot consume the voices reserved for the events that caused it.
+        const int Pass=6, Landing=8, Heavy=11, Grenade=14, Collapse=16,
+            Incoming=18, Blast=20, Voices=22, Beds=3;
+        static int EndOfLane(int lane) => lane switch
+        {
+            0=>Pass, Pass=>Landing, Landing=>Heavy, Heavy=>Grenade, Grenade=>Collapse,
+            Collapse=>Incoming, Incoming=>Blast, Blast=>Voices,
+            _=>throw new System.ArgumentOutOfRangeException(nameof(lane))
+        };
         const float IncomingSeconds = 1.6f;
-        readonly Heard[] warnings = new Heard[Blast-Incoming];
+        readonly double epoch=AudioSettings.dspTime;
+        int lastSpeed=1;
+        float landedTo;
         // The bus level at the height of a fight, the peak ceiling (-6 dBFS)
         // and the envelope step. A quiet stretch sits 4 dB under the bus.
         const float Bus = .36f, Calm = .62f, Ceiling = .5f, Block = .01f;
@@ -44,9 +53,8 @@ namespace Siltline
         readonly AudioLowPassFilter[] air = new AudioLowPassFilter[Voices];
         readonly float[] startedAt = new float[Voices], endsAt = new float[Voices], level = new float[Voices];
         readonly float[][] shapes = new float[Voices][];
-        readonly Vector2[] origin = new Vector2[Voices];
-        readonly Vector2[] sweep = new Vector2[Voices];
-        readonly string[] playing = new string[Voices];
+        readonly Heard[] active = new Heard[Voices];
+        readonly float[] initialLevel = new float[Voices];
         readonly Bed[] beds = new Bed[Beds];
         readonly AudioSource radio, fire;
         readonly AudioLowPassFilter fireAir;
@@ -77,7 +85,7 @@ namespace Siltline
             public string Sound;
             public bool Distant;
             public int Lane, Explosion;
-            public float Gain, Pan, EndPan, Distance, Ground, Delay;
+            public float Gain, Pan, EndPan, Distance, Ground, Delay, Offset, ListenerGain, CenterPan;
             public Vector2 At;
         }
 
@@ -121,7 +129,13 @@ namespace Siltline
                 bool distant = pair.Key.EndsWith("Far");
                 (distant ? far : takes).Add(distant ? pair.Key.Substring(0,pair.Key.Length-3) : pair.Key,pair.Value.ToArray());
             }
-            for (int i = 0; i < Voices; ++i) voices[i] = Voice(out air[i]);
+            for (int i=0;i<Voices;++i)
+            {
+                voices[i]=Voice(out air[i]);
+                // Unity also ranks the entire scene against its real voice
+                // limit, independently of our per-category slot allocation.
+                if (i>=Heavy) voices[i].priority=96;
+            }
             for (int i = 0; i < Beds; ++i)
             {
                 var bed = new Bed();
@@ -135,7 +149,7 @@ namespace Siltline
             fire.loop = true;
             fire.clip = Clip("Fire");
             radio = Voice(out _);
-            heardTo = game.Ticks;
+            landedTo = heardTo = game.Ticks;
         }
 
         // Each voice has its own filter, so it needs its own object.
@@ -240,12 +254,12 @@ namespace Siltline
             float delay = 0,float approach = 0,float depart = 0,bool distant = false)
         {
             var (gain,pan,distance,ground) = Place(rig,at);
-            gain *= strength;
-            if (gain < .02f) return;
+            if (gain*strength < .02f) return;
             if (distant) pan = 0;
             heard.Add(new Heard
             {
-                Sound = sound, Distant = distant, Gain = gain, Distance = distance, Ground = ground, At = at,
+                Sound = sound, Distant = distant, Gain = gain*strength, Distance = distance, Ground = ground, At = at,
+                ListenerGain=gain, CenterPan=pan,
                 Lane = lane, Delay = delay+TravelDelay(ground), Pan = Mathf.Clamp(pan-approach,-.92f,.92f),
                 EndPan = Mathf.Clamp(pan+depart,-.92f,.92f)
             });
@@ -253,7 +267,7 @@ namespace Siltline
 
         // Project the ear onto the visible segment. A shot fired from outside
         // sight has no segment at all: no direction, delay or gain from its origin.
-        void Fired(FieldCamera rig,in Shot shot,bool fast)
+        void Fired(FieldCamera rig,in Shot shot,int speed)
         {
             var end = shot.Impact.Ground();
             var weapon = shot.Weapon;
@@ -279,7 +293,7 @@ namespace Siltline
             if (near <= 0) return;
             bool trail = weapon == Weapon.Launcher;
             float onset = trail ? .045f : heavy ? .038f : .023f;
-            float delay = Mathf.Max(0,Mathf.Min(along,.78f)*(fast ? .04f : 2*Skirmish.Step)-onset);
+            float delay = Mathf.Max(0,Mathf.Min(along,.78f)*FieldEffects.Flight(shot)/speed-onset);
             // Clip each side of the sweep independently: the sound doesn't
             // cross the ear if its visible path ends just short of it.
             Hear(rig,closest,trail ? "Trail" : heavy ? "Rush" : "Snap",
@@ -295,7 +309,7 @@ namespace Siltline
             if (heavy)
             {
                 float size = shot.Weapon == Weapon.Cannon ? .97f : shot.Weapon == Weapon.Launcher ? .84f : .55f;
-                Hear(rig,end,armor ? "Crush" : "Burst",size,Landing);
+                Hear(rig,end,armor ? "Crush" : "Burst",size,Heavy);
                 if (!wall) return;
             }
             else if (shot.Strike == Strike.Person) return;
@@ -315,7 +329,9 @@ namespace Siltline
         public void Listen(FieldCamera rig,int speed,float fraction,IReadOnlyList<Vector3> burning)
         {
             bool fast = speed>1;
-            float time = Time.unscaledTime;
+            // Delayed playback and the limiter must freeze together on pause.
+            if (AudioListener.pause) return;
+            float time = (float)(AudioSettings.dspTime-epoch);
             float dt = Mathf.Clamp(time-lastTime,0,.1f);
             lastTime = time;
             duckPass = Mathf.MoveTowards(duckPass,0,dt*3);
@@ -323,25 +339,34 @@ namespace Siltline
             game.VisibleEnemies(fraction,seen);
             Measure(rig,dt);
             int now = game.Ticks;
+            float tick=now+fraction;
             if (now < heardTo)
             {
                 heardTo = now;
-                System.Array.Clear(warnings,0,warnings.Length);
+                landedTo=tick;
+                for (int v=0;v<Voices;v++)
+                {
+                    voices[v].Stop();
+                    endsAt[v]=0;
+                    active[v]=default;
+                }
             }
+            if (speed!=lastSpeed) RetimeWarnings(time,tick,speed);
             heard.Clear();
             var shots = game.Shots;
-            for (int i = shots.Count-1; i >= 0 && now > heardTo; --i)
+            for (int i = shots.Count-1; i >= 0 && (tick>landedTo || now>heardTo); --i)
             {
                 var shot = shots[i];
-                if (shot.Tick+2 <= heardTo) break;
-                if (shot.Tick > heardTo) Fired(rig,shot,fast);
-                // The tracer finishes within two ticks. Keep landings on the
-                // simulation clock, including pauses and multi-tick frames.
-                if (shot.Tick+2 <= now) Landed(rig,shot,fast);
+                if (shot.Tick+2 <= landedTo) break;
+                if (shot.Tick > heardTo) Fired(rig,shot,speed);
+                float lands=FieldEffects.LandingTick(shot);
+                if (lands>landedTo && lands<=tick) Landed(rig,shot,fast);
             }
+            landedTo=tick;
             foreach (var round in game.Grenades)
-                if (round.Explosion > heardTo && round.Explosion <= now) Hear(rig,round.Landing.Ground(),"Grenade",1);
-            foreach (var round in game.Shells) Mortar(rig,round,now,speed);
+                if (round.Explosion > heardTo && round.Explosion <= now) Hear(rig,round.Landing.Ground(),"Grenade",1,Grenade);
+            foreach (var round in game.Shells) Mortar(rig,round,now,speed,fraction);
+            lastSpeed=speed;
             Collapses(rig);
             heardTo = now;
             if (heard.Count > 0)
@@ -367,7 +392,7 @@ namespace Siltline
             Assign(time);
             Fire(rig,burning,dt);
             Radio();
-            Limit(time,dt);
+            Limit(time,dt,rig);
         }
 
         // Our people strained around the middle of the view, and enemies in
@@ -407,15 +432,15 @@ namespace Siltline
             float start = time+delay;
             float gain = item.Gain*Bus*Mathf.Lerp(Calm,1,intensity)*(fast ? .8f : 1)*
                 (remote && item.Lane!=Blast ? .76f : 1);
-            int end = item.Lane switch { 0=>Pass, Pass=>Landing, Landing=>Incoming, Incoming=>Blast, _=>Voices };
+            int end = EndOfLane(item.Lane);
             int slot = -1;
             float weakest = gain;
             for (int v = item.Lane; v < end; ++v)
             {
-                if (item.Lane==Incoming && warnings[v-Incoming].Explosion>game.Ticks) continue;
+                if (item.Lane==Incoming && active[v].Explosion>game.Ticks) continue;
                 if (time >= endsAt[v]) { slot = v; weakest = 0; continue; }
-                if (playing[v] == item.Sound && Mathf.Abs(start-startedAt[v]) < (fast ? .11f : .064f) &&
-                    (origin[v]-item.At).sqrMagnitude < 64) return false;
+                if (active[v].Sound == item.Sound && Mathf.Abs(start-startedAt[v]) < (fast ? .11f : .064f) &&
+                    (active[v].At-item.At).sqrMagnitude < 64) return false;
                 if (weakest == 0) continue;
                 // Keep the attack intact and steal quiet tails first. Only
                 // a much louder foreground event can replace a pending one.
@@ -438,19 +463,17 @@ namespace Siltline
             voice.clip = clip;
             voice.pitch = item.Lane == Incoming ? clip.length/IncomingSeconds : .94f+Roll()*.12f;
             voice.panStereo = item.Pan;
-            sweep[slot] = new Vector2(item.Pan,item.EndPan);
+            if (item.Offset>0) voice.time=item.Offset*voice.pitch;
             air[slot].cutoffFrequency = Mathf.Min(Muffle(item.Distance),Mathf.Lerp(19500,3100,Mathf.Clamp01(perspective*1.4f)));
             // The limiter still sees every peak. Don't additionally bury
             // an impact under the number of simultaneous rifle reports.
-            level[slot] = gain*(.9f+Roll()*.1f)/Mathf.Sqrt(item.Lane==Blast ? 1 : together);
+            initialLevel[slot]=level[slot] = gain*(.9f+Roll()*.1f)/Mathf.Sqrt(item.Lane>=Heavy ? 1 : together);
             voice.volume = level[slot]*bus*CombatVolume;
             if (delay > 0) voice.PlayDelayed(delay);
             else voice.Play();
-            startedAt[slot] = start;
-            endsAt[slot] = start+clip.length/voice.pitch;
-            playing[slot] = item.Sound;
-            origin[slot] = item.At;
-            if (item.Lane==Incoming) warnings[slot-Incoming]=item;
+            startedAt[slot] = start-item.Offset;
+            endsAt[slot] = startedAt[slot]+clip.length/voice.pitch;
+            active[slot]=item;
             envelopes.TryGetValue(clip,out shapes[slot]);
             return true;
         }
@@ -464,25 +487,61 @@ namespace Siltline
         internal static (float gain,float delay) BlastMix(float currentGain,float ground,float warningGain,float warningGround)
             => (Mathf.Max(currentGain,warningGain*.85f),TravelDelay(warningGain>0 ? warningGround : ground));
 
-        void Mortar(FieldCamera rig,in Shell round,int now,int speed)
+        internal static (float cursor,float pitch) RushTiming(float length,float cursor,float remaining)
+        {
+            // Skip the quiet lead-in rather than pitching past Unity's limit.
+            float pitch=Mathf.Clamp((length-cursor)/remaining,.05f,3);
+            return (Mathf.Max(cursor,length-remaining*pitch),pitch);
+        }
+
+        void RetimeWarnings(float time,float tick,int speed)
+        {
+            for (int i=Incoming;i<Blast;i++)
+            {
+                var cue=active[i];
+                if (cue.Explosion==0 || time>=endsAt[i]) continue;
+                var voice=voices[i];
+                // startedAt includes skipped audio. A delayed voice cannot
+                // advance past its seek point before playback actually starts.
+                float start=Mathf.Max(time,startedAt[i]+cue.Offset);
+                float remaining=time+cue.Delay+(cue.Explosion-tick)*Skirmish.Step/speed-start;
+                if (remaining<=0)
+                {
+                    voice.Stop();
+                    endsAt[i]=time;
+                    continue;
+                }
+                float cursor=(start-startedAt[i])*voice.pitch;
+                var timing=RushTiming(voice.clip.length,cursor,remaining);
+                if (timing.cursor>cursor+.001f) voice.time=timing.cursor;
+                voice.pitch=timing.pitch;
+                active[i].Offset=timing.cursor/voice.pitch;
+                startedAt[i]=start-active[i].Offset;
+                endsAt[i]=start+remaining;
+            }
+        }
+
+        void Mortar(FieldCamera rig,in Shell round,int now,int speed,float fraction)
         {
             if (round.Tick > heardTo && round.Tick <= now)
                 Hear(rig,round.Muzzle.Ground(),"MortarLaunch",round.Launch ? .78f : .34f,delay:round.Launch ? 0 : .2f,distant:!round.Launch);
             var at = round.Landing.Ground();
             int warn = round.Explosion-WarningTicks(speed);
-            bool incoming=warn>heardTo && warn<=now && now<round.Explosion;
+            bool incoming=warn<=now && now<round.Explosion &&
+                (warn>heardTo || speed>lastSpeed && round.Explosion-WarningTicks(lastSpeed)>heardTo);
             bool hit=round.Explosion>heardTo && round.Explosion<=now;
             if (!incoming && !hit) return;
             var (gain,pan,distance,ground)=Place(rig,at);
+            float listenerGain=gain;
             gain*=incoming ? .9f : 1.2f;
             Heard prior=default;
-            for (int i=0;i<warnings.Length;i++)
+            for (int i=Incoming;i<Blast;i++)
             {
-                ref var cue=ref warnings[i];
+                ref var cue=ref active[i];
                 if (cue.Explosion!=round.Explosion || cue.At!=at) continue;
                 if (incoming) return;
                 prior=cue;
-                cue=default;
+                cue.Explosion=0;
                 break;
             }
             if (gain<.02f && prior.Gain==0) return;
@@ -493,7 +552,8 @@ namespace Siltline
             {
                 Sound=incoming ? "MortarIncoming" : "MortarBlast", Lane=incoming ? Incoming : Blast,
                 At=at, Explosion=round.Explosion, Gain=gain, Ground=ground, Distance=distance,
-                Pan=pan, EndPan=pan, Delay=delay
+                Pan=pan, EndPan=pan, CenterPan=pan, ListenerGain=listenerGain, Delay=delay,
+                Offset=incoming ? Mathf.Min(IncomingSeconds-.01f,(now-warn+fraction)*Skirmish.Step/speed) : 0
             });
         }
 
@@ -508,7 +568,7 @@ namespace Siltline
                 if (down == fallen[i]) continue;
                 fallen[i] = down;
                 // Ruins from before the battle are not news.
-                if (down && primed) Hear(rig,all[i].Center,"Collapse",1);
+                if (down && primed) Hear(rig,all[i].Center,"Collapse",1,Collapse);
             }
             primed = true;
         }
@@ -722,22 +782,50 @@ namespace Siltline
             radioAt = top.At;
             radioText = top.Text;
             var clips = takes.TryGetValue("Radio",out var found) ? found : null;
-            if (!fresh || clips == null || clips.Length == 0) return;
-            radio.Stop();
+            // Coalesce rapid log entries into one squelch, not a series of
+            // attacks that repeatedly truncate the same clip.
+            if (!fresh || clips == null || clips.Length == 0 || radio.isPlaying) return;
             radio.clip = clips[Mathf.Min(clips.Length-1,(int)(Roll()*clips.Length))];
             radio.pitch = .97f+Roll()*.06f;
             radio.volume = (top.Urgent ? .2f : .14f)*EffectsVolume;
             radio.Play();
         }
 
+        internal static float ListenerScale(float gain,float original,bool protectedCue) =>
+            Mathf.Clamp(gain/Mathf.Max(.001f,original),protectedCue ? .8f : 0,1);
+
+        void FollowListener(FieldCamera rig,int v,float time,float dt)
+        {
+            ref var sound=ref active[v];
+            var (gain,pan,_,_)=Place(rig,sound.At);
+            // Never amplify an old distant tail into a new foreground event.
+            float target=initialLevel[v]*ListenerScale(gain,sound.ListenerGain,v>=Heavy);
+            level[v]=Mathf.MoveTowards(level[v],target,initialLevel[v]*dt*10);
+            if (sound.Distant) return;
+            var voice=voices[v];
+            if (sound.Pan!=sound.EndPan)
+            {
+                float duration=sound.Sound=="Snap" ? .077f : sound.Sound=="Ricochet" ? .19f : .119f;
+                float progress=(time-startedAt[v])*voice.pitch/duration;
+                pan+=Mathf.SmoothStep(sound.Pan,sound.EndPan,progress)-sound.CenterPan;
+            }
+            pan=Mathf.Clamp(pan,-.92f,.92f);
+            float old=voice.panStereo;
+            if (old!=pan) voice.panStereo=Mathf.MoveTowards(old,pan,dt*20);
+        }
+
         // The bus ceiling: add up how loud each voice and each bed gets over
         // the next 60 ms and turn the whole bus down at once if that would pass
         // -6 dBFS, letting it back up over a third of a second.
-        void Limit(float time,float dt)
+        void Limit(float time,float dt,FieldCamera rig)
         {
             float peak = 0;
             for (int v = 0; v < Voices; ++v)
-                if (time < endsAt[v]) peak += level[v]*Ahead(v,time)*CombatVolume;
+            {
+                if (time>=endsAt[v]) continue;
+                FollowListener(rig,v,time,dt);
+                peak += level[v]*Ahead(v,time)*CombatVolume;
+            }
             foreach (var bed in beds)
             {
                 bed.Level = Mathf.MoveTowards(bed.Level,bed.Target,dt*(bed.Target > bed.Level ? 1.2f : 2.5f));
@@ -761,10 +849,6 @@ namespace Siltline
             {
                 if (time >= endsAt[v]) continue;
                 voices[v].volume = level[v]*bus*CombatVolume;
-                if (sweep[v].x == sweep[v].y) continue;
-                float duration = playing[v] == "Snap" ? .077f : playing[v] == "Ricochet" ? .19f : .119f;
-                float t = (time-startedAt[v])*voices[v].pitch/duration;
-                voices[v].panStereo = Mathf.SmoothStep(sweep[v].x,sweep[v].y,t);
             }
             foreach (var bed in beds)
             {

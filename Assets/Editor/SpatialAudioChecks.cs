@@ -21,6 +21,20 @@ namespace Siltline.Editor
             Check(toward.gain==1.2f && toward.delay>.59f,"zoom-in detached the blast from the delayed rush");
             var unpaired=FieldAudio.BlastMix(.12f,230,0,0);
             Check(unpaired.gain==.12f && unpaired.delay>.59f,"unheard rush changed distant blast");
+            foreach (float remaining in new[]{.12f,.4f,1.2f,4.8f})
+            {
+                var timing=FieldAudio.RushTiming(1.6f,.4f,remaining);
+                Check(timing.cursor>=.4f && timing.pitch>0 && timing.pitch<=3 &&
+                    Mathf.Abs((1.6f-timing.cursor)/timing.pitch-remaining)<.001f,
+                    "speed change lost the end of the rush");
+            }
+            Check(FieldAudio.ListenerScale(.05f,1,true)>=.8f &&
+                FieldAudio.ListenerScale(.05f,1,false)<.1f &&
+                FieldAudio.ListenerScale(1,.05f,false)==1,"camera transition lost event priority");
+            var shortShot=new Shot(Vector3.zero,Vector3.right,1,20,false,true,Weapon.Rifle,Strike.Ground);
+            var longShot=new Shot(Vector3.zero,Vector3.right*80,1,20,false,true,Weapon.Rifle,Strike.Ground);
+            Check(FieldEffects.LandingTick(shortShot)==21 && FieldEffects.LandingTick(longShot)==22,
+                "short and long impacts no longer share the visual clock");
 
             // Real rotated house layouts on level ground; no audio device,
             // frame clock or playback timing required.

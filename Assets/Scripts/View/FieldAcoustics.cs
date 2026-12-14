@@ -244,9 +244,18 @@ namespace Siltline
 
         public void Set(float gain,float pan,float cutoff)
         {
-            Source.volume=gain;
-            Source.panStereo=pan;
+            float blend=Source.isPlaying ? 1-Mathf.Exp(-Time.unscaledDeltaTime*38) : 1;
+            Source.volume=Mathf.Lerp(Source.volume,gain,blend);
+            Source.panStereo=Mathf.Lerp(Source.panStereo,pan,blend);
             filter.cutoffFrequency=cutoff;
+        }
+
+        public void Release()
+        {
+            if (!Source.isPlaying) return;
+            float volume=Source.volume*Mathf.Exp(-Time.unscaledDeltaTime*55);
+            if (volume<.001f) Source.Stop();
+            else Source.volume=volume;
         }
     }
 }

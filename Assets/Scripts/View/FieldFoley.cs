@@ -28,7 +28,7 @@ namespace Siltline
         Vector2 image;
         int reflecting=-1;
         Transform speaker;
-        bool accepting, present;
+        bool accepting, present, active;
 
         public FieldFoley(GameObject owner,FieldAcoustics ear)
         {
@@ -46,18 +46,29 @@ namespace Siltline
             reflecting=-1;
             speaker=null;
             gain=breath=0;
-            accepting=false;
+            accepting=active=false;
             System.Array.Clear(next,0,next.Length);
             System.Array.Clear(picks,0,picks.Length);
             System.Array.Clear(playing,0,playing.Length);
         }
 
-        public void Begin(float phase,bool fast)
+        public void Begin(float phase,bool fast,bool stopped)
         {
             float mix=ear.Silent ? 0 : FieldAudio.EffectsVolume*Mathf.InverseLerp(32,9,ear.Span);
-            if (gain>0 && (ear.Cut || phase<clock || mix<=0)) Reset();
+            if (stopped || phase<clock || FieldAudio.EffectsVolume<=0)
+            {
+                if (active) Reset();
+                clock=phase;
+                return;
+            }
+            if (active && (mix<=0 || ear.Cut))
+            {
+                foreach (var voice in voices) voice.Release();
+                echo.Release();
+            }
             // Prime one continuous pose on entry, never play the transition.
-            accepting=gain>0 && mix>0;
+            accepting=gain>0 && mix>0 && !ear.Cut;
+            active|=mix>0;
             gain=mix*(fast ? .105f : .18f);
             breath=fast ? 0 : Mathf.InverseLerp(14,7,ear.Span);
             interval=fast ? .18f : .055f;
@@ -112,12 +123,16 @@ namespace Siltline
             {
                 if (!voices[i].Source.isPlaying) continue;
                 ref var pick=ref playing[i];
-                if (pick.Tone==FoleyTone.Breath && present) pick.Point=speaker.position;
-                float level=pick.Tone==FoleyTone.Breath && !present ? 0 : Level(pick.Tone,pick.Point,pick.Load);
+                if (pick.Tone==FoleyTone.Breath)
+                {
+                    if (!present) { voices[i].Source.Stop(); continue; }
+                    pick.Point=speaker.position;
+                }
+                float level=Level(pick.Tone,pick.Point,pick.Load);
                 if (level<.002f)
                 {
-                    voices[i].Source.Stop();
-                    if (reflecting==i) echo.Source.Stop();
+                    voices[i].Release();
+                    if (reflecting==i) echo.Release();
                     continue;
                 }
                 Mix(i,level,ear.Trace(pick.Point));
