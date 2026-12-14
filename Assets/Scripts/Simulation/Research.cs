@@ -223,17 +223,22 @@ namespace Siltline
         public int QueueLimit => Production.QueueLimit+Bonus(Tech.Scheduling);
         public int ConvoySeconds => Production.ConvoySeconds-Bonus(Tech.Staging);
         internal int ResupplyReach => 20+Bonus(Tech.Distribution);
+        internal int TruckReach => 15+Bonus(Tech.TruckReach);
+        internal int IfvReach => 15+Bonus(Tech.FieldStores);
         internal int RoadLoad => Skirmish.Load+Bonus(Tech.Cargo);
         internal int WorkshopPercent => 35+Bonus(Tech.PowerTools);
         internal float WorkshopRate => 1+WorkshopPercent/100f;
         internal float CareRate => 1+Bonus(Tech.Recovery)/100f;
 
-        internal int CareReach(Site site) => (site==Sites[0] ? 19 : 16)+
-            (site.Type==Siltline.Works.Clinic ? Bonus(Tech.Clinics) : Bonus(Tech.Ward));
+        internal int MedbayReach => 16+Bonus(Tech.Clinics);
+        internal int CareReach(Site site) => site.Type==Siltline.Works.Clinic ? MedbayReach :
+            (site==Sites[0] ? 19 : 16)+Bonus(Tech.Ward);
+
+        internal int RelayReach => 65+Bonus(Tech.Relay);
 
         internal int RadioReach(Site site)
         {
-            if (site.Type==Siltline.Works.Relay) return 65+Bonus(Tech.Relay);
+            if (site.Type==Siltline.Works.Relay) return RelayReach;
             if (site.Type!=Siltline.Works.ForwardBase) return 0;
             if (site==Sites[0]) return 40+Bonus(Tech.BaseRadio);
             return site.Run?.Linked==true ? 52+Bonus(Tech.BaseRadio) : 0;

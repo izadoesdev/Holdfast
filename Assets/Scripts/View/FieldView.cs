@@ -79,6 +79,7 @@ namespace Siltline
         readonly Dictionary<string,Preview> ghosts = new Dictionary<string,Preview>();
         readonly List<Preview> ghostLine = new List<Preview>();
         Preview ghost;
+        Mesh postPreview;
         int activePieces;
         int fences;
 
@@ -104,7 +105,7 @@ namespace Siltline
             public Transform Body;
             public ConstructionKit.Build Main, Annex;
             public List<Transform> Segments;
-            public int HandedOver;
+            public int HandedOver, PostArcs;
             public float Shown = -1;
 
             static void Remove(Transform item)
@@ -134,6 +135,7 @@ namespace Siltline
         {
             public Structure Data;
             public Transform Body, Ruin;
+            public ConstructionKit.Build Station;
             public EntryDoor Entry;
             public Renderer RoofStairs;
             public readonly List<Renderer> Shells = new List<Renderer>();
@@ -384,9 +386,134 @@ namespace Siltline
             return t;
         }
 
+        // The preview and the crew's first courses mark out four open arcs.
+        // On completion the earthworks mesh takes over the rim and the cut.
+        internal static Transform Outpost(Transform parent,System.Func<string,Transform> spawn)
+        {
+            var post=new GameObject("Outpost").transform;
+            post.SetParent(parent,false);
+            for (int course=0;course<3;course++)
+            for (int face=0;face<4;face++)
+            {
+                var piece=spawn(Blueprint.Of(Works.Sandbags).Model);
+                piece.SetParent(post,false);
+                var rotation=Quaternion.Euler(0,90*face+25+20*course,0);
+                piece.localPosition=rotation*Vector3.forward*(Skirmish.PostRadius+1.4f);
+                piece.localRotation=rotation*Quaternion.Euler(0,90,0);
+                piece.localScale=new Vector3(1,.53f,.9f);
+            }
+            return post;
+        }
+
+        internal sealed partial class ConstructionKit
+        {
+            // One atlas mesh for both the build and the finished station.
+            // The last four courses are store stacks, drawn down from the top.
+            internal const float StationReady=.8f;
+            internal static float StationStock(int stock,int target)
+            {
+                int stacks=Mathf.Clamp(Mathf.CeilToInt(4f*stock/Mathf.Max(1,target)),0,4);
+                return StationReady+stacks*.05f;
+            }
+
+            internal Build Station(Transform body)
+            {
+                if (!paint) paint=Resources.Load<Material>("Field/Materials/VehicleWorks");
+                ResetParts();
+                void Box(int step,Tile tile,float x,float y,float z,float w,float h,float d) =>
+                    Block(step,tile,x,y,z,w,h,d,101);
+                void Rail(int step,Tile tile,Vector3 a,Vector3 b,float h,float d) => Beam(step,tile,a,b,h,d,101);
+
+                // Short timber skids sink into the island. Leave the front
+                // centre of the deck clear where the trench steps meet it.
+                for (int i=-1;i<=1;i++) Box(5,Tile.Log,i*1.05f,-.44f,0,.15f,1.12f,2.18f);
+                for (int i=0;i<11;i++)
+                    Box(8+i, i%3==1 ? Tile.Wood : Tile.Plank,0,.16f,(i-5)*.2f,2.68f,.08f,.192f);
+
+                // A folding desk, chart and field set, with a tucked-in stool.
+                for (int s=-1;s<=1;s+=2)
+                {
+                    Box(23,Tile.Wood,s*.78f,.53f,.59f,.08f,.68f,.49f);
+                    for (int e=-1;e<=1;e+=2)
+                        Box(30+e+s,Tile.Log,s*1.18f,1.11f,.35f+e*.62f,.085f,1.87f,.085f);
+                    Box(35,Tile.Wood,s*1.18f,2.04f,.35f,.09f,.09f,1.46f);
+                }
+                Box(24,Tile.Plank,0,.9f,.59f,1.82f,.08f,.61f);
+                Block(25,Tile.Cream,new Vector3(.25f,.95f,.55f),new Vector3(.63f,.018f,.41f),Quaternion.Euler(0,-8,0),101);
+                Box(26,Tile.Web,-.56f,1.08f,.65f,.4f,.28f,.31f);
+                Box(26,Tile.Panel,-.56f,1.08f,.49f,.35f,.21f,.03f);
+                Box(26,Tile.Steel,-.68f,1.48f,.73f,.018f,.58f,.018f);
+                Box(27,Tile.Wood,-.19f,.4f,.02f,.29f,.4f,.26f);
+                Box(27,Tile.Bag,-.19f,.63f,.02f,.39f,.09f,.34f);
+
+                // Narrow pitched fly, open on all sides. The centre ridge and
+                // two slightly different slopes give the canvas a hanging fold.
+                for (int e=-1;e<=1;e+=2)
+                for (int s=-1;s<=1;s+=2)
+                    Rail(37,Tile.Wood,new(s*1.18f,2.05f,.35f+e*.62f),new(0,2.49f,.35f+e*.62f),.07f,.08f);
+                Box(39,Tile.Log,0,2.49f,.35f,.08f,.07f,1.65f);
+                for (int s=-1;s<=1;s+=2)
+                {
+                    var fold=new Vector3(.62f*s,2.28f,.35f);
+                    var edge=new Vector3(1.39f*s,2.05f,.35f);
+                    Rail(43+s,Tile.Canvas,new(0,2.55f,.35f),fold,.055f,1.61f);
+                    Rail(48+s,Tile.Canvas,fold,edge,.055f,1.61f);
+                    Rail(51+s,Tile.Team,fold+Vector3.up*.035f,edge+Vector3.up*.035f,.024f,.26f);
+                    Box(53,Tile.Tarp,edge.x,1.99f,.35f,.065f,.135f,1.62f);
+                    Rail(55,Tile.Web,edge,new(s*1.81f,-.75f,.96f),.02f,.02f);
+                }
+                Box(56,Tile.Team,0,2.566f,.35f,.135f,.06f,1.63f);
+
+                // A folded faction pennant reads above the canopy at map zoom.
+                Box(62,Tile.Steel,-1.21f,2.06f,-.78f,.065f,3.88f,.065f);
+                Box(64,Tile.Alloy,-1.21f,3.98f,-.78f,.11f,.12f,.11f);
+                for (int i=0;i<6;i++)
+                {
+                    float z=-.78f+.14f*Mathf.Sin(i*1.1f);
+                    float next=-.78f+.14f*Mathf.Sin((i+1)*1.1f);
+                    float x=-1.21f+i*.23f;
+                    Rail(74,i==1 ? Tile.Cream : Tile.Team,new(x,3.59f,z),new(x+.23f,3.59f,next),.68f-.095f*i,.035f);
+                }
+
+                // Lidded chests sit on the two flanks, below the sight line.
+                for (int i=0;i<4;i++)
+                {
+                    int step=85+5*i;
+                    float x=i%2==0 ? .86f : -.76f, y=.36f+i/2*.34f;
+                    Box(step,Tile.Crate,x,y,-.76f,.69f,.31f,.5f);
+                    Box(step,Tile.Web,x,y+.16f,-.76f,.72f,.04f,.53f);
+                    for (int s=-1;s<=1;s+=2)
+                        Box(step,Tile.Hazard,x+s*.23f,y+.015f,-.76f,.044f,.34f,.54f);
+                }
+                return new Build(this,body,null);
+            }
+        }
+
+        // Bed the level deck at the uphill side of the island. Its skids
+        // extend into the ground while the four arcs follow the local slope.
+        void SeatPost(Transform post,float lift=0)
+        {
+            var center=post.position.Ground();
+            float height=Trenchworks.StationBase(game.Map,center,post.forward.Ground());
+            post.position=center.World(height+lift);
+            for (int i=0;i<post.childCount;i++)
+            {
+                var part=post.GetChild(i);
+                var p=part.position.Ground();
+                if (p==center) continue;
+                part.position=p.World(game.Map.Elevation(p)+lift);
+            }
+        }
+
         Transform Model(string name,int side,out Renderer[] parts)
         {
             // Keep the same compound footprint for placement, construction and completed sites.
+            if (name=="Outpost")
+            {
+                var post=Outpost(root,part=>Model(part,side,out _));
+                parts=post.GetComponentsInChildren<Renderer>();
+                return post;
+            }
             if (name == "Research")
             {
                 var compound = new GameObject(name).transform;
@@ -444,6 +571,7 @@ namespace Siltline
         {
             var item = Make(name,side,out parts);
             item.SetPositionAndRotation(at.World(game.Map.Natural(at)),Quaternion.Euler(0,angle,0));
+            if (name=="Outpost") SeatPost(item);
             return item;
         }
 
@@ -546,6 +674,17 @@ namespace Siltline
 
         Building Raise(Structure data)
         {
+            if (data.Model=="Outpost")
+            {
+                var post=new GameObject(data.Name).transform;
+                post.SetParent(root,false);
+                post.SetPositionAndRotation(data.Center.World(game.Map.Natural(data.Center)),Quaternion.Euler(0,data.Yaw,0));
+                SeatPost(post);
+                var station=kit.Station(post);
+                var canvas=post.GetComponentInChildren<Renderer>();
+                if (data.BuiltBy<0) canvas.sharedMaterial=Team(canvas.sharedMaterial,data.BuiltBy);
+                return new Building { Data=data,Body=post,Station=station };
+            }
             // The two search sites keep their unclaimed paint.
             var body = Place(data.Model,data.Center,data.Id < 2 ? 0 : 1,data.Yaw,out var parts);
             var b = new Building { Data = data, Body = body };
@@ -677,6 +816,15 @@ namespace Siltline
             foreach (var b in buildings)
             {
                 var s = b.Data;
+                if (b.Station!=null)
+                {
+                    var site=s.Service;
+                    // Leave the deck behind when lost. Never reveal the
+                    // opposing side's live supply level through its props.
+                    b.Station.Show(s.Collapsed || site.Lost ? .18f :
+                        ConstructionKit.StationStock(site.Side>0 ? site.Stock : 0,site.Goal));
+                    continue;
+                }
                 t = Timings.Now;
                 b.Settle(near);
                 Timings.Lap(Timings.Part.Fracturing,t);
@@ -1380,6 +1528,9 @@ namespace Siltline
             for (int i = 0; i < f.Sites.Count; ++i)
             {
                 var site = f.Sites[i];
+                // The ring is already a complete structure with its own mast.
+                // Only a converted house needs a service sign at its doorway.
+                if (site.Type==Works.Outpost) continue;
                 bool lost=f.Side>0 ? site.Lost : game.ReportedTaken(i);
                 if (!lost && ruined.Remove(site))
                 {
@@ -1552,8 +1703,13 @@ namespace Siltline
             }
             var at=work.Conversion ? Footprint.ToWorld(new Vector2(0,-.72f),house.Doorway,house.Yaw) : work.Start;
             string model=work.Conversion ? work.Plan.Model+"Sign" : work.Plan.Model;
-            var body=project.Body=Place(model,at,1,work.Yaw,out var parts);
-            if (model == "Research")
+            var body=project.Body=Place(model,at,work.Side,work.Yaw,out var parts);
+            if (work.Type==Works.Outpost)
+            {
+                project.PostArcs=body.childCount;
+                project.Main=kit.Station(body);
+            }
+            else if (model == "Research")
             {
                 project.Main=kit.Assemble(body.GetChild(0),parts);
                 project.Annex=kit.Assemble(body.GetChild(1),parts);
@@ -1572,6 +1728,17 @@ namespace Siltline
             if (work.Line)
             {
                 LayPath(work,project);
+                return;
+            }
+            if (work.Type==Works.Outpost)
+            {
+                int shown=Mathf.CeilToInt(project.PostArcs*Mathf.Min(1,progress*1.7f));
+                for (int i=0;i<project.PostArcs;i++)
+                {
+                    var arc=project.Body.GetChild(i).gameObject;
+                    if (arc.activeSelf!=(i<shown)) arc.SetActive(i<shown);
+                }
+                project.Main.Show(progress*ConstructionKit.StationReady);
                 return;
             }
             if (project.Annex!=null)
@@ -1637,6 +1804,7 @@ namespace Siltline
                 ghost.Body.gameObject.SetActive(true);
             }
             ghost.Body.SetPositionAndRotation(at.World(game.Map.Natural(at)+.03f),Quaternion.Euler(0,yaw,0));
+            if (plan.Type==Works.Outpost) SeatPost(ghost.Body,.03f);
             Tint(ghost,valid);
         }
 
@@ -1658,6 +1826,13 @@ namespace Siltline
         Preview Translucent(string model)
         {
             var t=Make(model,1,out var parts);
+            if (model=="Outpost")
+            {
+                var station=kit.Station(t);
+                station.Show(ConstructionKit.StationReady);
+                postPreview=station.Mesh;
+                parts=t.GetComponentsInChildren<Renderer>();
+            }
             foreach (var r in parts)
             {
                 var slots = r.sharedMaterials;
@@ -2699,11 +2874,13 @@ namespace Siltline
             {
                 b.Inspect(false);
                 b.Clear();
+                if (b.Station!=null) Object.Destroy(b.Station.Mesh);
                 if (b.LowerPanes) Object.Destroy(b.LowerPanes);
                 if (b.UpperPanes) Object.Destroy(b.UpperPanes);
             }
             foreach (var project in construction.Values) project.Clear();
             construction.Clear();
+            if (postPreview) Object.Destroy(postPreview);
             footing.Dispose();
             foreach (var piece in casualtyParts.Values) Object.Destroy(piece);
             ClearDoors();

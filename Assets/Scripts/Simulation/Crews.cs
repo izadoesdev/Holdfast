@@ -11,11 +11,8 @@ namespace Siltline
             (Building.Model == "MGNest" || Building.Model == "Bunker" && Post == 1 && Building.Service == null);
     }
 
-    // Crewed works man themselves. When a side finishes a gun pit, bunker,
-    // or outpost, its staff send the nearest unit with no order of
-    // its own to hold it, and send another when that crew falls. Headquarters
-    // decides from its own reports and the order goes by radio like any other.
-    // A unit the player has ordered anywhere is never taken.
+    // Friendly outposts order their own teams through production. Other works
+    // still borrow nearby idle units on the strength of their radio reports.
     public sealed partial class Skirmish
     {
         public enum Crewing { Manned, OnTheWay, Unmanned, CrewDown, Off }
@@ -29,18 +26,21 @@ namespace Siltline
             public string Reason;
             public Section Who;
             public int Need;
+            public List<PostRequest> Watch;
         }
 
         readonly Dictionary<Structure,Crew> crews = new();
         int crewCursor;
         const float CrewReach = 110;
 
-        static bool Crewed(Structure b) =>
-            b.BuiltBy != 0 && (b.Model is "MGNest" or "Bunker" || b.Service?.Type == Works.Outpost);
+        static bool Crewed(Structure b) => b.BuiltBy!=0 && b.CrewWork;
 
         Crew CrewOf(Structure b)
         {
-            if (!crews.TryGetValue(b,out var c)) crews.Add(b,c = new Crew());
+            if (crews.TryGetValue(b,out var c)) return c;
+            crews.Add(b,c = new Crew());
+            if (b.Service is { Type: Works.Outpost, Side: 1 })
+                c.Watch = new List<PostRequest>();
             return c;
         }
 
@@ -67,8 +67,10 @@ namespace Siltline
         public string CrewStatus(Structure b)
         {
             if (b == null || b.Collapsed || !Crewed(b) || !crews.TryGetValue(b,out var c)) return null;
-            if (c.State == Crewing.Manned)
-                return b.Service is { Type: Works.Outpost } post && post.Ammo <= 0 ? "No stores" : null;
+            // The outpost label already includes the last reported stock.
+            if (c.State == Crewing.Manned) return null;
+            if (c.State==Crewing.Unmanned && c.Watch is { Count: >0 })
+                return c.Watch[0].Waiting ?? c.Reason;
             return c.Reason;
         }
 
@@ -105,6 +107,11 @@ namespace Siltline
                 PostVacancies(Of(post.Side),post)<b.Capacity)
             {
                 Set(b,c,Crewing.OnTheWay,null);
+                return;
+            }
+            if (c.Watch!=null)
+            {
+                Set(b,c,c.Auto && c.Watch.Count>0 ? Crewing.Unmanned : Crewing.Off,null);
                 return;
             }
             if (!c.Auto) { Set(b,c,Crewing.Off,null); return; }
@@ -181,7 +188,9 @@ namespace Siltline
                     Crewing.OnTheWay when who==null => "Reinforcements inbound",
                     Crewing.OnTheWay => c.Lost ? $"Crew down: re-manning ({who.Call})" : $"Manning: {who.Call} on the way",
                     Crewing.CrewDown => $"Crew down: needs {need}",
+                    Crewing.Unmanned when c.Watch!=null => "Waiting for requested teams",
                     Crewing.Unmanned => $"Unmanned: needs {need}",
+                    Crewing.Off when c.Watch!=null => "Manual staffing",
                     Crewing.Off => "Unmanned: auto-crew off",
                     _ => null
                 };
@@ -189,6 +198,8 @@ namespace Siltline
             c.State = state;
             var reason = c.Reason;
             if (state == old || state is Crewing.Manned or Crewing.OnTheWay) return;
+            // An empty plan and the grace period after opening are normal.
+            if (c.Watch!=null && (state==Crewing.Off || c.Watch.Count>0 && Ticks<c.Watch[0].Due)) return;
             if (c.NotifiedAt >= 0 && Ticks - c.NotifiedAt < 1200) return;
             c.NotifiedAt = Ticks;
             Desk(b.BuiltBy).LogAt(Ticks,$"{b.Service?.Name ?? b.Name} / {reason}",true);

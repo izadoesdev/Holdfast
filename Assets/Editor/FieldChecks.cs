@@ -2065,7 +2065,11 @@ namespace Siltline.Editor
             f.Works.Add(trunk);
             f.Supplies+=200;
             int spur=game.PreviewAccess(Works.ForwardBase,spot,yaw,route,out _,out var fork);
-            Require(spur>0 && fork.Planned && fork.Point==branchAt,"FOB bypassed the nearer planned trench");
+            // The rotated spur projects back onto the trunk. At this map scale
+            // a single float step can exceed Unity's Vector2 equality tolerance.
+            float miss=Vector2.Distance(fork.Point,branchAt);
+            Require(spur>0 && fork.Planned && fork.Name=="Trench" && miss<.001f,
+                $"FOB missed planned junction by {miss:F6} m, {spur} m spur to {fork.Name}");
             f.Works.Remove(trunk);
             f.Supplies=stock;
             int length=game.PreviewAccess(type,spot,yaw,route,out var source,out var target);

@@ -1,0 +1,636 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class FieldHud
+    {
+        Rect supplyWindow;
+        float supplyZoom=1;
+        Vector2 panStart,panCenter;
+        bool panning,tracking,allLabels,showCoverage=true;
+        Group dragTruck;
+        Vector2 truckPress;
+        bool draggingTruck;
+        SupplyPoint dropTarget;
+        readonly List<(SupplyPoint stop,Rect box)> stockLabels=new(32);
+
+        const float SurveyTop=48,SurveyBottom=44;
+        Rect MapSpace => new Rect(0,SurveyTop,w-Side,h-SurveyTop-SurveyBottom);
+        float DistrictScale => Mathf.Min(MapSpace.width/Battlefield.Width,MapSpace.height/Battlefield.Height);
+
+        // A metre must have exactly the same size on both axes, even on
+        // ultrawide displays. Letterbox only when an entire axis is visible.
+        void SetSupplyZoom(Vector2 center,float zoom)
+        {
+            supplyZoom=Mathf.Clamp(zoom,1,19);
+            float scale=DistrictScale*supplyZoom;
+            var size=Vector2.Min(new Vector2(Battlefield.Width,Battlefield.Height),MapSpace.size/scale);
+            supplyWindow=new Rect(Mathf.Clamp(center.x-size.x*.5f,0,Battlefield.Width-size.x),
+                Mathf.Clamp(center.y-size.y*.5f,0,Battlefield.Height-size.y),size.x,size.y);
+        }
+
+        void MeasureSupply()
+        {
+            SetSupplyZoom(supplyWindow.center,supplyZoom);
+            var size=supplyWindow.size*(DistrictScale*supplyZoom);
+            chart=new Rect(MapSpace.center-size*.5f,size);
+        }
+
+        internal void SteerSupply(CameraInput input,float dt)
+        {
+            if (dragTruck!=null || input.Pan==Vector2.zero && input.KeyZoom==0) return;
+            tracking=false;
+            float speed=supplyWindow.height*play.Rig.PanSpeed*(input.Fast?play.Rig.ShiftBoost:1);
+            SetSupplyZoom(supplyWindow.center+input.Pan.normalized*(speed*dt),
+                supplyZoom*Mathf.Exp(2.4f*input.KeyZoom*play.Rig.ZoomSpeed*dt));
+        }
+
+        // Keep the pin over the drawn vehicle while its stock is still the
+        // last reported amount. The view samples the same motion this frame.
+        Vector2 TruckPosition(Group g) => g.ReportedAt>=0 && g.Id<play.View.VisibleGroups?
+            play.View.Member(g,0).Ground():g.Position;
+
+        internal void PrepareSupplyShot(float fraction)
+        {
+            MeasureScreen();
+            if (MapSpace.width<=0 || MapSpace.height<=0) return;
+            if (tracking && Game.CanHaul(truck) && truck.ReportedAt>=0)
+                SetSupplyZoom(Game.FriendlyMotion(truck,0,fraction).Position,Mathf.Max(supplyZoom,9));
+            MeasureSupply();
+            float metres=supplyWindow.width/chart.width;
+            var offset=new Vector2(w*.5f-chart.center.x,chart.center.y-h*.5f)*metres;
+            play.Rig.SurveyShot(supplyWindow.center+offset,h*metres);
+        }
+
+        void FitNetwork(bool selected=false)
+        {
+            var min=new Vector2(Battlefield.Width,Battlefield.Height);
+            var max=Vector2.zero;
+            void Include(Vector2 p) { min=Vector2.Min(min,p); max=Vector2.Max(max,p); }
+            if (selected && destination.Valid)
+            {
+                Include(destination.Position);
+                if (truck!=null) Include(truck.Position);
+                if (pickup!=null) Include(pickup.Position);
+            }
+            else
+            {
+                foreach (var stop in stops) Include(stop.Position);
+                foreach (var stop in fleet) Include(stop.Position);
+            }
+            var extent=max-min;
+            float scale=Mathf.Min(MapSpace.width/Mathf.Max(56,extent.x*1.32f+24),
+                MapSpace.height/Mathf.Max(42,extent.y*1.30f+17));
+            SetSupplyZoom((min+max)*.5f,extent.x<0?1:scale/DistrictScale);
+        }
+
+        internal void ZoomSupply(Vector2 screen,float steps)
+        {
+            tracking=false;
+            var anchor=ToMap(screen);
+            float next=Mathf.Clamp(supplyZoom*Mathf.Pow(1.32f,steps),1,19);
+            SetSupplyZoom(anchor+(supplyWindow.center-anchor)*(supplyZoom/next),next);
+        }
+
+        internal void StartMapDrag(Vector2 screen)
+        {
+            tracking=false;
+            panStart=screen;
+            panCenter=supplyWindow.center;
+            panning=false;
+        }
+
+        internal bool DragSupply(Vector2 screen,bool released)
+        {
+            var delta=screen-panStart;
+            if (delta.sqrMagnitude>16) panning=true;
+            if (panning)
+                SetSupplyZoom(panCenter-delta*(supplyWindow.width/(Scale*chart.width)),supplyZoom);
+            return released && !panning;
+        }
+
+        internal void StartTruckDrag(Group vehicle)
+        {
+            dragTruck=vehicle;
+            truckPress=ToHud(play.Pointer);
+        }
+
+        internal void CancelTruckDrag()
+        {
+            dragTruck=null;
+            draggingTruck=false;
+            dropTarget=default;
+        }
+
+        internal bool UpdateTruckDrag(Action action,int id,bool held,bool released,bool cancel)
+        {
+            if (dragTruck==null) return false;
+            if (cancel || !held && !released || !Game.CanHaul(dragTruck)) { CancelTruckDrag(); return true; }
+            if ((ToHud(play.Pointer)-truckPress).sqrMagnitude>36) draggingTruck=true;
+            if (draggingTruck)
+            {
+                dropTarget=action switch
+                {
+                    Action.SupplySite => FindStop(Game.Sites[id],null),
+                    Action.SupplyUnit => FindStop(null,Game.Groups[id]),
+                    _ => default
+                };
+            }
+            if (!released) return true;
+            if (!draggingTruck) RouteAction(Action.SupplyUnit,dragTruck.Id);
+            else if (dropTarget.Valid && (IdleTruck(dragTruck) || Game.SupplyFor(dragTruck)!=null))
+            {
+                // Release only edits the draft. An active line keeps running
+                // through a drag, including when the pointer misses its target.
+                tracking=false;
+                routeNotice=null;
+                InspectTruck(dragTruck);
+                editing=Game.SupplyFor(dragTruck);
+                InspectStop(dropTarget,true);
+                routeStep=Destinations;
+                routePage=0;
+                if (!supplyWindow.Contains(truck.Position) || !supplyWindow.Contains(destination.Position)) FitNetwork(true);
+            }
+            else if (dropTarget.Valid) routeNotice="Truck busy. Its current orders are unchanged.";
+            CancelTruckDrag();
+            return true;
+        }
+
+        void DrawTruckDrag()
+        {
+            bool busy=!IdleTruck(dragTruck) && Game.SupplyFor(dragTruck)==null;
+            var tint=busy?accent:dropTarget.Valid?calm:amber;
+            var a=OnSupplyMap(TruckPosition(dragTruck));
+            var b=dropTarget.Valid?OnSupplyMap(dropTarget.Position):mouse;
+            if (ClipSegment(NetworkBounds,ref a,ref b))
+            {
+                Stroke(a,b,7,Fade(ink,.85f));
+                Stroke(a,b,3,tint);
+                if (dropTarget.Valid) Dot(b,58,tint,true);
+            }
+            var prompt=busy?"Truck on orders":dropTarget.Valid?Join("Preview delivery to ",dropTarget.Name):"Drop on a site or group";
+            float width=Length(prompt,16,Type.Heavy)+28;
+            var box=new Rect(Mathf.Clamp(mouse.x-width*.5f,chart.x+5,chart.xMax-width-5),
+                Mathf.Clamp(mouse.y-71,chart.y+6,chart.yMax-44),width,36);
+            Paint(box,ink);
+            Border(box,tint);
+            Text(prompt,box.center.x,box.center.y,16,tint,Type.Heavy,Align.Center);
+            hint=null;
+        }
+
+        void SupplyZoomButtons(Rect r)
+        {
+            StationButton(new Rect(r.x,r.y,28,r.height),"-",Action.SupplyZoom,-1,paper,"Zoom out");
+            StationButton(new Rect(r.x+31,r.y,r.width-62,r.height),"Fit network",Action.SupplyZoom,0,ice,"Show every reported site and group");
+            StationButton(new Rect(r.xMax-28,r.y,28,r.height),"+",Action.SupplyZoom,1,paper,"Zoom in");
+        }
+
+        Vector2 OnSupplyMap(Vector2 p) => new(chart.x+(p.x-supplyWindow.x)*chart.width/supplyWindow.width,
+            chart.yMax-(p.y-supplyWindow.y)*chart.height/supplyWindow.height);
+
+        static bool ClipSegment(Rect r,ref Vector2 a,ref Vector2 b)
+        {
+            for (int edge=0;edge<4;edge++)
+            {
+                int axis=edge%2;
+                float bound=edge<2?r.min[axis]:r.max[axis];
+                bool first=edge<2?a[axis]<bound:a[axis]>bound;
+                bool last=edge<2?b[axis]<bound:b[axis]>bound;
+                if (first && last) return false;
+                if (first==last) continue;
+                var p=Vector2.Lerp(a,b,(bound-a[axis])/(b[axis]-a[axis]));
+                if (first) a=p; else b=p;
+            }
+            return true;
+        }
+
+        void SupplyTerrain()
+        {
+            var area=MapSpace;
+            Block(0,0,area.width,SurveyTop,ink);
+            Icon(28,16,14,19,ice);
+            Code(ChartTitle,44,24,paper,14);
+            LayerTabs(new Rect(area.center.x-156,4,312,40));
+            SupplyZoomButtons(new Rect(area.xMax-233,7,178,34));
+            StationButton(new Rect(area.xMax-49,7,40,34),"M",Action.Chart,0,paper,"Close supply map");
+            if (chart.x>.1f)
+            {
+                Block(0,area.y,chart.x,area.height,ink);
+                Block(chart.xMax,area.y,chart.x,area.height,ink);
+            }
+            if (chart.y-area.y>.1f)
+            {
+                Block(0,area.y,area.width,chart.y-area.y,ink);
+                Block(0,chart.yMax,area.width,chart.y-area.y,ink);
+            }
+            Hitbox(chart,Action.Map);
+            Paint(chart,new Color32(7,24,33,68));
+            // The fine grid and scale use actual metres at every zoom level.
+            int step=supplyZoom>=6?10:supplyZoom>=3?20:supplyZoom>=1.5f?40:80;
+            var grid=Fade(ice,.11f);
+            for (int i=0;i<=Battlefield.Width;i+=step)
+            {
+                var p=OnSupplyMap(new Vector2(i,i));
+                if (p.x>=chart.x && p.x<chart.xMax) Block(p.x,chart.y,1,chart.height,grid);
+                if (p.y>=chart.y && p.y<chart.yMax) Block(chart.x,p.y,chart.width,1,grid);
+            }
+            float scale=chart.width*step/supplyWindow.width;
+            var strip=new Rect(0,area.yMax,area.width,SurveyBottom);
+            Hitbox(strip,Action.Block);
+            Paint(strip,ink);
+            float cy=strip.center.y;
+            Dot(new Vector2(19,cy),10,accent);
+            Text("Low stock",31,cy,15,paper,Type.Heavy);
+            Block(122,cy-1,23,3,calm);
+            Text("Automatic",153,cy,15,paper,Type.Heavy);
+            for (int i=0;i<3;i++) Block(249+i*10,cy-1,6,3,amber);
+            Text("Shuttle",283,cy,15,paper,Type.Heavy);
+            Block(356,cy-1,23,3,ice);
+            Text("Next stop",387,cy,15,paper,Type.Heavy);
+            ViewToggle(new Rect(476,cy-15,110,30),1,"Coverage",showCoverage,
+                Join(Phrase("Stocked sites refill groups within {0} m.",Game.Company.ResupplyReach),
+                    Phrase(" Parked trucks supply infantry within {0} m.",Game.Company.TruckReach)));
+            ViewToggle(new Rect(594,cy-15,108,30),0,"All labels",allLabels,"Show names and reserves for healthy groups too");
+            float room=strip.width>=980 && fleet.Count>0?920:774;
+            while (scale+room>strip.width && step%2==0) { step/=2; scale*=.5f; }
+            float start=strip.xMax-scale-18;
+            Code(Phrase("{0} m",step),start-10,cy,quiet,13,Align.Right);
+            Block(start,cy,scale,2,quiet);
+            Block(start,cy-5,2,7,quiet); Block(start+scale-2,cy-5,2,7,quiet);
+            if (start>884 && fleet.Count>0) Text("Drag truck to plan",719,cy,14,quiet);
+        }
+
+        void ViewToggle(Rect r,int id,string title,bool on,string help)
+        {
+            bool over=Hitbox(r,Action.SupplyView,help,id);
+            Paint(r,over?raised:on?slate:ink);
+            if (!on) Border(r,steel);
+            var p=new Vector2(r.x+15,r.center.y);
+            Dot(p,12,on?ice:quiet,!on);
+            Text(title,r.x+28,r.center.y,15,on?white:quiet,Type.Heavy);
+        }
+
+        Rect NetworkBounds => Grow(chart,-4);
+
+        void RouteSegment(Vector2 from,Vector2 to,Color32 tint,bool manual,bool active=false,bool parallel=false)
+        {
+            var a=OnSupplyMap(from);
+            var b=OnSupplyMap(to);
+            if (parallel)
+            {
+                var offset=Vector2.Perpendicular((b-a).normalized)*9;
+                a+=offset;
+                b+=offset;
+            }
+            if (!ClipSegment(NetworkBounds,ref a,ref b)) return;
+            float distance=(b-a).magnitude;
+            if (distance<1) return;
+            var along=(b-a)/distance;
+            var side=Vector2.Perpendicular(along);
+            Stroke(a,b,active?9:6,Fade(ink,.8f));
+            if (manual)
+            {
+                for (float i=0;i<distance;i+=19)
+                    Stroke(a+along*i,a+along*Mathf.Min(i+12,distance),active?4:3,tint);
+            }
+            else Stroke(a,b,3,tint);
+            for (float d=20+(active?Game.Ticks%54:0);d<distance-12;d+=54)
+            {
+                var p=a+along*d;
+                Stroke(p-along*7+side*5,p,3,tint);
+                Stroke(p-along*7-side*5,p,3,tint);
+            }
+        }
+
+        void TruckCourse(Vector2 from,List<Vector2> path,Color32 color)
+        {
+            foreach (var point in path)
+            {
+                var a=OnSupplyMap(from);
+                var b=OnSupplyMap(point);
+                if (a!=b && ClipSegment(NetworkBounds,ref a,ref b))
+                {
+                    Stroke(a,b,5,Fade(ink,.78f));
+                    Stroke(a,b,2.5f,color);
+                }
+                from=point;
+            }
+        }
+
+        void SupplyRange(Vector2 position,float range)
+        {
+            var center=OnSupplyMap(position);
+            float radius=range*chart.width/supplyWindow.width;
+            var rect=new Rect(center.x-radius,center.y-radius,2*radius,2*radius);
+            if (!NetworkBounds.Overlaps(rect)) return;
+            // Keep the coverage wash continuous even at a clipped map edge.
+            int count=radius>115?96:48;
+            var bounds=NetworkBounds;
+            var top=Vector2.Min(bounds.max,Vector2.Max(bounds.min,center+Vector2.right*radius));
+            var bottom=top;
+            for (int i=1;i<=count/2;i++)
+            {
+                float angle=i*(2*Mathf.PI/count);
+                float x=center.x+Mathf.Cos(angle)*radius, dy=Mathf.Sin(angle)*radius;
+                var a=Vector2.Min(bounds.max,Vector2.Max(bounds.min,new Vector2(x,center.y-dy)));
+                var b=Vector2.Min(bounds.max,Vector2.Max(bounds.min,new Vector2(x,center.y+dy)));
+                if (top.x>a.x) Quad(a,top,bottom,b,Fade(ice,.045f),default);
+                top=a; bottom=b;
+            }
+            var last=center+Vector2.right*radius;
+            for (int i=1;i<=count;i++)
+            {
+                float angle=i*(2*Mathf.PI/count);
+                var p=center+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*radius;
+                var a=last; var b=p;
+                if (i%3!=0 && ClipSegment(NetworkBounds,ref a,ref b)) Stroke(a,b,1.7f,Fade(ice,.48f));
+                last=p;
+            }
+        }
+
+        void SupplyLocator()
+        {
+            if (supplyZoom<=2) return;
+            float width=chart.width>800?154:116;
+            var frame=new Rect(0,0,width+10,width*.8f+34);
+            for (int i=0;i<4;i++)
+            {
+                frame.x=i%2==0?chart.x+12:chart.xMax-frame.width-12;
+                frame.y=i<2?chart.y+12:NetworkBounds.yMax-frame.height-9;
+                if (!Clear(Grow(frame,10))) continue;
+                bool hot=Hitbox(frame,Action.SupplyZoom,"View the whole district",3);
+                Paint(frame,ink);
+                var inset=new Rect(frame.x+5,frame.y+5,width,width*.8f);
+                Survey(inset,Game.Map.Layout);
+                Paint(inset,Fade(ink,.43f));
+                float scale=width/Battlefield.Width;
+                var area=new Rect(inset.x+supplyWindow.x*scale,inset.yMax-supplyWindow.yMax*scale,
+                    supplyWindow.width*scale,supplyWindow.height*scale);
+                Paint(area,Fade(amber,.15f));
+                Vector2 Point(Vector2 p) => new(inset.x+p.x*scale,inset.yMax-p.y*scale);
+                if (destination.Valid)
+                {
+                    var end=Point(destination.Position);
+                    if (pickup!=null) Stroke(Point(pickup.Position),end,1.6f,amber);
+                    if (truck!=null)
+                    {
+                        var vehicle=Point(TruckPosition(truck));
+                        Stroke(vehicle,end,1.2f,ice);
+                        Dot(vehicle,6,ink); Dot(vehicle,4,ice);
+                    }
+                    Dot(end,8,ink);
+                    Dot(end,6,amber);
+                }
+                Border(area,amber,1.5f);
+                Text("District",frame.x+8,frame.yMax-14,14,paper,Type.Heavy);
+                Code(GridName(supplyWindow.center),frame.xMax-8,frame.yMax-14,amber,13,Align.Right);
+                Border(frame,hot?amber:steel);
+                reserved.Add(frame);
+                break;
+            }
+        }
+
+        bool SupplyAnchor(SupplyPoint point,Rect bounds,out Vector2 p)
+        {
+            var at=point.Truck?TruckPosition(point.Group):point.Position;
+            p=OnSupplyMap(at);
+            if (!supplyWindow.Contains(at)) return false;
+            p=Vector2.Min(bounds.max,Vector2.Max(bounds.min,p));
+            return true;
+        }
+
+        void SupplyChart()
+        {
+            SupplyTerrain();
+            reserved.Clear();
+            stockLabels.Clear();
+            var bounds=Grow(NetworkBounds,-19);
+            if (showCoverage)
+            {
+                foreach (var stop in stops)
+                    if (stop.Site!=null && stop.Stock>0) SupplyRange(stop.Position,Game.Company.ResupplyReach);
+                foreach (var vehicle in fleet)
+                    if (vehicle.Stock>0 && IdleTruck(vehicle.Group)) SupplyRange(TruckPosition(vehicle.Group),Game.Company.TruckReach);
+            }
+            // Roads and their actual runs are independent of field trucks.
+            foreach (var point in stops)
+            {
+                var site=point.Site;
+                if (site?.Parent is not { Lost:false } parent) continue;
+                if (hasRoadTruck)
+                    RouteSegment(parent.Position,site.Position,point.Paused?quiet:point.Interrupted?accent:calm,false);
+            }
+            foreach (var owner in Game.Sites)
+            {
+                if (owner.Lost || owner.Run is not { Idle:false } run) continue;
+                TruckCourse(run.Position,run.Road,run.State==Freight.Blocked?accent:calm);
+                var at=OnSupplyMap(run.Position);
+                if (!bounds.Contains(at)) continue;
+                if (run.Destination!=null && !run.Wrecked)
+                {
+                    var badge=new Rect(at.x-13,at.y-13,26,26);
+                    var tint=run.State==Freight.Blocked?accent:calm;
+                    Dot(at,26,ink);
+                    Dot(at,25,tint,true);
+                    Icon(9,at.x-8,at.y-8,16,tint);
+                    if (run.Destination==destination.Site && run.Cargo>0 && !run.TurnedBack &&
+                        run.State is Freight.Outbound or Freight.Unloading)
+                    {
+                        var label=new Rect(at.x-36,at.y-44,72,26);
+                        if (bounds.Contains(label.min) && bounds.Contains(label.max))
+                        {
+                            Paint(label,ink);
+                            Text(Phrase("+{0}",run.Cargo),label.center.x,label.center.y,16,tint,Type.Heavy,Align.Center);
+                            reserved.Add(label);
+                            Hitbox(label,Action.SupplySite,Join("Inbound to ",run.Destination.Name),Game.Sites.IndexOf(run.Destination));
+                        }
+                    }
+                    reserved.Add(badge);
+                    if (Hitbox(badge,Action.SupplySite,null,Game.Sites.IndexOf(run.Destination)))
+                        hint=Join("Automatic truck  /  ",FreightLabel(owner),Phrase("  /  {0} stores",run.Cargo));
+                }
+                else Vehicle(at,run);
+            }
+            if (Game.Inbound.OnMap && !Game.Sites[0].Lost)
+            {
+                var p=OnSupplyMap(Game.Inbound.Position);
+                if (bounds.Contains(p)) Vehicle(p,null);
+            }
+            foreach (var route in shuttles)
+            {
+                var to=route.Destination?.Position??route.Target.Position;
+                bool paused=route.Paused || route.Destination?.Priority==Urgency.Paused;
+                RouteSegment(route.Source.Position,to,paused?quiet:route.Truck==truck?amber:Fade(amber,.65f),true,!paused && route.Truck==truck && route.Truck.EnRoute,
+                    hasRoadTruck && route.Destination?.Parent==route.Source);
+                var at=TruckPosition(route.Truck);
+                if (!paused && route.Truck.ActiveOrder && route.Truck.Course.Count>0)
+                    TruckCourse(at,route.Truck.Course,route.Truck==truck?ice:quiet);
+                else if (!paused && route.Truck==truck && editing==null)
+                    RouteSegment(at,route.Loading?route.Source.Position:to,ice,true);
+            }
+            if (DraftReady && !draggingTruck)
+            {
+                // Show the full shuttle and where the truck joins it on its first trip.
+                RouteSegment(pickup.Position,destination.Position,amber,true,true,hasRoadTruck && destination.Site?.Parent==pickup);
+                var next=Game.PickupFirst(truck.ReportedReserve,truck.Stats.Cargo,truck.Position,pickup)?
+                    pickup.Position:destination.Position;
+                var start=TruckPosition(truck);
+                if ((start-next).sqrMagnitude>1) RouteSegment(start,next,ice,true);
+            }
+            foreach (var stop in stops) SupplyPin(stop,bounds);
+            foreach (var vehicle in fleet) SupplyPin(vehicle,bounds);
+            SupplyLocator();
+            if (tracking && destination.Valid && truck!=null) NextStopGuide(bounds);
+            // Give the selected trip first claim on clear label space.
+            if (destination.Valid) SupplyTag(destination,bounds);
+            foreach (var vehicle in fleet) if (vehicle.Group==truck) SupplyTag(vehicle,bounds);
+            foreach (var stop in stops) if (stop.Site!=null && stop.Site==pickup && !stop.Same(destination)) SupplyTag(stop,bounds);
+            foreach (var stop in stops)
+                if (!stop.Same(destination) && (stop.Site==null || stop.Site!=pickup) && (stop.Site!=null || stop.Low || stop.Service!=null))
+                    SupplyTag(stop,bounds);
+            foreach (var vehicle in fleet) if (vehicle.Group!=truck) SupplyTag(vehicle,bounds);
+            if (allLabels || draggingTruck)
+                foreach (var stop in stops)
+                    if (!stop.Same(destination) && stop.Site==null && !stop.Low && stop.Service==null) SupplyTag(stop,bounds);
+            foreach (var (stop,box) in stockLabels)
+            {
+                bool hot=Hitbox(box,stop.Command,null,stop.Id);
+                if (hot) hint=SupplyHint(stop);
+                bool selected=stop.Same(destination);
+                var tint=PointTint(stop);
+                Paint(box,hot?raised:Fade(ink,.95f));
+                Block(box.x,box.y,3,box.height,selected?amber:tint);
+                Text(stop.Name,box.x+11,box.y+14,17,white,Type.Heavy,max:box.width-(stop.Truck?36:18));
+                if (stop.Truck)
+                    for (int i=0;i<6;i++) Block(box.xMax-16+i%2*5,box.y+8+i/2*5,2.5f,2.5f,quiet);
+                string detail=stop.Truck?stop.Service?.Status??(stop.Group.ActiveOrder?"On orders":"Ready"):
+                    stop.Inbound>0?Join(StockText(stop),Phrase("   +{0}",stop.Inbound)):StockText(stop);
+                if (stop.Truck) detail=Join(detail,"   ",StockText(stop));
+                Text(detail,box.x+11,box.y+34,15,tint,Type.Heavy,max:box.width-18);
+                StockBar(new Rect(box.x+11,box.yMax-7,box.width-20,3),stop);
+            }
+            if (draggingTruck) DrawTruckDrag();
+        }
+
+        void NextStopGuide(Rect bounds)
+        {
+            var line=Operating;
+            bool loading=line!=null?line.Loading:pickup!=null &&
+                Game.PickupFirst(truck.ReportedReserve,truck.Stats.Cargo,truck.Position,pickup);
+            var next=loading && pickup!=null?FindStop(pickup,null):destination;
+            if (!next.Valid || supplyWindow.Contains(next.Position)) return;
+            var position=TruckPosition(truck);
+            var a=OnSupplyMap(position);
+            var b=OnSupplyMap(next.Position);
+            var direction=(b-a).normalized;
+            if (!ClipSegment(bounds,ref a,ref b)) return;
+            var distance=Phrase("{0} m",Mathf.RoundToInt(Vector2.Distance(position,next.Position)));
+            const float width=158;
+            var panel=new Rect(Mathf.Clamp(b.x-width*.5f,bounds.x,bounds.xMax-width),
+                Mathf.Clamp(b.y-31,bounds.y,bounds.yMax-62),width,62);
+            if (!Clear(panel)) return;
+            bool hot=Hitbox(panel,Action.SupplyZoom,"View the whole trip",2);
+            Paint(panel,hot?raised:ink);
+            Border(panel,ice);
+            var tip=new Vector2(panel.x+22,panel.center.y)+direction*9;
+            var side=Vector2.Perpendicular(direction)*7;
+            Stroke(tip-direction*12-side,tip,3,ice);
+            Stroke(tip-direction*12+side,tip,3,ice);
+            Text(next.Name,panel.x+42,panel.y+18,17,white,Type.Heavy,max:width-50);
+            Text(distance,panel.x+42,panel.y+42,16,ice,Type.Heavy);
+            reserved.Add(panel);
+        }
+
+        string SupplyHint(SupplyPoint point)
+        {
+            if (point.Truck) return Join(point.Name,"  /  ",UnitStores(point.Group),
+                point.Group.ActiveOrder && point.Service==null?"  /  On orders":"  /  Drag to a site or group to preview");
+            string stock=point.Site!=null?StockReport(point.Site):UnitStores(point.Group);
+            return Join(point.Name,"  /  ",stock,Join("  /  ",ServiceText(point)));
+        }
+
+        void SupplyPin(SupplyPoint point,Rect bounds)
+        {
+            if (!SupplyAnchor(point,bounds,out var p)) return;
+            bool focus=point.Same(destination);
+            float size=focus?38:point.Site!=null || point.Truck?33:24;
+            var tint=PointTint(point);
+            if (focus)
+            {
+                Dot(p,size+17,Fade(amber,.16f));
+                Dot(p,size+9,amber,true);
+            }
+            bool close=point.Truck && chart.width/supplyWindow.width>=9 &&
+                Grow(NetworkBounds,-29).Contains(p);
+            if (close)
+            {
+                // Leave the vehicle, its load and its animation visible.
+                size=56;
+                for (int i=0;i<4;i++)
+                {
+                    var sign=new Vector2(i%2==0?1:-1,i<2?-1:1);
+                    var corner=p+sign*(size*.5f);
+                    var x=corner-Vector2.right*(sign.x*10);
+                    var y=corner-Vector2.up*(sign.y*10);
+                    Stroke(x,corner,5,ink); Stroke(y,corner,5,ink);
+                    Stroke(x,corner,2.5f,tint); Stroke(y,corner,2.5f,tint);
+                }
+            }
+            else
+            {
+                Dot(p,size,ink);
+                Dot(p,size-2,tint,true);
+                Icon(point.Icon,p.x-size*.29f,p.y-size*.29f,size*.58f,tint);
+            }
+            if (point.Group!=null && !point.Truck && !focus && !point.Low && !allLabels)
+            {
+                Block(p.x-12,p.y+13,24,5,ink);
+                StockBar(new Rect(p.x-11,p.y+14,22,3),point);
+            }
+            var rect=new Rect(p.x-size*.5f,p.y-size*.5f,size,size);
+            reserved.Add(rect);
+            if (Hitbox(Grow(rect,4),point.Command,null,point.Id)) hint=SupplyHint(point);
+        }
+
+        void SupplyTag(SupplyPoint point,Rect bounds)
+        {
+            if (!SupplyAnchor(point,bounds,out var at)) return;
+            float width=point.Truck?158:Mathf.Max(125,Length(point.Name,17,Type.Heavy)+24);
+            const float height=54;
+            float pad=point.Site==null?point.Truck?54:32:Mathf.Clamp(point.Site.Plan.Radius*chart.width/supplyWindow.width+11,32,121);
+            // Let labels clear the actual buildings and the selected trip. Fall
+            // back to nearby free space when looking at a dense district.
+            for (int i=0;i<36;i++)
+            {
+                int side=(i%2==0)==(at.x<chart.center.x)?-1:1;
+                int row=i%12/2;
+                float offset=(row+1)/2*(row%2==0?1:-1)*(height+7);
+                float gap=i>=24?28:pad;
+                var box=new Rect(at.x+(side>0?gap:-width-gap),at.y+offset-height*.5f,width,height);
+                box.x=Mathf.Clamp(box.x,bounds.x,bounds.xMax-width);
+                box.y=Mathf.Clamp(box.y,bounds.y,bounds.yMax-height);
+                var test=Grow(box,6);
+                if (!Clear(test)) continue;
+                if (i<12 && destination.Valid && pickup!=null)
+                {
+                    var a=OnSupplyMap(pickup.Position);
+                    var b=OnSupplyMap(destination.Position);
+                    if (ClipSegment(test,ref a,ref b)) continue;
+                    if (truck!=null)
+                    {
+                        var c=OnSupplyMap(TruckPosition(truck));
+                        if (ClipSegment(test,ref c,ref b)) continue;
+                    }
+                }
+                var edge=new Vector2(Mathf.Clamp(at.x,box.x,box.xMax),Mathf.Clamp(at.y,box.y,box.yMax));
+                var from=Vector2.MoveTowards(at,edge,point.Truck?29:18);
+                Stroke(from,edge,3,ink);
+                Stroke(from,edge,1.3f,PointTint(point));
+                stockLabels.Add((point,box));
+                reserved.Add(box);
+                break;
+            }
+        }
+    }
+}

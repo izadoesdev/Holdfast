@@ -17,6 +17,7 @@ namespace Siltline.Editor
         {
             var report=new List<string>();
             report.Add(Footprints());
+            report.Add(PostRing());
             report.Add(Placeable());
             report.Add(Reasons());
             foreach (var type in new[]{ Works.MGNest, Works.Bunker, Works.Outpost })
@@ -48,19 +49,24 @@ namespace Siltline.Editor
         // no model spills more than a sandbag beyond the ground it reserves.
         static string Footprints()
         {
+            Transform Spawn(string model)
+            {
+                var prefab=Resources.Load<GameObject>("Field/Models/"+model);
+                Require(prefab!=null,"missing model for "+model);
+                return UnityEngine.Object.Instantiate(prefab).transform;
+            }
             var sizes=new List<string>();
             foreach (var plan in Blueprint.Catalog)
             {
                 if (plan.Line || !plan.Placeable) continue;
                 // Research combines two separately staged models.
                 if (plan.Type==Works.Research) { sizes.Add($"{plan.Name} {plan.Width:0.#}x{plan.Depth:0.#}"); continue; }
-                var prefab=Resources.Load<GameObject>("Field/Models/"+plan.Model);
-                Require(prefab!=null,"missing model for "+plan.Name);
-                var copy=UnityEngine.Object.Instantiate(prefab);
+                var copy=(plan.Type==Works.Outpost ? FieldView.Outpost(null,Spawn) : Spawn(plan.Model)).gameObject;
                 copy.transform.localScale=new Vector3(plan.Scale,1,plan.Scale);
                 var bounds=new Bounds(copy.transform.position,Vector3.zero);
                 foreach (var r in copy.GetComponentsInChildren<Renderer>(true))
                     if (!r.name.EndsWith("_Site") && !r.name.EndsWith("_Frame")) bounds.Encapsulate(r.bounds);
+                if (plan.Type==Works.Outpost) Station(copy.transform);
                 UnityEngine.Object.DestroyImmediate(copy);
                 float x=bounds.size.x, z=bounds.size.z;
                 Require(x<=plan.Width+.8f && z<=plan.Depth+.8f && x>=plan.Width*.6f && z>=plan.Depth*.6f,
@@ -68,6 +74,65 @@ namespace Siltline.Editor
                 sizes.Add($"{plan.Name} {plan.Width:0.#}x{plan.Depth:0.#} (model {x:0.#}x{z:0.#})");
             }
             return "footprints "+string.Join(", ",sizes);
+        }
+
+        static void Station(Transform post)
+        {
+            var station=new FieldView.ConstructionKit().Station(post);
+            uint Draw(float progress)
+            {
+                station.Show(progress);
+                return station.Mesh.GetIndexCount(0);
+            }
+            try
+            {
+                uint frame=Draw(.35f);
+                uint empty=Draw(FieldView.ConstructionKit.StationReady);
+                uint half=Draw(FieldView.ConstructionKit.StationStock(120,240));
+                uint full=Draw(FieldView.ConstructionKit.StationStock(240,240));
+                Require(frame>0 && frame<empty && empty<half && half<full,"station or supplies failed to assemble");
+                Require(Draw(FieldView.ConstructionKit.StationStock(0,240))==empty,"station kept empty supply crates");
+                foreach (var v in station.Mesh.vertices)
+                    Require(new Vector2(v.x,v.z).magnitude<Skirmish.PostRadius-1.25f,"station overlaps the ring");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(station.Mesh); }
+        }
+
+        static string PostRing()
+        {
+            var game=new Skirmish(Vale.Load());
+            var map=game.Map;
+            var f=game.Company;
+            const float yaw=27;
+            var spot=game.FindSite(f,Works.Outpost,f.Yard+new Vector2(26,8),yaw,4);
+            Require(spot.HasValue,"no ground for a rotated post");
+            var at=spot.Value;
+            var hub=new TrenchHub(Blueprint.Of(Works.Outpost),at,yaw,f.Side);
+            var clear=new List<int>();
+            for (int i=0;i<4;i++) if (game.PortOpen(hub,i)) clear.Add(i);
+            Require(clear.Count>=2,"post fixture needs two clear approaches");
+            void Touch(int face) => map.Excavate(hub.Port(face)+hub.Normal(face),hub.Port(face));
+            Touch(clear[0]);
+            game.Complete(new Assignment { Type=Works.Outpost,Side=f.Side,Start=at,End=at,Yaw=yaw });
+            var host=f.Sites.Find(s=>s.Type==Works.Outpost).Host;
+            Require(host.Capacity==12 && map.CutWeight(at)==0,"outpost has no central island or missing places");
+            bool Dug(Vector2 p) => map.CutWeight(p)>=Battlefield.TrenchFloor && map.Routes.Free(p,Travel.Foot);
+            for (int i=0;i<host.Capacity;i++) Require(Dug(host.Post(i)),"post above the floor or obstructed");
+            for (int i=0;i<96;i++)
+                Require(Dug(Footprint.ToWorld(Vector2.up*Skirmish.PostRadius,at,i*360f/96)),"break in the walkable ring");
+            var second=clear[1];
+            var gap=(hub.Sill(second)+hub.Port(second))*.5f;
+            Require(!Dug(gap),"an unconnected entry was dug");
+            map.Routes.Scenery(gap,.9f,Travel.Foot,false);
+            Require(!game.PortOpen(hub,second),"preview offered an obstructed approach");
+            Touch(second);
+            Require(map.CutWeight(gap)<Battlefield.TrenchFloor,"approach cut through an obstacle");
+            map.Routes.Scenery(gap,.9f,Travel.Foot,true);
+            map.Excavate(hub.Port(second),hub.Port(second)+Vector2.Perpendicular(hub.Normal(second)));
+            for (int i=0;i<2;i++)
+                for (int j=0;j<=20;j++)
+                    Require(Dug(Vector2.Lerp(hub.Sill(clear[i]),hub.Port(clear[i]),j*.05f)),"break between the landing and ring");
+            return "walkable outpost, approaches before and after construction";
         }
 
         // Every blueprint goes up on ordinary ground: research and services
@@ -167,12 +232,17 @@ namespace Siltline.Editor
             return (game,work,squad);
         }
 
-        // A finished gun pit, bunker or outpost is held within a minute.
+        // The outpost requests a new scout watch from the base. The other
+        // works can call over a squad that is already nearby.
         static string Manned(Works type)
         {
-            var (game,work,_)=Fixture(type);
-            int seconds=Until(game,60,() => work.Inside>0);
+            var (game,work,squad)=Fixture(type);
+            bool post=type==Works.Outpost;
+            if (post) game.Company.Personnel+=Profile.Roster[(int)Role.Scout].Members;
+            int seconds=Until(game,post ? 90 : 60,() => work.Inside>0);
             Require(seconds>=0,$"{type} never manned: {game.CrewStatus(work)}");
+            if (post) Require(squad.Garrison!=work && Array.Exists(work.Holders,p=>p!=null && p.Inside && p.Team.Role==Role.Scout),
+                "outpost commandeered a nearby squad or failed to send its scout watch");
             return $"{type} manned in {seconds}s";
         }
 

@@ -34,6 +34,7 @@ namespace Siltline
             public uint Seed;
             public int Front;
             public int Waiting;
+            public bool Ring;
         }
 
         readonly Battlefield field;
@@ -115,6 +116,24 @@ namespace Siltline
             Mark(run,chunk);
             // The cap at the old end comes off.
             if (chunk > 0 && cut%ChunkCuts == 0) Mark(run,chunk-1);
+            if (run.Points[0]==b)
+            {
+                Mark(run,0);
+                if (cut+1==Skirmish.PostRingSides)
+                    foreach (var hub in field.TrenchHubs)
+                    {
+                        if (hub.Plan.Type!=Works.Outpost || Mathf.Abs((hub.Center-b).magnitude-Skirmish.PostRadius)>.01f) continue;
+                        // The clockwise ring has an outward lip all the way
+                        // around. Open the inner wall at the deck's steps.
+                        run.Ring=true;
+                        run.Front=1;
+                        var foot=hub.Sill(0);
+                        openings.Add((foot,-hub.Normal(0)));
+                        run.Steps.Add((0,foot,hub.Center+hub.Normal(0)*1.1f));
+                        for (int c=0;c<run.Meshes.Count;c++) Mark(run,c);
+                        break;
+                    }
+            }
             Touch(b,(a-b).normalized,run);
             // A branch may have been dug first. Its tip can fall between the
             // two metre samples of the trunk, on the opposite side of its wall.
@@ -146,6 +165,8 @@ namespace Siltline
         // may finish first; a cancelled plan never opens a hole in a wall.
         void Connect(TrenchHub hub,Run run,int cut)
         {
+            // Outposts connect at floor level with a real continuation of the cut.
+            if (hub.Plan.Type==Works.Outpost) return;
             var a=run.Points[cut];
             float reach=hub.Plan.Radius+4;
             if ((hub.Center-a).sqrMagnitude>reach*reach || !hub.Active) return;
@@ -301,7 +322,7 @@ namespace Siltline
             int from = chunk*ChunkCuts, to = Mathf.Min(cuts,from+ChunkCuts);
             for (int i = from; i < to; ++i) Segment(run,i,cuts);
             foreach (var step in run.Steps)
-                if (step.chunk==chunk) Landing(step.foot,step.sill);
+                if (step.chunk==chunk) Landing(step.foot,step.sill,run.Ring);
             var mesh = run.Meshes[chunk];
             Upload(mesh);
         }
@@ -332,7 +353,7 @@ namespace Siltline
             var forward = dir.World(0);
             int bay = run.Bays[i];
             bool bayStart = i == 0 || run.Bays[i-1] != bay;
-            var style = Style(run.Seed,bay);
+            var style = run.Ring ? Revetment.Planks : Style(run.Seed,bay);
 
             // Duckboards on two runners, a few slats missing or knocked askew.
             var across = left.World(0);
@@ -357,11 +378,15 @@ namespace Siltline
                 bool front = side == run.Front;
                 // Leave junctions open on the side the other trench comes in.
                 if (Open(mid,1.5f,outward)) continue;
-                Wall(a,b,outward,ground,floor,style,i,side);
+                // The outer face of a bend is longer than the centre line.
+                var lap=run.Ring && front ? dir*.13f : Vector2.zero;
+                Wall(a-lap,b+lap,outward,ground,floor,style,i,side);
                 if (bayStart || i%2 == 0) Post(a+outward*(FloorHalf-.1f),outward,ground,floor);
-                Parapet(a,b,outward,ground,floor,front,i,side);
+                if (run.Ring && front) RingRim(a,b,outward,floor,i);
+                else Parapet(a,b,outward,ground,floor,front,i,side);
             }
-            if (bayStart && !Open(a,1.6f)) Props(run,i,a,dir,left,ground,floor);
+            if (bayStart && (!run.Ring || i%(Skirmish.PostRingSides/4)==1) && !Open(a,1.6f)) Props(run,i,a,dir,left,ground,floor);
+            if (run.Points[0]==run.Points[cuts]) return;
             if (i == 0 && !Open(a,.6f)) Cap(a,-dir,field.Natural(a),run,i);
             if (i == cuts-1 && !Open(b,.6f)) Cap(b,dir,field.Natural(b),run,i+1);
         }
@@ -447,6 +472,27 @@ namespace Siltline
             var axis = head-foot;
             var across = Vector3.Cross(axis.normalized,Vector3.up).normalized;
             Block((foot+head)*.5f,axis*.5f,across*.05f,Vector3.Cross(axis.normalized,across).normalized*.05f,Tone(post,foot.y+.6f,floor),0);
+        }
+
+        // Three staggered courses on the same four arcs as the preview.
+        // Follow the crest, keeping the landing axes free even before a spur arrives.
+        void RingRim(Vector2 a,Vector2 b,Vector2 outward,float floor,int i)
+        {
+            const int quarter=Skirmish.PostRingSides/4;
+            if (i%quarter>=quarter-2) return;
+            var dir=(b-a).normalized;
+            for (int row=0;row<3;row++)
+            for (int k=0;k<2;k++)
+            {
+                float t=.25f+k*.5f-(row%2)*.15f;
+                float lip=LipHalf-.035f*row;
+                var spot=(a+b)*.5f+(b-a)*((t-.5f)*(1+lip/Skirmish.PostRadius))+outward*lip;
+                if (Open(spot,1.15f)) continue;
+                float y=field.Elevation(spot)+.064f+row*.146f;
+                var along=Rotate(dir,(Roll(seed,i,220+row*2+k)-.5f)*.12f);
+                Bag(spot.World(y),along.World(0)*.34f,Vector3.up*.081f,Vector2.Perpendicular(along).World(0)*.205f,
+                    Tone(bags,y,floor,.1f));
+            }
         }
 
         // Bags in one or two courses along the front lip; a few loose ones and
@@ -571,9 +617,20 @@ namespace Siltline
             }
         }
 
+        internal static float StationBase(Battlefield field,Vector2 center,Vector2 forward)
+        {
+            float height=field.Natural(center);
+            var across=Vector2.Perpendicular(forward)*1.34f;
+            var along=forward*1.1f;
+            for (int i=-1;i<=1;i+=2)
+            for (int j=-1;j<=1;j+=2)
+                height=Mathf.Max(height,field.Natural(center+across*i+along*j)-.1f);
+            return height;
+        }
+
         // Follow the deformed ground out of the trough, over the lip and
         // down to the foundation. Close the risers on the steeper steps.
-        void Landing(Vector2 foot,Vector2 sill)
+        void Landing(Vector2 foot,Vector2 sill,bool station)
         {
             var d=sill-foot;
             int count=Mathf.CeilToInt(d.magnitude/.24f);
@@ -581,10 +638,12 @@ namespace Siltline
             var along=(d/(2*count)).World(0);
             float floor=field.Elevation(foot);
             float last=floor+.08f;
+            float deck=station ? StationBase(field,foot+d.normalized*Skirmish.PostRadius,d.normalized)+.13f : 0;
             for (int i=0;i<count;i++)
             {
                 var p=foot+d*((i+.5f)/count);
                 float y=Mathf.Max(field.Elevation(p),field.Elevation(p+along.Ground()))+.05f;
+                if (station) y=Mathf.Max(y,Mathf.Lerp(floor+.08f,deck,(i+1f)/count));
                 if (Mathf.Abs(y-last)>.1f)
                     Block(p.World((last+y)*.5f)-along,across,Vector3.up*(Mathf.Abs(y-last)*.5f),
                         along*.2f,Tone(timber,y,floor),0);

@@ -15,8 +15,10 @@ namespace Siltline
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
-        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone,
-        CancelResearch
+        Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
+        CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
+        MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
+        DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -76,6 +78,11 @@ namespace Siltline
         public float BuildYaw => held ?? settledYaw;
         public Vector2 BuildPoint => settledAt;
         Vector2 settledAt;
+        internal Vector2? NearbyPlot { get; private set; }
+        internal bool UsingPlot { get; private set; }
+        Vector2 searchCenter;
+        float searchYaw;
+        int searchIndex,searchTick;
         float settledYaw;
         float? held;
         internal Structure House { get; private set; }
@@ -85,14 +92,14 @@ namespace Siltline
         // The crew that would take the work under the cursor.
         public Group Builder { get; private set; }
         // Gun pits and bunkers (and outposts, built as bunkers) face +z.
-        public int Front => Plan.Model is "MGNest" or "Bunker" ? 1 : -1;
+        public int Front => Plan.Model is "MGNest" or "Bunker" or "Outpost" ? 1 : -1;
         // The path being drawn for a line of work, and the job under the cursor.
         public readonly List<Vector2> Path = new List<Vector2>();
         readonly List<Vector2> drawing = new(40);
         readonly List<Vector2> trenchPreview = new(24);
         internal readonly List<Vector2> AccessRoute = new(12);
         internal int AccessLength { get; private set; }
-        bool FreePlacement => Mode==Tool.Build && !Plan.Line && Keyboard.current?.vKey.isPressed==true;
+        internal bool FreePlacement => Mode==Tool.Build && !Plan.Line && Keyboard.current?.vKey.isPressed==true;
         Vector2? trenchStart;
         internal bool Linking => trenchStart.HasValue;
         internal TrenchEnd From, To;
@@ -111,6 +118,8 @@ namespace Siltline
         internal double SimulationMs, FieldMs, MarksMs;
         internal int StepsThisFrame;
 
+        internal PostRoster Watch { get; private set; } = PostRoster.Default;
+        internal FieldHud Display => hud;
         FieldHud hud;
         FieldMarks marks;
         Transform world;
@@ -304,7 +313,7 @@ namespace Siltline
             marks = new FieldMarks(this, world);
             Selection.Clear();
             Picture.Clear();
-            hud.Fold();
+            hud.PinLayer(MapLayer.Field);
             hud.Tab = 0;
             parents.Clear();
             Menu = destination;
@@ -418,6 +427,7 @@ namespace Siltline
             Aiming=aimTrench=rotatingSite=false;
             AimHeading=default;
             Dragging = draggingMap = false;
+            hud?.CancelTruckDrag();
             trenchStart=null;
             pressedUnit = -1;
         }
@@ -577,6 +587,7 @@ namespace Siltline
 
         void Update()
         {
+            Rig?.EndSurveyShot();
             bool arriving=loading!=null;
             if (arriving)
             {
@@ -657,7 +668,9 @@ namespace Siltline
             SetLive(live);
             if (Live)
             {
-                Rig.Update(Mathf.Min(dt, 1f/30), OverHud && !fieldLabel, draggingMap || Dragging || Aiming);
+                float navigationTime=Mathf.Min(dt,1f/30);
+                var navigation=Rig.Update(navigationTime,OverHud && !fieldLabel,draggingMap || Dragging || Aiming,hud.SupplyOpen);
+                if (hud.SupplyOpen && !draggingMap) hud.SteerSupply(navigation,navigationTime);
                 if (Rig.Steered && draggingMap) ReleasePointer();
                 steering = Rig.Steered || draggingMap;
                 if (Rig.Steered) following = false;
@@ -714,7 +727,8 @@ namespace Siltline
                 PreviewLength=Mathf.CeilToInt(Assignment.PathLength(PreviewRoute));
                 Invalid=Linking && PreviewLength==0 ? null : Game.BuildError(Construction) ?? problem;
             }
-            else Invalid=null;
+            else Invalid=OverHud ? null : Game.BuildError(Construction) ?? Game.GroundAt(Construction,WorldMouse);
+            SuggestPlot();
             Builder = Mode==Tool.Build && !OverHud ?
                 BestBuilder(Plan) ?? Game.Worker(Construction,PreviewRoute?[0] ?? BuildPoint) : null;
 
@@ -747,7 +761,7 @@ namespace Siltline
                     if (i==0) SelectedPerson=-1;
                     Selection.RemoveAt(i);
                 }
-            if (House!=null && (First==null || House.Collapsed || Modal || Minimal || Mode!=Tool.Select))
+            if (House!=null && (House.Collapsed || Modal || Minimal || Mode!=Tool.Select || First==null && !House.CanAdapt))
                 House=null;
             if (First == null || SelectedPerson >= First.People.Length) SelectedPerson = -1;
             Picture.Clear();
@@ -785,6 +799,7 @@ namespace Siltline
             stopped|=Modal;
             AudioListener.pause=stopped;
             ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast);
+            if (hud.SupplyOpen) hud.PrepareSupplyShot(remainder/Skirmish.Step);
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
             Rig.Shake(View.Jolt);
             sounds.Listen(Rig,MatchSpeed,remainder/Skirmish.Step,View.Burning);
@@ -986,6 +1001,10 @@ namespace Siltline
                 return;
             }
             if (Rig.Grabbing) return;
+            if (hud.SupplyOpen && hud.UpdateTruckDrag(hit.action,hit.value,mouse.leftButton.isPressed,
+                mouse.leftButton.wasReleasedThisFrame,mouse.rightButton.wasPressedThisFrame)) return;
+            if (hud.SupplyOpen && hud.OverChart(Pointer) && !draggingMap && Rig.RawWheel!=0)
+                hud.ZoomSupply(Pointer,Mathf.Clamp(Rig.RawWheel,-1,1));
             var k = Keyboard.current;
             bool modifier = Prefs.Modifier.Enabled && k != null && (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
             bool click = mouse.leftButton.wasPressedThisFrame;
@@ -995,7 +1014,7 @@ namespace Siltline
             {
                 if (order) { House=null; return; }
                 if (hit.action==Action.Block && hud.OnHouse(Pointer)) return;
-                if (hit.action is Action.Reinforce or Action.Fortify or Action.HelpWork or Action.DismissHouse)
+                if (hit.action is Action.Reinforce or Action.Fortify or Action.HelpWork or Action.Adapt or Action.DismissHouse)
                     Act(hit.action,hit.value);
                 else House=null;
                 return;
@@ -1059,10 +1078,16 @@ namespace Siltline
                     return;
                 }
                 bool unit = fieldLabel && hit.action == Action.Unit;
+                if (hud.SupplyOpen && hit.action==Action.SupplyUnit && Game.Groups[hit.value].Role==Role.Hauler)
+                {
+                    hud.StartTruckDrag(Game.Groups[hit.value]);
+                    return;
+                }
                 if (hit.action == Action.Map && !Modal)
                 {
                     BeginNavigation();
                     draggingMap = true;
+                    if (hud.SupplyOpen) hud.StartMapDrag(Pointer);
                     frameMap = Rig.Span > 180;
                 }
                 else if (OverHud && !unit) Act(hit.action, hit.value);
@@ -1092,7 +1117,8 @@ namespace Siltline
                 // Keep the gesture captured across base badges and unit labels.
                 if (!hud.OverChart(Pointer)) { ReleasePointer(); Rig.CancelNavigation(); return; }
                 steering = true;
-                Rig.Center(hud.ToMap(Pointer),frameMap);
+                if (!hud.SupplyOpen || hud.DragSupply(Pointer,mouse.leftButton.wasReleasedThisFrame))
+                    Rig.Center(hud.ToMap(Pointer),frameMap);
             }
             if (!mouse.leftButton.wasReleasedThisFrame) return;
             draggingMap = false;
@@ -1105,10 +1131,15 @@ namespace Siltline
                 bool shift = k != null && k.shiftKey.isPressed;
                 if (box) SelectBox(shift);
                 else if (pressedUnit >= 0) Click(Game.Groups[pressedUnit], shift);
+                else if (!shift && HoveredWork?.Type==Works.Outpost)
+                    Act(Action.PlanWatch,Game.WorksInProgress.IndexOf(HoveredWork));
+                else if (!shift && HoveredStructure?.Service is { Type: Works.Clinic, Side: 1, Lost: false } clinic &&
+                    (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
+                    Act(Action.Care,Game.Sites.IndexOf(clinic));
                 else if (!shift && HoveredStructure?.Service is { Type: Works.Outpost, Side: 1, Lost: false } post &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
                     Act(Action.Outpost,Game.Sites.IndexOf(post));
-                else if (!shift && !Minimal && HoveredStructure!=null && SelectedBuilder!=null &&
+                else if (!shift && !Minimal && HoveredStructure!=null && (SelectedBuilder!=null || HoveredStructure.CanAdapt && HoveredStructure.Service==null) &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id)) OpenHouse(HoveredStructure);
                 else if (Hovered != null) Click(Hovered, shift);
                 else if (HoveredStructure != null && SelectGarrison(HoveredStructure,shift)) { }
@@ -1161,10 +1192,14 @@ namespace Siltline
                     return;
                 }
                 bool linked=false;
+                bool ring=Construction==Works.Outpost;
+                if (ring && Game.WatchError(Watch) is string issue) { Result(issue,null); return; }
+                int firstJob=Game.WorksInProgress.Count;
                 if (!Plan.Line) PreviewSite();
                 string error=AccessLength>0 && !Plan.Line
                     ? Game.PlaceConnected(Construction,at,BuildYaw,Selection,shift,AccessRoute,out linked)
                     : Game.Commission(Construction,at,path,BuildYaw,Selection,shift);
+                if (error==null && ring) Game.SetWatch(Game.WorksInProgress[firstJob],Watch);
                 if (error==null && Plan.Line)
                 {
                     var jobs=Game.WorksInProgress;
@@ -1172,9 +1207,10 @@ namespace Siltline
                     at=placed.Start;
                     if (Linking && shift) trenchStart=placed.End;
                 }
-                Result(error,(crews > 0 ? (crews == 1 ? builder : crews+" units")+(shift ? " will build" : " to build") :
+                Result(hud.PlacementReason(error),(crews > 0 ? (crews == 1 ? builder : crews+" units")+(shift ? " will build" : " to build") :
                     "Planned: the next free crew builds")+$" the {Plan.Name.ToLowerInvariant()} at {Skirmish.Grid(at)}"+
-                    (linked ? $"  /  {AccessLength} m access trench queued" : ""));
+                    (linked ? $"  /  {AccessLength} m access trench queued" : "")+
+                    (ring ? "  /  "+Skirmish.WatchSummary(Watch) : ""));
                 if (error == null)
                 {
                     Mark(at);
@@ -1199,10 +1235,53 @@ namespace Siltline
             From=To=default;
             var raw = Mode==Tool.Build && Dragging && !Plan.Line ? DigFrom : WorldMouse;
             float camera = Rig.Bearing+180;
+            UsingPlot=false;
             settledAt=raw;
             settledYaw=camera;
             if (Mode==Tool.Build && !Plan.Line && Conversion==null && !OverHud)
+            {
                 settledAt=Game.Settle(Construction,raw,camera,held,FreePlacement || Dragging && rotatingSite,out settledYaw,out From);
+                if (!FreePlacement && !(Dragging && rotatingSite) && Keyboard.current?.cKey.isPressed==true && NearbyPlot is Vector2 plot &&
+                    (raw-searchCenter).sqrMagnitude<=4 && Mathf.Abs(Mathf.DeltaAngle(searchYaw,BuildYaw))<.1f &&
+                    Game.CheckWork(Construction,plot,plot,First,BuildYaw)==null)
+                {
+                    settledAt=plot;
+                    UsingPlot=true;
+                    From=default;
+                }
+            }
+        }
+
+        // Search a few outward spiral samples per frame while the cursor is
+        // blocked. A green suggestion passes the same test as a mouse release.
+        void SuggestPlot()
+        {
+            if (UsingPlot) return;
+            if (Mode!=Tool.Build || Plan.Line || OverHud || Conversion!=null || FreePlacement || Dragging ||
+                Invalid==null || Game.BuildError(Construction)!=null ||
+                Invalid==Skirmish.OutsideArea && Game.NearestArea(Plan,BuildPoint).gap>24)
+            {
+                NearbyPlot=null;
+                searchIndex=0;
+                return;
+            }
+            if (searchIndex==0 || (searchCenter-WorldMouse).sqrMagnitude>4 ||
+                Mathf.Abs(Mathf.DeltaAngle(searchYaw,BuildYaw))>=.1f || searchIndex>=96 && Game.Ticks-searchTick>=20)
+            {
+                NearbyPlot=null;
+                searchCenter=WorldMouse;
+                searchYaw=BuildYaw;
+                searchIndex=0;
+                searchTick=Game.Ticks;
+            }
+            if (NearbyPlot is Vector2 last && Game.Placement(Game.Company,Construction,last,BuildYaw)!=null) NearbyPlot=null;
+            for (int i=0;i<6 && searchIndex<96 && NearbyPlot==null;i++)
+            {
+                float angle=searchIndex*2.39996f;
+                float distance=1+searchIndex++*.25f;
+                var point=searchCenter+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*distance;
+                if (Game.Placement(Game.Company,Construction,point,BuildYaw)==null) NearbyPlot=point;
+            }
         }
 
         // The dragged path with the cursor's current spot as its end.
@@ -1229,6 +1308,8 @@ namespace Siltline
             House=null;
             DiggingIn=false;
             AccessLength=0;
+            NearbyPlot=null;
+            searchIndex=0;
             Conversion=null;
             ReleasePointer();
             Mode = Tool.Select;
@@ -1257,6 +1338,7 @@ namespace Siltline
             hud.Keys = keys;
             hud.Tab = tab;
             Construction = type;
+            Watch=PostRoster.Default;
             Mode = Tool.Build;
             held = null;
             Notify(type==Works.Trench ? "Click two points or drag   /   Aim at a building or trench to join   /   Shift chains clicks" :
@@ -1313,6 +1395,82 @@ namespace Siltline
                     break;
                 case Action.RosterPage:
                     hud.PageRoster(id);
+                    break;
+                case Action.PlanWatch:
+                    if (id<0 || id>=Game.WorksInProgress.Count || Game.WorksInProgress[id].Type!=Works.Outpost) break;
+                    Cancel();
+                    hud.WatchJob=Game.WorksInProgress[id];
+                    break;
+                case Action.Care:
+                    var medbay=Game.Sites[id];
+                    if (medbay.Lost || medbay.Type!=Works.Clinic) break;
+                    Cancel();
+                    hud.Clinic=medbay;
+                    hud.CarePage=0;
+                    BeginNavigation();
+                    Rig.Frame(medbay.Position);
+                    break;
+                case Action.CareTeam:
+                    if (hud.Clinic is Site bay)
+                    {
+                        bool order=!Game.Medbay(bay).Requested;
+                        Result(Game.SetMedbayRequest(bay,order),order?"Medic cover requested":"Medic cover ended");
+                    }
+                    break;
+                case Action.CarePage:
+                    hud.CarePage=id;
+                    break;
+                case Action.SendToCare:
+                    if (hud.Clinic is Site hospital)
+                        Result(Game.SendToCare(Game.Groups[id],hospital),Game.Groups[id].Call+" ordered to "+hospital.Name);
+                    break;
+                case Action.LocateTeam:
+                    var team=Game.Groups[id];
+                    if (team.ReportedAt<0 || team.LostAt>=0 || team.Safe) break;
+                    BeginNavigation();
+                    Rig.Frame(team.Position);
+                    Mark(team.Position);
+                    break;
+                case Action.SupplyGroup:
+                    Act(Action.MapLayer,(int)MapLayer.Supply);
+                    hud.SuggestDelivery(null,Game.Groups[id]);
+                    break;
+                case Action.SupplyPost:
+                    Act(Action.MapLayer,(int)MapLayer.Supply);
+                    hud.SuggestDelivery(Game.Sites[id],null);
+                    break;
+                case Action.PinLayer:
+                    hud.PinLayer((MapLayer)id);
+                    break;
+                case Action.FindGround:
+                    if (Mode!=Tool.Build) break;
+                    var near=Game.NearestArea(Plan,Rig.Focus);
+                    var ground=Game.FindSite(Game.Company,Construction,near.center,BuildYaw)
+                        ?? Game.FindSite(Game.Company,Construction,Game.Company.Depot.Position,BuildYaw);
+                    if (ground.HasValue)
+                    {
+                        Rig.Inspect(ground.Value,false);
+                        Mark(ground.Value);
+                        Notify("Open ground marked  /  Click to place");
+                    }
+                    else Result("No clear ground nearby. Move a unit or try another base.",null);
+                    break;
+                case Action.MapLayer:
+                    if (!hud.ExpandedMap) Act(Action.Chart);
+                    hud.ShowLayer((MapLayer)id);
+                    break;
+                case Action.EditSupply:
+                case Action.SupplyOrder:
+                case Action.SupplyZoom:
+                case Action.SupplyView:
+                case Action.SupplyUnit:
+                case Action.SupplySite:
+                case Action.SupplyStep:
+                case Action.SupplyPage:
+                case Action.CancelSupply:
+                case Action.QuickSupply:
+                case Action.PauseSupply:
+                    hud.RouteAction(action,id);
                     break;
                 case Action.Chart:
                     bool showChart=!hud.ExpandedMap;
@@ -1423,6 +1581,12 @@ namespace Siltline
                 case Action.DismissHouse:
                     House=null;
                     break;
+                case Action.Adapt:
+                    if (House==null) break;
+                    string issue=Game.Adapt(House,(Works)id,Selection,false);
+                    Result(issue,$"{House.Name} / {Blueprint.Of((Works)id).Service} planned");
+                    if (issue==null) House=null;
+                    break;
                 case Action.Reinforce:
                 case Action.Fortify:
                 case Action.HelpWork:
@@ -1440,7 +1604,7 @@ namespace Siltline
                     break;
                 case Action.Structure:
                     var held = Game.Structures[id];
-                    if (!Minimal && SelectedBuilder!=null && Keyboard.current?.shiftKey.isPressed!=true)
+                    if (!Minimal && (SelectedBuilder!=null || held.CanAdapt && held.Service==null) && Keyboard.current?.shiftKey.isPressed!=true)
                     {
                         OpenHouse(held);
                         break;
@@ -1532,6 +1696,30 @@ namespace Siltline
                     break;
                 case Action.Fleet:
                     Result(Game.Enqueue(Role.Hauler,true),$"Convoy truck ordered / {Game.Company.ConvoySeconds}s at {Game.Sites[0].Name}");
+                    break;
+                case Action.WatchPreset:
+                case Action.PostTeam:
+                    var request=(Role)id;
+                    var ring=hud.Outpost;
+                    if (ring==null)
+                    {
+                        if (hud.WatchJob==null && (Mode!=Tool.Build || Construction!=Works.Outpost)) break;
+                        var current=hud.WatchJob?.Watch ?? Watch;
+                        var chosen=action==Action.WatchPreset ? (id==0 ? PostRoster.Empty : PostRoster.Default) :
+                            current.With(request,!current.Has(request));
+                        string watchError=hud.WatchJob==null ? Game.WatchError(chosen) : Game.SetWatch(hud.WatchJob,chosen);
+                        if (watchError==null && hud.WatchJob==null) Watch=chosen;
+                        Result(watchError,Skirmish.WatchSummary(chosen));
+                        break;
+                    }
+                    if (!Game.Company.CanRecruit(request))
+                    {
+                        Act(Action.Research);
+                        hud.SelectResearch(ResearchNode.RequiredFor(request),true);
+                        break;
+                    }
+                    bool enable=!Game.PostRequested(ring,request);
+                    Result(Game.SetPostRequest(ring,request,enable),$"{ring.Name} / {Profile.Roster[id].Name} automatic staffing {(enable?"on":"off")}");
                     break;
                 case Action.Buy:
                     var model=Profile.Orders[id];

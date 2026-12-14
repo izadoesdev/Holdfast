@@ -152,16 +152,85 @@ its last matching order. Losing the dispatch FOB or destination outpost refunds
 unfinished orders. If an exit is blocked or housing runs out, the FOB tries
 again for 30 seconds before refunding the order.
 
-Press **T** and drag to dig trenches. They cost work time only. Any infantry
-can dig, and excavators work fastest. A nearby FOB or outpost placement
-previews a connecting trench where terrain permits. Hold **V** to place
-the building alone. Other line defences cost supplies per metre, rounded up.
-Use **Adapt** on a suitable existing building to convert it for one person
-and half the usual supplies, rounded up.
+**Base** offers a forward base, an outpost, a research lab and a medbay.
+Open Country skips the lab. **Defence** has four lines you can draw on the
+ground. Trenches take only work time. Sandbags, wire and tank traps cost
+supplies per metre. Click a house to fit a medbay, depot, radio station or
+bunkhouse for one person and half the usual supplies, rounded up.
 
-Click a friendly **outpost** to see its supply FOB, change road priority or
-request a team. The team reserves places, leaves its supply FOB and walks
-to the post. Right-click with a selected squad to send people already nearby.
+Green marks a valid order. Red shows what is blocking it. For a building,
+look for a second, green outline nearby. Hold **C** to preview that site and
+click while holding **C** to use it. Release **C** to return to the cursor.
+**Find open ground** moves the camera without spending supplies.
+
+The small map shows construction limits while you build. A lab or medbay
+needs a base area. The main FOB reaches 60 m, another FOB 50 m, a depot or
+outpost 28 m. Other work also fits within 30 m of a friendly unit. Nearby
+FOBs and outposts connect to trenches where the ground allows. Hold **V**
+to place the building alone. Press **T** and click two points or drag to
+extend a trench.
+
+An **outpost** has twelve seats in a trench ring. The plan starts with scouts.
+Choose other teams, or use **Clear** to leave it empty. Click the construction
+site to edit the roster. Construction and staffing are priced separately.
+Five seconds after completion the supply FOB starts queuing requested teams
+as people, supplies and unit slots become available.
+
+Click the finished ring to see dispatch and arrival estimates, locate teams,
+change road priority or add a supply truck. A locked role opens its research
+branch. The FOB replaces lost teams at normal cost. Turning a role off refunds
+its pending purchase and recalls its automatic team. You can still send an
+existing team by right-click.
+
+A **medbay** treats wounded people inside its ring once they are out of fire.
+Treatment pauses during a takeover. Open the medbay to see patient progress
+and recoveries. **Send here** orders a whole group back for treatment.
+Incapacitated people need someone to carry them.
+
+**Request medic team** trains a squad at the FOB and sends it to the medbay.
+The order waits through shortages and replaces lost teams at normal cost.
+Cancel training for a refund. Giving the squad a direct order ends automatic
+cover. A medbay works without a dedicated squad.
+
+## Map views
+
+Select **Control** or **Supply** below the small map, or open **M** and use
+the tabs. Use **Show control on the field** or **Show supply on the field**
+to keep the overlay while giving orders. Click the highlighted tab below
+the small map to remove it.
+
+**Control** estimates friendly, enemy, contested and unclaimed ground from
+known sites and the last 30 seconds of reports. Hover to inspect the area
+within 60 m. In Town Control, flags take precedence inside each capture circle.
+Click a town in the list to focus the camera there.
+
+**Supply** looks down on the live field. **Stock** puts unserved shortages
+first. Select a group or site on the map or in the list to see an available
+truck, its proposed pickup and how much the first trip could deliver. Click
+**Dispatch** to start a repeating shuttle. A group's reserve and **Add supply
+truck** at an outpost open the same preview.
+
+To choose a specific truck, drag its marker, label or **Trucks** row onto a
+site or group. Release to preview the trip. Change the load point under
+**Pickups**. If no truck is free, you can order one here. Dragging a truck
+already on a run or using **Reroute** leaves its current assignment in place
+until you click **Replace route**. **Cancel** discards the preview.
+**Pause** keeps cargo and assignment. **Detach** or a direct order ends it.
+
+Amber dashes mark the shuttle. Blue shows its next leg. Green lines show
+automatic roads. A forward base or depot adds an automatic truck that can
+serve other sites too. Pausing a road also suspends field truck drops at
+that site. Stock counts show the latest report. An incoming load appears
+separately until it unloads and the next report arrives. Construction
+supplies and recruits arrive separately at the main FOB.
+
+* **Track** follows the selected truck. Click the destination header or the
+  arrow at the edge to see the whole trip.
+* Scroll or use **+ / −** to zoom. Drag the ground or use **WASD** to pan.
+  Click the district inset for the whole map or **Fit network** for your
+  sites and groups. Closing Supply returns to your field camera.
+* **Coverage** shows where stocked sites and loaded, parked trucks supply
+  nearby units. **All labels** adds names and reserves for healthy groups.
 
 ## Research
 
@@ -234,7 +303,8 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | X | Halt and clear queued work; planned jobs remain |
 | Z / R | Cycle Base and Defence / Infantry, Ground and Support. Press the displayed row number (1–9, then 0). |
 | U | Open research and choose a branch. A locked recruit highlights its next study. Esc or U closes the tree. |
-| T / B / H | Draw a trench / place a forward base / place a clinic |
+| T / B / H | Draw a trench / place a forward base / place a medbay |
+| Hold C while placing a blocked building | Snap to the suggested green site. Click to place it. |
 | Hold Q/E, R or drag while placing a building | Rotate smoothly, turn 90° or face the drag direction. Hold V for exact placement without trench fitting or added access. The outline shows the rotated footprint and any free access trench. |
 | Shift while placing / Shift-right-click a site | Queue and keep placing / queue help |
 | Delete or Backspace | Cancel work under the cursor and refund the unused portion |

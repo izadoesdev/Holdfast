@@ -396,4 +396,201 @@ namespace Siltline
             return 0;
         }
     }
+
+    // A player line uses a field unit and its own inventory. The automatic
+    // freight fleet above keeps its independent drivers and dispatch policy.
+    public sealed class SupplyLine
+    {
+        public readonly Group Truck, Target;
+        public readonly Site Source, Destination;
+        public string Status { get; internal set; } = "Assigned";
+        public int Delivered { get; internal set; }
+        public bool Paused { get; internal set; }
+        internal bool Loading;
+        internal int RetryAt;
+
+        internal SupplyLine(Group truck,Site source,Site destination,Group target)
+        {
+            Truck=truck;
+            Source=source;
+            Destination=destination;
+            Target=target;
+        }
+    }
+
+    internal sealed partial class Section
+    {
+        internal SupplyLine Supply;
+    }
+
+    public sealed partial class Skirmish
+    {
+        const int FreightRate=36, TruckRate=15;
+
+        public SupplyLine SupplyFor(Group truck) =>
+            truck!=null && truck.Id>=0 && truck.Id<Groups.Count && Groups[truck.Id]==truck ? blue[truck.Id].Supply : null;
+
+        public bool CanHaul(Group truck) => CanOrder(truck) && truck.Role==Role.Hauler &&
+            truck.Stats.Cargo>0 && blue[truck.Id].Leader.Mobile;
+
+        public bool CanSupplyGroup(Group target) => CanOrder(target) && target.Role!=Role.Hauler &&
+            blue[target.Id].Capacity>0 && !blue[target.Id].Wiped && !blue[target.Id].Safe;
+
+        public bool CanSupplyFrom(Site site) => CanSupplyTo(site) && site.Type!=Works.Outpost;
+
+        public bool CanSupplyTo(Site site) => site!=null && site.Node && site.Side==Company.Side &&
+            !site.Lost && site.Host?.Collapsed!=true && Company.Sites.Contains(site);
+
+        // A partly loaded truck already in reach tops up before starting the trip.
+        internal bool PickupFirst(int cargo,int capacity,Vector2 at,Site source) =>
+            cargo<=0 || cargo<capacity && DistanceSquared(at,source.Position)<=Company.ResupplyReach*Company.ResupplyReach;
+
+        public string AssignSupply(Group truck,Site source,Site destination=null,Group target=null)
+        {
+            if (!CanHaul(truck)) return "Select an available supply truck";
+            if (!CanSupplyFrom(source)) return "Choose a friendly FOB or depot for pickup";
+            if ((destination==null)==(target==null)) return "Choose one site or group to supply";
+            if (destination!=null && (!CanSupplyTo(destination) || destination==source))
+                return "Choose a different friendly FOB, depot or outpost";
+            if (target!=null && !CanSupplyGroup(target))
+                return "Choose a friendly group that carries stores";
+
+            var s=blue[truck.Id];
+            s.Standby=false;
+            s.Queue.Clear();
+            s.Supply=new SupplyLine(truck,source,destination,target)
+            {
+                Loading=PickupFirst(s.Reserve,s.Capacity,s.Position,source)
+            };
+            if (s.Leader.Walking || s.InboundOrder || s.LastOrder!=truck.Issued)
+                Transmit(s,Intent.Wait,s.Position,"Hold",supplyOrder:true);
+            return null;
+        }
+
+        static void DetachSupply(Section s) => s.Supply=null;
+
+        public void PauseSupply(Group truck,bool pause)
+        {
+            var line=SupplyFor(truck);
+            if (line==null || line.Paused==pause) return;
+            line.Paused=pause;
+            line.Status=pause?"Paused":"Resuming";
+            line.RetryAt=Ticks;
+            var team=blue[truck.Id];
+            if (pause && (team.Leader.Walking || team.InboundOrder || team.LastOrder!=truck.Issued))
+                Transmit(team,Intent.Wait,team.Position,"Hold",supplyOrder:true);
+        }
+
+        // Route previews must use the same reserve floor as a real pickup,
+        // but only the stock that has reached headquarters.
+        internal int ReportedSurplus(Site source) =>
+            CanSupplyFrom(source)?Mathf.Max(0,ReportedStores(source)-Floor(Company,source)):0;
+
+        public void CancelSupply(Group truck)
+        {
+            if (SupplyFor(truck)==null) return;
+            var team=blue[truck.Id];
+            DetachSupply(team);
+            // A parked truck can take another route immediately, even while
+            // paused. A moving truck still needs a real stop over the radio.
+            if (team.Leader.Walking || team.InboundOrder || team.LastOrder!=truck.Issued) Stop(truck);
+        }
+
+        void ReportStock(Force f,Site site,int minimum=2)
+        {
+            int delay=StockDelay(f,site,minimum);
+            stockReports.Add((Ticks+delay,site,site.Ammo,Ticks));
+        }
+
+        void AdvanceSupply(Section s,SupplyLine line,int rate)
+        {
+            if (s.Wiped || s.Safe || !s.Leader.Mobile) { DetachSupply(s); return; }
+            var source=line.Source;
+            var site=line.Destination;
+            var recipient=line.Target==null ? null : blue[line.Target.Id];
+            if (!CanSupplyFrom(source) || (site!=null ? !CanSupplyTo(site) : recipient.Wiped || recipient.Safe))
+            {
+                CancelSupply(line.Truck);
+                Headquarters.LogAt(Ticks,$"{s.Call} / Supply line lost",true);
+                return;
+            }
+            // Let the current radio order arrive before issuing the next leg.
+            if (line.Paused || s.LastOrder!=line.Truck.Issued) return;
+            if (site?.Priority==Urgency.Paused || site!=null && site.Ammo>=site.Goal)
+            {
+                string status=site.Priority==Urgency.Paused ? "Road paused" : "Site stocked";
+                if (line.Status!=status && s.Leader.Walking) Transmit(s,Intent.Wait,s.Position,"Hold",supplyOrder:true);
+                line.Status=status;
+                return;
+            }
+
+            if (line.Loading)
+            {
+                if (!SupplyStop(s,line,source.Position,Company.ResupplyReach,"To pickup")) return;
+                int want=site==null ? s.Capacity : Mathf.Min(s.Capacity,site.Goal-site.Ammo);
+                int minimum=Floor(Company,source);
+                int available=source.Ammo-minimum;
+                if (available>0 && s.Reserve<want)
+                {
+                    Transfer(ref source.Ammo,ref s.Reserve,want,Mathf.Min(available,rate*FreightRate));
+                    s.BeginTransfer(Ticks);
+                    ReportStock(Company,source);
+                }
+                line.Status=s.Reserve>0 ? "Loading" : source.Ammo==0 ? "Awaiting stock" : "Local reserve only";
+                line.Loading=s.Reserve==0 || s.Reserve<want && source.Ammo>minimum;
+                return;
+            }
+
+            // Follow the latest report, but only hand over stock when the
+            // recipient is physically alongside the parked truck.
+            int before=s.Reserve;
+            if (site!=null)
+            {
+                if (!SupplyStop(s,line,site.Position,Company.ResupplyReach,"To site")) return;
+                Transfer(ref s.Reserve,ref site.Ammo,site.Goal,rate*FreightRate);
+                ReportStock(Company,site);
+            }
+            else
+            {
+                int reach=Company.TruckReach;
+                if (!SupplyStop(s,line,line.Target.Position,reach,"Following")) return;
+                if (DistanceSquared(s.Position,recipient.Position)>reach*reach || !recipient.Leader.Mobile)
+                { line.Status="Awaiting group"; return; }
+                if (recipient.Reserve>=recipient.Capacity) { line.Status="On station"; return; }
+                Transfer(ref s.Reserve,ref recipient.Reserve,recipient.Capacity,rate*TruckRate);
+            }
+            line.Delivered+=before-s.Reserve;
+            s.BeginTransfer(Ticks);
+            line.Status="Unloading";
+            line.Loading=s.Reserve==0;
+        }
+
+        bool SupplyStop(Section s,SupplyLine line,Vector2 at,int reach,string leg)
+        {
+            if (!s.Leader.Walking && DistanceSquared(s.Position,at)<=reach*reach) return true;
+            if (s.Leader.Walking && DistanceSquared(s.Destination,at)<=reach*reach) return false;
+            if (Ticks<line.RetryAt) return false;
+            line.RetryAt=Ticks+40;
+            // Look for a bay on the near side of the site, then around it.
+            // Leave room for through traffic and the automatic freight pad.
+            float start=Mathf.Atan2(s.Position.y-at.y,s.Position.x-at.x);
+            for (int i=0;i<16;++i)
+            {
+                float angle=start+((i+1)/2)*(i%2==0 ? 1 : -1)*Mathf.PI/8;
+                var near=at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(reach-4);
+                if (!Map.Routes.NearestReachable(s.Position,near,Travel.Wheel,out var bay,3) ||
+                    DistanceSquared(bay,at)>reach*reach || Company.Inbound.Reserved(bay,4) || Alongside(s,bay)!=bay) continue;
+                bool reserved=false;
+                foreach (var site in Company.Sites)
+                    if (site.Run is SupplyRun run && (DistanceSquared(bay,run.Base)<64 || DistanceSquared(bay,run.Home)<64))
+                    { reserved=true; break; }
+                if (reserved) continue;
+                line.Status=leg;
+                Transmit(s,Intent.Move,bay,"Supply",supplyOrder:true);
+                return false;
+            }
+            line.Status="Road blocked";
+            return false;
+        }
+    }
 }

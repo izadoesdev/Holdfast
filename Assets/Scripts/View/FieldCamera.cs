@@ -83,7 +83,7 @@ namespace Siltline
         // labels and the HUD's layout all keep the steady view.
         float shake, shakeClock;
         Vector3 tremor;
-        bool shaken;
+        bool shaken, surveying;
         static FieldCamera current;
         static bool hooked;
 
@@ -247,6 +247,27 @@ namespace Siltline
         float CameraDistance => 53+Span*.62f;
         internal void RefreshHaze() => Landscape.Haze(Lens,Lens.transform.rotation,CameraDistance,Span);
 
+        // Borrow the field lens for the logistics map. Normal visibility,
+        // buildings and animated freight are rendered in the same pass.
+        internal void SurveyShot(Vector2 center,float span)
+        {
+            surveying=true;
+            var rotation=Quaternion.Euler(90,0,0);
+            float distance=53+span*.62f;
+            Lens.orthographicSize=span*.5f;
+            Lens.farClipPlane=Mathf.Max(470,distance+span*.5f+32);
+            Lens.transform.SetPositionAndRotation(center.World(distance),rotation);
+            Landscape.Haze(Lens,rotation,distance,span);
+        }
+
+        internal void EndSurveyShot()
+        {
+            if (!surveying) return;
+            surveying=false;
+            applied=default;
+            Apply();
+        }
+
         // The title shot borrows only the lens, never the player's steering state.
         public void TitleShot(float time)
         {
@@ -286,7 +307,7 @@ namespace Siltline
         static void Jolted(ScriptableRenderContext context,Camera camera)
         {
             var rig = current;
-            if (rig == null || camera != rig.Lens || rig.shaken || rig.tremor == Vector3.zero) return;
+            if (rig == null || camera != rig.Lens || rig.surveying || rig.shaken || rig.tremor == Vector3.zero) return;
             camera.transform.position += rig.tremor;
             rig.shaken = true;
         }
@@ -417,7 +438,7 @@ namespace Siltline
         // overPanel: the cursor is on the HUD, where the wheel never zooms.
         // pointerBusy: the left button is drawing a box, a line or a minimap
         // drag, so no camera drag may start; the wheel still zooms.
-        public void Update(float dt, bool overPanel, bool pointerBusy)
+        public CameraInput Update(float dt, bool overPanel, bool pointerBusy, bool survey=false)
         {
             var key = Keyboard.current;
             var mouse = Mouse.current;
@@ -485,8 +506,18 @@ namespace Siltline
                 // A stuck mouse button cannot block keyboard takeover.
                 if (input.Pan!=Vector2.zero || input.Spin!=0) input.Grab=false;
             }
-            Steer(dt,input);
-            AppliedWheel = input.Wheel;
+            if (survey)
+            {
+                // The overhead map owns navigation until it closes.
+                StopMotion();
+                Steered=false;
+            }
+            else
+            {
+                Steer(dt,input);
+                AppliedWheel=input.Wheel;
+            }
+            return input;
         }
 
         // macOS keeps sending scroll for up to a second or two after the fingers

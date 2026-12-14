@@ -209,7 +209,7 @@ namespace Siltline
             new Blueprint(Works.ForwardBase, "Forward base", "Command",
                 "Dispatch units here. Adds a supply road and better comms.",
                 false, 125, 4, 120, 12, 10, slots: 3, scale: .8f),
-            new Blueprint(Works.Clinic, "Clinic", "Clinic", "Treats nearby casualties. Convert a house into a medbay.",
+            new Blueprint(Works.Clinic, "Medbay", "Clinic", "Treats nearby wounded out of fire. Request medics from the FOB to bring casualties here.",
                 false, 65, 2, 72, 9, 7, scale: .78f),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
                 true, Structure.Price, 0, 48, 0, 0),
@@ -231,8 +231,8 @@ namespace Siltline
                 false,60,1,64,6,5,scale:.7f),
             new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Houses additional units.",
                 false,70,2,76,9,6,slots:2,scale:.78f),
-            new Blueprint(Works.Outpost,"Outpost","Bunker","Click its label to call infantry from the supply FOB. Right-click to post an existing squad.",
-                true,60,0,90,5,4,scale:.8f),
+            new Blueprint(Works.Outpost,"Outpost","Outpost","Trench ring linked to a supply FOB. Choose teams now. The FOB trains and replaces them.",
+                true,60,0,90,11,11),
         };
     }
 
@@ -351,6 +351,25 @@ namespace Siltline
         public readonly Role Role;
         public readonly Profile Stats;
         public PersonReport[] People { get; internal set; }
+
+        // Every member reports the shared reserve. A casualty can leave the
+        // first slot with an older report than the rest of the group.
+        internal int ReportedReserve
+        {
+            get
+            {
+                if (People==null) return -1;
+                int latest=-1,stock=-1;
+                for (int i=0;i<People.Length;i++)
+                {
+                    ref readonly var report=ref People[i];
+                    if (report.At<=latest) continue;
+                    latest=report.At;
+                    stock=report.Reserve;
+                }
+                return stock;
+            }
+        }
         internal ServiceRecord[] Service;
         public Vector2 Position { get; internal set; }
         public Vector2 Destination { get; internal set; }
@@ -508,6 +527,7 @@ namespace Siltline
     public sealed class Assignment
     {
         public Works Type;
+        public PostRoster Watch { get; internal set; } = PostRoster.Default;
         public int Side = 1;
         public Vector2 Start, End;
         public readonly List<Vector2> Path = new List<Vector2>();

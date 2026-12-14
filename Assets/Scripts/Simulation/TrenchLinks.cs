@@ -31,9 +31,38 @@ namespace Siltline
         }
 
         public Vector2 Normal(int face) => face switch { 0=>back, 1=>right, 2=>-back, _=>-right };
-        public Vector2 Sill(int face) => Center+Normal(face)*((face&1)==0 ? Plan.Depth*.5f : Plan.Width*.5f);
+        float Edge(int face) => (face&1)==0 ? Plan.Depth*.5f : Plan.Width*.5f;
+        public Vector2 Sill(int face) => Center+Normal(face)*(Plan.Type==Works.Outpost ? Skirmish.PostRadius : Edge(face));
         // The starting yards have a circular keep-clear area outside the model.
-        public Vector2 Port(int face) => main ? Center+Normal(face)*7.65f : Sill(face)+Normal(face)*Apron;
+        public Vector2 Port(int face) => Center+Normal(face)*(main ? 7.65f : Edge(face)+Apron);
+
+        public static bool ClearApproach(Battlefield map,Vector2 port,Vector2 sill)
+        {
+            if (!map.Routes.OpenSegment(port,sill,Travel.Foot)) return false;
+            for (int i=0;i<=6;i++)
+            {
+                var p=Vector2.Lerp(port,sill,i/6f);
+                if (map.Shore(p)<1.2f || map.Bridge(p,4)) return false;
+            }
+            return true;
+        }
+
+        // The line and the post can finish in either order. Only extend a
+        // real cut at a landing, never a proposed or cancelled connection.
+        public void JoinPost(Battlefield map,Vector2 a,Vector2 b)
+        {
+            if (Plan.Type!=Works.Outpost || !Active || Battlefield.DistanceToLine(Center,a,b)>Edge(0)+Apron+.51f) return;
+            for (int face=0;face<4;face++)
+            {
+                var port=Port(face);
+                if (Battlefield.DistanceToLine(port,a,b)>.5f) continue;
+                var sill=Sill(face);
+                if (map.CutWeight((port+sill)*.5f)>=Battlefield.TrenchFloor || !ClearApproach(map,port,sill)) continue;
+                int count=Mathf.CeilToInt((port-sill).magnitude);
+                for (int i=0;i<count;i++)
+                    map.Dig(Vector2.Lerp(port,sill,i/(float)count),Vector2.Lerp(port,sill,(i+1f)/count));
+            }
+        }
         public bool Contains(Vector2 p,float margin)
         {
             var d=p-Center;
@@ -59,6 +88,29 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
+        internal const int PostRingSides=24;
+        internal const float PostRadius=3.75f;
+        internal static Vector2 PostRingPoint(Vector2 center,float yaw,int i)
+        {
+            float angle=(yaw+i%PostRingSides*(360f/PostRingSides))*Mathf.Deg2Rad;
+            return center+new Vector2(Mathf.Sin(angle),Mathf.Cos(angle))*PostRadius;
+        }
+
+        void DigPost(TrenchHub hub,float yaw)
+        {
+            int existing=Map.Cuts.Count;
+            // Close the loop between entrances so a spur never extends its end.
+            var last=PostRingPoint(hub.Center,yaw,1);
+            for (int i=2;i<=PostRingSides+1;i++)
+            {
+                var next=PostRingPoint(hub.Center,yaw,i);
+                Map.Dig(last,next);
+                last=next;
+            }
+            for (int i=0;i<existing;i++)
+                hub.JoinPost(Map,Map.Cuts[i].a,Map.Cuts[i].b);
+        }
+
         public Vector2 Settle(Works type,Vector2 at,float fallback,out float yaw) =>
             Settle(type,at,fallback,null,false,out yaw,out _);
 
@@ -93,10 +145,13 @@ namespace Siltline
                         var center=cut.Point+direction*reach;
                         float distance=(center-at).sqrMagnitude;
                         if (distance>=best || Placement(Company,type,center,rotation)!=null) return;
+                        float stepIn=type==Works.Outpost ? reach-PostRadius : TrenchHub.Apron;
+                        var sill=cut.Point+direction*stepIn;
+                        if (type==Works.Outpost && !ApproachOpen(cut.Point,sill)) return;
                         best=distance;
                         spot=center;
                         angle=rotation;
-                        found=new TrenchEnd(cut.Point,cut.Name,cut.Planned,cut.Point+direction*TrenchHub.Apron);
+                        found=new TrenchEnd(cut.Point,cut.Name,cut.Planned,sill);
                     }
                     if (turn.HasValue)
                     {
@@ -293,6 +348,13 @@ namespace Siltline
             Map.Shore(q)>=1.2f && !Map.Bridge(q,4) &&
             !Company.Inbound.Reserved(q,0) && !Rival.Inbound.Reserved(q,0);
 
+        bool ApproachOpen(Vector2 port,Vector2 sill) =>
+            TrenchHub.ClearApproach(Map,port,sill) &&
+            !Company.Inbound.Reserved((port+sill)*.5f,0) && !Rival.Inbound.Reserved((port+sill)*.5f,0);
+
+        internal bool PortOpen(TrenchHub hub,int face) => PortOpen(hub.Port(face)) &&
+            (hub.Plan.Type!=Works.Outpost || ApproachOpen(hub.Port(face),hub.Sill(face)));
+
         TrenchEnd Join(Force owner,List<Vector2> drawn,bool reverse,TrenchHub? draft=null)
         {
             int index=reverse ? drawn.Count-1 : 0, step=reverse ? -1 : 1;
@@ -315,7 +377,7 @@ namespace Siltline
                     var q=hub.Port(face);
                     float score=(q-p).sqrMagnitude;
                     if (inside) score=-10-Vector2.Dot(toward,hub.Normal(face))+.002f*score;
-                    if (score>=best || !PortOpen(q)) continue;
+                    if (score>=best || !PortOpen(hub,face)) continue;
                     best=score;
                     result=new TrenchEnd(q,hub.Name,planned,hub.Sill(face));
                 }
@@ -330,7 +392,7 @@ namespace Siltline
         }
 
         // Prefer the nearest cut or base. Access still takes a crew and time.
-        const int AccessLimit=24;
+        internal const int AccessLimit=60;
         readonly List<Vector2> accessEnds=new(2);
         readonly List<Vector2> staffAccess=new(12);
         internal int PreviewAccess(Works type,Vector2 at,float yaw,List<Vector2> route,
