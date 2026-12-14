@@ -443,7 +443,13 @@ namespace Siltline
             Frame(Panel.Field);
             Check(hud.ExpandedMap && hud.ContestedAt(town.Center),"control map missed contested town");
             PlayerCheck.Save(lens,lens.targetTexture,"TownControl");
-            field.Act(Action.Chart);
+            Input(click:Action.PinLayer,id:(int)MapLayer.Control);
+            yield return null;
+            Input();
+            yield return null;
+            Check(!hud.ExpandedMap && hud.FieldLayer==MapLayer.Control && hud.ContestedAt(town.Center),"field overlay missed contest");
+            PlayerCheck.Save(lens,lens.targetTexture,"ControlField");
+            field.Act(Action.PinLayer);
             phase="town victory";
             game.FinishTownCheck();
             yield return null;

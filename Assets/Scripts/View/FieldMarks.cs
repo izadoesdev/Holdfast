@@ -116,6 +116,13 @@ namespace Siltline
             if (play.Invalid==Skirmish.OutsideArea && near.radius>0)
                 Dashes(play.BuildPoint,Vector2.MoveTowards(near.center,play.BuildPoint,near.radius),stroke*2,tint);
             if (plan.Line) return;
+            if (!play.UsingPlot && play.NearbyPlot is Vector2 plot)
+            {
+                Dashes(play.BuildPoint,plot,stroke*2,green);
+                if (plan.Type==Works.Outpost) Ring(plot,Skirmish.PostRadius,stroke*2.4f,green,6);
+                else Site(plot,green,plan.Width,plan.Depth,play.BuildYaw);
+                Ring(plot,.6f,stroke*2,green);
+            }
             if (plan.Type==Works.Clinic) Ring(play.BuildPoint,play.Game.Company.MedbayReach,stroke*2,blue,6);
             var wash=play.Invalid==null ? green : red;
             if (plan.Type==Works.Outpost)
@@ -208,6 +215,63 @@ namespace Siltline
             Ring(from,Mathf.Max(1.1f,stroke*6),stroke,tone,5);
         }
 
+        // Same cells as the chart. At strategic zoom sample more sparsely,
+        // keeping the amount of terrain work bounded by the viewport.
+        static readonly Color[] influence =
+        {
+            Color.clear, new(.02f,.43f,.92f,.29f), new(.97f,.07f,.03f,.31f), new(1,.46f,.01f,.39f)
+        };
+        void ControlGround()
+        {
+            var hud=play.Display;
+            hud.RefreshFieldControl();
+            Vector2 focus=play.Rig.Focus;
+            float span=play.Rig.Span;
+            int size=FieldHud.ZoneStep*Mathf.Max(1,Mathf.CeilToInt(span/90));
+            float reach=span*1.15f;
+            int x0=Mathf.Max(0,Mathf.FloorToInt((focus.x-reach)/size)*size);
+            int y0=Mathf.Max(0,Mathf.FloorToInt((focus.y-reach)/size)*size);
+            int x1=Mathf.Min(Battlefield.Width,Mathf.CeilToInt(focus.x+reach));
+            int y1=Mathf.Min(Battlefield.Height,Mathf.CeilToInt(focus.y+reach));
+            // Shared vertices blend the chart colours at territory boundaries.
+            int stride=(x1-x0+size-1)/size+1;
+            for (int y=y0;y<=y1+size-1;y+=size)
+            for (int x=x0;x<=x1+size-1;x+=size)
+            {
+                var p=new Vector2(Mathf.Min(x,Battlefield.Width),Mathf.Min(y,Battlefield.Height));
+                int n=points.Count;
+                colors.Add(influence[hud.ZoneAt(p)]);
+                points.Add(p.World(field.Elevation(p)+.15f+size*.021f));
+                if (x==x0 || y==y0) continue;
+                int prev=n-stride;
+                if (colors[n].a+colors[n-1].a+colors[prev].a+colors[prev-1].a==0) continue;
+                indices.Add(prev-1); indices.Add(n-1); indices.Add(n);
+                indices.Add(prev-1); indices.Add(n); indices.Add(prev);
+            }
+        }
+
+        void SupplyGround()
+        {
+            var game=play.Game;
+            foreach (var site in game.Sites)
+            {
+                if (!game.CanSupplyTo(site)) continue;
+                int stores=game.ReportedStores(site);
+                var color=site.Priority==Urgency.Paused || stores<0?Color.gray:
+                    site.Run?.State==Freight.Blocked || stores*4<=site.Goal?red:green;
+                Ring(site.Position,site.Plan.Radius+1,stroke*2,color);
+                if (site.Parent is { Lost:false }) Dashes(site.Parent.Position,site.Position,stroke*1.8f,color);
+                if (site.Run is { Idle:false } run) Path(run.Road,stroke*2,color,false);
+            }
+            foreach (var g in game.Groups)
+            {
+                if (g.Role!=Role.Hauler || game.SupplyFor(g) is not SupplyLine line) continue;
+                var tint=line.Paused?Color.gray:yellow;
+                Dashes(line.Source.Position,line.Target?.Position??line.Destination.Position,stroke*3,tint);
+                if (g.ActiveOrder) Path(g.Course,stroke*2,tint,false);
+            }
+        }
+
         public void Render()
         {
             if (points.Count!=0) mesh.Clear();
@@ -216,6 +280,8 @@ namespace Siltline
             colors.Clear();
             if (play.Minimal) return;
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
+            if (play.Display.FieldLayer==MapLayer.Control) ControlGround();
+            if (play.Display.FieldLayer==MapLayer.Supply) SupplyGround();
             // Ground routes fade out as the HUD's screen routes fade in.
             fade = 1-play.Rig.Wideness;
             foreach (var g in play.Game.Groups)
@@ -242,13 +308,24 @@ namespace Siltline
             foreach (var job in play.Game.WorksInProgress)
             {
                 if (job.Building!=null) Outline(job.Building,yellow);
+                else if (job.Type==Works.Outpost) Ring(job.Start,Skirmish.PostRadius,stroke*1.8f,yellow,6);
                 else if (!job.Line) Site(job.Start,yellow,job.Plan.Width,job.Plan.Depth,job.Yaw);
                 else Path(job.Path, job.Plan.Width, play.HoveredWork == job ? Color.white : yellow, false);
             }
-            if (play.Mode==Tool.Select && play.Rig.Span<95)
+            if (play.Mode==Tool.Select)
                 foreach (var site in play.Game.Sites)
-                    if (site.Type==Works.Clinic && !site.Lost && site.Capture<=0)
-                        Ring(site.Position,play.Game.Company.CareReach(site),stroke*1.4f,blue,5);
+                {
+                    if (site.Type!=Works.Clinic || site.Lost) continue;
+                    bool focus=play.Display.Clinic==site;
+                    if (!focus && (play.Rig.Span>=95 || site.Capture>0)) continue;
+                    Ring(site.Position,play.Game.Company.CareReach(site),stroke*(focus?2.8f:1.4f),
+                        site.Capture>0?red:focus?green:blue,focus?0:5);
+                    if (focus && play.Game.Medbay(site).Team is Group team && team.ReportedAt>=0 && team.LostAt<0)
+                    {
+                        Ring(team.Position,1.6f,stroke*2,green);
+                        if (team.ActiveOrder) Path(team.Course,stroke*2,green,false);
+                    }
+                }
             if (play.Pulse > 0) Ring(play.Marker, 2.95f-play.Pulse*2.81f, stroke*2, yellow, 10);
             if (!play.OverHud && (play.Mode is Tool.Build or Tool.Rally) && !play.Modal)
             {
@@ -279,7 +356,7 @@ namespace Siltline
                 else if (play.Mode == Tool.Rally) Ring(p, 1.8f, stroke, yellow);
                 else
                 {
-                    Site(play.BuildPoint,c,play.Plan.Width,play.Plan.Depth,play.BuildYaw);
+                    if (play.Construction!=Works.Outpost) Site(play.BuildPoint,c,play.Plan.Width,play.Plan.Depth,play.BuildYaw);
                     if (play.AccessLength>0)
                     {
                         Path(play.AccessRoute,Blueprint.Of(Works.Trench).Width,c,true);

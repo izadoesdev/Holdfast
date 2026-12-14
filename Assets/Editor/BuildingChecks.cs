@@ -66,6 +66,7 @@ namespace Siltline.Editor
                 var bounds=new Bounds(copy.transform.position,Vector3.zero);
                 foreach (var r in copy.GetComponentsInChildren<Renderer>(true))
                     if (!r.name.EndsWith("_Site") && !r.name.EndsWith("_Frame")) bounds.Encapsulate(r.bounds);
+                if (plan.Type==Works.Outpost) Station(copy.transform);
                 UnityEngine.Object.DestroyImmediate(copy);
                 float x=bounds.size.x, z=bounds.size.z;
                 Require(x<=plan.Width+.8f && z<=plan.Depth+.8f && x>=plan.Width*.6f && z>=plan.Depth*.6f,
@@ -73,6 +74,28 @@ namespace Siltline.Editor
                 sizes.Add($"{plan.Name} {plan.Width:0.#}x{plan.Depth:0.#} (model {x:0.#}x{z:0.#})");
             }
             return "footprints "+string.Join(", ",sizes);
+        }
+
+        static void Station(Transform post)
+        {
+            var station=new FieldView.ConstructionKit().Station(post);
+            uint Draw(float progress)
+            {
+                station.Show(progress);
+                return station.Mesh.GetIndexCount(0);
+            }
+            try
+            {
+                uint frame=Draw(.35f);
+                uint empty=Draw(FieldView.ConstructionKit.StationReady);
+                uint half=Draw(FieldView.ConstructionKit.StationStock(120,240));
+                uint full=Draw(FieldView.ConstructionKit.StationStock(240,240));
+                Require(frame>0 && frame<empty && empty<half && half<full,"station or supplies failed to assemble");
+                Require(Draw(FieldView.ConstructionKit.StationStock(0,240))==empty,"station kept empty supply crates");
+                foreach (var v in station.Mesh.vertices)
+                    Require(new Vector2(v.x,v.z).magnitude<Skirmish.PostRadius-1.25f,"station overlaps the ring");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(station.Mesh); }
         }
 
         static string PostRing()

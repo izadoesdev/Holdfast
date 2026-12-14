@@ -63,6 +63,7 @@ namespace Siltline.Editor
             var improved=WorkAndAid(vale,true);
             Require(improved.work>normal.work*1.2f && improved.aid>normal.aid*1.3f,
                 $"Skill effects missing from construction or aid {normal} -> {improved}");
+            MedbayService();
             PostOrders(vale);
             ForwardOrders();
         }
@@ -220,6 +221,79 @@ namespace Siltline.Editor
             float initial=job.Done;
             for (int i=0;i<16;i++) game.Tick();
             return (job.Done-initial,patient.Aid);
+        }
+
+        static void MedbayService()
+        {
+            var map=Vale.Load();
+            map.props=Array.Empty<Vale.Prop>();
+            map.home=new Vector2(35,130);
+            Array.Clear(map.levels,0,map.levels.Length);
+            var game=new Skirmish(map);
+            var f=game.Company;
+            var at=f.Yard+Vector2.down*40;
+            game.Complete(new Assignment { Type=Works.Clinic, Side=1, Start=at, End=at });
+            var site=f.Sites[1];
+            var existing=game.StageCheck(1,Role.Medic,at+Vector2.left*10);
+            var patient=existing.Leader;
+            void Advance(int n) { for (int i=0;i<n;i++) game.Tick(); }
+            patient.Wound(false);
+            Advance(5);
+            var bay=game.Medbay(site);
+            Require(bay.Treating==1 && bay.Patient==patient.Name && bay.Progress>0 && bay.Progress<1 &&
+                !bay.Requested && f.Queue.Count==0,"Medbay missed an active treatment or ordered unsolicited staff");
+            site.Capture=.2f;
+            Require(game.SendToCare(game.Groups[existing.Id],site)!=null && game.Groups[existing.Id].Issued==0,
+                "An overrun medbay accepted a return order");
+            game.Tick();
+            Require(bay.Treating==0 && bay.Recovered==0,"Contested medbay still claimed a patient");
+            site.Capture=0;
+            Advance(105);
+            Require(patient.Health==Condition.Fit && bay.Treating==0 && bay.Recovered==1,"Medbay failed to count recovery once");
+
+            f.Supplies=500;
+            f.Personnel=0;
+            Require(game.SetMedbayRequest(site,true)==null && bay.Requested && bay.Order==null,
+                "Unfunded medbay skipped the personnel check");
+            f.Personnel=30;
+            Advance(21);
+            var profile=Profile.Roster[(int)Role.Medic];
+            Require(bay.Order?.Role==Role.Medic && f.Queue.Count==1 && f.Supplies==500-profile.Cost &&
+                f.Personnel==30-profile.Personnel && f.Reserved==1,"Medbay purchase missed the normal training costs");
+            game.CancelProduction(0);
+            Advance(25);
+            Require(!bay.Requested && f.Queue.Count==0 && f.Supplies==500 && f.Personnel==30 && f.Reserved==0,
+                "Cancelled medbay order charged or requeued");
+
+            f.HasRally=true;
+            f.Rally=f.Yard+Vector2.up*32;
+            Require(game.SetMedbayRequest(site,true)==null && game.SetMedbayRequest(site,true)==null &&
+                f.Queue.Count==1,"Duplicate standing order");
+            Advance(bay.Order.Left);
+            Require(bay.Team!=null && bay.Team.Id!=existing.Id && game.Groups[existing.Id].Issued==0 &&
+                bay.Team.Issued==0 && game.Sections(1)[bay.Team.Id].Leader.Walking,"Medbay bypassed the exit or took existing medics");
+            var team=game.Sections(1)[bay.Team.Id];
+            for (int i=0;i<1200 && bay.Status!="On duty";++i) game.Tick();
+            Require(bay.Status=="On duty" && (team.Position-site.Position).magnitude<f.CareReach(site),
+                $"Medics went to the wrong rally: {bay.Status} at {team.Position}");
+            foreach (var p in team.People) p.ResolveInjury(game.Map,true,0,game.Ticks);
+            Advance(30);
+            Require(bay.Order!=null && f.Queue.Count==1,"Lost medics did not trigger one replacement");
+            Advance(bay.Order.Left);
+            Require(bay.Team!=null && bay.Team.Id!=team.Id,"Replacement never left the FOB");
+            game.Stop(bay.Team);
+            Advance(40);
+            Require(!bay.Requested && bay.Team==null && f.Queue.Count==0,"Manual order did not release medics");
+            Require(game.SetMedbayRequest(site,true)==null && bay.Order!=null,"Medbay could not reopen its request");
+            var away=game.StageCheck(1,Role.Scout,at+Vector2.right*32);
+            Advance(12);
+            var squad=game.Groups[away.Id];
+            Require(game.SendToCare(squad,site)==null && (squad.Destination-at).magnitude<f.CareReach(site),
+                "Return order did not choose a reachable point inside care range");
+            site.Lost=true;
+            site.Capture=1;
+            game.Tick();
+            Require(!bay.Requested && f.Queue.Count==0 && f.Reserved==0,"Lost medbay retained its training reservation");
         }
 
         static void PostOrders(Vale vale)

@@ -639,6 +639,45 @@ namespace Siltline
                 Require(house.Service?.Type==Works.Clinic?null:"Medbay not completed");
                 for (int i=0;i<50;i++) yield return null;
                 Save(lens,target,"Medbay");
+                if (!field.Paused) field.Act(Action.Pause);
+                var clinic=house.Service;
+                yield return Click(input,hud.ControlCenter(Action.Care,game.Sites.IndexOf(clinic)));
+                Require(hud.Clinic==clinic && hud.HasPanelControl(Action.CareTeam,0)?null:"Missing medbay controls");
+                game.Company.Supplies=500;
+                game.Company.Personnel=0;
+                yield return Click(input,hud.ControlCenter(Action.CareTeam));
+                var ward=game.Medbay(clinic);
+                Require(ward.Requested && ward.Order==null?null:"No waiting request for medic team / "+ward.Status);
+                Point(input,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"CareWaiting");
+                game.Company.Personnel=30;
+                for (int i=0;i<25;i++) game.Tick();
+                Require(ward.Order!=null?null:"Medic team did not enter the FOB queue");
+                yield return Click(input,hud.ControlCenter(Action.CareTeam));
+                Require(!ward.Requested && game.Company.Supplies==500 && game.Company.Personnel==30?
+                    null:"Medical cover cancellation failed to restore resources");
+                var outside=game.StageCheck(1,Role.Scout,house.Door+(house.Door-house.Center).normalized*27,"Willow");
+                outside.Leader.Wound(false);
+                for (int i=0;i<70 && game.Groups[outside.Id].Wounded==0;i++) game.Tick();
+                var patient=game.StageCheck(1,Role.Line,house.Door+(house.Door-house.Center).normalized*2).Leader;
+                patient.Wound(false);
+                for (int i=0;i<18;i++) game.Tick();
+                yield return Click(input,hud.ControlCenter(Action.CareTeam));
+                Point(input,new Vector2(8,24));
+                for (int i=0;i<8;i++) yield return null;
+                Require(ward.Treating>0 && ward.Patient==patient.Name && ward.Progress>0 && ward.Order!=null?
+                    null:"Medbay patient missing / "+ward.Patient+" / "+ward.Status);
+                Save(lens,target,"CareTeam");
+                yield return CompactStation(lens,"CareNarrow",Action.SendToCare,outside.Id);
+                yield return Click(input,hud.ControlCenter(Action.SendToCare,outside.Id));
+                Require(game.Groups[outside.Id].Pending && Vector2.Distance(game.Groups[outside.Id].Destination,clinic.Position)<game.Company.CareReach(clinic)?
+                    null:"Send here missed the medbay");
+                for (int i=0;i<1200 && ward.Team==null;i++) game.Tick();
+                Require(ward.Recovered>0 && ward.Team!=null?null:"Medbay did not recover patient and dispatch team");
+                for (int i=0;i<8;i++) yield return null;
+                Save(lens,target,"CareReady");
+                field.Act(Action.Back);
                 foreach (var type in new[]{Works.Bunkhouse,Works.Depot,Works.Relay})
                 {
                     var site=game.Prebuild(type);
@@ -820,6 +859,7 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 for (int i=0;i<4;i++) yield return null;
                 Save(lens,target,"OutpostTeams");
+                yield return CompactStation(lens,"WatchNarrow",Action.PostTeam,(int)Role.Specialist);
                 foreach (var role in new[]{Role.Mortar,Role.Guard})
                     yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)role));
                 Require(f.Queue.Count==0 ? null : "Turning off the watch left a purchase in the queue");
@@ -837,6 +877,11 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"SupplyMap");
+                var assigned=game.SupplyFor(hauler);
+                yield return Click(mouse,hud.ControlCenter(Action.PauseSupply));
+                Require(assigned.Paused && game.SupplyFor(hauler)==assigned?null:"Pause lost truck assignment");
+                yield return Click(mouse,hud.ControlCenter(Action.PauseSupply));
+                Require(!assigned.Paused?null:"Truck did not resume");
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyStep,2));
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,sniper.Id));
                 Require(game.SupplyFor(hauler)?.Target==sniper ? null : "Failed to resupply moving group");
@@ -850,6 +895,23 @@ namespace Siltline
                 compactMap.Release();
                 Destroy(compactMap);
                 field.Act(Action.Chart);
+                for (int i=0;i<5;i++) yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post)));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyPost,f.Sites.IndexOf(post)));
+                Require(hud.ExpandedMap && game.SupplyFor(hauler)==null?null:"Preview dispatched a truck without confirmation");
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"SupplyPreview");
+                yield return Click(mouse,hud.ControlCenter(Action.QuickSupply));
+                Require(game.SupplyFor(hauler)?.Destination==post?null:"Quick dispatch did not reach selected outpost");
+                yield return Click(mouse,hud.ControlCenter(Action.PinLayer,(int)MapLayer.Supply));
+                Require(!hud.ExpandedMap && hud.FieldLayer==MapLayer.Supply?null:"Failed to overlay supply on the field");
+                Point(mouse,new Vector2(8,24));
+                for (int i=0;i<8;i++) yield return null;
+                Save(lens,target,"SupplyField");
+                yield return Click(mouse,hud.ControlCenter(Action.PinLayer));
+                Require(hud.FieldLayer==MapLayer.Field?null:"Failed to remove supply overlay");
+                game.CancelSupply(hauler);
                 yield return null;
                 int issued=sniper.Issued;
                 field.Act(Action.Group,sniper.Id);
@@ -1737,6 +1799,34 @@ namespace Siltline
             yield return Click(mouse,buildHud.ControlCenter(Action.FindGround));
             for (int i=0;i<55;i++) yield return null;
             Require(game.InBaseArea(game.Company,field.Rig.Focus) ? null : "Find open ground failed");
+            field.Rig.Center(game.Sites[0].Position);
+            for (int i=0;i<44;i++) { Point(mouse,Screen(game.Sites[0].Position)); yield return null; }
+            var suggested=field.NearbyPlot;
+            Require(suggested.HasValue && field.Invalid!=null &&
+                game.CheckWork(Works.Research,suggested.Value,suggested.Value,null,field.BuildYaw)==null?
+                null:"No legal alternative for occupied ground / "+field.Invalid);
+            Save(lens,target,"NearbySite");
+            var fitKeys=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(fitKeys,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.C));
+            yield return null;
+            Require(field.UsingPlot && field.Invalid==null && field.BuildPoint==suggested.Value?null:"C did not snap to the green site");
+            Save(lens,target,"SnappedSite");
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(fitKeys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            yield return null;
+            Require(!field.UsingPlot && field.Invalid!=null?null:"C release moved the original site");
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(fitKeys,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.C));
+            yield return null;
+            var accepted=field.BuildPoint;
+            int pending=game.WorksInProgress.Count;
+            Point(mouse,field.Pointer,0,true);
+            yield return null;
+            Point(mouse,field.Pointer);
+            yield return null;
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(fitKeys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            Require(game.WorksInProgress.Count==pending+1 && game.WorksInProgress[pending].Start==accepted &&
+                accepted==suggested.Value?null:"Green plot changed on click");
+            game.Cancel(game.WorksInProgress[pending]);
+            field.Act(Action.Blueprint,(int)Works.Research);
             field.Rig.Center(site);
             Point(mouse,Screen(site));
             for (int i=0;i<40;i++) { Point(mouse,Screen(site)); yield return null; }
@@ -1765,6 +1855,10 @@ namespace Siltline
 
             field.Act(Action.Tab,0);
             field.Act(Action.Blueprint,(int)Works.Outpost);
+            yield return null;
+            yield return Click(mouse,buildHud.ControlCenter(Action.WatchPreset,0));
+            yield return Click(mouse,buildHud.ControlCenter(Action.PostTeam,(int)Role.Medic));
+            Require(field.Watch.Has(Role.Medic) && !field.Watch.Has(Role.Scout)?null:"Custom watch did not stick");
             var hub=game.Map.TrenchHubs[0].Center;
             // Choose an available footprint before moving the camera; at
             // inspection scale most of the perimeter is outside the frame.
@@ -1807,6 +1901,16 @@ namespace Siltline
                 works[count+1].Type==Works.Trench && Mathf.Abs(supplies-game.Supplies-quoted)<.01f ?
                 null : $"Outpost release differs from preview: {works.Count-count} jobs, {supplies-game.Supplies} vs {quoted}");
 
+            Require(works[count].Watch.Has(Role.Medic) && !works[count].Watch.Has(Role.Scout)?null:"Order dropped the planned watch");
+            for (int frame=0;frame<6;frame++) yield return null;
+            yield return Click(mouse,buildHud.ControlCenter(Action.PlanWatch,count));
+            Require(buildHud.WatchJob==works[count]?null:"Could not edit an unfinished outpost");
+            yield return Click(mouse,buildHud.ControlCenter(Action.PostTeam,(int)Role.Scout));
+            Require(works[count].Watch.Has(Role.Scout) && works[count].Watch.Has(Role.Medic)?null:"In-progress watch edit failed");
+            Point(mouse,new Vector2(8,24));
+            yield return null;
+            Save(lens,target,"WatchPlan");
+            field.Act(Action.Back);
             Structure house=null;
             foreach (var b in game.Structures)
                 if (b.Model=="Farm" && (house==null || (b.Center-home).sqrMagnitude<(house.Center-home).sqrMagnitude)) house=b;
@@ -4415,6 +4519,22 @@ namespace Siltline
             var state=new UnityEngine.InputSystem.LowLevel.MouseState{ position=at, scroll=new Vector2(0,wheel) };
             if (left) state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left);
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state);
+        }
+
+        static IEnumerator CompactStation(Camera lens,string name,Action action,int id)
+        {
+            var original=lens.targetTexture;
+            var compact=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+            lens.targetTexture=compact;
+            for (int i=0;i<5;i++) yield return null;
+            var panel=FindAnyObjectByType<FieldHud>();
+            var point=panel.ControlCenter(action,id);
+            Require(panel.Hit(point,out _)==(action,id)?null:"Compact control unavailable / "+name);
+            Save(lens,compact,name);
+            lens.targetTexture=original;
+            compact.Release();
+            Destroy(compact);
+            for (int i=0;i<5;i++) yield return null;
         }
 
         static IEnumerator Click(UnityEngine.InputSystem.Mouse mouse,Vector2 at,bool shift = false)

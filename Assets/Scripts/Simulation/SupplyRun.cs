@@ -398,6 +398,7 @@ namespace Siltline
         public readonly Site Source, Destination;
         public string Status { get; internal set; } = "Assigned";
         public int Delivered { get; internal set; }
+        public bool Paused { get; internal set; }
         internal bool Loading;
         internal int RetryAt;
 
@@ -457,11 +458,31 @@ namespace Siltline
 
         static void DetachSupply(Section s) => s.Supply=null;
 
+        public void PauseSupply(Group truck,bool pause)
+        {
+            var line=SupplyFor(truck);
+            if (line==null || line.Paused==pause) return;
+            line.Paused=pause;
+            line.Status=pause?"Paused":"Resuming";
+            line.RetryAt=Ticks;
+            var team=blue[truck.Id];
+            if (pause && (team.Leader.Walking || team.InboundOrder || team.LastOrder!=truck.Issued))
+                Transmit(team,Intent.Wait,team.Position,"Hold",supplyOrder:true);
+        }
+
+        // Route previews must use the same reserve floor as a real pickup,
+        // but only the stock that has reached headquarters.
+        internal int ReportedSurplus(Site source) =>
+            CanSupplyFrom(source)?Mathf.Max(0,ReportedStores(source)-Floor(Company,source)):0;
+
         public void CancelSupply(Group truck)
         {
             if (SupplyFor(truck)==null) return;
-            DetachSupply(blue[truck.Id]);
-            Stop(truck);
+            var team=blue[truck.Id];
+            DetachSupply(team);
+            // A parked truck can take another route immediately, even while
+            // paused. A moving truck still needs a real stop over the radio.
+            if (team.Leader.Walking || team.InboundOrder || team.LastOrder!=truck.Issued) Stop(truck);
         }
 
         void ReportStock(Force f,Site site,int delay=2)
@@ -483,7 +504,7 @@ namespace Siltline
                 return;
             }
             // Let the current radio order arrive before issuing the next leg.
-            if (s.LastOrder!=line.Truck.Issued) return;
+            if (line.Paused || s.LastOrder!=line.Truck.Issued) return;
             if (site?.Priority==Urgency.Paused || site!=null && site.Ammo>=site.Goal)
             {
                 string status=site.Priority==Urgency.Paused ? "Road paused" : "Site stocked";

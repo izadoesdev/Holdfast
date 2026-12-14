@@ -108,7 +108,8 @@ namespace Siltline
         {
             Dispatches = ExpandedMap = Keys = ResearchOpen = false;
             ResearchFocus=null;
-            Outpost=null;
+            Outpost=Clinic=null;
+            WatchJob=null;
             ShowLayer(MapLayer.Field);
             SetVerticesDirty();
         }
@@ -462,6 +463,7 @@ namespace Siltline
                 if (play.Following)
                     Tag(play.FollowLabel,new Vector2(Mathf.Max(472,(w-Side)*.5f),TrafficTop-17),amber,15);
             }
+            if (ExpandedMap) MeasureChart();
             Sidebar();
             Map();
             if (ExpandedMap || ResearchOpen)

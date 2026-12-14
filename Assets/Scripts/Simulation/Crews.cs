@@ -39,8 +39,8 @@ namespace Siltline
         {
             if (crews.TryGetValue(b,out var c)) return c;
             crews.Add(b,c = new Crew());
-            if (b.Service is { Type: Works.Outpost, Side: 1 } post)
-                c.Watch = new List<PostRequest> { new PostRequest(Role.Scout,post.ReportedAt+5*Production.TicksPerSecond) };
+            if (b.Service is { Type: Works.Outpost, Side: 1 })
+                c.Watch = new List<PostRequest>();
             return c;
         }
 
@@ -69,6 +69,8 @@ namespace Siltline
             if (b == null || b.Collapsed || !Crewed(b) || !crews.TryGetValue(b,out var c)) return null;
             // The outpost label already includes the last reported stock.
             if (c.State == Crewing.Manned) return null;
+            if (c.State==Crewing.Unmanned && c.Watch is { Count: >0 })
+                return c.Watch[0].Waiting ?? c.Reason;
             return c.Reason;
         }
 
@@ -188,6 +190,7 @@ namespace Siltline
                     Crewing.CrewDown => $"Crew down: needs {need}",
                     Crewing.Unmanned when c.Watch!=null => "Waiting for requested teams",
                     Crewing.Unmanned => $"Unmanned: needs {need}",
+                    Crewing.Off when c.Watch!=null => "Manual staffing",
                     Crewing.Off => "Unmanned: auto-crew off",
                     _ => null
                 };
@@ -195,6 +198,8 @@ namespace Siltline
             c.State = state;
             var reason = c.Reason;
             if (state == old || state is Crewing.Manned or Crewing.OnTheWay) return;
+            // An empty plan and the grace period after opening are normal.
+            if (c.Watch!=null && (state==Crewing.Off || c.Watch.Count>0 && Ticks<c.Watch[0].Due)) return;
             if (c.NotifiedAt >= 0 && Ticks - c.NotifiedAt < 1200) return;
             c.NotifiedAt = Ticks;
             Desk(b.BuiltBy).LogAt(Ticks,$"{b.Service?.Name ?? b.Name} / {reason}",true);

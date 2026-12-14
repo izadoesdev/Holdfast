@@ -6,6 +6,39 @@ namespace Siltline
     // What a person posted at an outpost does there.
     public enum PostDuty : byte { None, Gunner, Soldier, Runner, Observer }
 
+    // A blueprint carries a value, not a live list of orders. Editing the next
+    // placement cannot change an earlier job, and nothing here reserves stock.
+    public readonly struct PostRoster
+    {
+        public const int Capacity=Skirmish.PostRingSides/2;
+        public static readonly PostRoster Empty=default;
+        public static readonly PostRoster Default=Empty.With(Role.Scout,true);
+        readonly int mask;
+        public readonly int Seats, Supplies, Personnel, Slots;
+
+        PostRoster(int mask)
+        {
+            this.mask=mask;
+            Seats=Supplies=Personnel=Slots=0;
+            for (int i=0;i<Profile.Roster.Length;++i)
+            {
+                if ((mask & (1<<i))==0) continue;
+                var profile=Profile.Roster[i];
+                Seats+=profile.Members;
+                Supplies+=profile.Cost;
+                Personnel+=profile.Personnel;
+                ++Slots;
+            }
+        }
+
+        public bool Has(Role role) => (mask & (1<<(int)role))!=0;
+        public PostRoster With(Role role,bool on)
+        {
+            int bit=1<<(int)role;
+            return new PostRoster(on ? mask|bit : mask & ~bit);
+        }
+    }
+
     internal sealed partial class Person
     {
         internal PostDuty Posting;
@@ -300,12 +333,59 @@ namespace Siltline
         internal void Jam(Site post,int seconds) => post.JamUntil=Mathf.Max(post.JamUntil,Ticks+seconds*20);
         public bool RadioCut(Site post) => post.Type==Works.Outpost && !RadioUp(Of(post.Side),post);
 
+        public static readonly Role[] WatchRoles =
+            { Role.Scout, Role.Guard, Role.Mortar, Role.Medic, Role.Sniper, Role.AntiArmor, Role.Specialist };
+
+        // Research and the physical seats must fit the whole plan. Temporary
+        // shortages (including unit slots) are handled when the FOB dispatches.
+        public string WatchError(PostRoster watch)
+        {
+            if (Winner!=0) return "Battle over";
+            int supported=0;
+            foreach (var role in WatchRoles)
+            {
+                if (!watch.Has(role)) continue;
+                if (Company.ResearchError(role) is string reason) return reason;
+                ++supported;
+            }
+            if (supported!=watch.Slots) return "Choose an outpost team";
+            return watch.Seats>PostRoster.Capacity ? $"Needs {watch.Seats} seats / {PostRoster.Capacity} available" : null;
+        }
+
+        public string SetWatch(Assignment job,PostRoster watch)
+        {
+            if (job==null || job.Type!=Works.Outpost || job.Side!=Company.Side || !Company.Works.Contains(job))
+                return "Outpost plan unavailable";
+            if (WatchError(watch) is string reason) return reason;
+            job.Watch=watch;
+            return null;
+        }
+
+        public static string WatchSummary(PostRoster watch)
+        {
+            if (watch.Slots==0) return "No automatic teams";
+            if (watch.Slots==1)
+                foreach (var role in WatchRoles)
+                    if (watch.Has(role)) return Profile.Roster[(int)role].Name+" requested";
+            return $"{watch.Slots} teams requested";
+        }
+
+        void InitializeWatch(Assignment job,Site post)
+        {
+            if (post.Side!=Company.Side) return;
+            var crew=CrewOf(post.Host);
+            int due=Ticks+5*Production.TicksPerSecond;
+            foreach (var role in WatchRoles)
+                if (job.Watch.Has(role)) crew.Watch.Add(new PostRequest(role,due));
+        }
+
         // A standing request can be satisfied by a manual assignment, but
         // only the team bought for this request belongs to the watch.
         internal sealed class PostRequest
         {
             internal readonly Role Role;
             internal int Due, Serial;
+            internal bool Cancelled;
             internal string Waiting;
             internal Section Team;
 
@@ -368,20 +448,75 @@ namespace Siltline
         static bool BoundFor(Section team,Group report,Site post) => !team.Wiped && !report.Safe &&
             (team.ExitPost==post || report.Target==post.Host.Id || report.Garrison==post.Host.Id);
 
-        string PostAssignment(Site post,Role role,PostRequest skip=null)
+        // Show the actual team, including a player assignment that satisfies
+        // a request. Prefer the team already there if another is on the way.
+        public Group PostGroup(Site post,Role role)
         {
-            foreach (var item in Company.Queue)
-                if (item.Outpost==post && item.Role==role && (skip==null || item.Request!=skip))
-                    return item.BlockedSince>=0 ? "FOB exit blocked" : item.Waiting ? "Queued" : "Preparing";
+            if (!AvailablePost(Company,post)) return null;
+            Group found=null;
             foreach (var team in blue)
             {
                 if (team.Role!=role) continue;
                 var g=Groups[team.Id];
                 if (!BoundFor(team,g,post)) continue;
+                if (g.Garrison==post.Host.Id && g.Held>0 && g.Target==post.Host.Id) return g;
+                if (found==null || g.Target==post.Host.Id || team.ExitPost==post) found=g;
+            }
+            return found;
+        }
+
+        Production PostPurchase(Site post,Role role,PostRequest skip=null)
+        {
+            foreach (var item in Company.Queue)
+                if (item.Outpost==post && item.Role==role && (skip==null || item.Request!=skip))
+                    return item;
+            return null;
+        }
+
+        // Countdown to dispatch at this FOB, then an approximate walk from
+        // the last radio fix. Other FOBs work in parallel. A blocked gate
+        // makes the times of every following purchase unknowable.
+        public int PostEta(Site post,Role role)
+        {
+            if (!AvailablePost(Company,post)) return -1;
+            var g=PostGroup(post,role);
+            if (g!=null)
+            {
+                if (g.Garrison==post.Host.Id && g.Held>0) return g.Target==post.Host.Id ? 0 : -1;
+                if (g.ReportedAt<0 || !g.Ready) return -1;
+                return Mathf.Max(1,Mathf.CeilToInt(Vector2.Distance(g.Position,post.Host.Door)/g.Stats.Speed));
+            }
+            return DispatchEta(PostPurchase(post,role));
+        }
+
+        int DispatchEta(Production order)
+        {
+            if (order==null || order.Source.Lost) return -1;
+            int ticks=0;
+            foreach (var item in Company.Queue)
+            {
+                if (item.Source!=order.Source) continue;
+                if (item.BlockedSince>=0) return -1;
+                ticks+=item.Left;
+                if (item==order) return Mathf.Max(1,(ticks+Production.TicksPerSecond-1)/Production.TicksPerSecond);
+            }
+            return -1;
+        }
+
+        string PostAssignment(Site post,Role role,PostRequest skip=null)
+        {
+            var g=PostGroup(post,role);
+            if (g!=null)
+            {
                 if (g.Garrison==post.Host.Id && g.Held>0) return g.Target==post.Host.Id ? "On duty" : "Leaving";
                 return "En route";
             }
-            return null;
+            var item=PostPurchase(post,role,skip);
+            if (item==null) return null;
+            if (item.Source.Lost) return "FOB unavailable";
+            if (DispatchEta(item)<0) return "FOB exit blocked";
+            if (item.Request?.Team?.Wiped==true) return item.Waiting ? "Replacement queued" : "Replacing";
+            return item.Waiting ? "Queued" : "Preparing";
         }
 
         public string PostStatus(Site post,Role role)

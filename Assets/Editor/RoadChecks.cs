@@ -46,7 +46,13 @@ namespace Siltline.Editor
             Advance(200);
             if (carrier.Reserve!=carrier.Capacity || source.Ammo!=stock-carrier.Capacity || site.Ammo!=0)
                 throw new InvalidOperationException("Blocked supply line lost its cargo");
+            game.PauseSupply(truck,true);
             game.Map.Routes.Scenery(site.Position,22,Travel.Wheel,true);
+            Advance(160);
+            if (carrier.Leader.Walking || line!=game.SupplyFor(truck) || carrier.Reserve!=carrier.Capacity ||
+                site.Ammo!=0 || !line.Paused)
+                throw new InvalidOperationException("Individual pause failed to keep the route and its load");
+            game.PauseSupply(truck,false);
             for (int t=0;t<1800 && site.Ammo<site.Goal;t++) game.Tick();
             Advance(60);
             if (site.Ammo!=site.Goal || line.Delivered!=site.Goal || carrier.Reserve!=0 ||
@@ -73,6 +79,7 @@ namespace Siltline.Editor
             if (!game.Move(truck,center+Vector2.right*25) || game.SupplyFor(truck)!=null)
                 throw new InvalidOperationException("Manual move did not detach the truck");
             if (game.AssignSupply(truck,source,site)!=null) throw new InvalidOperationException("Reassignment failed");
+            game.PauseSupply(truck,true);
             source.Lost=true;
             Advance(20);
             if (game.SupplyFor(truck)!=null) throw new InvalidOperationException("Lost pickup kept its supply line");

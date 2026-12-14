@@ -428,12 +428,13 @@ namespace Siltline
                 var post=new Site { Type=Works.Outpost, Side=w.Side, Position=w.Start, Yaw=w.Yaw, Host=held,
                     Name="Outpost "+(posts+1), Reported=0, ReportedAt=Ticks };
                 held.Service=post;
+                InitializeWatch(w,post);
                 f.Sites.Add(post);
                 var hub=new TrenchHub(plan,w.Start,w.Yaw,f.Side,post,held);
                 Map.TrenchHubs.Add(hub);
                 DigPost(hub,w.Yaw);
                 Link(f);
-                Desk(f.Side).LogAt(Ticks,post.Name+(f.Side>0 ? " ready / scout watch requested" : " ready"));
+                Desk(f.Side).LogAt(Ticks,post.Name+(f.Side>0 ? " ready / "+WatchSummary(w.Watch) : " ready"));
                 return;
             }
             if (!w.Conversion)

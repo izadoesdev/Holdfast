@@ -23,6 +23,8 @@ namespace Siltline.Editor
             PartialLoad();
             Paused();
             Runner();
+            PlannedWatch(false);
+            PlannedWatch(true);
             StandingWatch();
         }
 
@@ -102,7 +104,8 @@ namespace Siltline.Editor
             var scouts=game.StageCheck(1,Role.Scout,post.Host.Door+Vector2.right*4);
             Require(game.Garrison(game.Groups[scouts.Id],post.Host),"posting refused");
             Advance(game,20);
-            Require(game.SetPostRequest(post,Role.Scout,false)==null && game.Groups[scouts.Id].Target==post.Host.Id &&
+            Require(game.PostGroup(post,Role.Scout)==game.Groups[scouts.Id] &&
+                game.SetPostRequest(post,Role.Scout,false)==null && game.Groups[scouts.Id].Target==post.Host.Id &&
                 game.Company.Queue.Count==0,"turning off the watch redirected a manual team or bought duplicate scouts");
             Require(game.Posted(post,PostDuty.Observer)==1 && game.Posted(post,PostDuty.Runner)==1,
                 $"duties: observers {game.Posted(post,PostDuty.Observer)}, runners {game.Posted(post,PostDuty.Runner)}");
@@ -114,6 +117,58 @@ namespace Siltline.Editor
             bool ran=false;
             foreach (var d in game.Headquarters.Log) ran|=d.Text.StartsWith("Runner from "+post.Name,StringComparison.Ordinal);
             Require(ran,"report did not come by runner");
+        }
+
+        static void PlannedWatch(bool empty)
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            f.Supplies=600;
+            f.Personnel=30;
+            var spot=game.FindSite(f,Works.Outpost,f.Yard,0,16);
+            Require(spot.HasValue && game.Commission(Works.Outpost,spot.Value,spot.Value,game.Groups[0])==null,
+                "could not commission a planned outpost");
+            var job=f.Works[0];
+            Require(job.Watch.Has(Role.Scout) && game.SetWatch(job,PostRoster.Empty)==null,
+                "could not decline the default scouts before completion");
+            var watch=PostRoster.Empty;
+            if (!empty)
+            {
+                watch=watch.With(Role.Medic,true).With(Role.Guard,true);
+                Require(game.SetWatch(job,watch)!=null && job.Watch.Slots==0,"locked roster was partially accepted");
+                ResearchChecks.Unlock(game,Role.Guard);
+                ResearchChecks.Unlock(game,Role.Mortar);
+                Require(game.SetWatch(job,watch)==null,"unlocked roster refused");
+                var overflow=watch.With(Role.Scout,true).With(Role.Mortar,true);
+                Require(game.SetWatch(job,overflow)!=null && job.Watch.Slots==2 && !job.Watch.Has(Role.Scout) &&
+                    !job.Watch.Has(Role.Mortar),"overcrowded edit changed the accepted plan");
+            }
+            Advance(game,6);
+            Require(f.Works.Contains(job) && f.Queue.Count==0 && f.Reserved==0 &&
+                f.Supplies==600-job.Paid && f.Personnel==30-job.Staff,"crew charged during construction");
+            for (int t=0;t<240*20 && f.Works.Contains(job);++t) game.Tick();
+            var post=f.Sites[f.Sites.Count-1];
+            Require(post.Type==Works.Outpost && post.Host.Capacity==PostRoster.Capacity &&
+                !game.PostRequested(post,Role.Scout) && game.SetWatch(job,PostRoster.Default)!=null,
+                "completed outpost lost the plan or still accepted construction edits");
+            Advance(game,6);
+            Require(f.Queue.Count==watch.Slots && f.Reserved==watch.Slots &&
+                game.PostVacancies(f,post)==post.Host.Capacity-watch.Seats,"reservation disagrees with the plan");
+            if (empty)
+            {
+                Require(game.SetPostRequest(post,Role.Scout,true)==null && f.Queue.Count==1,
+                    "empty plan prevented a later team request");
+                return;
+            }
+            var first=f.Queue[0];
+            var second=f.Queue[1];
+            Require(first.Role!=second.Role && watch.Has(first.Role) && watch.Has(second.Role) &&
+                first.Outpost==post && second.Outpost==post && first.Cost+second.Cost==watch.Supplies &&
+                first.Staff+second.Staff==watch.Personnel,"planned costs or dispatch destination changed");
+            Require(game.PostEta(post,second.Role)==first.Seconds+second.Seconds &&
+                game.PostGroup(post,second.Role)==null,"dispatch ETA did not account for the earlier order");
+            game.CancelProduction(0);
+            Require(game.PostEta(post,second.Role)==second.Seconds,"ETA did not move up on cancellation");
         }
 
         static void StandingWatch()
@@ -159,11 +214,13 @@ namespace Siltline.Editor
             foreach (var p in game.Sections(1)[first].People)
                 for (int i=0;i<5 && p.Health!=Condition.Dead;i++) p.ResolveInjury(game.Map,true,0,game.Ticks);
             Advance(game,3);
-            Require(f.Queue.Count==1 && f.Queue[0].Role==Role.Mortar && f.Queue[0].Outpost==post,
+            Require(f.Queue.Count==1 && f.Queue[0].Role==Role.Mortar && f.Queue[0].Outpost==post &&
+                game.PostGroup(post,Role.Mortar)==null && game.PostEta(post,Role.Mortar)>0,
                 "watch did not replace a team lost in transit");
             int replacement=game.Groups.Count;
             for (int i=0;i<120*20 && game.PostStatus(post,Role.Mortar)!="On duty";++i) game.Tick();
-            Require(game.Groups.Count==replacement+1 && game.Groups[replacement].Target==post.Host.Id &&
+            Require(game.Groups.Count==replacement+1 && game.PostGroup(post,Role.Mortar)==game.Groups[replacement] &&
+                game.PostEta(post,Role.Mortar)==0 && game.Groups[replacement].Target==post.Host.Id &&
                 game.Groups[replacement].Held>0 && f.Queue.Count==0,"watch failed to arrive once");
             Require(game.SetPostRequest(post,Role.Mortar,false)==null && game.Groups[replacement].Target!=post.Host.Id,
                 "standing team was not released");

@@ -597,6 +597,11 @@ namespace Siltline
             if (!Battlefield.Inside(at,plan.Radius+1)) return "Too close to the edge";
             string error = AreaError(f,plan,at);
             if (error != null) return error;
+            // Explain the overlapping site before its blocked terrain cells.
+            foreach (var side in sides)
+                foreach (var site in side.Sites)
+                    if (!site.Lost && Footprint.Overlap(at,yaw,plan.Width,plan.Depth,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,1.2f))
+                        return "Blocked by "+(site.Seen || site.Side == f.Side ? site.Name : "another building");
             float hw = plan.Width*.5f+.4f, hd = plan.Depth*.5f+.4f;
             var right=Footprint.ToWorld(Vector2.right,Vector2.zero,yaw);
             var forward=Vector2.Perpendicular(right);
@@ -616,10 +621,6 @@ namespace Siltline
                 if (h > high) high = h;
             }
             if (high-low > Steepness(plan)) return "Too steep";
-            foreach (var side in sides)
-                foreach (var site in side.Sites)
-                    if (!site.Lost && Footprint.Overlap(at,yaw,plan.Width,plan.Depth,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,1.2f))
-                        return "Blocked by "+(site.Seen || site.Side == f.Side ? site.Name : "another building");
             foreach (var job in f.Works)
             {
                 if (!job.Line && Footprint.Overlap(at,yaw,plan.Width,plan.Depth,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,1.2f))

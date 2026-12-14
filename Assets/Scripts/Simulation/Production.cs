@@ -148,6 +148,7 @@ namespace Siltline
         {
             if (index<0 || index>=Company.Queue.Count || Winner!=0) return;
             var item=Company.Queue[index];
+            if (item.Request!=null) item.Request.Cancelled=true;
             Refund(Company,index);
             // Cancelling the last purchase must not buy the same team again
             // on the next network tick, including an original one-off order.

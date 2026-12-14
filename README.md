@@ -147,39 +147,62 @@ ground. Trenches take only work time. Sandbags, wire and tank traps cost
 supplies per metre. Click a house to fit a medbay, depot, radio station or
 bunkhouse for one person and half the usual supplies, rounded up.
 
-Green marks a valid order. Red shows the reason on the ground. A lab or
-medbay needs an active base area. The main FOB reaches 60 m, another FOB
-50 m, a depot or outpost 28 m. Other construction also works within 30 m
-of a friendly unit. **Find open ground** moves the camera without spending
-supplies. A nearby FOB or outpost placement includes a connecting trench
-where terrain permits. Hold **V** to place the building alone. Press **T**
-and click two points or drag to extend a trench yourself.
+Green marks a valid order. Red shows what is blocking it. For a building,
+look for a second, green outline nearby. Hold **C** to preview that site and
+click while holding **C** to use it. Release **C** to return to the cursor.
+**Find open ground** moves the camera without spending supplies.
 
-An **outpost** has twelve places in a trench ring. After five seconds the
-supply FOB tries to send scouts. Click the ring to manage the watch or change
-road priority. Each enabled role requests one team and replaces losses from
-the normal queue, using supplies, people and a unit slot. A locked team opens
-its research branch. Turning a role off refunds its pending purchase and
-recalls its automatic team. You can still send an existing team by right-click.
+The small map shows construction limits while you build. A lab or medbay
+needs a base area. The main FOB reaches 60 m, another FOB 50 m, a depot or
+outpost 28 m. Other work also fits within 30 m of a friendly unit. Nearby
+FOBs and outposts connect to trenches where the ground allows. Hold **V**
+to place the building alone. Press **T** and click two points or drag to
+extend a trench.
 
-A **medbay** treats wounded people within its marked radius once they are out
-of fire. Treatment stops if the site is being overrun. Recruit medics under
-**Infantry** to bring casualties back. The medbay itself neither trains medics
-nor orders injured units to leave their positions.
+An **outpost** has twelve seats in a trench ring. The plan starts with scouts.
+Choose other teams, or use **Clear** to leave it empty. Click the construction
+site to edit the roster. Construction and staffing are priced separately.
+Five seconds after completion the supply FOB starts queuing requested teams
+as people, supplies and unit slots become available.
+
+Click the finished ring to see dispatch and arrival estimates, locate teams,
+change road priority or add a supply truck. A locked role opens its research
+branch. The FOB replaces lost teams at normal cost. Turning a role off refunds
+its pending purchase and recalls its automatic team. You can still send an
+existing team by right-click.
+
+A **medbay** treats wounded people inside its ring once they are out of fire.
+Treatment pauses during a takeover. Open the medbay to see patient progress
+and recoveries. **Send here** orders a whole group back for treatment.
+Incapacitated people need someone to carry them.
+
+**Request medic team** trains a squad at the FOB and sends it to the medbay.
+The order waits through shortages and replaces lost teams at normal cost.
+Cancel training for a refund. Giving the squad a direct order ends automatic
+cover. A medbay works without a dedicated squad.
 
 ## Map views
 
 Select **Control** or **Supply** below the small map, or open **M** and use
-the tabs. Control estimates friendly, enemy, contested and unclaimed ground
-from known sites and recent reports. In Town Control the actual flag state
-takes precedence within each capture circle.
+the tabs. Use **Show control on the field** or **Show supply on the field**
+to keep the overlay while giving orders. Click the highlighted tab below
+the small map to remove it.
 
-**Supply** shows reported stores, automatic routes and trucks. Select a
-supply truck, confirm or change **Load at**, then click a different base,
-depot, outpost or group. The truck repeats the trip, follows a moving group
-and retries a blocked road. Select **Detach** or give it a direct order to
-stop the shuttle. Trucks move field stores. The supplies used for construction
-and recruiting arrive separately on the main delivery schedule.
+**Control** estimates friendly, enemy, contested and unclaimed ground from
+known sites and the last 30 seconds of reports. Hover to inspect the area
+within 60 m. In Town Control, flags take precedence inside each capture circle.
+Click a town in the list to focus the camera there.
+
+**Supply** shows reported stock, automatic roads and active trucks. Click a
+group’s reserve, **Add supply truck** at an outpost, or a destination on the
+supply map to preview an idle truck and pickup site. Check the suggested route
+and click **Dispatch truck** to start it. To set a route manually, select a
+truck, choose **Load at**, then click a different base, depot, outpost or group.
+
+An assigned truck repeats trips, follows a moving group and retries blocked
+roads. **Pause** keeps its cargo and assignment. **Resume** restarts the line.
+**Detach** or a direct order ends it. Trucks move field stores. Construction
+supplies and recruits arrive separately on the main delivery schedule.
 
 ## Research
 
@@ -240,6 +263,7 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | Z / R | Cycle Base and Defence / Infantry, Ground and Support. Press the displayed row number (1–9, then 0). |
 | U | Open research and choose a branch. A locked recruit highlights its next study. Esc or U closes the tree. |
 | T / B / H | Draw a trench / place a forward base / place a medbay |
+| Hold C while placing a blocked building | Snap to the suggested green site. Click to place it. |
 | Hold Q/E, R or drag while placing a building | Rotate smoothly, turn 90° or face the drag direction. Hold V for exact placement without trench fitting or added access. The outline shows the rotated footprint and any free access trench. |
 | Shift while placing / Shift-right-click a site | Queue and keep placing / queue help |
 | Delete or Backspace | Cancel work under the cursor and refund the unused portion |

@@ -38,9 +38,10 @@ namespace Siltline
         static readonly string[] teamNames = { "ALPHA", "BRAVO" };
         int lastEarned, award;
         float awardUntil;
-        internal Site Outpost;
-        internal bool DetailsOpen => ResearchOpen || Outpost!=null;
-        static readonly Role[] postTeams={Role.Scout,Role.Guard,Role.Mortar,Role.Medic,Role.Sniper,Role.AntiArmor,Role.Specialist};
+        internal Site Outpost,Clinic;
+        internal Assignment WatchJob;
+        internal bool DetailsOpen => ResearchOpen || Outpost!=null || WatchJob!=null || Clinic!=null;
+        bool PlanningWatch => play.Mode==Tool.Build && play.Construction==Works.Outpost;
         readonly Dictionary<Site,int> busy = new();
         readonly List<int> lanes = new();
         readonly List<List<int>> orders = new();
@@ -219,7 +220,15 @@ namespace Siltline
             Block(x,0,1,h,steel);
             Hitbox(panel,Action.Block);
 
+            if (WatchJob!=null && !Game.WorksInProgress.Contains(WatchJob))
+            {
+                // Follow an open plan into service as construction completes.
+                foreach (var site in Game.Sites)
+                    if (!site.Lost && site.Type==Works.Outpost && site.Position==WatchJob.Start) Outpost=site;
+                WatchJob=null;
+            }
             if (Outpost!=null && (Outpost.Lost || Outpost.Host.Collapsed)) Outpost=null;
+            if (Clinic!=null && (Clinic.Lost || Clinic.Host?.Collapsed==true)) Clinic=null;
             int used=Game.Count+Game.Company.Reserved;
             CompanyHeader(x,used);
             var playback=new Rect(x+12,h-54,Side-24,44);
@@ -236,10 +245,11 @@ namespace Siltline
             DistrictMap(map);
             StockColumn(new Rect(map.xMax+13,map.y,w-map.xMax-25,map.height+28));
             float y=map.yMax+36;
-            if (Outpost!=null)
+            if (Outpost!=null || WatchJob!=null || PlanningWatch || Clinic!=null)
             {
-                float end=ProductionRows(x,y+80,playback.y-10);
-                PostOrders(new Rect(x+12,y,Side-24,end-y));
+                var service=new Rect(x+12,y,Side-24,playback.y-y-8);
+                if (Clinic!=null) MedbayOrders(service);
+                else PostOrders(service);
                 Playback(playback);
                 return;
             }
@@ -435,8 +445,8 @@ namespace Siltline
             float y=area.y+Cards.Length*pitch+3;
             var (first,second)=focus switch
             {
-                Works.Clinic => ("Treats nearby wounded once out of fire.", "Medics carry casualties here. Hire them in Infantry."),
-                Works.Outpost => ("Scouts arrive automatically from the supply FOB.",
+                Works.Clinic => ("Treats nearby wounded once out of fire.", "Open a medbay to order medics for evacuation."),
+                Works.Outpost => ("Pick automatic teams before placing the ring.",
                     Join(Phrase("Each watch costs {0} supplies",Profile.Roster[(int)Role.Scout].Cost),Phrase(" and {0} people.",Profile.Roster[(int)Role.Scout].Personnel))),
                 Works.ForwardBase => ("Dispatch units here and extend your build area.", "Supply trucks run here from the main FOB."),
                 Works.Research => ("Earn research points while the lab stands.", "Open Research to unlock new units and skills."),
@@ -452,70 +462,6 @@ namespace Siltline
             Icon(18,button.x+8,button.y+7,17,calm);
             Text(play.Plan.NeedsBase ? "Find open ground near a base" : "Find open ground near our forces",
                 button.x+34,button.center.y,15,hot?white:ice,Type.Heavy);
-        }
-
-        void PostOrders(Rect area)
-        {
-            var post=Outpost;
-            int id=Game.Sites.IndexOf(post);
-            Text(post.Name,area.x+4,area.y+18,21,white,Type.Heavy,max:146);
-            int free=Game.PostVacancies(Game.Company,post);
-            Code(Join(Pair(free,post.Host.Capacity)," FREE"),area.xMax-44,area.y+18,ice,12,Align.Right);
-            ToolIcon(new Rect(area.xMax-34,area.y+1,34,32),15,Action.Back,"Close outpost   Esc");
-            var road=new Rect(area.x,area.y+40,area.width,30);
-            Paint(road,slate);
-            var priority=new Rect(road.x+154,road.y,road.width-154,road.height);
-            bool hot=Hitbox(priority,Action.Route,"Change the priority of supply deliveries",id);
-            if (hot) Paint(priority,raised);
-            if (post.Parent!=null)
-            {
-                var origin=new Rect(road.x,road.y,154,road.height);
-                bool locate=Hitbox(origin,Action.LocateBase,Join("Locate ",post.Parent.Name),Game.Sites.IndexOf(post.Parent));
-                Icon(18,origin.x+6,origin.y+5,16,locate?amber:quiet);
-                Text(post.Parent.Name,origin.x+28,origin.center.y,15,paper,Type.Heavy,max:120);
-            }
-            else Text("No supply FOB",road.x+7,road.center.y,14,paper,Type.Heavy);
-            Code(post.Priority==Urgency.Normal?"ROAD NORMAL":post.Priority==Urgency.High?"ROAD HIGH":"ROAD PAUSED",
-                road.xMax-7,road.center.y,hot?amber:ice,11,Align.Right);
-            Text("Automatic crews",area.x+4,area.y+90,17,paper,Type.Heavy);
-            Text("Cost per team",area.xMax-5,area.y+90,14,quiet,align:Align.Right);
-            float pitch=Mathf.Min(76,(area.height-139)/postTeams.Length);
-            for (int i=0;i<postTeams.Length;i++)
-            {
-                var rect=new Rect(area.x,area.y+106+i*pitch,area.width,pitch);
-                var role=postTeams[i];
-                var profile=Profile.Roster[(int)role];
-                bool active=Game.PostRequested(post,role);
-                bool locked=!Game.Company.CanRecruit(role);
-                bool hotTeam=Hitbox(rect,Action.PostTeam,null,(int)role);
-                string name=role==Role.Guard ? "Gunners" : role==Role.Mortar ? "Mortar team" : profile.Name;
-                string status=Game.PostStatus(post,role);
-                if (hotTeam)
-                    hint=locked?Join("Unlock in research  /  ",ResearchNode.RequiredFor(role).Name):
-                        active?Join(status,"  /  Stop replacements and recall the automatic team"):
-                        Join("Request ",name," and automatically replace losses  /  One unit slot");
-                if (hotTeam || active) Paint(rect,hotTeam?raised:slate);
-                float y=rect.center.y;
-                if (locked) Padlock(rect.x+5,y,quiet);
-                else
-                {
-                    Dot(new Vector2(rect.x+11,y),16,active?calm:quiet,true);
-                    if (active) Dot(new Vector2(rect.x+11,y),8,calm);
-                }
-                float size=Mathf.Min(45,rect.height);
-                Portrait(Bust(role),rect.x+21,y-size/2,size,locked?.6f:1);
-                float x=rect.x+24+size;
-                bool stacked=locked || status!=null;
-                Text(name,x,stacked?y-8:y,15,locked?quiet:paper,Type.Heavy,max:stacked?143:104);
-                string state=locked ? Join("Study  /  ",ResearchNode.RequiredFor(role).Name) : status;
-                if (state!=null) Text(state,x,y+8,13,locked?ice:status=="On duty"?calm:amber,max:rect.xMax-x-95);
-                Icon(11,rect.xMax-90,y-8,16,amber);
-                Code(Number(profile.Cost),rect.xMax-70,y,paper,13);
-                Icon(12,rect.xMax-36,y-8,16,ice);
-                Code(Number(profile.Personnel),rect.xMax-16,y,paper,13);
-                Block(rect.x,rect.yMax-1,rect.width,1,steel);
-            }
-            Text("The FOB automatically replaces lost teams.",area.x+4,area.y+122+pitch*postTeams.Length,14,quiet,max:area.width-8);
         }
 
         readonly int[] buildCounts=new int[Blueprint.Catalog.Length];
@@ -1037,8 +983,8 @@ namespace Siltline
             {
                 string alert=StockAlert(g);
                 var stock=new Rect(cx-118,r.y+11,110,22);
-                Hitbox(stock,Action.MapLayer,g.Role==Role.Hauler?"Manage this truck in Supply":
-                    "Open Supply to see nearby stores or attach a truck",(int)MapLayer.Supply);
+                if (Game.CanSupplyGroup(g)) Hitbox(stock,Action.SupplyGroup,"Preview a truck for this group",g.Id);
+                else Hitbox(stock,Action.MapLayer,"Manage trucks in Supply",(int)MapLayer.Supply);
                 Text(alert??"Reserve",stock.x,stock.center.y,12,alert==null?quiet:amber,max:55);
                 Code(Pair(g.People[0].Reserve,capacity),stock.xMax,stock.center.y,alert==null?ice:amber,10,Align.Right);
             }

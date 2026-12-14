@@ -150,7 +150,7 @@ namespace Siltline
             new Blueprint(Works.ForwardBase, "Forward base", "Command",
                 "Dispatch infantry and vehicles here. Adds three slots, a supply road and better comms.",
                 false, 125, 4, 120, 12, 10, slots: 3, scale: .8f),
-            new Blueprint(Works.Clinic, "Medbay", "Clinic", "Treats nearby wounded out of fire. Medics carry casualties here. It does not train medics.",
+            new Blueprint(Works.Clinic, "Medbay", "Clinic", "Treats nearby wounded out of fire. Request medics from the FOB to bring casualties here.",
                 false, 65, 2, 72, 9, 7, scale: .78f),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
                 true, Structure.Price, 0, 48, 0, 0),
@@ -172,7 +172,7 @@ namespace Siltline
                 false,60,1,64,6,5,scale:.7f),
             new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Provides two extra unit slots.",
                 false,70,2,76,9,6,slots:2,scale:.78f),
-            new Blueprint(Works.Outpost,"Outpost","Outpost","Trench ring linked to a supply FOB. Automatically requests scouts. Select the ring to change crews.",
+            new Blueprint(Works.Outpost,"Outpost","Outpost","Trench ring linked to a supply FOB. Choose teams now. The FOB trains and replaces them.",
                 true,60,0,90,11,11),
         };
     }
@@ -437,6 +437,7 @@ namespace Siltline
     public sealed class Assignment
     {
         public Works Type;
+        public PostRoster Watch { get; internal set; } = PostRoster.Default;
         public int Side = 1;
         public Vector2 Start, End;
         public readonly List<Vector2> Path = new List<Vector2>();

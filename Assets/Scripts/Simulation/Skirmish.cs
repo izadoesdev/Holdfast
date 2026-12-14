@@ -248,12 +248,11 @@ namespace Siltline
                     float best=float.MaxValue;
                     foreach (var clinic in f.Sites)
                     {
-                        if (clinic.Lost || clinic.Capture>0 || clinic.Type!=Works.Clinic) continue;
+                        if (clinic.Type!=Works.Clinic || clinic.Lost || clinic.Capture>0 || clinic.Host?.Collapsed==true) continue;
                         float distance=DistanceSquared(person.Position,clinic.Position);
                         if (distance<best) { best=distance; care=clinic; }
                     }
-                    var offset=(person.Position-care.Position).normalized*(care.Plan.Radius+2);
-                    if (!care.Lost && Map.Routes.Nearest(care.Position+offset,Travel.Foot,out var entry,6)) returnTo=entry;
+                    if (!care.Lost && Map.Routes.Nearest(CarePoint(care,person.Position),Travel.Foot,out var entry,6)) returnTo=entry;
                 }
                 observer.Assist(Map,person,returnTo,Ticks);
             }
@@ -356,21 +355,8 @@ namespace Siltline
                     // Track the current contact every tick, reassess alternatives less often.
                     person.NextCheck = Ticks+(person.Target!=null ? Person.ContactInterval : 6);
                 }
-                // Base aid reaches the hurt only out of the fight: not under fire
-                // and not at a base being overrun.
                 if (person.Health is Condition.Injured or Condition.Unable && !person.UnderFire(Ticks))
-                {
-                    float seconds=Parked(s.Side,Role.Ambulance,person.Position)?6:float.PositiveInfinity;
-                    foreach (var site in f.Sites)
-                    {
-                        if (site.Lost || site.Capture>0 || !site.Plan.ProvidesCare) continue;
-                        bool main=site==f.Sites[0];
-                        int reach=f.CareReach(site);
-                        if (DistanceSquared(person.Position,site.Position)>=reach*reach) continue;
-                        seconds=Mathf.Min(seconds,site.Type==Works.Clinic ? (site.Host==null?4:5) : main?5:12);
-                    }
-                    if (float.IsFinite(seconds)) person.ReceiveAid(f.CareRate*Step/seconds);
-                }
+                    BaseCare(f,person);
                 if (!digging)
                 {
                     long t0 = Timings.Now;
@@ -765,6 +751,7 @@ namespace Siltline
                 ExecuteOrders(companyAI,Company,Headquarters,blue,false);
             t = Timings.Lap(Timings.Part.Commander,t);
             Reap();
+            AdvanceMedbays();
             t = Timings.Lap(Timings.Part.Reap,t);
             Scout();
             t = Timings.Lap(Timings.Part.Scout,t);
