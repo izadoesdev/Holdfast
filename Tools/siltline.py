@@ -46,7 +46,7 @@ STAMP = re.compile(r"^\S+Z\|0x[0-9a-f]+\|")
 # ignores an unknown -check-* flag and would report the plain smoke test passed.
 SCENARIOS = {name: ["-batchmode", "-siltline-smoke", f"-check-{name}"] for name in (
     "adapt", "base", "buildings", "camera", "casualties", "closeup", "contacts", "convoy", "depot", "enemy",
-    "engineers", "fire", "destruction", "flank", "fleet", "houses", "load", "motion", "overview", "placement", "poses",
+    "engineers", "fire", "destruction", "flank", "fleet", "houses", "load", "mixed", "motion", "overview", "placement", "poses",
     "service", "session", "snow", "soak", "squad", "terrain", "units", "zoom", "menus", "flow", "towns", "rival")}
 SCENARIOS["smoke"] = ["-batchmode", "-siltline-smoke"]
 # Windowed: they need a real swap chain, so they open a window.

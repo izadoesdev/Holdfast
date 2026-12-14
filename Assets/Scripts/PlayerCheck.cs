@@ -435,6 +435,8 @@ namespace Siltline
                 yield return Rival(field);
             else if (Flag("-check-convoy"))
                 yield return Convoy(field,lens,target);
+            else if (Flag("-check-mixed"))
+                yield return Mixed(field,lens,target);
             else if (Flag("-check-depot"))
                 yield return Depot(field,lens,target);
             else if (Flag("-check-soak"))
@@ -1738,7 +1740,7 @@ namespace Siltline
             foreach (float v in samples) file.Write((short)Mathf.RoundToInt(Mathf.Clamp(v,-1,1)*32767));
         }
 
-        static Vector2 OpenField(Skirmish game,Vector2 axis)
+        static Vector2 OpenField(Skirmish game,Vector2 axis,Func<Vector2,bool> fits=null)
         {
             for (int z=47;z<216;z+=2)
             for (int x=32;x<95;x+=2)
@@ -1746,6 +1748,7 @@ namespace Siltline
                 var q=new Vector2(x,z);
                 if ((q-game.Map.Layout.home).sqrMagnitude<45*45 || !game.Map.ClearPlot(q,12)) continue;
                 if (!game.Map.ClearView(q-axis*10,1.5f,q+axis*10,1.5f)) continue;
+                if (fits!=null && !fits(q)) continue;
                 return q;
             }
             throw new Exception("No open field for replay");
@@ -2009,6 +2012,71 @@ namespace Siltline
             var start=column[0].Position;
             yield return Recording("Convoy",30*24,240,lens,target);
             Require(Vector2.Distance(column[0].Position,start)>30 ? null : $"the convoy did not drive past {center}");
+        }
+
+        // Two simultaneous move orders, one fixed shot. -capture-detail writes Footage/Mixed.mjpeg.
+        static IEnumerator Mixed(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var road=Vector2.right*12;
+            var walk=Vector2.up*8;
+            var center=OpenField(game,Vector2.right,p=>game.Map.Routes.OpenSegment(p-road,p+road,Travel.Wheel) &&
+                game.Map.Routes.OpenSegment(p-walk,p+walk,Travel.Foot));
+            var truck=game.StageCheck(1,Role.Hauler,center-road,"Freight");
+            var squad=game.StageCheck(1,Role.Line,center-walk,"Brook");
+            var driver=truck.Leader;
+            field.Rig.Inspect(center,false);
+            var keys=UnityEngine.InputSystem.Keyboard.current ??
+                UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,
+                new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.F2));
+            yield return null;
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            for (int i=0;i<60;i++) yield return null;
+            Require(field.Minimal && driver.Position.x<center.x-10 && squad.People.All(p=>p.Position.y<center.y-3)
+                ? null : "mixed: bad framing or starting positions");
+            Require(game.Move(game.Groups[truck.Id],center+road) && game.Move(game.Groups[squad.Id],center+walk)
+                ? null : "mixed: move refused");
+
+            bool OnCamera(Section team,int index)
+            {
+                var body=GameObject.Find($"{team.Call} {index+1}");
+                return body && Drawn(body.transform,lens);
+            }
+            using var film=DetailFilm.Open(lens,target,"Mixed");
+            int tick=game.Ticks, together=0;
+            bool drove=false, crossed=false, visible=false;
+            float clearance=float.MaxValue;
+            for (int frame=0;frame<60*12;frame++)
+            {
+                yield return null;
+                film?.Frame();
+                if (game.Ticks==tick) continue;
+                Require(game.Ticks==tick+1 ? null : "mixed: skipped a movement tick");
+                tick=game.Ticks;
+                drove|=driver.Previous.x<center.x && driver.Position.x>=center.x && Mathf.Abs(driver.Position.y-center.y)<2;
+                bool moving=false;
+                for (int i=0;i<squad.People.Length;i++)
+                {
+                    var p=squad.People[i];
+                    crossed|=p.Previous.y<center.y && p.Position.y>=center.y && Mathf.Abs(p.Position.x-center.x)<4;
+                    var d=p.Position-driver.Position;
+                    // Same oriented truck footprint as HullsApart, checked for every walker every tick.
+                    float along=Mathf.Abs(Vector2.Dot(d,driver.Facing));
+                    float side=Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(driver.Facing)));
+                    clearance=Mathf.Min(clearance,Mathf.Max(along-2.9f,side-1.45f));
+                    if (d.sqrMagnitude>49 || driver.Position.x-driver.Previous.x<.5f*Skirmish.Step ||
+                        p.Position.y-p.Previous.y<.5f*Skirmish.Step) continue;
+                    moving=true;
+                    if (!visible) visible=OnCamera(truck,0) && OnCamera(squad,i);
+                }
+                if (moving) ++together;
+            }
+            int through=squad.People.Count(p=>p.Position.y>center.y+2);
+            Debug.Log($"MIXED {center}: {together} ticks moving together, min hull clearance {clearance:F3} m, truck {driver.Position}, {through}/{squad.People.Length} across");
+            Require(drove && crossed && together>=10 && visible ? null : "mixed: no visible simultaneous crossing");
+            Require(clearance>=0 ? null : $"mixed: walker entered truck by {-clearance:F3} m");
+            Require(driver.Position.x>center.x+8 && through==squad.People.Length ? null : "mixed: traffic did not clear");
         }
 
         // A busy base: three trucks shuttling round FOB Alder and an excavator
