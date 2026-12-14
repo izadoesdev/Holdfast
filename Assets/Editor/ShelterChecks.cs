@@ -99,6 +99,24 @@ namespace Siltline.Editor
                 $"No sustained exposure response: {march.Duty} at {march.Position}");
             for (int t=26;t<=400;t++) march.Step(map,t);
             Require(!march.Walking && (march.Position-station).sqrMagnitude<.01f,"Lost original march");
+            // A short contact on this side of a barrier has no intervening
+            // screen, even if the ordinary probe would reach the other side.
+            var edge=front-Vector2.right;
+            Require(!Person.Screens(map,edge,edge+Vector2.right*.25f) &&
+                Person.Screens(map,edge,edge+Vector2.right*3),"screen behind both actors");
+            var back=Walker(5,start+Vector2.up*3);
+            back.Facing=Vector2.right;
+            var seen=Walker(6,back.Position+Vector2.right*16);
+            back.Acquire(seen,1);
+            back.Suppress(seen.Position,.2f,1);
+            bool ran=false;
+            for (int t=1;t<=60;t++)
+            {
+                back.Acquire(seen,t);
+                back.Step(map,t);
+                ran|=back.Running;
+            }
+            Require(ran && back.InTrench,"retained contact stopped a dash to the trench floor");
             Debug.Log("Shelter checks passed");
         }
     }

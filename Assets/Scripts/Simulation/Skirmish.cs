@@ -153,15 +153,15 @@ namespace Siltline
             return false;
         }
 
-        void Observe(Person observer)
+        void Observe(Person observer,bool local=false)
         {
             var s = observer.Team;
             if (!observer.Mobile || s.Isolated) return;
             // Indoor walkers have no view. Track maintains existing contacts
             // between glances, and Cover schedules a scan on rising.
-            if (observer.Inside && (!observer.AtPost || observer.Duty!=Duty.Holding || observer.Ducked)) return;
+            if (observer.Inside && (!observer.WatchingPost || observer.Ducked)) return;
             var look = new Look(observer,Ticks);
-            bool available=observer.AvailableForAid(Ticks);
+            bool available=!local && observer.AvailableForAid(Ticks);
             float bestTarget=float.MaxValue, nearestReport=float.MaxValue;
             float bestAid=float.PositiveInfinity;
             Person other = null, casualty = null, target = null;
@@ -173,8 +173,10 @@ namespace Siltline
             if (current!=null && current.Mobile && !current.Team.Isolated)
             {
                 float d=DistanceSquared(look.Eye,current.Aperture);
+                if (local && d<=Look.CloseSquared) return;
                 float score=observer.TargetScore(current,d,Ticks);
-                if (score<float.MaxValue && look.Sees(Map,current))
+                if (local) bestTarget=score;
+                else if (score<float.MaxValue && look.Sees(Map,current))
                 {
                     target=current;
                     bestTarget=score;
@@ -186,16 +188,18 @@ namespace Siltline
                 }
             }
             // Match the small margin used to retain a recently seen contact.
-            float search=observer.Seen is Sighting recent && Ticks-recent.At<Person.ContactMemory ? look.Radius*(1+Look.ReleaseMargin) : look.Radius;
+            float search=local ? Look.Close : observer.Seen is Sighting recent && Ticks-recent.At<Person.ContactMemory ? look.Radius*(1+Look.ReleaseMargin) : look.Radius;
             float range=observer.Range, rangeSquared=range*range;
             bool human=s.Stats.Human;
             var area = Nearby(look.Eye,search);
+            int relevant=Opponents(s.Side);
+            if (available) relevant|=NeedsAid;
             // Nearby always returns a positive rectangle. Avoid normalising
             // RectInt and multiplying the row index again for every cell.
             int left=area.x, width=area.width, end=left+area.yMax*Columns;
             for (int row=left+area.y*Columns;row<end;row+=Columns)
             for (int cell=row;cell<row+width;++cell)
-            for (var p=sectors[cell]; p!=null; p=p.NextInSector)
+            for (var p=(occupants[cell]&relevant)!=0 ? sectors[cell] : null; p!=null; p=p.NextInSector)
             {
                 if (p == observer) continue;
                 bool friendly = p.Team.Side == s.Side;
@@ -214,7 +218,7 @@ namespace Siltline
                 float d=DistanceSquared(look.Eye,p.Aperture);
                 if (d>search*search) continue;
                 bool nearerArmor=human && d<nearestArmor && Profile.Armored(p.Team.Role);
-                bool nearerReport=target==null && d<nearestReport;
+                bool nearerReport=!local && target==null && d<nearestReport;
                 if (!nearerArmor && !nearerReport && d>rangeSquared) continue;
                 float score=d>rangeSquared ? float.MaxValue : observer.TargetScore(p,d,Ticks);
                 if (score>=bestTarget && !nearerReport && !nearerArmor) continue;
@@ -236,6 +240,7 @@ namespace Siltline
                 }
             }
             if (armor!=null) observer.NoteArmor(armor.Position,Ticks);
+            if (local && target==null) return;
             observer.Acquire(target,Ticks);
             if (casualty!=null)
             {
@@ -348,13 +353,16 @@ namespace Siltline
             foreach (var person in s.People)
             {
                 if (person.Health==Condition.Dead) continue;
-                if (person.NextCheck <= Ticks)
+                // Interleave short looks without postponing the next full
+                // observation or running a second aid search.
+                bool due=person.NextCheck<=Ticks;
+                if (due || s.Stats.Human && ((Ticks+person.Key)&1)==0 && person.Mobile &&
+                    (indexed!=Ticks || (nearbySides[SectorAt(person.Position)]&Opponents(s.Side))!=0))
                 {
                     long t0 = Timings.Now;
-                    Observe(person);
+                    Observe(person,!due);
                     Timings.Lap(Timings.Part.Sight,t0);
-                    // Track the current contact every tick, reassess alternatives less often.
-                    person.NextCheck = Ticks+(person.Target!=null ? Person.ContactInterval : 6);
+                    if (due) person.NextCheck = Ticks+(person.Target!=null ? Person.ContactInterval : 6);
                 }
                 // Base aid reaches the hurt only out of the fight: not under fire
                 // and not at a base being overrun.
@@ -442,14 +450,19 @@ namespace Siltline
                     break;
                 }
             }
-            if (s.Role is not (Role.Line or Role.Guard) || !leader.Walking || leader.Duty!=Duty.Moving) return;
-            int mobile=0, movingHalves=0;
+            if (s.Role is not (Role.Line or Role.Guard)) return;
+            int mobile=0, movingHalves=0, watching=0;
             bool alert=false;
             foreach (var p in s.People)
             {
                 if (!p.Mobile) continue;
                 ++mobile;
-                if (p.CanBound) movingHalves |= 1 << (p.Slot&1);
+                if (p.CanBound)
+                {
+                    int half=1 << (p.Slot&1);
+                    movingHalves|=half;
+                    if (!wasCovering && p.CanShoot) watching|=half;
+                }
                 if ((p.Seen.HasValue && Ticks-p.Seen.Value.At<60) || p.Strain>.3f) alert=true;
             }
             // Don't wait for a handover from a half that can't move.
@@ -457,7 +470,8 @@ namespace Siltline
             if (s.Overwatch && (!wasCovering || Ticks>=s.NextBound))
             {
                 // Time each handover from the squad's contact, not a global beat.
-                s.Bound=wasCovering ? 1-s.Bound : ((leader.Key+s.Id)&1);
+                // If only one half has a contact, let it keep watch first.
+                s.Bound=wasCovering ? 1-s.Bound : watching==1 ? 0 : watching==2 ? 1 : (leader.Key+s.Id)&1;
                 s.NextBound=Ticks+54+(leader.Key+11*s.Bound)%23;
             }
         }
