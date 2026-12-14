@@ -52,6 +52,7 @@ namespace Siltline
         Vector2 mouse;
         Rect chart;
         string hint;
+        int glyphs;
         int fieldHits;
         bool pointerOnPanel;
         // Multiplies the alpha of everything drawn while it is below one, so a
@@ -280,8 +281,12 @@ namespace Siltline
             for (int i=0; i<text.Length; ++i)
             {
                 int n = Index(text[i]);
-                if (n != 0) Paint(new Rect(x-5*s,top,64*s,64*s),tint,
-                    new Rect((n%32)*64,((int)type*3+n/32)*64,64,64));
+                if (n != 0)
+                {
+                    ++glyphs;
+                    Paint(new Rect(x-5*s,top,64*s,64*s),tint,
+                        new Rect((n%32)*64,((int)type*3+n/32)*64,64,64));
+                }
                 x += face[n]*s+spacing;
             }
         }

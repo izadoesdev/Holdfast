@@ -8,9 +8,13 @@ namespace Siltline
     // the view exactly and never bob with a walking soldier. Counters that
     // would overlap gather into a grid ordered by roster number around their
     // shared centre; every change of place eases over about 150 ms.
+    // A counter carries no words: a role icon in the side's colour and only
+    // the marks that need a glance (in contact, pinned, hurt, under strength,
+    // order unanswered, picked). Names and activity are on hover, the roster
+    // and unit card, and the close labels.
     public sealed partial class FieldHud
     {
-        const float CounterWidth = 40, CounterHeight = 22, CounterPad = 10;
+        const float CounterWidth = 24, CounterHeight = 22, CounterPad = 10;
         // Critically damped: a move between places starts gently and is 97% done in 150 ms.
         // Long moves are capped at a speed the eye can follow (14 px a frame at 60 Hz).
         const float Glide = .055f, GlideSpeed = 840;
@@ -32,7 +36,7 @@ namespace Siltline
             public Vector2 Velocity;   // of Offset, for the critically damped glide
             public Vector2 Last;       // Target last frame
             public Rect Rect;          // counter drawn this frame
-            public int Cluster, Previous, Slot, Hops, Line;
+            public int Cluster, Previous, Slot, Hops;
             public float Hold;         // seconds this counter's cluster stays as it is after a change
             public bool Known, Shown;
         }
@@ -56,7 +60,9 @@ namespace Siltline
         }
         int[] contactKeys = new int[256];
         EnemyCluster[] enemies = new EnemyCluster[256];
-        readonly Rect[] lines = new Rect[16];
+        // Letters drawn on counters and the unit under the pointer, for the player checks.
+        int counterGlyphs;
+        string counterHint;
 
         // Share the friendly display positions across the field and both maps.
         // Keep detached people even when the unit centre is outside the view.
@@ -369,7 +375,9 @@ namespace Siltline
 
         void Counters()
         {
+            counterHint = null;
             if (wideness <= 0) return;
+            int drawn = glyphs;
             opacity = wideness;
             bool live = wideness >= .5f;
             // Ticks from a pushed counter back to its unit go under every plate.
@@ -407,101 +415,51 @@ namespace Siltline
                 if (live) Hitbox(Grow(t.Rect,CounterPad),Action.Unit,null,id);
                 bool hot = over == id || play.Hovered == g;
                 Counter(g,t.Rect,play.Selection.Contains(g),hot);
-                if (over == id) hint = g.Call+"  /  "+Activity(g);
+                if (over == id) hint = counterHint = g.Call+"  /  "+Activity(g);
             }
-            // One short line for each selected unit: its name and what it is doing.
-            int placed = 0;
-            if (live && play.Selection.Count <= 6)
-                foreach (var g in play.Selection)
-                {
-                    if (g.Id >= tracks.Length || !tracks[g.Id].Shown) continue;
-                    placed = SelectedLine(g,ref tracks[g.Id],placed);
-                }
             opacity = 1;
+            counterGlyphs += glyphs-drawn;
         }
 
         void Counter(Group g,Rect r,bool picked,bool hot)
         {
             var side = g.Party >= 0 ? amber : unitBlue;
-            if (g.Contact)
+            if (g.Contact || g.PinnedDown)
             {
                 Border(Grow(r,4),Fade(ink,.8f),1);
                 Border(Grow(r,3),accent,2);
+                // Pinned: a heavy bar over the frame, readable without colour.
+                if (g.PinnedDown)
+                {
+                    Block(r.x-4,r.y-8,r.width+8,5,ink);
+                    Block(r.x-3,r.y-7,r.width+6,3,accent);
+                }
             }
             if (picked) Border(Grow(r,1.5f),white,2);
             else Border(Grow(r,1),Fade(ink,.9f));
             Paint(r,hot ? raised : ink);
             if (hot && !picked) Border(r,Fade(paper,.6f));
-            Block(r.x,r.y,17,r.height,side);
-            if (g.Number != null) Text(g.Number,r.x+8.5f,r.center.y,14,ink,Type.Heavy,Align.Center,max:15);
-            Icon(Insignia(g.Role),r.x+21,r.y+4,14,picked ? white : side);
-            // Strength: people present out of the unit's full number.
+            Block(r.x,r.y,3,r.height,side);
+            Icon(Insignia(g.Role),r.x+5.5f,r.y+3,16,picked ? white : side);
+            // Strength only once someone is missing: people present out of the full number.
             float share = g.People.Length > 0 ? Mathf.Clamp01(g.Present/(float)g.People.Length) : 0;
-            Block(r.x,r.yMax,r.width,3,ink);
-            Block(r.x,r.yMax+.5f,r.width*share,2,share < .5f ? accent : calm);
+            if (share < 1)
+            {
+                Block(r.x,r.yMax,r.width,3,ink);
+                Block(r.x,r.yMax+.5f,r.width*share,2,share < .5f ? accent : amber);
+            }
             if (g.Pending)
             {
                 Dot(new Vector2(r.xMax,r.y),10,ink);
                 Dot(new Vector2(r.xMax,r.y),7,amber);
             }
-            if (g.Wounded > 0)
+            if (g.Wounded > 0 || g.Damaged)
             {
                 var mark = new Rect(r.x-4,r.y-4,10,10);
                 Paint(mark,accent);
                 Block(mark.x+4,mark.y+2,2,6,white);
                 Block(mark.x+2,mark.y+4,6,2,white);
             }
-        }
-
-        // Beside the counter, or beside its whole cluster on the counter's
-        // row, or under the cluster; never over another counter. Where no
-        // place is free the line is left out (the tooltip still has it).
-        int SelectedLine(Group g,ref Track t,int placed)
-        {
-            if (placed >= lines.Length) return placed;
-            float callWidth=Length(g.Call,13,Type.Heavy);
-            float width = callWidth+Length(Activity(g),13)+20;
-            var r = t.Rect;
-            var block = r;
-            if (t.Cluster >= 0)
-                for (int k = 0; k < shownCount; ++k)
-                    if (tracks[shown[k]].Cluster == t.Cluster)
-                    {
-                        var o = tracks[shown[k]].Rect;
-                        block = Rect.MinMaxRect(Mathf.Min(block.x,o.x),Mathf.Min(block.y,o.y),Mathf.Max(block.xMax,o.xMax),Mathf.Max(block.yMax,o.yMax));
-                    }
-            for (int attempt = 0; attempt < 3; ++attempt)
-            {
-                int side = (t.Line+attempt)%3;
-                var line = side == 0 ? new Rect(block.xMax+6,r.y+1,width,20) :
-                    side == 1 ? new Rect(block.x-6-width,r.y+1,width,20) : new Rect(r.center.x-width*.5f,block.yMax+7,width,20);
-                bool clear=LineClear(line,placed,g.Id);
-                for (int stack = 0; stack < 4 && side == 2 && !clear; ++stack)
-                {
-                    line.y += 23;
-                    clear=LineClear(line,placed,g.Id);
-                }
-                if (!clear) continue;
-                t.Line = side;
-                line = Snap(line);
-                lines[placed] = line;
-                if (side != 2 && block != r) Stroke(new Vector2(side == 0 ? r.xMax : r.x,r.center.y),new Vector2(side == 0 ? line.x : line.xMax,r.center.y),1,Fade(white,.5f));
-                Paint(line,Fade(ink,.92f));
-                Block(line.x,line.y,2,line.height,white);
-                float x = line.x+8;
-                Text(g.Call,x,line.center.y,13,white,Type.Heavy);
-                Text(Activity(g),x+callWidth+6,line.center.y,13,g.Pending ? amber : ice);
-                return placed+1;
-            }
-            return placed;
-        }
-
-        bool LineClear(Rect line,int placed,int self)
-        {
-            for (int k = 0; k < shownCount; ++k)
-                if (shown[k] != self && Grow(tracks[shown[k]].Rect,2).Overlaps(line)) return false;
-            for (int i = 0; i < placed; ++i) if (lines[i].Overlaps(line)) return false;
-            return true;
         }
 
         static readonly Vector2[] ringOffsets=BuildRingOffsets();
@@ -519,11 +477,13 @@ namespace Siltline
         }
 
         // Enemy reports as round red counters: the shape that was seen and a
-        // ring that empties as the report ages. Reports that overlap merge,
+        // ring that empties as the report ages, without words. Reports that overlap merge,
         // in a fixed order so the merged counter does not wander.
         void EnemyCounters()
         {
+            counterGlyphs = 0;
             if (wideness <= 0) return;
+            int drawn = glyphs;
             int n=play.Picture.Count;
             if (n>contactKeys.Length)
             {
@@ -572,18 +532,20 @@ namespace Siltline
                 }
                 if (hot) Dot(p,19,raised);
                 Icon(Insignia(c.Shape),p.x-7,p.y-7,14,accent);
-                if (cluster.Count > 1)
-                {
-                    var badge = new Vector2(p.x+11,p.y-10);
-                    Dot(badge,14,accent);
-                    Code(Number(cluster.Count),badge.x,badge.y,white,10,Align.Center);
-                }
+                // One pip for each merged report, a bar beyond four; the count is on hover.
+                int pips = Mathf.Min(cluster.Count,4);
+                float row = pips*6-2;
+                if (cluster.Count > 1) Block(p.x-row*.5f-1,p.y+15,row+2,6,ink);
+                if (cluster.Count > 4) Block(p.x-row*.5f,p.y+16,row,4,accent);
+                else if (cluster.Count > 1)
+                    for (int i = 0; i < pips; ++i) Block(p.x-row*.5f+i*6,p.y+16,4,4,accent);
                 if (hot && play.View.RevealEnemies)
                     hint=Join(cluster.Count>1 ? Phrase("{0} enemies",cluster.Count) : c.Stats.RivalName,"  /  Live view");
                 else if (hot) hint = (cluster.Count > 1 ? Phrase("{0} enemy reports  /  ",cluster.Count) : c.Stats.RivalName+"  /  ")+c.Source+
                     (cluster.InSight ? "  /  In sight" : "  /  Last seen at "+Clock(c.At));
             }
             opacity = 1;
+            counterGlyphs = glyphs-drawn;
         }
 
         // Read by picking, box selection and the player checks.
@@ -608,5 +570,7 @@ namespace Siltline
         internal int CounterHops(int id) => tracks[id].Hops;
         internal bool CounterGliding(int id) => tracks[id].Offset != tracks[id].Target;
         internal int Counted => shownCount;
+        internal int CounterGlyphs => counterGlyphs;
+        internal string CounterHint => counterHint;
     }
 }

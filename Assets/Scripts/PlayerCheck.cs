@@ -4428,8 +4428,16 @@ namespace Siltline
             field.Selection.Add(game.Groups.First(g=>g.Role==Role.Line && g!=first));
             Point(mouse,rest);
             for (int i=0;i<30;i++) yield return null;
-            Point(mouse,At(game.Groups.First(g=>g.Role==Role.Medic)));
+            var hovered=game.Groups.First(g=>g.Role==Role.Medic);
+            Point(mouse,At(hovered));
             for (int i=0;i<20;i++) yield return null;
+            // From afar the counters and enemy reports carry no words, picked
+            // or not; the name and activity are on the unit under the pointer.
+            Require(hud.Counted>=field.Selection.Count && hud.CounterGlyphs==0 ? null :
+                $"{hud.CounterGlyphs} letters on {hud.Counted} distant counters");
+            Require(hud.CounterHint!=null && hud.CounterHint.StartsWith(hovered.Call) ? null :
+                $"hovering {hovered.Call}'s counter gave '{hud.CounterHint}'");
+            Debug.Log($"ZOOM counters: {hud.Counted} icon counters without words, hover reads '{hud.CounterHint}'");
             Save(lens,target,"ZoomWide");
             Point(mouse,rest);
             field.Rig.Overview();
