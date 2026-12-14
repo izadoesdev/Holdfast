@@ -1562,7 +1562,13 @@ namespace Siltline
             foreach (var g in available)
             {
                 if (!assault.Contains(g.Id)) continue;
-                if (g.Id==probing) Task(g,new Direction(g.Id,Around(g,axis[g.Id]),"Probe"),tick,600);
+                if (g.Id==probing)
+                {
+                    // The lead can move as soon as everyone has assembled.
+                    // Only a repeat of the probe needs the retry delay.
+                    int patience=lastTask.TryGetValue(g.Id,out int last) && last>=released ? 600 : 0;
+                    Task(g,new Direction(g.Id,Around(g,axis[g.Id]),"Probe"),tick,patience);
+                }
                 else Task(g,new Direction(g.Id,RallySpot(g),"Wait for the probe"),tick,600);
             }
             Escort(reports,tick);
