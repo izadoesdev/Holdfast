@@ -47,15 +47,16 @@ if not Path("no-output").exists():
         self.addCleanup(mock.stop)
         self.rsp = self.graph(1)
 
-    def graph(self, age, game="", tools=""):
+    def graph(self, age, game="", tools="", target="STANDALONE_OSX"):
         folder = self.bee/str(age)
         folder.mkdir()
         rsp = folder/"Assembly-CSharp.rsp"
-        rsp.write_text(f'-define:UNITY_EDITOR\n-define:AGE_{age}\n-r:"required lib.dll"\n'
+        defines = f"-define:UNITY_EDITOR\n-define:UNITY_{target}\n"
+        rsp.write_text(f'{defines}-define:AGE_{age}\n-r:"required lib.dll"\n'
                        f'-out:"old.dll"\n"gone.cs"\n{game}')
         os.utime(rsp, (age, age))
         (folder/"Assembly-CSharp-Editor.rsp").write_text(
-            '-define:UNITY_EDITOR\n-r:"old/Assembly-CSharp.ref.dll"\n'+tools)
+            defines+'-r:"old/Assembly-CSharp.ref.dll"\n'+tools)
         return rsp
 
     def compile(self, *expected, fails=False):
@@ -74,10 +75,24 @@ if not Path("no-output").exists():
         self.graph(4, game='-r:"missing.dll"')
         self.graph(5).write_text("-define:PLAYER")
         game, tools = cli.unity_settings()
-        self.assertEqual(game, ["-define:UNITY_EDITOR", "-define:AGE_2", '-r:"required lib.dll"'])
-        self.assertEqual(tools, ["-define:UNITY_EDITOR"])
+        defines = ["-define:UNITY_EDITOR", "-define:UNITY_STANDALONE_OSX"]
+        self.assertEqual(game, defines+["-define:AGE_2", '-r:"required lib.dll"'])
+        self.assertEqual(tools, defines)
         self.ref.unlink()
         with self.assertRaisesRegex(cli.Failure, "required lib.dll"):
+            cli.cmd_compile(None)
+        self.assertFalse(self.calls.exists())
+
+    def test_newer_legacy_graphs_cannot_change_the_mac_target(self):
+        self.graph(2, target="WEBGL")
+        self.graph(3, target="STANDALONE_WIN")
+        mismatch = self.graph(4).with_name("Assembly-CSharp-Editor.rsp")
+        mismatch.write_text(mismatch.read_text().replace("STANDALONE_OSX", "WEBGL"))
+        game, tools = cli.unity_settings()
+        self.assertIn("-define:AGE_1", game)
+        self.assertIn("-define:UNITY_STANDALONE_OSX", tools)
+        self.rsp.unlink()
+        with self.assertRaisesRegex(cli.Failure, "siltline.py check"):
             cli.cmd_compile(None)
         self.assertFalse(self.calls.exists())
 

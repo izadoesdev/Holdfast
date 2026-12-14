@@ -1,11 +1,34 @@
 """Run with python3 -m unittest discover -s Tools -p test_siltline_stage.py."""
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import siltline as tool
+
+
+class PlayGuardTests(unittest.TestCase):
+    def test_scoped_process_lookup(self):
+        pid = str(os.getpid())
+        self.assertEqual(list(tool.processes(pid)), [pid])
+
+    def test_wait_checks_only_the_front_process_and_guard_reuses_its_table(self):
+        player = "/Applications/Siltline.app/Contents/MacOS/Siltline 2027"
+        table = {"1": ("0", player), "2": ("0", player+" -batchmode"), "3": ("0", "Editor")}
+        for front in table:
+            def lookup(command, **kwargs):
+                output = "ASN:0x1" if command[1] == "front" else f'"pid"={front}'
+                return subprocess.CompletedProcess(command, 0, stdout=output)
+
+            with self.subTest(front=front), patch("subprocess.run", side_effect=lookup), \
+                 patch.object(tool, "processes", return_value={front: table[front]}) as processes:
+                expected = "1" if front == "1" else None
+                self.assertEqual(tool.playing(table), expected)
+                processes.assert_not_called()
+                self.assertEqual(tool.playing(), expected)
+                processes.assert_called_once_with(front)
 
 
 class StageTests(unittest.TestCase):
