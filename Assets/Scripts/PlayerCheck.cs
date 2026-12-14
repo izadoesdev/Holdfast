@@ -98,6 +98,53 @@ namespace Siltline
                 field.Rig.Center(new Vector2(110,153));
                 for (int i=0;i<12;i++) yield return null;
                 Save(lens,target,"FrostmillPower");
+                Require(!district.Routes.Free(Vale.Quay,Travel.Foot) &&
+                    !district.Routes.Free(Vale.BondStore,Travel.Wheel) &&
+                    district.Routes.Reachable(new Vector2(88,154),new Vector2(128,162),Travel.Wheel)
+                    ? null : "Quay footprints or warehouse road access");
+                for (int row=148;row<=160;row++)
+                {
+                    for (int x=75;x<=80;x++)
+                        Require(district.Bed(new Vector2(x,row))<Vale.WharfDeck-.05f ? null : "Snow intersects pier");
+                    // Leave room for the bow on the bend into the harbor.
+                    if (Mathf.Abs(row-Vale.Quay.y)<=5)
+                        Require(district.Layout.middle[row]+district.Layout.LaunchDrift(row)+1.6f<Vale.Quay.x-Vale.CraneReach-1.5f
+                            ? null : "Launch route intersects mooring");
+                }
+                field.Rig.Center(Vale.Quay);
+                var cargo=GameObject.Find("Quay cargo").transform;
+                var lighter=GameObject.Find("Timber lighter").transform;
+                var cable=GameObject.Find("Quay cable").transform;
+                for (int i=0;i<24;i++) yield return null;
+                Save(lens,target,"FrostmillHarbor");
+                field.Act(Action.Pause);
+                yield return null;
+                var frozen=cargo.position;
+                var moored=lighter.position;
+                for (int i=0;i<10;i++) yield return null;
+                Require(field.Paused && frozen==cargo.position && moored==lighter.position ? null : "Quay moved on pause");
+                field.Act(Action.Pause);
+                field.Act(Action.Speed);
+                bool landed=false,raised=false;
+                for (int i=0;i<600 && !landed;i++)
+                {
+                    yield return null;
+                    var load=cargo.position;
+                    Require((load.Ground()-Vale.Quay).magnitude>4.3f &&
+                        (load.Ground()-cable.position.Ground()).sqrMagnitude<.001f &&
+                        load.y>lighter.position.y+.65f ? null : "Detached or submerged cargo");
+                    if (!raised && load.y>3.8f && load.x>74)
+                    {
+                        raised=true;
+                        Save(lens,target,"FrostmillLift");
+                    }
+                    landed=raised && load.z>158 && Mathf.Abs(load.y-Vale.WharfDeck)<.015f;
+                }
+                field.Act(Action.Speed);
+                Require(landed ? null : "Crane did not land the load on the quay");
+                field.Rig.Center(Vale.Quay,true);
+                for (int i=0;i<12;i++) yield return null;
+                Save(lens,target,"FrostmillWaterfront");
                 field.Act(Action.Menu);
                 field.Act(Action.Leave);
                 field.Act(Action.Main);

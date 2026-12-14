@@ -8,7 +8,7 @@ namespace Siltline
     {
         readonly System.Collections.Generic.List<Mesh> railway=new();
 
-        void FinishSection(string name)
+        Transform FinishSection(string name)
         {
             var mesh=new Mesh{name=name};
             Upload(mesh);
@@ -18,6 +18,7 @@ namespace Siltline
             body.GetComponent<MeshFilter>().sharedMesh=mesh;
             body.GetComponent<MeshRenderer>().sharedMaterial=material;
             positions.Clear(); normals.Clear(); colors.Clear(); grains.Clear(); triangles.Clear();
+            return body.transform;
         }
 
         static readonly Color32 steel=new(24,33,40,255), black=new(8,11,15,255),
@@ -263,6 +264,7 @@ namespace Siltline
 
             FinishSection("Frostmill station");
             BuildBlocks();
+            BuildHarbor();
         }
     }
 }
