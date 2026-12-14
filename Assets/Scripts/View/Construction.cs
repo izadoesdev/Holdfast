@@ -1,0 +1,182 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class FieldView
+    {
+        readonly ConstructionKit kit=new();
+
+        // Trenches have their own live terrain mesh. Leave a failed conversion
+        // bare even if the crew hasn't yet arrived to cancel it.
+        internal static bool ShowWork(Assignment work) =>
+            work.Side>0 && work.Type!=Works.Trench && work.Building?.Collapsed!=true &&
+            (work.Type!=Works.Fortify || work.Building!=null) && (!work.Conversion || work.Building.Stage<3);
+
+        // Complete publishes the path's legs in order before releasing the job.
+        // Fill the last gap once, then leave the existing sections under the
+        // field root. A cancelled job never has corresponding published legs.
+        bool KeepLeg(Works type,Vector2 a,Vector2 b,int side)
+        {
+            if (side<=0) return false;
+            foreach (var pair in construction)
+            {
+                var work=pair.Key;
+                var project=pair.Value;
+                int i=project.HandedOver;
+                if (project.Segments==null || work.Type!=type || work.Progress<1 ||
+                    i+1>=work.Path.Count || work.Path[i]!=a || work.Path[i+1]!=b) continue;
+                if (++project.HandedOver==work.Path.Count-1)
+                {
+                    LayPath(work,project);
+                    project.Segments.Clear();
+                }
+                return true;
+            }
+            return false;
+        }
+
+        // The works FBXs have a staked pad, frame, finished shell and close
+        // detail. The shells aren't CPU-readable in the player. Bridge those
+        // parts with one local mesh per building, in the same atlas and model
+        // space. Never change the root scale chosen by Make (including compounds).
+        internal sealed partial class ConstructionKit
+        {
+            const int Frame=56, Clad=96;
+            // Art/machines.py: VehicleWorks, eight swatches across.
+            enum Tile
+            {
+                Team=3, Canvas=4, Panel=5, Glass=8, Alloy=13, Steel=14,
+                Plank=16, Wood=17, Log=18, Bag=19, Web=20, Crate=22, Hazard=27,
+                Concrete=32, Gravel=33, Earth=34, Sod=35, Roof=36, Cream=37,
+                Aid=38, Rib=39, Pad=40, Tarp=42
+            }
+
+            // One set of scratch buffers for the field, sized for the command
+            // site. Each piece has six independent hard-edged quads.
+            const int Pieces=208, Vertices=6*4;
+            readonly List<Vector3> points=new(Pieces*Vertices), normals=new(Pieces*Vertices);
+            readonly List<Vector4> tangents=new(Pieces*Vertices);
+            readonly List<Vector2> uv=new(Pieces*Vertices);
+            readonly List<(int on,int off)> courses=new(Pieces);
+            readonly List<int> indices=new(Pieces*36);
+            Material paint;
+
+            internal sealed class Build
+            {
+                internal readonly Mesh Mesh;
+                readonly Renderer panels;
+                readonly List<(Renderer part,int on,int off)> original=new(4);
+                readonly (int on,int off)[] spans;
+                readonly List<int> indices;
+                int shown=-1, next;
+
+                internal Build(ConstructionKit kit,Transform body,Renderer[] parts)
+                {
+                    if (parts!=null)
+                        foreach (var part in parts)
+                        {
+                            if (!part.transform.IsChildOf(body)) continue;
+                            var name=part.name;
+                            if (name.EndsWith("_Site")) original.Add((part,0,42));
+                            else if (name.EndsWith("_Frame")) original.Add((part,Frame,Clad));
+                            else original.Add((part,name.EndsWith("_Detail") ? 99 : Clad,101));
+                        }
+
+                    spans=kit.courses.ToArray();
+                    indices=kit.indices;
+                    Mesh=new Mesh { name="Work in place" };
+                    Mesh.MarkDynamic();
+                    Mesh.SetVertices(kit.points);
+                    Mesh.SetNormals(kit.normals);
+                    Mesh.SetTangents(kit.tangents);
+                    Mesh.SetUVs(0,kit.uv);
+                    Mesh.RecalculateBounds();
+                    var obj=new GameObject(Mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
+                    obj.transform.SetParent(body,false);
+                    obj.GetComponent<MeshFilter>().sharedMesh=Mesh;
+                    panels=obj.GetComponent<MeshRenderer>();
+                    panels.sharedMaterial=kit.paint;
+                }
+
+                bool Visible(int on,int off)
+                {
+                    if (shown>=off) return false;
+                    next=Mathf.Min(next,shown<on ? on : off);
+                    return shown>=on;
+                }
+
+                // Only the index list changes, and only when a piece goes in
+                // or comes off the pile. SetTriangles copies the shared scratch
+                // list; the vertices, normals, UVs and bounds stay put.
+                internal void Show(float progress)
+                {
+                    int step=Mathf.FloorToInt(100*Mathf.Clamp01(progress));
+                    if (step>=shown && step<next) return;
+                    shown=step;
+                    next=101;
+                    foreach (var (part,on,off) in original) Toggle(part,Visible(on,off));
+                    indices.Clear();
+                    for (int i=0;i<spans.Length;i++)
+                    {
+                        if (!Visible(spans[i].on,spans[i].off)) continue;
+                        for (int j=i*Vertices;j<(i+1)*Vertices;j+=4)
+                        {
+                            indices.Add(j); indices.Add(j+1); indices.Add(j+2);
+                            indices.Add(j); indices.Add(j+2); indices.Add(j+3);
+                        }
+                    }
+                    Mesh.SetTriangles(indices,0,false);
+                    Toggle(panels,indices.Count>0);
+                }
+            }
+
+            internal Build Assemble(Transform body,Renderer[] parts,Structure repair=null)
+            {
+                if (!paint) paint=Resources.Load<Material>("Field/Materials/VehicleWorks");
+                points.Clear(); normals.Clear(); tangents.Clear(); uv.Clear(); courses.Clear();
+                if (repair!=null) Shore(repair);
+                else Layout(body.name);
+                return new Build(this,body,parts);
+            }
+
+            void Block(int on,Tile tile,float x,float y,float z,float w,float h,float d,int off=Clad) =>
+                Block(on,tile,new Vector3(x,y,z),new Vector3(w,h,d),Quaternion.identity,off);
+
+            void Beam(int on,Tile tile,Vector3 a,Vector3 b,float h,float d,int off=Clad)
+            {
+                var run=b-a;
+                Block(on,tile,(a+b)*.5f,new Vector3(run.magnitude,h,d),Quaternion.FromToRotation(Vector3.right,run),off);
+            }
+
+            void Block(int on,Tile tile,Vector3 center,Vector3 size,Quaternion turn,int off)
+            {
+                courses.Add((on,off));
+                var right=turn*Vector3.right;
+                var up=turn*Vector3.up;
+                var forward=turn*Vector3.forward;
+                var x=right*(size.x*.5f);
+                var y=up*(size.y*.5f);
+                var z=forward*(size.z*.5f);
+                var corner=new Vector2(((int)tile%8+.068f)/8,1-((int)tile/8+.932f)/8);
+                Face(center+z,x,y,forward,right);
+                Face(center-z,-x,y,-forward,-right);
+                Face(center+x,-z,y,right,-forward);
+                Face(center-x,z,y,-right,forward);
+                Face(center+y,x,-z,up,right);
+                Face(center-y,x,z,-up,right);
+
+                void Face(Vector3 p,Vector3 across,Vector3 rise,Vector3 normal,Vector3 tangent)
+                {
+                    points.Add(p-across-rise); points.Add(p+across-rise);
+                    points.Add(p+across+rise); points.Add(p-across+rise);
+                    var t=new Vector4(tangent.x,tangent.y,tangent.z,1);
+                    for (int i=0;i<4;i++) { normals.Add(normal); tangents.Add(t); }
+                    const float span=.864f/8;
+                    uv.Add(corner); uv.Add(corner+new Vector2(span,0));
+                    uv.Add(corner+new Vector2(span,span)); uv.Add(corner+new Vector2(0,span));
+                }
+            }
+        }
+    }
+}
