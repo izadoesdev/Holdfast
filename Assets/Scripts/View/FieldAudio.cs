@@ -256,7 +256,7 @@ namespace Siltline
         {
             var end = shot.Impact.Ground();
             var weapon = shot.Weapon;
-            string report = shot.SniperReport ? "Sniper" : Report(weapon);
+            string report = shot.Sniper && weapon==Weapon.Marksman ? "Sniper" : Report(weapon);
             bool heavy = weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
             Vector2 closest = end;
             float travel = 0, along = .75f;
@@ -273,7 +273,7 @@ namespace Siltline
             }
             else Hear(rig,end,report,Strength(weapon)*.36f,delay:.18f,distant:true);
 
-            float near = Mathf.InverseLerp(heavy ? 28 : 14,2,Vector2.Distance(closest,rig.Focus))*
+            float near = Mathf.InverseLerp(heavy ? 28 : shot.Sniper ? 21 : 14,2,Vector2.Distance(closest,rig.Focus))*
                          Mathf.InverseLerp(heavy ? 93 : 66,32,rig.Span);
             if (near <= 0) return;
             bool trail = weapon == Weapon.Launcher;
@@ -282,7 +282,7 @@ namespace Siltline
             // Clip each side of the sweep independently: the sound doesn't
             // cross the ear if its visible path ends just short of it.
             Hear(rig,closest,trail ? "Trail" : heavy ? "Rush" : "Snap",
-                near*(trail ? .55f : heavy ? .67f : .57f),Pass,delay,
+                near*(trail ? .55f : heavy ? .67f : shot.Sniper ? .87f : .57f),Pass,delay,
                 Mathf.Clamp(travel*along,-.63f,.63f),Mathf.Clamp(travel*(1-along),-.87f,.87f));
         }
 

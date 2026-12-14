@@ -57,7 +57,7 @@ namespace Siltline
             new Profile("Heavy tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,4.6f,4),
             new Profile("IFV · Badger", "Park to share a small reserve with nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
             new Profile("AFV · Swift", "Mobile relay. Speeds nearby friendly messages.", Travel.Wheel,1,160,8.1f,2),
-            new Profile("Sniper pair", "Two observers with extended reach.", Travel.Foot,2,95,2.55f),
+            new Profile("Sniper pair", "Pins exposed infantry at long range. Even misses force heads down.", Travel.Foot,2,95,2.55f),
             new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
             new Profile("Mortar team", "Halts to fire on enemies reported 70 to 600 m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,120,2.3f),

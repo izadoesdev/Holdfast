@@ -15,8 +15,7 @@ namespace Siltline
     {
         public readonly Vector3 Muzzle, Impact;
         public readonly int Side, Tick;
-        public readonly bool Hit;
-        internal readonly bool SniperReport;
+        public readonly bool Hit, Sniper;
         // Whether any of our people can see who fired. A round from out of
         // sight shows only where it lands and is heard only as it goes by.
         public readonly bool Seen;
@@ -25,11 +24,11 @@ namespace Siltline
         // Index in the friendly roster or visible contacts, never a target ID.
         internal readonly int Vehicle;
 
-        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int vehicle=-1,bool sniperReport=false)
+        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int vehicle=-1,bool sniper=false)
         {
             Muzzle=muzzle; Impact=impact; Side=side; Tick=tick; Hit=hit; Seen=seen; Weapon=weapon; Strike=strike;
             Vehicle=seen ? vehicle : -1;
-            SniperReport=sniperReport;
+            Sniper=sniper;
         }
     }
 
@@ -520,7 +519,8 @@ namespace Siltline
             int pause=(int)(((guard ? 50 : 33)+(int)(Roll()*22))*(1+Mathf.Max(0,distance-30)/50));
             p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : 3) : tank ? 120+(int)(Roll()*40) : pause);
             p.FireUntil=Ticks+Person.FireGestureTicks;
-            float chance=tank ? .42f : heavy ? .22f : scout ? .28f : guard ? .055f : .116f;
+            float chance=tank ? .42f : heavy ? .22f : sniper && enemy.Team.Stats.Human ? .52f :
+                scout ? .28f : guard ? .055f : .116f;
             // Half the hits at `half` metres and a fifth at twice that: beyond close
             // range fire mostly pins people down rather than hitting them.
             float half=sniper ? 70 : heavy || scout ? 40 : 26;
@@ -551,8 +551,7 @@ namespace Siltline
                 guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
             var strike=hit ? (Profile.Armored(enemy.Team.Role) ? Strike.Armor : Strike.Person) : enemy.Inside ? Strike.Wall : Strike.Ground;
             int vehicle=heavy ? (p.Team.Side>0 ? p.Team.Id : p.Key) : -1;
-            shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,vehicle,
-                sniper && weapon==Weapon.Marksman));
+            shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,vehicle,sniper));
             if (enemy.Inside) Damage(enemy.Building,tank ? .16f : heavy ? .049f : .0018f,impact.Ground());
             if (hit) enemy.ResolveInjury(Map,Roll()<(tank ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head);
             float pressure=tank ? .9f : heavy ? .47f : guard ? .21f : .116f;
@@ -560,13 +559,16 @@ namespace Siltline
             // the enemy within 3 m of where it lands, as well as its target.
             float reach=tank ? 7 : 4;
             bool felt=false;
+            // A pair can pin one exposed soldier, not the entire section.
+            // Suppress still discounts cover and prone stance.
+            if (sniper) enemy.Suppress(p.Position,hit ? .8f : .46f,Ticks);
             var area=Nearby(impact.Ground(),reach);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
             for (var q=sectors[y*Columns+x];q!=null;q=q.NextInSector)
             {
                 float d=DistanceSquared(q.Aperture,impact.Ground());
-                if (d>=reach*reach || q==p) continue;
+                if (d>=reach*reach || q==p || (sniper && q==enemy)) continue;
                 q.Suppress(p.Position,pressure*(1-d/(reach*reach)),Ticks);
                 felt|=q==enemy;
                 if (tank && q!=enemy && d<9 && q.Mobile && q.Team.Side!=p.Team.Side && q.Team.Stats.Human &&
@@ -574,7 +576,7 @@ namespace Siltline
                     q.ResolveInjury(Map,Roll()<.15f,Roll(),Ticks,(q.Aperture-impact.Ground()).normalized,false);
             }
             // A round that cracks past its target still keeps their head down.
-            if (!felt && !hit) enemy.Suppress(p.Position,pressure*.5f,Ticks);
+            if (!sniper && !felt && !hit) enemy.Suppress(p.Position,pressure*.5f,Ticks);
         }
 
         bool TryThrow(Person p,Person enemy)
