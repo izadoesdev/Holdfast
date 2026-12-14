@@ -1459,7 +1459,7 @@ namespace Siltline
         {
             var path=work.Path;
             var into=project.Segments;
-            float unit=Segment(work.Type), remaining=work.Metres;
+            float unit=Segment(work.Type), remaining=work.VisibleMetres;
             int index = 0;
             for (int i=1; i<path.Count && remaining>0; ++i)
             {

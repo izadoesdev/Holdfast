@@ -698,12 +698,26 @@ namespace Siltline.Editor
             var b=a+new Vector2(8,0);
             Require(game.Commission(Works.Sandbags,a,b)==null,"sandbag order");
             int Ours() { int n=0; foreach (var line in game.Map.Defences) if (line.side>0) ++n; return n; }
-            for (int t=0;t<20*90 && Ours()==0;t++) game.Tick();
+            bool partial=false;
+            for (int t=0;t<20*90 && Ours()==0;t++)
+            {
+                game.Tick();
+                if (partial) continue;
+                foreach (var work in game.WorksInProgress)
+                    if (work.Type==Works.Sandbags && work.VisibleMetres>=2 && work.VisibleMetres<5)
+                    {
+                        partial=true;
+                        Require(!game.Map.Routes.Free(a+Vector2.right,Travel.Foot) &&
+                            game.Map.Routes.Free(b-Vector2.right,Travel.Foot),"unfinished wall blocked the wrong span");
+                    }
+            }
+            Require(partial,"no partial wall observed");
             Require(Ours()>=1,"sandbag wall built");
             var middle=(a+b)*.5f;
             var beside=middle+Vector2.up*.9f;
             Require(game.Map.Sheltered(beside) && game.Map.Routes.Free(beside,Travel.Foot),"cover behind the wall");
-            Require(!game.Map.Routes.Free(middle,Travel.Wheel),"vehicles stopped by sandbags");
+            Require(!game.Map.Routes.Free(middle,Travel.Foot) && !game.Map.Routes.Free(middle,Travel.Wheel),
+                "people and vehicles stopped by sandbags");
             // The crew is free again once its report of the finished job reaches the command post.
             for (int t=0;t<20*40 && game.BuildError(Works.Wire)!=null;t++) game.Tick();
             var c=ClearSite(game,Works.Wire,vale.home+new Vector2(-6,-26),new Vector2(0,10),p => game.Map.Routes.Free(p+new Vector2(0,5),Travel.Wheel));
@@ -2083,7 +2097,12 @@ namespace Siltline.Editor
             var queued=Plan(20,group,true);
             Advance(game,5);
             Require(crew.Work==first && !group.Pending && game.Queued(group)==1,"crew not on first job");
+            for (int t=0;t<1800 && first.VisibleMetres<2;t++) game.Tick();
+            Require(first.VisibleMetres>=2 && first.VisibleMetres<6,"could not interrupt a partially built wall");
             game.Cancel(first);
+            Require(game.Map.Defences.Exists(w=>w.a==first.Start && w.b==first.Along(first.VisibleMetres)) &&
+                !game.Map.Routes.Free(first.Along(1),Travel.Foot) &&
+                game.Map.Routes.Free(first.Along(7),Travel.Foot),"cancelled wall did not match the completed span");
             game.Tick();
             Require(queued.ClaimedBy==crew && game.Queued(group)==0,"cancel did not dispatch queued work first");
             for (int i=0;i<1800 && game.WorksInProgress.Contains(queued);i++) game.Tick();
@@ -2137,7 +2156,11 @@ namespace Siltline.Editor
             for (int i=0;i<600;i++)
             {
                 var p=vale.home+new Vector2(Mathf.Cos(i*2.39996f),Mathf.Sin(i*2.39996f))*(14+i*.2f);
-                if (game.CheckWork(Siltline.Works.Trench,p,p+new Vector2(10,0))==null && game.CheckPath(Siltline.Works.Trench,Branch(p))==null) { straight=p; break; }
+                // Keep the end used by Branch clear of automatic connections
+                // to the other buildings this crew just completed.
+                var line=new List<Vector2>{p,p+Vector2.right*10};
+                if (game.PlanLine(game.Company,Works.Trench,line,out _,out _,out var end)==null &&
+                    !end.Attached && game.CheckPath(Works.Trench,Branch(p))==null) { straight=p; break; }
             }
             Require(straight!=default,"no clear ground for the trench pair");
             string error=game.Commission(Siltline.Works.Trench,straight,straight+new Vector2(10,0),game.Groups[1]);
@@ -2167,7 +2190,7 @@ namespace Siltline.Editor
             var job=game.WorksInProgress[game.WorksInProgress.Count-1];
             float gap=float.MaxValue;
             foreach (var cut in game.Map.Cuts) gap=Mathf.Min(gap,Battlefield.DistanceToLine(job.Path[0],cut.a,cut.b));
-            Require(gap<.05f && job.Path.Count>4,$"branch joined ({gap:F2} m) and zigzags ({job.Path.Count} points)");
+            Require(gap<.05f && job.Path.Count>4,$"branch joined ({gap:F2} m) and zigzags ({job.Path.Count} points) at {straight}, first {first.Start} to {first.End}, branch {branch[0]} snapped to {job.Path[0]}");
 
             // Units standing where work is placed step aside; an excavator helps level it.
             var yard=ClearSite(game,Siltline.Works.Research,squad.Position+new Vector2(0,-4));

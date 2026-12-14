@@ -15,7 +15,7 @@ namespace Siltline
 
         // Complete publishes the path's legs in order before releasing the job.
         // Fill the last gap once, then leave the existing sections under the
-        // field root. A cancelled job never has corresponding published legs.
+        // field root. Partial walls are rebuilt to the cancelled length instead.
         bool KeepLeg(Works type,Vector2 a,Vector2 b,int side)
         {
             if (side<=0) return false;

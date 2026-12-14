@@ -351,7 +351,6 @@ namespace Siltline
         readonly bool[] dugTiles = new bool[(Width/4)*(Height/4)];
         readonly bool[] crossingRows = new bool[Height];
         static int Tile(Vector2 p) => ((int)p.y>>2)*(Width/4)+((int)p.x>>2);
-        readonly bool[,] rails = new bool[Width*2,Height*2];
         // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
         readonly float[,] brush = new float[Width * 2 + 1, Height * 2 + 1];
         bool hasExcavation;
@@ -621,8 +620,7 @@ namespace Siltline
             }
         }
 
-        public bool Rail(Vector2 p) => Inside(p) && (rails[(int)(p.x*2),(int)(p.y*2)] ||
-            fences[(int)(p.x*2),(int)(p.y*2)]!=0);
+        public bool Rail(Vector2 p) => Inside(p) && fences[(int)(p.x*2),(int)(p.y*2)]!=0;
 
         public bool CrossesRail(Vector2 p,Vector2 travel)
         {
@@ -654,7 +652,8 @@ namespace Siltline
 
         // Live slots double as reservations: changing orders, arriving or replacing
         // a member never leaves an orphan claim in the map.
-        internal bool RoomFor(Person walker, Vector2 point)
+        internal const float SlotGapSquared=1.4f*1.4f;
+        internal bool RoomFor(Person walker, Vector2 point,bool reserved=false)
         {
             foreach (var team in Residents)
             {
@@ -662,8 +661,8 @@ namespace Siltline
                 foreach (var other in team.People)
                 {
                     if (other==walker || other.Inside || other.Health==Condition.Dead) continue;
-                    if ((other.Position-point).sqrMagnitude<1.96f ||
-                        (other.Walking && (other.Destination-point).sqrMagnitude<1.96f)) return false;
+                    if ((!reserved || !other.Walking) && (other.Position-point).sqrMagnitude<SlotGapSquared ||
+                        (other.Walking && (other.Destination-point).sqrMagnitude<SlotGapSquared)) return false;
                 }
             }
             return true;
@@ -684,7 +683,7 @@ namespace Siltline
             for (int j=-r;j<=r;j++)
             for (int i=-r;i<=r;i+=Mathf.Abs(j)==r ? 1 : 2*r)
             {
-                var p=new Vector2((int)at.x+i+.5f,(int)at.y+j+.5f);
+                var p=Routes.WallSlot(new Vector2((int)at.x+i+.5f,(int)at.y+j+.5f),at);
                 float d=(p-at).sqrMagnitude;
                 if (d>144 || d<.25f || d>=best || !Routes.Free(p,Travel.Foot) || Rail(p)) continue;
                 bool shelter=Sheltered(p,out bool floor);
@@ -725,7 +724,7 @@ namespace Siltline
             for (int j=-12; j<=12; ++j)
             for (int i=-12; i<=12; ++i)
             {
-                var p = new Vector2((int)at.x+i+.5f,(int)at.y+j+.5f);
+                var p=Routes.WallSlot(new Vector2((int)at.x+i+.5f,(int)at.y+j+.5f),at);
                 float d = (p-at-offset).sqrMagnitude;
                 if (d >= best || !Routes.Free(p, Travel.Foot) || Rail(p) || !AtEdge(p)) continue;
                 if (!Routes.OpenSegment(at,p,Travel.Foot)) continue;
@@ -908,25 +907,28 @@ namespace Siltline
             return a + d*t;
         }
 
-        // A finished line of defences. Sandbags give cover on both sides and stop
-        // vehicles, but people vault them like a fence; wire stops people on
-        // foot and lets vehicles through; tank traps do the opposite.
+        // Only scenery rails can be vaulted. Both sides of a wall offer cover.
         public void Fence(Works type, Vector2 a, Vector2 b, int side = 1)
         {
             Defences.Add((type, a, b, side));
+            BlockLine(type,a,b);
+        }
+
+        internal void BlockLine(Works type,Vector2 a,Vector2 b)
+        {
             int steps = Mathf.Max(1, Mathf.CeilToInt((b-a).magnitude*4));
             for (int i = 0; i <= steps; ++i)
             {
                 var p = Vector2.Lerp(a, b, i/(float)steps);
                 if (!Inside(p, .5f)) continue;
                 if (type == Works.Wire) { Routes.Block(p, .8f, Travel.Foot); continue; }
-                Routes.Block(p, type == Works.TankTraps ? 1.5f : 1.25f, Travel.Wheel);
+                Routes.Block(p, type == Works.TankTraps ? 1.5f : 1.9f, Travel.Wheel);
                 if (type != Works.Sandbags) continue;
-                rails[(int)(p.x*2),(int)(p.y*2)] = true;
                 ref var cell=ref EditSight((int)p.y*Width+(int)p.x);
                 cell.Silhouette=Mathf.Max(cell.Silhouette,Natural(p)+1.15f);
             }
             if (type != Works.Sandbags) return;
+            Routes.Wall(a,b);
             int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-4), x1 = Mathf.Min(Width*2-1, Mathf.CeilToInt(Mathf.Max(a.x, b.x)*2)+4);
             int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y)*2)-4), z1 = Mathf.Min(Height*2-1, Mathf.CeilToInt(Mathf.Max(a.y, b.y)*2)+4);
             for (int z = z0; z <= z1; ++z)
@@ -934,12 +936,7 @@ namespace Siltline
                 if (DistanceToLine(new Vector2(x*.5f+.25f, z*.5f+.25f), a, b) < 1.35f) cover[x,z] = true;
         }
 
-        public static float DistanceToLine(Vector2 p, Vector2 a, Vector2 b)
-        {
-            var d = b-a;
-            float t = Mathf.Clamp01(Vector2.Dot(p-a, d) / Mathf.Max(.0001f, d.sqrMagnitude));
-            return (p - (a + d*t)).magnitude;
-        }
+        public static float DistanceToLine(Vector2 p,Vector2 a,Vector2 b) => (p-NearestOnLine(p,a,b)).magnitude;
 
         public bool ClearPlot(Vector2 p, float radius)
         {

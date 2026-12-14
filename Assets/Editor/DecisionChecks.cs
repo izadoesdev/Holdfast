@@ -15,6 +15,7 @@ namespace Siltline.Editor
             var vale=Vale.Load();
             var field=new Battlefield(vale);
             var home=vale.home;
+            RoutinePosting(vale,field);
             var own=new Force(-1,home,"Test",0);
             var reports=new CommandPost();
             var teams=new Section[5];
@@ -622,6 +623,30 @@ namespace Siltline.Editor
                 $"IFV researched={game.Rival.CanRecruit(Role.IFV)}, RP {game.Rival.ResearchPoints}, "+
                 $"{game.Rival.Personnel} people, {game.Rival.Supplies} stores, {game.Rival.Count}/{game.Rival.Slots} units: "+
                 string.Join(", ",game.ResidentDesk.Units.ConvertAll(g=>g.Role.ToString())));
+        }
+
+        static void RoutinePosting(Vale vale,Battlefield field)
+        {
+            var force=new Force(-1,vale.home,"Test",0);
+            var planner=new Commander(force,vale.relays);
+            var desk=new CommandPost();
+            var team=new Section(0,-1,Role.Line,"Watch",vale.home+Vector2.right*100,-1,field,100);
+            desk.Register(team);
+            var leader=team.Leader;
+            desk.Receive(new RollCall(team,0),0);
+            leader.Suppress(leader.Position+Vector2.up*20,.15f,1);
+            desk.Receive(new RollCall(team,2),2);
+            planner.Think(desk,2);
+            Require(!planner.Orders.Exists(d=>d.Group==team.Id),"routine posting pulled a busy squad out of contact");
+            for (int tick=3;tick<=100;tick++) leader.Step(field,tick);
+            desk.Receive(new RollCall(team,101),101);
+            planner.Think(desk,101);
+            Require(!leader.UnderFire(101) && !planner.Orders.Exists(d=>d.Group==team.Id),
+                "a single quiet report started a long transfer");
+            for (int tick=102;tick<=240;tick++) leader.Step(field,tick);
+            desk.Receive(new RollCall(team,241),241);
+            planner.Think(desk,241);
+            Require(planner.Orders.Exists(d=>d.Group==team.Id),"quiet squad never resumed its post");
         }
 
         static void MixedRoster(Vale vale,Battlefield field)

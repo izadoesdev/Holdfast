@@ -755,7 +755,7 @@ namespace Siltline
             // Reject it once instead of repeatedly walking to that same cell.
             var entry=Goal;
             bool reachable=Post<0 || map.Routes.NearestReachable(Position,Goal,Travel.Foot,out entry,2) &&
-                (entry-Goal).sqrMagnitude<=DoorReachSquared;
+                (entry-Goal).sqrMagnitude<=DoorReachSquared && map.Routes.OpenSegment(entry,Goal,Travel.Foot);
             if (reachable && Route(map,entry,Duty.Moving) && !Short) return true;
             LeaveRoom(map);
             return false;
@@ -891,7 +891,8 @@ namespace Siltline
         // is free, otherwise wait in cover nearby and try again.
         void Approach(Battlefield map, int tick)
         {
-            bool atDoor = (Position-Building.Door).sqrMagnitude <= DoorReachSquared;
+            bool atDoor = (Position-Building.Door).sqrMagnitude <= DoorReachSquared &&
+                map.Routes.OpenSegment(Position,Building.Door,Travel.Foot);
             if (tick<retry && (Post<0 || !atDoor)) return;
             retry = tick+20+Key%7;
             if (Post < 0) Post = Building.Reserve(this,map);

@@ -1988,8 +1988,11 @@ namespace Siltline
                     holder=swap;
                 }
             }
-            if (defender != null) Defend(defender,tick,reports);
-            if (holder != null)
+            // Routine staffing can wait for a quiet report. A section briefly
+            // stationary in a fight is not idle. Urgent recalls and recovery
+            // are handled above and player orders never pass through here.
+            if (defender != null && !Engaged(defender,tick)) Defend(defender,tick,reports);
+            if (holder != null && !Engaged(holder,tick))
             {
                 var post = secured>0 ? Frontier : home+ahead*36;
                 if (Strongpoint(holder,post,reports,tick) is Structure hold)
@@ -2305,6 +2308,19 @@ namespace Siltline
             }
             patrols[g.Id]=state;
             Task(g,new Direction(g.Id,Around(g,at),"Scout"),tick,advance?100:600);
+        }
+
+        static bool Engaged(Group group,int tick)
+        {
+            if (group.RecentFire(tick)) return true;
+            foreach (var member in group.People)
+            {
+                if (member.Condition is Condition.Unable or Condition.Dead) continue;
+                if (member.UnderFire && Sighting.Recent(member.At,-1,tick) ||
+                    member.Direct is Sighting seen && Sighting.Recent(seen.At,-1,tick) &&
+                    seen.CloseTo(member.Position)) return true;
+            }
+            return false;
         }
 
         // The first section holds an outpost, bunker or gun pit near the FOB,

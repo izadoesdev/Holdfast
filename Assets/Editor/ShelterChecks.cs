@@ -87,7 +87,9 @@ namespace Siltline.Editor
             Require(watch.Sheltered && watch.Duty==Duty.Resting,"Did not settle at screened edge");
             watch.Suppress(lane-Vector2.right*24,.15f,56);
             for (int t=56;t<=80;t++) watch.Step(map,t);
-            Require(watch.Destination.x>front.x,"Ignored change in alert direction");
+            Require(watch.Destination.x>rear.x && watch.Destination.x<lane.x &&
+                map.Routes.OpenSegment(watch.Position,watch.Destination,Travel.Foot),
+                $"Ignored accessible cover after alert reversed: {watch.Destination}, {watch.Duty}");
             var march=Walker(4,lane+Vector2.down*3-Vector2.right*2);
             var station=march.Position+Vector2.right*18;
             Require(march.Accept(map,station,1),"March refused");

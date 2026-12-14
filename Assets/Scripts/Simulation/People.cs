@@ -440,6 +440,12 @@ namespace Siltline
                 if (nav.OpenSegment(path[i],end,Travel.Foot)) exit = i;
             }
             if (exit < 0) return false;
+            // A short move can have two good ways round a wall. Keep a
+            // shared route across the map, but let the other wing search
+            // locally if borrowing this bend pulls it across the formation.
+            if (marching && (end-Position).sqrMagnitude<24*24 && guide.RouteLeft<32)
+                for (int i=entry;i<=exit;i++)
+                    if (Battlefield.DistanceToLine(path[i],Position,end)>3) return false;
             steps.Clear();
             int capacity = exit-entry+(joinGuide?3:2);
             if (steps.Capacity < capacity) steps.Capacity = Mathf.Max(capacity,Mathf.Max(4,steps.Capacity*2));
@@ -609,7 +615,10 @@ namespace Siltline
             {
                 TravelStep(map,tick);
                 var trailing = Position-Facing*.89f;
-                patient.Position = map.Routes.OpenSegment(Position,trailing,Travel.Foot) ? trailing : Position;
+                if (map.Routes.OpenSegment(Position,trailing,Travel.Foot) &&
+                    map.Routes.OpenSegment(patient.Position,trailing,Travel.Foot)) patient.Position=trailing;
+                else if (map.Routes.OpenSegment(patient.Position,Position,Travel.Foot)) patient.Position=Position;
+                else if (map.Routes.OpenSegment(patient.Position,Previous,Travel.Foot)) patient.Position=Previous;
                 patient.Facing = Facing;
                 if (!Walking)
                 {
@@ -629,7 +638,7 @@ namespace Siltline
                 }
                 return true;
             }
-            if (gap < 2.38f)
+            if (gap < 2.38f && map.Routes.OpenSegment(Position,patient.Position,Travel.Foot))
             {
                 steps.Clear();
                 Velocity = Vector2.zero;
@@ -775,7 +784,7 @@ namespace Siltline
             if (Duty==Duty.SeekingShelter)
             {
                 if (!map.Routes.Free(destination,Travel.Foot) ||
-                    ((tick+Key)%6==0 && (!map.RoomFor(this,destination) ||
+                    ((tick+Key)%6==0 && (Walking && !map.RoomFor(this,destination,reserved:true) ||
                         ready && !CoveredHere(map,destination,tick))))
                 {
                     if (SeekRefuge(map,tick)) return;
@@ -786,23 +795,25 @@ namespace Siltline
                 }
                 return;
             }
+            // Stagger sight-only reactions, including a change of direction
+            // after settling. Direct pressure still gets an immediate response.
+            bool moveNow=tick<pressureUntil || exposedSince<0 || tick-exposedSince>=3+Key%6 || ArmorAlert(tick);
             if (resting)
             {
-                // Assigned positions already have spacing. The wider search
-                // radius for improvised shelter would evict resting neighbours.
-                if (ready && !AtTrench && (alert || Strain>=RestThreshold) &&
-                    (!Sheltered || (tick+Key)%12==0 && !map.RoomFor(this,Position)))
+                // RoomFor reserves new slots. Once settled, let body separation
+                // handle close neighbours without vacating a good position.
+                if (ready && moveNow && !AtTrench && !Sheltered && (alert || Strain>=RestThreshold))
                     SeekRefuge(map,tick);
-                // An idle walker can stay put. Repeated sightings alone must
-                // not indefinitely suspend a march or a construction order.
-                if (Sheltered && alert && Team.Work==null && interruptedOrder!=LastOrder)
+                // A sighting alone must not indefinitely suspend a march.
+                // Stay put through actual pressure unless working or redirected.
+                if (Sheltered && Team.Work==null && (tick<pressureUntil || alert && interruptedOrder!=LastOrder))
                     RestUntil=Mathf.Max(RestUntil,tick+1);
                 return;
             }
             if (UnderFire(tick) && Withdrawing(tick)) return;
             // A sighting alone must not pull a stationary post off its spot,
             // including through the ordinary exposed-walker rule below.
-            if (ArmorAlert(tick) && (HoldingStation || Serving || Covering) && tick>=pressureUntil &&
+            if (alert && (HoldingStation || Serving || Covering) && tick>=pressureUntil &&
                 Strain<RestThreshold && Health==Condition.Fit && Fatigue<=.91f) return;
             if (ArmorAlert(tick) && Duty==Duty.Moving && Walking && Team.Work==null &&
                 !HoldingStation && !InPassage && !pendingFoot &&
@@ -841,7 +852,10 @@ namespace Siltline
                     // exposure can interrupt a long move once, not every step.
                     if (ready && exposedSince>=0 && Team.Work==null)
                     {
-                        if (!Walking) SeekRefuge(map,tick);
+                        if (!Walking)
+                        {
+                            if (moveNow) SeekRefuge(map,tick);
+                        }
                         else if ((!Covering || tick<pressureUntil) && tick>=committedUntil &&
                             interruptedOrder!=LastOrder &&
                             tick-exposedSince>=(tick<pressureUntil ? 3+Key%4 : 12+Key%9) &&
@@ -854,8 +868,7 @@ namespace Siltline
             if (Walking && !quiet) interruptedOrder = LastOrder;
             restedInjuries = Injuries;
             RestUntil = tick + Mathf.RoundToInt(105-100*Composure) + Key%19 + (hurt ? 42 : 0);
-            if (!AtTrench && (!spent || hurt || !quiet) &&
-                (!Sheltered || !map.RoomFor(this,Position)) && SeekRefuge(map,tick)) return;
+            if (!AtTrench && !Sheltered && (!spent || hurt || !quiet) && SeekRefuge(map,tick)) return;
             steps.Clear();
             Velocity = Vector2.zero;
             Duty = Duty.Resting;
@@ -910,8 +923,8 @@ namespace Siltline
                 // Let the helper close the last few metres instead of
                 // dragging the rendezvous further along the route every tick.
                 float gap=(Helper.Position-Position).sqrMagnitude;
-                if (gap<2.38f || (gap<16 && !UnderFire(tick) && !HasNews(tick) &&
-                    map.Routes.OpenSegment(Position,Helper.Position,Travel.Foot)))
+                if ((gap<2.38f || gap<16 && !UnderFire(tick) && !HasNews(tick)) &&
+                    map.Routes.OpenSegment(Position,Helper.Position,Travel.Foot))
                 {
                     steps.Clear();
                     Velocity = Vector2.zero;
@@ -1097,7 +1110,12 @@ namespace Siltline
             {
                 Vector2 point;
                 if (order!=null) point=order.Start(i);
-                else map.Routes.Nearest(at+Slot(i,new Vector2(side,.19f)),Stats.Travel,out point);
+                else
+                {
+                    var offset=Slot(i,new Vector2(side,.19f));
+                    map.Routes.Nearest(at+offset,Stats.Travel,out point);
+                    if (i>0 && Stats.Human) point=Muster(map.Routes,i,point,offset);
+                }
                 int key = firstKey+i;
                 People[i] = new Person(Stats.Human ? Surname(key) : call,this,point,key,i);
                 if (order!=null) People[i].Facing=Heading=order.Front;
@@ -1106,6 +1124,31 @@ namespace Siltline
             Reserve=Capacity;
             if (Stats.Human) map.Residents.Add(this);
             for (int i=0; i<People.Length; ++i) LocalReports[i] = new PersonReport(People[i],0);
+        }
+
+        // A nearby slot can be across a solid wall. Rotate the offset around
+        // the first member until the new member fits on the same side.
+        Vector2 Muster(Routes routes,int count,Vector2 point,Vector2 offset)
+        {
+            var origin=People[0].Position;
+            float spacing=routes.ByWall(origin) ? Battlefield.SlotGapSquared : 1;
+            var fallback=origin;
+            float best=0;
+            for (int i=0;i<12;i++)
+            {
+                if (i!=0)
+                {
+                    float angle=((i+1)/2)*(i%2==0 ? -1 : 1)*Mathf.PI/6;
+                    point=origin+offset*Mathf.Cos(angle)+Vector2.Perpendicular(offset)*Mathf.Sin(angle);
+                }
+                point=routes.WallSlot(point,origin);
+                if (!routes.OpenSegment(origin,point,Travel.Foot)) continue;
+                float gap=float.MaxValue;
+                for (int j=0;j<count;j++) gap=Mathf.Min(gap,(People[j].Position-point).sqrMagnitude);
+                if (gap>=spacing) return point;
+                if (gap>best) { fallback=point; best=gap; }
+            }
+            return fallback;
         }
 
         static readonly string[] names = { "Vale", "Ives", "Harper", "Moss", "Kim", "Meyer", "Cole", "Ali",

@@ -398,6 +398,27 @@ namespace Siltline
             return f.Sites[f.Sites.Count-1];
         }
 
+        // Stamp only newly finished spans, splitting at the actual bends.
+        // On completion or cancellation publish one permanent model per leg.
+        void LayWall(Assignment w,float length,bool publish)
+        {
+            float along=0;
+            for (int i=1;i<w.Path.Count && along<length;i++)
+            {
+                var a=w.Path[i-1];
+                var b=w.Path[i];
+                float leg=(b-a).magnitude;
+                if (leg<.001f) continue;
+                var end=length>=along+leg ? b : Vector2.Lerp(a,b,(length-along)/leg);
+                if (w.Laid<along+leg && length>w.Laid)
+                    Map.BlockLine(w.Type,Vector2.Lerp(a,b,(w.Laid-along)/leg),end);
+                if (publish) Map.Defences.Add((w.Type,a,end,w.Side));
+                along+=leg;
+            }
+            if (length>w.Laid) StepOff(w);
+            w.Laid=length;
+        }
+
         // A finished job changes the ground for everyone: footprints block,
         // defences stand, and held services join the supply network.
         internal void Complete(Assignment w)
@@ -406,6 +427,7 @@ namespace Siltline
             var f = Of(w.Side);
             if (plan.Line)
             {
+                if (w.Type==Works.Sandbags) { LayWall(w,w.Length,true); return; }
                 for (int i = 1; i < w.Path.Count; ++i) Map.Fence(w.Type,w.Path[i-1],w.Path[i],w.Side);
                 StepOff(w);
                 return;
@@ -471,7 +493,7 @@ namespace Siltline
                 if (Map.Routes.Free(p.Position,travel)) continue;
                 if (!Map.Routes.Nearest(p.Position,travel,out var free,8)) continue;
                 p.Position = p.Previous = free;
-                if (p.Mobile && p.Walking) p.Accept(Map,p.Goal,p.LastOrder);
+                p.Velocity=Vector2.zero;
             }
         }
 

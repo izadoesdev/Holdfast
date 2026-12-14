@@ -484,10 +484,9 @@ namespace Siltline
                 danger=armorAt;
                 alarmUntil=Mathf.Max(alarmUntil,armorUntil);
             }
-            else if (Seen.HasValue && tick-Seen.Value.At<8 &&
-                (Seen.Value.Position-Position).sqrMagnitude<60*60)
+            else if (Seen is Sighting seen && tick-seen.At<8 && seen.CloseTo(Position))
             {
-                danger=Seen.Value.Position;
+                danger=seen.Position;
                 alarmUntil=tick+48;
             }
             bool alert=tick<alarmUntil || Strain>=.3f;
@@ -514,7 +513,7 @@ namespace Siltline
             var delta=threat-at;
             if (delta.sqrMagnitude<.0001f) return false;
             var ahead=Vector2.ClampMagnitude(delta,1.55f);
-            return map.CrossesRail(at,ahead) || !map.Routes.Free(at+ahead,Travel.Foot) ||
+            return map.CrossesRail(at,ahead) || !map.Routes.OpenSegment(at,at+ahead,Travel.Foot) ||
                 !map.Routes.Free(at+ahead*.75f+Vector2.Perpendicular(ahead)*.55f,Travel.Foot) ||
                 !map.Routes.Free(at+ahead*.75f-Vector2.Perpendicular(ahead)*.55f,Travel.Foot);
         }

@@ -160,7 +160,7 @@ namespace Siltline
                 true, 70, 0, 96, 5, 4, scale: .8f),
             new Blueprint(Works.MGNest, "MG nest", "MGNest", "A sandbagged gun pit for a crew of three.",
                 true, 35, 0, 40, 3.5f, 3.5f, scale: .8f),
-            new Blueprint(Works.Sandbags, "Sandbag wall", "Sandbags", "Waist-high cover. People vault it; vehicles can't cross.",
+            new Blueprint(Works.Sandbags, "Sandbag wall", "Sandbags", "Cover on both sides. People and vehicles go around the ends.",
                 true, 2, 0, 3.2f, 2, 0, line: true),
             new Blueprint(Works.Wire, "Wire", "Wire", "Concertina wire stops people on foot. Vehicles roll over it.",
                 true, 1, 0, 1.6f, 1.6f, 0, line: true),
@@ -254,6 +254,8 @@ namespace Siltline
 
     public readonly struct Sighting
     {
+        internal bool CloseTo(Vector2 at) => (Position-at).sqrMagnitude<60*60;
+
         internal static bool Recent(int sawAt,int heardAt,int tick)
         {
             int latest=Mathf.Max(sawAt,heardAt);
@@ -325,6 +327,7 @@ namespace Siltline
         // in the fire or the pinning it is under now, so a fight is told once.
         internal int CaptionAt = -100000;
         internal int LastFireReport = -100000;
+        internal bool RecentFire(int now) => now-LastFireReport<160;
         internal bool UnderFire, PinnedDown;
         public bool Ready => Present > 0 && !Safe;
         // Last received damage report, not the live actor behind a delayed link.
@@ -462,6 +465,9 @@ namespace Siltline
         public int CancellationRefund => Mathf.FloorToInt(Paid*(1-Progress))+(Access?.CancellationRefund ?? 0);
         // How far along the line the work has got, and where the crew works now.
         public float Metres => Line ? Progress*Length : 0;
+        // Visible sandbags and their collision advance in the same half-metre increments.
+        internal float Laid;
+        public float VisibleMetres => Type==Works.Sandbags ? Laid : Metres;
         public Vector2 Focus => Line ? Along(Metres+.5f) : Start;
 
         public Vector2 Along(float metres)

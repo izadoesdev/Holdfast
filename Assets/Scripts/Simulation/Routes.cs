@@ -14,6 +14,12 @@ namespace Siltline
         // Trees and fence samples can overlap each other and permanent objects.
         // Keep the hot path on the combined byte mask, even after clearing.
         readonly byte[] fixedMask = new byte[Count];
+        // Paths use cell centres. Actual bodies can stand closer to the wall
+        // than a whole cell, especially when it lies exactly on a grid line.
+        const byte NearWall=4, WallCenter=8;
+        const float Clearance=.64f;
+        readonly List<(Vector2 a,Vector2 b)>[] walls=new List<(Vector2,Vector2)>[Blocks];
+        static int GridMask(Travel mode) => mode==Travel.Foot ? (int)mode|WallCenter : (int)mode;
         readonly ushort[] trunks = new ushort[Count], obstacles = new ushort[Count];
         readonly Frontier immediate = new();
         Frontier foot;
@@ -26,7 +32,7 @@ namespace Siltline
 
         public Routes()
         {
-            layers = new[] { new Pieces(blocked,(int)Travel.Foot), new Pieces(blocked,(int)Travel.Wheel) };
+            layers = new[] { new Pieces(blocked,GridMask(Travel.Foot)), new Pieces(blocked,(int)Travel.Wheel) };
         }
         // Grid cells a tick may expand on optional replanning (a route someone is
         // already walking that a new obstacle crossed, a jam, a stall). Orders and
@@ -70,23 +76,124 @@ namespace Siltline
         static int Cell(Vector2 p) => Mathf.Clamp((int)p.y, 0, Height - 1) * Width
                                    + Mathf.Clamp((int)p.x, 0, Width - 1);
         static Vector2 Center(int cell) => new Vector2(cell % Width + .5f, cell / Width + .5f);
-        // Inside already bounds both indices; no need to clamp again.
-        public bool Free(Vector2 p, Travel mode) => Battlefield.Inside(p)
-                                                 && (blocked[(int)p.y * Width + (int)p.x] & (int)mode) == 0;
+        internal void Wall(Vector2 a,Vector2 b)
+        {
+            // A cardinal edge can pass up to half a metre closer to a round
+            // end than either centre. Diagonals require both side cells too.
+            const float edge2=Clearance*Clearance+.25f;
+            int lo=BlockOf(Cell(Vector2.Min(a,b)-Vector2.one*2));
+            int hi=BlockOf(Cell(Vector2.Max(a,b)+Vector2.one*2));
+            for (int y=lo/Across;y<=hi/Across;y++)
+            for (int x=lo%Across;x<=hi%Across;x++)
+            {
+                int block=y*Across+x;
+                bool added=false;
+                for (int j=y*Side;j<(y+1)*Side;j++)
+                for (int i=x*Side;i<(x+1)*Side;i++)
+                {
+                    int cell=j*Width+i;
+                    float d=Distance2(Center(cell),a,b);
+                    if (d>(Clearance+.708f)*(Clearance+.708f)) continue;
+                    if (!added)
+                    {
+                        // The crew extends a single straight span in small
+                        // increments. Keep one collision test for that span.
+                        var spans=walls[block] ??= new();
+                        int last=spans.Count-1;
+                        if (last>=0 && spans[last].b==a &&
+                            Vector2.Dot((a-spans[last].a).normalized,(b-a).normalized)>.999999f)
+                            spans[last]=(spans[last].a,b);
+                        else spans.Add((a,b));
+                        added=true;
+                    }
+                    byte flags=NearWall;
+                    if (d<=edge2)
+                    {
+                        flags|=WallCenter;
+                        if ((blocked[cell]&WallCenter)==0) layers[0].Touch(cell);
+                    }
+                    fixedMask[cell]|=flags;
+                    blocked[cell]|=flags;
+                }
+            }
+            ++modeRevision[0];
+            ++Revision;
+        }
+
+        static float Distance2(Vector2 p,Vector2 a,Vector2 b) => (p-Battlefield.NearestOnLine(p,a,b)).sqrMagnitude;
+
+        internal bool ByWall(Vector2 p) => Battlefield.Inside(p) && (blocked[Cell(p)]&NearWall)!=0;
+
+        // A metre-grid sample near a wall represents a place alongside it.
+        // Project onto a single row, including when the sample is in the wall.
+        internal Vector2 WallSlot(Vector2 p,Vector2 from)
+        {
+            if (!ByWall(p)) return p;
+            var slot=p;
+            float best=1.35f*1.35f;
+            foreach (var wall in walls[BlockOf(Cell(p))])
+            {
+                var foot=Battlefield.NearestOnLine(p,wall.a,wall.b);
+                var axis=wall.b-wall.a;
+                float d=(p-foot).sqrMagnitude;
+                if (d>=best || foot==wall.a || foot==wall.b) continue;
+                var normal=Vector2.Perpendicular(axis).normalized;
+                float side=Vector2.Dot((d<.0001f ? from : p)-foot,normal);
+                slot=foot+normal*(Mathf.Sign(side)*.95f);
+                best=d;
+            }
+            return slot;
+        }
+
+        public bool Free(Vector2 p, Travel mode)
+        {
+            if (!Battlefield.Inside(p)) return false;
+            int cell=(int)p.y*Width+(int)p.x;
+            int mask=blocked[cell];
+            if ((mask&(int)mode)!=0) return false;
+            if (mode==Travel.Foot && (mask&NearWall)!=0)
+                foreach (var wall in walls[BlockOf(cell)])
+                    if (Distance2(p,wall.a,wall.b)<Clearance*Clearance) return false;
+            return true;
+        }
+
+        // Test the whole stride once per touched block, including both caps.
+        // The closest points of two disjoint segments include an endpoint.
+        bool ClearWalls(int cell,Vector2 a,Vector2 b,ref int last)
+        {
+            int block=BlockOf(cell);
+            if (block==last) return true;
+            last=block;
+            var normal=Vector2.Perpendicular(b-a);
+            foreach (var wall in walls[block])
+            {
+                var across=Vector2.Perpendicular(wall.b-wall.a);
+                if (Vector2.Dot(a-wall.a,across)*Vector2.Dot(b-wall.a,across)<0 &&
+                    Vector2.Dot(wall.a-a,normal)*Vector2.Dot(wall.b-a,normal)<0) return false;
+                if (Distance2(a,wall.a,wall.b)<Clearance*Clearance ||
+                    Distance2(b,wall.a,wall.b)<Clearance*Clearance ||
+                    Distance2(wall.a,a,b)<Clearance*Clearance ||
+                    Distance2(wall.b,a,b)<Clearance*Clearance) return false;
+            }
+            return true;
+        }
 
         // Supercover grid traversal. A swept segment cannot skip a one-cell
         // obstacle or squeeze diagonally through a closed corner.
         public bool OpenSegment(Vector2 a, Vector2 b, Travel mode)
         {
-            if (!Free(a,mode) || !Battlefield.Inside(b)) return false;
+            if (!Battlefield.Inside(a) || !Battlefield.Inside(b)) return false;
             int x = (int)a.x, y = (int)a.y, ex = (int)b.x, ey = (int)b.y;
+            int cell=x+y*Width, end=ex+ey*Width, last=-1;
+            int near=mode==Travel.Foot ? NearWall : 0;
+            if (((blocked[cell]|blocked[end])&(int)mode)!=0 ||
+                (blocked[cell]&near)!=0 && !ClearWalls(cell,a,b,ref last)) return false;
             if (x == ex && y == ey) return true;
-            if ((blocked[ey*Width+ex] & (int)mode) != 0) return false;
             int stepX = b.x >= a.x ? 1 : -1, stepY = b.y >= a.y ? 1 : -1;
             float dx = Mathf.Abs(b.x-a.x), dy = Mathf.Abs(b.y-a.y);
             float toX = (stepX > 0 ? x+1-a.x : a.x-x) * dy;
             float toY = (stepY > 0 ? y+1-a.y : a.y-y) * dx;
-            int cell=x+y*Width, row=stepY*Width, end=ex+ey*Width;
+            int row=stepY*Width;
             while (x != ex && y != ey)
             {
                 if (toX<toY) { x+=stepX; cell+=stepX; toX+=dy; }
@@ -97,19 +204,21 @@ namespace Siltline
                     x+=stepX; y+=stepY; cell+=stepX+row;
                     toX+=dy; toY+=dx;
                 }
-                if ((blocked[cell] & (int)mode)!=0) return false;
+                if ((blocked[cell] & (int)mode)!=0 ||
+                    (blocked[cell]&near)!=0 && !ClearWalls(cell,a,b,ref last)) return false;
             }
             // Once either axis arrives, only a straight run remains.
             int stride=x==ex ? row : stepX;
             while (cell!=end)
             {
                 cell+=stride;
-                if ((blocked[cell] & (int)mode)!=0) return false;
+                if ((blocked[cell] & (int)mode)!=0 ||
+                    (blocked[cell]&near)!=0 && !ClearWalls(cell,a,b,ref last)) return false;
             }
             return true;
         }
 
-        internal bool Buildable(Vector2 p) => Battlefield.Inside(p) && (fixedMask[Cell(p)] & (int)Travel.Foot)==0;
+        internal bool Buildable(Vector2 p) => Battlefield.Inside(p) && (fixedMask[Cell(p)] & GridMask(Travel.Foot))==0;
 
         public void Block(Vector2 at, float radius, Travel modes) => Mark(at,radius,modes,0);
 
@@ -143,11 +252,37 @@ namespace Siltline
             if (wheel) ++modeRevision[1];
         }
 
+        // A free point beside a wall can have a blocked cell centre. Connect
+        // it to the closest open centre we can actually walk to on this side.
+        int Anchor(Vector2 at,Travel mode)
+        {
+            int cell=Cell(at);
+            if (mode!=Travel.Foot || (blocked[cell]&NearWall)==0) return cell;
+            int mask=GridMask(mode);
+            if ((blocked[cell]&mask)==0 && OpenSegment(at,Center(cell),mode)) return cell;
+            int nearest=-1;
+            float best=float.MaxValue;
+            for (int y=Mathf.Max(0,cell/Width-1);y<=Mathf.Min(Height-1,cell/Width+1);y++)
+            for (int x=Mathf.Max(0,cell%Width-1);x<=Mathf.Min(Width-1,cell%Width+1);x++)
+            {
+                int i=y*Width+x;
+                if ((blocked[i]&mask)!=0) continue;
+                var point=Center(i);
+                float d=(point-at).sqrMagnitude;
+                if (d>=best || !OpenSegment(at,point,mode)) continue;
+                best=d;
+                nearest=i;
+            }
+            return nearest;
+        }
+
         public bool Reachable(Vector2 a, Vector2 b, Travel mode)
         {
             if (!Free(a,mode) || !Free(b,mode)) return false;
+            int first=Anchor(a,mode), last=Anchor(b,mode);
+            if (first<0 || last<0) return OpenSegment(a,b,mode);
             var layer = Layer(mode);
-            return layer.Area(Cell(a)) == layer.Area(Cell(b));
+            return layer.Area(first) == layer.Area(last);
         }
 
         internal void Prepare()
@@ -169,6 +304,22 @@ namespace Siltline
             result = Battlefield.Clamp(at);
             if (Free(result, mode)) return true;
             int cell = Cell(result);
+            // New construction may overlap a standing person. Project them
+            // directly out on their own side, before considering other cells.
+            if (mode==Travel.Foot && (blocked[cell]&NearWall)!=0)
+            {
+                foreach (var wall in walls[BlockOf(cell)])
+                {
+                    var foot=Battlefield.NearestOnLine(at,wall.a,wall.b);
+                    var away=at-foot;
+                    if (away.sqrMagnitude>=Clearance*Clearance) continue;
+                    if (away.sqrMagnitude<.000001f) away=Vector2.Perpendicular(wall.b-wall.a);
+                    var edge=foot+away.normalized*(Clearance+.05f);
+                    if (!Free(edge,mode)) continue;
+                    result=edge;
+                    return true;
+                }
+            }
             int x = cell % Width, y = cell / Width;
             float best = float.PositiveInfinity;
             int x0 = Mathf.Max(0, x - radius), x1 = Mathf.Min(x + radius, Width - 1);
@@ -176,7 +327,7 @@ namespace Siltline
             for (int j = Mathf.Max(0, y - radius); j <= y1; ++j)
             for (int i = x0; i <= x1; ++i)
             {
-                if ((blocked[i + j * Width] & (int)mode) != 0) continue;
+                if ((blocked[i + j * Width] & GridMask(mode)) != 0) continue;
                 var check = new Vector2(i + .5f, j + .5f);
                 float d = (check - at).sqrMagnitude;
                 if (d >= best) continue;
@@ -194,9 +345,15 @@ namespace Siltline
             result = Battlefield.Clamp(to);
             if (!Nearest(from, mode, out var start, 8)) return false;
             var layer = Layer(mode);
-            int home = layer.Area(Cell(start));
+            int first=Anchor(start,mode);
+            if (first<0) return false;
+            int home = layer.Area(first);
             int cell = Cell(result);
-            if (Free(result,mode) && layer.Area(cell)==home) return true;
+            if (Free(result,mode))
+            {
+                int last=Anchor(result,mode);
+                if (last>=0 && layer.Area(last)==home) return true;
+            }
             int cx = cell % Width, cy = cell / Width;
             float best = float.PositiveInfinity;
             for (int r = 0; r <= radius && r*r < best; ++r)
@@ -423,15 +580,22 @@ namespace Siltline
                 path.Add(end);
                 return true;
             }
-            if (!work.Paused && !Reachable(start,end,mode))
+            int target=Anchor(end,mode), first=Anchor(start,mode);
+            if (first<0 || target<0)
+            {
+                if (!OpenSegment(start,end,mode)) return false;
+                if (start!=from) path.Add(start);
+                path.Add(end);
+                return true;
+            }
+            if (!work.Paused && Layer(mode).Area(first)!=Layer(mode).Area(target))
             {
                 ++Failures;
                 return false;
             }
 
-            int target = Cell(end), first = Cell(start);
             int tx = target % Width, ty = target / Width;
-            int mask = (byte)mode;
+            int mask = GridMask(mode);
             // Past a few blocks, steer by the way round obstacles to the target.
             // So does any detour round bodies: its two ends may be close, but the
             // way round a queue can be long, and unguided it floods the ground.

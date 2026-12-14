@@ -2510,6 +2510,40 @@ namespace Siltline
             var team=game.StageCheck(1,Role.Line,center-axis*8);
             var group=game.Groups[team.Id];
             Require(group.People.Length==6 ? null : $"Expected six squad members, got {group.People.Length}");
+            if (Flag("-barrier"))
+            {
+                yield return CleanView(field);
+                field.Rig.Frame(center,15);
+                var across=field.Rig.North*3.5f;
+                var a=center-across;
+                var b=center+across;
+                game.Map.Fence(Works.Sandbags,a,b);
+                Require(game.Move(group,goal) ? null : "Barrier move refused");
+                using var detour=DetailFilm.Open(lens,target,"Detour");
+                float closest=float.MaxValue;
+                int tick=game.Ticks, rest=0;
+                for (int frame=0;frame<60*30;frame++)
+                {
+                    yield return null;
+                    detour?.Frame();
+                    if (game.Ticks==tick) continue;
+                    Require(game.Ticks==tick+1 ? null : "Barrier replay skipped a tick");
+                    tick=game.Ticks;
+                    bool done=true;
+                    foreach (var p in team.People)
+                    {
+                        Require(game.Map.Routes.OpenSegment(p.Previous,p.Position,Travel.Foot) ? null :
+                            $"Barrier crossing by {p.Name} at {p.Position}");
+                        closest=Mathf.Min(closest,Battlefield.DistanceToLine(p.Position,a,b));
+                        done &= !p.Walking && Vector2.Dot(p.Position-center,axis)>2 && !p.Stalled;
+                    }
+                    rest=done ? rest+1 : 0;
+                    if (rest<20) continue;
+                    Debug.Log($"Barrier: all six settled, minimum centreline distance {closest:F3} m");
+                    yield break;
+                }
+                throw new Exception("Squad failed to clear the wall");
+            }
             field.Act(Action.Group,group.Id);
             field.Rig.Inspect(center,false);
             for (int i=0;i<60;i++) yield return null;
@@ -2636,9 +2670,22 @@ namespace Siltline
             bool filming=close || Flag("-clip"), hearing=false;
             int filmed=0, pace=Time.captureFramerate, channels=AudioSettings.speakerMode==AudioSpeakerMode.Mono ? 1 : 2;
             var sound=new System.Collections.Generic.List<float>();
+            int sampled=game.Ticks, moving=0, standing=0;
             for (int frame=0;frame<1800;frame++)
             {
                 yield return null;
+                if (sampled!=game.Ticks)
+                {
+                    sampled=game.Ticks;
+                    foreach (var p in second.People)
+                    {
+                        Require(game.Map.Routes.OpenSegment(p.Previous,p.Position,Travel.Foot) ? null :
+                            $"Wall crossing by {p.Name} at {p.Position} on tick {sampled}");
+                        if (filmed<60 || filmed>=ClipFrames || !p.Mobile) continue;
+                        if ((p.Position-p.Previous).sqrMagnitude>.0001f) moving++;
+                        else standing++;
+                    }
+                }
                 if (filming && exchange && filmed<ClipFrames)
                 {
                     if (filmed==0) { Time.captureFramerate=30; hearing=AudioRenderer.Start(); }
@@ -2700,6 +2747,11 @@ namespace Siltline
             }
             Require(exchange && flight && blast && rescue ? null :
                 $"combat at {center}: exchange={exchange} flight={flight} blast={blast} rescue={rescue}");
+            if (filming)
+            {
+                var report=game.ResidentDesk.Units[second.Id];
+                Debug.Log($"Wall squad after opening two seconds: {moving} moving, {standing} stationary samples, orders {second.LastOrder}/{report.Issued}");
+            }
             yield return Armor(field,lens,target,filming);
         }
 

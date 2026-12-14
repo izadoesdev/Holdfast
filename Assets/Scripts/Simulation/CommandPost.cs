@@ -89,7 +89,7 @@ namespace Siltline
             // A member can reach shelter and lose strain between radio samples.
             // Preserve the report of incoming fire, not just the residual strain.
             if (incoming || worst>=.08f) g.LastFireReport=now;
-            else if (now-g.LastFireReport>=160) g.UnderFire=g.PinnedDown=false;
+            else if (!g.RecentFire(now)) g.UnderFire=g.PinnedDown=false;
             if (!g.PinnedDown && present > 0 && pinned*2 >= present && Caption(g, now, "Pinned down", true, 160))
             {
                 g.PinnedDown = g.UnderFire = true;

@@ -23,6 +23,7 @@ namespace Siltline.Editor
             MovingFire(flat,start);
             Priorities(flat,start);
             OpenGround(flat,start);
+            HoldGround(flat,start);
             ArmorCrossing(flat,start);
             Displacement(flat,start);
             Triage(flat,start);
@@ -431,6 +432,14 @@ namespace Siltline.Editor
             for (int t=37;t<=75;t++) runner.Step(map,t);
             Check(!runner.Running && runner.Walking && runner.Destination==runner.Goal,
                 "short dash persisted after danger or cost the march order");
+            team.Bound=guard.Slot%2;
+            team.Overwatch=true;
+            runner.See(new Sighting(66,76,"Scout",at+Vector2.up*100,Vector2.down,Role.Line));
+            for (int t=76;t<=95;t++) runner.Step(map,t);
+            Check(runner.Walking && !runner.Running,"distant report forced a sprint");
+            team.RunOrder=team.LastOrder;
+            for (int t=96;t<=105;t++) runner.Step(map,t);
+            Check(runner.Running,"handovers cancelled a requested run");
 
             var game=new Skirmish(flat);
             var squad=game.StageCheck(1,Role.Line,at);
@@ -449,6 +458,53 @@ namespace Siltline.Editor
                 if (p.Slot%2!=squad.Leader.Slot%2) p.Accept(game.Map,p.Position,1);
             game.Tick();
             Check(!squad.Overwatch && squad.Leader.Walking,"waited for a half that had already arrived");
+        }
+
+        static void HoldGround(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            var trench=at+Vector2.right*6;
+            map.Excavate(trench-Vector2.up*7,trench+Vector2.up*7);
+            var squad=new Section(0,1,Role.Line,"Watch",at,-1,map,0);
+            var a=squad.Leader;
+            var peer=squad.People[1];
+            var contact=at+Vector2.right*26;
+            a.Suppress(contact,.15f,1);
+            a.Step(map,1);
+            var slot=a.Destination;
+            Check(a.Duty==Duty.SeekingShelter && a.Walking,"no immediate move out of the open");
+            peer.Position=peer.Previous=slot-Vector2.up;
+            Check(peer.Accept(map,slot+Vector2.up*5,1),"crossing route refused");
+            for (int t=2;t<=65;t++)
+            {
+                peer.Step(map,t);
+                a.Step(map,t);
+                Check(a.Destination==slot,"passing walker displaced an existing claim");
+            }
+            Check(a.Sheltered && !a.Walking,"never settled");
+            Check(peer.Accept(map,slot+Vector2.up,2),"neighbour route refused");
+            for (int t=66;t<=240;t++)
+            {
+                if (t==66 || t==99) a.Suppress(contact,.15f,t);
+                peer.Step(map,t);
+                a.Step(map,t);
+                Check(!a.Walking && a.Position==slot,"abandoned cover for a neighbour or old spawn point");
+            }
+            Check(a.Duty==Duty.Waiting && a.Goal==slot,"idle position never settled after contact");
+
+            squad.LastOrder=3;
+            Check(a.Accept(map,at,3),"new order lost after shelter");
+            for (int t=241;t<=315;t++) a.Step(map,t);
+            Check(!a.Walking && a.Position==at,"did not leave cover on command");
+            for (int t=316;t<=340;t++)
+            {
+                a.See(new Sighting(66,t,"Scout",contact,Vector2.left,Role.Scout));
+                a.Step(map,t);
+                Check(a.Position==at && !a.Walking,"a sighting moved a stationary post");
+            }
+            a.Suppress(contact,.15f,341);
+            a.Step(map,341);
+            Check(a.Duty==Duty.SeekingShelter && a.Goal==at,"ignored fresh pressure or lost station");
         }
 
         static void ArmorCrossing(Vale flat,Vector2 at)

@@ -1063,6 +1063,7 @@ namespace Siltline
         bool Release(Assignment job, string response, bool completed)
         {
             if (!Of(job.Side).Works.Remove(job)) return false;
+            if (!completed && job.Laid>0) LayWall(job,job.Laid,true);
             if (job.AccessFor!=null) job.AccessFor.Access=null;
             if (job.Access!=null) job.Access.AccessFor=null;
             job.AccessFor=job.Access=null;
@@ -1144,7 +1145,7 @@ namespace Siltline
                 var ahead = w.Along(w.Metres+.6f)-p;
                 if (ahead.sqrMagnitude > .0001f) leader.Facing = ahead.normalized;
                 var shift = Vector2.MoveTowards(leader.Position,Beside(w,w.Metres),s.Stats.Speed*Step*1.5f);
-                if (Map.Routes.Free(shift,Travel.Wheel)) leader.Position = shift;
+                if (Map.Routes.OpenSegment(leader.Position,shift,Travel.Wheel)) leader.Position = shift;
                 leader.Velocity = leader.Facing;
                 ++w.Workers;
             }
@@ -1171,6 +1172,11 @@ namespace Siltline
                 if (rate <= 0) { Leave(s); return; }
             }
             if (starting && w.Done>0) Map.ClearGrowth(w,Ticks);
+            if (w.Type==Works.Sandbags && w.Progress<1)
+            {
+                float length=Mathf.Floor(w.Metres*2)*.5f;
+                if (length>w.Laid) LayWall(w,length,false);
+            }
             // Trenches open up metre by metre behind the work.
             if (w.Type == Works.Trench)
             {

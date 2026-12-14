@@ -292,6 +292,13 @@ namespace Siltline
         public int Tick(Battlefield map)
         {
             if (Wrecked) { Replace(map.Routes); return 0; }
+            if (revision!=map.Routes.RevisionOf(Travel.Wheel) && !map.Routes.Free(Position,Travel.Wheel))
+            {
+                speed=0;
+                if (!map.Routes.Nearest(Position,Travel.Wheel,out var free)) return 0;
+                Position=free;
+                revision=-1;
+            }
             if (committedTicks>0) --committedTicks;
             Previous = Position;
             // Clearance brakes for a walker beside the rear half of the hull,
@@ -366,7 +373,7 @@ namespace Siltline
                 if ((next-to).sqrMagnitude<=.001f) next=to;
                 // The centre must reach the bend before starting the next
                 // segment. Even a small early turn can cut a blocked corner.
-                if (map.Routes.Free(Position,Travel.Wheel) && !map.Routes.OpenSegment(Position,next,Travel.Wheel))
+                if (!map.Routes.OpenSegment(Position,next,Travel.Wheel))
                 {
                     speed=0;
                     revision=-1;

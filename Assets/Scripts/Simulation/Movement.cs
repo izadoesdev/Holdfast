@@ -462,11 +462,15 @@ namespace Siltline
                 if (a.Health==Condition.Dead && a.Team.Stats.Travel==Travel.Wheel &&
                     (terrainChanged || a.DamageTick==Ticks-1) && !a.WreckExpired(Ticks) &&
                     !Map.Routes.Free(a.Position,Travel.Wheel)) a.Scrapped=true;
-                // A trench changes the grid a metre at a time, well before
-                // job completion. Non-walkers can't step off a new cut.
-                if (terrainChanged && a.Team.Stats.Human && !a.Mobile && !a.Inside && !a.Recovered && !a.Team.Safe &&
+                // A new footprint can also catch a walker halfway along an
+                // existing path. Resolve penetration before interpolation.
+                if (terrainChanged && (a.Team.Stats.Human || a.Mobile) && !a.Inside && !a.Recovered && !a.Team.Safe &&
                     !Map.Routes.Free(a.Position,a.Team.Stats.Travel) &&
-                    Map.Routes.Nearest(a.Position,a.Team.Stats.Travel,out var free,16)) a.Position=free;
+                    Map.Routes.Nearest(a.Position,a.Team.Stats.Travel,out var free,16))
+                {
+                    a.Position=free;
+                    a.Velocity=Vector2.zero;
+                }
                 a.Previous = a.Position;
                 a.PreviousFacing=a.Facing;
                 a.Steering = Vector2.zero;
@@ -581,7 +585,8 @@ namespace Siltline
                     // Two moving hulls each give half the way; a wreck gives none.
                     float share=b.Mobile ? .5f : 1;
                     var next=a.Position+Vector2.ClampMagnitude(push*share,.1f);
-                    if (Map.Routes.Free(next,Travel.Wheel)) a.Position=next;
+                    if (Map.Routes.OpenSegment(a.Position,next,Travel.Wheel) &&
+                        Map.Routes.OpenSegment(a.Previous,next,Travel.Wheel)) a.Position=next;
                     // The 7 m index leaves half a metre of correction for
                     // each hull. In an extreme pile-up refresh and resume
                     // after this pair, never applying a push twice.
@@ -1242,7 +1247,9 @@ namespace Siltline
         // corners, endpoint, congestion bypasses and formation assignments.
         Vector2 MarchHeading(Battlefield map,int tick,Vector2 end,Vector2 forward,float distance,MarchGround ground)
         {
-            if (ground==MarchGround.Direct || distance<4 || InPassage || tick<detourAt ||
+            // Following one continuous wall trips the side probes too. Keep
+            // following its clear edge while the other side is still open.
+            if (ground==MarchGround.Direct || distance<4 || InPassage && ground!=MarchGround.Cover || tick<detourAt ||
                 confined>35 || Headway<.65f || Steering.sqrMagnitude>1) return forward;
             int revision=map.Routes.RevisionOf(Travel.Foot);
             if (tick>=laneTick || end!=laneEnd || ground!=laneGround || revision!=laneRevision)
@@ -1255,6 +1262,8 @@ namespace Siltline
                 var straight=Position+forward*lead;
                 var across=Vector2.Perpendicular(forward);
                 laneAim=straight;
+                if (InPassage && !map.Routes.Free(Position+across*1.65f,Travel.Foot) &&
+                    !map.Routes.Free(Position-across*1.65f,Travel.Foot)) return forward;
                 float best=0;
                 float ceiling=ground==MarchGround.Road ? 1.85f : 1.35f*1.85f;
                 bool directional=ground==MarchGround.Cover && tick<alarmUntil;
@@ -1442,6 +1451,11 @@ namespace Siltline
                 Turn *= .79f;
                 if (Duty == Duty.SeekingShelter)
                 {
+                    // A free-standing unit has no order to return to its spawn
+                    // point. Even an initial deployment can be interrupted, so
+                    // preserve its goal until the journey has actually finished.
+                    if (LastOrder==0 && interruptedOrder!=LastOrder && Team.Work==null &&
+                        Team.Garrison==null && !Serving && Errand==0) Goal=Position;
                     Duty = Duty.Resting;
                     RestUntil = Mathf.Max(RestUntil,tick+94);
                 }
@@ -1502,8 +1516,6 @@ namespace Siltline
                         Position=shuffle;
                     }
                 }
-                if (!nav.Free(Position,mode) && nav.Nearest(Position,mode,out var free))
-                    Position = Vector2.MoveTowards(Position,free,Skirmish.Step*Team.Stats.Speed);
                 return;
             }
 
@@ -1667,8 +1679,10 @@ namespace Siltline
                 (Stance!=Stance.Prone || Duty==Duty.SeekingShelter || Withdrawing(tick)))
             {
                 if (!Team.OrderedStance.HasValue || !CanSetPosture) Stance=Stance.Stand;
-                rushing=left>2 && (tick<pressureUntil || Team.Overwatch && CanBound ||
-                    Duty==Duty.SeekingShelter && tick<alarmUntil);
+                // A distant squad report can schedule handovers without
+                // forcing every moving member into a sprint.
+                rushing=left>2 && (tick<pressureUntil ||
+                    tick<alarmUntil && (Team.Overwatch && CanBound || Duty==Duty.SeekingShelter));
             }
             float run=RunEffort;
             float speed = (Team.Stats.Speed+RunBonus*run)*PersonalPace*(1-Fatigue*.3f);
@@ -1778,7 +1792,7 @@ namespace Siltline
                 }
                 float stride=Mathf.MoveTowards(along,speed*(InPassage ? Headway : 1),budget);
                 candidate = Vector2.MoveTowards(Position,next,stride*Skirmish.Step);
-                if (nav.Free(Position,mode) && !nav.OpenSegment(Position,candidate,mode))
+                if (!nav.OpenSegment(Position,candidate,mode))
                 {
                     // Clipped a corner: plan again from here at once, then give a
                     // fresh plan a few steps before planning again.
@@ -1953,8 +1967,7 @@ namespace Siltline
             var candidate = Position+Facing*travel;
             if (!nav.OpenSegment(Position,candidate,Travel.Wheel) || !nav.OpenSegment(candidate,next,Travel.Wheel))
             {
-                if (!nav.Free(Position,Travel.Wheel)) Position=Vector2.MoveTowards(Position,next,Skirmish.Step);
-                else if (++jammed>4 && nav.Spare && !nav.OpenSegment(Position,next,Travel.Wheel)) { Replan(map); jammed=0; }
+                if (++jammed>4 && nav.Spare && !nav.OpenSegment(Position,next,Travel.Wheel)) { Replan(map); jammed=0; }
                 Velocity=Vector2.zero;
                 return;
             }

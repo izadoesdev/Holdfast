@@ -15,6 +15,7 @@ namespace Siltline.Editor
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
+            BarrierDetour(flat);
             MarchSurface(flat);
             Recovery(flat);
             ResidentOrders(flat);
@@ -76,6 +77,104 @@ namespace Siltline.Editor
             var held=tail.Position;
             for (int t=0;t<100;t++) game.Tick();
             Check((tail.Position-held).sqrMagnitude<.01f && !tail.Walking,"regroup overwrote hold");
+        }
+
+        static void BarrierDetour(Vale flat)
+        {
+            var map=new Battlefield(flat);
+            var nav=map.Routes;
+            var center=new Vector2(28,153);
+            var span=new Vector2(3,4);
+            var normal=new Vector2(.8f,-.6f);
+            var a=center-span;
+            var b=center+span;
+            var start=center-normal*8;
+            var goal=center+normal*8;
+            var walker=new Section(1,1,Role.Line,"Detour",start,-1,map,100).Leader;
+            walker.Position=walker.Previous=start;
+            Check(nav.OpenSegment(start,goal,Travel.Foot) && walker.Accept(map,goal,1),"no clear approach");
+
+            int tick=0;
+            void Step()
+            {
+                nav.NewTick(++tick);
+                walker.Previous=walker.Position;
+                walker.Step(map,tick);
+                Check((walker.Position-walker.Previous).sqrMagnitude<.36f &&
+                    nav.OpenSegment(walker.Previous,walker.Position,Travel.Foot) &&
+                    Battlefield.DistanceToLine(walker.Position,a,b)>.6f,"walker jumped or clipped through sandbags");
+            }
+
+            // Finish a diagonal wall while a walker is following the original straight route.
+            while (tick<12) Step();
+            Check(walker.Position!=start && nav.OpenSegment(walker.Position,goal,Travel.Foot),"approach stalled");
+            map.Fence(Works.Sandbags,a,b);
+            var cap=b+span.normalized*.18f;
+            Check(!nav.Free(center+span.normalized*.125f,Travel.Foot),"gap between sandbags");
+            Check(!nav.OpenSegment(cap-normal*2,cap+normal*2,Travel.Foot),"walked through sandbag end");
+            Check(!nav.OpenSegment(walker.Position,goal,Travel.Foot) &&
+                !nav.OpenSegment(start,goal,Travel.Wheel),"completed wall still passable");
+            var path=new System.Collections.Generic.List<Vector2>();
+            Check(nav.Plan(goal,start,Travel.Foot,path) && path.Count>1,"no detour in route preview");
+            var from=goal;
+            foreach (var to in path)
+            {
+                Check(nav.OpenSegment(from,to,Travel.Foot),"preview cuts through wall");
+                from=to;
+            }
+            Check((from-start).sqrMagnitude<.25f,"preview stopped short of destination");
+            while (tick<700 && walker.Walking) Step();
+            Check(!walker.Walking && !walker.Stalled && (walker.Position-goal).sqrMagnitude<.25f,
+                "walker failed to reroute around completed wall");
+
+            // A usable slot can share its metre cell with a blocked centre.
+            // Starting, stopping and spawning there must all use the same side.
+            var mid=center+Vector2.up*17;
+            map.Fence(Works.Sandbags,mid-Vector2.right*6,mid+Vector2.right*6);
+            foreach (int side in new[]{-1,1})
+            {
+                var outward=Vector2.up*side;
+                var slot=mid+outward*.9f;
+                var opposite=mid-outward*.9f;
+                Check(nav.Free(slot,Travel.Foot) && map.Sheltered(slot) &&
+                    !nav.Free(mid+outward*.45f,Travel.Foot),"wall clearance consumed usable shelter");
+                Check(nav.Nearest(mid+outward*.1f,Travel.Foot,out var edge) &&
+                    nav.OpenSegment(slot,edge,Travel.Foot),"wall construction displaced walker to far side");
+                var team=new Section(2,1,Role.Line,"Muster",slot,-1,map,110);
+                foreach (var person in team.People)
+                    Check(nav.OpenSegment(slot,person.Position,Travel.Foot),"muster split across wall");
+                Check(nav.Plan(slot,opposite,Travel.Foot,path),"could not leave a wall slot");
+                from=slot;
+                foreach (var to in path)
+                {
+                    Check(nav.OpenSegment(from,to,Travel.Foot),"slot detour cut a corner");
+                    from=to;
+                }
+                Check(from==opposite,"could not reach the opposite slot");
+            }
+
+            var helper=new Section(3,1,Role.Medic,"Helper",mid-Vector2.up*.7f,-1,map,120).Leader;
+            var injured=new Section(4,1,Role.Scout,"Patient",mid+Vector2.up*.7f,-1,map,130).Leader;
+            injured.Wound(true);
+            nav.NewTick(1);
+            helper.Assist(map,injured);
+            helper.Step(map,1);
+            Check(injured.Helper==helper && injured.Aid==0 && helper.Walking,"treated a patient through a wall");
+            for (int t=2;t<600 && injured.Aid==0;t++)
+            {
+                nav.NewTick(t);
+                helper.Previous=helper.Position;
+                helper.Step(map,t);
+                Check(nav.OpenSegment(helper.Previous,helper.Position,Travel.Foot),"helper cut through the wall");
+            }
+            Check(injured.Aid>0 && helper.Position.y>mid.y,"helper never walked around to the patient");
+
+            var wire=center-Vector2.right*12;
+            var traps=center+Vector2.right*12;
+            map.Fence(Works.Wire,wire-Vector2.up*2,wire+Vector2.up*2);
+            map.Fence(Works.TankTraps,traps-Vector2.up*2,traps+Vector2.up*2);
+            Check(!nav.Free(wire,Travel.Foot) && nav.Free(wire,Travel.Wheel),"wire travel modes changed");
+            Check(nav.Free(traps,Travel.Foot) && !nav.Free(traps,Travel.Wheel),"tank trap travel modes changed");
         }
 
         static void MarchSurface(Vale flat)
