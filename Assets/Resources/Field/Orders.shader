@@ -2,7 +2,8 @@ Shader "Siltline/Orders"
 {
     SubShader
     {
-        Tags { "Queue"="Transparent+10" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" }
+        // World marks and contact shadows must be in the scene before smoke blends over it.
+        Tags { "Queue"="Transparent-10" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" }
         Pass
         {
             Blend SrcAlpha OneMinusSrcAlpha

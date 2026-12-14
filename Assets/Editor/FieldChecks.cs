@@ -573,6 +573,7 @@ namespace Siltline.Editor
 
         public static string CheckArt()
         {
+            MarkLayers();
             foreach (Role role in Enum.GetValues(typeof(Role)))
             {
                 var model=Resources.Load<GameObject>("Field/Models/"+role);
@@ -629,6 +630,20 @@ namespace Siltline.Editor
                 Require(!ShaderUtil.ShaderHasError(Resources.Load<Shader>("Field/"+shader)),shader+" errors");
             Require(Resources.Load<Texture2D>("Field/Print").width==2048 && Resources.Load<Texture2D>("Field/Canopy"),"missing map or UI");
             return "Skin, clips, chart and river assets present.";
+        }
+
+        static void MarkLayers()
+        {
+            var marks=Resources.Load<Shader>("Field/Orders");
+            var weather=Resources.Load<Shader>("Field/Weather");
+            Require(marks && !ShaderUtil.ShaderHasError(marks) && weather,"missing or invalid field shader");
+            var commands=FieldMarks.CommandMaterial();
+            try
+            {
+                Require(marks.renderQueue<weather.renderQueue && weather.renderQueue<commands.renderQueue,
+                    "smoke must cover world marks and leave commands visible");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(commands); }
         }
 
         static void Opening(Vale vale)
