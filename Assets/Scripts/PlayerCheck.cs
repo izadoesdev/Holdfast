@@ -2736,12 +2736,12 @@ namespace Siltline
             Keys(UnityEngine.InputSystem.Key.LeftMeta,UnityEngine.InputSystem.Key.Tab,UnityEngine.InputSystem.Key.D);
             for (int i=0;i<8;i++) yield return null;
             Require(field.Selection.Count==0 && rig.Focus==before ? null : "Cmd+Tab leaked into selection or camera");
-            field.SendMessage("OnApplicationFocus",false);
+            FieldGame.FocusOverride=false;
             int pausedTick=game.Ticks;
             Keys();
             for (int i=0;i<12;i++) yield return null;
             Require(game.Ticks==pausedTick && rig.Focus==before ? null : "Unfocused game advanced");
-            field.SendMessage("OnApplicationFocus",true);
+            FieldGame.FocusOverride=null;
             for (int i=0;i<4;i++) yield return null;
             Require(field.Selection.Count==0 && rig.Focus==before ? null : "Tab release replayed on return");
             Keys(UnityEngine.InputSystem.Key.Tab);

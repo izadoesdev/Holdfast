@@ -588,7 +588,9 @@ namespace Siltline
                  keyboard.ctrlKey.isPressed || keyboard.altKey.isPressed))
             {
                 following=false;
-                HaltInput();
+                // SetLive will quarantine held keys. Don't read the same
+                // key-down as fresh steering later in this frame.
+                acceptInput=false;
             }
             bool controls = acceptInput;
             if (!controls || keyboard==null) plainTab=false;
