@@ -529,7 +529,7 @@ namespace Siltline
             {
                 var bar=new Rect(12,y,228,PageBar-3);
                 PanelPlate(bar,ink);
-                Code(Phrase("UNITS  {0}/{1}",1+rosterStart/rosterRows,1+(rosterUnits.Count-1)/rosterRows),
+                Code(Join("UNITS  ",Pair(1+rosterStart/rosterRows,1+(rosterUnits.Count-1)/rosterRows)),
                     bar.center.x,bar.center.y,paper,12,Align.Center);
                 void Page(int direction,bool enabled)
                 {
