@@ -459,7 +459,8 @@ namespace Siltline
             var post=Outpost;
             int id=Game.Sites.IndexOf(post);
             Text(post.Name,area.x+4,area.y+18,21,white,Type.Heavy,max:146);
-            Code(Phrase("{0} SEATS FREE",Game.PostVacancies(Game.Company,post)),area.xMax-44,area.y+18,ice,12,Align.Right);
+            int free=Game.PostVacancies(Game.Company,post);
+            Code(Join(Pair(free,post.Host.Capacity)," FREE"),area.xMax-44,area.y+18,ice,12,Align.Right);
             ToolIcon(new Rect(area.xMax-34,area.y+1,34,32),15,Action.Back,"Close outpost   Esc");
             var road=new Rect(area.x,area.y+40,area.width,30);
             Paint(road,slate);
@@ -514,7 +515,7 @@ namespace Siltline
                 Code(Number(profile.Personnel),rect.xMax-16,y,paper,13);
                 Block(rect.x,rect.yMax-1,rect.width,1,steel);
             }
-            Text("Checked teams refill from the FOB after losses.",area.x+4,area.y+122+pitch*postTeams.Length,14,quiet,max:area.width-8);
+            Text("The FOB automatically replaces lost teams.",area.x+4,area.y+122+pitch*postTeams.Length,14,quiet,max:area.width-8);
         }
 
         readonly int[] buildCounts=new int[Blueprint.Catalog.Length];

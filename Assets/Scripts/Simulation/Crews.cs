@@ -67,8 +67,8 @@ namespace Siltline
         public string CrewStatus(Structure b)
         {
             if (b == null || b.Collapsed || !Crewed(b) || !crews.TryGetValue(b,out var c)) return null;
-            if (c.State == Crewing.Manned)
-                return b.Service is { Type: Works.Outpost } post && post.Ammo <= 0 ? "No stores" : null;
+            // The outpost label already includes the last reported stock.
+            if (c.State == Crewing.Manned) return null;
             return c.Reason;
         }
 
