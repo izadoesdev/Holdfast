@@ -61,15 +61,43 @@ namespace Siltline
                     ? null : "Freight yard disconnected from High Street");
                 Require(!district.Routes.Free(Vale.Train,Travel.Foot) && !district.Routes.Free(Vale.Tower,Travel.Wheel)
                     && !district.Routes.Free(Vale.Platform,Travel.Foot) ? null : "Missing station footprints");
-                foreach (int crossing in new[]{137,164})
+                foreach (int crossing in new[]{137,164,185})
                     Require(district.Routes.Reachable(new Vector2(crossing,155),new Vector2(155,148),Travel.Wheel)
                         ? null : "Blocked rail crossing at "+crossing);
+                for (int x=0;x<=Battlefield.Width;x++)
+                {
+                    var rail=Vale.Railway(x);
+                    if (x>Vale.WestPier && x<Vale.EastPier) continue;
+                    Require(Mathf.Abs(district.Bed(rail.Ground())-rail.y)<.02f ? null : "Railway bed mismatch at "+x);
+                    foreach (var building in district.Structures)
+                        Require(!building.Contains(rail.Ground(),1.6f) ? null : "Railway clips "+building.Name);
+                }
+                field.Rig.Center(Vale.Railway(67).Ground(),true);
+                for (int i=0;i<24;i++) yield return null;
+                Save(lens,target,"FrostmillViaduct");
                 field.Rig.Center(new Vector2(156,154),true);
                 for (int i=0;i<60;i++) yield return null;
                 Save(lens,target,"Frostmill");
                 field.Rig.Inspect(Vale.Train,false);
                 for (int i=0;i<75;i++) yield return null;
                 Save(lens,target,"FrostmillStreet");
+                foreach (var lot in Vale.Parcels)
+                {
+                    Require(!district.OnRoad(lot.at) && !district.Routes.Free(lot.at,Travel.Foot)
+                        && !district.Routes.Free(lot.at,Travel.Wheel) ? null : "Invalid winter parcel: "+lot.type+" "+lot.at);
+                    foreach (var house in district.Structures)
+                        Require(Mathf.Abs(house.Door.x-lot.at.x)>lot.width*.5f+.5f ||
+                            Mathf.Abs(house.Door.y-lot.at.y)>lot.depth*.5f+.5f ? null : "Blocked doorway: "+house.Name);
+                }
+                field.Rig.Center(new Vector2(111,173));
+                for (int i=0;i<12;i++) yield return null;
+                Save(lens,target,"FrostmillYard");
+                field.Rig.Center(new Vector2(155,164));
+                for (int i=0;i<12;i++) yield return null;
+                Save(lens,target,"FrostmillMarket");
+                field.Rig.Center(new Vector2(110,153));
+                for (int i=0;i<12;i++) yield return null;
+                Save(lens,target,"FrostmillPower");
                 field.Act(Action.Menu);
                 field.Act(Action.Leave);
                 field.Act(Action.Main);

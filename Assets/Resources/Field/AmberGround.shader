@@ -50,6 +50,7 @@ Shader "Siltline/Amber ground"
                 half3 normal : TEXCOORD1;
                 half4 dirtFog : TEXCOORD2;
                 half breeze : TEXCOORD3;
+                half walked : TEXCOORD4;
             };
 
             // Smooth value noise, about one feature per `p` unit.
@@ -86,6 +87,7 @@ Shader "Siltline/Amber ground"
                 o.clip = TransformWorldToHClip(o.world);
                 o.normal = TransformObjectToWorldNormal(normal);
                 o.dirtFog = half4(mask.r, ComputeFogFactor(o.clip.z),mask.gb);
+                o.walked=mask.a;
                 return o;
             }
 
@@ -169,12 +171,20 @@ Shader "Siltline/Amber ground"
                     // Keep the far canopy silhouettes and fresh cuts readable.
                     half grain=SAMPLE_TEXTURE2D(_Shingle,sampler_Pasture,xy/3.7).g;
                     half drift=SAMPLE_TEXTURE2D(_Loam,sampler_Pasture,xy/float2(23,12)).r;
-                    half lane=smoothstep(.16,.82,i.dirtFog.w+(grain-.24)*.55);
+                    half width=i.dirtFog.w+(grain-.24)*.24+(drift-.24)*.16;
+                    half lane=smoothstep(.38,.61,width);
+                    half nearStreet=1-smoothstep(43,95,unity_OrthoParams.y);
+                    half rut=(1-smoothstep(.014,.072,abs(width-.84)))*nearStreet;
+                    half berm=(1-smoothstep(.04,.185,abs(width-.31)))*nearStreet;
                     half shelf=smoothstep(.015,.44,i.world.y+(drift-.24)*.45);
                     half shade=saturate(dot(albedo,half3(.25,.6,.15))*3.8);
                     half canopy=lerp(1,.32+.68*shade,distant);
                     half3 snow=half3(.54,.65,.78)*(.68+.38*drift+.26*grain+.22*shade)*canopy;
                     half3 slush=half3(.175,.181,.192)*(.56+1.56*grain+.44*drift);
+                    slush*=1.16-.5*rut;
+                    snow*=1+.14*berm;
+                    half worn=smoothstep(.14,.88,i.walked+(grain-.24)*.6);
+                    snow=lerp(snow,slush,worn*.67);
                     albedo=lerp(albedo,lerp(snow,slush,lane),shelf*(1-dug));
                     wet*=lane;
                 }

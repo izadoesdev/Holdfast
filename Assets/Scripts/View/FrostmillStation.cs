@@ -2,33 +2,36 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // One static mesh, built during map load with the same timber, steel
+    // Static sections, built during map load with the same timber, steel
     // and shadow pass used by the field works. Dimensions are in metres.
     public sealed partial class Trenchworks
     {
-        Mesh station;
+        readonly System.Collections.Generic.List<Mesh> railway=new();
 
-        void BuildStation()
+        void FinishSection(string name)
         {
-            var steel=new Color32(24,33,40,255);
-            var black=new Color32(8,11,15,255);
-            var red=new Color32(88,11,7,255);
-            var ivory=new Color32(167,132,79,255);
-            var gold=new Color32(149,77,18,255);
-            var frost=new Color32(157,187,218,255);
-            var wood=new Color32(46,28,19,255);
-            var teal=new Color32(8,36,43,255);
-            var glass=new Color32(25,52,67,255);
-            var x=Vector3.right;
-            var y=Vector3.up;
-            var z=Vector3.forward;
-            var origin=Vector3.zero;
-            void Box(float a,float b,float c,float w,float h,float d,Color32 color,int grain=2)
-                => Block(origin+new Vector3(a,b,c),x*(w*.5f),y*(h*.5f),z*(d*.5f),color,grain);
+            var mesh=new Mesh{name=name};
+            Upload(mesh);
+            railway.Add(mesh);
+            var body=new GameObject(name,typeof(MeshFilter),typeof(MeshRenderer));
+            body.transform.SetParent(parent,false);
+            body.GetComponent<MeshFilter>().sharedMesh=mesh;
+            body.GetComponent<MeshRenderer>().sharedMaterial=material;
+            positions.Clear(); normals.Clear(); colors.Clear(); grains.Clear(); triangles.Clear();
+        }
 
-            // Octagonal wheels, boiler jackets, hoops and circular dials.
-            void Drum(Vector3 at,Vector3 axis,float radius,float length,Color32 color,int sides=12)
-            {
+        static readonly Color32 steel=new(24,33,40,255), black=new(8,11,15,255),
+            red=new(88,11,7,255), ivory=new(167,132,79,255), gold=new(149,77,18,255),
+            frost=new(157,187,218,255), wood=new(46,28,19,255), teal=new(8,36,43,255), glass=new(25,52,67,255);
+        Vector3 origin;
+        void Box(float a,float b,float c,float w,float h,float d,Color32 color,int grain=2)
+            => Block(origin+new Vector3(a,b,c),Vector3.right*(w*.5f),Vector3.up*(h*.5f),Vector3.forward*(d*.5f),color,grain);
+
+        // Wheels, boiler jackets, hoops and circular dials.
+        void Drum(Vector3 at,Vector3 axis,float radius,float length,Color32 color,int sides=12)
+        {
+                var x=Vector3.right;
+                var y=Vector3.up;
                 var u=axis==y?x:y;
                 var v=Vector3.Cross(axis,u);
                 var end=axis*(length*.5f);
@@ -56,29 +59,95 @@ namespace Siltline
                     }
                     prev=next;
                 }
-            }
+        }
 
-            // Follow both approaches into the level station bed. The tracks
-            // run flush through the road crossings, which stay traversable.
-            float line=Vale.Train.y;
-            Vector3 Rail(float a,float side)
+        void BuildStation()
+        {
+            var x=Vector3.right;
+            var y=Vector3.up;
+            var z=Vector3.forward;
+            origin=Vector3.zero;
+            // Continue into the fog off both map edges. Offset each pair of
+            // rail heads perpendicular to the curve to maintain the gauge.
+            Vector3 Across(float a)
             {
-                var p=new Vector2(a,line+side);
-                return p.World(field.Natural(p)+.074f);
+                return Vector3.Cross(Vale.Railway(a+.25f)-Vale.Railway(a-.25f),y).normalized;
             }
-            for (int i=0;i<56;i++)
+            for (int i=0;i<672;i++)
             {
-                float a=125+i*.75f;
-                var left=Rail(a,-1.28f);
-                var right=Rail(a,1.28f);
-                var along=Rail(a+.75f,0)-Rail(a,0);
-                Block((left+right+along)*.5f-y*.14f,along*.51f,y*.07f,(right-left)*.6f,steel,3);
-                Block((left+right)*.5f-y*.074f,x*.115f,y*.046f,(right-left)*.5f,wood,0);
+                float a=-11+i*.75f;
+                var from=Vale.Railway(a);
+                var to=Vale.Railway(a+.75f);
+                var along=(to-from)*.5f;
+                var across=Across(a);
+                var next=Across(a+.75f);
+                bool bridge=a>=Vale.WestPier && a<Vale.EastPier;
+                bool crossing=!bridge && field.OnRoad(from.Ground());
+                if (!bridge)
+                    Block(from+along-y*.068f,along*1.08f,y*.091f,across*1.54f,steel,3);
+                Block(from,along.normalized*(crossing?.395f:.112f),y*(crossing?.084f:.047f),across*1.28f,
+                    i%5==0?black:wood,0);
                 for (int side=-1;side<=1;side+=2)
                 {
-                    var first=Rail(a,side*.74f);
-                    var last=Rail(a+.75f,side*.74f);
-                    Block((first+last)*.5f,(last-first)*.5f,y*.047f,z*.052f,steel,2);
+                    var first=from+across*(side*.74f);
+                    var last=to+next*(side*.74f);
+                    Block((first+last)*.5f+y*.084f,(last-first)*.505f,y*.047f,across*.052f,black,2);
+                    Face((first+last)*.5f+y*.133f,(last-first)*.505f,across*.052f,y,
+                         new Color32(111,113,109,255),2);
+                }
+                if (i%64==63 || i==671) FinishSection("Frostmill line "+i/64);
+            }
+
+            // Riveted through truss. Keep the middle span clear for launches.
+            origin=Vale.Railway(Vale.WestPier);
+            var masonry=new Color32(73,77,82,255);
+            float span=Vale.EastPier-Vale.WestPier;
+            Box(span*.5f,-.26f,0,span,.4f,3.7f,wood,0);
+            foreach (int pier in new[]{1,6,18,23})
+            {
+                Box(pier,-2.98f,0,1.32f,5,3.85f,masonry,3);
+                Box(pier,-.57f,0,1.68f,.43f,4.12f,steel);
+                for (int course=1;course<=5;course++)
+                    Box(pier,-.8f-course*.51f,0,1.34f,.047f,3.9f,steel);
+            }
+            for (int side=-1;side<=1;side+=2)
+            {
+                float edge=side*1.75f;
+                Box(12,-.15f,edge,24,.59f,.23f,teal);
+                Box(12,4.95f,edge,24,.28f,.25f,teal);
+                Box(12,5.13f,edge,24,.09f,.29f,frost);
+                for (int bay=0;bay<=8;bay++)
+                {
+                    float at=bay*3;
+                    Box(at,2.44f,edge,.2f,5,.2f,teal);
+                    Box(at,.23f,edge,.44f,.49f,.27f,steel);
+                    Box(at,4.79f,edge,.43f,.42f,.27f,steel);
+                    if (side==1) Box(at,4.95f,0,.19f,.2f,3.54f,teal);
+                    if (bay==8) continue;
+                    float rise=bay%2==0?2.42f:-2.42f;
+                    Block(origin+new Vector3(at+1.5f,2.44f,edge),new Vector3(1.5f,rise,0),
+                        new Vector3(-rise,1.5f,0)*.033f,z*.079f,teal,2);
+                }
+            }
+            FinishSection("Alder rail viaduct");
+
+            // Paired crossbucks, raised striped gates and signal lanterns
+            // sit outside the carriageway. The parked engine never enters it.
+            foreach (int road in new[]{137,164,185})
+            for (int side=-1;side<=1;side+=2)
+            {
+                var p=new Vector2(road+side*3.15f,Vale.Railway(road).z-side*2.72f);
+                origin=p.World(field.Natural(p));
+                Box(0,1.34f,0,.12f,2.88f,.12f,steel);
+                Box(0,.33f,0,.48f,.72f,.43f,black);
+                for (int stripe=0;stripe<8;stripe++)
+                    Box(-side*.27f,.8f+stripe*.41f,0,.13f,.41f,.13f,stripe%2==0?red:ivory);
+                foreach (int dir in new[]{-1,1})
+                {
+                    Block(origin+y*2.47f-z*(side*.13f),new Vector3(.57f,.36f*dir,0),
+                        new Vector3(-.04f*dir,.066f,0),z*.03f,ivory,2);
+                    Drum(new Vector3(.2f*dir,1.74f,0),z,.18f,.26f,black);
+                    Drum(new Vector3(.2f*dir,1.74f,-side*.14f),z,.114f,.036f,red);
                 }
             }
             origin=Vale.Train.World(field.Natural(Vale.Train));
@@ -192,12 +261,8 @@ namespace Siltline
             for (int side=-1;side<=1;side+=2) Box(side*.34f,5.24f,-2.24f,.08f,10.6f,.08f,steel);
             for (int i=0;i<25;i++) Box(0,.46f+i*.4f,-2.24f,.68f,.055f,.06f,steel);
 
-            station=new Mesh{name="Frostmill terminus"};
-            Upload(station);
-            var body=new GameObject(station.name,typeof(MeshFilter),typeof(MeshRenderer));
-            body.transform.SetParent(parent,false);
-            body.GetComponent<MeshFilter>().sharedMesh=station;
-            body.GetComponent<MeshRenderer>().sharedMaterial=material;
+            FinishSection("Frostmill station");
+            BuildBlocks();
         }
     }
 }

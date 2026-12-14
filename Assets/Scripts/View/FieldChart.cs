@@ -25,7 +25,13 @@ namespace Siltline
             foreach (var street in Vale.Streets)
                 Block(box.x+street.x*sx,box.yMax-street.yMax*sy,street.width*sx,street.height*sy,Fade(ink,.74f));
             float track=box.yMax-Vale.Train.y*sy;
-            Block(box.x+125*sx,track,42*sx,1,ink);
+            var last=new Vector2(box.x,box.yMax-Vale.Railway(0).z*sy);
+            for (int x=10;x<=Battlefield.Width;x+=10)
+            {
+                var point=new Vector2(box.x+x*sx,box.yMax-Vale.Railway(x).z*sy);
+                Stroke(last,point,box.width>500?2:1,Fade(ink,.84f));
+                last=point;
+            }
             Block(box.x+(Vale.Train.x-9)*sx,track-2*sy,18*sx,4*sy,new Color32(142,51,36,255));
         }
 
