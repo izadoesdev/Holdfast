@@ -1243,7 +1243,7 @@ namespace Siltline
             else if (Flag("-check-flank"))
                 yield return Flank(field,lens,target);
             else if (Flag("-check-rival"))
-                yield return Rival(field);
+                yield return Value("-observe-match") is string mode ? ObserveMatch(field,lens,target,mode) : Rival(field);
             else if (Flag("-check-convoy"))
             {
                 yield return Departure(field,lens,target);
@@ -2787,6 +2787,88 @@ namespace Siltline
             yield return null;
             Save(lens,target,"EnemyChart");
             field.Act(Action.Chart);
+        }
+
+        // -check-rival -observe-match Holdout [-idle-company] [-capture-detail]. No staged units,
+        // bonus resources or interruptions. The spectator reads both sides, the
+        // commanders still have only their own orders and incoming reports.
+        static IEnumerator ObserveMatch(FieldGame field,Camera lens,RenderTexture target,string mode)
+        {
+            var rules=new MatchRules(Enum.Parse<BattleMode>(mode));
+            bool record=Flag("-capture-detail"), idle=Flag("-idle-company");
+            string take=idle ? mode+"Idle" : mode;
+            field.Prefs.FogOfWar.Choose(0);
+            field.Prefs.Clock.Choose(1);
+            field.Restart(rules);
+            var game=field.Game;
+            CheckOpening(field);
+            if (!idle) game.EnableDuel();
+            field.Act(Action.Speed,4);
+            string folder=Path.GetFullPath(Path.Combine(Application.dataPath,"../../Footage"));
+            Directory.CreateDirectory(folder);
+            using var log=new StreamWriter(Path.Combine(folder,take+".tsv"));
+            using var movie=DetailFilm.Open(lens,target,take);
+            var watch=new RivalWatch(game);
+            const int fps=20;
+            int frame=0, pace=Time.captureFramerate;
+            var samples=new System.Collections.Generic.List<float>();
+            bool hearing=false;
+            try
+            {
+                if (record)
+                {
+                    Time.captureFramerate=fps;
+                    field.Act(Action.Pause);
+                    field.Rig.Frame(game.Rival.Yard,27);
+                    yield return null;
+                    Require(game.Ticks==0 && field.Paused && field.View.RevealEnemies ? null : "Observer missed opening");
+                    hearing=AudioRenderer.Start();
+                    Require(hearing && AudioSettings.speakerMode==AudioSpeakerMode.Stereo ? null : "No stereo listener");
+                    field.Act(Action.Pause);
+                }
+                int end=-1;
+                while (true)
+                {
+                    if (end<0 || end==frame) watch.Snapshot(log,frame);
+                    if (game.Ticks%1200==0 && end<0)
+                    {
+                        Debug.Log($"OBSERVER {mode} tick={game.Ticks} frame={frame} groups={game.Sections(-1).Count} stops={game.Resident.Secured}");
+                        log.Flush();
+                    }
+                    if (record)
+                    {
+                        movie.Write();
+                        using var buffer=new NativeArray<float>(AudioRenderer.GetSampleCountForCaptureFrame()*2,Allocator.Temp);
+                        AudioRenderer.Render(buffer);
+                        samples.AddRange(buffer);
+                    }
+                    if (game.Winner!=0)
+                    {
+                        if (end<0) end=frame;
+                        if (!record || frame-end>=fps*4-1) break;
+                    }
+                    ++frame;
+                    if (record)
+                    {
+                        if (end<0) watch.Follow(field.Rig,frame,fps);
+                        yield return null;
+                        Require(end>=0 || game.Ticks==frame*4 || game.Winner!=0 ? null : $"Capture drift at {frame} / {game.Ticks}");
+                    }
+                    else
+                    {
+                        for (int i=0;i<4 && game.Winner==0;i++) game.Tick();
+                    }
+                }
+                watch.Debrief(log);
+                Require(!record || field.Menu==Panel.Report ? null : "No final report");
+                Debug.Log($"OBSERVER completed {mode} {game.Result} tick={game.Ticks} frames={frame+1} hash={game.StateHash():x}");
+            }
+            finally
+            {
+                if (hearing) AudioRenderer.Stop();
+                Time.captureFramerate=pace;
+            }
+            if (record) Wave(Path.Combine(folder,take+".wav"),samples,AudioSettings.outputSampleRate,2);
         }
 
         // The resident commander as a player holding FOB Alder meets it, in the

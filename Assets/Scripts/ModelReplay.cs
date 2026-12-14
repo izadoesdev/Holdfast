@@ -32,7 +32,7 @@ namespace Siltline
                 pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
             }
 
-            void Write()
+            public void Write()
             {
                 Capture(camera,buffer,pixels);
                 var jpg=pixels.EncodeToJPG(92);

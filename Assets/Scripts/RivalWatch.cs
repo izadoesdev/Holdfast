@@ -106,6 +106,70 @@ namespace Siltline
             return most;
         }
 
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+        // Hold the shot for eight seconds. Follow contact, then committed
+        // groups, with a periodic wide view to show their neighbours.
+        Section subject;
+        internal void Follow(FieldCamera rig,int frame,int fps)
+        {
+            bool cut=(frame-1)%(fps*8)==0;
+            int shot=(frame-1)/(fps*8);
+            if (shot==0) return;
+            if (cut)
+            {
+                subject=null;
+                float best=float.NegativeInfinity;
+                foreach (var s in game.Sections(-1))
+                {
+                    if (s.Wiped || s.Safe || !s.Leader.Mobile) continue;
+                    var g=game.ResidentDesk.Units[s.Id];
+                    float score=(g.Contact ? 6 : 0)+(game.Resident.Committed(s.Id)?3:0)+(s.Leader.Walking?2:0)
+                        + (Fighting(s.Role)?1:0) - (s.Position-game.Company.Yard).magnitude/640;
+                    if (score<=best) continue;
+                    best=score;
+                    subject=s;
+                }
+            }
+            if (subject==null || subject.Wiped || subject.Safe) return;
+            var center=subject.Position;
+            float span=shot%4==0 ? 82 : shot%2==0 ? 24 : 40;
+            rig.Frame(cut ? center : Vector2.Lerp(rig.Focus,center,.22f),span);
+        }
+
+        // Clock and orders are sampled every four simulation ticks. Keep
+        // requested destinations separate from the units' physical positions.
+        internal void Snapshot(System.IO.TextWriter output,int frame)
+        {
+            var red=game.Rival;
+            var ai=game.Resident;
+            var a=red.Yard;
+            var b=game.Company.Yard;
+            output.WriteLine(System.FormattableString.Invariant(
+                $"M\t{frame}\t{game.Ticks}\t{ai.Secured}\t{ai.Attacks}\t{red.Supplies:F0}\t{red.Personnel}\t{red.Queue.Count}\t{red.Sites.Count}\t{red.ActiveStudy?.Name}\t{game.RivalScore}\t{game.CompanyScore}\t{subject?.Id ?? -1}\t{a.x:F1}\t{a.y:F1}\t{b.x:F1}\t{b.y:F1}\t{game.Result}"));
+            for (int side=-1;side<=1;side+=2)
+            {
+                var desk=side<0 ? game.ResidentDesk : game.Headquarters;
+                foreach (var s in game.Sections(side))
+                {
+                    var g=desk.Units[s.Id];
+                    int mobile=0;
+                    foreach (var p in s.People) if (p.Mobile) ++mobile;
+                    var at=s.Position;
+                    var to=g.Destination;
+                    output.WriteLine(System.FormattableString.Invariant(
+                        $"U\t{frame}\t{side}\t{s.Id}\t{s.Call}\t{s.Role}\t{mobile}\t{at.x:F1}\t{at.y:F1}\t{g.Issued}\t{s.LastOrder}\t{g.Task}\t{to.x:F1}\t{to.y:F1}\t{(g.Contact?1:0)}\t{(s.Leader.Walking?1:0)}\t{(s.Garrison!=null?1:0)}"));
+                }
+            }
+        }
+
+        internal void Debrief(System.IO.TextWriter output)
+        {
+            foreach (var op in game.Resident.Operations)
+                output.WriteLine(System.FormattableString.Invariant(
+                    $"O\t{op.Start}\t{op.End}\t{op.Kind}\t{op.Objective.x:F1}\t{op.Objective.y:F1}\t{op.Groups}\t{op.Committed}\t{op.Left}\t{op.Failed}"));
+        }
+#endif
+
         // ---- Measurements over seeded games ----
 
         internal sealed class Tally
