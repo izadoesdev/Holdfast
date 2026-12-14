@@ -147,6 +147,14 @@ namespace Siltline
             // and counter keep the count while medics and mates see to them.
             if (report.Wounded > 0 && g.Wounded == 0 && !first)
                 Caption(g, now, $"{report.Wounded} need assistance", true, 0);
+            // Only friendly numbered formations have individual cards. A
+            // newer section packet may repeat an older member observation.
+            if (g.Number!=null && g.Stats.Human)
+            {
+                g.Service ??= new ServiceRecord[report.People.Length];
+                for (int i=0;i<report.People.Length;i++)
+                    g.Service[i].Receive(report.People[i],report.At,report.Safe);
+            }
             if (g.People != null)
             {
                 // Losses are told once a report, for the unit; who is down and

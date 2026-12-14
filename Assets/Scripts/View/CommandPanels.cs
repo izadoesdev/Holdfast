@@ -782,6 +782,48 @@ namespace Siltline
                 sensesLine=$"SEEN {(p.SawAt<0?"--":Clock(p.SawAt))}    HEARD {(p.HeardAt<0?"--":Clock(p.HeardAt))}    F  BACK";
             }
             Code(sensesLine,left,r.yMax-14,quiet,10);
+            if (g.Service!=null && g.Service[index].Key==p.Key) Record(r,g.Service[index]);
+        }
+
+        string MilestoneText(in ServiceEntry e) => e.What switch
+        {
+            Milestone.Joined=>"Joined unit",
+            Milestone.Replaced=>Join("Replaced ",e.Who),
+            Milestone.Working=>"Started work",
+            Milestone.Aided=>Join("Aided ",e.Who),
+            Milestone.Carried=>Join("Carried ",e.Who),
+            Milestone.ReceivedAid=>Join("Aid from ",e.Who),
+            Milestone.Evacuated=>Join("Moved by ",e.Who),
+            Milestone.Wounded=>"Wounded",
+            Milestone.Down=>"Went down",
+            Milestone.Mobile=>"Back on feet",
+            Milestone.Returned=>"Back on duty",
+            Milestone.Promoted=>Join("Promoted to ",e.Who),
+            Milestone.Lost=>"Killed in action",
+            Milestone.Recovered=>"Brought home",
+            Milestone.Home=>"Reached safety",
+            _=>null
+        };
+
+        void Record(Rect r,in ServiceRecord history)
+        {
+            var area=new Rect(r.x+120,r.y+58,r.width-130,32);
+            bool over=Hitbox(area,Action.Block);
+            if (r.width>512)
+            {
+                over|=Hitbox(new Rect(r.xMax-148,r.yMax-24,138,20),Action.Block);
+                Text(MilestoneText(history.Latest),r.xMax-14,r.y+71,13,over?white:ice,
+                    align:Align.Right,max:r.width-440);
+                Code(Phrase("LOG  /  {0} M REPORTED",Mathf.RoundToInt(history.Metres)),
+                    r.xMax-14,r.yMax-14,over?white:quiet,10,Align.Right);
+            }
+            if (!over) return;
+            string line=Entry(history.Latest);
+            if (history.Previous.What!=Milestone.None) line=Join(Entry(history.Previous),"  /  ",line);
+            if (history.Earlier.What!=Milestone.None) line=Join(Entry(history.Earlier),"  /  ",line);
+            hint=line;
+
+            string Entry(in ServiceEntry e) => Join(Clock(e.At),"  ",MilestoneText(e));
         }
 
         void Several(Rect r)
