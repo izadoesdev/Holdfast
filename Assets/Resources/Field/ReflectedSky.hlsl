@@ -4,6 +4,25 @@
 float4 _SiltlineGlassDrift;
 half4 _FieldSky; // linear fill offset and sunset-to-night blend
 half3 SkyFill() { return 1+_FieldSky.rgb; }
+// FieldEffects publishes the strongest visible pulses in descending
+// order. Squared range shrinks as each pulse cools. A zero normal is
+// used for scattering in smoke, which has no single facing surface.
+float4 _FieldFlashes[3];
+half3 FlashLight(float3 world,half3 normal)
+{
+    if (_FieldFlashes[0].w<=0) return 0;
+    half light=0;
+    [unroll] for (int j=0;j<3;j++)
+    {
+        float3 delta=_FieldFlashes[j].xyz-world;
+        float d2=dot(delta,delta)+.12;
+        float energy=_FieldFlashes[j].w;
+        half falloff=saturate((energy-d2)/(energy+3*d2));
+        half facing=saturate(dot(normal,delta)*rsqrt(d2));
+        light+=falloff*falloff*(.6h+4.5h*facing);
+    }
+    return min(light,5.0h)*half3(1,.46,.14);
+}
 TEXTURE2D(_LampSpill);
 float4 _Vale; // playable width, height, ground atlas span and border in metres
 

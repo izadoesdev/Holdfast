@@ -291,6 +291,9 @@ Fighting across town is audible even during a local exchange. There is no
 background battle recording: each report, pass, impact and incoming whistle
 comes from the match. As you move away or zoom out, each shot blends into
 a matching distant take with a softer attack and longer echoes.
+Visible flashes briefly light the nearby terrain, models and drifting smoke.
+Nearby walls reflect the first sound back from their direction, followed by
+a softer stereo tail. The distance and material of the wall affect the echo.
 Unseen events have no directional cue. On desktop and Web the game mixes these
 sounds into one stereo stream, measuring the combined peaks against a
 −6 dBFS ceiling instead of cutting off quieter sounds to make room.
@@ -531,6 +534,10 @@ fire (`Armor.wav`). With `-clip` it films the close firefight and the duel
 for 12 s each at 30 frames a second (`Clip000.jpg`..., `Clip.wav`,
 `Armor000.jpg`..., `Armor.wav`); join a film with
 `ffmpeg -framerate 30 -i Clip%03d.jpg -i Clip.wav -pix_fmt yuv420p clip.mp4`.
+Use `-cinematic` in place of `-clip` for the same encounters at 1920 × 1080
+with the HUD hidden. The camera pulls back from each group during the
+exchange. The second scene uses the game's evening light. Both clips record
+the player mix, including any command-line volume settings.
 `-check-convoy` records four tanks driving past at mid zoom (`Convoy.wav`) and
 `-check-depot` a busy base with trucks and a digging excavator (`Depot.wav`).
 `-check-radio` records an order and a casualty exchange in `RadioExchange.wav`

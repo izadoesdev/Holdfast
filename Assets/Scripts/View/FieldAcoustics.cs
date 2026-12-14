@@ -11,7 +11,7 @@ namespace Siltline
         internal struct Path
         {
             public float Gain, Pan, Cutoff;
-            public float Echo, Delay;
+            public float Echo, Delay, EchoPan;
             public Vector2 Image;
         }
 
@@ -228,6 +228,7 @@ namespace Siltline
             path.Gain=Mathf.Lerp(1,through,detail);
             path.Cutoff=Mathf.Max(540,22000*path.Gain*path.Gain/(1+.035f*distance*detail));
             path.Echo*=detail;
+            if (path.Echo>0) path.EchoPan=Pan(path.Image);
             return path;
         }
     }

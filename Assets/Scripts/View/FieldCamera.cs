@@ -128,6 +128,14 @@ namespace Siltline
             Apply();
         }
 
+        // A replay supplies the interpolated pose, including zoom, in one
+        // step. The listener and particle detail follow this same lens.
+        internal void Frame(Vector2 at,float span)
+        {
+            Span=Mathf.Clamp(span,Closest,Farthest(Bearing));
+            Center(at);
+        }
+
         // Smoothly keep a moving target in view until the player steers away.
         public void Follow(Vector2 at)
         {

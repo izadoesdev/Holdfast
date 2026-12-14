@@ -101,6 +101,52 @@ namespace Siltline.Editor
             Check(pair.Far==null && !pair.Started,"pooled voice retained previous layer");
         }
 
+        // Drive an impulse through the live voice and return path. Use
+        // uneven, short blocks so the wall image crosses several callbacks.
+        static void Returns(FieldAcoustics.Path wall,int rate)
+        {
+            const int frames=173;
+            var room=new BattleBus.Reverb(rate,frames);
+            var block=new float[frames*2];
+            var clip=AudioClip.Create("Impulse",16,1,rate,false);
+            try
+            {
+                var signal=new float[clip.samples];
+                signal[0]=1;
+                Check(clip.SetData(signal,0),"return fixture");
+                var voice=new BattleBus.Voice { Sound=new BattleBus.Sound(clip), Playing=true, Gain=.8f,
+                    Return=new BattleBus.Send(wall,1,rate), Delay=frames-2 };
+                int arrival=voice.Delay+Mathf.RoundToInt(wall.Delay*rate);
+                float early=0, late=0, width=0;
+                for (int first=0;first<rate;first+=frames)
+                {
+                    Array.Clear(block,0,block.Length);
+                    if (voice.Playing) voice.Mix(block,2,rate,room);
+                    room.Mix(block,2);
+                    for (int i=0;i<frames;i++)
+                    {
+                        float l=block[2*i], r=block[2*i+1];
+                        int t=first+i;
+                        if (t==frames-2) Check(l>0 && l==r,"return changed the direct impulse");
+                        if (t>frames+16 && t<arrival) Check(l==0 && r==0,"premature wall image");
+                        if (t==arrival) Check(l>r && r>0,"reflection missed its side or delay");
+                        if (t<arrival+rate/50) continue;
+                        float power=l*l+r*r;
+                        if (t<rate/4) { early+=power; width+=(l-r)*(l-r); }
+                        if (t>rate/2) late+=power;
+                    }
+                }
+                Check(early>0 && width>early*.25f && late>0 && late<early*.01f,"flat or unstable stereo decay");
+                room.Clear();
+                Array.Clear(block,0,block.Length);
+                room.Mix(block,2);
+                foreach (float x in block) Check(x==0,"mute left a pending reflection");
+                voice.Reset();
+                Check(voice.Return.Scatter==0,"pooled voice sent an anonymous sound to the room");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(clip); }
+        }
+
         public static void Run()
         {
             MonoPan();
@@ -206,6 +252,8 @@ namespace Siltline.Editor
             var reflection=ear.Trace(Local(side,1).World(1.38f),true);
             Check(reflection.Echo>.08f && reflection.Echo<.25f && ear.Pan(reflection.Image)<-.5f &&
                 Mathf.Abs(reflection.Delay-(Mathf.Sqrt(17)-1)/343)<.0001f,"return missed finite wall or extra path length");
+            Returns(reflection,44100);
+            Returns(reflection,48000);
             var beyond=Local(-side,0).World(1.38f);
             var intact=ear.Trace(beyond);
             farm.Integrity=.2f;

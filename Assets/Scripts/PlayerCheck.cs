@@ -350,7 +350,8 @@ namespace Siltline
             }
             var hud=FindAnyObjectByType<FieldHud>();
             var lens=field.Rig.Lens;
-            var target=new RenderTexture(1440,900,24,RenderTextureFormat.ARGB32);
+            var target=Flag("-cinematic") ? new RenderTexture(1920,1080,24,RenderTextureFormat.ARGB32) :
+                new RenderTexture(1440,900,24,RenderTextureFormat.ARGB32);
             target.antiAliasing=2;
             lens.targetTexture=target;
             hud.canvas.renderMode=RenderMode.ScreenSpaceCamera;
@@ -2592,10 +2593,21 @@ namespace Siltline
             throw new Exception($"Squad failed to settle at {goal}: {group.Activity}");
         }
 
+        // Ease in log zoom so the close end of the move doesn't rush past.
+        static void PullBack(FieldCamera rig,int frame,Vector2 from,Vector2 to,float near,float far)
+        {
+            const int duration=64;
+            if (frame<0 || frame>duration) return;
+            float t=Mathf.SmoothStep(0,1,frame/(float)duration);
+            rig.Frame(Vector2.Lerp(from,to,t),near*Mathf.Pow(far/near,t));
+        }
+
         // Start in contact so captures can follow actual event times, rather
         // than guessing when distant reinforcements will reach a building.
         static IEnumerator Firefight(FieldGame field,Camera lens,RenderTexture target)
         {
+            bool close=Flag("-cinematic");
+            if (close) yield return CleanView(field);
             var game=field.Game;
             var axis=field.Rig.Right;
             var across=field.Rig.North;
@@ -2608,14 +2620,20 @@ namespace Siltline
             var second=game.StageCheck(-1,Role.Line,right);
             foreach (var p in second.People) p.Facing=-axis;
             foreach (var p in first.People) p.Facing=axis;
-            field.Rig.Center(center-axis*1.3f);
-            field.Rig.Inspect(center-axis*1.3f,false);
+            var focus=left+axis*1.65f-across*.44f;
+            const float portrait=8.35f;
+            if (close) field.Rig.Frame(focus,portrait);
+            else
+            {
+                field.Rig.Center(center-axis*1.3f);
+                field.Rig.Inspect(center-axis*1.3f,false);
+            }
             bool exchange=false,flight=false,dive=false,blast=false,smoke=false,rescue=false;
             Section flank=null;
             // -clip: the exchange as a 12 s film at 30 frames a second, picture
             // and sound (Clip000.jpg... and Clip.wav next to the app).
             const int ClipFrames=360;
-            bool filming=Flag("-clip"), hearing=false;
+            bool filming=close || Flag("-clip"), hearing=false;
             int filmed=0, pace=Time.captureFramerate, channels=AudioSettings.speakerMode==AudioSpeakerMode.Mono ? 1 : 2;
             var sound=new System.Collections.Generic.List<float>();
             for (int frame=0;frame<1800;frame++)
@@ -2631,6 +2649,7 @@ namespace Siltline
                         sound.AddRange(buffer);
                     }
                     Save(lens,target,$"Clip{filmed:000}",true);
+                    if (close) PullBack(field.Rig,filmed-109,focus,center,portrait,17);
                     if (++filmed==ClipFrames)
                     {
                         Time.captureFramerate=pace;
@@ -2666,6 +2685,7 @@ namespace Siltline
                     flank=game.StageCheck(1,Role.Medic,left+across*7);
                     flank.People[1].Wound(true);
                 }
+                if (filming && filmed<ClipFrames) continue;
                 foreach (var p in (flank ?? first).People)
                     if (!rescue && p.Duty==Duty.Carrying)
                     {
@@ -2860,13 +2880,26 @@ namespace Siltline
             foreach (var s in theirs) foreach (var p in s.People) p.Facing=-axis;
             game.Tick();
             foreach (var s in ours) game.Stop(game.Groups[s.Id]);
-            field.Rig.Center(mid,true);
-            int notches=Mathf.RoundToInt(Mathf.Log(46/field.Rig.Span)/Mathf.Log(1.16f));
-            var middle=new Vector2(lens.pixelWidth*(1-field.Rig.Inset)*.5f,lens.pixelHeight*.5f);
-            if (notches!=0) field.Rig.Steer(1/60f,new CameraInput{ Wheel=-notches, Pointer=middle });
+            bool close=film && Flag("-cinematic");
+            var focus=ours[0].Leader.Position+axis*2-across*3.7f;
+            const float portrait=16;
+            if (close)
+            {
+                field.SetPhase(444);
+                field.Rig.Frame(focus,portrait);
+            }
+            else
+            {
+                field.Rig.Center(mid,true);
+                int notches=Mathf.RoundToInt(Mathf.Log(46/field.Rig.Span)/Mathf.Log(1.16f));
+                var middle=new Vector2(lens.pixelWidth*(1-field.Rig.Inset)*.5f,lens.pixelHeight*.5f);
+                if (notches!=0) field.Rig.Steer(1/60f,new CameraInput{ Wheel=-notches, Pointer=middle });
+            }
             int counted=game.Ticks, cannon=0, autocannon=0, launcher=0;
+            int frame=0;
             void Count()
             {
+                if (close) PullBack(field.Rig,frame++-82,focus,mid,portrait,35);
                 foreach (var shot in game.Shots)
                 {
                     if (shot.Tick<=counted) continue;
@@ -2876,7 +2909,8 @@ namespace Siltline
                 }
                 counted=game.Ticks;
             }
-            for (int i=0;i<900 && cannon+autocannon==0;i++) { yield return null; Count(); }
+            if (!film)
+                for (int i=0;i<900 && cannon+autocannon==0;i++) { yield return null; Count(); }
             if (distant)
             {
                 var listen=game.Rival.Yard;
@@ -2958,6 +2992,18 @@ namespace Siltline
             Require(Vector2.Distance(column[0].Position,start)>30 ? null : $"the convoy did not drive past {center}");
         }
 
+        static IEnumerator CleanView(FieldGame field)
+        {
+            if (field.Minimal) yield break;
+            var keys=UnityEngine.InputSystem.Keyboard.current ??
+                UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,
+                new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.F2));
+            yield return null;
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            Require(field.Minimal ? null : "Failed to hide the HUD");
+        }
+
         // Two simultaneous move orders, one fixed shot. -capture-detail writes Footage/Mixed.mjpeg.
         static IEnumerator Mixed(FieldGame field,Camera lens,RenderTexture target)
         {
@@ -2970,12 +3016,7 @@ namespace Siltline
             var squad=game.StageCheck(1,Role.Line,center-walk,"Brook");
             var driver=truck.Leader;
             field.Rig.Inspect(center,false);
-            var keys=UnityEngine.InputSystem.Keyboard.current ??
-                UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
-            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,
-                new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.F2));
-            yield return null;
-            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            yield return CleanView(field);
             for (int i=0;i<60;i++) yield return null;
             // Leave room for the full truck at both ends of the crossing.
             field.Rig.Steer(1/60f,new CameraInput { Wheel=-1, Pointer=new Vector2(target.width,target.height)*.5f });

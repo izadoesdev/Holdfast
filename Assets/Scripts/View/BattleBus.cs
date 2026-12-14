@@ -45,6 +45,94 @@ namespace Siltline
             }
         }
 
+        // A single shared return for the whole field. The mono recordings
+        // already carry valley echoes. Send only the brief leading impulse,
+        // so a long recording cannot keep exciting the room.
+        internal readonly struct Send
+        {
+            internal readonly float Left, Right, Scatter;
+            internal readonly int Delay;
+
+            internal Send(in FieldAcoustics.Path path,float amount,int rate)
+            {
+                Delay=Mathf.RoundToInt(path.Delay*rate);
+                Left=amount*path.Echo*Mathf.Sqrt(1-path.EchoPan);
+                Right=amount*path.Echo*Mathf.Sqrt(1+path.EchoPan);
+                Scatter=amount*(.12f+.52f*path.Echo);
+            }
+        }
+
+        internal sealed class Reverb
+        {
+            // The callback writes the block ahead of the read head. Leave
+            // enough room for both that block and the longest wall path.
+            struct Frame { public float Left, Right, In, A, B, C, D; }
+            readonly Frame[] line;
+            readonly int mask, a, b, c, d, tail;
+            readonly float filter;
+            int cursor, remaining;
+            float left, right, x, y, z, w;
+
+            internal Reverb(int rate,int frames)
+            {
+                line=new Frame[Mathf.NextPowerOfTwo(frames+Mathf.CeilToInt(rate*.07f))];
+                mask=line.Length-1;
+                a=Mathf.RoundToInt(rate*.0271f);
+                b=Mathf.RoundToInt(rate*.0349f);
+                c=Mathf.RoundToInt(rate*.0437f);
+                d=Mathf.RoundToInt(rate*.0577f);
+                filter=1-Mathf.Exp(-6.283185f*4650/rate);
+                tail=rate*2;
+            }
+
+            internal void Add(int frame,float sample,in Send send)
+            {
+                ref var tap=ref line[(cursor+frame+send.Delay)&mask];
+                tap.Left+=sample*send.Left;
+                tap.Right+=sample*send.Right;
+                tap.In+=sample*send.Scatter;
+                remaining=tail;
+            }
+
+            internal void Clear()
+            {
+                if (remaining==0) return;
+                System.Array.Clear(line,0,line.Length);
+                left=right=x=y=z=w=0;
+                remaining=0;
+            }
+
+            internal void Mix(float[] data,int channels)
+            {
+                if (remaining==0) return;
+                for (int i=0;i<data.Length;i+=channels)
+                {
+                    var tap=line[cursor];
+                    line[cursor]=default;
+                    left+=filter*(tap.Left-left);
+                    right+=filter*(tap.Right-right);
+                    // Four different paths exchange energy after each
+                    // bounce. The orthogonal reflection preserves energy
+                    // before damping, so the tail can only decay.
+                    x+=filter*(tap.A-x);
+                    y+=filter*(tap.B-y);
+                    z+=filter*(tap.C-z);
+                    w+=filter*(tap.D-w);
+                    float sum=.5f*(x+y+z+w);
+                    line[(cursor+a)&mask].A=tap.In+.66f*(sum-x);
+                    line[(cursor+b)&mask].B=tap.In+.66f*(sum-y);
+                    line[(cursor+c)&mask].C=tap.In+.66f*(sum-z);
+                    line[(cursor+d)&mask].D=tap.In+.66f*(sum-w);
+                    float l=left+.71f*(x+z), r=right+.71f*(y+w);
+                    if (channels==1) data[i]+=.5f*(l+r);
+                    else { data[i]+=l; data[i+1]+=r; }
+                    cursor=(cursor+1)&mask;
+                }
+                if (remaining<=data.Length/channels) Clear();
+                else remaining-=data.Length/channels;
+            }
+        }
+
         internal sealed class Voice
         {
             internal Sound Sound;
@@ -56,6 +144,7 @@ namespace Siltline
             // lifetime. Only the overlap region needs the second PCM stream.
             internal Sound Far;
             internal float Perspective;
+            internal Send Return;
             Track direct, distant;
             internal double Cursor { get => direct.Cursor; set => direct.Cursor=value; }
             struct Track
@@ -71,10 +160,11 @@ namespace Siltline
                 direct=distant=default;
                 Far=null;
                 Perspective=0;
+                Return=default;
             }
 
             // Audio thread: immutable PCM, no Unity object calls or allocations.
-            internal void Mix(float[] data,int channels,int rate)
+            internal void Mix(float[] data,int channels,int rate,Reverb room=null)
             {
 #if UNITY_WEBGL && !UNITY_EDITOR
                 if (Sound.Samples==null) Sound.Read();
@@ -101,6 +191,9 @@ namespace Siltline
                     int stride=source.Channels, count=pcm.Length/stride;
                     double step=(double)source.Rate*pitch/rate;
                     float toLeft=left*weight,toRight=right*weight;
+                    int pulse=room!=null && Return.Scatter>0 ? source.Rate/5 : 0;
+                    float fade=pulse>0 ? 1f/pulse : 0;
+                    int frame=start/channels;
                     if (first)
                     {
                         track.Cursor=Seek*source.Rate;
@@ -127,8 +220,10 @@ namespace Siltline
                         else track.LowR+=filter*(pcm[a+other]+(pcm[b+other]-pcm[a+other])*blend-track.LowR);
                         track.Left+=(toLeft-track.Left)*smooth;
                         track.Right+=(toRight-track.Right)*smooth;
-                        if (channels==1) data[i]+=(track.Left*track.LowL+track.Right*track.LowR)*.5f;
-                        else { data[i]+=track.Left*track.LowL; data[i+1]+=track.Right*track.LowR; }
+                        float l=track.Left*track.LowL,r=track.Right*track.LowR;
+                        if (channels==1) data[i]+=(l+r)*.5f;
+                        else { data[i]+=l; data[i+1]+=r; }
+                        if (sample<pulse) room.Add(frame++,(l+r)*.5f*(1-sample*fade),Return);
                         track.Cursor+=step;
                     }
                     return true;
@@ -139,6 +234,8 @@ namespace Siltline
         static readonly Dictionary<AudioClip,Sound> library=new();
         readonly List<Voice> voices=new();
         int rate;
+        Reverb room;
+        internal volatile bool MuteReturns;
         float limiter=1;
         internal volatile bool Suspended;
         internal volatile int Rendered;
@@ -152,6 +249,8 @@ namespace Siltline
         internal void Open()
         {
             rate=AudioSettings.outputSampleRate;
+            AudioSettings.GetDSPBufferSize(out int frames,out _);
+            room=new Reverb(rate,Mathf.Max(1024,frames));
 #if !UNITY_WEBGL || UNITY_EDITOR
             var output=gameObject.AddComponent<AudioSource>();
             output.playOnAwake=false;
@@ -170,7 +269,7 @@ namespace Siltline
         }
 
         internal void StartVoice(Voice v,AudioClip clip,float delay,float seek,bool loop,
-            AudioClip far=null,float perspective=0)
+            AudioClip far=null,float perspective=0,FieldAcoustics.Path path=default,float send=0)
         {
             var sound=Decode(clip);
             var distant=far ? Decode(far) : null;
@@ -180,6 +279,7 @@ namespace Siltline
                 v.Sound=sound;
                 v.Far=distant;
                 v.Perspective=distant!=null ? perspective : 0;
+                if (send>0) v.Return=new Send(path,send,rate);
                 v.Loop=loop;
                 v.Seek=seek;
                 v.Delay=Mathf.RoundToInt(delay*rate);
@@ -235,14 +335,17 @@ namespace Siltline
         {
             System.Array.Clear(data,0,data.Length);
             if (Suspended || rate<=0) return;
+            var returns=MuteReturns ? null : room;
+            if (returns==null) room.Clear();
             lock (voices)
                 foreach (var v in voices)
                 {
                     if (!v.Playing) continue;
                     bool first=!v.Started && !v.Loop;
-                    v.Mix(data,channels,rate);
+                    v.Mix(data,channels,rate,returns);
                     if (first && v.Started) ++Rendered;
                 }
+            returns?.Mix(data,channels);
             // Linked lookahead over this actual stereo block. Attack before
             // the first peak; recover without changing the stereo image.
             float peak=.5f;

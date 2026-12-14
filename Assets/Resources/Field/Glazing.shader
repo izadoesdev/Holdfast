@@ -170,7 +170,7 @@ Shader "Siltline/Glazed atlas"
                 half4 color=UniversalFragmentPBR(data,surface,IsSpecularSetup(),UseSpecularHighlights(),
                     UseAlphaPremultiply(),UseClearCoat() || UseClearCoatMap(),ReceiveShadows(),
                     IsSurfaceTypeTransparent(),UseEnvironmentReflections());
-                color.rgb+=surface.albedo*LampLight(data.positionWS);
+                color.rgb+=surface.albedo*(LampLight(data.positionWS)+FlashLight(data.positionWS,data.normalWS));
                 color.rgb=ClampExposed(data.preExposureMultiplier*BlendDistanceFog(color.rgb,input.positionCS));
                 color.rgb=ValleyMist(color.rgb,data.positionWS.xz);
                 return color;

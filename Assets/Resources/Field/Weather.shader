@@ -34,6 +34,7 @@ Shader "Siltline/Wind"
                 float4 uv:TEXCOORD0;
                 float eye:TEXCOORD1;
                 half4 tint:COLOR;
+                half3 flash:TEXCOORD2;
             };
             Varying Vert(float3 position:POSITION,float4 uv:TEXCOORD0,half4 tint:COLOR)
             {
@@ -46,6 +47,7 @@ Shader "Siltline/Wind"
                 o.clip=mul(UNITY_MATRIX_P,float4(view,1));
                 o.uv=uv;
                 o.tint=tint;
+                o.flash=FlashLight(position,half3(0,0,0));
                 o.tint.a*=BorderVisibility(position.xz);
                 return o;
             }
@@ -83,7 +85,7 @@ Shader "Siltline/Wind"
                     p+=dir*stepLength;
                 }
                 float alpha=1-through;
-                return half4(i.tint.rgb*SkyFill()*(light/max(.0001,alpha)),alpha);
+                return half4(i.tint.rgb*(SkyFill()*(light/max(.0001,alpha))+i.flash),alpha);
             }
 
             half4 Frag(Varying i):SV_Target
@@ -92,7 +94,7 @@ Shader "Siltline/Wind"
                 half cloud=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv.xy).r;
                 // Keep sparks and hot flashes emissive as the air darkens.
                 half hot=smoothstep(.6,1,max(i.tint.r,max(i.tint.g,i.tint.b)));
-                return half4(i.tint.rgb*lerp(SkyFill(),1,hot),i.tint.a*cloud);
+                return half4(i.tint.rgb*lerp(SkyFill()+i.flash,1,hot),i.tint.a*cloud);
             }
             ENDHLSL
         }

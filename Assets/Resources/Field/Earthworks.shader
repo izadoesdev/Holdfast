@@ -67,7 +67,7 @@ Shader "Siltline/Earthworks"
                 half3 indirect = SkyFill()*half3(.33,.401,.48)*(.78h+.22h*n.y);
                 // Galvanised sheet catches a little of the sky.
                 half sheen = kind > 1.5 && kind < 2.5 ? pow(saturate(dot(reflect(-sun.direction,n),half3(0,1,0))),6)*.2h : 0;
-                half3 color = albedo*(indirect+sun.color*diffuse*.59)+sheen*sun.color*diffuse;
+                half3 color = albedo*(indirect+sun.color*diffuse*.59+FlashLight(i.world,n))+sheen*sun.color*diffuse;
                 return half4(ValleyMist(MixFog(color,i.fog),i.world.xz),1);
             }
             ENDHLSL

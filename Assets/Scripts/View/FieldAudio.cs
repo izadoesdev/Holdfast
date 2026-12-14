@@ -81,7 +81,8 @@ namespace Siltline
             public string Sound;
             public bool Distant;
             public int Lane, Explosion;
-            public float Gain, Pan, EndPan, Distance, Ground, Delay, Offset, ListenerGain, CenterPan, PathCutoff;
+            public float Gain, Pan, EndPan, Distance, Ground, Delay, Offset, ListenerGain, CenterPan;
+            public FieldAcoustics.Path Path;
             public Vector2 At;
         }
 
@@ -197,21 +198,24 @@ namespace Siltline
                 Delay=TravelDelay(DistrictDistance)+delay });
         }
 
+        // Keep stereo width for visible transients. Passes have their own
+        // stereo sweep, and an incoming warning must not reveal its source.
+        static bool Reflects(int lane) => lane is 0 or Heavy or Grenade or Blast or WreckBoom;
+
+        FieldAcoustics.Path Trace(Vector2 at,int lane,float? elevation=null) =>
+            Ear is { Silent:false } ? Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+1),Reflects(lane))
+                : new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
+
         void Hear(FieldCamera rig,Vector2 at,string sound,float strength,int lane = 0,
             float delay = 0,float approach = 0,float depart = 0,float? elevation=null)
         {
             var (gain,pan,distance,ground) = Place(rig,at);
-            float cutoff=22000;
-            if (Ear is { Silent:false })
-            {
-                var path=Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+1));
-                gain*=path.Gain;
-                cutoff=path.Cutoff;
-            }
+            var path=Trace(at,lane,elevation);
+            gain*=path.Gain;
             heard.Add(new Heard
             {
                 Sound = sound, Gain = gain*strength, Distance = distance, Ground = ground, At = at,
-                ListenerGain=gain, CenterPan=pan, PathCutoff=cutoff,
+                ListenerGain=gain, CenterPan=pan, Path=path,
                 Lane = lane, Delay = delay+TravelDelay(ground), Pan = Mathf.Clamp(pan-approach,-.92f,.92f),
                 EndPan = Mathf.Clamp(pan+depart,-.92f,.92f)
             });
@@ -283,6 +287,7 @@ namespace Siltline
         {
             // Delayed playback and the limiter must freeze together on pause.
             mixer.Suspended=AudioListener.pause;
+            mixer.MuteReturns=CombatVolume<=0 || AudioListener.volume<=0;
             if (AudioListener.pause) return;
             float time = (float)(AudioSettings.dspTime-epoch);
             float dt = Mathf.Clamp(time-lastTime,0,.1f);
@@ -418,9 +423,10 @@ namespace Siltline
             p.Initial=p.Level=gain;
             voice.Pitch=warning ? 1 : item.Lane==WreckBoom ? .72f+.06f*Roll() : .94f+Roll()*.12f;
             voice.Pan=item.Pan;
-            voice.Cutoff=Tone(item.Distance,perspective,item.PathCutoff);
+            voice.Cutoff=Tone(item.Distance,perspective,item.Path.Cutoff);
             voice.Gain=p.Initial*CombatVolume;
-            mixer.StartVoice(voice,clip,item.Delay,item.Offset,false,layer,perspective);
+            float send=!item.Distant && Reflects(item.Lane) ? Mathf.Lerp(1,.48f,perspective) : 0;
+            mixer.StartVoice(voice,clip,item.Delay,item.Offset,false,layer,perspective,item.Path,send);
             playing.Add(p);
             ++Scheduled;
         }
@@ -481,6 +487,7 @@ namespace Siltline
             {
                 Sound=incoming ? "MortarIncoming" : "MortarBlast",
                 Lane=incoming ? Incoming : Blast,
+                Path=hit && !hidden ? Trace(at,Blast) : default,
                 At=at, Distant=hidden, Explosion=round.Explosion, Gain=gain, Ground=ground, Distance=distance,
                 Pan=pan, EndPan=pan, CenterPan=pan, ListenerGain=listenerGain, Delay=delay,
                 Offset=incoming ? Mathf.Min(IncomingSeconds-.01f,(now-warn+fraction)*Skirmish.Step/speed) : 0
@@ -513,7 +520,7 @@ namespace Siltline
         {
             var (gain,pan,distance,ground)=Place(rig,at);
             // Two layers, one propagation delay, then a short mechanical tail.
-            var cue=new Heard { Sound="MortarBlast", Lane=WreckBoom, At=at, Gain=gain*1.85f,
+            var cue=new Heard { Sound="MortarBlast", Lane=WreckBoom, At=at, Gain=gain*1.85f, Path=Trace(at,WreckBoom),
                 ListenerGain=gain, CenterPan=pan, Pan=pan, EndPan=pan, Distance=distance, Ground=ground,
                 Delay=TravelDelay(ground) };
             heard.Add(cue);
@@ -683,7 +690,7 @@ namespace Siltline
             var (gain,pan,distance,ground)=Place(rig,sound.At);
             // Follow the listener during the decay without re-tracing the
             // scene or changing the recorded performance mid-shot.
-            voice.Cutoff=Tone(distance,Perspective(ground,rig.Span),sound.PathCutoff);
+            voice.Cutoff=Tone(distance,Perspective(ground,rig.Span),sound.Path.Cutoff);
             float target=p.Initial*ListenerScale(gain,sound.ListenerGain,sound.Lane is Incoming or Blast);
             p.Level=Mathf.MoveTowards(p.Level,target,p.Initial*dt*10);
             voice.Gain=p.Level*CombatVolume;

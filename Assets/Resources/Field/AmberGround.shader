@@ -270,7 +270,7 @@ Shader "Siltline/Amber ground"
                 sun.color *= SampleMainLightCookie(i.world);
                 half diffuse = saturate(dot(sun.direction, n)) * sun.shadowAttenuation;
                 half3 indirect = SkyFill()*half3(.31,.389,.493);
-                half3 color = albedo * (indirect + sun.color * diffuse * .59 + LampLight(i.world));
+                half3 color = albedo * (indirect + sun.color * diffuse * .59 + LampLight(i.world)+FlashLight(i.world,n));
                 if (wet>0)
                 {
                     half3 eye = GetWorldSpaceNormalizeViewDir(i.world);
