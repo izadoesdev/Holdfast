@@ -225,7 +225,7 @@ namespace Siltline
             {
                 if(g.Safe || g.ReportedAt<0 || g.Archived(Game.Ticks)) continue;
                 var p=MapPoint(g.Position);
-                Marker(p,g.Call,g.Activity,Insignia(g.Role),play.Selection.Contains(g)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
+                Marker(p,g.Call,g.Activity=="Idle"?null:g.Activity,Insignia(g.Role),play.Selection.Contains(g)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
             }
             PaintLabels();
         }
@@ -1056,7 +1056,7 @@ namespace Siltline
         (Tool mode,Works type,bool over,bool dragging,int length,string invalid,string conversion,int builder,int eta) placementKey;
         (bool linking,bool fitted,string from,bool pendingFrom,string to,bool pendingTo,int access) linkKey;
         string placementText;
-        string PlacementLabel(int length)
+        internal string PlacementLabel(int length)
         {
             var plan=play.Plan;
             var crew=play.Conversion==null ? play.Builder : null;

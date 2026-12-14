@@ -1123,8 +1123,12 @@ namespace Siltline
             int upstairs=0;
             for (int i=0;i<house.Capacity;i++) if (house.Holders[i]!=null && house.Holders[i].Inside && house.Storey(i)>1) ++upstairs;
             Require(house.Inside==house.Capacity && upstairs>=4 ? null : $"{house.Name} holds {house.Inside}/{house.Capacity}, {upstairs} upstairs");
-            Require(FieldView.ContactAlpha(.1f)==1 && FieldView.ContactAlpha(.4f) is >0 and <1 &&
-                FieldView.ContactAlpha(1)==0 ? null : "Last-pose fade not bounded");
+            // The current last-pose hold is half a second, followed by
+            // a smooth fade to expiry. Check both boundaries and the curve.
+            Require(FieldView.ContactAlpha(.1f)==1 && FieldView.ContactAlpha(.5f)==1 &&
+                FieldView.ContactAlpha(1) is >0 and <1 && FieldView.ContactAlpha(2)>0 &&
+                FieldView.ContactAlpha(2)<FieldView.ContactAlpha(1) && FieldView.ContactAlpha(2.4f)==0
+                ? null : "Last-pose fade not bounded");
             Debug.Log($"HOUSES {house.Name}: {house.Inside}/{house.Capacity} inside, {upstairs} upstairs");
 
             Vector2 Window(int post) => lens.WorldToScreenPoint(house.Window(post).World(game.Map.Natural(house.Center)+.46f+house.Storey(post)+1.2f));
@@ -1300,6 +1304,38 @@ namespace Siltline
             for (int i=0;i<40;i++) { Point(mouse,Screen(site)); yield return null; }
             Require(field.Invalid==null ? null : "Barracks preview refused: "+field.Invalid);
             Save(lens,target,"PlaceBarracks");
+            field.Act(Action.Back);
+
+            field.Act(Action.Tab,1);
+            field.Act(Action.Blueprint,(int)Works.Outpost);
+            var hub=game.Map.TrenchHubs[0].Center;
+            // Choose an available footprint before moving the camera; at
+            // inspection scale most of the perimeter is outside the frame.
+            var forecast=new System.Collections.Generic.List<Vector2>();
+            float heading=Mathf.Round((field.Rig.Bearing+180)/15)*15;
+            for (int i=0;i<72;i++)
+            {
+                var candidate=hub+Footprint.ToWorld(Vector2.up*22,Vector2.zero,i*5);
+                var at=game.Settle(Works.Outpost,candidate,heading,out float angle);
+                if (game.CheckWork(Works.Outpost,at,at,null,angle)!=null ||
+                    game.PreviewAccess(Works.Outpost,at,angle,forecast,out _,out _)==0) continue;
+                field.Rig.Inspect(candidate,false);
+                for (int frame=0;frame<40;frame++) { Point(mouse,Screen(candidate)); yield return null; }
+                if (field.AccessLength>0) break;
+            }
+            Require(field.AccessLength>0 ? null : $"No outpost access preview: {field.Mode} at {field.BuildPoint}, {field.Invalid}, HUD {field.OverHud}");
+            int total=Skirmish.Price(Works.Outpost)+Skirmish.Price(Works.Trench,field.AccessLength);
+            Save(lens,target,"PlaceAccess");
+            Require(FindAnyObjectByType<FieldHud>().PlacementLabel(field.PreviewLength).Contains($"{total} supplies total")
+                ? null : "Connected outpost price missing");
+            var keyboard=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            keyboard.MakeCurrent();
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.V));
+            yield return null;
+            Require(field.Mode==Tool.Build && field.AccessLength==0 ? null : "V kept the access trench");
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            yield return null;
+            Require(field.AccessLength>0 ? null : "Access preview did not return after V");
             field.Act(Action.Back);
 
             Structure house=null;
