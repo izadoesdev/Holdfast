@@ -3092,12 +3092,18 @@ namespace Siltline
             Save(lens,target,"HoldingTrench");
 
             // Test the animated head against the bank, not just the pose request.
-            var body=GameObject.Find($"{group.Call} 1").transform;
+            // The squad keeps one watch. Follow whoever has it, through to
+            // their relief, which a filmed run waits for in real time.
+            int watch=Array.FindIndex(team.People,p=>p.Vigil==Vigil.Watching);
+            Require(watch>=0 ? null : "Nobody on watch in a held trench");
+            var body=GameObject.Find($"{group.Call} {watch+1}").transform;
             var head=body.GetComponentsInChildren<Transform>().Single(t=>t.name=="Head");
             float low=float.PositiveInfinity,high=float.NegativeInfinity;
             bool raised=false,lowered=false;
-            for (int frame=0;frame<480;frame++)
+            for (int frame=0;frame<1800;frame++)
             {
+                if (film==null && raised && team.People[watch].Vigil==Vigil.Watching)
+                    for (int i=0;i<4;i++) game.Tick();
                 yield return null;
                 yield return posed;
                 film?.Frame();

@@ -2852,7 +2852,7 @@ namespace Siltline
                 && game.Map.CrossesRail(point,(heading*Vector3.back).Ground()))
                 f.VaultUntil = phase+.807f;
             bool down=f.Hit.Fallen;
-            bool resting=duty is Duty.SeekingShelter or Duty.Resting or Duty.Recovering;
+            bool resting=duty is Duty.SeekingShelter or Duty.Resting or Duty.Recovering || pose.Vigil==Vigil.Resting;
             // Give both meshes the same lean even outside the range of
             // individual spine and shoulder corrections.
             var tilt=Quaternion.identity;

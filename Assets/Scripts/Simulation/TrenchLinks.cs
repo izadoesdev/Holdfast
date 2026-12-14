@@ -86,6 +86,110 @@ namespace Siltline
         }
     }
 
+    // What a trench occupant is doing while nothing is ordered of them.
+    internal enum Vigil : byte { None, Resting, Watching, Alert }
+
+    internal sealed partial class Person
+    {
+        internal Vigil Vigil { get; private set; }
+        internal int VigilSince { get; private set; }
+        // Where a watcher or a roused occupant looks. A gesture, not a sight line.
+        internal Vector2 Outlook { get; private set; }
+        internal int TrenchRun { get; private set; } = -1;
+        internal int WatchSection;
+        internal bool Watched;
+        Vector2 surveyedAt=new(float.NaN,0), openFace;
+        int openGround, watchUntil, relievedAt, standToAt, standDownAt;
+
+        const int WatchRange=40, Handover=16;
+        static readonly Vector2[] compass=
+        {
+            Vector2.up, new Vector2(.7071f,.7071f), Vector2.right, new Vector2(.7071f,-.7071f),
+            Vector2.down, new Vector2(-.7071f,-.7071f), Vector2.left, new Vector2(-.7071f,.7071f)
+        };
+
+        // Neighbours settling in can nudge someone without changing the view.
+        internal bool Surveyed => (Position-surveyedAt).sqrMagnitude<1;
+        internal float WatchReach => 34-2*openGround;
+        // Alarmed, or already looking at or engaging a contact of their own.
+        internal int RousedUntil(int tick) => Mathf.Max(alarmUntil,
+            Target!=null || tick<LookUntil || tick<FireUntil ? tick+1 : 0);
+        internal bool ShiftOver(int tick) => tick>=watchUntil;
+        internal bool HandedOver(int tick) => Vigil==Vigil.Watching && Watched && tick>=watchUntil+Handover;
+
+        // Count the directions with open ground in view from the lip and
+        // face the middle of them. Enclosed, face the other side's ground.
+        internal void Survey(Battlefield map,int run)
+        {
+            surveyedAt=Position;
+            TrenchRun=run;
+            openGround=0;
+            var open=Vector2.zero;
+            foreach (var direction in compass)
+            {
+                var far=Position+direction*WatchRange;
+                if (!Battlefield.Inside(far,1) || !map.ClearView(Position,Team.Stats.Eye,far,1,.5f)) continue;
+                ++openGround;
+                open+=direction;
+            }
+            openFace=open.sqrMagnitude>.25f ? open.normalized :
+                ((Team.Side>0 ? map.Opposite : map.Yard)-Position).normalized;
+        }
+
+        internal bool CanWatch(int tick) => InTrench && Duty==Duty.Waiting && Health==Condition.Fit &&
+            Stance==Stance.Crouch && Team.OrderedStance==null && CanSetPosture &&
+            tick>=DiveUntil && tick>=ThrowUntil && !UnderFire(tick);
+
+        // Up at the lip: a watcher, or anyone roused who is not being shot at.
+        internal bool AtParapet(int tick) => Vigil==Vigil.Watching ? CanWatch(tick) :
+            Vigil==Vigil.Alert && InTrench && Stance==Stance.Crouch && Team.OrderedStance==null &&
+            CanSetPosture && tick>=DiveUntil && tick>=ThrowUntil && Strain<.25f;
+
+        // Prefer the widest view, then whoever has been down longest.
+        internal float WatchScore(int tick) => openGround*30-Fatigue*120+Key%7+
+            (Vigil==Vigil.Watching ? 0 : Mathf.Min(tick-relievedAt,1800)*.25f);
+
+        internal void TakeWatch(Battlefield map,int tick)
+        {
+            if (Vigil!=Vigil.Watching) Survey(map,TrenchRun);
+            Outlook=openFace;
+            watchUntil=tick+300+Key*37%120;
+            SetVigil(Vigil.Watching,tick);
+        }
+
+        // Word of an alarm passes along the run at about eight metres a
+        // second. Whoever raised it is already up. Each settles in their own time.
+        internal bool Heed(Person source,int until,int tick)
+        {
+            if (source==null) return tick>=standToAt && tick<standDownAt;
+            if (tick>=standDownAt)
+                standToAt=tick+Mathf.Min(100,Mathf.RoundToInt((source.Position-Position).magnitude*2.5f))+Key*3%5;
+            if (RousedUntil(tick)>tick) standToAt=Mathf.Min(standToAt,tick);
+            standDownAt=Mathf.Max(standDownAt,until+120+Key*37%60);
+            if (tick<standToAt) return false;
+            // A bearing only. Their own contact still leads their own aim.
+            var toward=tick<source.alarmUntil ? source.danger-Position : source.LookFacing;
+            if (toward.sqrMagnitude>.01f) Outlook=toward.normalized;
+            return true;
+        }
+
+        internal void SetVigil(Vigil vigil,int tick)
+        {
+            if (Vigil==vigil) return;
+            if (Vigil==Vigil.Watching) relievedAt=tick;
+            Vigil=vigil;
+            VigilSince=tick;
+        }
+
+        internal void LeaveTrench(int tick)
+        {
+            if (Vigil==Vigil.None) return;
+            SetVigil(Vigil.None,tick);
+            TrenchRun=-1;
+            surveyedAt=new Vector2(float.NaN,0);
+        }
+    }
+
     public sealed partial class Skirmish
     {
         internal const int PostRingSides=24;
@@ -218,6 +322,163 @@ namespace Siltline
         readonly List<Vector2> reservedLine=new();
         int indexedCuts;
 
+        // Cuts that touch share a run, so a watch can span squads on one line.
+        readonly Dictionary<Vector2Int,int> lineRun=new();
+        readonly List<int> runs=new();
+
+        int Run(int node)
+        {
+            while (runs[node]!=node) node=runs[node]=runs[runs[node]];
+            return node;
+        }
+
+        void IndexCuts(int limit)
+        {
+            for (;indexedCuts<Map.Cuts.Count && limit>0;limit--)
+            {
+                var (a,b)=Map.Cuts[indexedCuts++];
+                int run=runs.Count;
+                runs.Add(run);
+                // Two samples per cell avoid holes at half-cell rounding ties.
+                int count=Mathf.Max(1,Mathf.CeilToInt((b-a).magnitude*SamplesPerMetre*2));
+                var last=new Vector2Int(int.MinValue,0);
+                for (int i=0;i<=count;i++)
+                {
+                    var p=Vector2.Lerp(a,b,i/(float)count);
+                    var key=Vector2Int.RoundToInt(p*SamplesPerMetre);
+                    trenchLine[key]=p;
+                    if (key==last) continue;
+                    last=key;
+                    for (int y=-1;y<=1;y++)
+                    for (int x=-1;x<=1;x++)
+                        if (lineRun.TryGetValue(key+new Vector2Int(x,y),out int other)) runs[Run(other)]=Run(run);
+                    lineRun[key]=run;
+                }
+            }
+        }
+
+        // The floor is wider than the indexed centre line.
+        int RunAt(Vector2 at)
+        {
+            var center=Vector2Int.RoundToInt(at*SamplesPerMetre);
+            int found=-1;
+            float best=float.PositiveInfinity;
+            for (int y=-3;y<=3;y++)
+            for (int x=-3;x<=3;x++)
+            {
+                var key=center+new Vector2Int(x,y);
+                if (!lineRun.TryGetValue(key,out int run)) continue;
+                float d=(trenchLine[key]-at).sqrMagnitude;
+                if (d>=best) continue;
+                best=d;
+                found=run;
+            }
+            return found;
+        }
+
+        // Quiet occupants rest below the lip while a few keep watch for the
+        // whole connected run. An alarm travels along the line from whoever
+        // raised it and each person settles in their own time. Poses and roll
+        // calls only: never sight, fire, orders, fatigue or the shared RNG.
+        const int WatchInterval=4, CutsPerWatch=48, SurveysPerWatch=4;
+        readonly List<Person> watchRoll=new(64);
+
+        void KeepTrenchWatch()
+        {
+            if (Ticks%WatchInterval!=0) return;
+            watchRoll.Clear();
+            int surveys=-1;
+            foreach (var team in Map.Residents)
+            foreach (var p in team.People)
+            {
+                if (!p.Mobile || !p.InTrench || team.Party>=0)
+                {
+                    p.LeaveTrench(Ticks);
+                    continue;
+                }
+                if (surveys<0)
+                {
+                    IndexCuts(CutsPerWatch);
+                    surveys=indexedCuts<Map.Cuts.Count ? 0 : SurveysPerWatch;
+                }
+                // Spread the first look around over a few steps.
+                if (!p.Surveyed && surveys>0)
+                {
+                    --surveys;
+                    p.Survey(Map,RunAt(p.Position));
+                }
+                if (p.TrenchRun<0)
+                {
+                    p.SetVigil(Vigil.Resting,Ticks);
+                    continue;
+                }
+                p.WatchSection=Run(p.TrenchRun)*2+(team.Side>0 ? 1 : 0);
+                int at=watchRoll.Count;
+                watchRoll.Add(p);
+                for (;at>0 && watchRoll[at-1].WatchSection>p.WatchSection;--at) watchRoll[at]=watchRoll[at-1];
+                watchRoll[at]=p;
+            }
+            for (int from=0;from<watchRoll.Count;)
+            {
+                int to=from+1;
+                while (to<watchRoll.Count && watchRoll[to].WatchSection==watchRoll[from].WatchSection) ++to;
+                KeepWatch(from,to);
+                from=to;
+            }
+        }
+
+        void KeepWatch(int from,int to)
+        {
+            Person source=null;
+            int until=Ticks;
+            for (int i=from;i<to;i++)
+            {
+                var p=watchRoll[i];
+                p.Watched=false;
+                int roused=p.RousedUntil(Ticks);
+                if (roused<=until) continue;
+                until=roused;
+                source=p;
+            }
+            for (int i=from;i<to;i++)
+            {
+                var p=watchRoll[i];
+                if (p.Heed(source,until,Ticks)) p.SetVigil(Vigil.Alert,Ticks);
+                else if (p.Vigil!=Vigil.Watching || !p.CanWatch(Ticks)) p.SetVigil(Vigil.Resting,Ticks);
+                // Anyone roused or still on their shift looks after those nearby.
+                if (p.Vigil==Vigil.Alert || p.Vigil==Vigil.Watching && !p.ShiftOver(Ticks)) Cover(from,to,p);
+            }
+            // Open ground needs more eyes. Enclosed stretches share one. A
+            // finished shift carries on only when nobody else can take it.
+            for (;;)
+            {
+                Person next=null;
+                float best=float.NegativeInfinity;
+                for (int i=from;i<to;i++)
+                {
+                    var p=watchRoll[i];
+                    if (p.Watched || p.Vigil==Vigil.Alert || !p.CanWatch(Ticks)) continue;
+                    float score=p.WatchScore(Ticks);
+                    if (score<=best) continue;
+                    best=score;
+                    next=p;
+                }
+                if (next==null) break;
+                next.TakeWatch(Map,Ticks);
+                Cover(from,to,next);
+            }
+            // The relief is up before the old watch gets down.
+            for (int i=from;i<to;i++)
+                if (watchRoll[i].HandedOver(Ticks)) watchRoll[i].SetVigil(Vigil.Resting,Ticks);
+        }
+
+        void Cover(int from,int to,Person watcher)
+        {
+            float reach=watcher.WatchReach;
+            for (int i=from;i<to;i++)
+                if ((watchRoll[i].Position-watcher.Position).sqrMagnitude<=reach*reach) watchRoll[i].Watched=true;
+        }
+
         // Only reports and the company's own pending orders are known here.
         // Reuse this preview for the order so each ring means one real place.
         internal int PlanOccupation(List<Group> selection,Vector2 at,List<Vector2> places)
@@ -227,17 +488,7 @@ namespace Siltline
             int needed=InfantryCount(selection);
             if (needed==0) return 0;
 
-            while (indexedCuts<Map.Cuts.Count)
-            {
-                var (a,b)=Map.Cuts[indexedCuts++];
-                // Two samples per cell avoid holes at half-cell rounding ties.
-                int count=Mathf.Max(1,Mathf.CeilToInt((b-a).magnitude*SamplesPerMetre*2));
-                for (int i=0;i<=count;i++)
-                {
-                    var p=Vector2.Lerp(a,b,i/(float)count);
-                    trenchLine[Vector2Int.RoundToInt(p*SamplesPerMetre)]=p;
-                }
-            }
+            IndexCuts(int.MaxValue);
             var center=Vector2Int.RoundToInt(at*SamplesPerMetre);
             var start=center;
             const int reach=2, radius=reach*SamplesPerMetre;

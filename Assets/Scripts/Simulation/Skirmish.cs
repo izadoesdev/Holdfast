@@ -756,6 +756,7 @@ namespace Siltline
             ResolveHulls();
             t = Timings.Lap(Timings.Part.Bodies,t);
             CombatStep();
+            KeepTrenchWatch();
             t = Timings.Lap(Timings.Part.Combat,t);
             Siege();
             t = Timings.Lap(Timings.Part.Siege,t);

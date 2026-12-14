@@ -876,7 +876,7 @@ namespace Siltline
                 }
                 float free=busy ? 0 : 1-Attention*.76f;
                 bool watch=pose.Pose==Duty.Holding || pose.Exposed;
-                bool resting=pose.Pose is Duty.Resting or Duty.Recovering;
+                bool resting=pose.Pose is Duty.Resting or Duty.Recovering || pose.Vigil==Vigil.Resting;
                 if (resting || pose.Ducked) free*=.34f;
 
                 float pitch=-(load*5+Effort*7+Attention*3)+inhale*(.8f+Effort*2.1f);

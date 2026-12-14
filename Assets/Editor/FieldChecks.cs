@@ -1875,15 +1875,58 @@ namespace Siltline.Editor
             Check(a);
             Check(b);
             Require(first.Activity=="Holding trench" && second.Activity=="Holding trench","trench roll call");
-            int up=0,down=0;
-            for (int i=0;i<140;i++)
+            // One watch for both squads on the joined run. The rest stay down,
+            // and a relief is up before the old watch gets down.
+            int watched=0,kept=0;
+            bool overlap=false;
+            for (int i=0;i<1300;i++)
             {
                 game.Tick();
-                for (int j=0;j<a.People.Length;j++)
-                    if (game.FriendlyMotion(first,j,1).Exposed) up|=1<<j;
-                    else down|=1<<j;
+                int up=0;
+                for (int j=0;j<12;j++)
+                {
+                    var p=(j<6 ? a : b).People[j%6];
+                    var pose=game.FriendlyMotion(j<6 ? first : second,j%6,1);
+                    Require(p.Vigil!=Vigil.Alert && pose.Vigil==p.Vigil,$"quiet trench: {p.Name} {p.Vigil}, shown {pose.Vigil}");
+                    if (!pose.Exposed) continue;
+                    ++up;
+                    watched|=1<<j;
+                    Require(p.Vigil==Vigil.Watching && Vector2.Dot(pose.DisplayFacing,p.Outlook)>.99f,
+                        $"{p.Name} is up while {p.Vigil}, or not facing their outlook");
+                }
+                Require(up<=2,$"{up} up at once in a quiet trench");
+                if (up>0) ++kept;
+                overlap|=up==2;
             }
-            Require(up==63 && down==63,"lookouts did not rise and lower");
+            int shifts=0;
+            for (int j=0;j<12;j++) shifts+=watched>>j&1;
+            Require(kept>=1250 && shifts>=3 && overlap,
+                $"watch kept for {kept} of 1300 ticks by {shifts} people, overlap={overlap}");
+            Require(System.Array.Exists(first.People,p=>p.Vigil==Vigil.Resting),"roll call lost the resting occupants");
+
+            // Word of contact spreads from whoever raised it, then the line
+            // settles one at a time back to a single watch.
+            var far=b.People[5];
+            foreach (var p in b.People)
+                if ((p.Position-a.Leader.Position).sqrMagnitude>(far.Position-a.Leader.Position).sqrMagnitude) far=p;
+            a.Leader.Suppress(a.Leader.Position+Vector2.up*30,.005f,game.Ticks);
+            int roused=0,most=0,farAt=-1,nearAt=-1,changes=0,jumps=0;
+            for (int i=0;i<420;i++)
+            {
+                game.Tick();
+                int now=0;
+                foreach (var s in new[]{a,b})
+                foreach (var p in s.People)
+                    if (p.Vigil==Vigil.Alert) ++now;
+                if (nearAt<0 && a.Leader.Vigil==Vigil.Alert) nearAt=i;
+                if (farAt<0 && far.Vigil==Vigil.Alert) farAt=i;
+                if (now!=roused) ++changes;
+                jumps=Mathf.Max(jumps,Mathf.Abs(now-roused));
+                roused=now;
+                most=Mathf.Max(most,now);
+            }
+            Require(most==12 && nearAt>=0 && farAt>nearAt,$"alarm reached {most} of 12, near {nearAt}, far {farAt}");
+            Require(roused==0 && changes>=8 && jumps<=6,$"line rose or settled together: {changes} changes, largest {jumps}, {roused} left");
             a.Leader.Strain=.95f;
             for (int i=0;i<24;i++)
             {

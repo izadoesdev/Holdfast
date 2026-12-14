@@ -277,6 +277,8 @@ namespace Siltline
         // Snapshot small, visible distinctions with the roll call. Cards
         // must never poll a person, their helper or a live route for updates.
         internal readonly bool HeldUp, Approaching, Dragging, Transferring, UnderFire, InTrench;
+        // Resting, watching or alert in a trench, as of this roll call.
+        internal readonly Vigil Vigil;
         internal readonly byte AidPercent;
         internal readonly string CarePartner;
 
@@ -306,6 +308,7 @@ namespace Siltline
             Shared = p.Heard;
             Sheltered = p.Sheltered;
             InTrench=p.InTrench;
+            Vigil=p.Vigil;
             Recovered=p.Recovered;
             HeldUp=p.Stalled && !p.Walking && p.Mobile;
             Approaching=p.Duty==Duty.Assisting && p.Walking;

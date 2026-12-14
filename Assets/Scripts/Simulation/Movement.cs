@@ -35,6 +35,7 @@ namespace Siltline
         public readonly int Building, Post;
         public readonly float Storey;
         public readonly bool Ducked, Exposed;
+        internal readonly Vigil Vigil;
         internal readonly bool CrossingDoor;
 
         internal Motion(Person actor, float fraction, int tick)
@@ -128,12 +129,11 @@ namespace Siltline
             Building = Indoors ? actor.Building.Id : -1;
             Post = actor.AtPost && actor.Building != null ? actor.Post : -1;
             Storey = Indoors ? actor.Lift : 0;
-            // A quiet watch alternates between squad members. Keep it a
-            // gesture, independent of window exposure and contact reports.
-            bool lookout=actor.InTrench && actor.Team.OrderedStance==null &&
-                Pose==Duty.Waiting && Health==Condition.Fit && Stance==Stance.Crouch &&
-                !Diving && !Throwing && actor.CanSetPosture && !actor.UnderFire(tick) &&
-                (tick+actor.Key*23)%112<34;
+            // A quiet trench keeps a shared watch and stands to on an alarm.
+            // Keep it a gesture, independent of window exposure and reports.
+            Vigil=mobile && human ? actor.Vigil : Vigil.None;
+            bool lookout=Vigil>=Vigil.Watching && !Ducked && actor.AtParapet(tick);
+            if (lookout && ActionUntil==0) DisplayFacing=actor.Outlook;
             Exposed = actor.Exposed || lookout;
         }
 
