@@ -77,6 +77,28 @@ namespace Siltline.Editor
             Require(next.Left==duration-1 && line.Left==parallel-3,"Parallel production lost a tick");
         }
 
+        static void CheckDrone()
+        {
+            var game=new Skirmish(Vale.Load());
+            var team=game.StageCheck(1,Role.Drone,game.Map.Layout.home+Vector2.right*25);
+            var group=game.Groups[team.Id];
+            for (int i=0;i<80;i++) game.Tick();
+            Require(group.Activity=="Scouting" && game.DronePose(group,1,out var start),"Idle team did not launch");
+            var visitor=game.StageCheck(-1,Role.Medic,team.DronePoint);
+            Require(game.DroneSees(team,visitor.Leader),"Drone missed an open contact");
+            Require(game.Map.Routes.Nearest(team.Position+Vector2.right*24,Travel.Foot,out var goal,12) &&
+                game.Move(group,goal),"Drone team refused movement");
+            game.Tick();
+            Require(!group.Scouting && !game.DroneSees(team,visitor.Leader),"Drone kept scouting after recall");
+            bool moved=false;
+            for (int i=0;i<600 && !group.Scouting;i++)
+            {
+                game.Tick();
+                moved |= team.Leader.Walking;
+            }
+            Require(moved && group.Scouting,"Team failed to move and resume scouting");
+        }
+
         static void CheckActivity()
         {
             var crew=new Group(0,"Crew",Role.Engineer,-1,1) {
@@ -239,6 +261,8 @@ namespace Siltline.Editor
             CheckInfantry(Role.Sniper,Works.Lookout,2);
             CheckInfantry(Role.Specialist,Works.FieldSchool,4);
             CheckInfantry(Role.Mortar,Works.Barracks,3);
+            CheckInfantry(Role.Drone,Works.Lookout,2);
+            CheckDrone();
             CheckQueue();
             CheckActivity();
             for (int i=0;i<roles.Length;i++)

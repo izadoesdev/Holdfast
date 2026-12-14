@@ -29,7 +29,7 @@ namespace Siltline
                 new(Works.Trench),new(Works.Sandbags),new(Works.Wire),new(Works.TankTraps),new(Works.MGNest),new(Works.Watchtower),new(Works.Bunker),new(Works.Outpost) }),
             ("INF",34,"Infantry squads and specialist teams   R",new Choice[] {
                 new(Role.Line),new(Role.Scout),new(Role.Medic),new(Role.Engineer),new(Role.Guard),
-                new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Specialist) }),
+                new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Specialist),new(Role.Drone) }),
             ("GROUND",61,"Ground vehicles   R twice",new Choice[] {
                 new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole) }),
             ("SUPPORT",61,"Support vehicles and convoy trucks   R three times",new Choice[] {
@@ -59,16 +59,16 @@ namespace Siltline
         static int Insignia(Role role) => role switch
         {
             Role.Hauler=>9, Role.Ambulance=>45, Role.Workshop=>46, Role.AntiArmor=>43,
-            Role.Tank=>47, Role.IFV=>48, Role.AFV=>49, Role.Sniper=>50, Role.Specialist=>51, Role.Mortar=>52, _=>(int)role
+            Role.Tank=>47, Role.IFV=>48, Role.AFV=>49, Role.Sniper=>50, Role.Specialist=>51, Role.Drone=>53, Role.Mortar=>52, _=>(int)role
         };
         static int InfantryIndex(Role role) => role switch
         {
-            Role.AntiArmor=>5, Role.Sniper=>6, Role.Specialist=>7, Role.Mortar=>8, _=>(int)role
+            Role.AntiArmor=>5, Role.Sniper=>6, Role.Specialist=>7, Role.Drone=>(int)Role.Scout, Role.Mortar=>8, _=>(int)role
         };
         // The mortar team came after the building portraits filled their rows,
         // so its team portrait and bust sit after them.
-        static int Picture(Role role) => role==Role.Mortar ? 40 : (int)role;
-        static int Bust(Role role) => role==Role.Mortar ? 41 : 16+InfantryIndex(role);
+        static int Picture(Role role) => role==Role.Drone ? 42 : role==Role.Mortar ? 40 : (int)role;
+        static int Bust(Role role) => role==Role.Drone ? 43 : role==Role.Mortar ? 41 : 16+InfantryIndex(role);
 
         static (int picture,int icon) Art(Works type) => type switch
         {
@@ -870,7 +870,7 @@ namespace Siltline
             }
             Text("Pick a building on the right. Any infantry squad can build it.",r.x+16,r.y+46,14,paper,max:r.width-30);
             Text(Game.Rules.Objective,r.x+16,r.y+67,14,quiet,max:r.width-30);
-            Text("Lookout trains sniper pairs. Field school trains specialists.",r.x+16,r.y+88,14,quiet,max:r.width-30);
+            Text("Lookout trains snipers and drone teams. Field school trains specialists.",r.x+16,r.y+88,14,quiet,max:r.width-30);
         }
 
         // The battle at a glance: both sides' FOBs, and how far any of them is from

@@ -433,6 +433,7 @@ namespace Siltline
             foreach (var team in blue)
             {
                 if (team.Isolated || team.Safe) continue;
+                if (team.Role==Role.Drone && DroneSees(team,enemy)) return true;
                 foreach (var p in team.People)
                 {
                     if (!p.Mobile) continue;

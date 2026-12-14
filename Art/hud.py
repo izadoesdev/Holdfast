@@ -96,6 +96,9 @@ extra(50,[(12,1,19,12,12,23,5,12,12,1),(12,2,12,22),(2,12,5,12),(19,12,22,12)])
 extra(51,[(2,5,22,5),(6,5,6,19),(18,5,18,19),(2,19,22,19),(2,12,22,12),(12,2,12,22)])
 extra(52,[(6,18,19,2),(17,1,21,4),(13,22,14,10,21,22),(2,22,3,19,10,19,11,22,2,22)])  # mortar
 
+extra(53,[(5,5,19,19),(5,19,19,5),(9,9,15,9,15,15,9,15,9,9)]+
+      [(x-3,y,x,y-3,x+3,y,x,y+3,x-3,y) for x in (5,19) for y in (5,19)])
+
 # Two rows in Role order, one in people.LIVERY order, then CommandPanels.Art(Works).
 models = ["Line","Scout","Medic","Engineer","Guard","Warden","Mole","Hauler",
           "Ambulance","Workshop","AntiArmor","Tank","IFV","AFV","Sniper","Specialist"]
@@ -104,7 +107,7 @@ PORTRAITS = models+["Bust"+key for key in infantry]+[
     "Cut","Command","Clinic","Frame","Barracks","MotorPool","Watchtower","Bunker",
     "MGNest","Sandbags","Wire","TankTraps","Depot","Relay","Bunkhouse","Stores",
     # Later roles go on the end, so no earlier slot moves.
-    "Mortar","BustMortar"]
+    "Mortar","BustMortar","Drone","BustDrone"]
 for i,name in enumerate(PORTRAITS):
     source = FIELD/"Portraits"/(name+".png")
     if not source.exists():

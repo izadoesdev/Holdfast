@@ -98,7 +98,10 @@ staff and unmet requirements. For the full catalogue see `Profile.Roster`,
 - FOBs recruit engineers, scouts and medics. Barracks unlock rifle squads,
   guards, AT teams and mortar teams.
 - A **lookout** (105 supplies, 2 people) trains sniper pairs (95 supplies,
-  2 people). A watchtower is an observation post, not a training building.
+  2 people) and drone teams (100 supplies, 2 people). An idle drone team
+  automatically scouts nearby ground and reports contacts to the map. Move
+  or work orders recall the drone. It launches again when the team is free.
+  A watchtower is an observation post, not a training building.
 - A **field school** (115 supplies, 2 people) trains specialists (105 supplies,
   4 people). They build field defences faster than engineers, but work more
   slowly on base buildings.

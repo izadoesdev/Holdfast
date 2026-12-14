@@ -278,7 +278,7 @@ namespace Siltline
         {
             string name=role switch
             {
-                Role.AntiArmor=>"AT",
+                Role.Drone=>"Drone", Role.AntiArmor=>"AT",
                 Role.Tank=>"Tank", Role.IFV=>"IFV", Role.AFV=>"AFV",
                 Role.Engineer=>f.Side>0?"Crew":"Sappers", Role.Mole=>f.Side>0?"Digger":"Dozer",
                 Role.Line=>f.Side>0?"Squad":"Rifles", Role.Scout=>f.Side>0?"Scout":"Pathfinders",

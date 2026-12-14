@@ -13,6 +13,7 @@ LIVERY = {
     "Line": ("cloth","sleeve","tape"), "Scout": ("leaf","smock","leaf"),
     "Medic": ("dust","linen","patch"), "Engineer": ("canvas","canvas","wood"),
     "Guard": ("pad","sleeve","edge"), "AntiArmor": ("web","smock","wood"),
+    "Drone": ("leaf","smock","leaf"),
     "Sniper": ("scarf","leaf","dust"), "Specialist": ("radio","trim","tape"),
     "Mortar": ("cloth","sleeve","tape"),
 }
@@ -808,6 +809,7 @@ def mortar_load(chest,kit,width,back,z):
 # Silhouette extent, half width at rest, and worn paint. The two mesh
 # resolutions and the ground pose all use the same outer envelope.
 FIELD_KIT = {
+    "Drone":(.255,.05,"carbon"),
     "Line":(.654,.047,"radio"), "Scout":(.514,.044,"leaf"),
     "Medic":(.453,.044,"web"), "Engineer":(.562,.051,"shell"),
     "Guard":(.73,.068,"metal"), "AntiArmor":(.706,.087,"radio"),
@@ -819,6 +821,12 @@ FIELD_KIT = {
 def field_prop(p,role,kit):
     """Solid costume props, with broad value breaks readable at field zoom.
     Keep the company colour on the person and the two glove centres fixed."""
+    if role=="Drone":
+        kit.box(p,(0,.057,-.133),(.177,.065,.29),"carbon",.013)
+        p.block((0,.093,-.133),(.15,.009,.18),"grille")
+        for side in (-1,1):
+            p.block((0,.02,-.133+side*.133),(.093,.095,.052),"grip",.01)
+        return
     end,r,paint=FIELD_KIT[role]
     heavy=role in ("AntiArmor","Guard")
     # Tapered, chamfered profiles along the local forward axis. The last
@@ -973,11 +981,17 @@ def trooper(role,fine=True):
     m = Model(role,UNIFORM)
     m.articulated = True
     kit = Kit(fine)
-    carrier(m,role,kit)
+    uniform = "Scout" if role=="Drone" else role
+    chest = carrier(m,uniform,kit)
+    if role=="Drone":
+        kit.box(chest,(0,1.287,.318),(.288,.347,.118),"carbon",.02)
+        for side in (-1,1):
+            chest.block((side*.091,1.287,.38),(.029,.348,.01),"strap")
+        chest.block((0,1.34,.385),(.102,.024,.01),"tape")
     for side,s in SIDES:
         legs(m,side,s,kit)
-        arms(m,side,s,role,kit)
-    headgear(m,role,kit)
+        arms(m,side,s,uniform,kit)
+    headgear(m,uniform,kit)
     props(m,role,kit)
     if fine:
         # The cheaper mesh for mid zoom shares this rig and all its takes.

@@ -95,7 +95,7 @@ namespace Siltline
             field.Rig.Center(center);
             var cameraHome=lens.transform.position;
             var roles=Enum.GetValues(typeof(Role)).Cast<Role>().Where(r=>Profile.Roster[(int)r].Human!=fleet).ToArray();
-            Require(roles.Length==(fleet ? 8 : 9) ? null : "Update the model replay for the changed roster");
+            Require(roles.Length==(fleet ? 8 : 10) ? null : "Update the model replay for the changed roster");
             var axis=field.Rig.Right;
             var facing=(axis-field.Rig.North*.48f).normalized;
             int batch=fleet ? 1 : 3;
