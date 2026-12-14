@@ -55,7 +55,7 @@ namespace Siltline
         {
             foreach (var run in runs)
                 foreach (var mesh in run.Meshes) Object.Destroy(mesh);
-            if (station) Object.Destroy(station);
+            foreach (var section in railway) Object.Destroy(section);
             Object.Destroy(material);
         }
 

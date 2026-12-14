@@ -147,6 +147,7 @@ namespace Siltline
         public Landscape(Battlefield map, Transform root, Material company)
         {
             field = map;
+            if (map.Layout.Winter) PackSnow();
             parent = root;
             Shader.SetGlobalFloat("_Frostmill",map.Layout.Winter?1:0);
             paint = company;
@@ -384,8 +385,75 @@ namespace Siltline
         }
 
         // The one-metre mesh of untouched ground, or the border's silhouette.
-        // Use the simulation road mask on both the normal and excavated mesh.
-        byte Ploughed(Vector2 p) => field.Layout.Winter && field.OnRoad(p) ? (byte)255 : (byte)0;
+        // B measures clearance from the plough edge; A marks walked snow.
+        // Bake once per winter match so a cut can resample the same tracks.
+        Color32[] winterWear;
+        const int WearStride=Battlefield.Width+1;
+        void PackSnow()
+        {
+            winterWear=new Color32[WearStride*(Battlefield.Height+1)];
+            for (int z=1;z<Battlefield.Height;z++)
+            for (int x=1;x<Battlefield.Width;x++)
+            {
+                int index=z*WearStride+x;
+                int n=0;
+                for (int j=-1;j<=0;j++)
+                for (int i=-1;i<=0;i++)
+                    if (field.OnRoad(new Vector2(x+i,z+j))) n++;
+                if (n==0) continue;
+                int edge=0;
+                for (int j=-2;j<=1;j++)
+                for (int i=-2;i<=1;i++)
+                    if (field.OnRoad(new Vector2(x+i,z+j))) edge++;
+                winterWear[index].b=(byte)(n*31+edge*8);
+            }
+            foreach (var house in field.Structures)
+            {
+                var door=house.Door;
+                float best=12*12;
+                var end=door;
+                for (int j=-12;j<=12;j++)
+                for (int i=-12;i<=12;i++)
+                {
+                    var p=door+new Vector2(i,j);
+                    if (i*i+j*j>=best || !field.OnRoad(p) ||
+                        !field.Routes.OpenSegment(door,p,Travel.Foot)) continue;
+                    best=i*i+j*j;
+                    end=p;
+                }
+                if (end==door) continue;
+                int steps=Mathf.CeilToInt(Mathf.Sqrt(best)*2);
+                for (int k=0;k<=steps;k++)
+                {
+                    var p=Vector2.Lerp(door,end,(float)k/steps);
+                    int left=(int)p.x,bottom=(int)p.y;
+                    for (int z=bottom;z<=bottom+1;z++)
+                    for (int x=left;x<=left+1;x++)
+                    {
+                        int index=z*WearStride+x;
+                        int wear=Mathf.RoundToInt(255*Mathf.Clamp01(1.25f-Vector2.Distance(p,new Vector2(x,z))));
+                        winterWear[index].a=(byte)Mathf.Max(winterWear[index].a,wear);
+                    }
+                }
+            }
+        }
+
+        Color32 SurfaceMask(Vector2 p,byte cut)
+        {
+            Color32 mask=default;
+            if (winterWear!=null)
+            {
+                // Match the original grid's diagonal when a trench introduces
+                // half-metre vertices, including at the last map row.
+                int x=(int)p.x,z=(int)p.y,index=z*WearStride+x;
+                bool halfX=x!=p.x,halfZ=z!=p.y;
+                mask=halfX || halfZ ? Color32.Lerp(winterWear[index+(halfX?1:0)],
+                    winterWear[index+(halfZ?WearStride:0)],.5f) : winterWear[index];
+            }
+            mask.r=cut;
+            mask.g=Felled(p);
+            return mask;
+        }
 
         void Fill(Vector2Int key, Mesh mesh)
         {
@@ -422,7 +490,7 @@ namespace Siltline
                 int i = z*(grid.Edges+1)+x;
                 var p = start + new Vector2(x,z);
                 grid.Vertices[i] = p.World(field.Bed(p));
-                grid.Colors[i] = new Color32(0,Felled(p),Ploughed(p),255);
+                grid.Colors[i] = SurfaceMask(p,0);
             }
             mesh.vertices = grid.Vertices;
             mesh.colors32 = grid.Colors;
@@ -465,7 +533,7 @@ namespace Siltline
                 if (x < x0 || x > x1 || z < z0 || z > z1) continue;
                 int i = z*(Edges+1)+x;
                 patch.Vertices[i] = p.World(h);
-                patch.Colors[i] = new Color32((byte)(Mathf.Clamp01(mask*.88f)*255+.5f), Felled(p), Ploughed(p), 255);
+                patch.Colors[i] = SurfaceMask(p,(byte)(Mathf.Clamp01(mask*.88f)*255+.5f));
             }
             for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x)

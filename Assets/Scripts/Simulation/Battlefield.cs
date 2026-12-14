@@ -25,7 +25,28 @@ namespace Siltline
         public string roads;
         [NonSerialized] public bool Winter;
         public string Name => Winter ? "Frostmill" : "Alder Reach";
-        internal static readonly Vector2 Train=new(151,155), Platform=new(150,158), Tower=new(170,155);
+        internal static readonly Vector2 Train=new(151,155), Platform=new(150,158), Tower=new(170,158.5f);
+
+        // Survey chainage (west to east), northing and finished bed height.
+        // The river span and the station throat must each be straight and level.
+        internal const int WestPier=55, EastPier=79;
+        static readonly Vector3[] survey={
+            new(0,151,1.57f),new(WestPier,174,3.45f),new(EastPier,174,3.45f),
+            new(118,161,3.86f),new(140,155,2.45f),new(161,155,2.45f),
+            new(185,155,1.48f),new(234,140,.57f),new(272,152,1.54f),
+            new(305,146,3.06f),new(344,157,1.35f),new(405,185,.72f),
+            new(444,182,2.43f),new(480,179,1.04f)
+        };
+
+        internal static Vector3 Railway(float x)
+        {
+            int i=1;
+            while (i<survey.Length-1 && x>survey[i].x) ++i;
+            var a=survey[i-1];
+            var b=survey[i];
+            float t=Mathf.InverseLerp(a.x,b.x,x);
+            return new Vector3(x,Mathf.Lerp(a.z,b.z,t),Mathf.SmoothStep(a.y,b.y,t));
+        }
 
         internal static readonly RectInt[] Streets={
             new(139,146,48,4),new(126,160,61,4),new(162,132,4,46),
@@ -45,6 +66,8 @@ namespace Siltline
             foreach (var p in props)
             {
                 if (p.Crop || p.variety is "Daisy" or "Poppy" or "Iris" or "Goldenrod") continue;
+                if (Mathf.Abs(p.z-Railway(p.x).z)<3.6f &&
+                    (Battlefield.Tree(p.model) || p.model is "Stone" or "Brush" or "SplitRail" or "Tuft" or "Waypost")) continue;
                 if ((p.x>139 && p.x<188 && p.z>137 && p.z<174) ||
                     (p.x>110 && p.x<=139 && p.z>147 && p.z<173) ||
                     (p.x>114 && p.x<126 && p.z>129 && p.z<140)) continue;
@@ -84,7 +107,7 @@ namespace Siltline
             Lot("Mill",179,142,180);
             Lot("Farm",136,169,90);
             Lot("Mill",120,135,180);
-            Lot("Barn",177,155,0);
+            Lot("Barn",193,167,90);
             Lot("Mill",144,169,0);
             Lot("Farm",152,169,0);
             Lot("Farm",171,169,0);
@@ -102,7 +125,20 @@ namespace Siltline
                     Mathf.Min(Mathf.InverseLerp(151,154,z),Mathf.InverseLerp(160,159,z));
                 town.levels[i]=Mathf.RoundToInt(Mathf.Lerp(levels[i],245,fade));
             }
-            lots.Add(new Prop{model="Stores",x=113,z=161,yaw=-90,size=1,radius=1.7f});
+            // Feather cuttings and embankments into the same height grid
+            // used for walking and construction. Leave the river bed intact.
+            for (int x=0;x<=Battlefield.Width;x++)
+            {
+                if (x>WestPier && x<EastPier) continue;
+                var rail=Railway(x);
+                for (int z=Mathf.FloorToInt(rail.z)-6;z<=rail.z+6;z++)
+                {
+                    int i=z*stride+x;
+                    float weight=Mathf.InverseLerp(6,2.1f,Mathf.Abs(z-rail.z));
+                    town.levels[i]=Mathf.RoundToInt(Mathf.Lerp(town.levels[i],rail.y*100,weight));
+                }
+            }
+            lots.Add(new Prop{model="Stores",x=112,z=158,yaw=-90,size=1,radius=1.7f});
             lots.Add(new Prop{model="Waypost",variety="Fingerpost",x=166.8f,z=150.7f,size=1,radius=-1});
             lots.Add(new Prop{model="Waypost",x=140,z=163,size=1,radius=-1});
             void Fir(float x,float z,float size) => lots.Add(new Prop{
@@ -112,11 +148,11 @@ namespace Siltline
             Fir(141,151.8f,.76f);
             Fir(160,159,.95f);
             Fir(168.5f,144,.68f);
-            Fir(181.4f,151.6f,.82f);
+            Fir(179.4f,151.6f,.82f);
             Fir(147.8f,165.5f,.72f);
             Fir(167.5f,165.4f,.88f);
-            Fir(122,160,.81f);
-            Fir(119,161,.67f);
+            Fir(123,164,.81f);
+            Fir(112,165,.67f);
             town.props=lots.ToArray();
             town.roads=Convert.ToBase64String(lanes);
             return town;
@@ -215,6 +251,8 @@ namespace Siltline
                 BlockRect(Vale.Train,0,18,2.6f,4);
                 BlockRect(Vale.Platform,0,13,2.6f,4.4f);
                 BlockSite(Vale.Tower,2.45f,11);
+                // The high span is rail-only, not another road bridge.
+                BlockRect(Vale.Railway(67).Ground(),0,Vale.EastPier-Vale.WestPier,3.8f,4);
             }
             var enterable = new List<Vale.Prop>();
             foreach (var prop in layout.props)
