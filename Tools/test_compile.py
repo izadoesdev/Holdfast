@@ -1,0 +1,138 @@
+"""python3 -m unittest discover -s Tools -p test_compile.py (no Unity needed)."""
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+if __package__:
+    from . import siltline as cli
+else:
+    import siltline as cli
+
+
+class CompileTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        stage = root/"stage"
+        self.bee = stage/"Library/Bee/artifacts"
+        self.bee.mkdir(parents=True)
+        self.ref = stage/"required lib.dll"
+        self.ref.write_bytes(b"first")
+        self.game = root/"Assets/Game.cs"
+        self.tools = root/"Assets/Editor/Tools.cs"
+        self.tools.parent.mkdir(parents=True)
+        for path in (self.game, self.tools):
+            path.write_text("class A {}")
+        self.calls = stage/"calls"
+        self.csc = root/"compiler.py"
+        self.csc.write_text('''
+from pathlib import Path
+import sys
+rsp = Path(sys.argv[-1][1:])
+name = "tools" if rsp.stem.endswith("-Editor") else rsp.parent.name
+with open("calls", "a") as calls:
+    print(name, file=calls)
+if name == "editor" and Path("fail").exists():
+    sys.exit(1)
+if not Path("no-output").exists():
+    rsp.with_suffix(".dll").write_bytes(b"compiled")
+''')
+        mock = patch.multiple(cli, ROOT=root, STAGE=stage, LOGS=root/"logs",
+                              compiler=lambda: [sys.executable, str(self.csc)])
+        mock.start()
+        self.addCleanup(mock.stop)
+        self.rsp = self.graph(1)
+
+    def graph(self, age, game="", tools=""):
+        folder = self.bee/str(age)
+        folder.mkdir()
+        rsp = folder/"Assembly-CSharp.rsp"
+        rsp.write_text(f'-define:UNITY_EDITOR\n-define:AGE_{age}\n-r:"required lib.dll"\n'
+                       f'-out:"old.dll"\n"gone.cs"\n{game}')
+        os.utime(rsp, (age, age))
+        (folder/"Assembly-CSharp-Editor.rsp").write_text(
+            '-define:UNITY_EDITOR\n-r:"old/Assembly-CSharp.ref.dll"\n'+tools)
+        return rsp
+
+    def compile(self, *expected, fails=False):
+        self.calls.unlink(missing_ok=True)
+        if fails:
+            with self.assertRaises(cli.Failure):
+                cli.cmd_compile(None)
+        else:
+            cli.cmd_compile(None)
+        calls = self.calls.read_text().splitlines() if self.calls.exists() else []
+        self.assertCountEqual(calls, expected)
+
+    def test_latest_complete_graph(self):
+        self.graph(2)
+        self.graph(3, tools='-reference:"missing.dll"')
+        self.graph(4, game='-r:"missing.dll"')
+        self.graph(5).write_text("-define:PLAYER")
+        game, tools = cli.unity_settings()
+        self.assertEqual(game, ["-define:UNITY_EDITOR", "-define:AGE_2", '-r:"required lib.dll"'])
+        self.assertEqual(tools, ["-define:UNITY_EDITOR"])
+        self.ref.unlink()
+        with self.assertRaisesRegex(cli.Failure, "required lib.dll"):
+            cli.cmd_compile(None)
+        self.assertFalse(self.calls.exists())
+
+    def test_reuse_and_transitive_invalidation(self):
+        all_targets = ("player", "editor", "tools")
+        self.compile(*all_targets)
+        self.compile()
+        self.tools.write_text("class B {}")
+        self.compile("tools")
+        self.game.write_text("class B {}")
+        self.compile(*all_targets)
+        self.ref.write_bytes(b"other")
+        self.compile(*all_targets)
+        self.rsp.write_text(self.rsp.read_text()+"-define:UNITY_EDITOR_OSX\n")
+        self.compile("editor", "tools")
+        self.csc.write_text(self.csc.read_text()+"\n")
+        self.compile(*all_targets)
+        (cli.LOGS/"compile/player/Assembly-CSharp.dll").write_bytes(b"tampered")
+        self.compile("player")
+        (cli.LOGS/"compile/editor/Assembly-CSharp-Editor.dll").unlink()
+        self.compile("tools")
+
+    def test_no_tools_after_failed_or_missing_editor(self):
+        self.compile("player", "editor", "tools")
+        self.game.write_text("changed")
+        (cli.STAGE/"fail").touch()
+        self.compile("player", "editor", fails=True)
+        (cli.STAGE/"fail").unlink()
+        (cli.STAGE/"no-output").touch()
+        self.compile("editor", fails=True)
+        (cli.STAGE/"no-output").unlink()
+        self.compile("editor", "tools")
+
+    def test_unknown_inputs_disable_reuse(self):
+        self.graph(2, game="@extra.rsp")
+        for _ in range(2):
+            self.compile("player", "editor", "tools")
+
+    def test_changed_inputs_never_cached(self):
+        self.csc.write_text(self.csc.read_text()+'''
+if name == "tools":
+    Path("required lib.dll").write_bytes(b"changed")
+''')
+        self.compile("player", "editor", "tools", fails=True)
+        self.assertFalse(list(cli.LOGS.rglob("*.sha256")))
+
+
+class DiagnosticTests(unittest.TestCase):
+    def test_license_noise(self):
+        noise = "[Licensing] License validation failed\nInitial Refresh End\n"
+        self.assertEqual(cli.diagnose(noise+"Load FAILED: tick budget"), "Load FAILED: tick budget")
+        self.assertIn("compile errors", cli.diagnose(noise+"error CS0006"))
+        self.assertIsNone(cli.diagnose(noise))
+        self.assertIn("license", cli.diagnose("License validation failed"))
+        self.assertFalse(cli.FIELD_FAILURE.search("[Licensing] FAILED: retrying"))
+        self.assertFalse(cli.FIELD_FAILURE.search("License FAILED: retrying"))
+        message = "InvalidOperationException: Field check failed: overflow"
+        self.assertEqual(cli.diagnose(noise+message), message)

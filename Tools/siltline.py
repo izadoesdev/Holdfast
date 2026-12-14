@@ -402,20 +402,26 @@ def open_editors():
             if "/Unity.app/Contents/MacOS/Unity" in command and target in command]
 
 
+FIELD_FAILURE = re.compile(r"^[ \t]*(?:(?!Licens(?:e|ing) )\w+ FAILED:|"
+                           r"(?:[\w.]+Exception: )?(?:Field check failed:|No field check named )).*", re.M)
+LICENSE_FAILURE = re.compile(r"No valid Unity Editor license|License is not active|"
+                             r"[Ll]icense (activation|validation) failed")
 DIAGNOSES = (
     (re.compile(r"another Unity instance is running|Multiple Unity instances cannot open the same project"),
      "another Unity editor has Library/AlderBuild open"),
-    (re.compile(r"No valid Unity Editor license|License is not active|"
-                r"[Ll]icense (activation|validation) failed"),
-     "Unity could not get a license: sign in to Unity Hub and check `unity license`"),
     (re.compile(r"Scripts have compiler errors|error CS\d{4}"), "C# compile errors (listed above)"),
 )
 
 
 def diagnose(log_text):
+    failure = FIELD_FAILURE.search(log_text)
+    if failure:
+        return failure.group().strip()[:300]
     for pattern, meaning in DIAGNOSES:
         if pattern.search(log_text):
             return meaning
+    if LICENSE_FAILURE.search(log_text.rpartition("Initial Refresh End")[2]):
+        return "Unity could not get a license: sign in to Unity Hub and check `unity license`"
     return None
 
 
@@ -561,7 +567,7 @@ def cmd_stage(_):
     return f"staged {copied} changed, {removed} removed: {STAGE}"
 
 
-CHECK_LINES = re.compile(r"passed in \d+ s|FAILED|Alder passed|Field check failed|Exception:")
+CHECK_LINES = re.compile(r"passed in \d+ s|Alder passed|Exception:|"+FIELD_FAILURE.pattern)
 
 
 def cmd_check(options):
@@ -572,8 +578,8 @@ def cmd_check(options):
             args += ["-check", ",".join(options.names)]
         text, timing = unity("Siltline.Editor.FieldChecks.Run", args, "check", options.timeout, CHECK_LINES)
     passed = len(re.findall(r"passed in \d+ s", text)) or text.count("Alder passed")
-    if "FAILED" in text or not passed:
-        raise Failure(f"field checks failed; see {(LOGS/'check.log').relative_to(ROOT)}")
+    if FIELD_FAILURE.search(text) or not passed:
+        raise Failure(f"{diagnose(text) or 'field checks failed'}; see {(LOGS/'check.log').relative_to(ROOT)}")
     return f"field checks passed ({', '.join(options.names) or 'all'}); {timing}; {note}"
 
 
@@ -860,30 +866,78 @@ def compiler():
     return [str(sdk/"dotnet"), csc[-1]]
 
 
-def assembly_sources(editor_assembly):
-    """The project's scripts that compile into Assembly-CSharp(-Editor)."""
-    files = []
-    for path in sorted((ROOT/"Assets").rglob("*.cs")):
-        in_editor = "Editor" in path.relative_to(ROOT/"Assets").parts[:-1]
-        if in_editor == editor_assembly:
-            files.append(path)
-    return files
+def assembly_sources():
+    assets = ROOT/"Assets"
+    game, tools = [], []
+    for path in sorted(assets.rglob("*.cs")):
+        group = tools if "Editor" in path.relative_to(assets).parts[:-1] else game
+        group.append(path)
+    return game, tools
 
 
-def unity_settings(name):
-    """Compiler options from the response file Unity last wrote for an assembly,
-    without its sources and outputs."""
-    # A player build leaves a newer *.P response without UNITY_EDITOR.
-    # Compiling editor tools against it loses InternalsVisibleTo.
-    rsps = sorted(glob.glob(str(STAGE/"Library"/"Bee"/"artifacts"/"*"/f"{name}.rsp")), key=os.path.getmtime)
-    rsps = [p for p in rsps if "-define:UNITY_EDITOR" in Path(p).read_text().splitlines()]
-    if not rsps:
-        raise Failure("no compiler settings yet: run `python3 Tools/siltline.py check` once in this checkout")
-    return [line for line in Path(rsps[-1]).read_text().splitlines()
-            if line.strip() and not line.strip('"').endswith(".cs") and not line.startswith(("-out:", "-refout:"))]
+FILE_OPTION = re.compile(r"^[-/](r|reference|analyzer|a|additionalfile|analyzerconfig|ruleset):(.+)$", re.I)
+# Unknown switches (including nested response files) may read other inputs.
+VALUE_OPTION = re.compile(
+    r"^[-/](?:define|d|target|t|debug|optimize|o|warn|w|nowarn|warnaserror|langversion|"
+    r"deterministic|nostdlib|unsafe|nullable|nologo|noconfig|utf8output|preferreduilang|highentropyva|"
+    r"filealign|skipanalyzers|checked|platform|pathmap|fullpaths|errorendlocation|"
+    r"reportanalyzer|features|codepage|checksumalgorithm|parallel|refonly)[+-]?(?::.*)?$", re.I)
+
+
+def dependencies(settings):
+    for line in settings:
+        match = FILE_OPTION.match(line)
+        if match:
+            yield STAGE/match[2].strip('"')
+
+
+def response_options(path):
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    return [s for s in map(str.strip, lines) if s and not s.strip('"').endswith(".cs")
+            and not s.startswith(("-out:", "-refout:", "/out:", "/refout:"))]
+
+
+def unity_settings():
+    """Use one editor Bee graph, newest first. Old graphs can outlive their DLLs."""
+    artifacts = STAGE/"Library"/"Bee"/"artifacts"
+    candidates = sorted(artifacts.glob("*/Assembly-CSharp.rsp"),
+                        key=lambda p: p.stat().st_mtime_ns, reverse=True)
+    reason = "no compiler settings yet"
+    for rsp in candidates:
+        try:
+            game = response_options(rsp)
+            if "-define:UNITY_EDITOR" not in game:
+                continue  # player graph
+            tools = response_options(rsp.with_name("Assembly-CSharp-Editor.rsp"))
+            if "-define:UNITY_EDITOR" not in tools:
+                continue
+        except (OSError, UnicodeError) as error:
+            reason = str(error)
+            continue
+
+        # Only this reference is replaced, by our freshly compiled editor DLL.
+        tools = [s for s in tools if not re.match(
+            r'^[-/](?:r|reference):"?(?:.*/)?Assembly-CSharp\.(?:ref\.)?dll"?$', s, re.I)]
+        missing = next((p for p in dict.fromkeys(dependencies(game+tools)) if not p.is_file()), None)
+        if missing is None:
+            return game, tools
+        reason = f"{rsp.parent.name} references missing {missing}"
+    raise Failure(f"{reason}: run `python3 Tools/siltline.py check` once in this checkout")
 
 
 def cmd_compile(_):
+    folder = LOGS/"compile"
+    folder.mkdir(parents=True, exist_ok=True)
+    # Serialize only writers of the same DLLs, never wait for a staged build.
+    with open(folder/"lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            return compile_scripts(folder)
+        except OSError as error:
+            raise Failure(str(error)) from error
+
+
+def compile_scripts(folder):
     """Compile the game's scripts as the player, the editor and the editor
     tools see them, with Unity's own compiler and settings: seconds, no editor.
 
@@ -892,39 +946,79 @@ def cmd_compile(_):
     #if UNITY_EDITOR, which the editor's own compile cannot.
     """
     # Assembly names stay Unity's, so InternalsVisibleTo still applies.
-    player, game = LOGS/"compile"/"player"/"Assembly-CSharp.dll", LOGS/"compile"/"editor"/"Assembly-CSharp.dll"
-    settings = unity_settings("Assembly-CSharp")
-    editor_only = re.compile(r"^-define:UNITY_EDITOR|^-r:.*(UnityEditor|\.Editor)[^/]*\.dll\"?$")
-    tools = [l for l in unity_settings("Assembly-CSharp-Editor") if not re.search(r"Assembly-CSharp\.(ref\.)?dll\"?$", l)]
-    targets = (  # name, output, settings, sources, extra references
-        ("player", player, [l for l in settings if not editor_only.search(l)], assembly_sources(False), []),
-        ("editor", game, settings, assembly_sources(False), []),
-        ("editor-tools", game.with_name("Assembly-CSharp-Editor.dll"), tools, assembly_sources(True), [f'-r:"{game}"']),
-    )
+    player, game = folder/"player"/"Assembly-CSharp.dll", folder/"editor"/"Assembly-CSharp.dll"
+    settings, tools = unity_settings()
+    sources, tool_sources = assembly_sources()
+    editor_only = re.compile(r'^-define:UNITY_EDITOR|^[-/](?:r|reference):.*(UnityEditor|\.Editor)[^/]*\.dll"?$', re.I)
     clock, failed, csc = time.monotonic(), [], compiler()
+    digests, snapshots, pending, reused = {}, {}, [], []
+    cacheable = all(FILE_OPTION.match(s) or VALUE_OPTION.match(s) for s in settings+tools)
 
-    def start(name, output, settings, sources, refs):
+    def fingerprint(path):
+        if path not in digests:
+            snapshots[path] = path.stat().st_ctime_ns
+            digests[path] = hashlib.sha256(path.read_bytes()).digest()
+        return digests[path]
+
+    compiler_key = hashlib.sha256(repr(csc).encode())
+    if cacheable:
+        for path in [*map(Path, csc), *sorted(Path(csc[-1]).parent.glob("Microsoft.CodeAnalysis*.dll"))]:
+            compiler_key.update(fingerprint(path))
+
+    def start(name, output, settings, sources, upstream=b""):
         output.parent.mkdir(parents=True, exist_ok=True)
         rsp = output.with_suffix(".rsp")
-        rsp.write_text("\n".join(settings+refs+[f'-out:"{output}"']+[f'"{p}"' for p in sources]))
-        return name, subprocess.Popen(csc+["-noconfig", "-shared", f"@{rsp}"], cwd=STAGE,
-                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        content = "\n".join(settings+[f'-out:"{output}"']+[f'"{p}"' for p in sources])
+        key = compiler_key.copy()
+        key.update(upstream+content.encode())
+        stamp = output.with_suffix(".sha256")
+        if cacheable:
+            for path in [*dependencies(settings), *sources]:
+                key.update(fingerprint(path))
+            if stamp.is_file() and output.is_file():
+                saved = stamp.read_bytes()
+                if saved.startswith(key.digest()):
+                    if saved == key.digest()+fingerprint(output):
+                        reused.append(name)
+                        return name, output, key.digest(), None
+                    del digests[output], snapshots[output]  # corrupt; hash the replacement below
+        stamp.unlink(missing_ok=True)
+        output.unlink(missing_ok=True)
+        rsp.write_text(content)
+        process = subprocess.Popen(csc+["-noconfig", "-shared", f"@{rsp}"], cwd=STAGE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return name, output, key.digest(), process
 
-    def finish(name, process):
+    def finish(name, output, digest, process):
+        if process is None:
+            return digest
         errors = [l for l in process.communicate()[0].splitlines() if re.search(r"error CS\d{4}", l)]
         for line in errors[:30]:
             say(f"  [{name}] "+line.replace(str(ROOT)+"/", ""))
-        if process.returncode:
-            failed.append(f"{name} ({len(errors)} errors)")
+        if process.returncode or errors or not output.is_file() or not output.stat().st_size:
+            detail = f"{len(errors)} errors" if errors else (
+                f"exit {process.returncode}" if process.returncode else "missing output")
+            failed.append(f"{name} ({detail})")
+            return None
+        if cacheable:
+            pending.append((output.with_suffix(".sha256"), digest+fingerprint(output)))
+        return digest
 
-    player_run, editor_run = start(*targets[0]), start(*targets[1])
-    finish(*editor_run)
-    tools = start(*targets[2])  # references the editor's Assembly-CSharp
-    finish(*player_run)
-    finish(*tools)
+    player_run = start("player", player, [l for l in settings if not editor_only.search(l)], sources)
+    try:
+        editor_key = finish(*start("editor", game, settings, sources))
+        if editor_key:
+            finish(*start("editor-tools", game.with_name("Assembly-CSharp-Editor.dll"),
+                          tools+[f'-r:"{game}"'], tool_sources, editor_key))
+    finally:
+        finish(*player_run)
+    if any(p.stat().st_ctime_ns != before for p, before in snapshots.items()):
+        raise Failure("compile inputs changed; retry")
+    for stamp, record in pending:
+        stamp.write_bytes(record)
     if failed:
         raise Failure("compile errors in "+", ".join(failed))
-    return f"player, editor and editor tools compile ({seconds(time.monotonic()-clock)})"
+    return f"player, editor and editor tools compile ({seconds(time.monotonic()-clock)}, {len(reused)} reused)"
 
 
 def main(argv=None):
