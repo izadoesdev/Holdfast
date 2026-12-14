@@ -99,8 +99,8 @@ namespace Siltline
             }
         }
 
-        // Art/works.py: a yard is not a solid block. Fabric tents, steel
-        // containers and the back of the open motor shed have different returns.
+        // Art/works.py: a yard is not a solid block. Fabric tents and steel
+        // containers have different returns.
         void Yard(Site site)
         {
             var z=Footprint.ToWorld(Vector2.up,Vector2.zero,site.Yaw);
@@ -114,12 +114,11 @@ namespace Siltline
             switch (site.Type)
             {
                 case Works.ForwardBase: Box(-.6f,.46f,5.35f,6.61f,true); Box(4.12f,1.42f,2.45f,5.27f); break;
-                case Works.Barracks: Box(-2.94f,.51f,4.63f,7,true); Box(2.94f,.51f,4.63f,7,true); break;
+                case Works.Research: Box(2.45f,0,5.88f,3.84f); Box(-4.46f,.17f,1.69f,2.47f); break;
                 case Works.Clinic: Box(-.71f,.33f,5.54f,5.53f,true); break;
                 case Works.Depot: Box(-3.49f,1.08f,2.39f,5.07f); Box(-.85f,1.08f,2.39f,5.07f); break;
                 case Works.Relay: Box(-1.37f,.24f,2.42f,3.53f); break;
                 case Works.Bunkhouse: Box(0,0,8.4f,5.48f); break;
-                case Works.MotorPool: Panel(site.Position+z*4.64f,z,5.12f,floor,floor+4.13f,.5f,.24f); break;
             }
         }
 

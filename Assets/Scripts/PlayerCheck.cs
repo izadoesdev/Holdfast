@@ -495,60 +495,98 @@ namespace Siltline
                     Save(lens,target,type.ToString());
                 }
             }
-            else if (Flag("-check-training"))
+            else if (Flag("-check-research"))
             {
+                var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                mouse.MakeCurrent();
                 var f=game.Company;
                 f.Supplies=1000;
                 f.Personnel=60;
-                void Place(Works type,float yaw)
+                yield return Click(mouse,hud.ControlCenter(Action.Research));
+                Require(hud.ResearchOpen && hud.HasPanelControl(Action.Blueprint,(int)Works.Research) ? null : "Missing lab action");
+                Save(lens,target,"ResearchStart");
+                var lab=game.Prebuild(Works.Research);
+                field.Rig.Inspect(lab.Position,false);
+                for (int i=0;i<45;i++) yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Snipers));
+                Require(!f.Learned(Tech.Snipers) && f.ResearchPoints==0 ? null : "Spent unavailable points");
+                Save(lens,target,"ResearchEmpty");
+                foreach (var person in game.Sections(-1)[0].People)
+                    person.ResolveInjury(game.Map,true,0,game.Ticks,source:f);
+                yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Drones));
+                Require(!f.Learned(Tech.Drones) && f.ResearchPoints==4 ? null : "Skipped the prerequisite");
+                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Snipers));
+                Require(f.Learned(Tech.Snipers) && f.ResearchPoints==2 ? null : "Sniper research failed");
+                Point(mouse,new Vector2(10,50));
+                yield return null;
+                Save(lens,target,"ResearchTree");
+                var small=new RenderTexture(1024,590,24,RenderTextureFormat.ARGB32);
+                lens.targetTexture=small;
+                for (int i=0;i<5;i++) yield return null;
+                foreach (var item in ResearchNode.Tree)
+                    Require(hud.Hit(hud.ControlCenter(Action.Study,(int)item.Id),out _)==(Action.Study,(int)item.Id)
+                        ? null : "Covered research control "+item.Id);
+                Save(lens,small,"ResearchCompact");
+                lens.targetTexture=target;
+                small.Release();
+                Destroy(small);
+                for (int i=0;i<4;i++) yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.Tab,2));
+                yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Sniper));
+                yield return Click(mouse,hud.ControlCenter(Action.Tab,4));
+                yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Hauler));
+                Require(f.Queue.Count==2 && f.Queue[1].Waiting ? null : "FOB orders missing");
+                int firstArrival=f.Count;
+                foreach (var role in new[]{Role.Sniper,Role.Hauler})
                 {
-                    var at=game.FindSite(f,type,f.Yard,yaw,16);
-                    Require(at.HasValue?null:"No space for "+type);
-                    var job=new Assignment { Type=type,Side=1,Start=at.Value,End=at.Value,Yaw=yaw };
-                    game.Map.ClearGrowth(job,game.Ticks);
-                    game.Complete(job);
+                    int before=f.Count;
+                    for (int i=0;i<1200 && f.Count==before;i++) game.Tick();
+                    Require(f.Count==before+1 ? null : "No arrival for "+role);
+                    var team=game.Sections(1)[before];
+                    var start=team.Position;
+                    Require(team.Role==role && start.x<8 && team.Leader.Walking ? null : "Missed edge for "+role);
+                    for (int i=0;i<70;i++) game.Tick();
+                    Require(team.Position.x>start.x+2 ? null : "No entry movement for "+role);
+                    field.Rig.Inspect(team.Position,false);
+                    for (int i=0;i<45;i++) yield return null;
+                    Save(lens,target,role==Role.Sniper?"MarchIn":"DriveIn");
                 }
-                Place(Works.MotorPool,37);
-                Place(Works.Barracks,-42);
-                Require(game.Enqueue(Role.Hauler));
-                Require(game.Enqueue(Role.Line));
-                var pool=f.Queue[0];
-                var drill=f.Queue[1];
-                pool.Left=pool.DurationTicks/5;
-                drill.Left=drill.DurationTicks/2;
-                foreach (var order in new[]{drill,pool})
-                {
-                    field.Rig.Inspect(order.Door(0),false);
-                    for (int i=0;i<54;i++) yield return null;
-                    Save(lens,target,order==drill?"Training":"Production");
-                }
-                var chassis=field.GetComponentsInChildren<Transform>().FirstOrDefault(t=>
-                    t.name=="Hauler" && (t.position.Ground()-pool.Door(0)).sqrMagnitude<1);
-                Require(chassis ? null : "Missing hauler at the assembly bay");
-                foreach (var part in new[]{"Debris","Breach","Freight"})
-                {
-                    var extra=chassis.Find("Hauler_"+part);
-                    Require(extra && !extra.GetComponentsInChildren<Renderer>().Any(r=>r.enabled && !r.forceRenderingOff)
-                        ? null : "Unfinished hauler shows "+part);
-                }
-                int before=f.Count;
-                pool.Left=1;
-                game.Tick();
-                Require(f.Count==before+1 && game.Sections(1)[before].Position==pool.Start(0) ? null : "Wrong pool exit");
-                for (int i=0;i<35;i++) yield return null;
-                Require(!chassis ? null : "Assembly model survived dispatch");
-                Save(lens,target,"Rollout");
-                field.Rig.Inspect(drill.Door(0),false);
-                for (int i=0;i<55;i++) yield return null;
-                drill.Left=1;
-                game.Tick();
-                Require(f.Count==before+2 && f.Queue.Count==0 ? null : "Barracks did not dispatch");
-                for (int i=0;i<35;i++) yield return null;
-                Save(lens,target,"MarchOut");
+                // Place the request before automatic staffing can send the
+                // sniper pair. Only the purchased scouts can satisfy this check.
+                if (!field.Paused) field.Act(Action.Pause);
+                var post=game.Prebuild(Works.Outpost);
+                int scouts=f.Count;
+                field.Rig.Inspect(post.Position,false);
+                for (int i=0;i<45;i++) yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post)));
+                Require(hud.Outpost==post ? null : "Outpost label did not open orders");
+                yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Scout));
+                Require(f.Queue.Count==1 && f.Queue[0].Outpost==post ? null : "Missing outpost destination");
+                Save(lens,target,"OutpostOrders");
+                bool Arrived() => f.Count>scouts && game.Sections(1)[scouts].Role==Role.Scout &&
+                    System.Array.Exists(post.Host.Holders,p=>p!=null && p.Inside && p.Team==game.Sections(1)[scouts]);
+                for (int i=0;i<2200 && !Arrived();i++) game.Tick();
+                Require(Arrived() && f.Queue.Count==0 ? null : "The requested scouts never entered the outpost");
+                Point(mouse,new Vector2(10,50));
+                for (int i=0;i<8;i++) yield return null;
+                Save(lens,target,"OutpostStaffed");
+                var sniper=game.Groups[firstArrival];
+                int issued=sniper.Issued;
+                field.Act(Action.Group,sniper.Id);
+                var point=hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post));
+                Point(mouse,point);
+                yield return null;
+                yield return null;
+                var right=new UnityEngine.InputSystem.LowLevel.MouseState { position=point };
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,right.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+                yield return null;
+                Point(mouse,point);
+                yield return null;
+                Require(sniper.Issued>issued && sniper.Target==post.Host.Id ? null : "Right-click did not send the selected team to the post");
             }
             else if (Flag("-check-service"))
             {
-                game.Prebuild(Works.MotorPool);
                 game.Company.Supplies=1000;
                 game.Company.Personnel=60;
                 field.Act(Action.Tab,3);
@@ -558,10 +596,10 @@ namespace Siltline
                 field.Act(Action.Fleet);
                 for (int i=0;i<20*56;i++) game.Tick();
                 if (game.Count!=6 || game.Company.Queue.Count!=1)
-                    throw new Exception($"Motor pool did not process orders: {game.Count} groups, {string.Join(", ",game.Company.Queue.Select(item=>$"{item.Role}: left {item.Left} blocked {item.BlockedSince}"))}");
-                field.Rig.Frame(game.Producer(Works.MotorPool).Position);
+                    throw new Exception($"FOB did not dispatch orders: {game.Count} groups, {string.Join(", ",game.Company.Queue.Select(item=>$"{item.Role}: left {item.Left} blocked {item.BlockedSince}"))}");
+                field.Rig.Frame(game.Depot);
                 for (int i=0;i<30;i++) yield return null;
-                Save(lens,target,"MotorPool");
+                Save(lens,target,"SupportOrders");
                 var input=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
                 Point(input,new Vector2(690,430));
                 field.Act(Action.Tab,1);
@@ -654,8 +692,8 @@ namespace Siltline
             else if (Flag("-check-overview"))
             {
                 for (int i=0;i<3100;i++) game.Tick();
-                game.Prebuild(Works.Barracks);
-                game.Prebuild(Works.MotorPool);
+                game.Prebuild(Works.Research);
+                game.Prebuild(Works.Bunkhouse);
                 foreach (Role type in new[]{ Role.Line,Role.Line,Role.Medic,Role.Warden })
                 {
                     string problem=game.Deploy(type,out var group);
@@ -857,7 +895,7 @@ namespace Siltline
             yield return Leg("collapse",90,() => house.Integrity=0);
             yield return Leg("home again",90,() => rig.Frame(home));
 
-            // Mid-game: a forward base, barracks, motor pool and depot, seven
+            // Mid-game: a forward base, research lab, bunkhouse and depot, seven
             // units across the district, then every kind of unit of both sides.
             var company=game.StageBench();
             game.Prebuild(Works.Depot);
@@ -880,7 +918,7 @@ namespace Siltline
             yield return Leg("parade again",200,() => rig.Inspect(parade+new Vector2(0,12),false));
             yield return Leg("chart",90,() => field.Act(Action.Chart));
             field.Act(Action.Chart);
-            yield return Leg("placing",90,() => { field.Act(Action.Group,0); field.Act(Action.Blueprint,(int)Works.Barracks); });
+            yield return Leg("placing",90,() => { field.Act(Action.Group,0); field.Act(Action.Blueprint,(int)Works.Research); });
             field.Act(Action.Back);
             yield return Leg("parade zoom out",150,() => zoom=-1);
             yield return Leg("parade zoom in",150,() => zoom=1);
@@ -1085,7 +1123,7 @@ namespace Siltline
         {
             var game=field.Game;
             while (game.Inbound.Deliveries<2) game.Tick();
-            game.Prebuild(Works.Barracks);
+            game.Prebuild(Works.Research);
             Require(game.Deploy(Role.Line,out var squad));
             Require(game.Deploy(Role.Line,out var extra));
             Structure house=null;
@@ -1165,7 +1203,7 @@ namespace Siltline
             var away=new Vector2(1110,14);
             Point(mouse,away);
             while (game.Inbound.Deliveries<2) game.Tick();
-            game.Prebuild(Works.Barracks);
+            game.Prebuild(Works.Research);
             var squads=new Group[4];
             for (int n=0;n<squads.Length;n++)
             {
@@ -1343,10 +1381,10 @@ namespace Siltline
         }
 
         // Build a base by hand the way a player does: the menu, the ghost under
-        // the cursor, the site, the frame, the finished barracks, a sandbag line
+        // the cursor, the site, the frame, the finished research lab, a sandbag line
         // and the first squad mustering there.
         // Close-ups of the build tool: the tinted ground and base area round a
-        // barracks, a gun pit refused on a farmhouse, a sandbag line being
+        // research lab, a gun pit refused on a farmhouse, a sandbag line being
         // dragged, then the field works at their compact sizes beside a squad.
         static IEnumerator Placing(FieldGame field,Camera lens,RenderTexture target)
         {
@@ -1356,16 +1394,16 @@ namespace Siltline
             var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
             mouse.MakeCurrent();
             var home=game.Map.Layout.home;
-            var site=game.FindSite(game.Company,Works.Barracks,home,0,18) ?? home;
+            var site=game.FindSite(game.Company,Works.Research,home,0,18) ?? home;
             Vector2 Screen(Vector2 at) => lens.WorldToScreenPoint(at.World(game.Map.Natural(at)));
             field.Rig.Inspect(site,false);
             for (int i=0;i<60;i++) yield return null;
             field.Act(Action.Build);
-            field.Act(Action.Blueprint,(int)Works.Barracks);
+            field.Act(Action.Blueprint,(int)Works.Research);
             Point(mouse,Screen(site));
             for (int i=0;i<40;i++) { Point(mouse,Screen(site)); yield return null; }
-            Require(field.Invalid==null ? null : "Barracks preview refused: "+field.Invalid);
-            Save(lens,target,"PlaceBarracks");
+            Require(field.Invalid==null ? null : "Research preview refused: "+field.Invalid);
+            Save(lens,target,"PlaceResearch");
             var keys=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
             keys.MakeCurrent();
             float initial=field.BuildYaw;
@@ -1387,7 +1425,7 @@ namespace Siltline
             yield return null;
             field.Act(Action.Back);
 
-            field.Act(Action.Tab,1);
+            field.Act(Action.Tab,0);
             field.Act(Action.Blueprint,(int)Works.Outpost);
             var hub=game.Map.TrenchHubs[0].Center;
             // Choose an available footprint before moving the camera; at
@@ -1479,7 +1517,7 @@ namespace Siltline
 
             // The field works at their new sizes, built beside the squad.
             var anchor=squad.Position;
-            foreach (var type in new[]{ Works.MGNest, Works.Watchtower, Works.Bunker, Works.Outpost })
+            foreach (var type in new[]{ Works.MGNest, Works.Bunker, Works.Outpost })
             {
                 var spot=game.FindSite(game.Company,type,anchor,0,5);
                 Require(spot.HasValue ? null : "No room for "+type);
@@ -1503,12 +1541,12 @@ namespace Siltline
             {
                 float angle=i*2.39996f, reach=16+i*.2f;
                 var p=home+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
-                if (game.CheckWork(Works.Barracks,p,p)==null) { site=p; break; }
+                if (game.CheckWork(Works.Research,p,p)==null) { site=p; break; }
             }
             field.Rig.Center(site+new Vector2(4,-2));
             field.Act(Action.Build);
             for (int i=0;i<20;i++) yield return null;
-            field.Act(Action.Blueprint,(int)Works.Barracks);
+            field.Act(Action.Blueprint,(int)Works.Research);
             var spot=lens.WorldToScreenPoint(site.World(game.Map.Natural(site)));
             UnityEngine.InputSystem.LowLevel.InputState.Change(mouse.position,(Vector2)spot);
             for (int i=0;i<30;i++) yield return null;
@@ -1516,7 +1554,7 @@ namespace Siltline
             float yaw=field.BuildYaw;
             field.Act(Action.Back);
             UnityEngine.InputSystem.LowLevel.InputState.Change(mouse.position,new Vector2(80,80));
-            Require(game.Commission(Works.Barracks,site,site,game.Groups[0],yaw));
+            Require(game.Commission(Works.Research,site,site,game.Groups[0],yaw));
             Assignment job=game.WorksInProgress[game.WorksInProgress.Count-1];
             for (int i=0;i<20*120 && job.Progress<.2f;i++) game.Tick();
             for (int i=0;i<20;i++) yield return null;
@@ -1524,8 +1562,8 @@ namespace Siltline
             for (int i=0;i<20*120 && job.Progress<.65f;i++) game.Tick();
             for (int i=0;i<20;i++) yield return null;
             Save(lens,target,"Frame");
-            for (int i=0;i<20*120 && game.Producer(Works.Barracks)==null;i++) game.Tick();
-            Require(game.Producer(Works.Barracks)==null ? "Barracks never finished" : null);
+            for (int i=0;i<20*120 && game.Producer(Works.Research)==null;i++) game.Tick();
+            Require(game.Producer(Works.Research)==null ? "Research never finished" : null);
             for (int i=0;i<20*30 && game.BuildError(Works.Sandbags)!=null;i++) game.Tick();
             var a=site+new Vector2(-7,-9);
             var b=a+new Vector2(12,0);
@@ -1535,7 +1573,7 @@ namespace Siltline
             field.Act(Action.Buy,(int)Role.Line);
             for (int i=0;i<20*(Skirmish.Duration(Role.Line)+1);i++) game.Tick();
             for (int i=0;i<30;i++) yield return null;
-            Save(lens,target,"Barracks");
+            Save(lens,target,"Research");
             field.Act(Action.Tab,1);
             field.Act(Action.Build);
             field.Act(Action.Build);
@@ -1552,7 +1590,10 @@ namespace Siltline
                 var p=site+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
                 var l=new System.Collections.Generic.List<Vector2>{ p, p+new Vector2(10,3), p+new Vector2(22,0) };
                 var br=new System.Collections.Generic.List<Vector2>{ p+new Vector2(11,5.5f), p+new Vector2(14,15) };
-                if (game.CheckPath(Works.Trench,l)==null && game.CheckPath(Works.Trench,br)==null) { line=l; branch=br; }
+                if (game.CheckPath(Works.Trench,l)==null && game.CheckPath(Works.Trench,br)==null &&
+                    game.Map.Routes.Reachable(game.Groups[1].Position,p,Travel.Wheel) &&
+                    game.Map.Routes.Reachable(game.Groups[2].Position,br[0],Travel.Wheel))
+                    { line=l; branch=br; }
             }
             Require(line==null ? "No ground for the trench line" : null);
             Require(game.Commission(Works.Trench,line[0],line,0,new[]{ game.Groups[1] },false));
@@ -1561,7 +1602,7 @@ namespace Siltline
             float bend=Vector2.Distance(trench.Path[0],trench.Path[1]);
             for (int i=0;i<20*150 && trench.Metres<bend;i++) game.Tick();
             var digger=game.FriendlyMotion(game.Groups[1],0,1);
-            Require(digger.BucketOffset.HasValue ? null : "No excavator at the trench bend");
+            Require(digger.BucketOffset.HasValue ? null : $"No excavator at the trench bend. Dug {trench.Metres:F1}/{bend:F1} m, {digger.Pose} at {digger.Position}, start {trench.Start}, {game.Groups[1].Feedback}");
             field.Rig.Inspect(digger.Position+digger.BucketOffset.Value*.5f,true);
             for (int i=0;i<40;i++) yield return null;
             Save(lens,target,"TrenchBend");
@@ -1581,8 +1622,8 @@ namespace Siltline
         {
             var game=field.Game;
             for (int i=0;i<3100;i++) game.Tick();
-            game.Prebuild(Works.Barracks);
-            game.Prebuild(Works.MotorPool);
+            game.Prebuild(Works.Research);
+            game.Prebuild(Works.Bunkhouse);
             var home=game.Map.Layout.home;
             Group squad=null, carrier=null;
             foreach (Role type in new[]{ Role.Line,Role.Warden })
@@ -1626,8 +1667,8 @@ namespace Siltline
             Timings.Reset();
             game.Company.Supplies+=4000;
             game.Company.Personnel+=500;
-            game.Prebuild(Works.Barracks);
-            game.Prebuild(Works.MotorPool);
+            game.Prebuild(Works.Research);
+            game.Prebuild(Works.Bunkhouse);
             field.Act(Action.Speed);
             var roles=new[]{ Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Line,Role.Warden,Role.Line,Role.Scout,Role.Line,Role.Guard,Role.Line,Role.Medic };
             int next=0, dug=0, gc=GC.CollectionCount(0);
@@ -2736,12 +2777,12 @@ namespace Siltline
             Keys(UnityEngine.InputSystem.Key.LeftMeta,UnityEngine.InputSystem.Key.Tab,UnityEngine.InputSystem.Key.D);
             for (int i=0;i<8;i++) yield return null;
             Require(field.Selection.Count==0 && rig.Focus==before ? null : "Cmd+Tab leaked into selection or camera");
-            field.SendMessage("OnApplicationFocus",false);
+            FieldGame.FocusOverride=false;
             int pausedTick=game.Ticks;
             Keys();
             for (int i=0;i<12;i++) yield return null;
             Require(game.Ticks==pausedTick && rig.Focus==before ? null : "Unfocused game advanced");
-            field.SendMessage("OnApplicationFocus",true);
+            FieldGame.FocusOverride=null;
             for (int i=0;i<4;i++) yield return null;
             Require(field.Selection.Count==0 && rig.Focus==before ? null : "Tab release replayed on return");
             Keys(UnityEngine.InputSystem.Key.Tab);
@@ -2763,16 +2804,16 @@ namespace Siltline
             while(game.Inbound.Deliveries<2) game.Tick();
             yield return Tap(UnityEngine.InputSystem.Key.Z);
             yield return Tap(UnityEngine.InputSystem.Key.Digit3);
-            Require(field.Mode==Tool.Build && field.Construction==Works.MotorPool?null:"Z 3 failed");
-            var site=game.FindSite(game.Company,Works.MotorPool,game.Depot,field.BuildYaw,16);
-            Require(site.HasValue?null:"No place for motor pool");
+            Require(field.Mode==Tool.Build && field.Construction==Works.Research?null:"Z 3 failed");
+            var site=game.FindSite(game.Company,Works.Research,game.Depot,field.BuildYaw,16);
+            Require(site.HasValue?null:"No place for research lab");
             rig.Center(site.Value);
             yield return null;
             var at=(Vector2)lens.WorldToScreenPoint(site.Value.World(game.Map.Natural(site.Value)));
             yield return Click(mouse,at);
-            Require(game.WorksInProgress.Count>0?null:"Click missed the motor pool: "+field.Message);
-            for (int i=0;i<2400 && game.Producer(Works.MotorPool)==null;i++) game.Tick();
-            Require(game.Producer(Works.MotorPool)!=null?null:"Motor pool did not finish");
+            Require(game.WorksInProgress.Count>0?null:"Click missed the research lab: "+field.Message);
+            for (int i=0;i<2400 && game.Producer(Works.Research)==null;i++) game.Tick();
+            Require(game.Producer(Works.Research)!=null?null:"Research lab did not finish");
             for (int i=0;i<9000 && game.Inbound.Deliveries<9 && game.Winner==0;i++) game.Tick();
             Require(game.Inbound.Deliveries>=9?null:"Delivery schedule blocked before recruitment");
             yield return Tap(UnityEngine.InputSystem.Key.R);
@@ -2785,7 +2826,7 @@ namespace Siltline
             Require(game.Company.Queue.Count==3?null:"Ground queue: "+field.Message);
             Save(lens,target,"SessionOrders");
             yield return Tap(UnityEngine.InputSystem.Key.R);
-            Require(hud.Tab==4?null:"Air and logistics tab");
+            Require(hud.Tab==4?null:"Support tab");
             yield return Tap(UnityEngine.InputSystem.Key.R);
             for (int i=0;i<2800 && game.Company.Queue.Count>0;i++) game.Tick();
             for (int i=0;i<25;i++) yield return null;
@@ -2800,7 +2841,7 @@ namespace Siltline
                 for (int i=0;i<40;i++) yield return null;
                 Save(lens,target,"Session"+game.Groups[id].Role);
             }
-            Debug.Log("SESSION: constructed motor pool, paid for and selected all three ground vehicles");
+            Debug.Log("SESSION: constructed research lab, paid for and selected all three ground vehicles");
         }
 
         static IEnumerator Zoom(FieldGame field,Camera lens,RenderTexture target)
@@ -2812,8 +2853,8 @@ namespace Siltline
             var rest=new Vector2(1110,14);
             Point(mouse,rest);
             while (game.Inbound.Deliveries<2) game.Tick();
-            game.Prebuild(Works.Barracks);
-            game.Prebuild(Works.MotorPool);
+            game.Prebuild(Works.Research);
+            game.Prebuild(Works.Bunkhouse);
             foreach (var role in new[]{Role.Line,Role.Line,Role.Scout,Role.Medic,Role.Guard,Role.Warden,Role.Line})
             {
                 for (int i=0;i<20*600 && game.RecruitError(role)!=null && game.RecruitError(role).StartsWith("Need");i++) game.Tick();
@@ -3176,7 +3217,7 @@ namespace Siltline
 
             // Units to follow and lose.
             while (game.Inbound.Deliveries<2) game.Tick();
-            game.Prebuild(Works.Barracks);
+            game.Prebuild(Works.Research);
             var squads=new System.Collections.Generic.List<Group>();
             for (int n=0;n<3;n++)
             {
@@ -3751,7 +3792,6 @@ namespace Siltline
         static IEnumerator Crossing(FieldGame field,RenderTexture target)
         {
             while (field.Game.Inbound.Deliveries==0) field.Game.Tick();
-            if (field.Game.Producer(Works.Barracks)==null) field.Game.Prebuild(Works.Barracks);
             field.Act(Action.Recruit);
             yield return null;
             Save(field.Rig.Lens,target,"Recruit");
@@ -3760,8 +3800,8 @@ namespace Siltline
             for (int i=0;i<20*Skirmish.Duration(Role.Line);++i) field.Game.Tick();
             field.Act(Action.Group,field.Game.Groups.Count-1);
             var group=field.First;
-            if (group==null || group.Role!=Role.Line || group.ActiveOrder || group.People.Length!=6)
-                throw new Exception("Recruitment should muster an idle six-person squad");
+            if (group==null || group.Role!=Role.Line || !field.Game.Sections(1)[group.Id].Leader.Walking || group.People.Length!=6)
+                throw new Exception("Recruitment should bring a six-person squad onto the field");
             Time.captureFramerate=30;
             field.Rig.Inspect(group.Position,false);
             var pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
@@ -3933,7 +3973,7 @@ namespace Siltline
         }
 
         // The benchmark's mid-game company, built through the same calls the
-        // player makes: a forward base, barracks and motor pool, seven units sent
+        // player makes: a forward base, research lab and bunkhouse, seven units sent
         // across the district and two trenches. Identical across builds.
         internal System.Collections.Generic.List<Group> StageBench()
         {
@@ -3951,8 +3991,8 @@ namespace Siltline
             }
             Need(Commission(Works.ForwardBase,site,site));
             for (int i=0;i<20*120 && Bases<2;i++) Tick();
-            Prebuild(Works.Barracks);
-            Prebuild(Works.MotorPool);
+            Prebuild(Works.Research);
+            Prebuild(Works.Bunkhouse);
             var company=new System.Collections.Generic.List<Group>();
             var relays=Map.Layout.relays;
             var goals=new[]{ relays[0]+new Vector2(-6,0), relays[Mathf.Min(1,relays.Length-1)]+new Vector2(-6,0),
@@ -4011,10 +4051,10 @@ namespace Siltline
         internal System.Collections.Generic.List<Person> StageWorst(int squads)
         {
             foreach (var f in sides) { f.Supplies+=8000; f.Personnel+=800; }
-            Prebuild(Works.Barracks);
-            Prebuild(Works.MotorPool);
-            Prebuild(Rival,Works.Barracks);
-            Prebuild(Rival,Works.MotorPool);
+            Prebuild(Works.Research);
+            Prebuild(Works.Bunkhouse);
+            Prebuild(Rival,Works.Research);
+            Prebuild(Rival,Works.Bunkhouse);
             int row=Map.Layout.bridges[0];
             foreach (int z in Map.Layout.bridges)
                 if (Mathf.Abs(z-Battlefield.Height/2)<Mathf.Abs(row-Battlefield.Height/2)) row=z;
@@ -4057,7 +4097,7 @@ namespace Siltline
                         new System.Collections.Generic.List<Section>{ crews[i] },false);
                 }
                 var engineers=StageCheck(f.Side,Role.Engineer,home+toward*24);
-                foreach (var type in new[]{ Works.Bunker,Works.Clinic,Works.Watchtower })
+                foreach (var type in new[]{ Works.Bunker,Works.Clinic,Works.Outpost })
                 {
                     var spot=FindSite(f,type,home+toward*40,f.Side>0 ? 0 : 180,6);
                     if (spot.HasValue) Commission(f,type,spot.Value,null,f.Side>0 ? 0 : 180,

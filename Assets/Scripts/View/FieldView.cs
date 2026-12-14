@@ -382,17 +382,16 @@ namespace Siltline
         Transform Model(string name,int side,out Renderer[] parts)
         {
             // Keep the same compound footprint for placement, construction and completed sites.
-            if (name is "Lookout" or "FieldSchool")
+            if (name == "Research")
             {
                 var compound = new GameObject(name).transform;
                 compound.SetParent(root,false);
-                bool school = name=="FieldSchool";
-                var hall = Model(school ? "Bunkhouse" : "Watchtower",side,out _);
+                var hall = Model("Bunkhouse",side,out _);
                 var mast = Model("Relay",side,out _);
                 hall.SetParent(compound,false);
                 mast.SetParent(compound,false);
-                hall.localPosition = Vector3.left * (school ? 3.5f : 3.25f);
-                mast.localPosition = Vector3.right * (school ? 5 : 2);
+                hall.localPosition = Vector3.left * 3.5f;
+                mast.localPosition = Vector3.right * 5;
                 parts=compound.GetComponentsInChildren<Renderer>();
                 return compound;
             }
@@ -986,7 +985,7 @@ namespace Siltline
                 bool up=!pose.Ducked && (pose.Exposed || phase<f.HoldUntil);
                 if (dt>0) f.Rise=Mathf.SmoothDamp(f.Rise,up?1:0,ref f.RiseVelocity,up?.19f:.24f,2.8f,Mathf.Min(dt,.05f));
                 var post=building.Post(pose.Post);
-                // Turn with the lookout, but keep the feet behind the same sill.
+                // Turn with the observer, but keep the feet behind the same sill.
                 var rest=post-building.Facing(pose.Post)*.34f;
                 var side=Vector2.ClampMagnitude(building.Cover(pose.Post)-post,.13f);
                 var desired=rest+side*(1-f.Rise);
@@ -1278,7 +1277,6 @@ namespace Siltline
             Hauler(inbound,camera,phase,dt,fraction);
             Bases(game.Company,companySites);
             Bases(game.Rival,rivalSites);
-            Train();
             while (fences < game.Map.Defences.Count)
             {
                 var line = game.Map.Defences[fences++];
@@ -1422,7 +1420,7 @@ namespace Siltline
             var at=work.Conversion ? Footprint.ToWorld(new Vector2(0,-.72f),house.Doorway,house.Yaw) : work.Start;
             string model=work.Conversion ? work.Plan.Model+"Sign" : work.Plan.Model;
             var body=project.Body=Place(model,at,1,work.Yaw,out var parts);
-            if (model is "Lookout" or "FieldSchool")
+            if (model == "Research")
             {
                 project.Main=kit.Assemble(body.GetChild(0),parts);
                 project.Annex=kit.Assemble(body.GetChild(1),parts);
@@ -2463,8 +2461,6 @@ namespace Siltline
             }
             foreach (var project in construction.Values) project.Clear();
             construction.Clear();
-            foreach (var work in training.Values) work.Clear();
-            training.Clear();
             footing.Dispose();
             foreach (var mesh in lowWalls.Values) Object.Destroy(mesh);
             effects.Dispose();

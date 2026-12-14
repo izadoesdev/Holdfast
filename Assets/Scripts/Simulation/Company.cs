@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Siltline
 {
     public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Hauler, Ambulance, Workshop, AntiArmor, Tank, IFV, AFV, Sniper, Specialist, Mortar, Drone }
-    public enum Works { Trench, ForwardBase, Clinic, Fortify, Barracks, MotorPool, Watchtower, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Lookout, FieldSchool, Outpost }
+    public enum Works { Trench, ForwardBase, Clinic, Fortify, Research, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Outpost }
     public enum Condition { Fit, Injured, Exhausted, Unable, Dead }
     public enum Stance { Stand, Crouch, Prone }
     public enum Duty { Waiting, Moving, SeekingShelter, Resting, Assisting, Working, Returning, Recovering, Carrying, Evacuated, Holding }
@@ -67,8 +67,7 @@ namespace Siltline
 
     // Everything either side can build by hand. Any foot unit can build anything;
     // engineers work fastest, excavators dig trenches and level building sites.
-    // Lines follow a dragged path and are priced per metre. Production buildings
-    // decide where each kind of unit musters and whether it can be recruited.
+    // Lines follow a dragged path. Earthworks take time even when supplies are free.
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public sealed class Blueprint
     {
@@ -91,11 +90,12 @@ namespace Siltline
         // the reach they had before the buildings were made compact.
         public float Yard => Radius/Scale;
         public bool Placeable => Type != Works.Fortify;
+        public bool ProvidesCare => Type is Works.ForwardBase or Works.Clinic or Works.Outpost;
         public bool Adaptable => Type is Works.Clinic or Works.Depot or Works.Relay or Works.Bunkhouse;
         public int ConversionCost => (Cost+1)/2;
         public string Service => Type==Works.Clinic ? "Medbay" : Name;
         internal readonly string ConversionLabel;
-        public bool Garrison => Type == Works.Watchtower || Type == Works.Bunker || Type == Works.MGNest || Type == Works.Outpost;
+        public bool Garrison => Type == Works.Bunker || Type == Works.MGNest || Type == Works.Outpost;
 
         Blueprint(Works type, string name, string model, string description, bool defence,
                   int cost, int staff, float work, float width, float depth, bool line = false, int slots = 0, float scale = 1)
@@ -125,7 +125,7 @@ namespace Siltline
             return 1;
         }
 
-        // Production and service buildings go up only inside a base area;
+        // Research and service buildings go up only inside a base area;
         // forward bases, outposts and field defences wherever our people are.
         public bool NeedsBase => !Line && !Defence && Type != Works.ForwardBase;
 
@@ -143,34 +143,19 @@ namespace Siltline
 
         public bool CanBuild(Role role) => Rate(role) > 0;
 
-        // The building that trains each role. A side's main FOB counts as a forward base.
-        public static Works Trains(Role role) => role switch
-        {
-            Role.Line or Role.Guard or Role.AntiArmor or Role.Mortar => Works.Barracks,
-            Role.Sniper or Role.Drone => Works.Lookout,
-            Role.Specialist => Works.FieldSchool,
-            Role.Warden or Role.Mole or Role.Hauler or Role.Ambulance or Role.Workshop or
-                Role.Tank or Role.IFV or Role.AFV => Works.MotorPool,
-            _ => Works.ForwardBase
-        };
-
         public static readonly Blueprint[] Catalog =
         {
             new Blueprint(Works.Trench, "Trench", "Cut", "A zigzag fighting trench. Excavators dig it fast; anyone can dig by hand.",
-                true, 2, 0, 5, 3.3f, 0, line: true),
+                true, 0, 0, 5, 3.3f, 0, line: true),
             new Blueprint(Works.ForwardBase, "Forward base", "Command",
-                "Musters engineers, scouts and medics. Three more unit slots, its own supply road and better comms.",
+                "Dispatch infantry and vehicles here. Adds three slots, a supply road and better comms.",
                 false, 125, 4, 120, 12, 10, slots: 3, scale: .8f),
             new Blueprint(Works.Clinic, "Clinic", "Clinic", "Treats nearby casualties. Convert a house into a medbay.",
                 false, 65, 2, 72, 9, 7, scale: .78f),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
                 true, Structure.Price, 0, 48, 0, 0),
-            new Blueprint(Works.Barracks, "Barracks", "Barracks", "Trains rifle squads, machine gunners, AT and mortar teams. Adds two slots.",
-                false, 90, 2, 104, 12, 9, slots: 2, scale: .75f),
-            new Blueprint(Works.MotorPool, "Motor pool", "MotorPool", "Builds tanks, IFVs, AFVs, carriers, excavators and support vehicles.",
-                false, 110, 2, 120, 14, 10, slots: 1, scale: .75f),
-            new Blueprint(Works.Watchtower, "Watchtower", "Watchtower", "Four people on top see over hedges and walls.",
-                true, 45, 0, 64, 3, 3, scale: .87f),
+            new Blueprint(Works.Research,"Research lab","Research","Spend research points on units and company skills. Adds two slots.",
+                false,90,2,104,16,7,slots:2,scale:.7f),
             new Blueprint(Works.Bunker, "Bunker", "Bunker", "A roofed, dug-in post for five. Very hard to break.",
                 true, 70, 0, 96, 5, 4, scale: .8f),
             new Blueprint(Works.MGNest, "MG nest", "MGNest", "A sandbagged gun pit for a crew of three.",
@@ -187,11 +172,7 @@ namespace Siltline
                 false,60,1,64,6,5,scale:.7f),
             new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Provides two extra unit slots.",
                 false,70,2,76,9,6,slots:2,scale:.78f),
-            new Blueprint(Works.Lookout,"Lookout","Lookout","Trains sniper pairs and drone teams. Adds one unit slot.",
-                false,105,2,112,10,6,slots:1,scale:.7f),
-            new Blueprint(Works.FieldSchool,"Field school","FieldSchool","Trains specialists for rapid field construction. Adds one unit slot.",
-                false,115,2,124,16,7,slots:1,scale:.7f),
-            new Blueprint(Works.Outpost,"Outpost","Bunker","A supplied post. Right-click it with a unit selected to post gunners, soldiers, runners and observers.",
+            new Blueprint(Works.Outpost,"Outpost","Bunker","Click its label to call infantry from the supply FOB. Right-click to post an existing squad.",
                 true,60,0,90,5,4,scale:.8f),
         };
     }

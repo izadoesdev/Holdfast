@@ -106,7 +106,8 @@ namespace Siltline
 
         public void Fold()
         {
-            Dispatches = ExpandedMap = Keys = false;
+            Dispatches = ExpandedMap = Keys = ResearchOpen = false;
+            Outpost=null;
             SetVerticesDirty();
         }
 

@@ -164,7 +164,7 @@ namespace Siltline
             Clock=Toggle("BattleClock","Elapsed timer","Show time played beside the objective. Timed modes always show their countdown.",false),
 
             StartPaused=Toggle("StartPaused","Start paused","Pause new battles and rematches for planning. Press Space to begin.",false),
-            Rival=new("RivalCommand","Rival commander","Next battle only. Changes command timing and starting excavators, never income or training.",
+            Rival=new("RivalCommand","Rival commander","Next battle only. Changes command timing and starting excavators, never income or dispatch times.",
                 (int)Difficulty.Veteran,new[]{0,1,2},System.Enum.GetNames(typeof(Difficulty))),
             FocusPause=Toggle("FocusPause","Pause on focus loss","Pause when switching away from the game. Resume manually with Space.",false),
             Fast=Numbers("FastFactor","Fast forward","Press period (.) to toggle between 1x and this speed.",4,"x",2,3,4),

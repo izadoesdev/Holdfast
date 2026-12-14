@@ -56,7 +56,6 @@ namespace Siltline.Editor
 
             // The opening builders have no movement orders. Give the desk
             // a responder and observe its acknowledgement through the radio.
-            game.Rival.Sites.Add(new Site { Side=-1,Type=Works.Barracks,Position=home });
             game.Rival.Personnel+=Profile.Roster[(int)Role.Line].Personnel;
             game.Rival.Supplies+=Profile.Roster[(int)Role.Line].Cost;
             string error=game.Deploy(game.Rival,Role.Line,out var team);

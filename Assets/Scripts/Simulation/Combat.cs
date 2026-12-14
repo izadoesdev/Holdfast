@@ -344,7 +344,10 @@ namespace Siltline
                 face=(from-Position).normalized;
         }
 
-        public void Wound(bool severe,int tick=-1)
+        // Keep the cause while a casualty can still recover. Only a final loss
+        // earns points, including a later death while waiting for help.
+        Force attacker;
+        public void Wound(bool severe,int tick=-1,Force source=null)
         {
             if (!Mobile) return;
             if (!Team.Stats.Human)
@@ -355,7 +358,12 @@ namespace Siltline
             }
             ++Injuries;
             if (Injuries<Profile.Durability(Team.Role)) return;
-            if (!Team.Stats.Human) Team.Reserve=0;
+            attacker=source?.Side==-Team.Side && !Team.Isolated && Team.Party<0 ? source : null;
+            if (!Team.Stats.Human)
+            {
+                Team.Reserve=0;
+                attacker?.CreditLoss(Team.Role);
+            }
             SetInjuryCue();
             Health=!Team.Stats.Human ? Condition.Dead : severe || Health==Condition.Injured ? Condition.Unable : Condition.Injured;
             Aid=lastAid=0;
@@ -379,10 +387,10 @@ namespace Siltline
         }
 
         internal void ResolveInjury(Battlefield map,bool severe,float fate,int tick=-1,
-            Vector2 direction=default,bool head=false)
+            Vector2 direction=default,bool head=false,Force source=null)
         {
             if (!Mobile) return;
-            Wound(severe,tick);
+            Wound(severe,tick,source);
             if (!Team.Stats.Human) return;
             if (Injuries>=4 || (severe && fate<.32f) || (Health==Condition.Unable && Injuries>=2 && fate<.18f))
                 Die(map);
@@ -399,6 +407,7 @@ namespace Siltline
             steps.Clear();
             Velocity=Vector2.zero;
             Health=Condition.Dead;
+            attacker?.CreditLoss(Team.Role);
             if (Inside) Eject(map);
             else Abandon();
             Duty=Duty.Recovering;
@@ -705,7 +714,7 @@ namespace Siltline
             int vehicle=heavy ? (p.Team.Side>0 ? p.Team.Id : p.Key) : -1;
             shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,vehicle,sniper));
             if (enemy.Inside) Damage(enemy.Building,tank ? .16f : heavy ? .049f : .0018f,impact.Ground());
-            if (hit) enemy.ResolveInjury(Map,Roll()<(tank ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head);
+            if (hit) enemy.ResolveInjury(Map,Roll()<(tank ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head,Of(p.Team.Side));
             float pressure=tank ? .9f : heavy ? .47f : guard ? .21f : .116f;
             // A tank round bursts: it pins everyone within 7 m and may wound
             // the enemy within 3 m of where it lands, as well as its target.
@@ -725,7 +734,7 @@ namespace Siltline
                 felt|=q==enemy;
                 if (tank && q!=enemy && d<9 && q.Mobile && q.Team.Side!=p.Team.Side && q.Team.Stats.Human &&
                     !Profile.Armored(enemy.Team.Role) && Roll()<.35f*(1-d/9))
-                    q.ResolveInjury(Map,Roll()<.15f,Roll(),Ticks,(q.Aperture-impact.Ground()).normalized,false);
+                    q.ResolveInjury(Map,Roll()<.15f,Roll(),Ticks,(q.Aperture-impact.Ground()).normalized,false,Of(p.Team.Side));
             }
             // A round that cracks past its target still keeps their head down.
             if (!sniper && !felt && !hit) enemy.Suppress(p.Position,pressure*.5f,Ticks);
@@ -801,11 +810,11 @@ namespace Siltline
                 p.Team.Spacing=Mathf.Min(1,p.Team.Spacing+.3f);
                 p.Suppress(at,1.35f*(1-d/64),Ticks);
                 if (d>=4.5f*4.5f) continue;
-                if (Profile.Armored(p.Team.Role)) { p.Wound(false,Ticks); continue; }
+                if (Profile.Armored(p.Team.Role)) { p.Wound(false,Ticks,Of(round.Side)); continue; }
                 float chance=d<4 ? .96f : .68f;
                 if (p.Sheltered || p.Inside) chance*=.32f;
                 if (p.DiveUntil>Ticks) chance*=.25f;
-                if (Roll()<chance) p.ResolveInjury(Map,d<4 && Roll()<.87f,Roll(),Ticks,p.Position-at);
+                if (Roll()<chance) p.ResolveInjury(Map,d<4 && Roll()<.87f,Roll(),Ticks,p.Position-at,source:Of(round.Side));
             }
         }
     }

@@ -16,14 +16,14 @@ namespace Siltline.Editor
             var kit=new FieldView.ConstructionKit();
             foreach (var plan in Blueprint.Catalog)
             {
-                // The compounds use the tower, bunkhouse and relay below.
-                if (!plan.Placeable || plan.Line || plan.Type is Works.FieldSchool or Works.Lookout or Works.Outpost) continue;
+                // Research uses the two models tested in Compound.
+                if (!plan.Placeable || plan.Line || plan.Type is Works.Research or Works.Outpost) continue;
                 Model(kit,plan.Model);
                 if (plan.Adaptable) Model(kit,plan.Model+"Sign");
             }
             Compound(kit);
             Repair(kit);
-            Require(!FieldView.ShowWork(new Assignment { Type=Works.Barracks, Side=-1 }),"opposing plan drawn");
+            Require(!FieldView.ShowWork(new Assignment { Type=Works.Research, Side=-1 }),"opposing plan drawn");
             Require(!FieldView.ShowWork(new Assignment { Type=Works.Trench }),"duplicate trench");
         }
 
@@ -53,7 +53,7 @@ namespace Siltline.Editor
                     last=count;
                 }
                 Require(changes>=6 && last>0,model+" lacks intermediate courses");
-                if (model=="Barracks")
+                if (model=="Clinic")
                 {
                     var vertices=mesh.vertices;
                     float Top(float progress)
@@ -86,8 +86,9 @@ namespace Siltline.Editor
         // and borrow the same index scratch. Neither may advance its neighbour.
         static void Compound(FieldView.ConstructionKit kit)
         {
-            var root=new GameObject("Lookout").transform;
-            root.localScale=new Vector3(.7f,1,.7f);
+            var plan=Blueprint.Of(Works.Research);
+            var root=new GameObject(plan.Model).transform;
+            root.localScale=new Vector3(plan.Scale,1,plan.Scale);
             Transform Add(string name,float x)
             {
                 var child=Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+name),root,false).transform;
@@ -98,16 +99,16 @@ namespace Siltline.Editor
             FieldView.ConstructionKit.Build a=null,b=null;
             try
             {
-                var tower=Add("Watchtower",-3.25f);
-                var relay=Add("Relay",2);
+                var hall=Add("Bunkhouse",-3.5f);
+                var relay=Add("Relay",5);
                 var parts=root.GetComponentsInChildren<Renderer>();
-                a=kit.Assemble(tower,parts);
+                a=kit.Assemble(hall,parts);
                 b=kit.Assemble(relay,parts);
                 a.Show(.67f);
                 uint count=a.Mesh.GetIndexCount(0);
                 b.Show(.2f);
                 Require(count>0 && a.Mesh.GetIndexCount(0)==count &&
-                    Array.Exists(parts,r=>r.enabled && r.name.EndsWith("_Frame") && r.transform.IsChildOf(tower)) &&
+                    Array.Exists(parts,r=>r.enabled && r.name.EndsWith("_Frame") && r.transform.IsChildOf(hall)) &&
                     Array.Exists(parts,r=>r.enabled && r.name.EndsWith("_Site") && r.transform.IsChildOf(relay)),
                     "compound stages interfere");
             }

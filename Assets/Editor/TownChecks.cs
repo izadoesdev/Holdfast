@@ -168,9 +168,7 @@ namespace Siltline.Editor
         static Skirmish LoneCarrier(Vale vale)
         {
             var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl),17);
-            // Only the player's producer is a fixture. Both sides pay for
-            // their recruits; the rival starts with its usual yard.
-            Require(game.Prebuild(Works.MotorPool)!=null,"player motor pool");
+            // Both sides order their reinforcements through the starting FOB.
             while (game.Ticks<20*90) game.Tick();
             Require(game.Enqueue(Role.IFV)==null,"player IFV purchase");
             var flag=game.Towns[4];

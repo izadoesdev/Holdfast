@@ -484,7 +484,7 @@ namespace Siltline
                 if (!p.Team.Stats.Human)
                 {
                     bool armored=Profile.Armored(p.Team.Role);
-                    if (d<(armored ? 2.5f : 8) && Roll()<(armored ? .18f : .7f)*(1-d/(armored ? 2.5f : 8))) p.Wound(false,Ticks);
+                    if (d<(armored ? 2.5f : 8) && Roll()<(armored ? .18f : .7f)*(1-d/(armored ? 2.5f : 8))) p.Wound(false,Ticks,Of(round.Side));
                     continue;
                 }
                 float exposure;
@@ -496,7 +496,7 @@ namespace Siltline
                 if (exposure<=0 || (!p.Inside && !Map.ClearView(at,.6f,p.Position,.8f))) continue;
                 float hit=1-Mathf.Exp(-exposure*81/(d*d));
                 if (Roll()<hit)
-                    p.ResolveInjury(Map,Roll()<(d<6 ? .6f : .25f),Roll(),Ticks,(p.Position-at).normalized,false);
+                    p.ResolveInjury(Map,Roll()<(d<6 ? .6f : .25f),Roll(),Ticks,(p.Position-at).normalized,false,Of(round.Side));
             }
         }
     }

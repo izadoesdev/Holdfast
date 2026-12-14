@@ -119,7 +119,7 @@ namespace Siltline
     // One side's stock, buildings and works: the company's and the resident
     // force's are kept apart and neither reads the other's. Sites[0] is the main
     // FOB; it stays open throughout Town Control.
-    public sealed class Force
+    public sealed partial class Force
     {
         public readonly int Side;
         public readonly Vector2 Yard;
@@ -179,7 +179,7 @@ namespace Siltline
             }
         }
 
-        // The finished building that trains a role, nearest the active base.
+        // Nearest held service of this type to the active base.
         public Site Producer(Works type)
         {
             Site best = null;
@@ -190,32 +190,28 @@ namespace Siltline
             return best;
         }
 
-        // Explicit muster orders pick the FOB. Specialist buildings share
-        // work: choose the shortest backlog, using distance to break ties.
-        internal Site ProductionSite(Works type,out int depth)
+        internal bool SelectBase(int id)
         {
-            var depot=Depot;
-            Site best=null;
-            int soonest=int.MaxValue;
-            depth=0;
-            foreach (var site in Sites)
-            {
-                if (site.Type!=type || site.Lost || (type==Siltline.Works.ForwardBase && site!=depot)) continue;
-                int time=0,n=0;
-                foreach (var item in Queue)
-                {
-                    if (item.Source!=site) continue;
-                    ++n;
-                    time+=item.Left==0?100000:item.Left;
-                }
-                if (n>=Production.QueueLimit) time=int.MaxValue;
-                if (best!=null && (time>soonest || (time==soonest &&
-                    (site.Position-depot.Position).sqrMagnitude>=(best.Position-depot.Position).sqrMagnitude))) continue;
-                best=site;
-                soonest=time;
-                depth=n;
-            }
-            return best;
+            if (id<0 || id>=Sites.Count || Sites[id].Type!=Siltline.Works.ForwardBase || Sites[id].Lost) return false;
+            DeploymentBase=id;
+            HasRally=false;
+            return true;
+        }
+
+        internal int QueueDepth(Site source)
+        {
+            int depth=0;
+            foreach (var item in Queue) if (item.Source==source) ++depth;
+            return depth;
+        }
+
+        // Only new requests follow the current selection. A convoy always
+        // belongs to the main yard and an outpost calls its own supply FOB.
+        internal Site ProductionSite(out int depth,bool fleet=false,Site post=null)
+        {
+            var source=fleet ? Sites[0] : post==null ? Depot : post.Parent;
+            depth=QueueDepth(source);
+            return source?.Lost==false ? source : null;
         }
     }
 
@@ -265,9 +261,7 @@ namespace Siltline
 
         public void SetBase(int id)
         {
-            if (id<0 || id>=Sites.Count || Sites[id].Type!=Works.ForwardBase || Sites[id].Lost) return;
-            Company.DeploymentBase=id;
-            ClearRally();
+            if (!Company.SelectBase(id)) return;
             Headquarters.LogAt(Ticks,"New units muster at "+DepotName);
         }
 
@@ -307,17 +301,11 @@ namespace Siltline
         }
 
         public Site Producer(Works type) => Company.Producer(type);
-        public Vector2 MusterPoint(Role role) => MusterPoint(Company,role);
-        public string MusterName(Role role) => MusterName(Company,role);
-
-        static Site MusterSite(Force f,Role role) => f.ProductionSite(Blueprint.Trains(role),out _) ?? f.Depot;
-        static Vector2 MusterPoint(Force f,Role role) => MusterSite(f,role).Position;
-        static string MusterName(Force f,Role role) => MusterSite(f,role).Name;
 
         internal bool FindBay(Force f,Role role,out Vector2 at)
         {
             var profile=Profile.Roster[(int)role];
-            var origin=MusterPoint(f,role);
+            var origin=f.Depot.Position;
             float radius=profile.Members>=6 ? 4.3f : profile.Travel==Travel.Wheel ? 3.6f : 2.54f;
             for (int i=0;i<220;i++)
             {
@@ -341,19 +329,12 @@ namespace Siltline
 
         // Open ground for a building near a point, the way a player would pick it:
         // the nearest spot, facing the given yaw, where it fits and nothing is planned.
-        internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10,bool requireApron=false)
+        internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10)
         {
             float edge = Blueprint.Of(type).Radius+1;
-            // Automatic builders should leave a usable front. Manual placement
-            // stays unrestricted; a blocked order waits for clearance as usual.
-            Role? role=type switch
-            {
-                Works.MotorPool => Role.Hauler, Works.Barracks => Role.Line,
-                Works.FieldSchool => Role.Specialist, Works.Lookout => Role.Sniper,
-                Works.ForwardBase => Role.Engineer, _ => null
-            };
-            var probe=role.HasValue ? new Production { Role=role.Value, Source=new Site { Type=type,Yaw=yaw } } : null;
-            var truck=new Production { Role=Role.Hauler };
+            // Automatic siting leaves a usable vehicle exit at a new FOB.
+            var probe=type==Works.ForwardBase ?
+                new Production { Role=Role.Hauler, Source=new Site { Type=type, Yaw=yaw, Side=f.Side } } : null;
             for (int i = 0; i < 700; ++i)
             {
                 float angle = i*2.39996f, reach = from+i*.2f;
@@ -364,20 +345,6 @@ namespace Siltline
                 // Automatic siting favors open plots. A player's explicit plan
                 // can instead ask the crew to clear a wooded footprint.
                 if (Placement(f,type,p,yaw,clearGrowth:false)!=null) continue;
-                // A later building must not close the exit that made an
-                // earlier motor pool usable. Protect its actual swept lane,
-                // including the departure point where the vehicle parks.
-                bool obstructs=false;
-                foreach (var site in f.Sites)
-                {
-                    if (site.Lost || site.Type!=Works.MotorPool) continue;
-                    truck.Source=site;
-                    var start=truck.Start(0);
-                    if (!TryExit(f,truck,out var lane)) lane=truck.Front*10;
-                    if (Battlefield.DistanceToLine(p,start,start+lane)<Blueprint.Of(type).Radius+3.2f)
-                    { obstructs=true; break; }
-                }
-                if (obstructs) continue;
                 if (probe!=null)
                 {
                     // Don't push a crew onto the exit when the building
@@ -393,11 +360,7 @@ namespace Siltline
                     }
                     if (obstructs) continue;
                     probe.Source.Position=p;
-                    // Only prebuilt yards need three parking lanes. During
-                    // play return the first usable site without scanning the
-                    // entire district for a preferred orientation.
-                    if (!TryExit(f,probe,out _,requireApron?0:-1)) continue;
-                    if (requireApron && (!TryExit(f,probe,out _,5) || !TryExit(f,probe,out _,6))) continue;
+                    if (!TryExit(f,probe,out _)) continue;
                 }
                 return p;
             }
@@ -411,18 +374,7 @@ namespace Siltline
         internal Site Prebuild(Force f,Works type)
         {
             float yaw = f.Side > 0 ? 0 : 180;
-            Vector2? spot=null;
-            if (type==Works.MotorPool)
-            {
-                // A prebuilt yard has no player-specified orientation. Face
-                // it into clear ground before settling for a single lane.
-                for (int turn=0;turn<4 && !spot.HasValue;turn++)
-                {
-                    spot=FindSite(f,type,f.Yard,yaw,16,requireApron:true);
-                    if (!spot.HasValue) yaw=(yaw+90)%360;
-                }
-            }
-            spot??=FindSite(f,type,f.Yard,yaw,16);
+            var spot=FindSite(f,type,f.Yard,yaw,16);
             if (!spot.HasValue) return null;
             var job=new Assignment { Type = type, Side = f.Side, Start = spot.Value, End = spot.Value, Yaw = yaw };
             Map.ClearGrowth(job,Ticks);
@@ -431,7 +383,7 @@ namespace Siltline
         }
 
         // A finished job changes the ground for everyone: footprints block,
-        // defences stand, and production buildings open new kinds of recruits.
+        // defences stand, and held services join the supply network.
         internal void Complete(Assignment w)
         {
             var plan = w.Plan;
@@ -444,7 +396,7 @@ namespace Siltline
             }
             if (plan.Garrison)
             {
-                Map.BlockRect(w.Start,w.Yaw,plan.Width-.5f,plan.Depth-.5f,w.Type == Works.Watchtower ? 7 : 1.3f);
+                Map.BlockRect(w.Start,w.Yaw,plan.Width-.5f,plan.Depth-.5f,1.3f);
                 var held=new Structure(Map.Structures.Count,plan.Model,plan.Name+" "+Grid(w.Start),
                     w.Start,w.Yaw,plan.Radius,Map.Routes,w.Side > 0 ? Map.Yard : Map.Opposite) { BuiltBy=f.Side };
                 Map.Structures.Add(held);
@@ -600,7 +552,15 @@ namespace Siltline
                     if (site.Capture < 1) continue;
                     site.Capture = 1;
                     site.Lost = true;
-                    if (site.Type==Works.ForwardBase) Desk(-f.Side).BaseReport(f.Sites.IndexOf(site),site.Position,false,Ticks);
+                    if (site.Type==Works.ForwardBase)
+                    {
+                        int id=f.Sites.IndexOf(site);
+                        if (f.DeploymentBase==id) f.SelectBase(f.Sites.IndexOf(f.Depot));
+                        Desk(-f.Side).BaseReport(id,site.Position,false,Ticks);
+                    }
+                    // Settle reservations before a last-FOB loss can end the match.
+                    for (int i=f.Queue.Count-1;i>=0;--i)
+                        if (f.Queue[i].Source==site || f.Queue[i].Outpost==site) Refund(f,i);
                     Desk(f.Side).LogAt(Ticks,site.Name+" lost",true);
                     Desk(-f.Side).LogAt(Ticks,site.Name+" taken",true);
                 }

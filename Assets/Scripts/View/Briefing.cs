@@ -422,15 +422,15 @@ namespace Siltline
                 "An FOB falls when enemies stand in it for 20 s with nobody defending.",x+305,y+158,17,quiet,max:550);
             Text(Game.Rules.Towns?$"+1/s until challenged. Empty flags lapse after {Town.Grace}s. Main FOBs stay open.":
                 "Trucks start at 45s intervals. Add convoy trucks to reach 28s.",x+305,y+181,17,quiet,max:550);
-            Text("Buildings train in parallel. Click X or a waiting icon for a refund.",x+305,y+204,17,quiet);
+            Text("Click an FOB for reinforcements or an outpost to request its crew.",x+305,y+204,17,quiet);
             Text("Build: hold Q/E, R 90° or drag to face. Hold V for free placement.",x+305,y+227,17,ice,max:550);
             Text("Right-click to move. Right-drag to face. Click a house for orders.",x+305,y+249,17,quiet,max:550);
             Text(engineerHelp,x+305,y+271,17,ice,max:550);
             Text("Right-click a site to help. Shift-right-click queues help, even on houses.",x+305,y+293,17,quiet,max:550);
             Text("Choose a stance on the unit card. Auto restores individual decisions.",x+305,y+315,17,ice,max:550);
-            Text("GROUND: the motor pool builds heavy tanks, IFVs and AFVs. Park IFVs to restock infantry. AFVs relay messages on the move.",x,y+331,13,ice,max:r.width-58);
+            Text("Build a research lab and press U. Enemy losses earn points for snipers, drone teams, specialists and company skills.",x,y+331,13,ice,max:r.width-58);
             Block(x,y+340,r.width-58,1,steel);
-            GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + two clicks","Link or drag a trench");
+            GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + two clicks","Link or drag a free trench");
             GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Unit / all available","Delete","Cancel planned work");
             GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Inf / ground / support");
             GuideRow(x,y+454,"Space / X","Pause / hold","1-9","Pick a raised card","F1 / F2","Guide / toggle HUD");

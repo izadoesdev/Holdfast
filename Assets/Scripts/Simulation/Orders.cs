@@ -66,9 +66,24 @@ namespace Siltline
 
         public static string RadioName(int tier) => tier == 0 ? "Voice" : tier == 1 ? "Buffered" : "Data link";
 
+        void HoldPosition(Section s,Structure building,string reason=null)
+        {
+            s.Standby=false;
+            s.Queue.Clear();
+            var site=building.Service;
+            bool post=site is { Type: Works.Outpost, Lost: false } && site.Side==s.Side;
+            reason??=post ? "Post at "+site.Name : "Hold "+building.Name;
+            Transmit(s,Intent.Garrison,building.Door,reason,building:building);
+            if (post) Post(s,building,Desk(s.Side).Units[s.Id].Issued);
+        }
+
         void Transmit(Section s, Intent intent, Vector2 at, string text, Assignment job = null, Structure building = null,
             bool run=false, Vector2 arrival=default)
         {
+            // A direct order releases any standing destination immediately,
+            // including the seat reserved by a reinforcement on the way in.
+            s.ExitPost=null;
+            s.ExitRally=null;
             bool friendly = s.Side > 0;
             var network = friendly ? outbound : inland;
             var post = friendly ? Headquarters : ResidentDesk;
@@ -94,6 +109,7 @@ namespace Siltline
                     if (serial > s.LastOrder)
                     {
                         s.LastOrder = serial;
+                        if (intent==Intent.Garrison && serial==record.Issued) record.Target=-1;
                         s.Response = "Unable to proceed";
                         network.Report(s,Supported(s));
                     }
@@ -122,6 +138,7 @@ namespace Siltline
                         {
                             s.Response = building.Collapsed ? building.Name+" collapsed" : "Cannot reach "+building.Name;
                             s.Garrison = null;
+                            if (serial==record.Issued) record.Target=-1;
                             break;
                         }
                     }
@@ -328,13 +345,14 @@ namespace Siltline
         internal string Deploy(Force f, Role role, out Section s)
         {
             s = null;
-            string error = RecruitError(f,role);
+            if (Winner!=0) return "Battle over";
+            string error = ReservationError(f,role,false,null,out _);
             if (error != null) return error;
             var unit = Profile.Roster[(int)role];
             if (!FindBay(f,role,out Vector2 entry)) return "No open muster space. Select another base.";
             f.Supplies -= unit.Cost;
             f.Personnel -= unit.Personnel;
-            s = Muster(f,role,entry,MusterName(f,role));
+            s = Muster(f,role,entry,f.Depot.Name);
             return null;
         }
 
@@ -370,7 +388,7 @@ namespace Siltline
             {
                 if (!CanOrder(g) || g.Busy || g.Pending) continue;
                 var s=blue[g.Id];
-                if (s.Queue.Count>0 || !s.Standby && (g.Garrison>=0 || g.ActiveOrder || Ticks-g.OrderedAt<=900)) continue;
+                if (s.InboundOrder || s.Queue.Count>0 || !s.Standby && (g.Garrison>=0 || g.ActiveOrder || Ticks-g.OrderedAt<=900)) continue;
                 float score=WorkerScore(g.Role,type,DistanceSquared(g.Position,at));
                 if (score<best) { best=score; nearest=g; }
             }
@@ -378,12 +396,12 @@ namespace Siltline
         }
 
         // Roughly how long a crew takes to walk over and build it, for the preview.
-        public static int BuildSeconds(Works type, float length, Group crew, Vector2 at)
+        public int BuildSeconds(Works type, float length, Group crew, Vector2 at)
         {
             var plan = Blueprint.Of(type);
             int hands = 0;
             foreach (var p in crew.People) if (p.Condition != Condition.Dead && p.Duty != Duty.Evacuated) ++hands;
-            float rate = plan.Rate(crew.Role)*(crew.Role == Role.Mole ? 1 : Mathf.Max(1,hands));
+            float rate = Company.WorkRate*plan.Rate(crew.Role)*(crew.Role == Role.Mole ? 1 : Mathf.Max(1,hands));
             if (rate <= 0) return -1;
             float total = plan.Line ? plan.Work*Mathf.Max(1,length) : plan.Work;
             // An excavator only levels the first part of a building's ground.
@@ -437,7 +455,7 @@ namespace Siltline
             return Mathf.Abs(local.x) <= width*.5f+gap && Mathf.Abs(local.y) <= depth*.5f+gap;
         }
 
-        // Base areas: production and service buildings go up near a forward base
+        // Base areas: research and service buildings go up near a forward base
         // or the HQ, or close to an outpost or depot that keeps them supplied.
         public static float BaseReach(Site site) => site.Type switch
         {
@@ -952,7 +970,8 @@ namespace Siltline
             if (!now && roster == teams.Count && Ticks%20 != 7) return;
             roster = teams.Count;
             var desk = Desk(f.Side);
-            bool Available(Section s) => s.Work == null && !s.Safe && !s.Isolated && s.Leader.Mobile && !desk.Units[s.Id].Pending;
+            bool Available(Section s) => s.Work == null && !s.Safe && !s.Isolated && s.Leader.Mobile &&
+                !s.InboundOrder && !desk.Units[s.Id].Pending;
             foreach (var s in teams)
             {
                 if (!Available(s)) continue;
@@ -1103,7 +1122,7 @@ namespace Siltline
                 // The excavator works its way along the zigzag from beside it.
                 if (w.Away(leader.Position) > 7.5f && w.Done <= 0) return;
                 leader.Duty = Duty.Working;
-                w.Done += w.Plan.Rate(Role.Mole)*Step;
+                w.Done += w.Plan.Rate(Role.Mole)*Step*f.WorkRate;
                 var p = w.Along(w.Metres);
                 var ahead = w.Along(w.Metres+.6f)-p;
                 if (ahead.sqrMagnitude > .0001f) leader.Facing = ahead.normalized;
@@ -1114,7 +1133,7 @@ namespace Siltline
             }
             else
             {
-                float rate = w.Plan.Rate(s.Role,w.Progress);
+                float rate = w.Plan.Rate(s.Role,w.Progress)*f.WorkRate;
                 if (Parked(s.Side,Role.Workshop,w.Start)) rate*=1.35f;
                 foreach (var p in s.People)
                 {

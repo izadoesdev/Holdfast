@@ -194,22 +194,25 @@ namespace Siltline
             return result;
         }
 
-        // One placement can include one local spur. Prefer the nearest cut or
-        // base, try the other if blocked, and never make a standalone site wait
-        // for more stock. A landing already sitting on a cut needs no new job.
+        // Prefer the nearest cut or base. Access still takes a crew and time.
         const int AccessLimit=24;
         readonly List<Vector2> accessEnds=new(2);
+        readonly List<Vector2> staffAccess=new(12);
         internal int PreviewAccess(Works type,Vector2 at,float yaw,List<Vector2> route,
+            out TrenchEnd from,out TrenchEnd to) =>
+            PreviewAccess(Company,type,at,yaw,route,out from,out to);
+
+        int PreviewAccess(Force owner,Works type,Vector2 at,float yaw,List<Vector2> route,
             out TrenchEnd from,out TrenchEnd to)
         {
             from=to=default;
             route.Clear();
             var plan=Blueprint.Of(type);
             if (type is not (Works.Outpost or Works.ForwardBase) ||
-                Company.Supplies<plan.Cost+Price(Works.Trench,1)) return 0;
-            var draft=new TrenchHub(plan,at,yaw,Company.Side);
+                owner.Supplies<plan.Cost) return 0;
+            var draft=new TrenchHub(plan,at,yaw,owner.Side);
             float reach=AccessLimit+plan.Radius+TrenchHub.Apron;
-            var cut=NearestTrench(Company,at,reach,out _);
+            var cut=NearestTrench(owner,at,reach,out _);
             Vector2? site=null;
             float best=reach+8;
             void Consider(Works kind,Vector2 point,float radius)
@@ -221,8 +224,8 @@ namespace Siltline
                 site=point;
             }
             foreach (var hub in Map.TrenchHubs)
-                if (hub.Side==Company.Side && hub.Active) Consider(hub.Plan.Type,hub.Center,hub.Plan.Radius);
-            foreach (var w in Company.Works)
+                if (hub.Side==owner.Side && hub.Active) Consider(hub.Plan.Type,hub.Center,hub.Plan.Radius);
+            foreach (var w in owner.Works)
                 if (!w.Line) Consider(w.Type,w.Start,w.Plan.Radius);
 
             bool cutFirst=cut.Attached && (!site.HasValue || (cut.Point-at).magnitude<=best);
@@ -233,10 +236,10 @@ namespace Siltline
                 accessEnds.Clear();
                 accessEnds.Add(at);
                 accessEnds.Add(trench ? cut.Point : site.Value);
-                if (PlanLine(Company,Works.Trench,accessEnds,out _,out var a,out var b,route,draft)!=null ||
+                if (PlanLine(owner,Works.Trench,accessEnds,out _,out var a,out var b,route,draft)!=null ||
                     !a.Planned || a.Sill==a.Point || !b.Attached) continue;
                 int metres=Mathf.CeilToInt(Assignment.PathLength(route));
-                if (metres>AccessLimit || plan.Cost+Price(Works.Trench,metres)>Company.Supplies) continue;
+                if (metres>AccessLimit) continue;
                 from=a;
                 to=b;
                 return metres;
@@ -245,39 +248,51 @@ namespace Siltline
             return 0;
         }
 
-        // The site is the player's order. The idle dispatcher can take the
-        // trench in parallel without replacing the selected builder's queue.
-        // Recheck the displayed path against the now real foundation: if the
-        // world changed under the pointer, never silently buy a different link.
+        internal string BuildLinked(Force owner,Works type,Vector2 at,float yaw)
+        {
+            int length=PreviewAccess(owner,type,at,yaw,staffAccess,out _,out _);
+            string error=Commission(owner,type,at,null,yaw,nobody,false);
+            if (error==null && length>0) AddAccess(owner,staffAccess);
+            return error;
+        }
+
         internal string PlaceConnected(Works type,Vector2 at,float yaw,IList<Group> builders,bool queue,
             List<Vector2> preview,out bool linked)
         {
-            linked=false;
             string error=Commission(type,at,null,yaw,builders,queue);
-            if (error!=null || preview.Count<2 || type is not (Works.Outpost or Works.ForwardBase)) return error;
-            var site=Company.Works[Company.Works.Count-1];
+            linked=error==null && preview.Count>=2 && type is (Works.Outpost or Works.ForwardBase) &&
+                AddAccess(Company,preview);
+            return error;
+        }
+
+        // The idle dispatcher can take the spur in parallel. Recheck its
+        // previewed route against the new foundation before committing it.
+        bool AddAccess(Force owner,List<Vector2> preview)
+        {
+            var site=owner.Works[owner.Works.Count-1];
+            var at=site.Start;
+            var yaw=site.Yaw;
             // Reuse the previewed landing, not the roof centre. Turning a
             // diagonal centre-to-centre line into a centre-to-port line can
             // otherwise select the adjacent face on release.
-            var hub=new TrenchHub(site.Plan,at,yaw,Company.Side);
+            var hub=new TrenchHub(site.Plan,at,yaw,owner.Side);
             bool matches=false;
             for (int face=0;face<4;face++) matches|=hub.Port(face)==preview[0];
-            if (!matches) return null;
+            if (!matches) return false;
             accessEnds.Clear();
             accessEnds.Add(preview[0]);
             accessEnds.Add(preview[preview.Count-1]);
-            var job=new Assignment { Type=Works.Trench, Side=Company.Side };
-            if (PlanLine(Company,Works.Trench,accessEnds,out _,out var from,out var to,job.Path)!=null ||
-                !from.Planned || !to.Attached || job.Path.Count!=preview.Count) return null;
-            for (int i=0;i<preview.Count;i++) if (job.Path[i]!=preview[i]) return null;
+            var job=new Assignment { Type=Works.Trench, Side=owner.Side };
+            if (PlanLine(owner,Works.Trench,accessEnds,out _,out var from,out var to,job.Path)!=null ||
+                !from.Planned || !to.Attached || job.Path.Count!=preview.Count) return false;
+            for (int i=0;i<preview.Count;i++) if (job.Path[i]!=preview[i]) return false;
             job.Measure();
-            if (job.Length>AccessLimit) return null;
+            if (job.Length>AccessLimit) return false;
             site.Access=job;
             job.AccessFor=site;
-            Book(Company,job);
-            Dispatch(Company,true);
-            linked=true;
-            return null;
+            Book(owner,job);
+            Dispatch(owner,true);
+            return true;
         }
 
         // Remove the cursor samples between a roof and its landing. Preserve

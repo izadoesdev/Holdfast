@@ -116,6 +116,10 @@ namespace Siltline
                     bool hot=Hitbox(badge,Action.Base,null,i);
                     if (hot) hint=Join(site.Name,"  /  ",StockReport(site),"  /  Click to muster here");
                 }
+                else if (!site.Lost && site.Type==Works.Outpost)
+                    Hitbox(badge,Action.Outpost,"Call infantry to this outpost",i);
+                else if (!site.Lost && site.Type==Works.Research)
+                    Hitbox(badge,Action.Research,"Open research tree   U");
                 else if (Hitbox(badge,Action.LocateBase,null,i))
                     hint=site.Lost ? Join(site.Name," (lost)") : site.Node ? Join(site.Name,"  /  ",StockReport(site)) : site.Name;
                 var run=site.Run;
@@ -583,6 +587,9 @@ namespace Siltline
             opacity=alpha;
             bool over=action!=Action.Block && alpha>=.5f && Hitbox(r,action,null,id);
             if (over && action==Action.Base) hint=Join(StockReport(Game.Sites[id]),"  /  Muster at ",title," and clear the rally point");
+            else if (over && action==Action.Outpost)
+                hint=Join(title,"  /  Call infantry from ",Game.Sites[id].Parent?.Name ?? "supply FOB","  /  Manage deliveries");
+            else if (over && action==Action.Research) hint="Open research tree   U";
             else if (over && action==Action.Route)
             {
                 var site=Game.Sites[id];
@@ -707,7 +714,7 @@ namespace Siltline
                 opacity=wide;
                 foreach (var b in Buildings)
                 {
-                    if (b.Collapsed) continue;
+                    if (b.Collapsed || b.Service is { Type: Works.Outpost, Side: 1 }) continue;
                     bool focus=play.HoveredStructure==b || play.OpenRoofs.Contains(b.Id);
                     if (!focus && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
                     if (!Roof(b,out var top)) continue;
@@ -754,7 +761,7 @@ namespace Siltline
                 var site=Game.Sites[i];
                 if (site.Host?.Collapsed==true) continue;
                 var type=site.Type;
-                float alpha=type==Works.ForwardBase || site.Host!=null?1:district;
+                float alpha=type is Works.ForwardBase or Works.Research || site.Host!=null?1:district;
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+(site.Host?.Height??4.23f)),out var p))
                 {
                     string status=site.Lost ? site.Capture>0 && site.Capture<1 ?
@@ -768,8 +775,14 @@ namespace Siltline
                             Game.RadioCut(site)?" / radio cut":null);
                     var tint=site.Lost||site.Capture>0?accent:type==Works.Clinic?calm:
                         node && (site.Priority==Urgency.Paused || site.Reported<0)?quiet:node && site.Reported*4<site.Goal?amber:ice;
-                    Marker(p,site.Name,status,Glyph(type),tint,
-                        type==Works.ForwardBase&&!site.Lost?Action.Base:node&&!site.Lost?Action.Route:Action.Block,i,bounds,SiteKey|i,alpha:alpha);
+                    var action=site.Lost ? Action.Block : type switch
+                    {
+                        Works.ForwardBase=>Action.Base, Works.Outpost=>Action.Outpost,
+                        Works.Research=>Action.Research, Works.Depot=>Action.Route, _=>Action.Block
+                    };
+                    if (action==Action.Outpost && site.Capture<=0 && Game.CrewStatus(site.Host) is string crew)
+                        status=Join(crew," / ",status);
+                    Marker(p,site.Name,status,Glyph(type),tint,action,i,bounds,SiteKey|i,alpha:alpha);
                 }
                 if (site.Run==null || site.Lost || !Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car)) continue;
                 if (near>.01f)
@@ -799,7 +812,7 @@ namespace Siltline
             if (near>.01f)
                 foreach(var b in Buildings)
                 {
-                    if (b.Collapsed) continue;
+                    if (b.Collapsed || b.Service is { Type: Works.Outpost, Side: 1 }) continue;
                     bool focus=play.OpenRoofs.Contains(b.Id) || play.HoveredStructure==b;
                     // A work of ours that isn't working says why on its label.
                     var crew=b.BuiltBy>0 ? Game.CrewStatus(b) : null;
@@ -1065,7 +1078,7 @@ namespace Siltline
         {
             var plan=play.Plan;
             var crew=play.Conversion==null ? play.Builder : null;
-            int eta=crew!=null ? Skirmish.BuildSeconds(play.Construction,length,crew,play.PreviewRoute?[0] ?? play.BuildPoint) : -1;
+            int eta=crew!=null ? Game.BuildSeconds(play.Construction,length,crew,play.PreviewRoute?[0] ?? play.BuildPoint) : -1;
             // Coarse steps, so the label doesn't flicker as the crew walks.
             eta=eta<0 ? -1 : eta<60 ? (eta+4)/5*5 : (eta+29)/30*30;
             var key=(play.Mode,play.Construction,play.OverHud,play.Dragging || play.DiggingIn,length,play.Invalid,play.Conversion?.Name,crew?.Id ?? -1,eta);
@@ -1079,7 +1092,7 @@ namespace Siltline
                 play.DiggingIn?"Click to dig in or drag a trench":trench?"Click two points or drag   /   Join a trench, outpost or FOB":
                 plan.Line?"Drag to lay "+plan.Name.ToLowerInvariant():"Place "+plan.Name.ToLowerInvariant();
             if (play.OverHud && play.Mode==Tool.Build)
-                text+=plan.Line ? $"   /   {Skirmish.Price(play.Construction,1)} supplies/m" :
+                text+=trench ? "   /   No supplies needed" : plan.Line ? $"   /   {Skirmish.Price(play.Construction,1)} supplies/m" :
                     $"   /   {plan.Cost} supplies"+(plan.Staff>0?$"   {plan.Staff} people":"");
             else if (!play.OverHud && (play.Mode!=Tool.Build || !plan.Line || play.PreviewRoute!=null))
             {
@@ -1088,7 +1101,8 @@ namespace Siltline
                 else if(play.Mode==Tool.Build && plan.Line)
                 {
                     string ends=trench && (play.From.Attached || play.To.Attached) ? $"{Label(play.From)}  →  {Label(play.To)}   /   " : "";
-                    text=(play.DiggingIn?"Click or drag   /   ":"")+ends+$"{length} m   /   {Skirmish.Price(play.Construction,length)} supplies";
+                    text=(play.DiggingIn?"Click or drag   /   ":"")+ends+$"{length} m"+
+                        (trench ? "   /   Free" : $"   /   {Skirmish.Price(play.Construction,length)} supplies");
                     if (play.Linking) text+="   /   Shift chains";
                 }
                 else if (play.AccessLength>0)

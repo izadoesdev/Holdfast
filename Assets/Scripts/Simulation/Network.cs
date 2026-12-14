@@ -301,6 +301,33 @@ namespace Siltline
         internal void Jam(Site post,int seconds) => post.JamUntil=Mathf.Max(post.JamUntil,Ticks+seconds*20);
         public bool RadioCut(Site post) => post.Type==Works.Outpost && !RadioUp(Of(post.Side),post);
 
+        // A request reserves seats as well as a unit slot. Keep the reservation
+        // through the walk from the edge, then let the garrison order own it.
+        internal int PostVacancies(Force f,Site post)
+        {
+            int places=post.Host.Capacity;
+            foreach (var item in f.Queue)
+                if (item.Outpost==post) places-=Profile.Roster[(int)item.Role].Members;
+            var reports=Desk(f.Side).Units;
+            foreach (var team in Teams(f.Side))
+            {
+                var report=reports[team.Id];
+                if (team.ExitPost==post || report.Target==post.Host.Id || report.Garrison==post.Host.Id)
+                    places-=report.Present;
+            }
+            return Mathf.Max(0,places);
+        }
+
+        internal string PostError(Force f,Role role,Site post)
+        {
+            if (post.Type!=Works.Outpost || post.Side!=f.Side || !f.Sites.Contains(post) ||
+                post.Lost || post.Host==null || post.Host.Collapsed) return "Outpost unavailable";
+            if (post.Parent==null || post.Parent.Lost) return "No supply FOB";
+            var profile=Profile.Roster[(int)role];
+            if (!profile.Human) return "Only infantry can hold an outpost";
+            return profile.Members>PostVacancies(f,post) ? "Not enough space at the outpost" : null;
+        }
+
         // Posting a unit: a hold order to the outpost; on arrival its people take
         // up duties in turn. Any later order releases them.
         internal void Post(Section team,Structure building,int serial)
@@ -331,7 +358,8 @@ namespace Siltline
                 var posting=postings[k];
                 var team=posting.Team;
                 if (Of(team.Side)!=f) continue;
-                if (team.Wiped || team.LastOrder>posting.Serial || posting.Post.Lost)
+                if (team.Wiped || team.LastOrder>posting.Serial || posting.Post.Lost ||
+                    team.LastOrder==posting.Serial && team.Garrison!=posting.Post.Host)
                 {
                     foreach (var p in team.People) if (p.PostedAt==posting.Post) { p.Posting=PostDuty.None; p.PostedAt=null; p.Errand=0; }
                     postings.RemoveAt(k);
