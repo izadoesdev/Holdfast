@@ -127,6 +127,34 @@ if not Path("no-output").exists():
         (cli.STAGE/"no-output").unlink()
         self.compile("editor", "tools")
 
+    def test_undo_restores_only_verified_outputs_and_keeps_one_previous_edit(self):
+        all_targets = ("player", "editor", "tools")
+        self.compile(*all_targets)
+        self.game.write_text("class B {}")
+        self.compile(*all_targets)
+        self.game.write_text("class A {}")
+        self.compile()
+        self.game.write_text("class B {}")
+        self.compile()
+        archived = cli.LOGS/"compile/player/previous/Assembly-CSharp.dll"
+        archived.write_bytes(b"corrupted")
+        self.game.write_text("class A {}")
+        self.compile("player")
+        self.game.write_text("class C {}")
+        self.compile(*all_targets)
+        self.game.write_text("class B {}")
+        self.compile(*all_targets)
+
+    def test_repeated_failed_edits_keep_last_good_result(self):
+        self.compile("player", "editor", "tools")
+        (cli.STAGE/"fail").touch()
+        self.game.write_text("class B {}")
+        self.compile("player", "editor", fails=True)
+        self.compile("editor", fails=True)
+        (cli.STAGE/"fail").unlink()
+        self.game.write_text("class A {}")
+        self.compile()
+
     def test_unknown_inputs_disable_reuse(self):
         self.graph(2, game="@extra.rsp")
         for _ in range(2):
@@ -216,10 +244,18 @@ class ReferenceAssemblyTests(unittest.TestCase):
             with patch.object(cli, "assembly_sources", return_value=([game], [tools])):
                 self.assertIn("0 reused", cli.compile_scripts(root))
                 initial = reference.read_bytes()
+                assembly = root/"editor"/"Assembly-CSharp.dll"
+                first = assembly.read_bytes()
                 edit(2)
                 self.assertIn("1 reused", cli.compile_scripts(root))
+                second = assembly.read_bytes()
+                self.assertNotEqual(first, second)
                 self.assertEqual(initial, reference.read_bytes())
                 self.assertIn("3 reused", cli.compile_scripts(root))
+                for value, expected in [(1, first), (2, second)]:
+                    edit(value)
+                    self.assertIn("3 reused", cli.compile_scripts(root))
+                    self.assertEqual(expected, assembly.read_bytes())
                 for damage in (lambda: reference.write_bytes(b"damaged"), reference.unlink):
                     damage()
                     self.assertIn("2 reused", cli.compile_scripts(root))
@@ -228,6 +264,10 @@ class ReferenceAssemblyTests(unittest.TestCase):
                 with patch.object(cli, "say") as report, self.assertRaisesRegex(cli.Failure, "editor-tools"):
                     cli.compile_scripts(root)
                 self.assertIn("CS0117", str(report.call_args))
+                edit(2)
+                self.assertIn("3 reused", cli.compile_scripts(root))
+                self.assertEqual(second, assembly.read_bytes())
+                self.assertEqual(initial, reference.read_bytes())
                 edit(4)
                 cli.compile_scripts(root)
                 self.assertIn("3 reused", cli.compile_scripts(root))

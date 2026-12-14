@@ -32,8 +32,10 @@ fails the benchmark.
 * `--edits` adds a temporary internal method and an editor consumer to the
   same project sources. It changes only the return value four times. With
   Unity's Mac reference assemblies each repeat should launch Roslyn twice.
+  The benchmark then alternates undo and redo and requires zero launches.
   Neither source is written to `Assets`.
-* `--loop` runs SpatialAudio, Roster and Infantry three times. It adds Art
+* `--loop` runs SpatialAudio, Roster and Infantry three times. It checks
+  that saved field materials still match the staged copies. It adds Art
   and forces a signed Mono build in the same editor, times player reuse
   with and without checks and verifies the signature. It owns only the
   test bundle under `Builds/QuickChecks` and never opens the game.
@@ -44,6 +46,70 @@ fails the benchmark.
   for `built` or `reused`. Keep the regular releases in their own folders.
 
 ## Local iteration
+
+### Undo, redo and failed edits
+
+Six paired runs compared the compiler in `9936b81` with the updated runner.
+Both used all project scripts, a temporary internal method and an editor
+consumer in isolated output folders. Each fresh Python process switched
+between the same two method bodies. Runs alternated which version went
+first. Measurements include Python startup, using `/usr/bin/time -l`.
+
+| Undo or redo | Before | With one prior result per assembly |
+| --- | ---: | ---: |
+| Median wall time | 1.55 s | 0.06 s |
+| Slowest wall time | 2.15 s | 0.07 s |
+| Median CPU time | 9.34 s | 0.05 s |
+| Median peak resident memory | 495 MiB | 28 MiB |
+| Roslyn launches per edit | 2 | 0 |
+
+The previous DLLs, reference assembly, symbols and compiler settings stay
+under `Logs/siltline/compile`. A third distinct successful result evicts
+the oldest for that target. Every hit still verifies the compiler, options,
+source and dependency hashes, and output DLLs. A broken internal reference
+failed with CS0117 and a deliberate compile error failed with CS1029.
+Restoring the source took 80 ms in each case, previously 3.31 and 2.74 s.
+Both recovery timings are individual samples.
+
+To repeat, run `python3 -B Tools/bench_stage.py --edits`. Under heavier
+load the separate final run took 2.53 s median across four new edits
+and 96.62 ms across six undo and redo repeats (106.77 ms worst).
+The unchanged `--compile` series took 84.06 ms median and 101.10 ms worst
+with no compiler launches in 12 repeats. Restricting each compiler to
+seven cores looked faster in an initial trial, then increased median time
+and memory in six more pairs. The runner leaves the CPU allocation alone.
+
+The local Mono build keeps one verification record for recovery. A real
+build with Art and SpatialAudio took 13.39 s. Adding a temporary `#error`
+to an editor script failed in 3.19 s. After restoring that file, `build`
+verified and reused the same signed executable in 241 ms. The next
+unchanged hit took 76 ms. Smoke, placement, drone and wreck passed on the
+recovered player. Repeating the request with `--check Art,SpatialAudio`
+ran both checks. A changed bundle, bad signature, failed check or failed
+forced rebuild blocked recovery in the regression tests. Platform
+packages still require a completed release build.
+
+### Warm editor checks
+
+Run `/usr/bin/time -l python3 -B Tools/siltline.py check Art,SpatialAudio`
+three times after warming the Mac stage. Compare the `Importing` lines for
+materials in `Logs/siltline/check.log`. The previous runner restaged four
+materials and Unity imported materials 11 times per invocation. Checking
+the effective shader, textures, keywords and values before writing
+eliminated all 11 imports in each of three warm runs.
+
+| Art and SpatialAudio | Before | After |
+| --- | ---: | ---: |
+| Median wall time | 7.09 s | 5.50 s |
+| Slowest wall time | 9.64 s | 7.11 s |
+| Median CPU time | 17.12 s | 14.67 s |
+
+These were consecutive series. Editor startup and exit times varied.
+An extra run repaired deliberately altered settings in the staged
+Company, Meadow and VehicleWorks_Rival materials. After staging again
+all 12 field materials matched their sources. Eleven PNGs from the
+signed player scored at least 0.999964 against the earlier captures
+using FFmpeg's SSIM filter.
 
 ### Script edits
 

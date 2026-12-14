@@ -43,9 +43,7 @@ namespace Siltline.Editor
             var main = SetMaterial("Company", "Models/kit");
             SetMaterial("Opposition", "Rival");
             SetMaterial("Unclaimed", "Neutral");
-            var land = SetMaterial("Meadow", "Ground", "Siltline/Amber ground");
-            land.SetTexture("_Grit", Resources.Load<Texture2D>("Field/Grit"));
-            EditorUtility.SetDirty(land);
+            SetMaterial("Meadow", "Ground", "Siltline/Amber ground");
 
             var motion = JsonUtility.FromJson<Timeline>(
                 AssetDatabase.LoadAssetAtPath<TextAsset>("Assets/Editor/Motions.json").text);
@@ -170,23 +168,13 @@ namespace Siltline.Editor
                     mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name + side };
                     AssetDatabase.CreateAsset(mat, path);
                 }
-                if (name=="Village" || name=="VehicleWorks" || name=="Uniform")
+                string variant = name switch
                 {
-                    mat.shader = Resources.Load<Shader>("Field/Glazing");
-                    mat.EnableKeyword(name=="Village" ? "_VILLAGE" : name=="VehicleWorks" ? "_VEHICLES" : "_UNIFORM");
-                }
-                mat.enableInstancing = true;
-                mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(image));
-                mat.SetFloat("_Smoothness", .2f);
-                mat.SetFloat("_AlphaClip", 1);
-                mat.SetFloat("_Cutoff", .5f);
-                mat.EnableKeyword("_ALPHATEST_ON");
-                mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.AlphaTest;
-                mat.SetOverrideTag("RenderType", "TransparentCutout");
-                var normal = AssetDatabase.LoadAssetAtPath<Texture2D>(normalPath);
-                mat.SetTexture("_BumpMap", normal);
-                if (normal) mat.EnableKeyword("_NORMALMAP"); else mat.DisableKeyword("_NORMALMAP");
-                EditorUtility.SetDirty(mat);
+                    "Village" => "_VILLAGE", "VehicleWorks" => "_VEHICLES", "Uniform" => "_UNIFORM", _ => null
+                };
+                SetAtlas(mat, variant == null ? mat.shader : Resources.Load<Shader>("Field/Glazing"),
+                    AssetDatabase.LoadAssetAtPath<Texture2D>(image), AssetDatabase.LoadAssetAtPath<Texture2D>(normalPath),
+                    .2f, .5f, variant);
                 if (side == "") first = mat;
             }
             return first;
@@ -203,23 +191,49 @@ namespace Siltline.Editor
                 mat = new Material(source) { name = name };
                 AssetDatabase.CreateAsset(mat, path);
             }
-            mat.shader = source;
-            mat.enableInstancing = true;
-            mat.SetTexture("_BaseMap", Resources.Load<Texture2D>("Field/" + paint));
-            if (mat.HasProperty("_Smoothness"))
+            var atlas = Resources.Load<Texture2D>("Field/" + paint);
+            if (name == "Meadow")
             {
-                mat.SetFloat("_Smoothness",.164f);
-                mat.SetFloat("_AlphaClip",1);
-                mat.SetFloat("_Cutoff",.34f);
-                mat.SetTexture("_BumpMap",Resources.Load<Texture2D>("Field/Wear"));
-                mat.SetFloat("_BumpScale",.6f);
-                mat.EnableKeyword("_ALPHATEST_ON");
-                mat.EnableKeyword("_NORMALMAP");
-                mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.AlphaTest;
-                mat.SetOverrideTag("RenderType","TransparentCutout");
+                var grit = Resources.Load<Texture2D>("Field/Grit");
+                if (mat.shader == source && mat.enableInstancing && mat.GetTexture("_BaseMap") == atlas &&
+                    mat.GetTexture("_Grit") == grit) return mat;
+                mat.shader = source;
+                mat.enableInstancing = true;
+                mat.SetTexture("_BaseMap", atlas);
+                mat.SetTexture("_Grit", grit);
+                EditorUtility.SetDirty(mat);
             }
-            EditorUtility.SetDirty(mat);
+            else SetAtlas(mat, source, atlas, Resources.Load<Texture2D>("Field/Wear"), .164f, .34f, bumpScale:.6f);
             return mat;
+        }
+
+        // Saving an unchanged material rewrites its YAML and starts an import
+        // worker again the next time we stage the original project.
+        static void SetAtlas(Material mat, Shader shader, Texture atlas, Texture normal, float smoothness,
+            float cutoff, string variant = null, float? bumpScale = null)
+        {
+            const int queue = (int)UnityEngine.Rendering.RenderQueue.AlphaTest;
+            if (mat.shader == shader && mat.enableInstancing && mat.GetTexture("_BaseMap") == atlas &&
+                mat.GetTexture("_BumpMap") == normal && mat.GetFloat("_Smoothness") == smoothness &&
+                mat.GetFloat("_AlphaClip") == 1 && mat.GetFloat("_Cutoff") == cutoff &&
+                (!bumpScale.HasValue || mat.GetFloat("_BumpScale") == bumpScale.Value) &&
+                (variant == null || mat.IsKeywordEnabled(variant)) && mat.IsKeywordEnabled("_ALPHATEST_ON") &&
+                mat.IsKeywordEnabled("_NORMALMAP") == (normal != null) && mat.rawRenderQueue == queue &&
+                mat.GetTag("RenderType",false) == "TransparentCutout") return;
+            mat.shader = shader;
+            mat.enableInstancing = true;
+            mat.SetTexture("_BaseMap", atlas);
+            mat.SetTexture("_BumpMap", normal);
+            mat.SetFloat("_Smoothness", smoothness);
+            mat.SetFloat("_AlphaClip", 1);
+            mat.SetFloat("_Cutoff", cutoff);
+            if (bumpScale.HasValue) mat.SetFloat("_BumpScale", bumpScale.Value);
+            if (variant != null) mat.EnableKeyword(variant);
+            mat.EnableKeyword("_ALPHATEST_ON");
+            if (normal) mat.EnableKeyword("_NORMALMAP"); else mat.DisableKeyword("_NORMALMAP");
+            mat.renderQueue = queue;
+            mat.SetOverrideTag("RenderType", "TransparentCutout");
+            EditorUtility.SetDirty(mat);
         }
     }
 }

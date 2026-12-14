@@ -67,7 +67,15 @@ def stage_fixture():
         benchmark(siltline, "current", root, count)
 
 
-def compile_probe(edit=False):
+def verify_staged_materials():
+    """A warm check should not cause the next one to restage the same art."""
+    for material in (siltline.ROOT/"Assets/Resources/Field").rglob("*.mat"):
+        relative = material.relative_to(siltline.ROOT)
+        if not siltline.same_bytes(material, siltline.STAGE/relative):
+            raise RuntimeError(f"Editor rewrote {relative} during a repeated check")
+
+
+def compile_probe(edit=False, undo=False):
     """Count actual Roslyn launches independently of the cache summary."""
     siltline.LOGS = Path(sys.argv[1])
     cold = not (siltline.LOGS/"compile").exists()
@@ -76,8 +84,12 @@ def compile_probe(edit=False):
         # scripts present, without writing to Assets or staging a change.
         game, tools = siltline.assembly_sources()
         source = siltline.LOGS/"Edit.cs"
+        prior = siltline.LOGS/"Previous.cs"
         consumer = siltline.LOGS/"Consumer.cs"
-        source.write_text(f"internal class EditProbe {{ internal static long Read() => {time_ns()}L; }}")
+        body = prior.read_text() if undo else f"internal class EditProbe {{ internal static long Read() => {time_ns()}L; }}"
+        if source.exists():
+            prior.write_bytes(source.read_bytes())
+        source.write_text(body)
         consumer.write_text("class EditorProbe { long Run() => EditProbe.Read(); }")
         siltline.assembly_sources = lambda: (game+[source], tools+[consumer])
     launches = 0
@@ -93,6 +105,8 @@ def compile_probe(edit=False):
     print(f"Roslyn launches {launches}")
     if cold and launches != 3:
         raise RuntimeError("Expected a fresh compiler invocation for each assembly")
+    if undo and launches:
+        raise RuntimeError("Undo unexpectedly launched a compiler")
 
 
 def time_cli(args, repeats, hit, **kwargs):
@@ -114,7 +128,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--compile", action="store_true", help="use real editor settings and isolated DLLs")
-    mode.add_argument("--edits", action="store_true", help="time a method body edit with real project scripts")
+    mode.add_argument("--edits", action="store_true", help="time method edits, undo and redo with real project scripts")
     mode.add_argument("--loop", action="store_true", help="run real checks, rebuild a Mono player and verify reuse")
     mode.add_argument("--mac", action="store_true", help="build and package only under Builds/ToolBenchmark")
     args = parser.parse_args()
@@ -125,6 +139,10 @@ if __name__ == "__main__":
             time_cli(["-c", f"import bench_stage; bench_stage.compile_probe({args.edits})", folder],
                      4 if args.edits else 12, "Roslyn launches 2" if args.edits else "Roslyn launches 0",
                      cwd=Path(__file__).resolve().parent)
+            if args.edits:
+                print("Alternating undo and redo", flush=True)
+                time_cli(["-c", "import bench_stage; bench_stage.compile_probe(edit=True, undo=True)", folder],
+                         6, "Roslyn launches 0", cwd=Path(__file__).resolve().parent)
     elif args.loop:
         env = dict(os.environ, SILTLINE_PRIORITY="1")
         app = siltline.ROOT/"Builds"/"QuickChecks"/"Siltline.app"
@@ -132,6 +150,7 @@ if __name__ == "__main__":
         build = [siltline.__file__, "build", "--out", str(app)]
         checks = ["--check", "Art,"+names]
         time_cli([siltline.__file__, "check", names], 2, "field checks passed", env=env)
+        verify_staged_materials()
         subprocess.run([sys.executable, "-B", *build, "--force", *checks], check=True, env=env)
         time_cli([*build, "--reuse"], 12, "reused ", env=env)
         time_cli([*build, "--reuse", *checks], 1, "reused ", env=env)

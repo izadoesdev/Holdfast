@@ -930,6 +930,13 @@ def check_reused_player(options, platform, settings, inputs, hashes):
     return "; "+summary
 
 
+def verify_mac_player(app):
+    try:
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise Failure(f"could not verify signature of {app}") from error
+
+
 def clone_check_player(last, app, record, settings, hashes, options):
     """A fresh capture directory need not mean another Mono build."""
     try:
@@ -954,7 +961,7 @@ def clone_check_player(last, app, record, settings, hashes, options):
         subprocess.run(["ditto", "--clone", source, pending], check=True)
         if output != output_key(release_files("mac", pending, hashes), hashes):
             raise Failure("copied player differs from the verified bundle")
-        subprocess.run(["codesign", "--verify", "--deep", "--strict", pending], check=True)
+        verify_mac_player(pending)
         after = release_inputs("mac", hashes, args=settings)
         if before != release_inputs("mac", hashes, args=source_args):
             raise Failure("inputs changed while copying the player")
@@ -974,6 +981,7 @@ def build_output(options, platform, app):
     log = "build-"+platform if options.platform else "build"
     hashes = ReleaseDigests() if reuse else None
     last = STAGE/"last-mono-player"
+    recovery = STAGE/"previous-mono-build"
     if (local_check and reuse and not options.force and last.is_file()
             and not app.exists() and not record.exists()):
         wait_until_not_playing()
@@ -987,14 +995,31 @@ def build_output(options, platform, app):
             files = release_files(platform, app, hashes)
         except (Failure, FileNotFoundError):
             files = None
-        if files and matches(record, fingerprint([inputs, output_key(files, hashes)])):
+        key = fingerprint([inputs, output_key(files, hashes)]) if files else None
+        restored = local_check and key and matches(record, "incomplete") and matches(recovery, key)
+        if key and (restored or matches(record, key)):
+            if restored:
+                verify_mac_player(app)
             checks = check_reused_player(options, platform, settings, inputs, hashes)
             hashes.verify()
             hashes.save()
+            if restored:
+                save_key(record, key)
+                recovery.unlink(missing_ok=True)
             return f"reused {app}{checks}"
     note = prepare()
     if options.platform or reuse:
         record.parent.mkdir(parents=True, exist_ok=True)
+        # The old Mono bundle stays in place until publication succeeds.
+        # Remember one proof so undoing a failed edit can reuse it. The key
+        # binds the exact output path, settings, inputs and bundle contents.
+        if local_check and reuse:
+            if options.force:
+                recovery.unlink(missing_ok=True)
+            elif record.is_file():
+                prior = record.read_bytes()
+                if re.fullmatch(b"[0-9a-f]{64}", prior):
+                    save_key(recovery, prior.decode("ascii"))
         save_key(record, "incomplete")
     if reuse:
         hashes.seen.clear()
@@ -1016,6 +1041,7 @@ def build_output(options, platform, app):
             hashes.save()
             if local_check and app.is_relative_to(ROOT/"Builds"):
                 save_key(last, str(app))
+                recovery.unlink(missing_ok=True)
         elif options.platform:
             record.unlink()
     return f"built {backend} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({size} MB); {timing}; {note}"
@@ -1049,7 +1075,7 @@ def cmd_package(options):
         hashes = ReleaseDigests() if tracked else None
         files = release_files(platform, hashes=hashes)
         if platform == "mac":
-            subprocess.run(["codesign", "--verify", "--deep", "--strict", release_folder(platform)], check=True)
+            verify_mac_player(release_folder(platform))
         if tracked:
             key = fingerprint([release_inputs(platform, hashes), output_key(files, hashes)])
             if not matches(record, key):
@@ -1309,6 +1335,41 @@ def cmd_compile(_):
             raise Failure(str(error)) from error
 
 
+def compile_record(output, key):
+    """Keep one previous successful result per target for undo and failed edits.
+
+    Rotate files under the compiler lock. The caller still verifies every DLL
+    against the selected record before accepting a hit.
+    """
+    stamp = output.with_suffix(".sha256")
+    current = stamp.read_bytes() if stamp.is_file() else b""
+    if current.startswith(key):
+        return current
+    previous = output.parent/"previous"
+    saved = previous/stamp.name
+    prior = saved.read_bytes() if saved.is_file() else b""
+
+    def move(src, dst):
+        dst.mkdir(exist_ok=True)
+        for suffix in (".dll", ".ref.dll", ".pdb", ".rsp", ".sha256"):
+            name = output.with_suffix(suffix).name
+            if (src/name).is_file():
+                (src/name).replace(dst/name)
+            else:
+                (dst/name).unlink(missing_ok=True)
+
+    if prior.startswith(key):
+        with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+            move(previous, Path(tmp))
+            if current:
+                move(output.parent, previous)
+            move(Path(tmp), output.parent)
+        return prior
+    if current:
+        move(output.parent, previous)
+    return b""
+
+
 def compile_scripts(folder):
     """Compile the game's scripts as the player, the editor and the editor
     tools see them, with Unity's own compiler and settings: seconds, no editor.
@@ -1361,14 +1422,13 @@ def compile_scripts(folder):
         if cacheable:
             for path in [*dependencies(settings), *sources]:
                 key.update(fingerprint(path))
-            if stamp.is_file() and all(path.is_file() for path in outputs(output)):
-                saved = stamp.read_bytes()
-                if saved.startswith(key.digest()):
-                    if saved == key.digest()+signatures(output):
-                        reused.append(name)
-                        return name, output, key.digest(), None
-                    for path in outputs(output):
-                        del hashes.seen[path]  # hash replacements below
+            saved = compile_record(output, key.digest())
+            if saved and all(path.is_file() for path in outputs(output)):
+                if saved == key.digest()+signatures(output):
+                    reused.append(name)
+                    return name, output, key.digest(), None
+                for path in outputs(output):
+                    del hashes.seen[path]  # hash replacements below
         stamp.unlink(missing_ok=True)
         for path in outputs(output):
             path.unlink(missing_ok=True)
