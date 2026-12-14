@@ -148,8 +148,10 @@ namespace Siltline.Editor
                     voices.Update(true,30);
                     Check(heard.Count==before,"spoke while paused");
                     Listen();
-                    Check(heard.Count>=before+2 && heard[before].speaker==third.Call && heard[before+1].speaker=="Command",
-                        "distress never heard or answered: "+expected);
+                    Check(heard.Count==before+2 && heard[before].speaker==third.Call && heard[before+1].speaker!=third.Call,
+                        "expected one answer to distress: "+expected+" "+Transcript(heard.GetRange(before,heard.Count-before)));
+                    if (expected==Say.Swarmed)
+                        Check(heard[before+1].speaker=="Command","no command response to escalation");
                 }
                 Distress(game.Ticks+1,Say.Surrounded);
                 Distress(game.Ticks+401,Say.Swarmed);

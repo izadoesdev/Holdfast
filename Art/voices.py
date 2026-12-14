@@ -222,7 +222,7 @@ def pack(table, target):
         take = trim(audio[a:b].mean(axis=1), rate)
         pcm = np.rint(np.clip(signal.resample_poly(take, RATE, rate), -1, 1)*32767).astype("<i2")
         header = f"{speaker}\t{key}\t{caption}".encode("ascii")
-        if not caption or len(header)>512 or len(pcm)<RATE//10:
+        if not caption or "[" in caption or "]" in caption or len(header)>512 or len(pcm)<RATE//10:
             raise ValueError(f"invalid recording: {speaker} {key}")
         chunks.append(struct.pack("<HI", len(header), len(pcm))+header+pcm.tobytes())
     target.write_bytes(b"".join(chunks))

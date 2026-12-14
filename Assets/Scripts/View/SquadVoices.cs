@@ -43,7 +43,17 @@ namespace Siltline
         Exchange current;
         int next;
         float resumeAt, clock, lineEnd;
-        bool waited;
+        // What each unit has actually said on this channel. A queued call
+        // that expires must never suppress the next update.
+        const float ConversationSeconds = 30;
+        sealed class Conversation
+        {
+            public Say Injury;
+            public float InjuryAt = float.NegativeInfinity, DistressAt = float.NegativeInfinity;
+            public string Direction, Range;
+            public float LocationAt = float.NegativeInfinity;
+        }
+        readonly Dictionary<int,Conversation> conversations = new();
 
         // What is being said now, for the HUD: who, to whom, and the words.
         public string Speaker { get; private set; }
@@ -63,7 +73,7 @@ namespace Siltline
         {
             public int Unit, NamedUnit;      // speaker and the unit named on air, -1 for none/Command
             public readonly List<Part> Parts = new();
-            public string Caption, Speaker;
+            public string Caption, Speaker, Direction, Range;
             public byte Urgency;
             public bool Fight;
             public float Before;        // silence on the net before it, seconds
@@ -73,6 +83,7 @@ namespace Siltline
         {
             public readonly List<Line> Lines = new();
             public int Priority, Unit;
+            public Conversation Recent;
             public Say Say;
             public float Expires;
         }
@@ -146,7 +157,6 @@ namespace Siltline
             {
                 current = Pick(now);
                 next = 0;
-                waited = false;
                 if (current == null) return;
             }
             else if (queue.Count > 0)
@@ -157,7 +167,6 @@ namespace Siltline
                 {
                     current = Pick(now);
                     next = 0;
-                    waited = false;
                 }
             }
             var line = current.Lines[next];
@@ -167,16 +176,11 @@ namespace Siltline
             {
                 if (next==0 && current.Say!=Say.Silent) current=null;
                 else ++next;
-                waited=false;
                 return;
             }
-            if (next > 0 && !waited && line.Before > 0)
-            {
-                resumeAt = now + line.Before;
-                waited = true;
-                return;
-            }
-            waited = false;
+            // The answer's pause replaces the channel gap. Recheck priority
+            // every frame, including during a long wait for a missing unit.
+            if (next > 0 && now < lineEnd + line.Before) return;
             ++next;
             Play(line);
         }
@@ -186,21 +190,34 @@ namespace Siltline
         void Take(in RadioCall call,float now)
         {
             if (call.Unit < 0 || call.Unit >= game.Headquarters.Units.Count) return;
+            if (call.Say is Say.Quiet or Say.Home or Say.Back) conversations.Remove(call.Unit);
+            if (!conversations.TryGetValue(call.Unit,out var recent))
+                conversations.Add(call.Unit,recent=new Conversation());
+            // Report the first casualty and the escalation to multiple wounded.
+            // Avoid repeating the same exchange while that conversation is fresh.
+            if ((call.Say is Say.ManDown or Say.Wounded) && now-recent.InjuryAt < ConversationSeconds
+                && (recent.Injury==Say.Wounded || call.Say==Say.ManDown))
+            {
+                ++Dropped;
+                return;
+            }
             var g = game.Headquarters.Units[call.Unit];
-            var x = Build(call,g);
+            var x = Build(call,g,recent);
             if (x == null) return;
             // One order per unit waits; the newer order replaces it. One
             // situation per unit waits; the worse of the two stays.
             for (int i=queue.Count-1;i>=0;i--)
             {
                 var other = queue[i];
+                if (other.Expires < now) { queue.RemoveAt(i); ++Dropped; continue; }
                 if (other.Unit != x.Unit) continue;
                 bool sameOrder = x.Say == Say.Order && other.Say is Say.Order or Say.Ack or Say.Unable or Say.InPosition;
                 bool sameAck = other.Say is Say.Ack or Say.Unable && x.Say is Say.Ack or Say.Unable;
                 if (x.Say==Say.Silent || sameOrder || sameAck || other.Say==x.Say ||
                     (other.Priority >= 3 && x.Priority >= 3))
                 {
-                    if (other.Priority > x.Priority) { ++Dropped; return; }
+                    if (other.Priority > x.Priority || other.Say==Say.Wounded && x.Say==Say.ManDown)
+                    { ++Dropped; return; }
                     queue.RemoveAt(i);
                     ++Dropped;
                 }
@@ -236,9 +253,9 @@ namespace Siltline
             _ => 1
         };
 
-        Exchange Build(RadioCall call,Group g)
+        Exchange Build(RadioCall call,Group g,Conversation recent)
         {
-            var x = new Exchange { Unit = call.Unit, Say = call.Say, Priority = Priority(call.Say) };
+            var x = new Exchange { Recent = recent, Unit = call.Unit, Say = call.Say, Priority = Priority(call.Say) };
             bool fight = g.UnderFire || g.PinnedDown || call.Say is Say.Swarmed or Say.Surrounded or Say.Flanked or Say.Pinned;
             Line Unit(byte urgency,bool shouted = false)
             {
@@ -269,14 +286,12 @@ namespace Siltline
                     break;
                 case Say.InPosition:
                     Word(Unit(0),"InPosition");
-                    if (Chance(.4f)) Command("Copy");
                     break;
                 case Say.Paused:
                     Word(Unit(0),"Paused");
                     break;
                 case Say.Home:
                     Word(Unit(0),"Home");
-                    Command("Copy");
                     break;
                 case Say.Back:
                     Word(Unit(0),"Back");
@@ -287,15 +302,14 @@ namespace Siltline
                     var line = Unit(1);
                     Word(line,call.Armour ? "ContactArmour" : "ContactMen");
                     Where(line,call);
-                    if (!Neighbour(x,call,g,true) && Chance(.6f)) Command("CopyContact");
+                    Neighbour(x,call,g,true);
                     break;
                 }
                 case Say.TakingFire:
                 {
                     var line = Unit(1);
                     Word(line,"TakingFire");
-                    if (call.Range > 0 && Chance(.5f)) Where(line,call);
-                    if (Chance(.5f)) Command("CopyUrgent",.3f,1);
+                    if (call.Range > 0) Where(line,call,recent);
                     break;
                 }
                 case Say.Pinned:
@@ -306,10 +320,12 @@ namespace Siltline
                 {
                     var line = Unit(2);
                     Word(line,call.Say.ToString());
-                    if (call.Say == Say.Flanked && call.Range > 0) Bearing(line,call.Toward);
-                    if (call.Say != Say.Pinned || g.Wounded > 0 || Chance(.4f)) Word(line,"NeedHelp");
-                    Command("CopyUrgent",.25f,1);
-                    if (Chance(call.Say == Say.Pinned ? .45f : .75f)) Neighbour(x,call,g,false);
+                    if (call.Say == Say.Flanked && call.Range > 0) Word(line,Bearing(call.Toward));
+                    // Give one person the reply. On escalation Command takes
+                    // over and the caller can skip the repeated plea.
+                    bool followUp = clock-recent.DistressAt < ConversationSeconds;
+                    if (!followUp && (call.Say != Say.Pinned || g.Wounded > 0)) Word(line,"NeedHelp");
+                    if (followUp || !Neighbour(x,call,g,false)) Command("CopyUrgent",.18f,1);
                     break;
                 }
                 case Say.Incoming:
@@ -324,7 +340,7 @@ namespace Siltline
                     if (medic >= 0 && !game.Groups[medic].PinnedDown)
                     {
                         var answer = New(medic,1,false);
-                        answer.Before = .4f;
+                        answer.Before = .16f;
                         Word(answer,"MedicHere");
                         x.Lines.Add(answer);
                     }
@@ -333,11 +349,9 @@ namespace Siltline
                 }
                 case Say.Killed:
                     Word(Unit(1),"Killed");
-                    Command("Copy",.7f);
                     break;
                 case Say.Hit:
                     Word(Unit(1),"Hit");
-                    Command("Copy",.3f);
                     break;
                 case Say.Burning:
                     Word(Unit(2),"Burning");
@@ -347,7 +361,6 @@ namespace Siltline
                 case Say.AmmoOut:
                 case Say.Spent:
                     Word(Unit(call.Urgency),call.Say.ToString());
-                    Command("Copy");
                     break;
                 case Say.FallBack:
                     Word(Unit(2,shouted:Chance(.5f)),"FallBack");
@@ -380,19 +393,25 @@ namespace Siltline
 
         bool Chance(float p) => dice.NextDouble() < p;
 
-        void Where(Line line,RadioCall call)
+        void Where(Line line,RadioCall call,Conversation previous=null)
         {
             if (call.Toward == Vector2.zero) return;
-            Bearing(line,call.Toward);
-            Word(line,call.Range < 25 ? "Close" : call.Range < 75 ? "Fifty" : call.Range < 150 ? "Hundred" : "Far");
+            string direction = Bearing(call.Toward);
+            string range = call.Range < 25 ? "Close" : call.Range < 75 ? "Fifty" : call.Range < 150 ? "Hundred" : "Far";
+            if (previous != null && clock-previous.LocationAt < ConversationSeconds &&
+                previous.Direction==direction && previous.Range==range) return;
+            line.Direction = direction;
+            line.Range = range;
+            Word(line,direction);
+            Word(line,range);
         }
 
         // World +y is north on the map; bearings are told in eight points.
-        void Bearing(Line line,Vector2 toward)
+        static string Bearing(Vector2 toward)
         {
             float angle = Mathf.Atan2(toward.y,toward.x)*Mathf.Rad2Deg;
             int sector = Mathf.RoundToInt((angle+360)%360/45)%8;
-            Word(line,Bearings[sector]);
+            return Bearings[sector];
         }
 
         // Another squad answers with what it can tell from its own position.
@@ -405,11 +424,10 @@ namespace Siltline
             string say;
             if (f.UnderFire || f.PinnedDown) say = contactOnly ? null : "Engaged";
             else if (f.Contact && distance < 160 && SeesSameContact(caller,f)) say = "SeeThem";
-            else if (contactOnly) say = null;
-            else say = distance < 90 ? "Near" : distance < 300 ? "Steady" : "Distant";
+            else say = !contactOnly && distance < 90 ? "Near" : null;
             if (say == null) return false;
             var line = New(friend,(byte)(say is "SeeThem" ? 0 : 1),f.UnderFire);
-            line.Before = .3f;
+            line.Before = .18f;
             Word(line,say);
             x.Lines.Add(line);
             return true;
@@ -621,6 +639,23 @@ namespace Siltline
             // Keep repeated voices slightly apart, consistently for each unit.
             float pitch = line.Unit < 0 ? 1 : 1 + (line.Unit%3-1)*.035f;
             source.pitch = recorded ? 1 : line.Urgency >= 2 ? pitch*1.03f : pitch;
+            if (next==1)
+            {
+                var recent = current.Recent;
+                if (line.Direction!=null)
+                {
+                    recent.Direction = line.Direction;
+                    recent.Range = line.Range;
+                    recent.LocationAt = clock;
+                }
+                if (current.Say is Say.ManDown or Say.Wounded)
+                {
+                    recent.Injury = current.Say;
+                    recent.InjuryAt = clock;
+                }
+                if (current.Say is Say.Pinned or Say.Flanked or Say.Surrounded or Say.Swarmed or Say.Losses)
+                    recent.DistressAt = clock;
+            }
             if (recorded) ++Recorded;
             source.Play();
             playingLength = length;
@@ -630,7 +665,7 @@ namespace Siltline
             ++Spoken;
             Heard?.Invoke(Speaker,Caption,mix,length);
             lineEnd = clock + length/(float)Rate/source.pitch;
-            resumeAt = lineEnd + .12f + (float)dice.NextDouble()*.2f;
+            resumeAt = lineEnd + (Urgent ? .055f : .12f) + (float)dice.NextDouble()*.11f;
         }
 
         int Stitch(Line line,int slot,int at)
@@ -644,7 +679,7 @@ namespace Siltline
                 if (!clip.GetData(new System.Span<float>(take,0,n),0)) return 0;
                 bool call = part.Line.StartsWith("Call") || part.Line.StartsWith("Number");
                 for (int i=0;i<n;i++) mix[at+i] += take[i];
-                at += n + (int)(Rate*(call ? (line.Urgency > 0 ? .015f : .045f) : .1f));
+                at += n + (int)(Rate*(call ? (line.Urgency > 0 ? .015f : .045f) : .065f));
             }
             return at;
         }
@@ -659,21 +694,21 @@ namespace Siltline
                     var clip = fight[dice.Next(fight.Length)];
                     int n = Mathf.Min(clip.samples/clip.channels,take.Length/clip.channels);
                     if (!clip.GetData(new System.Span<float>(take,0,n*clip.channels),0)) break;
-                    float gain = .12f+(float)dice.NextDouble()*.18f;
+                    float gain = .06f+(float)dice.NextDouble()*.1f;
                     int offset = (int)(t*Rate);
                     for (int i=0;i<n && offset+i<end;i++) mix[offset+i] += take[i*clip.channels]*gain;
                 }
             var g = line.Unit >= 0 ? game.Headquarters.Units[line.Unit] : null;
-            float drive = command ? 1.4f : line.Urgency >= 2 ? 4.2f : line.Urgency == 1 ? 2.8f : 1.9f;
+            float drive = command ? 1.4f : line.Urgency >= 2 ? 2.6f : line.Urgency == 1 ? 2.2f : 1.9f;
             // A weak link hisses: voice radios more than data links, and far,
             // slow links more than near ones.
-            float hiss = command ? .002f : .01f + (g == null ? 0 : (2-g.Radio)*.006f + Mathf.Min(.02f,g.LinkSeconds*.004f));
-            int tail = command ? 0 : (int)(Rate*.11f);
+            float hiss = command ? .001f : .004f + (2-g.Radio)*.003f + Mathf.Min(.009f,g.LinkSeconds*.002f);
+            int tail = command ? 0 : (int)(Rate*.048f);
             int total = Mathf.Min(mix.Length,end+tail+(int)(Rate*.03f));
-            var high = new Biquad(command ? 180 : 420,Rate,true);
-            var high2 = new Biquad(command ? 180 : 420,Rate,true);
-            var low = new Biquad(command ? 5200 : 2800,Rate,false);
-            var low2 = new Biquad(command ? 5200 : 2800,Rate,false);
+            var high = new Biquad(command ? 180 : 290,Rate,true);
+            var high2 = new Biquad(command ? 180 : 290,Rate,true);
+            var low = new Biquad(command ? 5200 : 3550,Rate,false);
+            var low2 = new Biquad(command ? 5200 : 3550,Rate,false);
             float norm = Tanh(drive), peak = 0;
             uint noise = (uint)(line.Caption.Length*2654435761u) | 1;
             for (int i=0;i<total;i++)
@@ -683,9 +718,9 @@ namespace Siltline
                 float x = mix[i];
                 float keyed = i < start ? Mathf.Clamp01(i/(Rate*.015f)) : 1;
                 // Squelch: the carrier opens with a click and closes with a burst.
-                if (!command && i < (int)(Rate*.012f)) x += white*.5f*(1-i/(Rate*.012f));
+                if (!command && i < (int)(Rate*.012f)) x += white*.25f*(1-i/(Rate*.012f));
                 // Then silence: nothing after the squelch.
-                if (i >= end) x = i < end+tail ? white*.35f*(1-(i-end)/(float)tail) : 0;
+                if (i >= end) x = i < end+tail ? white*.11f*(1-(i-end)/(float)tail) : 0;
                 else x += white*hiss*keyed;
                 x = Tanh(x*drive)/norm;
                 x = low2.Run(low.Run(high2.Run(high.Run(x))));
