@@ -66,6 +66,24 @@ ROADS = [
 ]
 
 
+def snow_cover(props,rnd,filename):
+    trees=Image.new("L",(SPAN*3,SPAN*3))
+    stamp=ImageDraw.Draw(trees)
+    for p in props:
+        if not p["model"].startswith("Fir"): continue
+        a,b=(p["x"]+32)*3,(NORTH-p["z"])*3
+        r=p["size"]*6
+        stamp.ellipse((a-r,b-r,a+r,b+r),rnd.randrange(120,242))
+    trees=trees.filter(ImageFilter.GaussianBlur(1.35))
+    # The tree groups cast longer shadows on the snow than individual
+    # crowns. At overview scale let them read as stands, with a shaded edge.
+    shade=Image.new("L",trees.size)
+    shade.paste(trees,(9,-5))
+    shade=shade.filter(ImageFilter.GaussianBlur(5))
+    image(np.maximum(np.asarray(trees),np.asarray(shade,dtype="f")*1.6)).save(OUT/filename)
+    return np.asarray(trees.crop((96,(NORTH-H)*3,(W+32)*3,NORTH*3)).resize((W,H)))/255
+
+
 def bake():
     rng = np.random.default_rng(702)
     rnd = Random(802)
@@ -147,22 +165,7 @@ def bake():
         model=rnd.choice(["Fir0","Fir1","Fir2","Fir0","Fir1","Stone"])
         put(model,a,b,rnd.randrange(360),0,round(rnd.uniform(.58,1.19),2))
     export("Frostmill",HOME,props,SITES,ROADS,BRIDGES,river,heights)
-    # Ground and chart sample this same tree mask, including the station cut.
-    trees=Image.new("L",(SPAN*3,SPAN*3))
-    stamp=ImageDraw.Draw(trees)
-    for p in props:
-        if not p["model"].startswith("Fir"): continue
-        a,b=(p["x"]+32)*3,(NORTH-p["z"])*3
-        r=p["size"]*6
-        stamp.ellipse((a-r,b-r,a+r,b+r),rnd.randrange(120,242))
-    trees=trees.filter(ImageFilter.GaussianBlur(1.35))
-    # The tree groups cast longer shadows on the snow than individual
-    # crowns. At overview scale let them read as stands, with a shaded edge.
-    shade=Image.new("L",trees.size)
-    shade.paste(trees,(9,-5))
-    shade=shade.filter(ImageFilter.GaussianBlur(5))
-    image(np.maximum(np.asarray(trees),np.asarray(shade,dtype="f")*1.6)).save(OUT/"SnowCover.png")
-    cover=np.asarray(trees.crop((96,(NORTH-H)*3,(W+32)*3,NORTH*3)).resize((W,H)))/255
+    cover=snow_cover(props,rnd,"SnowCover.png")
     dz,dx=np.gradient(heights)
     light=(dz-dx)*39+heights*1.25-13*(heights%2<.16)
     color=np.array([191,206,215])+light[:-1,:-1,None]

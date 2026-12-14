@@ -3,9 +3,8 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // One battle in the selected district, live from the first tick: the company at FOB Alder
-    // in the west, the resident force at FOB Thorn in the east, each with one crew,
-    // two excavators and trucks every 45 seconds.
+    // The company starts at FOB Alder and the resident force at FOB Thorn,
+    // mirrored across the district centre.
     public sealed partial class Skirmish
     {
         public const float Step = .05f;
@@ -48,8 +47,8 @@ namespace Siltline
             }
             var camp = layout.home;
             var other = Battlefield.Mirror(camp);
-            Company = new Force(1,camp,"FOB Alder",-17);
-            Rival = new Force(-1,other,"FOB Thorn",163);
+            Company = new Force(1,camp,"FOB Alder",-17,layout.OpenCountry);
+            Rival = new Force(-1,other,"FOB Thorn",163,layout.OpenCountry);
             Company.Supplies = Rival.Supplies = rules.Supplies;
             sides = new[]{ Company, Rival };
             WarmNetwork();
@@ -71,8 +70,10 @@ namespace Siltline
                 if (rules.Towns)
                     Add(f.Side,Role.Scout,NextCall(f,Role.Scout),f.Yard+toward*19+Vector2.up*6*f.Side);
             }
-            Headquarters.LogAt(0,rules.Towns ? "Scouts ready. Right-click a town to send them." :
-                "FOB Alder ready. The resident force holds FOB Thorn in the east.");
+            var goal=layout.OpenCountry ? "flag" : "town";
+            var direction=layout.OpenCountry ? (other.y>camp.y ? "northeast" : "southeast") : "east";
+            Headquarters.LogAt(0,rules.Towns ? $"Scouts ready. Right-click a {goal} to send them." :
+                $"FOB Alder ready. The resident force holds FOB Thorn in the {direction}.");
         }
 
         Section Add(int side, Role role, string call, Vector2 at, int party = -1, Production order=null, Vector2 leg=default)

@@ -162,7 +162,8 @@ namespace Siltline
             if (!lab)
                 foreach (var work in Game.WorksInProgress)
                     if (work.Type==Works.Research) { job=work; break; }
-            bool build=!lab && job==null;
+            bool fieldLab=Game.Company.OpenCountry;
+            bool build=!fieldLab && !lab && job==null;
             var plan=Blueprint.Of(Works.Research);
             bool hot=build && Hitbox(r,Action.Blueprint,id:(int)Works.Research);
             if (hot) hint=Game.BuildError(Works.Research) ?? plan.Description;
@@ -171,7 +172,7 @@ namespace Siltline
             Portrait(Art(Works.Research).picture,r.x+3,r.y+1,60);
             Portrait(Art(Works.Relay).picture,r.x+32,r.y+1,60);
             float left=r.x+89;
-            Text(build?"Build research lab":plan.Name,left,r.y+19,20,white,Type.Heavy);
+            Text(fieldLab?"Main FOB research":build?"Build research lab":plan.Name,left,r.y+19,20,white,Type.Heavy);
             if (build)
             {
                 Icon(11,left,r.y+36,15,amber);
@@ -182,6 +183,7 @@ namespace Siltline
                 Paint(button,hot?white:amber);
                 Text("+",button.center.x,button.center.y,32,ink,Type.Heavy,Align.Center);
             }
+            else if (fieldLab && !lab) Text("Paused until FOB retaken",left,r.y+44,15,amber,max:r.width-96);
             else
             {
                 var state=lab?calm:amber;
@@ -243,7 +245,7 @@ namespace Siltline
                 StudyState.Learned => "Researched",
                 StudyState.Ready => "Research",
                 StudyState.Locked => compact?"Locked":Join("Requires ",ResearchNode.For(study.Requires.Value).Name),
-                StudyState.NeedsLab => "Lab required",
+                StudyState.NeedsLab => Game.Company.OpenCountry ? "Retake FOB" : "Lab required",
                 _ => Phrase("Need {0} more RP",study.Cost-f.ResearchPoints)
             };
             if (learned)

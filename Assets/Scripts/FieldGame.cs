@@ -130,11 +130,14 @@ namespace Siltline
         internal static bool? FocusOverride;
         VideoSettings video;
         Camera lens;
-        Vale layout, winter;
-        internal Vale SelectedLayout => SnowMap ? winter ??= Vale.Load(true) : layout ??= Vale.Load();
-        internal bool SnowMap { get; private set; }
+        internal static readonly int DistrictCount=System.Enum.GetValues(typeof(District)).Length;
+        readonly Vale[] layouts=new Vale[DistrictCount];
+        District district;
+        internal Vale SelectedLayout => layouts[(int)district] ??= Vale.Load(district);
+        void SelectDistrict(int id) => district=(uint)id<DistrictCount ? (District)id : District.Alder;
         IEnumerator<string> loading;
-        internal string LoadingStep => loading?.Current ?? "Preparing Alder Reach";
+        string Preparing => "Preparing "+Vale.Title(district);
+        internal string LoadingStep => loading?.Current ?? Preparing;
         internal string Performance { get; private set; }
         float sampleTime;
         double sampleSimulation;
@@ -205,7 +208,8 @@ namespace Siltline
             confirm = Tone(598, 908, .14f);
             fail = Tone(278, 165, .18f);
             hud = FieldHud.Create(this);
-            SnowMap=SavedOptions.Read("SnowMap",0)==1;
+            var legacy=SavedOptions.Read("SnowMap",0)==1 ? District.Frostmill : District.Alder;
+            SelectDistrict(SavedOptions.Read("District",(int)legacy));
             // Direct-to-field fixtures predate the menu and exercise base conquest.
             bool fixture=SavedOptions.Check && !SavedOptions.Flag("-check-menus") &&
                 !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-towns") && !SavedOptions.Flag("-check-snow");
@@ -258,7 +262,7 @@ namespace Siltline
 
         IEnumerable<string> BuildBattle(MatchRules rules,Panel destination)
         {
-            yield return SnowMap ? "Preparing Frostmill" : "Preparing Alder Reach";
+            yield return Preparing;
             if (world)
             {
                 HaltInput();
@@ -273,7 +277,7 @@ namespace Siltline
             }
             world = new GameObject("Match").transform;
             world.SetParent(transform, false);
-            if (layout==null && winter==null)
+            if (Game==null)
             {
                 foreach (var step in FieldWarmup.Run()) yield return step;
                 yield return "Mapping the roads";
@@ -1464,15 +1468,15 @@ namespace Siltline
                 case Action.Duration: Setup = new MatchRules(Setup.Mode,id,Setup.Supplies,Setup.Rival,Setup.TownTarget); break;
                 case Action.TownGoal: Setup = new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,Setup.Rival,id); break;
                 case Action.Stock: Setup = new MatchRules(Setup.Mode,Setup.Minutes,id,Setup.Rival,Setup.TownTarget); break;
-                case Action.District: SnowMap=id==1; break;
+                case Action.District: SelectDistrict(id); break;
                 case Action.Deploy:
-                    SavedOptions.Write("SnowMap",SnowMap?1:0);
+                    SavedOptions.Write("District",(int)district);
                     SavedOptions.Write("BattleMode",(int)Setup.Mode);
                     SavedOptions.Write("BattleMinutes",Setup.Minutes);
                     SavedOptions.Write("TownTarget",Setup.TownTarget);
                     SavedOptions.Write("BattleSupplies",Setup.Supplies);
                     SavedOptions.Save();
-                    if (Game.Ticks == 0 && Game.Rules.Equals(Setup) && Game.Map.Layout.Winter==SnowMap)
+                    if (Game.Ticks == 0 && Game.Rules.Equals(Setup) && Game.Map.Layout.Id==district)
                     {
                         Rig.EndTitleShot();
                         parents.Clear();
@@ -1564,7 +1568,10 @@ namespace Siltline
                     Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Map.Layout.home);
                     break;
                 case Action.Restart: Push(Panel.Confirm); break;
-                case Action.Confirm: Load(Game.Rules,Panel.Field); break;
+                case Action.Confirm:
+                    district=Game.Map.Layout.Id;
+                    Load(Game.Rules,Panel.Field);
+                    break;
                 case Action.Back: Back(); break;
             }
         }

@@ -149,6 +149,8 @@ namespace Siltline.Editor
         static void Decisions() => DecisionChecks.Run();
         static string Alder(Vale vale) => TownChecks.District(vale);
         static string Frostmill() => TownChecks.District(Vale.Load(true));
+        static string OpenDistricts() => TownChecks.OpenDistrict(District.DryHollow,false)+"; "+
+            TownChecks.OpenDistrict(District.WhiteBasin,true);
         static string SurveyIsolation()
         {
             var clock=System.Diagnostics.Stopwatch.StartNew();
@@ -269,6 +271,7 @@ namespace Siltline.Editor
             string battle=Battle(vale);
             Modes(vale);
             Towns(vale);
+            OpenDistricts();
             Difficulties(vale);
             string edges=Edges(vale);
             string formation=Formation(vale);

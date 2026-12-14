@@ -106,6 +106,21 @@ class Release(unittest.TestCase):
         self.package()
         self.assertTrue(zipfile.is_zipfile(self.archive))
 
+    def test_shader_error_keeps_previous_player_and_retries(self):
+        self.build()
+        self.source.write_text("changed terrain")
+        self.payload = b"new terrain"
+        def failed_shader(*args):
+            text, timing = self.fake_build(*args)
+            return text+"\nShader error in 'Siltline/Amber ground': syntax error (on metal)", timing
+        self.unity.side_effect = failed_shader
+        self.build(expected=1)
+        data = self.player.parent/"Siltline_Data"/"data"
+        self.assertEqual(data.read_bytes(), b"data")
+        self.unity.side_effect = self.fake_build
+        self.build()
+        self.assertEqual(data.read_bytes(), self.payload)
+
     def test_dirty_inputs_and_staging(self):
         self.build()
         times = self.source.stat()

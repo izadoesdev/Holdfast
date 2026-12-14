@@ -428,6 +428,7 @@ namespace Siltline
         {
             var plan = Blueprint.Of(type);
             if (Winner != 0) return "Battle over";
+            if (type==Works.Research && f.OpenCountry) return "Research runs at the main FOB";
             if (!plan.Line && f.Supplies < plan.Cost) return $"Need {plan.Cost-(int)f.Supplies} more supplies";
             int minimum=type==Works.Trench ? plan.Cost : plan.Cost*3;
             if (plan.Line && f.Supplies < minimum) return $"Need {minimum-(int)f.Supplies} more supplies";

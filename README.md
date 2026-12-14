@@ -1,9 +1,8 @@
 # Siltline — Low Water
 
-An original single-player base-building RTS set on the Alder River in 2027.
+An original single-player RTS set in the Alder valley and surrounding uplands in 2027.
 [VISION.md](VISION.md) describes the wider game. Each battle is a live skirmish
-between two bases: your company at FOB Alder in the west and the resident force at
-FOB Thorn in the east. Choose the objective before deploying.
+between your company at FOB Alder and the resident force at FOB Thorn. Choose the objective before deploying.
 
 ## Play
 
@@ -21,6 +20,16 @@ map edge open for deliveries.
 - **Frostmill** starts in the southwest. Four road bridges cross the reservoir
   narrows. The railway runs through Station and the freight yards. Its viaduct
   carries rail only. The rival starts in the northeast.
+- **Dry Hollow** starts in the southwest. Oblique ridges divide the grassland,
+  with a saddle in the middle and four enterable buildings across the district.
+- **White Basin** starts on the north rim. Two passes and an outer road connect
+  the snowy shelves around a low central bowl. Only two buildings are enterable.
+
+Dry Hollow and White Basin are open districts. All five flags stand outside
+buildings. The contours on the chart show where the ground rises and dips.
+Both main FOBs provide research and four extra unit slots from the start
+(11 in total). Deliveries, staffing costs and the research tree stay the same.
+Losing the main FOB removes those services until you retake it.
 
 Set starting supplies for both sides (100, 200 or 300)
 and, for timed modes, choose 5, 10, 15, 20 or 30 minutes. **Deploy** starts the clock.
@@ -52,9 +61,8 @@ Choose 2,400, 3,600, 4,500 or 5,400 points in New battle. Holding three towns
 without interruption takes 13:20, 20:00, 25:00 or 30:00 respectively, plus the time
 to reach and capture them. The point goal is saved separately from time limits.
 
-Both sides start with an extra scout team. Bellmarket and Granary are the
-closest towns to their respective bases. Ferry and Sawpit are the flanks;
-Highridge is about the same walk from either base on both maps.
+Both sides start with an extra scout team. Each district has five flags,
+including a central flag about the same walk from either base.
 Click a town on the score strip or
 the **M** map to look at it. Select a squad and right-click the name to send
 it there. The circle on the ground shows the 20 m boundary. Blue is yours,
@@ -104,8 +112,8 @@ radio reports, purchasing cadence, delivery schedule, prices and dispatch times.
 
 **Start with one FOB, one four-person crew and two diggers.** By default you have 100 supplies and no
 unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
-The first truck brings six people, enough for one rifle squad. Staffing a research lab instead leaves
-four available. Each later truck brings three people. Researching **Volunteers** adds one person per truck.
+The first truck brings six people, enough for one rifle squad. On Alder Reach and Frostmill,
+staffing a research lab instead leaves four available. Each later truck brings three people. Researching **Volunteers** adds one person per truck.
 New units, building staff and casualty replacements draw from that same pool.
 Each truck also brings 90 supplies and up to 360 ammo. Deliveries never dispatch troops automatically.
 
@@ -146,10 +154,11 @@ Choose a branch in the sidebar to see its paths. Each filled mark is a
 completed study. The number marked **ready** counts studies you can buy now.
 Choose an order tab below the branches to go straight back to that list.
 
-Press **U** to open the research tree. Choose **Build research lab** to place one inside a base area for 90 supplies
-and two people. Earn **1 RP per enemy killed** and **3 RP per enemy vehicle
+Press **U** to open the research tree. Dry Hollow and White Basin use the
+lab at your main FOB. On Alder Reach and Frostmill, choose **Build research
+lab** to place one inside a base area for 90 supplies and two people. Earn **1 RP per enemy killed** and **3 RP per enemy vehicle
 destroyed**, even before the lab opens. A working lab also earns **1 RP per
-minute**. Additional labs keep research running if one falls. Losing the last
+minute**. On the river maps, extra labs keep research running if one falls. Losing the last
 lab pauses its clock and new studies. You keep your points and learned skills
 until the match ends. The rival plays by the same rules.
 
@@ -525,6 +534,7 @@ npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsourc
 .art-env/bin/python Art/bake.py
 .art-env/bin/python Art/ground.py
 .art-env/bin/python Art/frostmill.py
+.art-env/bin/python Art/uplands.py
 .art-env/bin/python Art/icons.py
 .art-env/bin/python Art/hud.py
 .art-env/bin/python Art/sounds.py

@@ -11,7 +11,7 @@ namespace Siltline
         public const int Short=2400, Medium=3600, Standard=4500, Long=5400;
 
         // Home, flank, shared ridge, flank, home. TownChecks measures the
-        // paired walking routes on both maps, not just straight-line distance.
+        // paired walking routes on each map, including detours around obstacles.
         static readonly (string name,Vector2 point)[] Alder =
         {
             ("Ferry",new Vector2(114,266)),
@@ -28,7 +28,24 @@ namespace Siltline
             ("Narrows",new Vector2(190,382)),
             ("Ironworks",new Vector2(479,339))
         };
-        internal static (string name,Vector2 point)[] District(Vale layout) => layout.Winter ? Frostmill : Alder;
+        static readonly (string name,Vector2 point)[] DryHollow =
+        {
+            ("Hayfield",new(162,172)), ("South Bluff",new(362,89)), ("The Saddle",new(320,256)),
+            ("North Bluff",new(278,423)), ("Windbreak",new(478,340))
+        };
+        static readonly (string name,Vector2 point)[] WhiteBasin =
+        {
+            ("High Shelf",new(225,330)), ("West Spur",new(110,156)), ("Ice Pan",new(320,256)),
+            ("East Spur",new(530,356)), ("Low Shelf",new(415,182))
+        };
+
+        internal static (string name,Vector2 point)[] District(Vale layout) => layout.Id switch
+        {
+            Siltline.District.DryHollow=>DryHollow,
+            Siltline.District.WhiteBasin=>WhiteBasin,
+            Siltline.District.Frostmill=>Frostmill,
+            _=>Alder
+        };
 
         public readonly string Name;
         public readonly Vector2 Center;

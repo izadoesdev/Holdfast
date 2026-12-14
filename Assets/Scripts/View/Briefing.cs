@@ -129,10 +129,9 @@ namespace Siltline
             Band(470,515,470,507,81,100);
         }
 
-        void District(Rect box)
+        void DistrictChart(Rect box,Vale layout)
         {
             bool setup=play.Menu==Panel.Setup;
-            var layout=setup ? play.SelectedLayout : Game.Map.Layout;
             Survey(box,layout);
             bool towns=setup?play.Setup.Towns:Game.Rules.Towns;
             if (setup)
@@ -192,15 +191,28 @@ namespace Siltline
             }
         }
 
+        static string Season(Vale layout) => layout.Id switch
+        {
+            District.Frostmill => "FIRST SNOW",
+            District.DryHollow => "DRY SEASON",
+            District.WhiteBasin => "DEEP SNOW",
+            _ => "LOW WATER"
+        };
+
+        string Objective(MatchRules rules,Vale layout) => rules.Towns && layout.OpenCountry
+            ? Phrase("Hold flags to score {0} points.",rules.TownTarget) : rules.Objective;
+
+        string OpenCountryHelp => Phrase("Main FOB provides research and {0} extra unit slots.",Force.OpenSlots);
+
         void MenuPage()
         {
             bool main=play.Menu==Panel.Main;
             float x=w*.085f,y=h*.5f-260;
             RiverMark(x,y);
-            Text(main?(Game.Map.Layout.Winter?"FIRST SNOW":"LOW WATER"):Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
+            Text(main?Season(Game.Map.Layout):Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
             if (main) Wordmark(x,y+55);
             else Text("PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
-            if (!main) Text(Game.Rules.Objective,x,y+176,22,paper);
+            if (!main) Text(Objective(Game.Rules,Game.Map.Layout),x,y+176,22,paper);
             MenuLink(x,y+222,main?"New battle":"Resume",main?Action.Setup:Action.Back,main?"ENTER":"ESC",true);
             MenuLink(x,y+307,"Field guide",Action.Guide,"F1");
             MenuLink(x,y+361,"Settings",Action.Options);
@@ -218,33 +230,42 @@ namespace Siltline
         {
             float x=w*.065f,y=h*.5f-300;
             var rules=play.Setup;
+            var layout=play.SelectedLayout;
             RiverMark(x,y);
-            Text(play.SnowMap?"FIRST SNOW":"LOW WATER",x+65,y+17,18,amber,Type.Heavy,spacing:4);
+            Text(Season(layout),x+65,y+17,18,amber,Type.Heavy,spacing:4);
             Text("New battle",x,y+72,60,white,Type.Heavy);
-            var map=new Rect(w-x-424,y+126,424,339);
-            PanelPlate(new Rect(map.x-16,map.y-62,map.width+32,568),ink);
-            District(map);
+            var map=new Rect(w-x-424,y+54,424,339);
+            PanelPlate(new Rect(map.x-16,y,map.width+32,600),ink);
+            DistrictChart(map,layout);
             Border(map,steel);
-            Text(play.SnowMap?"Frostmill":"Alder Reach",map.x,map.y-32,27,white,Type.Heavy);
-            Option(new Rect(map.x,y+532,206,44),"Alder Reach",Action.District,!play.SnowMap,0);
-            Option(new Rect(map.x+212,y+532,212,44),"Frostmill",Action.District,play.SnowMap,1);
-            Text(play.SnowMap?"Snow   /   Reservoirs, rail yards and ridge passes":"Summer   /   Orchards, river farms and freight roads",
-                map.x,y+598,18,quiet,max:424);
-            Code($"{Battlefield.Width} x {Battlefield.Height} m",map.xMax,map.y-32,quiet,14,Align.Right);
-            Block(map.x,map.yMax,424,49,ink);
-            Dot(new Vector2(map.x+23,map.yMax+24),12,unitBlue);
-            Text("FOB Alder",map.x+40,map.yMax+24,18,paper,Type.Heavy);
-            Dot(new Vector2(map.x+236,map.yMax+24),12,accent);
-            Text("FOB Thorn",map.x+253,map.yMax+24,18,paper,Type.Heavy);
+            Text(layout.Name,map.x,map.y-27,27,white,Type.Heavy);
+            Code($"{Battlefield.Width} x {Battlefield.Height} m",map.xMax,map.y-27,quiet,14,Align.Right);
+            Dot(new Vector2(map.x+23,map.yMax+22),12,unitBlue);
+            Text("FOB Alder",map.x+40,map.yMax+22,18,paper,Type.Heavy);
+            Dot(new Vector2(map.x+238,map.yMax+22),12,accent);
+            Text("FOB Thorn",map.x+255,map.yMax+22,18,paper,Type.Heavy);
+            for (int i=0;i<FieldGame.DistrictCount;i++)
+            {
+                var id=(District)i;
+                Option(new Rect(map.x+215*(i%2),y+438+50*(i/2),209,44),Vale.Title(id),Action.District,layout.Id==id,i);
+            }
+            Text(layout.Id switch
+            {
+                District.Frostmill => "Snow   /   Reservoirs, rail yards and ridge passes",
+                District.DryHollow => "Summer   /   Open ridges and scattered farms",
+                District.WhiteBasin => "Snow   /   Broad shelves around a low basin",
+                _ => "Summer   /   Orchards, river farms and freight roads"
+            },map.x,y+553,18,paper,max:map.width);
+            Text(layout.OpenCountry ? OpenCountryHelp : "Build a lab to start research.",map.x,y+576,18,quiet,max:map.width);
             for (int i=0;i<4;i++)
             {
                 var mode=i==0 ? BattleMode.TownControl : (BattleMode)(i-1);
                 Option(new Rect(x+137*i,y+126,133,54),MatchRules.Title(mode),Action.ChangeMode,rules.Mode==mode,(int)mode);
             }
-            Text(rules.Objective,x,y+224,26,white,Type.Heavy,max:546);
+            Text(Objective(rules,layout),x,y+224,26,white,Type.Heavy,max:546);
             Text(rules.Mode switch
             {
-                BattleMode.TownControl => $"Each town scores 1/s. Hold three for {Minutes(rules.TownTarget/3)} to win.",
+                BattleMode.TownControl => $"Each {(layout.OpenCountry ? "flag" : "town")} scores 1/s. Hold three for {Minutes(rules.TownTarget/3)} to win.",
                 BattleMode.Holdout => "Lose Alder and you lose. Take all enemy FOBs for an early win.",
                 BattleMode.Breakthrough => "You lose if time expires or your last FOB falls.",
                 _ => "You can retake a lost base while you still hold another."
@@ -436,8 +457,8 @@ namespace Siltline
         void Guide(Rect r)
         {
             float x=r.x+29,y=r.y;
-            District(new Rect(x,y+101,274,219));
-            Text(Game.Rules.Objective,x+305,y+116,25,paper,Type.Heavy,max:550);
+            DistrictChart(new Rect(x,y+101,274,219),Game.Map.Layout);
+            Text(Objective(Game.Rules,Game.Map.Layout),x+305,y+116,25,paper,Type.Heavy,max:550);
             Text(Game.Rules.Towns?$"Infantry within {Town.Radius} m: {Town.Seconds}s to clear, {Town.Seconds}s to capture. Contests freeze both.":
                 "An FOB falls when enemies stand in it for 20 s with nobody defending.",x+305,y+158,17,quiet,max:550);
             Text(Game.Rules.Towns?$"+1/s until challenged. Empty flags lapse after {Town.Grace}s. Main FOBs stay open.":
@@ -454,7 +475,8 @@ namespace Siltline
             GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Infantry / ground / support");
             GuideRow(x,y+454,"X","Hold","1-9 / 0","Choose a numbered order","F1 / F2","Guide / toggle HUD");
             GuideRow(x,y+483,"U","Research","Space","Pause or resume","Esc","Back or deselect");
-            Text("Open research to build a lab. Spend points on teams and upgrades.",x,y+524,17,quiet);
+            Text(Game.Map.Layout.OpenCountry ? OpenCountryHelp :
+                "Open research to build a lab. Spend points on teams and upgrades.",x,y+524,17,quiet);
             Button(new Rect(r.xMax-214,y+503,184,43),"Back",Action.Back,true);
         }
 

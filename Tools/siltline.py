@@ -883,6 +883,11 @@ def build_player(options, platform, dest, log):
         args += ["-check", ",".join(options.check)]
     text, timing = unity("Siltline.Editor.FieldChecks.Build", args, log, options.timeout,
                          re.compile(r"Siltline build|Build Finished|"+CHECK_LINES.pattern))
+    # Unity can sign a successful player even when a terrain pass failed
+    # to compile. Never promote or cache that output as a verified build.
+    shader_error = re.search(r"Shader error in '[^']+':[^\n]*", text)
+    if shader_error:
+        raise Failure(f"{shader_error[0][:300]}; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
     if options.check:
         verify_checks(options.check, text, log)
         timing += f"; field checks passed ({', '.join(options.check)})"

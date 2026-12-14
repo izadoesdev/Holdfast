@@ -15,6 +15,7 @@ namespace Siltline
         // boundary. Even the shortest fleet cycle leaves the lane empty.
         const int TravelTicks = 220, UnloadTicks = 60;
         readonly Vector2 gate, bay, approach, terminus;
+        internal Vector2 Approach => approach;
         int tick, due=First*20, last=-10000;
         public int Fleet { get; internal set; }=1;
         public int Interval => Fleet switch { 1=>Period,2=>36,3=>31,_=>28 };
@@ -51,8 +52,7 @@ namespace Siltline
 
         public DeliverySchedule(Vector2 home,int side = 1)
         {
-            // Both districts have a straight freight spur on the near end of
-            // each starting plateau. Follow it all the way to the unloading bay.
+            // Follow the freight spur from the nearer edge to the unloading bay.
             bool south=home.y<Battlefield.Height*.5f;
             float edge=side>0 ? 1 : Battlefield.Width-1;
             float end=south ? 1 : Battlefield.Height-1;
@@ -132,6 +132,7 @@ namespace Siltline
     {
         public readonly int Side;
         public readonly Vector2 Yard;
+        public readonly bool OpenCountry;
         public readonly DeliverySchedule Inbound;
         public readonly List<Site> Sites = new List<Site>();
         public readonly List<Assignment> Works = new List<Assignment>();
@@ -144,10 +145,11 @@ namespace Siltline
         public Vector2 Rally;
         internal readonly int[] Serials = new int[Profile.Roster.Length];
 
-        public Force(int side,Vector2 yard,string name,float yaw)
+        public Force(int side,Vector2 yard,string name,float yaw,bool openCountry=false)
         {
             Side = side;
             Yard = yard;
+            OpenCountry = openCountry;
             Inbound = new DeliverySchedule(yard,side);
             // Both sides know where the other's main FOB stands; later buildings
             // have to be found.
@@ -164,11 +166,15 @@ namespace Siltline
             }
         }
 
+        // Open districts house both services at the original FOB.
+        internal static int OpenSlots => Blueprint.Of(Siltline.Works.Research).Slots+Blueprint.Of(Siltline.Works.Bunkhouse).Slots;
+
         public int Slots
         {
             get
             {
                 int slots = 4+(Learned(Tech.Reserves) ? ResearchNode.ExtraSlots : 0);
+                if (OpenCountry && !Sites[0].Lost) slots+=OpenSlots;
                 foreach (var s in Sites) if (!s.Lost) slots += s.Plan.Slots;
                 return slots;
             }

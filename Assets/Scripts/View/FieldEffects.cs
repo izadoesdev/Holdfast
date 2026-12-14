@@ -89,7 +89,7 @@ namespace Siltline
             Ring(tracks,imprints,trackTint);
             Ring(scars,scarAt,scarTint);
             var home = map.Layout.home;
-            if (map.Layout.Winter)
+            if (map.Layout.Id==District.Frostmill)
                 vents.Add((Vale.Train.World(map.Natural(Vale.Train))+new Vector3(7,4.28f,0),false,null));
             vents.Add((home.World(map.Natural(home)) + Quaternion.Euler(0,-17,0)*new Vector3(2.48f,5.24f,2.83f),false,null));
             foreach (var prop in map.Layout.props)
@@ -443,7 +443,7 @@ namespace Siltline
         {
             const float length=Battlefield.Height+80;
             const int columns=Battlefield.Width/80, rows=Battlefield.Height/84;
-            for (int i=0;i<9+2*columns*rows;i++)
+            for (int i=map.Layout.HasRiver ? 0 : 9;i<9+2*columns*rows;i++)
             {
                 float t=time-i%3*.42f;
                 float bend=t*.97f+i*1.7f;

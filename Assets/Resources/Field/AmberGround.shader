@@ -11,6 +11,7 @@ Shader "Siltline/Amber ground"
         _Cover ("Cover", 2D) = "gray" {}
         _Canopy ("Far tree cover", 2D) = "white" {}
         _FieldTime ("Wind clock", Float) = 0
+        _Uplands ("Open terrain", Float) = 0
     }
     SubShader
     {
@@ -41,7 +42,7 @@ Shader "Siltline/Amber ground"
             TEXTURE2D(_Canopy);
             SAMPLER(sampler_Canopy);
             float _FieldTime;
-            float _Frostmill;
+            float _Frostmill, _Uplands;
 
             struct Varyings
             {
@@ -189,6 +190,25 @@ Shader "Siltline/Amber ground"
                     half3 shore=half3(.22,.29,.34)*(.75+grain);
                     albedo=lerp(lerp(shore,lerp(snow,slush,lane),shelf),half3(.09,.06,.045)*(.72+grain),dug);
                     wet=(1-shelf)*nearStreet;
+                }
+                // The steep side of a fold stays legible at command-map scale.
+                // Trace four-metre contours from the same surface used for sight,
+                // fading them in only when individual landforms get hard to see.
+                if (_Uplands>0)
+                {
+                    float height=i.world.y;
+                    half high=smoothstep(2,18,height);
+                    half relief=clamp(dot(n.xz,half2(-.89,.45)),-.53,.53);
+                    half3 valley=_Frostmill>0 ? half3(.67,.79,.9) : half3(.79,.91,.78);
+                    albedo*=lerp(valley,half3(1.14,1.11,1.04),high)*(1+.49*relief);
+                    if (unity_OrthoParams.y>92)
+                    {
+                        float stepSize=max(fwidth(height),.001);
+                        float delta=abs(frac(height*.25+.5)-.5)*4;
+                        half contour=1-smoothstep(.12,.9,delta/stepSize);
+                        contour*=smoothstep(.025,.135,stepSize)*smoothstep(92,216,unity_OrthoParams.y);
+                        albedo*=1-.27*contour;
+                    }
                 }
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.world));
                 sun.color *= SampleMainLightCookie(i.world);

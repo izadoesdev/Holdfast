@@ -34,7 +34,8 @@ namespace Siltline
             ("Support",70,"Support vehicles and convoy trucks   R three times",new Choice[] {
                 new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet) })
         };
-        Choice[] Cards => tabs[Tab].cards;
+        static readonly Choice[] fieldBase=System.Array.FindAll(tabs[0].cards,c=>c.Id!=(int)Works.Research);
+        Choice[] Cards => Tab==0 && Game.Company.OpenCountry ? fieldBase : tabs[Tab].cards;
         static readonly string[] teamNames = { "ALPHA", "BRAVO" };
         int lastEarned, award;
         float awardUntil;
@@ -1167,9 +1168,9 @@ namespace Siltline
             Block(r.x,r.y,3,r.height,amber);
             if (Game.Rules.Towns)
             {
-                Text("Select scouts, then right-click a town.",r.x+16,r.y+17,16,paper,Type.Heavy);
-                Text(Phrase("Hold the circle for {0}s. Contested towns stop scoring.",Town.Seconds),r.x+16,r.y+39,14,quiet);
-                Text(Phrase("Empty towns go neutral after {0}s.",Town.Grace),r.x+16,r.y+59,14,quiet);
+                Text(Game.Map.Layout.OpenCountry ? "Select scouts, then right-click a flag." : "Select scouts, then right-click a town.",r.x+16,r.y+17,16,paper,Type.Heavy);
+                Text(Phrase("Hold the circle for {0}s. Contested flags stop scoring.",Town.Seconds),r.x+16,r.y+39,14,quiet);
+                Text(Phrase("Empty flags go neutral after {0}s.",Town.Grace),r.x+16,r.y+59,14,quiet);
                 return;
             }
             Text("Select a squad and right-click to move.",r.x+16,r.y+22,16,paper,Type.Heavy);
@@ -1195,7 +1196,7 @@ namespace Siltline
             Block(r.x,r.y,r.width,2,Game.Winner!=0?amber:steel);
             int left=(Game.Rules.Deadline-Game.Ticks+19)/20;
             bool both=play.Prefs.Clock.Enabled && Game.Rules.Deadline>0;
-            Text(Game.Rules.Objective,r.x+12,r.y+40,14,paper,Type.Heavy,max:both?244:309);
+            Text(Objective(Game.Rules,Game.Map.Layout),r.x+12,r.y+40,14,paper,Type.Heavy,max:both?244:309);
             string timer=Game.Rules.Deadline>0?Minutes(left):"OPEN";
             if (play.Prefs.Clock.Enabled)
             {

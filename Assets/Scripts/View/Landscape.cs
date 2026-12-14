@@ -170,9 +170,16 @@ namespace Siltline
             Shader.SetGlobalFloat("_Frostmill",map.Layout.Winter?1:0);
             paint = company;
             turf = new Material(Resources.Load<Material>("Field/Meadow"));
-            if (map.Layout.Winter) turf.SetTexture("_Canopy",Resources.Load<Texture2D>("Field/SnowCover"));
-            water = new Material(Resources.Load<Shader>("Field/Current"));
-            water.mainTexture=turf.GetTexture("_Grit");
+            if (map.Layout.OpenCountry) turf.SetFloat("_Uplands",1);
+            if (map.Layout.Winter)
+                turf.SetTexture("_Canopy",Resources.Load<Texture2D>(map.Layout.Id==District.WhiteBasin
+                    ? "Field/BasinCover" : "Field/SnowCover"));
+            if (map.Layout.Id==District.DryHollow)
+            {
+                turf.SetTexture("_BaseMap",Resources.Load<Texture2D>("Field/HollowGround"));
+                turf.SetTexture("_Cover",Resources.Load<Texture2D>("Field/HollowCover"));
+                turf.SetTexture("_Canopy",Resources.Load<Texture2D>("Field/HollowCanopy"));
+            }
             const int span=Battlefield.Width+2*Battlefield.Border;
             Shader.SetGlobalVector("_Vale",new Vector4(Battlefield.Width,Battlefield.Height,span,Battlefield.Border));
             sun=RenderSettings.sun;
@@ -184,9 +191,14 @@ namespace Siltline
                 cloudCover=CloudCover();
                 sun.cookie=cloudCover;
             }
-            channel=RiverMesh();
-            MeshObject(channel,water,"Alder River",root).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
-            if (map.Layout.Winter || System.Array.Exists(field.Layout.props,p=>p.model=="Landing"))
+            if (map.Layout.HasRiver)
+            {
+                water = new Material(Resources.Load<Shader>("Field/Current"));
+                water.mainTexture=turf.GetTexture("_Grit");
+                channel=RiverMesh();
+                MeshObject(channel,water,"River",root).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
+            }
+            if (map.Layout.Id==District.Frostmill || System.Array.Exists(field.Layout.props,p=>p.model=="Landing"))
             {
                 var boat=Shape("Landing","_Launch");
                 var finish=boat.GetComponent<MeshRenderer>().sharedMaterial;
@@ -457,21 +469,24 @@ namespace Siltline
                     Wear(yard+new Vector2(-8+11*t,2-10*t));
                 }
             }
-            // Forklift lanes between the log deck and lumber, and the
-            // lorry's curved approach from the market road. Visual only.
-            for (int side=-1;side<=1;side+=2)
+            if (field.Layout.Id==District.Frostmill)
             {
-                for (int i=0;i<48;i++)
+                // Forklift lanes between the log deck and lumber, and the
+                // lorry's curved approach from the market road. Visual only.
+                for (int side=-1;side<=1;side+=2)
                 {
-                    float t=i/47f;
-                    Wear(new Vector2(97+14*t,173.65f+side*.81f+.35f*Mathf.Sin(4*t)));
-                    Wear(new Vector2(111+17*t,176.5f+side*.92f+1.2f*Mathf.Sin(3.14f*t)));
-                    // Store doors to the riverside road, turning around the
-                    // warehouse corners rather than crossing its footprint.
-                    float bend=t*Mathf.PI*.5f;
-                    Wear(Vale.BondStore+new Vector2(4*(1-Mathf.Cos(bend)),
-                         side*(3.8f+2.7f*Mathf.Sin(bend))));
-                    Wear(Vale.BondStore+new Vector2(-4*t,side*(3.8f+.91f*Mathf.Sin(t*Mathf.PI))));
+                    for (int i=0;i<48;i++)
+                    {
+                        float t=i/47f;
+                        Wear(new Vector2(97+14*t,173.65f+side*.81f+.35f*Mathf.Sin(4*t)));
+                        Wear(new Vector2(111+17*t,176.5f+side*.92f+1.2f*Mathf.Sin(3.14f*t)));
+                        // Store doors to the riverside road, turning around the
+                        // warehouse corners rather than crossing its footprint.
+                        float bend=t*Mathf.PI*.5f;
+                        Wear(Vale.BondStore+new Vector2(4*(1-Mathf.Cos(bend)),
+                             side*(3.8f+2.7f*Mathf.Sin(bend))));
+                        Wear(Vale.BondStore+new Vector2(-4*t,side*(3.8f+.91f*Mathf.Sin(t*Mathf.PI))));
+                    }
                 }
             }
             foreach (var house in field.Structures)
@@ -788,7 +803,7 @@ namespace Siltline
             float drift=field.Layout.LaunchDrift(z);
             float x=Mathf.Lerp(bank[row],bank[row+1],z-row)+drift*c;
             float slope=Mathf.Lerp(bank[row+1]-bank[row-1],bank[row+2]-bank[row],z-row)*.5f;
-            if (field.Layout.Winter)
+            if (field.Layout.Id==District.Frostmill)
                 slope+=c*(field.Layout.LaunchDrift(z+.5f)-field.Layout.LaunchDrift(z-.5f));
             var heading=new Vector3(slope*radius*c-drift*s,0,radius*c).normalized;
             boat.SetPositionAndRotation(new Vector3(x,.038f*Mathf.Sin(time*2.45f+z),z),
@@ -850,7 +865,7 @@ namespace Siltline
 
         public void Render(Camera camera,float inset,float phase,float tick)
         {
-            if (field.Layout.Winter)
+            if (field.Layout.Id==District.Frostmill)
             {
                 trenches.HarborTime(phase);
                 trenches.LiftTime(phase);
@@ -858,7 +873,7 @@ namespace Siltline
             if (sunlight) sunlight.lightCookieOffset=phase*cloudVelocity;
             // Reflected cloud layer follows the same wind and pause clock as the sun cookie.
             Shader.SetGlobalVector(GlassDrift,new Vector4(Breeze.x,Breeze.z,0,0)*phase);
-            water.SetFloat(RiverTime,phase);
+            if (water) water.SetFloat(RiverTime,phase);
             turf.SetFloat(FieldTime,phase);
             foreach (var mill in mills)
             {

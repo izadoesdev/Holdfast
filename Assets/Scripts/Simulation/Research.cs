@@ -103,6 +103,7 @@ namespace Siltline
         {
             get
             {
+                if (OpenCountry) return !Sites[0].Lost;
                 foreach (var site in Sites)
                     if (site.Type==Siltline.Works.Research && !site.Lost) return true;
                 return false;
@@ -176,7 +177,7 @@ namespace Siltline
             {
                 StudyState.Learned => "Already researched",
                 StudyState.Locked => "Research "+ResearchNode.For(NextStudy(tech)).Name+" first",
-                StudyState.NeedsLab => "Build or retake a research lab",
+                StudyState.NeedsLab => OpenCountry ? "Retake the main FOB to resume research" : "Build or retake a research lab",
                 StudyState.Short => $"Need {item.Cost-ResearchPoints} more RP",
                 _ => null
             };

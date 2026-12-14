@@ -84,7 +84,7 @@ namespace Siltline
             yield return null;
             var field=FindAnyObjectByType<FieldGame>();
             while (field.Menu==Panel.Loading) yield return null;
-            IEnumerator Snow(Camera lens,RenderTexture target)
+            IEnumerator Snow(FieldHud hud,Camera lens,RenderTexture target)
             {
                 var original=field.Game.Map.Layout;
                 int count=field.Game.Structures.Count;
@@ -236,6 +236,58 @@ namespace Siltline
                 while (field.Menu==Panel.Loading) yield return null;
                 Require(field.Game.Map.Layout==original && field.Game.Structures.Count==count &&
                     Shader.GetGlobalFloat("_Frostmill")==0 ? null : "Winter leaked into Alder Reach");
+                foreach (var id in new[]{District.DryHollow,District.WhiteBasin})
+                {
+                    field.Act(Action.Menu);
+                    field.Act(Action.Leave);
+                    field.Act(Action.Main);
+                    while (field.Menu==Panel.Loading) yield return null;
+                    field.Act(Action.Setup);
+                    field.Act(Action.ChangeMode,(int)BattleMode.TownControl);
+                    yield return null;
+                    var choice=hud.Hit(hud.ControlCenter(Action.District,(int)id),out bool label);
+                    Require(!label && choice==(Action.District,(int)id) ? null : "Unreachable district "+id);
+                    field.Act(choice.action,choice.value);
+                    yield return null;
+                    Save(lens,target,id+"Setup");
+                    var small=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+                    lens.targetTexture=small;
+                    for (int i=0;i<4;i++) yield return null;
+                    for (int i=0;i<FieldGame.DistrictCount;i++)
+                        Require(hud.Hit(hud.ControlCenter(Action.District,i),out _)==(Action.District,i)
+                            ? null : "Covered map button "+i);
+                    Save(lens,small,id+"Compact");
+                    lens.targetTexture=target;
+                    small.Release();
+                    Destroy(small);
+                    field.Act(Action.Deploy);
+                    while (field.Menu==Panel.Loading) yield return null;
+                    for (int i=0;i<12;i++) yield return null;
+                    var loaded=field.Game.Map.Layout;
+                    Require(loaded.Id==id && field.Game.Towns.Count==5 && field.Game.Company.HasLab &&
+                        !hud.HasPanelControl(Action.Blueprint,(int)Works.Research) &&
+                        Shader.GetGlobalFloat("_Frostmill")== (loaded.Winter ? 1 : 0)
+                        ? null : "Wrong deployed district, weather or research service on "+id);
+                    Save(lens,target,id+"Opening");
+                    field.Act(Action.Research);
+                    yield return null;
+                    Require(hud.ResearchOpen && !hud.HasPanelControl(Action.Blueprint,(int)Works.Research)
+                        ? null : "Research unavailable on "+id);
+                    Save(lens,target,id+"Research");
+                    field.Act(Action.Research);
+                    field.Rig.Overview();
+                    for (int i=0;i<110;i++) yield return null;
+                    Save(lens,target,id+"Overview");
+                    field.Rig.Center(field.Game.Towns[2].Center,true);
+                    for (int i=0;i<12;i++) yield return null;
+                    Save(lens,target,id+"Centre");
+                    field.Act(Action.Menu);
+                    field.Act(Action.Restart);
+                    field.Act(Action.Confirm);
+                    while (field.Menu==Panel.Loading) yield return null;
+                    Require(field.Game.Map.Layout==loaded && field.Game.Company.HasLab
+                        ? null : "Restart changed district "+id);
+                }
                 Debug.Log("Headless check passed: snow");
                 Application.Quit();
                 yield break;
@@ -292,7 +344,7 @@ namespace Siltline
             }
             if (Flag("-check-snow"))
             {
-                yield return Snow(lens,target);
+                yield return Snow(hud,lens,target);
                 yield break;
             }
             if (Flag("-check-menus"))

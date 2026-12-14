@@ -16,9 +16,88 @@ namespace Siltline.Editor
             return Routes(new Skirmish(layout,new MatchRules(BattleMode.TownControl),17));
         }
 
+        internal static string OpenDistrict(Siltline.District id,bool winter)
+        {
+            var layout=Vale.Load(id);
+            Require(layout.Id==id && layout.OpenCountry && layout.Winter==winter && !layout.HasRiver,
+                id+" loaded the wrong survey");
+            var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl),17);
+            var map=game.Map;
+            Require(map.Structures.Count<=6,id+" too many buildings: "+map.Structures.Count);
+            // Same two 120 m views on both surveys. The saddle interrupts the
+            // first in Dry Hollow, the basin rim interrupts the second in snow.
+            Require(map.ClearView(new Vector2(260,250),1.5f,new Vector2(380,250),1.5f)==winter &&
+                map.ClearView(new Vector2(430,150),1.5f,new Vector2(550,150),1.5f)!=winter,
+                id+" lost the open view or the intervening ridge");
+            string routes=Routes(game);
+            foreach (var side in new[]{ game.Company,game.Rival })
+            {
+                Require(side.Sites.Count==1 && side.HasLab && side.Slots==11 && side.Personnel==0 &&
+                    !side.CanRecruit(Role.Guard),id+" opening on side "+side.Side);
+                Require(map.Routes.Nearest(side.Yard,Travel.Wheel,out var gate),id+" motor exit");
+                foreach (var town in game.Towns)
+                    Require(map.Routes.Reachable(gate,town.Center,Travel.Wheel),"no vehicle access to "+town.Name);
+            }
+            int ours=game.Sections(1).Count, theirs=game.Sections(-1).Count;
+            for (int i=1;i<=ResearchNode.LabSeconds*Production.TicksPerSecond;++i)
+            {
+                int blue=game.Sections(1).Count, red=game.Sections(-1).Count;
+                game.Tick();
+                if (i==DeliverySchedule.First*Production.TicksPerSecond)
+                    Require(game.Enqueue(Role.Line)==null && game.Personnel==0,id+" first squad staffing");
+                if (game.Sections(1).Count>blue) CheckEntry(game.Company,blue);
+                if (game.Sections(-1).Count>red) CheckEntry(game.Rival,red);
+            }
+            void CheckEntry(Force side,int index)
+            {
+                var unit=game.Sections(side.Side)[index].Leader;
+                bool south=side.Yard.y<Battlefield.Height/2;
+                Require((south ? unit.Position.y<8 : unit.Position.y>Battlefield.Height-8) &&
+                    !side.Inbound.Reserved(unit.Position,1) && unit.Walking &&
+                    (south ? unit.Goal.y>unit.Position.y : unit.Goal.y<unit.Position.y),
+                    $"{id} wrong reinforcement lane at {unit.Position} on side {side.Side}");
+            }
+            Require(game.Sections(1).Count>ours && game.Sections(-1).Count>theirs,
+                id+" reinforcements never reached the map");
+            Require(game.Personnel==DeliverySchedule.Recruits &&
+                game.BuildError(Works.Research)!=null,id+" unexpected recruits or duplicate lab");
+            Require(game.Company.ResearchPoints==1 && game.Research(Tech.Guards)==null &&
+                game.Company.CanRecruit(Role.Guard),id+" research unavailable at the starting FOB");
+            for (int i=0;i<2*game.Rules.ReviewInterval;++i) game.Tick();
+            Require(game.Rival.Learned(Tech.Guards),id+" rival waited for a lab");
+
+            // Let the rival play without player intervention. It should be
+            // able to occupy flags and advance in Conquest on the initial FOB.
+            while (game.Seconds<240 && game.Winner==0 && game.RivalScore==0) game.Tick();
+            Require(game.RivalScore>0 && game.Rival.Bases==1,id+" rival waited for a forward base to score");
+            var advance=new Skirmish(layout);
+            while (advance.Seconds<360 && advance.Winner==0 && advance.Resident.Attacks==0) advance.Tick();
+            Require(advance.Resident.Attacks>0 && advance.Rival.Bases==1,
+                $"{id} construction stalled advance after {advance.Resident.Secured} stops");
+
+            // Town Control protects both yards. In Conquest a second FOB keeps
+            // the match running while the original research site is lost.
+            var conquest=new Skirmish(layout);
+            var company=conquest.Company;
+            Require(conquest.Prebuild(Works.ForwardBase)!=null,id+" backup FOB");
+            conquest.Tick();
+            int slots=company.Slots;
+            company.Sites[0].Lost=true;
+            conquest.Tick();
+            Require(!company.HasLab && company.LabTicks==1 &&
+                company.Slots==slots-company.Sites[0].Plan.Slots-Force.OpenSlots,
+                id+" main FOB services survived capture");
+            company.Sites[0].Lost=false;
+            conquest.Tick();
+            Require(company.HasLab && company.LabTicks==2 && company.Slots==slots,
+                id+" retaking the main FOB did not resume research");
+            return routes+$" {map.Structures.Count} buildings, rival scored at {game.Seconds:F0}s and advanced at {advance.Seconds:F0}s";
+        }
+
         static string Yards(Skirmish game)
         {
             string yards="";
+            var type=game.Map.Layout.OpenCountry ? Works.Clinic : Works.Research;
             foreach (var force in new[]{game.Company,game.Rival})
             {
                 int sites=0;
@@ -26,7 +105,7 @@ namespace Siltline.Editor
                 for (int j=-4;j<=4;j++)
                 {
                     var at=force.Yard+new Vector2(i,j)*14;
-                    if (game.Placement(force,Works.Research,at,0,clearGrowth:false)==null) ++sites;
+                    if (game.Placement(force,type,at,0,clearGrowth:false)==null) ++sites;
                 }
                 Require(sites>=24,game.Map.Layout.Name+" cramped yard on side "+force.Side);
                 yards+=$" {sites} plots";
@@ -53,8 +132,9 @@ namespace Siltline.Editor
             foreach (var town in game.Towns)
             {
                 Require(map.Routes.Free(town.Center,Travel.Foot),"blocked "+town.Name);
-                Require(map.Structures.FindAll(b=>Vector2.Distance(b.Center,town.Center)<=Town.Radius).Count>=2,
-                    "not built up: "+town.Name);
+                int buildings=map.Structures.FindAll(b=>Vector2.Distance(b.Center,town.Center)<=Town.Radius).Count;
+                Require(map.Layout.OpenCountry ? buildings==0 : buildings>=2,
+                    $"{town.Name} has {buildings} buildings inside the flag");
                 foreach (var other in game.Towns)
                     Require(other==town || other.Name!=town.Name && Vector2.Distance(other.Center,town.Center)>80,
                         "duplicate or crowded: "+town.Name);

@@ -54,7 +54,7 @@ namespace Siltline
             field = map;
             parent = root;
             material = new Material(Resources.Load<Shader>("Field/Earthworks")) { name = "Earthworks" };
-            if (map.Layout.Winter) BuildStation();
+            if (map.Layout.Id==District.Frostmill) BuildStation();
         }
 
         public void Dispose()

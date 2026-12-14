@@ -14,18 +14,21 @@ namespace Siltline
         internal int DispatchSeconds;
         internal int DurationTicks => TicksPerSecond*(Fleet ? ConvoySeconds : DispatchSeconds);
         internal float Progress => Mathf.Clamp01(1f-(float)Left/DurationTicks);
-        internal bool Main;
         // The first base draws from the map edge. Other bases use their
         // open face first and can send the unit round another side if blocked.
+        internal Vector2? MainApproach;
+        internal bool Main => MainApproach.HasValue;
         internal int Gate;
-        internal Vector2 Front => Main ? Vector2.right*Source.Side :
+        internal Vector2 Front => MainApproach ??
             Footprint.ToWorld(Vector2.down,Vector2.zero,Source.Yaw+90*Gate);
 
         internal Vector2 Door(int member)
         {
             var front=Front;
-            var door=Main ? new Vector2(Source.Side>0 ? 0 : Battlefield.Width,Source.Position.y+8+Spread(Gate)*7) :
-                Source.Position+front*((Gate%2==0 ? Source.Plan.Depth : Source.Plan.Width)*.5f);
+            Vector2 door;
+            if (!Main) door=Source.Position+front*((Gate%2==0 ? Source.Plan.Depth : Source.Plan.Width)*.5f);
+            else if (front.y==0) door=new Vector2(Source.Side>0 ? 0 : Battlefield.Width,Source.Position.y+8+Spread(Gate)*7);
+            else door=new Vector2(Source.Position.x+Spread(Gate)*7,front.y>0 ? 0 : Battlefield.Height);
             return door+Vector2.Perpendicular(front)*(Spread(member%3)*1.5f);
         }
 
@@ -126,7 +129,10 @@ namespace Siltline
             // Keep the dispatch time, FOB and any destination post the player
             // chose. Research and base changes only affect subsequent orders.
             var item=new Production { Role=role, Source=order.source, Outpost=post, Fleet=fleet, Waiting=order.waiting,
-                Cost=order.cost, Staff=order.staff, Main=order.source==f.Sites[0], DispatchSeconds=f.DispatchSeconds(role) };
+                Cost=order.cost, Staff=order.staff, DispatchSeconds=f.DispatchSeconds(role) };
+            // Open districts bring reinforcements in alongside the freight lane.
+            // Use the fixed approach even when the truck is on its return leg.
+            if (order.source==f.Sites[0]) item.MainApproach=f.OpenCountry ? f.Inbound.Approach : Vector2.right*f.Side;
             item.Left=item.DurationTicks;
             f.Supplies-=item.Cost;
             f.Personnel-=item.Staff;

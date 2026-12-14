@@ -89,11 +89,15 @@ namespace Siltline
         }
 
         static Step OpeningLab => new(Works.Research,10,-15,DeliverySchedule.First/60f);
+        static Step OpeningTrench => new(Works.Trench,36,0,.7f,0,18);
+        // Open ground needs no building programme. Crews can dig for free
+        // while the first recruits deploy, then respond to actual shortages.
+        static readonly Step[] openProgram = { OpeningTrench };
         static readonly Step[] baseProgram =
         {
             OpeningLab,
             new Step(Works.Outpost,22,4,.5f),
-            new Step(Works.Trench,36,0,.7f,0,18),
+            OpeningTrench,
             new Step(Works.MGNest,33,-4,4),
             new Step(Works.ForwardBase,0,0,7),
             new Step(Works.Clinic,-4,13,8,90),
@@ -340,7 +344,7 @@ namespace Siltline
             bool known=reports.KnownBases.Count>0;
             bool needsStop=false;
             // When stock cannot cover a post, favour shorter trips from the yard.
-            float shortage=1-Mathf.Clamp01(own.Supplies/Blueprint.Of(PostType).Cost);
+            float shortage=own.OpenCountry ? 0 : 1-Mathf.Clamp01(own.Supplies/Blueprint.Of(PostType).Cost);
             // An objective held by reported armour waits for the means to fight it.
             bool armoured=CanFightArmour(reports);
             void Consider(int key,Vector2 point,float priority)
@@ -409,7 +413,7 @@ namespace Siltline
         {
             this.own = own;
             this.towns=towns ?? System.Array.Empty<Town>();
-            program=this.towns.Count==0 ? baseProgram : townProgram;
+            program=own.OpenCountry ? openProgram : this.towns.Count==0 ? baseProgram : townProgram;
             townPosts=new int[this.towns.Count];
             townSupport=new int[this.towns.Count];
             luck=((uint)seed*2654435761u)^0x9e3779b9u;
@@ -791,8 +795,9 @@ namespace Siltline
             return false;
         }
 
-        bool PostComplete()
+        bool CheckpointReady()
         {
+            if (own.OpenCountry) return true;
             foreach (var b in buildings)
                 if (b.BuiltBy==own.Side && !b.Collapsed &&
                     (PostType==Works.Outpost ? b.Service is { Type: Works.Outpost, Lost: false } : b.Model=="Bunker") &&
@@ -817,6 +822,7 @@ namespace Siltline
             if (Unlock(Role.Guard)) return;
             if (now<fieldDemandUntil && own.Works.Count>=2 && Unlock(Role.Specialist)) return;
             if (Unlock(Role.Warden)) return;
+            if (own.OpenCountry && own.Count+own.Reserved>=own.Slots-1 && Pursue(Tech.Reserves)) return;
             if (towns.Count>0 && (Unlock(Role.AFV) || Unlock(Role.Mortar))) return;
             if (Unlock(Role.IFV)) return;
             if (Unlock(Role.Mortar)) return;
@@ -1010,11 +1016,11 @@ namespace Siltline
             bool needPatrol=!townMatch && canOrder && minutes>3 && roster[(int)Role.Scout]==0 && line>=2 && Eligible(Role.Scout);
             bool saveForUnit=needPatrol || service.HasValue || vehicle.HasValue ||
                 (!townMatch && canOrder && line>=2 && guard==0 && Eligible(Role.Guard));
-            bool needsPost=checkpoint && arrived>=0 && !PostComplete();
+            bool needsPost=checkpoint && arrived>=0 && !CheckpointReady();
             if (needsPost)
                 foreach (var w in own.Works)
                     if (w.Type==PostType && (w.Start-objective).sqrMagnitude<25*25) { needsPost=false; break; }
-            bool room=own.Works.Count<2, retry=tick>=retryConstruction && room;
+            bool room=own.Works.Count<2, retry=tick>=retryConstruction && room && (!own.OpenCountry || !saveForUnit);
             bool due=NextBuild(minutes,out var next,out var at);
             // Make room for reinforcements and research before the next
             // optional purchase. A report-driven response keeps its budget.
@@ -1027,12 +1033,12 @@ namespace Siltline
                 Orders.Add(Direction.Build(PostType,objective+side*7,facing));
             }
             else if (retry && casualties>=3 && own.Works.Count==0 && !Ready(Works.Clinic) && own.Supplies>=Blueprint.Of(Works.Clinic).Cost &&
-                own.Personnel>=Blueprint.Of(Works.Clinic).Staff)
+                own.Personnel>=Blueprint.Of(Works.Clinic).Staff+(own.OpenCountry ? Profile.Roster[(int)Role.Line].Personnel : 0))
             {
                 rebuilding=true;
                 Orders.Add(Direction.Build(Works.Clinic,home+side*16,facing));
             }
-            else if (retry && Rebuild()) { }
+            else if (retry && !own.OpenCountry && Rebuild()) { }
             else if (retry && !needsPost && (full && (!due || Blueprint.Of(next.Type).Slots==0) || !saveForUnit && !due) &&
                 ExpandServices(minutes,full,hasArmour)) { }
             // One new job at a time, so the crews aren't spread thin.
@@ -1084,7 +1090,7 @@ namespace Siltline
                 if (backlogWork && crews<2 && hasArmour && vehicle is not Role.Warden)
                     Offer(Role.Engineer,122);
             }
-            if (roster[(int)Role.Mole]==0 && own.Works.Exists(w=>w.Type==Works.Trench)) Offer(Role.Mole,130);
+            if (!own.OpenCountry && roster[(int)Role.Mole]==0 && own.Works.Exists(w=>w.Type==Works.Trench)) Offer(Role.Mole,130);
             if (townMatch && roster[(int)Role.Scout]==0 && (line==0 || !saveForUnit)) Offer(Role.Scout,129);
             if (casualties>=2 && medic<1) Offer(Role.Medic,135);
             if (fieldPatients>=3 && medic==1) Offer(Role.Medic,128);
@@ -1113,7 +1119,7 @@ namespace Siltline
             if (shortages>0 && roster[(int)Role.Hauler]==0) Offer(Role.Hauler,100);
             if (guard==1 && minutes>=8) Offer(Role.Guard,78);
             if (line>=2 && medic==0 && (casualties>0 || hasArmour)) Offer(Role.Medic,68+Mathf.Min(30,casualties*4));
-            if (crews<2 && minutes>5) Offer(Role.Engineer,46);
+            if (!own.OpenCountry && crews<2 && minutes>5) Offer(Role.Engineer,46);
             if (recruit.HasValue)
             {
                 if (depot!=own.DeploymentBase) Orders.Add(Direction.Base(depot));
@@ -1958,12 +1964,12 @@ namespace Siltline
             if (launched>=0 && assault.Count==0) Finish(true);
             float minutes = tick*Skirmish.Step/60;
             bool canStart=assault.Count==0 && tick>=regroupUntil;
-            bool readyPair=minutes>5 || lost;
+            bool readyPair=own.OpenCountry || minutes>5 || lost;
             if (canStart && holder!=null && !danger.HasValue && readyPair)
             {
-                // Allow the second squad to leave a quiet base once the
-                // clinic and mobile support are available.
-                bool supported=Ready(Works.Clinic) && own.CanRecruit(Role.Warden);
+                // Open districts can send the first pair from a quiet base
+                // without waiting for a clinic or mobile support.
+                bool supported=own.OpenCountry || Ready(Works.Clinic) && own.CanRecruit(Role.Warden);
                 if ((supported || minutes>12) && available.Count==0 && defender!=null && reports.KnownBases.Count>0)
                 {
                     available.Add(defender);
@@ -2093,7 +2099,7 @@ namespace Siltline
                 // Give a quiet checkpoint at least 20 seconds to settle.
                 // Leave builders to finish the post after a minute, even on
                 // the first leg, where they may still be walking from home.
-                if (tick-arrived>=400 && (PostComplete() || tick-arrived>=1200) && distance<22 &&
+                if (tick-arrived>=400 && (CheckpointReady() || tick-arrived>=1200) && distance<22 &&
                     Recent(reports,objective,tick)==0)
                 {
                     ++secured;

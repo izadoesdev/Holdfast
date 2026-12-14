@@ -21,16 +21,18 @@ namespace Siltline
         Vector2 MapPoint(Vector2 p) => new Vector2(chart.x+p.x/Battlefield.Width*chart.width,
                                                     chart.yMax-p.y/Battlefield.Height*chart.height);
 
-        string ChartTitle => play.SelectedPerson>=0?"LOCAL VIEW":Game.Map.Layout.Winter?"FROSTMILL":"ALDER REACH";
+        string ChartTitle => play.SelectedPerson>=0?"LOCAL VIEW":Upper(Game.Map.Layout.Name);
 
         void Survey(Rect box,Vale layout)
         {
-            if (!layout.Winter)
+            Paint(box,white,layout.Id switch
             {
-                Paint(box,white,new Rect(1040,640,640,512));
-                return;
-            }
-            Paint(box,white,new Rect(1040,2732,560,448));
+                District.Frostmill => new Rect(1040,2732,560,448),
+                District.DryHollow => new Rect(1612,2732,430,216),
+                District.WhiteBasin => new Rect(1612,2960,430,216),
+                _ => new Rect(1040,640,640,512)
+            });
+            if (layout.Id!=District.Frostmill) return;
             float sx=box.width/Battlefield.Width,sy=box.height/Battlefield.Height;
             foreach (var street in Vale.Streets)
                 Block(box.x+street.x*sx,box.yMax-street.yMax*sy,street.width*sx,street.height*sy,Fade(ink,.74f));

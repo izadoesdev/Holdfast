@@ -49,6 +49,9 @@ draw.rectangle((2,599,17,615),fill="white")
 sheet.paste(Image.open(FIELD/"Icons.png"),(0,640))
 sheet.paste(Image.open(FIELD/"Chart.png").convert("RGBA"),(1040,640))
 sheet.paste(Image.open(FIELD/"SnowChart.png").convert("RGBA"),(1040,2732))
+# The chart renderer restores the survey's 5:4 aspect at every zoom.
+for filename,y in [("DryHollow",2732),("WhiteBasin",2960)]:
+    sheet.paste(Image.open(ROOT/"Art"/(filename+".png")).resize((430,216),Image.Resampling.LANCZOS),(1612,y))
 
 # Small, unlabelled line glyphs for command verbs.
 def icon(index, strokes):

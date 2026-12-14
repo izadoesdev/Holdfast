@@ -855,7 +855,7 @@ def surface(props,rng):
     return atlas.convert("RGB")
 
 
-def far_cover(atlas,props):
+def far_cover(atlas,props,filename="Canopy.png"):
     # Four pixels per metre. Stamp shadows separately so overlapping trees
     # share shade, then light the crown edges facing the afternoon sun.
     proxy=atlas.resize((4*SPAN,4*SPAN),Image.Resampling.LANCZOS)
@@ -895,11 +895,11 @@ def far_cover(atlas,props):
             leaves.ellipse((a-r,b-r,a+r,b+r),tuple(map(int,base*light)))
     proxy.paste((28,37,33),(0,0,*proxy.size),shade.filter(ImageFilter.GaussianBlur(1.35)))
     proxy.paste(crowns,mask=crowns)
-    proxy.save(OUT/"Canopy.png")
+    proxy.save(OUT/filename)
 
 
 def export(name,home,props,sites,roads,bridges,channel,heights):
-    mid,width=channel(np.arange(H+1))
+    mid,width=channel(np.arange(H+1)) if channel else (np.array([]),np.array([]))
     # One bit per metre cell, south row first. Sample the same splines and
     # widths as the painted surface, before adding gravel or grassy verges.
     lanes,_=roadmask(2*SPAN,roads=roads,crossings=bridges,channel=channel)

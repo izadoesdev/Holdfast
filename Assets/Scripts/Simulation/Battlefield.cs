@@ -4,6 +4,9 @@ using UnityEngine;
 
 namespace Siltline
 {
+    // Saved district IDs. Keep the two original choices at 0 and 1.
+    public enum District { Alder, Frostmill, DryHollow, WhiteBasin }
+
     [Serializable]
     public sealed class Vale
     {
@@ -23,13 +26,22 @@ namespace Siltline
         public float[] middle, halfWidth;
         public int[] bridges, levels;
         public string roads;
-        [NonSerialized] public bool Winter;
-        public string Name => Winter ? "Frostmill" : "Alder Reach";
+        [NonSerialized] public District Id;
+        public bool Winter => Id is District.Frostmill or District.WhiteBasin;
+        public bool OpenCountry => Id is District.DryHollow or District.WhiteBasin;
+        public bool HasRiver => middle.Length!=0;
+        public string Name => Title(Id);
+        public static string Title(District id) => id switch
+        {
+            District.Alder=>"Alder Reach", District.Frostmill=>"Frostmill",
+            District.DryHollow=>"Dry Hollow", District.WhiteBasin=>"White Basin",
+            _=>throw new ArgumentOutOfRangeException(nameof(id))
+        };
         internal static readonly Vector2 Train=new(151,155), Platform=new(150,158), Tower=new(170,158.5f);
         internal static readonly Vector2 Quay=new(77.5f,154), BondStore=new(83.5f,154);
         internal static readonly Vector2 LowerLift=new(305,260), LiftTower=new(334,260), UpperLift=new(365,260);
         internal const float WharfDeck=1.32f, CraneReach=4.35f;
-        internal float LaunchDrift(float z) => Winter
+        internal float LaunchDrift(float z) => Id==District.Frostmill
             ? Mathf.SmoothStep(.27f,1.22f,Mathf.InverseLerp(6,15,Mathf.Abs(z-Quay.y))) : 1.22f;
         // Shared by the scenery and route grid. Dimensions are the solid
         // objects only; leave the space beneath wires and overhangs open.
@@ -81,11 +93,13 @@ namespace Siltline
         // of the process. Keep the decoded survey private. Tests legitimately
         // flatten terrain, remove props and change roads on their own copy.
         static Vale batchSurvey;
-        public static Vale Load(bool winter=false)
+        public static Vale Load(bool winter=false) => Load(winter ? District.Frostmill : District.Alder);
+
+        public static Vale Load(District id)
         {
             bool grouped=Application.isBatchMode && (Application.isEditor || SavedOptions.Flag("-siltline-scenarios"));
-            if (grouped && !winter) return (batchSurvey??=ReadSurvey(false)).CopySurvey();
-            return ReadSurvey(winter);
+            if (grouped && id==District.Alder) return (batchSurvey??=ReadSurvey(id)).CopySurvey();
+            return ReadSurvey(id);
         }
 
         Vale CopySurvey()
@@ -100,16 +114,17 @@ namespace Siltline
             return copy;
         }
 
-        static Vale ReadSurvey(bool winter)
+        static Vale ReadSurvey(District id)
         {
-            string path=winter ? "Field/Frostmill" : "Field/Vale";
+            string path=id==District.Alder ? "Field/Vale" : "Field/"+id;
             var map=JsonUtility.FromJson<Vale>(Resources.Load<TextAsset>(path).text);
+            map.Id=id;
             if (map.levels.Length!=(Battlefield.Width+1)*(Battlefield.Height+1) ||
-                map.middle.Length!=Battlefield.Height+1 || map.halfWidth.Length!=map.middle.Length)
+                (map.HasRiver ? map.middle.Length!=Battlefield.Height+1 : map.bridges.Length!=0 || !map.OpenCountry) ||
+                map.halfWidth.Length!=map.middle.Length)
                 throw new InvalidOperationException("Wrong terrain dimensions in "+path);
-            map.Winter=winter;
-            if (winter) map.BuildStation();
-            Architecture.Populate(map);
+            if (id==District.Frostmill) map.BuildStation();
+            if (!map.OpenCountry) Architecture.Populate(map);
             return map;
         }
 
@@ -356,7 +371,7 @@ namespace Siltline
             for (int x = 0; x <= Width; ++x)
             {
                 surface[z*Stride+x] = layout.levels[z*Stride+x]*.01f;
-                if (x>=Width || z>=Height) continue;
+                if (x>=Width || z>=Height || !layout.HasRiver) continue;
                 var point=new Vector2(x+.5f,z+.5f);
                 float bank=Shore(point);
                 // Side rails continue over dry land. Enter a bridge via its
@@ -381,7 +396,7 @@ namespace Siltline
             BlockSite(layout.home + new Vector2(3,-7.6f),1.37f,1.32f);
             BlockSite(layout.home + new Vector2(-8,2),1.37f,1.32f);
             for (int i=0;i<layout.relays.Length;i++) BlockSite(layout.relays[i],3.6f,footprint:i==0 || i==2);
-            if (layout.Winter)
+            if (layout.Id==District.Frostmill)
             {
                 BlockRect(Vale.Train,0,18,2.6f,4);
                 BlockRect(Vale.Platform,0,13,2.6f,4.4f);
@@ -428,9 +443,13 @@ namespace Siltline
                     prop.Point,prop.yaw,prop.radius,Routes));
             }
             // Label connected ground once, after every rotated footprint is solid.
-            Routes.Nearest(layout.home,Travel.Foot,out var yard);
+            // On a clear plateau the nearest free cells around the FOB tie.
+            // Give each route the same inward-facing start on its own apron.
+            var apron=layout.home;
+            if (layout.OpenCountry) apron+=(Mirror(apron)-apron).normalized*8;
+            Routes.Nearest(apron,Travel.Foot,out var yard);
             Yard = yard;
-            Routes.Nearest(Mirror(layout.home),Travel.Foot,out var opposite);
+            Routes.Nearest(Mirror(apron),Travel.Foot,out var opposite);
             Opposite = opposite;
             foreach (var building in Structures)
             {
@@ -822,6 +841,7 @@ namespace Siltline
 
         public float Shore(Vector2 p)
         {
+            if (!Layout.HasRiver) return float.PositiveInfinity;
             float z=Mathf.Clamp(p.y,0,Height);
             int i=Mathf.Min((int)z,Height-1);
             return Mathf.Abs(p.x-Mathf.Lerp(Layout.middle[i],Layout.middle[i+1],z-i))
