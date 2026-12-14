@@ -980,6 +980,8 @@ namespace Siltline
                     step?.Invoke();
                     Drive();
                     yield return null;
+                    // Batch mode has no display loop to submit the camera tour.
+                    if (target && trace!=null) rig.Lens.Render();
                     double now=Time.realtimeSinceStartupAsDouble, wall=(now-previous)*1000;
                     previous=now;
                     all.Add(wall);
@@ -1086,6 +1088,7 @@ namespace Siltline
                 trace.EndTrace();
                 string path=Value("-hitch-trace");
                 int traced=trace.variantCount;
+                Require(traced>0 ? null : "No shader variants recorded on the camera tour");
                 // -hitch-merge a,b: earlier traces, so states one tour happened to miss stay.
                 foreach (var earlier in (Value("-hitch-merge") ?? "").Split(',',StringSplitOptions.RemoveEmptyEntries))
                     Debug.Log($"HITCH merged {earlier}: {trace.Append(new UnityEngine.Rendering.GraphicsStateCollection(earlier))}");
@@ -1503,16 +1506,28 @@ namespace Siltline
                 foreach (var b in game.Structures)
                     if (b.Model==model && b!=house && b.Inside==0 && !b.Collapsed) { empty=b; break; }
                 if (empty==null) continue;
-                field.Rig.Inspect(empty.Center+(empty.TwoStorey ? field.Rig.North*5 : Vector2.zero),true);
+                field.Rig.Inspect(empty.Center,false);
                 if (empty.Plan!=null) yield return Shot(model+"Exterior",away,60);
                 else for (int i=0;i<60;i++) yield return null;
                 // Hover an upstairs window for the upper floor, a ground one for below.
                 for (int floor=empty.TwoStorey ? 1 : 0;floor>=0;floor--)
                 {
-                    int post=0;
-                    while (post<empty.Capacity-1 && (empty.Storey(post)>1)!=(floor==1)) ++post;
-                    var at=lens.WorldToScreenPoint(empty.Window(post).World(game.Map.Natural(empty.Center)+empty.Floor+empty.Storey(post)+1.2f));
-                    yield return Shot(model+(floor==1 ? "RoomsUpper" : "Rooms"),(Vector2)at);
+                    // A window can project under the sidebar or another roof.
+                    // Verify the actual hover before saving an interior view.
+                    bool opened=false;
+                    for (int post=0;post<empty.Capacity;++post)
+                    {
+                        if (empty.Level(post)!=floor || !empty.Available(post)) continue;
+                        var at=lens.WorldToScreenPoint(empty.Window(post).World(game.Map.Natural(empty.Center)+empty.Floor+empty.Storey(post)+1.2f));
+                        Point(mouse,(Vector2)at);
+                        for (int i=0;i<4;i++) yield return null;
+                        if (field.HoveredStructure!=empty) continue;
+                        if (empty.TwoStorey && field.View.LookingDownstairs(empty)!=(floor==0)) continue;
+                        opened=true;
+                        yield return Shot(model+(floor==1 ? "RoomsUpper" : "Rooms"),(Vector2)at);
+                        break;
+                    }
+                    Require(opened ? null : $"Could not inspect {empty.Name}, floor {floor}");
                 }
             }
             foreach (var terrace in game.Structures)
