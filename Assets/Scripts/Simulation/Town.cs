@@ -12,14 +12,23 @@ namespace Siltline
 
         // Home, flank, shared ridge, flank, home. TownChecks measures the
         // paired walking routes on both maps, not just straight-line distance.
-        internal static readonly (string name,Vector2 point)[] District =
+        static readonly (string name,Vector2 point)[] Alder =
         {
-            ("Bellmarket",new Vector2(158,104)),
-            ("Ferry",new Vector2(118,270)),
-            ("Highridge",new Vector2(215,228)),
-            ("Sawpit",new Vector2(351.5f,85.5f)),
-            ("Granary",new Vector2(315.5f,309.5f))
+            ("Ferry",new Vector2(114,266)),
+            ("Bellmarket",new Vector2(160,102)),
+            ("Crossroads",new Vector2(322,254)),
+            ("Granary",new Vector2(482,394)),
+            ("East Mill",new Vector2(518,236))
         };
+        static readonly (string name,Vector2 point)[] Frostmill =
+        {
+            ("Station",new Vector2(156,162)),
+            ("Quarry",new Vector2(448,88)),
+            ("Ridge Pass",new Vector2(312,246)),
+            ("Narrows",new Vector2(190,382)),
+            ("Ironworks",new Vector2(479,339))
+        };
+        internal static (string name,Vector2 point)[] District(Vale layout) => layout.Winter ? Frostmill : Alder;
 
         public readonly string Name;
         public readonly Vector2 Center;
@@ -32,7 +41,7 @@ namespace Siltline
 
         internal Town(Battlefield map,int index)
         {
-            var place=District[index];
+            var place=District(map.Layout)[index];
             Name=place.name;
             if (!map.Routes.NearestReachable(map.Yard,place.point,Travel.Foot,out Center,6) ||
                 !map.Routes.Reachable(map.Opposite,Center,Travel.Foot))

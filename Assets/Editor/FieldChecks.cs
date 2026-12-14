@@ -11,13 +11,17 @@ namespace Siltline.Editor
         // -check <Name> runs one field check, e.g. -check Battle.
         public static void Run()
         {
-            FieldArt.Prepare();
             var args=Environment.GetCommandLineArgs();
             int at=Array.IndexOf(args,"-check");
-            if (at<0 || at+1>=args.Length) { Debug.Log(CheckArt()+" "+Verify()); return; }
+            if (at<0 || at+1>=args.Length) { FieldArt.Prepare(); Debug.Log(CheckArt()+" "+Verify()); return; }
+            var names=args[at+1].Split(',');
+            // Simulation checks only need the imported layout. Retain preparation
+            // for checks that inspect the generated player materials or models.
+            if (Array.Exists(names,n=>n is "Vehicles" or "ConstructionStages" or "Crewing" or "Buildings" or "InteriorCuts"))
+                FieldArt.Prepare();
             // Several names run in turn and all report: -check Soak,Edges.
             Exception failure=null;
-            foreach (var name in args[at+1].Split(','))
+            foreach (var name in names)
             {
                 var check=typeof(FieldChecks).GetMethod(name,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static);
                 if (check==null) throw new InvalidOperationException("No field check named "+name);
@@ -138,6 +142,8 @@ namespace Siltline.Editor
         static void Cohesion() => CohesionChecks.Run();
         static void Replace() => ReplacementChecks.Run();
         static void Decisions() => DecisionChecks.Run();
+        static string Alder(Vale vale) => TownChecks.District(vale);
+        static string Frostmill() => TownChecks.District(Vale.Load(true));
         static string Towns(Vale vale) => TownChecks.Run(vale);
         static void Response() => ResponseChecks.Run();
         static void Traffic() => RoadChecks.Run();
@@ -1247,7 +1253,10 @@ namespace Siltline.Editor
             game.Prebuild(Works.Barracks);
             Advance(game,15);
             Require(game.Deploy(Role.Line,out var team)==null,"squad recruitment");
-            game.Move(team,new Vector2(149,115));
+            // Walk across the nearest bridge to the opposite bank.
+            int crossing=vale.bridges[vale.bridges.Length-1];
+            var goal=new Vector2(vale.middle[crossing]-30,crossing);
+            game.Move(team,goal);
             var water=new Vector2(vale.middle[83],83);
             Require(!game.Map.Routes.Free(water,Travel.Foot) && !game.Map.Routes.Free(water,Travel.Wheel),"water passable");
             foreach(int z in vale.bridges)
@@ -1305,7 +1314,7 @@ namespace Siltline.Editor
             for(int i=0;i<moving.Length;++i)
             {
                 var p=game.FriendlyMotion(team,i,1).Position;
-                Require((p-new Vector2(149,115)).sqrMagnitude<9*9,"member stranded: "+i+" at "+p);
+                Require((p-goal).sqrMagnitude<9*9,"member stranded: "+i+" at "+p);
             }
             var roads=new Routes();
             roads.Block(new Vector2(4.5f,5.5f),.8f,Travel.Foot);
@@ -1541,8 +1550,8 @@ namespace Siltline.Editor
         static void Construction(Vale vale)
         {
             var game=new Skirmish(vale);
-            Vector2 start=new Vector2(49,102),end=new Vector2(56,102);
-            var site=new Vector2(28,66);
+            Vector2 start=vale.home+new Vector2(9,-2),end=start+Vector2.right*7;
+            var site=vale.home+new Vector2(-12,-38);
             Require(game.Commission(Works.ForwardBase,site,site)!=null,"base without staff");
             Require(game.CheckWork(Works.Trench,start,game.Groups[2].Position,game.Groups[1])==null,"an idle digger in the way blocks work");
             Require(game.Commission(Works.Trench,start,start)!=null,"zero length");
@@ -1570,10 +1579,10 @@ namespace Siltline.Editor
             for (int t=0;t<20*60 && game.BuildError(Works.ForwardBase)!=null;t++) game.Tick();
             Require(game.BuildError(Works.ForwardBase)==null,"FOB stock: "+game.BuildError(Works.ForwardBase));
             float best=42*42;
-            for(int z=63;z<147;z+=3)
-            for(int x=9;x<84;x+=3)
+            for(int z=-42;z<=42;z+=3)
+            for(int x=-42;x<=42;x+=3)
             {
-                var candidate=new Vector2(x,z);
+                var candidate=vale.home+new Vector2(x,z);
                 float d=(candidate-vale.home).sqrMagnitude;
                 // Preserve the open-ground, short-haul fixture. Clearing() tests
                 // the distinct case where work starts among trees.
@@ -1676,7 +1685,7 @@ namespace Siltline.Editor
             Vector2 straight=default;
             for (int i=0;i<600;i++)
             {
-                var p=new Vector2(60,150)+new Vector2(Mathf.Cos(i*2.39996f),Mathf.Sin(i*2.39996f))*(14+i*.2f);
+                var p=vale.home+new Vector2(Mathf.Cos(i*2.39996f),Mathf.Sin(i*2.39996f))*(14+i*.2f);
                 if (game.CheckWork(Siltline.Works.Trench,p,p+new Vector2(10,0))==null && game.CheckPath(Siltline.Works.Trench,Branch(p))==null) { straight=p; break; }
             }
             Require(straight!=default,"no clear ground for the trench pair");
@@ -3180,7 +3189,7 @@ namespace Siltline.Editor
             var game=new Skirmish(vale);
             game.Company.Supplies+=300;
             game.Company.Personnel+=20;
-            var spot=ClearSite(game,Works.ForwardBase,new Vector2(104,150));
+            var spot=ClearSite(game,Works.ForwardBase,Vector2.Lerp(vale.home,game.Rival.Yard,.16f));
             // Built as a crew would: its ground cleared of trees first, whose
             // canopy otherwise hides it from every side.
             var build=new Assignment{ Type=Works.ForwardBase,Side=1,Start=spot,End=spot };

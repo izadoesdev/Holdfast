@@ -12,9 +12,15 @@ To play from source, open the project in Unity **6000.7.0f1**, load
 `Assets/Scenes/LowWater.unity` and press Play. The scene generates the field
 at runtime. The imported art is included; you don't need Blender to play.
 
-Choose **New battle** and select **Alder Reach** or **Frostmill**. The winter
-district adds a station, market and freight yards. The railway viaduct carries
-rail only. Use the marked road crossings to reach the yards.
+Choose **New battle** to pick a 640 × 512 metre district. Both starting bases
+have a 60 metre building radius. Leave the short supply road to the nearest
+map edge open for deliveries.
+
+- **Alder Reach** starts in the northwest. Six crossings link the west bank
+  to orchards, farmland and the eastern mill. The rival starts in the southeast.
+- **Frostmill** starts in the southwest. Four road bridges cross the reservoir
+  narrows. The railway runs through Station and the freight yards. Its viaduct
+  carries rail only. The rival starts in the northeast.
 
 Set starting supplies for both sides (100, 200 or 300)
 and, for timed modes, choose 5, 10, 15, 20 or 30 minutes. **Deploy** starts the clock.
@@ -422,6 +428,7 @@ uv pip install --python .art-env/bin/python bpy==4.5.17 numpy==1.26.4 pillow==13
 npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsource/barlow-semi-condensed@5.3.1 @fontsource/ibm-plex-mono@5.3.2
 .art-env/bin/python Art/bake.py
 .art-env/bin/python Art/ground.py
+.art-env/bin/python Art/frostmill.py
 .art-env/bin/python Art/icons.py
 .art-env/bin/python Art/hud.py
 .art-env/bin/python Art/sounds.py

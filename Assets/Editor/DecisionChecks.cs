@@ -478,7 +478,7 @@ namespace Siltline.Editor
             Require(pair.Count==2 && pair.TrueForAll(d=>Vector2.Distance(d.Point,home)<.2f*way),
                 $"Known main base bypassed the first checkpoint: form-up {string.Join(", ",pair.ConvertAll(d=>Vector2.Distance(d.Point,home).ToString("F0")))} m from home, base {way:F0} m");
             foreach (var d in pair) reports.Units[d.Group].Position=d.Point;
-            var local=pair[0].Point+Vector2.up*20;
+            var local=pair[0].Point+Vector2.Perpendicular((far-home).normalized)*20;
             reports.Receive(new Sighting(42,201,"Test",local,Vector2.left,Role.Line),201);
             ai.Think(reports,201);
             Require(ai.Orders.Exists(d=>d.Reason=="Contest nearby ground" && d.Point==local),

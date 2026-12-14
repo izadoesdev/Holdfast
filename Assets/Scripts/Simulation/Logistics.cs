@@ -46,8 +46,21 @@ namespace Siltline
 
         public DeliverySchedule(Vector2 home,int side = 1)
         {
-            bay=home+Vector2.down*10;
-            gate=new Vector2(side>0 ? 1 : Battlefield.Width-1,bay.y);
+            // Both districts have a straight freight spur on the near end of
+            // each starting plateau. Follow it all the way to the unloading bay.
+            bool south=home.y<Battlefield.Height*.5f;
+            float edge=side>0 ? 1 : Battlefield.Width-1;
+            float end=south ? 1 : Battlefield.Height-1;
+            if (Mathf.Abs(edge-home.x)<Mathf.Abs(end-home.y))
+            {
+                bay=home+Vector2.down*10;
+                gate=new Vector2(edge,bay.y);
+            }
+            else
+            {
+                bay=home+new Vector2(-10*side,south ? -13 : 13);
+                gate=new Vector2(bay.x,end);
+            }
             Previous=Position=gate;
         }
 
@@ -367,6 +380,18 @@ namespace Siltline
                 if (obstructs) continue;
                 if (probe!=null)
                 {
+                    // Don't push a crew onto the exit when the building
+                    // becomes solid. BlockRect measures from cell centres.
+                    var plan=probe.Source.Plan;
+                    foreach (var member in people)
+                    {
+                        if (member.Team.Side!=f.Side || !member.Mobile || member.Inside || member.Team.Safe) continue;
+                        var cell=new Vector2((int)member.Position.x+.5f,(int)member.Position.y+.5f);
+                        if (!InRect(cell,p,yaw,plan.Width,plan.Depth,member.Team.Stats.Human ? .75f : 1.9f)) continue;
+                        obstructs=true;
+                        break;
+                    }
+                    if (obstructs) continue;
                     probe.Source.Position=p;
                     // Only prebuilt yards need three parking lanes. During
                     // play return the first usable site without scanning the

@@ -170,6 +170,7 @@ namespace Siltline
             Shader.SetGlobalFloat("_Frostmill",map.Layout.Winter?1:0);
             paint = company;
             turf = new Material(Resources.Load<Material>("Field/Meadow"));
+            if (map.Layout.Winter) turf.SetTexture("_Canopy",Resources.Load<Texture2D>("Field/SnowCover"));
             water = new Material(Resources.Load<Shader>("Field/Current"));
             water.mainTexture=turf.GetTexture("_Grit");
             const int span=Battlefield.Width+64;
@@ -186,7 +187,7 @@ namespace Siltline
             }
             channel=RiverMesh();
             MeshObject(channel,water,"Alder River",root).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
-            if (System.Array.Exists(field.Layout.props,p=>p.model=="Landing"))
+            if (map.Layout.Winter || System.Array.Exists(field.Layout.props,p=>p.model=="Landing"))
             {
                 var boat=Shape("Landing","_Launch");
                 var finish=boat.GetComponent<MeshRenderer>().sharedMaterial;
@@ -269,7 +270,6 @@ namespace Siltline
                 Quaternion rotation = Quaternion.Euler(0,p.yaw,0);
                 var scale=Vector3.one*p.size;
                 if (p.Crop) scale=new Vector3(1,p.size,1.09f);
-                if (field.Layout.Winter && kind.Grass) scale.y*=.26f;
                 if (species=="Tuft" && field.Shore(p.Point)<.75f) scale.y*=2.65f;
                 batch.Poses.Add(Matrix4x4.TRS(at,rotation,scale));
                 ++kind.Count;
@@ -424,6 +424,31 @@ namespace Siltline
                 for (int i=-2;i<=1;i++)
                     if (field.OnRoad(new Vector2(x+i,z+j))) edge++;
                 winterWear[index].b=(byte)(n*31+edge*8);
+            }
+            // Compacted snow under both camps, with paired wheel tracks
+            // turning in from the freight spur and a footpath to the stores.
+            foreach (int side in new[]{1,-1})
+            {
+                var yard=side>0 ? field.Layout.home : Battlefield.Mirror(field.Layout.home);
+                float approach=yard.y<Battlefield.Height*.5f ? -1 : 1;
+                for (int z=-10;z<=10;z++)
+                for (int x=-12;x<=12;x++)
+                {
+                    float distance=new Vector2(x*.85f,z).magnitude;
+                    float wear=Mathf.InverseLerp(10,5,distance+.7f*Mathf.Sin(x*.93f+z*.62f));
+                    winterWear[((int)yard.y+z)*WearStride+(int)yard.x+x].a=(byte)(wear*143);
+                }
+                for (int k=0;k<=48;k++)
+                {
+                    float t=k/48f;
+                    float turn=t*Mathf.PI*.5f;
+                    for (int wheel=-1;wheel<=1;wheel+=2)
+                    {
+                        float r=6+wheel*.96f;
+                        Wear(yard+new Vector2(-side*(4+r*Mathf.Cos(turn)),approach*(13-r*Mathf.Sin(turn))));
+                    }
+                    Wear(yard+new Vector2(-8+11*t,2-10*t));
+                }
             }
             // Forklift lanes between the log deck and lumber, and the
             // lorry's curved approach from the market road. Visual only.

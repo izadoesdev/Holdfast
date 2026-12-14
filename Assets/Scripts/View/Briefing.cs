@@ -112,9 +112,9 @@ namespace Siltline
 
         void District(Rect box)
         {
-            Paint(box,paper,new Rect(1040,640,640,512));
             bool setup=play.Menu==Panel.Setup;
-            if (setup?play.SnowMap:Game.Map.Layout.Winter) WinterSurvey(box);
+            var layout=setup ? play.SelectedLayout : Game.Map.Layout;
+            Survey(box,layout);
             bool towns=setup?play.Setup.Towns:Game.Rules.Towns;
             if (setup)
             {
@@ -126,7 +126,7 @@ namespace Siltline
             for (int i=0;i<2;i++)
             {
                 var f=i==0?Game.Company:Game.Rival;
-                var p=f.Sites[0].Position;
+                var p=i==0 ? layout.home : Battlefield.Mirror(layout.home);
                 var center=new Vector2(box.x+box.width*p.x/Battlefield.Width,box.yMax-box.height*p.y/Battlefield.Height);
                 var color=f.Side>0?unitBlue:accent;
                 if (setup && !towns && (play.Setup.Mode==BattleMode.Conquest || (play.Setup.Mode==BattleMode.Holdout)==(i==0)))
@@ -139,14 +139,15 @@ namespace Siltline
                 Icon(10,center.x-7,center.y-7,14,ink);
             }
             if (!towns) return;
-            for (int i=0;i<Town.District.Length;++i)
+            var district=Town.District(layout);
+            for (int i=0;i<district.Length;++i)
             {
-                var place=Town.District[i];
+                var place=district[i];
                 var center=new Vector2(box.x+box.width*place.point.x/Battlefield.Width,
                     box.yMax-box.height*place.point.y/Battlefield.Height);
                 Dot(center,16,ink);
                 Dot(center,10,setup ? amber : OwnerTint(Game.Towns[i].Owner));
-                if (setup) Tag(place.name,center+Vector2.up*19,paper,14);
+                if (setup) Tag(place.name,center+Vector2.up*19,paper,14,bounds:box);
             }
         }
 
@@ -213,9 +214,9 @@ namespace Siltline
             Text(play.SnowMap?"Frostmill":"Alder Reach",map.x,map.y-32,27,white,Type.Heavy);
             Option(new Rect(map.x,y+532,206,44),"Alder Reach",Action.District,!play.SnowMap,0);
             Option(new Rect(map.x+212,y+532,212,44),"Frostmill",Action.District,play.SnowMap,1);
-            Text(play.SnowMap?"Snow   /   Mill town and freight yards":"Summer   /   Farmland and river crossings",
+            Text(play.SnowMap?"Snow   /   Reservoirs, rail yards and ridge passes":"Summer   /   Orchards, river farms and freight roads",
                 map.x,y+598,18,quiet,max:424);
-            Code("NORTH UP",map.xMax,map.y-32,quiet,14,Align.Right);
+            Code($"{Battlefield.Width} x {Battlefield.Height} m",map.xMax,map.y-32,quiet,14,Align.Right);
             Block(map.x,map.yMax,424,49,ink);
             Dot(new Vector2(map.x+23,map.yMax+24),12,unitBlue);
             Text("FOB Alder",map.x+40,map.yMax+24,18,paper,Type.Heavy);

@@ -74,7 +74,8 @@ namespace Siltline
             {
                 return Vector3.Cross(Vale.Railway(a+.25f)-Vale.Railway(a-.25f),y).normalized;
             }
-            for (int i=0;i<672;i++)
+            int sleepers=Mathf.CeilToInt((Battlefield.Width+22)/.75f);
+            for (int i=0;i<sleepers;i++)
             {
                 float a=-11+i*.75f;
                 var from=Vale.Railway(a);
@@ -96,7 +97,7 @@ namespace Siltline
                     Face((first+last)*.5f+y*.133f,(last-first)*.505f,across*.052f,y,
                          new Color32(111,113,109,255),2);
                 }
-                if (i%64==63 || i==671) FinishSection("Frostmill line "+i/64);
+                if (i%64==63 || i==sleepers-1) FinishSection("Frostmill line "+i/64);
             }
 
             // Riveted through truss. Keep the middle span clear for launches.

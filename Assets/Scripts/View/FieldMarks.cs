@@ -116,7 +116,7 @@ namespace Siltline
             if (play.Plan.NeedsBase)
                 foreach (var site in play.Game.Company.Sites)
                 {
-                    float r = Skirmish.BaseReach(site.Type);
+                    float r = Skirmish.BaseReach(site);
                     if (!site.Lost && r > 0) Ring(site.Position,r,Mathf.Max(.09f,stroke*1.5f),new Color(blue.r,blue.g,blue.b,.5f));
                 }
         }

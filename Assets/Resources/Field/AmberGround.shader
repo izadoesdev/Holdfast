@@ -100,7 +100,7 @@ Shader "Siltline/Amber ground"
                 half3 n = normalize(i.normal);
                 half wet = 0;
                 half dug = smoothstep(.045,.46,i.dirtFog.x);
-                if (distant < 1)
+                if (_Frostmill==0 && distant < 1)
                 {
                     half4 ground = SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,uv);
                     // Cover is linear data. Keep row phase in float even on mobile GPUs.
@@ -158,7 +158,7 @@ Shader "Siltline/Amber ground"
                         albedo*=lerp(half3(1,1,1),half3(.56,.63,.71),wet);
                     }
                 }
-                if (distant>0)
+                if (_Frostmill==0 && distant>0)
                 {
                     half3 proxy = SAMPLE_TEXTURE2D(_Canopy,sampler_Canopy,uv).rgb;
                     if (i.dirtFog.z>0)
@@ -177,16 +177,18 @@ Shader "Siltline/Amber ground"
                     half rut=(1-smoothstep(.014,.072,abs(width-.84)))*nearStreet;
                     half berm=(1-smoothstep(.04,.185,abs(width-.31)))*nearStreet;
                     half shelf=smoothstep(.015,.44,i.world.y+(drift-.24)*.45);
-                    half shade=saturate(dot(albedo,half3(.25,.6,.15))*3.8);
-                    half canopy=lerp(1,.32+.68*shade,distant);
-                    half3 snow=half3(.54,.65,.78)*(.68+.38*drift+.26*grain+.22*shade)*canopy;
+                    half trees=SAMPLE_TEXTURE2D(_Canopy,sampler_Canopy,uv).r;
+                    half canopy=1-saturate(trees*1.65)*distant*(1-i.dirtFog.z)*.67;
+                    half3 snow=half3(.57,.68,.81)*(.76+.48*drift+.29*grain)*canopy;
                     half3 slush=half3(.175,.181,.192)*(.56+1.56*grain+.44*drift);
                     slush*=1.16-.5*rut;
                     snow*=1+.14*berm;
                     half worn=smoothstep(.14,.88,i.walked+(grain-.24)*.6);
                     snow=lerp(snow,slush,worn*.67);
-                    albedo=lerp(albedo,lerp(snow,slush,lane),shelf*(1-dug));
-                    wet*=lane;
+                    // Thin ice at water level and exposed earth only in excavations.
+                    half3 shore=half3(.22,.29,.34)*(.75+grain);
+                    albedo=lerp(lerp(shore,lerp(snow,slush,lane),shelf),half3(.09,.06,.045)*(.72+grain),dug);
+                    wet=(1-shelf)*nearStreet;
                 }
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.world));
                 sun.color *= SampleMainLightCookie(i.world);

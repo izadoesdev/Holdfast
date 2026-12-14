@@ -123,6 +123,7 @@ namespace Siltline
         VideoSettings video;
         Camera lens;
         Vale layout, winter;
+        internal Vale SelectedLayout => SnowMap ? winter ??= Vale.Load(true) : layout ??= Vale.Load();
         internal bool SnowMap { get; private set; }
         IEnumerator<string> loading;
         internal string LoadingStep => loading?.Current ?? "Preparing Alder Reach";
@@ -264,15 +265,14 @@ namespace Siltline
             }
             world = new GameObject("Match").transform;
             world.SetParent(transform, false);
-            if (layout==null)
+            if (layout==null && winter==null)
             {
                 foreach (var step in FieldWarmup.Run()) yield return step;
-                layout=Vale.Load();
                 yield return "Mapping the roads";
             }
-            if (SnowMap) winter ??= layout.Frostmill();
+            var selected=SelectedLayout;
             // A new chance for the rival's choices each battle; checks play a fixed one.
-            Game = new Skirmish(SnowMap ? winter : layout,rules,Application.isBatchMode ? 0 : System.Environment.TickCount);
+            Game = new Skirmish(selected,rules,Application.isBatchMode ? 0 : System.Environment.TickCount);
             ambience.Reset(Game.Map);
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map);

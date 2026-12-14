@@ -51,10 +51,16 @@ namespace Siltline
                 field.Act(Action.Deploy);
                 while (field.Menu==Panel.Loading) yield return null;
                 var district=field.Game.Map;
-                Require(district.Layout.Winter && field.Game.Structures.Count==count+13 &&
+                Require(district.Layout.Winter && district.Structures.Count(b=>Vector2.Distance(b.Center,Vale.Train)<48)>=13 &&
+                    !district.Layout.props.Any(p=>p.model=="Tuft" || p.Crop) &&
                     district.OnRoad(new Vector2(155,148)) && Shader.GetGlobalFloat("_Frostmill")==1
                     ? null : "Frostmill failed to deploy");
-                foreach (var house in district.Structures.Skip(count))
+                for (int i=0;i<12;i++) yield return null;
+                Save(lens,target,"FrostmillOpening");
+                field.Rig.Overview();
+                for (int i=0;i<110;i++) yield return null;
+                Save(lens,target,"FrostmillOverview");
+                foreach (var house in district.Structures)
                     Require(district.Routes.Reachable(district.Yard,house.Door,Travel.Foot)
                         ? null : "Unreachable Frostmill door: "+house.Name);
                 Require(district.Routes.Reachable(new Vector2(155,148),new Vector2(128,162),Travel.Wheel)
@@ -4025,7 +4031,10 @@ namespace Siltline
             var vehicles=new[]{ Role.Hauler,Role.Tank,Role.Hauler,Role.IFV,Role.Ambulance,Role.Hauler };
             for (int i=0;i<vehicles.Length;i++)
             {
-                var back=new Vector2(70+i*9,(i%2)*8-4);
+                // Keep both convoys on the map, even at the narrow west bank.
+                // Offset the files between infantry rows and keep 9 m headway.
+                float rear=Mathf.Min(115,Mathf.Min(bridge.x,Battlefield.Width-bridge.x)-6);
+                var back=new Vector2(rear-18+(i/2)*9,(i%2)*10-5);
                 var west=StageCheck(1,vehicles[i],bridge-back);
                 var east=StageCheck(-1,vehicles[i],bridge+back);
                 convoy.Add(west.Leader);

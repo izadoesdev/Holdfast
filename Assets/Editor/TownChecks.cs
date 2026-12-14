@@ -11,6 +11,29 @@ namespace Siltline.Editor
             if (!ok) throw new InvalidOperationException("Town Control: "+detail);
         }
 
+        internal static string District(Vale layout)
+        {
+            return Routes(new Skirmish(layout,new MatchRules(BattleMode.TownControl),17));
+        }
+
+        static string Yards(Skirmish game)
+        {
+            string yards="";
+            foreach (var force in new[]{game.Company,game.Rival})
+            {
+                int sites=0;
+                for (int i=-4;i<=4;i++)
+                for (int j=-4;j<=4;j++)
+                {
+                    var at=force.Yard+new Vector2(i,j)*14;
+                    if (game.Placement(force,Works.MotorPool,at,0,clearGrowth:false)==null) ++sites;
+                }
+                Require(sites>=24,game.Map.Layout.Name+" cramped yard on side "+force.Side);
+                yards+=$" {sites} plots";
+            }
+            return yards;
+        }
+
         static string Routes(Skirmish game)
         {
             var map=game.Map;
@@ -45,7 +68,7 @@ namespace Siltline.Editor
                 Mathf.Abs(fromWest[2]-fromEast[2])<=4,"uneven opening routes:"+summary);
             Require(Mathf.Abs(fromWest[3]-fromEast[1])<=10 && Mathf.Abs(fromWest[4]-fromEast[0])<=25 &&
                 Mathf.Abs(west-east)<=.03f*Mathf.Min(west,east),"uneven cross-map routes:"+summary);
-            return map.Layout.Name+":"+summary;
+            return map.Layout.Name+":"+summary+Yards(game);
         }
 
         static void Flags(Skirmish game)
@@ -197,7 +220,7 @@ namespace Siltline.Editor
             }
             var game=new Skirmish(vale,rules,17);
             var replay=new Skirmish(vale,rules,17);
-            string summary=Routes(game)+"; "+Routes(new Skirmish(vale.Frostmill(),rules,17));
+            string summary=Routes(game)+"; "+Routes(new Skirmish(Vale.Load(true),rules,17));
             Require(game.Towns.Count==5 && game.Rules.Deadline==0,"setup");
             for (int i=0;i<20*100;++i) { game.Tick(); replay.Tick(); }
             Require(game.StateHash()==replay.StateHash() && game.RivalScore>0,"opening stalled or diverged");

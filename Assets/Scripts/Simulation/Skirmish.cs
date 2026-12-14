@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // One battle in Alder Reach, live from the first tick: the company at FOB Alder
+    // One battle in the selected district, live from the first tick: the company at FOB Alder
     // in the west, the resident force at FOB Thorn in the east, each with one crew,
     // two excavators and trucks every 45 seconds.
     public sealed partial class Skirmish
@@ -43,7 +43,7 @@ namespace Siltline
             Map.Routes.PrepareFoot();
             if (rules.Towns)
             {
-                towns=new Town[Town.District.Length];
+                towns=new Town[Town.District(layout).Length];
                 for (int i=0;i<towns.Length;++i) towns[i]=new Town(Map,i);
             }
             var camp = layout.home;

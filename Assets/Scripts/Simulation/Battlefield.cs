@@ -57,7 +57,8 @@ namespace Siltline
             new(118,161,3.86f),new(140,155,2.45f),new(161,155,2.45f),
             new(185,155,1.48f),new(234,140,.57f),new(272,152,1.54f),
             new(305,146,3.06f),new(344,157,1.35f),new(405,185,.72f),
-            new(444,182,2.43f),new(480,179,1.04f)
+            new(444,182,2.43f),new(480,179,1.04f),new(546,153,3.7f),
+            new(596,174,4.16f),new(Battlefield.Width,170,3.2f)
         };
 
         internal static Vector3 Railway(float x)
@@ -76,39 +77,28 @@ namespace Siltline
             new(294,258,8,4),new(347,258,14,4)
         };
 
-        // The winter district shares the watershed, bridge decks and spawn
-        // yards. Copy only the layers changed by its streets and foundations.
-        internal Vale Frostmill()
+        public static Vale Load(bool winter=false)
         {
-            var town=(Vale)MemberwiseClone();
-            town.Winter=true;
-            town.levels=(int[])levels.Clone();
+            string path=winter ? "Field/Frostmill" : "Field/Vale";
+            var map=JsonUtility.FromJson<Vale>(Resources.Load<TextAsset>(path).text);
+            if (map.levels.Length!=(Battlefield.Width+1)*(Battlefield.Height+1) ||
+                map.middle.Length!=Battlefield.Height+1 || map.halfWidth.Length!=map.middle.Length)
+                throw new InvalidOperationException("Wrong terrain dimensions in "+path);
+            map.Winter=winter;
+            if (winter) map.BuildStation();
+            return map;
+        }
+
+        void BuildStation()
+        {
             var lanes=Convert.FromBase64String(roads);
             const int stride=Battlefield.Width+1;
-            var lots=new List<Prop>();
-            foreach (var p in props)
-            {
-                if (p.Crop || p.variety is "Daisy" or "Poppy" or "Iris" or "Goldenrod") continue;
-                if (p.x>294 && p.x<371 && Mathf.Abs(p.z-LowerLift.y)<6 &&
-                    (Battlefield.Tree(p.model) || p.model is "Stone" or "Brush" or "SplitRail" or "Tuft" or "Waypost")) continue;
-                if (p.x>73 && p.x<87 && p.z>147 && p.z<160.8f && p.model!="Landing") continue;
-                if (p.x>102 && p.x<126 && p.z>167 && p.z<180 ||
-                    p.x>106 && p.x<112 && p.z>148 && p.z<167) continue;
-                if (Mathf.Abs(p.z-Railway(p.x).z)<3.6f &&
-                    (Battlefield.Tree(p.model) || p.model is "Stone" or "Brush" or "SplitRail" or "Tuft" or "Waypost")) continue;
-                if ((p.x>139 && p.x<188 && p.z>137 && p.z<174) ||
-                    (p.x>110 && p.x<=139 && p.z>147 && p.z<173) ||
-                    (p.x>114 && p.x<126 && p.z>129 && p.z<140)) continue;
-                // Evergreen windbreaks keep the same clearing and canopy
-                // footprints as the summer broadleaves.
-                var planting=p;
-                if (p.model.StartsWith("Aspen",StringComparison.Ordinal))
-                {
-                    planting.model="Fir0";
-                    planting.variety="Spruce";
-                }
-                lots.Add(planting);
-            }
+            var lots=new List<Prop>(props);
+            // Clip only the vegetation at the edges of the rail and lift surveys.
+            lots.RemoveAll(p => (Battlefield.Tree(p.model) || p.model=="Stone") &&
+                ((p.x>289 && p.x<376 && Mathf.Abs(p.z-LowerLift.y)<7) ||
+                 (p.x>73 && p.x<199 && p.z>126 && p.z<182) ||
+                 Mathf.Abs(p.z-Railway(p.x).z)<4));
             foreach (var street in Streets)
             for (int z=street.yMin;z<street.yMax;z++)
             for (int x=street.xMin;x<street.xMax;x++)
@@ -123,7 +113,7 @@ namespace Siltline
                 int pad=works?7:4;
                 int height=levels[z*stride+x];
                 for (int j=-4;j<=4;j++)
-                for (int i=-pad;i<=pad;i++) town.levels[(z+j)*stride+x+i]=height;
+                for (int i=-pad;i<=pad;i++) levels[(z+j)*stride+x+i]=height;
             }
             // Freight sheds face the market lane. Two-storey terraces face
             // each other across High Street, leaving a square at its bend.
@@ -151,7 +141,7 @@ namespace Siltline
                 int i=z*stride+x;
                 float fade=Mathf.Min(Mathf.InverseLerp(136,141,x),Mathf.InverseLerp(165,160,x))*
                     Mathf.Min(Mathf.InverseLerp(151,154,z),Mathf.InverseLerp(160,159,z));
-                town.levels[i]=Mathf.RoundToInt(Mathf.Lerp(levels[i],245,fade));
+                levels[i]=Mathf.RoundToInt(Mathf.Lerp(levels[i],245,fade));
             }
             // Feather cuttings and embankments into the same height grid
             // used for walking and construction. Leave the river bed intact.
@@ -163,7 +153,7 @@ namespace Siltline
                 {
                     int i=z*stride+x;
                     float weight=Mathf.InverseLerp(6,2.1f,Mathf.Abs(z-rail.z));
-                    town.levels[i]=Mathf.RoundToInt(Mathf.Lerp(town.levels[i],rail.y*100,weight));
+                    levels[i]=Mathf.RoundToInt(Mathf.Lerp(levels[i],rail.y*100,weight));
                 }
             }
             // Match the warehouse sill to the apron without raising the
@@ -174,8 +164,8 @@ namespace Siltline
                 int i=z*stride+x;
                 float w=Mathf.Min(Mathf.Clamp01((x-77)*.5f),Mathf.Clamp01((87-x)*.5f));
                 w*=Mathf.Clamp01((6-Mathf.Abs(z-154))*.5f);
-                town.levels[i]=Mathf.RoundToInt(Mathf.Lerp(town.levels[i],WharfDeck*100,w));
-                if (x<=80) town.levels[i]=Mathf.Min(town.levels[i],Mathf.RoundToInt((WharfDeck-.16f)*100));
+                levels[i]=Mathf.RoundToInt(Mathf.Lerp(levels[i],WharfDeck*100,w));
+                if (x<=80) levels[i]=Mathf.Min(levels[i],Mathf.RoundToInt((WharfDeck-.16f)*100));
             }
             foreach (var terminal in new[]{LowerLift,UpperLift})
             {
@@ -186,7 +176,7 @@ namespace Siltline
                 {
                     int index=(cz+j)*stride+cx+i;
                     float blend=Mathf.InverseLerp(6,4,Mathf.Max(Mathf.Abs(i),Mathf.Abs(j)));
-                    town.levels[index]=Mathf.RoundToInt(Mathf.Lerp(levels[index],height,blend));
+                    levels[index]=Mathf.RoundToInt(Mathf.Lerp(levels[index],height,blend));
                 }
             }
             lots.Add(new Prop{model="Stores",x=112,z=158,yaw=-90,size=1,radius=1.7f});
@@ -207,17 +197,14 @@ namespace Siltline
             foreach (var lot in Parcels)
             {
                 int cx=Mathf.RoundToInt(lot.at.x),cz=Mathf.RoundToInt(lot.at.y);
-                int h=town.levels[cz*stride+cx];
+                int h=levels[cz*stride+cx];
                 for (int z=Mathf.FloorToInt(lot.at.y-lot.depth*.5f);z<=Mathf.CeilToInt(lot.at.y+lot.depth*.5f);z++)
                 for (int x=Mathf.FloorToInt(lot.at.x-lot.width*.5f);x<=Mathf.CeilToInt(lot.at.x+lot.width*.5f);x++)
-                    town.levels[z*stride+x]=h;
+                    levels[z*stride+x]=h;
             }
-            town.props=lots.ToArray();
-            town.roads=Convert.ToBase64String(lanes);
-            return town;
+            props=lots.ToArray();
+            roads=Convert.ToBase64String(lanes);
         }
-
-        public static Vale Load() => JsonUtility.FromJson<Vale>(Resources.Load<TextAsset>("Field/Vale").text);
     }
 
     public static class Coordinates
@@ -228,7 +215,7 @@ namespace Siltline
 
     public sealed class Battlefield
     {
-        public const int Width = 480, Height = 384;
+        public const int Width = 640, Height = 512;
         public const float DeckHeight = 1.24f;
         public readonly Vale Layout;
         public readonly Routes Routes = new Routes();

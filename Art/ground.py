@@ -16,13 +16,14 @@ if sys.flags.isolated:
 from paint import image, noise, rgb
 
 OUT = Path(__file__).resolve().parents[1]/"Assets"/"Resources"/"Field"
-W, H = 480, 384
+W, H = 640, 512
 SPAN = W+64
 NORTH = H+(SPAN-H)//2
 AREA_SCALE = W*H/(320*256)
-HOME = (40,104)
-SITES = [(155,268),(246,187),(339,118)]
-BRIDGES = [43,108,192,270,348]
+HOME = (156,438)
+BASES = (HOME,(W-HOME[0],H-HOME[1]))
+SITES = [(228,344),(308,234),(408,166)]
+BRIDGES = [43,108,192,270,348,448]
 # Public ground shared by the district lots: clock square, freight court,
 # hill village common, low road threshing yard and wharf apron.
 COMMONS = [
@@ -72,30 +73,48 @@ ROADS = [
     (4.4,[(-35,261),(20,265),(53,270),(68,270),(95,270),(127,270),
           (159,277),(201,286),(243,275),(294,253),(354,228)]),
     (3.9,[(-40,355),(32,348),(57,348),(92,348),(132,351),
-          (166,341),(194,330),(246,320),(308,328),(359,348),(405,348),(512,364)]),
-    (3.1,[(51,310),(42,331),(32,348),(22,408)]),
-    (3.1,[(133,332),(132,351),(137,412)]),
-    (3.4,[(201,265),(201,286),(194,330),(169,402)]),
+          (166,341),(194,330),(246,320),(308,328),(359,348),(405,348),(512,364),(553,382),(660,371)]),
+    (3.1,[(51,310),(42,331),(32,348),(22,408),(35,448),(19,538)]),
+    (3.1,[(133,332),(132,351),(132,380),(108,409),(99,448)]),
+    (3.4,[(201,265),(201,286),(194,330),(183,375),(222,411)]),
     (2.9,[(20,265),(32,291),(42,331)]),
     (2.8,[(127,270),(108,290),(101,314),(92,348)]),
     (2.6,[(159,277),(164,309),(166,341)]),
     # The freight road runs all the way from the old eastern farms to the
     # new works, with a northbound branch through the high grain belt.
-    (5.1,[(360,140),(379,163),(368,194),(354,228),(346,277),(359,348),(383,411)]),
-    (4.2,[(356,75),(394,87),(432,81),(520,46)]),
+    (5.1,[(360,140),(379,163),(368,194),(354,228),(346,277),(359,348),(383,411),(395,475),(418,548)]),
+    (4.2,[(356,75),(394,87),(432,81),(475,61),(531,61),(586,96),(674,74)]),
     (3.8,[(320,204),(329,176),(333,141),(330,102),(356,75),(368,34),(359,-35)]),
     (3.6,[(379,163),(421,152),(442,114),(432,81),(420,33),(429,-45)]),
-    (4.5,[(354,228),(390,252),(419,283),(456,290),(512,295)]),
-    (3.7,[(421,152),(415,188),(430,229),(456,290),(447,351),(466,410)]),
-    (3.1,[(294,253),(301,290),(308,328),(285,403)]),
-    (2.8,[(243,275),(246,320),(240,410)]),
+    (4.5,[(354,228),(390,252),(419,283),(456,290),(512,295),(574,274),(675,316)]),
+    (3.7,[(421,152),(415,188),(430,229),(456,290),(447,351),(466,410),(490,447),(470,550)]),
+    (3.1,[(294,253),(301,290),(308,328),(285,403),(281,465),(273,548)]),
+    (2.8,[(243,275),(246,320),(222,411),(246,451),(281,465)]),
     (3.1,[(232,222),(253,249),(294,253)]),
     (2.8,[(242,33),(290,20),(328,38),(368,34),(420,33)]),
-    (2.8,[(368,194),(415,188),(503,192)]),
+    (2.8,[(368,194),(415,188),(503,192),(546,234),(574,274)]),
     (2.5,[(390,252),(408,220),(430,229)]),
     (2.8,[(346,277),(375,290),(405,348)]),
     (2.6,[(379,163),(405,129),(394,87)]),
     (2.5,[(288,194),(281,220),(294,253)]),
+    (4.3,[(146,452),(146,536)]),
+    (4.3,[(494,58),(494,-32)]),
+    # Canal farms and cooperatives on the north terrace.
+    (4.7,[(-35,457),(35,448),(65,448),(99,448),(150,452),(187,452),(222,411),
+          (285,403),(345,420),(383,411),(466,410),(521,426),(590,463),(669,461)]),
+    (3.1,[(285,403),(325,454),(395,475),(490,447),(521,426),(553,382)]),
+    (2.8,[(187,452),(213,488),(219,543)]),
+    (3.8,[(194,330),(239,360),(285,403)]),
+    (3.2,[(246,320),(286,280),(318,252),(354,228)]),
+    (2.9,[(318,252),(335,297),(346,277)]),
+    # A freight loop through the eastern foundry and the low pass.
+    (4.5,[(512,364),(536,324),(512,295),(513,247),(503,192),(534,131),(586,96)]),
+    (3.4,[(421,152),(464,156),(503,192),(577,179),(672,191)]),
+    (3.1,[(531,61),(575,31),(578,-30)]),
+    (4.1,[(586,96),(577,179),(598,219),(574,274),(597,340),(553,382)]),
+    (3.2,[(546,234),(598,219),(665,226)]),
+    (2.9,[(590,463),(622,418),(619,372),(597,340)]),
+    (2.8,[(430,229),(472,240),(513,247)]),
 ]
 
 # Centre, dimensions, bearing, crop. The old orchard, fallow strips and
@@ -120,10 +139,16 @@ FIELDS = [
     (326,311,23,20,7,1),(320,360,23,36,-8,0),(384,362,24,19,-5,3),
     (372,315,15,32,14,2),(415,322,24,42,18,1),(464,319,17,30,-9,0),
     (462,239,24,48,9,2),(438,207,19,17,4,1),(399,205,18,20,-8,0),
-    (350,174,22,28,-4,1),(394,175,18,19,8,2),(462,141,29,42,-9,3),
+    (350,174,22,28,-4,1),(394,175,18,19,8,2),
     (382,115,24,32,7,0),(349,105,21,12,-4,1),(418,109,15,31,-9,0),
-    (456,51,19,33,12,1),(396,59,29,31,4,2),(342,56,17,23,-11,0),
-    (315,17,20,20,-8,1),(389,16,35,19,2,0),(386,262,19,19,-8,1)
+    (396,59,29,31,4,2),(342,56,17,23,-11,0),
+    (315,17,20,20,-8,1),(389,16,35,19,2,0),(386,262,19,19,-8,1),
+    (52,403,25,38,8,1),(54,484,27,37,7,0),(241,482,22,31,9,0),
+    (254,398,32,20,12,3),(303,485,24,41,12,1),(335,382,37,26,-8,0),(364,486,23,38,6,3),
+    (418,411,22,43,4,1),(441,480,32,21,6,2),(535,470,39,23,-14,1),(559,437,20,29,14,2),
+    (578,399,17,28,-18,2),(617,487,34,22,7,0),(601,304,26,21,-15,3),(557,328,22,34,11,0),
+    (478,342,22,28,-7,1),(490,269,16,27,-12,0),(554,206,28,23,10,2),(607,139,34,47,-11,0),
+    (551,94,20,24,7,2),(612,47,33,47,-6,1),(494,149,22,38,14,2)
 ]
 
 # Species, proxy colour, straw fraction. Keep near meshes and the aerial
@@ -141,7 +166,9 @@ PLANTING = {
     (322,280):"Maize",(320,360):"Sunflower",(372,315):"Flax",
     (464,319):"Lavender",(462,239):"Sunflower",(399,205):"Flax",
     (350,174):"Sunflower",(382,115):"Maize",(418,109):"Sunflower",
-    (396,59):"Maize",(342,56):"Flax",(389,16):"Lavender"
+    (396,59):"Maize",(342,56):"Flax",(389,16):"Lavender",
+    (54,484):"Sunflower",(241,482):"Maize",(335,382):"Maize",
+    (535,470):"Sunflower",(557,328):"Flax",(607,139):"Maize",(612,47):"Sunflower"
 }
 # Ground under each crop: flax and lavender rows show green leaf and dry soil,
 # not the colour of their flowers, so the fields read as crops from any height.
@@ -152,11 +179,11 @@ CROWNS = {"Spruce":("42675d",12.5,2.27),"Copper":("a9673f",11.8,2.56),
 
 
 def river(z):
-    middle = 66+10*np.sin((z-94)/21)+4.1*np.sin((z-107)/9)+.054*(z-100)
+    middle = 66+10*np.sin((z-94)/21)+4.1*np.sin((z-107)/9)+.054*(z-100)-np.clip((z-350)*.35,0,32)
     radius = 6.53+1.93*np.sin(z/18)+.73*np.sin(z/4.19)+.27*np.cos(z*1.34)
     for crossing in BRIDGES:
         blend = np.clip(1-(np.abs(z-crossing)-3)/9,0,1)
-        center = 66+10*sin((crossing-94)/21)+4.1*sin((crossing-107)/9)+.054*(crossing-100)
+        center = 66+10*sin((crossing-94)/21)+4.1*sin((crossing-107)/9)+.054*(crossing-100)-np.clip((crossing-350)*.35,0,32)
         middle += (center-middle)*blend
         radius += (6.3-radius)*blend
     return middle,radius
@@ -185,10 +212,14 @@ def relief(rng,props):
     hills += 4.3*np.exp(-((x-191+.46*(z-219))**2/295+(z-219)**2/1190))
     hills += 3.8*np.exp(-((x-280)**2/546+(z-224)**2/355))
     hills += 3*np.exp(-((x-178)**2/245+(z-19)**2/615))
-    for cx,cz in [HOME,(W-HOME[0],H-HOME[1]),*SITES]:
+    for a,b,high in [(285,445,8),(367,435,9),(573,241,6),(552,139,7),(586,431,10),(476,222,6)]:
+        hills+=high*np.exp(-((x-a)**2/972+(z-b)**2/572))
+    for cx,cz in BASES:
+        hills *= np.clip((np.hypot(x-cx,z-cz)-60)/25,0,1)
+    for cx,cz in SITES:
         hills *= np.clip((np.hypot(x-cx,z-cz)-18)/24,0,1)
     hills *= np.clip((shore-5)/20,0,1)
-    y = 1.18+hills
+    y = 1.18+np.maximum(hills,-.82)
     y = np.where(shore<4, np.interp(shore,[-4,-1.5,0,1.1,4],[-1.93,-.81,0,.45,1.18]),y)
     # Cut level building pads into the slopes; ease back to the natural grade
     # beyond the walls. Never pull the riverbank or a bridge approach uphill.
@@ -203,27 +234,27 @@ def relief(rng,props):
     return y.astype("f")
 
 
-def path(nodes):
+def path(nodes, crossings=BRIDGES, channel=river):
     a = np.asarray(nodes)
     t = np.r_[0,np.cumsum(np.linalg.norm(np.diff(a,axis=0),axis=1))]
     points=CubicSpline(t,a,axis=0,bc_type="natural")(np.arange(0,t[-1],.2))
     if nodes==ROADS[0][1]:
         points[points[:,0]<41,1]=94
-    for cross in BRIDGES:
-        mid,_ = river(cross)
+    for cross in crossings:
+        mid,_ = channel(cross)
         hit = (np.abs(points[:,0]-mid)<15)&(np.abs(points[:,1]-cross)<4)
         points[hit,1] = cross
     return points
 
 
-def roadmask(n, verge=False):
+def roadmask(n, verge=False, roads=ROADS, crossings=BRIDGES, channel=river):
     unit=n/SPAN
     road=Image.new("L",(n,n))
     rut=Image.new("L",(n,n))
     def xy(v):
         return [tuple(p) for p in (v*np.array([1,-1])+np.array([32,NORTH]))*unit]
-    for width,route in ROADS:
-        p=path(route)
+    for width,route in roads:
+        p=path(route,crossings,channel)
         tangent=np.gradient(p,axis=0)
         tangent/=np.maximum(np.linalg.norm(tangent,axis=1)[:,None],.0001)
         right=tangent[:,::-1]*np.array([1,-1])
@@ -278,7 +309,9 @@ def place_objects():
                         yaw=rnd.randrange(360) if yaw is None else yaw,radius=block))
         if block>=0 and name!="Tuft":
             keep.append((x,z,max(1.95,block+.5)))
-    for x,z in [HOME,(W-HOME[0],H-HOME[1]),*SITES]:
+    for x,z in BASES:
+        keep.append((x,z,60))
+    for x,z in SITES:
         keep.append((x,z,10))
     for cross in BRIDGES:
         x,_=river(cross)
@@ -328,8 +361,17 @@ def place_objects():
         ("Farm",348,92,40,3.7),("Barn",357,87,42,4.2),("Mill",382,77,164,4),
         ("Farm",402,40,-2,3.7),("Farm",308,36,-30,3.7),("Barn",320,43,-21,4.2),
         ("Ruin",451,161,178,3.1),
+        ("Farm",333,264,107,3.7),("Mill",312,269,-40,4),("Barn",332,253,-24,4.2),
+        ("Farm",474,401,170,3.7),("Mill",484,402,163,4),("Barn",488,426,83,4.2),
+        ("Farm",524,236,-15,3.7),("Barn",531,244,21,4),("Hangar",525,253,-81,5.6),
+        ("Farm",232,423,-94,3.7),("Barn",216,400,145,4),("Mill",315,462,41,4),
+        ("Farm",381,468,70,3.7),("Barn",410,485,-8,4),("Hangar",547,251,130,5.6),
+        ("Farm",562,268,99,3.7),("Farm",562,165,80,3.7),("Mill",594,193,-90,4),
+        ("Barn",544,43,13,4),("Farm",565,61,145,3.7),("Mill",606,361,35,4),
+        ("Farm",207,387,-87,3.7),("Farm",433,125,93,3.7),("Farm",96,461,15,3.7),("Barn",47,436,173,4),("Farm",33,397,-84,3.7),
     ]: put(name,x,z,1,angle,r)
     for style,x,z,yaw,r in [
+        ("Windmill",207,463,8,2.5),("Granary",496,406,14,3),("ClockHall",528,220,27,3.5),
         ("Windmill",37,70,-19,2.5), ("Windmill",96,186,24,2.5),
         ("Windmill",234,151,-31,2.5), ("Granary",115,98,177,3),
         ("Granary",287,179,102,3), ("Glasshouse",141,62,17,3.4),
@@ -377,8 +419,6 @@ def place_objects():
     def valid(x,z,r):
         if not (-22<x<W+22 and -22<z<H+22): return False
         if abs(mid[int(z)+32]-x)<rad[int(z)+32]+1.3: return False
-        if (0<x<64 and 89<z<116) or (W-64<x<W and H-116<z<H-89): return False
-        if 36<x<60 and 110<z<124: return False
         if reserved.getpixel((int((x+32)*2),int((NORTH-z)*2))): return False
         return not any(abs(x-a)<gap+r and abs(z-b)<gap+r and hypot(x-a,z-b)<gap+r for a,b,gap in keep)
 
@@ -413,7 +453,11 @@ def place_objects():
                        (351,302,22),(388,335,15),(396,288,18),(441,365,24),(471,301,12),
                        (407,243,13),(340,203,12),(384,207,16),(451,184,22),(461,103,18),
                        (361,119,14),(330,80,10),(350,20,17),(412,36,11),(459,24,16),
-                       (376,62,9),(332,152,12),(298,278,9),(457,258,9),(246,373,13)]:
+                       (376,62,9),(332,152,12),(298,278,9),(457,258,9),(246,373,13),
+                       (17,463,20),(106,480,17),(193,498,25),(239,436,17),(281,445,24),
+                       (367,435,26),(415,389,16),(472,454,19),(514,381,24),(587,431,28),
+                       (608,344,22),(630,261,28),(545,297,15),(573,241,15),(552,139,23),
+                       (476,222,22),(507,169,13),(590,52,24),(633,95,19),(434,9,16)]:
         for _ in range(int(size*5.6)):
             x,z=rnd.gauss(cx,size*.7),rnd.gauss(cz,size*.72)
             if not valid(x,z,.39): continue
@@ -589,7 +633,8 @@ def place_objects():
             bearing=np.degrees(np.arctan2(dx,dz))+(90 if sign else 0)
             put("Waypost",x,z,1,round(float(bearing),1),-1)
             if sign: out[-1]["variety"]="Fingerpost"
-    return out
+    return [p for p in out if p["model"]!="Brush" or
+            all(hypot(p["x"]-a,p["z"]-b)>60 for a,b in BASES)]
 
 
 def materials(folder):
@@ -763,7 +808,7 @@ def surface(props,rng):
     rut=np.maximum(mask(tracks,.65),mask(access,.72))
     shoulder=saturate(mask(road,3.5)-lane)
     berm=saturate(mask(tracks,1.95)-rut)
-    gravel=saturate((9.55-np.hypot((x-HOME[0])*.93,z-HOME[1]))*.72+fine*.61)
+    gravel=np.maximum.reduce([saturate((10-np.hypot((x-a)*.93,z-b))*.72+fine*.61) for a,b in BASES])
     silt=deposits(x,z,middle,shore)
     bank=saturate(1.59-shore*.82+fine*.62+silt*1.75)
     wet=saturate(1.22-shore*1.42+fine*.32)
@@ -853,6 +898,20 @@ def far_cover(atlas,props):
     proxy.save(OUT/"Canopy.png")
 
 
+def export(name,home,props,sites,roads,bridges,channel,heights):
+    mid,width=channel(np.arange(H+1))
+    # One bit per metre cell, south row first. Sample the same splines and
+    # widths as the painted surface, before adding gravel or grassy verges.
+    lanes,_=roadmask(2*SPAN,roads=roads,crossings=bridges,channel=channel)
+    road=np.asarray(lanes)[2*(NORTH-H):2*NORTH,64:64+2*W][::-1]
+    cells=road.reshape(H,2,W,2).mean(axis=(1,3))>=128
+    layout={"home":dict(x=home[0],y=home[1]),"props":props,"relays":[dict(x=x,y=z) for x,z in sites],
+            "roads":base64.b64encode(np.packbits(cells,bitorder="little")).decode("ascii"),
+            "bridges":bridges,"middle":mid.round(3).tolist(),"halfWidth":width.round(3).tolist(),
+            "levels":np.rint(heights*100).astype(int).ravel().tolist()}
+    (OUT/(name+".json")).write_text(json.dumps(layout,separators=(",",":")),encoding="utf8")
+    print(name,len(props),"objects,",len(layout["levels"]),"height samples")
+
 def bake():
     OUT.mkdir(parents=True,exist_ok=True)
     rng=np.random.default_rng(2757)
@@ -860,18 +919,7 @@ def bake():
     check_districts(props)
     heights=relief(rng,props)
     mid,width=river(np.arange(H+1))
-    # One bit per metre cell, south row first. Sample the same splines and
-    # widths as the painted surface, before adding gravel or grassy verges.
-    lanes,_=roadmask(2*SPAN)
-    road=np.asarray(lanes)[2*(NORTH-H):2*NORTH,64:64+2*W][::-1]
-    cells=road.reshape(H,2,W,2).mean(axis=(1,3))>=128
-    layout={"home":dict(x=HOME[0],y=HOME[1]),"props":props,"relays":[dict(x=x,y=z) for x,z in SITES],
-            "roads":base64.b64encode(np.packbits(cells,bitorder="little")).decode("ascii"),
-            "bridges":BRIDGES,"middle":mid.round(3).tolist(),"halfWidth":width.round(3).tolist(),
-            "levels":np.rint(heights*100).astype(int).ravel().tolist()}
-    (OUT/"Vale.json").write_text(json.dumps(layout,separators=(",",":")),encoding="utf8")
-    print(len(props),"objects,",len(layout["levels"]),"height samples")
-
+    export("Vale",HOME,props,SITES,ROADS,BRIDGES,river,heights)
     atlas=surface(props,rng)
     if len(sys.argv)>1:
         materials(Path(sys.argv[1]))

@@ -48,6 +48,7 @@ sheet.paste(glyphs,(0,0))
 draw.rectangle((2,599,17,615),fill="white")
 sheet.paste(Image.open(FIELD/"Icons.png"),(0,640))
 sheet.paste(Image.open(FIELD/"Chart.png").convert("RGBA"),(1040,640))
+sheet.paste(Image.open(FIELD/"SnowChart.png").convert("RGBA"),(1040,2732))
 
 # Small, unlabelled line glyphs for command verbs.
 def icon(index, strokes):

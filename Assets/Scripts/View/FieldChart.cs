@@ -17,9 +17,14 @@ namespace Siltline
 
         string ChartTitle => play.SelectedPerson>=0?"LOCAL VIEW":Game.Map.Layout.Winter?"FROSTMILL":"ALDER REACH";
 
-        void WinterSurvey(Rect box)
+        void Survey(Rect box,Vale layout)
         {
-            Paint(box,new Color(.74f,.85f,.97f,.36f));
+            if (!layout.Winter)
+            {
+                Paint(box,white,new Rect(1040,640,640,512));
+                return;
+            }
+            Paint(box,white,new Rect(1040,2732,560,448));
             float sx=box.width/Battlefield.Width,sy=box.height/Battlefield.Height;
             foreach (var street in Vale.Streets)
                 Block(box.x+street.x*sx,box.yMax-street.yMax*sy,street.width*sx,street.height*sy,Fade(ink,.74f));
@@ -57,8 +62,7 @@ namespace Siltline
             }
             float wide=chart.width;
             Hitbox(chart,Action.Map);
-            Paint(chart,white,new Rect(1040,640,640,512));
-            if (Game.Map.Layout.Winter) WinterSurvey(chart);
+            Survey(chart,Game.Map.Layout);
             if (ExpandedMap)
             {
                 Block(chart.x,chart.y,chart.width,22,Fade(ink,.65f));
@@ -1008,10 +1012,11 @@ namespace Siltline
                 error ?? Phrase("{0} supplies",Structure.Price),Action.Fortify,error==null);
         }
 
-        void Tag(string text,Vector2 position,Color32 color,int size,bool hover=false)
+        void Tag(string text,Vector2 position,Color32 color,int size,bool hover=false,Rect? bounds=null)
         {
-            float width=Mathf.Min(w-Side-12,Length(text,size,Type.Heavy)+18);
-            position.x=Mathf.Clamp(position.x,width*.5f+6,w-Side-width*.5f-6);
+            var area=bounds ?? new Rect(0,0,w-Side,h);
+            float width=Mathf.Min(area.width-12,Length(text,size,Type.Heavy)+18);
+            position.x=Mathf.Clamp(position.x,area.xMin+width*.5f+6,area.xMax-width*.5f-6);
             var r=new Rect(position.x-width*.5f,position.y-size*.82f,width,size*1.66f);
             if (hover && mouse.x<w-Side && (ExpandedMap || play.Mode==Tool.Select) && !Clear(r))
             {
