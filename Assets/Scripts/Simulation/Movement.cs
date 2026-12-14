@@ -1331,9 +1331,9 @@ namespace Siltline
                 }
                 else if (Duty == Duty.Moving || Duty == Duty.Returning)
                 {
-                    if (!Stalled && LastOrder==Team.LastOrder &&
-                        (mode==Travel.Foot || (LastOrder==Team.ArrivalOrder && Duty==Duty.Moving &&
-                        (Goal-Position).sqrMagnitude<1))) face=Team.Heading;
+                    if (!Stalled && (mode==Travel.Foot ||
+                        (LastOrder==Team.LastOrder && LastOrder==Team.ArrivalOrder &&
+                         Duty==Duty.Moving && (Goal-Position).sqrMagnitude<1))) face=Team.Heading;
                     Duty = Duty.Waiting;
                 }
                 if (Duty == Duty.Working || Inside) face = Vector2.zero;
@@ -1368,7 +1368,7 @@ namespace Siltline
                     float stepTurn=Mathf.Clamp(turn,-limit,limit);
                     Facing = Rotate(Facing,stepTurn);
                     if (mode==Travel.Wheel) Turn=Mathf.Lerp(Turn,stepTurn/limit,.3f);
-                    if (Mathf.Abs(turn)<=limit) face=Vector2.zero;
+                    if (Mathf.Abs(turn)<limit) face=Vector2.zero;
                 }
                 // Shuffle off anyone standing on the same spot, and clear of a
                 // vehicle's path.

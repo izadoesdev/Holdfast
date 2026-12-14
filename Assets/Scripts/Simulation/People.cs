@@ -107,7 +107,7 @@ namespace Siltline
             if (number==LastOrder && at==Goal && (Duty==Duty.SeekingShelter || Duty==Duty.Resting)) return true;
             if (number > LastOrder)
             {
-                face=Vector2.zero;
+                if (!Team.Stats.Human) face=Vector2.zero;
                 retries = nextRegroup = catchUpUntil = 0;
                 exposedSince=-1;
                 regrouped = false;
