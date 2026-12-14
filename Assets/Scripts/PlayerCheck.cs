@@ -2342,7 +2342,8 @@ namespace Siltline
                 Vector2.Angle(crew.Lay,crew.Mission.Target+crew.Mission.Offset-crew.Baseplate)<=3;
             for (int i=0;i<1500 && !Ready();i++) yield return null;
             Require(Ready() ? null : "the fire mission never reached the tube");
-            yield return Recording("MortarLaunch",150,1,lens,target);
+            bool listener=Flag("-check-listener");
+            yield return Recording("MortarLaunch",150,listener?0:1,lens,target);
             Require(game.Shells.Count>fired ? null : "the mortar did not fire");
             // Close enough to see a burst and the people around it, wide
             // enough to keep the whole sheaf of rounds in frame.
@@ -2363,7 +2364,47 @@ namespace Siltline
             Require(Due() ? null : "no round fired for effect");
             var bursts=new System.Collections.Generic.HashSet<int>();
             void Count() { foreach (var round in game.Shells) if (round.Burst && round.Explosion<=game.Ticks) bursts.Add(round.Tick); }
-            yield return Recording("MortarImpact",540,1,lens,target,Count);
+            if (!listener) yield return Recording("MortarImpact",540,1,lens,target,Count);
+            else
+            {
+                // Exercise the live listener, not just the timing equations.
+                // Move out of frame during the cue and return from the other side.
+                var voices=Resources.FindObjectsOfTypeAll<AudioSource>();
+                var rig=field.Rig;
+                float initialSpan=rig.Span;
+                int frame=0;
+                bool faster=false,slower=false,offscreen=false;
+                void Listen()
+                {
+                    Count();
+                    ++frame;
+                    foreach (var voice in voices)
+                    {
+                        if (!voice || !voice.isPlaying || !voice.clip || voice.volume<=0) continue;
+                        string name=voice.clip.name;
+                        bool rush=name.StartsWith("MortarIncoming",StringComparison.Ordinal);
+                        bool blast=name.StartsWith("MortarBlast",StringComparison.Ordinal);
+                        if (!rush && !blast) continue;
+                        if (rush && field.Fast && voice.pitch>1) faster=true;
+                        if (rush && faster && !field.Fast && voice.pitch<1) slower=true;
+                        if (blast && (rig.Focus-point).magnitude>rig.Span) offscreen=true;
+                        if (frame<=40 && frame%3==0 || frame%30==0)
+                            Debug.Log($"LISTENER frame {frame} {name} pitch {voice.pitch:F2} pan {voice.panStereo:F2} level {voice.volume:F3} span {rig.Span:F1} offset {(rig.Focus-point).magnitude:F1}");
+                    }
+                    switch (frame)
+                    {
+                        case 1: rig.Inspect(point+toward*48,false); break;
+                        case 12: case 16: field.Act(Action.Speed); break;
+                        case 60: rig.Frame(point-axis*24); break;
+                        case 180: rig.Inspect(point+axis*24,false); break;
+                        case 300: rig.Frame(point); break;
+                    }
+                    if (frame==32) Require(Mathf.Abs(initialSpan-rig.Span)>1 ? null : "Listener zoom did not move");
+                }
+                yield return Recording("Listener",540,30,lens,target,Listen);
+                Require(faster && slower && offscreen && !field.Fast ? null :
+                    $"Listener transition: accelerated {faster}, slowed {slower}, offscreen blast {offscreen}");
+            }
             Time.captureFramerate=pace;
             Debug.Log($"MORTAR {bursts.Count} bursts filmed at {point}, tube at {tube}");
             Require(bursts.Count>=3 ? null : $"only {bursts.Count} bursts filmed");
