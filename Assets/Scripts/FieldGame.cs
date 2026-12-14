@@ -33,7 +33,8 @@ namespace Siltline
         public bool MenuMotion => Prefs.Motion.Enabled;
         public float MenuTime { get; private set; }
         public bool Paused { get; private set; }
-        public bool Fast { get; private set; }
+        public int MatchSpeed { get; private set; } = 1;
+        public bool Fast => MatchSpeed>1;
         public bool Minimal { get; private set; }
         public int SelectedPerson { get; private set; } = -1;
         // The camera rides along with the selected person (I); any steering ends it.
@@ -281,7 +282,8 @@ namespace Siltline
             parents.Clear();
             Menu = destination;
             Mode = Tool.Select;
-            Paused = Fast = draggingMap = Dragging = following = false;
+            MatchSpeed=1;
+            Paused = draggingMap = Dragging = following = false;
             lastClicked = null;
             Minimal = false;
             SelectedPerson = -1;
@@ -505,7 +507,7 @@ namespace Siltline
                         (steering ? " (steering)" : "") +
                         $"; last frame sim {SimulationMs:F1} ms ({StepsThisFrame} ticks), field {FieldMs:F1}, marks {MarksMs:F1}, " +
                         $"hud {hud.BuildMs:F1}, gpu {gpu:F1}, collections {gc-collections}; span {Rig.Span:F0} m" +
-                        $"{(Following ? ", following" : "")}{(Fast ? $", {Prefs.Fast.Value}x" : "")}, {Game.Groups.Count} units, {people} people, focused {Application.isFocused}");
+                        $"{(Following ? ", following" : "")}, {MatchSpeed}x, {Game.Groups.Count} units, {people} people, focused {Application.isFocused}");
                 }
                 if (focusedMs >= 30000)
                 {
@@ -515,7 +517,7 @@ namespace Siltline
                     Debug.Log($"Frames over 30 s: {n}, p50 {frameTimes[n/2]:F1} ms, p95 {frameTimes[n*95/100]:F1}, p99 {frameTimes[n*99/100]:F1}, " +
                         $"max {frameTimes[n-1]:F0}, {over} over 25 ms; gpu mean {(gpuSamples > 0 ? gpuSum/gpuSamples : 0):F1} ms, worst {gpuWorst:F1}; " +
                         $"steering {slowSteering}/{steeringFrames} over 25 ms, longest run {longestRun}; " +
-                        $"excluded {gapCount} focus gaps ({gapMs:F0} ms); at {Game.Seconds:F0} s{(Fast ? ", 4x" : "")}");
+                        $"excluded {gapCount} focus gaps ({gapMs:F0} ms); at {Game.Seconds:F0} s, {MatchSpeed}x");
                     if (Timings.On)
                     {
                         Debug.Log("Timings simulation per tick: "+Timings.Report(Timings.Part.Tick,Timings.Part.Routes));
@@ -667,7 +669,7 @@ namespace Siltline
                 BestBuilder(Plan) ?? Game.Worker(Construction,PreviewRoute?[0] ?? BuildPoint) : null;
 
             bool stopped = !focused || Paused || Modal;
-            float elapsed = stopped ? 0 : dt * (Fast ? Prefs.Fast.Value : 1);
+            float elapsed = stopped ? 0 : dt * MatchSpeed;
             Phase += elapsed;
             remainder += elapsed;
             long started = Timings.Cpu;
@@ -734,7 +736,7 @@ namespace Siltline
             ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast);
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
             Rig.Shake(View.Jolt);
-            sounds.Listen(Rig,Fast ? Prefs.Fast.Value : 1,remainder/Skirmish.Step,View.Burning);
+            sounds.Listen(Rig,MatchSpeed,remainder/Skirmish.Step,View.Burning);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,PreviewRoute,BuildYaw,Invalid == null);
             FieldMs = Elapsed(ref started);
             marks.Render();
@@ -835,6 +837,8 @@ namespace Siltline
                 else SelectNumber(i);
             }
             if (k.spaceKey.wasPressedThisFrame) Act(Action.Pause);
+            if (k.periodKey.wasPressedThisFrame && !k.ctrlKey.isPressed && !k.leftMetaKey.isPressed && !k.rightMetaKey.isPressed)
+                Act(Action.Speed);
             // Commit only on a matching unmodified release. A focus switch,
             // modifier or menu between press and release cancels the gesture.
             if (k.altKey.isPressed || k.shiftKey.isPressed || k.ctrlKey.isPressed ||
@@ -1303,7 +1307,11 @@ namespace Siltline
                     break;
                 case Action.SetPreference: ChangePreference(Prefs.Rows[id/10],id%10); break;
                 case Action.Defaults: ChangePreference(null,-1); break;
-                case Action.Speed: Fast = !Fast; break;
+                case Action.Speed:
+                    // Zero is the saved fast-forward shortcut; explicit HUD
+                    // choices are local to this match, including while paused.
+                    MatchSpeed=id==0 ? (Fast ? 1 : Prefs.Fast.Value) : Mathf.Clamp(id,1,4);
+                    break;
                 case Action.Guide: Push(Panel.Guide); break;
                 case Action.Menu: Push(Panel.Pause); break;
                 case Action.Options: Push(Panel.Options); break;

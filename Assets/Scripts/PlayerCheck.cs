@@ -763,7 +763,7 @@ namespace Siltline
                 bool focused=Application.isFocused;
                 if (zoom!=0 || !focused) rig.Steer(Mathf.Min(Time.deltaTime,1f/30),new CameraInput{ KeyZoom=zoom });
                 if (focused) return;
-                owed+=Time.deltaTime*(field.Fast ? 4 : 1);
+                owed+=Time.deltaTime*field.MatchSpeed;
                 for (;owed>=Skirmish.Step;owed-=Skirmish.Step) game.Tick();
             }
 
@@ -3559,7 +3559,20 @@ namespace Siltline
                 }
                 CheckButton(Action.RosterPage,1);
                 CheckButton(Action.Posture,-1);
+                CheckButton(Action.Pause,0);
+                CheckButton(Action.Traffic,0);
+                CheckButton(Action.Menu,0);
+                CheckButton(Action.Enemy,0);
+                foreach (int rate in new[]{1,3,4,2})
+                {
+                    CheckButton(Action.Speed,rate);
+                    var hit=hud.Hit(hud.ControlCenter(Action.Speed,rate),out _);
+                    field.Act(hit.action,hit.value);
+                    yield return null;
+                    Require(field.MatchSpeed==rate?null:$"Compact speed {rate}x not applied");
+                }
                 Save(lens,small,"CompactHUD");
+                field.Act(Action.Speed,1);
                 int last=game.Groups.Count-1;
                 for (int page=0;page<game.Groups.Count && !hud.HasPanelControl(Action.Group,last);page++)
                 {

@@ -338,17 +338,22 @@ namespace Siltline
                 Text("PAUSED",pause.center.x,fy+25,9,ink,Type.Heavy,Align.Center,max:34);
             }
             else ToolIcon(pause,14,Action.Pause,"Pause   Space");
-            var speed = new Rect(x+53,fy,38,34);
-            if (Hitbox(speed,Action.Speed,Phrase(play.Paused?"Set resume speed: 1x or {0}x":"Normal or {0}x speed",play.Prefs.Fast.Value)))
-                Paint(speed,raised);
-            Code(play.Fast?Phrase("{0}x",play.Prefs.Fast.Value):"1x",speed.center.x,speed.center.y,play.Fast?amber:paper,14,Align.Center);
-            ToolIcon(new Rect(x+94,fy,38,34),26,Action.Traffic,"Radio log   L");
-            ToolIcon(new Rect(x+135,fy,38,34),31,Action.Menu,"Match menu   /   Settings   Esc   /   Field guide   F1");
-            var op = new Rect(x+178,fy,Side-190,34);
-            bool overOp = Hitbox(op,Action.Enemy,"Look at the enemy's main FOB   O");
+            var speed=new Rect(pause.xMax+4,fy,32,34);
+            for (int rate=1;rate<=4;rate++,speed.x+=speed.width)
+            {
+                bool active=play.MatchSpeed==rate;
+                bool over=Hitbox(speed,Action.Speed,null,rate);
+                if (over) hint=Join(Phrase(play.Paused?"Set resume speed to {0}x":"Play at {0}x",rate),
+                    Phrase("   /   Period (.) toggles 1x and {0}x",play.Prefs.Fast.Value));
+                Paint(new Rect(speed.x,fy,speed.width-1,34),active?amber:over?raised:slate);
+                Code(Phrase("{0}x",rate),speed.center.x,speed.center.y,active?ink:paper,13,Align.Center);
+            }
+            ToolIcon(new Rect(x+186,fy,32,34),26,Action.Traffic,"Radio log   L");
+            ToolIcon(new Rect(x+219,fy,32,34),31,Action.Menu,"Match menu   /   Settings   Esc   /   Field guide   F1");
+            var op = new Rect(x+252,fy,32,34);
+            bool overOp = Hitbox(op,Action.Enemy,Join("Enemy FOB: ",Game.Rival.Sites[0].Name,"   O"));
             Paint(op,overOp?raised:slate);
-            Icon(10,op.x+8,op.y+9,16,accent);
-            Text(Upper(Game.Rival.Sites[0].Name),op.x+30,op.center.y,13,paper,Type.Heavy,spacing:.6f,max:op.width-36);
+            Icon(10,op.x+7,op.y+8,18,accent);
         }
 
         static readonly string deliveryHelp=$"{DeliverySchedule.Stores} supplies and {DeliverySchedule.Recruits} people every {{0}}s after the first truck";

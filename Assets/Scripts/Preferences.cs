@@ -167,7 +167,7 @@ namespace Siltline
             Rival=new("RivalCommand","Rival commander","Next battle only. Changes command timing and starting excavators, never income or training.",
                 (int)Difficulty.Veteran,new[]{0,1,2},System.Enum.GetNames(typeof(Difficulty))),
             FocusPause=Toggle("FocusPause","Pause on focus loss","Pause when switching away from the game. Resume manually with Space.",false),
-            Fast=Numbers("FastFactor","Fast forward","Set the speed button's multiplier. The normal speed remains 1x.",4,"x",2,3,4),
+            Fast=Numbers("FastFactor","Fast forward","Press period (.) to toggle between 1x and this speed.",4,"x",2,3,4),
             DoubleClick=Numbers("DoubleClickMs","Double-click window","Select all visible units of the same kind by clicking twice within this interval.",400," ms",250,400,550,700),
             Drag=Numbers("DragPixels","Box selection","Pointer travel needed to start a selection rectangle.",7," px",4,7,10,14),
             Modifier=Toggle("ModifierOrders","Ctrl / Cmd click","Treat Ctrl or Command plus left click as a right-click order.");

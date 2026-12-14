@@ -266,6 +266,19 @@ namespace Siltline
             yield return null;
             Frame(Panel.Field);
             int paused=game.Ticks;
+            int shortcut=field.Prefs.Fast.Value;
+            Check(field.MatchSpeed==1,"match did not start at 1x");
+            foreach (int rate in new[]{2,4,1,3})
+            {
+                Input(click:Action.Speed,id:rate);
+                yield return null;
+                Frame(Panel.Field);
+                Input();
+                yield return null;
+                Check(field.Paused && game.Ticks==paused && field.MatchSpeed==rate &&
+                    field.Prefs.Fast.Value==shortcut,"paused speed selection "+rate);
+            }
+            PlayerCheck.Save(lens,lens.targetTexture,"SpeedPaused");
             Input(Key.M);
             yield return null;
             Frame(Panel.Field);
@@ -353,7 +366,19 @@ namespace Siltline
             Input(Key.Space);
             yield return null;
             Frame(Panel.Field);
-            Check(!field.Paused,"resume");
+            Check(!field.Paused && field.MatchSpeed==3,"resume at selected speed");
+            Input();
+            int resumedAt=game.Ticks;
+            for (int i=0;i<12;i++) yield return null;
+            Check(game.Ticks-resumedAt==12,"3x simulation clock");
+            Input(Key.Period);
+            yield return null;
+            Check(field.MatchSpeed==1,"speed shortcut did not return to normal");
+            Input();
+            yield return null;
+            Input(Key.Period);
+            yield return null;
+            Check(field.MatchSpeed==shortcut,"saved speed shortcut ignored");
 
             phase="control";
             // Fast-forward only the sim between frames. The first flag must be
@@ -380,6 +405,7 @@ namespace Siltline
             Frame(Panel.Field);
             Check(field.Game!=game && field.Game.Rules.Towns && field.Game.Rules.TownTarget==Town.Short && field.Game.Winner==0 &&
                 field.Game.CompanyScore==0 && field.Game.RivalScore==0,"stale score or mode");
+            Check(field.MatchSpeed==1,"rematch retained fast forward");
             foreach (var flag in field.Game.Towns)
                 Check(flag.Owner==0 && !flag.Contested && flag.Claim==0,"stale "+flag.Name);
         }
