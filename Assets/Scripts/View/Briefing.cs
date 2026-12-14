@@ -451,8 +451,8 @@ namespace Siltline
             Block(x,y+340,r.width-58,1,steel);
             GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + 2 clicks","Link or drag a free trench");
             GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Unit / all available","Delete","Cancel planned work");
-            GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Inf / ground / support");
-            GuideRow(x,y+454,"X","Hold","1-9 / 0","Pick a raised card","F1 / F2","Guide / toggle HUD");
+            GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Infantry / ground / support");
+            GuideRow(x,y+454,"X","Hold","1-9 / 0","Choose a numbered order","F1 / F2","Guide / toggle HUD");
             GuideRow(x,y+483,"U","Research","Space","Pause or resume","Esc","Back or deselect");
             Text("Open research to build a lab. Spend points on teams and upgrades.",x,y+524,17,quiet);
             Button(new Rect(r.xMax-214,y+503,184,43),"Back",Action.Back,true);

@@ -48,7 +48,7 @@ namespace Siltline
                 foreach (var study in ResearchNode.Tree)
                     if (!study.Requires.HasValue) disciplines.Add(new StudyPath(study));
             var field=new Rect(0,0,w-Side,h);
-            Shade(field,new Color32(8,18,24,232),new Color32(7,16,21,247),true);
+            Shade(field,new Color32(8,18,24,244),new Color32(7,16,21,249),true);
             Hitbox(field,Action.Research,id:-1);
             float width=Mathf.Min(1060,field.width-48);
             float height=Mathf.Min(694,h-112);
@@ -58,8 +58,8 @@ namespace Siltline
             var force=Game.Company;
             RiverMark(page.x,page.y+7);
             Text("Research",page.x+62,page.y+24,44,white,Type.Heavy);
-            Text(rewardHelp,page.x,page.y+64,17,paper,max:width-544);
-            var lab=new Rect(page.xMax-514,page.y+6,306,62);
+            Text(rewardHelp,page.x,page.y+64,17,paper,max:width-508);
+            var lab=new Rect(page.xMax-492,page.y+6,306,62);
             ResearchLab(lab,force.HasLab);
             float end=page.xMax-70;
             Code(Phrase("{0} RP",force.ResearchPoints),end,page.y+24,amber,28,Align.Right);
@@ -70,19 +70,18 @@ namespace Siltline
             Code("ESC",close.center.x,page.y+64,quiet,11,Align.Center);
 
             var active=disciplines[0];
-            float pitch=(width+5)/disciplines.Count;
-            var tab=new Rect(page.x,page.y+92,pitch-5,58);
+            discipline??=active.Node.Branch;
             foreach (var branch in disciplines)
-            {
-                bool on=branch.Node.Branch==(discipline ?? disciplines[0].Node.Branch);
-                if (on) active=branch;
-                BranchTab(tab,branch,on);
-                tab.x+=pitch;
-            }
+                if (branch.Node.Branch==discipline) active=branch;
+            float titleY=page.y+119;
+            Icon(Insignia(active.Node.Subject),page.x,titleY-14,28,amber);
+            Text(discipline,page.x+39,titleY,26,white,Type.Heavy);
+            float rule=page.x+50+Length(discipline,26,Type.Heavy);
+            Block(rule,titleY,page.xMax-rule,1,steel);
 
             if (ResearchFocus is Tech target && force.Learned(target)) ResearchFocus=null;
             Tech? next=ResearchFocus is Tech goal ? force.NextStudy(goal) : null;
-            var tree=new Rect(page.x,tab.yMax+26,width,height-230);
+            var tree=new Rect(page.x,page.y+156,width,height-210);
             float gap=active.Columns>3?30:42;
             float column=(tree.width+gap)/active.Columns;
             float row=(tree.height+22)/active.Rows;
@@ -95,31 +94,45 @@ namespace Siltline
             Text(paused?"Paused":"Battle in progress",page.x+23,y,16,paused?amber:paper,Type.Heavy);
             string feedback=play.Message;
             if (next is Tech step)
-                feedback=Join(ResearchNode.For(ResearchFocus.Value).Name,"   /   Next study   ",ResearchNode.For(step).Name);
+                feedback=step==ResearchFocus ? Join("Next study   ",ResearchNode.For(step).Name) :
+                    Join(ResearchNode.For(ResearchFocus.Value).Name,"   /   Next study   ",ResearchNode.For(step).Name);
             Text(feedback ?? (paused?"Space to resume":"Space to pause"),page.xMax,y,16,
                 feedback==null?quiet:paper,align:Align.Right,max:page.width-180);
         }
 
-        void BranchTab(Rect r,StudyPath branch,bool on)
+        void ResearchBranches(Rect area)
         {
-            var node=branch.Node;
             var f=Game.Company;
-            int done=0;
-            bool ready=false;
-            foreach (var item in ResearchNode.Tree)
+            float pitch=area.height/disciplines.Count;
+            var r=new Rect(area.x,area.y,area.width,pitch);
+            foreach (var branch in disciplines)
             {
-                if (item.Branch!=node.Branch) continue;
-                if (f.Learned(item.Id)) ++done;
-                else if (f.Status(item)==StudyState.Ready) ready=true;
+                var node=branch.Node;
+                int done=0, ready=0;
+                foreach (var item in ResearchNode.Tree)
+                {
+                    if (item.Branch!=node.Branch) continue;
+                    switch (f.Status(item))
+                    {
+                        case StudyState.Learned: ++done; break;
+                        case StudyState.Ready: ++ready; break;
+                    }
+                }
+                bool on=node.Branch==discipline;
+                bool hot=Hitbox(r,Action.ResearchBranch,id:(int)node.Id);
+                var color=on?amber:hot?white:paper;
+                if (hot || on) Shade(r,hot?raised:slate,ink);
+                if (on) Block(r.x,r.y,3,r.height,amber);
+                Block(r.x,r.yMax-1,r.width,1,Fade(steel,.5f));
+                float y=r.center.y;
+                Icon(Insignia(node.Subject),r.x+14,y-15,30,color);
+                Text(node.Branch,r.x+56,y-6,19,color,Type.Heavy);
+                for (int i=0;i<branch.Count;i++)
+                    Block(r.x+56+22*i,y+10,19,4,i<done?calm:steel);
+                if (ready>0) Text(Phrase("{0} ready",ready),r.xMax-10,y,16,amber,Type.Heavy,Align.Right);
+                else Code(Pair(done,branch.Count),r.xMax-10,y,done==branch.Count?calm:quiet,14,Align.Right);
+                r.y+=pitch;
             }
-            bool hot=Hitbox(r,Action.ResearchBranch,id:(int)node.Id);
-            Paint(r,on||hot?raised:slate);
-            var color=on?amber:hot?white:paper;
-            Icon(Insignia(node.Subject),r.x+10,r.y+9,21,color);
-            Text(node.Branch,r.x+37,r.y+19,18,color,Type.Heavy,max:r.width-43);
-            Code(Pair(done,branch.Count),r.x+11,r.y+41,done==branch.Count?calm:quiet,12);
-            if (ready) Text("Ready",r.xMax-11,r.y+41,14,amber,Type.Heavy,Align.Right);
-            if (on) Block(r.x,r.yMax-3,r.width,3,amber);
         }
 
         void DrawPath(StudyPath path,float x,float y,float column,float row,float gap,Tech? next)
@@ -196,7 +209,16 @@ namespace Siltline
             float size=Mathf.Min(art.height,art.width*(compact?.62f:.45f));
             var subject=study.Subject;
             bool person=Profile.Roster[(int)subject].Human;
-            int picture=person?Bust(subject):Picture(subject);
+            int picture=study.Id switch
+            {
+                Tech.Reserves=>Art(Works.Bunkhouse).picture,
+                Tech.Signals=>Art(Works.Relay).picture,
+                Tech.Survey or Tech.Handling=>Art(Works.Depot).picture,
+                Tech.Prefab or Tech.Recovery=>Art(Works.ForwardBase).picture,
+                Tech.Clinics=>Art(Works.Clinic).picture,
+                Tech.QuickLaunch or Tech.Replacements=>Picture(subject),
+                _=>person?Bust(subject):Picture(subject)
+            };
             float x=art.xMax-size;
             for (int i=1;i<6;++i)
             {

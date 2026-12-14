@@ -565,9 +565,18 @@ namespace Siltline
                 yield return CheckBranches();
                 yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)Tech.Snipers));
                 Save(lens,small,"ResearchCompact");
+                var chartCenter=hud.ControlCenter(Action.Map);
                 yield return Click(mouse,hud.ControlCenter(Action.Tab,2));
                 Require(!hud.ResearchOpen && !hud.HasPanelControl(Action.Study,(int)Tech.Drones)
                     ? null : "Tab left hidden study controls");
+                Require(hud.ControlCenter(Action.Map)==chartCenter ? null : "Map moved on changing tabs");
+                foreach (var role in new[]{Role.Line,Role.Scout,Role.Medic,Role.Engineer,Role.Guard,Role.AntiArmor,
+                    Role.Mortar,Role.Sniper,Role.Specialist,Role.Drone})
+                {
+                    var hit=hud.Hit(hud.ControlCenter(Action.Buy,(int)role),out bool label);
+                    Require(!label && hit==(Action.Buy,(int)role) ? null : "Covered infantry order "+role);
+                }
+                Save(lens,small,"InfantryCompact");
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Drone));
                 Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Drones && f.Queue.Count==0
                     ? null : "Locked recruit missed its study");
@@ -594,11 +603,29 @@ namespace Siltline
                 Destroy(small);
                 for (int i=0;i<4;i++) yield return null;
                 Save(lens,target,"ResearchArmor");
+                yield return Click(mouse,hud.ControlCenter(Action.Tab,3));
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"GroundOrders");
                 yield return Click(mouse,hud.ControlCenter(Action.Tab,2));
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"InfantryOrders");
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Sniper));
                 yield return Click(mouse,hud.ControlCenter(Action.Tab,4));
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Hauler));
                 Require(f.Queue.Count==2 && f.Queue[1].Waiting ? null : "FOB orders missing");
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"SupportQueue");
+                var waiting=f.Queue[1];
+                float reservedSupplies=f.Supplies;
+                int reservedPeople=f.Personnel;
+                yield return Click(mouse,hud.ControlCenter(Action.CancelProduction,1));
+                Require(f.Queue.Count==1 && f.Queue[0].Role==Role.Sniper && f.Supplies==reservedSupplies+waiting.Cost &&
+                    f.Personnel==reservedPeople+waiting.Staff ? null : "Could not refund the waiting truck separately");
+                yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Hauler));
+                Require(f.Queue.Count==2 && f.Queue[1].Waiting ? null : "Could not requeue the truck");
                 int firstArrival=f.Count;
                 foreach (var role in new[]{Role.Sniper,Role.Hauler})
                 {

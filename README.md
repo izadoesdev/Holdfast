@@ -106,7 +106,7 @@ Each initially adds 90 supplies, 12 people and up to 360 ammo. Trucks operate au
 never spend your resources or dispatch troops.
 
 **First rifle squad** — After the first delivery, press **R** then **1** on
-the Inf tab. The squad costs 85 supplies and 6 people. After 16 seconds the
+the Infantry tab. The squad costs 85 supplies and 6 people. After 16 seconds the
 six walk in from the edge of the map and gather near your starting FOB.
 
 ## Building and recruiting
@@ -117,7 +117,7 @@ three unit slots and sends teams out from its own perimeter. **G** sets a
 rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
-Orders reserve supplies, people and a unit slot. Right-click a card to cancel
+Orders reserve supplies, people and a unit slot. Right-click a unit row to cancel
 its last matching order. Losing the dispatch FOB or destination outpost refunds
 unfinished orders. If an exit is blocked or housing runs out, the FOB tries
 again for 30 seconds before refunding the order.
@@ -138,6 +138,9 @@ to the post. Right-click with a selected squad to send people already nearby.
 You can order **rifle squads, scouts, medics, engineers, excavators and supply
 trucks** immediately if you have the people, supplies and space. Selecting
 a locked unit opens its research branch and shows what to study next.
+Choose a branch in the sidebar to see its paths. Each filled mark is a
+completed study. The number marked **ready** counts studies you can buy now.
+Choose an order tab below the branches to go straight back to that list.
 
 Press **U** to build a **research lab** inside a base area for 90 supplies
 and two people. Earn **1 RP per enemy killed** and **3 RP per enemy vehicle
@@ -184,7 +187,7 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | Stand / Crouch / Prone / Auto | Keep the chosen stance through moves or restore independent stances. Aid, shelter, work, cramped spaces and forced reactions can override it temporarily. |
 | C / J | Regroup selected squads / locate the most distant member |
 | X | Halt and clear queued work; planned jobs remain |
-| Z / R | Cycle Base and Defence / Inf, Ground and Support. Press the displayed card number (1–9, then 0). |
+| Z / R | Cycle Base and Defence / Infantry, Ground and Support. Press the displayed row number (1–9, then 0). |
 | U | Open research and choose a branch. A locked recruit highlights its next study. Esc or U closes the tree. |
 | T / B / H | Draw a trench / place a forward base / place a clinic |
 | Hold Q/E, R or drag while placing a building | Rotate smoothly, turn 90° or face the drag direction. Hold V for exact placement without trench fitting or added access. The outline shows the rotated footprint and any free access trench. |
