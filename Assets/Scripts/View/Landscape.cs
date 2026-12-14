@@ -8,17 +8,33 @@ namespace Siltline
     // Terrain vertices and vegetation are rebuilt only where a new cut changed the ground.
     public sealed class Landscape
     {
-        // Keep the sun direction fixed across looks: the cloud projection
-        // and its wind vector are established once when the map loads.
+        internal static readonly Quaternion Afternoon=Quaternion.Euler(32,116,0);
+        static readonly int FieldSky=Shader.PropertyToID("_FieldSky");
+        static float warmth, night;
+        internal static float DaylightFactor => 1-night;
+        internal static Vector3 LightRay { get; private set; }
+
+        internal static void Skylight(Light sun,float amber,float dark)
+        {
+            LightRay=sun.transform.forward;
+            warmth=amber;
+            night=dark;
+            RenderSettings.reflectionIntensity=.21f-.17f*night;
+            // Offsets from neutral, in linear light, for the materials with
+            // their own sky reflections and diffuse fill.
+            Shader.SetGlobalVector(FieldSky,new Vector4(-.18f*amber-.90f*dark,
+                -.28f*amber-.83f*dark,-.06f*amber-.66f*dark,dark));
+        }
+
         public static void Daylight(Light sun)
         {
             sun.type = LightType.Directional;
-            sun.transform.rotation = Quaternion.Euler(32, 116, 0);
+            sun.transform.rotation = Afternoon;
             sun.useColorTemperature = false;
             sun.shadows = LightShadows.Soft;
             RenderSettings.sun = sun;
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.reflectionIntensity = .21f;
+            Skylight(sun,0,0);
         }
 
         // Background and haze colour. FieldCamera sets the haze distances for each zoom.
@@ -43,7 +59,10 @@ namespace Siltline
                 -sun.transform.forward.Ground().normalized)) : 0;
             glare*=glare;
             var sky=Color.Lerp(new Color(.49f,.576f,.635f),new Color(.89f,.764f,.558f),glare);
-            lens.backgroundColor=RenderSettings.fogColor=Color.Lerp(DistantSky,sky,detail);
+            sky=Color.Lerp(sky,Color.Lerp(new Color(.535f,.483f,.61f),new Color(1,.605f,.31f),glare),warmth);
+            sky=Color.Lerp(sky,Color.Lerp(new Color(.134f,.195f,.302f),new Color(.32f,.439f,.623f),glare),night);
+            var distant=Color.Lerp(DistantSky,new Color(.074f,.105f,.172f),night);
+            lens.backgroundColor=RenderSettings.fogColor=Color.Lerp(distant,sky,detail);
             RenderSettings.fogStartDistance=distance+span*Mathf.Lerp(.29f,.14f,detail);
             RenderSettings.fogEndDistance=distance+span*Mathf.Lerp(3.25f,2.8f-.52f*glare,detail);
         }
@@ -79,7 +98,8 @@ namespace Siltline
         readonly Light sun;
         readonly UniversalAdditionalLightData sunlight;
         readonly Texture2D cloudCover;
-        readonly Vector2 cloudVelocity;
+        Vector2 cloudOffset;
+        float cloudTime;
         static readonly int RiverTime = Shader.PropertyToID("_RiverTime");
         static readonly int GlassDrift = Shader.PropertyToID("_SiltlineGlassDrift");
         static readonly int FieldTime = Shader.PropertyToID("_FieldTime");
@@ -192,7 +212,6 @@ namespace Siltline
             {
                 sunlight=sun.GetUniversalAdditionalLightData();
                 sunlight.lightCookieSize=new Vector2(174,136);
-                cloudVelocity=sun.transform.InverseTransformDirection(Breeze);
                 cloudCover=CloudCover();
                 sun.cookie=cloudCover;
             }
@@ -877,7 +896,17 @@ namespace Siltline
                 trenches.HarborTime(phase);
                 trenches.LiftTime(phase);
             }
-            if (sunlight) sunlight.lightCookieOffset=phase*cloudVelocity;
+            if (sunlight)
+            {
+                // Turn the cloud projection about the valley centre. Integrate
+                // only this frame's wind, so a new sun angle cannot rotate
+                // several minutes of accumulated displacement across the map.
+                var center=new Vector3(Battlefield.Width*.5f,0,Battlefield.Height*.5f);
+                var light=sun.transform;
+                cloudOffset+=(Vector2)light.InverseTransformDirection(Breeze)*(phase-cloudTime);
+                cloudTime=phase;
+                sunlight.lightCookieOffset=(Vector2)light.InverseTransformPoint(center)+cloudOffset;
+            }
             // Reflected cloud layer follows the same wind and pause clock as the sun cookie.
             Shader.SetGlobalVector(GlassDrift,new Vector4(Breeze.x,Breeze.z,0,0)*phase);
             if (water) water.SetFloat(RiverTime,phase);

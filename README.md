@@ -56,6 +56,12 @@ speed. New matches start at 1×. Open **Settings** from the title or pause menu.
 Hover over any row for details. Changes save locally, and **Reset this tab**
 only affects the active category. The last deployed setup is remembered separately.
 
+**Settings → Effects → Lighting** defaults to **Day cycle**. A match opens at
+07:00. Daylight lasts eight minutes and night lasts four at normal speed.
+The time beside the base name follows pause and match speed. Visibility and
+combat rules stay the same. Choose **Moonlight**, **Afternoon**, **Overcast**
+or **Golden hour** for a fixed look.
+
 ### Town Control
 
 Choose 2,400, 3,600, 4,500 or 5,400 points in New battle. Holding three towns

@@ -83,14 +83,16 @@ Shader "Siltline/Wind"
                     p+=dir*stepLength;
                 }
                 float alpha=1-through;
-                return half4(i.tint.rgb*(light/max(.0001,alpha)),alpha);
+                return half4(i.tint.rgb*SkyFill()*(light/max(.0001,alpha)),alpha);
             }
 
             half4 Frag(Varying i):SV_Target
             {
                 UNITY_BRANCH if (i.uv.z>0) return Smoke(i);
                 half cloud=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv.xy).r;
-                return half4(i.tint.rgb,i.tint.a*cloud);
+                // Keep sparks and hot flashes emissive as the air darkens.
+                half hot=smoothstep(.6,1,max(i.tint.r,max(i.tint.g,i.tint.b)));
+                return half4(i.tint.rgb*lerp(SkyFill(),1,hot),i.tint.a*cloud);
             }
             ENDHLSL
         }

@@ -109,7 +109,7 @@ Shader "Siltline/Glazed atlas"
                 reflection+=shine*half3(.084,.107,.12)+.078*(1-smoothstep(.018,.034,border.y));
                 surface.albedo*=.29*tint;
                 surface.smoothness=lerp(.34,.84,seal);
-                surface.emission=reflection*(.28+.42*grazing)*tint*(.24+.76*seal);
+                surface.emission=SkyFill()*reflection*(.28+.42*grazing)*tint*(.24+.76*seal);
                 #if defined(_VEHICLES)
                     if (tint>.7)
                     {
@@ -122,7 +122,7 @@ Shader "Siltline/Glazed atlas"
                         half pillar=smoothstep(.016,.048,d.x);
                         half dash=smoothstep(.76,.84,p.y-.065*view.x);
                         surface.emission*=1-.32*dash;
-                        surface.emission+=half3(.037,.052,.052)*seal*aperture*pillar*(1-grazing);
+                        surface.emission+=SkyFill()*half3(.037,.052,.052)*seal*aperture*pillar*(1-grazing);
                     }
                 #endif
             }
@@ -144,10 +144,12 @@ Shader "Siltline/Glazed atlas"
                     #if defined(_VILLAGE)
                     // A few occupied rooms glow behind the glass. Key the
                     // lights to the house, not the camera or frame clock.
-                    if (_Frostmill>0)
+                    if (_Frostmill>0 || _FieldSky.w>0)
                     {
                         float2 house=TransformObjectToWorld(float3(0,0,0)).xz;
-                        half lit=step(.47,frac(dot(house,float2(.239,.387))));
+                        half seed=frac(dot(house,float2(.239,.387)));
+                        half lamps=smoothstep(.08+.53*seed,.44+.53*seed,_FieldSky.w);
+                        half lit=max(_Frostmill*step(.47,seed),lamps*(.65+1.55*seed));
                         half2 edge=min(pane,1-pane);
                         surface.emission+=half3(.81,.35,.076)*lit*smoothstep(.01,.18,min(edge.x,edge.y));
                     }
@@ -168,6 +170,7 @@ Shader "Siltline/Glazed atlas"
                 half4 color=UniversalFragmentPBR(data,surface,IsSpecularSetup(),UseSpecularHighlights(),
                     UseAlphaPremultiply(),UseClearCoat() || UseClearCoatMap(),ReceiveShadows(),
                     IsSurfaceTypeTransparent(),UseEnvironmentReflections());
+                color.rgb+=surface.albedo*LampLight(data.positionWS);
                 color.rgb=ClampExposed(data.preExposureMultiplier*BlendDistanceFog(color.rgb,input.positionCS));
                 color.rgb=ValleyMist(color.rgb,data.positionWS.xz);
                 return color;

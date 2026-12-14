@@ -16,7 +16,18 @@ namespace Siltline
         readonly Bloom bloom;
         readonly int originalMap, originalTextures;
         readonly float originalDistance, originalScale;
-        int pixels;
+        int pixels, lighting=-1;
+        float phase;
+        internal const int Cycle=3, Moonlight=4;
+        internal const float Period=720;
+
+        // An eight-minute day and four-minute night. The clock starts one
+        // hour past sunrise and runs on the same time as wind and waves.
+        internal static float Hour(float seconds)
+        {
+            float t=Mathf.Repeat(seconds+40,Period);
+            return t<480 ? 6+t/40 : Mathf.Repeat(18+(t-480)/20,24);
+        }
 
         internal VideoSettings(Preferences prefs,Camera lens)
         {
@@ -39,14 +50,55 @@ namespace Siltline
             grade=profile.Add<LiftGammaGain>();
             bloom.threshold.Override(1.12f);
             Apply(true);
+            UpdateLighting(0);
         }
 
-        void ApplyLighting()
+        // Use one shadow map for both the sun and the moon. Near the horizon
+        // the direct light fades into the sky before the next arc starts.
+        void Orbit(Light sun,float hour)
         {
-            // The ambient gradient lights models. The ground and foliage
-            // also receive the directional light, even with post disabled.
+            float angle=(hour-12)*Mathf.Deg2Rad*15;
+            float height=Mathf.Cos(angle);
+            float day=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.06f,.79f,height));
+            float night=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.15f,-.36f,height));
+            float warmth=1-day-night;
+            float elevation=9+(height>0 ? 49 : 26)*Mathf.Abs(height);
+            sun.transform.rotation=Quaternion.Euler(elevation,15*(hour-12),0);
+            sun.color=Color.Lerp(Color.Lerp(new Color(1,.684f,.411f),new Color(1,.952f,.87f),day),
+                new Color(.535f,.706f,1),night);
+            sun.intensity=Mathf.Lerp(Mathf.Lerp(4.25f,2.32f,day),.84f,night);
+            sun.shadowStrength=.94f-.12f*day-.22f*night;
+
+            RenderSettings.ambientSkyColor=Color.Lerp(Color.Lerp(new Color(.57f,.627f,.873f),new Color(.666f,.785f,.934f),day),
+                new Color(.225f,.324f,.514f),night);
+            RenderSettings.ambientEquatorColor=Color.Lerp(Color.Lerp(new Color(.56f,.461f,.559f),new Color(.56f,.615f,.682f),day),
+                new Color(.176f,.231f,.345f),night);
+            RenderSettings.ambientGroundColor=Color.Lerp(Color.Lerp(new Color(.54f,.355f,.261f),new Color(.486f,.465f,.412f),day),
+                new Color(.142f,.166f,.25f),night);
+            Landscape.Skylight(sun,warmth,night);
+        }
+
+        internal bool UpdateLighting(float seconds)
+        {
+            bool changed=lighting!=prefs.Lighting.Value;
+            if (!changed && (lighting!=Cycle || phase==seconds)) return false;
+            lighting=prefs.Lighting.Value;
+            phase=seconds;
             var sun=RenderSettings.sun;
-            switch (prefs.Lighting.Value)
+            if (lighting==Cycle || lighting==Moonlight)
+            {
+                Orbit(sun,lighting==Cycle ? Hour(phase) : 0);
+                if (changed)
+                {
+                    grade.gamma.Override(new Vector4(.99f,1,1.018f,-.065f));
+                    grade.gain.Override(new Vector4(1.012f,1,.985f,.13f));
+                    color.saturation.Override(6);
+                }
+                return true;
+            }
+            sun.transform.rotation=Landscape.Afternoon;
+            Landscape.Skylight(sun,0,0);
+            switch (lighting)
             {
                 case 1: // Overcast: diffuse sky replaces much of the direct light.
                     sun.color=new Color(.944f,.973f,1);
@@ -82,6 +134,7 @@ namespace Siltline
                     color.saturation.Override(7);
                     break;
             }
+            return true;
         }
 
         internal void Apply(bool changeWindow)
@@ -95,7 +148,6 @@ namespace Siltline
             // the excavated ground. Low particles keep the original pipeline.
             camera.requiresDepthOption=FieldEffects.SmokeSteps(prefs.Particles.Value)>0 ?
                 CameraOverrideOption.On : originalDepth;
-            ApplyLighting();
             bloom.intensity.Override(prefs.Bloom.Value*.001f);
             color.postExposure.Override(prefs.Exposure.Factor);
             color.contrast.Override(prefs.Contrast.Value);

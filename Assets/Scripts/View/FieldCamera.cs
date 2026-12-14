@@ -224,7 +224,7 @@ namespace Siltline
             var pose = (Focus,pivot,Bearing,Span,shift);
             if (applied.Equals(pose)) return;
             var rotation = Quaternion.Euler(Pitch(Span),Bearing,0);
-            float distance = 53+Span*.62f;
+            float distance = CameraDistance;
             if (Span != applied.span)
             {
                 Lens.orthographicSize = Span*.5f;
@@ -235,6 +235,9 @@ namespace Siltline
             Lens.transform.SetPositionAndRotation(Focus.World(pivot)+rotation*Vector3.right*shift-rotation*Vector3.forward*distance,rotation);
             applied = pose;
         }
+
+        float CameraDistance => 53+Span*.62f;
+        internal void RefreshHaze() => Landscape.Haze(Lens,Lens.transform.rotation,CameraDistance,Span);
 
         // The title shot borrows only the lens, never the player's steering state.
         public void TitleShot(float time)

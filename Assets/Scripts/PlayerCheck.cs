@@ -906,6 +906,8 @@ namespace Siltline
                 yield return Depot(field,lens,target);
             else if (Flag("-check-mortar"))
                 yield return Mortar(field,hud,lens,target);
+            else if (Flag("-check-daylight"))
+                yield return Daylight(field,lens,target);
             else if (Flag("-check-radio"))
                 yield return RadioExchange(field,lens,target);
             else if (Flag("-check-distant"))
@@ -3352,6 +3354,106 @@ namespace Siltline
             Debug.Log("SESSION: constructed research lab, paid for and selected all three ground vehicles");
         }
 
+        static IEnumerator Daylight(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var sun=RenderSettings.sun;
+            var prefs=field.Prefs;
+            Require(prefs.Lighting.Value==VideoSettings.Cycle && Mathf.Abs(VideoSettings.Hour(field.Phase)-7)<.05f
+                ? null : "Expected morning at deployment");
+            // The shared camera warmup has already consumed 25 frames.
+            field.SetPhase(0);
+            var start=sun.transform.forward;
+            float before=field.Phase;
+            field.Act(Action.Speed,4);
+            for (int i=0;i<15;i++) yield return null;
+            Require(Mathf.Abs(field.Phase-before-1)<.01f && Vector3.Angle(start,sun.transform.forward)>.2f
+                ? null : "Sun failed to follow match speed");
+            field.Act(Action.Pause);
+            float frozen=field.Phase;
+            var direction=sun.transform.forward;
+            for (int i=0;i<8;i++) yield return null;
+            Require(field.Phase==frozen && sun.transform.forward==direction ? null : "Light drifted while paused");
+            field.Act(Action.Speed,1);
+            field.Act(Action.Pause);
+            foreach (int district in new[]{0,1})
+            {
+                bool winter=district==1;
+                if (winter)
+                {
+                    field.SetPhase(560);
+                    field.Act(Action.District,district);
+                    field.Restart(field.Setup);
+                    Require(field.Game.Map.Layout.Winter && field.Phase==0 && Vector3.Angle(start,sun.transform.forward)<.1f
+                        ? null : $"District {field.Game.Map.Layout.Id} opened at {field.Phase}s with light {sun.transform.forward}, expected {start}");
+                }
+                if (!winter)
+                {
+                    field.SetPhase(560);
+                    yield return null;
+                    Save(lens,target,"NightOpening");
+                }
+                var center=winter ? Vale.Train : field.Game.Map.Structures[0].Center;
+                field.Rig.Center(center,true);
+                for (int i=0;i<12;i++) yield return null;
+                string prefix=winter ? "Winter" : "";
+                field.SetPhase(0);
+                yield return null;
+                var morning=sun.transform.forward;
+                var dawn=lens.backgroundColor;
+                Save(lens,target,prefix+"Morning");
+                field.SetPhase(200);
+                yield return null;
+                float bright=sun.intensity;
+                Require(sun.transform.forward.y<-.8f ? null : "Missing high noon light");
+                Save(lens,target,prefix+"Noon");
+                field.SetPhase(420);
+                yield return null;
+                Require(sun.transform.forward.x*morning.x<-.8f && sun.color.r>sun.color.b
+                    ? null : "Sunset did not reverse the shadows");
+                Save(lens,target,prefix+"Sunset");
+                field.SetPhase(450);
+                yield return null;
+                Save(lens,target,prefix+"Dusk");
+                field.SetPhase(560);
+                yield return null;
+                Require(sun.color.r<sun.color.b && sun.intensity<bright && lens.backgroundColor.grayscale<dawn.grayscale &&
+                    Landscape.DaylightFactor==0 && Shader.GetGlobalVector("_FieldSky").w==1
+                    ? null : "Night did not reach the stationary camera or materials");
+                Save(lens,target,prefix+"Night");
+                field.SetPhase(VideoSettings.Period);
+                yield return null;
+                Require(sun.transform.forward==morning && lens.backgroundColor==dawn ? null : "Lighting did not loop");
+                if (Environment.GetEnvironmentVariable("SILTLINE_DAYLIGHT_REEL")=="1")
+                {
+                    // A full orbit in 12 seconds at 30 fps, for inspecting
+                    // shadow continuity at both horizons and at midnight.
+                    var folder=Directory.CreateDirectory(Path.Combine(Application.dataPath,"../../../.captures"));
+                    using var film=File.Create(Path.Combine(folder.FullName,field.Game.Map.Layout.Id+"Day.mjpeg"));
+                    var pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
+                    const int frames=360;
+                    for (int i=0;i<frames;i++)
+                    {
+                        field.SetPhase(VideoSettings.Period*i/frames);
+                        yield return null;
+                        Capture(lens,target,pixels);
+                        var frame=pixels.EncodeToJPG(94);
+                        film.Write(frame,0,frame.Length);
+                    }
+                    Destroy(pixels);
+                }
+            }
+            field.Act(Action.SettingsPage,Array.FindIndex(prefs.Pages,p=>p.rows.Contains(prefs.Lighting)));
+            int row=Array.IndexOf(prefs.Rows,prefs.Lighting);
+            field.Act(Action.SetPreference,row*10+Array.IndexOf(prefs.Lighting.Labels,"Moonlight"));
+            yield return null;
+            field.SetPhase(200);
+            yield return null;
+            Require(Landscape.DaylightFactor==0 ? null : "Fixed moonlight changed with the clock");
+            field.Rig.Center(Vale.Quay,true);
+            yield return null;
+            Save(lens,target,"QuayMoonlight");
+        }
+
         static IEnumerator Zoom(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
@@ -3404,12 +3506,14 @@ namespace Siltline
             for (int i=0;i<60;i++) yield return null;
             Save(lens,target,"ZoomField");
 
-            // Compare lighting at the same camera pose and restore the
-            // afternoon before collecting label and wheel measurements.
+            // Compare fixed looks at the same pose, then restore the player's choice.
             var prefs=field.Prefs;
             int page=prefs.Page;
             field.Act(Action.SettingsPage,Array.FindIndex(prefs.Pages,p=>p.rows.Contains(prefs.Lighting)));
             int lightingRow=Array.IndexOf(prefs.Rows,prefs.Lighting);
+            int originalLighting=prefs.Lighting.Selected;
+            field.Act(Action.SetPreference,lightingRow*10);
+            yield return null;
             var sun=RenderSettings.sun;
             float strength=sun.shadowStrength;
             Color sunlight=sun.color;
@@ -3426,6 +3530,7 @@ namespace Siltline
                 });
                 if (choice!=0) Save(lens,target,choice==1?"ZoomOvercast":"ZoomGolden");
             }
+            field.Act(Action.SetPreference,lightingRow*10+originalLighting);
             field.Act(Action.SettingsPage,page);
 
             // Close labels with the camera still: every frame for three seconds.

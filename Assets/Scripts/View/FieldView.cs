@@ -657,6 +657,7 @@ namespace Siltline
                 bool changed=state!=b.Shown || near!=b.Near;
                 if (state != b.Shown)
                 {
+                    if (b.Glass) lampsChanged=true;
                     b.Shown = state;
                     bool broken = s.Damaged && !s.Collapsed;
                     foreach (var shell in b.Shells) Toggle(shell,!s.Collapsed && !(broken && b.ShellDamaged));
@@ -836,6 +837,7 @@ namespace Siltline
             Buildings(camera,Time.deltaTime,open);
             SyncGroups();
             Sites(camera,fraction,dt,phase);
+            if (lampsChanged) PaintLamps();
             t=Timings.Lap(Timings.Part.Buildings,t);
             bool overview=camera.orthographicSize>=45;
             int distantCount=0,packed=0;
@@ -1352,11 +1354,13 @@ namespace Siltline
                 bool lost=f.Side>0 ? site.Lost : game.ReportedTaken(i);
                 if (!lost && ruined.Remove(site))
                 {
+                    lampsChanged=true;
                     if (bodies[i]) Object.Destroy(bodies[i].gameObject);
                     bodies[i]=null;
                 }
                 if (bodies[i] == null && (f.Side > 0 || site.Seen))
                 {
+                    lampsChanged=true;
                     if (site.Host!=null)
                     {
                         var at=Footprint.ToWorld(new Vector2(0,-.72f),site.Host.Doorway,site.Yaw);
@@ -1367,6 +1371,7 @@ namespace Siltline
                 }
                 if (!lost || bodies[i] == null || ruined.Contains(site)) continue;
                 ruined.Add(site);
+                lampsChanged=true;
                 if (site.Host!=null) bodies[i].gameObject.SetActive(false);
                 else
                 {
@@ -1378,6 +1383,70 @@ namespace Siltline
                 {
                     Object.Destroy(truck.Body.gameObject);
                     freight.Remove(site.Run);
+                }
+            }
+        }
+
+        // Bake the short reach of window and entrance light once, then fade
+        // with the sky. Use the rendered houses and known bases so an unseen
+        // construction cannot give away its position on the ground.
+        bool lampsChanged=true;
+        readonly Texture2D lamps=new(Battlefield.Width,Battlefield.Height,TextureFormat.RG16,false,true);
+        readonly byte[] spill=new byte[2*Battlefield.Width*Battlefield.Height];
+
+        void PaintLamps()
+        {
+            lampsChanged=false;
+            System.Array.Clear(spill,0,spill.Length);
+            foreach (var b in buildings)
+            {
+                var house=b.Data;
+                if (!b.Glass || house.Collapsed || house.Damaged || house.Fortification!=0) continue;
+                for (int i=0;i<house.Capacity;i++)
+                {
+                    if (house.Level(i)!=0) continue;
+                    var normal=house.Facing(i);
+                    Stamp(house.Window(i)+normal*.5f,normal,3.35f,.53f);
+                }
+            }
+            Entrances(game.Company,companySites);
+            Entrances(game.Rival,rivalSites);
+            lamps.SetPixelData(spill,0);
+            lamps.Apply(false,false);
+            Shader.SetGlobalTexture("_LampSpill",lamps);
+
+            void Entrances(Force force,List<Transform> bodies)
+            {
+                for (int i=0;i<force.Sites.Count;i++)
+                {
+                    var site=force.Sites[i];
+                    if (site.Type!=Works.ForwardBase || !bodies[i] || site.Host!=null || ruined.Contains(site)) continue;
+                    var tent=bodies[i];
+                    Stamp(tent.TransformPoint(.6f,0,-3.4f).Ground(),-tent.forward.Ground(),5,1);
+                }
+            }
+
+            void Stamp(Vector2 at,Vector2 forward,float reach,float strength)
+            {
+                byte height=(byte)Mathf.Clamp(Mathf.RoundToInt((game.Map.Natural(at)+8)*4),0,255);
+                // Pad height by a texel so bilinear filtering at the dim edge
+                // never mixes the ground with an uninitialised height.
+                float pad=reach+1;
+                int x0=Mathf.Max(0,Mathf.FloorToInt(at.x-pad)),y0=Mathf.Max(0,Mathf.FloorToInt(at.y-pad));
+                for (int y=y0;y<Battlefield.Height && y<at.y+pad;y++)
+                for (int x=x0;x<Battlefield.Width && x<at.x+pad;x++)
+                {
+                    var d=new Vector2(x+.5f,y+.5f)-at;
+                    float depth=Vector2.Dot(d,forward);
+                    float width=Vector2.Dot(d,Vector2.Perpendicular(forward));
+                    int index=2*(y*Battlefield.Width+x);
+                    if (spill[index]==0) spill[index+1]=height;
+                    float r2=(depth*depth+width*width*1.75f)/(reach*reach);
+                    if (r2>=1 || depth< -1.5f) continue;
+                    byte value=(byte)(255*strength*(1-r2)*(1-r2)/(1+2*r2));
+                    if (spill[index]>=value) continue;
+                    spill[index]=value;
+                    spill[index+1]=height;
                 }
             }
         }
@@ -2515,6 +2584,7 @@ namespace Siltline
             foreach (var piece in casualtyParts.Values) Object.Destroy(piece);
             ClearDoors();
             ClearDistrict();
+            Object.Destroy(lamps);
             foreach (var mesh in lowWalls.Values) Object.Destroy(mesh);
             effects.Dispose();
             land.Dispose();

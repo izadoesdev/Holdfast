@@ -267,7 +267,18 @@ namespace Siltline
             Shade(head,hot?raised:slate,ink);
             Block(x,0,4,head.height,amber);
             Icon(10,x+13,12,30,amber);
-            Text(depot.Name,x+52,18,22,white,Type.Heavy,max:184);
+            bool cycle=play.Prefs.Lighting.Value==VideoSettings.Cycle;
+            Text(depot.Name,x+52,18,22,white,Type.Heavy,max:cycle?132:184);
+            if (cycle)
+            {
+                float hour=VideoSettings.Hour(play.Phase);
+                bool moon=hour<6 || hour>=18;
+                var tint=moon?ice:amber;
+                var disc=new Vector2(x+195,18);
+                Dot(disc,10,tint);
+                if (moon) Dot(disc+new Vector2(3,-2),9,hot?raised:slate);
+                Code(Minutes((int)(hour*60)),x+253,18,tint,15,Align.Right);
+            }
             NetworkLabel(Game.NetworkTier,x+53,40,ice);
             int stores=Game.ReportedStores(depot);
             Code(stores<0?"-- AMMO":Phrase("{0} AMMO",stores),x+145,40,stores<0?quiet:ice,10);

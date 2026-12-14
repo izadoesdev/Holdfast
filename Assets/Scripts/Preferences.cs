@@ -129,8 +129,8 @@ namespace Siltline
             Particles=new("ParticleDetail","Particle quality","Adjust the amount of smoke, dust and debris.",12,
                 new[]{4,8,12,16},new[]{"Low","Medium","High","Ultra"}),
 
-            Lighting=new("FieldLighting","Lighting","Change sunlight and sky fill. Color grading follows when post-processing is on.",0,
-                new[]{0,1,2},new[]{"Afternoon","Overcast","Golden hour"}),
+            Lighting=new("FieldLighting","Lighting","Day cycle starts at 07:00. Eight minutes of day and four of night follow match speed.",VideoSettings.Cycle,
+                new[]{0,1,2,VideoSettings.Cycle,VideoSettings.Moonlight},new[]{"Afternoon","Overcast","Golden hour","Day cycle","Moonlight"}),
             Post=Toggle("VideoPost","Post-processing","Controls bloom and color adjustments together."),
             Bloom=new("VideoBloom","Bloom","Glow around bright areas. Requires post-processing.",85,
                 new[]{0,85,200,400},new[]{"Off","Subtle","Medium","Strong"}),

@@ -128,7 +128,8 @@ Shader "Siltline/Alder River"
                 }
                 Light l=GetMainLight(TransformWorldToShadowCoord(v.world));
                 half3 light=SampleMainLightCookie(v.world)*l.shadowAttenuation;
-                water*=.54+.54*light;
+                half3 fill=SkyFill()*(.54+.54*light);
+                water*=fill;
                 if (nearWater>0)
                 {
                     half3 normal=normalize(float3(tilt.x,1,tilt.y));
@@ -136,13 +137,13 @@ Shader "Siltline/Alder River"
                     half horizon=1-saturate(dot(eye,normal));
                     half fresnel=.032h+.72h*horizon*horizon*horizon;
                     half3 sky=lerp(half3(.24,.46,.68),half3(.86,.88,.84),horizon);
-                    water=lerp(water,sky,fresnel*nearWater*(1-.68*bank));
+                    water=lerp(water,sky*SkyFill(),fresnel*nearWater*(1-.68*bank));
                     half shine=pow(saturate(dot(normal,SafeNormalize(eye+l.direction))),96);
                     water+=light*l.color*(half3(.12,.15,.095)*focus*(.5+bed)
                                          +shine*nearWater*(.07+.51*glint));
                 }
                 half sheen=nearWater*v.sunPath*(1-bank);
-                water+=half3(.98,.84,.59)*light*(glint*glint*(.21+.24*nearWater+1.12*sheen)
+                water+=l.color*.31*light*(glint*glint*(.21+.24*nearWater+1.12*sheen)
                     +sheen*.13*smoothstep(.17,.5,wave));
                 if (_Frostmill>0)
                 {
@@ -156,7 +157,7 @@ Shader "Siltline/Alder River"
                     half rim=smoothstep(.09,.2,edge);
                     half3 ice=lerp(half3(.56,.7,.82),half3(.21,.4,.54),rim);
                     ice*=.69+.47*grit+.25*bed;
-                    water=lerp(water,ice*(.54+.54*light),shelf);
+                    water=lerp(water,ice*fill,shelf);
                 }
                 return half4(ValleyMist(MixFog(water,v.fog),xy),1);
             }

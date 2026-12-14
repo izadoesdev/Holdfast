@@ -199,7 +199,7 @@ namespace Siltline
             Application.SetStackTraceLogType(LogType.Log,StackTraceLogType.None);
             Debug.Log($"Siltline started: vsync={QualitySettings.vSyncCount}, cap={Application.targetFrameRate}");
             var sun = FindAnyObjectByType<Light>();
-            if (!sun) sun = new GameObject("Afternoon").AddComponent<Light>();
+            if (!sun) sun = new GameObject("Sun and moon").AddComponent<Light>();
             Landscape.Daylight(sun);
             tones = gameObject.AddComponent<AudioSource>();
             tones.playOnAwake = false;
@@ -312,7 +312,8 @@ namespace Siltline
             Paused = following = false;
             Minimal = false;
             SelectedPerson = -1;
-            MenuTime = Phase = remainder = Pulse = toastTime = 0;
+            MenuTime = remainder = Pulse = toastTime = 0;
+            SetPhase(0);
             Hovered = null;
             HoveredStructure = Conversion = House = null;
             DiggingIn=false;
@@ -322,6 +323,12 @@ namespace Siltline
             Path.Clear();
             OpenRoofs.Clear();
             Message = Invalid = null;
+        }
+
+        internal void SetPhase(float seconds)
+        {
+            Phase=seconds;
+            if (video.UpdateLighting(seconds)) Rig.RefreshHaze();
         }
 
         void ApplyOptions()
@@ -712,7 +719,7 @@ namespace Siltline
 
             bool stopped = !focused || Paused || Modal;
             float elapsed = stopped ? 0 : dt * MatchSpeed;
-            Phase += elapsed;
+            SetPhase(Phase+elapsed);
             remainder += elapsed;
             long started = Timings.Cpu;
             StepsThisFrame = 0;

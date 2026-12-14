@@ -254,7 +254,7 @@ Shader "Siltline/Amber ground"
                 {
                     float height=i.world.y;
                     half high=smoothstep(2,18,height);
-                    half relief=clamp(dot(n.xz,half2(-.89,.45)),-.53,.53);
+                    half relief=clamp(dot(n.xz,normalize(_MainLightPosition.xz)),-.53,.53);
                     half3 valley=_Frostmill>0 ? half3(.67,.79,.9) : half3(.79,.91,.78);
                     albedo*=lerp(valley,half3(1.14,1.11,1.04),high)*(1+.49*relief);
                     if (unity_OrthoParams.y>92)
@@ -269,14 +269,14 @@ Shader "Siltline/Amber ground"
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.world));
                 sun.color *= SampleMainLightCookie(i.world);
                 half diffuse = saturate(dot(sun.direction, n)) * sun.shadowAttenuation;
-                half3 indirect = half3(.31,.389,.493);
-                half3 color = albedo * (indirect + sun.color * diffuse * .59);
+                half3 indirect = SkyFill()*half3(.31,.389,.493);
+                half3 color = albedo * (indirect + sun.color * diffuse * .59 + LampLight(i.world));
                 if (wet>0)
                 {
                     half3 eye = GetWorldSpaceNormalizeViewDir(i.world);
                     half3 h = SafeNormalize(sun.direction + eye);
                     half grazing=1-saturate(dot(n,eye));
-                    color+=wet*half3(.065,.112,.17)*grazing*grazing;
+                    color+=wet*SkyFill()*half3(.065,.112,.17)*grazing*grazing;
                     color += wet * sun.color * diffuse * .14h * pow(saturate(dot(n,h)),24);
                 }
                 return half4(ValleyMist(MixFog(color,i.dirtFog.y),xy),1);

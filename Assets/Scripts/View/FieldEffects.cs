@@ -28,7 +28,6 @@ namespace Siltline
         readonly Texture3D turbulence;
         readonly List<Vector3> sparks = new List<Vector3>(8192);
         readonly List<Color> sparkTint = new List<Color>(8192);
-        readonly Vector3 lightRay;
         readonly List<Vector3> contactPoints=new(8192);
         readonly List<Color> contactTint=new(8192);
         readonly List<(Vector3 origin,bool ruin,Structure house)> vents = new();
@@ -86,7 +85,6 @@ namespace Siltline
             clouds = Layer("Chimneys",parent,smoke);
             fire = Layer("Gunfire",parent,dust);
             contacts=Layer("Contact shade",parent,dust);
-            if (RenderSettings.sun) lightRay=RenderSettings.sun.transform.forward;
             // Footprints keep one colour, so a print updates only its four positions.
             for (int i=0; i<Count*4; ++i) trackTint[i] = new Color32(24,21,19,(byte)(i%4<2 ? 76 : 47));
             Ring(tracks,imprints,trackTint);
@@ -661,7 +659,7 @@ namespace Siltline
             float height=Mathf.Max(0,c.y-ground.Floor(c)-depth);
             float strength=weight*Mathf.Clamp01(1-height/(.16f+radius));
             if (strength<.012f || contactPoints.Count>=60000) return;
-            c+=lightRay*(.25f*depth+.32f*height);
+            c+=Landscape.LightRay*(.25f*depth+.32f*height);
             var span=(b-a)*.5f;
             span.y=0;
             var axis=span.sqrMagnitude<.0001f ? Vector3.forward : span.normalized;

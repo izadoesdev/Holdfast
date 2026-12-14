@@ -204,14 +204,14 @@ namespace Siltline
             {
                 ++phrase;
                 nextSong=phase+13+5*Mathf.Sin(phrase*2.71f);
-                sing=!entering && near>.25f && Perch(at);
+                sing=!entering && near>.25f && Landscape.DaylightFactor>0 && Perch(at);
                 if (sing)
                 {
                     song.Source.pitch=.95f+.18f*Mathf.Cos(phrase*4.35f);
                     song.Source.timeSamples=phrase%3==0 ? song.Source.clip.samples/2 : 0;
                 }
             }
-            Local(song,songAt,songAt==default ? 0 : .058f*near,36,sing);
+            Local(song,songAt,songAt==default ? 0 : .058f*near*Landscape.DaylightFactor,36,sing);
             Local(clearing,clearingAt,.72f*near,38,closest<38);
             paused=false;
         }

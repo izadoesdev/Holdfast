@@ -2,7 +2,21 @@
 #define SILTLINE_REFLECTED_SKY
 
 float4 _SiltlineGlassDrift;
+half4 _FieldSky; // linear fill offset and sunset-to-night blend
+half3 SkyFill() { return 1+_FieldSky.rgb; }
+TEXTURE2D(_LampSpill);
 float4 _Vale; // playable width, height, ground atlas span and border in metres
+
+// Red stores the footprint of warm light and green the ground height in
+// quarter metres, biased by eight metres. Keep the moonlit roof above it.
+half3 LampLight(float3 world)
+{
+    if (_FieldSky.w<=0 || _Vale.x<=0) return 0;
+    half2 spill=SAMPLE_TEXTURE2D(_LampSpill,sampler_LinearClamp,world.xz/_Vale.xy).rg;
+    half height=abs(world.y-(spill.g*63.75-8));
+    half glow=spill.r*smoothstep(.18,.88,_FieldSky.w)*(1-smoothstep(1.4,3.9,height));
+    return half3(1.7,.635,.135)*glow;
+}
 
 // Keep markings readable on the field. Fade transparent contact shadows,
 // brake lamps and dust as their vehicle crosses the outer road.
@@ -31,7 +45,7 @@ half3 ValleyMist(half3 colour, float2 at)
     float reach=lerp(.27,.65,wide)+.16*swell;
     half mist=smoothstep(-reach*border,border,distanceToEdge);
     half light=mist*(1-smoothstep(.35*border,2*border,distanceToEdge));
-    return lerp(colour,sky,mist)+light*(.65+.17*swell)*half3(.055,.066,.075);
+    return lerp(colour,sky,mist)+light*(.65+.17*swell)*SkyFill()*half3(.055,.066,.075);
 }
 
 // Shared reflected cloud bank. Only clouds drift; the horizon and seals stay put.
