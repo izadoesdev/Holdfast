@@ -653,23 +653,30 @@ namespace Siltline
             if (!InView(camera,center) || InRiver(center)) return;
             var spot=center.Ground();
             float floor=Mathf.Min(center.y,map.Elevation(spot));
-            Cloud(center+Vector3.up*.5f,Vector3.zero,born,.09f,.8f,13,0,new Color(3.6f,2.3f,.9f,.95f));
-            Cloud(center+Vector3.up*.6f,Vector3.up*1.6f,born,.3f,.5f,5,1.4f,new Color(3,1.2f,.3f,.8f));
-            for (int k=0; k<Mathf.Max(4,Particles); ++k)
+            Cloud(center+Vector3.up*.6f,Vector3.zero,born,.1f,1.4f,9,0,new Color(3.6f,2.3f,.9f,.95f));
+            Cloud(center+Vector3.up*.8f,Vector3.up*2,born,.35f,.9f,3,1.4f,new Color(3,1.2f,.3f,.8f));
+            // The fountain: earth and smoke thrown steeply up, five to eight
+            // metres, darker at its core.
+            for (int k=0; k<Mathf.Max(6,Particles); ++k)
             {
-                var lift=Spread()*(.5f+Noise()*1.1f)+Vector3.up*(7+Noise()*7);
-                Cloud(center+Vector3.up*.3f,lift,born,2.2f+Noise()*1.4f,.32f+Noise()*.2f,1.7f,1.9f,
-                    Color.Lerp(Soil(.62f),new Color(.2f,.17f,.14f,.6f),Noise()));
+                var lift=Spread()*(.8f+Noise()*1.6f)+Vector3.up*(10+Noise()*9);
+                Cloud(center+Vector3.up*.4f,lift,born,2.6f+Noise()*1.6f,.8f+Noise()*.6f,1.1f,2.1f,
+                    Color.Lerp(new Color(.46f,.38f,.29f,.78f),new Color(.18f,.15f,.12f,.8f),Noise()));
             }
-            for (int k=0; k<26; ++k)
-                Clod(center+Vector3.up*.3f,Spread()*(1.5f+Noise()*4)+Vector3.up*(7+Noise()*8),born,floor,.06f+Noise()*.06f,
-                    new Color(.15f,.11f,.08f,1),.7f);
-            for (int k=0; k<18; ++k)
+            // The blast cloud rolling out low around the burst.
+            for (int k=0; k<7; ++k)
+                Cloud(center+Vector3.up*.7f+Spread()*.5f,Spread()*(3+Noise()*3)+Vector3.up*(1+Noise()*1.5f),born,
+                    5+Noise()*3,1.3f+Noise()*.5f,.75f,1.3f,new Color(.36f,.32f,.27f,.62f));
+            for (int k=0; k<40; ++k)
+                Clod(center+Vector3.up*.3f,Spread()*(1.5f+Noise()*5)+Vector3.up*(7+Noise()*10),born,floor,.08f+Noise()*.12f,
+                    new Color(.15f,.11f,.08f,1),.9f);
+            for (int k=0; k<22; ++k)
                 Ember(center+Vector3.up*.25f,(Spread()+Vector3.up*(.05f+Noise()*.45f)).normalized*(28+Noise()*34),born,
                     .22f+Noise()*.2f,9.8f,floor,.07f,Fragment);
+            // What hangs afterwards and drifts off on the wind.
             for (int k=0; k<5; ++k)
-                Cloud(center+Vector3.up*(1+k*.7f)+Spread()*.6f,Vector3.up*(.5f+Noise()*.6f)+Spread()*.5f,born+4+k*2,
-                    9+Noise()*4,1.1f+Noise()*.4f,.32f,.35f,new Color(.42f,.4f,.37f,.34f));
+                Cloud(center+Vector3.up*(1.5f+k*.9f)+Spread()*.8f,Vector3.up*(.4f+Noise()*.5f)+Spread()*.5f,born+.6f+k*.5f,
+                    11+Noise()*5,2+Noise()*.8f,.28f,.3f,new Color(.4f,.38f,.35f,.4f));
             Shake(camera,center,1.15f);
         }
 

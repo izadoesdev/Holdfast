@@ -305,7 +305,7 @@ namespace Siltline
             Sheltered=Inside || map.Sheltered(Position) || (!Walking && map.AtEdge(Position) &&
                 (!alert || Screens(map,Position,danger)));
             Stance=Inside ? Stance.Crouch : Pinned && !Withdrawing(tick) ? Stance.Prone :
-                alert || Sheltered || patient!=null || Health==Condition.Injured ? Stance.Crouch : Stance.Stand;
+                alert || Sheltered || patient!=null || Health==Condition.Injured || Serving ? Stance.Crouch : Stance.Stand;
             if (!alert || Inside || Walking || Pinned || patient!=null || Team.Work!=null ||
                 Building!=null || Team.Party>=0 || tick<DiveUntil) return;
             if (Duty==Duty.Resting) RestUntil=Mathf.Max(RestUntil,tick+40);

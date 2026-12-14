@@ -46,6 +46,13 @@ namespace Siltline
         public int Rounds, Adjusted, Lost, Spotting=-1;
     }
 
+    internal sealed partial class Person
+    {
+        // Kneeling at a laid mortar: the gunner at the sight, the assistant at
+        // the muzzle, the ammunition bearer behind with the rounds.
+        internal bool Serving => Team.Role==Role.Mortar && Team.LaidAt>=0 && !Walking;
+    }
+
     internal sealed partial class Section
     {
         // The tube is laid from this tick on; packed for the march while negative.
@@ -208,7 +215,10 @@ namespace Siltline
                 if (p.Mobile) { ++crew; gunner??=p; }
             if (gunner==null) { s.Mission=null; s.LaidAt=-1; return; }
             bool marching=false;
-            foreach (var p in s.People) marching|=p.Mobile && p.Walking && p.Duty!=Duty.SeekingShelter;
+            // A walk to a station at the tube is not a march.
+            foreach (var p in s.People)
+                marching|=p.Mobile && p.Walking && p.Duty!=Duty.SeekingShelter &&
+                    (s.LaidAt<0 || (p.Destination-s.Baseplate).sqrMagnitude>16);
             if (marching || s.Garrison!=null || s.Work!=null)
             {
                 // March order: the tube comes off the baseplate and the mission ends.
@@ -223,6 +233,7 @@ namespace Siltline
                 s.Lay=enemy.sqrMagnitude>1 ? enemy.normalized : gunner.Facing;
                 // Fewer hands, slower drill.
                 s.LaidAt=Ticks+LayTicks*3/Mathf.Max(1,Mathf.Min(3,crew));
+                Stations(s);
             }
             bool laid=Ticks>=s.LaidAt;
             bool shown=s.Side>0 || Visible(gunner);
@@ -253,6 +264,7 @@ namespace Siltline
                 // legs and re-lays the sight.
                 s.Lay=bearing;
                 s.NextMortar=Ticks+30+(int)(swing*1.5f);
+                Stations(s);
                 return;
             }
             Person bearer=null;
@@ -292,6 +304,23 @@ namespace Siltline
             Radio(s,"Rounds complete",false);
             s.Mission=null;
             s.NextMortar=Ticks+200;
+        }
+
+        // The crew takes its places around the tube, facing along the lay.
+        void Stations(Section s)
+        {
+            var across=Vector2.Perpendicular(s.Lay);
+            int rank=0;
+            foreach (var p in s.People)
+            {
+                if (!p.Mobile) continue;
+                var spot=s.Baseplate+(rank==0 ? -s.Lay*.8f+across*.5f : rank==1 ? -s.Lay*.3f-across*.8f :
+                    -s.Lay*(2.2f+.9f*(rank-2))-across*1.4f);
+                ++rank;
+                if (Map.Routes.Free(spot,Travel.Foot) && Map.Routes.OpenSegment(p.Position,spot,Travel.Foot))
+                    p.Accept(Map,spot,p.LastOrder);
+                p.Facing=s.Lay;
+            }
         }
 
         void Radio(Section s,string text,bool urgent)

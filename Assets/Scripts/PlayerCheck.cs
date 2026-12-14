@@ -384,6 +384,8 @@ namespace Siltline
                 yield return Convoy(field,lens,target);
             else if (Flag("-check-depot"))
                 yield return Depot(field,lens,target);
+            else if (Flag("-check-mortar"))
+                yield return Mortar(field,lens,target);
             else if (Flag("-check-soak"))
                 yield return Soak(field,lens,target);
             else if (Flag("-check-destruction"))
@@ -1899,6 +1901,72 @@ namespace Siltline
             }
             field.Rig.Frame(Vector2.Lerp(home,line[0],.5f));
             yield return Recording("Depot",30*24,240,lens,target,Shuttle);
+        }
+
+        // A fire mission filmed: our mortar team 190 m from an enemy squad in
+        // the open, a scout watching them. MortarLaunch000.jpg... closes on the
+        // tube firing its first round; MortarImpact000.jpg... watches the rounds
+        // for effect land, each with its .wav.
+        static IEnumerator Mortar(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var axis=field.Rig.Right;
+            var point=OpenField(game,axis);
+            Vector2 tube=default, toward=default;
+            for (int k=0;k<24 && toward==Vector2.zero;k++)
+            {
+                var d=new Vector2(Mathf.Cos(k*Mathf.PI/12),Mathf.Sin(k*Mathf.PI/12));
+                var q=point+d*190;
+                if (q.x<12 || q.y<12 || q.x>Battlefield.Width-12 || q.y>Battlefield.Height-12) continue;
+                if (!game.Map.Routes.Nearest(q,Travel.Foot,out var open,6) || !game.Map.ClearPlot(open,3)) continue;
+                tube=open;
+                toward=d;
+            }
+            Require(toward!=Vector2.zero ? null : $"no ground for a mortar 190 m from {point}");
+            var crew=game.StageCheck(1,Role.Mortar,tube);
+            foreach (var p in crew.People) p.Facing=-toward;
+            Require(game.Map.Routes.Nearest(point+toward*95,Travel.Foot,out var post,10) ? null : "no ground for the observer");
+            game.StageCheck(1,Role.Scout,post);
+            game.StageCheck(-1,Role.Line,point);
+            int pace=Time.captureFramerate;
+            Time.captureFramerate=30;
+            for (int i=0;i<Skirmish.LayTicks+40;i++) game.Tick();
+            Require(crew.LaidAt>=0 && game.Ticks>=crew.LaidAt ? null : "the mortar was not laid");
+            // Laid on the expected direction of the target, as a crew would be.
+            crew.Lay=(point-crew.Baseplate).normalized;
+            Require(game.FireMission(game.Groups[crew.Id],point));
+            field.Rig.Center(crew.Baseplate,true);
+            field.Rig.Inspect(crew.Baseplate,false);
+            int fired=game.Shells.Count;
+            bool Ready() => crew.Mission!=null && crew.Mission.Spotting<0 && crew.NextMortar-game.Ticks<=24 &&
+                Vector2.Angle(crew.Lay,crew.Mission.Target+crew.Mission.Offset-crew.Baseplate)<=3;
+            for (int i=0;i<1500 && !Ready();i++) yield return null;
+            Require(Ready() ? null : "the fire mission never reached the tube");
+            yield return Recording("MortarLaunch",150,1,lens,target);
+            Require(game.Shells.Count>fired ? null : "the mortar did not fire");
+            // Close enough to see a burst and the people around it, wide
+            // enough to keep the whole sheaf of rounds in frame.
+            field.Rig.Center(point);
+            field.Rig.Inspect(point,false);
+            for (int i=0;i<45;i++) yield return null;
+            var middle=new Vector2(lens.pixelWidth*(1-field.Rig.Inset)*.5f,lens.pixelHeight*.5f);
+            field.Rig.Steer(1/60f,new CameraInput{ Wheel=-2, Pointer=middle });
+            for (int i=0;i<30;i++) yield return null;
+            Debug.Log($"MORTAR impact view span {field.Rig.Span:F0} m");
+            bool Due()
+            {
+                foreach (var round in game.Shells)
+                    if (!round.Adjusting && round.Explosion-game.Ticks<=30) return true;
+                return false;
+            }
+            for (int i=0;i<4000 && !Due();i++) yield return null;
+            Require(Due() ? null : "no round fired for effect");
+            var bursts=new System.Collections.Generic.HashSet<int>();
+            void Count() { foreach (var round in game.Shells) if (round.Burst && round.Explosion<=game.Ticks) bursts.Add(round.Tick); }
+            yield return Recording("MortarImpact",540,1,lens,target,Count);
+            Time.captureFramerate=pace;
+            Debug.Log($"MORTAR {bursts.Count} bursts filmed at {point}, tube at {tube}");
+            Require(bursts.Count>=3 ? null : $"only {bursts.Count} bursts filmed");
         }
 
         // What the speakers play for `frames` frames at 30 a second, written as
