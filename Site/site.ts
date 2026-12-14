@@ -109,6 +109,29 @@ if (dialog) {
     dialog.querySelector<HTMLElement>(".fallback")!.hidden = false
   }
   video?.addEventListener("error", videoError)
+  function playFilm(player: HTMLVideoElement) {
+    if (player.error) player.load()
+    player.hidden = false
+    dialog!.querySelector<HTMLElement>(".fallback")!.hidden = true
+    player.play().catch(error => {
+      if (error.name === "NotSupportedError" && player.error) videoError()
+    })
+  }
+  const films = dialog.querySelectorAll<HTMLButtonElement>("[data-film]")
+  for (const button of films) {
+    button.addEventListener("click", () => {
+      if (!video) return
+      if (button.getAttribute("aria-pressed") !== "true") {
+        for (const film of films) film.setAttribute("aria-pressed", String(film === button))
+        video.poster = button.dataset.poster!
+        video.setAttribute("aria-label", button.textContent!)
+        dialog.querySelector("#film")!.textContent = button.dataset.description!
+        video.querySelector("track")!.src = button.dataset.captions!
+        video.src = button.dataset.film!
+      }
+      playFilm(video)
+    })
+  }
   document.querySelector(".zoom, #watch")!.addEventListener("click", () => {
     dialog.showModal()
     if (!video) {
@@ -116,12 +139,7 @@ if (dialog) {
       detail.scrollLeft = (detail.scrollWidth - detail.clientWidth) / 2
       return
     }
-    if (video.error) video.load()
-    video.hidden = false
-    dialog.querySelector<HTMLElement>(".fallback")!.hidden = true
-    video.play().catch(error => {
-      if (error.name === "NotSupportedError") videoError()
-    })
+    playFilm(video)
   })
   dialog.querySelector(".close")!.addEventListener("click", () => dialog.close())
   dialog.addEventListener("click", event => {

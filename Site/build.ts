@@ -110,18 +110,28 @@ function picture(id: string, alt: string, priority = false) {
   </picture>`
 }
 
-function film(cinematic: boolean) {
-  const file = cinematic ? "cinematic" : "gameplay"
-  const label = cinematic ? "Watch trailer" : "Watch gameplay"
-  const description = cinematic
-    ? "A soldier falls in a firefight. Another pauses for a cigarette. Shells hit the road, leaving blood in the dirt. A medic carries a wounded soldier away as tanks exchange fire."
-    : "Silent gameplay footage. Squads cross a bridge, a truck unloads and an excavator digs before the view pulls back to the whole district."
-  return `<button id="watch"><span class="play"></span>${label}</button>
-    <dialog aria-label="Siltline ${cinematic ? "trailer" : "gameplay"}">${close}
-      <video controls playsinline preload="none" poster="${asset(`media/${file}.webp`)}" src="${asset(`media/${file}.mp4`)}" aria-describedby="film">
-        ${cinematic ? `<track kind="captions" srclang="en" label="English" src="${asset("media/cinematic.vtt")}">` : ""}
+function film(trailers: boolean) {
+  const films = (trailers ? [
+    { file: "first-light", title: "First Light", description: "At dawn a tank passes a scout. A squad runs down the road. A soldier dives as the ground erupts behind him. A medic carries a teammate out of the field." },
+    { file: "cinematic", title: "Gameplay trailer", description: "A soldier falls in a firefight. Another pauses for a cigarette. Shells hit the road, leaving blood in the dirt. A medic carries a wounded soldier away as tanks exchange fire." },
+  ] : [
+    { file: "gameplay", title: "Gameplay", description: "Silent gameplay footage. Squads cross a bridge, a truck unloads and an excavator digs before the view pulls back to the whole district." },
+  ]).map(({ file, ...details }) => ({
+    ...details,
+    src: asset(`media/${file}.mp4`),
+    poster: asset(`media/${file}.webp`),
+    captions: trailers ? asset(`media/${file}.vtt`) : "",
+  }))
+  const [first] = films
+  return `<button id="watch" aria-haspopup="dialog"><span class="play"></span>${trailers ? "Watch trailer" : "Watch gameplay"}</button>
+    <dialog aria-label="Siltline ${trailers ? "trailers" : "gameplay"}">${close}
+      ${trailers ? `<div class="films" role="group" aria-label="Choose a film">
+        ${films.map((film, i) => `<button aria-pressed="${i === 0}" data-film="${film.src}" data-poster="${film.poster}" data-captions="${film.captions}" data-description="${film.description}">${film.title}</button>`).join("")}
+      </div>` : ""}
+      <video controls playsinline preload="none" poster="${first.poster}" src="${first.src}" aria-label="${first.title}" aria-describedby="film">
+        ${first.captions ? `<track kind="captions" srclang="en" label="English" src="${first.captions}">` : ""}
       </video>
-      <p id="film" class="sr">${description}</p>
+      <p id="film" class="sr">${first.description}</p>
       <p class="fallback" hidden>Video couldn’t load. <a href="/systems/">Explore the systems</a></p>
     </dialog>`
 }
