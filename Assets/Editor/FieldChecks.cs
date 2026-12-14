@@ -9,19 +9,21 @@ namespace Siltline.Editor
     {
         [MenuItem("Siltline/Test FOB Alder")]
         // -check <Name> runs one field check, e.g. -check Battle.
-        public static void Run()
-        {
-            FieldArt.Prepare();
-            RunChecks(Environment.GetCommandLineArgs());
-        }
+        public static void Run() => RunChecks(Environment.GetCommandLineArgs(),prepared:false);
 
-        static void RunChecks(string[] args)
+        static void RunChecks(string[] args,bool prepared)
         {
             int at=Array.IndexOf(args,"-check");
-            if (at<0 || at+1>=args.Length || args[at+1]=="all") { Debug.Log(CheckArt()+" "+Verify()); return; }
+            bool full=at<0 || at+1>=args.Length || args[at+1]=="all";
+            var names=full ? Array.Empty<string>() : args[at+1].Split(',');
+            // Build has already prepared the player art. Standalone simulation
+            // checks can use the imported layout without walking every model.
+            if (!prepared && (full || Array.Exists(names,n=>n is "Art" or "Vehicles" or "ConstructionStages" or
+                "Crewing" or "Buildings" or "Infantry"))) FieldArt.Prepare();
+            if (full) { Debug.Log(CheckArt()+" "+Verify()); return; }
             // Several names run in turn and all report: -check Soak,Edges.
             Exception failure=null;
-            foreach (var name in args[at+1].Split(','))
+            foreach (var name in names)
             {
                 var check=typeof(FieldChecks).GetMethod(name,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static);
                 var parameters=check?.GetParameters();
@@ -48,7 +50,7 @@ namespace Siltline.Editor
         {
             var args=Environment.GetCommandLineArgs();
             FieldArt.Prepare();
-            if (Array.IndexOf(args,"-check")>=0) RunChecks(args);
+            if (Array.IndexOf(args,"-check")>=0) RunChecks(args,prepared:true);
             int at=Array.IndexOf(args,"-buildOutput");
             string output=at>=0 && at+1<args.Length ? args[at+1] : "Builds/Siltline.app";
             // Unity must import and compile for this target before the method
