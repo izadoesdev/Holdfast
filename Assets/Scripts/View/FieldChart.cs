@@ -168,6 +168,17 @@ namespace Siltline
                     }
                     if (!ExpandedMap && g.Course.Count>0) Dot(last,9,white,true);
                 }
+                if (g.Role==Role.Drone && (picked || ExpandedMap) && Game.DronePose(g,1,out var drone))
+                {
+                    var air=MapPoint(drone.Ground());
+                    if ((air-p).sqrMagnitude>144)
+                    {
+                        if (picked) Stroke(p,air,1,Fade(ice,.52f));
+                        Dot(air,15,ink);
+                        Icon(Insignia(g.Role),air.x-6,air.y-6,12,g.Scouting?ice:amber);
+                        if (ExpandedMap) reserved.Add(new Rect(air.x-8,air.y-8,16,16));
+                    }
+                }
                 float size=picked?9:6;
                 Dot(p,size+3,ink);
                 Dot(p,size,g.Party>=0?amber:picked?white:unitBlue);

@@ -338,7 +338,8 @@ namespace Siltline
         internal int Hull => Stats.Human || People==null || Dead>0 ? 0 :
             Mathf.Max(0,Profile.Durability(Role)-People[0].Injuries);
         internal bool Damaged => !Stats.Human && Ready && People[0].Injuries>0;
-        internal bool Scouting;
+        internal DroneState FlightState;
+        internal bool Scouting => FlightState==DroneState.Scouting;
         public bool Pending => Issued > Acknowledged;
         public string Task { get; internal set; }
         // The building this unit last reported holding, and how many are inside.
@@ -413,7 +414,12 @@ namespace Siltline
                 if (Wounded>0) return "Injured";
                 if (Damaged) return "Damaged";
                 if (resting) return "Resting";
-                return Contact ? "In contact" : Scouting ? "Scouting" : "Idle";
+                if (Contact) return "In contact";
+                return FlightState switch
+                {
+                    DroneState.Launching => "Launching", DroneState.Recalling => "Recalling",
+                    DroneState.Scouting => "Scouting", _ => "Idle"
+                };
             }
         }
         internal Group(int id, string call, Role role, int party, int rosterNumber)

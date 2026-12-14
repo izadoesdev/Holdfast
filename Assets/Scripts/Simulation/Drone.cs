@@ -2,9 +2,12 @@ using UnityEngine;
 
 namespace Siltline
 {
+    internal enum DroneState { Grounded, Launching, Scouting, Recalling }
+
     internal sealed partial class Section
     {
-        internal float Flight;
+        internal float Flight, PreviousFlight;
+        internal float DroneYaw, PreviousDroneYaw, Bank;
         internal Vector2 DronePoint, PreviousDronePoint;
         internal bool CanScout
         {
@@ -22,22 +25,46 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
-        const float DroneRadius=96, DroneHeight=14;
+        internal readonly System.Collections.Generic.List<Section> Drones=new();
+        const float DroneRadius=96, DroneHeight=14, Orbit=42;
+
+        // Compress the loop near a board edge instead of clipping a moving
+        // point to the border. Keep it continuous through takeoff and recall.
+        internal static Vector2 DroneLoop(Vector2 home,float angle)
+        {
+            var low=Battlefield.Clamp(home-Vector2.one*Orbit);
+            var high=Battlefield.Clamp(home+Vector2.one*Orbit);
+            return (low+high+Vector2.Scale(high-low,new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))))*.5f;
+        }
 
         void StepDrone(Section s,Radio radio)
         {
             var record=Desk(s.Side).Units[s.Id];
             bool idle=record.Issued==s.LastOrder && s.CanScout;
+            if (!idle && s.Flight==0 && s.PreviousFlight==0) return;
+            s.PreviousFlight=s.Flight;
             s.PreviousDronePoint=s.Flight==0 ? s.Position : s.DronePoint;
             s.Flight=Mathf.MoveTowards(s.Flight,idle ? 1 : 0,Step/3);
-            record.Scouting=idle && s.Flight>=1;
-            if (s.Flight==0) return;
+            var loop=DroneLoop(s.Position,Seconds*.28f+s.Id*2.4f);
+            s.DronePoint=Vector2.Lerp(s.Position,loop,Mathf.SmoothStep(0,1,s.Flight));
+            var delta=s.DronePoint-s.PreviousDronePoint;
+            s.PreviousDroneYaw=s.DroneYaw;
+            float yaw=delta.sqrMagnitude<.00001f ? s.DroneYaw : Mathf.Atan2(delta.x,delta.y)*Mathf.Rad2Deg;
+            s.DroneYaw=Mathf.MoveTowardsAngle(s.DroneYaw,yaw,Step*135);
+            float bank=Mathf.Clamp(-Mathf.DeltaAngle(s.PreviousDroneYaw,s.DroneYaw)*8,-24,24);
+            s.Bank=Mathf.Lerp(s.Bank,bank,.18f);
 
-            float angle=Seconds*.28f+s.Id*2.4f;
-            var orbit=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
-            s.DronePoint=Battlefield.Clamp(s.Position+orbit*(42*Mathf.SmoothStep(0,1,s.Flight)));
-            if (!record.Scouting || (Ticks+s.Id)%20!=0) return;
+            bool wasScouting=record.Scouting;
+            record.FlightState=!idle ? (s.Flight>0 ? DroneState.Recalling : DroneState.Grounded) :
+                s.Flight<1 ? DroneState.Launching : DroneState.Scouting;
+            if (!record.Scouting) return;
+            // Check on arrival, then spread recurring work across the second.
+            if (wasScouting && (Ticks+s.Id)%Production.TicksPerSecond!=0) return;
+            Sweep(s,radio);
+        }
 
+        internal void Sweep(Section s,Radio radio)
+        {
             // Share one fresh map observation per sweep. Never give a soldier
             // a personal sighting or replace a pending order.
             Person found=null;
@@ -48,29 +75,52 @@ namespace Siltline
             for (int x=area.xMin;x<area.xMax;x++)
             for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
             {
-                if (p.Team.Side==s.Side || p.Team.Isolated) continue;
+                if (p.Team.Side==s.Side || !InDroneView(s,p)) continue;
+                if (desk.PendingDroneReports.Contains(p.Key)) continue;
                 int seen=desk.Contacts.TryGetValue(p.Key,out var contact) ? contact.At : -1;
-                if (seen>=oldest || !DroneSees(s,p)) continue;
+                if (seen>=oldest || !ClearDroneView(s,p)) continue;
+                if (seen<0)
+                {
+                    ReportDrone(s,radio,desk,p);
+                    return;
+                }
                 found=p;
                 oldest=seen;
             }
-            if (found==null) return;
+            if (found!=null) ReportDrone(s,radio,desk,found);
+        }
+
+        // Keep the radio callback out of the per-tick flight update.
+        void ReportDrone(Section s,Radio radio,CommandPost desk,Person found)
+        {
             var report=new Sighting(found.Key,Ticks,s.Call,found.Position,found.Facing,found.Team.Role);
-            radio.Send(s,Supported(s),()=>desk.Receive(report,Ticks));
+            desk.PendingDroneReports.Add(report.Key);
+            radio.Send(s,Supported(s),()=>
+            {
+                desk.PendingDroneReports.Remove(report.Key);
+                desk.Receive(report,Ticks);
+            });
         }
 
         internal bool DroneSees(Section s,Person p) =>
-            Desk(s.Side).Units[s.Id].Scouting && p.Mobile && !p.Inside &&
-            DistanceSquared(s.DronePoint,p.Position)<=DroneRadius*DroneRadius &&
+            Desk(s.Side).Units[s.Id].Scouting && InDroneView(s,p) && ClearDroneView(s,p);
+
+        static bool InDroneView(Section s,Person p) =>
+            p.Mobile && !p.Team.Isolated && !p.Inside &&
+            DistanceSquared(s.DronePoint,p.Position)<=DroneRadius*DroneRadius;
+
+        bool ClearDroneView(Section s,Person p) =>
             Map.ClearView(s.DronePoint,DroneHeight,p.Position,p.Team.Stats.Eye+p.Lift);
 
         internal bool DronePose(Group g,float fraction,out Vector3 point)
         {
             var s=blue[g.Id];
             point=default;
-            if (s.Flight<=0 || s.Wiped || s.Safe) return false;
+            if (s.Wiped || s.Safe) return false;
+            float flight=Mathf.Lerp(s.PreviousFlight,s.Flight,fraction);
+            if (flight<=0) return false;
             var at=Vector2.Lerp(s.PreviousDronePoint,s.DronePoint,fraction);
-            point=at.World(Map.Elevation(at)+Mathf.Lerp(1,DroneHeight,Mathf.Clamp01(s.Flight*2)));
+            point=at.World(Map.Elevation(at)+Mathf.SmoothStep(1,DroneHeight,flight*2));
             return true;
         }
     }

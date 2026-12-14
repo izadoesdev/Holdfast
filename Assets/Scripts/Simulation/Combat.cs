@@ -428,12 +428,13 @@ namespace Siltline
         {
             if (enemy.Witness!=null && enemy.Witness.Mobile && new Look(enemy.Witness,Ticks,true).Sees(Map,enemy)) return true;
             enemy.Witness=null;
+            foreach (var drone in Drones)
+                if (DroneSees(drone,enemy)) return true;
             watchers.Clear();
             var at=enemy.Aperture;
             foreach (var team in blue)
             {
                 if (team.Isolated || team.Safe) continue;
-                if (team.Role==Role.Drone && DroneSees(team,enemy)) return true;
                 foreach (var p in team.People)
                 {
                     if (!p.Mobile) continue;

@@ -38,6 +38,8 @@ namespace Siltline
         public int Fatalities { get; private set; }
         public readonly List<Dispatch> Log = new List<Dispatch>();
         public readonly Dictionary<int, Sighting> Contacts = new Dictionary<int, Sighting>();
+        // A second drone can skip a map marker already on its way to this desk.
+        internal readonly HashSet<int> PendingDroneReports=new();
         readonly List<int> expired = new List<int>();
         // When a sighting was last put on the radio log. One every fifteen
         // seconds is news; one from every soldier who sees the same fight is not.

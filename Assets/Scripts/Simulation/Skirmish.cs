@@ -84,6 +84,7 @@ namespace Siltline
             ++f.Count;
             ++f.Enlisted;
             teams.Add(team);
+            if (side>0 && role==Role.Drone) Drones.Add(team);
             people.AddRange(team.People);
             if (team.Stats.Travel==Travel.Wheel) vehicles.Add(team.Leader);
             desk.Register(team,side>0 ? f.Enlisted : 0);
