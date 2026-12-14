@@ -125,6 +125,64 @@ namespace Siltline.Editor
             Require(ai.Orders.Exists(d=>d.Group==1 && d.Point==near.Center && d.Reason=="Retake town"),"ignored lost town");
         }
 
+        static void ReportResponse(Skirmish game)
+        {
+            var far=game.Towns[0].Center;
+            bool Redirected(Role shape)
+            {
+                var desk=new CommandPost();
+                var team=new Section(0,-1,Role.AntiArmor,"Reserve",game.Map.Opposite,-1,game.Map,0);
+                desk.Register(team);
+                desk.Receive(new RollCall(team,100),100);
+                desk.Receive(new Sighting(701,100,"Test",far,Vector2.left,shape),100);
+                var ai=new Commander(game.Rival,game.Map.Layout.relays,towns:game.Towns);
+                ai.Think(desk,100,false);
+                return ai.Orders.Exists(d=>d.Group==0 && d.Point==far);
+            }
+            Require(!Redirected(Role.Line) && Redirected(Role.IFV),"town response ignored reported mix");
+        }
+
+        static Skirmish LoneCarrier(Vale vale)
+        {
+            var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl),17);
+            // Only the player's producer is a fixture. Both sides pay for
+            // their recruits; the rival starts with its usual yard.
+            Require(game.Prebuild(Works.MotorPool)!=null,"player motor pool");
+            while (game.Ticks<20*90) game.Tick();
+            Require(game.Enqueue(Role.IFV)==null,"player IFV purchase");
+            var flag=game.Towns[4];
+            Require(game.Map.Routes.NearestReachable(game.Map.Yard,flag.Center,Travel.Wheel,out var road,12),
+                "no vehicle route to "+flag.Name);
+            bool sent=false, arrived=false, reported=false, response=false, held=false;
+            // Vehicles cannot set Contested. Require a sighting, field response
+            // and actual infantry presence on the scoring flag, not ownership alone.
+            while (game.Winner==0 && game.Ticks<20*720)
+            {
+                game.Tick();
+                if (game.Ticks%20!=0) continue;
+                foreach (var g in game.Groups)
+                {
+                    if (g.Role!=Role.IFV || !g.Ready) continue;
+                    if (!sent) sent=game.Move(g,road);
+                    arrived|=Vector2.Distance(g.Position,flag.Center)<55;
+                }
+                foreach (var c in game.ResidentDesk.Contacts.Values)
+                    reported|=c.Shape==Role.IFV && Vector2.Distance(c.Position,flag.Center)<70;
+                if (!reported || !arrived) continue;
+                foreach (var s in game.Sections(-1))
+                {
+                    if (s.Wiped || s.Safe || !s.Leader.Mobile) continue;
+                    float distance=Vector2.Distance(s.Position,flag.Center);
+                    if (distance<45 && (s.Role==Role.AntiArmor || Profile.Armored(s.Role))) response=true;
+                    if (response && distance<Town.Radius && s.Stats.Human && flag.Scoring<0) held=true;
+                }
+                if (held) break;
+            }
+            Require(sent && arrived && reported && response && held,
+                $"lone IFV: sent={sent}, arrived={arrived}, reported={reported}, response={response}, held={held}");
+            return game;
+        }
+
         internal static string Run(Vale vale)
         {
             var rules=new MatchRules(BattleMode.TownControl);
@@ -143,14 +201,29 @@ namespace Siltline.Editor
             Require(game.Towns.Count==5 && game.Rules.Deadline==0,"setup");
             for (int i=0;i<20*100;++i) { game.Tick(); replay.Tick(); }
             Require(game.StateHash()==replay.StateHash() && game.RivalScore>0,"opening stalled or diverged");
+            ReportResponse(replay);
             Flags(replay);
             Relief(replay);
+            var challenge=LoneCarrier(vale);
+            Require(challenge.StateHash()==LoneCarrier(vale).StateHash(),"lone IFV replay diverged");
             bool defended=false;
+            var deployed=new HashSet<Role>();
+            int peakLines=0;
             while (game.Winner==0 && game.Ticks<20*(Town.Standard+120))
             {
                 game.Tick();
                 if (game.Ticks%100!=0) continue;
                 int staffed=0;
+                int lines=0;
+                foreach (var s in game.Sections(-1))
+                {
+                    if (s.Wiped || s.Safe || !s.Leader.Mobile) continue;
+                    if (s.Role==Role.Line) ++lines;
+                    foreach (var town in game.Towns)
+                        if (Vector2.Distance(s.Position,town.Center)<(s.Stats.Human?Town.Radius:40))
+                            deployed.Add(s.Role);
+                }
+                peakLines=Mathf.Max(peakLines,lines);
                 foreach (var town in game.Towns)
                     if (town.Owner<0)
                         foreach (var g in game.ResidentDesk.Units)
@@ -162,6 +235,9 @@ namespace Siltline.Editor
             Require(defended && game.Result==Ending.TownsLost && game.RivalScore>=Town.Standard,
                 $"passive battle: defended={defended}, score {game.RivalScore} at {game.Seconds}s");
             Require(game.Seconds>=Town.Standard/5+Town.Seconds,"faster than a five-town sweep");
+            Require(peakLines<=2 && deployed.Contains(Role.AntiArmor) && deployed.Contains(Role.Guard) &&
+                deployed.Contains(Role.AFV) && (deployed.Contains(Role.IFV) || deployed.Contains(Role.Tank)),
+                $"town deployments: {string.Join(", ",deployed)}, peak rifles={peakLines}");
             int end=game.Ticks;
             game.Tick();
             Require(game.Ticks==end,"continued after victory");

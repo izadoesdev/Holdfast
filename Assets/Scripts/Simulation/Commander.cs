@@ -83,7 +83,7 @@ namespace Siltline
             }
         }
 
-        static readonly Step[] program =
+        static readonly Step[] baseProgram =
         {
             new Step(Works.Barracks,17,9,0),
             new Step(Works.Trench,36,0,1.1f,0,18),
@@ -93,6 +93,7 @@ namespace Siltline
             new Step(Works.ForwardBase,0,0,9),
             new Step(Works.Bunker,35,10,12),
         };
+        readonly Step[] program;
 
         readonly Force own;
         readonly IReadOnlyList<Structure> buildings;
@@ -402,7 +403,9 @@ namespace Siltline
         {
             this.own = own;
             this.towns=towns ?? System.Array.Empty<Town>();
+            program=this.towns.Count==0 ? baseProgram : townProgram;
             townPosts=new int[this.towns.Count];
+            townSupport=new int[this.towns.Count];
             luck=((uint)seed*2654435761u)^0x9e3779b9u;
             if (luck==0) luck=1;
             compareGroups=CompareGroups;
@@ -830,7 +833,7 @@ namespace Siltline
             // Save across deliveries. Unlock one of each model, including jobs
             // already paid for, instead of filling every spare slot with Line.
             Role? vehicle=null;
-            if (!full && line>=2 && crews>0 && guard>0 && own.ProductionSite(Works.MotorPool,out int depth)!=null && depth<Production.QueueLimit)
+            if (towns.Count==0 && !full && line>=2 && crews>0 && guard>0 && own.ProductionSite(Works.MotorPool,out int depth)!=null && depth<Production.QueueLimit)
             {
                 int unlocked=Mathf.Clamp(1+Mathf.FloorToInt((minutes-5)/2),1,vehicleMix.Length);
                 for (int i=0;i<unlocked;++i)
@@ -851,7 +854,27 @@ namespace Siltline
                     own.ProductionSite(Blueprint.Trains(role),out int waiting)==null || waiting>=Production.QueueLimit) return;
                 service=role;
             }
-            if (!full && line>=2 && guard>0 && crews>0 && roster[(int)Role.Tank]>0)
+            bool townMatch=towns.Count>0;
+            bool savingForPool=townMatch && step<program.Length && program[step].Type==Works.MotorPool &&
+                minutes>=program[step].Minutes && line+atTeams>=2;
+            if (townMatch && !full && crews>0 && !savingForPool)
+            {
+                // Save across trucks rather than spending the balance on another
+                // cheap squad. Need checks the producer, queue, staff and retry.
+                if (sawArmor>0) Need(Role.AntiArmor);
+                Need(Role.Line);
+                Need(Role.AntiArmor);
+                Need(Role.AFV);
+                Need(Role.Guard);
+                if (fieldPatients>0) Need(Role.Medic);
+                if (sawArmor>0) Need(Role.Tank);
+                Need(Role.IFV);
+                if (fieldShortages>0) Need(Role.Hauler);
+                Need(Role.Mortar);
+                Need(Role.Sniper);
+                Need(Role.Tank);
+            }
+            else if (!townMatch && !full && line>=2 && guard>0 && crews>0 && roster[(int)Role.Tank]>0)
             {
                 if (fieldPatients>0 && medic==0) Need(Role.Medic);
                 if (fieldShortages>0) Need(Role.Hauler);
@@ -866,10 +889,10 @@ namespace Siltline
                     if (secured>=2 && minutes>=12) Need(Role.Sniper);
                 }
             }
-            bool needPatrol=!full && minutes>3 && roster[(int)Role.Scout]==0 && line>=2 &&
+            bool needPatrol=!townMatch && !full && minutes>3 && roster[(int)Role.Scout]==0 && line>=2 &&
                 own.ProductionSite(Works.ForwardBase,out int patrolQueue)!=null && patrolQueue<Production.QueueLimit &&
                 own.Personnel>=Profile.Roster[(int)Role.Scout].Personnel && tick>=purchaseAfter[(int)Role.Scout];
-            bool saveForUnit=needPatrol || service.HasValue || vehicle.HasValue || (!full && line>=2 && guard==0 && motor &&
+            bool saveForUnit=needPatrol || service.HasValue || vehicle.HasValue || (!townMatch && !full && line>=2 && guard==0 && motor &&
                 own.ProductionSite(Works.Barracks,out int backlog)!=null && backlog<Production.QueueLimit &&
                 own.Personnel>=Profile.Roster[(int)Role.Guard].Personnel && tick>=purchaseAfter[(int)Role.Guard]);
             bool needsPost=checkpoint && arrived>=0 && !PostComplete();
@@ -924,7 +947,7 @@ namespace Siltline
                 staff-=plan.Staff;
             }
             if (needsPost && !placingPost) cash-=Blueprint.Of(PostType).Cost;
-            else if (!saveForUnit && room && line>=2 && crews>0 && Orders.Count==0 && step<program.Length &&
+            else if (!saveForUnit && room && (townMatch || line>=2) && crews>0 && Orders.Count==0 && step<program.Length &&
                 (program[step].Type!=Works.ForwardBase || secured>=2) && minutes>=program[step].Minutes)
             {
                 var next=program[step];
@@ -957,10 +980,10 @@ namespace Siltline
             else if (backlogWork && crews<2 && minutes>=6 && roster[(int)Role.Tank]>0 && vehicle is not Role.Warden)
                 Offer(Role.Engineer,122);
             if (roster[(int)Role.Mole]==0 && own.Works.Exists(w=>w.Type==Works.Trench)) Offer(Role.Mole,130);
-            if (towns.Count>0 && roster[(int)Role.Scout]==0) Offer(Role.Scout,129);
+            if (townMatch && roster[(int)Role.Scout]==0 && (line==0 || !saveForUnit)) Offer(Role.Scout,129);
             if (casualties>=2 && medic<1) Offer(Role.Medic,135);
             if (fieldPatients>=3 && medic==1) Offer(Role.Medic,128);
-            if (atTeams<Mathf.Min(2,(sawArmor+1)/2)) Offer(Role.AntiArmor,125-18*atTeams);
+            if (atTeams<Mathf.Min(2,(sawArmor+1)/2)) Offer(Role.AntiArmor,townMatch?145:125-18*atTeams);
             if (service.HasValue)
             {
                 Offer(service.Value,121);
@@ -971,9 +994,15 @@ namespace Siltline
                 Offer(vehicle.Value,119);
                 if (!recruit.HasValue && !own.Sites[0].Lost && !needPatrol) return;
             }
-            if (line<2) Offer(Role.Line,112);
+            if (townMatch)
+            {
+                // Specialists occupy a real post too. Only fill vacancies
+                // with extra rifles once the mixed roster has been funded.
+                int posts=line+guard+atTeams+roster[(int)Role.Scout]+roster[(int)Role.Sniper];
+                if (posts<towns.Count && line<2) Offer(Role.Line,105);
+            }
+            else if (line<2) Offer(Role.Line,112);
             else if (guard==0) Offer(Role.Guard,110);
-            else if (towns.Count>0 && line+guard+roster[(int)Role.Scout]<towns.Count+1) Offer(Role.Line,105);
             if (roster[(int)Role.Scout]==0 && minutes>3) Offer(Role.Scout,104);
             if (saveForUnit && !recruit.HasValue) return;
             if (shortages>0 && roster[(int)Role.Hauler]==0) Offer(Role.Hauler,100);
@@ -1696,7 +1725,7 @@ namespace Siltline
                     recovering.Remove(g.Id);
                 }
                 if (g.Role==Role.AntiArmor && hunting) { hunters.Add(g); continue; }
-                if (g.Role==Role.Medic || Cover(g,reports)) continue;
+                if (g.Role==Role.Medic || towns.Count==0 && Cover(g,reports)) continue;
                 if (!g.Stats.Human) continue;
                 if (towns.Count>0) { available.Add(g); continue; }
                 // A scout can cover a local vacancy, but must never count

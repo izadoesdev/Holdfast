@@ -6,18 +6,57 @@ namespace Siltline
     public sealed partial class Commander
     {
         readonly IReadOnlyList<Town> towns;
-        readonly int[] townPosts;
+        readonly int[] townPosts, townSupport;
+        // No checkpoint unlocks in this mode. Pay for mobile units before
+        // optional buildings at the protected starting base.
+        static readonly Step[] townProgram =
+        {
+            new Step(Works.Barracks,17,9,0),
+            new Step(Works.MotorPool,3,-17,1),
+            new Step(Works.Clinic,-4,13,7,90),
+            new Step(Works.Lookout,16,-7,9)
+        };
+
+        // Map each remembered contact to one public objective. Do not use
+        // current enemy positions or infer a unit type from a changing flag.
+        int ReportedTown()
+        {
+            int index=-1, latest=-1;
+            foreach (var contact in threats)
+            {
+                if (!contact.Armour || contact.Seen<latest) continue;
+                float nearest=70*70;
+                int found=-1;
+                for (int i=0;i<towns.Count;i++)
+                {
+                    float d=(towns[i].Center-contact.At).sqrMagnitude;
+                    if (d>=nearest) continue;
+                    nearest=d;
+                    found=i;
+                }
+                if (found<0 || contact.Seen==latest && found>=index) continue;
+                latest=contact.Seen;
+                index=found;
+            }
+            return index;
+        }
 
         // Count only our reports and orders against the same public flags the
         // player sees. Keep one section on site, including through a neutralization.
         void TownOrders(CommandPost reports)
         {
             System.Array.Clear(townPosts,0,townPosts.Length);
+            System.Array.Clear(townSupport,0,townSupport.Length);
+            int reported=ReportedTown();
             foreach (var g in reports.Units)
             {
-                if (!g.Pending || !g.Ready || !g.Stats.Human || g.Party>=0) continue;
+                if (!g.Pending || !g.Ready || g.Party>=0) continue;
                 for (int i=0;i<towns.Count;++i)
-                    if ((g.Destination-towns[i].Center).sqrMagnitude<100) ++townPosts[i];
+                {
+                    float d=(g.Destination-towns[i].Center).sqrMagnitude;
+                    if (g.Stats.Human && d<Town.Radius*Town.Radius) ++townPosts[i];
+                    if (Profile.Armored(g.Role) && d<30*30) ++townSupport[i];
+                }
             }
             for (int i=0;i<towns.Count;++i)
             {
@@ -26,6 +65,7 @@ namespace Siltline
                 float best=Town.Radius*Town.Radius;
                 foreach (var g in available)
                 {
+                    if (g.Role==Role.AntiArmor && reported>=0 && reported!=i) continue;
                     float d=(g.Position-town.Center).sqrMagnitude;
                     if (d>=best || g.EnRoute && (g.Destination-town.Center).sqrMagnitude>100) continue;
                     guard=g;
@@ -48,7 +88,7 @@ namespace Siltline
             // a second section sooner. Keep long marches stable across reviews.
             foreach (var g in available)
             {
-                int index=TownChoice(g,reports,false);
+                int index=g.Role==Role.AntiArmor && reported>=0 ? reported : TownChoice(g,reports,false,reported);
                 var town=towns[index];
                 ++townPosts[index];
                 string reason=town.Owner==own.Side ? "Reinforce town" : town.Owner!=0 ? "Retake town" : "Secure town";
@@ -56,7 +96,9 @@ namespace Siltline
             }
             foreach (var g in armour)
             {
-                int index=TownChoice(g,reports,true);
+                if (g.Pending) continue;
+                int index=TownChoice(g,reports,true,reported);
+                ++townSupport[index];
                 var town=towns[index];
                 var point=town.Center+(home-town.Center).normalized*13;
                 if (map!=null && map.Routes.NearestReachable(home,point,Travel.Wheel,out var road,12)) point=road;
@@ -64,7 +106,7 @@ namespace Siltline
             }
         }
 
-        int TownChoice(Group g,CommandPost reports,bool support)
+        int TownChoice(Group g,CommandPost reports,bool support,int reported)
         {
             int choice=0;
             float best=float.PositiveInfinity;
@@ -80,7 +122,10 @@ namespace Siltline
                 else if (town.Owner!=0) cost-=35;
                 if (support)
                 {
-                    if (townPosts[i]==0) cost+=400;
+                    if (i==reported) cost-=350;
+                    else if (townPosts[i]==0 && !danger) cost+=400;
+                    if (danger) cost-=180;
+                    cost+=townSupport[i]*450;
                     cost-=LocalPressure(reports,town.Center)*2;
                 }
                 else
