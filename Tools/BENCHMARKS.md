@@ -16,12 +16,13 @@ SILTLINE_COMPILER_FIXTURE=1 SILTLINE_RELEASE_FIXTURE=1 python3 -B -m unittest di
 python3 -B Tools/bench_stage.py
 python3 -B Tools/bench_stage.py --compile
 python3 -B Tools/bench_stage.py --edits
+SILTLINE_PRIORITY=1 python3 -B Tools/bench_stage.py --watch
 python3 -B Tools/bench_stage.py --loop
 python3 -B Tools/bench_stage.py --mac
 ```
 
 The default command uses disposable fixtures. The options use the real
-project, each invocation in a fresh Python process. The first time is
+project. Each command starts in a new Python process. The first time is
 reported separately from the median and slowest repeat. A missed repeat
 fails the benchmark.
 
@@ -34,6 +35,13 @@ fails the benchmark.
   Unity's Mac reference assemblies each repeat should launch Roslyn twice.
   The benchmark then alternates undo and redo and requires zero launches.
   Neither source is written to `Assets`.
+* `--watch` makes an APFS copy of the project inputs under `Logs`, uses
+  this checkout's normal stage and restores its inputs afterward. Each
+  atomic save changes a method in the game assembly. Art reports the
+  return value and SpatialAudio exercises the map and Unity audio clips.
+  The benchmark checks every revision, a compiler error, a thrown test
+  exception and the corrected result. It then times the regular `check`
+  command on three more edits. The session log is `Logs/watch-benchmark.log`.
 * `--loop` runs SpatialAudio, Roster and Infantry three times. It checks
   that saved field materials still match the staged copies. It adds Art
   and forces a signed Mono build in the same editor, times player reuse
@@ -46,6 +54,63 @@ fails the benchmark.
   for `built` or `reused`. Keep the regular releases in their own folders.
 
 ## Local iteration
+
+### Running focused checks on save
+
+Run `python3 Tools/siltline.py watch Art,SpatialAudio` in a terminal.
+The first run pays for the editor, imports and compiler. On a save the
+compiler reuses parsed C# files and metadata, emits new game and test
+assemblies and runs the selected checks in that editor. The runner verifies
+the results for the current save only. It discards a run if another save
+arrives during the checks. Each assembly stays loaded until the editor
+exits, so the command closes on idle and yields to a queued build or check.
+
+Two runs of `--watch` used the same already imported Mac stage. Each
+series timed 12 new method bodies in a single editor followed by 3 more
+edits with a fresh editor per `check`. Timing starts at the atomic save
+and includes waiting for the result, including shutdown for `check`.
+
+| Series | First watch result | Check median / worst | Warm watch median / worst | Median speedup |
+| --- | ---: | ---: | ---: | ---: |
+| First | 17.27 s | 8.92 / 11.74 s | 1.90 / 9.33 s | 4.69× |
+| Repeat | 10.94 s | 15.94 / 27.66 s | 1.12 / 7.64 s | 14.21× |
+
+The median across all 24 warm saves was 1.74 s. Host load varied and
+the comparisons ran sequentially. The largest speedup depended partly
+on slower editor launches. Use `check` for one edit. The two processes
+together used up to 1.88 and 3.00 GiB of summed RSS sampled at results.
+This can count shared pages twice and miss peaks between results.
+
+Both sessions also caught a deliberate CS0103 error and a thrown Art
+check exception, then passed the repair without restarting. Those three
+saves are excluded from timings. In a separate comparison, watch and
+regular checks passed SurveyIsolation, Alder, Frostmill, Art and
+SpatialAudio with matching town distances and plot counts on both maps.
+
+The original editor prepares the assets. Unity's JSON reader left nested
+motion and scenery arrays empty when asked to deserialize them into newly
+loaded types. The watcher now reads those records through the imported
+types and shares one private Alder survey cache across saves. Each check
+gets its own map arrays. The watcher uses Unity's assembly loader and
+keeps its outputs outside the normal compiler and player caches.
+
+Watch is for local feedback on existing C# scripts. Regular checks still
+exercise the complete Unity import and compilation pipeline. Only use
+regular checks for performance budgets, importing assets, source generators
+and changes to serialized data layouts. Player code needs `compile` or a
+player build.
+
+The helper's highest sampled resident memory fell from 928 to 459 MiB
+across two ten-run sessions after switching the helper to workstation GC
+and retaining only one map cache. Samples used `ps -o rss,time` at results,
+so they exclude the editor and can miss peaks. The editor stays resident
+while watching. Host load varied substantially. With the original compiler
+settings under heavy contention, a watch session took 178 s to start and
+14.21 s median for six further changes. The regular command took 49.03 s
+median in that series. A later six-edit comparison with workstation GC
+measured 2.08 s versus 16.89 s. Disabling tiered compilation measured
+2.12 s across twelve edits and a 14.55 s worst case. A four-core trial
+also had inconsistent results. Both experiments were reverted.
 
 ### Undo, redo and failed edits
 

@@ -3,6 +3,7 @@
 
     python3 Tools/siltline.py compile              # C# errors in seconds, no Unity
     python3 Tools/siltline.py check [Battle,Soak]  # editor field checks (all by default)
+    python3 Tools/siltline.py watch Art,SpatialAudio # repeat focused checks on C# saves
     python3 Tools/siltline.py build [--release]    # Mono check player, or the IL2CPP player Play opens
     python3 Tools/siltline.py build --check Art,Battle --scenarios smoke,training
     python3 Tools/siltline.py scenario camera zoom # headless player scenarios on the check player
@@ -19,7 +20,7 @@ Windows and Web builds keep separate stages in Library/WindowsBuild and
 Library/WebBuild. Each costs disk and a first import per checkout, but switching
 back keeps imports warm. Changed code still needs a new player build.
 """
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, ExitStack
 from datetime import datetime
 from pathlib import Path
 import argparse
@@ -448,13 +449,22 @@ class StageLock:
             fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             self.file.seek(0)
-            say(f"Waiting for another siltline command on this checkout ({self.file.read().strip() or 'unknown'})")
+            owner = self.file.read().strip() or "unknown"
+            if owner.startswith("watch,"):
+                # Ask the watcher to yield after its current run. Never
+                # signal a process by a potentially stale PID in the lock.
+                os.utime(self.file.fileno())
+            say(f"Waiting for another siltline command on this checkout ({owner})")
             fcntl.flock(self.file, fcntl.LOCK_EX)
         self.file.seek(0)
         self.file.truncate()
         self.file.write(f"{self.what}, pid {os.getpid()}")
         self.file.flush()
+        self.started = os.fstat(self.file.fileno()).st_mtime_ns
         return self
+
+    def requested(self):
+        return self.started != os.fstat(self.file.fileno()).st_mtime_ns
 
     def __exit__(self, *_):
         self.file.close()
@@ -509,7 +519,7 @@ def diagnose(log_text):
 
 
 @unity_slot()
-def run_logged(command, log, timeout, show, done=None, grace=60, progress=None):
+def run_logged(command, log, timeout, show, done=None, grace=60, progress=None, watch=None):
     """Run a command at nice 12, following its log, and return (exit code, log text).
 
     Prints the log lines `show` matches while it runs. Once a line matches
@@ -523,7 +533,7 @@ def run_logged(command, log, timeout, show, done=None, grace=60, progress=None):
         wait_until_not_playing()
     log.parent.mkdir(parents=True, exist_ok=True)
     log.unlink(missing_ok=True)
-    process = subprocess.Popen(NICE+command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    process = subprocess.Popen(NICE+command, stdin=subprocess.PIPE if watch else subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, start_new_session=True)
     deadline, offset, partial, text = time.monotonic()+timeout, 0, "", []
     helpers = {}  # helpers: pid -> command, so a reused pid is never signalled
@@ -550,14 +560,14 @@ def run_logged(command, log, timeout, show, done=None, grace=60, progress=None):
             if progress and progress.fullmatch(line):
                 deadline = time.monotonic()+timeout
 
-    polls = 0
+    next_scan = 0
     try:
         while process.poll() is None:
-            polls += 1
             try:  # remember every helper it starts; some leave its process group
-                table = processes() if polls % 4 == 1 else None
-                root = str(process.pid)
-                if table:
+                if time.monotonic() >= next_scan:
+                    next_scan = time.monotonic()+2
+                    table = processes()
+                    root = str(process.pid)
                     helpers.update({pid: table[pid][1] for pid in tree(set(helpers) | {root}, table) - {root}
                                     if pid not in helpers})
             except (OSError, subprocess.SubprocessError):
@@ -569,9 +579,10 @@ def run_logged(command, log, timeout, show, done=None, grace=60, progress=None):
                 follow()
                 return None, "\n".join(text)
             if time.monotonic() > deadline:
-                stop(process, helpers)
-                follow()
                 raise RunTimeout(f"timed out after {seconds(timeout)}; see {log.relative_to(ROOT)}")
+            if watch and not process.stdin.closed:
+                watch.poll(process.stdin, log, text)
+                continue
             # End short headless runs promptly while keeping the same log and
             # helper discovery cadence during a long build.
             try:
@@ -581,6 +592,13 @@ def run_logged(command, log, timeout, show, done=None, grace=60, progress=None):
     except KeyboardInterrupt:
         stop(process, helpers)
         raise Failure("interrupted; everything it started was stopped")
+    except Exception:
+        stop(process, helpers)
+        follow()
+        raise
+    finally:
+        if watch and process.stdin:
+            process.stdin.close()
     follow()
     stop(process, helpers)  # helpers that outlived it
     return process.returncode, "\n".join(text)
@@ -615,15 +633,16 @@ def stop(process, helpers):
 PRIORITY = ["-siltline-priority"] if os.environ.get("SILTLINE_PRIORITY") == "1" else []
 
 
-def unity(method, args, log_name, timeout, show):
+def unity(method, args, log_name, timeout, show, watch=None):
     """Run a static editor method in a windowless editor on the staged project."""
     log = LOGS/f"{log_name}.log"
     code, text = run_logged([str(editor()), "-batchmode", "-quit", "-nographics", "-timestamps",
                              "-projectPath", str(STAGE), "-logFile", str(log), "-executeMethod", method]+args+PRIORITY,
-                            log, timeout, show, done=re.compile(r"Batchmode quit successfully invoked"))
+                            log, timeout, show, done=re.compile(r"Batchmode quit successfully invoked"), watch=watch)
     errors = dict.fromkeys(line.strip() for line in text.splitlines() if re.search(r"error CS\d{4}", line))
-    for line in list(errors)[:30]:
-        say("  "+line.replace(str(STAGE)+"/", "")[:300])
+    if not watch:  # watch already reported each compiler error next to its save
+        for line in list(errors)[:30]:
+            say("  "+line.replace(str(STAGE)+"/", "")[:300])
     if code not in (0, None):  # None: stopped while hung in shutdown after the method returned
         raise Failure((diagnose(text) or f"Unity exited with {code}")+f"; see {log.relative_to(ROOT)}")
     return text, phases(log)
@@ -1323,6 +1342,166 @@ def unity_settings():
     raise Failure(f"{reason}: run `python3 Tools/siltline.py check` once in this checkout")
 
 
+def watch_compiler(folder):
+    """Build a process-local Roslyn helper with the same SDK as the editor."""
+    dotnet, csc = compiler()
+    roslyn = Path(csc).parent
+    packs = Path(dotnet).parent/"packs"/"Microsoft.NETCore.App.Ref"
+    refs = sorted(packs.glob("*/ref/net*"))
+    if not refs:
+        raise Failure(f"Missing .NET reference pack in {packs}")
+    libraries = [*refs[-1].glob("*.dll"), roslyn/"Microsoft.CodeAnalysis.dll", roslyn/"Microsoft.CodeAnalysis.CSharp.dll"]
+    result = subprocess.run(NICE+[dotnet, csc, "-nologo", "-optimize+", f"-out:{folder}/WatchCompiler.dll",
+                                  *[f"-r:{lib}" for lib in libraries], str(ROOT/"Tools"/"WatchCompiler.cs")])
+    if result.returncode:
+        raise Failure("could not compile the watch helper")
+    # The SDK normally uses a short-lived compiler with a GC heap per CPU.
+    # Keep just a workstation heap for this long-lived local helper.
+    config = json.loads((roslyn/"csc.runtimeconfig.json").read_bytes())
+    config["runtimeOptions"].setdefault("configProperties", {})["System.GC.Server"] = False
+    (folder/"WatchCompiler.runtimeconfig.json").write_text(json.dumps(config))
+    for name, flags, paths in zip(("game", "editor"), unity_settings()[:2], assembly_sources()):
+        (folder/(name+".rsp")).write_text("\n".join(["-define:SILTLINE_WATCH"]+flags+[f'"{path}"' for path in paths]))
+    return ["-watchCompiler", str(folder), dotnet, str(roslyn)]
+
+
+def watch_inputs():
+    """Only existing script contents can change without a Unity import."""
+    files = {}
+    for name in INPUTS:
+        for directory, _, names in os.walk(ROOT/name):
+            files[directory] = None
+            for item in names:
+                if item.startswith("."):
+                    continue
+                path = os.path.join(directory, item)
+                info = os.stat(path)
+                files[path] = info.st_ino, info.st_ctime_ns
+    return files
+
+
+class WatchSession:
+    """One guarded, foreground command. Sleep on file changes between runs."""
+    def __init__(self, options, stack, lock):
+        self.options = options
+        self.stack = stack
+        self.lock = lock
+        self.events = select.kqueue()
+        stack.callback(self.events.close)
+        self.inputs = watch_inputs()
+        self.handles = {}
+        self.offset = self.count = 0
+        self.ready = self.busy = self.passed = False
+        self.changed = True
+        stack.callback(self.close)
+        self.subscribe()
+
+    def subscribe(self):
+        changes = []
+        for path, stamp in self.inputs.items():
+            # Subscribe to script files and their directories for atomic
+            # replacements. Validate the entire input tree on each result.
+            if stamp and not path.endswith(".cs"):
+                continue
+            if path in self.handles and self.handles[path][0] == stamp:
+                continue
+            if path in self.handles:
+                os.close(self.handles.pop(path)[1])
+            fd = os.open(path, os.O_EVTONLY)
+            self.handles[path] = stamp, fd
+            changes.append(self.event(fd))
+        self.events.control(changes, 0, 0)
+
+    def close(self):
+        for _, fd in self.handles.values():
+            os.close(fd)
+
+    @staticmethod
+    def event(fd):
+        return select.kevent(fd, filter=select.KQ_FILTER_VNODE, flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                             fflags=select.KQ_NOTE_WRITE | select.KQ_NOTE_RENAME | select.KQ_NOTE_DELETE | select.KQ_NOTE_ATTRIB)
+
+    def snapshot(self):
+        current = watch_inputs()
+        if current.keys() != self.inputs.keys():
+            raise Failure("files added or removed. Restart watch to import them")
+        for path, stamp in current.items():
+            if stamp == self.inputs[path]:
+                continue
+            if not path.endswith(".cs") or path.endswith("/Editor/FieldArt.cs"):
+                raise Failure(f"{os.path.relpath(path, ROOT)} changed. Restart watch to import it")
+        return current
+
+    def poll(self, pipe, log, lines):
+        if not self.ready:
+            if "Watch ready" not in lines:
+                time.sleep(.1)
+                return
+            self.ready = True
+            self.log_fd = self.stack.enter_context(log.open()).fileno()
+            self.events.control([self.event(self.log_fd)], 0, 0)
+
+        if self.busy:
+            batch = lines[self.offset:]
+            finish = next((line for line in batch if line.startswith(f"Watch finished {self.count} ")), None)
+            if finish:
+                self.busy = False
+                self.last = time.monotonic()
+                self.changed = self.snapshot() != self.inputs
+                self.passed = not self.changed and finish.endswith(" ready")
+                if self.changed:
+                    say("Saved again during checks. Discarding the old result.")
+                else:
+                    if self.passed:
+                        verify_checks(self.options.names, "\n".join(batch), "watch")
+                    status = "passed" if self.passed else "FAILED"
+                    say(f"watch {self.count} {status} in {seconds(self.last-self.start)}. Waiting for C# saves.")
+        if not self.busy and self.changed:
+            current = self.snapshot()
+            self.changed = False
+            if not self.count or current != self.inputs:
+                self.inputs = current
+                self.subscribe()
+                wait_until_not_playing()
+                self.start = time.monotonic()
+                self.count += 1
+                self.offset = len(lines)
+                self.busy = True
+                pipe.write(f"{self.count}\n".encode())
+                pipe.flush()
+        if not self.busy and (self.lock.requested() or time.monotonic()-self.last >= self.options.idle):
+            if self.snapshot() != self.inputs:
+                self.changed = True
+                return
+            pipe.close()
+            return
+        for event in self.events.control(None, 1024, .5):
+            if event.ident != self.log_fd:
+                self.changed = True
+
+
+def cmd_watch(options):
+    if options.names == ["all"]:
+        raise Failure("name focused checks for watch. Use check for the full suite")
+    with StageLock("watch") as lock, ExitStack() as stack:
+        wait_until_not_playing()
+        LOGS.mkdir(parents=True, exist_ok=True)
+        folder = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=LOGS)))
+        try:
+            session = WatchSession(options, stack, lock)
+            prepare()
+            args = ["-buildTarget", "StandaloneOSX", "-check", ",".join(options.names), *watch_compiler(folder)]
+            say("Warming a headless editor for C# saves. Ctrl-C stops watch.")
+            unity("Siltline.Editor.FieldChecks.Watch", args, "watch", options.timeout,
+                  re.compile(CHECK_LINES.pattern+r"|Watch ready|Watch failed|error CS\d+"), watch=session)
+        except OSError as error:
+            raise Failure(f"watch stopped: {error}") from error
+        if session.busy or not session.passed:
+            raise Failure("last watch run failed or incomplete. See Logs/siltline/watch.log")
+        reason = "for the next command" if lock.requested() else "after inactivity"
+        return f"last run passed, {session.count} runs. Editor closed {reason}"
+
+
 def cmd_compile(_):
     folder = LOGS/"compile"
     folder.mkdir(parents=True, exist_ok=True)
@@ -1481,6 +1660,10 @@ def main(argv=None):
     check.add_argument("names", nargs="?", type=check_names, default=["all"],
                        help="comma-separated checks, e.g. Battle,Soak (default: all)")
     check.add_argument("--timeout", type=float, default=1800)
+    watch = sub.add_parser("watch", help="rerun focused checks in a warm editor on C# saves")
+    watch.add_argument("names", type=check_names)
+    watch.add_argument("--idle", type=float, default=120, help="seconds of inactivity before closing the editor")
+    watch.add_argument("--timeout", type=float, default=1800, help="maximum session length in seconds")
     build = sub.add_parser("build", help="build the Mono check player (default) or the IL2CPP release player")
     build.add_argument("--release", action="store_true", help=f"IL2CPP into {RELEASE_APP.relative_to(ROOT)}")
     build.add_argument("--dev", action="store_true", help="development player (profiler markers, hitch traces)")
@@ -1520,7 +1703,7 @@ def main(argv=None):
         import_meta()
         return 0
     clock = time.monotonic()
-    commands = {"compile": cmd_compile, "check": cmd_check, "build": cmd_build, "scenario": cmd_scenario,
+    commands = {"compile": cmd_compile, "check": cmd_check, "watch": cmd_watch, "build": cmd_build, "scenario": cmd_scenario,
                 "play": cmd_play, "stage": cmd_stage, "package": cmd_package}
     default_stage = STAGE
     try:

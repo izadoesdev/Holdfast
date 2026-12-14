@@ -1,3 +1,6 @@
+#if SILTLINE_WATCH
+extern alias Imported;
+#endif
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -80,11 +83,15 @@ namespace Siltline
         // Batch editors and grouped captures have fixed inputs for the life
         // of the process. Keep the decoded survey private. Tests legitimately
         // flatten terrain, remove props and change roads on their own copy.
+#if !SILTLINE_WATCH
         static Vale batchSurvey;
+#endif
         public static Vale Load(bool winter=false)
         {
+#if !SILTLINE_WATCH
             bool grouped=Application.isBatchMode && (Application.isEditor || SavedOptions.Flag("-siltline-scenarios"));
             if (grouped && !winter) return (batchSurvey??=ReadSurvey(false)).CopySurvey();
+#endif
             return ReadSurvey(winter);
         }
 
@@ -103,7 +110,19 @@ namespace Siltline
         static Vale ReadSurvey(bool winter)
         {
             string path=winter ? "Field/Frostmill" : "Field/Vale";
+#if SILTLINE_WATCH
+            // JsonUtility only recognizes nested Prop records registered during
+            // import. Decode with the editor's type, then run the new game code.
+            // Keep just one batch cache in the host across edits. Winter must
+            // start from raw data so the current BuildStation runs exactly once.
+            var data=winter ? JsonUtility.FromJson<Imported::Siltline.Vale>(Resources.Load<TextAsset>(path).text)
+                            : Imported::Siltline.Vale.Load();
+            var map=new Vale { home=data.home, relays=data.relays, middle=data.middle, halfWidth=data.halfWidth,
+                bridges=data.bridges, levels=data.levels, roads=data.roads, props=Array.ConvertAll(data.props,
+                    p=>new Prop { model=p.model,variety=p.variety,x=p.x,z=p.z,size=p.size,yaw=p.yaw,radius=p.radius }) };
+#else
             var map=JsonUtility.FromJson<Vale>(Resources.Load<TextAsset>(path).text);
+#endif
             if (map.levels.Length!=(Battlefield.Width+1)*(Battlefield.Height+1) ||
                 map.middle.Length!=Battlefield.Height+1 || map.halfWidth.Length!=map.middle.Length)
                 throw new InvalidOperationException("Wrong terrain dimensions in "+path);

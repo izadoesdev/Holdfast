@@ -1,4 +1,4 @@
-"""Time staging fixtures by default. --loop and --mac launch guarded batch editors."""
+"""Time staging fixtures by default. --watch, --loop and --mac launch guarded batch editors."""
 import argparse
 import os
 from pathlib import Path
@@ -124,11 +124,87 @@ def time_cli(args, repeats, hit, **kwargs):
     print(f"First {samples[0]:.2f} ms, repeat median/max {stats(samples[1:])} ms (n={repeats})", flush=True)
 
 
+def watch_benchmark():
+    """Exercise real saves, including failed edits, only in an APFS copy."""
+    import re
+    root = siltline.ROOT
+    (root/"Logs").mkdir(exist_ok=True)
+    names = "Art,SpatialAudio"
+    timings = []
+    with tempfile.TemporaryDirectory(dir=root/"Logs") as tmp:
+        copy = Path(tmp)
+        subprocess.run(["cp", "-cR", *siltline.INPUTS, "Tools", copy], cwd=root, check=True)
+        # Keep the checkout's stage, lock and guard. Both commands import
+        # exactly the same changes and the real check reads each new value.
+        invoke = [sys.executable, "-B", "-c",
+                  "import sys; sys.path.insert(0,sys.argv.pop(1)); import siltline as cli; "
+                  "cli.STAGE=cli.Path(sys.argv.pop(1)); sys.exit(cli.main())", copy/"Tools", siltline.STAGE]
+        game = copy/"Assets/Scripts/AssemblyInfo.cs"
+        checks = copy/"Assets/Editor/FieldChecks.cs"
+        original = game.read_text()
+        hook = 'static string Art() => CheckArt()'
+        if hook not in checks.read_text():
+            raise RuntimeError("Update the benchmark to match the art check")
+        checks.write_text(checks.read_text().replace(hook,hook+'+" revision "+WatchProbe.Read()'))
+
+        def save(value):
+            patch = 'internal class WatchProbe { internal static int Read() => '+value+'; }'
+            temp = game.with_name(".probe")
+            temp.write_text(original+"\n"+patch+"\n")
+            temp.replace(game)
+            return perf_counter()
+
+        try:
+            edits = 12
+            values = [str(i) for i in range(edits+1)] + ["Missing", 'throw new System.Exception("probe")', "99"]
+            failures = {edits+1: "error CS0103", edits+2: "Art FAILED: probe"}
+            start = save(values[0])
+            with subprocess.Popen([*invoke, "watch", names, "--idle", "5"], cwd=root/"Tools",
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as worker:
+                output = ""
+                for line in worker.stdout:
+                    print(line.rstrip(), flush=True)
+                    output += line
+                    if not re.match(r"watch \d+ (passed|FAILED) in ", line):
+                        continue
+                    elapsed = 1000*(perf_counter()-start)
+                    index = len(timings)
+                    expected = failures.get(index, "revision "+values[index]+"\n")
+                    if expected not in output or ("FAILED" in line) != (index in failures):
+                        raise RuntimeError(f"Missing result from edit {index}")
+                    print(f"Save to result {elapsed:.2f} ms", flush=True)
+                    timings.append(elapsed)
+                    output = ""
+                    if len(timings)<len(values):
+                        start = save(values[len(timings)])
+                if worker.wait() or len(timings)!=len(values):
+                    raise RuntimeError("Watch did not finish every edit")
+            samples = timings[1:edits+1]
+            print(f"Watch startup {timings[0]:.2f} ms. Fresh edits median/max {stats(samples)} ms (n={edits})")
+            baseline = []
+            for value in ("21", "22", "23"):
+                start = save(value)
+                run = subprocess.run([*invoke,"check",names], cwd=root/"Tools", text=True, stdout=subprocess.PIPE)
+                elapsed = 1000*(perf_counter()-start)
+                print(run.stdout, flush=True)
+                run.check_returncode()
+                if "revision "+value not in run.stdout:
+                    raise RuntimeError("Editor did not read the new method")
+                baseline.append(elapsed)
+            print(f"Check fresh edits median/max {stats(baseline)} ms. Ratio {median(baseline)/median(samples):.2f}x")
+        finally:
+            siltline.cmd_stage(None)
+            log = copy/"Logs"/"siltline"/"watch.log"
+            if log.exists():
+                shutil.copy2(log, root/"Logs"/"watch-benchmark.log")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--compile", action="store_true", help="use real editor settings and isolated DLLs")
     mode.add_argument("--edits", action="store_true", help="time method edits, undo and redo with real project scripts")
+    mode.add_argument("--watch", action="store_true", help="time C# saves through live editor checks and normal check")
     mode.add_argument("--loop", action="store_true", help="run real checks, rebuild a Mono player and verify reuse")
     mode.add_argument("--mac", action="store_true", help="build and package only under Builds/ToolBenchmark")
     args = parser.parse_args()
@@ -143,6 +219,8 @@ if __name__ == "__main__":
                 print("Alternating undo and redo", flush=True)
                 time_cli(["-c", "import bench_stage; bench_stage.compile_probe(edit=True, undo=True)", folder],
                          6, "Roslyn launches 0", cwd=Path(__file__).resolve().parent)
+    elif args.watch:
+        watch_benchmark()
     elif args.loop:
         env = dict(os.environ, SILTLINE_PRIORITY="1")
         app = siltline.ROOT/"Builds"/"QuickChecks"/"Siltline.app"
