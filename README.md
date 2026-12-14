@@ -336,22 +336,22 @@ yard is free. Scheduled deliveries at the map edge are separate.
 
 ## Check and build on macOS
 
-Run from the project root. If `unity` isn't on PATH, use
-`"/Applications/Unity Hub.app/Contents/Resources/unity"`. Install Mac Build
-Support (IL2CPP) for the build below. Omit `-il2cpp` for Mono.
-
-Save changes first. [Tools/stage.py](Tools/stage.py) copies saved files from
-`Assets`, `Packages` and `ProjectSettings` into `Library/AlderBuild`, so the
-main editor can stay open. Rerun it after edits. It doesn't remove stale files:
-start with a fresh staging directory after deletions or renames.
+Save edits and run from the project root. Install Mac Build Support
+(IL2CPP) for the release build below. Omit `--release` for Mono.
+[Tools/siltline.py](Tools/siltline.py) waits while the game is in front.
+It stages saved Unity files and removes deleted inputs automatically.
+Mac checks use `Library/AlderBuild`. Windows and Web releases keep separate
+imports in `Library/WindowsBuild` and `Library/WebBuild`.
 
 ```sh
-python3 Tools/stage.py
-stage="$PWD/Library/AlderBuild"
 app="$PWD/Builds/Detail/Siltline.app"
-unity run "$stage" -- -nographics -executeMethod Siltline.Editor.FieldChecks.Run
-unity run "$stage" -- -executeMethod Siltline.Editor.FieldChecks.Build -il2cpp -buildOutput "$app"
+python3 Tools/siltline.py check
+python3 Tools/siltline.py compile
+python3 Tools/siltline.py build --release --out "$app"
 ```
+
+After the first Mac check or build, `compile` uses the saved editor settings
+to check scripts without opening Unity. See [tool timings and repeat checks](Tools/BENCHMARKS.md).
 
 The absolute output path targets the reviewed app outside staging. Change
 `app` to preserve an existing build. [FieldChecks.Build](Assets/Editor/FieldChecks.cs)
@@ -364,15 +364,14 @@ the rival and the base objectives. With a check player, run
 `python3 Tools/siltline.py scenario --app "$app" towns` to exercise New battle,
 town navigation and orders, scoring, contestation, the report and rematch.
 
-Run the full checks in the editor via **Siltline → Test FOB Alder**, or append
-`-check Battle` to the CLI check command for one test. `-check Bench` measures
-simulation ticks, not frame rate. For a rendered squad smoke test or a timed
-camera benchmark, run the player with one of these commands:
+Run the full checks in the editor via **Siltline → Test FOB Alder**.
+`python3 Tools/siltline.py check Battle` runs one test. The editor's
+`check Bench` measures simulation ticks. The player camera benchmark opens
+a window and waits for five minutes of inactivity first.
 
 ```sh
-"$app/Contents/MacOS/Siltline 2027" -batchmode -siltline-smoke -check-squad
-"$app/Contents/MacOS/Siltline 2027" -batchmode -siltline-smoke -check-flank
-"$app/Contents/MacOS/Siltline 2027" -siltline-bench
+python3 Tools/siltline.py scenario --app "$app" squad flank
+python3 Tools/siltline.py scenario --app "$app" bench
 ```
 
 For a visual regression run, each replay saves PNGs beside the app.
@@ -383,10 +382,8 @@ environment below and `ffmpeg`/`ffprobe` on PATH.
 
 ```sh
 (
-  for check in squad units poses casualties fire fleet enemy; do
-    "$app/Contents/MacOS/Siltline 2027" -batchmode -siltline-smoke \
-      "-check-$check" -capture-detail -logFile "$PWD/Logs/detail-$check.log" || exit 1
-  done
+  python3 Tools/siltline.py scenario --app "$app" \
+    squad units poses casualties fire fleet enemy -- -capture-detail || exit 1
   .art-env/bin/python Tools/reel.py "$(dirname "$app")"
 )
 ```
