@@ -59,10 +59,15 @@ namespace Siltline
                         ? null : "Unreachable Frostmill door: "+house.Name);
                 Require(district.Routes.Reachable(new Vector2(155,148),new Vector2(128,162),Travel.Wheel)
                     ? null : "Freight yard disconnected from High Street");
+                Require(!district.Routes.Free(Vale.Train,Travel.Foot) && !district.Routes.Free(Vale.Tower,Travel.Wheel)
+                    && !district.Routes.Free(Vale.Platform,Travel.Foot) ? null : "Missing station footprints");
+                foreach (int crossing in new[]{137,164})
+                    Require(district.Routes.Reachable(new Vector2(crossing,155),new Vector2(155,148),Travel.Wheel)
+                        ? null : "Blocked rail crossing at "+crossing);
                 field.Rig.Center(new Vector2(156,154),true);
                 for (int i=0;i<60;i++) yield return null;
                 Save(lens,target,"Frostmill");
-                field.Rig.Inspect(new Vector2(151,148),false);
+                field.Rig.Inspect(Vale.Train,false);
                 for (int i=0;i<75;i++) yield return null;
                 Save(lens,target,"FrostmillStreet");
                 field.Act(Action.Menu);

@@ -25,6 +25,7 @@ namespace Siltline
         public string roads;
         [NonSerialized] public bool Winter;
         public string Name => Winter ? "Frostmill" : "Alder Reach";
+        internal static readonly Vector2 Train=new(151,155), Platform=new(150,158), Tower=new(170,155);
 
         internal static readonly RectInt[] Streets={
             new(139,146,48,4),new(126,160,61,4),new(162,132,4,46),
@@ -45,8 +46,17 @@ namespace Siltline
             {
                 if (p.Crop || p.variety is "Daisy" or "Poppy" or "Iris" or "Goldenrod") continue;
                 if ((p.x>139 && p.x<188 && p.z>137 && p.z<174) ||
-                    (p.x>110 && p.x<132 && p.z>147 && p.z<173)) continue;
-                lots.Add(p);
+                    (p.x>110 && p.x<=139 && p.z>147 && p.z<173) ||
+                    (p.x>114 && p.x<126 && p.z>129 && p.z<140)) continue;
+                // Evergreen windbreaks keep the same clearing and canopy
+                // footprints as the summer broadleaves.
+                var planting=p;
+                if (p.model.StartsWith("Aspen",StringComparison.Ordinal))
+                {
+                    planting.model="Fir0";
+                    planting.variety="Spruce";
+                }
+                lots.Add(planting);
             }
             foreach (var street in Streets)
             for (int z=street.yMin;z<street.yMax;z++)
@@ -72,8 +82,8 @@ namespace Siltline
             Lot("Farm",158,141,180);
             Lot("Farm",171,141,180);
             Lot("Mill",179,142,180);
-            Lot("Farm",146,155,0);
-            Lot("Mill",155,155,0);
+            Lot("Farm",136,169,90);
+            Lot("Mill",120,135,180);
             Lot("Barn",177,155,0);
             Lot("Mill",144,169,0);
             Lot("Farm",152,169,0);
@@ -82,7 +92,16 @@ namespace Siltline
             // The square and market have their own footprints. Keep the
             // roadside firs in the normal, clearable growth index.
             lots.Add(new Prop{model="Landmark",variety="ClockHall",x=159,z=169,yaw=0,size=.85f,radius=3});
-            lots.Add(new Prop{model="Landmark",variety="Market",x=169.5f,z=155,yaw=90,size=.9f,radius=2.3f});
+            // A level rail bed between the two road crossings. Feather
+            // the embankment to meet the original grade at both ends.
+            for (int z=151;z<=160;z++)
+            for (int x=136;x<=165;x++)
+            {
+                int i=z*stride+x;
+                float fade=Mathf.Min(Mathf.InverseLerp(136,141,x),Mathf.InverseLerp(165,160,x))*
+                    Mathf.Min(Mathf.InverseLerp(151,154,z),Mathf.InverseLerp(160,159,z));
+                town.levels[i]=Mathf.RoundToInt(Mathf.Lerp(levels[i],245,fade));
+            }
             lots.Add(new Prop{model="Stores",x=113,z=161,yaw=-90,size=1,radius=1.7f});
             lots.Add(new Prop{model="Waypost",variety="Fingerpost",x=166.8f,z=150.7f,size=1,radius=-1});
             lots.Add(new Prop{model="Waypost",x=140,z=163,size=1,radius=-1});
@@ -90,8 +109,8 @@ namespace Siltline
                 model="Fir0",variety="Spruce",x=x,z=z,size=size,yaw=x*17%360
             });
             Fir(143,143,.9f);
-            Fir(151,151.8f,.76f);
-            Fir(160,157,.95f);
+            Fir(141,151.8f,.76f);
+            Fir(160,159,.95f);
             Fir(168.5f,144,.68f);
             Fir(181.4f,151.6f,.82f);
             Fir(147.8f,165.5f,.72f);
@@ -191,6 +210,12 @@ namespace Siltline
             BlockSite(layout.home + new Vector2(3,-7.6f),1.37f,1.32f);
             BlockSite(layout.home + new Vector2(-8,2),1.37f,1.32f);
             foreach (var p in layout.relays) BlockSite(p, 3.6f);
+            if (layout.Winter)
+            {
+                BlockRect(Vale.Train,0,18,2.6f,4);
+                BlockRect(Vale.Platform,0,13,2.6f,4.4f);
+                BlockSite(Vale.Tower,2.45f,11);
+            }
             var enterable = new List<Vale.Prop>();
             foreach (var prop in layout.props)
             {

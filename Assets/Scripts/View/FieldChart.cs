@@ -24,6 +24,9 @@ namespace Siltline
             float sx=box.width/Battlefield.Width,sy=box.height/Battlefield.Height;
             foreach (var street in Vale.Streets)
                 Block(box.x+street.x*sx,box.yMax-street.yMax*sy,street.width*sx,street.height*sy,Fade(ink,.74f));
+            float track=box.yMax-Vale.Train.y*sy;
+            Block(box.x+125*sx,track,42*sx,1,ink);
+            Block(box.x+(Vale.Train.x-9)*sx,track-2*sy,18*sx,4*sy,new Color32(142,51,36,255));
         }
 
         // The chart: in its sidebar slot (set by Sidebar), or large over the field on M.
