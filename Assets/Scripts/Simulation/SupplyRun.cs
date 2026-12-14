@@ -147,6 +147,8 @@ namespace Siltline
         }
 
         readonly List<Vector2> bypass=new();
+        Vector2 diversionStart;
+        int committedTicks;
         bool ParkAtYard(Vector2 obstruction)
         {
             if (outbound || State!=Freight.Homebound || (Position-home).sqrMagnitude>=45*45 ||
@@ -168,25 +170,46 @@ namespace Siltline
             // the yard): park and load here. Detouring to the other approach,
             // held too, sent a truck round the yard for fourteen minutes.
             if (ParkAtYard(at)) return;
+            // Don't immediately abandon a diversion for the original blocked
+            // lane. Try again if we actually get held here, or leave the queue.
+            const int patience=12*20;
+            if (committedTicks>0 && (Position-diversionStart).sqrMagnitude<15*15) return;
             if (route.Count == 0 || !roads.Around(Position,route[route.Count-1],at,facing,Travel.Wheel,bypass,pedestrian)) return;
-            // Near the bay, a temporary obstruction can send the truck around
-            // the entire valley. Keep the original approach if the extra drive
-            // alone would outlast the driver's wait, even at cruising speed.
-            if (outbound && (Position-LegEnd).sqrMagnitude<45*45)
+            // Near either end, two occupied approaches can send a truck back
+            // and forth around the valley. Before reversing for a long bypass,
+            // give a temporary blockage time to clear (MakeWay asks at 10 s).
+            // Include the last 15 m of following distance outside the yard.
+            float approach=outbound ? 45 : 60;
+            if ((Position-LegEnd).sqrMagnitude<approach*approach)
             {
-                float remaining=RouteLeft+CruiseSpeed*TurnBackTicks*Skirmish.Step;
-                var from=Position;
-                foreach (var point in bypass)
+                float extra=ExtraDrive();
+                if (outbound && extra>CruiseSpeed*TurnBackTicks*Skirmish.Step) return;
+                if (extra>CruiseSpeed*6)
                 {
-                    remaining-=Vector2.Distance(from,point);
-                    if (remaining<0) return;
-                    from=point;
+                    // Let the existing 20 s road-clearing rule run before
+                    // turning back from a casualty on the return approach.
+                    bool clearing=!outbound && pedestrian && Driver.HeldBy is { Mobile:false, Helper:null };
+                    if (Driver.Still<(clearing ? 20*20+1 : patience)) return;
+                    diversionStart=Position;
+                    committedTicks=patience;
                 }
             }
             route.Clear();
             route.AddRange(bypass);
             cursor=0;
             UpdateRoad();
+        }
+
+        float ExtraDrive()
+        {
+            float distance=0;
+            var from=Position;
+            foreach (var point in bypass)
+            {
+                distance+=Vector2.Distance(from,point);
+                from=point;
+            }
+            return distance-RouteLeft;
         }
 
         void UpdateRoad()
@@ -198,6 +221,7 @@ namespace Siltline
 
         bool Plan(Routes roads)
         {
+            committedTicks=0;
             if (!outbound) return roads.YardRoute(Position,home,route);
             // Start with the nearest bay. If a wall forces a big detour, sample
             // its neighbours while there is search budget, keeping a valid
@@ -267,6 +291,7 @@ namespace Siltline
         public int Tick(Battlefield map)
         {
             if (Wrecked) { Replace(map.Routes); return 0; }
+            if (committedTicks>0) --committedTicks;
             Previous = Position;
             // Clearance brakes for a walker beside the rear half of the hull,
             // but only requests a bypass for obstacles ahead. After the same

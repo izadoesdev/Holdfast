@@ -1,0 +1,265 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline.Editor
+{
+    static class LocalTrafficChecks
+    {
+        static readonly Vector2 Center=new(185.5f,40.5f);
+
+        static Skirmish OpenRoad()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            layout.home=new Vector2(35,130);
+            return new Skirmish(layout);
+        }
+
+        internal static void Run()
+        {
+            Index();
+            Warnings();
+            BlindCorner(false);
+            BlindCorner(true);
+            QueuedDriver();
+            Yard(false);
+            Yard(true);
+            foreach (var role in new[]{ Role.AFV,Role.Hauler,Role.Mole }) Crossings(role);
+        }
+
+        // Compare against the original full scan, including both sides of
+        // every cell boundary, map edges, reordered traffic and an empty tick.
+        static void Index()
+        {
+            var grid=new RoadGrid();
+            var traffic=new List<RoadUser>();
+            for (int i=0;i<100;i++)
+            {
+                var at=new Vector2((i*97+.5f)%Battlefield.Width,(i*53+.5f)%Battlefield.Height);
+                var driver=new SupplyRun(at).Driver;
+                driver.Begin(at,Vector2.right,i%3!=0,at,1);
+                traffic.Add(driver);
+            }
+            int candidates=0,total=0;
+            for (int pass=0;pass<3;pass++)
+            {
+                grid.Build(traffic);
+                for (int y=0;y<=Battlefield.Height;y+=RoadGrid.Range)
+                for (int x=0;x<=Battlefield.Width;x+=RoadGrid.Range)
+                for (int i=0;i<4;i++)
+                {
+                    var p=Battlefield.Clamp(new Vector2(x+(i%2-.5f)*.1f,y+(i/2-.5f)*.1f));
+                    int link=grid.First(p);
+                    for (int j=0;j<traffic.Count;j++)
+                    {
+                        ++total;
+                        if (link!=0 && grid.Index(link)==j)
+                        {
+                            ++candidates;
+                            link=grid.Next(link);
+                        }
+                        else if ((traffic[j].At-p).sqrMagnitude<(traffic[j].Parked ? 81 : RoadGrid.Range*RoadGrid.Range))
+                            throw new InvalidOperationException($"Missed road user {j} at {p}");
+                    }
+                    if (link!=0) throw new InvalidOperationException("Duplicate, stale or out-of-order road user");
+                }
+                traffic.Reverse();
+                traffic.RemoveRange(0,pass==0 ? 60 : traffic.Count);
+            }
+            if (candidates>total/10) throw new InvalidOperationException("Road lookup no longer local");
+            Debug.Log($"Traffic index: {candidates} candidates for {total} possible pairs");
+        }
+
+        // Hold the snapshot fixed while stepping the call clock. One partner
+        // sees up the lane; the walker at the corner can't see through the wall.
+        static void Warnings()
+        {
+            var game=OpenRoad();
+            var map=game.Map;
+            var car=game.StageCheck(1,Role.AFV,Center-Vector2.right*12).Leader;
+            car.Velocity=Vector2.right*7;
+            var driver=new RoadUser(car,null);
+            driver.Begin(car.Position,Vector2.right,true,Center,1);
+            var grid=new RoadGrid();
+            map.Routes.Traffic.Add(driver);
+            grid.Build(map.Routes.Traffic);
+            map.BlockSite(Center+new Vector2(-2,-2),.2f,6);
+            var team=game.StageCheck(1,Role.Sniper,Center+Vector2.up*20);
+            var caller=team.People[0];
+            var walker=team.People[1];
+            walker.Position=Center-Vector2.up*2.4f;
+            if (!walker.Accept(map,Center+Vector2.up*10,1) || !walker.CheckPassage(map.Routes))
+                throw new InvalidOperationException("Corner route refused");
+            void Expect(int tick,bool wait)
+            {
+                walker.ShareRoad(map,grid,tick,true);
+                if (walker.WaitingForTraffic!=wait)
+                    throw new InvalidOperationException($"Traffic call at {tick}: expected wait={wait}");
+            }
+            void Call(int tick,float distance)
+            {
+                caller.Position=walker.Position+Vector2.up*distance;
+                caller.Leg=Vector2.down;
+                caller.ShareRoad(map,grid,tick,true);
+            }
+            Expect(1,false);
+            Call(2,5);
+            Expect(6,false);
+            Expect(7,true);
+            Expect(17,false);
+            Call(20,10);
+            Expect(25,false);
+            team.Radio=1;
+            Call(40,10);
+            Expect(42,false);
+            Expect(43,true);
+            team.Radio=2;
+            Call(60,10);
+            Expect(61,false);
+            // The unseen vehicle stopped. A report doesn't magically update.
+            driver.Begin(car.Position,Vector2.right,false,Center,1);
+            Expect(62,true);
+            driver.Begin(Center,Vector2.right,false,Center,1);
+            Expect(63,false);
+            driver.Begin(car.Position,Vector2.right,true,Center,1);
+            Expect(64,false);
+            caller.DiveUntil=100;
+            Call(80,5);
+            Expect(84,false);
+            driver.Side=-1;
+            Call(100,5);
+            Expect(104,false);
+            walker.Position=Center+Vector2.up*2.4f;
+            walker.Leg=Vector2.down;
+            Expect(105,true);
+            walker.Leg=Vector2.up;
+            Expect(106,false);
+        }
+
+        static void BlindCorner(bool withCaller)
+        {
+            var game=OpenRoad();
+            var car=game.StageCheck(1,Role.AFV,Center-Vector2.right*30).Leader;
+            var end=Center+Vector2.right*30;
+            if (!car.Accept(game.Map,end,1)) throw new InvalidOperationException("Blind corner lane refused");
+            while (car.Position.x<Center.x-12 && game.Ticks<300) game.Tick();
+            game.Map.BlockSite(Center+new Vector2(-2,-2),.2f,6);
+            var team=game.StageCheck(1,Role.Sniper,Center+Vector2.up*30);
+            team.Radio=2;
+            var walker=team.People[1];
+            if (withCaller) team.Leader.Position=Center+Vector2.up*2.6f;
+            walker.Position=Center-Vector2.up*2.4f;
+            walker.Facing=Vector2.up;
+            var goal=Center+Vector2.up*10;
+            if (!walker.Accept(game.Map,goal,1)) throw new InvalidOperationException("Blind corner walk refused");
+            for (int step=1;step<=400 && (car.Walking || walker.Walking);step++)
+            {
+                if (step<=3 && game.Map.ClearView(walker.Position,team.Stats.Eye,car.Position,car.Team.Stats.Eye))
+                    throw new InvalidOperationException("Missing blind corner");
+                game.Tick();
+                if (step<=3 && walker.WaitingForTraffic!=(withCaller && step==3))
+                    throw new InvalidOperationException($"Blind corner: caller={withCaller}, step {step}, wait={walker.WaitingForTraffic}, "+
+                        $"tick {game.Ticks}, sent={team.CallAt(game.Ticks).Sent}, car={car.Position} {car.Velocity}, caller={team.Leader.Position}, walker={walker.Position} {walker.Leg}");
+                var delta=walker.Position-car.Position;
+                if (Mathf.Abs(delta.x)<car.Driver.HalfLength && Mathf.Abs(delta.y)<1.45f)
+                    throw new InvalidOperationException("Blind corner overlap");
+            }
+            if ((car.Position-end).sqrMagnitude>.25f || (walker.Position-goal).sqrMagnitude>.25f)
+                throw new InvalidOperationException($"Blind corner stalled: caller={withCaller}, {car.Position}, {walker.Position}");
+        }
+
+        static void QueuedDriver()
+        {
+            var game=OpenRoad();
+            var car=game.StageCheck(1,Role.Hauler,Center).Leader;
+            if (!car.Accept(game.Map,Center+Vector2.right*20,1)) throw new InvalidOperationException("Queue route refused");
+            game.Tick();
+            // Already queued when a stationary teammate is just beyond the
+            // nose. Treating this case as parked leaves both waiting forever.
+            car.Driver.Still=60;
+            var walker=game.StageCheck(1,Role.Sniper,Center+Vector2.up*20).Leader;
+            walker.Position=Center+Vector2.right*4.6f;
+            var goal=walker.Goal;
+            for (int i=0;i<25;i++) game.Tick();
+            if (walker.Goal!=goal || Mathf.Abs(walker.Position.y-Center.y)<.5f || car.Driver.Contains(walker.Position))
+                throw new InvalidOperationException($"Queued driver: {walker.Position} beside {car.Position}");
+        }
+
+        static void Yard(bool outbound)
+        {
+            var map=OpenRoad().Map;
+            var roads=map.Routes;
+            var truck=outbound ? new SupplyRun(map,Center+Vector2.right*49.5f,Center+new Vector2(-3,12))
+                               : new SupplyRun(Center);
+            if (!outbound) truck.Retarget(Center+Vector2.right*50,Center);
+            for (int x=-26;x<=10;x++)
+            for (int sign=-1;sign<=1;sign+=2)
+                roads.Block(Center+new Vector2(x,sign*3),.51f,Travel.Wheel);
+            for (int t=0;t<70 && !truck.Moving;t++) truck.Tick(map);
+            float direct=truck.RouteLeft;
+            var blocker=Center+Vector2.right*8;
+            void Bypass(int held)
+            {
+                roads.NewTick();
+                truck.Driver.Still=held;
+                truck.PassVehicle(roads,blocker,Vector2.right);
+            }
+            Bypass(10);
+            if (!truck.Moving || truck.AtHome || truck.RouteLeft!=direct || truck.RoadTarget.x<=Center.x)
+                throw new InvalidOperationException("Truck reversed or loaded before asking for room");
+            Bypass(240);
+            if (truck.RouteLeft<direct+40 || truck.RoadTarget.x>=Center.x)
+                throw new InvalidOperationException($"Truck never took the fallback: {direct} -> {truck.RouteLeft}");
+            roads.NewTick();
+            truck.PassVehicle(roads,Center-Vector2.right*8,Vector2.right);
+            if (truck.RoadTarget.x>=Center.x) throw new InvalidOperationException("Truck immediately reversed its bypass");
+        }
+
+        static void Crossings(Role role)
+        {
+            var game=OpenRoad();
+            var car=game.StageCheck(1,role,Center-Vector2.right*30).Leader;
+            var walker=game.StageCheck(1,Role.Sniper,Center+Vector2.up*20).Leader;
+            int count=0,waits=0;
+            float margin=100;
+            foreach (int lead in new[]{ 8,13,18 })
+            foreach (float start in new[]{ 1.8f,4.2f })
+            for (int sign=-1;sign<=1;sign+=2)
+            for (int slant=-1;slant<=1;slant++)
+            {
+                string label=$"{role} lead={lead}, start={sign*start}, slant={slant}";
+                // Drive back the other way each time. Reissuing the same goal
+                // preserves the jam watchdog across orders.
+                car.Facing=count%2==0 ? Vector2.right : Vector2.left;
+                var end=Center+car.Facing*30;
+                if (!car.Accept(game.Map,end,++count)) throw new InvalidOperationException(label+" refused drive");
+                int limit=game.Ticks+300;
+                while (Vector2.Dot(Center-car.Position,car.Facing)>lead && game.Ticks<limit) game.Tick();
+                if (car.Velocity.magnitude<2) throw new InvalidOperationException(label+" failed rolling start");
+                walker.Position=walker.Previous=Center-Vector2.up*(sign*start);
+                var goal=Center+new Vector2(5*slant,10*sign);
+                walker.Facing=(goal-walker.Position).normalized;
+                if (!walker.Accept(game.Map,goal,count)) throw new InvalidOperationException(label+" refused walk");
+                bool waited=false;
+                for (int t=0;t<500 && (car.Walking || walker.Walking);t++)
+                {
+                    game.Tick();
+                    var move=walker.Position-walker.Previous;
+                    var d=walker.Position-car.Position;
+                    float gap=Mathf.Max(Mathf.Abs(d.y)-1.45f,Mathf.Abs(d.x)-car.Driver.HalfLength);
+                    margin=Mathf.Min(margin,gap);
+                    if (gap<.25f || move.y*sign<-.001f || move.sqrMagnitude>.36f ||
+                        !game.Map.Routes.OpenSegment(walker.Previous,walker.Position,Travel.Foot))
+                        throw new InvalidOperationException($"{label} t={t} gap={gap:F3}, step={move}, offset={d}");
+                    waited|=walker.WaitingForTraffic;
+                }
+                if (car.Walking || walker.Walking || walker.Goal!=goal || (walker.Position-goal).sqrMagnitude>.25f ||
+                    (car.Position-end).sqrMagnitude>.25f || start<2 && waited)
+                    throw new InvalidOperationException($"{label} ended {car.Position}, {walker.Position}, waited={waited}");
+                if (waited) ++waits;
+            }
+            Debug.Log($"Traffic sweep: {role} {count} crossings, {waits} waited, minimum margin {margin:F3} m");
+        }
+    }
+}

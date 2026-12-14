@@ -21,6 +21,7 @@ namespace Siltline.Editor
             foreach (Encounter kind in Enum.GetValues(typeof(Encounter))) failures+=MixedLane(kind);
             if (failures.Length!=0) throw new InvalidOperationException(failures);
             BlockedFaces();
+            LocalTrafficChecks.Run();
         }
 
         // A pivot by a wall can leave the walker just under a rear corner
