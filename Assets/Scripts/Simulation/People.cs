@@ -351,6 +351,7 @@ namespace Siltline
 
         public void See(Sighting report)
         {
+            if (Profile.Armored(report.Shape)) NoteArmor(report.Position,report.At);
             Seen = report;
             face = Vector2.zero;
             if (Team.Stats.Human && !Walking && (report.Position-Position).sqrMagnitude > .001f)
@@ -359,6 +360,7 @@ namespace Siltline
 
         public void Hear(Sighting report)
         {
+            if (Profile.Armored(report.Shape)) NoteArmor(report.Position,report.At);
             if (!Heard.HasValue || Heard.Value.At < report.At) Heard = report;
         }
 
@@ -601,8 +603,39 @@ namespace Siltline
             var refuge=map.Refuge(this,tick,out var detour);
             if (refuge==Position || !Route(map,refuge,Duty.SeekingShelter,refugePath:detour)) return false;
             exposedSince=-1;
-            if (!Pinned) Stance=Stance.Crouch;
+            if (!Pinned && tick>=lowUntil) Stance=Stance.Crouch;
             return true;
+        }
+
+        // Interrupt an exposed advance once per order. Keep Goal intact:
+        // normal rest recovery resumes it, and a new order can replace it.
+        void BreakAdvance(Battlefield map,int tick)
+        {
+            interruptedOrder=LastOrder;
+            if (!Sheltered && SeekRefuge(map,tick)) return;
+            if (!Sheltered)
+            {
+                // No reachable screen. Try a short step back and to either
+                // side, not a new long-range route or a made-up cover point.
+                var away=(Position-armorAt).normalized;
+                var side=Vector2.Perpendicular(away)*((Key&1)==0 ? 2 : -2);
+                for (int i=0;i<3;i++)
+                {
+                    var point=Position+away*3+(i==0 ? side : i==1 ? -side : Vector2.zero);
+                    if (!map.Routes.Free(point,Travel.Foot) || map.Rail(point) ||
+                        !map.Routes.OpenSegment(Position,point,Travel.Foot) || !map.RoomFor(this,point)) continue;
+                    if (Route(map,point,Duty.SeekingShelter))
+                    {
+                        nextCover=tick+160;
+                        return;
+                    }
+                }
+            }
+            steps.Clear();
+            pendingFoot=false;
+            Velocity=Vector2.zero;
+            Duty=Duty.Resting;
+            RestUntil=tick+60;
         }
 
         void ConditionStep(Battlefield map, int tick)
@@ -649,6 +682,19 @@ namespace Siltline
                 return;
             }
             if (UnderFire(tick) && Withdrawing(tick)) return;
+            // A sighting alone must not pull a stationary post off its spot,
+            // including through the ordinary exposed-walker rule below.
+            if (ArmorAlert(tick) && (HoldingStation || Team.Overwatch || Serving) &&
+                Strain<RestThreshold && Health==Condition.Fit && Fatigue<=.91f) return;
+            if (ArmorAlert(tick) && Duty==Duty.Moving && Walking && Team.Work==null &&
+                !HoldingStation && !Team.Overwatch && !InPassage && !pendingFoot &&
+                interruptedOrder!=LastOrder && tick>=committedUntil && ready &&
+                (Goal-Position).sqrMagnitude>9 && Vector2.Dot(Goal-Position,armorAt-Position)>0 &&
+                (tick+Key)%6==0)
+            {
+                BreakAdvance(map,tick);
+                return;
+            }
 
             // Injury and exhaustion share one condition slot. A wounded walker
             // still needs a physical break, without losing their injury.
