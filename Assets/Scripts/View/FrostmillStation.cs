@@ -265,6 +265,7 @@ namespace Siltline
             FinishSection("Frostmill station");
             BuildBlocks();
             BuildHarbor();
+            BuildLift();
         }
     }
 }

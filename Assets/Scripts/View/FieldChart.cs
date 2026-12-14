@@ -32,6 +32,10 @@ namespace Siltline
                 last=point;
             }
             Block(box.x+(Vale.Train.x-9)*sx,track-2*sy,18*sx,4*sy,new Color32(142,51,36,255));
+            float cable=box.yMax-Vale.LowerLift.y*sy;
+            Block(box.x+Vale.LowerLift.x*sx,cable,(Vale.UpperLift.x-Vale.LowerLift.x)*sx,1,ink);
+            Block(box.x+(Vale.LowerLift.x-3.5f)*sx,cable-4*sy,7*sx,8*sy,ink);
+            Block(box.x+(Vale.UpperLift.x-3.5f)*sx,cable-4*sy,7*sx,8*sy,ink);
         }
 
         // The chart: in its sidebar slot (set by Sidebar), or large over the field on M.

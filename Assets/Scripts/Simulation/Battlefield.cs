@@ -27,6 +27,7 @@ namespace Siltline
         public string Name => Winter ? "Frostmill" : "Alder Reach";
         internal static readonly Vector2 Train=new(151,155), Platform=new(150,158), Tower=new(170,158.5f);
         internal static readonly Vector2 Quay=new(77.5f,154), BondStore=new(83.5f,154);
+        internal static readonly Vector2 LowerLift=new(305,260), LiftTower=new(334,260), UpperLift=new(365,260);
         internal const float WharfDeck=1.32f, CraneReach=4.35f;
         internal float LaunchDrift(float z) => Winter
             ? Mathf.SmoothStep(.27f,1.22f,Mathf.InverseLerp(6,15,Mathf.Abs(z-Quay.y))) : 1.22f;
@@ -71,7 +72,8 @@ namespace Siltline
 
         internal static readonly RectInt[] Streets={
             new(139,146,48,4),new(126,160,61,4),new(162,132,4,46),
-            new(183,146,4,33),new(126,141,4,40),new(114,140,16,4)
+            new(183,146,4,33),new(126,141,4,40),new(114,140,16,4),
+            new(294,258,8,4),new(347,258,14,4)
         };
 
         // The winter district shares the watershed, bridge decks and spawn
@@ -87,6 +89,8 @@ namespace Siltline
             foreach (var p in props)
             {
                 if (p.Crop || p.variety is "Daisy" or "Poppy" or "Iris" or "Goldenrod") continue;
+                if (p.x>294 && p.x<371 && Mathf.Abs(p.z-LowerLift.y)<6 &&
+                    (Battlefield.Tree(p.model) || p.model is "Stone" or "Brush" or "SplitRail" or "Tuft" or "Waypost")) continue;
                 if (p.x>73 && p.x<87 && p.z>147 && p.z<160.8f && p.model!="Landing") continue;
                 if (p.x>102 && p.x<126 && p.z>167 && p.z<180 ||
                     p.x>106 && p.x<112 && p.z>148 && p.z<167) continue;
@@ -172,6 +176,18 @@ namespace Siltline
                 w*=Mathf.Clamp01((6-Mathf.Abs(z-154))*.5f);
                 town.levels[i]=Mathf.RoundToInt(Mathf.Lerp(town.levels[i],WharfDeck*100,w));
                 if (x<=80) town.levels[i]=Mathf.Min(town.levels[i],Mathf.RoundToInt((WharfDeck-.16f)*100));
+            }
+            foreach (var terminal in new[]{LowerLift,UpperLift})
+            {
+                int cx=(int)terminal.x,cz=(int)terminal.y;
+                int height=levels[cz*stride+cx];
+                for (int j=-6;j<=6;j++)
+                for (int i=-6;i<=6;i++)
+                {
+                    int index=(cz+j)*stride+cx+i;
+                    float blend=Mathf.InverseLerp(6,4,Mathf.Max(Mathf.Abs(i),Mathf.Abs(j)));
+                    town.levels[index]=Mathf.RoundToInt(Mathf.Lerp(levels[index],height,blend));
+                }
             }
             lots.Add(new Prop{model="Stores",x=112,z=158,yaw=-90,size=1,radius=1.7f});
             lots.Add(new Prop{model="Waypost",variety="Fingerpost",x=166.8f,z=150.7f,size=1,radius=-1});
@@ -301,6 +317,9 @@ namespace Siltline
                 BlockRect(Vale.Quay,0,5,12,1.65f);
                 BlockSite(Vale.Quay,1.15f,7);
                 BlockRect(Vale.BondStore,0,4.8f,7.6f,4.8f);
+                BlockRect(Vale.LowerLift,0,7,8,9);
+                BlockRect(Vale.UpperLift,0,7,8,9);
+                BlockSite(Vale.LiftTower,1.24f,10);
                 foreach (var lot in Vale.Parcels)
                     BlockRect(lot.at,0,lot.width,lot.depth,lot.height);
                 foreach (var pole in Vale.PowerLine) BlockSite(pole,.18f,7.6f);

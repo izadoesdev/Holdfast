@@ -795,7 +795,11 @@ namespace Siltline
 
         public void Render(Camera camera,float inset,float phase,float tick)
         {
-            if (field.Layout.Winter) trenches.HarborTime(phase);
+            if (field.Layout.Winter)
+            {
+                trenches.HarborTime(phase);
+                trenches.LiftTime(phase);
+            }
             if (sunlight) sunlight.lightCookieOffset=phase*cloudVelocity;
             // Reflected cloud layer follows the same wind and pause clock as the sun cookie.
             Shader.SetGlobalVector(GlassDrift,new Vector4(1.24f,.45f,0,0)*phase);

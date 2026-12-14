@@ -115,14 +115,18 @@ namespace Siltline
                 var cargo=GameObject.Find("Quay cargo").transform;
                 var lighter=GameObject.Find("Timber lighter").transform;
                 var cable=GameObject.Find("Quay cable").transform;
+                var carA=GameObject.Find("Ridge car 1").transform;
+                var carB=GameObject.Find("Ridge car 2").transform;
                 for (int i=0;i<24;i++) yield return null;
                 Save(lens,target,"FrostmillHarbor");
                 field.Act(Action.Pause);
                 yield return null;
                 var frozen=cargo.position;
                 var moored=lighter.position;
+                var held=carA.position;
                 for (int i=0;i<10;i++) yield return null;
                 Require(field.Paused && frozen==cargo.position && moored==lighter.position ? null : "Quay moved on pause");
+                Require(held==carA.position ? null : "Ridge lift moved on pause");
                 field.Act(Action.Pause);
                 field.Act(Action.Speed);
                 bool landed=false,raised=false;
@@ -145,6 +149,32 @@ namespace Siltline
                 field.Rig.Center(Vale.Quay,true);
                 for (int i=0;i<12;i++) yield return null;
                 Save(lens,target,"FrostmillWaterfront");
+                Require(!district.Routes.Free(Vale.LiftTower,Travel.Foot) &&
+                    district.Routes.Reachable(Vale.LowerLift-Vector2.right*7,Vale.UpperLift-Vector2.right*7,Travel.Wheel)
+                    ? null : "Lift access roads disconnected");
+                field.Rig.Center(Vale.LiftTower,true);
+                field.Act(Action.Speed);
+                bool passed=false;
+                for (int i=0;i<480;i++)
+                {
+                    yield return null;
+                    var a=carA.position;
+                    var b=carB.position;
+                    Require(Mathf.Abs(a.x+b.x-Vale.LowerLift.x-Vale.UpperLift.x)<.01f &&
+                        b.z-a.z>4 && a.y-district.Natural(a.Ground())>8 && b.y-district.Natural(b.Ground())>8
+                        ? null : "Cable car spacing or clearance");
+                    if (!passed && Mathf.Abs(a.x-b.x)<1)
+                    {
+                        Save(lens,target,"FrostmillCable");
+                        passed=true;
+                    }
+                    if (passed && a.x>=Vale.UpperLift.x-.01f) break;
+                }
+                field.Act(Action.Speed);
+                Require(passed && carA.position.x>=Vale.UpperLift.x-.01f ? null : "Cable car missed summit");
+                field.Rig.Center(Vale.UpperLift);
+                for (int i=0;i<12;i++) yield return null;
+                Save(lens,target,"FrostmillSummit");
                 field.Act(Action.Menu);
                 field.Act(Action.Leave);
                 field.Act(Action.Main);
