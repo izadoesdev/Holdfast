@@ -182,6 +182,18 @@ and `python3 Tools/siltline.py package mac`. Repeat with `windows` and `web`.
 data and runtime folders. Run `python3 Builds/Platforms/Web/serve_web.py`
 and open http://127.0.0.1:8080/ in a WebGL 2 desktop browser.
 
+For repeat releases, use `--reuse` on both steps from the first run:
+
+```sh
+SILTLINE_PRIORITY=1 python3 Tools/siltline.py build --release --platform windows --reuse &&
+python3 Tools/siltline.py package windows --reuse
+```
+
+Substitute `mac` or `web` as needed. Matching inputs and player files skip
+Unity; a matching verified ZIP skips compression too. If packaging reports
+stale files, rerun both steps. Rebuilds with `--reuse` move old output to
+`Builds/Platforms/.previous-*` for manual removal after verification.
+
 ## Reports and decisions
 
 The roster and command map show the last reports received. A gold order is

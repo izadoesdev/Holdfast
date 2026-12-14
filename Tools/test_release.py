@@ -1,0 +1,169 @@
+"""Run with python3 -m unittest discover -s Tools -p test_release.py."""
+import os
+from pathlib import Path
+import random
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import siltline as tool
+
+
+class Release(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.source = root/"Assets"/"scene"
+        self.version = root/"ProjectSettings"/"ProjectVersion.txt"
+        for path in (self.source, self.version, root/"Packages"/"manifest.json",
+                     root/"Tools"/"serve_web.py", root/"Tools"/"Web-README.md"):
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("one")
+        self.outputs = root/"Builds"/"Platforms"
+        self.archive = self.outputs/"Siltline-windows.zip"
+        self.player = self.outputs/"Windows"/"Siltline.exe"
+        self.payload = b"data"
+        mocks = patch.multiple(tool, ROOT=root, STAGE=root/"Library"/"AlderBuild",
+                               PLATFORMS=self.outputs, LOGS=root/"Logs",
+                               RELEASE_APP=root/"Local.app", CHECK_APP=root/"Check.app",
+                               wait_until_not_playing=lambda: None, start_guard=lambda: None,
+                               prepare=tool.stage, say=lambda _: None)
+        mocks.start()
+        self.addCleanup(mocks.stop)
+        unity = patch.object(tool, "unity", side_effect=self.fake_build)
+        self.unity = unity.start()
+        self.addCleanup(unity.stop)
+
+    def fake_build(self, method, args, *rest):
+        self.stage = tool.STAGE
+        (self.stage/"Assets"/"generated.mat").touch()
+        target, app = args[1], Path(args[3])
+        if target == "StandaloneWindows64":
+            app.write_bytes(b"exe")
+            (app.parent/"UnityPlayer.dll").write_bytes(b"dll")
+            (app.parent/"MonoBleedingEdge").mkdir(exist_ok=True)
+            (app.parent/"Siltline_Data").mkdir(exist_ok=True)
+            (app.parent/"Siltline_Data"/"data").write_bytes(self.payload)
+        elif target == "WebGL":
+            (app/"Build").mkdir(parents=True, exist_ok=True)
+            (app/"index.html").write_text("game")
+        else:
+            (app/"Contents"/"MacOS").mkdir(parents=True, exist_ok=True)
+            (app/"Contents"/"MacOS"/"Siltline").write_bytes(b"exe")
+        return f"Siltline build target {target} -> {app}\nSiltline build Succeeded Mono 10 MB", ""
+
+    def build(self, platform="windows", expected=0):
+        self.assertEqual(tool.main(["build", "--release", "--platform", platform, "--reuse"]), expected)
+
+    def package(self, expected=0):
+        self.assertEqual(tool.main(["package", "windows", "--reuse"]), expected)
+
+    def test_repeat_and_archive_integrity(self):
+        self.build()
+        (self.player.parent/"debug.pdb").write_bytes(b"symbols")
+        self.package()
+        with zipfile.ZipFile(self.archive) as packed:
+            self.assertNotIn("debug.pdb", packed.namelist())
+        with patch.object(tool, "write_archive", side_effect=AssertionError):
+            self.build()
+            self.package()
+        self.unity.assert_called_once()
+        self.archive.write_bytes(b"corrupt")
+        self.package()
+        self.assertTrue(zipfile.is_zipfile(self.archive))
+
+    def test_dirty_inputs_and_staging(self):
+        self.build()
+        times = self.source.stat()
+        self.source.write_text("two")
+        os.utime(self.source, ns=(times.st_atime_ns, times.st_mtime_ns))
+        self.package(1)
+        self.build()
+        self.assertEqual((self.stage/"Assets"/"scene").read_text(), "two")
+        self.source.unlink()
+        self.build()
+        self.version.write_text("new editor")
+        self.build()
+        (self.stage/"Assets"/"generated.mat").write_text("new")
+        self.build()
+        self.assertEqual(self.unity.call_count, 5)
+
+    def test_stale_outputs_are_not_carried_forward(self):
+        self.build()
+        extra = self.player.parent/"obsolete.dll"
+        extra.write_bytes(b"old")
+        self.package(1)
+        self.build()
+        self.assertFalse(extra.exists())
+        self.assertTrue(list(self.outputs.glob(".previous-*/Windows/obsolete.dll")))
+        self.player.write_bytes(b"bad")
+        self.package(1)
+        self.build()
+        self.player.unlink()
+        self.build()
+        self.assertEqual(self.unity.call_count, 4)
+
+    def test_failed_rebuild_and_midbuild_edit(self):
+        self.build()
+        self.unity.side_effect = tool.Failure("failed")
+        self.assertEqual(tool.main(["build", "--release", "--platform", "windows"]), 1)
+        self.package(1)
+
+        def changed(*args):
+            self.source.write_text("edited")
+            return self.fake_build(*args)
+
+        self.unity.side_effect = changed
+        self.build(expected=1)
+        self.package(1)
+        self.unity.side_effect = self.fake_build
+        self.build()
+        self.package()
+
+    def test_failed_verification_preserves_zip(self):
+        self.build()
+        self.package()
+        old = self.archive.read_bytes()
+        with patch.object(zipfile.ZipFile, "testzip", return_value="broken"):
+            self.assertEqual(tool.main(["package", "windows"]), 1)
+        self.assertEqual(self.archive.read_bytes(), old)
+
+        write = tool.write_archive
+
+        def changed(*args):
+            write(*args)
+            self.player.write_bytes(b"changed")
+
+        with patch.object(tool, "write_archive", side_effect=changed):
+            self.assertEqual(tool.main(["package", "windows"]), 1)
+        self.assertEqual(self.archive.read_bytes(), old)
+
+    def test_opt_in_and_platform_settings(self):
+        self.assertEqual(tool.main(["build", "--reuse"]), 1)
+        for _ in range(2):
+            self.assertEqual(tool.main(["build", "--release", "--platform", "windows"]), 0)
+        self.package(1)
+        self.build("mac")
+        self.assertEqual(self.unity.call_args.args[1][-2:], ["-il2cpp", "-universal"])
+        self.build("web")
+        self.build("web")
+        (tool.ROOT/"Tools"/"serve_web.py").write_text("changed")
+        self.build("web")
+        self.assertEqual(self.unity.call_count, 5)
+
+    @unittest.skipUnless(os.getenv("SILTLINE_RELEASE_FIXTURE"), "optional timing fixture")
+    def test_fixture(self):
+        rng = random.Random(42)
+        for i in range(256):
+            (self.source.parent/str(i)).write_bytes(rng.randbytes(128*1024))
+        self.payload = rng.randbytes(48*1024**2) + bytes(16*1024**2)
+        for label in ("cold", "repeat"):
+            start = time.perf_counter()
+            self.build()
+            middle = time.perf_counter()
+            self.package()
+            print(f"{label}: simulated build {middle-start:.3f}s, package {time.perf_counter()-middle:.3f}s")
+        self.unity.assert_called_once()

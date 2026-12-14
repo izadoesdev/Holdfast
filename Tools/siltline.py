@@ -20,6 +20,8 @@ from pathlib import Path
 import argparse
 import fcntl
 import glob
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -575,61 +577,207 @@ def cmd_check(options):
     return f"field checks passed ({', '.join(options.names) or 'all'}); {timing}; {note}"
 
 
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024*1024), b""):
+            result.update(block)
+    return result.hexdigest()
+
+
+def fingerprint(entries):
+    return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
+
+
+def release_inputs(platform, repair=False):
+    """Hash saved inputs (including ProjectVersion), not Git state or timestamps."""
+    entries = {}
+    for folder in INPUTS:
+        for src in (ROOT/folder).rglob("*"):
+            if not src.is_file() or src.name.startswith("."):
+                continue
+            rel = str(src.relative_to(ROOT))
+            entries[rel] = digest(src)
+            if repair:
+                # A checkout can preserve both mtime and size across edits.
+                dst = STAGE/rel
+                if not dst.is_file() or digest(dst) != entries[rel]:
+                    shutil.copy(src, dst)  # fresh mtime so Unity notices the repair
+                    if digest(dst) != entries[rel]:
+                        raise Failure(f"{rel} changed while staging")
+    if repair and set(entries) != set((STAGE/"staged.txt").read_text().splitlines()):
+        raise Failure("inputs changed while staging; retry the build")
+    # Unity rewrites staged import settings. Only stage-only files (e.g.
+    # generated materials and GUIDs) have no authoritative saved counterpart.
+    generated = {str(p.relative_to(STAGE)): digest(p) for folder in INPUTS
+                 for p in (STAGE/folder).rglob("*") if p.is_file() and not p.name.startswith(".")
+                 and str(p.relative_to(STAGE)) not in entries}
+    if platform == "web":
+        for name in ("serve_web.py", "Web-README.md"):
+            entries[name] = digest(ROOT/"Tools"/name)
+    args = build_args(platform, PLATFORMS/TARGETS[platform][1], True, True, False)
+    return fingerprint([entries, args, digest(Path(__file__))]), generated
+
+
+def release_folder(platform):
+    app = PLATFORMS/TARGETS[platform][1]
+    return app.parent if platform == "windows" else app
+
+
+def release_files(platform):
+    folder = release_folder(platform)
+    required = {
+        "mac": ("Contents/MacOS/Siltline",),
+        "web": ("index.html", "Build/", "serve_web.py", "README.md"),
+        "windows": ("Siltline.exe", "Siltline_Data/", "UnityPlayer.dll", "MonoBleedingEdge/"),
+    }
+    for item in required[platform]:
+        path = folder/item
+        if not (path.is_dir() if item.endswith("/") else path.is_file()):
+            raise Failure(f"missing {path}")
+    entries = {}
+    for path in sorted(folder.rglob("*")):
+        local = path.relative_to(folder)
+        if platform != "mac":
+            if any(part.startswith(".") or "DoNotShip" in part or "ButDontShip" in part or
+                   part in ("__pycache__", "Temp", "SymbolMap") for part in local.parts):
+                continue
+            if path.suffix.lower() in (".pdb", ".mdb", ".map"):
+                continue
+            if path.is_symlink():
+                raise Failure(f"unexpected release symlink: {path}")
+        if path.is_symlink() or path.is_file() or platform == "mac":
+            entries[str(local)] = path
+    return entries
+
+
+def output_key(files):
+    return fingerprint({name: (path.lstat().st_mode, os.readlink(path) if path.is_symlink()
+                               else digest(path) if path.is_file() else None)
+                        for name, path in files.items()})
+
+
+def matches(record, key):
+    return record.is_file() and record.read_bytes() == key.encode()
+
+
+def save_key(record, key):
+    with tempfile.TemporaryDirectory(dir=record.parent) as tmp:
+        pending = Path(tmp)/record.name
+        pending.write_text(key)
+        pending.replace(record)
+
+
+def build_args(platform, app, release, fixed, dev):
+    args = ["-buildTarget", TARGETS[platform][0], "-buildOutput", str(app)]
+    if release and platform == "mac":
+        args.append("-il2cpp")
+    if fixed and platform == "mac":
+        args.append("-universal")
+    if dev:
+        args.append("-development")
+    return args
+
+
 def cmd_build(options):
     platform = options.platform or "mac"
     target, relative = TARGETS[platform]
+    if options.reuse and not options.platform:
+        raise Failure("--reuse requires --release --platform")
     if options.platform and (not options.release or options.dev or options.out):
         raise Failure("--platform requires --release and uses fixed outputs; omit --dev and --out")
     app = PLATFORMS/relative if options.platform else (
         Path(options.out).resolve() if options.out else (RELEASE_APP if options.release else CHECK_APP))
-    app.parent.mkdir(parents=True, exist_ok=True)
-    args = ["-buildTarget", target, "-buildOutput", str(app)]
-    if options.release and platform=="mac":
-        args.append("-il2cpp")
-    if options.platform=="mac":
-        args.append("-universal")
-    if options.dev:
-        args.append("-development")
+    args = build_args(platform, app, options.release, options.platform, options.dev)
     log = "build-"+platform if options.platform else "build"
     with StageLock("build"):
         note = prepare()
+        record = PLATFORMS/f".{platform}.build"
+        if options.reuse:
+            inputs = release_inputs(platform, repair=True)
+            try:
+                output = output_key(release_files(platform))
+            except (Failure, FileNotFoundError):
+                output = None
+            if output and matches(record, fingerprint([inputs, output])):
+                return f"reused {app}; {note}"
+        if options.platform:
+            PLATFORMS.mkdir(parents=True, exist_ok=True)
+            save_key(record, "incomplete")
+        if options.reuse:
+            # Unity may leave obsolete files in an existing output. Never
+            # recursively delete a release directory, even on a failed build.
+            folder = release_folder(platform)
+            if folder.exists() or folder.is_symlink():
+                backup = Path(tempfile.mkdtemp(prefix=".previous-", dir=PLATFORMS))/folder.name
+                folder.rename(backup)
+                say(f"Previous output saved at {backup}")
+        app.parent.mkdir(parents=True, exist_ok=True)
         text, timing = unity("Siltline.Editor.FieldChecks.Build", args, log, options.timeout,
-                     re.compile(r"Siltline build|Build Finished|Exception:"))
-    built = re.search(r"Siltline build Succeeded (\S+) (\d+) MB", text)
-    if not built or f"Siltline build target {target} ->" not in text:
-        raise Failure(f"build failed; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
-    if platform=="web":
-        shutil.copy2(ROOT/"Tools"/"serve_web.py", app/"serve_web.py")
-        shutil.copy2(ROOT/"Tools"/"Web-README.md", app/"README.md")
+                             re.compile(r"Siltline build|Build Finished|Exception:"))
+        built = re.search(r"Siltline build Succeeded (\S+) (\d+) MB", text)
+        if not built or f"Siltline build target {target} ->" not in text:
+            raise Failure(f"build failed; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
+        if platform == "web":
+            shutil.copy2(ROOT/"Tools"/"serve_web.py", app/"serve_web.py")
+            shutil.copy2(ROOT/"Tools"/"Web-README.md", app/"README.md")
+        if options.reuse:
+            output = output_key(release_files(platform))
+            after = release_inputs(platform)
+            # Unity can create new materials/GUIDs during a clean import.
+            # Don't credit a build with edits to pre-existing inputs.
+            if inputs[0] != after[0] or not inputs[1].items() <= after[1].items():
+                raise Failure("inputs changed during build; rebuild before packaging")
+            save_key(record, fingerprint([after, output]))
+        elif options.platform:
+            record.unlink()
     return f"built {built.group(1)} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({built.group(2)} MB); {timing}; {note}"
 
 
-def cmd_package(options):
-    platform=options.platform
-    app=PLATFORMS/TARGETS[platform][1]
-    archive=PLATFORMS/f"Siltline-{platform}.zip"
-    if platform=="mac":
-        subprocess.run(["codesign","--verify","--deep","--strict",app],check=True)
-        subprocess.run(["ditto","-c","-k","--keepParent","--sequesterRsrc",app,archive],check=True)
+def write_archive(platform, files, archive):
+    if platform == "mac":
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", "--sequesterRsrc",
+                        release_folder(platform), archive], check=True)
     else:
-        folder=app if platform=="web" else app.parent
-        required=["index.html","Build","serve_web.py","README.md"] if platform=="web" else [
-            app.name,"Siltline_Data","UnityPlayer.dll","MonoBleedingEdge"]
-        for item in required:
-            if not (folder/item).exists():
-                raise Failure(f"missing {folder/item}")
-        with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=6) as output:
-            for path in sorted(folder.rglob("*")):
-                local=path.relative_to(folder)
-                if any(part.startswith(".") or "DoNotShip" in part or "ButDontShip" in part or
-                       part in ("__pycache__", "Temp", "SymbolMap") for part in local.parts):
-                    continue
-                if path.is_file() and path.suffix.lower() not in (".pdb",".mdb",".map"):
-                    output.write(path,local)
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as output:
+            for name, path in files.items():
+                output.write(path, name)
     with zipfile.ZipFile(archive) as packed:
-        bad=packed.testzip()
+        bad = packed.testzip()
         if bad:
             raise Failure(f"ZIP integrity failure: {bad}")
+
+
+def cmd_package(options):
+    platform = options.platform
+    archive = PLATFORMS/f"Siltline-{platform}.zip"
+    record = PLATFORMS/f".{platform}.build"
+    stamp = PLATFORMS/f".{platform}.zip.sha256"
+    with StageLock("package"):
+        wait_until_not_playing()
+        if matches(record, "incomplete"):
+            raise Failure("last platform build did not finish; rebuild first")
+        files = release_files(platform)
+        if platform == "mac":
+            subprocess.run(["codesign", "--verify", "--deep", "--strict", release_folder(platform)], check=True)
+        tracked = options.reuse or record.exists()
+        if tracked:
+            key = fingerprint([release_inputs(platform), output_key(files)])
+            if not matches(record, key):
+                raise Failure(f"stale or untracked release; run build --release --platform {platform} --reuse")
+            if options.reuse and archive.is_file() and matches(stamp, fingerprint([key, digest(archive)])):
+                return f"reused verified {archive}"
+        with tempfile.TemporaryDirectory(dir=PLATFORMS) as tmp:
+            pending = Path(tmp)/archive.name
+            write_archive(platform, files, pending)
+            if options.reuse:
+                verified = fingerprint([key, digest(pending)])
+            if tracked:
+                if key != fingerprint([release_inputs(platform), output_key(release_files(platform))]):
+                    raise Failure("release changed during packaging; rebuild first")
+            pending.replace(archive)
+        if options.reuse:
+            save_key(stamp, verified)
     return f"verified {archive} ({archive.stat().st_size//1048576} MB)"
 
 
@@ -794,6 +942,8 @@ def main(argv=None):
     build.add_argument("--platform", choices=TARGETS, help="release to Builds/Platforms (Mac universal, Windows x64 Mono or Web)")
     package = sub.add_parser("package", help="archive and test a platform release")
     package.add_argument("platform", choices=TARGETS)
+    build.add_argument("--reuse", action="store_true", help="skip unchanged --release --platform builds")
+    package.add_argument("--reuse", action="store_true", help="require a current --reuse build and skip unchanged verified ZIPs")
     build.add_argument("--timeout", type=float, default=2400)
     scenario = sub.add_parser("scenario", help="run player scenarios: "+", ".join(sorted({**SCENARIOS, **WINDOWED})))
     scenario.add_argument("names", nargs="*")
