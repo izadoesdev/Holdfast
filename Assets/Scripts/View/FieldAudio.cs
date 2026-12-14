@@ -256,13 +256,14 @@ namespace Siltline
         {
             var end = shot.Impact.Ground();
             var weapon = shot.Weapon;
+            string report = shot.SniperReport ? "Sniper" : Report(weapon);
             bool heavy = weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
             Vector2 closest = end;
             float travel = 0, along = .75f;
             if (shot.Seen)
             {
                 var start = (view != null ? view.LaunchPoint(shot) : shot.Muzzle).Ground();
-                Hear(rig,start,Report(weapon),Strength(weapon));
+                Hear(rig,start,report,Strength(weapon));
                 var path = end-start;
                 if (path.sqrMagnitude < 16) return;
                 along = Mathf.Clamp01(Vector2.Dot(rig.Focus-start,path)/path.sqrMagnitude);
@@ -270,7 +271,7 @@ namespace Siltline
                 closest = start+along*path;
                 travel = Vector2.Dot(path,rig.Right)/Mathf.Max(13,rig.Span*.56f);
             }
-            else Hear(rig,end,Report(weapon),Strength(weapon)*.36f,delay:.18f,distant:true);
+            else Hear(rig,end,report,Strength(weapon)*.36f,delay:.18f,distant:true);
 
             float near = Mathf.InverseLerp(heavy ? 28 : 14,2,Vector2.Distance(closest,rig.Focus))*
                          Mathf.InverseLerp(heavy ? 93 : 66,32,rig.Span);

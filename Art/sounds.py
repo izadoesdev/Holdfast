@@ -132,6 +132,31 @@ def gunshot(seed, far, body_tau, top, wash_tau, low, tail, tail_db, echo_db, dri
     return finish(filtered(mix, "highpass", 120 if far else 65))
 
 
+def sniper(seed, far):
+    """A brittle double edge, hollow punch and a dark, separated reply."""
+    rng = np.random.default_rng(seed)
+    n = int(.42*RATE)
+    t = times(n)
+    edge = band(rng, n, 1500, 10500)*fade(n, .0038)
+    gap = int(RATE*rng.uniform(.009, .017))
+    edge[gap:] -= .63*edge[:-gap].copy()
+    body = band(rng, n, 180, 1900)*fade(n, .036)
+    chest = pressure(n, rng.uniform(74, 94), .032)
+    dry = (edge + .68*body + 1.15*chest)*np.clip(t/.0001, 0, 1)
+    dry = np.tanh(dry*1.45)
+    if far:
+        dry = filtered(dry, "bandpass", (105, 2400))
+    dry, wet = place(rng, dry, 2.85, 3.1, 1.65, .63, -22 if far else -29,
+                     -13, .17, .68)
+    # Leave a pocket of silence before the valley answers.
+    wet *= np.clip((times(len(wet))-.105)/.085, 0, 1)
+    for delay, level, cutoff in ((.155, .42, 1800), (.39, .22, 900), (.73, .11, 580)):
+        at = int(RATE*delay*rng.uniform(.88, 1.12))
+        wet[at:] += level*filtered(dry[:-at], "lowpass", cutoff)
+    mix = dry + wet + (1.8 if far else 1.25)*rumble(rng, len(dry), .28, .52)
+    return finish(filtered(mix, "highpass", 48))
+
+
 def grenade(seed, far):
     rng = np.random.default_rng(seed)
     n = int(1.3*RATE)
@@ -687,6 +712,8 @@ def main():
             write(f"{name}{take}", gunshot(TAKES[name][take], False, **voice))
             write(f"{name}Far{take}", gunshot(TAKES[name+"Far"][take], True, **voice))
     for take in range(3):
+        write(f"Sniper{take}", sniper(11000+take, False))
+        write(f"SniperFar{take}", sniper(11500+take, True))
         for i, name in enumerate(("Cannon", "Autocannon", "Launcher", "Burst", "Crush")):
             seed = 3000+500*i+take
             write(f"{name}{take}", heavy(seed, False, name))

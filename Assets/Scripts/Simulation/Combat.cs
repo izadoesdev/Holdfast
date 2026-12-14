@@ -16,6 +16,7 @@ namespace Siltline
         public readonly Vector3 Muzzle, Impact;
         public readonly int Side, Tick;
         public readonly bool Hit;
+        internal readonly bool SniperReport;
         // Whether any of our people can see who fired. A round from out of
         // sight shows only where it lands and is heard only as it goes by.
         public readonly bool Seen;
@@ -24,10 +25,11 @@ namespace Siltline
         // Index in the friendly roster or visible contacts, never a target ID.
         internal readonly int Vehicle;
 
-        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int vehicle=-1)
+        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int vehicle=-1,bool sniperReport=false)
         {
             Muzzle=muzzle; Impact=impact; Side=side; Tick=tick; Hit=hit; Seen=seen; Weapon=weapon; Strike=strike;
             Vehicle=seen ? vehicle : -1;
+            SniperReport=sniperReport;
         }
     }
 
@@ -549,7 +551,8 @@ namespace Siltline
                 guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
             var strike=hit ? (Profile.Armored(enemy.Team.Role) ? Strike.Armor : Strike.Person) : enemy.Inside ? Strike.Wall : Strike.Ground;
             int vehicle=heavy ? (p.Team.Side>0 ? p.Team.Id : p.Key) : -1;
-            shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,vehicle));
+            shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,vehicle,
+                sniper && weapon==Weapon.Marksman));
             if (enemy.Inside) Damage(enemy.Building,tank ? .16f : heavy ? .049f : .0018f,impact.Ground());
             if (hit) enemy.ResolveInjury(Map,Roll()<(tank ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head);
             float pressure=tank ? .9f : heavy ? .47f : guard ? .21f : .116f;
