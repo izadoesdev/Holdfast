@@ -206,6 +206,8 @@ namespace Siltline.Editor
             Relief(replay);
             var challenge=LoneCarrier(vale);
             Require(challenge.StateHash()==LoneCarrier(vale).StateHash(),"lone IFV replay diverged");
+            summary+=$"; lone IFV arrived and reported, {challenge.Towns[4].Name} defended and scoring at "+
+                $"{challenge.Seconds:F1}s (company {challenge.CompanyScore}, rival {challenge.RivalScore}, replay {challenge.StateHash():X})";
             bool defended=false;
             var deployed=new HashSet<Role>();
             int peakLines=0;
@@ -256,7 +258,8 @@ namespace Siltline.Editor
             Require(first.Contested && player.CompanyScore==score,"income during contest");
             player.FinishTownCheck();
             Require(player.Result==Ending.TownsWon,$"company score {player.CompanyScore} vs {player.RivalScore}");
-            return summary+$"; resident held multiple towns and won at {game.Seconds:F0}s; company won at {player.Seconds:F0}s";
+            return summary+$"; deployed {string.Join(", ",deployed)}, peak rifles={peakLines}"+
+                $"; resident held multiple towns and won at {game.Seconds:F0}s; company won at {player.Seconds:F0}s";
         }
     }
 }
