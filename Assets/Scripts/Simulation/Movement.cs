@@ -1626,7 +1626,7 @@ namespace Siltline
                     Short = true;
                     return;
                 }
-                if (!(Duty==Duty.Moving && TrenchDuty) &&
+                if (!(Duty==Duty.Moving && TrenchDuty) && (Duty!=Duty.SeekingShelter || Sheltered) &&
                     (left < 1.6f || (cursor==steps.Count-1 && stall >= 100 && left < 4.5f)) &&
                     nav.OpenSegment(Position,steps[steps.Count-1],mode))
                 {
@@ -1666,7 +1666,7 @@ namespace Siltline
                 patient==null && Helper==null && Duty is Duty.Moving or Duty.SeekingShelter or Duty.Returning &&
                 (Stance!=Stance.Prone || Duty==Duty.SeekingShelter || Withdrawing(tick)))
             {
-                if (!Team.OrderedStance.HasValue) Stance=Stance.Stand;
+                if (!Team.OrderedStance.HasValue || !CanSetPosture) Stance=Stance.Stand;
                 rushing=left>2 && (tick<pressureUntil || Team.Overwatch && CanBound ||
                     Duty==Duty.SeekingShelter && tick<alarmUntil);
             }
@@ -1695,7 +1695,8 @@ namespace Siltline
             }
             // Let the feet catch up to a turn before opening the stride.
             // A rear glance or a contact behind can mean a few back steps.
-            if (Vector2.Dot(heading,Target!=null ? LookFacing : Facing)<0) speed=Mathf.Min(speed,2.35f);
+            var facing=Target!=null && Duty!=Duty.SeekingShelter ? LookFacing : Facing;
+            if (Vector2.Dot(heading,facing)<0) speed=Mathf.Min(speed,2.35f);
             float slope=Mathf.Abs(map.Elevation(Position+heading*.62f)-map.Elevation(Position));
             speed*=Mathf.Lerp(1,.46f,Mathf.InverseLerp(.12f,.82f,slope));
             Vector2 desired = heading*speed;

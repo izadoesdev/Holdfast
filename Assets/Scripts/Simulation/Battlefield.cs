@@ -678,16 +678,18 @@ namespace Siltline
             var result=at;
             var bend=at;
             float best=float.PositiveInfinity, indirect=float.PositiveInfinity;
-            // Prefer purpose-made shelter. Keep a directly accessible edge as
-            // fallback and try at most one local detour per decision.
-            for (int j=-12;j<=12;++j)
-            for (int i=-12;i<=12;++i)
+            // Search outwards, so a nearby open slot bounds the remaining work.
+            // A trench lip may soften a hit but is not a place to stop.
+            for (int r=0;r<=12 && (r-.5f)*(r-.5f)<best;r++)
+            for (int j=-r;j<=r;j++)
+            for (int i=-r;i<=r;i+=Mathf.Abs(j)==r ? 1 : 2*r)
             {
                 var p=new Vector2((int)at.x+i+.5f,(int)at.y+j+.5f);
                 float d=(p-at).sqrMagnitude;
                 if (d>144 || d<.25f || d>=best || !Routes.Free(p,Travel.Foot) || Rail(p)) continue;
-                bool shelter=Sheltered(p);
-                float cost=d+(shelter ? 0 : 100);
+                bool shelter=Sheltered(p,out bool floor);
+                if (shelter && !floor && CutWeight(p)>1.09f) continue;
+                float cost=d+(shelter ? 0 : 4);
                 if (cost>=best || (!shelter && (!NearBarrier(p) || Shore(p)<=1.8f)) ||
                     !walker.CoveredHere(this,p,tick)) continue;
                 if (!Routes.OpenSegment(at,p,Travel.Foot))

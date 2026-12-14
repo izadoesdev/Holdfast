@@ -196,6 +196,7 @@ namespace Siltline
                 if (!Team.Stats.Human) face=Vector2.zero;
                 retries = nextRegroup = catchUpUntil = 0;
                 exposedSince=-1;
+                committedUntil=nextCover=0;
                 regrouped = false;
                 // A fresh instruction cancels an approach. Finish a carry
                 // before marching on, but put the patient down for a halt.
@@ -698,16 +699,22 @@ namespace Siltline
             Bleeding = 0;
             Aid = Strain = 0;
             Fatigue = .2f;
-            Duty = Duty.Resting;
+            Duty = AtPost ? Duty.Holding : Duty.Resting;
             RestUntil = 0;
+            NextCheck=0;
             steps.Clear();
         }
 
         bool SeekRefuge(Battlefield map,int tick)
         {
-            nextCover=tick+50+Key%17;
             var refuge=map.Refuge(this,tick,out var detour);
-            if (refuge==Position || !Route(map,refuge,Duty.SeekingShelter,refugePath:detour)) return false;
+            // Throttle failed searches, not a response to losing good cover.
+            if (refuge==Position || !Route(map,refuge,Duty.SeekingShelter,refugePath:detour))
+            {
+                nextCover=tick+(tick<pressureUntil ? 20+Key%9 : 50+Key%17);
+                return false;
+            }
+            nextCover=tick+6;
             exposedSince=-1;
             if (!Pinned && tick>=lowUntil) Stance=Stance.Crouch;
             return true;
@@ -768,7 +775,7 @@ namespace Siltline
             if (Duty==Duty.SeekingShelter)
             {
                 if (!map.Routes.Free(destination,Travel.Foot) ||
-                    ((tick+Key)%12==0 && (!map.RoomFor(this,destination) ||
+                    ((tick+Key)%6==0 && (!map.RoomFor(this,destination) ||
                         ready && !CoveredHere(map,destination,tick))))
                 {
                     if (SeekRefuge(map,tick)) return;
@@ -835,8 +842,10 @@ namespace Siltline
                     if (ready && exposedSince>=0 && Team.Work==null)
                     {
                         if (!Walking) SeekRefuge(map,tick);
-                        else if (tick>=committedUntil && interruptedOrder!=LastOrder &&
-                            tick-exposedSince>=12+Key%9 && (Goal-Position).sqrMagnitude>25 &&
+                        else if ((!Covering || tick<pressureUntil) && tick>=committedUntil &&
+                            interruptedOrder!=LastOrder &&
+                            tick-exposedSince>=(tick<pressureUntil ? 3+Key%4 : 12+Key%9) &&
+                            (Goal-Position).sqrMagnitude>25 &&
                             SeekRefuge(map,tick)) interruptedOrder=LastOrder;
                     }
                     return;

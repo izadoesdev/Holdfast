@@ -32,6 +32,113 @@ namespace Siltline.Editor
             Recovery(flat,start);
         }
 
+        internal static string Encounters()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var at=new Vector2(25.5f,213.5f);
+            return PoseDraws(flat,at)+"; "+CloseResponses(flat,at)+"; "+CoverArrivals(flat,at);
+        }
+
+        static string PoseDraws(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var line=new Section(0,1,Role.Line,"Blue",at,-1,game.Map,20);
+            var other=new Section(0,-1,Role.Line,"Red",at+Vector2.right*5,-1,game.Map,50);
+            const int trials=1024;
+            int reversed=0;
+            int Hits(float gap,bool moving=false)
+            {
+                int hits=0;
+                for (int i=0;i<trials;i++)
+                {
+                    var actor=new Person("Blue",line,at,21,1) { Experience=0 };
+                    var subject=new Person("Red",other,at+Vector2.right*gap,51,1);
+                    if (moving)
+                    {
+                        actor.Velocity=Vector2.up*line.Stats.Speed;
+                        subject.Accept(game.Map,subject.Position+Vector2.up*8,1);
+                        subject.Velocity=Vector2.up*other.Stats.Speed;
+                    }
+                    var shot=game.StageShot(actor,subject);
+                    if (shot.Hit) hits++;
+                    if (shot.Impact.x<=shot.Muzzle.x) reversed++;
+                }
+                return hits;
+            }
+            int adjacent=Hits(.5f), near=Hits(5), moving=Hits(5,true), medium=Hits(30), distant=Hits(65);
+            Check(adjacent>near && near>trials/2 && near<trials*9/10 && near>moving && moving>trials/3 &&
+                moving>medium && medium>distant && distant>0 && reversed==0,$"pose draws {adjacent}, {near}, {moving}, {medium}, {distant}, reversed {reversed}");
+            return $"line hits of {trials} adjacent {adjacent}, near {near}, moving {moving}, 30 {medium}, 65 {distant}, reversed {reversed}";
+        }
+
+        static string CloseResponses(Vale flat,Vector2 at)
+        {
+            // Vary the arrival phase relative to the ordinary per-person scan.
+            // First response is the first event from each member of the group.
+            int first=0, latest=0, returned=0, expected=0;
+            for (int delay=0;delay<6;delay++)
+            {
+                var match=new Skirmish(flat);
+                var squad=match.StageCheck(1,Role.Line,at);
+                for (int t=0;t<12+delay;t++) match.Tick();
+                var guests=match.StageCheck(-1,Role.Line,at+Vector2.right*5);
+                for (int i=0;i<squad.People.Length;i++)
+                {
+                    var a=squad.People[i];
+                    var b=guests.People[i];
+                    a.Position=a.Previous=a.Goal=at+Vector2.up*i*2;
+                    b.Position=b.Previous=b.Goal=a.Position+Vector2.right*5;
+                    b.NextRound=int.MaxValue;
+                    b.Grenades=0;
+                }
+                int start=match.Ticks;
+                expected+=squad.People.Length;
+                var seen=new bool[squad.People.Length];
+                for (int t=1;t<=16;t++)
+                {
+                    match.Tick();
+                    for (int i=0;i<squad.People.Length;i++)
+                    {
+                        if (seen[i] || squad.People[i].FireUntil<=start) continue;
+                        if (i==0) first+=t;
+                        seen[i]=true;
+                        latest=Math.Max(latest,t);
+                        returned++;
+                    }
+                }
+            }
+            Check(returned==expected && latest<=5,$"close responses {returned}/{expected}, latest {latest} ticks");
+            return $"first leader mean {first/6f:F2} ticks, last response {latest}, returned {returned}";
+        }
+
+        static string CoverArrivals(Vale flat,Vector2 at)
+        {
+            int departures=0, arrived=0, floor=0;
+            for (int i=0;i<12;i++)
+            {
+                var map=new Battlefield(flat);
+                var a=new Section(0,1,Role.Line,"Blue",at,-1,map,20+i*7).Leader;
+                a.Previous=a.Position=a.Goal=at;
+                var trench=at+Vector2.right*6;
+                map.Excavate(trench-Vector2.up*7,trench+Vector2.up*7);
+                Check(a.Accept(map,at+Vector2.right*21,1),"fixture move rejected");
+                a.Suppress(at+Vector2.right*26,.15f,1);
+                bool left=false;
+                for (int t=1;t<=80;t++)
+                {
+                    a.Step(map,t);
+                    left|=a.Duty==Duty.SeekingShelter && t<=10;
+                }
+                if (left) departures++;
+                if (a.Sheltered) arrived++;
+                if (map.Sheltered(a.Position,out bool onFloor) && onFloor) floor++;
+            }
+            Check(departures==12 && arrived==12 && floor==12,$"cover response {departures}, arrived {arrived}, floor {floor}");
+            return $"early cover {departures}/12, sheltered {arrived}, floor {floor}";
+        }
+
         static void Gestures(Vale flat,Vector2 at)
         {
             var map=new Battlefield(flat);
@@ -93,6 +200,16 @@ namespace Siltline.Editor
             game.Map.BlockSite((actor.Position+contact.Position)*.5f,4,8);
             actor.Track(game.Map,24);
             Check(actor.Target==null && actor.NextCheck==25,"kept tracking through cover");
+
+            var close=new Skirmish(flat);
+            var friends=close.StageCheck(1,Role.Line,at);
+            var guests=close.StageCheck(-1,Role.Line,at+Vector2.right);
+            friends.Leader.Position=at;
+            guests.Leader.Position=at+Vector2.right;
+            guests.People[1].Position=friends.People[1].Position=at+Vector2.up;
+            close.StageShot(friends.Leader,guests.Leader);
+            Check(guests.People[1].Strain>0 && friends.People[1].Strain==0,
+                "a nearby teammate reacted to friendly fire as a hostile contact");
         }
 
         static void SightBoundary(Vale flat,Vector2 at)
@@ -153,6 +270,9 @@ namespace Siltline.Editor
             actor.NextCheck=0;
             game.Tick();
             Check(actor.Target==contact,"failed to establish contact before moving");
+            // Start on cooldown so the first event must occur after the turn.
+            // Otherwise the new initial response can finish this encounter first.
+            actor.NextRound=game.Ticks+12;
             Check(actor.Accept(game.Map,at+new Vector2(-15,26),1),"failed to start movement");
             for (int i=0;i<65;i++)
             {
@@ -315,9 +435,16 @@ namespace Siltline.Editor
             var game=new Skirmish(flat);
             var squad=game.StageCheck(1,Role.Line,at);
             foreach (var p in squad.People) StartLeg(game.Map,p,p.Position);
-            squad.Leader.See(new Sighting(66,0,"Scout",at+Vector2.up*30,Vector2.down,Role.Line));
+            var watcher=squad.People[1];
+            var contact=game.StageCheck(-1,Role.Scout,at+Vector2.up*30).Leader;
+            watcher.See(new Sighting(contact.Key,0,"Scout",contact.Position,Vector2.down,Role.Scout));
+            watcher.Acquire(contact,0);
             game.Tick();
-            Check(squad.Overwatch,"no handover on contact");
+            Check(squad.Overwatch && squad.Bound==watcher.Slot%2,"lost the only observer on handover");
+            squad.Leader.Accept(game.Map,squad.Leader.Position,1);
+            game.Tick();
+            Check(squad.Overwatch,"a resting leader halted both mobile groups");
+            StartLeg(game.Map,squad.Leader,squad.Leader.Position);
             foreach (var p in squad.People)
                 if (p.Slot%2!=squad.Leader.Slot%2) p.Accept(game.Map,p.Position,1);
             game.Tick();

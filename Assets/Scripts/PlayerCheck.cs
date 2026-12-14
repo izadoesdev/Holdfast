@@ -4627,6 +4627,16 @@ namespace Siltline
             foreach (var f in sides) StageDigger(f);
         }
 
+#if UNITY_EDITOR
+        // Draw from the real, advancing game stream without replaying the same
+        // opening roll each time a test resets the two actors' poses.
+        internal Shot StageShot(Person actor,Person subject)
+        {
+            Shoot(actor,subject,Vector2.Distance(actor.Aperture,subject.Aperture));
+            return shots[shots.Count-1];
+        }
+#endif
+
         // Place the two sides of a controlled encounter without a cross-map
         // approach. Keep this opposing section out of the resident's orders.
         internal Section StageCheck(int side,Role role,Vector2 center,string call=null)

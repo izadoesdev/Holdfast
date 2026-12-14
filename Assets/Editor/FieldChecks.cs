@@ -204,6 +204,7 @@ namespace Siltline.Editor
         static string Seed911(Vale vale) => StressRun(vale,10,911);
         static void Vehicles() => VehicleChecks.Run();
         static void Behavior() => BehaviorChecks.Run();
+        static string Encounters() => BehaviorChecks.Encounters();
         static void StepContact() => StepContactChecks.Run();
         static void MoteContact() => MoteContactChecks.Run();
         static void Smoke() => SmokeChecks.Run();
@@ -232,6 +233,7 @@ namespace Siltline.Editor
             Supply();
             Crewing();
             Behavior();
+            Encounters();
             Infantry();
             StepContact();
             MoteContact();
@@ -1395,6 +1397,18 @@ namespace Siltline.Editor
             guest.Facing=normal;
             Require(new Look(guard,game.Ticks).Sees(game.Map,guest) &&
                 new Look(guest,game.Ticks).Sees(game.Map,guard),"blind strip at wall");
+            // Recovery must return a defender to the window. An on-site
+            // assignment may still observe the visitor before work pauses.
+            guard.Wound(false,game.Ticks);
+            guard.ReceiveAid(1);
+            Require(guard.Duty==Duty.Holding && guard.CanSetPosture==false,"recovered defender lost the post");
+            guard.Duty=Duty.Working;
+            Require(new Look(guard,game.Ticks).Sees(game.Map,guest) && !guard.CanShoot,
+                "work blocked observation or allowed firing during work");
+            guard.Duty=Duty.Holding;
+            guard.Acquire(guest,game.Ticks);
+            Require(Vector2.Dot(guard.LookFacing,normal)>.95f,"close contact turned the defender into the room");
+            guard.Acquire(null,game.Ticks);
             bool inside=false,outside=false;
             for (int i=0;i<80 && !(inside && outside);++i)
             {
