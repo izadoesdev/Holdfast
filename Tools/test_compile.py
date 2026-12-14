@@ -116,6 +116,50 @@ if not Path("no-output").exists():
         for _ in range(2):
             self.compile("player", "editor", "tools")
 
+    def test_digest_reuse_recovery_and_replacement(self):
+        self.compile("player", "editor", "tools")
+        cache = cli.LOGS/"compile/digests.json"
+        self.assertFalse((cli.STAGE/"release-digests.json").exists())
+        with patch.object(cli, "digest", side_effect=AssertionError("rehash on hit")):
+            self.compile()
+        cache.write_bytes(b"truncated")
+        with patch.object(cli, "digest", wraps=cli.digest) as digest:
+            self.compile()
+            digest.assert_any_call(self.ref)
+        before = self.ref.stat()
+        replacement = self.ref.with_suffix(".tmp")
+        replacement.write_bytes(b"other")
+        os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+        replacement.replace(self.ref)
+        self.compile("player", "editor", "tools")
+
+    def test_race_while_hashing(self):
+        original = cli.digest
+
+        def edit(path):
+            result = original(path)
+            if path == self.ref:
+                path.write_bytes(b"edited")
+            return result
+
+        with patch.object(cli, "digest", edit), self.assertRaisesRegex(cli.Failure, "changed while hashing"):
+            cli.cmd_compile(None)
+        self.assertFalse((cli.LOGS/"compile/digests.json").exists())
+        self.compile("player", "editor", "tools")
+
+    def test_shared_input_change_between_targets(self):
+        self.compile("player", "editor", "tools")
+        original = cli.dependencies
+
+        def edit(settings):
+            if settings.count("-define:UNITY_EDITOR") == 1 and "-define:AGE_1" in settings:
+                self.ref.write_bytes(b"edited")
+            yield from original(settings)
+
+        with patch.object(cli, "dependencies", edit), self.assertRaisesRegex(cli.Failure, "changed during compile"):
+            cli.cmd_compile(None)
+        self.compile("player", "editor", "tools")
+
     def test_changed_inputs_never_cached(self):
         self.csc.write_text(self.csc.read_text()+'''
 if name == "tools":

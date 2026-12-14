@@ -600,8 +600,9 @@ def fingerprint(entries):
 class ReleaseDigests:
     """Local to one locked command. File identity survives moving a player directory."""
 
-    def __init__(self):
-        self.path = STAGE/"release-digests.json"
+    def __init__(self, path=None):
+        self.path = path or STAGE/"release-digests.json"
+        self.operation = "compile" if path else "release verification"
         self.seen = {}
         self.current = {}
         self.saved = {}
@@ -614,12 +615,11 @@ class ReleaseDigests:
         except (FileNotFoundError, ValueError):
             pass
 
-    @staticmethod
-    def identity(path):
+    def identity(self, path):
         try:
             s = path.stat()
         except FileNotFoundError:
-            raise Failure(f"{path} disappeared during release verification") from None
+            raise Failure(f"{path} disappeared during {self.operation}") from None
         return f"{s.st_dev}:{s.st_ino}:{s.st_ctime_ns}:{s.st_mtime_ns}:{s.st_size}:{s.st_mode}"
 
     def watch(self, path):
@@ -639,7 +639,7 @@ class ReleaseDigests:
     def verify(self):
         for path, key in self.seen.items():
             if key != self.identity(path):
-                raise Failure(f"{path} changed during release verification")
+                raise Failure(f"{path} changed during {self.operation}")
 
     def save(self):
         if not self.current.keys() <= self.saved.keys():
@@ -1056,14 +1056,15 @@ def compile_scripts(folder):
     sources, tool_sources = assembly_sources()
     editor_only = re.compile(r'^-define:UNITY_EDITOR|^[-/](?:r|reference):.*(UnityEditor|\.Editor)[^/]*\.dll"?$', re.I)
     clock, failed, csc = time.monotonic(), [], compiler()
-    digests, snapshots, pending, reused = {}, {}, [], []
+    pending, reused = [], []
     cacheable = all(FILE_OPTION.match(s) or VALUE_OPTION.match(s) for s in settings+tools)
+    hashes = ReleaseDigests(folder/"digests.json") if cacheable else None
 
     def fingerprint(path):
-        if path not in digests:
-            snapshots[path] = path.stat().st_ctime_ns
-            digests[path] = hashlib.sha256(path.read_bytes()).digest()
-        return digests[path]
+        # Pin the first observation across targets so verify catches mid-run edits.
+        if path not in hashes.seen:
+            hashes(path)
+        return bytes.fromhex(hashes.current[hashes.seen[path]])
 
     compiler_key = hashlib.sha256(repr(csc).encode())
     if cacheable:
@@ -1086,7 +1087,7 @@ def compile_scripts(folder):
                     if saved == key.digest()+fingerprint(output):
                         reused.append(name)
                         return name, output, key.digest(), None
-                    del digests[output], snapshots[output]  # corrupt; hash the replacement below
+                    del hashes.seen[output]  # corrupt; hash the replacement below
         stamp.unlink(missing_ok=True)
         output.unlink(missing_ok=True)
         rsp.write_text(content)
@@ -1117,8 +1118,9 @@ def compile_scripts(folder):
                           tools+[f'-r:"{game}"'], tool_sources, editor_key))
     finally:
         finish(*player_run)
-    if any(p.stat().st_ctime_ns != before for p, before in snapshots.items()):
-        raise Failure("compile inputs changed; retry")
+    if cacheable:
+        hashes.verify()
+        hashes.save()
     for stamp, record in pending:
         stamp.write_bytes(record)
     if failed:
