@@ -42,6 +42,17 @@ namespace Siltline
             return true;
         }
 
+        internal Stance? Posture(Group g) => blue[g.Id].OrderedStance;
+
+        internal bool SetPosture(Group g,Stance? posture)
+        {
+            if (!CanOrder(g) || !g.Stats.Human) return false;
+            blue[g.Id].OrderedStance=posture;
+            return true;
+        }
+
+        internal Assignment CurrentWork(Group g) => g.Pending ? null : blue[g.Id].Work;
+
         public void Stop(Group g)
         {
             if (!CanOrder(g)) return;
@@ -601,8 +612,7 @@ namespace Siltline
 
         internal string PathError(Force f, Works type, List<Vector2> path)
         {
-            float length = 0;
-            for (int i = 1; i < path.Count; ++i) length += (path[i]-path[i-1]).magnitude;
+            float length=Assignment.PathLength(path);
             if (length < 3) return "Drag a longer line";
             if (length > 90) return "Keep it under 90 m";
             if (f.Supplies < Price(type,length)) return $"Need {Price(type,length)-(int)f.Supplies} more supplies";
@@ -753,8 +763,7 @@ namespace Siltline
         // same trench.
         static List<Vector2> Zigzag(List<Vector2> path)
         {
-            float length = 0;
-            for (int i = 1; i < path.Count; ++i) length += (path[i]-path[i-1]).magnitude;
+            float length=Assignment.PathLength(path);
             var result = new List<Vector2> { path[0] };
             Vector2 Along(float metres, out Vector2 tangent)
             {

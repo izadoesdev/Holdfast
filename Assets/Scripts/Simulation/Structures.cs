@@ -431,17 +431,17 @@ namespace Siltline
         {
             if (Winner!=0) return "Battle over";
             if (b == null || b.Collapsed) return "Nothing left to fortify";
-            if (selected!=null && (selected.Role!=Role.Engineer || !CanOrder(selected))) return "Select an available engineer crew";
+            if (selected!=null && (!Blueprint.Of(Works.Fortify).CanBuild(selected.Role) || !CanOrder(selected))) return "Select available infantry";
             if (b.Fortification >= Structure.Fortified && b.Integrity>=1) return b.Name+" is fully fortified";
             foreach (var w in WorksInProgress) if (w.Building == b) return "Work already in progress";
-            if (Worker(Works.Fortify,b.Door,selected) == null) return "Need available engineers";
+            if (Worker(Works.Fortify,b.Door,selected) == null) return "Need available infantry";
             if (Supplies < Structure.Price) return $"Need {Structure.Price} supplies";
             return null;
         }
 
-        // Engineers sandbag the windows, then shore and board them. Each visit
+        // Infantry sandbag the windows, then shore and board them. Each visit
         // also patches the walls back to full strength.
-        public string Fortify(Structure b, Group selected = null)
+        public string Fortify(Structure b, Group selected = null, IList<Group> helpers = null)
         {
             string error = FortifyError(b,selected);
             if (error != null) return error;
@@ -450,8 +450,11 @@ namespace Siltline
             Company.Supplies -= job.Paid;
             Company.Works.Add(job);
             var crew=blue[Worker(Works.Fortify,b.Door,selected).Id];
-            crew.Queue.Clear();
-            Send(crew,job);
+            Assign(crew,job,false);
+            if (helpers!=null)
+                foreach (var g in helpers)
+                    if (CanOrder(g) && g.Id!=crew.Id && job.Plan.CanBuild(g.Role))
+                        Assign(blue[g.Id],job,false);
             return null;
         }
 

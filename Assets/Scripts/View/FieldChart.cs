@@ -274,7 +274,8 @@ namespace Siltline
             string progress=Percent(Mathf.Min(.99f,job.Progress));
             if (job.ResumeAt>Game.Ticks) return Join("Sheltering / ",progress);
             if (workers>0) return Join(progress,Phrase(" / {0} working",workers));
-            return job.Progress>0 ? Join("Waiting / ",progress) : "Waiting for builders";
+            return job.Progress>0 ? Join("Waiting / ",progress) :
+                job.ClaimedBy!=null ? "Crew on the way" : "Waiting for builders";
         }
 
         // A bright cab gives the heading; a hollow bed marks an empty return.
@@ -949,13 +950,47 @@ namespace Siltline
 
         string StructureHint(Structure b)
         {
-            string act=play.First==null ? "Select infantry, then right-click to hold" :
-                play.Selection.Exists(g=>g.Stats.Human) ? "Right-click to hold" : "Right-click to move to door";
+            string act=play.First==null ? "Select infantry for orders" :
+                play.SelectedBuilder!=null ? "Click or right-click for house orders" : "Right-click to move to door";
             if (play.HoveredWork?.Building==b)
-                act=Join(WorkLabel(play.HoveredWork)," / Shift-right-click to queue help");
-            else if (play.SelectedEngineer!=null && (b.Fortification<Structure.Fortified || b.Damaged))
+                act=Join(WorkLabel(play.HoveredWork)," / Shift-right-click to queue help / Delete cancels");
+            else if (play.SelectedBuilder!=null && (b.Fortification<Structure.Fortified || b.Damaged))
                 act=Join(act," / Alt/Option + right-click to ",b.Damaged?"repair":"fortify",Phrase(" ({0} supplies)",Structure.Price));
             return Join(b.Name," / ",StructureStatus(b,Known(b)),Join(" / ",act));
+        }
+
+        Rect houseBox;
+        internal bool OnHouse(Vector2 screen) => houseBox.Contains(ToHud(screen));
+
+        void HouseOrders(Structure b)
+        {
+            var cursor=ToHud(play.HousePointer);
+            var box=new Rect(Mathf.Clamp(cursor.x+10,8,w-Side-298),Mathf.Clamp(cursor.y-30,8,h-176),290,168);
+            houseBox=box;
+            PanelPlate(box,ink);
+            float x=box.x+12,y=box.y;
+            Text(b.Name,x,y+19,18,white,Type.Heavy,max:226);
+            ToolIcon(new Rect(box.xMax-36,y+5,28,26),15,Action.DismissHouse,"Close   Esc");
+            Text(StructureStatus(b,Known(b)),x,y+41,14,quiet,max:266);
+            var job=play.HouseWork(b);
+            var crew=play.SelectedBuilder;
+            string error=crew==null ? "Select available infantry" : job==null ? Game.FortifyError(b,crew) : null;
+            void Row(float top,string title,string note,Action action,bool enabled)
+            {
+                var rect=new Rect(x,top,266,47);
+                bool hot=Hitbox(rect,enabled?action:Action.Block);
+                Paint(rect,hot && enabled?raised:slate);
+                Text(title,x+10,top+14,16,enabled?paper:quiet,Type.Heavy,max:246);
+                Text(note,x+10,top+33,13,enabled?ice:quiet,max:246);
+            }
+            Row(y+54,"Reinforce","Send selected infantry inside",Action.Reinforce,crew!=null);
+            if (job!=null)
+            {
+                Row(y+107,"Join work",Join(job.Label,"  /  ",WorkLabel(job)),Action.HelpWork,crew!=null);
+                Block(x,y+152,266*job.Progress,2,calm);
+            }
+            else Row(y+107,b.Damaged?"Repair and fortify":"Fortify",
+                error ?? Phrase("{0} supplies",Structure.Price),Action.Fortify,error==null);
         }
 
         void Tag(string text,Vector2 position,Color32 color,int size,bool hover=false)
@@ -993,19 +1028,19 @@ namespace Siltline
         {
             var plan=play.Plan;
             var crew=play.Conversion==null ? play.Builder : null;
-            int eta=crew!=null ? Skirmish.BuildSeconds(play.Construction,length,crew,plan.Line && play.Path.Count>0 ? play.Path[0] : play.BuildPoint) : -1;
+            int eta=crew!=null ? Skirmish.BuildSeconds(play.Construction,length,crew,play.PreviewRoute?[0] ?? play.BuildPoint) : -1;
             // Coarse steps, so the label doesn't flicker as the crew walks.
             eta=eta<0 ? -1 : eta<60 ? (eta+4)/5*5 : (eta+29)/30*30;
-            var key=(play.Mode,play.Construction,play.OverHud,play.Dragging,length,play.Invalid,play.Conversion?.Name,crew?.Id ?? -1,eta);
+            var key=(play.Mode,play.Construction,play.OverHud,play.Dragging || play.DiggingIn,length,play.Invalid,play.Conversion?.Name,crew?.Id ?? -1,eta);
             if (placementText!=null && placementKey==key) return placementText;
             placementKey=key;
             string text=play.Mode==Tool.Rally?"Place rally marker":
-                plan.Line?"Drag to lay "+plan.Name.ToLowerInvariant():"Place "+plan.Name.ToLowerInvariant();
-            if (!play.OverHud && (play.Mode!=Tool.Build || !plan.Line || play.Dragging))
+                play.DiggingIn?"Click to dig in or drag a trench":plan.Line?"Drag to lay "+plan.Name.ToLowerInvariant():"Place "+plan.Name.ToLowerInvariant();
+            if (!play.OverHud && (play.Mode!=Tool.Build || !plan.Line || play.Dragging || play.DiggingIn))
             {
                 if (play.Invalid!=null) text=play.Invalid;
                 else if(play.Mode==Tool.Build && plan.Line)
-                    text=$"{length} m   /   {Skirmish.Price(play.Construction,length)} supplies";
+                    text=(play.DiggingIn?"Click or drag   /   ":"")+$"{length} m   /   {Skirmish.Price(play.Construction,length)} supplies";
                 else if (play.Mode==Tool.Build)
                     text+=$"   /   {plan.Cost} supplies"+(plan.Staff>0?$"   {plan.Staff} people":"");
             }
@@ -1024,15 +1059,8 @@ namespace Siltline
         void Placement()
         {
             var plan=play.Plan;
-            // The length along the drawn path, as it will be priced.
-            float drawn=0;
-            if (play.Mode==Tool.Build && plan.Line && play.Dragging && play.Path.Count>0)
-            {
-                for (int i=1;i<play.Path.Count;i++) drawn+=(play.Path[i]-play.Path[i-1]).magnitude;
-                drawn+=(play.WorldMouse-play.Path[play.Path.Count-1]).magnitude;
-            }
-            int length=Mathf.CeilToInt(drawn);
-            bool invalid=!play.OverHud && play.Invalid!=null && (play.Mode!=Tool.Build || !plan.Line || play.Dragging);
+            int length=play.PreviewLength;
+            bool invalid=!play.OverHud && play.Invalid!=null && (play.Mode!=Tool.Build || !plan.Line || play.Dragging || play.DiggingIn);
             if (play.Mode==Tool.Build && !plan.Line && !play.OverHud && play.Conversion==null)
             {
                 var center=play.BuildPoint;

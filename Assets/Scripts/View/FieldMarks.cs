@@ -279,7 +279,7 @@ namespace Siltline
                 else if (play.Mode == Tool.Build && play.Plan.Line)
                 {
                     // The path as it will be dug or laid: trenches already zigzag and join.
-                    if (play.Dragging) Path(play.Game.Route(play.Construction,play.Drawn()), play.Plan.Width, c, true);
+                    if (play.PreviewRoute!=null) Path(play.PreviewRoute, play.Plan.Width, c, true);
                     Ring(p, .56f, stroke, play.Dragging ? c : yellow);
                 }
                 else if (play.Mode == Tool.Rally) Ring(p, 1.8f, stroke, yellow);

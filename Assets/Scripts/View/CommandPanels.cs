@@ -443,7 +443,7 @@ namespace Siltline
 
         // Where the panels will be this frame, before anything is drawn.
         readonly List<Group> rosterUnits=new();
-        bool squadControls;
+        bool squadControls, digControls;
         // Keep the follow caption below the town progress bars and above incoming messages.
         float FollowSpace => Game.Rules.Towns && play.Following ? 30 : 0;
         void Measure()
@@ -461,10 +461,14 @@ namespace Siltline
             }
             else
             {
-                squadControls=false;
+                squadControls=digControls=false;
                 foreach (var g in play.Selection)
-                    if (g.Stats.Human && Game.CanOrder(g)) { squadControls=true; break; }
-                float ph = (play.Selection.Count>6 ? 166 : 138) + (squadControls ? 34 : 0);
+                {
+                    if (!Game.CanOrder(g)) continue;
+                    squadControls |= g.Stats.Human;
+                    digControls |= Blueprint.Of(Works.Trench).CanBuild(g.Role);
+                }
+                float ph = (play.Selection.Count>6 ? 166 : 138) + (digControls ? 34 : 0);
                 card = new Rect(0,h-ph-18,Mathf.Min(610,w-Side-36)+20,ph+18);
             }
             float cx = Mathf.Max(472,(w-Side)*.5f);
@@ -584,12 +588,36 @@ namespace Siltline
             var r = new Rect(12,card.y+6,card.width-20,card.height-18);
             if (g==null) { Opening(r); return; }
             PanelPlate(r,ink);
-            if (squadControls)
+            if (digControls)
             {
-                float half=(r.width-210)*.5f;
-                Button(new Rect(r.x+8,r.yMax-34,half,27),"Regroup   C",Action.Regroup);
-                Button(new Rect(r.x+14+half,r.yMax-34,half,27),"Find farthest   J",Action.LocateStray);
-                Text("Shift-right-click ground to run",r.xMax-12,r.yMax-21,14,ice,align:Align.Right,max:178);
+                var key=new Rect(r.x+8,r.yMax-34,(r.width-46)/7,27);
+                void Order(string label,Action action,string tip,bool selected=false,int id=0)
+                {
+                    bool hot=Hitbox(key,action,tip,id);
+                    Paint(key,selected?amber:hot?raised:slate);
+                    Text(label,key.center.x,key.center.y,15,selected?ink:white,Type.Heavy,Align.Center,max:key.width-6);
+                    key.x+=key.width+5;
+                }
+                Order("Dig in",Action.DigIn,"Click a spot or drag a trench. Shift queues the work.",play.DiggingIn);
+                if (squadControls)
+                {
+                    Stance? stance=null;
+                    bool first=true,mixed=false;
+                    foreach (var unit in play.Selection)
+                    {
+                        if (!unit.Stats.Human || !Game.CanOrder(unit)) continue;
+                        var current=Game.Posture(unit);
+                        mixed |= !first && current!=stance;
+                        first=false;
+                        stance=current;
+                    }
+                    Order("Auto",Action.Posture,"Let each person choose their stance",!mixed && stance==null,-1);
+                    Order("Stand",Action.Posture,"Stay upright when free to move",!mixed && stance==Stance.Stand,(int)Stance.Stand);
+                    Order("Crouch",Action.Posture,"Stay crouched and move slowly",!mixed && stance==Stance.Crouch,(int)Stance.Crouch);
+                    Order("Prone",Action.Posture,"Lie down and crawl where space allows",!mixed && stance==Stance.Prone,(int)Stance.Prone);
+                    Order("Regroup",Action.Regroup,"Regroup selected squads   C");
+                    Order("Locate",Action.LocateStray,"Find the farthest member   J");
+                }
                 r.height-=34;
             }
             if (play.Selection.Count>1) { Several(r); return; }
@@ -649,7 +677,8 @@ namespace Siltline
                 Code(Phrase("+{0} QUEUED",queued),end,r.y+45,amber,10,Align.Right);
                 end-=78;
             }
-            string activity=g.Activity;
+            var job=Game.CurrentWork(g);
+            string activity=job==null ? g.Activity : Join(job.Label,"  /  ",WorkLabel(job));
             if (Hitbox(new Rect(left,r.y+34,cx-left-8,22),Action.Block,null)) hint=OrderInfo(g);
             string stamp=!g.Pending ? ReportLabel(g.ReportedAt) :
                 ReportAge(g.OrderedAt)==0 ? "AWAITING REPLY" : Phrase("WAITING {0}s",ReportAge(g.OrderedAt));
@@ -658,6 +687,11 @@ namespace Siltline
             {
                 Code(stamp,end,r.y+45,g.Pending?amber:quiet,10,Align.Right);
                 end-=stampWidth;
+            }
+            if (job!=null)
+            {
+                Block(left,r.y+55,cx-left-10,2,steel);
+                Block(left,r.y+55,(cx-left-10)*job.Progress,2,job.ResumeAt>Game.Ticks?amber:calm);
             }
             float span=end-left;
             bool place=g.ActiveOrder && g.Party<0 && !g.EnRoute && g.Place!=null && !(g.Pending && g.Task=="Move");
