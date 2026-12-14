@@ -203,7 +203,8 @@ The seat strip counts people inside separately from reserved places. Use
 **Supply runners** **+** and **−** to assign people already posted here.
 They walk to a stocked base or depot within 260 m and bring back up to 12
 stores each. A runner finishes the current trip when you reduce the count.
-Road priority affects trucks. Runners can still walk a paused route.
+Changing road priority updates automatic trucks still loading at their pickup.
+Trucks already on the road finish their trip. Runners can walk a paused route.
 
 A **medbay** treats wounded people inside its ring once they are out of fire.
 Treatment pauses during a takeover. Open the medbay to see patient progress

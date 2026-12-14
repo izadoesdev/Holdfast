@@ -3943,6 +3943,7 @@ namespace Siltline
             field.Act(Action.Speed,2);
             field.Act(Action.Pause);
             int finish=1200,frame=0;
+            bool arrived=false;
             Vector2? preferredBase=null;
             for (;frame<=finish;frame++)
             {
@@ -3967,15 +3968,17 @@ namespace Siltline
                 field.Rig.Frame(Vector2.MoveTowards(at,goal,Mathf.Min(6,Vector2.Distance(at,goal)*.5f)),14);
                 film?.Write();
                 if (frame%100==0) log.Flush();
-                if (finish==1200)
+                if (!arrived)
                 {
-                    bool arrived=drive ? (at-goal).magnitude<1 :
+                    arrived=drive ? (at-goal).magnitude<1 :
                         ordered ? truck.Supply.Delivered>0 && (other==null || other.Supply.Delivered>0) :
-                        site.Ammo>0 && run.State==Freight.Loading;
+                        site.Ammo>0 && run.AtHome;
                     if (arrived) finish=Mathf.Min(finish,frame+(ordered ? 60 : 20));
                 }
                 yield return null;
             }
+            Require(arrived ? null : $"Dock {name} did not complete at {Position()}, stock {site?.Ammo}, state {run?.State}, {truck?.Supply?.Status}");
+            Require(name!="Relay" || changed && run.Deliveries==2 ? null : "Priority post missed the next pickup");
             Debug.Log($"DOCK {name} frames={frame} ticks={game.Ticks} stock={site?.Ammo} state={run?.State} changed={changed}");
         }
 

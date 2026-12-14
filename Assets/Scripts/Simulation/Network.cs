@@ -111,7 +111,13 @@ namespace Siltline
         public void SetPriority(Site site,Urgency priority)
         {
             if (site==null || !site.Node || site.Side!=1) return;
+            if (site.Priority==priority) return;
             site.Priority=priority;
+            // A truck loading at its source can still take the new priority.
+            // Dispatch returns its reserved cargo there before choosing again.
+            // Keep the loading clock and leave trips on the road alone.
+            foreach (var node in Company.Sites)
+                if (node.Run is { AtHome:true } run) run.Decided=false;
             Headquarters.LogAt(Ticks,priority switch
             {
                 Urgency.Paused => $"Supply road to {site.Name} paused",

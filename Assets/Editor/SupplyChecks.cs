@@ -23,6 +23,7 @@ namespace Siltline.Editor
             Automatic();
             PartialLoad();
             Paused();
+            ReprioritizePickup();
             Runner();
             SupplyRunners();
             PlannedWatch(false);
@@ -264,6 +265,29 @@ namespace Siltline.Editor
             game.SetPriority(post,Urgency.High);
             for (int t=0;t<300*20 && post.Ammo==0;t++) game.Tick();
             Require(post.Ammo>0,$"resumed road never delivered: {fob.Run.State} / {fob.Run.Reason}");
+        }
+
+        static void ReprioritizePickup()
+        {
+            var game=new Skirmish(Vale.Load());
+            var yard=game.Company.Sites[0];
+            yard.Ammo=720;
+            var (fob,post)=Network(game,game.Company);
+            game.SetPriority(post,Urgency.Paused);
+            var run=fob.Run;
+            for (int t=0;t<120*20 && !(run.Deliveries>0 && run.AtHome && run.Cargo>0);++t) game.Tick();
+            Require(run.AtHome && run.Destination==fob && run.Cargo>0 && run.Deliveries==1,
+                "second load was not staged at the yard");
+            int stock=yard.Ammo+fob.Ammo+post.Ammo+run.Cargo;
+            game.SetPriority(post,Urgency.High);
+            game.Tick();
+            Require(run.Destination==post && yard.Ammo+fob.Ammo+post.Ammo+run.Cargo==stock,
+                "new road priority ignored at pickup or lost stores");
+            for (int t=0;t<120*20 && run.State!=Freight.Outbound;++t) game.Tick();
+            Require(run.State==Freight.Outbound && run.Destination==post,"second load left for the wrong site");
+            game.SetPriority(fob,Urgency.High);
+            game.Tick();
+            Require(run.Destination==post && run.Cargo>0,"a priority change diverted a truck already on the road");
         }
 
         // An outpost whose radio is cut reports only by runner.
