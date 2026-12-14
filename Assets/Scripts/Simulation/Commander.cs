@@ -2085,8 +2085,10 @@ namespace Siltline
             Group c=null;
             foreach (var vehicle in armour)
             {
-                if (vehicle.Role==Role.Tank && (secured<stops.Length || Attacks%2==0)) { c=vehicle; break; }
-                if (vehicle.Id==escort) c=vehicle;
+                // A new recruit at home should not send the existing escort
+                // back across the district halfway through its assignment.
+                if (vehicle.Id==escort) { c=vehicle; break; }
+                if (c==null && vehicle.Role==Role.Tank && (secured<stops.Length || Attacks%2==0)) c=vehicle;
             }
             c??=armour[(Attacks-1)%armour.Count];
             escort=c.Id;
