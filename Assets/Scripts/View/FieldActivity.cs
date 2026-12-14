@@ -10,13 +10,13 @@ namespace Siltline
         internal enum Beat : ushort
         {
             None=0, Left=1, Right=2, Knee=4, Brace=8, Pull=16, Press=32,
-            Dig=64, Cast=128, Knock=256, Handle=512, Land=1024
+            Dig=64, Cast=128, Knock=256, Handle=512, Land=1024, Breath=2048
         }
 
         struct ActionBeat
         {
             public int Frame;
-            public float Depth;
+            public float Depth, Inhale;
             public Beat Pending;
             public bool Soil;
         }
@@ -25,6 +25,11 @@ namespace Siltline
         // a few frames at high speed without missing or doubling the contact.
         internal static bool Crossed(float before,float after,float mark) =>
             after>before && Mathf.FloorToInt(after-mark)>Mathf.FloorToInt(before-mark);
+
+        // Carriage raises the chest with sin(BreathPhase). Give the start
+        // of its release a voice only when the individual is working hard.
+        internal static bool Exhale(float before,float after,float effort) =>
+            effort>=.36f && before<Mathf.PI*.5f && after>=Mathf.PI*.5f;
 
         internal static Beat ContactsIn(string take,float before,float after)
         {
@@ -56,6 +61,14 @@ namespace Siltline
                 f.Opacity>.5f && (pose.Position-f.Point).sqrMagnitude<1.44f;
             beat.Frame=Time.frameCount;
             beat.Pending=Beat.None;
+            if (seen && dt>0 && Foley is { Breathing:true } && groundBlend>0 && f.MotionDetail.Effort>.08f &&
+                !f.Hit.Fallen && f.Hit.Contact<=0 && !f.Shouldered && f.MotionDetail.Detail>0)
+            {
+                // Sample() advances the individual's breath between this
+                // pose and the late pass that has the final head position.
+                beat.Inhale=f.MotionDetail.BreathPhase;
+                beat.Pending=Beat.Breath;
+            }
             string take=f.ClipName;
             if (!seen || take!="Dig" || pose.Pose!=Duty.Working || contactBlend<=0) beat.Soil=false;
             float from=beat.Depth;
@@ -71,14 +84,14 @@ namespace Siltline
             {
                 // A reversed take is still scrubbed through depth. Release on
                 // the way up is silent; don't invent a second landing.
-                if (from<.564f && beat.Depth>=.564f) beat.Pending=Beat.Brace;
-                else if (from<.315f && beat.Depth>=.315f) beat.Pending=Beat.Knee;
+                if (from<.564f && beat.Depth>=.564f) beat.Pending|=Beat.Brace;
+                else if (from<.315f && beat.Depth>=.315f) beat.Pending|=Beat.Knee;
                 return;
             }
             float after=f.Clip.normalizedTime;
             if (after<before-.5f) after+=Mathf.Ceil(before-after);
             if (moving && take!="Crawl" && f.Flat>.15f) return;
-            beat.Pending=ContactsIn(take,before,after);
+            beat.Pending|=ContactsIn(take,before,after);
             if (groundBlend>0 || beat.Pending==Beat.None) return;
             // Beyond the IK range don't resolve the skeleton just for a print.
             // Still use each named foot's own stance, offset and landing lead.
@@ -106,6 +119,17 @@ namespace Siltline
             var beat=f.Action.Pending;
             f.Action.Pending=Beat.None;
             if (f.Action.Frame!=Time.frameCount || f.Missing>0) return;
+            if ((beat&Beat.Breath)!=0)
+            {
+                if (f.Upper is { Valid:true })
+                {
+                    float effort=f.MotionDetail.Effort;
+                    Foley.Breathe(f.Upper.Bones[3],effort,f.Opacity,f.Phase,
+                        Exhale(f.Action.Inhale,f.MotionDetail.BreathPhase,effort));
+                }
+                beat&=~Beat.Breath;
+                if (beat==Beat.None) return;
+            }
             if ((beat&Beat.Left)!=0) Step(f,f.Left,false);
             if ((beat&Beat.Right)!=0) Step(f,f.Right,true);
             if (f.Contact.Detail<=0 || (beat&(Beat.Left|Beat.Right))!=0 || !f.Upper.Valid) return;

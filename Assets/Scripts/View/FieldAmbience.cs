@@ -6,8 +6,12 @@ namespace Siltline
     internal sealed class FieldAmbience
     {
         enum Sound { Wind, River, Clearing, Song }
-        readonly AudioSource wind, river, clearing, song;
+        readonly FieldVoice wind, river, clearing, song;
+        public readonly FieldAcoustics Ear=new();
         public readonly FieldFoley Foley;
+        const int Cell=16, Columns=Battlefield.Width/Cell, Rows=Battlefield.Height/Cell;
+        readonly Vector3[] perches=new Vector3[Columns*Rows];
+        Vector3 clearingAt, songAt;
         float nextSong;
         int phrase;
         int heard;
@@ -15,19 +19,18 @@ namespace Siltline
 
         public FieldAmbience(GameObject owner)
         {
-            AudioSource Source(Sound sound,int seconds)
+            FieldVoice Source(Sound sound,int seconds)
             {
-                var source=owner.AddComponent<AudioSource>();
-                source.playOnAwake=false;
-                source.loop=sound is Sound.Wind or Sound.River;
-                source.clip=Synthesize(sound,seconds);
-                return source;
+                var voice=new FieldVoice(owner,sound.ToString());
+                voice.Source.loop=sound is Sound.Wind or Sound.River;
+                voice.Source.clip=Synthesize(sound,seconds);
+                return voice;
             }
             wind=Source(Sound.Wind,9);
             river=Source(Sound.River,7);
             clearing=Source(Sound.Clearing,1);
             song=Source(Sound.Song,1);
-            Foley=new FieldFoley(owner);
+            Foley=new FieldFoley(owner,Ear);
         }
 
         static AudioClip Synthesize(Sound kind,int seconds)
@@ -81,74 +84,141 @@ namespace Siltline
             return clip;
         }
 
-        public void Reset()
+        static int CellAt(Vector2 p) => (int)p.y/Cell*Columns+(int)p.x/Cell;
+
+        public void Reset(Battlefield map)
         {
             Foley.Reset();
-            heard=0;
+            Stop();
             phrase=0;
             nextSong=3;
-            paused=false;
-            clearing.Stop();
-            song.Stop();
-            wind.volume=river.volume=0;
-            wind.Play();
-            river.Play();
+            songAt=clearingAt=default;
+            // One real tree per patch; no prop search during play. Pre-built
+            // yards should neither sing from a removed tree nor replay its fall.
+            System.Array.Clear(perches,0,perches.Length);
+            foreach (var p in map.Layout.props)
+                if (Battlefield.Inside(p.Point) && Battlefield.Tree(p.model))
+                    perches[CellAt(p.Point)]=p.Point.World(map.Natural(p.Point)+3.7f*p.size);
+            foreach (var item in map.Cleared) RemovePerch(item.prop);
+            heard=map.Cleared.Count;
         }
 
-        public void Update(Battlefield map,FieldCamera rig,float phase,bool stopped,bool muted)
+        void Stop()
         {
-            wind.mute=river.mute=clearing.mute=song.mute=muted;
-            if (paused!=stopped)
+            wind.Source.Stop();
+            river.Source.Stop();
+            clearing.Source.Stop();
+            song.Source.Stop();
+            paused=true;
+        }
+
+        void RemovePerch(Vale.Prop prop)
+        {
+            if (!Battlefield.Tree(prop.model)) return;
+            int cell=CellAt(prop.Point);
+            if (perches[cell].Ground()!=prop.Point) return;
+            perches[cell]=default;
+        }
+
+        bool Perch(Vector2 at)
+        {
+            int col=(int)at.x/Cell,row=(int)at.y/Cell;
+            var aim=at+new Vector2(Mathf.Cos(phrase*2.32f),Mathf.Sin(phrase*2.32f))*9;
+            float best=float.MaxValue;
+            for (int z=Mathf.Max(0,row-2);z<=Mathf.Min(Rows-1,row+2);z++)
+            for (int x=Mathf.Max(0,col-2);x<=Mathf.Min(Columns-1,col+2);x++)
             {
-                paused=stopped;
-                if (paused) { wind.Pause(); river.Pause(); clearing.Pause(); song.Pause(); }
-                else { wind.UnPause(); river.UnPause(); clearing.UnPause(); song.UnPause(); }
+                var p=perches[z*Columns+x];
+                if (p==Vector3.zero || (p.Ground()-at).sqrMagnitude>=36*36) continue;
+                float cost=(p.Ground()-aim).sqrMagnitude;
+                if (cost>=best) continue;
+                best=cost;
+                songAt=p;
             }
-            if (paused) return;
+            return best<float.MaxValue;
+        }
+
+        // Keep a phrase or a falling branch in world space as the view turns.
+        void Local(FieldVoice voice,Vector3 point,float level,float radius,bool start)
+        {
+            if (!start && !voice.Source.isPlaying) return;
+            level*=Mathf.InverseLerp(radius,0,(point.Ground()-Ear.Focus).magnitude);
+            if (level<=0) { voice.Source.Stop(); return; }
+            var path=Ear.Trace(point);
+            voice.Set(level*path.Gain,path.Pan,path.Cutoff);
+            if (start) voice.Source.Play();
+        }
+
+        public void Update(Skirmish game,FieldCamera rig,float phase,bool stopped,bool muted,bool fast)
+        {
+            var map=game.Map;
             var at=rig.Focus;
-            float near=1-Mathf.InverseLerp(10,92,rig.Span);
-            float gust=Landscape.Gust(phase,at.x,at.y);
-            wind.volume=(.12f+.19f*near)*(.7f+.46f*gust);
-            river.volume=.37f*near*(1-Mathf.InverseLerp(0,18,map.Shore(at)));
-            if (phase>=nextSong)
+            Ear.Listen(map,at,rig.Right,rig.Span,stopped || muted,game.Sites);
+            Foley.Begin(phase,fast);
+            if (Ear.Silent && !paused) Stop();
+            if (Ear.Cut && !paused)
             {
-                ++phrase;
-                nextSong=phase+13+5*Mathf.Sin(phrase*2.71f);
-                if (!muted && near>.25f)
-                {
-                    song.panStereo=.68f*Mathf.Sin(phrase*2.32f);
-                    song.pitch=.95f+.18f*Mathf.Cos(phrase*4.35f);
-                    song.volume=.058f*near;
-                    song.timeSamples=phrase%3==0 ? song.clip.samples/2 : 0;
-                    song.Play();
-                }
+                // Reposition the continuous loops without restarting them.
+                clearing.Source.Stop();
+                song.Source.Stop();
             }
+            bool entering=paused || Ear.Cut;
+            float near=Mathf.InverseLerp(92,10,rig.Span);
             float closest=38;
             while (heard<map.Cleared.Count)
             {
                 var item=map.Cleared[heard++];
-                if (item.side<0 || item.prop.model=="Tuft" || muted) continue;
-                var offset=item.prop.Point-at;
-                float distance=offset.magnitude;
+                RemovePerch(item.prop);
+                if (entering || item.side<0 || item.prop.model=="Tuft" || near<=0) continue;
+                if (songAt.Ground()==item.prop.Point) song.Source.Stop();
+                float distance=(item.prop.Point-at).magnitude;
                 if (distance>=closest) continue;
                 closest=distance;
-                clearing.panStereo=Mathf.Clamp(Vector2.Dot(offset,rig.Right)/Mathf.Max(6,rig.Span),-.85f,.85f);
-                clearing.pitch=Battlefield.Tree(item.prop.model) ? .8f : 1.24f;
+                clearingAt=item.prop.Point.World(map.Elevation(item.prop.Point)+.56f);
+                clearing.Source.pitch=Battlefield.Tree(item.prop.model) ? .8f : 1.24f;
             }
-            if (closest<38)
+            if (Ear.Silent) return;
+            // The breeze arrives from up-valley, opposite the lean in Landscape.
+            float gust=Landscape.Gust(phase,at.x,at.y);
+            var upstream=at-new Vector2(11,3.96f);
+            var air=Ear.Trace(upstream.World(map.Elevation(upstream)+1.6f));
+            float breeze=(.12f+.19f*near)*(.7f+.46f*gust)*Mathf.InverseLerp(150,92,rig.Span);
+            wind.Set(breeze*air.Gain,air.Pan*.24f,air.Cutoff);
+            if (paused) wind.Source.Play();
+            float water=.37f*near*Mathf.InverseLerp(18,0,map.Shore(at));
+            if (water>0)
             {
-                clearing.volume=.72f*(1-closest/38)*near;
-                clearing.Play();
+                int i=Mathf.Clamp((int)at.y,0,Battlefield.Height-1);
+                float x=Mathf.Lerp(map.Layout.middle[i],map.Layout.middle[i+1],at.y-i);
+                var flow=Ear.Trace(new Vector3(x,0,at.y));
+                river.Set(water*flow.Gain,flow.Pan*.72f,flow.Cutoff);
+                if (!river.Source.isPlaying) river.Source.Play();
             }
+            else if (river.Source.isPlaying) river.Source.Stop();
+            bool sing=false;
+            if (phase>=nextSong)
+            {
+                ++phrase;
+                nextSong=phase+13+5*Mathf.Sin(phrase*2.71f);
+                sing=!entering && near>.25f && Perch(at);
+                if (sing)
+                {
+                    song.Source.pitch=.95f+.18f*Mathf.Cos(phrase*4.35f);
+                    song.Source.timeSamples=phrase%3==0 ? song.Source.clip.samples/2 : 0;
+                }
+            }
+            Local(song,songAt,.058f*near,36,sing);
+            Local(clearing,clearingAt,.72f*near,38,closest<38);
+            paused=false;
         }
 
         public void Dispose()
         {
             Foley.Dispose();
-            Object.Destroy(wind.clip);
-            Object.Destroy(river.clip);
-            Object.Destroy(clearing.clip);
-            Object.Destroy(song.clip);
+            Object.Destroy(wind.Source.clip);
+            Object.Destroy(river.Source.clip);
+            Object.Destroy(clearing.Source.clip);
+            Object.Destroy(song.Source.clip);
         }
     }
 }

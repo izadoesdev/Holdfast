@@ -1,0 +1,98 @@
+using System;
+using UnityEngine;
+
+namespace Siltline.Editor
+{
+    public static class SpatialAudioChecks
+    {
+        static void Check(bool ok,string message)
+        {
+            if (!ok) throw new InvalidOperationException("Spatial audio: "+message);
+        }
+
+        public static void Run()
+        {
+            // Real rotated house layouts on level ground; no audio device,
+            // frame clock or playback timing required.
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            flat.roads=null;
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            flat.relays[0]=new Vector2(80,80);
+            flat.relays[2]=new Vector2(145,80);
+            var map=new Battlefield(flat);
+            var ear=new FieldAcoustics();
+            var at=new Vector2(24,70);
+            var source=(at+Vector2.right*4).World(1.38f);
+            ear.Listen(map,at,Vector2.right,7,false);
+            var right=ear.Trace(source,true);
+            var far=ear.Trace((at+Vector2.right*14).World(1.38f));
+            Check(right.Pan>.5f && right.Echo==0 && far.Gain<right.Gain && far.Cutoff<right.Cutoff,
+                "open ground lost direction or distance");
+            ear.Listen(map,at,Vector2.left,7,false);
+            var left=ear.Trace(source);
+            Check(Mathf.Abs(left.Pan+right.Pan)<.001f && left.Gain==right.Gain,"turn did not mirror stereo");
+            ear.Listen(map,at,Vector2.left,7,true);
+            Check(ear.Trace(source,true).Gain==0,"paused listener audible");
+            ear.Listen(map,at,Vector2.left,7,false);
+            Check(ear.Cut,"resume retained stale sounds");
+            ear.Listen(map,at,Vector2.left,7,false);
+            Check(!ear.Cut,"continuous listener reset");
+            ear.Listen(map,at,Vector2.left,150,false);
+            Check(ear.Silent,"district retained local sounds");
+
+            var low=source.Ground().World(.1f);
+            var mid=at+Vector2.right*2;
+            ear.Listen(map,at,Vector2.right,7,false);
+            float clear=ear.Trace(low).Gain;
+            map.Defences.Add((Works.Sandbags,mid-Vector2.up,mid+Vector2.up,-1));
+            ear.Listen(map,at,Vector2.right,7,false);
+            Check(ear.Trace(low).Gain==clear,"unseen work changed the mix");
+            map.Defences[0]=(Works.Sandbags,mid-Vector2.up,mid+Vector2.up,1);
+            ear.Listen(map,at,Vector2.right,7,false);
+            Check(ear.Trace(low).Gain<clear && ear.Trace(source).Gain==right.Gain,"low wall ignored source height");
+
+            var farm=map.Structures[0];
+            var axis=(farm.ToWorld(Vector2.right)-farm.Center).normalized;
+            FieldAcoustics.Path Front(Structure b,float x,float y=1.38f)
+            {
+                ear.Listen(map,b.ToWorld(new Vector2(x,-4)),axis,7,false);
+                return ear.Trace(b.ToWorld(new Vector2(x,-1.8f)).World(y));
+            }
+            var open=Front(farm,0);
+            var plaster=Front(farm,1.5f);
+            var timber=Front(map.Structures[1],1.5f);
+            Check(open.Gain>.95f && plaster.Gain<timber.Gain && timber.Gain<open.Gain &&
+                plaster.Cutoff<timber.Cutoff && Front(farm,0,4.4f).Gain<.5f,"door, lintel or wall material lost");
+
+            Vector2 Local(float x,float z) => farm.ToWorld(new Vector2(x,z));
+            ear.Listen(map,Local(0,-1.7f),axis,7,false);
+            var hall=ear.Trace(Local(1.8f,-1.7f).World(1.84f));
+            ear.Listen(map,farm.Center,axis,7,false);
+            var partition=ear.Trace(Local(1.8f,0).World(1.84f));
+            var upstairs=ear.Trace(farm.Center.World(1.84f+Structure.Upstairs));
+            Check(hall.Gain>.95f && partition.Gain<.7f && upstairs.Gain<.7f,"partition, passage or floor lost");
+
+            float side=farm.Half.x+2;
+            var beside=Local(side,0);
+            ear.Listen(map,beside,axis,7,false);
+            var reflection=ear.Trace(Local(side,1).World(1.38f),true);
+            Check(reflection.Echo>.08f && reflection.Echo<.25f && ear.Pan(reflection.Image)<-.5f &&
+                Mathf.Abs(reflection.Delay-(Mathf.Sqrt(17)-1)/343)<.0001f,"return missed finite wall or extra path length");
+            var beyond=Local(-side,0).World(1.38f);
+            var intact=ear.Trace(beyond);
+            farm.Integrity=.2f;
+            ear.Listen(map,beside,axis,7,false);
+            var damaged=ear.Trace(beyond);
+            farm.Integrity=0;
+            ear.Listen(map,beside,axis,7,false);
+            Check(intact.Gain<plaster.Gain && damaged.Gain>intact.Gain && ear.Trace(beyond,true).Gain>.85f &&
+                ear.Trace(Local(side,1).World(1.38f),true).Echo==0,"intervening walls survived collapse");
+
+            float crest=Mathf.PI*.5f;
+            Check(FieldView.Exhale(crest-.1f,crest,.8f) && !FieldView.Exhale(crest,crest+.1f,.8f) &&
+                !FieldView.Exhale(crest,crest,.8f) && !FieldView.Exhale(crest-.1f,crest,.1f) &&
+                !FieldView.Exhale(6.2f,.1f,1),"duplicated or idle exhale");
+        }
+    }
+}
