@@ -449,6 +449,7 @@ namespace Siltline
         public bool Line => Plan.Line;
         public float Total => Line ? Plan.Work*Mathf.Max(1,Length) : Conversion ? Plan.Work*.55f : Plan.Work;
         public float Progress => Mathf.Min(1, Done / Total);
+        public int CancellationRefund => Mathf.FloorToInt(Paid*(1-Progress));
         // How far along the line the work has got, and where the crew works now.
         public float Metres => Line ? Progress*Length : 0;
         public Vector2 Focus => Line ? Along(Metres+.5f) : Start;

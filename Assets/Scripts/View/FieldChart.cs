@@ -495,14 +495,15 @@ namespace Siltline
             {
                 int better=-1;
                 for(int attempt=0;attempt<chosen && better<0;attempt++)
-                    if (Clear(Grow(Candidate(attempt,point,length,height,rise,bounds),8))) better=attempt;
+                    if (Clear(Grow(Candidate(attempt,point,length,height,rise,bounds),action==Action.Unit?22:8))) better=attempt;
                 if (better>=0)
                 {
                     if (better!=slot.Preferred) slot.Home=0;
                     slot.Preferred=better;
                     slot.Home+=frameDt;
                     bool moving=action==Action.Unit && Game.Groups[id].EnRoute;
-                    if (slot.Home>(moving?4f:chosen>=8?.25f:1.2f)) { chosen=better; slot.Home=0; }
+                    if (moving) slot.Home=0;
+                    else if (slot.Home>(chosen>=8?.25f:1.2f)) { chosen=better; slot.Home=0; }
                 }
                 else slot.Home=0;
             }
@@ -664,7 +665,7 @@ namespace Siltline
             reserved.Add(new Rect(w-Side-8,0,Side+8,h));
             if (card.width>0) reserved.Add(card);
             reserved.Add(ticker);
-            if (Dispatches && Game.Rules.Towns)
+            if (Game.Rules.Towns)
                 reserved.Add(new Rect(Mathf.Max(472,(w-Side)*.5f)-220,0,440,90+FollowSpace));
             float wide=wideness, near=1-wide;
             var bounds=new Rect(6,6,w-Side-14,h-12);
@@ -784,7 +785,7 @@ namespace Siltline
             foreach(var job in Game.WorksInProgress)
             {
                 if(!Project(job.Focus.World(Game.Map.Natural(job.Focus)+1.8f),out var at)) continue;
-                Marker(at,job.Label,play.HoveredWork==job ? Phrase("Del cancels / {0} supplies back",Mathf.FloorToInt(job.Paid*(1-job.Progress))) :
+                Marker(at,job.Label,play.HoveredWork==job ? Phrase("Del cancels / {0} supplies back",job.CancellationRefund) :
                     WorkLabel(job),
                     Glyph(job.Type),amber,job.Building!=null?Action.Structure:Action.Block,job.Building?.Id??0,
                     bounds,JobKey|(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(job)&0xFFFF));

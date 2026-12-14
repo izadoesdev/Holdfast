@@ -415,7 +415,7 @@ namespace Siltline
                 Paint(backdrop,new Color32(11,15,14,161));
                 Hitbox(backdrop,Action.Chart);
             }
-            if (play.Prefs.Roster.Enabled) Roster();
+            if (!ExpandedMap && play.Prefs.Roster.Enabled) Roster();
             if (Dispatches || play.Prefs.Radio.Enabled) Traffic();
             Selection();
             Objective();

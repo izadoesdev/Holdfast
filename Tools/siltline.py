@@ -398,7 +398,7 @@ def open_editors():
 DIAGNOSES = (
     (re.compile(r"another Unity instance is running|Multiple Unity instances cannot open the same project"),
      "another Unity editor has Library/AlderBuild open"),
-    (re.compile(r"No valid Unity Editor license|License is not active|Licensing::Module\] Error|"
+    (re.compile(r"No valid Unity Editor license|License is not active|"
                 r"[Ll]icense (activation|validation) failed"),
      "Unity could not get a license: sign in to Unity Hub and check `unity license`"),
     (re.compile(r"Scripts have compiler errors|error CS\d{4}"), "C# compile errors (listed above)"),

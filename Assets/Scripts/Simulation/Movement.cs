@@ -945,7 +945,9 @@ namespace Siltline
                 var across=Vector2.Perpendicular(axis);
                 float along=Vector2.Dot(offset,axis), side=Vector2.Dot(offset,across);
                 float width=Mathf.Abs(side);
-                if (parked && walking)
+                // A crawling queue still needs room to start again. Only route
+                // around a stationary hull, keeping moving walkers on the verge.
+                if (parked && walking && driver.Speed<.2f)
                 {
                     if (pendingFoot || tick<detourAt) continue;
                     var to=steps[cursor]-driver.At;
@@ -1002,7 +1004,11 @@ namespace Siltline
             if (Duty==Duty.Carrying) pace*=.53f;
             float speed=Mathf.Max(.65f*pace*Mathf.Abs(lateral),Mathf.Abs(Vector2.Dot(Velocity,across)));
             float seconds=(inward+2)/speed;
-            if (inward>2.1f)
+            // A walker arriving beside a passing truck waits for the tail
+            // even when the front has already cleared the crossing.
+            if (inward>1.75f && along<=0 && along>=-driver.HalfLength-.35f && driver.Speed>.2f)
+                stopShort=Mathf.Min(stopShort,Mathf.Max(0,inward-2.45f));
+            else if (inward>2.1f)
             {
                 // Release as soon as traffic stops, turns off or clears us.
                 // A driver who is only planning to move can't hold a walker.

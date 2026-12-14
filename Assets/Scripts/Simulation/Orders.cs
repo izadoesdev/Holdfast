@@ -1064,7 +1064,7 @@ namespace Siltline
         {
             if (!Release(job,"Job cancelled",false)) return;
             var f = Of(job.Side);
-            int refund = Mathf.FloorToInt(job.Paid*(1-job.Progress));
+            int refund = job.CancellationRefund;
             f.Supplies += refund;
             f.Personnel += job.Staff;
             if (notice && job.Side > 0) Notice?.Invoke($"{job.Plan.Name} cancelled / {refund} supplies, {job.Staff} personnel returned");

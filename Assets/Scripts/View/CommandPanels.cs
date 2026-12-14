@@ -864,7 +864,7 @@ namespace Siltline
             if (Game.Rules.Towns)
             {
                 Text("Select scouts, then right-click a town above to send them.",r.x+16,r.y+46,14,paper);
-                Text("Click its name to look. Hold the circle alone for 15 seconds.",r.x+16,r.y+67,14,quiet);
+                Text(Phrase("Hold the circle with infantry for {0}s. Contest it to stop scoring.",Town.Seconds),r.x+16,r.y+67,14,quiet);
                 Text("Build a barracks for squads to defend your towns.",r.x+16,r.y+88,14,quiet);
                 return;
             }

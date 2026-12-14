@@ -17,8 +17,12 @@ namespace Siltline
             return Phrase(town.Claim>0 ? "You {0}%" : "Rival {0}%",progress);
         }
 
-        string TownHint(Town town) => Join(town.Name,"  /  ",OwnerName(town.Owner),
-            "  /  Click to look, right-click to move  /  15s per phase");
+        string TownStatus(Town town) => town.Contested || town.Claim!=0 && town.Owner!=0
+            ? Join(OwnerName(town.Owner)," / ",TownState(town)) : TownState(town);
+
+        string TownHint(Town town) => Join(Join(town.Name,"  /  ",TownStatus(town)),
+            town.Contested ? "  /  Scoring paused" : town.Scoring!=0 ? "  /  +1/s" : "",
+            "  /  Click to look, right-click to move");
 
         void TownBoard(float cx)
         {
@@ -83,9 +87,7 @@ namespace Siltline
                     }
                 }
                 else if (!Project(town.Center.World(Game.Map.Elevation(town.Center)),out p)) continue;
-                string status=TownState(town);
-                if (town.Contested || town.Claim!=0 && town.Owner!=0)
-                    status=Join(OwnerName(town.Owner)," / ",status);
+                string status=TownStatus(town);
                 Marker(p,town.Name,status,20,tint,Action.TownLabel,i,bounds,(chartView?11:10)<<16|i,chartView);
             }
         }
