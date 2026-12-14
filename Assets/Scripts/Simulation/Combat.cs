@@ -320,7 +320,7 @@ namespace Siltline
         {
             float steady=Stance==Stance.Prone ? 1.22f : Stance==Stance.Crouch ? 1.1f : 1;
             // A shuffle costs little, a normal walk some, a sprint the full penalty.
-            float pace=Mathf.Clamp01(Velocity.magnitude/(Team.Stats.Speed+1.94f));
+            float pace=Mathf.Clamp01(Velocity.magnitude/(Team.Stats.Speed+RunBonus));
             return Mathf.SmoothStep(steady,.35f,pace);
         }
 
@@ -511,10 +511,6 @@ namespace Siltline
                 Mathf.Min(Rows,1+(int)(center.y+radius)/Sector)-y);
         }
 
-        // In plain sight of any of our people (the camera's view, see Look). The
-        // last witness looks first, then the nearest few in reach: they are the
-        // likeliest to see, and a long sight radius must not cost a ray per person.
-        readonly List<(float distance,Person observer)> watchers=new List<(float,Person)>(32);
         // Presentation memory, never a live contact. Check at the actual loss
         // tick, not at the next rendered frame (which can skip several ticks).
         internal readonly List<VisibleEnemy> WitnessedWrecks=new(16);
@@ -551,29 +547,25 @@ namespace Siltline
             }
             countedLossTick=Ticks;
         }
-        static readonly System.Comparison<(float distance,Person observer)> nearest=(a,b) => a.distance.CompareTo(b.distance);
-
+        // A single clear view is sufficient. Try the previous witness first.
+        // Sorting by distance used to exclude a farther, unobstructed observer.
         bool Visible(Person enemy)
         {
-            if (enemy.Witness!=null && enemy.Witness.Mobile && new Look(enemy.Witness,Ticks,true).Sees(Map,enemy)) return true;
+            var prior=enemy.Witness;
+            if (prior!=null && prior.Mobile && !prior.Team.Isolated && new Look(prior,Ticks,true).Sees(Map,enemy)) return true;
             enemy.Witness=null;
             foreach (var drone in Drones)
                 if (DroneSees(drone,enemy)) return true;
-            watchers.Clear();
-            var at=enemy.Aperture;
             foreach (var team in blue)
             {
                 if (team.Isolated || team.Safe) continue;
                 foreach (var p in team.People)
                 {
-                    if (!p.Mobile) continue;
-                    float d=DistanceSquared(p.Aperture,at), reach=p.Sight+(p.Inside ? 30 : 0);
-                    if (d<reach*reach) watchers.Add((d,p));
+                    if (p==prior || !p.Mobile || !new Look(p,Ticks,true).Sees(Map,enemy)) continue;
+                    enemy.Witness=p;
+                    return true;
                 }
             }
-            watchers.Sort(nearest);
-            for (int i=0;i<watchers.Count && i<6;i++)
-                if (new Look(watchers[i].observer,Ticks,true).Sees(Map,enemy)) { enemy.Witness=watchers[i].observer; return true; }
             return false;
         }
 

@@ -45,9 +45,9 @@ namespace Siltline
         // Where the current route ends, and how many waypoints are left on it.
         internal Vector2 Destination => destination;
         internal int StepsLeft => steps.Count-cursor;
-        public bool HasNews(int tick) => (Seen.HasValue && tick - Seen.Value.At < 85)
-                                        || (Heard.HasValue && tick - Heard.Value.At < 85);
-        Sighting? LatestReport => Heard.HasValue && (!Seen.HasValue || Heard.Value.At>Seen.Value.At) ? Heard : Seen;
+        public bool HasNews(int tick) => Sighting.Recent(Seen?.At ?? -1,Heard?.At ?? -1,tick);
+        Sighting? RecentReport(int tick) => !HasNews(tick) ? null :
+            Heard.HasValue && (!Seen.HasValue || Heard.Value.At>Seen.Value.At) ? Heard : Seen;
 
         readonly List<Vector2> steps = new List<Vector2>();
         int cursor, plannedAt;
@@ -236,13 +236,25 @@ namespace Siltline
             return true;
         }
 
+        // A pending search owns one placeholder. Rest, aid or a new order
+        // can cancel it before either the first stride or queue completion.
+        bool AwaitingFootRoute()
+        {
+            if (!pendingFoot) return false;
+            if (cursor==0 && steps.Count==1)
+            {
+                if (Mobile && pendingOrder==LastOrder && Duty==footDuty) return true;
+                steps.Clear();
+            }
+            pendingFoot=false;
+            return false;
+        }
+
         internal bool ResumeFoot(Routes nav,int request,int tick)
         {
-            if (request!=footRequest || !pendingFoot) return true;
+            if (request!=footRequest || !AwaitingFootRoute()) return true;
             pendingFoot=false;
-            if (cursor!=0 || steps.Count!=1) return true;
             steps.Clear();
-            if (!Mobile || pendingOrder!=LastOrder || Duty!=footDuty) return true;
             // The leader may have finished while this follower was queued.
             if (plannedAt==nav.RevisionOf(Travel.Foot) && Duty!=Duty.SeekingShelter && Borrow(nav,destination)) return true;
             bool resume=plannedAt==nav.RevisionOf(Travel.Foot) &&
@@ -644,9 +656,9 @@ namespace Siltline
         void ConditionStep(Battlefield map, int tick)
         {
             Strain = Mathf.Max(0,Strain-.18f*Skirmish.Step);
-            // Charge the extra effort for strides actually made, not for
-            // being in a queue behind a slow walker or waiting at a gap.
-            Fatigue = Mathf.Clamp01(Fatigue + Skirmish.Step * (!Walking ? -.029f : Running ? .037f : .0063f));
+            // A reserved route can include long pauses for traffic or handovers.
+            bool restingFeet=!Walking || Velocity.sqrMagnitude<.01f;
+            Fatigue = Mathf.Clamp01(Fatigue + Skirmish.Step * (restingFeet ? -.029f : Running ? .037f : .0063f));
             if (Health == Condition.Fit && Fatigue > .91f) Health = Condition.Exhausted;
             if (Health == Condition.Exhausted && Fatigue < .5f) Health = Condition.Fit;
             bool resting = Duty == Duty.Resting;
@@ -745,7 +757,7 @@ namespace Siltline
 
         public void Step(Battlefield map, int tick)
         {
-            if (Walking && OnMarch) Team.PrepareMarch(map.Routes,tick);
+            if (Walking && !Team.Overwatch && OnMarch) Team.PrepareMarch(map.Routes,tick);
             else Marching=false;
             // On the way to, or waiting outside, a building that has come down.
             if (Building != null && Building.Collapsed && !Inside) Abandon();
@@ -847,9 +859,7 @@ namespace Siltline
         public int ArrivalOrder=-1;
         internal int MarchOrder=-1, RunOrder=-1;
         public int LastOrder, Radio, NextReport, FreeChannel;
-        // How far the furthest member trails its station behind the leader, and
-        // which half of the section covers while the other moves under fire.
-        internal float Straggle;
+        // Which half of the section covers and when to hand over.
         internal int Bound, NextBound;
         internal bool Overwatch, Wiped;
         internal MarchGround PreferredGround;

@@ -80,7 +80,7 @@ namespace Siltline
             record.CourseRevision=-1;
             record.Place = Location(at);
             record.Task = text;
-            record.Target = intent == Intent.Garrison ? building.Id : intent == Intent.Wait ? record.Target : -1;
+            record.Target = intent == Intent.Garrison ? building.Id : -1;
             if (job != null)
             {
                 job.ClaimedBy = s;
@@ -145,12 +145,16 @@ namespace Siltline
                     s.Work = job;
                     if (intent == Intent.Move) at = Alongside(s,at);
                     s.Destination = intent == Intent.Wait ? s.Leader.BrakePoint(Map.Routes) : at;
-                    if (intent != Intent.Wait)
+                    s.Garrison=job?.Building;
+                    if (intent==Intent.Wait)
                     {
-                        s.Garrison = null;
-                        if (job?.Building==null) Evacuate(s);
+                        // Halt wherever the order arrives. Only a real, usable
+                        // post keeps the section assigned to a building.
+                        foreach (var member in s.People)
+                            if (member.Mobile && member.Inside && member.Building.Available(member.Post))
+                            { s.Garrison=member.Building; break; }
                     }
-                    if (job?.Building!=null) s.Garrison=job.Building;
+                    else if (s.Garrison==null) Evacuate(s);
                     Vector2 heading = arrival!=Vector2.zero ? arrival : at-s.Position;
                     s.ArrivalOrder=arrival!=Vector2.zero ? serial : -1;
                     s.Heading = arrival!=Vector2.zero ? arrival :
