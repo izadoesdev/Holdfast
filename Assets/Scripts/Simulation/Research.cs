@@ -20,7 +20,7 @@ namespace Siltline
     {
         public const int PersonPoints=1, VehiclePoints=3, LabSeconds=60;
         internal const int ConstructionBonus=25, CareBonus=35, DispatchDiscount=20, MusterDiscount=15,
-            ArmorDiscount=20, ExtraSlots=2, ExtraStores=20, ExtraRecruits=3, FleetDiscount=40,
+            ArmorDiscount=20, ExtraSlots=2, ExtraStores=20, ExtraRecruits=1, FleetDiscount=40,
             RadioBonus=60, DigBonus=35, PrefabBonus=40, ClinicBonus=4, MedicDiscount=30;
         public readonly Tech Id;
         public readonly Tech? Requires;
@@ -69,7 +69,7 @@ namespace Siltline
 
             new("Logistics",Tech.Logistics,"Dispatch",3,null,Role.Hauler,$"−{DispatchDiscount}% unit wait"),
             new("Logistics",Tech.Freight,"Bulk freight",3,Tech.Logistics,Role.Hauler,$"+{ExtraStores} supplies per truck"),
-            new("Logistics",Tech.Volunteers,"Volunteers",2,Tech.Freight,Role.Line,$"+{ExtraRecruits} people per truck"),
+            new("Logistics",Tech.Volunteers,"Volunteers",2,Tech.Freight,Role.Line,$"+{ExtraRecruits} person per truck"),
             new("Logistics",Tech.Handling,"Stock handling",2,Tech.Logistics,Role.Hauler,"2× resupply speed"),
             new("Logistics",Tech.Fleet,"Fleet contracts",2,Tech.Handling,Role.Hauler,$"−{FleetDiscount} convoy cost"),
 
@@ -117,7 +117,9 @@ namespace Siltline
 
         public bool CanRecruit(Role role) => ResearchNode.RequiredFor(role) is not ResearchNode study || Learned(study.Id);
         public int DeliveryStores => DeliverySchedule.Stores+(Learned(Tech.Freight) ? ResearchNode.ExtraStores : 0);
-        public int DeliveryRecruits => DeliverySchedule.Recruits+(Learned(Tech.Volunteers) ? ResearchNode.ExtraRecruits : 0);
+        int VolunteerBonus => Learned(Tech.Volunteers) ? ResearchNode.ExtraRecruits : 0;
+        public int DeliveryRecruits => DeliverySchedule.Recruits+VolunteerBonus;
+        public int NextRecruits => Inbound.Deliveries==0 ? DeliverySchedule.FirstRecruits+VolunteerBonus : DeliveryRecruits;
         internal float CareRate => Learned(Tech.Recovery) ? 1+ResearchNode.CareBonus/100f : 1;
 
         internal int CareReach(Site site) => site==Sites[0] ? 19 :

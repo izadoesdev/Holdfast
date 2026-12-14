@@ -20,6 +20,7 @@ namespace Siltline.Editor
         public static void Run()
         {
             Automatic();
+            PartialLoad();
             Paused();
             Runner();
         }
@@ -56,6 +57,23 @@ namespace Siltline.Editor
             Require(post.Ammo>0,$"outpost at {post.Position} (parent {post.Parent?.Name}) never stocked: FOB {fob.Ammo}, HQ heard {fob.Reported}:{trace}");
             Require(rival.Ammo>0,$"resident FOB never stocked: {rival.Run.State} / {rival.Run.Reason}");
             Require(post.Reported>0 || fob.Reported>0,"headquarters never heard of a delivery");
+        }
+
+        static void PartialLoad()
+        {
+            var game=new Skirmish(Vale.Load());
+            var fob=game.Prebuild(Works.ForwardBase);
+            Require(fob!=null,"No room for a forward base");
+            float opening=game.Supplies;
+            float FreightIncome() => game.Supplies-opening-game.Inbound.Deliveries*game.Company.DeliveryStores;
+            fob.Target=0;
+            Advance(game,90);
+            Require(fob.Run.Linked && fob.Run.Idle && FreightIncome()==0,
+                "Opening an empty supply road must establish the link without earning supplies");
+            fob.Target=Skirmish.Load/2;
+            Advance(game,90);
+            Require(fob.Ammo==fob.Target && fob.Run.Idle && FreightIncome()==SupplyRun.Shipment/2,
+                $"Half load earned {FreightIncome()} supplies, stock {fob.Ammo}, truck {fob.Run.Reason}");
         }
 
         // A paused road gets no trucks; resuming it brings stores.

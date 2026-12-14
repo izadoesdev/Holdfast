@@ -28,6 +28,7 @@ Shader "Siltline/Amber ground"
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "ReflectedSky.hlsl"
 
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
@@ -41,7 +42,6 @@ Shader "Siltline/Amber ground"
             SAMPLER(sampler_Canopy);
             float _FieldTime;
             float _Frostmill;
-            float4 _Vale;
 
             struct Varyings
             {
@@ -94,7 +94,7 @@ Shader "Siltline/Amber ground"
             half4 Frag(Varyings i) : SV_Target
             {
                 float2 xy = i.world.xz;
-                float2 uv = saturate((xy+float2(32,_Vale.w))/_Vale.z);
+                float2 uv = saturate((xy-.5*_Vale.xy)/_Vale.z+.5);
                 half distant = smoothstep(72,104,unity_OrthoParams.y);
                 half3 albedo = 0;
                 half3 n = normalize(i.normal);
@@ -203,8 +203,7 @@ Shader "Siltline/Amber ground"
                     color+=wet*half3(.065,.112,.17)*grazing*grazing;
                     color += wet * sun.color * diffuse * .14h * pow(saturate(dot(n,h)),24);
                 }
-                float outside = max(max(-xy.x,xy.x-_Vale.x),max(-xy.y,xy.y-_Vale.y));
-                return half4(lerp(MixFog(color,i.dirtFog.y),unity_FogColor.rgb,smoothstep(0,8,outside)),1);
+                return half4(ValleyMist(MixFog(color,i.dirtFog.y),xy),1);
             }
             ENDHLSL
         }

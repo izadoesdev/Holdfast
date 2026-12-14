@@ -163,15 +163,12 @@ namespace Siltline
                 top=score;
                 best=n;
             }
-            // With nothing short, a FOB's truck keeps up its regular run: the
-            // road brings the FOB its supplies even when there's no ammo to carry.
-            bool regular=false;
-            if (best==null && own!=null && own.Type==Works.ForwardBase && !own.Lost && own.Parent!=null &&
-                own.Priority!=Urgency.Paused)
-            {
-                best=own;
-                regular=true;
-            }
+            // One trip opens the link even if another truck stocked the base.
+            // Once linked, wait at the yard until there is cargo to move.
+            bool linking=best==null && !run.Linked && own!=null && own.Type==Works.ForwardBase &&
+                !own.Lost && own.Parent!=null && own.Priority!=Urgency.Paused &&
+                (own!=run.Avoid || Ticks>=run.AvoidUntil);
+            if (linking) best=own;
             if (best==null && (run.Home-run.Base).sqrMagnitude>.01f)
             {
                 // Nothing to carry: wait in the main yard, never on a forward
@@ -194,9 +191,10 @@ namespace Siltline
                 run.Destination=null;
                 return;
             }
+            run.WaitKind=-1;
             run.Source=best.Parent;
             run.Destination=best;
-            run.Reason=regular ? $"Regular run to {best.Name}" :
+            run.Reason=linking ? $"Opening road to {best.Name}" :
                 best.Priority==Urgency.High ? $"To {best.Name}: high priority" : $"To {best.Name}: stores low";
             run.Retarget(Pad(f,run,best.Parent),best.Position);
             if (!run.AtHome) return;
@@ -257,7 +255,8 @@ namespace Siltline
                     run.Cargo=0;
                     if (target!=null && !target.Lost)
                     {
-                        if (target.Type==Works.ForwardBase) f.Supplies+=shipment; else shipment=0;
+                        shipment=target.Type==Works.ForwardBase ? shipment*cargo/Load : 0;
+                        f.Supplies+=shipment;
                         target.Ammo+=cargo;
                         // The driver's word reaches headquarters by radio.
                         int delay=2+Mathf.RoundToInt(48*Mathf.Min(1,Vector2.Distance(target.Position,f.Yard)/191));

@@ -1120,12 +1120,11 @@ namespace Siltline
         }
 
         // Presentation only. A lost contact leaves a frozen copy at the last
-        // displayed location that holds for half a second, so someone ducking
-        // behind cover doesn't blink out, then fades over two. It is not a live
-        // observation.
-        internal const float FadeEnd=2.4f;
+        // displayed location. A short interruption keeps the last pose steady
+        // before it fades. This does not refresh a report or a live target.
+        internal const float ContactHold=1.25f, FadeEnd=4;
         internal static float ContactAlpha(float missing) =>
-            1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.5f,FadeEnd,missing));
+            1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(ContactHold,FadeEnd,missing));
 
         // Each enemy figure on screen, where it is drawn and how faded, for the
         // marks that pick them out from the grass when the view is wide.

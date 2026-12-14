@@ -12,6 +12,12 @@ namespace Siltline
         readonly Vector2[] footprint=new Vector2[10], clipping=new Vector2[10];
         static readonly string[] columns={"A","B","C","D","E","F","G","H"};
         readonly Dictionary<Vector2,string> gridNames=new();
+        string GridName(Vector2 p)
+        {
+            if (!gridNames.TryGetValue(p,out var grid)) Store(gridNames,p,grid=Skirmish.Grid(p));
+            return grid;
+        }
+
         Vector2 MapPoint(Vector2 p) => new Vector2(chart.x+p.x/Battlefield.Width*chart.width,
                                                     chart.yMax-p.y/Battlefield.Height*chart.height);
 
@@ -151,7 +157,7 @@ namespace Siltline
                 if(job.Line) MapPath(job.Path,ExpandedMap?2.6f:1.3f,amber);
                 else Dot(MapPoint(job.Start),ExpandedMap?9:6,amber,true);
             }
-            if(Game.Inbound.Visible)
+            if(Game.Inbound.OnMap)
             {
                 var truck=MapPoint(Game.Inbound.Position);
                 Vehicle(truck,null);
@@ -179,10 +185,18 @@ namespace Siltline
                     }
                     if (!ExpandedMap && g.Course.Count>0) Dot(last,9,white,true);
                 }
+                if (picked && g.Role==Role.Mortar && Game.MissionPoint(g) is Vector2 target)
+                {
+                    var mark=MapPoint(target);
+                    Stroke(p,mark,3,shadow);
+                    Stroke(p,mark,1.5f,amber);
+                    TargetMark(mark,amber,14);
+                }
                 if (g.Role==Role.Drone && (picked || ExpandedMap) && Game.DronePose(g,1,out var drone))
                 {
                     var air=MapPoint(drone.Ground());
-                    if ((air-p).sqrMagnitude>144)
+                    if (picked && g.Scouting) ScoutArea(air);
+                    if (picked || (air-p).sqrMagnitude>144)
                     {
                         if (picked) Stroke(p,air,1,Fade(ice,.52f));
                         Dot(air,15,ink);
@@ -233,9 +247,31 @@ namespace Siltline
             {
                 if(g.Safe || g.ReportedAt<0 || g.Archived(Game.Ticks)) continue;
                 var p=MapPoint(g.Position);
-                Marker(p,g.Call,g.Activity=="Idle"?null:g.Activity,Insignia(g.Role),play.Selection.Contains(g)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
+                var activity=Activity(g);
+                Marker(p,g.Call,activity=="Idle"?null:activity,Insignia(g.Role),play.Selection.Contains(g)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
             }
             PaintLabels();
+        }
+
+        void ScoutArea(Vector2 center)
+        {
+            var radius=new Vector2(chart.width/Battlefield.Width,chart.height/Battlefield.Height)*Skirmish.DroneRadius;
+            var previous=center+new Vector2(radius.x,0);
+            const int segments=48;
+            for (int i=1;i<=segments;i++)
+            {
+                float angle=i*(Mathf.PI*2/segments);
+                var next=center+new Vector2(radius.x*Mathf.Cos(angle),radius.y*Mathf.Sin(angle));
+                if (chart.Contains(previous) && chart.Contains(next)) Stroke(previous,next,1.4f,Fade(ice,.8f));
+                previous=next;
+            }
+        }
+
+        void TargetMark(Vector2 center,Color32 tint,float diameter)
+        {
+            Dot(center,diameter+3,ink,true);
+            Dot(center,diameter,tint,true);
+            Dot(center,4,tint);
         }
 
         void MapPath(List<Vector2> path,float width,Color32 tint)
@@ -705,6 +741,20 @@ namespace Siltline
             float wide=wideness, near=1-wide;
             var bounds=new Rect(6,6,w-Side-14,h-12);
             if (Game.Rules.Towns) TownBounds();
+            foreach (var team in play.Selection)
+            {
+                if (team.Role==Role.Drone && Game.DronePose(team,1,out var aircraft) &&
+                    Project(aircraft,out var air) && bounds.Contains(air))
+                {
+                    Dot(air,24,Fade(ink,.7f),true);
+                    Dot(air,22,team.Scouting ? ice : amber,true);
+                    reserved.Add(new Rect(air.x-13,air.y-13,26,26));
+                }
+                if (team.Role!=Role.Mortar || !(Game.MissionPoint(team) is Vector2 target)) continue;
+                if (!Project(target.World(Game.Map.Natural(target)+.2f),out var spot) || !bounds.Contains(spot)) continue;
+                TargetMark(spot,amber,24);
+                reserved.Add(new Rect(spot.x-14,spot.y-14,28,28));
+            }
             FieldMembers(bounds);
             if (wide>0)
             {
@@ -736,7 +786,7 @@ namespace Siltline
                     var p=track.Label;
                     if(!track.LabelVisible || p.x<2 || p.x>w-2 || p.y<2 || p.y>h-2) continue;
                     var color=selected && !g.Pending && g.Wounded==0?white:UnitTint(g);
-                    string detail=g.Pending || g.Wounded>0 || g.ActiveOrder && play.Hovered==g ? g.Activity:null;
+                    string detail=g.Pending || g.Wounded>0 || g.ActiveOrder && play.Hovered==g ? Activity(g):null;
                     float rise=Mathf.Max(16,tracks[g.Id].Rise*h/Mathf.Max(1,play.Rig.Span)+(selected?19:12));
                     Marker(p,g.Call,detail,Insignia(g.Role),color,Action.Unit,g.Id,bounds,GroupKey|g.Id,rise:rise,alpha:closeness);
                 }
@@ -802,7 +852,7 @@ namespace Siltline
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
                     Marker(p,site.Name,status,Glyph(site.Type),site.Capture>0||taken?calm:accent,Action.Enemy,0,bounds,EnemySiteKey|i,alpha:alpha);
             }
-            if(Game.Inbound.Visible && Project(Game.Inbound.Position.World(Game.Map.Natural(Game.Inbound.Position)+3.7f),out var dock))
+            if(Game.Inbound.OnMap && Project(Game.Inbound.Position.World(Game.Map.Natural(Game.Inbound.Position)+3.7f),out var dock))
             {
                 if (near>.01f) Marker(dock,Phrase("Truck {0}",Game.Inbound.Truck),InboundLabel(),9,amber,Action.Block,0,bounds,ConvoyKey,alpha:near);
                 if (wide>.01f) { opacity=wide; Vehicle(dock,null,true); opacity=1; }
@@ -845,8 +895,7 @@ namespace Siltline
                         var tag=new Rect(flag.x-24,flag.y+10,48,17);
                         if(Clear(tag))
                         {
-                            if (!gridNames.TryGetValue(p,out var grid)) Store(gridNames,p,grid=Skirmish.Grid(p));
-                            Tag(grid,tag.center,white,12);
+                            Tag(GridName(p),tag.center,white,12);
                         }
                         opacity=1;
                     }
@@ -1155,6 +1204,16 @@ namespace Siltline
 
         void Placement()
         {
+            if (play.Mode==Tool.AimMission)
+            {
+                bool hit=!play.OverHud || chart.Contains(mouse);
+                string error=hit ? Game.MissionError(play.First,play.MissionPoint) : null;
+                var tint=error==null ? amber : accent;
+                if (hit) TargetMark(mouse,tint,24);
+                Tag(error??"Click ground or map to assign target  /  Esc to cancel",
+                    new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),tint,16);
+                return;
+            }
             var plan=play.Plan;
             int length=play.PreviewLength;
             bool invalid=!play.OverHud && play.Invalid!=null && (play.Mode!=Tool.Build || !plan.Line || play.PreviewRoute!=null) &&

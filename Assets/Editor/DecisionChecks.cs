@@ -618,7 +618,10 @@ namespace Siltline.Editor
                 if (game.Resident.Secured>=2 && built>=2 && supported && travelled && mixed) return;
             }
             Require(false,$"Normal progression: {game.Resident.Secured} stops, {built} forward structures, "+
-                $"carrier support={supported}, travelled={travelled}, IFV or tank={mixed} at {game.Seconds:F0}s");
+                $"carrier support={supported}, travelled={travelled}, IFV or tank={mixed} at {game.Seconds:F0}s, "+
+                $"IFV researched={game.Rival.CanRecruit(Role.IFV)}, RP {game.Rival.ResearchPoints}, "+
+                $"{game.Rival.Personnel} people, {game.Rival.Supplies} stores, {game.Rival.Count}/{game.Rival.Slots} units: "+
+                string.Join(", ",game.ResidentDesk.Units.ConvertAll(g=>g.Role.ToString())));
         }
 
         static void MixedRoster(Vale vale,Battlefield field)
@@ -660,17 +663,18 @@ namespace Siltline.Editor
             reports.BaseReport(0,vale.home+Vector2.right*100,true,tick);
             var ai=new Commander(own,vale.relays);
             ai.Think(reports,tick);
-            int members=0,groups=0,support=0;
+            int members=0,groups=0;
+            var support=new System.Collections.Generic.HashSet<Vector2>();
             foreach (var d in ai.Orders)
             {
                 Require(d.Kind!=Directive.Recruit || d.Role!=Role.Line,"Expanded a saturated Line roster");
-                if (d.Reason.StartsWith("Support ")) ++support;
+                if (d.Reason.StartsWith("Support ")) support.Add(d.Point);
                 if (d.Reason!="Form up") continue;
                 ++groups;
                 members+=reports.Units[d.Group].Present;
             }
-            Require(groups==2 && members==11 && support==1 && ai.Orders.Exists(d=>d.Reason.StartsWith("Support ") &&
-                reports.Units[d.Group].Role==Role.Tank),$"Expected one Line, one Guard and one tank: {groups} groups, {members} members, {support} support; "+string.Join(", ",ai.Orders.ConvertAll(d=>$"{d.Group}:{d.Reason}")));
+            Require(groups==2 && members==11 && support.Count==models.Length && ai.Orders.Exists(d=>d.Reason.StartsWith("Support ") &&
+                reports.Units[d.Group].Role==Role.Tank),$"Expected one Line, one Guard and all vehicles: {groups} groups, {members} members, {support.Count} support; "+string.Join(", ",ai.Orders.ConvertAll(d=>$"{d.Group}:{d.Reason}")));
             ai.Think(reports,tick+100);
             Require(!ai.Orders.Exists(d=>d.Group>=0),"Mixed roster reordered after five seconds");
         }

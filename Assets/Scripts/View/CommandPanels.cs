@@ -305,7 +305,8 @@ namespace Siltline
                 Join(Phrase("{0} supplies and ",Game.Company.DeliveryStores),Phrase("{0} people every ",Game.Company.DeliveryRecruits),
                     Phrase("{0}s after the first truck",Game.Inbound.Interval)));
             Stock(new Rect(r.x,r.y+row,r.width,row),12,"People",Number(Game.Personnel),ice,
-                Phrase("Each truck brings {0} people.",Game.Company.DeliveryRecruits));
+                Join(Phrase("Next truck brings {0} people",Game.Company.NextRecruits),
+                    Phrase(" / Then {0} per truck",Game.Company.DeliveryRecruits)," / Shared by buildings, units and replacements"));
             var clock=new Rect(r.x,r.y+2*row,r.width,row);
             var inbound=Game.Inbound;
             bool offline=Game.Sites[0].Lost;
@@ -594,6 +595,7 @@ namespace Siltline
                 }
                 float ph = (play.Selection.Count>6 ? 166 : 138) + (digControls ? 34 : 0);
                 if (play.Selection.Count==1 && first.Stats.Human && play.SelectedPerson>=0) ph+=20;
+                if (ShowSupport(first)) ph+=SupportHeight;
                 card = new Rect(0,h-ph-18,Mathf.Min(610,w-Side-36)+20,ph+18);
             }
             // Leave a full line for feedback between the last row and card.
@@ -669,8 +671,9 @@ namespace Siltline
                 Icon(Insignia(g.Role),row.x+33,row.center.y-9,18,tint);
                 Text(g.Call,row.x+56,row.center.y,15,white,Type.Heavy,max:76);
                 string warning=g.Pending || !g.Ready || g.Wounded>0 ? null : StockAlert(g);
-                if (warning!=null || g.Activity!="Idle")
-                    Text(warning??g.Activity,row.xMax-8,row.center.y,13,warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,align:Align.Right,max:84);
+                var activity=warning??Activity(g);
+                if (activity!="Idle")
+                    Text(activity,row.xMax-8,row.center.y,13,warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,align:Align.Right,max:84);
                 y+=RosterPitch;
             }
         }
@@ -683,7 +686,7 @@ namespace Siltline
 
         string OrderInfo(Group g)
         {
-            string state=g.Activity;
+            string state=Activity(g);
             if (g.Pending)
             {
                 int wait=ReportAge(g.OrderedAt);
@@ -803,8 +806,97 @@ namespace Siltline
             }
             if (play.Selection.Count>1) { Several(r); return; }
             if (play.SelectedPerson>=0 && g.Stats.Human) { Soldier(r,g,play.SelectedPerson); return; }
+            if (ShowSupport(g))
+            {
+                r.height-=SupportHeight;
+                Support(new Rect(r.x+8,r.yMax,r.width-16,SupportHeight-6),g);
+            }
             Unit(r,g);
         }
+
+        const float SupportHeight=48;
+        bool ShowSupport(Group g) => play.Selection.Count==1 && play.SelectedPerson<0 &&
+            Game.CanOrder(g) && g.Role is Role.Drone or Role.Mortar;
+
+        string Activity(Group g)
+        {
+            var label=g.Activity;
+            if (g.Role!=Role.Mortar || g.Pending || !g.Ready || g.Busy || g.Safe || g.Garrison>=0) return label;
+            var team=Game.Sections(1)[g.Id];
+            // The crew moving to its individual stations can leave a stale
+            // travel report on the desk while the team is already set up.
+            if (team.LaidAt<0 || label!="Idle" && !g.EnRoute) return label;
+            if (Game.Ticks<team.LaidAt) return "Setting up";
+            if (team.Mission!=null) return team.Mission.Ordered ? "Fire mission" : "Auto fire";
+            return team.AvailableRounds>0 ? "Ready" : "Out of rounds";
+        }
+
+        void Support(Rect r,Group g)
+        {
+            var team=Game.Sections(1)[g.Id];
+            string state,detail,label,tip;
+            Action action;
+            if (g.Role==Role.Drone)
+            {
+                state=g.FlightState switch
+                {
+                    DroneState.Scouting => "Scouting  /  No recent reports",
+                    DroneState.Launching => "Drone launching",
+                    DroneState.Recalling => "Drone returning to team",
+                    _ when g.Garrison>=0 || g.Posted => "Grounded  /  Move the team into the open",
+                    _ when g.Busy => "Grounded  /  Team working",
+                    _ when !team.Leader.Mobile => "Grounded  /  Operator unavailable",
+                    _ => "Grounded  /  Waiting for the team to stop"
+                };
+                if (g.Scouting && team.LastDroneReport is Sighting seen && Game.Ticks-seen.At<CommandPost.Expiry)
+                    state=Join("Scouting  /  ",Profile.Roster[(int)seen.Shape].Name,
+                        Join(" at ",GridName(seen.Position)),Phrase("  /  {0}s ago",ReportAge(seen.At)));
+                detail=g.Scouting ? "Reports enemies to your map. Move the team to scout elsewhere." :
+                    "Scouts automatically when the team stops outdoors.";
+                bool airborne=Game.DronePose(g,1,out _);
+                bool stop=!airborne && g.EnRoute && !g.Busy && !g.Posted;
+                label=airborne ? "Find drone" : stop ? "Stop here" : "Find team";
+                action=airborne ? Action.FindDrone : stop ? Action.Halt : Action.Frame;
+                tip=airborne ? "Center the camera on the drone. The blue circle on the map shows its scouting area." :
+                    stop ? "Halt the team here to start scouting" : "Center the camera on the team";
+            }
+            else
+            {
+                bool picking=play.Mode==Tool.AimMission;
+                var mission=team.Mission;
+                int rounds=team.AvailableRounds;
+                bool sending=team.SendingMission(g);
+                state=sending ? "Sending order" :
+                    team.Garrison!=null ? "Inside  /  Move the team outdoors" :
+                    team.Work!=null ? "Team working" :
+                    team.LaidAt<0 ? "Sets up when the team stops" :
+                    team.LaidAt>Game.Ticks ? Phrase("Setting up  /  {0}s",SecondsUntil(team.LaidAt)) :
+                    mission?.Spotting>=0 ? Phrase("Waiting for impact  /  {0}s",SecondsUntil(mission.Spotting)) :
+                    rounds==0 ? "Out of rounds" :
+                    mission?.Effect==true ? Phrase("Firing  /  {0} left in mission",mission.Rounds) :
+                    mission!=null ? "Aiming" :
+                    team.NextMortar>Game.Ticks ? Phrase("Ready  /  Next report check in {0}s",SecondsUntil(team.NextMortar)) :
+                    "Ready  /  Checking reports";
+                state=Join(state,rounds==1 ? "  /  1 round" : Phrase("  /  {0} rounds",rounds));
+                detail=Game.MissionPoint(g) is Vector2 at ?
+                    Join(sending || mission.Ordered ? "Your target  /  " : "Auto target from report  /  ",GridName(at)) :
+                    rounds==0 ? "Resupply near a depot or parked supply truck." :
+                    "Targets reported enemies automatically. Pick a target to override.";
+                action=Action.AimMission;
+                label=picking ? "Cancel" : "Pick target";
+                tip=picking ? "Cancel targeting   Esc" : "Click ground or map to stop here and assign a target. Shortcut  Alt + right-click.";
+            }
+            Paint(r,slate);
+            var key=new Rect(r.xMax-116,r.y+5,110,r.height-10);
+            bool hot=Hitbox(key,action,tip);
+            Paint(key,hot?white:amber);
+            Text(label,key.center.x,key.center.y,15,ink,Type.Heavy,Align.Center,max:key.width-6);
+            float width=key.x-r.x-16;
+            Text(state,r.x+8,r.y+12,15,ice,Type.Heavy,max:width);
+            Text(detail,r.x+8,r.y+30,14,paper,max:width);
+        }
+
+        int SecondsUntil(int tick) => (tick-Game.Ticks+Production.TicksPerSecond-1)/Production.TicksPerSecond;
 
         void Unit(Rect r,Group g)
         {
@@ -859,7 +951,7 @@ namespace Siltline
                 end-=78;
             }
             var job=Game.CurrentWork(g);
-            string activity=job==null ? g.Activity : Join(job.Label,"  /  ",WorkLabel(job));
+            string activity=job==null ? Activity(g) : Join(job.Label,"  /  ",WorkLabel(job));
             if (Hitbox(new Rect(left,r.y+34,cx-left-8,22),Action.Block,null)) hint=OrderInfo(g);
             string stamp=!g.Pending ? ReportLabel(g.ReportedAt) :
                 ReportAge(g.OrderedAt)==0 ? "AWAITING REPLY" : Phrase("WAITING {0}s",ReportAge(g.OrderedAt));
@@ -1059,7 +1151,7 @@ namespace Siltline
                 Icon(Insignia(g.Role),cell.x+22,cell.center.y-7,14,paper);
                 Text(g.Call,cell.x+41,cell.center.y,13,white,Type.Heavy,max:70);
                 string alert=StockAlert(g);
-                Text(alert??g.Activity,cell.xMax-5,cell.center.y,12,alert==null?quiet:amber,align:Align.Right,max:cw-120);
+                Text(alert??Activity(g),cell.xMax-5,cell.center.y,12,alert==null?quiet:amber,align:Align.Right,max:cw-120);
             }
             float cx = r.xMax-44;
             ToolIcon(new Rect(cx,r.y+8,36,30),19,Action.Halt,"Hold   X");

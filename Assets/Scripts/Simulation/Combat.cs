@@ -75,6 +75,7 @@ namespace Siltline
     {
         public readonly Vector2 Eye;
         public readonly float Radius;
+        internal const float ReleaseMargin=.06f, CloseSquared=12*12;
         readonly Person observer;
         readonly Structure window;
         readonly int tick;
@@ -101,25 +102,25 @@ namespace Siltline
             if (p.Inside && !p.AtPost)
                 return p.CrossingDoor && !p.Building.Contains(p.Position) && Sees(map,p.Position,p.Team.Stats.Eye);
             if (p.Ducked && (overall || !tracking)) return false;
+            bool following=overall ? observer==p.Witness : tracking ||
+                observer.Seen is Sighting last && last.Key==p.Key && tick-last.At<Person.ContactMemory &&
+                (last.Position-p.Position).sqrMagnitude<64;
+            float share=engaged ? 1 : Conspicuous(p);
+            if (following) share=Mathf.Lerp(share,1,.75f)+ReleaseMargin;
             return Sees(map,p.Aperture,p.Team.Stats.Eye+p.Lift,p.Inside ? p.Building : null,
-                engaged ? 1 : Conspicuous(p),tracking,p.Post);
+                share,tracking,p.Post);
         }
 
         // How far off someone can be picked out, as a share of the sight radius.
         float Conspicuous(Person p)
         {
             if (!p.Team.Stats.Human || p.Inside) return 1;
-            float share=p.Stance==Stance.Prone ? .42f : p.Stance==Stance.Crouch ? .7f : 1;
-            if (p.Sheltered) share*=.62f;
+            float share=p.Stance==Stance.Prone ? .55f : p.Stance==Stance.Crouch ? .8f : 1;
+            if (p.Sheltered) share*=.72f;
             if (p.Velocity.sqrMagnitude>.25f) share=Mathf.Min(1,share*1.25f);
             // The flash and the report give a firer away.
-            if (tick<p.FireUntil+40) share=Mathf.Max(share,.9f);
-            // A lookout can follow a change of posture close to the last
-            // direct sighting. The window and terrain still have to be clear.
-            if (share<1 && window!=null && observer.Seen is Sighting last && last.Key==p.Key &&
-                tick-last.At<Person.ContactInterval*2 && (last.Position-p.Position).sqrMagnitude<36)
-                share=Mathf.Lerp(share,1,.65f);
-            return overall ? Mathf.Lerp(share,1,.45f) : share;
+            if (p.FireUntil>0 && tick<p.FireUntil+40) share=Mathf.Max(share,.9f);
+            return overall ? Mathf.Lerp(share,1,.6f) : share;
         }
 
         public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1,bool tracking=false,int post=-1)
@@ -127,21 +128,20 @@ namespace Siltline
             if (window!=null && (!observer.AtPost || observer.Duty!=Duty.Holding)) return false;
             if (observer.Ducked && (overall || !tracking || observer.Pinned)) return false;
             var delta=point-Eye;
-            if (window!=null && Vector2.Dot(window.Facing(observer.Post),delta)<=0) return false;
+            if (window!=null && !window.Faces(observer.Post,point)) return false;
             float d=delta.sqrMagnitude, reach=Radius*share;
             if (d>reach*reach) return false;
             if (into!=null && d>reach*reach*(into.IsRoof(post) ? .72f : .38f)) return false;
             // Foot travel and attention can diverge while sidestepping or backing
             // away. Only a known contact can use the last observed bearing.
-            if (!overall && !Profile.Armored(observer.Team.Role) && d>49 &&
+            if (!overall && window==null && !Profile.Armored(observer.Team.Role) && d>CloseSquared &&
                 Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d) &&
                 (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
             if (into!=null)
             {
                 // A corner window faces along its wall normal, not the diagonal
                 // from the building centre. Check the opening at both ends.
-                var outward=post>=0 && into.CanAdapt ? into.Facing(post) : point-into.Center;
-                if (Vector2.Dot(outward,delta)>=0) return false;
+                if (post>=0 ? !into.Faces(post,Eye) : Vector2.Dot(point-into.Center,delta)>=0) return false;
             }
             return map.ClearSight(Eye,observer.Team.Stats.Eye+observer.FloorHeight,
                 point,height+(into?.Floor ?? 0),window,into);
@@ -154,7 +154,7 @@ namespace Siltline
         internal int DamageTick = -1;
         // Cosmetic directions sampled on a direct observation or a gesture.
         // Neither the renderer nor a missed observation follows a live actor.
-        internal const int ContactInterval=12;
+        internal const int ContactInterval=12, ContactMemory=ContactInterval*2;
         internal const int FireGestureTicks=12;
         internal Vector2 LookFacing, ShotFacing;
         internal Vector2 TurretFacing, PreviousTurret;
@@ -192,18 +192,19 @@ namespace Siltline
         internal float FloorHeight => Inside ? Building.Floor+Lift : 0;
         // How far a person picks out someone standing in the open by day; vehicle
         // optics see further.
-        public float Sight => Profile.Armored(Team.Role) ? 115 :
-            Team.Role is Role.Scout or Role.Sniper ? 140 : 105;
+        public float Sight => Profile.Armored(Team.Role) ? 145 :
+            Team.Role is Role.Scout or Role.Sniper ? 170 : 130;
         // The longest shot each will take. Hits fall off steeply with distance
         // (see Shoot), so fire beyond close range mostly keeps heads down.
+        internal const float AntiArmorRange=75;
         public float Range => Team.Role switch
         {
             Role.Line => 80, Role.Scout => 95, Role.Guard => 100,
             Role.Sniper => 130, Role.Specialist => 70,
             Role.Warden or Role.Tank or Role.IFV or Role.AFV => 110,
-            Role.AntiArmor => 75,
-            // Medics, engineers and mortar crews carry rifles to defend themselves close in.
-            Role.Medic or Role.Engineer or Role.Mortar => 40, _ => 0
+            Role.AntiArmor => AntiArmorRange,
+            // Support crews carry rifles to defend themselves close in.
+            Role.Medic or Role.Engineer or Role.Mortar or Role.Drone => 40, _ => 0
         }+(Gunner ? 14 : 0);
         public bool CanShoot => Mobile && Target!=null && patient==null && Duty!=Duty.Working &&
             (!Inside || AtPost && Duty==Duty.Holding) && Helper==null;
@@ -313,7 +314,14 @@ namespace Siltline
             if (Target==target) return;
             if (Target==null && target!=null)
             {
-                NextRound=Mathf.Max(NextRound,tick+5+Key*7%18);
+                // A brief loss of the same contact should not restart the
+                // reaction delay. Track still requires a clear view every tick.
+                bool familiar=Seen is Sighting last && last.Key==target.Key && tick-last.At<ContactMemory;
+                if (!familiar)
+                {
+                    bool close=(target.Aperture-Aperture).sqrMagnitude<=Look.CloseSquared;
+                    NextRound=Mathf.Max(NextRound,tick+(close ? 2+Key%4 : 5+Key*7%18));
+                }
                 if (!Profile.Armored(target.Team.Role))
                     NextThrow=Mathf.Max(NextThrow,tick+25+Key*17%73);
             }
@@ -585,7 +593,7 @@ namespace Siltline
         bool Visible(Person enemy)
         {
             var prior=enemy.Witness;
-            if (prior!=null && prior.Mobile && !prior.Team.Isolated && new Look(prior,Ticks,true).Sees(Map,enemy)) return true;
+            if (prior!=null && prior.Mobile && !prior.Team.Isolated && !prior.Team.Safe && new Look(prior,Ticks,true).Sees(Map,enemy)) return true;
             enemy.Witness=null;
             foreach (var drone in Drones)
                 if (DroneSees(drone,enemy)) return true;
@@ -666,7 +674,8 @@ namespace Siltline
                 var enemy=p.Target;
                 float d=(p.Aperture-enemy.Aperture).sqrMagnitude;
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
-                if (p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
+                if (!(p.Team.Role==Role.AntiArmor && Profile.Armored(enemy.Team.Role)) &&
+                    p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
                 if (p.NeedsGrenade(enemy))
                 { p.DropContact(Ticks); continue; }
                 if (p.Team.Stats.Human)

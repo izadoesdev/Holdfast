@@ -281,6 +281,7 @@ namespace Siltline
     public sealed class Battlefield
     {
         public const int Width = 640, Height = 512;
+        internal const int Border = 32; // Surveyed land beyond the playable area.
         public const float DeckHeight = 1.24f;
         internal static readonly Vector3 Breeze=new(1.24f,0,.45f);
         internal readonly List<SmokeCloud> Smoke=new(8);
@@ -295,11 +296,16 @@ namespace Siltline
         // Open ground next to each main yard that every doorstep must connect to.
         public Vector2 Yard { get; }
         public Vector2 Opposite { get; }
-        // A sight sample needs all three heights at the same point. Keep
-        // them adjacent, with a single row-major lookup per sample.
+        // Most sight samples clear the entire cell. Maintain the top when
+        // terrain changes so the inner loop only needs a single comparison.
         struct SightCell
         {
-            internal float Silhouette, Canopy, Ceiling;
+            internal float Top;
+            float silhouette, canopy, ceiling;
+            internal float Silhouette { get=>silhouette; set { silhouette=value; Update(); } }
+            internal float Canopy { get=>canopy; set { canopy=value; Update(); } }
+            internal float Ceiling { get=>ceiling; set { ceiling=value; Update(); } }
+            void Update() => Top=Mathf.Max(ceiling,Mathf.Max(canopy,silhouette));
         }
         readonly SightCell[] sight=new SightCell[Width*Height];
         int sightRevision=1;
@@ -321,7 +327,8 @@ namespace Siltline
             model.StartsWith("Aspen",StringComparison.Ordinal);
         readonly bool[,] cover = new bool[Width*2,Height*2];
         readonly byte[] roads;
-        readonly float[,] surface = new float[Width+1, Height+1];
+        const int Stride=Width+1;
+        readonly float[] surface = new float[Stride*(Height+1)];
         // The highest the ground can stand anywhere in each one-metre cell: its
         // highest corner or a bridge deck, plus the most a trench's spoil
         // raises it. A sight line above it needs no exact height there.
@@ -348,7 +355,7 @@ namespace Siltline
             for (int z = 0; z <= Height; ++z)
             for (int x = 0; x <= Width; ++x)
             {
-                surface[x,z] = layout.levels[z*(Width+1)+x]*.01f;
+                surface[z*Stride+x] = layout.levels[z*Stride+x]*.01f;
                 if (x>=Width || z>=Height) continue;
                 var point=new Vector2(x+.5f,z+.5f);
                 float bank=Shore(point);
@@ -362,7 +369,8 @@ namespace Siltline
             for (int z = 0; z < Height; ++z)
             for (int x = 0; x < Width; ++x)
             {
-                float high = Mathf.Max(Mathf.Max(surface[x,z],surface[x+1,z]),Mathf.Max(surface[x,z+1],surface[x+1,z+1]));
+                int i=z*Stride+x;
+                float high = Mathf.Max(Mathf.Max(surface[i],surface[i+1]),Mathf.Max(surface[i+Stride],surface[i+Stride+1]));
                 foreach (int crossing in layout.bridges)
                     if (Mathf.Abs(z+.5f-crossing) < 3.75f && Mathf.Abs(x+.5f-layout.middle[crossing]) <= 12.3f)
                         high = Mathf.Max(high,DeckHeight);
@@ -762,7 +770,10 @@ namespace Siltline
         public bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
         {
             int first=(int)a.y*Width+(int)a.x, second=(int)b.y*Width+(int)b.x;
-            ref var line=ref sightLines[((first*397)^second)&(sightLines.Length-1)];
+            // The map width is a multiple of 128. Fold the high bits back in
+            // so parallel streets do not all alias the same few cache entries.
+            int hash=(first*397)^second;
+            ref var line=ref sightLines[(hash^(hash>>10))&(sightLines.Length-1)];
             if (line.Revision==sightRevision && line.A.Equals(a) && line.B.Equals(b) &&
                 line.HeightA==aHeight && line.HeightB==bHeight && line.From==from && line.Into==into)
                 return line.Clear;
@@ -783,16 +794,18 @@ namespace Siltline
             var delta=b-a;
             int steps=Mathf.CeilToInt(delta.magnitude*density);
             float rise=end-start;
+            // A segment between interior points cannot cross a map edge.
+            bool edge=!Inside(a) || !Inside(b);
             for (int i=1;i<steps;++i)
             {
                 float t=i/(float)steps;
                 float x=a.x+delta.x*t, y=a.y+delta.y*t;
-                if (!(x>=0 && x<Width && y>=0 && y<Height)) return false;
+                if (edge && !(x>=0 && x<Width && y>=0 && y<Height)) return false;
                 float h=start+rise*t;
                 // Most samples clear the entire cell. Only construct a point for
                 // the slower building and terrain tests, at the same sample.
                 ref readonly var cell=ref sight[(int)y*Width+(int)x];
-                if (cell.Silhouette<=h && cell.Canopy<=h && cell.Ceiling<=h) continue;
+                if (cell.Top<=h) continue;
                 var p=new Vector2(x,y);
                 if ((cell.Silhouette > h || cell.Canopy > h) &&
                     !((from != null && from.Contains(p,.8f)) || (into != null && into.Contains(p,.8f)))) return false;
@@ -831,12 +844,15 @@ namespace Siltline
 
         public float Bed(Vector2 p)
         {
-            p.x=Mathf.Clamp(p.x,0,Width);
-            p.y=Mathf.Clamp(p.y,0,Height);
-            int x=Mathf.Min((int)p.x,Width-1), z=Mathf.Min((int)p.y,Height-1);
+            int x=(int)p.x, z=(int)p.y;
+            if (p.x<0) { p.x=0; x=0; }
+            else if (x>=Width) { p.x=Width; x=Width-1; }
+            if (p.y<0) { p.y=0; z=0; }
+            else if (z>=Height) { p.y=Height; z=Height-1; }
+            int i=z*Stride+x;
             float t = p.x-x;
-            float a = surface[x,z] + t*(surface[x+1,z]-surface[x,z]);
-            float b = surface[x,z+1] + t*(surface[x+1,z+1]-surface[x,z+1]);
+            float a = surface[i] + t*(surface[i+1]-surface[i]);
+            float b = surface[i+Stride] + t*(surface[i+Stride+1]-surface[i+Stride]);
             return a+(b-a)*(p.y-z);
         }
 

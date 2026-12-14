@@ -3166,6 +3166,25 @@
                 "graphicsStateInfoSet": [
                     {
                         "vertexLayout": 10128670425746340116,
+                        "renderPass": 5325411647626884789,
+                        "renderState": 3960533064645286770,
+                        "subPassIndex": 1,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": true,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    },
+                    {
+                        "vertexLayout": 10128670425746340116,
                         "renderPass": 2706061932052974388,
                         "renderState": 3960533064645286770,
                         "subPassIndex": 1,

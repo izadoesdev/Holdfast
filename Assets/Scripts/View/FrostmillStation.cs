@@ -74,10 +74,10 @@ namespace Siltline
             {
                 return Vector3.Cross(Vale.Railway(a+.25f)-Vale.Railway(a-.25f),y).normalized;
             }
-            int sleepers=Mathf.CeilToInt((Battlefield.Width+22)/.75f);
+            int sleepers=Mathf.CeilToInt((Battlefield.Width+2*Battlefield.Border)/.75f);
             for (int i=0;i<sleepers;i++)
             {
-                float a=-11+i*.75f;
+                float a=-Battlefield.Border+i*.75f;
                 var from=Vale.Railway(a);
                 var to=Vale.Railway(a+.75f);
                 var along=(to-from)*.5f;

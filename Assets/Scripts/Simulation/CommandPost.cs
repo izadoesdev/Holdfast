@@ -207,6 +207,7 @@ namespace Siltline
             if (g.LostAt<0 && g.Dead==g.People.Length) g.LostAt=now;
             g.Contact = report.Contact;
             g.EnRoute = report.Moving;
+            g.OnMission=report.OnMission;
             g.Acknowledged = report.Number;
             g.Safe = report.Safe;
             g.Busy = report.Working;
@@ -222,7 +223,7 @@ namespace Siltline
     internal readonly struct RollCall
     {
         public readonly int Id, Number, At, Wounded, Present, Garrison, Held, Dead;
-        public readonly bool Safe, Contact, Moving, Working, Paused;
+        public readonly bool Safe, Contact, Moving, Working, Paused, OnMission;
         public readonly Vector2 AtPoint, Destination;
         public readonly string Response, GarrisonName;
         public readonly PersonReport[] People;
@@ -236,6 +237,7 @@ namespace Siltline
             Safe = s.Safe;
             Destination = s.Destination;
             Working = s.Work != null;
+            OnMission=s.Mission!=null;
             Paused=Working && s.Work.ResumeAt>tick;
             Response = s.Response;
             People = new PersonReport[s.People.Length];

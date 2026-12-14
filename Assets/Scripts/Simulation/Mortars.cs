@@ -61,6 +61,19 @@ namespace Siltline
         internal int LaidAt=-1;
         internal Vector2 Baseplate, Lay;
         internal FireMission Mission;
+        internal Vector2 OrderedPoint;
+        internal int MissionOrder=-1;
+        internal bool SendingMission(Group g) => g.Pending && g.Issued==MissionOrder;
+        internal int AvailableRounds
+        {
+            get
+            {
+                int count=0;
+                foreach (var p in People)
+                    if (p.Mobile) count+=p.Ammo/Skirmish.RoundCost;
+                return count;
+            }
+        }
         internal int NextMortar;
     }
 
@@ -119,20 +132,36 @@ namespace Siltline
             return Mathf.Sqrt(-2*Mathf.Log(u))*Mathf.Cos(2*Mathf.PI*v);
         }
 
-        // A fire mission ordered on a point. It travels by radio like any order.
-        public string FireMission(Group g,Vector2 at)
+        internal Vector2? MissionPoint(Group g)
+        {
+            var s=blue[g.Id];
+            return s.SendingMission(g) ? s.OrderedPoint : s.Mission?.Target;
+        }
+
+        static readonly string tooClose=$"Too close: {MortarMinimum:F0} m minimum";
+
+        internal string MissionError(Group g,Vector2 at)
         {
             if (!CanOrder(g)) return "Unable";
             if (g.Role!=Role.Mortar) return "Not a mortar team";
             at=Battlefield.Clamp(at);
             float range=(at-g.Position).magnitude;
-            if (range<MortarMinimum) return $"Too close: {MortarMinimum:F0} m minimum";
+            if (range<MortarMinimum) return tooClose;
             if (range>MortarMaximum) return "Out of range";
             var s=blue[g.Id];
             if (s.Garrison!=null || s.Work!=null) return "Leave the building or the work first";
+            return null;
+        }
+
+        // A fire mission ordered on a point. It travels by radio like any order.
+        public string FireMission(Group g,Vector2 at)
+        {
+            var error=MissionError(g,at);
+            if (error!=null) return error;
+            var s=blue[g.Id];
             s.Standby=false;
             s.Queue.Clear();
-            Call(s,at,true);
+            Call(s,Battlefield.Clamp(at),true);
             return null;
         }
 
@@ -147,6 +176,8 @@ namespace Siltline
             string place=Location(at);
             if (ordered)
             {
+                s.OrderedPoint=at;
+                s.MissionOrder=serial;
                 record.OrderedAt=Ticks;
                 record.Destination=record.Position;
                 record.Course.Clear();

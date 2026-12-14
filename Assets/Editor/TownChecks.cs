@@ -261,7 +261,8 @@ namespace Siltline.Editor
             Require(game.Seconds>=Town.Standard/5+Town.Seconds,"faster than a five-town sweep");
             Require(peakLines<=2 && deployed.Contains(Role.AntiArmor) && deployed.Contains(Role.Guard) &&
                 deployed.Contains(Role.AFV) && (deployed.Contains(Role.IFV) || deployed.Contains(Role.Tank)),
-                $"town deployments: {string.Join(", ",deployed)}, peak rifles={peakLines}");
+                $"town deployments: {string.Join(", ",deployed)}, peak rifles={peakLines}, {game.Seconds:F0}s, {game.Rival.Count}/{game.Rival.Slots} units, "+
+                $"{game.Rival.Personnel} people, {game.Rival.Supplies} stores, IFV researched={game.Rival.CanRecruit(Role.IFV)}");
             int end=game.Ticks;
             game.Tick();
             Require(game.Ticks==end,"continued after victory");

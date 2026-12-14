@@ -18,6 +18,8 @@ namespace Siltline.Editor
             var start=new Vector2(25.5f,157.5f);
             Gestures(flat,start);
             Contacts(flat,start);
+            SightBoundary(flat,start);
+            SupportRoles(flat,start);
             MovingFire(flat,start);
             Priorities(flat,start);
             OpenGround(flat,start);
@@ -91,6 +93,56 @@ namespace Siltline.Editor
             game.Map.BlockSite((actor.Position+contact.Position)*.5f,4,8);
             actor.Track(game.Map,24);
             Check(actor.Target==null && actor.NextCheck==25,"kept tracking through cover");
+        }
+
+        static void SightBoundary(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            var observer=new Section(0,1,Role.Line,"Observer",at,-1,map,0).Leader;
+            var subject=new Section(0,-1,Role.Line,"Subject",at,-1,map,30).Leader;
+            observer.Position=at;
+            observer.Facing=Vector2.up;
+            subject.Position=at+Vector2.up*(observer.Sight-1);
+            subject.Stance=Stance.Stand;
+            Check(new Look(observer,100).Sees(map,subject),"standing contact at the sight boundary");
+            observer.See(new Sighting(subject.Key,100,"Observer",subject.Position,Vector2.down,Role.Line));
+            subject.Position+=Vector2.up*2;
+            Check(new Look(observer,101).Sees(map,subject) && !new Look(observer,101,true).Sees(map,subject),
+                "lost a known contact or gave new contacts the retention margin");
+            subject.Witness=observer;
+            Check(new Look(observer,101,true).Sees(map,subject) &&
+                !new Look(observer,100+Person.ContactMemory).Sees(map,subject),"personal memory never expired");
+            map.BlockSite((observer.Position+subject.Position)*.5f,4,8);
+            Check(!new Look(observer,102).Sees(map,subject) && !new Look(observer,102,true).Sees(map,subject),
+                "retained a live contact through a wall");
+        }
+
+        static void SupportRoles(Vale flat,Vector2 at)
+        {
+            var encounter=new Skirmish(flat);
+            encounter.StageCheck(-1,Role.AntiArmor,at);
+            encounter.StageCheck(1,Role.Warden,at-Vector2.right*17);
+            bool responded=false;
+            for (int i=0;i<80 && !responded;i++)
+            {
+                encounter.Tick();
+                foreach (var shot in encounter.Shots)
+                    if (shot.Side<0 && shot.Weapon==Weapon.Launcher) responded=true;
+            }
+            Check(responded,"rival specialist did not respond to the vehicle");
+
+            var game=new Skirmish(flat);
+            var team=game.StageCheck(-1,Role.Mortar,at);
+            for (int i=0;i<Skirmish.LayTicks+20;i++) game.Tick();
+            Check(team.Mission==null,"automatic mission without a report");
+            var point=at+Vector2.up*190;
+            game.ResidentDesk.Receive(new Sighting(9001,game.Ticks,"Scout",point,Vector2.down,Role.Line),game.Ticks);
+            for (int i=0;i<300 && team.Mission==null;i++) game.Tick();
+            Check(team.Mission is { Ordered:false } && team.Mission.Target==point,"rival ignored a valid team report");
+            for (int i=0;i<600 && game.Shells.Count==0;i++) game.Tick();
+            var group=game.ResidentDesk.Units[team.Id];
+            Check(game.Shells.Count>0 && group.OnMission && !group.Pending,
+                $"automatic mission interrupted: {group.Task} {group.Feedback}, active={group.OnMission}, setup={team.LaidAt}, at {team.Position}");
         }
 
         static void MovingFire(Vale flat,Vector2 at)

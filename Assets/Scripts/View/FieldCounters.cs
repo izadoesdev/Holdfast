@@ -403,7 +403,7 @@ namespace Siltline
                 if (live) Hitbox(Grow(t.Rect,CounterPad),Action.Unit,null,id);
                 bool hot = over == id || play.Hovered == g;
                 Counter(g,t.Rect,play.Selection.Contains(g),hot);
-                if (over == id) hint = g.Call+"  /  "+g.Activity;
+                if (over == id) hint = g.Call+"  /  "+Activity(g);
             }
             // One short line for each selected unit: its name and what it is doing.
             int placed = 0;
@@ -456,7 +456,7 @@ namespace Siltline
         {
             if (placed >= lines.Length) return placed;
             float callWidth=Length(g.Call,13,Type.Heavy);
-            float width = callWidth+Length(g.Activity,13)+20;
+            float width = callWidth+Length(Activity(g),13)+20;
             var r = t.Rect;
             var block = r;
             if (t.Cluster >= 0)
@@ -486,7 +486,7 @@ namespace Siltline
                 Block(line.x,line.y,2,line.height,white);
                 float x = line.x+8;
                 Text(g.Call,x,line.center.y,13,white,Type.Heavy);
-                Text(g.Activity,x+callWidth+6,line.center.y,13,g.Pending ? amber : ice);
+                Text(Activity(g),x+callWidth+6,line.center.y,13,g.Pending ? amber : ice);
                 return placed+1;
             }
             return placed;

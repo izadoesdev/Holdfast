@@ -230,11 +230,13 @@ namespace Siltline.Editor
             radio.Advance(game.Ticks);
             game.Sweep(team,radio);
             game.Sweep(team,radio);
+            Require(!team.LastDroneReport.HasValue,"Drone showed an undelivered report");
             Require(radio.Backlog>0,"No contact queued for the test sweep");
             Require(radio.Backlog==desk.PendingDroneReports.Count,
                 "Overlapping sweeps queued duplicate map markers");
             radio.Advance(game.Ticks+100);
-            Require(desk.PendingDroneReports.Count==0 && desk.Contacts.Count>0,"Map reports never arrived");
+            Require(desk.PendingDroneReports.Count==0 && team.LastDroneReport is Sighting last &&
+                desk.Contacts.TryGetValue(last.Key,out var seen) && seen.At==last.At,"Map reports never arrived");
             Require(game.Map.Routes.Nearest(team.Position+Vector2.right*24,Travel.Foot,out var goal,12) &&
                 game.Move(group,goal),"Drone team refused movement");
             game.Tick();
@@ -412,11 +414,21 @@ namespace Siltline.Editor
             Require(pair.Cost==155 && pair.Speed<Profile.Roster[(int)Role.Guard].Speed &&
                 Skirmish.Duration(Role.Sniper)==34,"Sniper pair lost its cost or mobility tradeoff");
             var recruits=new Skirmish(Vale.Load());
-            recruits.Company.Personnel=2*DeliverySchedule.Recruits;
-            recruits.Company.Supplies=2*DeliverySchedule.Stores;
-            Require(recruits.Enqueue(Role.Line)==null && recruits.Enqueue(Role.Line)==null &&
-                recruits.Enqueue(Role.Line)!=null && recruits.Company.Supplies<line.Cost,
-                "Two deliveries should fund two rifle squads, not three");
+            for (int t=0;t<DeliverySchedule.First*Production.TicksPerSecond;t++) recruits.Tick();
+            Require(recruits.Enqueue(Role.Line)==null && recruits.Personnel==0 &&
+                recruits.BuildError(Works.Research)!=null && recruits.Enqueue(Role.Line)!=null,
+                "The first squad should commit the entire opening draft");
+            recruits.CancelProduction(0);
+            var lab=recruits.FindSite(recruits.Company,Works.Research,recruits.Company.Yard,0,18);
+            Require(lab.HasValue && recruits.Commission(Works.Research,lab.Value,lab.Value)==null &&
+                recruits.Personnel==line.Personnel-2 && recruits.Enqueue(Role.Line)!=null,
+                "Lab staff and infantry must come from the same pool");
+            recruits.Cancel(recruits.WorksInProgress[0]);
+            Require(recruits.Personnel==line.Personnel,"Cancelled lab did not release its staff");
+            for (int t=0;t<DeliverySchedule.Period*Production.TicksPerSecond;t++) recruits.Tick();
+            Require(recruits.Enqueue(Role.Line)==null && recruits.Supplies>=line.Cost &&
+                recruits.Enqueue(Role.Line)!=null && recruits.Enqueue(Role.Scout)==null && recruits.Personnel==0,
+                "Two deliveries should staff one squad and scouts, even with supplies for two squads");
             CheckInfantry(Role.Guard,5);
             CheckInfantry(Role.AntiArmor,3);
             CheckInfantry(Role.Sniper,2);

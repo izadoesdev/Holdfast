@@ -303,7 +303,7 @@ namespace Siltline.Editor
                     if (tick==rules.StaffDelay+1) Require(a.LastCommandTick==tick,"missing response "+difficulty);
                     if (tick==DeliverySchedule.First*20)
                         Require(a.Rival.Inbound.Deliveries==1 && a.Rival.Inbound.Interval==DeliverySchedule.Period &&
-                            a.Rival.Supplies-money==DeliverySchedule.Stores && a.Rival.Personnel-staff==DeliverySchedule.Recruits,
+                            a.Rival.Supplies-money==DeliverySchedule.Stores && a.Rival.Personnel-staff==DeliverySchedule.FirstRecruits,
                             "delivery advantage "+difficulty);
                     if (tick%100==0) Require(a.StateHash()==b.StateHash(),"divergent battle "+difficulty);
                 }
@@ -561,9 +561,10 @@ namespace Siltline.Editor
                         Require(game.FriendlyMotion(g,m,1).Position==positions[index++],"uncommanded movement");
                 }
                 if(i==299) Require(game.Personnel==0,"freight credited before unloading");
-                if(i==300) Require(game.Supplies==190 && game.Personnel==12,"first arrival");
+                if(i==300) Require(game.Supplies==190 && game.Personnel==DeliverySchedule.FirstRecruits,"first arrival");
             }
-            Require(game.Personnel==24 && game.Supplies==280,"next arrival");
+            int available=DeliverySchedule.FirstRecruits+DeliverySchedule.Recruits;
+            Require(game.Personnel==available && game.Supplies==280,"next arrival");
             // Two deliveries can pay for any one unit. Check the actual order
             // gate here so a shortage cannot conceal an unlocked vehicle.
             foreach (Role role in Enum.GetValues(typeof(Role)))
@@ -573,11 +574,11 @@ namespace Siltline.Editor
                 Require(basic ? error==null : error!=null && error==game.Company.ResearchError(role) &&
                     game.Enqueue(role)==error,"opening roster gate: "+role);
             }
-            Require(game.Company.Queue.Count==0 && game.Company.Reserved==0 && game.Personnel==24 && game.Supplies==280,
+            Require(game.Company.Queue.Count==0 && game.Company.Reserved==0 && game.Personnel==available && game.Supplies==280,
                 "locked unit reserved space or spent resources");
             var site=ClearSite(game,Works.Research,vale.home+new Vector2(-4,26));
             Require(game.Commission(Works.Research,site,site)==null,"research lab order");
-            Require(game.Supplies==190 && game.Personnel==22,"research lab price");
+            Require(game.Supplies==190 && game.Personnel==available-2,"research lab price");
             var crew=game.Groups[0];
             float walked=0;
             for (int t=0;t<20*120 && !game.Company.HasLab;t++)
@@ -1065,6 +1066,7 @@ namespace Siltline.Editor
         {
             DistrictModels(vale);
             WindowWatch(vale);
+            CloseWatch();
             TerraceWatch();
             // Both ends are open, but the segment clips the far corner beyond
             // the circular scenery obstacle. Check the swept path, not just stops.
@@ -1353,6 +1355,44 @@ namespace Siltline.Editor
                 }
                 Require(shells==(two?2:1),$"{name}: found {shells} cutaway shells");
             }
+        }
+
+        static void CloseWatch()
+        {
+            var flat=Vale.Load();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            flat.props=new[]{new Vale.Prop {model="Farm",x=210,z=211,size=1,radius=3.6f}};
+            var game=new Skirmish(flat);
+            var house=game.Map.Structures.Find(b=>b.Model=="Farm");
+            var team=game.StageCheck(1,Role.Line,house.Door);
+            foreach (var p in team.People)
+            {
+                p.Position=p.Previous=house.Door;
+                Require(p.Hold(game.Map,house,1),"close watch reservation");
+            }
+            for (int i=0;i<210;i++) game.Tick();
+            var guard=Array.Find(team.People,p=>p.AtPost && !house.IsRoof(p.Post));
+            Require(guard!=null,"no close watch at a window");
+            var normal=house.Facing(guard.Post);
+            var point=guard.Aperture-normal*.06f;
+            Require(!house.Contains(point),"close watch contact was indoors");
+            var visitor=game.StageCheck(-1,Role.Line,point);
+            var guest=visitor.Leader;
+            guest.Position=guest.Previous=point;
+            guest.Facing=normal;
+            Require(new Look(guard,game.Ticks).Sees(game.Map,guest) &&
+                new Look(guest,game.Ticks).Sees(game.Map,guard),"blind strip at wall");
+            bool inside=false,outside=false;
+            for (int i=0;i<80 && !(inside && outside);++i)
+            {
+                game.Tick();
+                foreach (var shot in game.Shots)
+                {
+                    inside|=shot.Side>0;
+                    outside|=shot.Side<0;
+                }
+            }
+            Require(inside && outside,$"close window encounter: inside {inside}, outside {outside}");
         }
 
         static void TerraceWatch()
@@ -2713,7 +2753,9 @@ namespace Siltline.Editor
             Advance(game,60);
             // Fund all four sections at the current roster price. This check
             // exercises overflow and collapse, not the opening economy.
-            game.Company.Supplies=Mathf.Max(game.Company.Supplies,4*Profile.Roster[(int)Role.Line].Cost);
+            var line=Profile.Roster[(int)Role.Line];
+            game.Company.Supplies=Mathf.Max(game.Company.Supplies,4*line.Cost);
+            game.Company.Personnel=Mathf.Max(game.Company.Personnel,4*line.Personnel);
             Require(game.Deploy(Role.Line,out var squad)==null,"squad");
             var sections=new List<Group>{squad};
             var occupants=new List<Person>(Crew(game,squad).People);
@@ -2816,7 +2858,8 @@ namespace Siltline.Editor
                     return open;
                 }
                 var at=Open(new Vector2(80.5f,50.5f));
-                var target=Open(new Vector2(80.5f,320.5f));
+                // Leave the entire target area outside the expanded view of the home crew.
+                var target=Open(new Vector2(80.5f,264.5f));
                 var crew=game.StageCheck(1,Role.Mortar,at);
                 if (observed) game.StageCheck(1,Role.Scout,Open(target+new Vector2(0,-85)));
                 var team=game.Groups[crew.Id];
@@ -3158,11 +3201,11 @@ namespace Siltline.Editor
                 Advance(g,15);
                 var plan=Blueprint.Of(type);
                 int slots=g.Slots;
-                Require(g.Adapt(house,type)==null && g.Supplies==190-plan.ConversionCost && g.Personnel==11,"conversion price");
+                Require(g.Adapt(house,type)==null && g.Supplies==190-plan.ConversionCost && g.Personnel==DeliverySchedule.FirstRecruits-1,"conversion price");
                 Require(g.Adapt(house,type)!=null && g.FortifyError(house)!=null,"simultaneous work on same shell");
                 g.Cancel(g.WorksInProgress[0]);
                 Advance(g,3);
-                Require(g.Personnel==12 && g.Supplies==190 && house.Service==null,"conversion refund");
+                Require(g.Personnel==DeliverySchedule.FirstRecruits && g.Supplies==190 && house.Service==null,"conversion refund");
                 Require(g.Adapt(house,type)==null && house.Service==null,"conversion must take time");
                 for (int t=0;t<1200 && house.Service==null;t++) g.Tick();
                 Require(house.Service!=null && house.Service.Type==type && house.Service.Host==house,$"failed to fit {type} in {house.Name}");
@@ -3335,7 +3378,7 @@ namespace Siltline.Editor
             Require(jam.Company.Queue.Count==1 && jam.Company.Queue[0].BlockedSince>=0,"housing loss did not pause production");
             Advance(jam,30);
             Require(jam.Company.Queue.Count==0 && jam.Company.Reserved==0 &&
-                jam.Supplies==1090 && jam.Personnel==112,$"blocked head: {jam.Company.Queue.Count} queued, {jam.Company.Reserved} reserved, {jam.Supplies} supplies, {jam.Personnel} people");
+                jam.Supplies==1090 && jam.Personnel==100+DeliverySchedule.FirstRecruits,$"blocked head: {jam.Company.Queue.Count} queued, {jam.Company.Reserved} reserved, {jam.Supplies} supplies, {jam.Personnel} people");
         }
 
         // No supplies on either side: nothing is bought or built on credit.
@@ -3386,6 +3429,7 @@ namespace Siltline.Editor
             var f=game.Company;
             f.Supplies=500;
             f.ResearchPoints=100;
+            f.Personnel=Profile.Roster[(int)Role.Sniper].Personnel+Profile.Roster[(int)Role.Line].Personnel;
             Require(lab!=null && game.Research(Tech.Snipers)==null && f.StudyError(Tech.Drones)==null,"research fixture");
             var away=(lab.Position-game.Map.Yard).normalized;
             foreach (var g in game.Groups) game.Move(g,game.Map.Yard-away*10);

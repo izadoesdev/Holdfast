@@ -2,6 +2,37 @@
 #define SILTLINE_REFLECTED_SKY
 
 float4 _SiltlineGlassDrift;
+float4 _Vale; // playable width, height, ground atlas span and border in metres
+
+// Keep markings readable on the field. Fade transparent contact shadows,
+// brake lamps and dust as their vehicle crosses the outer road.
+half BorderVisibility(float2 at)
+{
+    float2 side=abs(at-.5*_Vale.xy)-.5*_Vale.xy;
+    return _Vale.w>0 ? 1-smoothstep(0,max(1,_Vale.w),max(side.x,side.y)) : 1;
+}
+
+// A single world-space bank crosses the land, river, railway and passing
+// vehicles. Let the outer haze disappear into the camera's clear colour.
+half3 ValleyMist(half3 colour, float2 at)
+{
+    float2 side=abs(at-.5*_Vale.xy)-.5*_Vale.xy;
+    float rim=max(side.x,side.y);
+    float border=_Vale.w;
+    if (border<=0 || rim<=-border) return colour;
+    half3 sky=unity_FogColor.rgb;
+    if (rim>=2*border) return sky;
+
+    float wide=smoothstep(30,360,unity_OrthoParams.y);
+    float roundness=border*lerp(.32,.8,wide);
+    float distanceToEdge=min(rim,-roundness)+length(max(side+roundness,0));
+    float2 p=(at-_SiltlineGlassDrift.xy*.32)/border;
+    float swell=sin(1.7*p.x-1.26*p.y)+.65*sin(3.8*p.y+2.1*p.x)+.3*cos(6.7*p.x-4.1*p.y);
+    float reach=lerp(.27,.65,wide)+.16*swell;
+    half mist=smoothstep(-reach*border,border,distanceToEdge);
+    half light=mist*(1-smoothstep(.35*border,2*border,distanceToEdge));
+    return lerp(colour,sky,mist)+light*(.65+.17*swell)*half3(.055,.066,.075);
+}
 
 // Shared reflected cloud bank. Only clouds drift; the horizon and seals stay put.
 half SkyCloud(float3 positionWS, float3 ray)

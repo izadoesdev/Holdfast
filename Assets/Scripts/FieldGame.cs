@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace Siltline
 {
-    public enum Tool { Select, Build, Rally, Occupy }
+    public enum Tool { Select, Build, Rally, Occupy, AimMission }
     public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading }
     public enum Action
     {
@@ -15,7 +15,7 @@ namespace Siltline
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
-        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench
+        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -104,6 +104,7 @@ namespace Siltline
         internal int TrenchNeeded { get; private set; }
         internal bool TrenchFits => TrenchNeeded>0 && TrenchPlaces.Count==TrenchNeeded;
         internal bool ShowTrench => TrenchNeeded>0 && AimHeading==Vector2.zero && (Mode==Tool.Occupy || Pulse<=0);
+        internal Vector2 MissionPoint => hud.OverChart(Pointer) ? hud.ToMap(Pointer) : WorldMouse;
         public Group First => Selection.Count > 0 ? Selection[0] : null;
         // Milliseconds spent in parts of the last frame, read by the player benchmark.
         internal double SimulationMs, FieldMs, MarksMs;
@@ -666,6 +667,7 @@ namespace Siltline
             TrenchNeeded=0;
             TrenchPlaces.Clear();
             if (Mode==Tool.Occupy && !Modal && First==null) Cancel();
+            if (Mode==Tool.AimMission && (Selection.Count!=1 || First.Role!=Role.Mortar || !Game.CanOrder(First) || SelectedPerson>=0)) Cancel();
             if (!Modal && First!=null && (!OverHud || aimTrench) &&
                 (Mode==Tool.Occupy || aimTrench || Mode==Tool.Select && !Dragging && !Aiming &&
                  HoveredStructure==null && HoveredWork==null))
@@ -839,7 +841,7 @@ namespace Siltline
                 if (Aiming) { ReleasePointer(); return; }
                 if (House!=null) { House=null; return; }
                 if (hud.DetailsOpen) { hud.Fold(); return; }
-                if (DiggingIn || Mode==Tool.Occupy) { Cancel(); return; }
+                if (DiggingIn || Mode is Tool.Occupy or Tool.AimMission) { Cancel(); return; }
                 if (First != null)
                 {
                     HaltInput();
@@ -1031,6 +1033,11 @@ namespace Siltline
             }
             if (click)
             {
+                if (Mode==Tool.AimMission && !Modal && (!OverHud || hud.OverChart(Pointer)))
+                {
+                    FireMission(MissionPoint);
+                    return;
+                }
                 bool unit = fieldLabel && hit.action == Action.Unit;
                 if (hit.action == Action.Map && !Modal)
                 {
@@ -1360,6 +1367,16 @@ namespace Siltline
                     Game.CyclePriority(id);
                     if (id>0 && id<Game.Sites.Count)
                         Notify($"Supply road to {Game.Sites[id].Name}: {Game.Sites[id].Priority.ToString().ToLowerInvariant()}");
+                    break;
+                case Action.AimMission:
+                    if (Selection.Count==1 && Game.CanOrder(First) && First.Role==Role.Mortar) BeginTool(Tool.AimMission);
+                    break;
+                case Action.FindDrone:
+                    if (First!=null && First.Role==Role.Drone && Game.DronePose(First,1,out var drone))
+                    {
+                        BeginNavigation();
+                        Rig.Frame(drone.Ground());
+                    }
                     break;
                 case Action.OccupyTrench:
                     BeginTool(Tool.Occupy);
@@ -1832,7 +1849,11 @@ namespace Siltline
                 unit??=g.Call;
             }
             if (mortars==0) return false;
-            if (sent>0) Mark(at);
+            if (sent>0)
+            {
+                Mark(at);
+                if (Mode==Tool.AimMission) Cancel();
+            }
             Result(sent>0 ? null : error,(sent==1 ? unit : sent+" mortars")+" / Fire mission / "+Game.Location(at));
             return true;
         }

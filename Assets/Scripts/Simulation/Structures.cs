@@ -116,6 +116,15 @@ namespace Siltline
         internal Vector2 Step(int post, int k) => new Vector2(ways[post][k].x,ways[post][k].z);
         internal float Rise(int post, int k) => ways[post][k].y;
         public Vector2 Facing(int i) => facings[i];
+
+        // The visual window point sticks out beyond the wall. Test the actual
+        // wall plane so a passer-by between the two stays visible from either end.
+        internal bool Faces(int post,Vector2 point)
+        {
+            var normal=facings[post];
+            if (!CanAdapt) return Vector2.Dot(point-posts[post],normal)>0;
+            return Vector2.Dot(point-Center,normal)>=(sides[post]<2 ? half.y : half.x);
+        }
         public Vector2 Corner(int i) =>
             FromModel(new Vector2(i == 0 || i == 3 ? -half.x : half.x,i < 2 ? -half.y : half.y));
         // Where someone at a post looks out: just beyond the wall at the window,
@@ -822,7 +831,10 @@ namespace Siltline
                 return;
             }
             exiting = displaced = false;
-            Way(relief>=0 ? reached : reached+1);
+            // During a round the first step back is the last waypoint we
+            // visited. Replay it without counting that waypoint twice.
+            if (relief>=0) --reached;
+            Way(reached+1);
             relief=-1;
         }
 
@@ -976,7 +988,8 @@ namespace Siltline
                 Lift = rise[0];
                 hall.RemoveAt(0);
                 rise.RemoveAt(0);
-                reached = exiting || relief>=0 ? Mathf.Max(-1,reached-1) : reached+1;
+                // An exit includes the current waypoint and ends at the door.
+                reached = exiting ? hall.Count-1 : relief>=0 ? reached-1 : reached+1;
                 if (hall.Count > 0) return;
                 if (relief>=0)
                 {

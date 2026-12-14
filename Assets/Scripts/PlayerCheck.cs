@@ -225,6 +225,7 @@ namespace Siltline
                 field.Rig.Center(Vale.UpperLift);
                 for (int i=0;i<12;i++) yield return null;
                 Save(lens,target,"FrostmillSummit");
+                yield return Departure(field,lens,target);
                 field.Act(Action.Menu);
                 field.Act(Action.Leave);
                 field.Act(Action.Main);
@@ -512,10 +513,11 @@ namespace Siltline
                     null : "Brief gap did not resume cleanly");
                 actor.Previous=actor.Position=new Vector2(290,225);
                 game.Tick();
-                for (int i=0;i<34;i++) yield return null;
+                int halfway=Mathf.RoundToInt(30*(FieldView.ContactHold+FieldView.FadeEnd));
+                for (int i=0;i<halfway;i++) yield return null;
                 float alpha=field.View.DisplayedAlpha(actor.Key,out _);
                 Require(alpha>0 && alpha<1 ? null : $"No intermediate fade: {alpha}");
-                for (int i=34;i<Mathf.CeilToInt(FieldView.FadeEnd*60)+2;i++) yield return null;
+                for (int i=halfway;i<Mathf.CeilToInt(FieldView.FadeEnd*60)+2;i++) yield return null;
                 Require(field.View.DisplayedAlpha(actor.Key,out _)==0 ? null : "Expired pose remained");
                 Debug.Log("Last-pose check passed: brief loss, return, gradual fade and expiry");
             }
@@ -775,7 +777,10 @@ namespace Siltline
             else if (Flag("-check-rival"))
                 yield return Rival(field);
             else if (Flag("-check-convoy"))
+            {
+                yield return Departure(field,lens,target);
                 yield return Convoy(field,lens,target);
+            }
             else if (Flag("-check-drone"))
             {
                 var origin=game.Map.Layout.home+Vector2.right*25;
@@ -784,14 +789,22 @@ namespace Siltline
                 field.Rig.Frame(origin);
                 for (int i=0;i<300 && !group.Scouting;i++) yield return null;
                 Require(group.Scouting && game.DronePose(group,1,out _) ? null : "Drone did not launch");
+                game.StageCheck(-1,Role.Hauler,team.DronePoint);
+                for (int i=0;i<140 && !team.LastDroneReport.HasValue;i++) game.Tick();
+                Require(team.LastDroneReport is Sighting seen && seen.Shape==Role.Hauler ? null : "Missing drone report");
+                field.Act(Action.Group,team.Id);
                 field.Act(Action.Chart);
                 for (int i=0;i<12;i++) yield return null;
                 Require(hud.ExpandedMap ? null : "Drone chart stayed closed");
                 Save(lens,target,"DroneChart");
                 field.Act(Action.Chart);
-                field.Rig.Center(team.DronePoint,true);
+                for (int i=0;i<4;i++) yield return null;
+                var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                yield return Click(mouse,hud.ControlCenter(Action.FindDrone));
                 for (int i=0;i<12;i++) yield return null;
                 Require(game.DronePose(group,1,out var air) ? null : "Lost flight while opening chart");
+                Save(lens,target,"DroneStatus");
+                yield return CompactSupport(hud,lens,target,Action.FindDrone,"DroneCompact");
                 var cameraHome=lens.transform.position;
                 float span=lens.orthographicSize;
                 lens.transform.position=air-lens.transform.forward*40;
@@ -808,7 +821,7 @@ namespace Siltline
             else if (Flag("-check-depot"))
                 yield return Depot(field,lens,target);
             else if (Flag("-check-mortar"))
-                yield return Mortar(field,lens,target);
+                yield return Mortar(field,hud,lens,target);
             else if (Flag("-check-distant"))
                 yield return Distant(field,lens,target);
             else if (Flag("-check-soak"))
@@ -831,7 +844,7 @@ namespace Siltline
                 yield return CameraBreak(field,hud,lens,target);
             else if (Flag("-check-overview"))
             {
-                for (int i=0;i<3100;i++) game.Tick();
+                while (game.Inbound.Deliveries<5) game.Tick();
                 game.Prebuild(Works.Research);
                 game.Prebuild(Works.Bunkhouse);
                 foreach (Role type in new[]{ Role.Line,Role.Line,Role.Medic,Role.Warden })
@@ -1266,7 +1279,7 @@ namespace Siltline
         static IEnumerator Buildings(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
-            while (game.Inbound.Deliveries<2) game.Tick();
+            while (game.Inbound.Deliveries<3) game.Tick();
             game.Prebuild(Works.Research);
             Require(game.Deploy(Role.Line,out var squad));
             Require(game.Deploy(Role.Line,out var extra));
@@ -1367,11 +1380,10 @@ namespace Siltline
             int upstairs=0;
             for (int i=0;i<house.Capacity;i++) if (house.Holders[i]!=null && house.Holders[i].Inside && house.Storey(i)>1) ++upstairs;
             Require(house.Inside==house.Capacity && upstairs>=4 ? null : $"{house.Name} holds {house.Inside}/{house.Capacity}, {upstairs} upstairs");
-            // The current last-pose hold is half a second, followed by
-            // a smooth fade to expiry. Check both boundaries and the curve.
-            Require(FieldView.ContactAlpha(.1f)==1 && FieldView.ContactAlpha(.5f)==1 &&
-                FieldView.ContactAlpha(1) is >0 and <1 && FieldView.ContactAlpha(2)>0 &&
-                FieldView.ContactAlpha(2)<FieldView.ContactAlpha(1) && FieldView.ContactAlpha(2.4f)==0
+            float early=FieldView.ContactAlpha(Mathf.Lerp(FieldView.ContactHold,FieldView.FadeEnd,.25f));
+            float late=FieldView.ContactAlpha(Mathf.Lerp(FieldView.ContactHold,FieldView.FadeEnd,.75f));
+            Require(FieldView.ContactAlpha(.1f)==1 && FieldView.ContactAlpha(FieldView.ContactHold)==1 &&
+                early<1 && early>late && late>0 && FieldView.ContactAlpha(FieldView.FadeEnd)==0
                 ? null : "Last-pose fade not bounded");
             Debug.Log($"HOUSES {house.Name}: {house.Inside}/{house.Capacity} inside, {upstairs} upstairs");
 
@@ -2736,6 +2748,37 @@ namespace Siltline
 
         // Four of our tanks driving in column past the middle of a mid-zoom
         // view, as a player hears them: Convoy.wav and three stills.
+        static IEnumerator CompactSupport(FieldHud hud,Camera lens,RenderTexture target,Action action,string name)
+        {
+            var small=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+            lens.targetTexture=small;
+            for (int i=0;i<5;i++) yield return null;
+            var hit=hud.Hit(hud.ControlCenter(action),out bool label);
+            Require(!label && hit.Item1==action ? null : "Covered support control: "+name);
+            Save(lens,small,name);
+            lens.targetTexture=target;
+            small.Release();
+            Destroy(small);
+            for (int i=0;i<4;i++) yield return null;
+        }
+
+        static IEnumerator Departure(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var truck=game.Inbound;
+            string map=game.Map.Layout.Winter ? "Frostmill" : "Alder";
+            for (int i=0;i<1400 && (truck.State!=Freight.Homebound || !truck.OnMap);i++) game.Tick();
+            Require(truck.State==Freight.Homebound && truck.OnMap ? null : "No departure");
+            for (int i=0;i<220 && Battlefield.Inside(truck.Position,6);++i) game.Tick();
+            field.Rig.Center(truck.Position,true);
+            for (int i=0;i<5;i++) yield return null;
+            Save(lens,target,map+"Departure");
+            for (int i=0;i<220 && truck.OnMap;i++) game.Tick();
+            for (int i=0;i<12;i++) yield return null;
+            Require(truck.Visible && !truck.OnMap && truck.Speed>0 ? null : "Vehicle vanished at the edge");
+            Save(lens,target,map+"Beyond");
+        }
+
         static IEnumerator Convoy(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
@@ -2869,7 +2912,7 @@ namespace Siltline
         // the open, a scout watching them. MortarLaunch000.jpg... closes on the
         // tube firing its first round; MortarImpact000.jpg... watches the rounds
         // for effect land, each with its .wav.
-        static IEnumerator Mortar(FieldGame field,Camera lens,RenderTexture target)
+        static IEnumerator Mortar(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
         {
             var game=field.Game;
             var axis=field.Rig.Right;
@@ -2896,7 +2939,21 @@ namespace Siltline
             Require(crew.LaidAt>=0 && game.Ticks>=crew.LaidAt ? null : "the mortar was not laid");
             // Laid on the expected direction of the target, as a crew would be.
             crew.Lay=(point-crew.Baseplate).normalized;
-            Require(game.FireMission(game.Groups[crew.Id],point));
+            field.Act(Action.Group,crew.Id);
+            field.Rig.Center(tube,true);
+            for (int i=0;i<4;i++) yield return null;
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            yield return Click(mouse,hud.ControlCenter(Action.AimMission));
+            Require(field.Mode==Tool.AimMission ? null : "Missing mission control");
+            int issued=game.Groups[crew.Id].Issued;
+            yield return Click(mouse,lens.WorldToScreenPoint(tube.World(game.Map.Elevation(tube))));
+            Require(field.Mode==Tool.AimMission && game.Groups[crew.Id].Issued==issued ? null : "Invalid target consumed the order");
+            field.Rig.Center(point,true);
+            Point(mouse,lens.WorldToScreenPoint(point.World(game.Map.Elevation(point))));
+            for (int i=0;i<4;i++) yield return null;
+            Save(lens,target,"MissionPreview");
+            yield return Click(mouse,lens.WorldToScreenPoint(point.World(game.Map.Elevation(point))));
+            Require(field.Mode==Tool.Select && game.Groups[crew.Id].Task=="Fire mission" ? null : "Mission refused");
             field.Rig.Center(crew.Baseplate,true);
             field.Rig.Inspect(crew.Baseplate,false);
             int fired=game.Shells.Count;
@@ -2904,6 +2961,9 @@ namespace Siltline
                 Vector2.Angle(crew.Lay,crew.Mission.Target+crew.Mission.Offset-crew.Baseplate)<=3;
             for (int i=0;i<1500 && !Ready();i++) yield return null;
             Require(Ready() ? null : "the fire mission never reached the tube");
+            Require(crew.Mission.Ordered ? null : "Manual order did not take priority");
+            Save(lens,target,"MortarStatus");
+            yield return CompactSupport(hud,lens,target,Action.AimMission,"MortarCompact");
             bool listener=Flag("-check-listener");
             yield return Recording("MortarLaunch",150,listener?0:1,lens,target);
             Require(game.Shells.Count>fired ? null : "the mortar did not fire");
@@ -3145,7 +3205,11 @@ namespace Siltline
             while (game.Inbound.Deliveries<2) game.Tick();
             game.Prebuild(Works.Research);
             game.Prebuild(Works.Bunkhouse);
-            foreach (var role in new[]{Role.Line,Role.Line,Role.Scout,Role.Medic,Role.Guard,Role.Warden,Role.Line})
+            // Fund the display fixture at once. Waiting for each recruit lets
+            // the rival overrun the idle starting group before the box test.
+            var roster=new[]{Role.Line,Role.Line,Role.Scout,Role.Medic,Role.Guard,Role.Warden,Role.Line};
+            foreach (var role in roster) game.Company.Personnel+=Profile.Roster[(int)role].Personnel;
+            foreach (var role in roster)
             {
                 Skirmish.StudyForCheck(game.Company,role);
                 for (int i=0;i<20*600 && game.RecruitError(role)!=null && game.RecruitError(role).StartsWith("Need");i++) game.Tick();
@@ -4327,6 +4391,7 @@ namespace Siltline
                 new Vector2(122,109), relays[0]+new Vector2(-9,3), new Vector2(160,120),
                 new Vector2(200,100), new Vector2(149,115) };
             var roles=new[]{Role.Line,Role.Line,Role.Line,Role.Medic,Role.Warden,Role.Guard,Role.Scout};
+            foreach (var role in roles) Company.Personnel+=Profile.Roster[(int)role].Personnel;
             for (int n=0;n<roles.Length;n++)
             {
                 StudyForCheck(Company,roles[n]);

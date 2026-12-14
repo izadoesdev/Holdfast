@@ -31,6 +31,11 @@ namespace Siltline.Editor
                 prior=courier.Speed;
             }
             if (fastest<4 || courier.Deliveries!=1) throw new InvalidOperationException("Convoy schedule failed");
+            foreach (var home in new[]{Vale.Load().home,Vale.Load(true).home})
+            {
+                CheckSpur(home,1);
+                CheckSpur(Battlefield.Mirror(home),-1);
+            }
             var game=new Skirmish(layout);
             var unit=game.StageCheck(1,Role.AFV,start);
             var driver=unit.Leader;
@@ -54,6 +59,28 @@ namespace Siltline.Editor
                 throw new InvalidOperationException("Driving fixture failed to block the direct lane");
             Drive(map,Role.Warden,start,goal,true);
             Drive(map,Role.IFV,start,goal,true);
+        }
+
+        static void CheckSpur(Vector2 home,int side)
+        {
+            var run=new DeliverySchedule(home,side) { Fleet=4 };
+            int entries=0,exits=0;
+            for (int tick=1;tick<=(DeliverySchedule.First+run.Interval)*Production.TicksPerSecond;tick++)
+            {
+                var previous=run.Position;
+                bool wasOnMap=run.OnMap;
+                bool delivered=run.Advance();
+                if (delivered && (!run.OnMap || tick!=(DeliverySchedule.First+(run.Deliveries-1)*run.Interval)*Production.TicksPerSecond))
+                    throw new InvalidOperationException("Convoy missed the scheduled handover");
+                if ((run.Position-previous).sqrMagnitude>1 || !run.Visible && Battlefield.Inside(run.Position,-Battlefield.Border))
+                    throw new InvalidOperationException("Truck vanished or jumped within the visible spur");
+                if (wasOnMap==run.OnMap) continue;
+                if (!run.Visible || run.Speed<=0 || run.Loaded!=run.OnMap)
+                    throw new InvalidOperationException("Truck stopped or changed load at the map boundary");
+                if (run.OnMap) ++entries; else ++exits;
+            }
+            if (entries!=2 || exits!=1 || run.Deliveries!=2)
+                throw new InvalidOperationException("Incomplete round trip on the delivery spur");
         }
 
         static void Drive(Battlefield map,Role role,Vector2 start,Vector2 goal,bool detour)

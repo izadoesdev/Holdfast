@@ -154,10 +154,15 @@ namespace Siltline.Editor
             f.Sites[0].Ammo=100;
             game.Distribute(f);
             Require(team.Reserve>18 && team.Reserve+f.Sites[0].Ammo==100,"Stock handling lost stores or failed to speed up");
+            int first=f.NextRecruits;
             for (int i=0;i<Production.TicksPerSecond*DeliverySchedule.First;i++) game.Tick();
-            Require(f.Supplies==500+f.DeliveryStores && f.Personnel==50+f.DeliveryRecruits &&
-                f.DeliveryStores>DeliverySchedule.Stores && f.DeliveryRecruits>DeliverySchedule.Recruits,
+            Require(f.Supplies==500+f.DeliveryStores && f.Personnel==50+first &&
+                f.DeliveryStores>DeliverySchedule.Stores && first==DeliverySchedule.FirstRecruits+1,
                 "Upgraded delivery did not arrive");
+            int next=f.NextRecruits;
+            for (int i=0;i<Production.TicksPerSecond*f.Inbound.Interval;i++) game.Tick();
+            Require(next==DeliverySchedule.Recruits+1 && f.Personnel==50+first+next &&
+                f.Supplies==500+2*f.DeliveryStores,"Regular delivery lost its volunteer or repeated the opening bonus");
         }
 
         static void ForwardOrders()

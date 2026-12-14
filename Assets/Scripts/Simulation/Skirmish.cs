@@ -104,7 +104,11 @@ namespace Siltline
             return team;
         }
 
-        static float DistanceSquared(Vector2 a, Vector2 b) => (a-b).sqrMagnitude;
+        static float DistanceSquared(Vector2 a, Vector2 b)
+        {
+            float x=a.x-b.x,y=a.y-b.y;
+            return x*x+y*y;
+        }
 
         // Radios work best near a side's own FOBs and the forward bases its trucks reach.
         bool Supported(Section s)
@@ -180,10 +184,17 @@ namespace Siltline
                     }
                 }
             }
-            var area = Nearby(look.Eye,look.Radius);
-            for (int y=area.yMin; y<area.yMax; ++y)
-            for (int x=area.xMin; x<area.xMax; ++x)
-            for (var p=sectors[y*Columns+x]; p!=null; p=p.NextInSector)
+            // Match the small margin used to retain a recently seen contact.
+            float search=observer.Seen is Sighting recent && Ticks-recent.At<Person.ContactMemory ? look.Radius*(1+Look.ReleaseMargin) : look.Radius;
+            float range=observer.Range, rangeSquared=range*range;
+            bool human=s.Stats.Human;
+            var area = Nearby(look.Eye,search);
+            // Nearby always returns a positive rectangle. Avoid normalising
+            // RectInt and multiplying the row index again for every cell.
+            int left=area.x, width=area.width, end=left+area.yMax*Columns;
+            for (int row=left+area.y*Columns;row<end;row+=Columns)
+            for (int cell=row;cell<row+width;++cell)
+            for (var p=sectors[cell]; p!=null; p=p.NextInSector)
             {
                 if (p == observer) continue;
                 bool friendly = p.Team.Side == s.Side;
@@ -200,10 +211,11 @@ namespace Siltline
                 }
                 if (!p.Mobile || p==target) continue;
                 float d=DistanceSquared(look.Eye,p.Aperture);
-                if (d>look.Radius*look.Radius) continue;
-                float score=observer.TargetScore(p,d,Ticks);
-                bool nearerArmor=s.Stats.Human && d<nearestArmor && Profile.Armored(p.Team.Role);
+                if (d>search*search) continue;
+                bool nearerArmor=human && d<nearestArmor && Profile.Armored(p.Team.Role);
                 bool nearerReport=target==null && d<nearestReport;
+                if (!nearerArmor && !nearerReport && d>rangeSquared) continue;
+                float score=d>rangeSquared ? float.MaxValue : observer.TargetScore(p,d,Ticks);
                 if (score>=bestTarget && !nearerReport && !nearerArmor) continue;
                 if (!look.Sees(Map,p)) continue;
                 if (nearerArmor)

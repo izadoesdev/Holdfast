@@ -7,9 +7,14 @@ namespace Siltline
     // from the edge to the yard is kept clear. The clock runs from the start.
     public sealed class DeliverySchedule
     {
-        public const int First = 15, Period = 45, Stores = 90, Recruits = 12;
-        const int TravelTicks = 140, UnloadTicks = 60;
-        readonly Vector2 gate, bay;
+        public const int First = 15, Period = 45, Stores = 90, Recruits = 3;
+        // The first truck can staff one squad. Every later load is shared by
+        // new units, replacement soldiers and the buildings the side opens.
+        public static int FirstRecruits => Profile.Roster[(int)Role.Line].Personnel;
+        // Allow four more seconds on either leg for the road beyond the
+        // boundary. Even the shortest fleet cycle leaves the lane empty.
+        const int TravelTicks = 220, UnloadTicks = 60;
+        readonly Vector2 gate, bay, approach, terminus;
         int tick, due=First*20, last=-10000;
         public int Fleet { get; internal set; }=1;
         public int Interval => Fleet switch { 1=>Period,2=>36,3=>31,_=>28 };
@@ -23,6 +28,7 @@ namespace Siltline
         internal float CycleProgress => Mathf.InverseLerp(Deliveries==0 ? 0 : last,Due,tick);
         int Due => due;
         public bool Visible { get; private set; }
+        public bool OnMap => Visible && Battlefield.Inside(Position);
         public bool Loaded { get; private set; }
         public Vector2 Previous { get; private set; }
         public Vector2 Position { get; private set; }
@@ -32,7 +38,6 @@ namespace Siltline
         {
             get
             {
-                var approach=(bay-gate).normalized;
                 if (State==Freight.Homebound) return -approach;
                 if (State!=Freight.Unloading) return approach;
                 // Finish the half turn early so the rendered heading can settle.
@@ -61,7 +66,11 @@ namespace Siltline
                 bay=home+new Vector2(-10*side,south ? -13 : 13);
                 gate=new Vector2(bay.x,end);
             }
-            Previous=Position=gate;
+            approach=(bay-gate).normalized;
+            // The whole vehicle, including its rear overhang, starts and
+            // finishes behind the mist. Reservation stays on the playable road.
+            terminus=gate-approach*(Battlefield.Border+8);
+            Previous=Position=terminus;
         }
 
         public bool Reserved(Vector2 p,float pad) =>
@@ -96,21 +105,21 @@ namespace Siltline
             if (Deliveries>0 && since<=TravelTicks)
             {
                 State=Freight.Homebound;
-                Position=Vector2.Lerp(bay,gate,TravelProgress(since));
+                Position=Vector2.Lerp(bay,terminus,TravelProgress(since));
                 Visible=true;
                 Loaded=false;
             }
             else if (left<=TravelTicks+UnloadTicks)
             {
                 State=left>UnloadTicks ? Freight.Outbound : Freight.Unloading;
-                Position=Vector2.Lerp(gate,bay,TravelProgress(TravelTicks+UnloadTicks-left));
+                Position=Vector2.Lerp(terminus,bay,TravelProgress(TravelTicks+UnloadTicks-left));
                 Visible=true;
             }
             else
             {
                 State=Freight.Loading;
                 Visible=false;
-                Previous=Position=gate;
+                Previous=Position=terminus;
             }
             return unload;
         }
@@ -498,12 +507,13 @@ namespace Siltline
         {
             var desk = Desk(f.Side);
             f.AdvanceResearch();
+            int recruits=f.NextRecruits;
             if (!f.Sites[0].Lost && f.Inbound.Advance())
             {
                 f.Supplies+=f.DeliveryStores;
-                f.Personnel+=f.DeliveryRecruits;
+                f.Personnel+=recruits;
                 f.Sites[0].Ammo=Mathf.Min(2400,f.Sites[0].Ammo+360);
-                desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{f.DeliveryStores} supplies  +{f.DeliveryRecruits} personnel  /  ammo stocked");
+                desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{f.DeliveryStores} supplies  +{recruits} personnel  /  ammo stocked");
             }
             SupplyTrucks(f);
             Produce(f);

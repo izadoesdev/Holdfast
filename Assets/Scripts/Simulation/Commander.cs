@@ -817,8 +817,11 @@ namespace Siltline
             if (Unlock(Role.Guard)) return;
             if (now<fieldDemandUntil && own.Works.Count>=2 && Unlock(Role.Specialist)) return;
             if (Unlock(Role.Warden)) return;
-            if (fieldPatients>=2 && Unlock(Role.Ambulance)) return;
+            if (towns.Count>0 && (Unlock(Role.AFV) || Unlock(Role.Mortar))) return;
             if (Unlock(Role.IFV)) return;
+            if (Unlock(Role.Mortar)) return;
+            if (fieldPatients>=2 && Unlock(Role.Ambulance)) return;
+            if (Unlock(Role.Drone)) return;
             if (casualties>=3 && Pursue(Tech.Recovery)) return;
             if (fieldShortages>=2 && Pursue(Tech.Handling)) return;
             if (Unlock(Role.Tank)) return;
@@ -953,6 +956,9 @@ namespace Siltline
             {
                 foreach (var role in vehicleMix)
                 {
+                    // The first carrier already fills the relay role. Reserve
+                    // the next crew and slot for the next combat vehicle.
+                    if (role==Role.AFV && roster[(int)Role.Warden]>0 && roster[(int)Role.IFV]==0) continue;
                     if (roster[(int)role]!=0 || !Eligible(role)) continue;
                     vehicle=role;
                     break;
@@ -973,20 +979,22 @@ namespace Siltline
                 // Save across trucks for the next role missing at the flags.
                 Need(Role.Line);
                 Need(Role.AntiArmor);
-                Need(Role.AFV);
                 Need(Role.Guard);
-                if (!hasArmour) Need(Role.Warden);
+                // Save the first vehicle crew for a relay rather than tying
+                // up the last slot before its research completes.
+                Need(Role.AFV);
+                Need(Role.Mortar);
                 if (fieldPatients>0) Need(Role.Medic);
                 if (sawArmor>0) Need(Role.Tank);
                 Need(Role.IFV);
                 if (fieldShortages>0) Need(Role.Hauler);
-                Need(Role.Mortar);
+                Need(Role.Drone);
                 Need(Role.Sniper);
                 Need(Role.Tank);
-                Need(Role.Drone);
             }
             else if (!townMatch && canOrder && line>=2 && guard>0 && crews>0 && hasArmour)
             {
+                if (vehicle is not (Role.Tank or Role.IFV)) Need(Role.Mortar);
                 if (fieldPatients>0 && medic==0) Need(Role.Medic);
                 if (fieldShortages>0) Need(Role.Hauler);
                 if (fieldPatients>0 && medic>0) Need(Role.Ambulance);
@@ -995,10 +1003,8 @@ namespace Siltline
                     if (backlogWork) Need(Role.Workshop);
                     if (secured>=1) Need(Role.Hauler);
                     if (secured>=2 && minutes>=10 && medic>0) Need(Role.Ambulance);
-                    // A mortar behind the held ground answers the contacts the line reports.
-                    if (secured>=1 && minutes>=9) Need(Role.Mortar);
+                    if (secured>=1) Need(Role.Drone);
                     if (secured>=1) Need(Role.Sniper);
-                    if (secured>=2) Need(Role.Drone);
                 }
             }
             bool needPatrol=!townMatch && canOrder && minutes>3 && roster[(int)Role.Scout]==0 && line>=2 && Eligible(Role.Scout);
@@ -1773,16 +1779,27 @@ namespace Siltline
         // sighting. Keep a posting across several reports before reconsidering.
         bool Cover(Group g,CommandPost reports)
         {
-            if (g.Role is not (Role.Sniper or Role.Drone or Role.AntiArmor or Role.Mortar)) return false;
+            // Keep stationary support off the flag rotation. Entering a
+            // building or marching to the next flag cancels their work.
+            if (g.Role is not (Role.Drone or Role.Mortar) &&
+                (towns.Count>0 || g.Role is not (Role.Sniper or Role.AntiArmor))) return false;
+            // A mission acknowledgement also refreshes the roll call.
+            // Do not mistake that update for a request to move the team.
+            if (g.OnMission) return true;
             bool first=posted.Add(g.Role);
             if (coverage.TryGetValue(g.Id,out var post) && now<post.until) return true;
             var anchor=first && secured>0 ? Frontier : own.Depot.Position;
+            if (towns.Count>0)
+                anchor=towns[TownChoice(g,reports,true,ReportedTown())].Center;
             if (first && g.Role==Role.AntiArmor)
             {
                 float best=65*65;
+                int latest=-1;
+                Vector2 report=default;
                 foreach (var c in reports.Contacts.Values)
                 {
                     if (now-c.At>=300 || !Profile.Armored(c.Shape)) continue;
+                    if (c.At>latest) { latest=c.At; report=c.Position; }
                     foreach (var site in own.Sites)
                     {
                         if (site.Lost) continue;
@@ -1792,17 +1809,22 @@ namespace Siltline
                         { best=d; anchor=site.Position; }
                     }
                 }
+                if (latest>=0 && best==65*65)
+                    anchor=Vector2.MoveTowards(report,g.Position,Person.AntiArmorRange*.6f);
             }
-            // The mortar sits well back, out of sight of the enemy's line.
+            var back=(home-anchor).sqrMagnitude>1 ? (home-anchor).normalized : -ahead;
             var point=g.Role switch
             {
-                Role.Mortar=>Frontier-ahead*30+side*6,
-                Role.Drone=>anchor-ahead*16,
+                Role.Mortar=>towns.Count>0 ? Vector2.MoveTowards(anchor,home,Skirmish.MortarMinimum+Town.Radius+20)
+                    : secured>0 ? Frontier+back*30+side*6 : home+side*6,
+                Role.Drone=>anchor+back*16,
                 Role.Sniper=>anchor+side*9,
                 _=>anchor-side*13
             };
             if (g.Feedback!=null && g.Feedback.Contains("Cannot reach") && (post.point-point).sqrMagnitude<9)
                 point=anchor-(point-anchor);
+            point=Battlefield.Clamp(point);
+            if (map!=null && map.Routes.NearestReachable(g.Position,point,Travel.Foot,out var open,12)) point=open;
             coverage[g.Id]=(point,now+600);
             Task(g,new Direction(g.Id,Around(g,point),g.Role is Role.Sniper or Role.Drone?"Observe post":g.Role==Role.Mortar?"Mortar position":"Cover services"),now,200);
             return true;
@@ -1861,7 +1883,7 @@ namespace Siltline
                     recovering.Remove(g.Id);
                 }
                 if (g.Role==Role.AntiArmor && hunting) { hunters.Add(g); continue; }
-                if (g.Role==Role.Medic || towns.Count==0 && Cover(g,reports)) continue;
+                if (g.Role==Role.Medic || Cover(g,reports)) continue;
                 if (!g.Stats.Human) continue;
                 if (towns.Count>0) { available.Add(g); continue; }
                 // A scout can cover a local vacancy, but must never count
@@ -1928,9 +1950,7 @@ namespace Siltline
                 if (pressed!=null && assault.Count==0)
                 {
                     if (launched>=0) Finish(false);
-                    if (armour.Count>0)
-                        Task(armour[0],new Direction(armour[0].Id,at,"Support the defence"),tick,200);
-                    HoldVehicles(tick,armour.Count>0?armour[0].Id:-1);
+                    DeployVehicles(tick,at,"Support the defence");
                     return;
                 }
             }
@@ -1999,7 +2019,7 @@ namespace Siltline
             }
             if (assault.Count == 0)
             {
-                HoldVehicles(tick,-1);
+                DeployVehicles(tick,holder?.Position ?? defender?.Position ?? Frontier,"Support the line");
                 return;
             }
             int left = 0, near = 0;
@@ -2178,41 +2198,56 @@ namespace Siltline
             Escort(reports,tick);
         }
 
-        void HoldVehicles(int tick,int except)
+        void DeployVehicles(int tick,Vector2 anchor,string reason)
         {
             for (int i=0;i<armour.Count;++i)
-            {
-                var g=armour[i];
-                if (g.Id!=except) Task(g,new Direction(g.Id,home+ahead*26+side*(i*10-15),"Hold the yard"),tick,600);
-            }
+                Support(armour[i],anchor,reason,i,tick);
         }
 
-        // Keep one stable vehicle assignment even while its order is pending.
+        void Support(Group vehicle,Vector2 anchor,string reason,int slot,int tick)
+        {
+            if (vehicle.Pending) return;
+            var back=(home-anchor).sqrMagnitude>1 ? (home-anchor).normalized : -ahead;
+            float lane=(slot%2==0 ? -1 : 1)*((slot+1)/2)*8;
+            bool trailing=(anchor-vehicle.Position).sqrMagnitude>24*24;
+            var at=Battlefield.Clamp(anchor+back*(trailing ? 8 : 12)+Vector2.Perpendicular(back)*lane);
+            if (map!=null && map.Routes.NearestReachable(vehicle.Position,at,Travel.Wheel,out var road,12)) at=road;
+            bool refresh=trailing && (vehicle.Destination-at).sqrMagnitude>12*12;
+            Task(vehicle,new Direction(vehicle.Id,at,reason),tick,refresh?100:200,refresh);
+        }
+
         void Escort(CommandPost reports, int tick)
         {
             Accompany(reports,tick);
             if (armour.Count==0) return;
-            Group c=null;
+            Group primary=null;
             foreach (var vehicle in armour)
             {
-                // A new recruit at home should not send the existing escort
-                // back across the district halfway through its assignment.
-                if (vehicle.Id==escort) { c=vehicle; break; }
-                if (c==null && vehicle.Role==Role.Tank && (secured<stops.Length || Attacks%2==0)) c=vehicle;
+                if (vehicle.Id==escort) { primary=vehicle; break; }
+                if (primary==null && vehicle.Role==Role.Tank && (secured<stops.Length || Attacks%2==0)) primary=vehicle;
             }
-            c??=armour[(Attacks-1)%armour.Count];
-            escort=c.Id;
-            HoldVehicles(tick,escort);
-            Group lead=null;
+            primary??=armour[Mathf.Max(0,Attacks-1)%armour.Count];
+            escort=primary.Id;
+            // Keep the original assignment stable. Additional vehicles share
+            // the moving groups, with separate destinations even for one group.
+            Group lead=null,other=null;
             foreach (var g in reports.Units)
-                if (assault.Contains(g.Id) && (lead==null || (g.Position-c.Position).sqrMagnitude<(lead.Position-c.Position).sqrMagnitude)) lead=g;
+            {
+                if (!assault.Contains(g.Id)) continue;
+                if (lead==null || (g.Position-primary.Position).sqrMagnitude<(lead.Position-primary.Position).sqrMagnitude)
+                { other=lead; lead=g; }
+                else other=g;
+            }
             if (lead==null) return;
-            // Stay on the home side, far enough back that the infantry meets the
-            // enemy first. Refresh a stale rendezvous, not a nearby one.
-            bool trailing=(lead.Position-c.Position).sqrMagnitude>24*24;
-            var at=lead.Position+(home-lead.Position).normalized*(trailing?8:14);
-            bool refresh=trailing && c.EnRoute && (c.Destination-at).sqrMagnitude>12*12;
-            Task(c,new Direction(c.Id,at,"Support "+lead.Call),tick,refresh?100:200,refresh);
+            Support(primary,lead.Position,"Support "+lead.Call,0,tick);
+            int slot=0;
+            foreach (var vehicle in armour)
+            {
+                if (vehicle==primary) continue;
+                ++slot;
+                var group=slot%2==1 && other!=null ? other : lead;
+                Support(vehicle,group.Position,"Support "+group.Call,slot,tick);
+            }
         }
 
         // Against reported armour, anti-armour teams go with the attack, a

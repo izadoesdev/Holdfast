@@ -7,6 +7,7 @@ namespace Siltline
     internal sealed partial class Section
     {
         internal float Flight, PreviousFlight;
+        internal Sighting? LastDroneReport;
         internal float DroneYaw, PreviousDroneYaw, Bank;
         internal Vector2 DronePoint, PreviousDronePoint;
         internal bool CanScout
@@ -26,7 +27,8 @@ namespace Siltline
     public sealed partial class Skirmish
     {
         internal readonly System.Collections.Generic.List<Section> Drones=new();
-        const float DroneRadius=96, DroneHeight=14, Orbit=42;
+        internal const float DroneRadius=96;
+        const float DroneHeight=14, Orbit=42;
 
         // Compress the loop near a board edge instead of clipping a moving
         // point to the border. Keep it continuous through takeoff and recall.
@@ -100,6 +102,8 @@ namespace Siltline
             {
                 desk.PendingDroneReports.Remove(report.Key);
                 desk.Receive(report,Ticks);
+                if (!s.LastDroneReport.HasValue || report.At>s.LastDroneReport.Value.At)
+                    s.LastDroneReport=report;
             });
         }
 

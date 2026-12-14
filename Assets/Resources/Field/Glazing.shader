@@ -169,6 +169,7 @@ Shader "Siltline/Glazed atlas"
                     UseAlphaPremultiply(),UseClearCoat() || UseClearCoatMap(),ReceiveShadows(),
                     IsSurfaceTypeTransparent(),UseEnvironmentReflections());
                 color.rgb=ClampExposed(data.preExposureMultiplier*BlendDistanceFog(color.rgb,input.positionCS));
+                color.rgb=ValleyMist(color.rgb,data.positionWS.xz);
                 return color;
             }
             ENDHLSL

@@ -445,6 +445,7 @@ namespace Siltline
             }
             if (guided && !work.FinishGuide(ref spent,limit)) return null;
             var cost=work.cost;
+            var priority=work.priority;
             var seen=work.seen;
             var previous=work.previous;
             var position=work.position;
@@ -495,8 +496,9 @@ namespace Siltline
                 for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx)
                 {
+                    if ((dx|dy)==0) continue;
                     int nx = x + dx, ny = y + dy;
-                    if (nx < 0 || ny < 0 || nx >= Width || ny >= Height) continue;
+                    if ((uint)nx>=Width || (uint)ny>=Height) continue;
                     int next = nx + ny * Width;
                     if ((blocked[next] & mask) != 0) continue;
                     bool diagonal = dx != 0 && dy != 0;
@@ -511,6 +513,13 @@ namespace Siltline
                         if (Tight(next,nx)) g+=7;
                         if (here!=first && next-here!=here-previous[here]) g+=4;
                         if (known && g>=cost[next]) continue;
+                    }
+                    // The guide and goal are fixed for this search. Improving
+                    // an open cell changes only the cost of reaching it.
+                    if (known)
+                    {
+                        work.Push(next,here,g,priority[next]+8*(g-cost[next]));
+                        continue;
                     }
                     // Favour progress on long open stretches instead of expanding an entire
                     // equal-cost front. Smoothing subsequently removes grid-shaped stairs.
@@ -824,7 +833,8 @@ namespace Siltline
         sealed class Frontier
         {
             public readonly int[] previous = new int[Count], cost = new int[Count];
-            readonly int[] priority = new int[Count], heap = new int[Count + 1];
+            public readonly int[] priority = new int[Count];
+            readonly int[] heap = new int[Count + 1];
             public readonly int[] position = new int[Count], seen = new int[Count];
             public int open, search, Revision, EstimateAtStart;
             public bool Paused;

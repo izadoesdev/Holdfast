@@ -21,9 +21,9 @@ Shader "Siltline/Alder River"
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "ReflectedSky.hlsl"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
             float _RiverTime;
-            float _RiverLength;
             float _Frostmill;
             float4 _NorthWake, _SouthWake;
             float4 _OuterRipple, _InnerRipple;
@@ -158,8 +158,7 @@ Shader "Siltline/Alder River"
                     ice*=.69+.47*grit+.25*bed;
                     water=lerp(water,ice*(.54+.54*light),shelf);
                 }
-                half outside=max(-xy.y,xy.y-_RiverLength);
-                return half4(lerp(MixFog(water,v.fog),unity_FogColor.rgb,smoothstep(0,8,outside)),1);
+                return half4(ValleyMist(MixFog(water,v.fog),xy),1);
             }
             ENDHLSL
         }

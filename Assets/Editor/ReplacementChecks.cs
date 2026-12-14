@@ -66,14 +66,14 @@ namespace Siltline.Editor
                 Require(f.Supplies==14 && f.Personnel==1 && s.LastOrder==0 && f.Count==3,"Wrong debit or forced order");
             }
             Advance(game,240);
-            Require(game.Supplies==14+DeliverySchedule.Stores && game.Personnel==1+DeliverySchedule.Recruits,
+            Require(game.Supplies==14+DeliverySchedule.Stores && game.Personnel==1+DeliverySchedule.FirstRecruits,
                 "Full section charged twice");
             var replacement=game.Sections(1)[0].People[1];
             replacement.Health=Condition.Dead;
             Advance(game,260);
             Require(game.Headquarters.Fatalities==2 && game.Groups[0].Fallen.Count==2 &&
                 game.Groups[0].Fallen[1].Key==replacement.Key && game.Groups[0].Dead==1 &&
-                game.Supplies==104 && game.Personnel==13,"Unrecovered second death lost or replaced");
+                game.Supplies==104 && game.Personnel==1+DeliverySchedule.FirstRecruits,"Unrecovered second death lost or replaced");
 
             var blocked=new Skirmish(Vale.Load());
             var team=blocked.Sections(1)[0];

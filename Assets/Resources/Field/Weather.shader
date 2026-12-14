@@ -20,6 +20,7 @@ Shader "Siltline/Wind"
             #pragma fragment Frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "ReflectedSky.hlsl"
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
             TEXTURE3D(_Turbulence);
@@ -45,6 +46,7 @@ Shader "Siltline/Wind"
                 o.clip=mul(UNITY_MATRIX_P,float4(view,1));
                 o.uv=uv;
                 o.tint=tint;
+                o.tint.a*=BorderVisibility(position.xz);
                 return o;
             }
 

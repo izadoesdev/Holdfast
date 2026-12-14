@@ -104,8 +104,10 @@ radio reports, purchasing cadence, delivery schedule, prices and dispatch times.
 
 **Start with one FOB, one four-person crew and two diggers.** By default you have 100 supplies and no
 unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
-Each initially adds 90 supplies, 12 people and up to 360 ammo. Trucks operate automatically, but deliveries
-never spend your resources or dispatch troops.
+The first truck brings six people, enough for one rifle squad. Staffing a research lab instead leaves
+four available. Each later truck brings three people. Researching **Volunteers** adds one person per truck.
+New units, building staff and casualty replacements draw from that same pool.
+Each truck also brings 90 supplies and up to 360 ammo. Deliveries never dispatch troops automatically.
 
 **First rifle squad** — After the first delivery, press **R** then **1** on
 the Infantry tab. The squad costs 85 supplies and 6 people. After 16 seconds the
@@ -249,14 +251,20 @@ out of the defenders' sight where the ground allows. Only then do both go in.
 
 ## Sight, fire and sound
 
-People pick out someone standing in the open at about 105 m (scouts and
-snipers 140 m, vehicles 115 m). Someone crouched, prone or dug in is seen only
+People pick out someone standing in the open at about 130 m (scouts and
+snipers 170 m, vehicles 145 m). Someone crouched, prone or dug in is seen only
 closer, and anyone firing much further. Rifles reach 80 m and machine guns
 100 m, but hits fall off steeply with distance, so long-range fire mostly
 pins people down. Scouts watch and report instead of opening fire at range.
 The field shows every enemy in plain sight of any of your people. Each of
 your people still acts only on what they notice themselves. An enemy who
-drops out of sight stays as a fading figure for about two seconds.
+drops out of sight stays still at the last seen position for 1.25 seconds
+and fades away by four seconds. The figure gives no updates on hidden movement.
+
+Select a drone team and stop it outdoors to start scouting. **Find drone**
+centers the camera on the aircraft. The map shows the area it covers, and
+the team card gives the most recent report, grid and age once received.
+Move the team to recall the drone and scout a different area.
 
 Visible rounds pan past the camera. A near pass, a report and an impact
 can come from different places. Unseen fire gives away no direction to its
@@ -301,6 +309,10 @@ into a trench. Rubber rebounds farther than heavy sheet metal. Damp soil
 softens the bounce, and pieces disappear at the water surface.
 
 ### Mortars
+
+Select the team to see its current activity, remaining rounds and target.
+**Pick target** accepts a click on the field or map. The card distinguishes
+your orders from automatic reports. Escape cancels the selection.
 
 A mortar team is three people with a 60 mm mortar, after the US M224: 120
 supplies from the selected FOB. Its figures follow the published ones:
@@ -390,7 +402,9 @@ The unit card shows the last **reported** hull condition. Destroyed units
 release their slots and stop blocking traffic. Wrecks remain for up to 75
 seconds; construction can reclaim the ground earlier. A destroyed forward
 delivery truck loses its cargo and is replaced after 30 seconds when the
-yard is free. Scheduled deliveries at the map edge are separate.
+yard is free. A full load delivered to a forward base earns 32 supplies. Partial loads earn
+proportionally less. Trucks wait at the yard once their bases are stocked and linked.
+Scheduled deliveries at the map edge are separate.
 
 ## Check and build on macOS
 

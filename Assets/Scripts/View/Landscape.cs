@@ -173,9 +173,8 @@ namespace Siltline
             if (map.Layout.Winter) turf.SetTexture("_Canopy",Resources.Load<Texture2D>("Field/SnowCover"));
             water = new Material(Resources.Load<Shader>("Field/Current"));
             water.mainTexture=turf.GetTexture("_Grit");
-            const int span=Battlefield.Width+64;
-            turf.SetVector("_Vale",new Vector4(Battlefield.Width,Battlefield.Height,span,(span-Battlefield.Height)*.5f));
-            water.SetFloat("_RiverLength",Battlefield.Height);
+            const int span=Battlefield.Width+2*Battlefield.Border;
+            Shader.SetGlobalVector("_Vale",new Vector4(Battlefield.Width,Battlefield.Height,span,Battlefield.Border));
             sun=RenderSettings.sun;
             if (sun)
             {
@@ -425,6 +424,14 @@ namespace Siltline
                     if (field.OnRoad(new Vector2(x+i,z+j))) edge++;
                 winterWear[index].b=(byte)(n*31+edge*8);
             }
+            // Continue the ploughed surface through the mist. The outermost
+            // playable row has fewer neighbours and would otherwise end in snow.
+            for (int x=0;x<WearStride;x++)
+            {
+                int last=Battlefield.Height*WearStride+x;
+                winterWear[x]=winterWear[x+WearStride]=winterWear[x+2*WearStride];
+                winterWear[last]=winterWear[last-WearStride]=winterWear[last-2*WearStride];
+            }
             // Compacted snow under both camps, with paired wheel tracks
             // turning in from the freight spur and a footpath to the stores.
             foreach (int side in new[]{1,-1})
@@ -518,7 +525,10 @@ namespace Siltline
         void Fill(Vector2Int key, Mesh mesh)
         {
             Vector2 start = (Vector2)key*Size;
-            if (!Battlefield.Inside(start))
+            bool outside=!Battlefield.Inside(start);
+            bool winterRoad=outside && winterWear!=null && start.x>=0 && start.x<Battlefield.Width &&
+                (start.y==-Size || start.y==Battlefield.Height);
+            if (outside && !winterRoad)
             {
                 // The non-playable border needs a silhouette only. Keep dense
                 // shared edges and taper the rest of each tile towards its centre.
@@ -550,7 +560,9 @@ namespace Siltline
                 int i = z*(grid.Edges+1)+x;
                 var p = start + new Vector2(x,z);
                 grid.Vertices[i] = p.World(field.Bed(p));
-                grid.Colors[i] = SurfaceMask(p,0);
+                grid.Colors[i] = winterRoad
+                    ? winterWear[Mathf.Clamp((int)p.y,0,Battlefield.Height)*WearStride+(int)p.x]
+                    : SurfaceMask(p,0);
             }
             mesh.vertices = grid.Vertices;
             mesh.colors32 = grid.Colors;
@@ -992,6 +1004,7 @@ namespace Siltline
         public void Dispose()
         {
             Shader.SetGlobalFloat("_Frostmill",0);
+            Shader.SetGlobalVector("_Vale",Vector4.zero);
             if (sun && sun.cookie==cloudCover) sun.cookie=null;
             if (cloudCover) Object.Destroy(cloudCover);
             trenches.Dispose();

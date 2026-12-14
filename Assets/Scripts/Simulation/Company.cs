@@ -333,6 +333,7 @@ namespace Siltline
         internal bool Damaged => !Stats.Human && Ready && People[0].Injuries>0;
         internal DroneState FlightState;
         internal bool Scouting => FlightState==DroneState.Scouting;
+        internal bool OnMission { get; set; }
         public bool Pending => Issued > Acknowledged;
         public string Task { get; internal set; }
         internal Vector2[] TrenchPosts;
