@@ -173,7 +173,7 @@ namespace Siltline
         internal const int MeetingRange=25;
         internal int PairHead;
         const int QueuedTicks=60;
-        RoadUser failedYield;
+        RoadUser failedYield,justPassed;
         Vector2 shoulder, lane, turn;
         int retry, yieldUntil, passAfter, divergingSince, askedAt=-1000;
         internal bool Waiting;
@@ -250,6 +250,7 @@ namespace Siltline
 
         internal void Begin(Vector2 at,Vector2 facing,bool moving,Vector2 next,float pace)
         {
+            if (justPassed!=null && (!moving || (at-justPassed.At).sqrMagnitude>MeetingRange*MeetingRange)) justPassed=null;
             if (!moving || (at-anchor).sqrMagnitude>1) { anchor=at; Still=0; failedYield=null; }
             else ++Still;
             At=at;
@@ -311,7 +312,9 @@ namespace Siltline
 
         bool Yield(Routes roads,RoadUser other,int tick)
         {
-            if (failedYield==other && tick<yieldUntil) return false;
+            // A bend just beyond the shoulder can make the driver we let
+            // through look oncoming again while we are still rejoining.
+            if (justPassed==other || failedYield==other && tick<yieldUntil) return false;
             if (!roads.PullOver(At,Forward,out turn,out shoulder)) return false;
             // Back past the opening so the cab can roll forward onto the
             // shoulder in one sweep. Rejoin at the mouth of the opening.
@@ -322,7 +325,7 @@ namespace Siltline
                 if (roads.OpenSegment(turn,approach,Travel.Wheel,true) &&
                     roads.OpenSegment(approach,shoulder,Travel.Wheel,true)) turn=approach;
             }
-            failedYield=null;
+            failedYield=justPassed=null;
             lane=Forward;
             YieldingTo=other;
             yieldUntil=tick+400;
@@ -353,6 +356,7 @@ namespace Siltline
                     (passing.At-waiting.At).sqrMagnitude>2500)
                 {
                     waiting.YieldingTo=null;
+                    if (waiting.truck!=null) waiting.justPassed=passing;
                     if (tick>=waiting.yieldUntil)
                     {
                         // An expired agreement must not renew every tick when

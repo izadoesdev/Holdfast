@@ -585,12 +585,11 @@ namespace Siltline
         static float Grade(Blueprint plan) => Mathf.Max(.7f/Size(plan),plan.Defence ? .3f : .2f);
         static float Steepness(Blueprint plan) => Grade(plan)*Size(plan);
 
-        // Why a point of ground can't take work: a building, scenery or trees.
-        string Blocker(Vector2 p, bool clearGrowth)
+        // Why a point of ground can't take work: a building or scenery.
+        string Blocker(Vector2 p)
         {
             foreach (var b in Map.Structures)
                 if (!b.Collapsed && b.Contains(p,.3f)) return "Blocked by "+(b.Service?.Name ?? b.Name);
-            if (!clearGrowth && Map.Routes.Buildable(p)) return "Trees in the way";
             return "Blocked by rocks or fences";
         }
 
@@ -605,7 +604,7 @@ namespace Siltline
             if (error != null) return error;
             if (Map.Shore(p) < 1.3f || Map.Bridge(p,4)) return "Too near the water";
             if (!plan.Line && Map.OnRoad(p)) return "On a road";
-            if (!Map.Routes.Buildable(p)) return Blocker(p,true);
+            if (!Map.Routes.Buildable(p)) return Blocker(p);
             if (type != Works.Trench && Map.CutWeight(p) > .45f) return "A trench is in the way";
             if (Company.Inbound.Reserved(p,.2f) || Rival.Inbound.Reserved(p,.2f)) return "Leave the delivery road open";
             const float span = 1.5f;
@@ -640,7 +639,10 @@ namespace Siltline
                 if (Map.Shore(p) < 1.48f || Map.Bridge(p,4)) return "Too near the water";
                 bool inner = Mathf.Abs(x) <= hw-.4f && Mathf.Abs(z) <= hd-.4f;
                 if (inner && Map.OnRoad(p)) return "On a road";
-                if (!(clearGrowth ? Map.Routes.Buildable(p) : Map.Routes.Free(p,Travel.Foot))) return Blocker(p,clearGrowth);
+                // Automatic searches only test eligibility. Avoid scanning every
+                // structure for a name at each rejected footprint.
+                if (clearGrowth ? !Map.Routes.Buildable(p) : !Map.Routes.Free(p,Travel.Foot))
+                    return clearGrowth ? Blocker(p) : "Obstructed";
                 if (Map.CutWeight(p) > .45f) return "A trench is in the way";
                 if (Company.Inbound.Reserved(p,.2f) || Rival.Inbound.Reserved(p,.2f)) return "Leave the delivery road open";
                 float h = Map.Natural(p);
@@ -720,7 +722,7 @@ namespace Siltline
                         if (area != null) return area;
                     }
                     if (Map.Shore(p) < 1.2f || Map.Bridge(p,4)) return "Too near the water";
-                    if (!Map.Routes.Buildable(p)) return Blocker(p,true);
+                    if (!Map.Routes.Buildable(p)) return Blocker(p);
                     if (!cut && Map.CutWeight(p) > .45f) return "A trench is in the way";
                     if (draft.HasValue && draft.Value.Contains(p,plan.Width*.5f)) return "Blocked by new building";
                     if (Company.Inbound.Reserved(p,0) || Rival.Inbound.Reserved(p,0)) return "Leave the delivery road open";

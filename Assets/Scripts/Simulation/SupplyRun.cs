@@ -364,6 +364,13 @@ namespace Siltline
                 revision=-1;
                 speed=0;
             }
+            // A valid shortcut to a waypoint can still leave no turning
+            // room for the rear axle. Refit the return approach from the
+            // actual pose if the driver has a clear lane but cannot move.
+            const int retryAfter=5*Production.TicksPerSecond;
+            if (State==Freight.Homebound && !OnPad && Driver.Still>0 && Driver.Still%retryAfter==0 &&
+                Throttle>0 && !Driver.Waiting && Driver.YieldingTo==null && Driver.Behind==null && Driver.HeldBy==null)
+                revision=-1;
             int roadRevision=map.Routes.RevisionOf(Travel.Wheel);
             if (State == Freight.Blocked && revision == roadRevision) return 0;
             if (Idle && State==Freight.Loading) return 0;
