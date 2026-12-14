@@ -91,6 +91,40 @@ class Release(unittest.TestCase):
         self.build()
         self.assertEqual(self.unity.call_count, 5)
 
+    def test_cache_recovery_and_same_size_replacement(self):
+        self.build()
+        self.package()
+        cache = self.stage/"release-digests.json"
+        cache.write_bytes(b"truncated")
+        self.package()
+        with patch.object(tool, "digest", side_effect=AssertionError("warm hit read file contents")):
+            self.build()
+            self.package()
+        times = self.player.stat()
+        replacement = self.player.with_suffix(".new")
+        replacement.write_bytes(b"new")
+        os.utime(replacement, ns=(times.st_atime_ns, times.st_mtime_ns))
+        replacement.replace(self.player)
+        self.package(1)
+        self.build()
+        self.assertEqual(self.unity.call_count, 2)
+
+    def test_changes_during_and_after_hash(self):
+        hashes = tool.ReleaseDigests()
+        digest = tool.digest
+
+        def edit(path):
+            result = digest(path)
+            path.write_text("two")
+            return result
+
+        with patch.object(tool, "digest", side_effect=edit), self.assertRaises(tool.Failure):
+            hashes(self.source)
+        hashes(self.source)
+        self.source.write_text("new")
+        with self.assertRaises(tool.Failure):
+            hashes.verify()
+
     def test_stale_outputs_are_not_carried_forward(self):
         self.build()
         extra = self.player.parent/"obsolete.dll"

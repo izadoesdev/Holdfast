@@ -597,34 +597,82 @@ def fingerprint(entries):
     return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
 
 
-def release_inputs(platform, repair=False):
+class ReleaseDigests:
+    """Local to one locked command. File identity survives moving a player directory."""
+
+    def __init__(self):
+        self.path = STAGE/"release-digests.json"
+        self.seen = {}
+        self.current = {}
+        self.saved = {}
+        try:
+            checksum, data = self.path.read_bytes().split(b"\n", 1)
+            if hashlib.sha256(data).hexdigest().encode() == checksum:
+                values = json.loads(data)
+                if isinstance(values, dict) and all(isinstance(v, str) and len(v) == 64 for v in values.values()):
+                    self.saved = values
+        except (FileNotFoundError, ValueError):
+            pass
+
+    @staticmethod
+    def identity(path):
+        try:
+            s = path.stat()
+        except FileNotFoundError:
+            raise Failure(f"{path} disappeared during release verification") from None
+        return f"{s.st_dev}:{s.st_ino}:{s.st_ctime_ns}:{s.st_mtime_ns}:{s.st_size}:{s.st_mode}"
+
+    def watch(self, path):
+        self.seen[path] = self.identity(path)
+
+    def __call__(self, path):
+        key = self.identity(path)
+        value = self.current.get(key) or self.saved.get(key)
+        if not value:
+            value = digest(path)
+            if key != self.identity(path):
+                raise Failure(f"{path} changed while hashing")
+        self.seen[path] = key
+        self.current[key] = value
+        return value
+
+    def verify(self):
+        for path, key in self.seen.items():
+            if key != self.identity(path):
+                raise Failure(f"{path} changed during release verification")
+
+    def save(self):
+        if not self.current.keys() <= self.saved.keys():
+            data = json.dumps(self.current)
+            save_key(self.path, hashlib.sha256(data.encode()).hexdigest()+"\n"+data)
+
+
+def release_inputs(platform, hash_file, staged=False):
     """Hash saved inputs (including ProjectVersion), not Git state or timestamps."""
+    def paths(root):
+        for folder in INPUTS:
+            for directory, _, names in os.walk(root/folder):
+                hash_file.watch(Path(directory))
+                prefix = os.path.relpath(directory, root)
+                for name in names:
+                    if not name.startswith("."):
+                        yield os.path.join(prefix, name)
+
     entries = {}
-    for folder in INPUTS:
-        for src in (ROOT/folder).rglob("*"):
-            if not src.is_file() or src.name.startswith("."):
-                continue
-            rel = str(src.relative_to(ROOT))
-            entries[rel] = digest(src)
-            if repair:
-                # A checkout can preserve both mtime and size across edits.
-                dst = STAGE/rel
-                if not dst.is_file() or digest(dst) != entries[rel]:
-                    shutil.copy(src, dst)  # fresh mtime so Unity notices the repair
-                    if digest(dst) != entries[rel]:
-                        raise Failure(f"{rel} changed while staging")
-    if repair and set(entries) != set((STAGE/"staged.txt").read_text().splitlines()):
+    for rel in paths(ROOT):
+        entries[rel] = hash_file(ROOT/rel)
+        if staged and hash_file(STAGE/rel) != entries[rel]:
+            raise Failure(f"{rel} changed while staging")
+    if staged and set(entries) != set((STAGE/"staged.txt").read_text().splitlines()):
         raise Failure("inputs changed while staging; retry the build")
     # Unity rewrites staged import settings. Only stage-only files (e.g.
     # generated materials and GUIDs) have no authoritative saved counterpart.
-    generated = {str(p.relative_to(STAGE)): digest(p) for folder in INPUTS
-                 for p in (STAGE/folder).rglob("*") if p.is_file() and not p.name.startswith(".")
-                 and str(p.relative_to(STAGE)) not in entries}
+    generated = {rel: hash_file(STAGE/rel) for rel in paths(STAGE) if rel not in entries}
     if platform == "web":
         for name in ("serve_web.py", "Web-README.md"):
-            entries[name] = digest(ROOT/"Tools"/name)
+            entries[name] = hash_file(ROOT/"Tools"/name)
     args = build_args(platform, PLATFORMS/TARGETS[platform][1], True, True, False)
-    return fingerprint([entries, args, digest(Path(__file__))]), generated
+    return fingerprint([entries, args, hash_file(Path(__file__))]), generated
 
 
 def release_folder(platform, app=None):
@@ -632,7 +680,7 @@ def release_folder(platform, app=None):
     return app.parent if platform == "windows" else app
 
 
-def release_files(platform, app=None):
+def release_files(platform, app=None, hashes=None):
     folder = release_folder(platform, app)
     required = {
         "mac": (),
@@ -646,6 +694,8 @@ def release_files(platform, app=None):
         if not (path.is_dir() if item.endswith("/") else path.is_file()):
             raise Failure(f"missing {path}")
     entries = {}
+    if hashes:
+        hashes.watch(folder)
     for path in sorted(folder.rglob("*")):
         local = path.relative_to(folder)
         if platform != "mac":
@@ -656,15 +706,20 @@ def release_files(platform, app=None):
                 continue
             if path.is_symlink():
                 raise Failure(f"unexpected release symlink: {path}")
+        if hashes and not path.is_symlink() and path.is_dir():
+            hashes.watch(path)
         if path.is_symlink() or path.is_file() or platform == "mac":
             entries[str(local)] = path
     return entries
 
 
-def output_key(files):
-    return fingerprint({name: (path.lstat().st_mode, os.readlink(path) if path.is_symlink()
-                               else digest(path) if path.is_file() else None)
-                        for name, path in files.items()})
+def output_key(files, hash_file=digest):
+    entries = {}
+    for name, path in files.items():
+        mode = path.lstat().st_mode
+        content = os.readlink(path) if stat.S_ISLNK(mode) else hash_file(path) if stat.S_ISREG(mode) else None
+        entries[name] = (mode, content)
+    return fingerprint(entries)
 
 
 def matches(record, key):
@@ -689,14 +744,14 @@ def build_args(platform, app, release, fixed, dev):
     return args
 
 
-def publish_player(platform, pending, tmp):
+def publish_player(platform, pending, tmp, hashes):
     """Only discard a previous tree known in its entirety to be our own output."""
     folder = release_folder(platform)
     folder.parent.mkdir(parents=True, exist_ok=True)
     owner = PLATFORMS/f".{platform}.tree"
 
     def tree_key(root):
-        return output_key({str(p.relative_to(root)): p for p in root.rglob("*")})
+        return output_key({str(p.relative_to(root)): p for p in root.rglob("*")}, hashes)
 
     new_key = tree_key(pending)
     previous = None
@@ -706,6 +761,8 @@ def publish_player(platform, pending, tmp):
         else:
             previous = Path(tempfile.mkdtemp(prefix=".previous-", dir=PLATFORMS))/folder.name
             say(f"Previous output saved at {previous}")
+    hashes.verify()
+    if previous:
         folder.rename(previous)
     try:
         pending.rename(folder)
@@ -729,20 +786,27 @@ def cmd_build(options):
     with StageLock("build"):
         record = PLATFORMS/f".{platform}.build"
         if options.reuse:
+            hashes = ReleaseDigests()
+        if options.reuse and record.is_file():
             wait_until_not_playing()
-            inputs = release_inputs(platform)
+            inputs = release_inputs(platform, hashes)
             try:
-                output = output_key(release_files(platform))
+                files = release_files(platform, hashes=hashes)
             except (Failure, FileNotFoundError):
-                output = None
-            if output and matches(record, fingerprint([inputs, output])):
+                files = None
+            if files and matches(record, fingerprint([inputs, output_key(files, hashes)])):
+                hashes.verify()
+                hashes.save()
                 return f"reused {app}"
         note = prepare()
         if options.platform:
             PLATFORMS.mkdir(parents=True, exist_ok=True)
             save_key(record, "incomplete")
         if options.reuse:
-            inputs = release_inputs(platform, repair=True)
+            hashes.seen.clear()
+            inputs = release_inputs(platform, hashes, staged=True)
+            hashes.verify()
+            hashes.seen.clear()  # Unity rewrites staged settings during import
         with tempfile.TemporaryDirectory(dir=PLATFORMS) if options.reuse else nullcontext() as tmp:
             dest = Path(tmp)/relative if tmp else app
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -756,13 +820,14 @@ def cmd_build(options):
                 shutil.copy2(ROOT/"Tools"/"serve_web.py", dest/"serve_web.py")
                 shutil.copy2(ROOT/"Tools"/"Web-README.md", dest/"README.md")
             if options.reuse:
-                output = output_key(release_files(platform, dest))
-                after = release_inputs(platform)
+                output = output_key(release_files(platform, dest, hashes), hashes)
+                after = release_inputs(platform, hashes)
                 # Unity can create new materials/GUIDs during a clean import.
                 if inputs[0] != after[0] or not inputs[1].items() <= after[1].items():
                     raise Failure("inputs changed during build; rebuild before packaging")
-                publish_player(platform, release_folder(platform, dest), Path(tmp))
+                publish_player(platform, release_folder(platform, dest), Path(tmp), hashes)
                 save_key(record, fingerprint([after, output]))
+                hashes.save()
             elif options.platform:
                 record.unlink()
     return f"built {built.group(1)} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({built.group(2)} MB); {timing}; {note}"
@@ -773,9 +838,10 @@ def write_archive(platform, files, archive):
         subprocess.run(["ditto", "-c", "-k", "--keepParent", "--sequesterRsrc",
                         release_folder(platform), archive], check=True)
     else:
-        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as output:
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as output:
             for name, path in files.items():
-                output.write(path, name)
+                compressed = path.suffix.lower() in (".png", ".jpg", ".jpeg", ".ogg", ".mp3", ".zip", ".gz", ".br")
+                output.write(path, name, compress_type=zipfile.ZIP_STORED if compressed else zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(archive) as packed:
         bad = packed.testzip()
         if bad:
@@ -791,27 +857,32 @@ def cmd_package(options):
         wait_until_not_playing()
         if matches(record, "incomplete"):
             raise Failure("last platform build did not finish; rebuild first")
-        files = release_files(platform)
+        tracked = options.reuse or record.exists()
+        hashes = ReleaseDigests() if tracked else None
+        files = release_files(platform, hashes=hashes)
         if platform == "mac":
             subprocess.run(["codesign", "--verify", "--deep", "--strict", release_folder(platform)], check=True)
-        tracked = options.reuse or record.exists()
         if tracked:
-            key = fingerprint([release_inputs(platform), output_key(files)])
+            key = fingerprint([release_inputs(platform, hashes), output_key(files, hashes)])
             if not matches(record, key):
                 raise Failure(f"stale or untracked release; run build --release --platform {platform} --reuse")
-            if options.reuse and archive.is_file() and matches(stamp, fingerprint([key, digest(archive)])):
+            if options.reuse and archive.is_file() and matches(stamp, fingerprint([key, hashes(archive)])):
+                hashes.verify()
+                hashes.save()
                 return f"reused verified {archive}"
         with tempfile.TemporaryDirectory(dir=PLATFORMS) as tmp:
             pending = Path(tmp)/archive.name
             write_archive(platform, files, pending)
             if options.reuse:
-                verified = fingerprint([key, digest(pending)])
+                verified = fingerprint([key, hashes(pending)])
             if tracked:
-                if key != fingerprint([release_inputs(platform), output_key(release_files(platform))]):
+                if key != fingerprint([release_inputs(platform, hashes), output_key(release_files(platform), hashes)]):
                     raise Failure("release changed during packaging; rebuild first")
+                hashes.verify()
             pending.replace(archive)
         if options.reuse:
             save_key(stamp, verified)
+            hashes.save()
     return f"verified {archive} ({archive.stat().st_size//1048576} MB)"
 
 
