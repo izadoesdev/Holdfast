@@ -77,6 +77,17 @@ namespace Siltline
 
             float Landing(int i) => Floor(first+i*stride);
 
+            // Stairs are distance-driven, so a clip-based heel strike can
+            // sound while a shoe is still above the board. The half-stride
+            // boundary below is the same one that changes support in Foot.
+            public Beat Strike(float previous,bool swapped)
+            {
+                if (stride<=0 || Mathf.Abs(Distance-previous)>=stride) return Beat.None;
+                int landed=Mathf.FloorToInt((Distance-first)/stride+.5f);
+                if (Mathf.FloorToInt((previous-first)/stride+.5f)==landed) return Beat.None;
+                return ((landed&1)!=0)^swapped ? Beat.Right : Beat.Left;
+            }
+
             // During support the world coordinate is constant. Lift the toe
             // before passing a nosing and clear the heel before descending.
             // No time accumulator or last-frame pin survives a camera cut.
@@ -102,6 +113,8 @@ namespace Siltline
         {
             void Approach(Figure f,Battlefield map,Structure room)
             {
+                bool following=stepWeight>.5f;
+                float previous=steps.Distance;
                 stepWeight=0;
                 if (room==null || !room.CanAdapt || f.LastPost>=0 || Low || f.WindowBlend) return;
                 var at=f.DisplayPoint.Ground();
@@ -114,6 +127,11 @@ namespace Siltline
                 if (!Walking(f)) return;
                 stepWeight=steps.Weight*Detail;
                 if (stepWeight<=0) return;
+                if (stepWeight>.5f && f.Action.AudibleStride)
+                {
+                    f.Action.Pending&=~(Beat.Left|Beat.Right);
+                    if (following) f.Action.Pending|=steps.Strike(previous,f.Person.Bias>0);
+                }
                 Grade=.27f*stepWeight*Vector2.Dot(steps.Along,f.Feet.Course.Ground());
                 f.Feet.Shift+=Vector3.up*(steps.Transfer*stepWeight*f.Stature);
             }

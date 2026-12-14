@@ -214,6 +214,23 @@ namespace Siltline.Editor
 
         static void YardLift()
         {
+            // The same two skids land separately in either direction. A
+            // stationary skid is silent even if paused at the transfer point.
+            for (int trip=0;trip<3;trip++)
+            {
+                bool pickup=trip==2;
+                var before=new FieldView.FreightPose(pickup ? 1 : 0,trip==0,pickup);
+                int rear=0,front=0;
+                for (int i=1;i<=80;i++)
+                {
+                    var after=new FieldView.FreightPose(pickup ? 1-i/80f : i/80f,trip==0,pickup);
+                    if (FieldView.FreightPose.Landed(before.BackAcross,after.BackAcross)) rear++;
+                    if (FieldView.FreightPose.Landed(before.FrontAcross,after.FrontAcross)) front++;
+                    Require(!FieldView.FreightPose.Landed(after.BackAcross,after.BackAcross),"stationary skid sounded");
+                    before=after;
+                }
+                Require(rear==1 && front==1,"missing or repeated landing during a freight transfer");
+            }
             var game=new Skirmish(Vale.Load());
             var stop=new FieldView.FreightStop();
             int due=DeliverySchedule.First*Production.TicksPerSecond;

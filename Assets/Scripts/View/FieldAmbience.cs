@@ -114,7 +114,7 @@ namespace Siltline
 
         void RemovePerch(Vale.Prop prop)
         {
-            if (!Battlefield.Tree(prop.model)) return;
+            if (!Battlefield.Tree(prop.model) || !Battlefield.Inside(prop.Point)) return;
             int cell=CellAt(prop.Point);
             if (perches[cell].Ground()!=prop.Point) return;
             perches[cell]=default;
