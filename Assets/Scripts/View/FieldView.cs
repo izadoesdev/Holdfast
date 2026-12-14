@@ -899,7 +899,7 @@ namespace Siltline
                 float attention=reach ? Mathf.InverseLerp(-1.18f,.05f,Vector3.Dot(f.Bearing*Vector3.back,f.ActionFacing.World(0))) : 0;
                 f.ReachWeight=f.Placed ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
                 f.Pulse=Mathf.MoveTowards(f.Pulse,0,dt*5);
-                f.Contact.Sample(f,game.Map,contactBlend);
+                f.Contact.Sample(f,game.Map,contactBlend,building);
                 f.MotionDetail.Sample(f,pose,style,phase,dt,groundBlend);
                 if (f.ReachWeight>0 || f.Hit.Active || f.MotionDetail.Detail>0 || f.Helping || f.Carry!=null)
                 {
@@ -1531,7 +1531,7 @@ namespace Siltline
                 if (saved!=0) return;
                 // Ordinary breathing and attention touch only spine through
                 // head. A gesture or a fall owns the whole upper chain.
-                saved=f.ReachWeight>0 || f.Hit.Active || f.Contact.Low || f.Helping ||
+                saved=f.ReachWeight>0 || f.Hit.Active || f.Contact.Arms || f.Helping ||
                     f.MotionDetail.Support>0 || f.MotionDetail.Tow>0 ? Bones.Length : 4;
                 // The imported take includes a generic passenger. Keep its
                 // moving anchor, but never draw a second person, even on fade.
@@ -1635,6 +1635,7 @@ namespace Siltline
 
         internal void FitFeet()
         {
+            contactScenery.Sync(game.Map);
             foreach (var f in gesturing)
                 if (f.Body && f.Shown) f.Upper.Apply(f);
             foreach (var f in grounded)
@@ -1646,7 +1647,7 @@ namespace Siltline
                         f.Fall.Shade(f,effects,groundBlend*f.Opacity*(f.Hit.Fallen ? 1 : f.Hit.Contact)*(1-f.Transfer/.28f));
                     continue;
                 }
-                if (f.Contact.Low && f.Upper.Valid) f.Contact.Brace(f);
+                if (f.Contact.Detail>0 && f.Upper.Valid) f.Contact.Fit(f,this);
                 if (f.Flat>0 || LevelTake(f.ClipName) && !f.Feet.Steering && !f.Feet.Pivoting)
                 {
                     f.Left.Support(f,groundBlend);
