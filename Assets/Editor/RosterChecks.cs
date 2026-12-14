@@ -24,10 +24,49 @@ namespace Siltline.Editor
             Require(f.Supplies==500-stats.Cost && f.Personnel==20-members && f.Reserved==1,"Incorrect debit: "+role);
             var units=game.Sections(f.Side);
             int start=units.Count;
-            f.Queue[0].Left=1;
+            var order=f.Queue[0];
+            order.Left=1;
             game.Tick();
             Require(f.Reserved==0 && f.Queue.Count==0 && units.Count==start+1 &&
                 units[start].Role==role && units[start].People.Length==members,"Failed muster: "+role);
+            foreach (var p in units[start].People)
+                Require(p.Position==order.Start(p.Slot) && p.Facing==order.Front && p.Walking &&
+                    Vector2.Dot(p.Goal-p.Position,order.Front)>0,"Wrong training exit: "+role);
+        }
+
+        static void CheckExit()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var game=new Skirmish(flat);
+            var f=game.Company;
+            f.Supplies=1000;
+            f.Personnel=50;
+            var at=new Vector2(41,157);
+            game.Complete(new Assignment { Type=Works.MotorPool,Side=1,Start=at,End=at,Yaw=90 });
+            Require(game.Enqueue(Role.Hauler)==null && game.SetRally(at+new Vector2(-20,7)),"Exit fixture");
+            var order=f.Queue[0];
+            Require(order.Progress==0 && order.Front==Vector2.left && order.Door(0)==at+Vector2.left*3.75f,
+                "Pool door does not follow yaw");
+            order.Left=order.DurationTicks/2;
+            Require(order.Progress==.5f && game.TryExit(f,order,out var first) &&
+                game.TryExit(f,order,out var second) && first==second,"Non-deterministic exit or progress");
+            var blocker=game.StageCheck(1,Role.Hauler,order.Start(0)).Leader;
+            int count=f.Count;
+            order.Left=1;
+            game.Tick();
+            Require(order.Progress==1 && order.BlockedSince>=0 && f.Count==count && f.Reserved==1,
+                "Occupied door must hold completed order");
+            blocker.Position=blocker.Previous=at+Vector2.up*12;
+            for (int i=0;i<Production.TicksPerSecond;i++) game.Tick();
+            Require(f.Count==count+1 && f.Queue.Count==0,"Cleared door did not release vehicle");
+            var unit=game.Sections(1)[count];
+            Require(unit.Position==order.Start(0) && unit.Leader.Walking && unit.Leader.Facing==Vector2.left &&
+                unit.ExitRally==game.Rally && game.Groups[count].Issued==0,"Rally skipped exit leg");
+            for (int i=0;i<240 && game.Groups[count].Issued==0;i++) game.Tick();
+            Require(game.Groups[count].Issued==1 && game.Groups[count].Destination==game.Rally &&
+                unit.Position.x<order.Start(0).x-5,"Vehicle did not drive clear before rally");
         }
 
         static void CheckQueue()
@@ -298,6 +337,7 @@ namespace Siltline.Editor
             CheckInfantry(Role.Drone,Works.Lookout,2);
             CheckDrone();
             CheckQueue();
+            CheckExit();
             CheckActivity();
             for (int i=0;i<roles.Length;i++)
             {
@@ -323,6 +363,12 @@ namespace Siltline.Editor
                 job.Left=1;
                 game.Tick();
                 Require(f.Reserved==0 && f.Queue.Count==0 && units[units.Count-1].Role==role,"Failed muster: "+role);
+                // This fixture compresses three builds to consecutive ticks.
+                // Clear the one shared doorway between forced completions.
+                var driver=units[units.Count-1].Leader;
+                Require(driver.Position==job.Start(0) && driver.Walking,"Missing roll-out: "+role);
+                driver.Position=driver.Previous=f.Yard+Vector2.up*(26+8*(units.Count-start));
+                driver.Accept(game.Map,driver.Position,driver.LastOrder);
             }
 
             var infantry=units[0];

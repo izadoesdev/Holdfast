@@ -301,10 +301,10 @@ namespace Siltline
         static Vector2 MusterPoint(Force f,Role role) => MusterSite(f,role).Position;
         static string MusterName(Force f,Role role) => MusterSite(f,role).Name;
 
-        internal bool FindBay(Force f,Role role,out Vector2 at,Site source=null)
+        internal bool FindBay(Force f,Role role,out Vector2 at)
         {
             var profile=Profile.Roster[(int)role];
-            var origin=source?.Position ?? MusterPoint(f,role);
+            var origin=MusterPoint(f,role);
             float radius=profile.Members>=6 ? 4.3f : profile.Travel==Travel.Wheel ? 3.6f : 2.54f;
             for (int i=0;i<220;i++)
             {
@@ -331,6 +331,15 @@ namespace Siltline
         internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10)
         {
             float edge = Blueprint.Of(type).Radius+1;
+            // Automatic builders should leave a usable front. Manual placement
+            // stays unrestricted; a blocked order waits for clearance as usual.
+            Role? role=type switch
+            {
+                Works.MotorPool => Role.Hauler, Works.Barracks => Role.Line,
+                Works.FieldSchool => Role.Specialist, Works.Lookout => Role.Sniper,
+                Works.ForwardBase => Role.Engineer, _ => null
+            };
+            var probe=role.HasValue ? new Production { Role=role.Value, Source=new Site { Type=type,Yaw=yaw } } : null;
             for (int i = 0; i < 700; ++i)
             {
                 float angle = i*2.39996f, reach = from+i*.2f;
@@ -340,7 +349,13 @@ namespace Siltline
                 if (!Battlefield.Inside(p,edge) || !Map.Routes.Free(p,Travel.Foot) || Map.Shore(p) < 1.48f) continue;
                 // Automatic siting favors open plots. A player's explicit plan
                 // can instead ask the crew to clear a wooded footprint.
-                if (Placement(f,type,p,yaw,clearGrowth:false) == null) return p;
+                if (Placement(f,type,p,yaw,clearGrowth:false)!=null) continue;
+                if (probe!=null)
+                {
+                    probe.Source.Position=p;
+                    if (!TryExit(f,probe,out _)) continue;
+                }
+                return p;
             }
             return null;
         }

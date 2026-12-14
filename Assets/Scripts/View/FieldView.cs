@@ -1278,6 +1278,7 @@ namespace Siltline
             Hauler(inbound,camera,phase,dt,fraction);
             Bases(game.Company,companySites);
             Bases(game.Rival,rivalSites);
+            Train();
             while (fences < game.Map.Defences.Count)
             {
                 var line = game.Map.Defences[fences++];
@@ -2462,6 +2463,8 @@ namespace Siltline
             }
             foreach (var project in construction.Values) project.Clear();
             construction.Clear();
+            foreach (var work in training.Values) work.Clear();
+            training.Clear();
             footing.Dispose();
             foreach (var mesh in lowWalls.Values) Object.Destroy(mesh);
             effects.Dispose();

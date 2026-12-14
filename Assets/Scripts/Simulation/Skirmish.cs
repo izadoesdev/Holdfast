@@ -75,13 +75,13 @@ namespace Siltline
                 "FOB Alder ready. The resident force holds FOB Thorn in the east.");
         }
 
-        Section Add(int side, Role role, string call, Vector2 at, int party = -1)
+        Section Add(int side, Role role, string call, Vector2 at, int party = -1, Production order=null)
         {
             var f = Of(side);
             var teams = Teams(side);
             var desk = Desk(side);
             if (Map.Routes.Nearest(at,Profile.Roster[(int)role].Travel,out var open,8)) at = open;
-            var team = new Section(teams.Count,side,role,call,at,party,Map,people.Count);
+            var team = new Section(teams.Count,side,role,call,at,party,Map,people.Count,order);
             team.Radio = f.NetworkTier;
             ++f.Count;
             ++f.Enlisted;
@@ -233,6 +233,22 @@ namespace Siltline
         {
             if (s.Role==Role.Drone) StepDrone(s,radio);
             if (s.Isolated || s.Safe || s.Wiped) return;
+            if (s.ExitRally is Vector2 rally)
+            {
+                // A player order (even one still in transit) supersedes rally.
+                var group=Groups[s.Id];
+                if (group.Issued!=0) s.ExitRally=null;
+                else
+                {
+                    bool moving=false;
+                    foreach (var p in s.People) if (p.Mobile && p.Walking) { moving=true; break; }
+                    if (!moving)
+                    {
+                        s.ExitRally=null;
+                        Move(group,rally);
+                    }
+                }
+            }
             if (!s.Stats.Human && !s.Leader.Mobile)
             {
                 Retire(s,radio);

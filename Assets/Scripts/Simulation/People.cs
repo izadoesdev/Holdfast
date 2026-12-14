@@ -960,7 +960,7 @@ namespace Siltline
         }
 
         public Section(int id, int side, Role role, string call, Vector2 at, int party,
-                       Battlefield map, int firstKey)
+                       Battlefield map, int firstKey, Production order=null)
         {
             Id = id;
             Side = side;
@@ -975,9 +975,12 @@ namespace Siltline
             LocalReports = new PersonReport[People.Length];
             for (int i = 0; i < People.Length; ++i)
             {
-                map.Routes.Nearest(at+Slot(i,new Vector2(side,.19f)),Stats.Travel,out var point);
+                Vector2 point;
+                if (order!=null) point=order.Start(i);
+                else map.Routes.Nearest(at+Slot(i,new Vector2(side,.19f)),Stats.Travel,out point);
                 int key = firstKey+i;
                 People[i] = new Person(Stats.Human ? Surname(key) : call,this,point,key,i);
+                if (order!=null) People[i].Facing=Heading=order.Front;
             }
             if (party >= 0) People[1].Health = Condition.Injured;
             Reserve=Capacity;
