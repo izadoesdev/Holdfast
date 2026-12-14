@@ -199,8 +199,13 @@ namespace Siltline
 
         // The forecast alone must never demand an emergency stop. Apply
         // it to the normal result so a harder constraint always wins.
-        internal float CheckSpeed(float current,float next,float brake) =>
-            Mathf.Min(next,Mathf.Max(crossingLimit,current-brake*Skirmish.Step));
+        internal float CheckSpeed(float current,float next,float brake)
+        {
+            // Use a firmer service stop when a slow walker needs the lane.
+            // Waiting for the hull clearance check forces a last-second stop.
+            float crossingBrake=Mathf.Min(brake*1.25f,brake+1);
+            return Mathf.Min(next,Mathf.Max(crossingLimit,current-crossingBrake*Skirmish.Step));
+        }
 
         internal void AvoidBody(Routes roads,Vector2 at,int tick)
         {

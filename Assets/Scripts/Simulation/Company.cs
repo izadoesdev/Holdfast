@@ -228,7 +228,7 @@ namespace Siltline
         public readonly bool Sheltered, Recovered, Running;
         // Snapshot small, visible distinctions with the roll call. Cards
         // must never poll a person, their helper or a live route for updates.
-        internal readonly bool HeldUp, Approaching, Dragging, Transferring;
+        internal readonly bool HeldUp, Approaching, Dragging, Transferring, UnderFire;
         internal readonly byte AidPercent;
         internal readonly string CarePartner;
 
@@ -244,6 +244,7 @@ namespace Siltline
             Condition = p.Health;
             Fatigue = p.Fatigue;
             Strain = p.Strain;
+            UnderFire = p.UnderFire(tick) && Strain>0;
             Stance = p.Stance;
             Grenades = p.Grenades;
             Ammo = p.Ammo;
@@ -332,6 +333,7 @@ namespace Siltline
         // The unit's last line on the radio, and whether it has already called
         // in the fire or the pinning it is under now, so a fight is told once.
         internal int CaptionAt = -100000;
+        internal int LastFireReport = -100000;
         internal bool UnderFire, PinnedDown;
         public bool Ready => Present > 0 && !Safe;
         // Last received damage report, not the live actor behind a delayed link.

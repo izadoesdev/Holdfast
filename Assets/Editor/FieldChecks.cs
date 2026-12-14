@@ -1975,6 +1975,9 @@ namespace Siltline.Editor
             var game=new Skirmish(vale);
             game.Prebuild(Works.Barracks);
             Advance(game,60);
+            // Fund all four sections at the current roster price. This check
+            // exercises overflow and collapse, not the opening economy.
+            game.Company.Supplies=Mathf.Max(game.Company.Supplies,4*Profile.Roster[(int)Role.Line].Cost);
             Require(game.Deploy(Role.Line,out var squad)==null,"squad");
             var sections=new List<Group>{squad};
             var occupants=new List<Person>(Crew(game,squad).People);

@@ -71,27 +71,31 @@ namespace Siltline
         {
             if (g.People == null || report.Safe) return;
             float worst = 0;
+            bool incoming=false;
             int pinned = 0, present = 0;
             foreach (var p in report.People)
             {
                 if (p.Condition is Condition.Dead or Condition.Unable || p.Recovered) continue;
                 ++present;
+                incoming |= p.UnderFire;
                 worst = Mathf.Max(worst, p.Strain);
                 if (p.Strain >= .7f) ++pinned;
             }
-            if (worst < .08f) g.UnderFire = false;
-            if (pinned == 0) g.PinnedDown = false;
+            // A member can reach shelter and lose strain between radio samples.
+            // Preserve the report of incoming fire, not just the residual strain.
+            if (incoming || worst>=.08f) g.LastFireReport=now;
+            else if (now-g.LastFireReport>=160) g.UnderFire=g.PinnedDown=false;
             if (!g.PinnedDown && present > 0 && pinned*2 >= present && Caption(g, now, "Pinned down", true, 160))
             {
                 g.PinnedDown = g.UnderFire = true;
                 return;
             }
-            if (!g.UnderFire && worst >= .3f && Caption(g, now, "Taking fire", true, 160))
+            if (!g.UnderFire && (incoming || worst >= .3f) && Caption(g, now, "Taking fire", true, 160))
             {
                 g.UnderFire = true;
                 return;
             }
-            if (g.EnRoute && !report.Moving && !report.Working && report.Number == g.Issued &&
+            if (!g.UnderFire && g.EnRoute && !report.Moving && !report.Working && report.Number == g.Issued &&
                 (report.AtPoint - report.Destination).sqrMagnitude < 64)
                 Caption(g, now, "In position", false, 60);
         }

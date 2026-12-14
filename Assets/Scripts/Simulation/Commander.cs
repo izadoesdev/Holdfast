@@ -866,7 +866,10 @@ namespace Siltline
                     if (secured>=2 && minutes>=12) Need(Role.Sniper);
                 }
             }
-            bool saveForUnit=service.HasValue || vehicle.HasValue || (!full && line>=2 && guard==0 && motor &&
+            bool needPatrol=!full && minutes>3 && roster[(int)Role.Scout]==0 && line>=2 &&
+                own.ProductionSite(Works.ForwardBase,out int patrolQueue)!=null && patrolQueue<Production.QueueLimit &&
+                own.Personnel>=Profile.Roster[(int)Role.Scout].Personnel && tick>=purchaseAfter[(int)Role.Scout];
+            bool saveForUnit=needPatrol || service.HasValue || vehicle.HasValue || (!full && line>=2 && guard==0 && motor &&
                 own.ProductionSite(Works.Barracks,out int backlog)!=null && backlog<Production.QueueLimit &&
                 own.Personnel>=Profile.Roster[(int)Role.Guard].Personnel && tick>=purchaseAfter[(int)Role.Guard]);
             bool needsPost=checkpoint && arrived>=0 && !PostComplete();
@@ -966,13 +969,13 @@ namespace Siltline
             else if (vehicle.HasValue)
             {
                 Offer(vehicle.Value,119);
-                if (!recruit.HasValue && !own.Sites[0].Lost) return;
+                if (!recruit.HasValue && !own.Sites[0].Lost && !needPatrol) return;
             }
             if (line<2) Offer(Role.Line,112);
             else if (guard==0) Offer(Role.Guard,110);
             else if (towns.Count>0 && line+guard+roster[(int)Role.Scout]<towns.Count+1) Offer(Role.Line,105);
-            if (saveForUnit && !recruit.HasValue) return;
             if (roster[(int)Role.Scout]==0 && minutes>3) Offer(Role.Scout,104);
+            if (saveForUnit && !recruit.HasValue) return;
             if (shortages>0 && roster[(int)Role.Hauler]==0) Offer(Role.Hauler,100);
             if (guard==1 && minutes>=8) Offer(Role.Guard,78);
             if (line>=2 && medic==0 && (casualties>0 || roster[(int)Role.Tank]>0)) Offer(Role.Medic,68+Mathf.Min(30,casualties*4));
