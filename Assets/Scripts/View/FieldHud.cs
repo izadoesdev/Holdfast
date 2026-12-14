@@ -435,7 +435,7 @@ namespace Siltline
             else if (play.Message != null) Toast(play.Message);
             else if (play.Paused) Toast("Paused   /   Space to resume");
             // Riding along moves the view by itself, so it is always named.
-            if (play.Following) Tag(play.FollowLabel,new Vector2(Mathf.Max(472,(w-Side)*.5f),80),amber,15);
+            if (play.Following) Tag(play.FollowLabel,new Vector2(Mathf.Max(472,(w-Side)*.5f),Game.Rules.Towns?102:80),amber,15);
             Performance();
         }
 

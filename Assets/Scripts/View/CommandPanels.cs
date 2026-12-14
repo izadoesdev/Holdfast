@@ -399,6 +399,8 @@ namespace Siltline
         // Where the panels will be this frame, before anything is drawn.
         readonly List<Group> rosterUnits=new();
         bool squadControls;
+        // Keep the follow caption below the town progress bars and above incoming messages.
+        float FollowSpace => Game.Rules.Towns && play.Following ? 30 : 0;
         void Measure()
         {
             rosterUnits.Clear();
@@ -423,6 +425,7 @@ namespace Siltline
             float cx = Mathf.Max(472,(w-Side)*.5f);
             ticker = Dispatches ? new Rect(w-Side-410,0,410,150+Mathf.Min(10,Game.Headquarters.Log.Count)*27) :
                 new Rect(cx-220,0,440,play.Prefs.Radio.Enabled?156:90);
+            ticker.height+=FollowSpace;
         }
 
         void ToolIcon(Rect rect,int icon,Action action,string help)
@@ -702,7 +705,7 @@ namespace Siltline
             ToolIcon(new Rect(cx,r.y+42,36,30),18,Action.Frame,"Focus   F");
         }
 
-        bool ShowOpening => play.Prefs.Tips.Enabled && Game.Count<=3 && Game.Seconds<240 && play.Mode==Tool.Select && !ExpandedMap;
+        bool ShowOpening => play.Prefs.Tips.Enabled && Game.Count<=(Game.Rules.Towns?4:3) && Game.Seconds<240 && play.Mode==Tool.Select && !ExpandedMap;
 
         // First minutes: what to do, in the corner where unit cards appear later.
         void Opening(Rect r)
@@ -711,8 +714,15 @@ namespace Siltline
             Block(r.x,r.y,3,r.height,amber);
             string status = Game.Inbound.Deliveries==0 ? Phrase("First truck in {0}s",Game.Inbound.Remaining) :
                 Game.Personnel>0 ? "Supplies and people ready" : "Waiting for people";
-            Text(Upper(Game.Rules.Mode.ToString()),r.x+16,r.y+20,16,amber,Type.Heavy,spacing:.8f,max:260);
+            Text(Upper(MatchRules.Title(Game.Rules.Mode)),r.x+16,r.y+20,16,amber,Type.Heavy,spacing:.8f,max:260);
             Text(status,r.xMax-14,r.y+20,14,paper,align:Align.Right,max:150);
+            if (Game.Rules.Towns)
+            {
+                Text("Select scouts, then right-click a town above to send them.",r.x+16,r.y+46,14,paper);
+                Text("Click its name to look. Hold the circle alone for 15 seconds.",r.x+16,r.y+67,14,quiet);
+                Text("Build a barracks for squads to defend your towns.",r.x+16,r.y+88,14,quiet);
+                return;
+            }
             Text("Pick a building on the right. Any infantry squad can build it.",r.x+16,r.y+46,14,paper,max:r.width-30);
             Text(Game.Rules.Objective,r.x+16,r.y+67,14,quiet,max:r.width-30);
             Text("Lookout trains sniper pairs. Field school trains specialists.",r.x+16,r.y+88,14,quiet,max:r.width-30);
@@ -723,6 +733,7 @@ namespace Siltline
         void Objective()
         {
             float cx = Mathf.Max(472,(w-Side)*.5f);
+            if (Game.Rules.Towns) { TownBoard(cx); return; }
             var r = new Rect(cx-200,12,400,72);
             PanelPlate(r,ink);
             Block(r.x,r.y,r.width,2,Game.Winner!=0?amber:steel);
@@ -776,7 +787,7 @@ namespace Siltline
             if (Dispatches)
             {
                 int count = Mathf.Min(10,log.Count);
-                var box = new Rect(w-Side-404,90,392,55+count*27);
+                var box = new Rect(w-Side-404,90+FollowSpace,392,55+count*27);
                 PanelPlate(box,ink);
                 Code("FIELD TRAFFIC",box.x+16,box.y+21,ice);
                 ToolIcon(new Rect(box.xMax-80,box.y+6,30,30),play.Muted?17:16,Action.Sound,play.Muted?"Sound off":"Sound on");
@@ -789,7 +800,7 @@ namespace Siltline
                 }
                 return;
             }
-            float y = 90;
+            float y = 90+FollowSpace;
             float height = 0;
             for (int i=0;i<Mathf.Min(2,log.Count);i++)
             {

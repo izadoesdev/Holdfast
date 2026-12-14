@@ -5,7 +5,7 @@ namespace Siltline
 {
     // One battle in Alder Reach, live from the first tick: the company at FOB Alder
     // in the west, the resident force at FOB Thorn in the east, each with one crew,
-    // two excavators and trucks every 45 seconds. Losing every FOB loses the battle.
+    // two excavators and trucks every 45 seconds.
     public sealed partial class Skirmish
     {
         public const float Step = .05f;
@@ -19,7 +19,7 @@ namespace Siltline
         public int Winner => Result switch
         {
             Ending.None => 0,
-            Ending.Held or Ending.ThornTaken or Ending.BasesTaken => 1,
+            Ending.Held or Ending.ThornTaken or Ending.BasesTaken or Ending.TownsWon => 1,
             _ => -1
         };
         public event System.Action<string> Notice;
@@ -41,6 +41,11 @@ namespace Siltline
             Rules = rules;
             Map = new Battlefield(layout);
             Map.Routes.PrepareFoot();
+            if (rules.Towns)
+            {
+                towns=new Town[Town.District.Length];
+                for (int i=0;i<towns.Length;++i) towns[i]=new Town(Map,i);
+            }
             var camp = layout.home;
             var other = Battlefield.Mirror(camp);
             Company = new Force(1,camp,"FOB Alder",-17);
@@ -50,7 +55,7 @@ namespace Siltline
             WarmNetwork();
             ResidentDesk.BaseReport(0,camp,true,0);
             Headquarters.BaseReport(0,other,true,0);
-            resident = new Commander(Rival,layout.relays,Map.Structures,Map,seed);
+            resident = new Commander(Rival,layout.relays,Map.Structures,Map,seed,towns);
             outbound = new Radio(Headquarters,camp);
             inland = new Radio(ResidentDesk,other);
             foreach (var f in sides)
@@ -61,8 +66,11 @@ namespace Siltline
                     Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*9+Vector2.up*9*f.Side);
                 if (f==Company || rules.Excavators>=2)
                     Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*18-Vector2.up*5*f.Side);
+                if (rules.Towns)
+                    Add(f.Side,Role.Scout,NextCall(f,Role.Scout),f.Yard+toward*19+Vector2.up*6*f.Side);
             }
-            Headquarters.LogAt(0,"FOB Alder ready. The resident force holds FOB Thorn in the east.");
+            Headquarters.LogAt(0,rules.Towns ? "Scouts ready. Right-click a town to send them." :
+                "FOB Alder ready. The resident force holds FOB Thorn in the east.");
         }
 
         Section Add(int side, Role role, string call, Vector2 at, int party = -1)
@@ -415,7 +423,7 @@ namespace Siltline
         internal int CompanyCheckpoints => companyAI?.Secured ?? 0;
         internal void EnableDuel()
         {
-            companyAI=new Commander(Company,Map.Layout.relays,Map.Structures,Map);
+            companyAI=new Commander(Company,Map.Layout.relays,Map.Structures,Map,towns:towns);
         }
 
         Commander Planner(Force force) => force==Rival ? resident : companyAI;
@@ -551,6 +559,14 @@ namespace Siltline
             void Mix(int v) { h = (h ^ (uint)v) * 1099511628211; }
             void Real(float v) => Mix(System.BitConverter.SingleToInt32Bits(v));
             Mix(Ticks); Mix(Winner); Mix((int)seed);
+            if (Rules.Towns)
+            {
+                Mix(CompanyScore); Mix(RivalScore);
+                foreach (var town in towns)
+                {
+                    Mix(town.Owner); Mix(town.Claim); Mix(town.Contested?1:0); Mix(town.Scoring);
+                }
+            }
             foreach (var f in sides)
             {
                 Real(f.Supplies); Mix(f.Personnel); Mix(f.Count); Mix(f.Works.Count); Mix(f.Sites.Count);
@@ -625,7 +641,11 @@ namespace Siltline
             t = Timings.Lap(Timings.Part.Deliveries,t);
             Bastions();
             // Captures and timed objectives settle on the same one-second boundary.
-            if (Ticks%20==0) Result = Rules.Resolve(Ticks,Company,Rival);
+            if (Ticks%20==0)
+            {
+                if (Rules.Towns) ScoreTowns();
+                Result = Rules.Resolve(Ticks,Company,Rival,CompanyScore,RivalScore);
+            }
             Crews();
             t = Timings.Lap(Timings.Part.Bastions,t);
             if (!review && Winner==0 && ReportsReady()) Command(false);

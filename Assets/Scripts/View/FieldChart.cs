@@ -34,8 +34,9 @@ namespace Siltline
         {
             if (ExpandedMap)
             {
-                float big=Mathf.Min(w-Side-70,(h-120)/.8f);
-                var frame=new Rect((w-Side-big-14)*.5f,(h-big*.8f-42)*.5f,big+14,big*.8f+42);
+                float top=Game.Rules.Towns?64+FollowSpace:0;
+                float big=Mathf.Min(w-Side-70,(h-120-top)/.8f);
+                var frame=new Rect((w-Side-big-14)*.5f,(h+top-big*.8f-42)*.5f,big+14,big*.8f+42);
                 chart=new Rect(frame.x+7,frame.y+35,big,big*.8f);
                 PanelPlate(frame,ink);
                 Icon(28,frame.x+11,frame.y+9,17,ice);
@@ -184,8 +185,9 @@ namespace Siltline
                 if (ExpandedMap) reserved.Add(new Rect(p.x-7,p.y-7,14,14));
                 if ((p-mouse).sqrMagnitude<49) MemberHint(mark.group,mark.index);
             }
-            if(!ExpandedMap) return;
             var inside=new Rect(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
+            if (Game.Rules.Towns) TownMarkers(inside,true);
+            if(!ExpandedMap) return;
             foreach(var g in Units)
                 if(!g.Safe && !g.Archived(Game.Ticks) && g.ActiveOrder && g.Course.Count>0)
                     Destination(MapPoint(g.Course[g.Course.Count-1]),g,chart);
@@ -485,6 +487,7 @@ namespace Siltline
             else if (over && action==Action.Unit) hint=title+"  /  "+Game.Groups[id].Activity+"  /  Double-click: all of this kind on screen";
             else if (over && action==Action.Group) hint=title+" / "+Game.Groups[id].Activity+" / Click twice to focus";
             else if (over && action==Action.Structure) hint=StructureHint(Game.Structures[id]);
+            else if (over && action==Action.TownLabel) hint=TownHint(Game.Towns[id]);
             Paint(r,over?raised:ink);
             float offset=number==null?0:22;
             if (number!=null)
@@ -586,8 +589,11 @@ namespace Siltline
             reserved.Add(new Rect(w-Side-8,0,Side+8,h));
             if (card.width>0) reserved.Add(card);
             reserved.Add(ticker);
+            if (Dispatches && Game.Rules.Towns)
+                reserved.Add(new Rect(Mathf.Max(472,(w-Side)*.5f)-220,0,440,90+FollowSpace));
             float wide=wideness, near=1-wide;
             var bounds=new Rect(6,6,w-Side-14,h-12);
+            if (Game.Rules.Towns) TownBounds();
             FieldMembers(bounds);
             if (wide>0)
             {
@@ -624,6 +630,7 @@ namespace Siltline
                     Marker(p,g.Call,detail,Insignia(g.Role),color,Action.Unit,g.Id,bounds,GroupKey|g.Id,rise:rise,alpha:closeness);
                 }
             ReserveCounters();
+            if (Game.Rules.Towns) TownMarkers(bounds,false);
             if (wide>0)
             {
                 // Routes from afar only for the units the player is looking at,

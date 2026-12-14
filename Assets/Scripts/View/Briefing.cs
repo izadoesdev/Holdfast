@@ -115,6 +115,7 @@ namespace Siltline
             Paint(box,paper,new Rect(1040,640,640,512));
             bool setup=play.Menu==Panel.Setup;
             if (setup?play.SnowMap:Game.Map.Layout.Winter) WinterSurvey(box);
+            bool towns=setup?play.Setup.Towns:Game.Rules.Towns;
             if (setup)
             {
                 for (int n=1;n<8;n++)
@@ -128,7 +129,7 @@ namespace Siltline
                 var p=f.Sites[0].Position;
                 var center=new Vector2(box.x+box.width*p.x/Battlefield.Width,box.yMax-box.height*p.y/Battlefield.Height);
                 var color=f.Side>0?unitBlue:accent;
-                if (setup && (play.Setup.Mode==BattleMode.Conquest || (play.Setup.Mode==BattleMode.Holdout)==(i==0)))
+                if (setup && !towns && (play.Setup.Mode==BattleMode.Conquest || (play.Setup.Mode==BattleMode.Holdout)==(i==0)))
                 {
                     float pulse=Mathf.Repeat(play.MenuTime*.55f,1);
                     Dot(center,36+pulse*46,Fade(white,.9f*(1-pulse)),true);
@@ -136,6 +137,16 @@ namespace Siltline
                 }
                 Dot(center,22,color);
                 Icon(10,center.x-7,center.y-7,14,ink);
+            }
+            if (!towns) return;
+            for (int i=0;i<Town.District.Length;++i)
+            {
+                var place=Town.District[i];
+                var center=new Vector2(box.x+box.width*place.point.x/Battlefield.Width,
+                    box.yMax-box.height*place.point.y/Battlefield.Height);
+                Dot(center,16,ink);
+                Dot(center,10,setup ? amber : OwnerTint(Game.Towns[i].Owner));
+                if (setup) Tag(place.name,center+Vector2.up*19,paper,14);
             }
         }
 
@@ -173,7 +184,7 @@ namespace Siltline
                 Stroke(new Vector2(x+17,v),new Vector2(x+30,v-8),4,amber);
                 Stroke(new Vector2(x+29,v-8),new Vector2(x+47,v-8),4,amber);
             }
-            Text(main?(Game.Map.Layout.Winter?"FIRST SNOW":"LOW WATER"):Upper(Game.Rules.Mode.ToString()),x+65,y+17,18,amber,Type.Heavy,spacing:4);
+            Text(main?(Game.Map.Layout.Winter?"FIRST SNOW":"LOW WATER"):Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
             if (main) Wordmark(x,y+55);
             else Text("PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
             if (!main) Text(Game.Rules.Objective,x,y+176,22,paper);
@@ -209,14 +220,15 @@ namespace Siltline
             Text("FOB Alder",map.x+40,map.yMax+24,18,paper,Type.Heavy);
             Dot(new Vector2(map.x+236,map.yMax+24),12,accent);
             Text("FOB Thorn",map.x+253,map.yMax+24,18,paper,Type.Heavy);
-            for (int i=0;i<3;i++)
+            for (int i=0;i<4;i++)
             {
-                var mode=(BattleMode)i;
-                Option(new Rect(x+182*i,y+126,178,54),mode.ToString(),Action.ChangeMode,rules.Mode==mode,i);
+                var mode=i==0 ? BattleMode.TownControl : (BattleMode)(i-1);
+                Option(new Rect(x+137*i,y+126,133,54),MatchRules.Title(mode),Action.ChangeMode,rules.Mode==mode,(int)mode);
             }
             Text(rules.Objective,x,y+224,26,white,Type.Heavy,max:546);
             Text(rules.Mode switch
             {
+                BattleMode.TownControl => "Five towns. Each scores 1 point per second until challenged.",
                 BattleMode.Holdout => "Lose Alder and you lose. Take all enemy FOBs for an early win.",
                 BattleMode.Breakthrough => "You lose if time expires or your last FOB falls.",
                 _ => "You can retake a lost base while you still hold another."
@@ -224,6 +236,11 @@ namespace Siltline
             Block(x,y+300,546,1,steel);
             if (rules.Deadline>0)
                 Choices(x,y+322,"Minutes",Action.Duration,rules.Minutes,"",546,5,10,15,20,30);
+            else if (rules.Towns)
+            {
+                Text("Hold the circle with infantry for 15s to claim a neutral town.",x,y+326,19,paper,max:546);
+                Text("Allow 15s first to clear a rival flag. Main FOBs stay open.",x,y+353,19,quiet,max:546);
+            }
             else
             {
                 Text("Time limit",x,y+343,20,paper,Type.Heavy);
@@ -329,17 +346,27 @@ namespace Siltline
         {
             bool win=Game.Winner>0;
             var r=new Rect(w/2-468,h/2-211,936,527);
-            Code($"{Upper(Game.Rules.Mode.ToString())}   /   {Game.Ticks/1200:00}:{Game.Ticks/20%60:00} ELAPSED",r.x+35,r.y-78,amber,16);
+            Code($"{Upper(MatchRules.Title(Game.Rules.Mode))}   /   {Game.Ticks/1200:00}:{Game.Ticks/20%60:00} ELAPSED",r.x+35,r.y-78,amber,16);
             Text(win?"VICTORY":"DEFEAT",r.x+32,r.y-5,96,win?paper:accent,Type.Heavy,spacing:2);
             Text(Game.Result switch
             {
+                Ending.TownsWon => $"Your company won the race to {Town.Target} points.",
+                Ending.TownsLost => $"The rival won the race to {Town.Target} points.",
                 Ending.BasesTaken => "All enemy FOBs have fallen.",
                 Ending.BasesLost => "Your last FOB has fallen.",
                 Ending.AlderLost => "FOB Alder fell before the deadline.",
                 Ending.ThornTaken => "FOB Thorn was taken in time.",
                 Ending.Held => "You held FOB Alder until the deadline.",
                 _ => "Time expired with FOB Thorn still standing."
-            },r.x+35,r.y+76,24,paper);
+            },r.x+35,r.y+76,24,paper,max:590);
+            if (Game.Rules.Towns)
+                for (int i=0;i<Game.Towns.Count;++i)
+                {
+                    var town=Game.Towns[i];
+                    float x=r.x+35+i*174;
+                    Dot(new Vector2(x+5,r.y+110),10,OwnerTint(town.Owner));
+                    Text(town.Name+" / "+TownState(town),x+16,r.y+110,15,town.Contested?amber:OwnerTint(town.Owner),max:151);
+                }
             for (int i=0; i<2; i++)
             {
                 int held=(i==0?Game.Company:Game.Rival).Bases;
@@ -348,7 +375,9 @@ namespace Siltline
                 foreach (var group in desk.Units)
                     if (group.Stats.Human && !group.Safe) wounded+=group.Wounded;
                 Text(i==0?"Company":"Resident force",r.x+645,r.y+28+i*40,21,paper);
-                Code(Phrase(held==1?"{0} FOB LEFT":"{0} FOBS LEFT",held),r.xMax-30,r.y+28+i*40,held>0?calm:accent,15,Align.Right);
+                if (Game.Rules.Towns)
+                    Code(Phrase("{0} PTS",i==0?Game.CompanyScore:Game.RivalScore),r.xMax-30,r.y+28+i*40,i==0?unitBlue:accent,16,Align.Right);
+                else Code(Phrase(held==1?"{0} FOB LEFT":"{0} FOBS LEFT",held),r.xMax-30,r.y+28+i*40,held>0?calm:accent,15,Align.Right);
                 float right=r.x+34+451*i+410;
                 Code(Phrase("{0} HURT",wounded),right-80,r.y+166,wounded>0?amber:quiet,12,Align.Right);
                 Code(Phrase("{0} KIA",desk.Fatalities),right,r.y+166,desk.Fatalities>0?accent:quiet,12,Align.Right);
@@ -378,8 +407,10 @@ namespace Siltline
             float x=r.x+29,y=r.y;
             District(new Rect(x,y+101,274,219));
             Text(Game.Rules.Objective,x+305,y+116,25,paper,Type.Heavy,max:550);
-            Text("An FOB falls when enemies stand in it for 20 s with nobody defending.",x+305,y+158,17,quiet);
-            Text("Trucks start at 45s intervals. Add convoy trucks to reach 28s.",x+305,y+181,17,quiet);
+            Text(Game.Rules.Towns?"Infantry within 20 m: 15s to clear a flag, 15s to capture. Both sides freeze progress.":
+                "An FOB falls when enemies stand in it for 20 s with nobody defending.",x+305,y+158,17,quiet,max:550);
+            Text(Game.Rules.Towns?"1 point/s per unchallenged town. A tie plays on. Main FOBs cannot fall.":
+                "Trucks start at 45s intervals. Add convoy trucks to reach 28s.",x+305,y+181,17,quiet,max:550);
             Text("Buildings train in parallel. Click X or a waiting icon for a refund.",x+305,y+204,17,quiet);
             Text("Placing a building: Q/E turn 15 degrees, R turns 90, or drag to face.",x+305,y+227,17,ice,max:550);
             Text("Double-click a unit to select its kind. Right-click to move or hold a house.",x+305,y+249,17,quiet,max:550);

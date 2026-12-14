@@ -117,6 +117,7 @@ namespace Siltline.Editor
         static void Cohesion() => CohesionChecks.Run();
         static void Replace() => ReplacementChecks.Run();
         static void Decisions() => DecisionChecks.Run();
+        static string Towns(Vale vale) => TownChecks.Run(vale);
         static void Response() => ResponseChecks.Run();
         static void Traffic() => RoadChecks.Run();
         static void Driving() => DrivingChecks.Run();
@@ -193,6 +194,7 @@ namespace Siltline.Editor
             string movement=Movement(vale);
             string battle=Battle(vale);
             Modes(vale);
+            Towns(vale);
             Difficulties(vale);
             string edges=Edges(vale);
             string formation=Formation(vale);

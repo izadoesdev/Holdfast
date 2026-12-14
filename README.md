@@ -15,12 +15,13 @@ at runtime. The imported art is included; you don't need Blender to play.
 Choose **New battle**, set starting supplies for both sides (100, 200 or 300)
 and, for timed modes, choose 5, 10, 15, 20 or 30 minutes. **Deploy** starts the clock.
 
+- **Town Control** (default): Score 1,200 points by holding towns. No time limit.
 - **Conquest:** Take every enemy FOB. There is no deadline.
 - **Holdout:** Keep FOB Alder until time expires, or take all enemy FOBs early.
   Losing Alder ends the battle even if you hold other bases.
 - **Breakthrough:** Take FOB Thorn by the deadline, regardless of other enemy bases.
 
-Losing all your FOBs is always a defeat. Captures resolve before the clock;
+In the three base modes, losing all your FOBs is a defeat. Captures resolve before the clock;
 a simultaneous loss of your required base takes priority. The result screen
 shows why the battle ended, losses and both radio logs. Rematch repeats the setup.
 
@@ -30,6 +31,29 @@ button opens the match menu for restarting or leaving a battle.
 **Space** pauses for orders. Open **Settings** from the title or pause menu.
 Hover over any row for details. Changes save locally, and **Reset this tab**
 only affects the active category. The last deployed setup is remembered separately.
+
+### Town Control
+
+Both sides start with an extra scout team. Click a town on the score strip or
+the **M** map to look at it. Select a squad and right-click the name to send
+it there. The circle on the ground shows the 20 m boundary. Blue is yours,
+red is the rival's and white is neutral.
+
+- One mobile person on foot inside the circle is enough, including inside a
+  house. Vehicles, incapacitated people and evacuees don't count. More people
+  don't speed up capture.
+- Hold a neutral town alone for 15 seconds. To take a rival town, first spend
+  15 seconds neutralizing it, then 15 capturing it. When both sides are
+  present, **Contested** freezes progress and stops scoring. An unfinished
+  claim recedes one second per second when abandoned or pushed back.
+- A captured town stays yours when empty. It pays one point per second from
+  the next second until challenged. Both sides score together. If both reach
+  1,200 in the same second, the higher score wins; a tie plays on until
+  someone leads.
+- The two original FOBs always stay open for recruits. Other buildings can
+  still fall, but only points win the match. Rematch resets all flags and points.
+
+### Difficulty and settings
 
 Choose **Easy**, **Regular** or **Veteran** in Gameplay or New battle.
 The rival reviews its field plan every 10, 7.5 or 5 seconds, takes 2, 1 or 0
@@ -135,8 +159,9 @@ what that person has observed or heard from others.
 The resident commander groups important reports delivered in the same
 simulation tick and reacts that tick. It also reviews the situation every
 five seconds. Only scheduled reviews plan spending and production. The
-commander expands through checkpoints, builds posts, assigns vehicles to
-support groups and sends depleted units back for care or supplies. Both sides
+commander in Town Control assigns squads to towns, leaves guards and responds
+to challenges using the same public flags and its own reports. In base modes
+it expands through checkpoints and builds posts. Both sides
 use the same construction, recruitment and delivery rules.
 
 When the resident commander attacks with two groups, it fights by fire and
@@ -249,6 +274,11 @@ The absolute output path targets the reviewed app outside staging. Change
 adds both macOS Game Mode keys to `Info.plist`, then ad-hoc signs the bundle
 and runs `codesign --verify --strict`. This is a local build, not a notarized
 release. Keep logs and provenance files outside the signed bundle.
+
+`python3 Tools/siltline.py check Towns,Modes` covers town routes, scoring,
+the rival and the base objectives. With a check player, run
+`python3 Tools/siltline.py scenario --app "$app" towns` to exercise New battle,
+town navigation and orders, scoring, contestation, the report and rematch.
 
 Run the full checks in the editor via **Siltline → Test FOB Alder**, or append
 `-check Battle` to the CLI check command for one test. `-check Bench` measures

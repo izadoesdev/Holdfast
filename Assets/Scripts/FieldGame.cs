@@ -14,7 +14,7 @@ namespace Siltline
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District,
-        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man
+        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -175,7 +175,11 @@ namespace Siltline
             fail = Tone(278, 165, .18f);
             hud = FieldHud.Create(this);
             SnowMap=SavedOptions.Read("SnowMap",0)==1;
-            Setup = new MatchRules((BattleMode)Mathf.Clamp(SavedOptions.Read("BattleMode",0),0,2),
+            // Direct-to-field fixtures predate the menu and exercise base conquest.
+            bool fixture=SavedOptions.Check && !SavedOptions.Flag("-check-menus") &&
+                !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-towns") && !SavedOptions.Flag("-check-snow");
+            int mode=fixture ? (int)BattleMode.Conquest : SavedOptions.Read("BattleMode",(int)BattleMode.TownControl);
+            Setup = new MatchRules((BattleMode)Mathf.Clamp(mode,0,(int)BattleMode.TownControl),
                 Mathf.Clamp(SavedOptions.Read("BattleMinutes",15),5,30),
                 Mathf.Clamp(SavedOptions.Read("BattleSupplies",100),100,300),(Difficulty)Prefs.Rival.Value);
             lens=Camera.main;
@@ -185,7 +189,7 @@ namespace Siltline
                 lens.tag="MainCamera";
             }
             video=new VideoSettings(Prefs,lens);
-            if (SavedOptions.Check && !SavedOptions.Flag("-check-menus") && !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-snow")) Restart(Setup);
+            if (fixture) Restart(Setup);
             else Load(Setup,Panel.Main);
         }
 
@@ -861,6 +865,7 @@ namespace Siltline
                 bool shift = k != null && k.shiftKey.isPressed;
                 bool fortify = k != null && k.altKey.isPressed;
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
+                else if (hit.action is Action.Town or Action.TownLabel) Issue(Game.Towns[hit.value].Center,shift);
                 else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[0].Position,shift);
                 else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.Groups[hit.value].Position,shift);
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value),shift);
@@ -1096,6 +1101,12 @@ namespace Siltline
                     BeginNavigation();
                     hud.ExpandedMap=false;
                     Rig.Frame(Game.BasePosition(id));
+                    break;
+                case Action.Town:
+                case Action.TownLabel:
+                    BeginNavigation();
+                    hud.ExpandedMap=false;
+                    Rig.Frame(Game.Towns[id].Center);
                     break;
                 case Action.CycleBase: Game.CycleBase(); break;
                 case Action.Man:

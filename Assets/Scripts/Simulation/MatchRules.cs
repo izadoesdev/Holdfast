@@ -1,8 +1,8 @@
 namespace Siltline
 {
-    public enum BattleMode { Conquest, Holdout, Breakthrough }
+    public enum BattleMode { Conquest, Holdout, Breakthrough, TownControl }
     public enum Difficulty { Easy, Regular, Veteran }
-    public enum Ending { None, BasesLost, BasesTaken, AlderLost, ThornTaken, Held, Expired }
+    public enum Ending { None, BasesLost, BasesTaken, AlderLost, ThornTaken, Held, Expired, TownsWon, TownsLost }
 
     public readonly struct MatchRules
     {
@@ -13,9 +13,12 @@ namespace Siltline
         internal int StaffDelay => Rival switch { Difficulty.Easy=>40, Difficulty.Regular=>20, _=>0 };
         internal int Excavators => (int)Rival;
         public readonly int Minutes, Supplies;
-        public int Deadline => Mode == BattleMode.Conquest ? 0 : Minutes*1200;
+        public bool Towns => Mode==BattleMode.TownControl;
+        public int Deadline => Mode is BattleMode.Holdout or BattleMode.Breakthrough ? Minutes*1200 : 0;
+        public static string Title(BattleMode mode) => mode==BattleMode.TownControl ? "Town Control" : mode.ToString();
         public string Objective => Mode switch
         {
+            BattleMode.TownControl => Town.Objective,
             BattleMode.Holdout => "Hold FOB Alder until time runs out.",
             BattleMode.Breakthrough => "Take FOB Thorn before time runs out.",
             _ => "Take every enemy FOB. Keep at least one."
@@ -31,8 +34,14 @@ namespace Siltline
 
         // Resolve captures together, before the clock. Losing the last friendly
         // base (or Alder in Holdout) takes precedence on simultaneous captures.
-        internal Ending Resolve(int ticks, Force company, Force rival)
+        internal Ending Resolve(int ticks, Force company, Force rival, int blueScore=0, int redScore=0)
         {
+            if (Towns)
+            {
+                // Compare the complete second. A tie at the target plays on.
+                if (blueScore==redScore || blueScore<Town.Target && redScore<Town.Target) return Ending.None;
+                return blueScore>redScore ? Ending.TownsWon : Ending.TownsLost;
+            }
             if (Mode == BattleMode.Holdout && company.Sites[0].Lost) return Ending.AlderLost;
             if (company.Bases == 0) return Ending.BasesLost;
             if (Mode == BattleMode.Breakthrough && rival.Sites[0].Lost) return Ending.ThornTaken;

@@ -17,7 +17,7 @@ namespace Siltline
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Install()
         {
-            if (!Application.isBatchMode || Array.IndexOf(Environment.GetCommandLineArgs(),"-check-flow")<0) return;
+            if (!Application.isBatchMode || !(SavedOptions.Flag("-check-flow") || SavedOptions.Flag("-check-towns"))) return;
             var root=new GameObject("Flow scenario");
             DontDestroyOnLoad(root);
             root.AddComponent<FlowScenario>();
@@ -59,7 +59,7 @@ namespace Siltline
             Check(!field.Dragging && field.Rig?.Grabbing!=true && !field.Boxing,"gesture still active");
         }
 
-        void Input(Key key=Key.None,Action click=Action.Ground,int id=0)
+        void Input(Key key=Key.None,Action click=Action.Ground,int id=0,bool right=false)
         {
             InputSystem.QueueStateEvent(keyboard,key==Key.None?new KeyboardState():new KeyboardState(key));
             var state=new MouseState{position=new Vector2(500,350)};
@@ -67,7 +67,8 @@ namespace Siltline
             {
                 state.position=hud.ControlCenter(click,id);
                 Check(hud.Hit(state.position,out _)==(click,id),"covered control "+click);
-                state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left);
+                state=state.WithButton(right ? UnityEngine.InputSystem.LowLevel.MouseButton.Right :
+                    UnityEngine.InputSystem.LowLevel.MouseButton.Left);
             }
             InputSystem.QueueStateEvent(mouse,state);
         }
@@ -95,6 +96,13 @@ namespace Siltline
             menuMs=stamp<0?Time.realtimeSinceStartupAsDouble*1000:
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-long.Parse(args[stamp+1]);
             Check(field.Game.Ticks==0,"title advanced time");
+            if (SavedOptions.Flag("-check-towns"))
+            {
+                yield return TownBattle();
+                Debug.Log("Headless check passed: TOWNS default, navigation, orders, contest, scoring, victory and rematch");
+                Application.Quit();
+                yield break;
+            }
             if (read==1)
                 Check(field.Prefs.Distance.Value==90 && Pipeline.shadowDistance==90 &&
                     field.Setup.Mode==BattleMode.Holdout && field.Setup.Rival==Difficulty.Regular,
@@ -228,6 +236,89 @@ namespace Siltline
             foreach (var pair in peaks) result+=FormattableString.Invariant($" {pair.Key}={pair.Value:F2}");
             Debug.Log("Headless check passed: FLOW passed "+result);
             Application.Quit();
+        }
+
+        IEnumerator TownBattle()
+        {
+            phase="new battle";
+            Input(click:Action.Setup);
+            yield return null;
+            Frame(Panel.Setup);
+            Check(field.Setup.Towns,"Town Control is not the default");
+            Input(Key.Enter);
+            yield return null;
+            while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }
+            Frame(Panel.Field);
+            var game=field.Game;
+            Check(game.Rules.Towns && game.Towns.Count==5 && !field.Paused,"wrong setup");
+            var lens=field.Rig.Lens;
+            PlayerCheck.Save(lens,lens.targetTexture,"TownOpening");
+
+            phase="navigation";
+            Input(Key.Space);
+            yield return null;
+            Frame(Panel.Field);
+            int paused=game.Ticks;
+            Input(Key.M);
+            yield return null;
+            Frame(Panel.Field);
+            Check(hud.ExpandedMap,"chart closed");
+            PlayerCheck.Save(lens,lens.targetTexture,"TownChart");
+            Input(click:Action.TownLabel,id:2);
+            yield return null;
+            Input();
+            for (int i=0;i<24;i++) yield return null;
+            Frame(Panel.Field);
+            Check(!hud.ExpandedMap && Vector2.Distance(field.Rig.Focus,game.Towns[2].Center)<1,"chart label did not frame town");
+            Input(click:Action.Town);
+            yield return null;
+            Input();
+            for (int i=0;i<24;i++) yield return null;
+            Frame(Panel.Field);
+            var town=game.Towns[0];
+            Check(Vector2.Distance(field.Rig.Focus,town.Center)<1 && field.Paused && game.Ticks==paused,"scoreboard focus or pause");
+            int scout=-1;
+            foreach (var g in game.Groups) if (g.Role==Role.Scout) scout=g.Id;
+            Check(scout>=0,"no scouts");
+            Input(click:Action.Group,id:scout);
+            yield return null;
+            Frame(Panel.Field);
+            Input(click:Action.Town,right:true);
+            yield return null;
+            Frame(Panel.Field);
+            Check(game.Groups[scout].Destination==town.Center && game.Groups[scout].Pending,"town order missing");
+            Input(Key.Space);
+            yield return null;
+            Frame(Panel.Field);
+            Check(!field.Paused,"resume");
+
+            phase="control";
+            // Fast-forward only the sim between frames. The first flag must be
+            // reached on foot via the order above, not awarded by the fixture.
+            while (game.CompanyScore==0 && game.Ticks<2400) game.Tick();
+            Check(town.Owner==1 && game.CompanyScore>0,"scouts never scored");
+            Input();
+            yield return null;
+            Frame(Panel.Field);
+            game.StageTownContest();
+            Check(town.Contested && town.Scoring==0,"contest did not interrupt income");
+            yield return null;
+            Frame(Panel.Field);
+            PlayerCheck.Save(lens,lens.targetTexture,"TownContest");
+            phase="town victory";
+            game.FinishTownCheck();
+            yield return null;
+            Frame(Panel.Report);
+            Check(game.Result==Ending.TownsWon && game.CompanyScore>=Town.Target,"missing point victory");
+            phase="town rematch";
+            Input(Key.Enter);
+            yield return null;
+            while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }
+            Frame(Panel.Field);
+            Check(field.Game!=game && field.Game.Rules.Towns && field.Game.Winner==0 &&
+                field.Game.CompanyScore==0 && field.Game.RivalScore==0,"stale score or mode");
+            foreach (var flag in field.Game.Towns)
+                Check(flag.Owner==0 && !flag.Contested && flag.Claim==0,"stale "+flag.Name);
         }
     }
 }
