@@ -416,6 +416,12 @@ namespace Siltline
                     float t=i/47f;
                     Wear(new Vector2(97+14*t,173.65f+side*.81f+.35f*Mathf.Sin(4*t)));
                     Wear(new Vector2(111+17*t,176.5f+side*.92f+1.2f*Mathf.Sin(3.14f*t)));
+                    // Store doors to the riverside road, turning around the
+                    // warehouse corners rather than crossing its footprint.
+                    float bend=t*Mathf.PI*.5f;
+                    Wear(Vale.BondStore+new Vector2(4*(1-Mathf.Cos(bend)),
+                         side*(3.8f+2.7f*Mathf.Sin(bend))));
+                    Wear(Vale.BondStore+new Vector2(-4*t,side*(3.8f+.91f*Mathf.Sin(t*Mathf.PI))));
                 }
             }
             foreach (var house in field.Structures)
@@ -724,9 +730,12 @@ namespace Siltline
             float z=center+radius*s;
             var bank=field.Layout.middle;
             int row=(int)z;
-            float x=Mathf.Lerp(bank[row],bank[row+1],z-row)+1.22f*c;
+            float drift=field.Layout.LaunchDrift(z);
+            float x=Mathf.Lerp(bank[row],bank[row+1],z-row)+drift*c;
             float slope=Mathf.Lerp(bank[row+1]-bank[row-1],bank[row+2]-bank[row],z-row)*.5f;
-            var heading=new Vector3(slope*radius*c-1.22f*s,0,radius*c).normalized;
+            if (field.Layout.Winter)
+                slope+=c*(field.Layout.LaunchDrift(z+.5f)-field.Layout.LaunchDrift(z-.5f));
+            var heading=new Vector3(slope*radius*c-drift*s,0,radius*c).normalized;
             boat.SetPositionAndRotation(new Vector3(x,.038f*Mathf.Sin(time*2.45f+z),z),
                 Quaternion.LookRotation(heading)*Quaternion.Euler(1.15f*Mathf.Sin(time*2),0,2.15f*Mathf.Sin(time*1.72f+z)));
             float strength=Mathf.SmoothStep(.09f,1,Mathf.Abs(c));
@@ -786,6 +795,7 @@ namespace Siltline
 
         public void Render(Camera camera,float inset,float phase,float tick)
         {
+            if (field.Layout.Winter) trenches.HarborTime(phase);
             if (sunlight) sunlight.lightCookieOffset=phase*cloudVelocity;
             // Reflected cloud layer follows the same wind and pause clock as the sun cookie.
             Shader.SetGlobalVector(GlassDrift,new Vector4(1.24f,.45f,0,0)*phase);

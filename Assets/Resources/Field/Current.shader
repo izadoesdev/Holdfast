@@ -24,6 +24,7 @@ Shader "Siltline/Alder River"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
             float _RiverTime;
             float _RiverLength;
+            float _Frostmill;
             float4 _NorthWake, _SouthWake;
             float4 _OuterRipple, _InnerRipple;
 
@@ -137,6 +138,20 @@ Shader "Siltline/Alder River"
                                          +shine*nearWater*(.07+.51*glint));
                 }
                 water+=half3(.98,.89,.68)*light*glint*glint*(.21+.24*nearWater);
+                if (_Frostmill>0)
+                {
+                    // Still shelf ice hugs the shallow bed. Keep the water
+                    // around the working quay and the deep channel open.
+                    half grit=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,xy/2.81).b;
+                    half edge=depth+.28*(bed-.24)+.11*(grit-.24);
+                    half shelf=(1-smoothstep(.19,.235,edge))*smoothstep(1.3,3.1,abs(p.x));
+                    float2 quay=abs(xy-float2(74,154))-float2(2,5);
+                    shelf*=smoothstep(0,1.8,max(quay.x,quay.y));
+                    half rim=smoothstep(.09,.2,edge);
+                    half3 ice=lerp(half3(.56,.7,.82),half3(.21,.4,.54),rim);
+                    ice*=.69+.47*grit+.25*bed;
+                    water=lerp(water,ice*(.54+.54*light),shelf);
+                }
                 half outside=max(-xy.y,xy.y-_RiverLength);
                 return half4(lerp(MixFog(water,v.fog),unity_FogColor.rgb,smoothstep(0,8,outside)),1);
             }
