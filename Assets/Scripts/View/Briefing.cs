@@ -63,7 +63,8 @@ namespace Siltline
                 Button(new Rect(w/2+10,h/2+33,170,44),leave?"Main menu":"Restart",leave?Action.Main:Action.Confirm,true);
                 return;
             }
-            var r=new Rect((w-920)/2,(h-572)/2,920,572);
+            float width=play.Menu==Panel.Options?1056:920;
+            var r=new Rect((w-width)/2,(h-572)/2,width,572);
             PanelPlate(new Rect(r.x-30,r.y-34,r.width+60,r.height+64),ink);
             if (play.Menu==Panel.Options) { Settings(r); return; }
             RiverMark(r.x+29,r.y+28);
@@ -213,14 +214,19 @@ namespace Siltline
             if (main) Wordmark(x,y+55);
             else Text("PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
             if (!main) Text(Objective(Game.Rules,Game.Map.Layout),x,y+176,22,paper);
-            MenuLink(x,y+222,main?"New battle":"Resume",main?Action.Setup:Action.Back,main?"ENTER":"ESC",true);
-            MenuLink(x,y+307,"Field guide",Action.Guide,"F1");
-            MenuLink(x,y+361,"Settings",Action.Options);
-            if (!main) MenuLink(x,y+415,"Restart battle",Action.Restart);
-            float end=y+(main?433:487);
-            Block(x,end,338,1,steel);
+            MenuLink(x,y+222,main?"New battle":play.Paused?"Back to field":"Resume",main?Action.Setup:Action.Back,main?"ENTER":"ESC",true);
+            MenuLink(x,y+307,"Settings",Action.Options);
+            MenuLink(x,y+361,"Field guide",Action.Guide,"F1");
             if (!main || Application.platform!=RuntimePlatform.WebGLPlayer)
-                MenuLink(x,end+8,main?"Quit game":"Main menu",main?Action.Quit:Action.Leave);
+            {
+                Block(x,y+433,338,1,steel);
+                if (main) MenuLink(x,y+441,"Quit game",Action.Quit);
+                else
+                {
+                    MenuLink(x,y+441,"Restart battle",Action.Restart);
+                    MenuLink(x,y+495,"Leave battle",Action.Leave);
+                }
+            }
             if (!main) Wash(new Rect(w-470,h-118,470,118),0,206);
             Text(Game.Map.Layout.Name,w-58,h-76,26,white,Type.Heavy,Align.Right);
             Code(Clock(Game.Ticks)+"   /   2027",w-58,h-45,amber,15,Align.Right);
@@ -283,7 +289,7 @@ namespace Siltline
                 Text("Unlimited",x+546,y+343,20,quiet,align:Align.Right);
             }
             Choices(x,y+390,"Supplies per side",Action.Stock,rules.Supplies,"",546,100,200,300);
-            Text("Rival command",x,y+468,20,paper,Type.Heavy);
+            Text("Difficulty",x,y+468,20,paper,Type.Heavy);
             for (int i=0;i<3;i++)
                 Option(new Rect(x+186+i*121,y+446,116,44),play.Prefs.Rival.Labels[i],Action.Rival,(int)rules.Rival==i,i);
             Text($"Review every {rules.ReviewInterval/20f:0.#}s   /   Staff delay {rules.StaffDelay/20}s   /   1 digger per side",
@@ -316,42 +322,54 @@ namespace Siltline
         void Settings(Rect r)
         {
             var prefs=play.Prefs;
-            float x=r.x,y=r.y;
-            RiverMark(x,y+4);
-            Text("Settings",x+62,y+20,45,white,Type.Heavy);
+            float y=r.y;
+            const float rail=190, label=232;
+            float x=r.x+rail+34, controls=x+label, span=r.xMax-controls;
+            string category=prefs.Pages[prefs.Page].name;
+            Text("Settings",r.x,y+23,40,white,Type.Heavy);
+            Text(category,x,y+23,30,white,Type.Heavy);
             Code(prefs.Page==0?$"{Screen.width} x {Screen.height}   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz":"SAVED AUTOMATICALLY",r.xMax,y+25,quiet,14,Align.Right);
-            float tab=(r.width+6)/prefs.Pages.Length;
+            Block(r.x,y+55,r.width,1,steel);
+            Block(x-17,y+70,1,382,steel);
             for (int i=0;i<prefs.Pages.Length;i++)
-                Option(new Rect(x+i*tab,y+69,tab-6,51),prefs.Pages[i].name,Action.SettingsPage,prefs.Page==i,i);
+            {
+                var item=new Rect(r.x,y+70+i*48,rail,44);
+                bool active=prefs.Page==i;
+                bool hot=Hitbox(item,Action.SettingsPage,id:i);
+                if (active || hot) Paint(item,hot?raised:slate);
+                if (active) Block(item.x,item.y,4,item.height,amber);
+                Text(prefs.Pages[i].name,item.x+16,item.center.y,21,active?amber:hot?white:paper,Type.Heavy);
+            }
 
             bool graphics=prefs.Rows==prefs.Graphics;
-            float pitch=306f/(prefs.Rows.Length+(graphics?1:0));
-            float top=y+141;
-            string help=graphics?"Presets change only this tab. Adjust any value to customize.":"Hover over a setting for details.";
+            float pitch=Mathf.Min(60,384f/(prefs.Rows.Length+(graphics?1:0)));
+            float top=y+70;
+            string help=graphics?"Presets change graphics quality. Adjust any value to customize.":"Hover over a setting for details.";
             if (graphics)
             {
                 int active=prefs.CurrentPreset;
-                Text(active<0?"Preset   /   Custom":"Preset",x,top+17,21,amber,Type.Heavy);
+                Text(active<0?"Preset   /   Custom":"Preset",x,top+(pitch-5)/2,21,amber,Type.Heavy);
+                float slot=(span+6)/Preferences.PresetNames.Length;
                 for (int i=0;i<Preferences.PresetNames.Length;i++)
-                    Option(new Rect(x+300+i*156,top,150,pitch-5),Preferences.PresetNames[i],Action.Preset,active==i,i);
+                    Option(new Rect(controls+i*slot,top,slot-6,pitch-5),Preferences.PresetNames[i],Action.Preset,active==i,i);
                 top+=pitch;
             }
             for (int row=0;row<prefs.Rows.Length;row++)
             {
                 var item=prefs.Rows[row];
                 float at=top+row*pitch,cy=at+(pitch-5)/2;
-                bool over=new Rect(x,at,r.width,pitch).Contains(mouse);
+                bool over=new Rect(x,at,r.xMax-x,pitch).Contains(mouse);
                 if (over) help=item.Help;
-                Text(item.Name,x,cy,21,over?amber:paper,Type.Heavy,max:286);
+                Text(item.Name,x,cy,21,over?amber:paper,Type.Heavy,max:label-12);
                 if (prefs.MixerSlider(item))
                 {
-                    float left=x+324,span=r.width-424;
-                    Block(left,cy-2,span,4,steel);
-                    Block(left,cy-2,span*item.Factor,4,amber);
+                    float left=controls+64,track=span-164;
+                    Block(left,cy-2,track,4,steel);
+                    Block(left,cy-2,track*item.Factor,4,amber);
                     for (int i=0;i<5;i++)
                     {
-                        float cx=left+span*i/4;
-                        bool hot=Hitbox(new Rect(cx-span/8,at,span/4,pitch-5),Action.SetPreference,id:row*10+i);
+                        float cx=left+track*i/4;
+                        bool hot=Hitbox(new Rect(cx-track/8,at,track/4,pitch-5),Action.SetPreference,id:row*10+i);
                         Dot(new Vector2(cx,cy),i==item.Selected?15:7,hot?white:i<=item.Selected?amber:steel);
                     }
                     Text(item.Labels[item.Selected],r.xMax,cy,20,paper,align:Align.Right);
@@ -359,7 +377,7 @@ namespace Siltline
                 }
                 if (item==prefs.Refresh && prefs.Window.Value!=2)
                 {
-                    Text($"Desktop   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz",x+610,cy,20,quiet,Type.Heavy,Align.Center);
+                    Text($"Desktop   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz",controls+span/2,cy,20,quiet,Type.Heavy,Align.Center);
                     if (over) help="Windowed and borderless modes follow the system display settings. Frame rate limits are separate.";
                     continue;
                 }
@@ -368,20 +386,21 @@ namespace Siltline
                     Action cycle=item==prefs.Size?Action.CycleResolution:Action.CycleRefresh;
                     if (item.Labels.Length>1)
                     {
-                        Button(new Rect(x+300,at,64,pitch-5),"<",cycle,id:-1);
+                        Button(new Rect(controls,at,64,pitch-5),"<",cycle,id:-1);
                         Button(new Rect(r.xMax-64,at,64,pitch-5),">",cycle,id:1);
                     }
-                    Text(item.Labels[item.Selected],x+610,cy,21,amber,Type.Heavy,Align.Center);
+                    Text(item.Labels[item.Selected],controls+span/2,cy,21,amber,Type.Heavy,Align.Center);
                     continue;
                 }
-                float width=(r.width-300+6)/item.Labels.Length;
+                float width=(span+6)/item.Labels.Length;
                 int selected=item.Selected;
                 for (int i=0;i<item.Labels.Length;i++)
-                    Option(new Rect(x+300+i*width,at,width-6,pitch-5),item.Labels[i],Action.SetPreference,selected==i,row*10+i);
+                    Option(new Rect(controls+i*width,at,width-6,pitch-5),item.Labels[i],Action.SetPreference,selected==i,row*10+i);
             }
-            Text(help,x,y+480,18,ice,max:r.width);
-            Button(new Rect(x,y+520,232,50),"Reset this tab",Action.Defaults);
-            Button(new Rect(r.xMax-212,y+520,212,50),"Done    [Esc]",Action.Back,true);
+            Text(help,x,y+480,18,ice,max:r.xMax-x);
+            Block(r.x,y+505,r.width,1,steel);
+            Button(new Rect(r.x,y+520,rail,50),"Back    [Esc]",Action.Back,true);
+            Button(new Rect(r.xMax-210,y+520,210,50),Join("Reset ",category),Action.Defaults);
         }
 
         void AfterAction()
@@ -479,7 +498,7 @@ namespace Siltline
             GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Unit / all available","Delete","Cancel planned work");
             GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Infantry / ground / support");
             GuideRow(x,y+454,"X","Hold","1-9 / 0","Choose a numbered order","F1 / F2","Guide / toggle HUD");
-            GuideRow(x,y+483,"U","Research","Space","Pause or resume","Esc","Back or deselect");
+            GuideRow(x,y+483,"U","Research","Space","Pause or resume","Esc","Cancel / menu");
             Text(Game.Map.Layout.OpenCountry ? OpenCountryHelp :
                 "Open research to build a lab. Spend points on teams and upgrades.",x,y+524,17,quiet);
             Button(new Rect(r.xMax-214,y+503,184,43),"Back",Action.Back,true);

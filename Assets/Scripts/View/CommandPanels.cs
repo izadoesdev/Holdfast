@@ -274,12 +274,11 @@ namespace Siltline
                 return;
             }
             ResearchButton(new Rect(x+12,y,Side-112,40));
-            var radio=new Rect(w-96,y,40,40);
-            Paint(radio,Dispatches?raised:slate);
-            ToolIcon(radio,26,Action.Traffic,"Radio log   L");
-            var menu=new Rect(w-52,y,40,40);
-            Paint(menu,slate);
-            ToolIcon(menu,31,Action.Menu,"Match menu   /   Settings   Esc   /   Field guide   F1");
+            var radio=new Rect(w-96,y,84,40);
+            bool overRadio=Hitbox(radio,Action.Traffic,"Radio log   L");
+            Paint(radio,Dispatches || overRadio?raised:slate);
+            KeyCap("L",radio.x+8,y+10,20);
+            Text("Radio",radio.x+34,y+20,17,Dispatches?amber:white,Type.Heavy);
             y+=44;
             float bottom=ProductionRows(x,y+40,playback.y-10);
             float tabX=x+12;
@@ -301,7 +300,13 @@ namespace Siltline
 
         void CompanyHeader(float x,int used)
         {
-            var head=new Rect(x+1,0,Side-1,54);
+            // Menu stays in the same place on every sidebar, including the map.
+            var menu=new Rect(x+1,0,56,54);
+            bool overMenu=Hitbox(menu,Action.Menu,"Pause menu   Esc");
+            Paint(menu,overMenu?raised:slate);
+            Text("Menu",menu.center.x,18,17,overMenu?amber:white,Type.Heavy,Align.Center);
+            Code("ESC",menu.center.x,39,amber,12,Align.Center);
+            var head=new Rect(menu.xMax,0,w-menu.xMax,54);
             var depot=Game.Company.Depot;
             bool hot=Hitbox(head,Action.LocateBase,null,Game.Sites.IndexOf(depot));
             if (hot)
@@ -312,10 +317,9 @@ namespace Siltline
                     depot==Game.Sites[0]?Phrase(" / Truck in {0}s",Game.Inbound.Remaining):null);
             }
             Shade(head,hot?raised:slate,ink);
-            Block(x,0,4,head.height,amber);
-            Icon(10,x+13,12,30,amber);
+            Block(head.x,6,1,head.height-12,steel);
             bool cycle=play.Prefs.Lighting.Value==VideoSettings.Cycle;
-            Text(depot.Name,x+52,18,22,white,Type.Heavy,max:cycle?132:184);
+            Text(depot.Name,x+66,18,22,white,Type.Heavy,max:cycle?118:170);
             if (cycle)
             {
                 float hour=VideoSettings.Hour(play.Phase);
@@ -326,9 +330,9 @@ namespace Siltline
                 if (moon) Dot(disc+new Vector2(3,-2),9,hot?raised:slate);
                 Code(Minutes((int)(hour*60)),x+253,18,tint,15,Align.Right);
             }
-            NetworkLabel(Game.NetworkTier,x+53,40,ice);
+            NetworkLabel(Game.NetworkTier,x+66,40,ice);
             int stores=Game.ReportedStores(depot);
-            Code(stores<0?"-- AMMO":Phrase("{0} AMMO",stores),x+145,40,stores<0?quiet:ice,10);
+            Code(stores<0?"-- AMMO":Phrase("{0} AMMO",stores),x+158,40,stores<0?quiet:ice,10);
             Code(Pair(used,Game.Slots),w-14,18,used>=Game.Slots?accent:paper,17,Align.Right);
             int dead=Game.Headquarters.Fatalities;
             Code(dead>0?Phrase("{0} KIA",dead):"UNITS",w-14,40,dead>0?accent:quiet,11,Align.Right);

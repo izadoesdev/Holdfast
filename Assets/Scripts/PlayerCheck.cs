@@ -416,10 +416,11 @@ namespace Siltline
                 yield return null;
                 Save(lens,target,"Settings");
                 var prefs=field.Prefs;
+                var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
                 for (int page=0;page<prefs.Pages.Length;page++)
                 {
-                    field.Act(Action.SettingsPage,page);
-                    yield return null;
+                    yield return Click(mouse,hud.ControlCenter(Action.SettingsPage,page));
+                    Require(prefs.Page==page && field.Menu==Panel.Options?null:"Cannot reach "+prefs.Pages[page].name);
                     Save(lens,target,"Settings"+prefs.Pages[page].name);
                     int[] defaults=Array.ConvertAll(prefs.Rows,row=>row.Value);
                     if (prefs.Rows==prefs.Graphics)
@@ -457,8 +458,6 @@ namespace Siltline
                                 Require(Mathf.Approximately(FieldAudio.CombatVolume,pref.Factor)?null:"Combat volume not applied");
                             if (pref==prefs.Effects)
                                 Require(Mathf.Approximately(FieldAudio.EffectsVolume,pref.Factor)?null:"Effects volume not applied");
-                            if (pref==prefs.Rival)
-                                Require((int)field.Setup.Rival==pref.Value?null:"Rival setting not reflected in setup");
                         }
                     }
                     if (prefs.Rows.Contains(prefs.Pan))
@@ -483,8 +482,10 @@ namespace Siltline
                     field.Act(Action.Defaults);
                     Require(defaults.SequenceEqual(prefs.Rows.Select(row=>row.Value))?null:"Tab reset failed");
                 }
-                field.Act(Action.SetPreference,1); // Start paused on the Gameplay page.
-                field.Act(Action.Back);
+                field.Act(Action.SettingsPage,Array.FindIndex(prefs.Pages,p=>p.rows.Contains(prefs.StartPaused)));
+                field.Act(Action.SetPreference,Array.IndexOf(prefs.Rows,prefs.StartPaused)*10+1);
+                yield return Click(mouse,hud.ControlCenter(Action.Back));
+                Require(field.Menu==Panel.Main?null:"Settings did not return to the main menu");
                 field.Act(Action.Setup);
                 yield return null;
                 Save(lens,target,"BattleSetup");
@@ -507,17 +508,32 @@ namespace Siltline
                 yield return Escape();
                 Require(field.First==null && field.Menu==Panel.Field?null:"Escape should deselect");
                 yield return Escape();
-                Require(field.Menu==Panel.Options?null:"Second Escape should open settings");
-                yield return Escape();
-                Require(field.Menu==Panel.Field?null:"Escape should close settings");
+                Require(field.Menu==Panel.Pause?null:"Escape should open the pause menu");
                 int tick=field.Game.Ticks;
-                field.Act(Action.Menu);
-                field.Act(Action.Leave);
-                field.Act(Action.Back);
-                for (int i=0;i<10;i++) yield return null;
-                Require(tick>0 && field.Game.Ticks==tick && field.Menu==Panel.Pause ? null : "Pause navigation");
                 Save(lens,target,"Pause");
-                field.Act(Action.Back);
+                yield return Click(mouse,hud.ControlCenter(Action.Options));
+                Require(field.Menu==Panel.Options?null:"Settings should open from pause");
+                yield return Escape();
+                Require(field.Menu==Panel.Pause?null:"Settings should return to pause");
+                yield return Click(mouse,hud.ControlCenter(Action.Restart));
+                Require(field.Menu==Panel.Confirm?null:"Restart should require confirmation");
+                yield return Escape();
+                Require(field.Menu==Panel.Pause && tick>0 && field.Game.Ticks==tick?null:"Pause navigation advanced the match");
+                yield return Escape();
+                Require(field.Menu==Panel.Field && !field.Paused?null:"Escape should resume the battle");
+                field.Act(Action.Pause);
+                field.Act(Action.Chart);
+                yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.Menu));
+                Require(field.Menu==Panel.Pause?null:"Sidebar menu unavailable over map");
+                yield return Click(mouse,hud.ControlCenter(Action.Leave));
+                Require(field.Menu==Panel.Leave?null:"Leave should require confirmation");
+                yield return Escape();
+                Require(field.Menu==Panel.Pause?null:"Cancel leave should return to pause");
+                yield return Click(mouse,hud.ControlCenter(Action.Back));
+                Require(field.Menu==Panel.Field && hud.ExpandedMap && field.Paused?null:"Lost map or manual pause");
+                field.Act(Action.Chart);
+                field.Act(Action.Pause);
                 foreach (var mode in new[]{BattleMode.Holdout,BattleMode.Breakthrough})
                 {
                     field.Restart(new MatchRules(mode,1));

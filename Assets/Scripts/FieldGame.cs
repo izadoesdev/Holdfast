@@ -371,8 +371,6 @@ namespace Siltline
                 foreach (var row in Prefs.Rows) row.Choose(-1);
             }
             else option.Choose(choice);
-            if (option==Prefs.Rival || option==null)
-                Setup=new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,(Difficulty)Prefs.Rival.Value,Setup.TownTarget);
             bool window=option==Prefs.Window || option==Prefs.Size || option==Prefs.Refresh || (option==null && Prefs.Page==0);
             if (option==Prefs.Size || (option==null && window)) Prefs.UpdateRates();
             SavedOptions.Save();
@@ -881,8 +879,9 @@ namespace Siltline
             {
                 if (Aiming) { ReleasePointer(); return; }
                 if (House!=null) { House=null; return; }
-                if (hud.DetailsOpen) { hud.Fold(); return; }
-                if (DiggingIn || Mode is Tool.Occupy or Tool.AimMission) { Cancel(); return; }
+                // Back out of the active interaction before clearing its selection.
+                if (Mode!=Tool.Select || Dragging || draggingMap) { Cancel(); return; }
+                if (hud.DetailsOpen || hud.Keys || hud.ExpandedMap || hud.Dispatches) { hud.Fold(); return; }
                 if (First != null)
                 {
                     HaltInput();
@@ -893,12 +892,9 @@ namespace Siltline
                     Minimal = false;
                     return;
                 }
-                if (Rig.Steered || Rig.Grabbing) { HaltInput(); return; }
-                if (Modal || Mode != Tool.Select || Dragging || draggingMap) { Cancel(); return; }
+                if (Rig.Grabbing) { HaltInput(); return; }
                 if (Minimal) { Minimal = false; return; }
-                if (hud.Keys || hud.ExpandedMap || hud.Dispatches) { hud.Fold(); return; }
-                if (Dragging) Cancel();
-                else Act(Action.Options);
+                Act(Action.Menu);
                 return;
             }
             if (k.f1Key.wasPressedThisFrame) { Act(Action.Guide); return; }
@@ -1016,7 +1012,7 @@ namespace Siltline
             bool click = mouse.leftButton.wasPressedThisFrame;
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
             // The player can adjust the clock while deciding on an order.
-            if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
+            if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed or Action.Menu)))
             {
                 if (order) { House=null; return; }
                 if (hit.action==Action.Block && hud.OnHouse(Pointer)) return;
@@ -1655,7 +1651,11 @@ namespace Siltline
                 case Action.Menu: Push(Panel.Pause); break;
                 case Action.Options: Push(Panel.Options); break;
                 case Action.Setup: Push(Panel.Setup); break;
-                case Action.Rival: ChangePreference(Prefs.Rival,id); break;
+                case Action.Rival:
+                    Prefs.Rival.Choose(id);
+                    SavedOptions.Save();
+                    Setup=new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,(Difficulty)Prefs.Rival.Value,Setup.TownTarget);
+                    break;
                 case Action.ChangeMode: Setup = new MatchRules((BattleMode)id,Setup.Minutes,Setup.Supplies,Setup.Rival,Setup.TownTarget); break;
                 case Action.Duration: Setup = new MatchRules(Setup.Mode,id,Setup.Supplies,Setup.Rival,Setup.TownTarget); break;
                 case Action.TownGoal: Setup = new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,Setup.Rival,id); break;

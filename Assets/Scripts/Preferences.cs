@@ -219,11 +219,12 @@ namespace Siltline
                 ("Video",Application.platform==RuntimePlatform.WebGLPlayer ?
                     new[]{Frames,Scale,Stats} : new[]{Window,Size,Refresh,Frames,Scale,Stats}),
                 ("Graphics",Graphics),
-                ("Effects",new[]{Lighting,Post,Bloom,Exposure,Contrast,Motion,HudScale}),
+                ("Effects",new[]{Lighting,Post,Bloom,Exposure,Contrast}),
                 ("Audio",new[]{Mute,Volume,Combat,Effects,Voices,Selection,Orders,Errors,Results}),
                 ("Camera",new[]{Pan,Zoom,Turn,Boost,Invert,Anchor}),
-                ("Interface",new[]{Tips,Hints,Roster,Radio,Notices,Clock}),
-                ("Gameplay",new[]{StartPaused,Rival,FocusPause,Fast,DoubleClick,Drag,Modifier,FogOfWar})
+                ("Controls",new[]{DoubleClick,Drag,Modifier}),
+                ("Interface",new[]{HudScale,Motion,Tips,Hints,Roster,Radio,Notices,Clock}),
+                ("Gameplay",new[]{StartPaused,FocusPause,Fast,FogOfWar})
             };
         }
     }

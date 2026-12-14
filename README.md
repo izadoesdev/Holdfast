@@ -45,16 +45,19 @@ In the three base modes, losing all your FOBs is a defeat. Captures resolve befo
 a simultaneous loss of your required base takes priority. The result screen
 shows why the battle ended, losses and both radio logs. Rematch repeats the setup.
 
-**Esc** clears the current selection. Press it again to open Settings, or once
-if nothing is selected and no tool or overlay is active. The sidebar menu
-button opens the match menu for restarting or leaving a battle.
+**Esc** opens the pause menu. If a tool, panel or selection is active, Esc
+cancels it first. **Menu** at the top of the sidebar opens the pause menu
+directly. Choose **Settings** or **Field guide**, then press Esc to return
+to the menu. Esc again returns to the field and keeps any manual pause.
+Restarting or leaving a battle requires confirmation.
+
 **Space** or the **Pause** button stops the clock for orders. Choose **0.5×,
 1×, 2×, 3× or 4×** at the bottom of the sidebar, or press **[** to slow down
 and **]** to speed up. While paused, the underline marks the speed you'll
 resume at. Period returns to 1× or, from 1×, uses the saved fast
 speed. New matches start at 1×. Open **Settings** from the title or pause menu.
-Hover over any row for details. Changes save locally, and **Reset this tab**
-only affects the active category. The last deployed setup is remembered separately.
+Pick a category on the left and hover over any row for details. Changes save
+locally. Reset only affects the named category. The last deployed setup is remembered separately.
 
 **Settings → Effects → Lighting** defaults to **Day cycle**. A match opens at
 07:00. Daylight lasts eight minutes and night lasts four at normal speed.
@@ -93,7 +96,7 @@ red is the rival's and white is neutral.
 
 ### Difficulty and settings
 
-Choose **Easy**, **Regular** or **Veteran** in Gameplay or New battle.
+Choose **Easy**, **Regular** or **Veteran** under **Difficulty** in New battle.
 The rival reviews its field plan every 10, 7.5 or 5 seconds and takes 2, 1 or 0
 seconds to respond to reports. Both sides start with one digger on every
 difficulty. Radio reports, purchasing cadence, deliveries, prices and dispatch
@@ -107,15 +110,15 @@ times stay the same.
 - **Graphics:** Low, Medium, High and Ultra presets control texture quality,
   shadow resolution and distance, scenery draw distance, vegetation
   density and particles. Custom settings do not change gameplay or unit visibility.
-- **Effects:** post-processing, bloom, brightness, contrast,
-  menu motion and HUD size. Bloom and color adjustments require post-processing.
+- **Effects:** lighting, post-processing, bloom, brightness and contrast.
+  Bloom and color adjustments require post-processing.
 - **Audio** has mute and master volume, plus separate levels for combat, effects,
   radio voices, selection, orders, errors and battle cues.
 - **Camera:** pan, rotation, zoom, Shift boost, scroll direction and zoom target.
-- **Interface:** opening tips, tooltips, roster, radio popups, message duration
-  and elapsed time. Timed objectives always retain the countdown.
-- **Gameplay:** start paused, pause on focus loss, fast-forward speed, double-click
-  timing, box selection threshold and Ctrl/Cmd-click orders.
+- **Controls** covers double-click timing, box selection and Ctrl/Cmd-click orders.
+- **Interface** covers HUD size, menu motion, opening tips, tooltips, roster,
+  radio popups, message duration and elapsed time. Timed objectives keep the countdown.
+- **Gameplay** controls start paused, pause on focus loss and fast-forward speed.
 - **Settings → Gameplay → Fog of war** is on by default. Turn it off at the
   title or during a match to see enemy units and bases live on the field and map.
   This saves locally. Both sides keep their normal sight, targeting and radio reports.
@@ -326,7 +329,7 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | F / I | Frame the selection / follow the next person |
 | Home / O / backtick | Frame your main FOB / FOB Thorn / the district |
 | M / L | Command map / radio log |
-| F1 / F2 / Esc | Field guide and restart menu / toggle HUD / cancel or back out |
+| F1 / F2 / Esc | Field guide / toggle HUD / cancel, go back or open the pause menu |
 
 ## Platform releases
 
