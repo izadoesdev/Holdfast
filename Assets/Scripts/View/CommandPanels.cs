@@ -44,7 +44,7 @@ namespace Siltline
         readonly List<List<int>> orders = new();
         readonly Dictionary<(Role,bool),(Production first,int count,bool waiting)> queued = new();
         readonly Dictionary<Works,(Site source,int depth)> muster = new();
-        Rect roster, card, ticker;
+        Rect roster, card, ticker, objectiveBounds;
         const int RosterPitch=26, PageBar=30;
         int rosterStart, rosterRows;
         Group rosterFocus;
@@ -59,6 +59,7 @@ namespace Siltline
         internal void PageRoster(int direction)
         {
             rosterStart+=direction*rosterRows;
+            SetVerticesDirty();
         }
 
         public void Press(int i)
@@ -501,6 +502,7 @@ namespace Siltline
             roster = play.Prefs.Roster.Enabled && visible>0 ?
                 new Rect(0,0,252,18+visible*RosterPitch+(count>rows?PageBar:0)) : default;
             float cx = Mathf.Max(472,(w-Side)*.5f);
+            objectiveBounds=new Rect(cx-220,0,440,TrafficTop);
             ticker = Dispatches ? new Rect(w-Side-410,0,410,TrafficTop+55+Mathf.Min(10,Game.Headquarters.Log.Count)*TrafficPitch) :
                 new Rect(cx-220,0,440,TrafficTop+(play.Prefs.Radio.Enabled?32:0));
         }
@@ -555,7 +557,8 @@ namespace Siltline
                 Icon(Insignia(g.Role),row.x+27,row.center.y-7,14,active?white:paper);
                 Text(g.Call,row.x+47,row.center.y,14,white,Type.Heavy,max:76);
                 string warning=g.Pending || !g.Ready || g.Wounded>0 ? null : StockAlert(g);
-                Text(warning??g.Activity,row.xMax-8,row.center.y,13,warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,align:Align.Right,max:96);
+                if (warning!=null || g.Activity!="Idle")
+                    Text(warning??g.Activity,row.xMax-8,row.center.y,13,warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,align:Align.Right,max:96);
                 y+=RosterPitch;
             }
         }
@@ -635,12 +638,12 @@ namespace Siltline
             PanelPlate(r,ink);
             if (digControls)
             {
-                var key=new Rect(r.x+8,r.yMax-34,(r.width-46)/7,27);
+                var key=new Rect(r.x+8,r.yMax-34,(r.width-62)/7,27);
                 void Order(string label,Action action,string tip,bool selected=false,int id=0)
                 {
                     bool hot=Hitbox(key,action,tip,id);
-                    Paint(key,selected?amber:hot?raised:slate);
-                    Text(label,key.center.x,key.center.y,15,selected?ink:white,Type.Heavy,Align.Center,max:key.width-6);
+                    Paint(key,selected?amber:hot?raised:action==Action.Posture?slate:raised);
+                    Text(label,key.center.x,key.center.y,14,selected?ink:white,Type.Heavy,Align.Center,max:key.width-6);
                     key.x+=key.width+5;
                 }
                 Order("Dig in",Action.DigIn,"Click a spot or drag a trench. Shift queues the work.",play.DiggingIn);
@@ -656,10 +659,12 @@ namespace Siltline
                         first=false;
                         stance=current;
                     }
+                    key.x+=8;
                     Order("Auto",Action.Posture,"Let each person choose their stance",!mixed && stance==null,-1);
                     Order("Stand",Action.Posture,"Stay upright when free to move",!mixed && stance==Stance.Stand,(int)Stance.Stand);
                     Order("Crouch",Action.Posture,"Stay crouched and move slowly",!mixed && stance==Stance.Crouch,(int)Stance.Crouch);
                     Order("Prone",Action.Posture,"Lie down and crawl where space allows",!mixed && stance==Stance.Prone,(int)Stance.Prone);
+                    key.x+=8;
                     Order("Regroup",Action.Regroup,"Regroup selected squads   C");
                     Order("Locate",Action.LocateStray,"Find the farthest member   J");
                 }

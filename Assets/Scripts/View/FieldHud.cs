@@ -107,6 +107,7 @@ namespace Siltline
         public void Fold()
         {
             Dispatches = ExpandedMap = Keys = false;
+            SetVerticesDirty();
         }
 
         Vector2 ToHud(Vector2 screen) => new Vector2(screen.x,h*Scale-screen.y)/Scale;

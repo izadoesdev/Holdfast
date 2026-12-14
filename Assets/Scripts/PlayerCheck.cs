@@ -1148,6 +1148,17 @@ namespace Siltline
             field.Rig.Inspect(house.Center,true);
             for (int i=0;i<60;i++) yield return null;
             yield return Shot("HouseGroundClose",Window(Find(false)));
+            var keys=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            keys.MakeCurrent();
+            for (int toggle=0;toggle<2;toggle++)
+            {
+                bool ground=field.View.LookingDownstairs(house);
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.V));
+                yield return null;
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                for (int i=0;i<20;i++) yield return null;
+                Require(field.View.LookingDownstairs(house)!=ground && field.Mode==Tool.Select ? null : "V did not switch occupied floors");
+            }
             int lower=field.View.GlassIndices(house,false), upperCount=field.View.GlassIndices(house,true);
             Debug.Log($"SASH remaining indices ground={lower} upstairs={upperCount}");
             Require(lower==0 && upperCount==0 ? null : "Occupied window still has glazing");
@@ -3465,6 +3476,7 @@ namespace Siltline
                 for (int i=0;i<4;i++) yield return null;
                 void CheckButton(Action action,int id)
                 {
+                    Canvas.ForceUpdateCanvases();
                     var center=hud.ControlCenter(action,id);
                     Require(hud.Hit(center,out _)==(action,id)?null:$"Covered {action} {id}");
                 }
@@ -3477,6 +3489,7 @@ namespace Siltline
                     CheckButton(Action.RosterPage,1);
                     field.Act(Action.RosterPage,1);
                     yield return null;
+                    Canvas.ForceUpdateCanvases();
                 }
                 CheckButton(Action.Group,last);
                 Require(!hud.HasPanelControl(Action.Group,0)?null:"Hidden roster entry remained clickable");
@@ -3487,9 +3500,9 @@ namespace Siltline
                 Save(lens,small,"CompactDispatches");
                 field.Act(Action.Chart);
                 yield return null;
+                Save(lens,small,"CompactChart");
                 Require(hud.ExpandedMap && !hud.Dispatches && !hud.HasPanelControl(Action.Posture,-1) &&
                     !hud.HasPanelControl(Action.RosterPage,-1)?null:"Chart retained underlying controls");
-                Save(lens,small,"CompactChart");
                 field.Act(Action.Chart);
                 yield return null;
                 CheckButton(Action.Group,last);

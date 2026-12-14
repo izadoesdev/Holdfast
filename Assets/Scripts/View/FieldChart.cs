@@ -543,6 +543,16 @@ namespace Siltline
             var c=point+slot.Offset;
             r=new Rect(c.x-length*.5f,c.y-height*.5f,length,height);
             if (action!=Action.Unit) r=Snap(r);
+            // The destination can be clear while the gliding rectangle is
+            // still behind a newly opened panel. Don't draw or register it.
+            if (!onChart && (r.Overlaps(roster) || r.Overlaps(card) || r.Overlaps(ticker) ||
+                r.Overlaps(objectiveBounds)))
+            {
+                slot.Drawn=default;
+                slots[key]=slot;
+                opacity=1;
+                return;
+            }
             slot.Drawn=r;
             slot.Attach=new Vector2(Mathf.Clamp(point.x,r.x,r.xMax),Mathf.Clamp(point.y,r.y,r.yMax));
             slots[key]=slot;
@@ -680,8 +690,7 @@ namespace Siltline
             reserved.Add(new Rect(w-Side-8,0,Side+8,h));
             if (card.width>0) reserved.Add(card);
             reserved.Add(ticker);
-            if (Game.Rules.Towns)
-                reserved.Add(new Rect(Mathf.Max(472,(w-Side)*.5f)-220,0,440,90+FollowSpace));
+            if (Dispatches) reserved.Add(objectiveBounds);
             float wide=wideness, near=1-wide;
             var bounds=new Rect(6,6,w-Side-14,h-12);
             if (Game.Rules.Towns) TownBounds();
@@ -716,7 +725,7 @@ namespace Siltline
                     var p=track.Label;
                     if(!track.LabelVisible || p.x<2 || p.x>w-2 || p.y<2 || p.y>h-2) continue;
                     var color=selected && !g.Pending && g.Wounded==0?white:UnitTint(g);
-                    string detail=g.ActiveOrder || g.Wounded>0 ? g.Activity:null;
+                    string detail=g.Pending || g.Wounded>0 || g.ActiveOrder && play.Hovered==g ? g.Activity:null;
                     float rise=Mathf.Max(16,tracks[g.Id].Rise*h/Mathf.Max(1,play.Rig.Span)+(selected?19:12));
                     Marker(p,g.Call,detail,Insignia(g.Role),color,Action.Unit,g.Id,bounds,GroupKey|g.Id,rise:rise,alpha:closeness);
                 }
@@ -1064,7 +1073,10 @@ namespace Siltline
             string text=play.Mode==Tool.Rally?"Place rally marker":
                 play.DiggingIn?"Click to dig in or drag a trench":trench?"Click two points or drag   /   Join a trench, outpost or FOB":
                 plan.Line?"Drag to lay "+plan.Name.ToLowerInvariant():"Place "+plan.Name.ToLowerInvariant();
-            if (!play.OverHud && (play.Mode!=Tool.Build || !plan.Line || play.PreviewRoute!=null))
+            if (play.OverHud && play.Mode==Tool.Build)
+                text+=plan.Line ? $"   /   {Skirmish.Price(play.Construction,1)} supplies/m" :
+                    $"   /   {plan.Cost} supplies"+(plan.Staff>0?$"   {plan.Staff} people":"");
+            else if (!play.OverHud && (play.Mode!=Tool.Build || !plan.Line || play.PreviewRoute!=null))
             {
                 if (play.Linking && length==0) text="Choose the next point   /   Shift-click to keep linking";
                 else if (play.Invalid!=null) text=play.Invalid;
