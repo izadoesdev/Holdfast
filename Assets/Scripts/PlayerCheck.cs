@@ -1304,6 +1304,21 @@ namespace Siltline
             for (int i=0;i<40;i++) { Point(mouse,Screen(site)); yield return null; }
             Require(field.Invalid==null ? null : "Barracks preview refused: "+field.Invalid);
             Save(lens,target,"PlaceBarracks");
+            var keys=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            keys.MakeCurrent();
+            float initial=field.BuildYaw;
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState(
+                UnityEngine.InputSystem.Key.E,UnityEngine.InputSystem.Key.V));
+            for (int i=0;i<6;i++)
+            {
+                Point(mouse,Screen(site+field.Rig.Right*(i*.13f)));
+                yield return null;
+                Require((field.BuildPoint-field.WorldMouse).sqrMagnitude<.00001f ? null : "Free placement moved cursor");
+            }
+            float rotation=Mathf.DeltaAngle(initial,field.BuildYaw);
+            Require(Mathf.Abs(rotation-7.5f)<.05f ? null : "Continuous turn at 60 Hz: "+rotation);
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            yield return null;
             field.Act(Action.Back);
 
             field.Act(Action.Tab,1);
@@ -1312,7 +1327,7 @@ namespace Siltline
             // Choose an available footprint before moving the camera; at
             // inspection scale most of the perimeter is outside the frame.
             var forecast=new System.Collections.Generic.List<Vector2>();
-            float heading=Mathf.Round((field.Rig.Bearing+180)/15)*15;
+            float heading=field.Rig.Bearing+180;
             for (int i=0;i<72;i++)
             {
                 var candidate=hub+Footprint.ToWorld(Vector2.up*22,Vector2.zero,i*5);
@@ -1336,7 +1351,19 @@ namespace Siltline
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState());
             yield return null;
             Require(field.AccessLength>0 ? null : "Access preview did not return after V");
-            field.Act(Action.Back);
+            var pointer=field.Pointer;
+            Point(mouse,pointer,0,true);
+            yield return null;
+            var footprint=field.BuildPoint;
+            float yaw=field.BuildYaw, supplies=game.Supplies;
+            int count=game.WorksInProgress.Count;
+            int quoted=Skirmish.Price(Works.Outpost)+Skirmish.Price(Works.Trench,field.AccessLength);
+            Point(mouse,pointer);
+            yield return null;
+            var works=game.WorksInProgress;
+            Require(works.Count==count+2 && works[count].Start==footprint && works[count].Yaw==yaw &&
+                works[count+1].Type==Works.Trench && Mathf.Abs(supplies-game.Supplies-quoted)<.01f ?
+                null : $"Outpost release differs from preview: {works.Count-count} jobs, {supplies-game.Supplies} vs {quoted}");
 
             Structure house=null;
             foreach (var b in game.Structures)
@@ -2373,7 +2400,7 @@ namespace Siltline
                 var rig=field.Rig;
                 float initialSpan=rig.Span;
                 int frame=0;
-                bool faster=false,slower=false,offscreen=false;
+                bool faster=false,slower=false,half=false,offscreen=false;
                 void Listen()
                 {
                     Count();
@@ -2387,6 +2414,7 @@ namespace Siltline
                         if (!rush && !blast) continue;
                         if (rush && field.Fast && voice.pitch>1) faster=true;
                         if (rush && faster && !field.Fast && voice.pitch<1) slower=true;
+                        if (rush && field.MatchSpeed==.5f && voice.pitch<.5f) half=true;
                         if (blast && (rig.Focus-point).magnitude>rig.Span) offscreen=true;
                         if (frame<=40 && frame%3==0 || frame%30==0)
                             Debug.Log($"LISTENER frame {frame} {name} pitch {voice.pitch:F2} pan {voice.panStereo:F2} level {voice.volume:F3} span {rig.Span:F1} offset {(rig.Focus-point).magnitude:F1}");
@@ -2395,6 +2423,8 @@ namespace Siltline
                     {
                         case 1: rig.Inspect(point+toward*48,false); break;
                         case 12: case 16: field.Act(Action.Speed); break;
+                        case 20: field.Act(Action.Speed,FieldGame.HalfSpeed); break;
+                        case 30: field.Act(Action.Speed); break;
                         case 60: rig.Frame(point-axis*24); break;
                         case 180: rig.Inspect(point+axis*24,false); break;
                         case 300: rig.Frame(point); break;
@@ -2402,8 +2432,8 @@ namespace Siltline
                     if (frame==32) Require(Mathf.Abs(initialSpan-rig.Span)>1 ? null : "Listener zoom did not move");
                 }
                 yield return Recording("Listener",540,30,lens,target,Listen);
-                Require(faster && slower && offscreen && !field.Fast ? null :
-                    $"Listener transition: accelerated {faster}, slowed {slower}, offscreen blast {offscreen}");
+                Require(faster && slower && half && offscreen && field.MatchSpeed==1 ? null :
+                    $"Listener transition: accelerated {faster}, slowed {slower}, half {half}, offscreen blast {offscreen}");
             }
             Time.captureFramerate=pace;
             Debug.Log($"MORTAR {bursts.Count} bursts filmed at {point}, tube at {tube}");
@@ -3563,6 +3593,12 @@ namespace Siltline
                 CheckButton(Action.Traffic,0);
                 CheckButton(Action.Menu,0);
                 CheckButton(Action.Enemy,0);
+                CheckButton(Action.Speed,FieldGame.HalfSpeed);
+                var slow=hud.Hit(hud.ControlCenter(Action.Speed,FieldGame.HalfSpeed),out _);
+                field.Act(slow.action,slow.value);
+                yield return null;
+                Require(field.MatchSpeed==.5f?null:"Compact half speed not applied");
+                Save(lens,small,"CompactHalfSpeed");
                 foreach (int rate in new[]{1,3,4,2})
                 {
                     CheckButton(Action.Speed,rate);

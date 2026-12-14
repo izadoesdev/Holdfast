@@ -30,7 +30,7 @@ namespace Siltline
         }
 
         // A point off the map means its edge; open water is refused.
-        public bool Move(Group g, Vector2 at, bool run=false)
+        public bool Move(Group g, Vector2 at, bool run=false, Vector2 arrival=default)
         {
             if (!CanOrder(g)) return false;
             at = new Vector2(Mathf.Clamp(at.x,1.5f,Battlefield.Width-1.5f),Mathf.Clamp(at.y,1.5f,Battlefield.Height-1.5f));
@@ -38,7 +38,7 @@ namespace Siltline
             blue[g.Id].Standby = false;
             blue[g.Id].Queue.Clear();
             run &= g.Stats.Human;
-            Transmit(blue[g.Id],Intent.Move,at,run ? "Run" : "Move",run:run);
+            Transmit(blue[g.Id],Intent.Move,at,run ? "Run" : "Move",run:run,arrival:arrival.normalized);
             return true;
         }
 
@@ -64,7 +64,7 @@ namespace Siltline
         public static string RadioName(int tier) => tier == 0 ? "Voice" : tier == 1 ? "Buffered" : "Data link";
 
         void Transmit(Section s, Intent intent, Vector2 at, string text, Assignment job = null, Structure building = null,
-            bool run=false)
+            bool run=false, Vector2 arrival=default)
         {
             bool friendly = s.Side > 0;
             var network = friendly ? outbound : inland;
@@ -148,8 +148,10 @@ namespace Siltline
                         if (job?.Building==null) Evacuate(s);
                     }
                     if (job?.Building!=null) s.Garrison=job.Building;
-                    Vector2 heading = at-s.Position;
-                    s.Heading = intent == Intent.Move && heading.sqrMagnitude > 1 ? heading.normalized : Vector2.zero;
+                    Vector2 heading = arrival!=Vector2.zero ? arrival : at-s.Position;
+                    s.ArrivalOrder=arrival!=Vector2.zero ? serial : -1;
+                    s.Heading = arrival!=Vector2.zero ? arrival :
+                        intent == Intent.Move && heading.sqrMagnitude > 1 ? heading.normalized : Vector2.zero;
                     if (intent==Intent.Move && s.Stats.Human && s.Party<0)
                     {
                         s.MarchOrder=serial;
@@ -592,21 +594,7 @@ namespace Siltline
                 }
                 return fallback;
             }
-            // A road within a few metres of the footprint: face it.
-            float look = plan.Depth*.5f+5;
-            Vector2 road = default;
-            float nearest = float.MaxValue;
-            for (int k = 0; k < 16; ++k)
-            {
-                var dir = new Vector2(Mathf.Cos(k*Mathf.PI/8),Mathf.Sin(k*Mathf.PI/8));
-                for (float r = plan.Depth*.5f; r <= look; r += 1)
-                    if (Map.OnRoad(at+dir*r))
-                    {
-                        if (r < nearest) { nearest = r; road = dir; }
-                        break;
-                    }
-            }
-            return nearest < float.MaxValue ? Mathf.Atan2(-road.x,-road.y)*Mathf.Rad2Deg : fallback;
+            return fallback;
         }
 
         string PathError(Force f, Works type, List<Vector2> path,bool link=false,TrenchHub? draft=null)

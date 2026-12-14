@@ -1331,8 +1331,10 @@ namespace Siltline
                 }
                 else if (Duty == Duty.Moving || Duty == Duty.Returning)
                 {
+                    if (!Stalled && LastOrder==Team.LastOrder &&
+                        (mode==Travel.Foot || (LastOrder==Team.ArrivalOrder && Duty==Duty.Moving &&
+                        (Goal-Position).sqrMagnitude<1))) face=Team.Heading;
                     Duty = Duty.Waiting;
-                    if (mode == Travel.Foot && !Stalled) face = Team.Heading;
                 }
                 if (Duty == Duty.Working || Inside) face = Vector2.zero;
                 if (wayAt >= 0 && mode == Travel.Wheel && Duty is Duty.Waiting or Duty.Holding)
@@ -1362,8 +1364,11 @@ namespace Siltline
                 {
                     // Turn, in a few steps, to face the way the order pointed.
                     float turn = Vector2.SignedAngle(Facing,face);
-                    Facing = Rotate(Facing,Mathf.Clamp(turn,-9,9));
-                    if (Mathf.Abs(turn) < 9) face = Vector2.zero;
+                    float limit=mode==Travel.Wheel ? (Tracked?48:56)*Skirmish.Step : 9;
+                    float stepTurn=Mathf.Clamp(turn,-limit,limit);
+                    Facing = Rotate(Facing,stepTurn);
+                    if (mode==Travel.Wheel) Turn=Mathf.Lerp(Turn,stepTurn/limit,.3f);
+                    if (Mathf.Abs(turn)<=limit) face=Vector2.zero;
                 }
                 // Shuffle off anyone standing on the same spot, and clear of a
                 // vehicle's path.

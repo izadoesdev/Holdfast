@@ -194,7 +194,8 @@ namespace Siltline
             if (!main) MenuLink(x,y+415,"Restart battle",Action.Restart);
             float end=y+(main?433:487);
             Block(x,end,338,1,steel);
-            MenuLink(x,end+8,main?"Quit game":"Main menu",main?Action.Quit:Action.Leave);
+            if (!main || Application.platform!=RuntimePlatform.WebGLPlayer)
+                MenuLink(x,end+8,main?"Quit game":"Main menu",main?Action.Quit:Action.Leave);
             if (!main) Wash(new Rect(w-470,h-118,470,118),0,206);
             Text(Game.Map.Layout.Name,w-58,h-76,26,white,Type.Heavy,Align.Right);
             Code(Clock(Game.Ticks)+"   /   2027",w-58,h-45,amber,15,Align.Right);
@@ -421,8 +422,8 @@ namespace Siltline
             Text(Game.Rules.Towns?$"+1/s until challenged. Empty flags lapse after {Town.Grace}s. Main FOBs stay open.":
                 "Trucks start at 45s intervals. Add convoy trucks to reach 28s.",x+305,y+181,17,quiet,max:550);
             Text("Buildings train in parallel. Click X or a waiting icon for a refund.",x+305,y+204,17,quiet);
-            Text("Build: Q/E 15°, R 90° or drag to face. Hold V to skip snapping.",x+305,y+227,17,ice,max:550);
-            Text("Right-click to move. Click a house with infantry selected for orders.",x+305,y+249,17,quiet,max:550);
+            Text("Build: hold Q/E, R 90° or drag to face. Hold V for free placement.",x+305,y+227,17,ice,max:550);
+            Text("Right-click to move. Right-drag to face. Click a house for orders.",x+305,y+249,17,quiet,max:550);
             Text(engineerHelp,x+305,y+271,17,ice,max:550);
             Text("Right-click a site to help. Shift-right-click queues help, even on houses.",x+305,y+293,17,quiet,max:550);
             Text("Choose a stance on the unit card. Auto restores individual decisions.",x+305,y+315,17,ice,max:550);

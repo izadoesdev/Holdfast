@@ -12,7 +12,7 @@ namespace Siltline.Editor
 
         public static void Run()
         {
-            for (int speed=1;speed<=4;speed++)
+            foreach (float speed in new[]{.5f,1,2,3,4})
                 Check(Mathf.Abs(FieldAudio.WarningTicks(speed)*Skirmish.Step/speed-1.6f)<.001f,
                     "incoming cue ends before impact at "+speed+"x");
             var away=FieldAudio.BlastMix(.009f,550,.9f,10);

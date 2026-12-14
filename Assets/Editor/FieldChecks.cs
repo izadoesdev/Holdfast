@@ -44,19 +44,40 @@ namespace Siltline.Editor
             FieldArt.Prepare();
             int at=Array.IndexOf(args,"-buildOutput");
             string output=at>=0 && at+1<args.Length ? args[at+1] : "Builds/Siltline.app";
-            bool il2cpp=Array.IndexOf(args,"-il2cpp")>=0;
-            PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone,
-                il2cpp ? ScriptingImplementation.IL2CPP : ScriptingImplementation.Mono2x);
+            // Unity must import and compile for this target before the method
+            // runs. Switching targets inside a batch method is too late.
+            var target=EditorUserBuildSettings.activeBuildTarget;
+            bool web=target==BuildTarget.WebGL;
+            bool mac=target==BuildTarget.StandaloneOSX;
+            if (!web && !mac && target!=BuildTarget.StandaloneWindows64)
+                throw new InvalidOperationException("Unsupported target: "+target);
+            bool il2cpp=web || mac && Array.IndexOf(args,"-il2cpp")>=0;
+            if (web)
+            {
+                // Ordinary HTTP hosting: no special encoding headers or worker isolation.
+                PlayerSettings.WebGL.compressionFormat=WebGLCompressionFormat.Disabled;
+                PlayerSettings.WebGL.threadsSupport=false;
+                PlayerSettings.WebGL.initialMemorySize=256;
+                PlayerSettings.WebGL.maximumMemorySize=2048;
+            }
+            else
+            {
+                PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone,
+                    il2cpp ? ScriptingImplementation.IL2CPP : ScriptingImplementation.Mono2x);
+                if (mac) EditorUserBuildSettings.SetPlatformSettings("Standalone","OSXUniversal","Architecture",
+                    Array.IndexOf(args,"-universal")>=0 ? "x64ARM64" : "ARM64");
+            }
             PlayerSettings.enableFrameTimingStats=Array.IndexOf(args,"-gpu-timing")>=0;
             // -log-shaders: a development player logs every shader variant it first uses.
             UnityEngine.Rendering.GraphicsSettings.logWhenShaderIsCompiled=Array.IndexOf(args,"-log-shaders")>=0;
             var scenes=Array.ConvertAll(Array.FindAll(EditorBuildSettings.scenes,s => s.enabled),s => s.path);
-            var report=BuildPipeline.BuildPlayer(scenes,output,BuildTarget.StandaloneOSX,
+            Debug.Log($"Siltline build target {target} -> {output}");
+            var report=BuildPipeline.BuildPlayer(scenes,output,target,
                 Array.IndexOf(args,"-development")>=0 ? BuildOptions.Development : BuildOptions.None);
             var summary=report.summary;
             Debug.Log($"Siltline build {summary.result} {(il2cpp?"IL2CPP":"Mono")} {summary.totalSize/1048576f:F0} MB in {summary.totalTime}");
             if (summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded) EditorApplication.Exit(1);
-            DeclareGameMode(output);
+            if (mac) DeclareGameMode(output);
         }
 
         // macOS gives a game top CPU and GPU priority and holds back background
@@ -2560,6 +2581,27 @@ namespace Siltline.Editor
 
         static void UnitOrders(Vale vale)
         {
+            foreach (var role in new[]{Role.Scout,Role.Hauler})
+            {
+                var orders=new Skirmish(vale);
+                var section=orders.StageCheck(1,role,new Vector2(38,91));
+                var leader=section.Leader;
+                var group=orders.Groups[section.Id];
+                orders.Tick();
+                var heading=Vector2.Perpendicular(leader.Facing);
+                Require(orders.Move(group,leader.Position,arrival:heading),"facing refused "+role);
+                for (int i=0;i<250;i++)
+                {
+                    var priorFacing=leader.Facing;
+                    orders.Tick();
+                    Require(Vector2.Angle(priorFacing,leader.Facing)<(role==Role.Hauler?3.1f:9.1f),"instant turn "+role);
+                    if (!group.Pending && Vector2.Dot(leader.Facing,heading)>.999f) break;
+                }
+                Require(Vector2.Dot(leader.Facing,heading)>.999f,"arrival facing "+role+" "+leader.Facing+" vs "+heading);
+                Require(orders.Move(group,leader.Position),"normal order refused");
+                Advance(orders,5);
+                Require(section.ArrivalOrder==-1,"stale facing "+role);
+            }
             var game=new Skirmish(vale);
             var team=game.StageCheck(1,Role.Scout,vale.home+Vector2.right*25);
             var g=game.Groups[team.Id];

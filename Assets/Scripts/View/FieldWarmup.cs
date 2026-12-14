@@ -20,8 +20,10 @@ namespace Siltline
     // Headless runs and -no-warmup skip the graphics collection.
     internal static class FieldWarmup
     {
+#if UNITY_STANDALONE_OSX || UNITY_EDITOR
         const string File = "Field.graphicsstate";
         static GraphicsStateCollection states;
+#endif
 
 #if ENABLE_MONO && !UNITY_EDITOR
         // Mono otherwise compiles the first group move, traffic detour and
@@ -47,6 +49,7 @@ namespace Siltline
             Compile(typeof(Landscape));
             Compile(typeof(Trenchworks));
 #endif
+#if UNITY_STANDALONE_OSX || UNITY_EDITOR
             if (states != null || Application.isEditor || Application.isBatchMode ||
                 System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-no-warmup") >= 0)
                 yield break;
@@ -66,6 +69,10 @@ namespace Siltline
             warmup.Complete();
             Debug.Log($"Siltline warmup: {states.completedWarmupCount}/{states.totalGraphicsStateCount} pipeline states " +
                 $"({states.variantCount} variants) built in {clock.Elapsed.TotalMilliseconds:F0} ms, {Time.realtimeSinceStartup:F1} s after launch");
+#else
+            // The traced collection is Metal-only. StreamingAssets on Web is a URL.
+            yield break;
+#endif
         }
     }
 }

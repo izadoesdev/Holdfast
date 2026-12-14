@@ -42,7 +42,8 @@ namespace Siltline
         // The tick or frame being measured, to say when the worst sample happened.
         public static int Clock;
 
-        const int ThreadCpu = 16; // CLOCK_THREAD_CPUTIME_ID
+#if UNITY_EDITOR_OSX || (UNITY_STANDALONE_OSX && !UNITY_EDITOR)
+        const int ThreadCpu = 16; // Darwin CLOCK_THREAD_CPUTIME_ID
         // Looked up at run time in both runtimes. IL2CPP's "__Internal" would
         // redeclare the function against <time.h> and fail to compile.
 #if ENABLE_IL2CPP
@@ -58,11 +59,14 @@ namespace Siltline
             catch (System.Exception) { return false; }
         }
 
-        // Wall clock in nanoseconds.
-        public static long Wall => (long)(Stopwatch.GetTimestamp()*(1e9/Stopwatch.Frequency));
         // This thread's CPU time in nanoseconds; the wall clock where the call is missing.
         public static long Cpu => threadClock ? (long)clock_gettime_nsec_np(ThreadCpu) : Wall;
         public static bool MeasuresCpu => threadClock;
+#else
+        public static long Cpu => Wall;
+        public static bool MeasuresCpu => false;
+#endif
+        public static long Wall => (long)(Stopwatch.GetTimestamp()*(1e9/Stopwatch.Frequency));
 
         public static long Now => On ? Cpu : 0;
 

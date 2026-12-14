@@ -233,13 +233,22 @@ namespace Siltline
         public readonly AudioSource Source;
         readonly AudioLowPassFilter filter;
 
+        internal static AudioLowPassFilter Filter(GameObject holder)
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return null; // Web Audio has no Unity low-pass component.
+#else
+            return holder.AddComponent<AudioLowPassFilter>();
+#endif
+        }
+
         public FieldVoice(GameObject parent,string name)
         {
             var child=new GameObject(name);
             child.transform.SetParent(parent.transform,false);
             Source=child.AddComponent<AudioSource>();
             Source.playOnAwake=false;
-            filter=child.AddComponent<AudioLowPassFilter>();
+            filter=Filter(child);
         }
 
         public void Set(float gain,float pan,float cutoff)
@@ -247,7 +256,7 @@ namespace Siltline
             float blend=Source.isPlaying ? 1-Mathf.Exp(-Time.unscaledDeltaTime*38) : 1;
             Source.volume=Mathf.Lerp(Source.volume,gain,blend);
             Source.panStereo=Mathf.Lerp(Source.panStereo,pan,blend);
-            filter.cutoffFrequency=cutoff;
+            if (filter) filter.cutoffFrequency=cutoff;
         }
 
         public void Release()

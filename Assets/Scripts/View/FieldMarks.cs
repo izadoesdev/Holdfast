@@ -98,85 +98,26 @@ namespace Siltline
             Band(d,a,stroke,color);
         }
 
-        // The build tool's ground, quiet and local: within about 22 m of the
-        // cursor a faint wash where this kind of work can go, a thin red edge
-        // round ground that stops it and a thin blue edge where the build area
-        // ends. Cells are judged on a world-aligned grid, a few hundred a frame.
-        const float Cell = 2.5f, Near = 12, Far = 22;
-        const int Reach = 9, Columns = (int)(Battlefield.Width/Cell), Rows = (int)(Battlefield.Height/Cell);
-        readonly sbyte[] ground = new sbyte[Columns*Rows];
-        readonly int[] judged = new int[Columns*Rows];
-        Works groundType = (Works)(-1);
-        int groundEpoch = 1, groundCursor;
-
-        // A cell's judgement while it is fresh: 1 open, -1 blocked, 0 outside, 2 unknown.
-        int Judged(int x, int y)
-        {
-            if (x < 0 || y < 0 || x >= Columns || y >= Rows) return 2;
-            int i = y*Columns+x;
-            return judged[i] < groundEpoch-1 ? 2 : ground[i];
-        }
-
+        // Drape the actual rotated footprint over the terrain. No sampled
+        // buildability grid: the tint is the current order's verdict.
         void Ground()
         {
-            var type = play.Construction;
-            if (type != groundType) { groundType = type; groundEpoch += 2; }
-            // The rules move with the battle (units, contacts, new works): forget
-            // the old judgement every couple of seconds.
-            if (Time.frameCount%120 == 0) ++groundEpoch;
-            var at = play.BuildPoint;
-            int cx = (int)(at.x/Cell), cy = (int)(at.y/Cell), side = Reach*2+1;
-            int budget = 120;
-            for (int n = 0; n < side*side && budget > 0; ++n)
-            {
-                groundCursor = (groundCursor+1)%(side*side);
-                int x = cx-Reach+groundCursor%side, y = cy-Reach+groundCursor/side;
-                if (x < 0 || y < 0 || x >= Columns || y >= Rows) continue;
-                int i = y*Columns+x;
-                if (judged[i] == groundEpoch) continue;
-                judged[i] = groundEpoch;
-                --budget;
-                var p = new Vector2((x+.5f)*Cell,(y+.5f)*Cell);
-                string why = play.Game.GroundAt(type,p);
-                ground[i] = (sbyte)(why == null ? 1 : why == "Outside build area" || why == "Too close to the edge" ? 0 : -1);
-            }
-            const float h = Cell*.5f;
-            float edge = Mathf.Max(.12f,stroke*2.2f);
-            for (int y = cy-Reach; y <= cy+Reach; ++y)
-            for (int x = cx-Reach; x <= cx+Reach; ++x)
-            {
-                int value = Judged(x,y);
-                if (value == 2 || value == 0) continue;
-                var m = new Vector2((x+.5f)*Cell,(y+.5f)*Cell);
-                float fade = 1-Mathf.Clamp01(((m-at).magnitude-Near)/(Far-Near));
-                if (fade <= 0) continue;
-                if (value > 0)
-                    Quad(Lift(m+new Vector2(-h,-h)),Lift(m+new Vector2(h,-h)),Lift(m+new Vector2(h,h)),Lift(m+new Vector2(-h,h)),
-                        new Color(blue.r,blue.g,blue.b,.09f*fade));
-                // Edges where the judgement changes: red round blocked ground,
-                // blue where open ground meets the end of the build area.
-                for (int k = 0; k < 4; ++k)
-                {
-                    int dx = k == 0 ? 1 : k == 1 ? -1 : 0, dy = k == 2 ? 1 : k == 3 ? -1 : 0;
-                    int other = Judged(x+dx,y+dy);
-                    if (other == 2 || other == value) continue;
-                    Color c;
-                    if (value < 0) c = new Color(red.r,red.g,red.b,.9f*fade);
-                    else if (other == 0) c = new Color(blue.r,blue.g,blue.b,.85f*fade);
-                    else continue;
-                    // The side of this cell facing the other, drawn just inside it.
-                    var n = new Vector2(dx,dy);
-                    var t = new Vector2(-dy,dx);
-                    var mid = m+n*(h-edge*.5f);
-                    Band(mid-t*h,mid+t*h,edge,c);
-                }
-            }
+            var plan=play.Plan;
+            if (plan.Line) return;
+            var wash=play.Invalid==null ? blue : red;
+            wash.a=.19f;
+            int nx=Mathf.CeilToInt(plan.Width), nz=Mathf.CeilToInt(plan.Depth);
+            Vector3 Sample(int x,int z) => Lift(Footprint.ToWorld(new Vector2(
+                (x/(float)nx-.5f)*plan.Width,(z/(float)nz-.5f)*plan.Depth),play.BuildPoint,play.BuildYaw));
+            for (int z=0;z<nz;z++)
+            for (int x=0;x<nx;x++)
+                Quad(Sample(x,z),Sample(x+1,z),Sample(x+1,z+1),Sample(x,z+1),wash);
             // Base areas, where production and service buildings may go.
             if (play.Plan.NeedsBase)
                 foreach (var site in play.Game.Company.Sites)
                 {
                     float r = Skirmish.BaseReach(site.Type);
-                    if (!site.Lost && r > 0) Ring(site.Position,r,Mathf.Max(.14f,stroke*2.4f),new Color(blue.r,blue.g,blue.b,.9f));
+                    if (!site.Lost && r > 0) Ring(site.Position,r,Mathf.Max(.09f,stroke*1.5f),new Color(blue.r,blue.g,blue.b,.5f));
                 }
         }
 

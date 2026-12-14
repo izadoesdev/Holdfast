@@ -33,7 +33,9 @@ namespace Siltline
         public bool MenuMotion => Prefs.Motion.Enabled;
         public float MenuTime { get; private set; }
         public bool Paused { get; private set; }
-        public int MatchSpeed { get; private set; } = 1;
+        // Action ids 1..4 retain their literal speeds; zero is the shortcut.
+        internal const int HalfSpeed=-1;
+        public float MatchSpeed { get; private set; } = 1;
         public bool Fast => MatchSpeed>1;
         public bool Minimal { get; private set; }
         public int SelectedPerson { get; private set; } = -1;
@@ -52,6 +54,11 @@ namespace Siltline
         public Vector2 Marker { get; private set; }
         public float Pulse { get; private set; }
         public bool Dragging { get; private set; }
+        internal bool Aiming { get; private set; }
+        internal Vector2 AimPoint { get; private set; }
+        internal Vector2 AimHeading { get; private set; }
+        Vector2 aimPress;
+        bool aimRun, rotatingSite;
         public bool OverHud { get; private set; }
         public bool Boxing => Dragging && Mode == Tool.Select && (Pointer-DragStart).sqrMagnitude > Prefs.Drag.Value*Prefs.Drag.Value;
         public Group Hovered { get; private set; }
@@ -379,6 +386,8 @@ namespace Siltline
 
         void ReleasePointer()
         {
+            Aiming=rotatingSite=false;
+            AimHeading=default;
             Dragging = draggingMap = false;
             trenchStart=null;
             pressedUnit = -1;
@@ -593,6 +602,8 @@ namespace Siltline
             Pulse = Mathf.Max(0, Pulse - dt);
             var mouse = Mouse.current;
             if (acceptInput && mouse != null) Pointer = mouse.position.ReadValue();
+            if (Aiming && (mouse==null || !controls || !mouse.rightButton.isPressed && !mouse.rightButton.wasReleasedThisFrame))
+                ReleasePointer();
             if ((Dragging || draggingMap) && (mouse == null ||
                 (!mouse.leftButton.isPressed && !mouse.leftButton.wasReleasedThisFrame)))
                 ReleasePointer();
@@ -610,7 +621,7 @@ namespace Siltline
             SetLive(live);
             if (Live)
             {
-                Rig.Update(Mathf.Min(dt, 1f/30), OverHud && !fieldLabel, draggingMap || Dragging);
+                Rig.Update(Mathf.Min(dt, 1f/30), OverHud && !fieldLabel, draggingMap || Dragging || Aiming);
                 if (Rig.Steered && draggingMap) ReleasePointer();
                 steering = Rig.Steered || draggingMap;
                 if (Rig.Steered) following = false;
@@ -649,13 +660,7 @@ namespace Siltline
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
             else if (Mode!=Tool.Build) Invalid=null;
             else if (Conversion!=null) Invalid=Game.AdaptError(Conversion,Construction);
-            else if (!Plan.Line)
-            {
-                Invalid=Game.CheckWork(Construction,BuildPoint,BuildPoint,First,BuildYaw);
-                if (Invalid==null && !OverHud && !FreePlacement && !From.Attached &&
-                    Construction is Works.Outpost or Works.ForwardBase)
-                    AccessLength=Game.PreviewAccess(Construction,BuildPoint,BuildYaw,AccessRoute,out From,out To);
-            }
+            else if (!Plan.Line) PreviewSite();
             else if (Dragging || (Linking || DiggingIn) && !OverHud)
             {
                 var path=Dragging || Linking ? Drawn() : DigPath(WorldMouse,Rig.Right);
@@ -801,6 +806,7 @@ namespace Siltline
             }
             if (k.escapeKey.wasPressedThisFrame)
             {
+                if (Aiming) { ReleasePointer(); return; }
                 if (House!=null) { House=null; return; }
                 if (DiggingIn) { Cancel(); return; }
                 if (First != null)
@@ -871,8 +877,8 @@ namespace Siltline
             if (k.oKey.wasPressedThisFrame) Act(Action.Enemy);
             if (Mode == Tool.Build && !Plan.Line)
             {
-                if (k.qKey.wasPressedThisFrame) held=BuildYaw-15;
-                if (k.eKey.wasPressedThisFrame) held=BuildYaw+15;
+                int turn=(k.eKey.isPressed?1:0)-(k.qKey.isPressed?1:0);
+                if (turn!=0) held=BuildYaw+turn*75*Mathf.Min(Time.unscaledDeltaTime,.05f);
             }
             if ((k.deleteKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame) && HoveredWork != null)
                 Game.Cancel(HoveredWork);
@@ -885,8 +891,20 @@ namespace Siltline
             if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,(SelectedPerson+1)%First.People.Length);
         }
 
+        void AimMove(Mouse mouse)
+        {
+            if (Rig.Grabbing || mouse.leftButton.wasPressedThisFrame || Mode!=Tool.Select ||
+                First==null || Game.Winner!=0 || Modal) { ReleasePointer(); return; }
+            float threshold=Mathf.Max(7,Prefs.Drag.Value);
+            AimHeading=(Pointer-aimPress).sqrMagnitude>threshold*threshold ?
+                (WorldMouse-AimPoint).normalized : default;
+            if (mouse.rightButton.wasReleasedThisFrame) Issue(AimPoint,aimRun,AimHeading);
+            if (!mouse.rightButton.isPressed) ReleasePointer();
+        }
+
         void MouseOrders(Mouse mouse, (Action action, int value) hit, bool fieldLabel)
         {
+            if (Aiming) { AimMove(mouse); return; }
             if (Modal)
             {
                 if (mouse.rightButton.wasPressedThisFrame) Back();
@@ -947,6 +965,14 @@ namespace Siltline
                     Result(sent ? null : "Nobody selected can build that",$"Helping build the {HoveredWork.Plan.Name.ToLowerInvariant()}");
                     if (sent) Mark(HoveredWork.Focus);
                 }
+                else if (!OverHud && mouse.rightButton.wasPressedThisFrame && First!=null && Hovered==null)
+                {
+                    Aiming=true;
+                    AimPoint=WorldMouse;
+                    aimPress=Pointer;
+                    aimRun=shift;
+                    AimMove(mouse);
+                }
                 else if (!OverHud) Issue(WorldMouse,shift);
                 return;
             }
@@ -966,6 +992,7 @@ namespace Siltline
                     Dragging = true;
                     DragStart = Pointer;
                     DigFrom = WorldMouse;
+                    rotatingSite=false;
                     Path.Clear();
                     Path.Add(trenchStart ?? WorldMouse);
                 }
@@ -975,6 +1002,7 @@ namespace Siltline
                 Path.Add(WorldMouse);
             if (Dragging && Mode==Tool.Build && !Plan.Line && (Pointer-DragStart).sqrMagnitude>144)
             {
+                if (!rotatingSite) { DigFrom=BuildPoint; rotatingSite=true; }
                 Vector2 dir=(WorldMouse-DigFrom)*Front;
                 held=Mathf.Atan2(dir.x,dir.y)*Mathf.Rad2Deg;
                 Settle();
@@ -1049,7 +1077,8 @@ namespace Siltline
                     return;
                 }
                 bool linked=false;
-                string error=AccessLength>0 && !FreePlacement && !From.Attached && !Plan.Line
+                if (!Plan.Line) PreviewSite();
+                string error=AccessLength>0 && !Plan.Line
                     ? Game.PlaceConnected(Construction,at,BuildYaw,Selection,shift,AccessRoute,out linked)
                     : Game.Commission(Construction,at,path,BuildYaw,Selection,shift);
                 if (error==null && Plan.Line)
@@ -1071,16 +1100,25 @@ namespace Siltline
             }
         }
 
+        void PreviewSite()
+        {
+            AccessLength=0;
+            Invalid=Game.CheckWork(Construction,BuildPoint,BuildPoint,First,BuildYaw);
+            if (Invalid==null && !OverHud && !FreePlacement && !From.Attached &&
+                Construction is Works.Outpost or Works.ForwardBase)
+                AccessLength=Game.PreviewAccess(Construction,BuildPoint,BuildYaw,AccessRoute,out From,out To);
+        }
+
         // Where the building under the cursor would go and which way it faces.
         void Settle()
         {
             From=To=default;
             var raw = Mode==Tool.Build && Dragging && !Plan.Line ? DigFrom : WorldMouse;
-            float camera = Mathf.Round((Rig.Bearing+180)/15)*15;
+            float camera = Rig.Bearing+180;
             settledAt=raw;
             settledYaw=camera;
             if (Mode==Tool.Build && !Plan.Line && Conversion==null && !OverHud)
-                settledAt=Game.Settle(Construction,raw,camera,held,FreePlacement,out settledYaw,out From);
+                settledAt=Game.Settle(Construction,raw,camera,held,FreePlacement || Dragging && rotatingSite,out settledYaw,out From);
         }
 
         // The dragged path with the cursor's current spot as its end.
@@ -1092,6 +1130,10 @@ namespace Siltline
             if (trenchStart is Vector2 anchor) drawing.Add(anchor);
             else drawing.AddRange(Path);
             if (drawing.Count<2 || (WorldMouse-drawing[drawing.Count-1]).sqrMagnitude>.0001f) drawing.Add(WorldMouse);
+            // Smooth pen jitter without moving either landing or cutting sharp corners.
+            if (Construction==Works.Trench && drawing.Count>2)
+                for (int i=1;i<drawing.Count-1;i++)
+                    drawing[i]+=Vector2.ClampMagnitude((drawing[i-1]+drawing[i+1]-2*drawing[i])*.2f,.35f);
             return drawing;
         }
 
@@ -1141,6 +1183,7 @@ namespace Siltline
 
         internal void Act(Action action, int id = 0)
         {
+            if (Aiming && action!=Action.Speed && action!=Action.Pause) ReleasePointer();
             switch (action)
             {
                 case Action.Build:
@@ -1310,7 +1353,7 @@ namespace Siltline
                 case Action.Speed:
                     // Zero is the saved fast-forward shortcut; explicit HUD
                     // choices are local to this match, including while paused.
-                    MatchSpeed=id==0 ? (Fast ? 1 : Prefs.Fast.Value) : Mathf.Clamp(id,1,4);
+                    MatchSpeed=id==HalfSpeed ? .5f : id==0 ? (MatchSpeed==1 ? Prefs.Fast.Value : 1) : Mathf.Clamp(id,1,4);
                     break;
                 case Action.Guide: Push(Panel.Guide); break;
                 case Action.Menu: Push(Panel.Pause); break;
@@ -1689,19 +1732,24 @@ namespace Siltline
             return true;
         }
 
-        public void Issue(Vector2 destination,bool run=false)
+        public void Issue(Vector2 destination,bool run=false,Vector2 arrival=default)
         {
             if (First == null) { Notify("Select a group first"); return; }
             destination = Battlefield.Clamp(destination);
             int columns = Mathf.CeilToInt(Mathf.Sqrt(Selection.Count));
             int rows = Mathf.CeilToInt((float)Selection.Count/columns);
             int sent = 0, runners = 0;
+            var forward=arrival==Vector2.zero ? Rig.North : arrival.normalized;
+            var right=arrival==Vector2.zero ? Rig.Right : -Vector2.Perpendicular(forward);
+            // Leave room for two 3.5 m groups so Alongside doesn't displace
+            // the second destination out of the chosen rank.
+            float spacing=arrival==Vector2.zero ? 6.5f : 7.5f;
             for (int i = 0; i < Selection.Count; ++i)
             {
                 int row = i / columns;
                 int width = Mathf.Min(columns, Selection.Count-row*columns);
-                Vector2 offset = Rig.Right*(i%columns-(width-1)*.5f) + Rig.North*(row-(rows-1)*.5f);
-                if (!Game.Move(Selection[i],destination+offset*6.5f,run)) continue;
+                Vector2 offset = right*(i%columns-(width-1)*.5f) + forward*(row-(rows-1)*.5f);
+                if (!Game.Move(Selection[i],destination+offset*spacing,run,arrival)) continue;
                 ++sent;
                 if (run && Selection[i].Stats.Human) ++runners;
             }

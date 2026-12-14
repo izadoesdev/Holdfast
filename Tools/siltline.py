@@ -28,12 +28,17 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT/"Library"/"AlderBuild"
 LOGS = ROOT/"Logs"/"siltline"
 CHECK_APP = ROOT/"Builds"/"Check"/"Siltline.app"
 RELEASE_APP = ROOT/"Builds"/"Local"/"Siltline.app"
+PLATFORMS = ROOT/"Builds"/"Platforms"
+TARGETS = {"mac": ("StandaloneOSX", "Mac/Siltline.app"),
+           "windows": ("StandaloneWindows64", "Windows/Siltline.exe"),
+           "web": ("WebGL", "Web")}
 GUARD_DIR = Path.home()/"Library"/"Caches"/"game.siltline.playguard"
 INPUTS = ("Assets", "Packages", "ProjectSettings")
 NICE = ["nice", "-n", "12"]
@@ -560,7 +565,9 @@ CHECK_LINES = re.compile(r"passed in \d+ s|FAILED|Alder passed|Field check faile
 def cmd_check(options):
     with StageLock("check"):
         note = prepare()
-        args = ["-check", ",".join(options.names)] if options.names else []
+        args = ["-buildTarget", "StandaloneOSX"]
+        if options.names:
+            args += ["-check", ",".join(options.names)]
         text, timing = unity("Siltline.Editor.FieldChecks.Run", args, "check", options.timeout, CHECK_LINES)
     passed = len(re.findall(r"passed in \d+ s", text)) or text.count("Alder passed")
     if "FAILED" in text or not passed:
@@ -569,16 +576,61 @@ def cmd_check(options):
 
 
 def cmd_build(options):
-    app = Path(options.out).resolve() if options.out else (RELEASE_APP if options.release else CHECK_APP)
-    args = ["-buildOutput", str(app)]+(["-il2cpp"] if options.release else [])+(["-development"] if options.dev else [])
+    platform = options.platform or "mac"
+    target, relative = TARGETS[platform]
+    if options.platform and (not options.release or options.dev or options.out):
+        raise Failure("--platform requires --release and uses fixed outputs; omit --dev and --out")
+    app = PLATFORMS/relative if options.platform else (
+        Path(options.out).resolve() if options.out else (RELEASE_APP if options.release else CHECK_APP))
+    app.parent.mkdir(parents=True, exist_ok=True)
+    args = ["-buildTarget", target, "-buildOutput", str(app)]
+    if options.release and platform=="mac":
+        args.append("-il2cpp")
+    if options.platform=="mac":
+        args.append("-universal")
+    if options.dev:
+        args.append("-development")
+    log = "build-"+platform if options.platform else "build"
     with StageLock("build"):
         note = prepare()
-        text, timing = unity("Siltline.Editor.FieldChecks.Build", args, "build", options.timeout,
+        text, timing = unity("Siltline.Editor.FieldChecks.Build", args, log, options.timeout,
                      re.compile(r"Siltline build|Build Finished|Exception:"))
     built = re.search(r"Siltline build Succeeded (\S+) (\d+) MB", text)
-    if not built:
-        raise Failure(f"build failed; see {(LOGS/'build.log').relative_to(ROOT)}")
+    if not built or f"Siltline build target {target} ->" not in text:
+        raise Failure(f"build failed; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
+    if platform=="web":
+        shutil.copy2(ROOT/"Tools"/"serve_web.py", app/"serve_web.py")
+        shutil.copy2(ROOT/"Tools"/"Web-README.md", app/"README.md")
     return f"built {built.group(1)} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({built.group(2)} MB); {timing}; {note}"
+
+
+def cmd_package(options):
+    platform=options.platform
+    app=PLATFORMS/TARGETS[platform][1]
+    archive=PLATFORMS/f"Siltline-{platform}.zip"
+    if platform=="mac":
+        subprocess.run(["codesign","--verify","--deep","--strict",app],check=True)
+        subprocess.run(["ditto","-c","-k","--keepParent","--sequesterRsrc",app,archive],check=True)
+    else:
+        folder=app if platform=="web" else app.parent
+        required=["index.html","Build","serve_web.py","README.md"] if platform=="web" else [
+            app.name,"Siltline_Data","UnityPlayer.dll","MonoBleedingEdge"]
+        for item in required:
+            if not (folder/item).exists():
+                raise Failure(f"missing {folder/item}")
+        with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=6) as output:
+            for path in sorted(folder.rglob("*")):
+                local=path.relative_to(folder)
+                if any(part.startswith(".") or "DoNotShip" in part or "ButDontShip" in part or
+                       part in ("__pycache__", "Temp", "SymbolMap") for part in local.parts):
+                    continue
+                if path.is_file() and path.suffix.lower() not in (".pdb",".mdb",".map"):
+                    output.write(path,local)
+    with zipfile.ZipFile(archive) as packed:
+        bad=packed.testzip()
+        if bad:
+            raise Failure(f"ZIP integrity failure: {bad}")
+    return f"verified {archive} ({archive.stat().st_size//1048576} MB)"
 
 
 def executable(app):
@@ -739,6 +791,9 @@ def main(argv=None):
     build.add_argument("--release", action="store_true", help=f"IL2CPP into {RELEASE_APP.relative_to(ROOT)}")
     build.add_argument("--dev", action="store_true", help="development player (profiler markers, hitch traces)")
     build.add_argument("--out", help="output .app path")
+    build.add_argument("--platform", choices=TARGETS, help="release to Builds/Platforms (Mac universal, Windows x64 Mono or Web)")
+    package = sub.add_parser("package", help="archive and test a platform release")
+    package.add_argument("platform", choices=TARGETS)
     build.add_argument("--timeout", type=float, default=2400)
     scenario = sub.add_parser("scenario", help="run player scenarios: "+", ".join(sorted({**SCENARIOS, **WINDOWED})))
     scenario.add_argument("names", nargs="*")
@@ -763,7 +818,7 @@ def main(argv=None):
         return 0
     clock = time.monotonic()
     commands = {"compile": cmd_compile, "check": cmd_check, "build": cmd_build, "scenario": cmd_scenario,
-                "play": cmd_play, "stage": cmd_stage}
+                "play": cmd_play, "stage": cmd_stage, "package": cmd_package}
     try:
         summary = commands[options.command](options)
     except Failure as failure:

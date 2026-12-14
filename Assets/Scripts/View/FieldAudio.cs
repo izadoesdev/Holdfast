@@ -37,7 +37,7 @@ namespace Siltline
         };
         const float IncomingSeconds = 1.6f;
         readonly double epoch=AudioSettings.dspTime;
-        int lastSpeed=1;
+        float lastSpeed=1;
         float landedTo;
         // The bus level at the height of a fight, the peak ceiling (-6 dBFS)
         // and the envelope step. A quiet stretch sits 4 dB under the bus.
@@ -159,8 +159,8 @@ namespace Siltline
             holder.transform.SetParent(host.transform,false);
             var voice = holder.AddComponent<AudioSource>();
             Settle(voice,false);
-            filter = holder.AddComponent<AudioLowPassFilter>();
-            filter.cutoffFrequency = 22000;
+            filter = FieldVoice.Filter(holder);
+            if (filter) filter.cutoffFrequency = 22000;
             return voice;
         }
 
@@ -177,6 +177,11 @@ namespace Siltline
 
         static float[] Envelope(AudioClip clip)
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // Browser-backed compressed clips cannot reliably expose PCM.
+            // The limiter already treats an unknown envelope as full scale.
+            return null;
+#else
             if (clip.loadState != AudioDataLoadState.Loaded) clip.LoadAudioData();
             int count = clip.samples*clip.channels;
             if (samples == null || samples.Length < count) samples = new float[count];
@@ -189,6 +194,7 @@ namespace Siltline
                 if (v > shape[i/step]) shape[i/step] = v;
             }
             return shape;
+#endif
         }
 
         // The loudest a looping clip gets anywhere.
@@ -267,7 +273,7 @@ namespace Siltline
 
         // Project the ear onto the visible segment. A shot fired from outside
         // sight has no segment at all: no direction, delay or gain from its origin.
-        void Fired(FieldCamera rig,in Shot shot,int speed)
+        void Fired(FieldCamera rig,in Shot shot,float speed)
         {
             var end = shot.Impact.Ground();
             var weapon = shot.Weapon;
@@ -326,7 +332,7 @@ namespace Siltline
 
         // Called after the field is drawn. Speed is the actual simulation
         // multiplier, so the incoming clip keeps its real-time duration.
-        public void Listen(FieldCamera rig,int speed,float fraction,IReadOnlyList<Vector3> burning)
+        public void Listen(FieldCamera rig,float speed,float fraction,IReadOnlyList<Vector3> burning)
         {
             bool fast = speed>1;
             // Delayed playback and the limiter must freeze together on pause.
@@ -464,7 +470,7 @@ namespace Siltline
             voice.pitch = item.Lane == Incoming ? clip.length/IncomingSeconds : .94f+Roll()*.12f;
             voice.panStereo = item.Pan;
             if (item.Offset>0) voice.time=item.Offset*voice.pitch;
-            air[slot].cutoffFrequency = Mathf.Min(Muffle(item.Distance),Mathf.Lerp(19500,3100,Mathf.Clamp01(perspective*1.4f)));
+            if (air[slot]) air[slot].cutoffFrequency = Mathf.Min(Muffle(item.Distance),Mathf.Lerp(19500,3100,Mathf.Clamp01(perspective*1.4f)));
             // The limiter still sees every peak. Don't additionally bury
             // an impact under the number of simultaneous rifle reports.
             initialLevel[slot]=level[slot] = gain*(.9f+Roll()*.1f)/Mathf.Sqrt(item.Lane>=Heavy ? 1 : together);
@@ -480,7 +486,7 @@ namespace Siltline
 
         static float TravelDelay(float ground) => Mathf.Min(.6f,Mathf.Max(0,ground-25)/343);
 
-        internal static int WarningTicks(int speed) => Mathf.RoundToInt(IncomingSeconds*speed/Skirmish.Step);
+        internal static int WarningTicks(float speed) => Mathf.RoundToInt(IncomingSeconds*speed/Skirmish.Step);
 
         // Keep the delay of the sound already playing. Let a camera cut
         // change the perspective, but not turn a close rush into silence.
@@ -494,7 +500,7 @@ namespace Siltline
             return (Mathf.Max(cursor,length-remaining*pitch),pitch);
         }
 
-        void RetimeWarnings(float time,float tick,int speed)
+        void RetimeWarnings(float time,float tick,float speed)
         {
             for (int i=Incoming;i<Blast;i++)
             {
@@ -521,7 +527,7 @@ namespace Siltline
             }
         }
 
-        void Mortar(FieldCamera rig,in Shell round,int now,int speed,float fraction)
+        void Mortar(FieldCamera rig,in Shell round,int now,float speed,float fraction)
         {
             if (round.Tick > heardTo && round.Tick <= now)
                 Hear(rig,round.Muzzle.Ground(),"MortarLaunch",round.Launch ? .78f : .34f,delay:round.Launch ? 0 : .2f,distant:!round.Launch);
@@ -762,7 +768,7 @@ namespace Siltline
                     if (gain*.08f*quiet <= target) continue;
                     target = gain*.08f*quiet;
                     fire.panStereo = pan;
-                    fireAir.cutoffFrequency = Muffle(distance);
+                    if (fireAir) fireAir.cutoffFrequency = Muffle(distance);
                 }
             fireLevel = Mathf.MoveTowards(fireLevel,target,dt*.8f);
             if (fireLevel > .002f && !fire.isPlaying && fire.clip != null) { fire.time = Roll()*fire.clip.length*.95f; fire.Play(); }
@@ -861,7 +867,7 @@ namespace Siltline
                 bed.Gear.pitch = Mathf.Lerp(.55f,1.25f,bed.Throttle);
                 bed.Work.volume = lift*bed.WorkLevel;
                 bed.Engine.panStereo = bed.Gear.panStereo = bed.Work.panStereo = bed.Now.Pan;
-                bed.Air.cutoffFrequency = Mathf.Min(Muffle(bed.Now.Distance),bed.Now.Cutoff);
+                if (bed.Air) bed.Air.cutoffFrequency = Mathf.Min(Muffle(bed.Now.Distance),bed.Now.Cutoff);
                 if (bed.Level <= .002f && bed.Target == 0 && bed.Engine.isPlaying && bed.Next == int.MinValue)
                     Stop(bed);
             }

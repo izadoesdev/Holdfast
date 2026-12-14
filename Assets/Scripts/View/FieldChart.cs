@@ -1102,11 +1102,35 @@ namespace Siltline
             }
             else if (play.Mode==Tool.Build && !plan.Line && !play.OverHud)
                 text+=play.AccessLength>0?"   /   Hold V for building only":play.Fitted?"   /   Hold V for free placement":
-                    plan.Adaptable?"   /   Or click a house to convert":"   /   Drag to face   Q/E 15°   R 90°";
+                    plan.Adaptable?"   /   Or click a house to convert":"   /   Drag to face   Hold Q/E   R 90°";
             if (play.Mode==Tool.Build && play.Invalid==null && !play.OverHud && play.Conversion==null && play.AccessLength==0)
                 text+=crew==null ? "   /   Next free crew builds" :
                     eta<0 ? $"   /   {crew.Call} builds" : $"   /   {crew.Call} builds, about {(eta<60 ? eta+" s" : eta/60f+" min")}";
             return placementText=text+"    [Esc]";
+        }
+
+        void DirectionArrow(Vector2 origin,Vector2 direction,Color32 tint,float length)
+        {
+            var tip=origin+direction*length;
+            var wing=Vector2.Perpendicular(direction)*10;
+            for (int pass=0;pass<2;pass++)
+            {
+                var color=pass==0?ink:tint;
+                float width=pass==0?8:4;
+                Stroke(origin,tip,width,color);
+                Stroke(tip-direction*14+wing,tip,width,color);
+                Stroke(tip-direction*14-wing,tip,width,color);
+            }
+        }
+
+        void MoveArrow()
+        {
+            if (play.AimHeading==Vector2.zero) return;
+            var p=play.AimPoint;
+            float y=Game.Map.Natural(p)+.2f;
+            Project(p.World(y),out var a);
+            Project((p+play.AimHeading).World(y),out var b);
+            DirectionArrow(a,(b-a).normalized,amber,68);
         }
 
         void Placement()
@@ -1122,17 +1146,7 @@ namespace Siltline
                 float y=Game.Map.Natural(center)+.35f;
                 Project(center.World(y),out var a);
                 Project(front.World(y),out var b);
-                var dir=(b-a).normalized;
-                var tip=b+dir*42;
-                var wing=Vector2.Perpendicular(dir)*10;
-                for (int pass=0;pass<2;pass++)
-                {
-                    var color=pass==0?ink:play.Invalid==null?amber:accent;
-                    float width=pass==0?8:4;
-                    Stroke(b,tip,width,color);
-                    Stroke(tip-dir*14+wing,tip,width,color);
-                    Stroke(tip-dir*14-wing,tip,width,color);
-                }
+                DirectionArrow(b,(b-a).normalized,play.Invalid==null?amber:accent,42);
             }
             Tag(PlacementLabel(length),new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),invalid?accent:amber,16);
         }

@@ -94,7 +94,7 @@ namespace Siltline
             color.postExposure.Override(prefs.Exposure.Factor);
             color.contrast.Override(prefs.Contrast.Value);
             pixels=0;
-            if (!changeWindow || Application.isEditor || SavedOptions.Check) return;
+            if (!changeWindow || Application.isEditor || Application.platform==RuntimePlatform.WebGLPlayer || SavedOptions.Check) return;
 
             var mode=prefs.Window.Value switch
             {

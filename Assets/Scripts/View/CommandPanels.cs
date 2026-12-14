@@ -339,14 +339,17 @@ namespace Siltline
             }
             else ToolIcon(pause,14,Action.Pause,"Pause   Space");
             var speed=new Rect(pause.xMax+4,fy,32,34);
-            for (int rate=1;rate<=4;rate++,speed.x+=speed.width)
+            for (int rate=0;rate<=4;rate++)
             {
-                bool active=play.MatchSpeed==rate;
-                bool over=Hitbox(speed,Action.Speed,null,rate);
-                if (over) hint=Join(Phrase(play.Paused?"Set resume speed to {0}x":"Play at {0}x",rate),
+                string label=rate==0?"0.5x":Phrase("{0}x",rate);
+                bool active=play.MatchSpeed==(rate==0?.5f:rate);
+                bool over=Hitbox(speed,Action.Speed,null,rate==0?FieldGame.HalfSpeed:rate);
+                if (over) hint=Join(play.Paused?"Set resume speed to ":"Play at ",label,
                     Phrase("   /   Period (.) toggles 1x and {0}x",play.Prefs.Fast.Value));
                 Paint(new Rect(speed.x,fy,speed.width-1,34),active?amber:over?raised:slate);
-                Code(Phrase("{0}x",rate),speed.center.x,speed.center.y,active?ink:paper,13,Align.Center);
+                Code(label,speed.center.x,speed.center.y,active?ink:paper,rate==0?11:13,Align.Center);
+                speed.x+=speed.width;
+                speed.width=24;
             }
             ToolIcon(new Rect(x+186,fy,32,34),26,Action.Traffic,"Radio log   L");
             ToolIcon(new Rect(x+219,fy,32,34),31,Action.Menu,"Match menu   /   Settings   Esc   /   Field guide   F1");

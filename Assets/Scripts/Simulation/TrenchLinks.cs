@@ -82,7 +82,9 @@ namespace Siltline
                     var normal=Vector2.Perpendicular(axis);
                     if (Vector2.Dot(normal,delta)<0) normal=-normal;
                     if (Vector2.Dot(axis,delta)<0) axis=-axis;
-                    float best=offset*offset+.001f;
+                    // Capture only within a metre of a real landing, never
+                    // pull a whole building across the cut.
+                    float best=1.001f;
                     var spot=at;
                     float angle=yaw;
                     TrenchEnd found=default;
@@ -119,18 +121,7 @@ namespace Siltline
                     }
                 }
             }
-            yaw=turn ?? DefaultYaw(type,at,fallback);
-            // Only nudge a blocked edge. Do not relocate a click in a house,
-            // across the build boundary or away from the cursor's neighbourhood.
-            if (free || !Map.Routes.Buildable(at) || AreaError(Company,plan,at)!=null ||
-                Placement(Company,type,at,yaw)==null) return at;
-            for (int ring=1;ring<=2;ring++)
-                for (int i=0;i<8;i++)
-                {
-                    float a=i*(Mathf.PI/4);
-                    var p=at+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(1.15f*ring);
-                    if (Placement(Company,type,p,yaw)==null) return p;
-                }
+            yaw=turn ?? (free ? fallback : DefaultYaw(type,at,fallback));
             return at;
         }
 

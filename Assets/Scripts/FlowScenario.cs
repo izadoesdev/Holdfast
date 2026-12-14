@@ -268,6 +268,24 @@ namespace Siltline
             int paused=game.Ticks;
             int shortcut=field.Prefs.Fast.Value;
             Check(field.MatchSpeed==1,"match did not start at 1x");
+            Input(click:Action.Speed,id:FieldGame.HalfSpeed);
+            yield return null;
+            Input();
+            yield return null;
+            Check(field.Paused && field.MatchSpeed==.5f && game.Ticks==paused,"half speed changed paused time");
+            PlayerCheck.Save(lens,lens.targetTexture,"HalfSpeedPaused");
+            Input(Key.Space);
+            yield return null;
+            Input();
+            int slowStart=game.Ticks;
+            for (int i=0;i<60;i++) yield return null;
+            Check(!field.Paused && field.MatchSpeed==.5f && game.Ticks-slowStart==10,"half-speed simulation clock");
+            Input(Key.Period);
+            yield return null;
+            Check(field.MatchSpeed==1,"half speed did not return to normal");
+            Input(Key.Space);
+            yield return null;
+            paused=game.Ticks;
             foreach (int rate in new[]{2,4,1,3})
             {
                 Input(click:Action.Speed,id:rate);
@@ -408,6 +426,72 @@ namespace Siltline
             Check(field.MatchSpeed==1,"rematch retained fast forward");
             foreach (var flag in field.Game.Towns)
                 Check(flag.Owner==0 && !flag.Contested && flag.Claim==0,"stale "+flag.Name);
+
+            phase="ground facing";
+            game=field.Game;
+            Input();
+            yield return null;
+            if (!field.Paused) { Input(Key.Space); yield return null; }
+            Input(click:Action.Group,id:scout);
+            yield return null;
+            Input();
+            yield return null;
+            Input(Key.LeftShift,Action.Group,1);
+            yield return null;
+            Input();
+            for (int i=0;i<36;i++) yield return null;
+            Check(field.Selection.Count==2 && field.Paused,"missing paused pair");
+            void Point(Vector2 p,bool down=false)
+            {
+                var state=new MouseState{position=p};
+                InputSystem.QueueStateEvent(mouse,down ? state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right) : state);
+            }
+            Vector2 press=default,drag=default;
+            bool found=false;
+            for (int i=0;i<80 && !found;i++)
+            {
+                press=new Vector2(350+i%10*65,240+i/10*54);
+                drag=press+new Vector2(94,47);
+                Point(press);
+                yield return null;
+                if (field.OverHud || field.Hovered!=null || field.HoveredWork!=null || field.HoveredStructure!=null) continue;
+                var side=Vector2.Perpendicular((field.Rig.Intersect(drag)-field.WorldMouse).normalized)*3.75f;
+                found=true;
+                foreach (var member in field.Selection)
+                    foreach (int sign in new[]{-1,0,1})
+                        found &= game.Map.PassableGoal(field.WorldMouse+side*sign,member.Stats.Travel);
+            }
+            Check(found,"no ground for facing test");
+            var first=field.Selection[0];
+            var second=field.Selection[1];
+            var anchor=field.WorldMouse;
+            Point(press,true);
+            yield return null;
+            Point(drag,true);
+            yield return null;
+            Frame(Panel.Field);
+            Check(field.Aiming && field.AimHeading.sqrMagnitude>.99f && !first.Pending && !second.Pending,"premature move");
+            PlayerCheck.Save(lens,lens.targetTexture,"MoveFacing");
+            InputSystem.QueueStateEvent(keyboard,new KeyboardState(Key.Escape));
+            yield return null;
+            Point(drag);
+            yield return null;
+            Check(!field.Aiming && field.Selection.Count==2 && !first.Pending && !second.Pending,"cancelled move committed");
+            InputSystem.QueueStateEvent(keyboard,new KeyboardState());
+            Point(press,true);
+            yield return null;
+            Point(drag,true);
+            yield return null;
+            var wing=Vector2.Perpendicular(field.AimHeading)*3.75f;
+            Point(drag);
+            yield return null;
+            Check(!field.Aiming && first.Pending && second.Pending && (first.Destination-anchor-wing).magnitude<.1f &&
+                (second.Destination-anchor+wing).magnitude<.1f,"drag lost anchor or group orientation");
+            Point(press,true);
+            yield return null;
+            Point(press);
+            yield return null;
+            Check((second.Destination-first.Destination-field.Rig.Right*6.5f).magnitude<.1f,"ordinary click retained facing");
         }
     }
 }

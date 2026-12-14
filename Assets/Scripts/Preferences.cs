@@ -107,7 +107,7 @@ namespace Siltline
                 labels.Add($"{mode.refreshRateRatio.value:0.##} Hz");
             }
             Refresh=new Preference("RefreshMilliHz","Refresh rate","Only exclusive fullscreen can change the monitor's refresh rate.",0,ids.ToArray(),labels.ToArray());
-            if (Pages!=null) Pages[0].rows[2]=Refresh;
+            if (Pages!=null && Application.platform!=RuntimePlatform.WebGLPlayer) Pages[0].rows[2]=Refresh;
         }
 
         internal readonly Preference
@@ -212,7 +212,8 @@ namespace Siltline
             Graphics=new[]{Textures,ShadowMap,Distance,Scenery,Foliage,Particles};
             Pages=new[]
             {
-                ("Video",new[]{Window,Size,Refresh,Frames,Scale,Stats}),
+                ("Video",Application.platform==RuntimePlatform.WebGLPlayer ?
+                    new[]{Frames,Scale,Stats} : new[]{Window,Size,Refresh,Frames,Scale,Stats}),
                 ("Graphics",Graphics),
                 ("Effects",new[]{Lighting,Post,Bloom,Exposure,Contrast,Motion,HudScale}),
                 ("Audio",new[]{Mute,Volume,Combat,Effects,Selection,Orders,Errors,Results}),

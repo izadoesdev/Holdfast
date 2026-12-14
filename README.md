@@ -32,7 +32,9 @@ shows why the battle ended, losses and both radio logs. Rematch repeats the setu
 **Esc** clears the current selection. Press it again to open Settings, or once
 if nothing is selected and no tool or overlay is active. The sidebar menu
 button opens the match menu for restarting or leaving a battle.
-**Space** pauses for orders. Open **Settings** from the title or pause menu.
+**Space** pauses for orders. Choose **0.5×, 1×, 2×, 3× or 4×** on the clock
+even when paused. Period returns to 1× or, from 1×, uses the saved fast
+speed. New matches start at 1×. Open **Settings** from the title or pause menu.
 Hover over any row for details. Changes save locally, and **Reset this tab**
 only affects the active category. The last deployed setup is remembered separately.
 
@@ -149,6 +151,7 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | Double-click a unit | Select visible units of the same role |
 | 1–9 / Tab | Select a roster row / all available units |
 | Right-click or Cmd/Ctrl-click | Move or help at a work site |
+| Right-drag on ground | Press at the destination, drag the arrow to set arrival facing, release to send. Groups line up across the chosen heading. Esc cancels. |
 | Shift + right-click or Shift + Cmd/Ctrl-click on ground or map | Run to this destination. Fit infantry accelerate and tire faster; vehicles keep their normal pace. A plain move restores normal pace. |
 | Click or right-click a house with infantry selected | Reinforce to occupy it, fortify or repair for 35 supplies, or join existing work |
 | Option/Alt + right-click | Send selected infantry straight to fortification work on a house, or order selected mortar teams to fire on a ground point |
@@ -158,7 +161,7 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | X | Halt and clear queued work; planned jobs remain |
 | Z / R | Cycle Base and Defence / Inf, Ground and Support; press the displayed card number (1–9) |
 | T / B / H | Draw a trench / place a forward base / place a clinic |
-| Q/E, R or drag while placing a building | Turn 15°, turn 90° or face the drag direction |
+| Hold Q/E, R or drag while placing a building | Rotate smoothly, turn 90° or face the drag direction. Hold V for exact placement without trench fitting or added access. The outline shows the rotated footprint; linked prices include the trench. |
 | Shift while placing / Shift-right-click a site | Queue and keep placing / queue help |
 | Delete or Backspace | Cancel work under the cursor and refund the unused portion |
 | G | Set or clear a rally point |
@@ -168,6 +171,16 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | Home / O / backtick | Frame your main FOB / FOB Thorn / the district |
 | M / L | Command map / radio log |
 | F1 / F2 / Esc | Field guide and restart menu / toggle HUD / cancel or back out |
+
+## Platform releases
+
+With the Mac IL2CPP, Windows Mono and Web modules installed, run
+`SILTLINE_PRIORITY=1 python3 Tools/siltline.py build --release --platform mac`
+and `python3 Tools/siltline.py package mac`. Repeat with `windows` and `web`.
+`Builds/Platforms` contains the unpacked Mac, Windows and Web games and
+`Siltline-<platform>.zip` archives. Keep the Windows executable with its
+data and runtime folders. Run `python3 Builds/Platforms/Web/serve_web.py`
+and open http://127.0.0.1:8080/ in a WebGL 2 desktop browser.
 
 ## Reports and decisions
 

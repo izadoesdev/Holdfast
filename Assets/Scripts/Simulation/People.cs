@@ -107,6 +107,7 @@ namespace Siltline
             if (number==LastOrder && at==Goal && (Duty==Duty.SeekingShelter || Duty==Duty.Resting)) return true;
             if (number > LastOrder)
             {
+                face=Vector2.zero;
                 retries = nextRegroup = catchUpUntil = 0;
                 exposedSince=-1;
                 regrouped = false;
@@ -352,6 +353,7 @@ namespace Siltline
         public void See(Sighting report)
         {
             Seen = report;
+            if (!Team.Stats.Human && Team.ArrivalOrder==LastOrder) return;
             face = Vector2.zero;
             if (Team.Stats.Human && !Walking && (report.Position-Position).sqrMagnitude > .001f)
                 face = (report.Position-Position).normalized;
@@ -793,6 +795,7 @@ namespace Siltline
         // The way the last move order pointed, for keeping station on the march
         // and facing on arrival; zero for work and holds.
         public Vector2 Heading;
+        public int ArrivalOrder=-1;
         internal int MarchOrder=-1, RunOrder=-1;
         public int LastOrder, Radio, NextReport, FreeChannel;
         // How far the furthest member trails its station behind the leader, and

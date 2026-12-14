@@ -371,7 +371,6 @@ namespace Siltline
             chart=default;
             Inset = 0;
             if (play.Game==null && play.Menu!=Panel.Loading) return;
-            if (play.Minimal && !play.Modal) return;
             Vector2 resolution=rectTransform.rect.size;
             float nominal = Mathf.Min(resolution.x/1420f,resolution.y/828f);
             float compact = Mathf.Min(resolution.x/1170f,resolution.y/676f);
@@ -379,6 +378,7 @@ namespace Siltline
             if (!play.Modal) Scale=Mathf.Max(.1f,Mathf.Min(compact,Scale*play.Prefs.HudScale.Factor));
             w = resolution.x/Scale;
             h = resolution.y/Scale;
+            if (play.Minimal && !play.Modal) { if (play.Aiming) MoveArrow(); return; }
             Inset = play.Modal ? 0 : Side/w;
             mouse = ToHud(play.Pointer);
             hint = null;
@@ -449,7 +449,8 @@ namespace Siltline
                 hint=Join(work.Label,"  /  ",WorkLabel(work),
                     "  /  Shift-right-click to queue help  /  Delete cancels");
             }
-            if (play.House!=null) HouseOrders(play.House);
+            if (play.Aiming) MoveArrow();
+            else if (play.House!=null) HouseOrders(play.House);
             else if (play.Mode != Tool.Select)
             {
                 Placement();
