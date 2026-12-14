@@ -57,17 +57,17 @@ namespace Siltline
         // Multiplies the alpha of everything drawn while it is below one, so a
         // whole group of marks can fade in or out together.
         float opacity = 1;
-        readonly Color32 ink = new Color32(18,24,28,241);
+        readonly Color32 ink = new Color32(15,24,29,250);
         readonly Color32 paper = new Color32(238,238,225,255);
         readonly Color32 white = new Color32(255,255,249,255);
-        readonly Color32 quiet = new Color32(173,185,188,255);
-        readonly Color32 slate = new Color32(40,49,54,246);
-        readonly Color32 raised = new Color32(63,78,87,255);
+        readonly Color32 quiet = new Color32(180,196,200,255);
+        readonly Color32 slate = new Color32(37,50,58,255);
+        readonly Color32 raised = new Color32(54,73,84,255);
         readonly Color32 steel = new Color32(148,168,177,105);
-        readonly Color32 amber = new Color32(245,180,82,255);
+        readonly Color32 amber = new Color32(255,190,88,255);
         readonly Color32 ice = new Color32(133,206,234,255);
-        readonly Color32 accent = new Color32(222,97,67,255);
-        readonly Color32 calm = new Color32(155,202,149,255);
+        readonly Color32 accent = new Color32(244,122,93,255);
+        readonly Color32 calm = new Color32(145,216,170,255);
         readonly Color32 shadow = new Color32(7,13,18,116);
 
         public static FieldHud Create(FieldGame game)
@@ -107,6 +107,7 @@ namespace Siltline
         public void Fold()
         {
             Dispatches = ExpandedMap = Keys = ResearchOpen = false;
+            ResearchFocus=null;
             Outpost=null;
             SetVerticesDirty();
         }
@@ -198,6 +199,16 @@ namespace Siltline
 
         void Block(float x,float y,float width,float height,Color32 tint) =>
             Paint(new Rect(x,y,width,height),tint);
+
+        // Blend the two ends in the same quad as the rest of the sheet.
+        void Shade(Rect r,Color32 start,Color32 end,bool vertical=false)
+        {
+            int k=vertexCount;
+            Paint(r,start);
+            if (vertexCount==k) return;
+            if (opacity<1) end.a=(byte)(end.a*opacity);
+            tints[k+2]=tints[k+(vertical?3:1)]=end;
+        }
 
         void Border(Rect r,Color32 tint,float thickness = 1)
         {
@@ -415,10 +426,15 @@ namespace Siltline
             ReadGarrisons();
             // Panels claim their places first; field labels keep clear of them.
             Measure();
-            if (!ExpandedMap && play.Mode==Tool.Select) FieldLabels();
+            if (!ExpandedMap && !ResearchOpen && play.Mode==Tool.Select) FieldLabels();
             Timings.Lap(Timings.Part.Counters,counted);
             fieldHits=hits.Count;
-            if (ExpandedMap)
+            if (ResearchOpen)
+            {
+                ResearchTree();
+                Objective();
+            }
+            else if (ExpandedMap)
             {
                 var backdrop=new Rect(0,0,w-Side,h);
                 Paint(backdrop,new Color32(11,15,14,161));
@@ -435,7 +451,7 @@ namespace Siltline
             }
             Sidebar();
             Map();
-            if (ExpandedMap)
+            if (ExpandedMap || ResearchOpen)
             {
                 if (hint!=null && play.Prefs.Hints.Enabled) Tooltip(hint);
                 Performance();

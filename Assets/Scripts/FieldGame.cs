@@ -409,6 +409,7 @@ namespace Siltline
 
         void BeginNavigation(int person = -1)
         {
+            if (hud.ResearchOpen) hud.Fold();
             ReleasePointer();
             lastClicked=null;
             Rig.CancelNavigation();
@@ -647,10 +648,11 @@ namespace Siltline
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
             var before = Menu;
+            bool studying=hud.ResearchOpen;
             if (controls && keyboard!=null) KeyboardOrders(keyboard);
             Settle();
             // A keyboard transition invalidates the hit from the previous panel.
-            if (controls && mouse!=null && Menu==before && Modal==wasModal)
+            if (controls && mouse!=null && Menu==before && Modal==wasModal && hud.ResearchOpen==studying)
                 MouseOrders(mouse, hit, fieldLabel);
             // Recorded before the loading screen returns early, so a long frame
             // while the field is being prepared is caught too.
@@ -899,7 +901,12 @@ namespace Siltline
             if (k.uKey.wasPressedThisFrame) Act(Action.Research);
             if (k.zKey.wasPressedThisFrame) Act(Action.Build);
             if (k.lKey.wasPressedThisFrame) Act(Action.Traffic);
-            if (k.f2Key.wasPressedThisFrame) { ReleasePointer(); Minimal = !Minimal; }
+            if (k.f2Key.wasPressedThisFrame)
+            {
+                ReleasePointer();
+                if (hud.ResearchOpen) hud.Fold();
+                Minimal=!Minimal;
+            }
             if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,(SelectedPerson+1)%First.People.Length);
         }
 
@@ -1214,6 +1221,7 @@ namespace Siltline
                     bool open=!hud.ResearchOpen;
                     Cancel();
                     hud.ResearchOpen=open;
+                    if (open) Minimal=false;
                     break;
                 case Action.Study:
                     var tech=(Tech)id;
@@ -1241,6 +1249,7 @@ namespace Siltline
                     break;
                 case Action.Traffic:
                     ReleasePointer();
+                    if (hud.ResearchOpen) hud.Fold();
                     hud.ExpandedMap=false;
                     hud.Dispatches = !hud.Dispatches;
                     break;
@@ -1441,9 +1450,11 @@ namespace Siltline
                     break;
                 case Action.Buy:
                     var role=(Role)id;
-                    if (Game.Company.ResearchError(role)!=null)
+                    var research=ResearchNode.RequiredFor(role);
+                    if (research!=null && !Game.Company.Learned(research.Id))
                     {
-                        Act(Action.Research);
+                        if (!hud.ResearchOpen) Act(Action.Research);
+                        hud.ResearchFocus=research.Id;
                         break;
                     }
                     var post=hud.Outpost;

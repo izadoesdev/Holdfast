@@ -7,18 +7,36 @@ namespace Siltline
         void Button(Rect box,string text,Action action,bool emphasis = false,int id = 0)
         {
             bool hot=Hitbox(box,action,id:id);
-            if (emphasis || hot) Paint(box,emphasis ? hot ? white : amber : Fade(white,.12f));
-            if (!emphasis) Border(box,hot?white:steel);
-            Text(text,box.center.x,box.center.y,20,emphasis?ink:paper,Type.Heavy,Align.Center,max:box.width-13);
+            if (emphasis) ActionBand(box,hot);
+            else
+            {
+                Paint(box,hot?raised:slate);
+                Border(box,hot?white:steel);
+            }
+            Text(text,box.center.x-(emphasis?9:0),box.center.y,20,emphasis?ink:paper,Type.Heavy,Align.Center,
+                max:box.width-(emphasis?50:13));
+        }
+
+        // The same slanted tail on every primary menu action. Keep the
+        // entire shape, including both stripes, inside its click target.
+        void ActionBand(Rect box,bool hot)
+        {
+            var fill=hot?white:amber;
+            float cut=box.height/3;
+            float tip=box.xMax-21;
+            Quad(box.min,new Vector2(tip,box.y),new Vector2(tip-cut,box.yMax),new Vector2(box.x,box.yMax),fill,default);
+            for (int i=0;i<2;i++)
+            {
+                tip+=10;
+                Quad(new Vector2(tip-6,box.y),new Vector2(tip,box.y),new Vector2(tip-cut,box.yMax),
+                    new Vector2(tip-cut-6,box.yMax),Fade(fill,1-i*.45f),default);
+            }
         }
 
         // Feather the field into the type, leaving the river visible on the right.
         void Wash(Rect box,byte left,byte right)
         {
-            int start=vertexCount;
-            Paint(box,new Color32(9,19,21,left));
-            if (vertexCount==start) return;
-            tints[start+1]=tints[start+2]=new Color32(9,19,21,right);
+            Shade(box,new Color32(9,19,21,left),new Color32(9,19,21,right));
         }
 
         void Modal()
@@ -46,9 +64,10 @@ namespace Siltline
                 return;
             }
             var r=new Rect((w-920)/2,(h-572)/2,920,572);
+            PanelPlate(new Rect(r.x-30,r.y-34,r.width+60,r.height+64),ink);
             if (play.Menu==Panel.Options) { Settings(r); return; }
-            Code("COMMAND   /   01",r.x+27,r.y+27,amber);
-            Text("Field guide",r.x+26,r.y+60,32,white,Type.Heavy);
+            RiverMark(r.x+29,r.y+28);
+            Text("Field guide",r.x+91,r.y+44,44,white,Type.Heavy);
             ToolIcon(new Rect(r.xMax-59,r.y+20,37,37),15,Action.Back,"Close");
             Guide(r);
         }
@@ -153,31 +172,17 @@ namespace Siltline
 
         void MenuLink(float x,float y,string label,Action action,string key="",bool primary=false)
         {
-            var box=new Rect(x,y,338,primary?66:54);
+            var box=new Rect(x,y,primary?370:338,primary?66:54);
             bool hot=Hitbox(box,action);
-            if (primary)
-            {
-                var fill=hot?white:amber;
-                Paint(new Rect(x,y,box.width-19,box.height),fill);
-                Quad(new Vector2(box.xMax-19,y),new Vector2(box.xMax+8,y),
-                    new Vector2(box.xMax-14,box.yMax),new Vector2(box.xMax-19,box.yMax),fill,default);
-                for (int i=0;i<2;i++)
-                {
-                    float tip=box.xMax+19+i*11+(hot?8:0);
-                    Quad(new Vector2(tip-6,y),new Vector2(tip,y),new Vector2(tip-22,box.yMax),
-                        new Vector2(tip-28,box.yMax),Fade(fill,1-i*.45f),default);
-                }
-            }
+            if (primary) ActionBand(box,hot);
             else if (hot) Block(x,y+10,4,34,amber);
             var color=primary?ink:hot?amber:paper;
             Text(label,x+(primary?22:hot?18:0),box.center.y,primary?30:26,color,Type.Heavy);
-            Code(key,box.xMax-34,box.center.y,primary?ink:quiet,14,Align.Right);
+            Code(key,x+304,box.center.y,primary?ink:quiet,14,Align.Right);
         }
 
-        void MenuPage()
+        void RiverMark(float x,float y)
         {
-            bool main=play.Menu==Panel.Main;
-            float x=w*.085f,y=h*.5f-260;
             for (int i=0;i<3;i++)
             {
                 float v=y+13+i*8;
@@ -185,6 +190,13 @@ namespace Siltline
                 Stroke(new Vector2(x+17,v),new Vector2(x+30,v-8),4,amber);
                 Stroke(new Vector2(x+29,v-8),new Vector2(x+47,v-8),4,amber);
             }
+        }
+
+        void MenuPage()
+        {
+            bool main=play.Menu==Panel.Main;
+            float x=w*.085f,y=h*.5f-260;
+            RiverMark(x,y);
             Text(main?(Game.Map.Layout.Winter?"FIRST SNOW":"LOW WATER"):Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
             if (main) Wordmark(x,y+55);
             else Text("PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
@@ -206,11 +218,13 @@ namespace Siltline
         {
             float x=w*.065f,y=h*.5f-300;
             var rules=play.Setup;
-            Code(play.SnowMap?"SILTLINE   /   FIRST SNOW":"SILTLINE   /   LOW WATER",x,y+15,amber,15);
-            Text("New battle",x,y+72,66,white,Type.Heavy);
+            RiverMark(x,y);
+            Text(play.SnowMap?"FIRST SNOW":"LOW WATER",x+65,y+17,18,amber,Type.Heavy,spacing:4);
+            Text("New battle",x,y+72,60,white,Type.Heavy);
             var map=new Rect(w-x-424,y+126,424,339);
+            PanelPlate(new Rect(map.x-16,map.y-62,map.width+32,568),ink);
             District(map);
-            Border(map,paper,2);
+            Border(map,steel);
             Text(play.SnowMap?"Frostmill":"Alder Reach",map.x,map.y-32,27,white,Type.Heavy);
             Option(new Rect(map.x,y+532,206,44),"Alder Reach",Action.District,!play.SnowMap,0);
             Option(new Rect(map.x+212,y+532,212,44),"Frostmill",Action.District,play.SnowMap,1);
@@ -260,9 +274,14 @@ namespace Siltline
         void Option(Rect box,string text,Action action,bool selected,int id)
         {
             bool hot=Hitbox(box,action,id:id);
-            if (hot || selected) Paint(box,Fade(selected?amber:white,hot?.2f:.09f));
-            Block(box.x,box.yMax-3,box.width,selected?3:1,selected?amber:steel);
-            Text(text,box.center.x,box.center.y,21,selected?amber:hot?white:paper,Type.Heavy,Align.Center,max:box.width-10);
+            if (selected)
+            {
+                Paint(box,new Color32(70,55,36,255));
+                Block(box.x,box.yMax-3,box.width,3,amber);
+            }
+            else Paint(box,hot?raised:Fade(slate,.9f));
+            if (hot) Border(box,selected?amber:steel);
+            Text(text,box.center.x,box.center.y,20,selected?amber:hot?white:paper,Type.Heavy,Align.Center,max:box.width-10);
         }
 
         void Choices(float x,float y,string label,Action action,int value,string suffix,float span,params int[] options)
@@ -277,7 +296,8 @@ namespace Siltline
         {
             var prefs=play.Prefs;
             float x=r.x,y=r.y;
-            Text("Settings",x,y+15,60,white,Type.Heavy);
+            RiverMark(x,y+4);
+            Text("Settings",x+62,y+20,45,white,Type.Heavy);
             Code(prefs.Page==0?$"{Screen.width} x {Screen.height}   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz":"SAVED AUTOMATICALLY",r.xMax,y+25,quiet,14,Align.Right);
             float tab=(r.width+6)/prefs.Pages.Length;
             for (int i=0;i<prefs.Pages.Length;i++)
@@ -428,21 +448,21 @@ namespace Siltline
             Text(engineerHelp,x+305,y+271,17,ice,max:550);
             Text("Right-click a site to help. Shift-right-click queues help, even on houses.",x+305,y+293,17,quiet,max:550);
             Text("Choose a stance on the unit card. Auto restores individual decisions.",x+305,y+315,17,ice,max:550);
-            Text("Build a research lab and press U. Enemy losses earn points for snipers, drone teams, specialists and company skills.",x,y+331,13,ice,max:r.width-58);
             Block(x,y+340,r.width-58,1,steel);
-            GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + two clicks","Link or drag a free trench");
+            GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + 2 clicks","Link or drag a free trench");
             GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Unit / all available","Delete","Cancel planned work");
             GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Inf / ground / support");
-            GuideRow(x,y+454,"Space / X","Pause / hold","1-9","Pick a raised card","F1 / F2","Guide / toggle HUD");
-            Code("ESC   /   DESELECT, THEN SETTINGS",x,y+524,quiet);
+            GuideRow(x,y+454,"X","Hold","1-9 / 0","Pick a raised card","F1 / F2","Guide / toggle HUD");
+            GuideRow(x,y+483,"U","Research","Space","Pause or resume","Esc","Back or deselect");
+            Text("Open research to build a lab. Spend points on teams and upgrades.",x,y+524,17,quiet);
             Button(new Rect(r.xMax-214,y+503,184,43),"Back",Action.Back,true);
         }
 
         void GuideRow(float x,float y,string key,string label,string key2,string label2,string key3,string label3)
         {
             Code(key,x,y,amber,12); Text(label,x+114,y,16,white,max:180);
-            Code(key2,x+306,y,amber,12); Text(label2,x+405,y,16,white,max:190);
-            Code(key3,x+607,y,amber,12); Text(label3,x+699,y,16,white,max:163);
+            Code(key2,x+306,y,amber,12); Text(label2,x+405,y,16,white,max:175);
+            Code(key3,x+588,y,amber,12); Text(label3,x+700,y,16,white,max:162);
         }
     }
 }

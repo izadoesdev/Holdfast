@@ -244,6 +244,10 @@ namespace Siltline
                 var titlePosition=lens.transform.position;
                 for (int i=0;i<30;i++) yield return null;
                 Require((lens.transform.position!=titlePosition)==field.MenuMotion ? null : "Title camera motion");
+                field.Act(Action.Guide);
+                yield return null;
+                Save(lens,target,"FieldGuide");
+                field.Act(Action.Back);
                 field.Act(Action.Options);
                 yield return null;
                 Save(lens,target,"Settings");
@@ -339,6 +343,10 @@ namespace Siltline
                 }
                 field.Act(Action.Group,0);
                 Require(field.First!=null?null:"Missing test selection");
+                field.Act(Action.Research);
+                yield return null;
+                yield return Escape();
+                Require(!hud.ResearchOpen && field.First!=null && field.Menu==Panel.Field ? null : "Escape lost selection behind research");
                 yield return Escape();
                 Require(field.First==null && field.Menu==Panel.Field?null:"Escape should deselect");
                 yield return Escape();
@@ -362,6 +370,8 @@ namespace Siltline
                     Require(field.Menu==Panel.Report ? null : "Missing report");
                     Save(lens,target,mode==BattleMode.Holdout?"Victory":"Defeat");
                     field.Act(Action.Confirm);
+                    yield return null;
+                    if (field.Menu==Panel.Loading) Save(lens,target,"Loading");
                     while (field.Menu==Panel.Loading) yield return null;
                     Require(field.Menu==Panel.Field && field.Game.Rules.Mode==mode && field.Game.Ticks==0 ? null : "Rematch");
                 }
@@ -505,6 +515,16 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.Research));
                 Require(hud.ResearchOpen && hud.HasPanelControl(Action.Blueprint,(int)Works.Research) ? null : "Missing lab action");
                 Save(lens,target,"ResearchStart");
+                yield return Click(mouse,hud.ControlCenter(Action.Blueprint,(int)Works.Research));
+                Require(!hud.ResearchOpen && field.Mode==Tool.Build && field.Construction==Works.Research
+                    ? null : "Lab did not enter placement");
+                var plot=game.FindSite(game.Company,Works.Research,game.Depot,0,16);
+                Require(plot.HasValue ? null : "Missing lab plot");
+                Require(game.Commission(Works.Research,plot.Value,plot.Value));
+                field.Act(Action.Research);
+                yield return null;
+                Save(lens,target,"ResearchBuilding");
+                game.Cancel(game.WorksInProgress[0]);
                 var lab=game.Prebuild(Works.Research);
                 field.Rig.Inspect(lab.Position,false);
                 for (int i=0;i<45;i++) yield return null;
@@ -528,7 +548,22 @@ namespace Siltline
                     Require(hud.Hit(hud.ControlCenter(Action.Study,(int)item.Id),out _)==(Action.Study,(int)item.Id)
                         ? null : "Covered research control "+item.Id);
                 Save(lens,small,"ResearchCompact");
+                yield return Click(mouse,hud.ControlCenter(Action.Tab,2));
+                Require(!hud.ResearchOpen && !hud.HasPanelControl(Action.Study,(int)Tech.Drones)
+                    ? null : "Tab left hidden study controls");
+                yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Drone));
+                Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Drones && f.Queue.Count==0
+                    ? null : "Locked recruit missed its study");
+                var narrow=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+                lens.targetTexture=narrow;
+                for (int i=0;i<5;i++) yield return null;
+                foreach (var item in ResearchNode.Tree)
+                    Require(hud.Hit(hud.ControlCenter(Action.Study,(int)item.Id),out _)==(Action.Study,(int)item.Id)
+                        ? null : "Narrow window covered "+item.Id);
+                Save(lens,narrow,"ResearchNarrow");
                 lens.targetTexture=target;
+                narrow.Release();
+                Destroy(narrow);
                 small.Release();
                 Destroy(small);
                 for (int i=0;i<4;i++) yield return null;
