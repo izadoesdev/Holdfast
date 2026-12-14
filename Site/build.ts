@@ -114,12 +114,12 @@ function film(cinematic: boolean) {
   const file = cinematic ? "cinematic" : "gameplay"
   const label = cinematic ? "Watch trailer" : "Watch gameplay"
   const description = cinematic
-    ? "Scouts cross a sunflower field. A convoy arrives, engineers build a base and a medic helps a teammate before the camera pulls back over Alder Reach."
+    ? "A soldier falls in a firefight. Another pauses for a cigarette. Shells hit the road, leaving blood in the dirt. A medic carries a wounded soldier away as tanks exchange fire."
     : "Silent gameplay footage. Squads cross a bridge, a truck unloads and an excavator digs before the view pulls back to the whole district."
   return `<button id="watch"><span class="play"></span>${label}</button>
     <dialog aria-label="Siltline ${cinematic ? "trailer" : "gameplay"}">${close}
-      <video controls playsinline preload="none" poster="/media/${file}.webp" src="/media/${file}.mp4" aria-describedby="film">
-        ${cinematic ? '<track kind="captions" srclang="en" label="English" src="/media/cinematic.vtt">' : ""}
+      <video controls playsinline preload="none" poster="${asset(`media/${file}.webp`)}" src="${asset(`media/${file}.mp4`)}" aria-describedby="film">
+        ${cinematic ? `<track kind="captions" srclang="en" label="English" src="${asset("media/cinematic.vtt")}">` : ""}
       </video>
       <p id="film" class="sr">${description}</p>
       <p class="fallback" hidden>Video couldn’t load. <a href="/systems/">Explore the systems</a></p>
