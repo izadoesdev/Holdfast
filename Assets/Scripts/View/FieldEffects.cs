@@ -21,7 +21,14 @@ namespace Siltline
         // plus one, so its holes go when it falls; 0 for marks on the ground.
         readonly Vector3[] scarAt = new Vector3[ScarCount*4];
         readonly Color32[] scarTint = new Color32[ScarCount*4];
-        readonly int[] scarOwner = new int[ScarCount];
+        readonly WallStamp[] wallStamps=new WallStamp[ScarCount];
+        struct WallStamp
+        {
+            public int Owner;
+            public Vector3 Surface, Normal;
+            public float Radius;
+            public byte Alpha;
+        }
         readonly Mote[] motes = new Mote[MoteCount];
         readonly Mesh tracks, scars, clouds, fire, contacts;
         readonly Material dust, smoke;
@@ -40,7 +47,7 @@ namespace Siltline
         const int PuffCount = 16;
         readonly Vector3[] puffRight = new Vector3[PuffCount], puffUp = new Vector3[PuffCount];
         readonly Vector3[] rim = new Vector3[8];
-        bool[] fallen = new bool[64];
+        (int shape,bool cut)[] wallStates=new (int,bool)[64];
         int cursor, pending, scarCursor, scarPending, nextMote;
         bool swept, started;
         int firedThrough=-1;
@@ -220,8 +227,8 @@ namespace Siltline
                 last=time;
                 pending=0;
             }
-            Fallen(game);
-            if ((scarPending>0 || swept) && time-scarLast > .081f)
+            RefreshWalls(field,game.Structures.Count);
+            if (swept || scarPending>0 && time-scarLast > .081f)
             {
                 if (swept) Rewrite(scars,scarAt,scarTint,0,ScarCount,ScarCount);
                 else Rewrite(scars,scarAt,scarTint,scarCursor,scarPending,ScarCount);
@@ -983,9 +990,9 @@ namespace Siltline
                 bool land=lands>before && lands<=tick;
                 if (!fire && !land) continue;
                 if (shot.Vehicle>=0)
-                    shot=new Shot(view.LaunchPoint(shot),shot.Impact,shot.Side,shot.Tick,shot.Hit,shot.Seen,shot.Weapon,shot.Strike,shot.Vehicle);
+                    shot=new Shot(view.LaunchPoint(shot),shot.Impact,shot.Side,shot.Tick,shot.Hit,shot.Seen,shot.Weapon,shot.Strike,shot.Vehicle,shot.Sniper,shot.WallId);
                 if (fire) Fired(camera,shot);
-                if (land) Landed(camera,game,shot,lands);
+                if (land) Landed(camera,view,shot,lands);
             }
             var rounds=view.GrenadePoses;
             for (int i=0; i<rounds.Count; ++i)
@@ -1332,14 +1339,14 @@ namespace Siltline
             }
         }
 
-        void Landed(Camera camera,Skirmish game,in Shot shot,float born)
+        void Landed(Camera camera,FieldView field,in Shot shot,float born)
         {
             var point=shot.Impact;
             var along=point-shot.Muzzle;
             along=along.sqrMagnitude>.01f ? along.normalized : Vector3.forward;
             if (shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher)
             {
-                Shell(camera,game,shot,point,along,born);
+                Shell(camera,field,shot,point,along,born);
                 return;
             }
             bool shown=InView(camera,point);
@@ -1363,12 +1370,11 @@ namespace Siltline
                 }
                 case Strike.Wall:
                 {
-                    if (!Wall(game,shot.Muzzle,point,out var at,out var normal,out int owner))
+                    if (!WallMark(field,shot,0,out var at,out var normal))
                     {
                         if (shown) Cloud(point,Vector3.up*.3f,born,.7f,.08f,.35f,2.4f,new Color(.7f,.68f,.62f,.4f));
                         return;
                     }
-                    Hole(at,normal,owner);
                     if (!shown) return;
                     float floor=map.Elevation(at.Ground());
                     var plaster=new Color(.7f,.66f,.58f,1);
@@ -1389,7 +1395,7 @@ namespace Siltline
 
         // A heavy round: high explosive on the ground, on people and on walls,
         // and on armour a piercing hit that leaves the vehicle smoking.
-        void Shell(Camera camera,Skirmish game,in Shot shot,Vector3 point,Vector3 along,float born)
+        void Shell(Camera camera,FieldView field,in Shot shot,Vector3 point,Vector3 along,float born)
         {
             float size=shot.Weapon==Weapon.Cannon ? .7f : shot.Weapon==Weapon.Launcher ? .5f : .3f;
             switch (shot.Strike)
@@ -1401,9 +1407,9 @@ namespace Siltline
                     Holed(point,born,size);
                     return;
                 case Strike.Wall:
-                    if (Wall(game,shot.Muzzle,point,out var at,out var normal,out int owner))
+                    if (WallMark(field,shot,size,out var at,out var normal))
                     {
-                        Breach(at,normal,owner,born,size,InView(camera,at));
+                        if (InView(camera,at)) Breach(at,normal,born,size);
                         Blast(camera,at+normal*.3f,born,size*.8f);
                     }
                     else Blast(camera,point,born,size);
@@ -1440,12 +1446,8 @@ namespace Siltline
 
         // A heavy round into a wall: a bigger hole, a breach puff and chunks of
         // plaster and brick.
-        void Breach(Vector3 at,Vector3 normal,int owner,float born,float size,bool shown)
+        void Breach(Vector3 at,Vector3 normal,float born,float size)
         {
-            var across=Vector3.Cross(Vector3.up,normal).normalized;
-            Mark(at,across,Vector3.up,.45f+.4f*size,6,new Color32(176,164,142,150),owner,false);
-            Mark(at+normal*.005f,across,Vector3.up,.2f+.25f*size,6,new Color32(14,11,9,235),owner,false);
-            if (!shown) return;
             float floor=map.Elevation(at.Ground());
             int chunks=5+(int)(10*size);
             for (int k=0; k<chunks; ++k)
@@ -1562,66 +1564,36 @@ namespace Siltline
                     (.5f+Noise()*.2f)*size,.42f,.75f,new Color(.25f,.23f,.21f,.42f));
         }
 
-        // Where a round fired at someone behind a window meets that building's
-        // wall, carried on past them until it does, and which way the wall
-        // faces. False when it flies clear or the building has none.
-        bool Wall(Skirmish game,Vector3 from,Vector3 to,out Vector3 at,out Vector3 normal,out int owner)
+        // Do not extrapolate past a miss. Reserve room for the entire irregular
+        // rim (up to 1.25 times the nominal radius) on the same piece of wall.
+        internal bool WallMark(FieldView field,in Shot shot,float size,out Vector3 at,out Vector3 normal)
         {
-            at=normal=default;
-            owner=0;
-            Structure wall=null;
-            float best=float.MaxValue;
-            var end=to.Ground();
-            var all=game.Structures;
-            for (int i=0; i<all.Count; ++i)
-            {
-                var s=all[i];
-                if (s.Collapsed || !s.Contains(end,1.5f)) continue;
-                float d=(s.Center-end).sqrMagnitude;
-                if (d<best) { best=d; wall=s; }
-            }
-            if (wall==null) return false;
-            // A slab test on the footprint, in the building's own frame.
-            var a=wall.ToLocal(from.Ground());
-            var path=(wall.ToLocal(end)-a)*3;
-            var half=wall.Half;
-            float enter=0, exit=1;
-            int face=-1;
-            for (int k=0; k<2; ++k)
-            {
-                if (Mathf.Abs(path[k])<1e-5f)
-                {
-                    if (Mathf.Abs(a[k])>half[k]) return false;
-                    continue;
-                }
-                float near=(-half[k]-a[k])/path[k], far=(half[k]-a[k])/path[k];
-                if (near>far) (near,far)=(far,near);
-                if (near>enter) { enter=near; face=k; }
-                exit=Mathf.Min(exit,far);
-            }
-            if (face<0 || enter>exit) return false;
-            var hit=a+path*enter;
-            var outward=face==0 ? new Vector2(Mathf.Sign(hit.x),0) : new Vector2(0,Mathf.Sign(hit.y));
-            var point=wall.ToWorld(hit);
-            normal=(wall.ToWorld(outward)-wall.Center).World(0).normalized;
-            float ground=map.Elevation(point);
-            float y=Mathf.Clamp(Mathf.Lerp(from.y,from.y+(to.y-from.y)*3,enter),ground+.2f,ground+Mathf.Max(.5f,wall.Height-.4f));
-            at=point.World(y)+normal*.03f;
-            owner=wall.Id+1;
+            int id=shot.WallId;
+            float clearance=field.WallSupport(id,shot.Muzzle,shot.Impact,out at,out normal);
+            if (clearance<=0) return false;
+            bool small=size==0;
+            float radius=small ? .17f : .45f+.4f*size;
+            float scale=Mathf.Min(1,clearance/(radius*1.25f));
+            float core=small ? .075f+Noise()*.03f : .2f+.25f*size;
+            int sides=small ? 4 : 6;
+            var across=Vector3.Cross(Vector3.up,normal);
+            var dust=small ? new Color32(190,178,155,140) : new Color32(176,164,142,150);
+            Mark(at,across,Vector3.up,radius*scale,sides,dust,id+1,false,.005f);
+            Mark(at,across,Vector3.up,core*scale,sides,new Color32(14,11,9,235),id+1,false,.007f);
             return true;
-        }
-
-        void Hole(Vector3 at,Vector3 normal,int owner)
-        {
-            var across=Vector3.Cross(Vector3.up,normal).normalized;
-            Mark(at,across,Vector3.up,.17f,4,new Color32(190,178,155,140),owner,false);
-            Mark(at+normal*.005f,across,Vector3.up,.075f+Noise()*.03f,4,new Color32(14,11,9,235),owner,false);
         }
 
         // A mark that stays: a fan of triangles, `core` in the middle and clear
         // at the rim, lying on the ground or flat on a wall across u and v.
-        void Mark(Vector3 center,Vector3 u,Vector3 v,float radius,int sides,Color32 core,int owner,bool ground)
+        void Mark(Vector3 center,Vector3 u,Vector3 v,float radius,int sides,Color32 core,int owner,bool ground,float lift=0)
         {
+            WallStamp stamp=default;
+            if (owner!=0)
+            {
+                stamp=new WallStamp { Owner=owner,Surface=center,Normal=Vector3.Cross(u,v),Radius=radius*1.25f,Alpha=core.a };
+                center+=stamp.Normal*lift;
+                if (wallStates[owner-1].cut) core.a=0;
+            }
             float turn=Noise()*6.2832f;
             for (int k=0; k<sides; ++k)
             {
@@ -1637,29 +1609,41 @@ namespace Siltline
                 int n=scarCursor*4;
                 scarAt[n]=center; scarAt[n+1]=center; scarAt[n+2]=rim[k]; scarAt[n+3]=rim[(k+1)%sides];
                 scarTint[n]=core; scarTint[n+1]=core; scarTint[n+2]=clear; scarTint[n+3]=clear;
-                scarOwner[scarCursor]=owner;
+                wallStamps[scarCursor]=stamp;
                 scarCursor=(scarCursor+1)%ScarCount;
                 if (scarPending<ScarCount) ++scarPending;
             }
         }
 
-        // A building that falls takes its bullet holes with it.
-        void Fallen(Skirmish game)
+        // A cutaway temporarily hides a facade. When the actual geometry changes
+        // discard only the marks that have lost their backing.
+        void RefreshWalls(FieldView field,int count)
         {
-            var all=game.Structures;
-            if (fallen.Length<all.Count) System.Array.Resize(ref fallen,all.Count+16);
-            for (int i=0; i<all.Count; ++i)
+            if (wallStates.Length<count) System.Array.Resize(ref wallStates,count+16);
+            for (int i=0;i<count;i++)
             {
-                bool down=all[i].Collapsed;
-                if (down==fallen[i]) continue;
-                fallen[i]=down;
-                if (!down) continue;
-                int owner=all[i].Id+1;
-                for (int q=0; q<ScarCount; ++q)
+                var state=field.WallState(i);
+                var prior=wallStates[i];
+                if (state==prior) continue;
+                wallStates[i]=state;
+                int owner=i+1;
+                Vector3 lastCenter=default;
+                float available=-1;
+                for (int q=0;q<ScarCount;q++)
                 {
-                    if (scarOwner[q]!=owner) continue;
-                    scarOwner[q]=0;
-                    for (int j=0; j<4; ++j) scarTint[q*4+j].a=0;
+                    ref var stamp=ref wallStamps[q];
+                    if (stamp.Owner!=owner) continue;
+                    int n=q*4;
+                    if (state.shape!=prior.shape)
+                    {
+                        if (available<0 || !stamp.Surface.Equals(lastCenter))
+                        {
+                            lastCenter=stamp.Surface;
+                            available=field.WallClearance(i,stamp.Surface,stamp.Normal);
+                        }
+                        if (available<stamp.Radius) stamp.Owner=0;
+                    }
+                    scarTint[n].a=scarTint[n+1].a=state.cut || stamp.Owner==0 ? (byte)0 : stamp.Alpha;
                     swept=true;
                 }
             }

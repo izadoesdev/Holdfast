@@ -9,6 +9,29 @@ using UnityEngine.SceneManagement;
 
 namespace Siltline
 {
+    public sealed partial class FieldView
+    {
+        internal void ReplayEntry(Structure house,Motion crossing)
+        {
+            var door=buildings[house.Id].Entry;
+            door.Pass(crossing);
+            door.Move(doorTime,.4f);
+        }
+        internal bool MarkForCheck(Shot shot,float size) => effects.WallMark(this,shot,size,out _,out _);
+        internal int VisibleWallSectors(int id) => effects.VisibleWallSectors(id);
+    }
+
+    public sealed partial class FieldEffects
+    {
+        internal int VisibleWallSectors(int id)
+        {
+            int count=0;
+            for (int i=0;i<ScarCount;i++)
+                if (wallStamps[i].Owner==id+1 && scarTint[4*i].a!=0) ++count;
+            return count;
+        }
+    }
+
     // Build checks run only when launched with an explicit flag: -batchmode
     // -siltline-smoke for headless captures, -siltline-bench for a timed window.
     // A normal play session never starts either of them.
@@ -1874,11 +1897,18 @@ namespace Siltline
             Structure house=null;
             foreach (var b in game.Structures)
                 if (b.Model=="Farm" && (house==null || (b.Door-squads[0].Position).sqrMagnitude<(house.Door-squads[0].Position).sqrMagnitude)) house=b;
+            Motion crossing=default;
             for (int n=0;n<squads.Length;n++)
             {
                 Require(game.Garrison(squads[n],house) ? null : $"Squad {n} hold order refused");
-                if (n==1)
-                    for (int i=0;i<20*120 && house.Inside<squads[0].People.Length+squads[1].People.Length;i++) game.Tick();
+                if (n!=1) continue;
+                for (int i=0;i<20*120 && house.Inside<squads[0].People.Length+squads[1].People.Length;i++)
+                {
+                    game.Tick();
+                    if (crossing.CrossingDoor) continue;
+                    var pose=game.FriendlyMotion(squads[0],0,1);
+                    if (pose.CrossingDoor && (pose.Position-house.Doorway).sqrMagnitude<1) crossing=pose;
+                }
             }
             for (int i=0;i<20*60;i++) game.Tick();
             int upstairs=0;
@@ -1961,6 +1991,41 @@ namespace Siltline
             field.Rig.Frame(house.Center);
             yield return Shot("HouseOverflow",away,60);
 
+            // Exercise the same projected marks on an occupied, rotated facade.
+            var outward=(house.Door-house.Center).normalized.World(0);
+            float ground=game.Map.Natural(house.Center);
+            Vector3 Front(float x,float y) => house.ToWorld(new Vector2(x,-house.Half.y)).World(ground+y);
+            bool Stamp(float x,float y,float size=0,float depth=.5f)
+            {
+                var p=Front(x,y);
+                var shot=new Shot(p+outward*4,p-outward*depth,1,game.Ticks,false,true,Weapon.Rifle,Strike.Wall,wallId:house.Id);
+                return field.View.MarkForCheck(shot,size);
+            }
+            Require(!Stamp(0,1.7f) && !Stamp(-1.947f,1.8f) && !Stamp(1.947f,1.8f,.7f)
+                ? null : "Mark attached to door or window");
+            Require(!Stamp(1,10) && !Stamp(1,1.8f,0,-.15f) ? null : "Mark extrapolated or clamped onto facade");
+            Require(!Stamp(1.6f,4.7f) && Stamp(0,4.7f) ? null : "Upper wall or sash misidentified");
+            Require(Stamp(-1,1.8f) && Stamp(1,1.8f) && Stamp(-1.947f,.92f,.7f) && Stamp(.59f,1.65f,.7f)
+                ? null : "Solid plaster missing on occupied house");
+            field.SetPhase(field.Phase+.1f);
+            yield return null;
+            yield return null;
+            int marks=field.View.VisibleWallSectors(house.Id);
+            Require(marks>=48 ? null : $"Only {marks} visible wall sectors");
+            var oldPosition=lens.transform.position;
+            var oldRotation=lens.transform.rotation;
+            float oldSize=lens.orthographicSize;
+            var look=(Vector3.down*.25f-outward).normalized;
+            lens.transform.SetPositionAndRotation(Front(0,2.2f)-look*8,Quaternion.LookRotation(look));
+            lens.orthographicSize=3.9f;
+            Save(lens,target,"WallMarks");
+            Require(crossing.CrossingDoor ? null : "Missing entrance crossing");
+            field.View.ReplayEntry(house,crossing);
+            Require(!Stamp(0,1.7f,.7f) && field.View.VisibleWallSectors(house.Id)==marks ? null : "Mark on open door");
+            Save(lens,target,"WallOpen");
+            lens.transform.SetPositionAndRotation(oldPosition,oldRotation);
+            lens.orthographicSize=oldSize;
+
             var crew=game.Groups[0];
             for (int visit=0;visit<2;visit++)
             {
@@ -1972,6 +2037,7 @@ namespace Siltline
                 field.Rig.Inspect(house.Center,true);
                 for (int i=0;i<50;i++) yield return null;
                 yield return Shot(visit==0 ? "HouseSandbags" : "HouseBunkered",Window(Find(false)));
+                Require(field.View.VisibleWallSectors(house.Id)==0 ? null : "Wall marks floating in cutaway");
             }
 
             // The resident force opens up from the field in front of the house.

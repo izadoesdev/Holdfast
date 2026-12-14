@@ -753,6 +753,105 @@ namespace Siltline
             return b;
         }
 
+        // Test the segment against its own building, then require support from the
+        // actual facade. Neither glass nor moving door leaves are part of the shell.
+        internal float WallSupport(int id,Vector3 from,Vector3 to,out Vector3 at,out Vector3 normal)
+        {
+            at=normal=default;
+            if ((uint)id>=(uint)buildings.Count) return 0;
+            var wall=buildings[id].Data;
+            if (wall.Collapsed) return 0;
+            var a=wall.ToLocal(from.Ground());
+            var path=wall.ToLocal(to.Ground())-a;
+            var half=wall.Half;
+            float enter=0, exit=1;
+            int face=-1;
+            for (int k=0; k<2; ++k)
+            {
+                if (Mathf.Abs(path[k])<1e-5f)
+                {
+                    if (Mathf.Abs(a[k])>half[k]) return 0;
+                    continue;
+                }
+                float near=(-half[k]-a[k])/path[k], far=(half[k]-a[k])/path[k];
+                if (near>far) (near,far)=(far,near);
+                if (near>enter) { enter=near; face=k; }
+                exit=Mathf.Min(exit,far);
+            }
+            if (face<0 || enter>exit) return 0;
+            var hit=a+path*enter;
+            var outward=face==0 ? new Vector2(Mathf.Sign(hit.x),0) : new Vector2(0,Mathf.Sign(hit.y));
+            normal=(wall.ToWorld(outward)-wall.Center).World(0).normalized;
+            at=wall.ToWorld(hit).World(Mathf.Lerp(from.y,to.y,enter));
+            return WallClearance(id,at,normal);
+        }
+
+        readonly List<Vector3> wallVertices=new();
+        readonly List<int> wallIndices=new();
+        readonly HashSet<(Vector2,Vector2)> wallEdges=new();
+
+        // Project only exterior triangles into the impact plane. Opposing edges
+        // cancel so a diagonal inside a plaster panel cannot split the mark.
+        internal float WallClearance(int id,Vector3 at,Vector3 normal)
+        {
+            var b=buildings[id];
+            var s=b.Data;
+            if (s.Collapsed) return 0;
+            // Check both shells at the seam. The deck height and the mesh
+            // split need not coincide, particularly after deformation.
+            var ground=s.Damaged && b.ShellDamaged ? b.ShellDamaged : s.TwoStorey ? b.Ground : b.Whole;
+            var upper=s.Damaged && b.UpperDamaged ? b.UpperDamaged : b.UpperShell;
+            foreach (var (filter,original,_,_) in b.Sections)
+            {
+                if ((!ground || filter.transform!=ground.transform) && (!upper || filter.transform!=upper.transform)) continue;
+                var mesh=b.Broken.TryGetValue(filter,out var part) ? part.copy : original;
+                mesh.GetVertices(wallVertices);
+                mesh.GetTriangles(wallIndices,0);
+                var world=filter.transform.localToWorldMatrix;
+                var right=Vector3.Cross(Vector3.up,normal);
+                for (int i=0;i<wallVertices.Count;i++)
+                {
+                    var d=world.MultiplyPoint3x4(wallVertices[i])-at;
+                    wallVertices[i]=new Vector3(Vector3.Dot(d,right),d.y,Vector3.Dot(d,normal));
+                }
+                wallEdges.Clear();
+                bool supported=false;
+                for (int i=0;i<wallIndices.Count;i+=3)
+                {
+                    var p=wallVertices[wallIndices[i]];
+                    var q=wallVertices[wallIndices[i+1]];
+                    var r=wallVertices[wallIndices[i+2]];
+                    if (Mathf.Abs(p.z)>.002f || Mathf.Abs(q.z)>.002f || Mathf.Abs(r.z)>.002f) continue;
+                    float a=Cross(p,q), c=Cross(q,r), d=Cross(r,p);
+                    if (Mathf.Abs(a+c+d)<1e-7f) continue;
+                    supported|=(a>=0 && c>=0 && d>=0) || (a<=0 && c<=0 && d<=0);
+                    Edge(p,q); Edge(q,r); Edge(r,p);
+                }
+                if (!supported) continue;
+                float nearest=float.MaxValue;
+                foreach (var (p,q) in wallEdges)
+                {
+                    var line=q-p;
+                    float t=Mathf.Clamp01(-Vector2.Dot(p,line)/line.sqrMagnitude);
+                    nearest=Mathf.Min(nearest,(p+line*t).sqrMagnitude);
+                }
+                return Mathf.Max(0,Mathf.Sqrt(nearest)-.002f);
+            }
+            return 0;
+
+            static float Cross(Vector2 a,Vector2 b) => a.x*b.y-a.y*b.x;
+            void Edge(Vector2 a,Vector2 b)
+            {
+                if (!wallEdges.Remove((b,a))) wallEdges.Add((a,b));
+            }
+        }
+
+        internal (int shape,bool cut) WallState(int id)
+        {
+            var b=buildings[id];
+            return (b.Data.Collapsed ? -1 : 2*b.Fracture+(b.Data.Damaged ? 1 : 0),b.Inspecting || b.Cut>.02f);
+        }
+
         // Cut walls at sill height and partitions just above the furniture.
         // Keep the floorboards, footings and stairwell in their original place.
         // All mesh work happens while raising the district, never on hover.

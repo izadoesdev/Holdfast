@@ -23,12 +23,15 @@ namespace Siltline
         public readonly Strike Strike;
         // Index in the friendly roster or visible contacts, never a target ID.
         internal readonly int Vehicle;
+        // The scenery index keeps wall effects on the intended facade.
+        internal readonly int WallId;
 
-        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int vehicle=-1,bool sniper=false)
+        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int vehicle=-1,bool sniper=false,int wallId=-1)
         {
             Muzzle=muzzle; Impact=impact; Side=side; Tick=tick; Hit=hit; Seen=seen; Weapon=weapon; Strike=strike;
             Vehicle=seen ? vehicle : -1;
             Sniper=sniper;
+            WallId=wallId;
         }
     }
 
@@ -847,7 +850,8 @@ namespace Siltline
                 guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
             var strike=hit ? (Profile.Armored(enemy.Team.Role) ? Strike.Armor : Strike.Person) : atWindow ? Strike.Wall : Strike.Ground;
             int vehicle=heavy ? (p.Team.Side>0 ? p.Team.Id : p.Key) : -1;
-            shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,vehicle,sniper));
+            shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,vehicle,sniper,
+                strike==Strike.Wall ? enemy.Building.Id : -1));
             // Ordinary wall strikes chip the shell. A direct hit on an
             // occupant does not also take a bite out of the structure.
             if (atWindow && (heavy || !hit))
