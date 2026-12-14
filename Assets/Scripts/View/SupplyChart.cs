@@ -406,6 +406,20 @@ namespace Siltline
             reserved.Clear();
             stockLabels.Clear();
             var bounds=Grow(NetworkBounds,-19);
+            if (play.View.RevealEnemies)
+            {
+                foreach (var enemy in play.Picture.Values)
+                {
+                    var p=OnSupplyMap(enemy.Position);
+                    if (bounds.Contains(p)) Dot(p,6,accent);
+                }
+                RivalTraffic();
+                foreach (var site in Game.Rival.Sites)
+                {
+                    var p=OnSupplyMap(site.Position);
+                    if (!site.Lost && bounds.Contains(p)) Icon(Glyph(site.Type),p.x-7,p.y-7,14,accent);
+                }
+            }
             if (showCoverage)
             {
                 foreach (var stop in stops)

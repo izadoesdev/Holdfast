@@ -353,6 +353,7 @@ namespace Siltline
             Rig.TurnSpeed = Prefs.Turn.Factor;
             Rig.ShiftBoost = Prefs.Boost.Factor;
             Rig.ReverseWheel = Prefs.Invert.Enabled;
+            View.RevealEnemies=!Prefs.FogOfWar.Enabled;
             View.SetDetail(Prefs.Scenery.Factor,Prefs.Foliage.Factor,Prefs.Particles.Value);
         }
 
@@ -768,13 +769,17 @@ namespace Siltline
             if (SelectedPerson < 0)
             {
                 if (following) BeginNavigation();
-                foreach (var pair in Game.Headquarters.Contacts) Picture.Add(pair.Key,pair.Value);
+                if (!View.RevealEnemies)
+                    foreach (var pair in Game.Headquarters.Contacts) Picture.Add(pair.Key,pair.Value);
             }
             else
             {
                 var person = First.People[SelectedPerson];
-                Remember(person.Shared);
-                Remember(person.Direct);
+                if (!View.RevealEnemies)
+                {
+                    Remember(person.Shared);
+                    Remember(person.Direct);
+                }
                 // The ride-along ends where the person falls; their picture stays.
                 if (following && person.Condition == Condition.Dead) BeginNavigation(SelectedPerson);
                 if (following && Live && First.Id < View.VisibleGroups) Rig.Follow(View.Member(First,SelectedPerson).Ground());
@@ -1041,7 +1046,7 @@ namespace Siltline
                     FireMission(hit.action == Action.Map ? hud.ToMap(Pointer) : WorldMouse)) return;
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
                 else if (hit.action is Action.Town or Action.TownLabel) Issue(Game.Towns[hit.value].Center,shift);
-                else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[0].Position,shift);
+                else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[hit.value].Position,shift);
                 else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.Groups[hit.value].Position,shift);
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value),shift);
                 else if (hit.action == Action.Outpost) Occupy(Game.Sites[hit.value].Host,fortify);
@@ -1623,7 +1628,7 @@ namespace Siltline
                 case Action.Enemy:
                     BeginNavigation();
                     hud.ExpandedMap=false;
-                    Rig.Frame(Game.Rival.Sites[0].Position);
+                    Rig.Frame(Game.Rival.Sites[id].Position);
                     break;
                 case Action.Pause:
                     Paused=!Paused;

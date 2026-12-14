@@ -81,15 +81,17 @@ namespace Siltline
         internal bool ContestedAt(Vector2 position) => ZoneAt(position)==3;
 
         int controlTick=-1;
+        bool controlRevealed;
         Skirmish controlGame;
         internal void RefreshFieldControl()
         {
-            if (controlGame!=Game || Game.Ticks-controlTick>=5) ReadControl();
+            if (controlGame!=Game || controlRevealed!=play.View.RevealEnemies || Game.Ticks-controlTick>=5) ReadControl();
         }
 
         void ReadControl()
         {
             controlTick=Game.Ticks;
+            controlRevealed=play.View.RevealEnemies;
             controlGame=Game;
             System.Array.Clear(influence,0,influence.Length);
             System.Array.Clear(totals,0,totals.Length);
@@ -98,7 +100,7 @@ namespace Siltline
             for (int i=0;i<Game.Rival.Sites.Count;i++)
             {
                 var site=Game.Rival.Sites[i];
-                if (site.Seen && site.Node && !Game.ReportedTaken(i)) Influence(site.Position,Skirmish.BaseReach(site),2);
+                if (site.Node && play.View.ShowsRivalSite(i) && !play.View.RivalSiteTaken(i)) Influence(site.Position,Skirmish.BaseReach(site),2);
             }
             foreach (var g in Units)
                 if (Current(g)) Influence(g.Position,Skirmish.PresenceReach,1);
@@ -142,7 +144,7 @@ namespace Siltline
                 for (int i=0;i<sites.Count;i++)
                 {
                     var site=sites[i];
-                    if (!site.Node || (side==0 ? site.Lost : !site.Seen || Game.ReportedTaken(i))) continue;
+                    if (!site.Node || (side==0 ? site.Lost : !play.View.ShowsRivalSite(i) || play.View.RivalSiteTaken(i))) continue;
                     Marker(MapPoint(site.Position),site.Name,null,Glyph(site.Type),side==0?unitBlue:accent,
                         side==0?Action.LocateBase:Action.Enemy,i,space,(side==0?SiteKey:EnemySiteKey)|i,true);
                 }
@@ -167,7 +169,7 @@ namespace Siltline
             if (layer==MapLayer.Supply) { RoutePanel(r); return; }
             ReadControl();
             Text("Map control",r.x+4,r.y+21,24,white,Type.Heavy);
-            Text("Estimated from the latest reports",r.x+4,r.y+47,16,quiet);
+            Text(controlRevealed?"Live enemy positions and friendly reports":"Estimated from the latest reports",r.x+4,r.y+47,16,quiet);
             float x=r.x;
             int total=0,rounded=0;
             for (int i=1;i<=4;i++)
@@ -210,9 +212,10 @@ namespace Siltline
             Text(Join(columns[col],Number(row+1),"  /  ",zones[zone]),r.x+12,top+16,17,zoneInk[zone],Type.Heavy);
             Text(Phrase("Within {0} m",InspectReach),r.xMax-10,top+16,14,quiet,align:Align.Right);
             Text(Join(own==1?"1 friendly group":Phrase("{0} friendly groups",own),
+                controlRevealed ? (foe==1?"   /   1 enemy":Phrase("   /   {0} enemies",foe)) :
                 foe==1?"   /   1 enemy report":Phrase("   /   {0} enemy reports",foe)),
                 r.x+12,top+38,15,paper);
-            Text(latest>=0?Join("Last enemy report  /  ",ReportLabel(latest)):
+            Text(controlRevealed?"Fog of war off":latest>=0?Join("Last enemy report  /  ",ReportLabel(latest)):
                 "Move over the map to inspect another area.",r.x+12,top+58,14,quiet,max:r.width-18);
             float y0=top+97;
             if (Game.Rules.Towns)

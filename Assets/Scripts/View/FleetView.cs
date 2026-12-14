@@ -573,7 +573,7 @@ namespace Siltline
 
         internal VehicleRig ShotRig(in Shot shot)
         {
-            if (!shot.Seen || shot.Vehicle<0) return null;
+            if (shot.Vehicle<0 || !shot.Seen && !RevealEnemies) return null;
             Figure f;
             if (shot.Side>0)
             {

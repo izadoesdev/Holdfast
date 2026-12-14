@@ -139,7 +139,7 @@ namespace Siltline
         const int PendingCoats=256;
         readonly Dictionary<int,FieldWear> unriggedWear=new(PendingCoats);
         readonly Queue<int> firstSight=new(PendingCoats);
-        readonly FieldWear[] deliveryWear=new FieldWear[4];
+        readonly FieldWear[] deliveryWear=new FieldWear[4], rivalDeliveryWear=new FieldWear[4];
 
         void ContactWear(Figure f,in VisibleEnemy enemy)
         {
@@ -163,15 +163,16 @@ namespace Siltline
             f.Wear.Observe(game.Map,enemy.Key,enemy.Role,enemy.Motion,game.Ticks,wearPass,f.Vehicle?.Track ?? 0);
         }
 
-        void FreightWear(Figure truck,in Motion pose)
+        void FreightWear(Figure truck,in Motion pose,Force incoming)
         {
             // The inbound schedule shares one rig across the four fleet
             // numbers. Forward runs each have a rig, reused after a loss.
-            int key=truck==inbound ? game.Inbound.Truck-1 : (int)(truck.Phase*1024);
-            if (truck==inbound && truck.Wear.Bound && truck.Wear.Key!=key)
+            int key=incoming!=null ? incoming.Inbound.Truck-1 : (int)(truck.Phase*1024);
+            if (incoming!=null && truck.Wear.Bound && truck.Wear.Key!=key)
             {
-                deliveryWear[truck.Wear.Key]=truck.Wear;
-                truck.Wear=deliveryWear[key];
+                var fleet=incoming.Side>0 ? deliveryWear : rivalDeliveryWear;
+                fleet[truck.Wear.Key]=truck.Wear;
+                truck.Wear=fleet[key];
                 truck.Wear.Dirty=true;
             }
             truck.Wear.Observe(game.Map,key,Role.Hauler,pose,game.Ticks,wearPass,truck.Vehicle.Track);

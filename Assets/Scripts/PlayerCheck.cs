@@ -611,6 +611,7 @@ namespace Siltline
                 for (int i=halfway;i<Mathf.CeilToInt(FieldView.FadeEnd*60)+2;i++) yield return null;
                 Require(field.View.DisplayedAlpha(actor.Key,out _)==0 ? null : "Expired pose remained");
                 Debug.Log("Last-pose check passed: brief loss, return, gradual fade and expiry");
+                yield return FogOfWar(field,hud,lens,target);
             }
             else if (Flag("-check-adapt"))
             {
@@ -1725,6 +1726,60 @@ namespace Siltline
 
         // Two squads hold the nearest farmhouse: roof lifted while selected,
         // hover outline and hint, two engineer visits, damage, then the chart.
+        static IEnumerator FogOfWar(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            if (!field.Paused) field.Act(Action.Pause);
+            var site=game.Prebuild(game.Rival,Works.ForwardBase);
+            Require(site!=null && !site.Seen ? null : "Expected an undiscovered second base");
+            int index=game.Rival.Sites.IndexOf(site);
+            var scout=game.StageCheck(-1,Role.Scout,site.Position+Vector2.right*10).Leader;
+            field.Rig.Frame((site.Position+scout.Position)*.5f,18);
+            var state=game.StateHash();
+            var prefs=field.Prefs;
+            int page=Array.FindIndex(prefs.Pages,p=>Array.IndexOf(p.rows,prefs.FogOfWar)>=0);
+            void SetFog(bool enabled)
+            {
+                field.Act(Action.Options);
+                field.Act(Action.SettingsPage,page);
+                field.Act(Action.SetPreference,Array.IndexOf(prefs.Rows,prefs.FogOfWar)*10+(enabled?1:0));
+                field.Act(Action.Back);
+            }
+            for (int pass=0;pass<3;pass++)
+            {
+                bool reveal=pass==1;
+                if (pass!=0) SetFog(!reveal);
+                yield return null;
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                float alpha=field.View.DisplayedAlpha(scout.Key,out _);
+                bool dot=field.Picture.TryGetValue(scout.Key,out var contact);
+                bool marker=hud.HasPanelControl(Action.Enemy,index);
+                Require(field.Paused && state==game.StateHash() && !site.Seen &&
+                    !game.Headquarters.KnownBases.ContainsKey(index) && !game.Headquarters.Contacts.ContainsKey(scout.Key) ?
+                    null : "Changing fog changed the simulation or shared intelligence");
+                Require(field.View.InSight.Contains(scout.Key)==reveal && alpha==(reveal?1:0) &&
+                    marker==reveal && dot==reveal && (!dot || contact.At==game.Ticks && contact.Position==scout.Position) ?
+                    null : $"Fog pass {pass} alpha={alpha} dot={dot} base={marker}");
+                if (pass!=0) Save(lens,target,reveal?"FogOff":"FogOn");
+            }
+            // At its own loading bay the rival truck must use the rival's
+            // schedule and model, then leave the view when fog returns.
+            var delivery=game.Rival.Inbound;
+            while (game.Ticks<DeliverySchedule.First*20 && delivery.State!=Freight.Unloading) game.Tick();
+            Require(delivery.OnMap && delivery.State==Freight.Unloading ? null : "No delivery to rival yard");
+            field.Rig.Frame(delivery.Position,14);
+            for (int fog=0;fog<=1;fog++)
+            {
+                SetFog(fog!=0);
+                yield return null;
+                yield return null;
+                Require(field.View.RivalDeliveryShown==(fog==0) ? null : "Wrong visibility for scheduled delivery");
+                if (fog==0) Save(lens,target,"FogDelivery");
+            }
+            Debug.Log("Fog of war passed: hidden, live and hidden again while paused, unchanged intelligence and rival freight");
+        }
+
         static IEnumerator Buildings(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;

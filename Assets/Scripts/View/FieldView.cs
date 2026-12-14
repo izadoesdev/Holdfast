@@ -60,7 +60,8 @@ namespace Siltline
         readonly Dictionary<Assignment,Project> construction = new Dictionary<Assignment,Project>();
         readonly List<Assignment> finished = new List<Assignment>();
         readonly Dictionary<SupplyRun,Figure> freight = new Dictionary<SupplyRun,Figure>();
-        Figure inbound;
+        Figure inbound,rivalInbound;
+        internal bool RivalDeliveryShown => rivalInbound?.Shown==true;
         readonly List<Building> buildings = new List<Building>();
         // All instances of one house model share the same inspection meshes.
         readonly Dictionary<Mesh,Mesh> lowWalls = new();
@@ -368,7 +369,7 @@ namespace Siltline
             yield return "Mustering the company";
             inbound=Create(Profile.Roster[(int)Role.Hauler],1,0);
             Show(inbound,false);
-            inbound.Vehicle.Lift=new FreightLift(this,inbound.Vehicle);
+            inbound.Vehicle.Lift=new FreightLift(this,inbound.Vehicle,game.Company.Side);
             SyncGroups();
             posePass=root.gameObject.AddComponent<FieldPosePass>();
             posePass.View=this;
@@ -1081,7 +1082,7 @@ namespace Siltline
                 if (packed>0) Graphics.RenderMeshInstanced(batch,distantPack,0,distantPoses,packed);
             }
             t=Timings.Lap(Timings.Part.Figures,t);
-            Contacts(camera,fraction,phase,dt);
+            Contacts(camera,fraction,phase,dt,picture);
             MoveDoors(game.Ticks+fraction);
             footing.End();
             MatchRescues();
@@ -1098,7 +1099,7 @@ namespace Siltline
         void Mortars(float fraction)
         {
             int ours=0, theirs=0;
-            foreach (var e in game.Emplacements)
+            foreach (var e in RevealEnemies ? game.AllEmplacements : game.Emplacements)
             {
                 if (!e.Laid) continue;
                 var pool=tubes[e.Side>0 ? 0 : 1];
@@ -1403,18 +1404,49 @@ namespace Siltline
             return count;
         }
 
-        void Contacts(Camera camera,float fraction,float phase,float dt)
+        internal bool RevealEnemies { get; set; }
+        internal IReadOnlyList<Grenade> GrenadePoses => RevealEnemies ? game.AllGrenades : game.Grenades;
+        internal bool ShowsRivalSite(int index) => RevealEnemies || game.Rival.Sites[index].Seen;
+        internal bool RivalSiteTaken(int index) => RevealEnemies ? game.Rival.Sites[index].Lost : game.ReportedTaken(index);
+        internal IReadOnlyList<VisibleEnemy> EnemyPoses => visible;
+        bool revealedLastFrame;
+
+        // Only the player gets this picture. Never add a witness, a radio report
+        // or a remembered wreck just because the player switched off fog.
+        void RevealField(float fraction,Dictionary<int,Sighting> picture)
+        {
+            visible.Clear();
+            fraction=Mathf.Clamp01(fraction);
+            foreach (var team in game.Teams(-1))
+            {
+                if (team.Isolated || team.Safe) continue;
+                foreach (var p in team.People)
+                {
+                    if (p.Recovered || p.WreckExpired(game.Ticks)) continue;
+                    var enemy=new VisibleEnemy(p,fraction,game.Ticks);
+                    visible.Add(enemy);
+                    if (p.Mobile)
+                        picture[p.Key]=new Sighting(p.Key,game.Ticks,"Live view",enemy.Motion.Position,enemy.Motion.Facing,team.Stats);
+                }
+            }
+        }
+
+        void Contacts(Camera camera,float fraction,float phase,float dt,Dictionary<int,Sighting> picture)
         {
             BodyCap();
-            game.VisibleEnemies(fraction,visible);
+            bool changed=RevealEnemies!=revealedLastFrame;
+            revealedLastFrame=RevealEnemies;
+            if (RevealEnemies) RevealField(fraction,picture);
+            else game.VisibleEnemies(fraction,visible);
             float elapsed=dt>0?Mathf.Min(Time.deltaTime,.1f):0;
             InSight.Clear();
             foreach (var enemy in visible)
                 InSight.Add(enemy.Key);
             // Remember only the final observed pose. Never add remembered
             // wrecks to InSight, radar, targeting or the live audio contacts.
-            foreach (var wreck in game.WitnessedWrecks)
-                if (!InSight.Contains(wreck.Key)) visible.Add(wreck);
+            if (!RevealEnemies)
+                foreach (var wreck in game.WitnessedWrecks)
+                    if (!InSight.Contains(wreck.Key)) visible.Add(wreck);
             foreach (var enemy in visible)
             {
                 if (enemy.Motion.Building>=0)
@@ -1453,14 +1485,15 @@ namespace Siltline
                     continue;
                 }
                 Show(f,true);
-                if (f.Missing>0 && f.Animation)
+                if (changed) f.RejoinOffset=Vector2.zero;
+                else if (f.Missing>0 && f.Animation)
                 {
                     if (enemy.Motion.Dead || enemy.Motion.Health==Condition.Unable) f.Placed=false;
                     var gap=f.DisplayPoint.Ground()-point;
                     if (f.Placed && !enemy.Motion.Indoors && f.LastRoom<0 && gap.sqrMagnitude<2.25f)
                         f.RejoinOffset=gap;
                 }
-                Opacity(f,wrecked ? 1 : Mathf.Min(body,Mathf.MoveTowards(f.Opacity,1,elapsed*7)));
+                Opacity(f,wrecked || RevealEnemies ? body : Mathf.Min(body,Mathf.MoveTowards(f.Opacity,1,elapsed*7)));
                 f.Missing=0;
                 f.SeenAt=Time.frameCount;
                 Animate(f,enemy.Role,enemy.Motion,phase,dt,false);
@@ -1469,7 +1502,8 @@ namespace Siltline
             {
                 var f=activeContacts[i];
                 if (f.SeenAt==Time.frameCount) continue;
-                if (f.Vehicle is { WreckTick: >=0 }) { HideContact(f); continue; }
+                // Changing the setting must also remove hidden models while paused.
+                if (changed || RevealEnemies || f.Vehicle is { WreckTick: >=0 }) { HideContact(f); continue; }
                 f.SmokeSeconds=f.SmokeWeight=0;
                 f.Missing+=elapsed;
                 if (f.Missing<FadeEnd && (f.LastRoom<0 || !buildings[f.LastRoom].Data.Collapsed &&
@@ -1488,7 +1522,8 @@ namespace Siltline
 
         void Sites(Camera camera,float fraction,float dt,float phase)
         {
-            Hauler(inbound,camera,phase,dt,fraction);
+            Deliveries(game.Company,ref inbound,camera,phase,dt,fraction);
+            if (RevealEnemies || rivalInbound!=null) Deliveries(game.Rival,ref rivalInbound,camera,phase,dt,fraction);
             Bases(game.Company,companySites);
             Bases(game.Rival,rivalSites);
             while (fences < game.Map.Defences.Count)
@@ -1499,22 +1534,30 @@ namespace Siltline
                 lines.Clear();
                 Lay(line.type,line.a,line.b,1,lines,line.side);
             }
-            foreach (var item in freight) Hauler(item.Value,camera,phase,dt,fraction,item.Key);
-            foreach (var work in game.WorksInProgress)
+            Projects(game.Company);
+            if (RevealEnemies) Projects(game.Rival);
+            foreach (var work in construction.Keys)
             {
-                if (!ShowWork(work)) continue;
-                if (!construction.TryGetValue(work,out var project))
-                    construction.Add(work,project = Begin(work));
-                Advance(work,project);
+                var owner=work.Side>0 ? game.Company : game.Rival;
+                if (!ShowWork(work,RevealEnemies) || !owner.Works.Contains(work)) finished.Add(work);
             }
-            foreach (var pair in construction)
-                if (!ShowWork(pair.Key) || !game.WorksInProgress.Contains(pair.Key)) finished.Add(pair.Key);
             foreach (var work in finished)
             {
                 construction[work].Clear();
                 construction.Remove(work);
             }
             finished.Clear();
+        }
+
+        void Projects(Force owner)
+        {
+            foreach (var work in owner.Works)
+            {
+                if (!ShowWork(work,RevealEnemies)) continue;
+                if (!construction.TryGetValue(work,out var project))
+                    construction.Add(work,project=Begin(work));
+                Advance(work,project);
+            }
         }
 
         readonly List<Transform> companySites = new List<Transform>(), rivalSites = new List<Transform>();
@@ -1531,14 +1574,20 @@ namespace Siltline
                 // The ring is already a complete structure with its own mast.
                 // Only a converted house needs a service sign at its doorway.
                 if (site.Type==Works.Outpost) continue;
-                bool lost=f.Side>0 ? site.Lost : game.ReportedTaken(i);
-                if (!lost && ruined.Remove(site))
+                bool shown=f.Side>0 || ShowsRivalSite(i);
+                bool lost=shown && (f.Side>0 ? site.Lost : RivalSiteTaken(i));
+                if (!shown || !lost && ruined.Contains(site))
                 {
-                    lampsChanged=true;
-                    if (bodies[i]) Object.Destroy(bodies[i].gameObject);
-                    bodies[i]=null;
+                    ruined.Remove(site);
+                    if (bodies[i])
+                    {
+                        lampsChanged=true;
+                        Object.Destroy(bodies[i].gameObject);
+                        bodies[i]=null;
+                    }
+                    if (!shown) continue;
                 }
-                if (bodies[i] == null && (f.Side > 0 || site.Seen))
+                if (bodies[i] == null)
                 {
                     lampsChanged=true;
                     if (site.Host!=null)
@@ -1547,7 +1596,6 @@ namespace Siltline
                         bodies[i]=Finished(site.Plan.Model+"Sign",at,site.Yaw,f.Side);
                     }
                     else bodies[i] = Finished(site.Plan.Model,site.Position,site.Yaw,f.Side);
-                    if (site.Run != null && f.Side > 0) freight.Add(site.Run,Create(Profile.Roster[(int)Role.Hauler],1,i+1));
                 }
                 if (!lost || bodies[i] == null || ruined.Contains(site)) continue;
                 ruined.Add(site);
@@ -1558,11 +1606,6 @@ namespace Siltline
                     Object.Destroy(bodies[i].gameObject);
                     bodies[i] = Place("Ruin",site.Position,0,site.Yaw);
                     bodies[i].localScale = new Vector3(site.Plan.Width/5.8f,.55f,site.Plan.Depth/5.8f);
-                }
-                if (site.Run != null && freight.TryGetValue(site.Run,out var truck))
-                {
-                    Object.Destroy(truck.Body.gameObject);
-                    freight.Remove(site.Run);
                 }
             }
         }
@@ -1654,7 +1697,7 @@ namespace Siltline
                 {
                     float laid=Mathf.Min(span,remaining-k*span);
                     if (laid<.001f) return;
-                    if (index+k==into.Count) into.Add(Make(work.Plan.Model,1));
+                    if (index+k==into.Count) into.Add(Make(work.Plan.Model,work.Side));
                     var piece=into[index+k];
                     var at=a+along*(k*span+laid*.5f);
                     piece.SetPositionAndRotation(at.World(game.Map.Natural(at)),Quaternion.LookRotation(along.World(0)));

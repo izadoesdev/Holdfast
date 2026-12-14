@@ -106,6 +106,7 @@ namespace Siltline
         readonly List<Emplacement> emplacements=new List<Emplacement>(8);
         public IReadOnlyList<Shell> Shells => shells;
         public IReadOnlyList<Emplacement> Emplacements => emplacements;
+        internal readonly List<Emplacement> AllEmplacements=new(8);
 
         // Elevation and time of flight for a range, ignoring drag: the high-angle
         // solution at the lowest charge that reaches. False beyond reach or inside
@@ -223,6 +224,7 @@ namespace Siltline
         void MortarStep()
         {
             emplacements.Clear();
+            AllEmplacements.Clear();
             for (int i=shells.Count-1;i>=0;--i)
                 if (Ticks-shells[i].Explosion>80) { shells.RemoveAt(i); ShiftInbound(i); }
             for (int i=inbound.Count-1;i>=0;--i)
@@ -280,7 +282,9 @@ namespace Siltline
             }
             bool laid=Ticks>=s.LaidAt;
             bool shown=s.Side>0 || Visible(gunner);
-            if (shown) emplacements.Add(new Emplacement(s.Baseplate,s.Lay,s.Side,gunner.FireUntil,laid));
+            var pose=new Emplacement(s.Baseplate,s.Lay,s.Side,gunner.FireUntil,laid);
+            AllEmplacements.Add(pose);
+            if (shown) emplacements.Add(pose);
             if (!laid || Ticks<s.NextMortar) return;
             if (s.Mission==null)
             {

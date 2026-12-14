@@ -590,6 +590,9 @@ namespace Siltline
         readonly List<(Grenade round,Structure building,bool shown)> live=new List<(Grenade,Structure,bool)>(32);
         public IReadOnlyList<Shot> Shots => shots;
         public IReadOnlyList<Grenade> Grenades => grenades;
+        // Visual replay includes the original path, even when observers only
+        // heard the blast. Audio and normal views still use Grenades.
+        internal readonly List<Grenade> AllGrenades=new(32);
 
         void IndexPeople()
         {
@@ -716,13 +719,19 @@ namespace Siltline
             return (seed&0xffffff)/16777216f;
         }
 
+        void ExpireGrenades(List<Grenade> records)
+        {
+            for (int i=records.Count-1;i>=0;--i)
+                if (Ticks-records[i].Explosion>50) records.RemoveAt(i);
+        }
+
         void CombatStep()
         {
             int expired=0;
             while (expired<shots.Count && Ticks-shots[expired].Tick>17) ++expired;
             if (expired>0) shots.RemoveRange(0,expired);
-            for (int i=grenades.Count-1;i>=0;--i)
-                if (Ticks-grenades[i].Explosion>50) grenades.RemoveAt(i);
+            ExpireGrenades(grenades);
+            ExpireGrenades(AllGrenades);
             for (int i=live.Count-1;i>=0;--i)
             {
                 var (round,building,shown)=live[i];
@@ -898,6 +907,7 @@ namespace Siltline
             var round=new Grenade(Point(p),landing,p.Team.Side,Ticks);
             bool shown=p.Team.Side>0 || Visible(p);
             live.Add((round,building,shown));
+            AllGrenades.Add(round);
             if (shown) grenades.Add(round);
             --p.Grenades;
             p.ShotFacing=(at-p.Aperture).normalized;

@@ -116,6 +116,9 @@ times stay the same.
   and elapsed time. Timed objectives always retain the countdown.
 - **Gameplay:** start paused, pause on focus loss, fast-forward speed, double-click
   timing, box selection threshold and Ctrl/Cmd-click orders.
+- **Settings → Gameplay → Fog of war** is on by default. Turn it off at the
+  title or during a match to see enemy units and bases live on the field and map.
+  This saves locally. Both sides keep their normal sight, targeting and radio reports.
 
 **Start with one FOB, one four-person crew and one digger.** By default you have 100 supplies and no
 unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.

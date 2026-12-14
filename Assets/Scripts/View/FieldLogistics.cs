@@ -40,7 +40,7 @@ namespace Siltline
                 before<.96f && after>=.96f || before>.04f && after<=.04f;
         }
 
-        // Observe only the company's two dispatch clocks. A loaded truck can
+        // Observe each side's own dispatch clocks. A loaded truck can
         // still be lost right up to the credit tick. Never lower or take away
         // a consignment on the strength of the countdown alone.
         internal struct FreightStop
@@ -54,15 +54,16 @@ namespace Siltline
             // Even with no extra stores, a regular FOB run brings supplies.
             public static bool HasLoad(SupplyRun run) => run.Cargo>0 || run.Destination?.Type==Works.ForwardBase;
 
-            public void Sample(Skirmish game,SupplyRun run,float fraction)
+            public void Sample(Skirmish game,SupplyRun run,float fraction,Force owner=null)
             {
-                var arrival=game.Inbound;
+                owner??=game.Company;
+                var arrival=owner.Inbound;
                 bool edge=run==null;
                 var state=edge ? arrival.State : run.State;
-                var target=edge ? game.Sites[0] : run.Destination;
+                var target=edge ? owner.Sites[0] : run.Destination;
                 int count=edge ? arrival.Deliveries : run.Deliveries;
                 bool pickup=state==Freight.Loading;
-                bool online=!game.Sites[0].Lost;
+                bool online=!owner.Sites[0].Lost;
                 float left=edge ? 0 : run.HandlingLeft-fraction*Skirmish.Step;
                 // A truck can wait a long time at its pad. Bring out the
                 // lift only for the approach and the actual pickup.
@@ -72,7 +73,7 @@ namespace Siltline
                 if (Handling)
                 {
                     Bay=edge ? arrival.Position : run.Position;
-                    Aft=edge ? Vector2.right : -run.Facing;
+                    Aft=edge ? Vector2.right*owner.Side : -run.Facing;
                     receiver=pickup ? null : target;
                     deliveries=count;
                     Received=false;
@@ -95,22 +96,51 @@ namespace Siltline
             }
         }
 
-        void Hauler(Figure truck,Camera camera,float phase,float dt,float fraction,SupplyRun run=null)
+        void Deliveries(Force owner,ref Figure incoming,Camera camera,float phase,float dt,float fraction)
         {
-            var arrival=game.Inbound;
-            var lift=truck.Vehicle.Lift ??= new FreightLift(this,truck.Vehicle);
+            bool show=owner.Side>0 || RevealEnemies;
+            var stats=Profile.Roster[(int)Role.Hauler];
+            if (show)
+            {
+                incoming??=Create(stats,owner.Side,0);
+                Hauler(owner,incoming,camera,phase,dt,fraction);
+            }
+            else if (incoming!=null)
+            {
+                Object.Destroy(incoming.Body.gameObject);
+                incoming=null;
+            }
+            for (int i=0;i<owner.Sites.Count;++i)
+            {
+                var site=owner.Sites[i];
+                if (site.Run==null) continue;
+                if (!show || site.Lost)
+                {
+                    if (freight.Remove(site.Run,out var old)) Object.Destroy(old.Body.gameObject);
+                    continue;
+                }
+                if (!freight.TryGetValue(site.Run,out var truck))
+                    freight.Add(site.Run,truck=Create(stats,owner.Side,i+1));
+                Hauler(owner,truck,camera,phase,dt,fraction,site.Run);
+            }
+        }
+
+        void Hauler(Force owner,Figure truck,Camera camera,float phase,float dt,float fraction,SupplyRun run=null)
+        {
+            var arrival=owner.Inbound;
+            var lift=truck.Vehicle.Lift ??= new FreightLift(this,truck.Vehicle,owner.Side);
             var previous=lift.Stop.Pose;
             bool transferring=truck.Placed && lift.Stop.Handling;
-            lift.Stop.Sample(game,run,fraction);
+            lift.Stop.Sample(game,run,fraction,owner);
             bool edge=run==null;
             var state=edge ? arrival.State : run.State;
-            bool idle=game.Sites[0].Lost || !edge && run.Idle ||
+            bool idle=owner.Sites[0].Lost || !edge && run.Idle ||
                 (state is Freight.Loading or Freight.Unloading) && !lift.Stop.Handling;
             var position=edge ? arrival.Position : run.Position;
             var at=idle ? position : Vector2.Lerp(edge ? arrival.Previous : run.Previous,position,fraction);
             var pose=new Motion(at,edge ? arrival.Direction : run.Facing,edge ? arrival.Speed : run.Speed,
                 state,edge ? arrival.Loaded : run.Loaded && FreightStop.HasLoad(run),edge ? -1 : run.DamageTick,idle);
-            if (!edge || arrival.Visible) FreightWear(truck,pose);
+            if (!edge || arrival.Visible) FreightWear(truck,pose,edge ? owner : null);
 
             // Keep sampling the stop outside the lens, but never the skeleton.
             // The lift has its own bounds: it stays at the bay as the truck leaves.
@@ -146,7 +176,7 @@ namespace Siltline
             float cartFade, cargoFade;
             bool stowed;
 
-            public FreightLift(FieldView view,VehicleRig rig)
+            public FreightLift(FieldView view,VehicleRig rig,int team)
             {
                 body=rig.Cargo.parent;
                 cart=new GameObject("Receiving lift").transform;
@@ -194,7 +224,7 @@ namespace Siltline
                         Centre(Panel("Upright",.047f,.77f,.053f),new Vector3(side*.26f,.473f,1.18f),Quaternion.Euler(14,0,0));
                 }
 
-                worker=view.Make("Engineer",1);
+                worker=view.Make("Engineer",team);
                 worker.name="Lift attendant";
                 worker.SetParent(cart,false);
                 var animation=worker.GetComponentInChildren<Animation>();

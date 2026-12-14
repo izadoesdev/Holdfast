@@ -171,6 +171,7 @@ namespace Siltline
             Fast=Numbers("FastFactor","Fast forward","Press period (.) to toggle between 1x and this speed.",4,"x",2,3,4),
             DoubleClick=Numbers("DoubleClickMs","Double-click window","Select all visible units of the same kind by clicking twice within this interval.",400," ms",250,400,550,700),
             Drag=Numbers("DragPixels","Box selection","Pointer travel needed to start a selection rectangle.",7," px",4,7,10,14),
+            FogOfWar=Toggle("FogOfWar","Fog of war","Turn off to see all enemy units and bases. Both sides keep their normal sight."),
             Modifier=Toggle("ModifierOrders","Ctrl / Cmd click","Treat Ctrl or Command plus left click as a right-click order.");
 
         internal readonly (string name,Preference[] rows)[] Pages;
@@ -222,7 +223,7 @@ namespace Siltline
                 ("Audio",new[]{Mute,Volume,Combat,Effects,Voices,Selection,Orders,Errors,Results}),
                 ("Camera",new[]{Pan,Zoom,Turn,Boost,Invert,Anchor}),
                 ("Interface",new[]{Tips,Hints,Roster,Radio,Notices,Clock}),
-                ("Gameplay",new[]{StartPaused,Rival,FocusPause,Fast,DoubleClick,Drag,Modifier})
+                ("Gameplay",new[]{StartPaused,Rival,FocusPause,Fast,DoubleClick,Drag,Modifier,FogOfWar})
             };
         }
     }

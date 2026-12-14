@@ -192,20 +192,21 @@ namespace Siltline
                     hint=Join(site.Name,"  /  ",FreightLabel(site),run.Loaded && run.Cargo>0 && run.State!=Freight.Unloading ?
                         Phrase("  /  {0} stores on board",run.Cargo) : null);
             }
-            // Enemy buildings show once someone has seen them; FOB Thorn is known from the start.
+            if (play.View.RevealEnemies) RivalTraffic();
+            // Enemy buildings use the same visibility as the field.
             for (int i=0;i<Game.Rival.Sites.Count;i++)
             {
                 var site=Game.Rival.Sites[i];
-                if(!site.Seen) continue;
+                if (!play.View.ShowsRivalSite(i)) continue;
                 var p=MapPoint(site.Position);
                 var badge=new Rect(p.x-8,p.y-8,16,16);
                 reserved.Add(badge);
                 Paint(badge,ink);
-                bool taken=Game.ReportedTaken(i);
+                bool taken=play.View.RivalSiteTaken(i);
                 var color=taken?quiet:accent;
                 Border(badge,color);
                 Icon(taken?15:Glyph(site.Type),p.x-6,p.y-6,12,color);
-                if (Hitbox(badge,Action.Enemy)) hint=Join("Enemy ",site.Name,taken?" (taken)":null);
+                if (Hitbox(badge,Action.Enemy,null,i)) hint=Join("Enemy ",site.Name,taken?" (taken)":null);
             }
             foreach(var job in Game.WorksInProgress)
             {
@@ -382,7 +383,20 @@ namespace Siltline
 
         // A bright cab gives the heading; a hollow bed marks an empty return.
         // The map stays north up even when the distant field rotates.
-        void Vehicle(Vector2 p,SupplyRun run,bool field=false)
+        void RivalTraffic()
+        {
+            void Truck(Vector2 position,SupplyRun run)
+            {
+                var p=SupplyOpen ? OnSupplyMap(position) : MapPoint(position);
+                if (!SupplyOpen || Grow(NetworkBounds,-7).Contains(p)) Vehicle(p,run,rival:true);
+            }
+            var arrival=Game.Rival.Inbound;
+            if (arrival.OnMap) Truck(arrival.Position,null);
+            foreach (var site in Game.Rival.Sites)
+                if (!site.Lost && site.Run!=null) Truck(site.Run.Position,site.Run);
+        }
+
+        void Vehicle(Vector2 p,SupplyRun run,bool field=false,bool rival=false)
         {
             if (run?.Wrecked==true)
             {
@@ -391,14 +405,15 @@ namespace Siltline
                 Stroke(p-new Vector2(3,-3),p+new Vector2(3,-3),2,accent);
                 return;
             }
-            var face=run?.Facing ?? Game.Inbound.Direction;
+            var owner=rival ? Game.Rival : Game.Company;
+            var face=run?.Facing ?? owner.Inbound.Direction;
             var along=field ? new Vector2(Vector2.Dot(face,play.Rig.Right),-Vector2.Dot(face,play.Rig.North)) :
                 new Vector2(face.x,-face.y);
-            bool waiting=Game.Sites[0].Lost || run?.Idle==true;
-            var tint=waiting ? quiet : run?.State==Freight.Blocked ? accent : amber;
+            bool waiting=owner.Sites[0].Lost || run?.Idle==true;
+            var tint=rival ? accent : waiting ? quiet : run?.State==Freight.Blocked ? accent : amber;
             Stroke(p-along*5,p+along*5,7,ink);
             Stroke(p-along*4,p+along*4,5,tint);
-            if (!(run?.Loaded ?? Game.Inbound.Loaded)) Stroke(p-along*3,p+along,3,ink);
+            if (!(run?.Loaded ?? owner.Inbound.Loaded)) Stroke(p-along*3,p+along,3,ink);
             Stroke(p+along*2,p+along*4,3,waiting?ink:paper);
         }
 
@@ -929,12 +944,12 @@ namespace Siltline
             for(int i=0;i<Game.Rival.Sites.Count;++i)
             {
                 var site=Game.Rival.Sites[i];
-                if(!site.Seen) continue;
+                if (!play.View.ShowsRivalSite(i)) continue;
                 float alpha=site.Type==Works.ForwardBase?1:district;
-                bool taken=Game.ReportedTaken(i);
+                bool taken=play.View.RivalSiteTaken(i);
                 string status=taken?"Taken":site.Capture>0?Phrase("{0}% taken",Mathf.Min(99,Mathf.RoundToInt(site.Capture*100))):"Enemy";
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
-                    Marker(p,site.Name,status,Glyph(site.Type),site.Capture>0||taken?calm:accent,Action.Enemy,0,bounds,EnemySiteKey|i,alpha:alpha);
+                    Marker(p,site.Name,status,Glyph(site.Type),site.Capture>0||taken?calm:accent,Action.Enemy,i,bounds,EnemySiteKey|i,alpha:alpha);
             }
             if(Game.Inbound.OnMap && Project(Game.Inbound.Position.World(Game.Map.Natural(Game.Inbound.Position)+3.7f),out var dock))
             {
@@ -1043,6 +1058,17 @@ namespace Siltline
                 report.held+=g.Held;
             }
             if (play.Picture.Count==0) return;
+            if (play.View.RevealEnemies)
+            {
+                foreach (var enemy in play.View.EnemyPoses)
+                {
+                    int id=enemy.Motion.Building;
+                    if (id<0 || garrisons[id].side>0 || !play.Picture.ContainsKey(enemy.Key)) continue;
+                    garrisons[id].side=-1;
+                    ++garrisons[id].held;
+                }
+                return;
+            }
             foreach (var b in Buildings)
             {
                 ref var report=ref garrisons[b.Id];
@@ -1071,8 +1097,7 @@ namespace Siltline
         bool Roof(Structure b,out Vector2 top) =>
             Project(b.Center.World(Game.Map.Natural(b.Center)+b.Height),out top);
 
-        // What the command post knows about who is in a building: its own
-        // garrisons from roll calls, the other side's only from sightings.
+        // With fog on, only roll calls and sightings establish occupancy.
         (int side,int held,int age) Known(Structure b) => garrisons[b.Id];
 
         readonly Dictionary<int,((int,int,int,int,int,int) key,string text)> structureLines=new();
@@ -1085,6 +1110,7 @@ namespace Siltline
             var key=(known.side,known.held,b.Capacity,b.Fortification,remaining,seconds);
             if (structureLines.TryGetValue(b.Id,out var line) && line.key==key) return line.text;
             string state=known.side>0 ? known.held>b.Capacity ? $"Leaving damaged rooms / {b.Capacity} posts" : $"{known.held}/{b.Capacity} held" :
+                known.side<0 && known.held>0 ? $"{known.held} inside / Enemy" :
                 known.side<0 ? seconds==0 ? "Enemy seen <1s ago" : $"Enemy seen {seconds}s ago" : $"No report / {b.Capacity} posts";
             string works=b.Fortification==Structure.Fortified ? ", bunker" : b.Fortification==1 ? ", sandbags" : "";
             string text=state+works+(remaining>=0 ? $", {remaining}% left" : "");
@@ -1106,7 +1132,7 @@ namespace Siltline
             Paint(r,over?raised:Fade(ink,side==0?.72f:1));
             Block(r.x,r.y,2,r.height,tint);
             Icon(30,r.x+4,r.y+2,14,tint);
-            if (side!=0) Code(side>0?Number(held):"!",r.x+27,r.y+9,white,11,Align.Center);
+            if (side!=0) Code(held>0?Number(held):"!",r.x+27,r.y+9,white,11,Align.Center);
             for (int i=0;i<b.Fortification;i++) Block(r.x+4+i*7,r.yMax-4,5,2,amber);
             if (b.Damaged) Block(r.x+2,r.yMax-1,(r.width-2)*b.Integrity,1,accent);
         }

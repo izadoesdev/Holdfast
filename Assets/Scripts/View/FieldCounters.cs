@@ -48,10 +48,14 @@ namespace Siltline
         // Faded in from the field view outwards (FieldCamera.Wideness).
         float wideness;
         // Enemy reports merged by screen position, rebuilt each frame.
-        readonly int[] contactKeys = new int[256];
-        readonly Vector2[] enemyAt = new Vector2[256];
-        readonly int[] enemyCount = new int[256], enemyAge = new int[256], enemyFirst = new int[256];
-        readonly bool[] enemyInSight = new bool[256];
+        struct EnemyCluster
+        {
+            public Vector2 At;
+            public int Count, Age, First;
+            public bool InSight;
+        }
+        int[] contactKeys = new int[256];
+        EnemyCluster[] enemies = new EnemyCluster[256];
         readonly Rect[] lines = new Rect[16];
 
         // Share the friendly display positions across the field and both maps.
@@ -520,8 +524,14 @@ namespace Siltline
         void EnemyCounters()
         {
             if (wideness <= 0) return;
-            int n = 0;
-            foreach (var c in play.Picture.Values) if (n < contactKeys.Length) contactKeys[n++] = c.Key;
+            int n=play.Picture.Count;
+            if (n>contactKeys.Length)
+            {
+                int capacity=Mathf.NextPowerOfTwo(n);
+                contactKeys=new int[capacity];
+                enemies=new EnemyCluster[capacity];
+            }
+            play.Picture.Keys.CopyTo(contactKeys,0);
             System.Array.Sort(contactKeys,0,n);
             int clusters = 0;
             for (int i = 0; i < n; ++i)
@@ -532,30 +542,27 @@ namespace Siltline
                 int age = Game.Ticks-c.At;
                 bool seen = play.View.InSight.Contains(c.Key);
                 int m = 0;
-                for (; m < clusters; ++m) if ((enemyAt[m]-q).sqrMagnitude < 22*22) break;
+                for (; m < clusters; ++m) if ((enemies[m].At-q).sqrMagnitude < 22*22) break;
+                ref var cluster=ref enemies[m];
                 if (m == clusters)
                 {
-                    if (clusters == enemyAt.Length) continue;
-                    enemyAt[m] = Snap(new Rect(q.x,q.y,0,0)).position;
-                    enemyCount[m] = 0;
-                    enemyAge[m] = int.MaxValue;
-                    enemyFirst[m] = c.Key;
-                    enemyInSight[m] = false;
+                    cluster=new EnemyCluster { At=Snap(new Rect(q.x,q.y,0,0)).position, Age=int.MaxValue };
                     ++clusters;
                 }
-                ++enemyCount[m];
-                if (age < enemyAge[m]) { enemyAge[m] = age; enemyFirst[m] = c.Key; }
-                enemyInSight[m] |= seen;
+                ++cluster.Count;
+                if (age < cluster.Age) { cluster.Age = age; cluster.First = c.Key; }
+                cluster.InSight |= seen;
             }
             opacity = wideness;
             for (int m = 0; m < clusters; ++m)
             {
-                var p = enemyAt[m];
-                var c = play.Picture[enemyFirst[m]];
+                ref var cluster=ref enemies[m];
+                var p = cluster.At;
+                var c = play.Picture[cluster.First];
                 bool hot = (mouse-p).sqrMagnitude < 15*15 && !pointerOnPanel;
                 Dot(p,27,ink);
                 Dot(p,25,Fade(accent,.28f),true);
-                float left = enemyInSight[m] ? 1 : 1-Mathf.Clamp01(enemyAge[m]/(float)CommandPost.Expiry);
+                float left = cluster.InSight ? 1 : 1-Mathf.Clamp01(cluster.Age/(float)CommandPost.Expiry);
                 float extent=24*left;
                 int steps = Mathf.CeilToInt(extent);
                 for (int s = 0; s < steps; ++s)
@@ -565,14 +572,16 @@ namespace Siltline
                 }
                 if (hot) Dot(p,19,raised);
                 Icon(Insignia(c.Shape),p.x-7,p.y-7,14,accent);
-                if (enemyCount[m] > 1)
+                if (cluster.Count > 1)
                 {
                     var badge = new Vector2(p.x+11,p.y-10);
                     Dot(badge,14,accent);
-                    Code(Number(enemyCount[m]),badge.x,badge.y,white,10,Align.Center);
+                    Code(Number(cluster.Count),badge.x,badge.y,white,10,Align.Center);
                 }
-                if (hot) hint = (enemyCount[m] > 1 ? Phrase("{0} enemy reports  /  ",enemyCount[m]) : c.Stats.RivalName+"  /  ")+c.Source+
-                    (enemyInSight[m] ? "  /  In sight" : "  /  Last seen at "+Clock(c.At));
+                if (hot && play.View.RevealEnemies)
+                    hint=Join(cluster.Count>1 ? Phrase("{0} enemies",cluster.Count) : c.Stats.RivalName,"  /  Live view");
+                else if (hot) hint = (cluster.Count > 1 ? Phrase("{0} enemy reports  /  ",cluster.Count) : c.Stats.RivalName+"  /  ")+c.Source+
+                    (cluster.InSight ? "  /  In sight" : "  /  Last seen at "+Clock(c.At));
             }
             opacity = 1;
         }

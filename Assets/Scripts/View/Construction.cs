@@ -9,8 +9,8 @@ namespace Siltline
 
         // Trenches have their own live terrain mesh. Leave a failed conversion
         // bare even if the crew hasn't yet arrived to cancel it.
-        internal static bool ShowWork(Assignment work) =>
-            work.Side>0 && work.Type!=Works.Trench && work.Building?.Collapsed!=true &&
+        internal static bool ShowWork(Assignment work,bool revealEnemies=false) =>
+            (work.Side>0 || revealEnemies) && work.Type!=Works.Trench && work.Building?.Collapsed!=true &&
             (work.Type!=Works.Fortify || work.Building!=null) && (!work.Conversion || work.Building.Stage<3);
 
         // Complete publishes the path's legs in order before releasing the job.
@@ -18,13 +18,12 @@ namespace Siltline
         // field root. Partial walls are rebuilt to the cancelled length instead.
         bool KeepLeg(Works type,Vector2 a,Vector2 b,int side)
         {
-            if (side<=0) return false;
             foreach (var pair in construction)
             {
                 var work=pair.Key;
                 var project=pair.Value;
                 int i=project.HandedOver;
-                if (project.Segments==null || work.Type!=type || work.Progress<1 ||
+                if (work.Side!=side || project.Segments==null || work.Type!=type || work.Progress<1 ||
                     i+1>=work.Path.Count || work.Path[i]!=a || work.Path[i+1]!=b) continue;
                 if (++project.HandedOver==work.Path.Count-1)
                 {

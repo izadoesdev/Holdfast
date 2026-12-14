@@ -103,6 +103,8 @@ namespace Siltline
                 Application.Quit();
                 yield break;
             }
+            Check(field.Prefs.FogOfWar.Enabled==(read==0) && field.View.RevealEnemies==(read==1),
+                "default or saved fog of war setting");
             if (read==1)
                 Check(field.Prefs.Distance.Value==90 && Pipeline.shadowDistance==90 &&
                     field.Setup.Mode==BattleMode.Holdout && field.Setup.Rival==Difficulty.Regular,
@@ -129,6 +131,21 @@ namespace Siltline
             yield return null;
             Frame(Panel.Options);
             Check(Pipeline.shadowDistance==shadow && SavedOptions.Read("ShadowRange",-1)==shadow,"live shadow change");
+            Input();
+            yield return null;
+            Frame(Panel.Options);
+            int gameplay=Array.FindIndex(prefs.Pages,p=>Array.IndexOf(p.rows,prefs.FogOfWar)>=0);
+            Input(click:Action.SettingsPage,id:gameplay);
+            yield return null;
+            Frame(Panel.Options);
+            Input();
+            yield return null;
+            Frame(Panel.Options);
+            Input(click:Action.SetPreference,id:Array.IndexOf(prefs.Rows,prefs.FogOfWar)*10+read);
+            yield return null;
+            Frame(Panel.Options);
+            Check(prefs.FogOfWar.Enabled==(read==1) && field.View.RevealEnemies==(read==0),"live fog of war change");
+            if (read==0) PlayerCheck.Save(lens,lens.targetTexture,"FogSettings");
             Input(Key.Escape);
             yield return null;
             Frame(Panel.Main);
