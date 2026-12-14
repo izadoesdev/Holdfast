@@ -142,6 +142,7 @@ namespace Siltline.Editor
             Debug.Log("RIVAL tank wall "+wall);
             string verdict=RivalWatch.Verdict(hold,wall);
             Require(verdict==null,"rival commander: "+verdict);
+            Require(hold.Kinds[(int)Approach.Flank]>0,"No unforced flank in the rival panel: "+hold.Mix());
             return $"no outpost: {hold}; tank wall: {wall}";
         }
         static string Seed20967(Vale vale) => StressRun(vale,50,20967);
@@ -1531,14 +1532,14 @@ namespace Siltline.Editor
             // which an IL2CPP player does ahead. Run first in a fresh editor, the
             // soak's first commander decisions (site choice at tick 301) paid
             // for it, though after other checks they cost nothing: play the
-            // first six minutes of a scripted battle once, unmeasured: long
-            // enough for the resident commander to plan its first attack.
+            // first eight minutes once, through the first service response
+            // after the attack. Start the measured battle afresh at tick zero.
             if (!soakWarmed)
             {
                 soakWarmed=true;
                 var warm=new Skirmish(vale);
                 var script=new Player(warm,seed);
-                for (int t=0;t<6*60*20 && warm.Winner==0;t++)
+                for (int t=0;t<8*60*20 && warm.Winner==0;t++)
                 {
                     if (warm.Ticks%200==0) script.Act();
                     warm.Tick();
