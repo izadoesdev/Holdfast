@@ -436,6 +436,14 @@ namespace Siltline
             yield return null;
             Frame(Panel.Field);
             PlayerCheck.Save(lens,lens.targetTexture,"TownContest");
+            Input(click:Action.MapLayer,id:(int)MapLayer.Control);
+            yield return null;
+            Input();
+            yield return null;
+            Frame(Panel.Field);
+            Check(hud.ExpandedMap && hud.ContestedAt(town.Center),"control map missed contested town");
+            PlayerCheck.Save(lens,lens.targetTexture,"TownControl");
+            field.Act(Action.Chart);
             phase="town victory";
             game.FinishTownCheck();
             yield return null;

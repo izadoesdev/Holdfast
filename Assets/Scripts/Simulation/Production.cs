@@ -7,6 +7,7 @@ namespace Siltline
         internal const int QueueLimit=4, TicksPerSecond=(int)(1f/Skirmish.Step), RefundSeconds=30, ConvoySeconds=30;
         public Role Role;
         public Site Source, Outpost;
+        internal Skirmish.PostRequest Request;
         public int Left, Cost, Staff;
         internal int BlockedSince=-1;
         public bool Fleet, Waiting;
@@ -110,8 +111,9 @@ namespace Siltline
             order=default;
             var source=f.ProductionSite(out int depth,fleet,post);
             if (source==null) return "FOB unavailable";
-            if (depth>=Production.QueueLimit) return source.Name+" queue full";
-            if (!fleet && f.Count+f.Reserved>=f.Slots) return "Build a forward base or bunkhouse for more units";
+            if (depth>=Production.QueueLimit) return post!=null ? "FOB queue full" : source.Name+" queue full";
+            if (!fleet && f.Count+f.Reserved>=f.Slots)
+                return post!=null ? "Needs a unit slot" : "Build a forward base or bunkhouse for more units";
             var profile=Profile.Roster[(int)role];
             order=(source,depth>0,fleet?TruckPrice(f):profile.Cost,fleet?3:profile.Personnel);
             if (fleet && f.Supplies<order.cost) return "Insufficient supplies";
@@ -122,13 +124,13 @@ namespace Siltline
 
         public string Enqueue(Role role,bool fleet=false,Site post=null) => OrderUnit(Company,role,fleet,post);
 
-        internal string OrderUnit(Force f,Role role,bool fleet=false,Site post=null)
+        internal string OrderUnit(Force f,Role role,bool fleet=false,Site post=null,PostRequest request=null)
         {
             string error=OrderError(f,role,fleet,post,out var order);
             if (error!=null) return error;
             // Keep the dispatch time, FOB and any destination post the player
             // chose. Research and base changes only affect subsequent orders.
-            var item=new Production { Role=role, Source=order.source, Outpost=post, Fleet=fleet, Waiting=order.waiting,
+            var item=new Production { Role=role, Source=order.source, Outpost=post, Request=request, Fleet=fleet, Waiting=order.waiting,
                 Cost=order.cost, Staff=order.staff, DispatchSeconds=f.DispatchSeconds(role) };
             // Open districts bring reinforcements in alongside the freight lane.
             // Use the fixed approach even when the truck is on its return leg.
@@ -145,7 +147,12 @@ namespace Siltline
         public void CancelProduction(int index)
         {
             if (index<0 || index>=Company.Queue.Count || Winner!=0) return;
+            var item=Company.Queue[index];
             Refund(Company,index);
+            // Cancelling the last purchase must not buy the same team again
+            // on the next network tick, including an original one-off order.
+            if (item.Outpost is Site post && PostAssignment(post,item.Role)==null)
+                SetPostRequest(post,item.Role,false);
         }
 
         void Refund(Force f,int index)
@@ -198,12 +205,22 @@ namespace Siltline
                         else if (Ticks-item.BlockedSince>=Production.RefundSeconds*Production.TicksPerSecond)
                         {
                             Refund(f,i);
+                            if (item.Request!=null)
+                            {
+                                item.Request.Due=Ticks+Production.RefundSeconds*Production.TicksPerSecond;
+                                item.Request.Waiting="FOB exit blocked · retrying";
+                            }
                             Planner(f)?.PurchaseResult(item.Role,"Blocked",Ticks);
                         }
                         continue;
                     }
                     var unit=Muster(f,item.Role,item.Start(0),item.Source.Name,item,leg);
                     unit.ExitPost=item.Outpost;
+                    if (item.Request!=null)
+                    {
+                        item.Request.Team=unit;
+                        item.Request.Serial=0;
+                    }
                     if (item.Outpost==null && f==Company && f.HasRally && f.Depot==item.Source) unit.ExitRally=f.Rally;
                 }
                 RemoveOrder(f,i);
@@ -295,13 +312,18 @@ namespace Siltline
             to+=amount;
         }
 
-        // Half-second stock transfers. A detached member cannot draw on a
-        // distant section reserve. No supply job changes a unit's move order.
+        // Half-second stock transfers. A truck on a line reserves its load
+        // for the chosen recipient. Unassigned trucks still serve nearby units.
         internal void Distribute(Force f)
         {
             int rate=f.Learned(Tech.Handling) ? 2 : 1;
             foreach (var s in Teams(f.Side))
             {
+                if (s.Supply!=null)
+                {
+                    AdvanceSupply(s,s.Supply,rate);
+                    continue;
+                }
                 if (s.Wiped || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
                 bool freight=s.Stats.Cargo>0;
                 if (freight ? s.Leader.Walking : !s.Stats.Human) continue;
@@ -309,18 +331,18 @@ namespace Siltline
                 {
                     foreach (var depot in f.Sites)
                     {
-                        if (depot.Lost || depot.Type is not (Works.ForwardBase or Works.Depot or Works.Outpost) || depot.Ammo<=0 ||
-                            (depot.Position-s.Position).sqrMagnitude>400) continue;
-                        Transfer(ref depot.Ammo,ref s.Reserve,s.Capacity,rate*(freight?36:18));
+                        if (depot.Lost || !depot.Node || depot.Ammo<=0 ||
+                            (depot.Position-s.Position).sqrMagnitude>DepotReach*DepotReach) continue;
+                        Transfer(ref depot.Ammo,ref s.Reserve,s.Capacity,rate*(freight?FreightRate:18));
                         if (freight) s.BeginTransfer(Ticks);
                         break;
                     }
                     if (!freight && s.Reserve<s.Capacity)
                         foreach (var truck in vehicles)
                         {
-                            if (truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Walking ||
-                                !truck.Mobile || truck.Team.Reserve==0 || (truck.Position-s.Position).sqrMagnitude>225) continue;
-                            Transfer(ref truck.Team.Reserve,ref s.Reserve,s.Capacity,rate*(truck.Team.Role==Role.IFV?6:15));
+                            if (truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Team.Supply!=null || truck.Walking ||
+                                !truck.Mobile || truck.Team.Reserve==0 || (truck.Position-s.Position).sqrMagnitude>TruckReach*TruckReach) continue;
+                            Transfer(ref truck.Team.Reserve,ref s.Reserve,s.Capacity,rate*(truck.Team.Role==Role.IFV?6:TruckRate));
                             truck.Team.BeginTransfer(Ticks);
                             break;
                         }

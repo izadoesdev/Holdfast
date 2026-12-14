@@ -236,7 +236,8 @@ namespace Siltline.Editor
             Unlock(game,Role.Guard);
             int initial=f.Count;
             Require(game.Enqueue(Role.Scout,post:post)==null && f.Queue[0].Source==post.Parent &&
-                game.Enqueue(Role.Guard,post:post)!=null && f.Queue.Count==1,"Outpost overbooked");
+                game.Enqueue(Role.Guard,post:post)==null && game.Enqueue(Role.Guard,post:post)!=null &&
+                f.Queue.Count==2,"Outpost overbooked");
             post.Lost=true;
             game.Tick();
             Require(f.Supplies==500 && f.Personnel==30 && f.Reserved==0 && f.Queue.Count==0,"Lost outpost refund");

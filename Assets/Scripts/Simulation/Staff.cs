@@ -88,7 +88,7 @@ namespace Siltline
             {
                 nextSiteSweep=now+200;
                 foreach (var b in buildings)
-                    if (b.BuiltBy==-own.Side && !b.Collapsed && b.Model is "MGNest" or "Bunker" &&
+                    if (b.BuiltBy==-own.Side && !b.Collapsed && b.CrewWork &&
                         b.Service!=null && b.Service.Seen && !b.Service.Lost)
                         Note(-1-b.Id,b.Center,now,false,true);
             }

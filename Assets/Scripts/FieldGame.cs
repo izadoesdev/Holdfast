@@ -15,7 +15,7 @@ namespace Siltline
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
-        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone
+        Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture, DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -84,14 +84,14 @@ namespace Siltline
         // The crew that would take the work under the cursor.
         public Group Builder { get; private set; }
         // Gun pits and bunkers (and outposts, built as bunkers) face +z.
-        public int Front => Plan.Model is "MGNest" or "Bunker" ? 1 : -1;
+        public int Front => Plan.Model is "MGNest" or "Bunker" or "Outpost" ? 1 : -1;
         // The path being drawn for a line of work, and the job under the cursor.
         public readonly List<Vector2> Path = new List<Vector2>();
         readonly List<Vector2> drawing = new(40);
         readonly List<Vector2> trenchPreview = new(24);
         internal readonly List<Vector2> AccessRoute = new(12);
         internal int AccessLength { get; private set; }
-        bool FreePlacement => Mode==Tool.Build && !Plan.Line && Keyboard.current?.vKey.isPressed==true;
+        internal bool FreePlacement => Mode==Tool.Build && !Plan.Line && Keyboard.current?.vKey.isPressed==true;
         Vector2? trenchStart;
         internal bool Linking => trenchStart.HasValue;
         internal TrenchEnd From, To;
@@ -713,7 +713,7 @@ namespace Siltline
                 PreviewLength=Mathf.CeilToInt(Assignment.PathLength(PreviewRoute));
                 Invalid=Linking && PreviewLength==0 ? null : Game.BuildError(Construction) ?? problem;
             }
-            else Invalid=null;
+            else Invalid=OverHud ? null : Game.BuildError(Construction) ?? Game.GroundAt(Construction,WorldMouse);
             Builder = Mode==Tool.Build && !OverHud ?
                 BestBuilder(Plan) ?? Game.Worker(Construction,PreviewRoute?[0] ?? BuildPoint) : null;
 
@@ -746,7 +746,7 @@ namespace Siltline
                     if (i==0) SelectedPerson=-1;
                     Selection.RemoveAt(i);
                 }
-            if (House!=null && (First==null || House.Collapsed || Modal || Minimal || Mode!=Tool.Select))
+            if (House!=null && (House.Collapsed || Modal || Minimal || Mode!=Tool.Select || First==null && !House.CanAdapt))
                 House=null;
             if (First == null || SelectedPerson >= First.People.Length) SelectedPerson = -1;
             Picture.Clear();
@@ -994,7 +994,7 @@ namespace Siltline
             {
                 if (order) { House=null; return; }
                 if (hit.action==Action.Block && hud.OnHouse(Pointer)) return;
-                if (hit.action is Action.Reinforce or Action.Fortify or Action.HelpWork or Action.DismissHouse)
+                if (hit.action is Action.Reinforce or Action.Fortify or Action.HelpWork or Action.Adapt or Action.DismissHouse)
                     Act(hit.action,hit.value);
                 else House=null;
                 return;
@@ -1107,7 +1107,7 @@ namespace Siltline
                 else if (!shift && HoveredStructure?.Service is { Type: Works.Outpost, Side: 1, Lost: false } post &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
                     Act(Action.Outpost,Game.Sites.IndexOf(post));
-                else if (!shift && !Minimal && HoveredStructure!=null && SelectedBuilder!=null &&
+                else if (!shift && !Minimal && HoveredStructure!=null && (SelectedBuilder!=null || HoveredStructure.CanAdapt && HoveredStructure.Service==null) &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id)) OpenHouse(HoveredStructure);
                 else if (Hovered != null) Click(Hovered, shift);
                 else if (HoveredStructure != null && SelectGarrison(HoveredStructure,shift)) { }
@@ -1171,7 +1171,7 @@ namespace Siltline
                     at=placed.Start;
                     if (Linking && shift) trenchStart=placed.End;
                 }
-                Result(error,(crews > 0 ? (crews == 1 ? builder : crews+" units")+(shift ? " will build" : " to build") :
+                Result(hud.PlacementReason(error),(crews > 0 ? (crews == 1 ? builder : crews+" units")+(shift ? " will build" : " to build") :
                     "Planned: the next free crew builds")+$" the {Plan.Name.ToLowerInvariant()} at {Skirmish.Grid(at)}"+
                     (linked ? $"  /  {AccessLength} m access trench queued" : ""));
                 if (error == null)
@@ -1307,6 +1307,34 @@ namespace Siltline
                 case Action.RosterPage:
                     hud.PageRoster(id);
                     break;
+                case Action.Care:
+                    var medbay=Game.Sites[id];
+                    if (!medbay.Lost) Notify(hud.CareInfo(medbay));
+                    break;
+                case Action.FindGround:
+                    if (Mode!=Tool.Build) break;
+                    var near=Game.NearestArea(Plan,Rig.Focus);
+                    var ground=Game.FindSite(Game.Company,Construction,near.center,BuildYaw)
+                        ?? Game.FindSite(Game.Company,Construction,Game.Company.Depot.Position,BuildYaw);
+                    if (ground.HasValue)
+                    {
+                        Rig.Inspect(ground.Value,false);
+                        Mark(ground.Value);
+                        Notify("Open ground marked  /  Click to place");
+                    }
+                    else Result("No clear ground nearby. Move a unit or try another base.",null);
+                    break;
+                case Action.MapLayer:
+                    if (!hud.ExpandedMap) Act(Action.Chart);
+                    hud.ShowLayer((MapLayer)id);
+                    break;
+                case Action.SupplyUnit:
+                case Action.SupplySite:
+                case Action.SupplyStep:
+                case Action.SupplyPage:
+                case Action.CancelSupply:
+                    hud.RouteAction(action,id);
+                    break;
                 case Action.Chart:
                     bool showChart=!hud.ExpandedMap;
                     Cancel();
@@ -1416,6 +1444,12 @@ namespace Siltline
                 case Action.DismissHouse:
                     House=null;
                     break;
+                case Action.Adapt:
+                    if (House==null) break;
+                    string issue=Game.Adapt(House,(Works)id,Selection,false);
+                    Result(issue,$"{House.Name} / {Blueprint.Of((Works)id).Service} planned");
+                    if (issue==null) House=null;
+                    break;
                 case Action.Reinforce:
                 case Action.Fortify:
                 case Action.HelpWork:
@@ -1433,7 +1467,7 @@ namespace Siltline
                     break;
                 case Action.Structure:
                     var held = Game.Structures[id];
-                    if (!Minimal && SelectedBuilder!=null && Keyboard.current?.shiftKey.isPressed!=true)
+                    if (!Minimal && (SelectedBuilder!=null || held.CanAdapt && held.Service==null) && Keyboard.current?.shiftKey.isPressed!=true)
                     {
                         OpenHouse(held);
                         break;
@@ -1525,6 +1559,19 @@ namespace Siltline
                     break;
                 case Action.Fleet:
                     Result(Game.Enqueue(Role.Hauler,true),$"Convoy truck ordered / {Production.ConvoySeconds}s at {Game.Sites[0].Name}");
+                    break;
+                case Action.PostTeam:
+                    var request=(Role)id;
+                    var ring=hud.Outpost;
+                    if (ring==null) break;
+                    if (!Game.Company.CanRecruit(request))
+                    {
+                        Act(Action.Research);
+                        hud.SelectResearch(ResearchNode.RequiredFor(request),true);
+                        break;
+                    }
+                    bool enable=!Game.PostRequested(ring,request);
+                    Result(Game.SetPostRequest(ring,request,enable),$"{ring.Name} / {Profile.Roster[id].Name} automatic staffing {(enable?"on":"off")}");
                     break;
                 case Action.Buy:
                     var role=(Role)id;

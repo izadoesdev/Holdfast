@@ -7,10 +7,75 @@ namespace Siltline.Editor
     {
         public static void Run()
         {
+            AssignedSupply();
             WreckClearance();
             InterruptedPass();
             Crossing(new Vector2(185.5f,40.5f),true);
             Crossing(new Vector2(70.5f,40.5f),false);
+        }
+
+        static void AssignedSupply()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            layout.home=new Vector2(35,130);
+            var game=new Skirmish(layout);
+            var center=new Vector2(185.5f,40.5f);
+            var source=new Site { Type=Works.Depot, Name="Pickup", Position=center-Vector2.right*30 };
+            var site=new Site { Type=Works.Depot, Name="Delivery", Position=center+Vector2.right*30 };
+            game.Sites.Add(source);
+            game.Sites.Add(site);
+            var carrier=game.StageCheck(1,Role.Hauler,source.Position+Vector2.right*9);
+            carrier.Reserve=0;
+            var truck=game.Groups[carrier.Id];
+            site.Target=carrier.Capacity+72;
+            string error=game.AssignSupply(truck,source,site);
+            if (error!=null) throw new InvalidOperationException(error);
+            var line=game.SupplyFor(truck);
+            void Advance(int ticks) { for (int i=0;i<ticks;i++) game.Tick(); }
+            Advance(30);
+            if (carrier.Leader.Walking || carrier.Reserve!=0 || site.Ammo!=0)
+                throw new InvalidOperationException("Empty pickup produced cargo");
+
+            game.SetPriority(site,Urgency.Paused);
+            int stock=source.Ammo=site.Goal+source.Goal;
+            Advance(60);
+            if (carrier.Leader.Walking || source.Ammo!=stock) throw new InvalidOperationException("Paused truck loaded");
+            game.SetPriority(site,Urgency.Normal);
+            game.Map.Routes.Scenery(site.Position,22,Travel.Wheel,false);
+            Advance(200);
+            if (carrier.Reserve!=carrier.Capacity || source.Ammo!=stock-carrier.Capacity || site.Ammo!=0)
+                throw new InvalidOperationException("Blocked supply line lost its cargo");
+            game.Map.Routes.Scenery(site.Position,22,Travel.Wheel,true);
+            for (int t=0;t<1800 && site.Ammo<site.Goal;t++) game.Tick();
+            Advance(60);
+            if (site.Ammo!=site.Goal || line.Delivered!=site.Goal || carrier.Reserve!=0 ||
+                source.Ammo+site.Ammo!=stock || carrier.Leader.Walking)
+                throw new InvalidOperationException($"Supply shuttle {line.Status} at {carrier.Position} delivered {line.Delivered}/{site.Goal}");
+
+            // The group walks out of range of both depots. The truck has to
+            // reload and follow its new position without replacing that order.
+            var team=game.StageCheck(1,Role.Scout,center);
+            team.Reserve=0;
+            var group=game.Groups[team.Id];
+            error=game.AssignSupply(truck,source,target:group);
+            if (error!=null) throw new InvalidOperationException(error);
+            line=game.SupplyFor(truck);
+            if (game.AssignSupply(truck,source,source)==null || line!=game.SupplyFor(truck))
+                throw new InvalidOperationException("Rejected order replaced a working supply line");
+            var goal=center+Vector2.up*20;
+            if (!game.Move(group,goal)) throw new InvalidOperationException("Scout move refused");
+            for (int t=0;t<1200 && team.Reserve<team.Capacity;t++) game.Tick();
+            if (line.Delivered!=team.Capacity || team.Reserve!=team.Capacity ||
+                source.Ammo+site.Ammo+carrier.Reserve+team.Reserve!=stock || group.Destination!=goal ||
+                Vector2.Distance(team.Position,carrier.Position)>15)
+                throw new InvalidOperationException($"Supply attachment {line.Status} delivered {line.Delivered}/{team.Capacity}");
+            if (!game.Move(truck,center+Vector2.right*25) || game.SupplyFor(truck)!=null)
+                throw new InvalidOperationException("Manual move did not detach the truck");
+            if (game.AssignSupply(truck,source,site)!=null) throw new InvalidOperationException("Reassignment failed");
+            source.Lost=true;
+            Advance(20);
+            if (game.SupplyFor(truck)!=null) throw new InvalidOperationException("Lost pickup kept its supply line");
         }
 
         enum Encounter { Committed, Approaching, Oncoming, Freight, Parked }

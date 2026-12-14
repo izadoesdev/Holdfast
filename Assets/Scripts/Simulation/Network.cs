@@ -259,8 +259,7 @@ namespace Siltline
                         f.Supplies+=shipment;
                         target.Ammo+=cargo;
                         // The driver's word reaches headquarters by radio.
-                        int delay=2+Mathf.RoundToInt(48*Mathf.Min(1,Vector2.Distance(target.Position,f.Yard)/191));
-                        stockReports.Add((Ticks+delay,target,target.Ammo,Ticks));
+                        ReportStock(f,target);
                         if (shipment>0 || cargo>0)
                             desk.LogAt(Ticks,target.Name+(shipment>0?$"  +{shipment} supplies":"")+$"  +{cargo} stores");
                     }
@@ -301,6 +300,130 @@ namespace Siltline
         internal void Jam(Site post,int seconds) => post.JamUntil=Mathf.Max(post.JamUntil,Ticks+seconds*20);
         public bool RadioCut(Site post) => post.Type==Works.Outpost && !RadioUp(Of(post.Side),post);
 
+        // A standing request can be satisfied by a manual assignment, but
+        // only the team bought for this request belongs to the watch.
+        internal sealed class PostRequest
+        {
+            internal readonly Role Role;
+            internal int Due, Serial;
+            internal string Waiting;
+            internal Section Team;
+
+            internal PostRequest(Role role,int due) { Role=role; Due=due; }
+        }
+
+        static PostRequest RequestFor(Crew crew,Role role)
+        {
+            foreach (var request in crew.Watch)
+                if (request.Role==role) return request;
+            return null;
+        }
+
+        static bool AvailablePost(Force f,Site post) =>
+            post is { Type: Works.Outpost, Lost: false, Host: { Collapsed: false } }
+            && post.Side==f.Side && post.Host.Service==post && f.Sites.Contains(post);
+
+        public bool PostRequested(Site post,Role role) =>
+            AvailablePost(Company,post) && RequestFor(CrewOf(post.Host),role)!=null;
+
+        public string SetPostRequest(Site post,Role role,bool on)
+        {
+            if (Winner!=0) return "Battle over";
+            if (!AvailablePost(Company,post)) return "Outpost unavailable";
+            var crew=CrewOf(post.Host);
+            var request=RequestFor(crew,role);
+            if (on)
+            {
+                if (!Profile.Roster[(int)role].Human) return "Only infantry can hold an outpost";
+                if (Company.ResearchError(role) is string reason) return reason;
+                if (request==null) crew.Watch.Add(request=new PostRequest(role,Ticks));
+                crew.Auto=true;
+                request.Due=Ticks;
+                Provision(post,request);
+            }
+            else if (request!=null)
+            {
+                crew.Watch.Remove(request);
+                for (int i=Company.Queue.Count-1;i>=0;--i)
+                    if (Company.Queue[i].Request==request) Refund(Company,i);
+                Recall(post,request);
+            }
+            return null;
+        }
+
+        void Recall(Site post,PostRequest request)
+        {
+            var team=request.Team;
+            if (team==null || team.Wiped) return;
+            if (team.ExitPost==post) { team.ExitPost=null; return; }
+            var g=Groups[team.Id];
+            if (g.Issued!=request.Serial || g.Target!=post.Host.Id || !CanOrder(g)) return;
+            var home=post.Parent;
+            if (home!=null && !home.Lost &&
+                Map.Routes.Nearest(home.Position+(post.Position-home.Position).normalized*(home.Plan.Yard+3),
+                    Travel.Foot,out var door,8) && Move(g,door)) return;
+            Move(g,post.Host.Door);
+        }
+
+        static bool BoundFor(Section team,Group report,Site post) => !team.Wiped && !report.Safe &&
+            (team.ExitPost==post || report.Target==post.Host.Id || report.Garrison==post.Host.Id);
+
+        string PostAssignment(Site post,Role role,PostRequest skip=null)
+        {
+            foreach (var item in Company.Queue)
+                if (item.Outpost==post && item.Role==role && (skip==null || item.Request!=skip))
+                    return item.BlockedSince>=0 ? "FOB exit blocked" : item.Waiting ? "Queued" : "Preparing";
+            foreach (var team in blue)
+            {
+                if (team.Role!=role) continue;
+                var g=Groups[team.Id];
+                if (!BoundFor(team,g,post)) continue;
+                if (g.Garrison==post.Host.Id && g.Held>0) return g.Target==post.Host.Id ? "On duty" : "Leaving";
+                return "En route";
+            }
+            return null;
+        }
+
+        public string PostStatus(Site post,Role role)
+        {
+            if (!AvailablePost(Company,post)) return "Outpost unavailable";
+            if (PostAssignment(post,role) is string assignment) return assignment;
+            var crew=CrewOf(post.Host);
+            var request=RequestFor(crew,role);
+            return request==null ? null : !crew.Auto ? "Auto-crew off" : request.Waiting ?? "Requested";
+        }
+
+        void Provision(Site post,PostRequest request)
+        {
+            if (Ticks<request.Due) return;
+            // A player may send a team after the automatic purchase. Release
+            // that purchase while it's still queued and can be refunded.
+            bool covered=PostAssignment(post,request.Role,request)!=null;
+            for (int i=0;i<Company.Queue.Count;++i)
+                if (Company.Queue[i].Request==request)
+                {
+                    if (covered) Refund(Company,i);
+                    return;
+                }
+            if (covered) return;
+            // A declined hold (e.g. a temporarily blocked entrance) releases
+            // the reservation. Retry with the same team unless the player
+            // gave it another order. A failed walk must not buy a second unit.
+            var team=request.Team;
+            if (team!=null && !team.Wiped && !team.Safe && request.Serial>0 && Groups[team.Id].Issued==request.Serial)
+            {
+                request.Waiting=PostError(Company,request.Role,post);
+                if (request.Waiting!=null) return;
+                request.Waiting="Cannot reach outpost";
+                request.Due=Ticks+5*Production.TicksPerSecond;
+                if (!CanOrder(Groups[team.Id])) return;
+                HoldPosition(team,post.Host);
+                request.Serial=Groups[team.Id].Issued;
+                return;
+            }
+            request.Waiting=OrderUnit(Company,request.Role,post:post,request:request);
+        }
+
         // A request reserves seats as well as a unit slot. Keep the reservation
         // through the walk from the edge, then let the garrison order own it.
         internal int PostVacancies(Force f,Site post)
@@ -312,20 +435,19 @@ namespace Siltline
             foreach (var team in Teams(f.Side))
             {
                 var report=reports[team.Id];
-                if (team.ExitPost==post || report.Target==post.Host.Id || report.Garrison==post.Host.Id)
-                    places-=report.Present;
+                if (BoundFor(team,report,post))
+                    places-=Mathf.Max(report.Present,report.Held);
             }
             return Mathf.Max(0,places);
         }
 
         internal string PostError(Force f,Role role,Site post)
         {
-            if (post.Type!=Works.Outpost || post.Side!=f.Side || !f.Sites.Contains(post) ||
-                post.Lost || post.Host==null || post.Host.Collapsed) return "Outpost unavailable";
+            if (!AvailablePost(f,post)) return "Outpost unavailable";
             if (post.Parent==null || post.Parent.Lost) return "No supply FOB";
             var profile=Profile.Roster[(int)role];
             if (!profile.Human) return "Only infantry can hold an outpost";
-            return profile.Members>PostVacancies(f,post) ? "Not enough space at the outpost" : null;
+            return profile.Members>PostVacancies(f,post) ? $"Needs {profile.Members} free seats" : null;
         }
 
         // Posting a unit: a hold order to the outpost; on arrival its people take
@@ -334,6 +456,12 @@ namespace Siltline
         {
             var site=building.Service;
             if (site==null || site.Type!=Works.Outpost || site.Side!=team.Side || site.Lost) return;
+            // The first hold is issued at the end of the production walk.
+            // Work from the ring retains that assignment. A later player
+            // move or hold supersedes it, even if it targets this ring.
+            if (team.Side>0 && (serial==1 || serial==team.MissionOrder) &&
+                RequestFor(CrewOf(building),team.Role) is PostRequest request && request.Team==team)
+                request.Serial=serial;
             postings.RemoveAll(p => p.Team==team);
             postings.Add(new Posting { Team=team, Post=site, Serial=serial });
         }
@@ -383,10 +511,14 @@ namespace Siltline
                 if (post.Type is Works.ForwardBase or Works.Depot && post!=f.Sites[0] && !post.Lost && Ticks>=post.NextReport)
                 {
                     post.NextReport=Ticks+600;
-                    int delay=2+Mathf.RoundToInt(48*Mathf.Min(1,Vector2.Distance(post.Position,f.Yard)/191));
-                    stockReports.Add((Ticks+delay,post,post.Ammo,Ticks));
+                    ReportStock(f,post);
                 }
                 if (post.Type!=Works.Outpost || post.Lost) continue;
+                if (f==Company && post.Host?.Service==post && !post.Host.Collapsed)
+                {
+                    var crew=CrewOf(post.Host);
+                    if (crew.Auto) foreach (var request in crew.Watch) Provision(post,request);
+                }
                 int manned=0;
                 Person runner=null;
                 foreach (var p in people)
@@ -402,8 +534,7 @@ namespace Siltline
                 post.NextReport=Ticks+(f.Learned(Tech.Survey) ? 300 : 600);
                 if (RadioUp(f,post))
                 {
-                    int delay=4+Mathf.RoundToInt(48*Mathf.Min(1,Vector2.Distance(post.Position,f.Yard)/191));
-                    stockReports.Add((Ticks+delay,post,post.Ammo,Ticks));
+                    ReportStock(f,post,4);
                 }
                 else if (runner!=null && runner.Errand==0 && post.Parent!=null)
                 {

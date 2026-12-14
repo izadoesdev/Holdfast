@@ -570,6 +570,7 @@ namespace Siltline
 
         public void Rubble(Structure b)
         {
+            if (b.Model=="Outpost") return;
             if (Structure.Enterable(b.Model)) { Silhouette(b); return; }
             int r = Mathf.CeilToInt(b.Radius);
             for (int j = -r; j <= r; ++j)
@@ -955,6 +956,12 @@ namespace Siltline
         }
 
         public void Excavate(Vector2 a, Vector2 b)
+        {
+            Dig(a,b);
+            foreach (var hub in TrenchHubs) hub.JoinPost(this,a,b);
+        }
+
+        internal void Dig(Vector2 a,Vector2 b)
         {
             ++sightRevision;
             hasExcavation = true;

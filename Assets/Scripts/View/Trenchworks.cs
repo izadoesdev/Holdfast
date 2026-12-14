@@ -111,6 +111,7 @@ namespace Siltline
             Mark(run,chunk);
             // The cap at the old end comes off.
             if (chunk > 0 && cut%ChunkCuts == 0) Mark(run,chunk-1);
+            if (run.Points[0]==b) Mark(run,0);
             Touch(b,(a-b).normalized,run);
             // A branch may have been dug first. Its tip can fall between the
             // two metre samples of the trunk, on the opposite side of its wall.
@@ -142,6 +143,8 @@ namespace Siltline
         // may finish first; a cancelled plan never opens a hole in a wall.
         void Connect(TrenchHub hub,Run run,int cut)
         {
+            // Outposts connect at floor level with a real continuation of the cut.
+            if (hub.Plan.Type==Works.Outpost) return;
             var a=run.Points[cut];
             float reach=hub.Plan.Radius+4;
             if ((hub.Center-a).sqrMagnitude>reach*reach || !hub.Active) return;
@@ -348,6 +351,7 @@ namespace Siltline
                 Parapet(a,b,outward,ground,floor,front,i,side);
             }
             if (bayStart && !Open(a,1.6f)) Props(run,i,a,dir,left,ground,floor);
+            if (run.Points[0]==run.Points[cuts]) return;
             if (i == 0 && !Open(a,.6f)) Cap(a,-dir,field.Natural(a),run,i);
             if (i == cuts-1 && !Open(b,.6f)) Cap(b,dir,field.Natural(b),run,i+1);
         }

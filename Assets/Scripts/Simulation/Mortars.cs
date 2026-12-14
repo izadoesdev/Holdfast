@@ -140,6 +140,12 @@ namespace Siltline
 
         static readonly string tooClose=$"Too close: {MortarMinimum:F0} m minimum";
 
+        // The outpost is an open ring. Its assigned places replace the
+        // team's usual formation, and the team keeps its post while working.
+        static bool InRing(Section team) =>
+            team.Garrison?.Service is { Type: Works.Outpost, Lost: false } &&
+            team.Leader.AtPost && team.Leader.Building==team.Garrison;
+
         internal string MissionError(Group g,Vector2 at)
         {
             if (!CanOrder(g)) return "Unable";
@@ -149,7 +155,7 @@ namespace Siltline
             if (range<MortarMinimum) return tooClose;
             if (range>MortarMaximum) return "Out of range";
             var s=blue[g.Id];
-            if (s.Garrison!=null || s.Work!=null) return "Leave the building or the work first";
+            if (s.Garrison!=null && !InRing(s) || s.Work!=null) return "Leave the building or the work first";
             return null;
         }
 
@@ -198,7 +204,8 @@ namespace Siltline
                     s.LastOrder=serial;
                     s.Destination=s.Leader.Position;
                     s.Heading=Vector2.zero;
-                    foreach (var p in s.People)
+                    if (InRing(s)) Post(s,s.Garrison,serial);
+                    else foreach (var p in s.People)
                         if (p.Mobile) p.Accept(Map,p.Position,serial);
                 }
                 float range=(at-s.Baseplate).magnitude;
@@ -255,7 +262,7 @@ namespace Siltline
             foreach (var p in s.People)
                 marching|=p.Mobile && p.Walking && p.Duty!=Duty.SeekingShelter &&
                     (s.LaidAt<0 || (p.Destination-s.Baseplate).sqrMagnitude>16);
-            if (marching || s.Garrison!=null || s.Work!=null)
+            if (marching || s.Garrison!=null && !InRing(s) || s.Work!=null)
             {
                 // March order: the tube comes off the baseplate and the mission ends.
                 s.LaidAt=-1;
@@ -269,7 +276,7 @@ namespace Siltline
                 s.Lay=enemy.sqrMagnitude>1 ? enemy.normalized : gunner.Facing;
                 // Fewer hands, slower drill.
                 s.LaidAt=Ticks+LayTicks*3/Mathf.Max(1,Mathf.Min(3,crew));
-                Stations(s);
+                if (s.Garrison==null) Stations(s);
             }
             bool laid=Ticks>=s.LaidAt;
             bool shown=s.Side>0 || Visible(gunner);

@@ -412,7 +412,7 @@ namespace Siltline
             }
             if (plan.Garrison)
             {
-                Map.BlockRect(w.Start,w.Yaw,plan.Width-.5f,plan.Depth-.5f,1.3f);
+                if (w.Type!=Works.Outpost) Map.BlockRect(w.Start,w.Yaw,plan.Width-.5f,plan.Depth-.5f,1.3f);
                 var held=new Structure(Map.Structures.Count,plan.Model,plan.Name+" "+Grid(w.Start),
                     w.Start,w.Yaw,plan.Radius,Map.Routes,w.Side > 0 ? Map.Yard : Map.Opposite) { BuiltBy=f.Side };
                 Map.Structures.Add(held);
@@ -429,9 +429,11 @@ namespace Siltline
                     Name="Outpost "+(posts+1), Reported=0, ReportedAt=Ticks };
                 held.Service=post;
                 f.Sites.Add(post);
-                Map.TrenchHubs.Add(new TrenchHub(plan,w.Start,w.Yaw,f.Side,post,held));
+                var hub=new TrenchHub(plan,w.Start,w.Yaw,f.Side,post,held);
+                Map.TrenchHubs.Add(hub);
+                DigPost(hub,w.Yaw);
                 Link(f);
-                Desk(f.Side).LogAt(Ticks,post.Name+" ready / post units to it");
+                Desk(f.Side).LogAt(Ticks,post.Name+(f.Side>0 ? " ready / scout watch requested" : " ready"));
                 return;
             }
             if (!w.Conversion)

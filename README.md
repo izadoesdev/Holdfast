@@ -141,16 +141,45 @@ its last matching order. Losing the dispatch FOB or destination outpost refunds
 unfinished orders. If an exit is blocked or housing runs out, the FOB tries
 again for 30 seconds before refunding the order.
 
-Press **T** and drag to dig trenches. They cost work time only. Any infantry
-can dig, and excavators work fastest. A nearby FOB or outpost placement
-previews a connecting trench where terrain permits. Hold **V** to place
-the building alone. Other line defences cost supplies per metre, rounded up.
-Use **Adapt** on a suitable existing building to convert it for one person
-and half the usual supplies, rounded up.
+**Base** offers a forward base, an outpost, a research lab and a medbay.
+Open Country skips the lab. **Defence** has four lines you can draw on the
+ground. Trenches take only work time. Sandbags, wire and tank traps cost
+supplies per metre. Click a house to fit a medbay, depot, radio station or
+bunkhouse for one person and half the usual supplies, rounded up.
 
-Click a friendly **outpost** to see its supply FOB, change road priority or
-request a team. The team reserves places, leaves its supply FOB and walks
-to the post. Right-click with a selected squad to send people already nearby.
+Green marks a valid order. Red shows the reason on the ground. A lab or
+medbay needs an active base area. The main FOB reaches 60 m, another FOB
+50 m, a depot or outpost 28 m. Other construction also works within 30 m
+of a friendly unit. **Find open ground** moves the camera without spending
+supplies. A nearby FOB or outpost placement includes a connecting trench
+where terrain permits. Hold **V** to place the building alone. Press **T**
+and click two points or drag to extend a trench yourself.
+
+An **outpost** has twelve places in a trench ring. After five seconds the
+supply FOB tries to send scouts. Click the ring to manage the watch or change
+road priority. Each enabled role requests one team and replaces losses from
+the normal queue, using supplies, people and a unit slot. A locked team opens
+its research branch. Turning a role off refunds its pending purchase and
+recalls its automatic team. You can still send an existing team by right-click.
+
+A **medbay** treats wounded people within its marked radius once they are out
+of fire. Treatment stops if the site is being overrun. Recruit medics under
+**Infantry** to bring casualties back. The medbay itself neither trains medics
+nor orders injured units to leave their positions.
+
+## Map views
+
+Select **Control** or **Supply** below the small map, or open **M** and use
+the tabs. Control estimates friendly, enemy, contested and unclaimed ground
+from known sites and recent reports. In Town Control the actual flag state
+takes precedence within each capture circle.
+
+**Supply** shows reported stores, automatic routes and trucks. Select a
+supply truck, confirm or change **Load at**, then click a different base,
+depot, outpost or group. The truck repeats the trip, follows a moving group
+and retries a blocked road. Select **Detach** or give it a direct order to
+stop the shuttle. Trucks move field stores. The supplies used for construction
+and recruiting arrive separately on the main delivery schedule.
 
 ## Research
 
@@ -210,7 +239,7 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | X | Halt and clear queued work; planned jobs remain |
 | Z / R | Cycle Base and Defence / Infantry, Ground and Support. Press the displayed row number (1–9, then 0). |
 | U | Open research and choose a branch. A locked recruit highlights its next study. Esc or U closes the tree. |
-| T / B / H | Draw a trench / place a forward base / place a clinic |
+| T / B / H | Draw a trench / place a forward base / place a medbay |
 | Hold Q/E, R or drag while placing a building | Rotate smoothly, turn 90° or face the drag direction. Hold V for exact placement without trench fitting or added access. The outline shows the rotated footprint and any free access trench. |
 | Shift while placing / Shift-right-click a site | Queue and keep placing / queue help |
 | Delete or Backspace | Cancel work under the cursor and refund the unused portion |

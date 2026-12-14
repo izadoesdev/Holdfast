@@ -123,8 +123,9 @@ namespace Siltline
         public int NextRecruits => Inbound.Deliveries==0 ? DeliverySchedule.FirstRecruits+VolunteerBonus : DeliveryRecruits;
         internal float CareRate => Learned(Tech.Recovery) ? 1+ResearchNode.CareBonus/100f : 1;
 
+        internal int MedbayReach => 16+(Learned(Tech.Clinics) ? ResearchNode.ClinicBonus : 0);
         internal int CareReach(Site site) => site==Sites[0] ? 19 :
-            site.Type==Siltline.Works.Clinic && Learned(Tech.Clinics) ? 16+ResearchNode.ClinicBonus : 16;
+            site.Type==Siltline.Works.Clinic ? MedbayReach : 16;
 
         internal float WorkRate(Works type)
         {

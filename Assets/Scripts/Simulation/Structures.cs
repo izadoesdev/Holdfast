@@ -14,6 +14,7 @@ namespace Siltline
         internal int BuiltBy;
         public Site Service { get; internal set; }
         public bool CanAdapt { get; }
+        internal bool CrewWork => Model is "MGNest" or "Bunker" or "Outpost";
         public readonly string Model, Name;
         public readonly int Variant;
         internal readonly BuildingPlan Plan;
@@ -59,7 +60,7 @@ namespace Siltline
         // Full roof line for labels and picking.
         public float Height => Plan?.height ?? Model switch
         {
-            "Hangar" => 6.4f, "Bunker" => 1.9f, "MGNest" => 1.6f,
+            "Hangar" => 6.4f, "Bunker" => 1.9f, "MGNest" => 1.6f, "Outpost" => 4,
             "Farm" or "Mill" => HasTerrace ? RoofLevel+1.46f : 7.9f, _ => 5.3f
         };
         public float Integrity { get; internal set; } = 1;
@@ -195,9 +196,10 @@ namespace Siltline
                 way[via.Length+1] = new Vector3(posts[i].x,i < rooms.Count ? rooms[i].storey*Upstairs : 0,posts[i].y);
                 covers[i] = i < rooms.Count ? FromModel(rooms[i].cover) : posts[i];
             }
-            BlockFootprint(routes);
+            if (model=="Outpost") routes.Block(Center,half.x,Travel.Wheel);
+            else BlockFootprint(routes);
             Floor=FloorFor(model);
-            Fortification = model == "Bunker" ? Fortified : model == "MGNest" ? 1 : 0;
+            Fortification = model is "Bunker" or "Outpost" ? Fortified : model == "MGNest" ? 1 : 0;
         }
 
         string Kind() => (Model,Variant) switch
@@ -232,6 +234,7 @@ namespace Siltline
         // rest of the district, widening out past fences, stones and trees.
         Vector2 Doorstep(Routes routes, Vector2 anchor)
         {
+            if (Model=="Outpost" && routes.Reachable(Doorway,anchor,Travel.Foot)) return Doorway;
             for (float reach = 1.2f; reach < 7; reach += .8f)
                 for (int k = 0; k < 5; ++k)
                 {
@@ -329,6 +332,23 @@ namespace Siltline
                 Post(-px,0,-1,0,2,-px,.7f,up,roof,W(-1.2f,-.8f,2));
                 Post(px,0,1,0,2,px,.7f,up,roof,W(1.2f,-.8f,2));
                 Post(-1.6f,pz,0,1,2,-1.05f,pz,up,roof,W(-1.2f,-.8f,2));
+            }
+            if (model=="Outpost")
+            {
+                // Follow the shorter arc from the entrance, leaving the four
+                // landings between occupied places clear for through traffic.
+                const int entry=Skirmish.PostRingSides/2;
+                for (int i=1;i<Skirmish.PostRingSides;i+=2)
+                {
+                    var point=Skirmish.PostRingPoint(Vector2.zero,0,i);
+                    var via=new Vector3[Mathf.Abs(i-entry)];
+                    for (int j=0;j<via.Length;j++)
+                        via[j]=Skirmish.PostRingPoint(Vector2.zero,0,entry+(i<entry ? -j : j));
+                    posts.Add((point,point.normalized));
+                    rooms.Add((0,via,point));
+                }
+                var plan=Blueprint.Of(Works.Outpost);
+                return new Vector2(plan.Width,plan.Depth)*.5f;
             }
             if (Plan!=null)
             {

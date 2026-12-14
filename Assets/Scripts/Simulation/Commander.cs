@@ -2315,7 +2315,7 @@ namespace Siltline
             foreach (var b in buildings)
             {
                 if (b.BuiltBy!=own.Side || b.Collapsed || (claimed.Contains(b.Id) && g.Garrison != b.Id) || Hostile(b,reports,tick)) continue;
-                if (b.Model is not ("MGNest" or "Bunker") || b.Service?.Lost==true) continue;
+                if (!b.CrewWork || b.Service?.Lost==true) continue;
                 if ((b.Center-home).sqrMagnitude > 60*60) continue;
                 if (Blocked(g,b,tick)) continue;
                 if (best==null || Mathf.Min(b.Capacity,g.Present)>Mathf.Min(best.Capacity,g.Present)) best=b;

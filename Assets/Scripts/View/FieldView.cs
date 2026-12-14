@@ -381,9 +381,48 @@ namespace Siltline
             return t;
         }
 
+        // Keep gaps at the four landing axes. The terrain renderer supplies
+        // the cut, boards and retaining walls under this low outer rim.
+        internal static Transform Outpost(Transform parent,System.Func<string,Transform> spawn)
+        {
+            var post=new GameObject("Outpost").transform;
+            post.SetParent(parent,false);
+            for (int course=0;course<3;course++)
+            for (int face=0;face<4;face++)
+            {
+                var piece=spawn(Blueprint.Of(Works.Sandbags).Model);
+                piece.SetParent(post,false);
+                var rotation=Quaternion.Euler(0,90*face+25+20*course,0);
+                piece.localPosition=rotation*Vector3.forward*(Skirmish.PostRadius+1.4f);
+                piece.localRotation=rotation*Quaternion.Euler(0,90,0);
+                piece.localScale=new Vector3(1,.53f,.9f);
+            }
+            var mast=spawn("RelaySign");
+            mast.SetParent(post,false);
+            mast.localPosition=Vector3.left*.42f;
+            mast.localScale=Vector3.one*.64f;
+            return post;
+        }
+
+        void SeatPost(Transform post,float lift)
+        {
+            for (int i=0;i<post.childCount;i++)
+            {
+                var part=post.GetChild(i);
+                var p=part.position.Ground();
+                part.position=p.World(game.Map.Elevation(p)+lift);
+            }
+        }
+
         Transform Model(string name,int side,out Renderer[] parts)
         {
             // Keep the same compound footprint for placement, construction and completed sites.
+            if (name=="Outpost")
+            {
+                var post=Outpost(root,part=>Model(part,side,out _));
+                parts=post.GetComponentsInChildren<Renderer>();
+                return post;
+            }
             if (name == "Research")
             {
                 var compound = new GameObject(name).transform;
@@ -441,6 +480,7 @@ namespace Siltline
         {
             var item = Make(name,side,out parts);
             item.SetPositionAndRotation(at.World(game.Map.Natural(at)),Quaternion.Euler(0,angle,0));
+            if (name=="Outpost") SeatPost(item,0);
             return item;
         }
 
@@ -520,7 +560,8 @@ namespace Siltline
         Building Raise(Structure data)
         {
             // The two search sites keep their unclaimed paint.
-            var body = Place(data.Model,data.Center,data.Id < 2 ? 0 : 1,data.Yaw,out var parts);
+            int side=data.Model=="Outpost" ? data.BuiltBy : data.Id < 2 ? 0 : 1;
+            var body = Place(data.Model,data.Center,side,data.Yaw,out var parts);
             var b = new Building { Data = data, Body = body };
             char furnishing = data.Plan!=null ? '0' : (char)('0'+(data.Id*7+data.Id/3)%3);
             // Pick a matched intact/damaged pair once. Alternate roofs never
@@ -667,7 +708,7 @@ namespace Siltline
                     Toggle(b.Bunker,!s.Collapsed && s.Fortification >= 2);
                     // Sandbagging a window takes its glass out.
                     Toggle(b.Glass,!s.Collapsed && !broken && s.Fortification == 0);
-                    if (s.Collapsed && !b.Ruin)
+                    if (s.Collapsed && s.Model!="Outpost" && !b.Ruin)
                     {
                         effects.Collapse(s,game.Ticks);
                         b.Ruin = Place("Ruin",s.Center,1,s.Yaw);
@@ -1351,6 +1392,9 @@ namespace Siltline
             for (int i = 0; i < f.Sites.Count; ++i)
             {
                 var site = f.Sites[i];
+                // The ring is already a complete structure with its own mast.
+                // Only a converted house needs a service sign at its doorway.
+                if (site.Type==Works.Outpost) continue;
                 bool lost=f.Side>0 ? site.Lost : game.ReportedTaken(i);
                 if (!lost && ruined.Remove(site))
                 {
@@ -1523,7 +1567,8 @@ namespace Siltline
             }
             var at=work.Conversion ? Footprint.ToWorld(new Vector2(0,-.72f),house.Doorway,house.Yaw) : work.Start;
             string model=work.Conversion ? work.Plan.Model+"Sign" : work.Plan.Model;
-            var body=project.Body=Place(model,at,1,work.Yaw,out var parts);
+            var body=project.Body=Place(model,at,work.Side,work.Yaw,out var parts);
+            if (work.Type==Works.Outpost) return project;
             if (model == "Research")
             {
                 project.Main=kit.Assemble(body.GetChild(0),parts);
@@ -1543,6 +1588,13 @@ namespace Siltline
             if (work.Line)
             {
                 LayPath(work,project);
+                return;
+            }
+            if (work.Type==Works.Outpost)
+            {
+                int count=project.Body.childCount;
+                int shown=Mathf.CeilToInt(count*progress);
+                for (int i=0;i<count;i++) project.Body.GetChild(i).gameObject.SetActive(i<shown);
                 return;
             }
             if (project.Annex!=null)
@@ -1608,6 +1660,7 @@ namespace Siltline
                 ghost.Body.gameObject.SetActive(true);
             }
             ghost.Body.SetPositionAndRotation(at.World(game.Map.Natural(at)+.03f),Quaternion.Euler(0,yaw,0));
+            if (plan.Type==Works.Outpost) SeatPost(ghost.Body,.03f);
             Tint(ghost,valid);
         }
 

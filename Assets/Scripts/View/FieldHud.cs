@@ -109,6 +109,7 @@ namespace Siltline
             Dispatches = ExpandedMap = Keys = ResearchOpen = false;
             ResearchFocus=null;
             Outpost=null;
+            ShowLayer(MapLayer.Field);
             SetVerticesDirty();
         }
 

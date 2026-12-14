@@ -78,8 +78,9 @@ namespace Siltline
         }
 
         void Transmit(Section s, Intent intent, Vector2 at, string text, Assignment job = null, Structure building = null,
-            bool run=false, Vector2 arrival=default,Vector2[] posts=null)
+            bool run=false, Vector2 arrival=default,Vector2[] posts=null,bool supplyOrder=false)
         {
+            if (!supplyOrder) DetachSupply(s);
             // A direct order releases any standing destination immediately,
             // including the seat reserved by a reinforcement on the way in.
             s.ExitPost=null;
@@ -517,10 +518,37 @@ namespace Siltline
         }
 
         // Area and enemy rules shared by buildings, lines and the ground tint.
+        internal const string OutsideArea="Outside build area";
+        internal const string NearEnemy="Enemy too close";
+
+        // Report the nearest *edge*, so the hint also works between overlapping
+        // base areas and for units with a smaller construction radius.
+        internal (Vector2 center,float radius,string name,int gap) NearestArea(Blueprint plan,Vector2 p)
+        {
+            float best=float.PositiveInfinity, reach=0;
+            string name=null;
+            Vector2 center=p;
+            void Consider(Vector2 at,float radius,string label)
+            {
+                float gap=Vector2.Distance(at,p)-radius;
+                if (gap>=best) return;
+                best=gap;
+                reach=radius;
+                center=at;
+                name=label;
+            }
+            foreach (var site in Company.Sites)
+                if (!site.Lost && BaseReach(site)>0) Consider(site.Position,BaseReach(site),site.Name);
+            if (!plan.NeedsBase)
+                foreach (var team in Teams(Company.Side))
+                    if (!team.Safe && !team.Wiped) Consider(team.Leader.Position,PresenceReach,Groups[team.Id].Call);
+            return (center,reach,name,name==null ? 0 : Mathf.Max(0,Mathf.FloorToInt(best)+1));
+        }
+
         internal string AreaError(Force f, Blueprint plan, Vector2 p)
         {
-            if (plan.NeedsBase ? !InBaseArea(f,p) : !Present(f,p)) return "Outside build area";
-            if (NearestThreat(f,p,plan.Defence ? DefenceStandoff : BuildingStandoff,out _)) return "Enemy too close";
+            if (plan.NeedsBase ? !InBaseArea(f,p) : !Present(f,p)) return OutsideArea;
+            if (NearestThreat(f,p,plan.Defence ? DefenceStandoff : BuildingStandoff,out _)) return NearEnemy;
             return null;
         }
 
@@ -631,7 +659,7 @@ namespace Siltline
                 if (toward.sqrMagnitude > .01f)
                 {
                     // The models' fronts: a gun pit's and a bunker's slit face +z.
-                    float front = plan.Model is "MGNest" or "Bunker" ? 1 : -1;
+                    float front = plan.Model is "MGNest" or "Bunker" or "Outpost" ? 1 : -1;
                     return Mathf.Atan2(toward.x*front,toward.y*front)*Mathf.Rad2Deg;
                 }
                 return fallback;

@@ -614,6 +614,17 @@ namespace Siltline
                 input.MakeCurrent();
                 field.Rig.Inspect(house.Center,false);
                 for (int i=0;i<60;i++) yield return null;
+                Point(input,lens.WorldToScreenPoint(house.Center.World(game.Map.Natural(house.Center)+4)));
+                yield return null;
+                field.Act(Action.Structure,house.Id);
+                for (int i=0;i<4;i++) yield return null;
+                foreach (var option in new[]{Works.Clinic,Works.Bunkhouse,Works.Depot,Works.Relay})
+                    Require(hud.HasPanelControl(Action.Adapt,(int)option)?null:"Missing conversion "+option);
+                Save(lens,target,"HouseServices");
+                yield return Click(input,hud.ControlCenter(Action.Adapt,(int)Works.Depot));
+                Require(game.WorksInProgress.Count==1 && game.WorksInProgress[0].Type==Works.Depot &&
+                    game.WorksInProgress[0].Building==house ? null : "Depot conversion click missed");
+                game.Cancel(game.WorksInProgress[0]);
                 field.Act(Action.Tab,0);
                 field.Act(Action.Blueprint,(int)Works.Clinic);
                 var at=(Vector2)lens.WorldToScreenPoint(house.Center.World(game.Map.Natural(house.Center)+4));
@@ -772,8 +783,8 @@ namespace Siltline
                     for (int i=0;i<45;i++) yield return null;
                     Save(lens,target,role==Role.Sniper?"MarchIn":"DriveIn");
                 }
-                // Place the request before automatic staffing can send the
-                // sniper pair. Only the purchased scouts can satisfy this check.
+                // No recruitment click. The watch must order its own scouts and
+                // keep the sniper pair available for a manual posting.
                 if (!field.Paused) field.Act(Action.Pause);
                 var post=game.Prebuild(Works.Outpost);
                 int scouts=f.Count;
@@ -781,17 +792,65 @@ namespace Siltline
                 for (int i=0;i<45;i++) yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post)));
                 Require(hud.Outpost==post ? null : "Outpost label did not open orders");
-                yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Scout));
-                Require(f.Queue.Count==1 && f.Queue[0].Outpost==post ? null : "Missing outpost destination");
+                Require(game.PostRequested(post,Role.Scout) && hud.HasPanelControl(Action.PostTeam,(int)Role.Mortar) &&
+                    hud.HasPanelControl(Action.PostTeam,(int)Role.Guard) ? null : "Missing standing crew controls");
+                for (int i=0;i<200 && f.Queue.Count==0;i++) game.Tick();
+                Require(f.Queue.Count==1 && f.Queue[0].Outpost==post ? null : "No automatic scouts / "+game.PostStatus(post,Role.Scout));
+                Point(mouse,new Vector2(8,24));
+                yield return null;
                 Save(lens,target,"OutpostOrders");
                 bool Arrived() => f.Count>scouts && game.Sections(1)[scouts].Role==Role.Scout &&
                     System.Array.Exists(post.Host.Holders,p=>p!=null && p.Inside && p.Team==game.Sections(1)[scouts]);
                 for (int i=0;i<2200 && !Arrived();i++) game.Tick();
                 Require(Arrived() && f.Queue.Count==0 ? null : "The requested scouts never entered the outpost");
                 Point(mouse,new Vector2(10,50));
+                for (int i=0;i<300 && game.PostStatus(post,Role.Scout)!="On duty";i++) game.Tick();
+                Require(game.PostStatus(post,Role.Scout)=="On duty"?null:"Scout arrival never reported");
                 for (int i=0;i<8;i++) yield return null;
                 Save(lens,target,"OutpostStaffed");
+                Skirmish.StudyForCheck(f,Role.Guard);
+                Skirmish.StudyForCheck(f,Role.Mortar);
+                yield return null;
+                foreach (var role in new[]{Role.Guard,Role.Mortar})
+                {
+                    yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)role));
+                    Require(game.PostRequested(post,role) && f.Queue.Exists(order=>order.Outpost==post && order.Role==role)
+                        ? null : "Standing order failed / "+game.PostStatus(post,role));
+                }
+                Point(mouse,new Vector2(8,24));
+                for (int i=0;i<4;i++) yield return null;
+                Save(lens,target,"OutpostTeams");
+                foreach (var role in new[]{Role.Mortar,Role.Guard})
+                    yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)role));
+                Require(f.Queue.Count==0 ? null : "Turning off the watch left a purchase in the queue");
                 var sniper=game.Groups[firstArrival];
+                var hauler=game.Groups[firstArrival+1];
+                yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Control));
+                Require(hud.ExpandedMap ? null : "Control map did not open");
+                Save(lens,target,"ControlMap");
+                yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Supply));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,hauler.Id));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyStep,1));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplySite,0));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplySite,f.Sites.IndexOf(post)));
+                Require(game.SupplyFor(hauler)?.Destination==post ? null : "Failed to assign truck to ring");
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"SupplyMap");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyStep,2));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,sniper.Id));
+                Require(game.SupplyFor(hauler)?.Target==sniper ? null : "Failed to resupply moving group");
+                var compactMap=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+                lens.targetTexture=compactMap;
+                for (int i=0;i<5;i++) yield return null;
+                Save(lens,compactMap,"SupplyNarrow");
+                yield return Click(mouse,hud.ControlCenter(Action.CancelSupply));
+                Require(game.SupplyFor(hauler)==null ? null : "Failed to detach truck");
+                lens.targetTexture=target;
+                compactMap.Release();
+                Destroy(compactMap);
+                field.Act(Action.Chart);
+                yield return null;
                 int issued=sniper.Issued;
                 field.Act(Action.Group,sniper.Id);
                 var point=hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post));
@@ -1668,6 +1727,17 @@ namespace Siltline
             for (int i=0;i<60;i++) yield return null;
             field.Act(Action.Build);
             field.Act(Action.Blueprint,(int)Works.Research);
+            var far=Vector2.Lerp(home,Battlefield.Mirror(home),.36f);
+            field.Rig.Center(far);
+            for (int i=0;i<6;i++) { Point(mouse,Screen(far)); yield return null; }
+            var buildHud=FindAnyObjectByType<FieldHud>();
+            Require(field.Invalid==Skirmish.OutsideArea && buildHud.PlacementLabel(0).Contains("closer") ?
+                null : "No distance to available ground / "+field.Invalid);
+            Save(lens,target,"OutsideArea");
+            yield return Click(mouse,buildHud.ControlCenter(Action.FindGround));
+            for (int i=0;i<55;i++) yield return null;
+            Require(game.InBaseArea(game.Company,field.Rig.Focus) ? null : "Find open ground failed");
+            field.Rig.Center(site);
             Point(mouse,Screen(site));
             for (int i=0;i<40;i++) { Point(mouse,Screen(site)); yield return null; }
             Require(field.Invalid==null ? null : "Research preview refused: "+field.Invalid);

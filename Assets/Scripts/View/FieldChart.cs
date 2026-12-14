@@ -62,7 +62,7 @@ namespace Siltline
                 PanelPlate(frame,ink);
                 Icon(28,frame.x+11,frame.y+9,17,ice);
                 Code(ChartTitle,frame.x+35,frame.y+17,paper,12);
-                Text("Click to center   /   Right-click to move   /   Shift-right-click to run",frame.x+164,frame.y+17,15,quiet,max:big-254);
+                LayerTabs(new Rect(frame.center.x-138,frame.y+2,276,31));
                 ToolIcon(new Rect(frame.xMax-81,frame.y+4,34,27),18,Action.Overview,"Zoom to district   `");
                 var toggle=new Rect(frame.xMax-43,frame.y+4,37,27);
                 bool hot=Hitbox(toggle,Action.Chart,"Close map   M");
@@ -71,6 +71,8 @@ namespace Siltline
             float wide=chart.width;
             Hitbox(chart,Action.Map);
             Survey(chart,Game.Map.Layout);
+            if (ExpandedMap && layer==MapLayer.Control) ControlOverlay();
+            if (ExpandedMap && layer==MapLayer.Supply) Paint(chart,Fade(ink,.43f));
             if (ExpandedMap)
             {
                 Block(chart.x,chart.y,chart.width,22,Fade(ink,.65f));
@@ -94,6 +96,14 @@ namespace Siltline
             Dot(north,21,ink);
             Icon(24,north.x-6,north.y-7,12,white);
             reserved.Clear();
+            if (ExpandedMap && layer!=MapLayer.Field)
+            {
+                var space=new Rect(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
+                if (layer==MapLayer.Control) ControlMarkers(space);
+                else SupplyMarkers(space);
+                PaintLabels();
+                return;
+            }
             foreach(var cut in Game.Map.Cuts) Stroke(MapPoint(cut.a),MapPoint(cut.b),ExpandedMap?4:1.8f,ink);
             foreach(var line in Game.Map.Defences)
                 Stroke(MapPoint(line.a),MapPoint(line.b),ExpandedMap?3:1.4f,line.type==Works.Wire?Fade(paper,.8f):line.type==Works.TankTraps?quiet:amber);
@@ -125,7 +135,7 @@ namespace Siltline
                     if (hot) hint=Join(site.Name,"  /  ",StockReport(site),"  /  Click to muster here");
                 }
                 else if (!site.Lost && site.Type==Works.Outpost)
-                    Hitbox(badge,Action.Outpost,"Call infantry to this outpost",i);
+                    Hitbox(badge,Action.Outpost,"Manage automatic outpost teams",i);
                 else if (!site.Lost && site.Type==Works.Research)
                     Hitbox(badge,Action.Research,"Open research tree   U");
                 else if (Hitbox(badge,Action.LocateBase,null,i))
@@ -626,7 +636,10 @@ namespace Siltline
             bool over=action!=Action.Block && alpha>=.5f && Hitbox(r,action,null,id);
             if (over && action==Action.Base) hint=Join(StockReport(Game.Sites[id]),"  /  Muster at ",title," and clear the rally point");
             else if (over && action==Action.Outpost)
-                hint=Join(title,"  /  Call infantry from ",Game.Sites[id].Parent?.Name ?? "supply FOB","  /  Manage deliveries");
+                hint=Join(title,"  /  Manage automatic teams and deliveries");
+            else if (over && action==Action.Care) hint=CareInfo(Game.Sites[id]);
+            else if (over && action==Action.SupplySite) hint=StockReport(Game.Sites[id]);
+            else if (over && action==Action.SupplyUnit) hint=UnitStores(Game.Groups[id]);
             else if (over && action==Action.Research) hint="Open research tree   U";
             else if (over && action==Action.Route)
             {
@@ -766,7 +779,7 @@ namespace Siltline
                 opacity=wide;
                 foreach (var b in Buildings)
                 {
-                    if (b.Collapsed || b.Service is { Type: Works.Outpost, Side: 1 }) continue;
+                    if (b.Collapsed || b.Service is { Side: 1, Lost: false }) continue;
                     bool focus=play.HoveredStructure==b || play.OpenRoofs.Contains(b.Id);
                     if (!focus && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
                     if (!Roof(b,out var top)) continue;
@@ -830,11 +843,24 @@ namespace Siltline
                     var action=site.Lost ? Action.Block : type switch
                     {
                         Works.ForwardBase=>Action.Base, Works.Outpost=>Action.Outpost,
-                        Works.Research=>Action.Research, Works.Depot=>Action.Route, _=>Action.Block
+                        Works.Research=>Action.Research, Works.Depot=>Action.Route, Works.Clinic=>Action.Care, _=>Action.Block
                     };
+                    if (action==Action.Care && status==null)
+                    {
+                        int wounded=MedbayReports(site);
+                        status=Join(Phrase("{0} m care",Game.Company.CareReach(site)),
+                            wounded>0?Phrase(" / {0} wounded",wounded):" / Ready");
+                    }
+                    if (!site.Lost && site.Host!=null && type!=Works.Outpost)
+                    {
+                        var held=Known(site.Host);
+                        if (held.held>0 || site.Host.Damaged || site.Host.Fortification>0)
+                            status=Join(status,status!=null?"  /  ":null,StructureStatus(site.Host,held));
+                        if (action==Action.Block) action=Action.Structure;
+                    }
                     if (action==Action.Outpost && site.Capture<=0 && Game.CrewStatus(site.Host) is string crew)
                         status=Join(crew," / ",status);
-                    Marker(p,site.Name,status,Glyph(type),tint,action,i,bounds,SiteKey|i,alpha:alpha);
+                    Marker(p,site.Name,status,Glyph(type),tint,action,action==Action.Structure?site.Host.Id:i,bounds,SiteKey|i,alpha:alpha);
                 }
                 if (site.Run==null || site.Lost || !Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car)) continue;
                 if (near>.01f)
@@ -864,7 +890,7 @@ namespace Siltline
             if (near>.01f)
                 foreach(var b in Buildings)
                 {
-                    if (b.Collapsed || b.Service is { Type: Works.Outpost, Side: 1 }) continue;
+                    if (b.Collapsed || b.Service is { Side: 1, Lost: false }) continue;
                     bool focus=play.OpenRoofs.Contains(b.Id) || play.HoveredStructure==b;
                     // A work of ours that isn't working says why on its label.
                     var crew=b.BuiltBy>0 ? Game.CrewStatus(b) : null;
@@ -1046,17 +1072,40 @@ namespace Siltline
         Rect houseBox;
         internal bool OnHouse(Vector2 screen) => houseBox.Contains(ToHud(screen));
 
+        // Show the wounded the player knows about, even when a local threat
+        // has interrupted treatment. Never infer casualties from live agents.
+        int MedbayReports(Site site)
+        {
+            int radius=Game.Company.CareReach(site),count=0;
+            foreach (var group in Units)
+            {
+                if (!Current(group) || group.People==null || !group.Stats.Human) continue;
+                foreach (var person in group.People)
+                    if (person.Condition is Condition.Injured or Condition.Unable &&
+                        (person.Position-site.Position).sqrMagnitude<radius*radius) count++;
+            }
+            return count;
+        }
+
+        internal string CareInfo(Site site) => site.Capture>0 ? "Treatment paused while under attack" :
+            Join(Phrase("Treats wounded within {0} m out of fire. ",Game.Company.CareReach(site)),
+                 "Medics carry casualties here. Recruit them in Infantry.");
+
+        static readonly Works[] conversions={Works.Clinic,Works.Depot,Works.Relay,Works.Bunkhouse};
+
         void HouseOrders(Structure b)
         {
+            var job=play.HouseWork(b);
+            bool convert=b.CanAdapt && b.Service==null && job==null;
             var cursor=ToHud(play.HousePointer);
-            var box=new Rect(Mathf.Clamp(cursor.x+10,8,w-Side-298),Mathf.Clamp(cursor.y-30,8,h-176),290,168);
+            float height=convert?176+48*conversions.Length:168;
+            var box=new Rect(Mathf.Clamp(cursor.x+10,8,w-Side-298),Mathf.Clamp(cursor.y-30,8,h-height-8),290,height);
             houseBox=box;
             PanelPlate(box,ink);
             float x=box.x+12,y=box.y;
             Text(b.Name,x,y+19,18,white,Type.Heavy,max:226);
             ToolIcon(new Rect(box.xMax-36,y+5,28,26),15,Action.DismissHouse,"Close   Esc");
             Text(StructureStatus(b,Known(b)),x,y+41,14,quiet,max:266);
-            var job=play.HouseWork(b);
             var crew=play.SelectedBuilder;
             string error=crew==null ? "Select available infantry" : job==null ? Game.FortifyError(b,crew) : null;
             void Row(float top,string title,string note,Action action,bool enabled)
@@ -1075,6 +1124,27 @@ namespace Siltline
             }
             else Row(y+107,b.Damaged?"Repair and fortify":"Fortify",
                 error ?? Phrase("{0} supplies",Structure.Price),Action.Fortify,error==null);
+            if (!convert) return;
+            for (int i=0;i<conversions.Length;++i)
+            {
+                Works type=conversions[i];
+                var plan=Blueprint.Of(type);
+                var r=new Rect(x,y+164+i*48,266,45);
+                string problem=Game.AdaptError(b,type);
+                bool hot=Hitbox(r,Action.Adapt,problem??plan.Description,(int)type);
+                Paint(r,hot?raised:slate);
+                Text(Join("Fit ",plan.Service),x+9,r.y+13,15,paper,Type.Heavy,max:143);
+                Text(Phrase("{0} supplies + 1",plan.ConversionCost),r.xMax-25,r.y+13,13,problem==null?amber:accent,align:Align.Right);
+                Icon(12,r.xMax-22,r.y+5,15,ice);
+                string use=type switch
+                {
+                    Works.Clinic=>Phrase("Treats nearby wounded within {0} m",Game.Company.MedbayReach),
+                    Works.Depot=>"Receives trucks and restocks nearby units",
+                    Works.Relay=>"Speeds up orders and reports within 65 m",
+                    _=>Phrase("Adds {0} unit slots",plan.Slots)
+                };
+                Text(hot && problem!=null?problem:use,x+9,r.y+31,13,hot && problem!=null?accent:quiet,max:248);
+            }
         }
 
         void Tag(string text,Vector2 position,Color32 color,int size,bool hover=false,Rect? bounds=null)
@@ -1126,6 +1196,18 @@ namespace Siltline
         (Tool mode,Works type,bool over,bool dragging,int length,string invalid,string conversion,int builder,int eta) placementKey;
         (bool linking,bool fitted,string from,bool pendingFrom,string to,bool pendingTo,int access) linkKey;
         string placementText;
+        internal string PlacementReason(string error)
+        {
+            if (error==Skirmish.NearEnemy)
+                return Phrase("Keep {0} m from reported enemies",(int)(play.Plan.Defence?Skirmish.DefenceStandoff:Skirmish.BuildingStandoff));
+            if (error!=Skirmish.OutsideArea) return error;
+            if (play.Plan.Line) return Phrase("Keep the entire line inside a base area or within {0} m of your units",(int)Skirmish.PresenceReach);
+            var near=Game.NearestArea(play.Plan,play.BuildPoint);
+            if (near.name==null) return play.Plan.NeedsBase?"Build a forward base first":"Bring a unit here first";
+            return Join(play.Plan.NeedsBase?"Needs a base  /  ":"Needs a base or unit  /  ",
+                Phrase("Move {0} m closer to ",near.gap),near.name,Phrase("  ({0} m reach)",(int)near.radius));
+        }
+
         internal string PlacementLabel(int length)
         {
             var plan=play.Plan;
@@ -1133,7 +1215,8 @@ namespace Siltline
             int eta=crew!=null ? Game.BuildSeconds(play.Construction,length,crew,play.PreviewRoute?[0] ?? play.BuildPoint) : -1;
             // Coarse steps, so the label doesn't flicker as the crew walks.
             eta=eta<0 ? -1 : eta<60 ? (eta+4)/5*5 : (eta+29)/30*30;
-            var key=(play.Mode,play.Construction,play.OverHud,play.Dragging || play.DiggingIn,length,play.Invalid,play.Conversion?.Name,crew?.Id ?? -1,eta);
+            string reason=PlacementReason(play.Invalid);
+            var key=(play.Mode,play.Construction,play.OverHud,play.Dragging || play.DiggingIn,length,reason,play.Conversion?.Name,crew?.Id ?? -1,eta);
             var link=(play.Linking,play.Fitted,play.From.Name,play.From.Planned,play.To.Name,play.To.Planned,play.AccessLength);
             if (placementText!=null && placementKey==key && linkKey==link) return placementText;
             placementKey=key;
@@ -1146,10 +1229,10 @@ namespace Siltline
             if (play.OverHud && play.Mode==Tool.Build)
                 text+=trench ? "   /   No supplies needed" : plan.Line ? $"   /   {Skirmish.Price(play.Construction,1)} supplies/m" :
                     $"   /   {plan.Cost} supplies"+(plan.Staff>0?$"   {plan.Staff} people":"");
+            else if (reason!=null && !play.OverHud && !(play.Linking && length==0)) return placementText=reason+"    [Esc]";
             else if (!play.OverHud && (play.Mode!=Tool.Build || !plan.Line || play.PreviewRoute!=null))
             {
                 if (play.Linking && length==0) text="Choose the next point   /   Shift-click to keep linking";
-                else if (play.Invalid!=null) text=play.Invalid;
                 else if(play.Mode==Tool.Build && plan.Line)
                 {
                     string ends=trench && (play.From.Attached || play.To.Attached) ? $"{Label(play.From)}  →  {Label(play.To)}   /   " : "";
@@ -1218,8 +1301,16 @@ namespace Siltline
             }
             var plan=play.Plan;
             int length=play.PreviewLength;
-            bool invalid=!play.OverHud && play.Invalid!=null && (play.Mode!=Tool.Build || !plan.Line || play.PreviewRoute!=null) &&
-                !(play.Linking && length==0);
+            bool invalid=!play.OverHud && play.Invalid!=null && !(play.Linking && length==0);
+            var color=invalid?new Color32(255,85,76,255):new Color32(93,247,150,255);
+            if (play.Mode==Tool.Build && !play.OverHud)
+            {
+                bool separate=plan.Type is Works.ForwardBase or Works.Outpost && play.AccessLength==0 && !play.From.Attached;
+                string verdict=invalid?PlacementReason(play.Invalid):separate ? play.FreePlacement?"Place without a trench":
+                    Phrase("No clear link within {0} m  /  T to dig manually",Skirmish.AccessLimit):plan.Line && play.PreviewRoute==null?"Start here":
+                    play.Conversion!=null?"Ready to convert":plan.Line?"Ready to draw":"Ready to build";
+                Tag(verdict,new Vector2(mouse.x,mouse.y>76?mouse.y-43:mouse.y+47),color,15);
+            }
             if (play.Mode==Tool.Build && !plan.Line && !play.OverHud && play.Conversion==null)
             {
                 var center=play.BuildPoint;
@@ -1227,9 +1318,25 @@ namespace Siltline
                 float y=Game.Map.Natural(center)+.35f;
                 Project(center.World(y),out var a);
                 Project(front.World(y),out var b);
-                DirectionArrow(b,(b-a).normalized,play.Invalid==null?amber:accent,42);
+                Vector2 Corner(int i) => plan.Type==Works.Outpost ? Skirmish.PostRingPoint(center,play.BuildYaw,i) :
+                    Footprint.ToWorld(new Vector2((i==1 || i==2 ? .5f:-.5f)*plan.Width,(i>=2 ? .5f:-.5f)*plan.Depth),center,play.BuildYaw);
+                int sides=plan.Type==Works.Outpost?Skirmish.PostRingSides:4;
+                var previous=Corner(sides-1);
+                bool visible=Project(previous.World(Game.Map.Natural(previous)+.3f),out var last);
+                for (int i=0;i<sides;i++)
+                {
+                    var next=Corner(i);
+                    bool seen=Project(next.World(Game.Map.Natural(next)+.3f),out var q);
+                    if (visible && seen) { Stroke(last,q,5,shadow); Stroke(last,q,2.8f,color); }
+                    visible=seen;
+                    last=q;
+                }
+                DirectionArrow(b,(b-a).normalized,color,42);
             }
-            Tag(PlacementLabel(length),new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),invalid?accent:amber,16);
+            string help=invalid && play.Mode==Tool.Build ? plan.NeedsBase ?
+                "Inside a base ring   /   Find open ground in the sidebar   /   Esc cancels" :
+                Phrase("Build near a base or within {0} m of a unit   /   Esc cancels",(int)Skirmish.PresenceReach) : PlacementLabel(length);
+            Tag(help,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),invalid?paper:amber,16);
         }
     }
 }

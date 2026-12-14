@@ -150,7 +150,7 @@ namespace Siltline
             new Blueprint(Works.ForwardBase, "Forward base", "Command",
                 "Dispatch infantry and vehicles here. Adds three slots, a supply road and better comms.",
                 false, 125, 4, 120, 12, 10, slots: 3, scale: .8f),
-            new Blueprint(Works.Clinic, "Clinic", "Clinic", "Treats nearby casualties. Convert a house into a medbay.",
+            new Blueprint(Works.Clinic, "Medbay", "Clinic", "Treats nearby wounded out of fire. Medics carry casualties here. It does not train medics.",
                 false, 65, 2, 72, 9, 7, scale: .78f),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
                 true, Structure.Price, 0, 48, 0, 0),
@@ -172,8 +172,8 @@ namespace Siltline
                 false,60,1,64,6,5,scale:.7f),
             new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Provides two extra unit slots.",
                 false,70,2,76,9,6,slots:2,scale:.78f),
-            new Blueprint(Works.Outpost,"Outpost","Bunker","Click its label to call infantry from the supply FOB. Right-click to post an existing squad.",
-                true,60,0,90,5,4,scale:.8f),
+            new Blueprint(Works.Outpost,"Outpost","Outpost","Trench ring linked to a supply FOB. Automatically requests scouts. Select the ring to change crews.",
+                true,60,0,90,11,11),
         };
     }
 
