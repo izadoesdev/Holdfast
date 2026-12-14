@@ -5,7 +5,7 @@ const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 
 async function smoke() {
-  const root = 'Builds/Platforms';
+  const root = `Builds/${process.env.SILTLINE_RELEASE_FOLDER || 'Platforms'}`;
   const server = spawn('python3', [`${root}/Web/serve_web.py`, '--port', '0'],
     { stdio: ['ignore', 'pipe', 'inherit'] });
   let browser;
@@ -19,10 +19,18 @@ async function smoke() {
     await page.addInitScript(() => {
       // Observe browser playback without replacing any audio or changing the mix.
       window.playedClips = 0;
+      window.fieldBlocks = 0;
+      window.fieldPeak = 0;
       const start = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function (...args) {
         const result = start.apply(this, args);
         if (this.buffer?.duration > 0 && this.context.state === 'running') window.playedClips++;
+        if (this.buffer?.length === 1024 && this.buffer.numberOfChannels === 2 && this.context.state === 'running') {
+          window.fieldBlocks++;
+          for (let ch=0; ch<2; ++ch)
+            for (const value of this.buffer.getChannelData(ch))
+              window.fieldPeak = Math.max(window.fieldPeak, Math.abs(value));
+        }
         return result;
       };
     });
@@ -54,6 +62,9 @@ async function smoke() {
     }
     const clips = await page.evaluate(() => window.playedClips);
     console.log('Browser audio buffer starts:', clips);
+    const [blocks, peak] = await page.evaluate(() => [window.fieldBlocks, window.fieldPeak]);
+    console.log('Stereo field blocks:', blocks, 'peak:', peak);
+    if (!(blocks && peak > 0 && peak < 1)) throw Error('No valid field audio');
     if (errors.size) throw Error([...errors].join('\n').slice(0, 2000));
     console.log('WebGL 2 startup and input complete. Review WebMenu, WebSetup and WebMatch captures.');
   } finally {

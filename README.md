@@ -218,20 +218,18 @@ can come from different places. Unseen fire gives away no direction to its
 source: you hear the landing and a muted, late report. Zooming out quiets
 small details. The toolbar's sound button mutes everything.
 
-Six voices for reports, two for passes, four for impacts and one for the
-incoming mortar sound share a bus
-with a -6 dBFS ceiling. Distant reports use darker takes with longer echoes.
-Earth, masonry and metal sound different; a glancing ring is occasional,
-not part of every impact. The fire swells by about 4 dB as the
-fighting around the middle of the view hardens (our people pinned or shot at
-there, enemies in sight close by) and eases off over a few seconds after.
+Fighting across town is audible even during a local exchange. There is no
+background battle recording: each report, pass, impact and incoming whistle
+comes from the match. Distant reports use darker takes with longer echoes.
+Unseen events have no directional cue. On desktop the game mixes these
+sounds into one stereo stream, measuring the combined peaks against a
+−6 dBFS ceiling instead of cutting off quieter sounds to make room.
 
-Engines are a quiet bed under the fire: the three loudest vehicles in earshot
-each run an engine loop, with track clatter or tyre noise, whose pitch and
+Each visible vehicle runs an engine loop with track clatter or tyre noise, whose pitch and
 level follow their speed. A digging excavator adds its hydraulics, and a
 tank or IFV watching for targets
-traverses its turret now and then. Engines fade zoomed out, at 4x and under
-heavy fighting. Buildings that fall rumble, burning wrecks crackle, and every
+traverses its turret now and then. Engines recede with distance.
+Buildings that fall rumble, burning wrecks crackle, and every
 new line on the radio log gets a short squelch. `FieldAudio.CombatVolume` and
 `FieldAudio.EffectsVolume` (0 to 1) are the levels for "Combat volume" and
 "Effects volume" sliders beside the master volume.

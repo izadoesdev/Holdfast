@@ -12,6 +12,16 @@ namespace Siltline.Editor
 
         public static void Run()
         {
+            float previous=FieldAudio.RangeGain(0);
+            for (int metres=1;metres<=700;metres++)
+            {
+                float current=FieldAudio.RangeGain(metres);
+                Check(current>0 && current<previous,"flat or gated range at "+metres);
+                previous=current;
+            }
+            var a=new Shell(Vector3.zero,Vector3.one,1,10,40,true,false,false,1);
+            var b=new Shell(Vector3.zero,Vector3.one,1,10,40,true,false,false,2);
+            Check(a.Seen(true).AudioId==a.AudioId && b.Seen(true).AudioId!=a.AudioId,"coincident round identity");
             foreach (float speed in new[]{.5f,1,2,3,4})
                 Check(Mathf.Abs(FieldAudio.WarningTicks(speed)*Skirmish.Step/speed-1.6f)<.001f,
                     "incoming cue ends before impact at "+speed+"x");

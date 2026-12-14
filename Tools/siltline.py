@@ -35,7 +35,7 @@ STAGE = ROOT/"Library"/"AlderBuild"
 LOGS = ROOT/"Logs"/"siltline"
 CHECK_APP = ROOT/"Builds"/"Check"/"Siltline.app"
 RELEASE_APP = ROOT/"Builds"/"Local"/"Siltline.app"
-PLATFORMS = ROOT/"Builds"/"Platforms"
+PLATFORMS = ROOT/"Builds"/os.environ.get("SILTLINE_RELEASE_FOLDER","Platforms")
 TARGETS = {"mac": ("StandaloneOSX", "Mac/Siltline.app"),
            "windows": ("StandaloneWindows64", "Windows/Siltline.exe"),
            "web": ("WebGL", "Web")}
@@ -52,7 +52,7 @@ STAMP = re.compile(r"^\S+Z\|0x[0-9a-f]+\|")
 SCENARIOS = {name: ["-batchmode", "-siltline-smoke", f"-check-{name}"] for name in (
     "adapt", "base", "buildings", "camera", "casualties", "closeup", "contacts", "convoy", "depot", "enemy",
     "engineers", "fire", "destruction", "flank", "fleet", "houses", "load", "mixed", "drone", "mortar", "motion", "overview", "placement", "poses",
-    "service", "session", "snow", "soak", "squad", "terrain", "units", "zoom", "menus", "flow", "towns", "rival", "wreck")}
+    "service", "session", "snow", "soak", "squad", "terrain", "units", "zoom", "menus", "flow", "towns", "rival", "wreck", "distant", "training")}
 SCENARIOS["smoke"] = ["-batchmode", "-siltline-smoke"]
 # Windowed: they need a real swap chain, so they open a window.
 WINDOWED = {"bench": ["-siltline-bench"], "hitch": ["-siltline-hitch"]}

@@ -433,6 +433,11 @@ namespace Siltline
             return false;
         }
 
+        // Audio-only totals: no hidden actors, positions or intel leave the sim.
+        internal int UnseenLosses { get; private set; }
+        internal int UnseenBursts { get; private set; }
+        int countedLossTick=-1;
+
         internal void RecordWrecks()
         {
             for (int i=WitnessedWrecks.Count-1;i>=0;i--)
@@ -448,9 +453,11 @@ namespace Siltline
             {
                 if (p.Team.Side>=0 || p.DamageTick!=Ticks || p.Health!=Condition.Dead ||
                     p.Team.Isolated || p.Team.Safe || p.WreckExpired(Ticks)) continue;
-                if (!WitnessedLoss(p.Key,Ticks) && Visible(p))
-                    WitnessedWrecks.Add(new VisibleEnemy(p,1,Ticks));
+                if (WitnessedLoss(p.Key,Ticks)) continue;
+                if (Visible(p)) WitnessedWrecks.Add(new VisibleEnemy(p,1,Ticks));
+                else if (countedLossTick!=Ticks) ++UnseenLosses;
             }
+            countedLossTick=Ticks;
         }
         static readonly System.Comparison<(float distance,Person observer)> nearest=(a,b) => a.distance.CompareTo(b.distance);
 
@@ -525,6 +532,7 @@ namespace Siltline
                 if (Ticks<round.Explosion) continue;
                 if (!shown && SeenBlast(round.Landing.Ground(),building))
                     grenades.Add(new Grenade(round.Landing,round.Landing,0,round.Tick));
+                else if (!shown) ++UnseenBursts;
                 Blast(round,building);
                 live.RemoveAt(i);
             }

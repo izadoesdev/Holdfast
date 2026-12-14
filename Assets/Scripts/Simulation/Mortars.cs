@@ -11,19 +11,21 @@ namespace Siltline
         public const float Gravity=9.81f;
         public readonly Vector3 Muzzle, Landing;
         public readonly int Side, Tick, Flight;
+        internal readonly int AudioId;
         // Whether the company sees the tube fire, and the burst.
         public readonly bool Launch, Burst;
         // An adjusting round is fired alone and watched; fire for effect follows.
         public readonly bool Adjusting;
         public int Explosion => Tick+Flight;
 
-        internal Shell(Vector3 muzzle,Vector3 landing,int side,int tick,int flight,bool launch,bool burst,bool adjusting)
+        internal Shell(Vector3 muzzle,Vector3 landing,int side,int tick,int flight,bool launch,bool burst,bool adjusting,int audioId=0)
         {
             Muzzle=muzzle; Landing=landing; Side=side; Tick=tick; Flight=flight;
             Launch=launch; Burst=burst; Adjusting=adjusting;
+            AudioId=audioId;
         }
 
-        internal Shell Seen(bool burst) => new Shell(Muzzle,Landing,Side,Tick,Flight,Launch,burst,Adjusting);
+        internal Shell Seen(bool burst) => new Shell(Muzzle,Landing,Side,Tick,Flight,Launch,burst,Adjusting,AudioId);
 
         // The vacuum arc through both ends, rising to its apex at the right time.
         public Vector3 At(float tick)
@@ -86,6 +88,7 @@ namespace Siltline
         // effect is six rounds at the 30-a-minute burst rate, then the sustained 20.
         internal const int LayTicks=600, EffectRounds=6, EffectInterval=48, RoundCost=8;
         readonly List<Shell> shells=new List<Shell>(64);
+        int nextAudioId;
         readonly List<(int index,Section crew,FireMission mission)> inbound=new List<(int,Section,FireMission)>(32);
         readonly List<Emplacement> emplacements=new List<Emplacement>(8);
         public IReadOnlyList<Shell> Shells => shells;
@@ -289,7 +292,7 @@ namespace Siltline
             // The muzzle of MortarTube.fbx: the 1 m tube at 65 degrees over the baseplate.
             var muzzle=s.Baseplate.World(Map.Elevation(s.Baseplate)+.98f)+bearing.World(0)*.42f;
             var round=new Shell(muzzle,landing.World(Map.Elevation(landing)+roof),s.Side,Ticks,flight,
-                shown,false,!mission.Effect);
+                shown,false,!mission.Effect,++nextAudioId);
             shells.Add(round);
             inbound.Add((shells.Count-1,s,mission));
             gunner.FireUntil=Ticks+Person.FireGestureTicks;

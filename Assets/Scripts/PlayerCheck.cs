@@ -489,6 +489,47 @@ namespace Siltline
                     Save(lens,target,type.ToString());
                 }
             }
+            else if (Flag("-check-training"))
+            {
+                var f=game.Company;
+                f.Supplies=1000;
+                f.Personnel=60;
+                void Place(Works type,float yaw)
+                {
+                    var at=game.FindSite(f,type,f.Yard,yaw,16);
+                    Require(at.HasValue?null:"No space for "+type);
+                    var job=new Assignment { Type=type,Side=1,Start=at.Value,End=at.Value,Yaw=yaw };
+                    game.Map.ClearGrowth(job,game.Ticks);
+                    game.Complete(job);
+                }
+                Place(Works.MotorPool,37);
+                Place(Works.Barracks,-42);
+                Require(game.Enqueue(Role.Hauler));
+                Require(game.Enqueue(Role.Line));
+                var pool=f.Queue[0];
+                var drill=f.Queue[1];
+                pool.Left=pool.DurationTicks/2;
+                drill.Left=drill.DurationTicks/2;
+                foreach (var order in new[]{drill,pool})
+                {
+                    field.Rig.Inspect(order.Door(0),false);
+                    for (int i=0;i<54;i++) yield return null;
+                    Save(lens,target,order==drill?"Training":"Production");
+                }
+                int before=f.Count;
+                pool.Left=1;
+                game.Tick();
+                Require(f.Count==before+1 && game.Sections(1)[before].Position==pool.Start(0) ? null : "Wrong pool exit");
+                for (int i=0;i<35;i++) yield return null;
+                Save(lens,target,"Rollout");
+                field.Rig.Inspect(drill.Door(0),false);
+                for (int i=0;i<55;i++) yield return null;
+                drill.Left=1;
+                game.Tick();
+                Require(f.Count==before+2 && f.Queue.Count==0 ? null : "Barracks did not dispatch");
+                for (int i=0;i<35;i++) yield return null;
+                Save(lens,target,"MarchOut");
+            }
             else if (Flag("-check-service"))
             {
                 game.Prebuild(Works.MotorPool);
@@ -500,7 +541,8 @@ namespace Siltline
                 field.Act(Action.Buy,(int)Role.Hauler);
                 field.Act(Action.Fleet);
                 for (int i=0;i<20*56;i++) game.Tick();
-                if (game.Count!=6 || game.Company.Queue.Count!=1) throw new Exception("Motor pool did not process orders");
+                if (game.Count!=6 || game.Company.Queue.Count!=1)
+                    throw new Exception($"Motor pool did not process orders: {game.Count} groups, {string.Join(", ",game.Company.Queue.Select(item=>$"{item.Role}: left {item.Left} blocked {item.BlockedSince}"))}");
                 field.Rig.Frame(game.Producer(Works.MotorPool).Position);
                 for (int i=0;i<30;i++) yield return null;
                 Save(lens,target,"MotorPool");
@@ -575,6 +617,8 @@ namespace Siltline
                 yield return Depot(field,lens,target);
             else if (Flag("-check-mortar"))
                 yield return Mortar(field,lens,target);
+            else if (Flag("-check-distant"))
+                yield return Distant(field,lens,target);
             else if (Flag("-check-soak"))
                 yield return Soak(field,lens,target);
             else if (Flag("-check-destruction"))
@@ -1679,7 +1723,6 @@ namespace Siltline
             for (int i=0;i<6;i++) yield return null;
             Require(field.View.DisplayedAlpha(truck.Key,out _)>0 ? null : "No visible enemy truck");
             Save(lens,target,"WreckBefore");
-            var voices=Resources.FindObjectsOfTypeAll<AudioSource>();
             bool boom=false,metal=false,fire=false;
             int frame=0;
             void Observe()
@@ -1692,11 +1735,11 @@ namespace Siltline
                     Require(game.WitnessedLoss(truck.Key,game.Ticks)?null:"Visible loss was not recorded");
                 }
                 if (frame<=6) return;
-                foreach (var voice in voices)
+                foreach (var voice in field.Sounds.PlayingSounds)
                 {
-                    if (!voice || !voice.isPlaying || !voice.clip || voice.volume<=0 || voice.priority!=48) continue;
-                    boom|=voice.clip.name.StartsWith("MortarBlast",StringComparison.Ordinal);
-                    metal|=voice.clip.name.StartsWith("Crush",StringComparison.Ordinal);
+                    if (voice.Gain<=0) continue;
+                    boom|=voice.Sound.Clip.name.StartsWith("MortarBlast",StringComparison.Ordinal);
+                    metal|=voice.Sound.Clip.name.StartsWith("Crush",StringComparison.Ordinal);
                 }
                 fire|=field.View.Burning.Count>0;
                 if (frame==11) Save(lens,target,"WreckFlash");
@@ -2198,7 +2241,95 @@ namespace Siltline
         // Our tank and IFV against theirs 44 m apart on open ground, with our
         // anti-tank team on their flank, at mid zoom: every vehicle weapon has
         // to fire. Armor.wav, and with -clip a film (Armor000.jpg...).
-        static IEnumerator Armor(FieldGame field,Camera lens,RenderTexture target,bool film)
+        static IEnumerator Distant(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var rig=field.Rig;
+            var audio=field.Sounds;
+            rig.Inspect(game.Company.Yard,false);
+            for (int i=0;i<75;i++) yield return null;
+            // Isolate combat from ambience, interface and vehicle beds.
+            foreach (var source in Resources.FindObjectsOfTypeAll<AudioSource>())
+                if (source && !source.GetComponent<BattleBus>()) source.mute=true;
+            FieldAudio.EffectsVolume=0;
+            Vector2 near=rig.Focus, far=game.Rival.Yard;
+            Require((far-near).magnitude>300 ? null : "Listener not across the district");
+            int frame=0, before=audio.Requested;
+            void Shot(Vector2 at,Weapon sound)
+            {
+                var side=(at==far?Vector2.Perpendicular((far-near).normalized):rig.Right)*8;
+                game.AudioCheckShot((at-side).World(1),(at+side).World(1),sound);
+            }
+            int dense=0, held=0;
+            void Score()
+            {
+                switch (++frame)
+                {
+                    case 15: Shot(near,Weapon.Cannon); break;
+                    case 120: Shot(near,Weapon.Autocannon); break;
+                    case 210: Shot(far,Weapon.Cannon); break;
+                    case 345: Shot(far,Weapon.Autocannon); break;
+                    case 450:
+                        game.AudioCheckPair(far);
+                        break;
+                    case 630:
+                        dense=audio.Scheduled;
+                        for (int i=0;i<20;i++) Shot(i%2==0?near:far,Weapon.Rifle);
+                        Shot(near,Weapon.Cannon);
+                        Shot(far,Weapon.Autocannon);
+                        break;
+                    case 640:
+                        Require(audio.Scheduled-dense==66 ? null : $"Dense mix {audio.Scheduled-dense}/66");
+                        field.Act(Action.Pause);
+                        break;
+                    case 642: held=audio.Rendered; break;
+                    case 655:
+                        Require(field.Paused && held==audio.Rendered ? null : "Paused mix advanced");
+                        field.Act(Action.Pause);
+                        break;
+                }
+            }
+            yield return Recording("Distant",840,0,lens,target,Score);
+            Debug.Log($"DISTANT {(far-near).magnitude:F0} m: requested {audio.Requested-before}, scheduled {audio.Scheduled}, rendered {audio.Rendered}, peak overlap {audio.PeakOverlap}");
+            // 26 shots each with a report, passing sound and impact, plus
+            // two coincident launches, two warnings and two matching bursts.
+            Require(audio.Requested-before==84 && audio.Requested==audio.Scheduled && audio.Scheduled==audio.Rendered &&
+                audio.PeakOverlap>=66 && !audio.PlayingSounds.Any() ? null : "Missing, truncated or repeated events");
+            var fleet=new Section[6];
+            for (int i=0;i<fleet.Length;i++)
+                fleet[i]=game.StageCheck(1,i%2==0?Role.Tank:Role.IFV,near+rig.Right*(i-2.5f)*6+rig.North*12);
+            game.Tick();
+            FieldAudio.EffectsVolume=1;
+            yield return Recording("Machines",90,0,lens,target);
+            Require(audio.ActiveMachines>=6 ? null : "Missing vehicle beds");
+            FieldAudio.EffectsVolume=0;
+            void Loss(int i)
+            {
+                var s=fleet[i];
+                game.AdvancePoseClock();
+                for (int j=0;j<Profile.Durability(s.Role);j++) s.Leader.Wound(false,game.Ticks);
+            }
+            frame=0;
+            int start=audio.Scheduled;
+            yield return Recording("ArmorLoss",450,0,lens,target,() =>
+            {
+                if (++frame==15) Loss(0);
+                if (frame==150) Loss(1);
+                if (frame==285)
+                {
+                    Loss(2);
+                    Loss(3);
+                    Shot(near,Weapon.Cannon);
+                    Shot(near,Weapon.Autocannon);
+                    Shot(far,Weapon.Autocannon);
+                }
+            });
+            Require(audio.Scheduled-start==17 ? null : "Missing armor loss layers: "+(audio.Scheduled-start));
+            FieldAudio.EffectsVolume=1;
+            yield return Armor(field,lens,target,false,true);
+        }
+
+        static IEnumerator Armor(FieldGame field,Camera lens,RenderTexture target,bool film,bool distant=false)
         {
             var game=field.Game;
             var axis=field.Rig.Right;
@@ -2241,7 +2372,26 @@ namespace Siltline
                 counted=game.Ticks;
             }
             for (int i=0;i<900 && cannon+autocannon==0;i++) { yield return null; Count(); }
-            yield return Recording("Armor",360,film ? 1 : 120,lens,target,Count);
+            if (distant)
+            {
+                var listen=game.Rival.Yard;
+                field.Rig.Center(listen,true);
+                field.Rig.Inspect(listen,false);
+                for (int i=0;i<45;i++) { yield return null; Count(); }
+                float distance=(field.Rig.Focus-mid).magnitude;
+                int prior=field.Sounds.Scheduled;
+                Require(distance>200 ? null : "Conflict not distant: "+distance);
+                yield return Recording("AcrossTowns",210,0,lens,target,Count);
+                Require(field.Sounds.Scheduled>prior ? null : "No real distant exchange");
+                Debug.Log($"ACROSS {distance:F0} m: {field.Sounds.Scheduled-prior} new sounds");
+                field.Rig.Overview();
+                yield return Recording("OverviewMix",90,0,lens,target,Count);
+                field.Rig.Center(mid,true);
+                field.Rig.Inspect(mid,false);
+                yield return Recording("BusyArmor",270,0,lens,target,Count);
+                Require(field.Sounds.ActiveMachines>=4 ? null : "Lost vehicle loops");
+            }
+            else yield return Recording("Armor",360,film ? 1 : 120,lens,target,Count);
             Debug.Log($"ARMOR {cannon} cannon, {autocannon} autocannon and {launcher} launcher rounds at {mid}");
             Require(cannon>0 && autocannon>0 && launcher>0 ? null :
                 $"armour duel at {mid}: cannon {cannon}, autocannon {autocannon}, launcher {launcher}");
@@ -2444,7 +2594,6 @@ namespace Siltline
             {
                 // Exercise the live listener, not just the timing equations.
                 // Move out of frame during the cue and return from the other side.
-                var voices=Resources.FindObjectsOfTypeAll<AudioSource>();
                 var rig=field.Rig;
                 float initialSpan=rig.Span;
                 int frame=0;
@@ -2453,19 +2602,19 @@ namespace Siltline
                 {
                     Count();
                     ++frame;
-                    foreach (var voice in voices)
+                    foreach (var voice in field.Sounds.PlayingSounds)
                     {
-                        if (!voice || !voice.isPlaying || !voice.clip || voice.volume<=0) continue;
-                        string name=voice.clip.name;
+                        if (voice.Gain<=0) continue;
+                        string name=voice.Sound.Clip.name;
                         bool rush=name.StartsWith("MortarIncoming",StringComparison.Ordinal);
                         bool blast=name.StartsWith("MortarBlast",StringComparison.Ordinal);
                         if (!rush && !blast) continue;
-                        if (rush && field.Fast && voice.pitch>1) faster=true;
-                        if (rush && faster && !field.Fast && voice.pitch<1) slower=true;
-                        if (rush && field.MatchSpeed==.5f && voice.pitch<.5f) half=true;
+                        if (rush && field.Fast && voice.Pitch>1) faster=true;
+                        if (rush && faster && !field.Fast && voice.Pitch<1) slower=true;
+                        if (rush && field.MatchSpeed==.5f && voice.Pitch<.5f) half=true;
                         if (blast && (rig.Focus-point).magnitude>rig.Span) offscreen=true;
                         if (frame<=40 && frame%3==0 || frame%30==0)
-                            Debug.Log($"LISTENER frame {frame} {name} pitch {voice.pitch:F2} pan {voice.panStereo:F2} level {voice.volume:F3} span {rig.Span:F1} offset {(rig.Focus-point).magnitude:F1}");
+                            Debug.Log($"LISTENER frame {frame} {name} pitch {voice.Pitch:F2} pan {voice.Pan:F2} level {voice.Gain:F3} span {rig.Span:F1} offset {(rig.Focus-point).magnitude:F1}");
                     }
                     switch (frame)
                     {
@@ -2519,6 +2668,8 @@ namespace Siltline
             float peak=0;
             foreach (float v in sound) peak=Mathf.Max(peak,Mathf.Abs(v));
             Debug.Log($"RECORDED {name}: {frames/30f:F0} s, audio {(hearing ? $"{sound.Count/channels/(float)AudioSettings.outputSampleRate:F1} s, peak {peak:F3}" : "unavailable")}");
+            if (Flag("-check-distant"))
+                Require(hearing && channels==2 && peak>0 && peak<1 ? null : "Invalid stereo output: "+name);
         }
 
         // Ten units of the company walking, two enemy groups ahead of them.
@@ -3719,6 +3870,15 @@ namespace Siltline
     {
         // The pose replay supplies its own positions and actions, not AI.
         internal void AdvancePoseClock() => ++Ticks;
+
+        internal void AudioCheckShot(Vector3 a,Vector3 b,Weapon sound) =>
+            shots.Add(new Shot(a,b,1,Ticks+1,false,true,sound,Strike.Ground));
+
+        internal void AudioCheckPair(Vector2 at)
+        {
+            for (int i=0;i<2;i++)
+                shells.Add(new Shell(at.World(1),at.World(0),1,Ticks+1,40,true,true,false,++nextAudioId));
+        }
 
         // The camera check ends the battle on the spot.
         internal void DeclareWinner(int side) => Result=side>0 ? Ending.BasesTaken : side<0 ? Ending.BasesLost : Ending.None;
