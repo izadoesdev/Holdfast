@@ -2249,8 +2249,10 @@ namespace Siltline.Editor
             // Planned with nobody selected: the idle crew takes it.
             var clinic=ClearSite(game,Siltline.Works.Clinic,vale.home+new Vector2(-14,-20));
             Require(game.Commission(Siltline.Works.Clinic,clinic,null,0,null,false)==null,"unassigned clinic");
-            for (int t=0;t<20*10 && !crew.Pending && !crew.Busy;t++) game.Tick();
-            Require(crew.Task!=null && crew.Task.Contains("clinic"),"idle crew picked up the planned clinic: "+crew.Task);
+            for (int t=0;t<20*10 && game.CurrentWork(crew)==null;t++) game.Tick();
+            var assigned=game.CurrentWork(crew);
+            Require(assigned!=null && assigned.Type==Siltline.Works.Clinic && assigned.Start==clinic,
+                "idle crew did not take the planned medbay: "+crew.Task);
 
             // A digger joins a trench to an old one; the new one zigzags.
             List<Vector2> Branch(Vector2 start) { var from=start+new Vector2(10,2.5f); return new List<Vector2>{ from, from+new Vector2(6,12), from+new Vector2(2,22) }; }
@@ -2318,7 +2320,7 @@ namespace Siltline.Editor
             for (int t=0;t<20*90 && project.Progress<=before;t++) game.Tick();
             string track=$" from {from}, {project.Away(from):F0} m off";
             Require(project.Progress>before,$"site work under way: digger {dozer.Work?.Type} '{dozer.Response}' walking {dozer.Leader.Walking} stall {dozer.Leader.Stall} {dozer.Leader.Duty} {project.Away(dozer.Position):F1} m from the site, headway {dozer.Leader.Headway:F2}, progress {project.Progress:P0}"+track);
-            return $"squad sandbags, queued nest and bunker, idle crew took the clinic, zigzag branch of {job.Path.Count} points joined";
+            return $"squad sandbags, queued nest and bunker, idle crew took the medbay, zigzag branch of {job.Path.Count} points joined";
         }
 
         // The resident force builds and recruits from its own trucks and comes for

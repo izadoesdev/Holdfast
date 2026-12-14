@@ -597,7 +597,7 @@ namespace Siltline
                     if (site.Lost)
                     {
                         // Retaking counts the capture back down to nothing.
-                        site.Capture = defenders > 0 && attackers == 0 ? site.Capture-1f/20 : Mathf.Min(1,site.Capture+.05f);
+                        site.Capture = defenders > 0 && attackers == 0 ? site.Capture-1f/Site.CaptureSeconds : Mathf.Min(1,site.Capture+.05f);
                         if (site.Capture > 0) continue;
                         site.Capture = 0;
                         site.Lost = false;
@@ -606,7 +606,7 @@ namespace Siltline
                         // its previous report until somebody visits again.
                         continue;
                     }
-                    site.Capture = attackers > 0 && defenders == 0 ? site.Capture+1f/20 :
+                    site.Capture = attackers > 0 && defenders == 0 ? site.Capture+1f/Site.CaptureSeconds :
                         Mathf.Max(0,site.Capture-(defenders > 0 ? .1f : .05f));
                     if (before == 0 && site.Capture > 0)
                         Desk(f.Side).LogAt(Ticks,site.Name+" is being overrun",true);

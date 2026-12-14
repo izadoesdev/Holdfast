@@ -1274,15 +1274,27 @@ namespace Siltline
         {
             var axis=driver.Facing;
             var across=Vector2.Perpendicular(axis);
-            // Don't swap banks through a bonnet. Try a narrow verge before
-            // giving up; this probes only a few metres of ground.
-            for (int attempt=0;attempt<4;attempt++,sign=-sign)
+            // A stopped friendly driver can wait while an idle teammate
+            // clears the nose. Probe a diagonal exit too when a wall or
+            // another vehicle blocks the perpendicular step.
+            bool held=!walking && driver.Moving && driver.Parked && driver.Speed<.05f &&
+                driver.Side==Team.Side && along>0 && Mathf.Abs(side)<1.55f;
+            for (int attempt=0;attempt<(held ? 8 : 4);attempt++,sign=-sign)
             {
                 float gap=side*sign;
-                if (gap<0 && (Mathf.Abs(along)<4.8f || Mathf.Abs(side)>1.5f)) continue;
-                float error=(attempt<2 ? 2.45f : 1.8f)-gap;
+                if (gap<0 && !held && (Mathf.Abs(along)<4.8f || Mathf.Abs(side)>1.5f)) continue;
+                float error=(attempt%4<2 ? 2.45f : 1.8f)-gap;
                 var outward=across*sign;
                 var edge=Position+outward*Mathf.Max(0,error);
+                if (held)
+                {
+                    // Stay ahead of the actual hull when crossing its front.
+                    float forward=attempt>=4 ? 1 : 0;
+                    if (gap<0) forward=Mathf.Max(forward,driver.HalfLength+.35f-along);
+                    edge+=axis*forward;
+                    if (BlockingHull(Position,edge,nav)!=null) continue;
+                    outward=(edge-Position).normalized;
+                }
                 if (!nav.OpenSegment(Position,edge,Travel.Foot) ||
                     walking && !nav.OpenSegment(edge,edge+axis*(Vector2.Dot(Leg,axis)>0 ? 2 : -2),Travel.Foot)) continue;
                 shoulder=outward;

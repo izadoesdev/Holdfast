@@ -292,6 +292,16 @@ namespace Siltline
             return false;
         }
 
+        void Recall(CommandPost reports,int tick)
+        {
+            // The plan ends on this review. Give a recall the same priority
+            // as a new objective so a recent move cannot strand the group.
+            var point=secured>0 ? Frontier : home+ahead*30;
+            foreach (var g in reports.Units)
+                if (assault.Contains(g.Id))
+                    Task(g,new Direction(g.Id,Around(g,point),"Fall back"),tick,0,true);
+        }
+
         void Finish(bool failed)
         {
             if (failed && checkpoint) ++stopRetries;
@@ -1332,11 +1342,24 @@ namespace Siltline
             return true;
         }
 
-        // Where a group goes in on the mark: from its own side of it.
-        Vector2 Breach(Group g,Vector2 from)
+        Vector2 Breach(Group g,Vector2 from,Vector2 target)
         {
-            var approach=(from-mark).normalized;
-            return mark+approach*5+Vector2.Perpendicular(approach)*((g.Id%3)-1)*4;
+            var approach=(from-target).normalized;
+            // Two groups can reach the same blind side of a solid building.
+            // After a full capture interval leave one in place and let the
+            // other check the remaining sides. Use only the reported site.
+            if (arrived>=0 && objectiveKey!=0 && assault.Count>1 && target==objective)
+            {
+                int moving=flank;
+                if (moving<0)
+                    foreach (int id in assault) moving=Mathf.Max(id,moving);
+                if (g.Id==moving)
+                {
+                    int turns=Mathf.Min(3,(now-arrived)/(Site.CaptureSeconds*Production.TicksPerSecond));
+                    for (int i=0;i<turns;i++) approach=Vector2.Perpendicular(approach);
+                }
+            }
+            return target+approach*5+Vector2.Perpendicular(approach)*((g.Id%3)-1)*4;
         }
 
         // The pair's next step, from what they last reported: the flank group
@@ -1377,8 +1400,8 @@ namespace Siltline
                 firePost=holder.Position;
             // A feint's fire group keeps firing from its post; it never goes in.
             bool closing=phase==2 && tick-phaseAt>=300 && !feint;
-            goals[support]=closing ? Breach(holder,firePost) : firePost;
-            goals[flank]=phase==0 ? swung<swing.Count ? swing[swung] : flankWay : phase==1 ? flankPost : Breach(mover,flankPost);
+            goals[support]=closing ? Breach(holder,firePost,mark) : firePost;
+            goals[flank]=phase==0 ? swung<swing.Count ? swing[swung] : flankWay : phase==1 ? flankPost : Breach(mover,flankPost,mark);
             foreach (var g in available)
             {
                 if (g.Id==flank) Task(g,new Direction(g.Id,goals[flank],phase==2 ? "Attack" : "Flank"),tick,0,true);
@@ -2038,6 +2061,7 @@ namespace Siltline
                 DeployVehicles(tick,holder?.Position ?? defender?.Position ?? Frontier,"Support the line");
                 return;
             }
+            bool closingPair=flank>=0 && phase==2 && !diversion.HasValue;
             int left = 0, near = 0;
             float distance=0;
             foreach (var g in reports.Units)
@@ -2047,8 +2071,11 @@ namespace Siltline
                 var stage=axis[g.Id];
                 if ((g.Position-stage).sqrMagnitude < 22*22 ||
                     (g.Position-objective).sqrMagnitude<(stage-objective).sqrMagnitude) ++near;
-                distance+=Vector2.Distance(g.Position,rally.HasValue ? RallySpot(g) : flank>=0 && goals.TryGetValue(g.Id,out var goal) ? goal :
-                    attacking<0 ? stage : objective);
+                var next=objective;
+                if (rally.HasValue) next=RallySpot(g);
+                else if (!closingPair && flank>=0 && goals.TryGetValue(g.Id,out var goal)) next=goal;
+                else if (!closingPair && attacking<0) next=stage;
+                distance+=Vector2.Distance(g.Position,next);
             }
             distance/=assault.Count;
             if (!diversion.HasValue && distance<bestDistance-5)
@@ -2062,7 +2089,7 @@ namespace Siltline
             // five metres may be impossible. Bound the contest separately
             // from the march; never waive the strength check. A flank takes
             // the long way round and gets longer to arrive.
-            if (objectiveKey!=0 && attacking>=0 && arrived<0 && distance<11)
+            if (objectiveKey!=0 && (attacking>=0 || closingPair) && arrived<0 && distance<11)
             {
                 arrived=tick;
                 diversion=null;
@@ -2072,8 +2099,7 @@ namespace Siltline
                 : objectiveKey!=0 && (tick-arrived>=2400 || distance>22 && tick-progressAt>=1400);
             if (left*10 < strength*6 || timedOut)
             {
-                foreach (var g in reports.Units)
-                    if (assault.Contains(g.Id)) Task(g,new Direction(g.Id,Around(g,secured>0?Frontier:home+ahead*30),"Fall back"),tick,0);
+                Recall(reports,tick);
                 Finish(true);
                 return;
             }
@@ -2087,8 +2113,7 @@ namespace Siltline
                 if (diversion.HasValue) resumeAt=now;
                 else
                 {
-                    foreach (var g in reports.Units)
-                        if (assault.Contains(g.Id)) Task(g,new Direction(g.Id,Around(g,secured>0?Frontier:home+ahead*30),"Fall back"),tick,0);
+                    Recall(reports,tick);
                     Finish(false);
                     return;
                 }
@@ -2195,8 +2220,7 @@ namespace Siltline
                     // Each comes in from its own approach, so the company is hit
                     // from more than one side at once.
                     var from=axis[g.Id];
-                    var approach=(from-objective).normalized;
-                    var point=g.Id==cover ? from : objective+approach*5+Vector2.Perpendicular(approach)*((g.Id%3)-1)*4;
+                    var point=g.Id==cover ? from : Breach(g,from,objective);
                     // Held up by wire or tank traps: try the other approach.
                     if (g.Feedback != null && (g.Feedback.Contains("short") || g.Feedback.Contains("Held up")) && approaches.Count > 1)
                     {

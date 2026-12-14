@@ -635,6 +635,7 @@ namespace Siltline
 
     public sealed class Site
     {
+        internal const int CaptureSeconds=20;
         public Structure Host;
         public int Ammo;
         public Works Type;
