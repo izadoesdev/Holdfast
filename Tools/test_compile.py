@@ -116,6 +116,20 @@ if not Path("no-output").exists():
         for _ in range(2):
             self.compile("player", "editor", "tools")
 
+    def test_unity_runtime_metadata_version_is_part_of_the_key(self):
+        targets = ("player", "editor", "tools")
+        option = "/RuntimeMetadataVersion:v4.0.30319"
+        rsp = self.graph(2, game=option, tools=option)
+        self.compile(*targets)
+        self.compile()
+        rsp.write_text(rsp.read_text().replace("v4.0.30319", "v2.0.50727"))
+        self.compile(*targets)
+        self.compile()
+        # An extra compiler input on the same line must still prevent reuse.
+        rsp.write_text(rsp.read_text().rstrip()+' /resource:"extra.bin"\n')
+        for _ in range(2):
+            self.compile(*targets)
+
     def test_digest_reuse_recovery_and_replacement(self):
         self.compile("player", "editor", "tools")
         cache = cli.LOGS/"compile/digests.json"
