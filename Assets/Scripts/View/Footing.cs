@@ -18,6 +18,7 @@ namespace Siltline
         readonly List<Color> colors = new List<Color>(64*(2*Rim+1));
         readonly List<int> indices = new List<int>(64*9*Rim);
         readonly Mesh mesh;
+        readonly Material material;
 
         public Footing(Transform parent)
         {
@@ -27,9 +28,16 @@ namespace Siltline
             mesh.MarkDynamic();
             node.GetComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = node.GetComponent<MeshRenderer>();
-            renderer.sharedMaterial = new Material(Resources.Load<Shader>("Field/Orders")) { name = "Vehicle footing" };
+            material = new Material(Resources.Load<Shader>("Field/Orders")) { name = "Vehicle footing" };
+            renderer.sharedMaterial = material;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
+        }
+
+        public void Dispose()
+        {
+            Object.Destroy(mesh);
+            Object.Destroy(material);
         }
 
         static Vector2[] Ring()

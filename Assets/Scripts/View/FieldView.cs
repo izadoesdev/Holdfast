@@ -2296,6 +2296,7 @@ namespace Siltline
             }
             foreach (var project in construction.Values) project.Clear();
             construction.Clear();
+            footing.Dispose();
             effects.Dispose();
             land.Dispose();
         }
