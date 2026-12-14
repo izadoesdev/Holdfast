@@ -182,19 +182,21 @@ namespace Siltline
         // Web has no Unity DSP callback. Feed the same stereo blocks to
         // Web Audio, allowing for variable intervals between animation frames.
         readonly float[] block=new float[2048];
+        static int nextStream;
+        readonly int stream=++nextStream;
         [System.Runtime.InteropServices.DllImport("__Internal")] static extern int FieldBlocks(int id,int rate,float volume,int paused);
         [System.Runtime.InteropServices.DllImport("__Internal")] static extern void FieldWrite(float[] data,int frames);
         [System.Runtime.InteropServices.DllImport("__Internal")] static extern void FieldClose(int id);
         void LateUpdate()
         {
-            int count=FieldBlocks(GetInstanceID(),rate,AudioListener.volume,AudioListener.pause || Suspended ? 1:0);
+            int count=FieldBlocks(stream,rate,AudioListener.volume,AudioListener.pause || Suspended ? 1:0);
             for (int i=0;i<count;i++)
             {
                 Mix(block,2);
                 FieldWrite(block,block.Length/2);
             }
         }
-        void OnDisable() => FieldClose(GetInstanceID());
+        void OnDisable() => FieldClose(stream);
 #else
         void OnAudioFilterRead(float[] data,int channels) => Mix(data,channels);
 #endif
