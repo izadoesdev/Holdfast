@@ -723,10 +723,11 @@ namespace Siltline
         // planning, solid obstructions, etc.) keep using ClearView.
         internal bool ClearSight(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
         {
-            if (Smoke.Count==0) return ClearView(a,aHeight,b,bHeight,from,into);
+            // A moving cloud changes the haze, not the solid terrain underneath.
+            if (!ClearView(a,aHeight,b,bHeight,from,into)) return false;
+            if (Smoke.Count==0) return true;
             var eye=a.World(Elevation(a)+aHeight);
             var point=b.World(Elevation(b)+bHeight);
-            if (!ClearViewAt(a,eye.y,b,point.y,SightDensity,from,into)) return false;
             const float obscured=1.55f;
             var line=point-eye;
             float length=line.magnitude;
@@ -779,16 +780,20 @@ namespace Siltline
         // Absolute endpoint heights can be reused across the motion snapshot.
         internal bool ClearViewAt(Vector2 a,float start,Vector2 b,float end,float density=SightDensity,Structure from=null,Structure into=null)
         {
-            int steps = Mathf.CeilToInt((a-b).magnitude*density);
-            for (int i = 1; i < steps; ++i)
+            var delta=b-a;
+            int steps=Mathf.CeilToInt(delta.magnitude*density);
+            float rise=end-start;
+            for (int i=1;i<steps;++i)
             {
-                float t = i/(float)steps;
-                var p = Vector2.LerpUnclamped(a,b,t);
-                if (!Inside(p)) return false;
-                float h = Mathf.LerpUnclamped(start,end,t);
-                // Buildings, trees and walls first: a table lookup, where the
-                // ground height takes interpolation.
-                ref readonly var cell=ref sight[(int)p.y*Width+(int)p.x];
+                float t=i/(float)steps;
+                float x=a.x+delta.x*t, y=a.y+delta.y*t;
+                if (!(x>=0 && x<Width && y>=0 && y<Height)) return false;
+                float h=start+rise*t;
+                // Most samples clear the entire cell. Only construct a point for
+                // the slower building and terrain tests, at the same sample.
+                ref readonly var cell=ref sight[(int)y*Width+(int)x];
+                if (cell.Silhouette<=h && cell.Canopy<=h && cell.Ceiling<=h) continue;
+                var p=new Vector2(x,y);
                 if ((cell.Silhouette > h || cell.Canopy > h) &&
                     !((from != null && from.Contains(p,.8f)) || (into != null && into.Contains(p,.8f)))) return false;
                 if (cell.Ceiling > h && Elevation(p) > h) return false;

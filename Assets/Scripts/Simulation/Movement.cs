@@ -248,14 +248,15 @@ namespace Siltline
             return Mathf.Min(next,Mathf.Max(crossingLimit,current-crossingBrake*Skirmish.Step));
         }
 
-        internal void AvoidBody(Routes roads,Vector2 at,int tick)
+        internal bool AvoidBody(Routes roads,Vector2 at,int tick)
         {
-            if (YieldingTo!=null || tick<retry || !roads.Spare) return;
+            if (YieldingTo!=null || tick<retry || !roads.Spare) return false;
             retry=tick+40;
             if (vehicle!=null) vehicle.PassVehicle(roads,at,Facing,tick,true);
             else truck.PassVehicle(roads,at,Facing,true);
             var next=vehicle!=null ? vehicle.RoadTarget : truck.RoadTarget;
             if ((next-At).sqrMagnitude>.01f) Forward=(next-At).normalized;
+            return Parked && vehicle!=null && vehicle.DetourFailed(tick);
         }
 
         bool Yield(Routes roads,RoadUser other,int tick)
@@ -551,7 +552,8 @@ namespace Siltline
                     link=roadGrid.Next(link);
                     if (j==i) continue;
                     var b=vehicles[j];
-                    if ((a.Position-b.Position).sqrMagnitude>=36) continue;
+                    var delta=a.Position-b.Position;
+                    if (delta.sqrMagnitude>=36) continue;
                     Vector2 push=Vector2.zero;
                     for (int u=-1;u<=1;u+=2)
                     for (int v=-1;v<=1;v+=2)
@@ -561,6 +563,16 @@ namespace Siltline
                         float gap=d.magnitude;
                         if (gap>=2*Radius) continue;
                         push+=(gap>.01f ? d/gap : (a.Key<b.Key ? Vector2.left : Vector2.right))*(2*Radius-gap);
+                    }
+                    // Two aligned hulls can share a spawn cell. While their axes
+                    // overlap, front and rear circle pushes can cancel along the
+                    // axis. Pick opposite sides of the same normal at a tie.
+                    if (delta.sqrMagnitude<4*Offset*Offset && (a.Facing==b.Facing || a.Facing==-b.Facing))
+                    {
+                        var across=Vector2.Perpendicular(a.Key<b.Key ? a.Facing : b.Facing);
+                        float side=Vector2.Dot(delta,across);
+                        if (Mathf.Abs(side)<.01f)
+                            push=across*(side==0 ? (a.Key<b.Key ? 1 : -1) : Mathf.Sign(side))*(2*Radius);
                     }
                     if (push==Vector2.zero) continue;
                     if (!b.Mobile) a.WreckContact=b;
@@ -664,11 +676,13 @@ namespace Siltline
                 }
                 if (driver.Pace<.05f && driver.HeldBy==null) driver.HeldBy=b;
             }
-            if (obstacle!=null) driver.AvoidBody(Map.Routes,obstacle.Position,Ticks);
-            // No way round someone down in the road: after twenty seconds the
-            // crew carry them clear and drive on, rather than wait for ever
-            // with everything behind them.
-            if (obstacle!=null && !obstacle.Mobile && driver.Still>=400 && obstacle.Helper==null && !obstacle.Inside)
+            if (obstacle==null) return;
+            // A stalled order resets Still on retry. If a stopped crew has just
+            // confirmed there is no route around this casualty, clear the lane
+            // before that reset. Keep the timeout for drivers without a result.
+            bool blocked=driver.AvoidBody(Map.Routes,obstacle.Position,Ticks);
+            if (!obstacle.Mobile && obstacle.Helper==null && !obstacle.Inside &&
+                (driver.Still>=400 || blocked && driver.HeldBy==obstacle))
                 ClearRoad(obstacle,at,target);
         }
 
@@ -1808,9 +1822,9 @@ namespace Siltline
         }
 
         System.Collections.Generic.List<Vector2> bypass;
-        // The last search for a way round something in the road, for the checks.
         int detourTried=-1;
         bool detourFound;
+        internal bool DetourFailed(int tick) => detourTried==tick && !detourFound;
         internal RoadUser Driver;
         // Where the driver is heading: past a waypoint less than a metre off,
         // which says nothing about the way on.

@@ -712,7 +712,7 @@ namespace Siltline.Editor
         static void Intel(Vale vale)
         {
             var map=new Battlefield(vale);
-            Vector2 home=vale.home, at=new Vector2(51,111);
+            Vector2 home=vale.home, at=home+new Vector2(11,7);
             Require(!map.ClearView(home-Vector2.right*9,1.5f,home+Vector2.right*9,1.5f),"occluded personal view");
             Require(map.ClearView(at,1.5f,at+Vector2.right*2,1.5f),"open personal view");
             var source=new Section(0,-1,Role.Scout,"Observer",at,-1,map,1);
@@ -1581,7 +1581,7 @@ namespace Siltline.Editor
         static void Clearing()
         {
             var vale=Vale.Load();
-            var at=new Vector2(52.5f,102.5f);
+            var at=vale.home+new Vector2(12.5f,-1.5f);
             var props=new List<Vale.Prop>(vale.props);
             foreach (var model in new[]{"Fir0","Tuft","Brush","SplitRail"})
                 props.Add(new Vale.Prop { model=model,x=at.x,z=at.y,size=1 });
@@ -2909,6 +2909,13 @@ namespace Siltline.Editor
             var theirs=game.StageCheck(-1,Role.Tank,at+new Vector2(.6f,.4f));
             var squad=game.StageCheck(1,Role.Line,at+new Vector2(14,0));
             var parked=game.StageCheck(1,Role.Hauler,at+new Vector2(14,12));
+            // Reproduce the interlocking centres independently of where the river
+            // sends the first pair. These start on the same axis on dry ground.
+            var center=new Vector2(Battlefield.Width/2+.5f,Battlefield.Height/2+.5f);
+            var front=game.StageCheck(1,Role.Tank,center);
+            var rear=game.StageCheck(1,Role.Tank,center-Vector2.right*2);
+            Require(front.Leader.Position==center && rear.Leader.Position==center-Vector2.right*2,
+                "expected aligned hulls on open ground");
             var stander=squad.People[0];
             stander.Position=stander.Previous=parked.Leader.Position+parked.Leader.Facing*.4f;
             for (int i=0;i<20*20;i++) game.Tick();
@@ -2917,6 +2924,8 @@ namespace Siltline.Editor
             float along=Mathf.Abs(Vector2.Dot(local,parked.Leader.Facing));
             float side=Mathf.Abs(Vector2.Dot(local,Vector2.Perpendicular(parked.Leader.Facing)));
             Require(apart>=2.9f,$"two tanks still overlap {apart:F2} m apart");
+            float aligned=Vector2.Distance(front.Leader.Position,rear.Leader.Position);
+            Require(aligned>=2.9f,$"aligned tanks still overlap {aligned:F2} m apart");
             Require(along>=2.9f || side>=1.45f,$"a soldier stayed inside a parked truck ({along:F2} m along, {side:F2} m across)");
             return $"tanks {apart:F1} m apart, soldier {Mathf.Max(along-2.9f,side-1.45f):F2} m clear of the truck";
         }
@@ -3532,9 +3541,11 @@ namespace Siltline.Editor
             for (int t=0;t<20*60*15 && game.Winner==0;t++)
             {
                 game.Tick();
-                if (t%40!=0) continue;
+                // The front of a group can arrive ahead of its leader. Check the
+                // whole force on every step, including short approaches.
                 foreach (var s in game.Sections(-1))
-                    if (s.Leader.Mobile) closest=Mathf.Min(closest,(int)(s.Position-alder).magnitude);
+                    foreach (var p in s.People)
+                        if (p.Mobile && !s.Safe) closest=Mathf.Min(closest,(int)(p.Position-alder).magnitude);
             }
             Require(game.Winner==0 && !game.Company.Sites[0].Lost,$"a dug-in company lost FOB Alder at {game.Seconds/60:F1} min");
             Require(closest<70,$"the resident force never came within {closest} m");
