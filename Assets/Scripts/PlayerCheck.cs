@@ -1299,6 +1299,8 @@ namespace Siltline
             }
             else if (Flag("-check-mixed"))
                 yield return Mixed(field,lens,target);
+            else if (Flag("-check-docks"))
+                yield return DockReview(field,lens,target);
             else if (Flag("-check-depot"))
                 yield return Depot(field,lens,target);
             else if (Flag("-check-mortar"))
@@ -3736,6 +3738,157 @@ namespace Siltline
             yield return null;
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
             Require(field.Minimal ? null : "Failed to hide the HUD");
+        }
+
+        // -check-docks [-capture-detail] [-dock-cases Base,Post,...].
+        // Each run starts a fresh match. The frame number in the trace is
+        // the corresponding 20 fps video frame, at twice game speed.
+        static IEnumerator DockReview(FieldGame field,Camera lens,RenderTexture target)
+        {
+            const string cases="Base,Rotated,Depot,Partial,Parked,Late,Closed,Post,Relay,Assigned,Pickup,Pause,Busy,Pair,Nearby,Flat,Short,Long";
+            var selected=(Value("-dock-cases") ?? cases).Split(',');
+            Require(selected.All(cases.Split(',').Contains) ? null : "Unknown dock case");
+            int pace=Time.captureFramerate;
+            Time.captureFramerate=20;
+            foreach (var name in selected)
+            {
+                field.Restart(new MatchRules(BattleMode.Conquest));
+                field.Act(Action.Pause);
+                yield return null;
+                yield return CleanView(field);
+                yield return DockTrip(field,lens,target,name);
+            }
+            Time.captureFramerate=pace;
+        }
+
+        static IEnumerator DockTrip(FieldGame field,Camera lens,RenderTexture target,string name)
+        {
+            var game=field.Game;
+            var f=game.Company;
+            var roads=game.Map.Routes;
+            var yard=f.Sites[0];
+            yard.Ammo=name=="Partial" ? 45 : 720;
+            bool drive=name is "Flat" or "Short" or "Long";
+            bool ordered=name is "Assigned" or "Pickup" or "Pause" or "Busy" or "Pair" or "Nearby";
+            Site Build(Works type,Vector2 offset,float yaw=0)
+            {
+                var at=game.FindSite(f,type,f.Yard+offset,yaw,4);
+                Require(at.HasValue ? null : name+" has no plot for "+type);
+                var job=new Assignment { Type=type,Side=f.Side,Start=at.Value,End=at.Value,Yaw=yaw };
+                game.Map.ClearGrowth(job,game.Ticks);
+                game.Complete(job);
+                return f.Sites.Last();
+            }
+
+            Site site=null,baseSite=null;
+            SupplyRun run=null;
+            Section truck=null,other=null,parked=null;
+            Vector2 goal,preferred;
+            if (drive)
+            {
+                var leg=Vector2.right*16;
+                var center=OpenField(game,Vector2.right,q=>roads.Cruise(q-leg,q+leg));
+                goal=center+leg;
+                preferred=center;
+                var cut=Vector2.up*(name=="Short" ? 4 : 40);
+                if (name!="Flat") game.Map.Excavate(center-cut,center+cut);
+                truck=game.StageCheck(1,Role.Hauler,center-leg);
+                Require(game.Move(game.Groups[truck.Id],goal) ? null : name+" refused move");
+            }
+            else
+            {
+                if (name is "Post" or "Relay")
+                {
+                    baseSite=game.Prebuild(Works.ForwardBase);
+                    run=baseSite.Run;
+                    site=Build(Works.Outpost,new Vector2(50,8));
+                    game.SetPriority(site,name=="Post" ? Urgency.High : Urgency.Paused);
+                }
+                else
+                {
+                    var type=ordered ? Works.Outpost : name=="Depot" ? Works.Depot : Works.ForwardBase;
+                    site=Build(type,new Vector2(50,8),name=="Rotated" ? 45 : 0);
+                    run=site.Run;
+                }
+                goal=site.Position;
+                Require(game.DropPoint(site,out preferred) ? null : name+" has no free bay");
+                if (name is "Parked" or "Busy")
+                {
+                    parked=game.StageCheck(1,Role.Hauler,preferred,"Parked");
+                    parked.Reserve=parked.Capacity;
+                }
+                if (ordered)
+                {
+                    Section Assign(Vector2 origin,string call)
+                    {
+                        Require(roads.Nearest(origin,Travel.Wheel,out var start) ? null : "No starting space");
+                        var team=game.StageCheck(1,Role.Hauler,start,call);
+                        team.Reserve=name=="Pickup" ? 0 : team.Capacity;
+                        Require(game.AssignSupply(game.Groups[team.Id],yard,site));
+                        return team;
+                    }
+                    var start=name=="Nearby" ? goal+Vector2.up*16 :
+                        f.Yard+(name=="Pickup" ? new Vector2(28,-15) : new Vector2(16,10));
+                    truck=Assign(start,"First");
+                    if (name=="Pair") other=Assign(f.Yard+new Vector2(16,-6),"Second");
+                }
+            }
+
+            var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"../../Footage"));
+            Directory.CreateDirectory(folder);
+            using var log=new StreamWriter(Path.Combine(folder,"Dock"+name+".tsv"));
+            using var film=DetailFilm.Open(lens,target,"Dock"+name);
+            log.WriteLine("frame\ttick\ttruck\tx\ty\tstate\tcargo\tstock\tbayX\tbayY\tgoalX\tgoalY\tpreferredX\tpreferredY\ttrench\tdistance\tparkX\tparkY\tsource\tdelivered\tbaseStock\tdestination\thomeX\thomeY\tchanged");
+            bool changed=false;
+            Vector2 Position() => truck?.Position ?? run.Position;
+            void Sample(int frame,Section team)
+            {
+                var line=team?.Supply;
+                var pos=team?.Position ?? run.Position;
+                var bay=team!=null ? line?.Bay : run.Bay;
+                var state=team==null ? run.State.ToString() : line?.Status ?? "Move";
+                var cargo=team?.Reserve ?? run.Cargo;
+                var stock=site?.Ammo ?? 0;
+                var distance=Vector2.Distance(pos,goal);
+                log.WriteLine(FormattableString.Invariant($"{frame}\t{game.Ticks}\t{team?.Call ?? "Auto"}\t{pos.x:F3}\t{pos.y:F3}\t{state}\t{cargo}\t{stock}\t{bay?.x:F3}\t{bay?.y:F3}\t{goal.x:F3}\t{goal.y:F3}\t{preferred.x:F3}\t{preferred.y:F3}\t{roads.InTrench(pos)}\t{distance:F3}\t{parked?.Position.x:F3}\t{parked?.Position.y:F3}\t{run?.Source?.Name ?? yard.Name}\t{line?.Delivered ?? run?.Deliveries ?? 0}\t{baseSite?.Ammo}\t{run?.Destination?.Name ?? line?.Destination?.Name}\t{run?.Home.x:F3}\t{run?.Home.y:F3}\t{changed}"));
+            }
+            field.Act(Action.Speed,2);
+            field.Act(Action.Pause);
+            int finish=1200,frame=0;
+            Vector2? preferredBase=null;
+            for (;frame<=finish;frame++)
+            {
+                var at=Position();
+                if (!changed && name is ("Late" or "Closed") && run.Bay is Vector2 chosen && (at-chosen).magnitude<27)
+                {
+                    if (name=="Late") parked=game.StageCheck(1,Role.Hauler,chosen,"Parked");
+                    else roads.Block(chosen,3,Travel.Wheel);
+                    if (parked!=null) parked.Reserve=parked.Capacity;
+                    changed=true;
+                }
+                if (name=="Relay" && run.Deliveries==0 && run.Bay.HasValue) preferredBase=run.Bay;
+                if (name=="Relay" && !changed && preferredBase.HasValue && run.Deliveries>0 && run.State==Freight.Loading)
+                {
+                    roads.Block(preferredBase.Value,3,Travel.Wheel);
+                    game.SetPriority(site,Urgency.High);
+                    changed=true;
+                }
+                if (name=="Pause" && frame is 40 or 110) game.PauseSupply(game.Groups[truck.Id],frame==40);
+                Sample(frame,truck);
+                if (other!=null) Sample(frame,other);
+                field.Rig.Frame(Vector2.MoveTowards(at,goal,Mathf.Min(6,Vector2.Distance(at,goal)*.5f)),14);
+                film?.Write();
+                if (frame%100==0) log.Flush();
+                if (finish==1200)
+                {
+                    bool arrived=drive ? (at-goal).magnitude<1 :
+                        ordered ? truck.Supply.Delivered>0 && (other==null || other.Supply.Delivered>0) :
+                        site.Ammo>0 && run.State==Freight.Loading;
+                    if (arrived) finish=Mathf.Min(finish,frame+(ordered ? 60 : 20));
+                }
+                yield return null;
+            }
+            Debug.Log($"DOCK {name} frames={frame} ticks={game.Ticks} stock={site?.Ammo} state={run?.State} changed={changed}");
         }
 
         // Two simultaneous move orders, one fixed shot. -capture-detail writes Footage/Mixed.mjpeg.

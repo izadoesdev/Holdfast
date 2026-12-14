@@ -59,7 +59,7 @@ STAMP = re.compile(r"^\S+Z\|0x[0-9a-f]+\|")
 # code lacks a scenario's flag is refused rather than run, since today's player
 # ignores an unknown -check-* flag and would report the plain smoke test passed.
 SCENARIOS = {name: ["-batchmode", "-siltline-smoke", f"-check-{name}"] for name in (
-    "adapt", "base", "buildings", "camera", "casualties", "closeup", "contacts", "convoy", "daylight", "depot", "enemy",
+    "adapt", "base", "buildings", "camera", "casualties", "closeup", "contacts", "convoy", "daylight", "depot", "docks", "enemy",
     "engineers", "fire", "destruction", "flank", "fleet", "houses", "load", "mixed", "drone", "mortar", "motion", "overview", "placement", "poses",
     "service", "session", "snow", "soak", "squad", "trench", "terrain", "units", "zoom", "menus", "flow", "towns", "rival", "wreck", "distant", "radio", "research")}
 SCENARIOS["smoke"] = ["-batchmode", "-siltline-smoke"]
