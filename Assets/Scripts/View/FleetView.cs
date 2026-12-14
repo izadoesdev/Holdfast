@@ -414,7 +414,7 @@ namespace Siltline
             f.DisplayPoint=pose.Position.World(height);
             f.Body.SetPositionAndRotation(f.DisplayPoint,rotation);
             footing.Add(pose.Position.World(f.GroundHeight),f.GroundTilt*heading,rig.Half,f.Opacity*(pose.Dead ? .7f : 1));
-            if (rig.Turret) Traverse(f,role,pose,rotation,last,phase,dt,impact);
+            if (rig.Turret) Traverse(f,role,pose,rotation,phase,dt,impact);
             if (pose.Dead && age>.8f) rig.Work=0;
             rig.Deploy(role,pose,dt,impact,f.Placed,game.Map);
             if (pose.Dead)
@@ -445,9 +445,7 @@ namespace Siltline
             rig.Settled=pose.Dead && age>=.94f;
         }
 
-        // Idle motion and visible gestures are presentation only. No reference
-        // to a target, enemy order or underlying combat state is needed.
-        void Traverse(Figure f,Role role,in Motion pose,Quaternion chassis,Quaternion previous,float phase,float dt,float impact)
+        void Traverse(Figure f,Role role,in Motion pose,Quaternion chassis,float phase,float dt,float impact)
         {
             var v=f.Vehicle;
             if (pose.Dead)
@@ -456,33 +454,13 @@ namespace Siltline
                 v.Cradle.localRotation=Quaternion.Euler(Mathf.Lerp(v.Elevation,-5,impact),0,0);
                 return;
             }
-            if (pose.ActionUntil!=0 && pose.ActionFacing.sqrMagnitude>.5f)
-            {
-                f.ActionFacing=pose.ActionFacing;
-                f.ActionUntil=pose.ActionUntil;
-            }
-            bool gesture=f.ActionUntil>0 && game.Ticks<f.ActionUntil+15;
-            float target, lift;
-            if (gesture)
-            {
-                // Stabilise the visible assembly through hull turns and terrain tilt.
-                var local=Quaternion.Inverse(chassis)*f.ActionFacing.World(0);
-                target=Mathf.Atan2(-local.x,-local.z)*Mathf.Rad2Deg;
-                lift=Mathf.Asin(Mathf.Clamp(local.y,-1,1))*Mathf.Rad2Deg;
-                if (f.Placed) v.Yaw+=Vector3.SignedAngle(f.Bearing*Vector3.back,previous*Vector3.back,Vector3.up);
-            }
-            else
-            {
-                float sweep=phase*(role==Role.AFV ? 1.08f : role==Role.Tank ? .52f : .77f)+f.Phase*9;
-                float range=role==Role.AFV ? 51 : role==Role.Warden ? 29 : 20;
-                target=(Mathf.Sin(sweep)+.27f*Mathf.Sin(sweep*2.37f))*range/(1+v.Speed*.57f);
-                lift=2.2f+1.35f*Mathf.Sin(sweep*.71f);
-            }
-            // A tank's heavy turret swings at about 40 degrees a second, the
-            // pace the simulation allows it before it fires on a new target.
+            // Traverse is already rate-limited and interpolated in world space.
+            // Undo the rendered chassis rotation, including suspension and tilt.
+            var local=Quaternion.Inverse(chassis)*pose.TurretFacing.World(0);
+            v.Yaw=Mathf.Atan2(-local.x,-local.z)*Mathf.Rad2Deg;
+            float lift=pose.Aiming ? Mathf.Asin(Mathf.Clamp(local.y,-1,1))*Mathf.Rad2Deg :
+                2.2f+1.35f*Mathf.Sin(phase*.71f+f.Phase*9);
             bool heavyTurret=role==Role.Tank;
-            float rate=gesture ? (heavyTurret ? 42 : 126) : role==Role.AFV ? 54 : 32;
-            v.Yaw=f.Placed && !pose.Firing ? Mathf.MoveTowardsAngle(v.Yaw,target,rate*dt) : target;
             v.Elevation=f.Placed ? Mathf.MoveTowards(v.Elevation,lift,dt*26) : lift;
             v.Turret.localRotation=Quaternion.Euler(0,v.Yaw,0);
             v.Cradle.localRotation=Quaternion.Euler(v.Elevation,0,0);
