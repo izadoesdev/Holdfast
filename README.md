@@ -12,7 +12,11 @@ To play from source, open the project in Unity **6000.7.0f1**, load
 `Assets/Scenes/LowWater.unity` and press Play. The scene generates the field
 at runtime. The imported art is included; you don't need Blender to play.
 
-Choose **New battle**, set starting supplies for both sides (100, 200 or 300)
+Choose **New battle** and select **Alder Reach** or **Frostmill**. The winter
+district adds a station, market and freight yards. The railway viaduct carries
+rail only. Use the marked road crossings to reach the yards.
+
+Set starting supplies for both sides (100, 200 or 300)
 and, for timed modes, choose 5, 10, 15, 20 or 30 minutes. **Deploy** starts the clock.
 
 - **Town Control** (default): Score 1,200 points by holding towns. No time limit.
@@ -274,12 +278,16 @@ person and the unit's per-member supply cost rounded up.
 
 Select a squad and press **I** to follow an individual. **J** finds the
 member farthest from the group; **C** regroups around its main body. The
-eight infantry roles have distinct kit, near and far models, and animations
+ten infantry roles have distinct kit, near and far models, and animations
 for movement, work, injury and aid. Within a role, each recruit keeps a
 face and headgear, clothing cut, pack, height and movement style. The
 inspection card shows their face, even after you zoom away and come back.
 Falls combine authored poses with
 spring-driven limb motion and ground contact, not a full rigid-body simulation.
+
+When infantry and vehicles share a road, walkers already crossing can finish.
+Those approaching the road wait for passing traffic or take an open shoulder.
+A stopped vehicle can be walked around. Both groups keep their move orders.
 
 The eight vehicle roles share a visual driver. It animates wheels, tracks,
 turrets, digging arms and service doors from visible motion.
