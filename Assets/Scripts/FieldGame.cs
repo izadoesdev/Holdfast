@@ -19,7 +19,7 @@ namespace Siltline
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
-        PostRunners, NextModel
+        PostRunners, NextModel, FindReport
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -1557,11 +1557,19 @@ namespace Siltline
                 case Action.AimMission:
                     if (Selection.Count==1 && Game.CanOrder(First) && First.Role==Role.Mortar) BeginTool(Tool.AimMission);
                     break;
+                case Action.FindReport:
+                    if (First!=null && hud.SupportPoint(First) is Vector2 reportPoint)
+                    {
+                        BeginNavigation();
+                        hud.ExpandedMap=false;
+                        Rig.Frame(reportPoint);
+                    }
+                    break;
                 case Action.FindDrone:
                     if (First!=null && First.Role==Role.Drone && Game.DronePose(First,1,out var drone))
                     {
                         BeginNavigation();
-                        Rig.Frame(drone.Ground());
+                        Rig.Glide(drone.Ground(),Skirmish.DroneRadius*2);
                     }
                     break;
                 case Action.OccupyTrench:

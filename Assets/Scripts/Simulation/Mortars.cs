@@ -63,6 +63,9 @@ namespace Siltline
         internal FireMission Mission;
         internal Vector2 OrderedPoint;
         internal int MissionOrder=-1;
+        internal bool AutoPaused;
+        // Reserve an automatic job while its radio message is still in flight.
+        internal Vector2? PendingAssignment;
         internal bool SendingMission(Group g) => g.Pending && g.Issued==MissionOrder;
         internal int AvailableRounds
         {
@@ -151,6 +154,7 @@ namespace Siltline
         {
             if (!CanOrder(g)) return "Unable";
             if (g.Role!=Role.Mortar) return "Not a mortar team";
+            if (blue[g.Id].AvailableRounds==0) return "Out of rounds";
             at=Battlefield.Clamp(at);
             float range=(at-g.Position).magnitude;
             if (range<MortarMinimum) return tooClose;
@@ -194,14 +198,28 @@ namespace Siltline
                 record.Place=place;
                 desk.Net?.Order(record,Ticks,Tasking.Fire);
             }
+            else s.PendingAssignment=at;
             desk.LogAt(Ticks,$"{record.Call} / Fire mission / {place}",ordered);
             var network=s.Side>0 ? outbound : inland;
             s.NextMortar=Mathf.Max(s.NextMortar,Ticks+1);
             network.Send(s,Supported(s),() =>
             {
-                if (ordered ? serial<=s.LastOrder || !s.Leader.Mobile : serial!=s.LastOrder || s.Mission!=null) return;
+                if (!ordered) s.PendingAssignment=null;
+                if (record.Issued!=serial) return;
+                if (ordered ? serial<=s.LastOrder : serial!=s.LastOrder || s.Mission!=null || s.AutoPaused) return;
+                if (!s.Leader.Mobile || s.AvailableRounds==0)
+                {
+                    if (ordered)
+                    {
+                        s.LastOrder=serial;
+                        s.Response="Unable to proceed";
+                        network.Report(s,Supported(s));
+                    }
+                    return;
+                }
                 if (ordered)
                 {
+                    s.AutoPaused=false;
                     s.LastOrder=serial;
                     s.Destination=s.Leader.Position;
                     s.Heading=Vector2.zero;
@@ -288,6 +306,8 @@ namespace Siltline
             if (!laid || Ticks<s.NextMortar) return;
             if (s.Mission==null)
             {
+                if (s.AutoPaused || s.PendingAssignment.HasValue || s.AvailableRounds==0 ||
+                    Desk(s.Side).Units[s.Id].Issued!=s.LastOrder) return;
                 s.NextMortar=Ticks+40+s.Id%7;
                 if (Target(s,out var point)) Call(s,point,false);
                 return;
@@ -475,7 +495,12 @@ namespace Siltline
                 if (score<=best || Near(c.Position,s.Side,DangerClose)) continue;
                 bool taken=false;
                 foreach (var team in Teams(s.Side))
-                    taken|=team!=s && team.Mission!=null && DistanceSquared(team.Mission.Target,c.Position)<30*30;
+                {
+                    if (team==s || team.Role!=Role.Mortar) continue;
+                    var record=Desk(team.Side).Units[team.Id];
+                    var assigned=team.SendingMission(record) ? team.OrderedPoint : team.Mission?.Target ?? team.PendingAssignment;
+                    if (assigned.HasValue && DistanceSquared(assigned.Value,c.Position)<30*30) { taken=true; break; }
+                }
                 if (taken) continue;
                 best=score;
                 point=c.Position;

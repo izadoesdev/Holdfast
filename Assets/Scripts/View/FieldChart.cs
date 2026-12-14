@@ -241,14 +241,14 @@ namespace Siltline
                     }
                     if (!ExpandedMap && g.Course.Count>0) Dot(last,9,white,true);
                 }
-                if (picked && g.Role==Role.Mortar && Game.MissionPoint(g) is Vector2 target)
+                if (picked && !ShowSupport(g) && g.Role==Role.Mortar && Game.MissionPoint(g) is Vector2 target)
                 {
                     var mark=MapPoint(target);
                     Stroke(p,mark,3,shadow);
                     Stroke(p,mark,1.5f,amber);
                     TargetMark(mark,amber,14);
                 }
-                if (g.Role==Role.Drone && (picked || ExpandedMap) && Game.DronePose(g,1,out var drone))
+                if (g.Role==Role.Drone && !(picked && ShowSupport(g)) && (picked || ExpandedMap) && Game.DronePose(g,1,out var drone))
                 {
                     var air=MapPoint(drone.Ground());
                     if (picked && g.Scouting) ScoutArea(air);
@@ -293,6 +293,7 @@ namespace Siltline
                 if (ExpandedMap) reserved.Add(new Rect(p.x-7,p.y-7,14,14));
                 if ((p-mouse).sqrMagnitude<49) MemberHint(mark.group,mark.index);
             }
+            SupportOverlay(true);
             var inside=new Rect(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
             if (Game.Rules.Towns) TownMarkers(inside,true);
             if(!ExpandedMap) return;
@@ -492,10 +493,10 @@ namespace Siltline
             Dot(point,9,tint,true);
         }
 
-        static bool ClipAxis(float start,float step,float limit,ref float first,ref float last)
+        static bool ClipAxis(float start,float step,float limit,ref float first,ref float last,float pad=4)
         {
-            if (step==0) return start>=-4 && start<=limit+4;
-            float a=(-4-start)/step, b=(limit+4-start)/step;
+            if (step==0) return start>=-pad && start<=limit+pad;
+            float a=(-pad-start)/step, b=(limit+pad-start)/step;
             first=Mathf.Max(first,Mathf.Min(a,b));
             last=Mathf.Min(last,Mathf.Max(a,b));
             return first<=last;
@@ -819,8 +820,10 @@ namespace Siltline
             float wide=wideness, near=1-wide;
             var bounds=new Rect(6,6,w-Side-14,h-12);
             if (Game.Rules.Towns) TownBounds();
+            SupportOverlay(false);
             foreach (var team in play.Selection)
             {
+                if (ShowSupport(team)) continue;
                 if (team.Role==Role.Drone && Game.DronePose(team,1,out var aircraft) &&
                     Project(aircraft,out var air) && bounds.Contains(air))
                 {
@@ -1371,7 +1374,9 @@ namespace Siltline
                 string error=hit ? Game.MissionError(play.First,play.MissionPoint) : null;
                 var tint=error==null ? amber : accent;
                 if (hit) TargetMark(mouse,tint,24);
-                Tag(error??"Click ground or map to assign target  /  Esc to cancel",
+                string reach=hit ? Join(Phrase("{0} m  /  ",Mathf.RoundToInt(Vector2.Distance(play.First.Position,play.MissionPoint))),
+                    error??"Click to assign", "  /  ", missionReach) : "Pick on the field or map  /  Esc cancels";
+                Tag(reach,
                     new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),tint,16);
                 return;
             }

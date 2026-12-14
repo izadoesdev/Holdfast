@@ -123,6 +123,11 @@ namespace Siltline
                     return;
                 }
                 s.LastOrder = serial;
+                if (s.Role==Role.Mortar)
+                {
+                    s.Mission=null;
+                    s.AutoPaused=intent==Intent.Wait;
+                }
                 s.Response = "Copy: "+text.ToLowerInvariant();
                 if (intent == Intent.Garrison)
                 {

@@ -442,7 +442,12 @@ namespace Siltline
             ReadGarrisons();
             // Panels claim their places first; field labels keep clear of them.
             Measure();
-            if (!ExpandedMap && !ResearchOpen && play.Mode==Tool.Select) FieldLabels();
+            ReadSupport();
+            if (!ExpandedMap && !ResearchOpen)
+            {
+                if (play.Mode==Tool.Select) FieldLabels();
+                else if (play.Mode==Tool.AimMission) { reserved.Clear(); SupportOverlay(false); }
+            }
             Timings.Lap(Timings.Part.Counters,counted);
             if (!ExpandedMap && play.ShowTrench)
             {

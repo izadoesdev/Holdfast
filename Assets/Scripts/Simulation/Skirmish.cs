@@ -707,6 +707,8 @@ namespace Siltline
                     Mix(s.Stats.OrderId); Mix(s.Reserve); Real(s.Spacing); Mix(s.NextAreaEvent);
                     if (s.Role!=Role.Mortar) continue;
                     Mix(s.LaidAt); Mix(s.NextMortar);
+                    if (s.AutoPaused) Mix(-1);
+                    if (s.PendingAssignment is Vector2 job) { Real(job.x); Real(job.y); }
                     if (s.Mission!=null) { Real(s.Mission.Offset.x); Real(s.Mission.Offset.y); Mix(s.Mission.Rounds); }
                 }
             }

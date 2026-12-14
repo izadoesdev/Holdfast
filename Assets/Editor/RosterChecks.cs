@@ -227,6 +227,8 @@ namespace Siltline.Editor
             game.Tick(); // Include the new group in this tick's spatial index.
             Require(game.DronePose(group,1,out var start),"Missing airborne pose");
             Require(game.DroneSees(team,visitor.Leader),"Drone missed an open contact");
+            Require(game.DroneContact(team,visitor.Leader.Key) && !game.DroneContact(team,team.Leader.Key) &&
+                !game.DroneContact(team,-1),"Drone contact highlights do not match the current view");
             var desk=game.Headquarters;
             var radio=new Radio(desk,team.Position);
             radio.Advance(game.Ticks);
@@ -239,6 +241,10 @@ namespace Siltline.Editor
             radio.Advance(game.Ticks+100);
             Require(desk.PendingDroneReports.Count==0 && team.LastDroneReport is Sighting last &&
                 desk.Contacts.TryGetValue(last.Key,out var seen) && seen.At==last.At,"Map reports never arrived");
+            var report=team.LastDroneReport.Value;
+            foreach(var member in visitor.People) member.Position=new Vector2(320,256);
+            Require(!game.DroneContact(team,report.Key) && team.LastDroneReport.Value.Position==report.Position,
+                "A contact left view but the marker followed it");
             Require(game.Map.Routes.Nearest(team.Position+Vector2.right*24,Travel.Foot,out var goal,12) &&
                 game.Move(group,goal),"Drone team refused movement");
             game.Tick();

@@ -1303,6 +1303,12 @@ namespace Siltline
                 Require(game.DronePose(group,1,out var air) ? null : "Lost flight while opening chart");
                 Save(lens,target,"DroneStatus");
                 yield return CompactSupport(hud,lens,target,Action.FindDrone,"DroneCompact");
+                Require(hud.SupportPoint(group)==team.LastDroneReport?.Position ? null : "Drone report moved");
+                Point(mouse,new Vector2(780,380));
+                for (int i=0;i<45;i++) yield return null;
+                Require(field.Rig.Span>Skirmish.DroneRadius && game.DronePose(group,1,out air) &&
+                    Vector2.Distance(air.Ground(),field.Rig.Focus)<30 ? null : "Find drone lost the patrol");
+                Save(lens,target,"DronePatrol");
                 var cameraHome=lens.transform.position;
                 float span=lens.orthographicSize;
                 lens.transform.position=air-lens.transform.forward*40;
@@ -1313,6 +1319,55 @@ namespace Siltline
                 Require(game.Move(group,game.Map.Yard) ? null : "Drone team refused movement");
                 for (int i=0;i<60 && group.Scouting;i++) yield return null;
                 Require(!group.Scouting ? null : "Drone kept scouting after recall");
+
+                var crew=game.StageCheck(1,Role.Mortar,origin+Vector2.up*20);
+                var battery=game.Groups[crew.Id];
+                var point=crew.Position+Vector2.right*190;
+                for (int i=0;i<50 && battery.ReportedAt<0;i++) game.Tick();
+                field.Act(Action.Group,crew.Id);
+                field.Rig.Frame(crew.Position,120);
+                for (int i=0;i<5;i++) yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.MapLayer));
+                Require(hud.ExpandedMap ? null : "Show range did not open map");
+                field.Act(Action.Chart);
+                for (int i=0;i<5;i++) yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.AimMission));
+                Require(field.Mode==Tool.AimMission ? null : "Target control failed");
+                Vector2 Ground(Vector2 p) => lens.WorldToScreenPoint(p.World(game.Map.Natural(p)));
+                yield return Click(mouse,Ground(crew.Position+Vector2.right*18));
+                Require(!hud.SupportPoint(battery).HasValue ? null : "Invalid point accepted");
+                Require(field.Mode==Tool.AimMission ? null : "Invalid point forced a restart");
+                field.Rig.Frame((crew.Position+point)*.5f,218);
+                Point(mouse,Ground(point));
+                for (int i=0;i<6;i++) yield return null;
+                Save(lens,target,"SupportRange");
+                yield return Click(mouse,Ground(point));
+                for (int i=0;i<5;i++) yield return null;
+                Require(hud.SupportPoint(battery) is Vector2 assigned && Vector2.Distance(assigned,point)<4 ?
+                    null : "Missing ordered point");
+                yield return CompactSupport(hud,lens,target,Action.FindReport,"SupportCompact");
+                field.Act(Action.Chart);
+                for (int i=0;i<5;i++) yield return null;
+                Save(lens,target,"SupportChart");
+                field.Act(Action.Chart);
+                for (int i=0;i<5;i++) yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.FindReport));
+                Point(mouse,new Vector2(780,380));
+                for (int i=0;i<80;i++) yield return null;
+                Require(Vector2.Distance(field.Rig.Focus,point)<10 ? null : "Find target missed its point");
+                Save(lens,target,"SupportTarget");
+                foreach (var role in new[]{Role.Sniper,Role.AntiArmor})
+                {
+                    var pair=game.StageCheck(1,role,origin+Vector2.right*(role==Role.Sniper?20:45));
+                    game.StageCheck(-1,role==Role.Sniper?Role.Guard:Role.Warden,pair.Position+Vector2.right*22);
+                    for (int i=0;i<55;i++) game.Tick();
+                    field.Act(Action.Group,pair.Id);
+                    field.Rig.Frame(pair.Position,role==Role.Sniper?306:186);
+                    for (int i=0;i<5;i++) yield return null;
+                    Require(field.First==game.Groups[pair.Id] && hud.SupportPoint(field.First).HasValue &&
+                        hud.HasPanelControl(Action.FindReport,0) ? null : "No report control for "+role);
+                    Save(lens,target,role+"Support");
+                }
             }
             else if (Flag("-check-mixed"))
                 yield return Mixed(field,lens,target);

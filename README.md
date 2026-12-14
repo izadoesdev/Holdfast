@@ -392,10 +392,16 @@ Hover an individual enemy report to see which unit was spotted and when.
 The Zarya IFV and the Volna 6×6 fill the same roles as the Bradley and
 Marten. The rival's supply trucks have long bonnets and paired white bars.
 
-Select a drone team and stop it outdoors to start scouting. **Find drone**
-centers the camera on the aircraft. The map shows the area it covers, and
-the team card gives the most recent report, grid and age once received.
-Move the team to recall the drone and scout a different area.
+Select a drone team to see its patrol around the team. White dashes show
+the route. The blue circle moves with the drone and blue rings mark contacts
+currently in view. **Find drone** centers the camera on the aircraft.
+**Find report** takes you to the last reported position. Check its age on
+the card. Moving the team recalls the drone. It launches again when the
+team stops outdoors.
+
+Select marksmen or an AT team to see their range and which contacts they
+favor. When a team reports a target, **Find report** shows where the team
+last saw it.
 
 Visible rounds pan past the camera. A near pass, a report and an impact
 can come from different places. Unseen fire gives away no direction to its
@@ -448,9 +454,13 @@ softens the bounce, and pieces disappear at the water surface.
 
 ### Mortars
 
-Select the team to see its current activity, remaining rounds and target.
-**Pick target** accepts a click on the field or map. The card distinguishes
-your orders from automatic reports. Escape cancels the selection.
+Select the team to see its range, activity and remaining rounds. **Show
+range** opens the district map. Red dashes mark the inner limit and gold
+marks the outer limit where it crosses the map. **Pick target** accepts a
+click on the field or map. Escape cancels picking. A gold line connects
+the team to its target. **Find target** centers the camera there. The card
+distinguishes your orders from automatic reports. Hold (X) cancels the
+assignment and pauses automatic orders until you move or pick a new target.
 
 A mortar team is three people with a 60 mm mortar, after the US M224: 120
 supplies from the selected FOB. Its figures follow the published ones:

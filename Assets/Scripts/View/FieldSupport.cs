@@ -1,0 +1,254 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline
+{
+    // One selection layer, shared by the terrain, minimap and district map.
+    public sealed partial class FieldHud
+    {
+        readonly List<(int key,Vector2 position)> droneContacts=new(16);
+        static readonly string missionReach=$"{Skirmish.MortarMinimum:0}–{Skirmish.MortarMaximum:0} m";
+
+        // Reported focus is a snapshot. Never follow a hidden opponent's current position.
+        Sighting? SupportReport(Group g)
+        {
+            if (g.Role==Role.Drone)
+            {
+                var last=Game.Sections(1)[g.Id].LastDroneReport;
+                return last.HasValue && Game.Ticks-last.Value.At<CommandPost.Expiry ? last : null;
+            }
+            Sighting? latest=null;
+            if (g.Role is Role.Sniper or Role.AntiArmor && g.People!=null)
+                foreach (ref readonly var member in g.People.AsSpan())
+                {
+                    if (!member.Focused || member.Direct is not Sighting seen ||
+                        member.Condition is Condition.Dead or Condition.Unable ||
+                        !Sighting.Recent(seen.At,-1,Game.Ticks) || !play.Picture.ContainsKey(seen.Key)) continue;
+                    if (!latest.HasValue || seen.At>latest.Value.At) latest=seen;
+                }
+            return latest;
+        }
+
+        internal Vector2? SupportPoint(Group g) => g.Role==Role.Mortar ? Game.MissionPoint(g) : SupportReport(g)?.Position;
+
+        void ReadSupport()
+        {
+            droneContacts.Clear();
+            var g=play.First;
+            if (g==null || g.Role!=Role.Drone || !ShowSupport(g) || !g.Scouting) return;
+            var team=Game.Sections(1)[g.Id];
+            var poses=play.View.EnemyPoses;
+            for(int i=0;i<poses.Count;i++)
+            {
+                var enemy=poses[i];
+                if (play.View.InSight.Contains(enemy.Key) && Game.DroneContact(team,enemy.Key))
+                    droneContacts.Add((enemy.Key,enemy.Motion.Position));
+            }
+        }
+
+        Vector2 SupportScreen(Vector2 point,bool map)
+        {
+            if (map) return MapPoint(point);
+            Project(point.World(Game.Map.Elevation(Battlefield.Clamp(point))+.25f),out var p);
+            return p;
+        }
+
+        // Clip before stroking so a far-off objective still has a visible direction.
+        static bool SpanIn(Rect bounds,Vector2 a,Vector2 b,out Vector2 start,out Vector2 end)
+        {
+            var d=b-a;
+            float lo=0,hi=1;
+            bool show=ClipAxis(a.x-bounds.x,d.x,bounds.width,ref lo,ref hi,0) &&
+                      ClipAxis(a.y-bounds.y,d.y,bounds.height,ref lo,ref hi,0);
+            start=a+lo*d;
+            end=a+hi*d;
+            return show;
+        }
+
+        void Trace(Vector2 a,Vector2 b,Color32 tint,float width)
+        {
+            Stroke(a,b,width+2.5f,shadow);
+            Stroke(a,b,width,tint);
+        }
+
+        void SupportRing(Rect bounds,bool map,Vector2 center,float radius,Color32 tint,bool dashed=false)
+        {
+            if (radius>Battlefield.Height)
+            {
+                var corner=new Vector2(Mathf.Max(center.x,Battlefield.Width-center.x),Mathf.Max(center.y,Battlefield.Height-center.y));
+                if (corner.sqrMagnitude<radius*radius) return;
+            }
+            var previous=center+Vector2.right*radius;
+            var a=SupportScreen(previous,map);
+            int count=radius>Battlefield.Height ? 144 : 72;
+            for(int i=1;i<=count;i++)
+            {
+                float angle=i*(2*Mathf.PI/count);
+                var point=center+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*radius;
+                var b=SupportScreen(point,map);
+                if ((!dashed || i%3!=0) && SpanIn(new Rect(0,0,Battlefield.Width,Battlefield.Height),
+                    previous,point,out var u,out var v))
+                {
+                    var from=Battlefield.Inside(previous) ? a : SupportScreen(u,map);
+                    var to=Battlefield.Inside(point) ? b : SupportScreen(v,map);
+                    if (SpanIn(bounds,from,to,out var first,out var last)) Trace(first,last,tint,map?1.6f:2);
+                }
+                previous=point;
+                a=b;
+            }
+        }
+
+        void ArrowHead(Vector2 at,Vector2 dir,Color32 tint,float size)
+        {
+            var across=Vector2.Perpendicular(dir)*size*.55f;
+            var back=at-dir*size;
+            Trace(back+across,at,tint,2.5f);
+            Trace(back-across,at,tint,2.5f);
+        }
+
+        void SupportLegend(Rect slot,Group g)
+        {
+            bool mortar=g.Role==Role.Mortar,drone=g.Role==Role.Drone;
+            var team=Game.Sections(1)[g.Id];
+            string title=mortar ? Join("Mortars  /  ",missionReach) :
+                drone ? g.Scouting ? Phrase("Drone  /  {0} in view",droneContacts.Count) : Activity(g) :
+                Join(g.Stats.Name,Phrase("  /  {0} m",Mathf.RoundToInt(team.Leader.Range)));
+            string first=mortar ? "Red dashes   Too close" : drone ? "White dashes   Patrol" : "Blue dashes   Range";
+            string second=mortar ? "Gold line   Target" : drone ? "Blue rings   In view" : "White ring   Last report";
+            float step=Mathf.Min(23,slot.height/4);
+            void Line(string text,float row,Color32 tint) =>
+                Text(text,slot.center.x,slot.center.y+row*step,15,tint,Type.Heavy,Align.Center,max:slot.width-8);
+            Line(title,-1.5f,white);
+            Line(first,-.5f,mortar?accent:drone?paper:ice);
+            Line(second,.5f,mortar?amber:drone?ice:paper);
+            Line("M to close",1.5f,quiet);
+        }
+
+        void FlightOverlay(Group g,Section team,Rect bounds,bool map,Vector3 aircraft)
+        {
+            var origin=SupportScreen(g.Position,map);
+            var ground=SupportScreen(aircraft.Ground(),map);
+            var air=ground;
+            if (!map) Project(aircraft,out air);
+            if (g.Scouting) SupportRing(bounds,map,aircraft.Ground(),Skirmish.DroneRadius,ice);
+            if (g.FlightState!=DroneState.Recalling)
+            {
+                var from=SupportScreen(Game.PatrolPoint(team),map);
+                for(int i=1;i<=48;i++)
+                {
+                    var to=SupportScreen(Game.PatrolPoint(team,i*Mathf.PI/24),map);
+                    if (i%2==1 && SpanIn(bounds,from,to,out var a,out var b)) Trace(a,b,Fade(white,.8f),1.6f);
+                    if (i==5 && bounds.Contains(to) && (!map || ExpandedMap))
+                        ArrowHead(to,(to-from).normalized,white,map?10:16);
+                    from=to;
+                }
+            }
+            if (SpanIn(bounds,origin,ground,out var first,out var last)) Trace(first,last,ice,1.4f);
+            if (!map && SpanIn(bounds,ground,air,out var foot,out var top)) Trace(foot,top,white,1.5f);
+            foreach (var (_,point) in droneContacts)
+            {
+                var p=SupportScreen(point,map);
+                if (!bounds.Contains(p)) continue;
+                float size=map ? ExpandedMap ? 24 : 14 : 45;
+                Dot(p,size+3,ink,true);
+                Dot(p,size,ice,true);
+            }
+            if (bounds.Contains(air))
+            {
+                float size=map && !ExpandedMap ? 16 : 24;
+                var tint=g.Scouting?ice:amber;
+                if (!map && play.Rig.Span<18) Dot(air,40,tint,true);
+                else
+                {
+                    Dot(air,size+5,ink);
+                    Icon(Insignia(g.Role),air.x-size/2,air.y-size/2,size,tint);
+                }
+                reserved.Add(new Rect(air.x-14,air.y-14,28,28));
+            }
+        }
+
+        void SupportCaption(Rect bounds,Vector2 spot,string text,Color32 color)
+        {
+            float width=Length(text,16,Type.Heavy)+20;
+            for (int i=0;i<4;i++)
+            {
+                var p=spot+(i<2 ? Vector2.up*(i==0?-38:38) : Vector2.right*(i==2?1:-1)*(26+width/2));
+                var r=new Rect(p.x-width/2,p.y-14,width,28);
+                if (!bounds.Contains(r.min) || !bounds.Contains(r.max) || !Clear(r)) continue;
+                reserved.Add(r);
+                Tag(text,p,color,16,false,bounds);
+                return;
+            }
+        }
+
+        void SupportOverlay(bool map)
+        {
+            var g=play.First;
+            if (g==null || !ShowSupport(g) || play.Mode is not (Tool.Select or Tool.AimMission)) return;
+            var team=Game.Sections(1)[g.Id];
+            var bounds=map ? chart : new Rect(6,6,w-Side-14,h-12);
+            var origin=SupportScreen(g.Position,map);
+            if (g.Role==Role.Drone)
+            {
+                if (Game.DronePose(g,1,out var aircraft)) FlightOverlay(g,team,bounds,map,aircraft);
+            }
+            else if (g.Role==Role.Mortar)
+            {
+                SupportRing(bounds,map,g.Position,Skirmish.MortarMinimum,accent,true);
+                SupportRing(bounds,map,g.Position,Skirmish.MortarMaximum,amber);
+                if (play.Mode==Tool.AimMission)
+                {
+                    if (!play.OverHud || chart.Contains(mouse))
+                    {
+                        var preview=SupportScreen(play.MissionPoint,map);
+                        var tint=Game.MissionError(g,play.MissionPoint)==null ? amber : accent;
+                        if (SpanIn(bounds,origin,preview,out var a,out var b)) Trace(a,b,tint,2);
+                        if (map && !chart.Contains(mouse) && bounds.Contains(preview)) TargetMark(preview,tint,14);
+                    }
+                    if (!map && bounds.Contains(origin))
+                    {
+                        Dot(origin,32,ink);
+                        Icon(Insignia(g.Role),origin.x-12,origin.y-12,24,white);
+                    }
+                }
+            }
+            else SupportRing(bounds,map,g.Position,team.Leader.Range,ice,true);
+
+            bool mission=g.Role==Role.Mortar;
+            var report=SupportReport(g);
+            if ((mission ? Game.MissionPoint(g) : report?.Position) is not Vector2 location) return;
+            var spot=SupportScreen(location,map);
+            var color=mission ? amber : paper;
+            bool mini=map && !ExpandedMap;
+            if (mission && SpanIn(bounds,origin,spot,out var start,out var end))
+                Trace(start,end,color,mini?2:3.5f);
+            if (bounds.Contains(spot) && (map || !card.Contains(spot) && !ticker.Contains(spot) && !roster.Contains(spot)))
+            {
+                float size=mini?17:34;
+                bool live=false;
+                if (g.Role==Role.Drone)
+                    foreach (var contact in droneContacts)
+                        if (contact.key==report?.Key && (SupportScreen(contact.position,map)-spot).sqrMagnitude<size*size) { live=true; break; }
+                if (!live) TargetMark(spot,color,size);
+                if (!mini)
+                {
+                    string caption=mission ? Join(team.SendingMission(g) || team.Mission.Ordered ? "Your target  " : "Auto target  ",GridName(location)) :
+                        live ? "In view" : Phrase("Report  /  {0}s ago",ReportAge(report.Value.At));
+                    SupportCaption(bounds,spot,caption,live?ice:color);
+                }
+                reserved.Add(new Rect(spot.x-size*.6f,spot.y-size*.6f,size*1.2f,size*1.2f));
+            }
+            else if (!map)
+            {
+                var safe=Rect.MinMaxRect(25,Mathf.Max(100,ticker.yMax+10),w-Side-28,card.y-30);
+                if (safe.height>0 && SpanIn(safe,safe.center,spot,out _,out var edge))
+                {
+                    var direction=(spot-safe.center).normalized;
+                    ArrowHead(edge,direction,color,19);
+                    SupportCaption(bounds,edge-direction*22,mission?"Target":"Report",color);
+                }
+            }
+        }
+    }
+}

@@ -81,7 +81,7 @@ namespace Siltline
             new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,6.8f,2,360),
             new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,8.4f,3),
             new Profile("Workshop", "Park beside builders. Does not stack.", Travel.Wheel,1,115,6.2f,2),
-            new Profile("AT team", "Specialists with an advantage against armor.", Travel.Foot,3,115,2.48f),
+            new Profile("AT team", "Prioritizes armored vehicles. Three people.", Travel.Foot,3,105,2.48f),
             new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,4.6f,4),
             new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
             new Profile("Swift relay", "Fast mobile relay.", Travel.Wheel,1,160,8.1f,2,relay:35),
@@ -271,6 +271,7 @@ namespace Siltline
         public string Grade => Profile.Grades[GradeIndex].name;
         public readonly int At;
         public readonly Sighting? Direct, Shared;
+        internal readonly bool Focused;
         public int SawAt => Direct?.At ?? -1;
         public int HeardAt => Shared?.At ?? -1;
         public readonly bool Sheltered, Recovered, Running, Smoking;
@@ -305,6 +306,7 @@ namespace Siltline
             Experience = p.Experience;
             Injuries = p.Injuries;
             Direct = p.Seen;
+            Focused = p.Target!=null && Direct?.Key==p.Target.Key;
             Shared = p.Heard;
             Sheltered = p.Sheltered;
             InTrench=p.InTrench;

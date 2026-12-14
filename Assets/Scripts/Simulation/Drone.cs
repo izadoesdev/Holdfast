@@ -39,6 +39,13 @@ namespace Siltline
             return (low+high+Vector2.Scale(high-low,new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))))*.5f;
         }
 
+        internal Vector2 PatrolPoint(Section s,float ahead=0) =>
+            DroneLoop(s.Position,Seconds*.28f+s.Id*2.4f+ahead);
+
+        // The HUD only passes contacts already drawn in the current view.
+        internal bool DroneContact(Section s,int key) =>
+            (uint)key<(uint)people.Count && people[key].Team.Side!=s.Side && DroneSees(s,people[key]);
+
         void StepDrone(Section s,Radio radio)
         {
             var record=Desk(s.Side).Units[s.Id];
@@ -48,7 +55,7 @@ namespace Siltline
             s.PreviousDronePoint=s.Flight==0 ? s.Position : s.DronePoint;
             float speed=Mathf.Max(1,s.Bonus(idle ? Tech.QuickLaunch : Tech.Recall));
             s.Flight=Mathf.MoveTowards(s.Flight,idle ? 1 : 0,speed*Step/3);
-            var loop=DroneLoop(s.Position,Seconds*.28f+s.Id*2.4f);
+            var loop=PatrolPoint(s);
             s.DronePoint=Vector2.Lerp(s.Position,loop,Mathf.SmoothStep(0,1,s.Flight));
             var delta=s.DronePoint-s.PreviousDronePoint;
             s.PreviousDroneYaw=s.DroneYaw;

@@ -163,7 +163,7 @@ namespace Siltline
             sinceCommand = 0;
         }
 
-        void Glide(Vector2 at, float span)
+        internal void Glide(Vector2 at, float span)
         {
             StopMotion();
             sinceCommand = 0;

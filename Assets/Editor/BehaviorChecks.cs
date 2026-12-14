@@ -20,6 +20,7 @@ namespace Siltline.Editor
             Contacts(flat,start);
             SightBoundary(flat,start);
             SupportRoles(flat,start);
+            SupportOrders(flat);
             MovingFire(flat,start);
             Priorities(flat,start);
             OpenGround(flat,start);
@@ -261,6 +262,55 @@ namespace Siltline.Editor
             var group=game.ResidentDesk.Units[team.Id];
             Check(game.Shells.Count>0 && group.OnMission && !group.Pending,
                 $"automatic mission interrupted: {group.Task} {group.Feedback}, active={group.OnMission}, setup={team.LaidAt}, at {team.Position}");
+        }
+
+        static void SupportOrders(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            var at=new Vector2(80.5f,50.5f);
+            var point=at+Vector2.up*214;
+            var a=game.StageCheck(1,Role.Mortar,at);
+            var b=game.StageCheck(1,Role.Mortar,at+Vector2.right*8);
+            void Advance(int ticks) { for(int i=0;i<ticks;i++) game.Tick(); }
+            Advance(Skirmish.LayTicks-10);
+            game.Headquarters.Receive(new Sighting(9001,game.Ticks,"Test",point,Vector2.down,Role.Line),game.Ticks);
+            Advance(150);
+            Check((a.Mission!=null) != (b.Mission!=null),"one automatic report must get one assignment");
+            var assigned=a.Mission!=null?a:b;
+            var spare=assigned==a?b:a;
+            var group=game.Groups[spare.Id];
+            spare.Reserve=0;
+            foreach (var p in spare.People) p.Ammo=0;
+            int serial=group.Issued;
+            Check(game.FireMission(group,point)!=null && group.Issued==serial && !group.Pending,
+                "empty team accepted a job");
+            spare.Leader.Ammo=Person.Pouch;
+            Check(game.FireMission(group,point)==null && game.MissionPoint(group)==point,
+                "resupplied team could not override automatic assignment");
+            Advance(120);
+            Check(spare.Mission is { Ordered:true },"manual assignment lost");
+            game.Stop(group);
+            Advance(150);
+            Check(!group.Pending && game.MissionPoint(group)==null,"acknowledged hold kept an old job");
+            Check(game.FireMission(group,point)==null,"new job refused after hold");
+            game.Stop(group);
+            Advance(150);
+            Check(!group.Pending && game.MissionPoint(group)==null,"late reply revived a cancelled job");
+            game.Headquarters.Receive(new Sighting(9002,game.Ticks,"Test",point+Vector2.right*60,Vector2.down,Role.Line),game.Ticks);
+            Advance(160);
+            Check(spare.AutoPaused && spare.Mission==null && !spare.PendingAssignment.HasValue,
+                "automatic assignment bypassed hold");
+            Check(game.FireMission(group,point)==null,"held team refused a new assignment");
+            foreach (var p in spare.People) p.Ammo=0;
+            Advance(160);
+            Check(!group.Pending && game.MissionPoint(group)==null,"resources lost in transit left a pending job");
+            spare.Leader.Ammo=Person.Pouch;
+            var replacement=point+Vector2.right*40;
+            Check(game.FireMission(group,point)==null && game.FireMission(group,replacement)==null,
+                "could not replace pending order");
+            Advance(160);
+            Check(!group.Pending && !spare.AutoPaused && spare.Mission?.Target==replacement,
+                "replacement order lost to an earlier reply");
         }
 
         static void MovingFire(Vale flat,Vector2 at)
