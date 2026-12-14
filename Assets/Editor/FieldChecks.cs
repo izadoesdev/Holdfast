@@ -3112,7 +3112,15 @@ namespace Siltline.Editor
         // in from 75 to 110 degrees round, and only then do both go in.
         static string Conquest(Vale vale)
         {
-            var game=new Skirmish(vale);
+            // The open approaches on the new plateau allow a direct win.
+            // Exercise that opening and a separate turning movement. Both
+            // commanders must still take the yard within the original time.
+            return ConquestScenario(vale,0,false)+" / "+ConquestScenario(vale,2,true);
+        }
+
+        static string ConquestScenario(Vale vale,int seed,bool checkFlank)
+        {
+            var game=new Skirmish(vale,new MatchRules(BattleMode.Conquest),seed);
             string story="";
             int attacks=0, flanks=0, assaults=0;
             float turn=0, swing=float.MaxValue, hold=float.MaxValue;
@@ -3147,7 +3155,9 @@ namespace Siltline.Editor
             foreach (var g in game.ResidentDesk.Units)
                 story+=$" [{g.Call} {g.Task} '{g.Feedback}' {(g.Position-game.Company.Yard).magnitude:F0} m from Alder, {g.Present} up {g.Wounded} hurt, pending {g.Pending} busy {g.Busy}]";
             foreach (var p in game.People) if (p.Team.Side>0) story+=$" ({p.Name} {p.Health} {p.Duty} {(p.Position-game.Company.Yard).magnitude:F0} m)";
-            Require(game.Winner==-1,$"a passive company still held FOB Alder after {game.Seconds/60:F0} min ({game.Rival.Count} enemy units):"+story);
+            Require(game.Winner==-1,$"a passive company still held FOB Alder ({game.Company.Sites[0].Capture:P0} captured, {flanks} flanks, {assaults} carried in) after {game.Seconds/60:F0} min ({game.Rival.Count} enemy units):"+story);
+            if (!checkFlank && flanks==0)
+                return $"passive company overrun at {game.Seconds/60:F1} min after {attacks} attacks";
             Require(flanks>0 && assaults>0 && turn>=70 && turn<=115 && swing>=35 && hold>=30,
                 $"no fire and flank on FOB Alder: {flanks} planned, {assaults} carried in, flank {turn:F0} deg round, "+
                 $"flank group within {swing:F0} m on its way round, fire group within {hold:F0} m before the assault;"+story);

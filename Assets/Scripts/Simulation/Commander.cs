@@ -1578,9 +1578,18 @@ namespace Siltline
         // Release the groups on arrival, or after two minutes with whoever came.
         bool Assemble(CommandPost reports,int tick)
         {
+            // A group that has already passed its rally on this same advance
+            // (for example, on a probe) should not march back to join it.
+            bool AtRally(Group g)
+            {
+                var spot=RallySpot(g);
+                return plan==Approach.Advance
+                    ? Battlefield.DistanceToLine(g.Position,spot,axis[g.Id])<20
+                    : (g.Position-spot).sqrMagnitude<20*20;
+            }
             bool together=true;
             foreach (var g in reports.Units)
-                if (assault.Contains(g.Id) && (g.Position-RallySpot(g)).sqrMagnitude>=20*20) together=false;
+                if (assault.Contains(g.Id) && !AtRally(g)) together=false;
             // Arrival of the last group releases the order, including after a diversion.
             if (together || tick-launched>=2400)
             {
@@ -1592,7 +1601,15 @@ namespace Siltline
                 if (plan==Approach.Advance && Vector2.Distance(assembly,objective)>=100 && map!=null)
                 {
                     map.Routes.Nearest(home,Travel.Foot,out var start,8);
-                    if (Ground(objective+u*92,start,out var line)) phaseLine=line;
+                    if (Ground(objective+u*92,start,out var line))
+                    {
+                        phaseLine=line;
+                        // If a group already reported from the far side, the
+                        // intermediate stop has served its purpose.
+                        foreach (var g in reports.Units)
+                            if (assault.Contains(g.Id) && Vector2.Dot(g.Position-line,u)<=0)
+                            { phaseLine=null; break; }
+                    }
                 }
                 if (flank>=0)
                 {
@@ -1603,7 +1620,7 @@ namespace Siltline
                 return false;
             }
             foreach (var g in available)
-                if (assault.Contains(g.Id))
+                if (assault.Contains(g.Id) && !AtRally(g))
                     Task(g,new Direction(g.Id,Around(g,RallySpot(g)),"Form up"),tick,600);
             Escort(reports,tick);
             return true;
@@ -1811,7 +1828,11 @@ namespace Siltline
             bool readyPair=minutes>5 || lost;
             if (canStart && holder!=null && !danger.HasValue && readyPair)
             {
-                if (minutes>12 && available.Count==0 && defender!=null && reports.KnownBases.Count>0)
+                // A quiet base can release the second squad once it has a
+                // working clinic and motor pool to support the advance. Keep the fallback for a
+                // company whose production was interrupted.
+                bool supported=Ready(Works.Clinic) && Ready(Works.MotorPool);
+                if ((supported || minutes>12) && available.Count==0 && defender!=null && reports.KnownBases.Count>0)
                 {
                     available.Add(defender);
                     defender=null;

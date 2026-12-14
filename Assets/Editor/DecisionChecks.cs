@@ -89,7 +89,8 @@ namespace Siltline.Editor
             AmbulanceArrival();
             Specialists(vale,field);
             NormalProgression(vale);
-            InterruptedExpansion(vale);
+            InterruptedExpansion(vale,3);
+            InterruptedExpansion(vale,8);
             Debug.Log("Commander decision checks passed");
         }
 
@@ -146,14 +147,14 @@ namespace Siltline.Editor
             Require(!ai.Orders.Exists(d=>d.Group==0),"Response bypassed cooldown");
         }
 
-        static void InterruptedExpansion(Vale vale)
+        static void InterruptedExpansion(Vale vale,int warmup)
         {
             var game=new Skirmish(vale);
             var alder=game.Company.Yard;
             var thorn=game.Rival.Yard;
             // Reproduce a capture warm-up offset that previously let a
             // temporarily reassigned scout enter a checkpoint pair.
-            for (int i=0;i<270*20+3;++i) game.Tick();
+            for (int i=0;i<270*20+warmup;++i) game.Tick();
             var at=thorn+(alder-thorn).normalized*40;
             if (game.Map.Routes.Nearest(at,Travel.Foot,out var open,10)) at=open;
             game.StageCheck(1,Role.Scout,at);
@@ -179,7 +180,7 @@ namespace Siltline.Editor
                 Require(resumed && game.Resident.Secured==3,"Skipped local response, patrol return or checkpoint progression");
                 return;
             }
-            Require(false,$"Expansion stalled after distraction: {game.Resident.Secured} stops, nearest Line {closest:F1} m");
+            Require(false,$"Expansion stalled after distraction (offset {warmup}): {game.Resident.Secured} stops, nearest Line {closest:F1} m");
         }
 
         static void Specialists(Vale vale,Battlefield field)
