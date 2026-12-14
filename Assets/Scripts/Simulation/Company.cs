@@ -18,6 +18,25 @@ namespace Siltline
         public readonly string Name, Description;
         internal Role Family { get; private set; }
         internal string Model { get; private set; }
+        internal string RivalModel { get; private set; }
+        // A delivered report describes the opposing vehicle, even after
+        // the contact has left sight. The two sides share the order rules.
+        internal string RivalName => Model switch
+        {
+            "Warden" => "Zubr carrier",
+            "IFV" => "Veles IFV",
+            "Bradley" => "Zarya IFV",
+            "AFV" => "Sova relay",
+            "Marten" => "Volna 6×6",
+            "Tank" => "Grom heavy tank",
+            "Hauler" => "Kedr supply truck",
+            "Bowser" => "Ladoga tanker",
+            "Highland" => "Taiga heavy truck",
+            "Ambulance" => "Lipa ambulance",
+            "Workshop" => "Kuznya workshop",
+            "Mole" => "Krot excavator",
+            _ => Name
+        };
         internal int OrderId { get; private set; }
         internal readonly int RelayRange;
         public readonly int Members, Cost, Personnel, Cargo;
@@ -97,7 +116,11 @@ namespace Siltline
                 Roster[i].Model=((Role)i).ToString();
             }
             Orders=new List<Profile>(Roster) { Bradley,Marten,Bowser,Highland }.ToArray();
-            for (int i=0;i<Orders.Length;i++) Orders[i].OrderId=i;
+            for (int i=0;i<Orders.Length;i++)
+            {
+                Orders[i].OrderId=i;
+                Orders[i].RivalModel="Rival"+Orders[i].Model;
+            }
         }
     }
 

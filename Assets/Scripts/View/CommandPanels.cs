@@ -866,7 +866,7 @@ namespace Siltline
                     _ => "Grounded  /  Waiting for the team to stop"
                 };
                 if (g.Scouting && team.LastDroneReport is Sighting seen && Game.Ticks-seen.At<CommandPost.Expiry)
-                    state=Join("Scouting  /  ",seen.Stats.Name,
+                    state=Join("Scouting  /  ",seen.Stats.RivalName,
                         Join(" at ",GridName(seen.Position)),Phrase("  /  {0}s ago",ReportAge(seen.At)));
                 detail=g.Scouting ? "Reports enemies to your map. Move the team to scout elsewhere." :
                     "Scouts automatically when the team stops outdoors.";

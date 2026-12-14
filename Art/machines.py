@@ -115,6 +115,7 @@ def relief(key, x, y, edge):
 
 def surface(key, livery, vehicle=False):
     """Swatch UVs cover pixels 17..239. Wear falls off into a matching mip gutter."""
+    rival = livery==LIVERIES["_Rival"]
     tint = COLORS[key]
     base = paint.rgb(livery[tint] if isinstance(tint, int) else tint)
     rng = np.random.default_rng(271 + list(COLORS).index(key))
@@ -168,7 +169,17 @@ def surface(key, livery, vehicle=False):
         wear += 7*np.cos(np.hypot(x-128, y-128)*.92)
     tile = Image.new("RGB", (256, 256), tuple(base.astype(int)))
     draw = ImageDraw.Draw(tile)
-    if key == "serial":
+    if key == "serial" and rival:
+        # Stencilled depot number, with a break in the horizontal strokes.
+        draw.rectangle((24,27,232,229),outline="#898b71",width=3)
+        for start,lower in ((50,102),(140,140)):
+            for a in (62,118,174):
+                for b in (start,start+39):
+                    draw.rectangle((b,a,b+29,a+16),"#e5e4d5")
+            draw.rectangle((start+52,76,start+68,117),"#e5e4d5")
+            draw.rectangle((lower,134,lower+16,174),"#e5e4d5")
+        wear -= 54*(noise(106)+.49*noise(20)>.99)
+    elif key == "serial":
         # Slot breaks in the paint read both on a gate and on narrow side plates.
         ink = "#e0d9b8"
         draw.rectangle((24,27,232,229),outline="#a19b80",width=3)
@@ -182,7 +193,11 @@ def surface(key, livery, vehicle=False):
         draw.rectangle((185,118,207,137),ink)
         wear -= 54*(noise(106)+.49*noise(20)>.99)
     if key in ("flag", "band"):
-        draw.line([(60,167),(128,98),(196,167)], "#d9d4bb", 25, joint="curve")
+        if rival:
+            for a in (56,122):
+                draw.polygon([(a,181),(a+29,181),(a+80,75),(a+51,75)],"#ebe9d4")
+        else:
+            draw.line([(60,167),(128,98),(196,167)], "#d9d4bb", 25, joint="curve")
     if key == "aid":
         draw.rectangle((48,101,208,155), "#b23124")
         draw.rectangle((101,48,155,208), "#b23124")
@@ -205,7 +220,15 @@ def surface(key, livery, vehicle=False):
                 a,b = 128+u*radius,128+v*radius
                 draw.ellipse((a-size,b-size,a+size,b+size),tint)
     color = np.asarray(tile) + wear[:,:,None]
-    if key == "fleck":
+    if rival and (key=="fleck" or vehicle and key in ("hull","armor","canvas")):
+        # Broken blocks of spruce and light lichen. Let large patches carry
+        # the pattern through the mip chain and reserve fine flecks for zoom.
+        field = noise(5,4)+.4*noise(13,9)+.16*noise(32)
+        patch = field[(y//7)*7,(x//6)*6]
+        opacity = {"fleck":.96, "hull":.55, "armor":.42, "canvas":.35}[key]
+        for match, pigment in ((patch<-.38,"293629"),((patch>.36)&(patch<=.76),"88896b"),(patch>.76,"aba985")):
+            color += (paint.rgb(pigment)-base)*(opacity*match[:,:,None])
+    elif key == "fleck":
         # Broad patches remain distinct when several plates share a handful of pixels.
         islands = noise(4,5)+.26*noise(12)+.09*noise(37)
         shade = np.clip((islands+.08)*11,0,1)
@@ -1351,7 +1374,7 @@ def tank():
             t.block((s*1.49,2.37,z),(.433,.483,.077),"web",.04)
         t.pipe((s*.95,2.66,.34),(s*1.02,3.56+s*.156,.54),.023,"coal",.009,n=6)
         d.tube([(s*1.33,2.552,.05),(s*1.53,2.72,.12),(s*1.53,2.72,1.116),(s*1.26,2.532,1.147)],.029,"alloy")
-        studs(d,(s*.22,2.685,-1.344),(s*.851,2.685,-1.344),5,.03,"steel",(0,1,0))
+        studs(d,(s*.22,2.675,-1.344),(s*.851,2.675,-1.344),5,.03,"steel",(0,1,0))
         studs(m.detail,(s*1.829,1.325,-2.711),(s*1.829,1.325,2.711),14,.031,"steel",(s,0,0))
         jerrycan(m.detail,(s*1.439,1.918,2.69),0,"olive")
         cage(m.detail,s*1.34,1.28,-3.594,.418,.202)
@@ -1515,7 +1538,7 @@ def roof_luggage(t,d):
         t.pipe((x,3.273,.659),(x+.083*s,4.133+.185*s,.883),.019,"coal",.008,n=6)
 
 
-def ifv(bradley=False):
+def ifv(bradley=False, luggage=roof_luggage):
     m = FieldModel("Bradley" if bradley else "IFV")
     tracks(m,7,1.255,.684)
     if bradley:
@@ -1533,7 +1556,7 @@ def ifv(bradley=False):
     slide(m,(.211,2.932,-.748),(.211,2.932,-2.996),.084,"alloy")
     d = m.joint("Turret_Detail", t.pivot)
     if bradley:
-        roof_luggage(t,d)
+        luggage(t,d)
     for s in SIDES:
         x=.172+s*.553
         grab(d,x,3.262,-.295,.354,.189)
@@ -1663,7 +1686,9 @@ def afv(marten=False):
     return m
 
 
-def models():
+def models(rival=False):
+    if rival:
+        import rival_armor, rival_support
     # Footprint for scattered fragments; roof position and size of the torn panel.
     for model,w,d,at,r in (
             (warden(),1.46,3.8,             (.31,2.375,1.74), .78),
@@ -1673,11 +1698,22 @@ def models():
             (hauler("Highland"),1.25,4.16,  (.29,2.89,-2.56), .66),
             (tank(),1.91,3.65,              (.48,1.785,2.48), .89),
             (ifv(),1.57,3.21,               (.39,2.523,2.13), .74),
-            (ifv(True),1.57,3.21,           (.39,2.523,2.13), .74),
+            (ifv(True,rival_armor.luggage if rival else roof_luggage),
+                      1.57,3.21,           (.39,2.523,2.13), .74),
             (afv(),1.24,2.44,               (.35,2.497,1.44), .49),
             (afv(True),1.32,2.79,           (.35,2.497,1.44), .49),
             (service_van(True),1.15,2.73,   (.22,2.898,.67), .73),
             (service_van(False),1.15,2.73,  (.08,2.836,1.34), .75)):
+        if rival:
+            family = rival_armor if model.name in {"Tank","Warden","IFV","Bradley","AFV","Marten"} else rival_support
+            model = family.dress(model)
+            # Keep damage patches on the new deck, roof or set-back cab.
+            at={"Tank":(.48,1.67,2.48), "Warden":(.31,2.34,1.9),
+                "IFV":(.39,2.47,2.13), "Ambulance":(.22,3.19,.67)}.get(model.name,at)
+            if model.name in {"Hauler","Highland","Bowser"}:
+                at=(.29,2.89,-2.17)
+            for part in model.parts:
+                part.name = "Rival"+part.name
         debris(model,w,d)
         breach(model,at,r)
         yield model

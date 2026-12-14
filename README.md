@@ -287,6 +287,12 @@ your people still acts only on what they notice themselves. An enemy who
 drops out of sight stays still at the last seen position for 1.25 seconds
 and fades away by four seconds. The figure gives no updates on hidden movement.
 
+Look for green woodland fabric, flared helmets and paired orange armbands
+on the rival's infantry. Their vehicles have their own bodies and names.
+Hover an individual enemy report to see which unit was spotted and when.
+The Zarya IFV and the Volna 6×6 fill the same roles as the Bradley and
+Marten. The rival's supply trucks have long bonnets and paired white bars.
+
 Select a drone team and stop it outdoors to start scouting. **Find drone**
 centers the camera on the aircraft. The map shows the area it covers, and
 the team card gives the most recent report, grid and age once received.
@@ -432,9 +438,9 @@ Those approaching the road wait for passing traffic or take an open shoulder.
 Walkers slide along vehicle sides when a diagonal step would cut through a
 corner. Both groups keep their move orders.
 
-Twelve vehicle models across eight roles share a visual driver. It animates
-wheels, tracks, turrets, digging arms and service doors from visible motion. The excavator
-folds at the elbow and three pairs of hydraulic parts follow the joints.
+Each side has twelve vehicle models across eight roles. They share a visual
+driver that animates wheels, tracks, turrets, digging arms and service doors.
+The excavator folds at the elbow and three pairs of hydraulic parts follow the joints.
 Truck covers roll back as the gates open. The Marten's aerials flex as it
 turns and brakes. The ambulance lowers its rear step as the doors swing open.
 The unit card shows the last **reported** hull condition. Destroyed units
@@ -572,10 +578,13 @@ npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsourc
 .art-env/bin/python Art/sounds.py
 ```
 
-Use `Art/bake.py --only people,machines` for model families or
-`Art/bake.py --only Mole,Hauler` for individual models. These targeted
-bakes leave `Art/Siltline.blend` unchanged. Baking infantry also updates
-the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
+Use `Art/bake.py --only people,machines` for the player and
+`Art/bake.py --only rival_people,rival_machines` for the opposing force.
+Rebuild both after changing shared joints. Each rival uniform uses its
+role's animation clips and has its own two meshes and wardrobe shapes.
+`Art/bake.py --only Mole,RivalMole` rebuilds just the two excavators.
+Targeted bakes leave `Art/Siltline.blend` unchanged. Baking player infantry
+also updates the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
 after changing portraits, then **Siltline → Refresh field materials** in Unity.
 `Art/sounds.py` synthesises the gunfire, grenade, mortar and passing-round sounds into
 `Assets/Resources/Field/Sounds`; it needs only NumPy and SciPy.

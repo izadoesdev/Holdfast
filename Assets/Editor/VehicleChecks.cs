@@ -129,18 +129,19 @@ namespace Siltline.Editor
         static void RunningGear(Battlefield map)
         {
             foreach (var model in Profile.Orders)
+            foreach (var asset in new[]{model.Model,model.RivalModel})
             {
                 if (model.Travel!=Travel.Wheel) continue;
                 var role=model.Family;
-                var copy=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+model.Model));
+                var copy=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+asset));
                 try
                 {
-                    var v=new FieldView.VehicleRig(copy.transform,model.Model);
+                    var v=new FieldView.VehicleRig(copy.transform,model.Model,asset);
                     if (role is Role.Mole or Role.Hauler or Role.Ambulance or Role.IFV)
-                        Deployment(map,model,v,copy.transform);
+                        Deployment(map,model,v,copy.transform,asset);
                     if (model==Profile.Marten)
                     {
-                        var mast=copy.transform.Find("Marten_Mast");
+                        var mast=copy.transform.Find(asset+"_Mast");
                         v.Sway=2;
                         v.Deploy(role,default,.1f,0,true,map);
                         var bend=mast.localRotation;
@@ -184,14 +185,14 @@ namespace Siltline.Editor
 
         // Exercise the imported hierarchy through work, a pause, and stowing
         // while moving. A missing parent can look fine in the rest pose.
-        static void Deployment(Battlefield map,Profile model,FieldView.VehicleRig rig,Transform body)
+        static void Deployment(Battlefield map,Profile model,FieldView.VehicleRig rig,Transform body,string asset)
         {
             var role=model.Family;
             var unit=new Section(0,1,model,"Rig",map.Yard,-1,map,0).Leader;
             body.position=map.Yard.World(map.Natural(map.Yard));
             var moving=role switch {
-                Role.Mole=>rig.Stick, Role.Hauler=>body.Find(model.Model+"_Bow_Detail"), Role.IFV=>rig.Gate,
-                _=>body.Find("Ambulance_Step_Detail")
+                Role.Mole=>rig.Stick, Role.Hauler=>body.Find(asset+"_Bow_Detail"), Role.IFV=>rig.Gate,
+                _=>body.Find(asset+"_Step_Detail")
             };
             unit.Team.Reserve=1;
             unit.Duty=Duty.Moving;

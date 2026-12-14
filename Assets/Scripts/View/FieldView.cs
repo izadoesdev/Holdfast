@@ -47,6 +47,7 @@ namespace Siltline
             effects.Particles=particles;
         }
         readonly Dictionary<string,GameObject> library = new Dictionary<string,GameObject>();
+        readonly Dictionary<Profile,(Mesh near,Mesh far)> rivalUniforms = new();
         readonly Material friendly, rival, neutral, distantPaint;
         readonly Dictionary<(Material,int),Material> painted = new Dictionary<(Material,int),Material>();
         readonly Mesh distantPerson,distantPack;
@@ -362,7 +363,7 @@ namespace Siltline
             }
             contactScenery.Sync(game.Map);
             yield return "Mustering the company";
-            inbound=Create("Hauler",1,0);
+            inbound=Create(Profile.Roster[(int)Role.Hauler],1,0);
             Show(inbound,false);
             inbound.Vehicle.Lift=new FreightLift(this,inbound.Vehicle);
             SyncGroups();
@@ -455,13 +456,34 @@ namespace Siltline
             return item;
         }
 
-        Figure Create(string model,int side,int key,PersonalKit kit=default)
+        // Swap the two weighted meshes before applying personal kit. Sharing
+        // the animated rig also keeps the same pose when a unit changes LOD.
+        internal static (Mesh near,Mesh far) RivalUniform(Profile unit)
         {
+            var prefab=Resources.Load<GameObject>("Field/Models/"+unit.RivalModel);
+            Mesh near=null,far=null;
+            foreach (var skin in prefab.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                if (skin.name.EndsWith("_LOD1")) far=skin.sharedMesh;
+                else near=skin.sharedMesh;
+            return (near,far);
+        }
+
+        Figure Create(Profile unit,int side,int key,PersonalKit kit=default)
+        {
+            string model=side<0 && !unit.Human ? unit.RivalModel : unit.Model;
             var body = Make(model,side,out var parts);
             var f = new Figure { Body = body, Phase = MotionPhase(key),
                 Animation = body.GetComponentInChildren<Animation>(), Renderers = parts };
             if (f.Animation)
             {
+                if (side<0)
+                {
+                    if (!rivalUniforms.TryGetValue(unit,out var outfit))
+                        rivalUniforms.Add(unit,outfit=RivalUniform(unit));
+                    foreach (var part in parts)
+                        if (part is SkinnedMeshRenderer skin)
+                            skin.sharedMesh=part.gameObject.layer==FarLayer ? outfit.far : outfit.near;
+                }
                 f.Animation.playAutomatically = false;
                 // Show already disables hidden and overview rigs. Renderer-based
                 // sampling can run on camera visibility after the late pose pass,
@@ -473,7 +495,7 @@ namespace Siltline
             }
             else
             {
-                f.Vehicle = new VehicleRig(body,model);
+                f.Vehicle = new VehicleRig(body,unit.Model,model);
                 f.Panels = Panels(model,f);
             }
             return f;
@@ -487,11 +509,10 @@ namespace Siltline
                 var figures = new Figure[g.Party >= 0 ? 3 : g.Stats.Members];
                 groups.Add(figures);
                 if (g.Stats.Human) humanCount+=figures.Length;
-                string model=g.Stats.Model;
                 for (int i=0; i<figures.Length; ++i)
                 {
                     int key=g.Stats.Human && g.People!=null ? g.People[i].Key : g.Id*13+i;
-                    Figure f = figures[i] = Create(model,g.Party < 0 ? 1 : 0,key,g.People?[i].Kit??default);
+                    Figure f = figures[i] = Create(g.Stats,g.Party < 0 ? 1 : 0,key,g.People?[i].Kit??default);
                     f.Body.name = $"{g.Call} {i+1}";
                     Show(f,false);
                 }
@@ -1256,7 +1277,7 @@ namespace Siltline
                 var coordinate=f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
                 bool draw=InFrame(camera,coordinate,enemy.Role) && !CutAway(enemy.Motion);
                 if (draw && f==null)
-                    sightings.Add(enemy.Key,f=Create(enemy.Stats.Model,-1,enemy.Key,enemy.Motion.Kit));
+                    sightings.Add(enemy.Key,f=Create(enemy.Stats,-1,enemy.Key,enemy.Motion.Kit));
                 ContactWear(f,enemy);
                 if (f!=null && f.Vehicle==null) ObserveWound(f,enemy.Motion,draw);
                 if (!draw)
@@ -1372,7 +1393,7 @@ namespace Siltline
                         bodies[i]=Finished(site.Plan.Model+"Sign",at,site.Yaw,f.Side);
                     }
                     else bodies[i] = Finished(site.Plan.Model,site.Position,site.Yaw,f.Side);
-                    if (site.Run != null && f.Side > 0) freight.Add(site.Run,Create("Hauler",1,i+1));
+                    if (site.Run != null && f.Side > 0) freight.Add(site.Run,Create(Profile.Roster[(int)Role.Hauler],1,i+1));
                 }
                 if (!lost || bodies[i] == null || ruined.Contains(site)) continue;
                 ruined.Add(site);

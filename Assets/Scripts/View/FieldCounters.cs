@@ -571,7 +571,7 @@ namespace Siltline
                     Dot(badge,14,accent);
                     Code(Number(enemyCount[m]),badge.x,badge.y,white,10,Align.Center);
                 }
-                if (hot) hint = (enemyCount[m] > 1 ? Phrase("{0} enemy reports  /  ",enemyCount[m]) : "")+c.Source+
+                if (hot) hint = (enemyCount[m] > 1 ? Phrase("{0} enemy reports  /  ",enemyCount[m]) : c.Stats.RivalName+"  /  ")+c.Source+
                     (enemyInSight[m] ? "  /  In sight" : "  /  Last seen at "+Clock(c.At));
             }
             opacity = 1;

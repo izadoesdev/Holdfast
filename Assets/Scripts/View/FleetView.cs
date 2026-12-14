@@ -113,7 +113,7 @@ namespace Siltline
             public bool Settled;
             public Color Tint=Color.white;
 
-            public VehicleRig(Transform body,string model)
+            public VehicleRig(Transform body,string model,string asset)
             {
                 var wheels=new List<Transform>();
                 var hubs=new List<Transform>();
@@ -204,10 +204,10 @@ namespace Siltline
 
                 Transform Part(string suffix,Transform parent=null)
                 {
-                    var joint=body.Find(model+"_"+suffix);
+                    var joint=body.Find(asset+"_"+suffix);
                     if (!joint) return null;
                     if (parent) joint.SetParent(parent,true);
-                    var detail=body.Find(model+"_"+suffix+"_Detail");
+                    var detail=body.Find(asset+"_"+suffix+"_Detail");
                     if (detail) detail.SetParent(joint,true);
                     return joint;
                 }

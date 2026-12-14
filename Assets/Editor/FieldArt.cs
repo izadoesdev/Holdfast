@@ -68,7 +68,10 @@ namespace Siltline.Editor
                 string model = System.IO.Path.GetFileNameWithoutExtension(path);
                 bool readable = Structure.Enterable(model) && !importer.isReadable;
                 bool rigged = Enum.TryParse(model,out Role role) && Profile.Roster[(int)role].Human;
-                var animation = rigged ? ModelImporterAnimationType.Legacy : ModelImporterAnimationType.None;
+                // None flattens a skinned model into static geometry. Import
+                // the rival bind pose, but keep takes on the shared rig only.
+                bool uniform=Array.Exists(Profile.Roster,p=>p.Human && p.RivalModel==model);
+                var animation = rigged || uniform ? ModelImporterAnimationType.Legacy : ModelImporterAnimationType.None;
                 bool changed = readable || importer.animationType != animation || importer.importAnimation != rigged;
                 if (readable) importer.isReadable = true;
                 if (changed)
