@@ -57,7 +57,7 @@ namespace Siltline
         public string Reason { get; internal set; }
         public Vector2 Home => home;
         // The pad at the main yard this truck was first given.
-        internal readonly Vector2 Base;
+        internal Vector2 Base { get; private set; }
         internal bool Decided;
         internal int WaitKind=-1;
         // Turned back from a road it could not get along; the dispatcher keeps
@@ -135,6 +135,13 @@ namespace Siltline
             Throttle=1;
         }
 
+        internal void ReplacePad(Vector2 next)
+        {
+            if (home==Base) Base=next;
+            Retarget(next,baseCenter);
+            if (!outbound) revision=-1;
+        }
+
         // Give a parked truck a new job. If the pickup is another pad it drives
         // there empty first, then loads.
         internal void Retarget(Vector2 pad,Vector2 site)
@@ -171,10 +178,7 @@ namespace Siltline
             // A traffic hold counts as arrival only within the loading pad.
             if (!outbound && State==Freight.Homebound && OnPad)
             {
-                route.Clear();
-                Road.Clear();
-                cursor=0;
-                Arrive();
+                ParkAtPad();
                 return;
             }
             // Don't immediately abandon a diversion for the original blocked
@@ -231,7 +235,12 @@ namespace Siltline
         {
             committedTicks=0;
             bypassCenter=null;
-            if (!outbound) return roads.YardRoute(Position,home,route);
+            if (!outbound)
+            {
+                progressBay=home;
+                delayed=0;
+                return roads.YardRoute(Position,home,route);
+            }
             // Start with the site's first bay: its rear one, or for a run on
             // its own the nearest. If a wall forces a big detour, sample the
             // next while there is search budget, keeping a valid route even
@@ -296,7 +305,25 @@ namespace Siltline
         }
 
         const float CruiseSpeed=6.77f;
-        const int TurnBackTicks=600;
+        const int TurnBackTicks=30*Production.TicksPerSecond;
+        float bestRemaining;
+        Vector2 progressBay;
+        int delayed;
+
+        // A blocked truck can drive successive detours and never get closer.
+        // Count progress to the same bay across replans, including reversals.
+        bool DeliveryDelayed()
+        {
+            float remaining=RouteLeft;
+            if (!Moving || (progressBay-LegEnd).sqrMagnitude>1 || remaining<bestRemaining-1)
+            {
+                progressBay=LegEnd;
+                bestRemaining=remaining;
+                delayed=0;
+            }
+            else ++delayed;
+            return delayed>=TurnBackTicks;
+        }
 
         public int Tick(Battlefield map)
         {
@@ -328,7 +355,7 @@ namespace Siltline
             // anything for half a minute: turn back rather than wait for ever
             // and hold up everyone behind.
             if (outbound && State==Freight.Outbound &&
-                (Driver.Still>=240 && Driver.HeldBy is { Mobile: false } || Driver.Still>=TurnBackTicks))
+                (Driver.Still>=240 && Driver.HeldBy is { Mobile: false } || Driver.Still>=TurnBackTicks || DeliveryDelayed()))
             {
                 outbound=false;
                 State=Freight.Homebound;
@@ -373,6 +400,13 @@ namespace Siltline
                 speed=0;
                 return 0;
             }
+            // A tight final turn may leave the rear axle oscillating on the
+            // pad. Stop there once stationary, just as for a traffic hold.
+            if (!outbound && OnPad && Driver.Still>=Production.TicksPerSecond && speed<.2f)
+            {
+                ParkAtPad();
+                return 0;
+            }
             if (Driver.Waiting) { speed=0; return 0; }
             // A plan or detour can leave nothing to drive: the truck is already
             // where it was going.
@@ -413,6 +447,14 @@ namespace Siltline
         {
             Bay=null;
             roads.LeaveBay(this);
+        }
+
+        void ParkAtPad()
+        {
+            route.Clear();
+            Road.Clear();
+            cursor=0;
+            Arrive();
         }
 
         int Arrive()

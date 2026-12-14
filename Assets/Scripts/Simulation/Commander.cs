@@ -1352,16 +1352,20 @@ namespace Siltline
         // the fire group holds until the flank is close, then follows it in.
         void Maneuver(CommandPost reports,int tick)
         {
+            // A reported position represents a whole group. Use the same
+            // arrival area for all of its waypoints, including the last turn.
+            const float arrivalRadiusSquared=15*15;
             var holder=reports.Units[support];
             var mover=reports.Units[flank];
             // A feint's main group holds until the fire group has drawn the
             // enemy's attention: in contact, or settled at its post a while.
             if (feint && !feintGo)
             {
-                feintGo=holder.Contact || (holder.Position-firePost).sqrMagnitude<15*15 && tick-phaseAt>=400 || tick-phaseAt>=1600;
+                feintGo=holder.Contact || (holder.Position-firePost).sqrMagnitude<arrivalRadiusSquared && tick-phaseAt>=400 || tick-phaseAt>=1600;
                 if (!feintGo)
                 {
-                    phaseAt=progressAt=tick;
+                    // Keep the order alive without restarting the wait for its partner.
+                    progressAt=tick;
                     foreach (var g in available)
                         if (g.Id==support) Task(g,new Direction(g.Id,firePost,"Feint"),tick,0,true);
                     Escort(reports,tick);
@@ -1369,9 +1373,9 @@ namespace Siltline
                 }
                 phaseAt=tick;
             }
-            while (phase==0 && swung<swing.Count && (mover.Position-swing[swung]).sqrMagnitude<14*14) ++swung;
-            if (phase==0 && ((mover.Position-flankWay).sqrMagnitude<15*15 || tick-phaseAt>1600) ||
-                phase==1 && ((mover.Position-flankPost).sqrMagnitude<10*10 || tick-phaseAt>1000))
+            while (phase==0 && swung<swing.Count && (mover.Position-swing[swung]).sqrMagnitude<arrivalRadiusSquared) ++swung;
+            if (phase==0 && ((mover.Position-flankWay).sqrMagnitude<arrivalRadiusSquared || tick-phaseAt>1600) ||
+                phase==1 && ((mover.Position-flankPost).sqrMagnitude<arrivalRadiusSquared || tick-phaseAt>1000))
             {
                 ++phase;
                 phaseAt=tick;
@@ -1391,7 +1395,7 @@ namespace Siltline
             {
                 if (g.Id==flank) Task(g,new Direction(g.Id,goals[flank],phase==2 ? "Attack" : "Flank"),tick,0,true);
                 // Settled near its post, the fire group is left to find its own cover.
-                else if (g.Id==support && (closing || g.EnRoute || (g.Position-firePost).sqrMagnitude>=15*15))
+                else if (g.Id==support && (closing || g.EnRoute || (g.Position-firePost).sqrMagnitude>=arrivalRadiusSquared))
                     Task(g,new Direction(g.Id,goals[support],closing ? "Attack" : feint ? "Feint" : "Support by fire"),tick,0,true);
             }
             Escort(reports,tick);

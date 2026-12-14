@@ -125,6 +125,12 @@ namespace Siltline.Editor
                 Require(run.Bay is Vector2 bay && bay!=used && bays.Contains(bay) && roads.Free(bay,Travel.Wheel) &&
                     Vector2.Distance(run.Position,bay)<.6f,$"second delivery stopped at {run.Position}, bay {run.Bay}");
             }
+            var pickup=run.Home;
+            roads.Block(pickup,4,Travel.Wheel);
+            for (int t=0;t<120*20 && !run.AtHome;t++) game.Tick();
+            Require(run.AtHome && run.Home!=pickup && roads.Free(run.Home,Travel.Wheel) &&
+                Vector2.Distance(run.Position,run.Home)<=SupplyRun.DockReach,
+                $"truck could not return after construction covered {pickup}: {run.State} at {run.Position}, new pad {run.Home}");
             Require(run.Deliveries==trips+1 && fob.Ammo>stock,
                 $"no delivery after the rear bay was blocked: {run.State} / {run.Reason} from {run.Position} via {run.Bay} load {run.Cargo} trips {trips} -> {run.Deliveries} stock {stock} -> {fob.Ammo}");
         }

@@ -367,6 +367,19 @@ namespace Siltline
             }
             contactScenery.Sync(game.Map);
             yield return "Mustering the company";
+            // The first zoom out can reveal several different squads in one
+            // frame. Resolve shared meshes during loading. Individual rigs
+            // are still created only when a contact enters the camera.
+            clock.Restart();
+            foreach (var profile in Profile.Roster)
+            {
+                if (!profile.Human || Profile.Retired(profile.Family)) continue;
+                Prefab(profile.Model);
+                rivalUniforms[profile]=RivalUniform(profile);
+                if (clock.ElapsedMilliseconds<9) continue;
+                yield return "Mustering the company";
+                clock.Restart();
+            }
             inbound=Create(Profile.Roster[(int)Role.Hauler],1,0);
             Show(inbound,false);
             inbound.Vehicle.Lift=new FreightLift(this,inbound.Vehicle,game.Company.Side);
@@ -506,6 +519,17 @@ namespace Siltline
             }
         }
 
+        GameObject Prefab(string name)
+        {
+            if (!library.TryGetValue(name,out var model))
+            {
+                // A blueprint whose model hasn't been made yet borrows the construction frame.
+                model = Resources.Load<GameObject>("Field/Models/"+name) ?? Resources.Load<GameObject>("Field/Models/Frame");
+                library.Add(name,model);
+            }
+            return model;
+        }
+
         Transform Model(string name,int side,out Renderer[] parts)
         {
             // Keep the same compound footprint for placement, construction and completed sites.
@@ -528,12 +552,7 @@ namespace Siltline
                 parts=compound.GetComponentsInChildren<Renderer>();
                 return compound;
             }
-            if (!library.TryGetValue(name,out var model))
-            {
-                // A blueprint whose model hasn't been made yet borrows the construction frame.
-                model = Resources.Load<GameObject>("Field/Models/"+name) ?? Resources.Load<GameObject>("Field/Models/Frame");
-                library.Add(name,model);
-            }
+            var model=Prefab(name);
             var t = Object.Instantiate(model,root,false).transform;
             t.name = name;
             parts=t.GetComponentsInChildren<Renderer>();

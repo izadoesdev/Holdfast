@@ -2009,10 +2009,20 @@ namespace Siltline
             bypass ??= new(12);
             detourTried=tick;
             detourFound=false;
-            if (nav.Around(Position,steps[steps.Count-1],center,axis,Team.Stats.Travel,bypass,pedestrian))
+            // A grid detour can begin sideways. When the lane immediately
+            // ahead is blocked, first back into enough room to turn onto it.
+            var approach=Position;
+            if (pedestrian && Team.Stats.Travel==Travel.Wheel && !Tracked && Driver is { Still:>=40 } &&
+                Vector2.Dot(center-Position,Facing)>0 && (center-Position).sqrMagnitude<36)
+            {
+                var back=Position-Facing*TurnRadius;
+                if (nav.Cruise(Position,back,Travel.Wheel)) approach=back;
+            }
+            if (nav.Around(approach,steps[steps.Count-1],center,axis,Team.Stats.Travel,bypass,pedestrian,Driver))
             {
                 detourFound=true;
                 detourCenter=center;
+                if (approach!=Position) bypass.Insert(0,approach);
                 // A temporary obstruction on a bridge shouldn't send a walker
                 // all the way to the next crossing, then back on the next tick.
                 if (Team.Stats.Human && confined<160)

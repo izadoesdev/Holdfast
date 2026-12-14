@@ -95,7 +95,6 @@ namespace Siltline
         {
             yaw=0;
             if (parking) this=default;
-            if (pace<=0) { speed=0; return Result.Held; }
             float radius=axles.Radius;
             var to=next-at;
             float distance=to.magnitude;
@@ -123,6 +122,10 @@ namespace Siltline
                 Shift(reverse,reverse ? 0 : 1.2f);
                 backingToGoal=tail && reverse;
             }
+            // Clearance was checked in the previous gear. A stopped driver
+            // can select reverse with the lane ahead occupied. Wait for the
+            // next clearance check before rolling in the new direction.
+            if (pace<=0) { speed=0; return Result.Held; }
             bool approach=!Reversing || backingToGoal;
             float aim=backingToGoal ? Vector2.SignedAngle(-facing,to) : bend;
             float lockSpeed=Mathf.Sqrt(CornerAcceleration*radius);

@@ -290,6 +290,18 @@ namespace Siltline
                 // A truck that came with works finished this tick starts on the
                 // next: the builders' tick is busy enough.
                 if (run.Seen<0) { run.Seen=Ticks; continue; }
+                // Construction can permanently cover a pickup while the
+                // truck is away. Replace the reservation, since a road to
+                // the nearest free cell cannot load from the original pad.
+                if (!Map.Routes.Free(run.Home,Travel.Wheel))
+                {
+                    var oldPad=run.Home;
+                    var replacement=Map.Routes.LoadingPad(oldPad,replacing:true);
+                    for (int k=0;k<pads.Count;++k)
+                        if (pads[k].run==run && pads[k].pad==oldPad)
+                            pads[k]=(run,pads[k].source,replacement);
+                    run.ReplacePad(replacement);
+                }
                 var old=run.State;
                 if (run.AtHome && (run.TurnedBack || run.Cargo>0 && !run.Decided))
                 {

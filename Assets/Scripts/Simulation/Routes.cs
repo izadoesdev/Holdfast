@@ -461,14 +461,19 @@ namespace Siltline
 
         // Runs from one yard must not all park on the same loading pad.
         readonly List<Vector2> pads = new();
-        internal Vector2 LoadingPad(Vector2 origin)
+        internal Vector2 LoadingPad(Vector2 origin,bool replacing=false)
         {
+            if (replacing) pads.Remove(origin);
             Nearest(origin,Travel.Wheel,out var first);
             // A cell may fit one parked truck yet be hemmed in between
             // buildings. Prefer a through lane or a corner with two exits.
             Vector2? fallback=null;
-            const int spacing=8;
-            for (int r=0;r<=32;r+=spacing)
+            // Adjacent loading spots need a turning circle between them.
+            // At the old spacing a parked truck could stop its neighbour
+            // short of the pad even on an otherwise empty road.
+            int spacing=Mathf.CeilToInt(2*WheelSteer.TruckRadius);
+            int exit=Mathf.CeilToInt(WheelSteer.TruckRadius+SupplyRun.DockReach);
+            for (int r=0;r<=spacing*4;r+=spacing)
             for (int y=-r;y<=r;y+=spacing)
             for (int x=-r;x<=r;x+=spacing)
             {
@@ -476,14 +481,14 @@ namespace Siltline
                 var pad=first+new Vector2(x,y);
                 if (!Free(pad,Travel.Wheel) || InTrench(pad)) continue;
                 bool taken=false;
-                foreach (var p in pads) if ((pad-p).sqrMagnitude<49) taken=true;
+                foreach (var p in pads) if ((pad-p).sqrMagnitude<spacing*spacing) { taken=true; break; }
                 if (taken) continue;
                 fallback??=pad;
                 int exits=0;
-                if (Cruise(pad,pad+Vector2.right*spacing,Travel.Wheel)) ++exits;
-                if (Cruise(pad,pad-Vector2.right*spacing,Travel.Wheel)) ++exits;
-                if (Cruise(pad,pad+Vector2.up*spacing,Travel.Wheel)) ++exits;
-                if (Cruise(pad,pad-Vector2.up*spacing,Travel.Wheel)) ++exits;
+                if (Cruise(pad,pad+Vector2.right*exit,Travel.Wheel)) ++exits;
+                if (Cruise(pad,pad-Vector2.right*exit,Travel.Wheel)) ++exits;
+                if (Cruise(pad,pad+Vector2.up*exit,Travel.Wheel)) ++exits;
+                if (Cruise(pad,pad-Vector2.up*exit,Travel.Wheel)) ++exits;
                 if (exits<2 || !Reachable(first,pad,Travel.Wheel)) continue;
                 pads.Add(pad);
                 return pad;
@@ -518,7 +523,7 @@ namespace Siltline
         // A parked body is a temporary obstacle for one search, not a
         // terrain revision. Save only the bits we set and never cache them.
         readonly List<int> temporary=new(128);
-        internal bool Around(Vector2 start,Vector2 goal,Vector2 center,Vector2 facing,Travel mode,List<Vector2> result,bool pedestrian=false)
+        internal bool Around(Vector2 start,Vector2 goal,Vector2 center,Vector2 facing,Travel mode,List<Vector2> result,bool pedestrian=false,RoadUser driver=null)
         {
             // A temporary closure forces two full connectivity labellings.
             // Don't pay for several speculative detours in one tick.
@@ -535,7 +540,7 @@ namespace Siltline
                 // of two parked neighbours. Ignore the requesting driver.
                 foreach (var user in Traffic)
                 {
-                    if (user.At==start || user.At==center || (user.At-start).sqrMagnitude>32*32 ||
+                    if (user==driver || user.At==start || user.At==center || (user.At-start).sqrMagnitude>32*32 ||
                         (user.Moving && user.Still<60)) continue;
                     if (!Reserve(user.At,user.Facing,false)) return false;
                 }

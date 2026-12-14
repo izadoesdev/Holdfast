@@ -25,6 +25,19 @@ namespace Siltline.Editor
             foreach (var model in Profile.Orders)
                 if (model.Travel==Travel.Wheel && AxleLayout.For(model).Wheelbase>0)
                     CheckAxles(map,model,center);
+            // A blocked lane can force the first leg of a bypass to be
+            // behind us. Select the gear while stopped, then use clearance
+            // from the rear, without taking a step on the old clearance.
+            var motor=new WheelSteer();
+            var at=center;
+            var facing=Vector2.right;
+            float speed=0;
+            var reverse=center-Vector2.right*6;
+            motor.Step(map.Routes,null,ref at,ref facing,ref speed,reverse,true,false,AxleLayout.Truck,0,0,3.2f,out _);
+            if (!motor.Reversing || at!=center || speed!=0)
+                throw new InvalidOperationException("Could not select reverse while held at an obstruction");
+            motor.Step(map.Routes,null,ref at,ref facing,ref speed,reverse,true,false,AxleLayout.Truck,3,1,3.2f,out _);
+            if (at.x>=center.x || speed<=0) throw new InvalidOperationException("Did not back into the cleared lane");
             FreightTurn(map,start,goal);
             var courier=new DeliverySchedule(layout.home);
             float prior=0, fastest=0;
