@@ -350,6 +350,7 @@ namespace Siltline
                     // Don't push a crew onto the exit when the building
                     // becomes solid. BlockRect measures from cell centres.
                     var plan=probe.Source.Plan;
+                    bool obstructs=false;
                     foreach (var member in people)
                     {
                         if (member.Team.Side!=f.Side || !member.Mobile || member.Inside || member.Team.Safe) continue;

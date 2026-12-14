@@ -62,7 +62,7 @@ namespace Siltline.Editor
             var f=game.Company;
             f.Supplies=500;
             f.Personnel=30;
-            var at=new Vector2(65,157);
+            var at=f.Yard+Vector2.right*45;
             void Finish(Works type,Vector2 p) =>
                 game.Complete(new Assignment { Type=type, Side=1, Start=p, End=p });
             Finish(Works.ForwardBase,at);

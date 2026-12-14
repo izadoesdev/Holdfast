@@ -26,7 +26,7 @@ namespace Siltline.Editor
                 for (int j=-4;j<=4;j++)
                 {
                     var at=force.Yard+new Vector2(i,j)*14;
-                    if (game.Placement(force,Works.MotorPool,at,0,clearGrowth:false)==null) ++sites;
+                    if (game.Placement(force,Works.Research,at,0,clearGrowth:false)==null) ++sites;
                 }
                 Require(sites>=24,game.Map.Layout.Name+" cramped yard on side "+force.Side);
                 yards+=$" {sites} plots";

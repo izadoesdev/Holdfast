@@ -2215,8 +2215,11 @@ namespace Siltline.Editor
             int issued=crew.Issued;
             Require(!game.Move(crew,new Vector2(vale.middle[83],83)) && crew.Issued==issued,"an order into the river was sent");
             Require(game.Move(crew,new Vector2(-40,vale.home.y)),"an order off the map edge was refused");
+            // The yard can be farther from the edge than a minute on foot.
+            // Allow the straight walk plus time for the route around scenery.
+            int walk=Mathf.CeilToInt(crew.Position.x/crew.Stats.Speed);
             Advance(game,10);
-            for (int t=0;t<20*50 && (crew.Pending || crew.EnRoute);t++) game.Tick();
+            for (int t=0;t<20*(walk+30) && (crew.Pending || crew.EnRoute);t++) game.Tick();
             Require(crew.Position.x<6 && !crew.EnRoute,$"crew did not reach the map edge: {crew.Position} {crew.Activity}");
             Structure house=null;
             foreach (var b in game.Structures) if (b.Model=="Farm" && (house==null || (b.Center-vale.home).sqrMagnitude<(house.Center-vale.home).sqrMagnitude)) house=b;

@@ -428,8 +428,7 @@ namespace Siltline.Editor
             CheckInfantry(Role.Specialist,4,Tech.Engineers);
             CheckInfantry(Role.Mortar,3);
             CheckInfantry(Role.Drone,2,Tech.Snipers,Tech.Drones);
-            var valley=Vale.Load();
-            foreach (var map in new[]{valley,valley.Frostmill()})
+            foreach (var map in new[]{Vale.Load(),Vale.Load(winter:true)})
             {
                 CheckArrival(map,Role.Line);
                 CheckArrival(map,Role.Warden);
