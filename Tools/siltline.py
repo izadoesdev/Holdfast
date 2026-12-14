@@ -1043,7 +1043,7 @@ def main(argv=None):
                 "play": cmd_play, "stage": cmd_stage, "package": cmd_package}
     default_stage = STAGE
     try:
-        if options.command == "build" and options.platform in ("windows", "web"):
+        if options.command in ("build", "package") and options.platform in ("windows", "web"):
             STAGE = default_stage.with_name(options.platform.title()+"Build")
         summary = commands[options.command](options)
     except Failure as failure:

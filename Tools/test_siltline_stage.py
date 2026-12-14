@@ -25,7 +25,8 @@ class StageTests(unittest.TestCase):
         for command, stage in (("build --release --platform windows", "WindowsBuild"),
                                ("check", "AlderBuild"), ("build --release --platform web", "WebBuild"),
                                ("compile", "AlderBuild"), ("build --release --platform mac", "AlderBuild"),
-                               ("build", "AlderBuild"), ("package windows", "AlderBuild")):
+                               ("build", "AlderBuild"), ("package windows", "WindowsBuild"),
+                               ("package web", "WebBuild"), ("package mac", "AlderBuild")):
             def run(options):
                 self.assertEqual(tool.STAGE, self.default.with_name(stage))
                 with tool.StageLock(options.command) as lock:
