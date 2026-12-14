@@ -76,18 +76,21 @@ namespace Siltline
                 $"FOB Alder ready. The resident force holds FOB Thorn in the {direction}.");
         }
 
-        Section Add(int side, Role role, string call, Vector2 at, int party = -1, Production order=null, Vector2 leg=default)
+        Section Add(int side,Role role,string call,Vector2 at,int party=-1) =>
+            Add(side,Profile.Roster[(int)role],call,at,party);
+
+        Section Add(int side, Profile stats, string call, Vector2 at, int party = -1, Production order=null, Vector2 leg=default)
         {
             var f = Of(side);
             var teams = Teams(side);
             var desk = Desk(side);
-            if (Map.Routes.Nearest(at,Profile.Roster[(int)role].Travel,out var open,8)) at = open;
-            var team = new Section(teams.Count,side,role,call,at,party,Map,people.Count,order);
+            if (Map.Routes.Nearest(at,stats.Travel,out var open,8)) at = open;
+            var team = new Section(teams.Count,side,stats,call,at,party,Map,people.Count,order);
             team.Radio = f.NetworkTier;
             ++f.Count;
             ++f.Enlisted;
             teams.Add(team);
-            if (side>0 && role==Role.Drone) Drones.Add(team);
+            if (side>0 && team.Role==Role.Drone) Drones.Add(team);
             people.AddRange(team.People);
             if (team.Stats.Travel==Travel.Wheel) vehicles.Add(team.Leader);
             // Register a moving arrival on its first roll call. Neither
@@ -266,7 +269,7 @@ namespace Siltline
             if (other==null || other.Ducked) return;
             string source = observer.ReportName;
             var report = new Sighting(other.Key,Ticks,source,
-                other.Position,other.Facing,other.Team.Role);
+                other.Position,other.Facing,other.Team.Stats);
             observer.See(report);
             if (Ticks < observer.NextBroadcast) return;
             observer.NextBroadcast = Ticks + (observer.Spotter ? 16 : 64 + observer.Key%17);
@@ -689,7 +692,7 @@ namespace Siltline
                 foreach (var node in ResearchNode.Tree) Mix(f.Learned(node.Id) ? 1 : 0);
                 foreach (var job in f.Queue)
                 {
-                    Mix((int)job.Role); Mix(job.Left); Mix(job.Cost); Mix(f.Sites.IndexOf(job.Source));
+                    Mix(job.Stats.OrderId); Mix(job.Left); Mix(job.Cost); Mix(f.Sites.IndexOf(job.Source));
                     Mix(f.Sites.IndexOf(job.Outpost));
                 }
                 foreach (var w in f.Works) Real(w.Done);
@@ -705,7 +708,7 @@ namespace Siltline
                 foreach (var g in post.Units) { Mix(g.Issued); Mix(g.Acknowledged); Mix(g.ReportedAt); Mix(g.Garrison); }
                 foreach (var s in Teams(f.Side))
                 {
-                    Mix(s.Reserve); Real(s.Spacing); Mix(s.NextAreaEvent);
+                    Mix(s.Stats.OrderId); Mix(s.Reserve); Real(s.Spacing); Mix(s.NextAreaEvent);
                     if (s.Role!=Role.Mortar) continue;
                     Mix(s.LaidAt); Mix(s.NextMortar);
                     if (s.Mission!=null) { Real(s.Mission.Offset.x); Real(s.Mission.Offset.y); Mix(s.Mission.Rounds); }

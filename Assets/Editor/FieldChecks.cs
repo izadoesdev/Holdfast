@@ -574,13 +574,25 @@ namespace Siltline.Editor
         public static string CheckArt()
         {
             MarkLayers();
-            foreach (Role role in Enum.GetValues(typeof(Role)))
+            foreach (var unit in Profile.Orders)
             {
-                var model=Resources.Load<GameObject>("Field/Models/"+role);
-                Require(model && Resources.Load<Texture2D>("Field/Portraits/"+role),"missing art: "+role);
-                if (!Profile.Roster[(int)role].Human)
+                var role=unit.Family;
+                var model=Resources.Load<GameObject>("Field/Models/"+unit.Model);
+                var rival=Resources.Load<GameObject>("Field/Models/"+unit.RivalModel);
+                Require(model && Resources.Load<Texture2D>("Field/Portraits/"+unit.Model),"missing art: "+unit.Model);
+                Require(rival && rival!=model,"missing opposing art: "+unit.RivalModel);
+                if (!unit.Human)
                 {
-                    void Pivot(string part) => Require(model.transform.Find(role+"_"+part),role+" missing "+part);
+                    void Pivot(string part)
+                    {
+                        Require(model.transform.Find(unit.Model+"_"+part),unit.Model+" missing "+part);
+                        Require(rival.transform.Find(unit.RivalModel+"_"+part),unit.RivalModel+" missing "+part);
+                    }
+                    var shell=role==Role.Mole ? "_Cab" : "";
+                    var hull=model.transform.Find(unit.Model+shell).GetComponent<MeshFilter>().sharedMesh;
+                    var other=rival.transform.Find(unit.RivalModel+shell).GetComponent<MeshFilter>().sharedMesh;
+                    Require(other.vertexCount!=hull.vertexCount && unit.RivalName!=unit.Name,
+                        unit.Model+" has no distinct opposing body or name");
                     Pivot("Debris");
                     Pivot("Breach");
                     if (Profile.Armored(role)) { Pivot("Turret"); Pivot("Cradle"); Pivot("Emitter"); }
@@ -588,7 +600,9 @@ namespace Siltline.Editor
                     {
                         Pivot("Roll0_Detail"); Pivot("BeltL_Detail"); Pivot("BeltR_Detail");
                     }
-                    else if (Profile.Roster[(int)role].Travel==Travel.Wheel) Pivot("Wheel00");
+                    else if (unit.Travel==Travel.Wheel) Pivot("Wheel00");
+                    if (unit==Profile.Marten) { Pivot("Wheel02"); Pivot("Wheel12"); Pivot("Mast"); }
+                    if (unit==Profile.Bradley) Pivot("Gate_Detail");
                     if (role==Role.Mole)
                     {
                         Pivot("Cab"); Pivot("Boom"); Pivot("Stick"); Pivot("Bucket");
@@ -605,16 +619,33 @@ namespace Siltline.Editor
                 }
                 Require(Resources.Load<Texture2D>("Field/Portraits/Bust"+role),"missing bust: "+role);
                 var skins=model.GetComponentsInChildren<SkinnedMeshRenderer>();
+                var uniforms=FieldView.RivalUniform(unit);
+                var opposing=rival.GetComponentsInChildren<SkinnedMeshRenderer>();
                 Require(Array.Exists(skins,s=>s.name.EndsWith("_LOD1") && s.bones.Length>=13) &&
                     Array.Exists(skins,s=>!s.name.EndsWith("_LOD1") && s.bones.Length>=13),role+" near/far skins");
                 foreach (var skin in skins)
                 {
+                    var mesh=skin.name.EndsWith("_LOD1") ? uniforms.far : uniforms.near;
+                    var alternate=Array.Find(opposing,s=>s.sharedMesh==mesh);
+                    Require(mesh && alternate,$"{unit.RivalModel} missing {skin.name} among {opposing.Length} imported skins");
+                    Require(mesh.vertexCount!=skin.sharedMesh.vertexCount,skin.name+" reused the same uniform");
+                    // The imported order matters when sharing a rig. A skin
+                    // with the right joint names in the wrong slots tears.
+                    var bones=skin.bones;
+                    var otherBones=alternate.bones;
+                    var bind=skin.sharedMesh.bindposes;
+                    var otherBind=mesh.bindposes;
+                    Require(otherBones.Length==bones.Length && otherBind.Length==bind.Length,skin.name+" skeleton mismatch");
+                    for (int i=0;i<bones.Length;i++)
+                        Require(bones[i].name==otherBones[i].name && bind[i]==otherBind[i],
+                            skin.name+" different rival binding at "+bones[i].name);
                     foreach (string side in new[]{"L","R"})
                         foreach (string joint in new[]{"Pad","Thumb","Index","IndexTip","Fingers","FingerTips"})
                             Require(Array.Exists(skin.bones,b=>b && b.name==joint+side),skin.name+" missing "+joint+side);
                     foreach (var (kind,count) in new[]{("Face",12),("Dress",6),("Pack",6),("Load",4),("Special",6)})
                         for (int i=1;i<count;i++)
-                            Require(FieldView.Individual.Shape(skin.sharedMesh,kind+i)>=0,skin.name+" missing "+kind+i);
+                            Require(FieldView.Individual.Shape(skin.sharedMesh,kind+i)>=0 && FieldView.Individual.Shape(mesh,kind+i)>=0,
+                                skin.name+" missing "+kind+i);
                 }
                 var animation=model.GetComponentInChildren<Animation>();
                 foreach (string clip in new[]{"Stand","Walk","Run","Sprint","Limp","Crouch","Down","Help","Work","Build","Dig","Carry","Signal","Scramble","Vault",

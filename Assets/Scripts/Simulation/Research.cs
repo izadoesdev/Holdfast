@@ -38,7 +38,12 @@ namespace Siltline
             Requires=requires;
             Subject=subject;
             if (benefit==null) Unlock=subject;
-            Benefit=benefit ?? "Unlock "+Profile.Roster[(int)subject].Name;
+            Benefit=benefit ?? (subject switch
+            {
+                Role.IFV => "Unlock Badger and Bradley",
+                Role.AFV => "Unlock Swift and Marten",
+                _ => "Unlock "+Profile.Roster[(int)subject].Name
+            });
         }
 
         public static readonly ResearchNode[] Tree =
@@ -50,8 +55,8 @@ namespace Siltline
             new("Infantry",Tech.Reserves,"Reserves",3,Tech.Muster,Role.Line,$"+{ExtraSlots} unit slots"),
 
             new("Armor",Tech.Carriers,"Carriers",1,null,Role.Warden),
-            new("Armor",Tech.AFV,"Swift",2,Tech.Carriers,Role.AFV),
-            new("Armor",Tech.IFV,"Badger",3,Tech.AFV,Role.IFV),
+            new("Armor",Tech.AFV,"Relay vehicles",2,Tech.Carriers,Role.AFV),
+            new("Armor",Tech.IFV,"Tracked IFVs",3,Tech.AFV,Role.IFV),
             new("Armor",Tech.Tanks,"Heavy armor",5,Tech.IFV,Role.Tank),
             new("Armor",Tech.Motorization,"Motorization",3,Tech.AFV,Role.Warden,$"−{ArmorDiscount}% armor wait"),
 

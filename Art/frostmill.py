@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageFilter
 from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import distance_transform_edt
 
-from ground import W, H, NORTH, SPAN, OUT, export, path
+from ground import W, H, NORTH, SPAN, OUT, export, landform, path, roadmask, saturate
 from paint import noise, image
 
 HOME = (200,74)
@@ -66,7 +66,7 @@ ROADS = [
 ]
 
 
-def snow_cover(props,rnd,filename):
+def snow_cover(heights,props,rnd,filename,roads,crossings):
     trees=Image.new("L",(SPAN*3,SPAN*3))
     stamp=ImageDraw.Draw(trees)
     for p in props:
@@ -75,12 +75,24 @@ def snow_cover(props,rnd,filename):
         r=p["size"]*6
         stamp.ellipse((a-r,b-r,a+r,b+r),rnd.randrange(120,242))
     trees=trees.filter(ImageFilter.GaussianBlur(1.35))
-    # The tree groups cast longer shadows on the snow than individual
-    # crowns. At overview scale let them read as stands, with a shaded edge.
-    shade=Image.new("L",trees.size)
-    shade.paste(trees,(9,-5))
-    shade=shade.filter(ImageFilter.GaussianBlur(5))
-    image(np.maximum(np.asarray(trees),np.asarray(shade,dtype="f")*1.6)).save(OUT/filename)
+    # Red remains local canopy shade. The other channels hold accumulated
+    # snow on the lee side and exposed scree on steep wind-scoured slopes.
+    n=trees.width
+    alt,slope,basin=landform(heights,n)
+    south,east=np.gradient(alt)
+    windward=(east*.94-south*.34)*(n/SPAN)
+    rng=np.random.default_rng(1971)
+    breaks=noise(rng,n,n,117,154)*.64+noise(rng,n,n,585)*.41
+    drift=saturate(.49+.28*basin-.86*windward+.19*breaks+.15*noise(rng,n,n,45,94))
+    scree=saturate((slope-.39)*4.6+(1-drift)*.22+breaks*.61)
+    # Alpha is linear. Follow the same splines as the movement mask, keeping
+    # the paired wheel tracks inside the packed lane even round tight bends.
+    lanes,ruts=roadmask(n*3,roads=roads,crossings=crossings,channel=river)
+    def coverage(layer,blur):
+        small=layer.resize(trees.size,Image.Resampling.BOX)
+        return np.asarray(small.filter(ImageFilter.GaussianBlur(blur)),dtype="f")
+    road=coverage(lanes,.91)*.75+coverage(ruts,.45)*saturate(.48+breaks*.34)
+    Image.merge("RGBA",(trees,image(255*drift**(1/2.2)),image(255*scree**(1/2.2)),image(road))).save(OUT/filename)
     return np.asarray(trees.crop((96,(NORTH-H)*3,(W+32)*3,NORTH*3)).resize((W,H)))/255
 
 
@@ -165,7 +177,7 @@ def bake():
         model=rnd.choice(["Fir0","Fir1","Fir2","Fir0","Fir1","Stone"])
         put(model,a,b,rnd.randrange(360),0,round(rnd.uniform(.58,1.19),2))
     export("Frostmill",HOME,props,SITES,ROADS,BRIDGES,river,heights)
-    cover=snow_cover(props,rnd,"SnowCover.png")
+    cover=snow_cover(heights,props,rnd,"SnowCover.png",ROADS,BRIDGES)
     dz,dx=np.gradient(heights)
     light=(dz-dx)*39+heights*1.25-13*(heights%2<.16)
     color=np.array([191,206,215])+light[:-1,:-1,None]

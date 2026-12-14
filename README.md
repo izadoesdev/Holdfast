@@ -136,6 +136,16 @@ three unit slots and sends teams out from its own perimeter. **G** sets a
 rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
+Under **Ground**, the Bradley IFV moves more slowly than the Badger and
+carries 168 stores compared with the Badger's 120. The Marten 6×6 relays
+messages within 46 m, while the faster Swift covers 35 m. Each pair shares
+the same research, price and crew requirements.
+
+**Support** offers three supply vehicles for the same price. The fast Bowser
+carries 270 stores, the standard supply truck 360 and the slower Highland 480.
+Scheduled deliveries keep using the standard truck. Existing number keys
+still order the same units.
+
 Orders reserve supplies, people and a unit slot. Right-click a unit row to cancel
 its last matching order. Losing the dispatch FOB or destination outpost refunds
 unfinished orders. If an exit is blocked or housing runs out, the FOB tries
@@ -170,14 +180,14 @@ lab pauses its clock and new studies. You keep your points and learned skills
 until the match ends. The rival plays by the same rules.
 
 Each branch starts with one study. You can follow either path from there.
-**Heavy tanks cost 11 RP to unlock** through Carriers (1), Swift (2),
-Badger (3) and Heavy armor (5). Motorization is optional. Research unlocks
+**Heavy tanks cost 11 RP to unlock** through Carriers (1), Relay vehicles (2),
+Tracked IFVs (3) and Heavy armor (5). Motorization is optional. Research unlocks
 the order, then the FOB charges the usual supplies, personnel and slot.
 
 | Branch | First study | One path | Other path |
 |---|---|---|---|
 | Infantry | Machine gunners | AT teams → mortars | Faster muster → two unit slots |
-| Armor | Armored carriers | Swift AFV → Badger IFV → heavy tanks | Swift AFV → faster armor dispatch |
+| Armor | Armored carriers | Relay vehicles → tracked IFVs → heavy tanks | Relay vehicles → faster armor dispatch |
 | Recon | Snipers | Drone teams → faster launch | Extended outpost radio → more frequent reports |
 | Engineering | Specialists | Faster construction → faster digging | Workshops → faster FOB and outpost builds |
 | Logistics | Shorter dispatch times | More supplies → more people per truck | Faster resupply → cheaper convoy trucks |
@@ -276,6 +286,12 @@ The field shows every enemy in plain sight of any of your people. Each of
 your people still acts only on what they notice themselves. An enemy who
 drops out of sight stays still at the last seen position for 1.25 seconds
 and fades away by four seconds. The figure gives no updates on hidden movement.
+
+Look for green woodland fabric, flared helmets and paired orange armbands
+on the rival's infantry. Their vehicles have their own bodies and names.
+Hover an individual enemy report to see which unit was spotted and when.
+The Zarya IFV and the Volna 6×6 fill the same roles as the Bradley and
+Marten. The rival's supply trucks have long bonnets and paired white bars.
 
 Select a drone team and stop it outdoors to start scouting. **Find drone**
 centers the camera on the aircraft. The map shows the area it covers, and
@@ -426,11 +442,11 @@ Those approaching the road wait for passing traffic or take an open shoulder.
 Walkers slide along vehicle sides when a diagonal step would cut through a
 corner. Both groups keep their move orders.
 
-The eight vehicle roles share a visual driver. It animates wheels, tracks,
-turrets, digging arms and service doors from visible motion. The excavator
-folds at the elbow and three pairs of hydraulic parts follow the joints.
-The supply truck rolls back its cover as it unloads. The ambulance lowers
-its rear step as the doors swing open.
+Each side has twelve vehicle models across eight roles. They share a visual
+driver that animates wheels, tracks, turrets, digging arms and service doors.
+The excavator folds at the elbow and three pairs of hydraulic parts follow the joints.
+Truck covers roll back as the gates open. The Marten's aerials flex as it
+turns and brakes. The ambulance lowers its rear step as the doors swing open.
 The unit card shows the last **reported** hull condition. Destroyed units
 release their slots and stop blocking traffic. Wrecks remain for up to 75
 seconds; construction can reclaim the ground earlier. A destroyed forward
@@ -598,10 +614,13 @@ npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsourc
 .art-env/bin/python Art/sounds.py
 ```
 
-Use `Art/bake.py --only people,machines` for model families or
-`Art/bake.py --only Mole,Hauler` for individual models. These targeted
-bakes leave `Art/Siltline.blend` unchanged. Baking infantry also updates
-the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
+Use `Art/bake.py --only people,machines` for the player and
+`Art/bake.py --only rival_people,rival_machines` for the opposing force.
+Rebuild both after changing shared joints. Each rival uniform uses its
+role's animation clips and has its own two meshes and wardrobe shapes.
+`Art/bake.py --only Mole,RivalMole` rebuilds just the two excavators.
+Targeted bakes leave `Art/Siltline.blend` unchanged. Baking player infantry
+also updates the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
 after changing portraits, then **Siltline → Refresh field materials** in Unity.
 `Art/sounds.py` layers edited recordings in `Art/Field takes.wav` with synthetic
 effects and writes the bank to `Assets/Resources/Field/Sounds` using NumPy and

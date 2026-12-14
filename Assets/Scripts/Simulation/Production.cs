@@ -5,7 +5,8 @@ namespace Siltline
     public sealed class Production
     {
         internal const int QueueLimit=4, TicksPerSecond=(int)(1f/Skirmish.Step), RefundSeconds=30, ConvoySeconds=30;
-        public Role Role;
+        internal Profile Stats=Profile.Roster[0];
+        public Role Role { get => Stats.Family; set => Stats=Profile.Roster[(int)value]; }
         public Site Source, Outpost;
         public int Left, Cost, Staff;
         internal int BlockedSince=-1;
@@ -35,7 +36,7 @@ namespace Siltline
         // One or two ranks of up to three, with the leader at the front.
         internal Vector2 Start(int member)
         {
-            var stats=Profile.Roster[(int)Role];
+            var stats=Stats;
             float offset=stats.Human ? 1.5f+((stats.Members-1)/3-member/3)*1.5f : 3.65f;
             return Door(member)+Front*offset;
         }
@@ -45,7 +46,7 @@ namespace Siltline
         internal int RefundIn(int tick) => BlockedSince<0 ? -1 :
             Mathf.Max(0,RefundSeconds-(tick-BlockedSince)/TicksPerSecond);
         internal int Slots => Fleet ? 0 : 1;
-        public string Name => Fleet ? "Convoy truck" : Profile.Roster[(int)Role].Name;
+        public string Name => Fleet ? "Convoy truck" : Stats.Name;
     }
 
     internal sealed partial class Person
@@ -121,14 +122,36 @@ namespace Siltline
         }
 
         public string Enqueue(Role role,bool fleet=false,Site post=null) => OrderUnit(Company,role,fleet,post);
+        internal string Enqueue(Profile unit,Site post=null) => OrderUnit(Company,unit,false,post);
 
         internal string OrderUnit(Force f,Role role,bool fleet=false,Site post=null)
         {
+            var unit=Profile.Roster[(int)role];
+            // Vary successive rival deliveries without using the match random stream.
+            if (f==Rival && !fleet && !unit.Human)
+            {
+                int serial=f.Serials[(int)role];
+                foreach (var job in f.Queue) if (!job.Fleet && job.Role==role) ++serial;
+                unit=role switch
+                {
+                    Role.IFV when serial%2==0 => Profile.Bradley,
+                    Role.AFV when serial%2!=0 => Profile.Marten,
+                    Role.Hauler when serial%3==1 => Profile.Bowser,
+                    Role.Hauler when serial%3==2 => Profile.Highland,
+                    _ => unit
+                };
+            }
+            return OrderUnit(f,unit,fleet,post);
+        }
+
+        string OrderUnit(Force f,Profile unit,bool fleet,Site post)
+        {
+            var role=unit.Family;
             string error=OrderError(f,role,fleet,post,out var order);
             if (error!=null) return error;
             // Keep the dispatch time, FOB and any destination post the player
             // chose. Research and base changes only affect subsequent orders.
-            var item=new Production { Role=role, Source=order.source, Outpost=post, Fleet=fleet, Waiting=order.waiting,
+            var item=new Production { Stats=unit, Source=order.source, Outpost=post, Fleet=fleet, Waiting=order.waiting,
                 Cost=order.cost, Staff=order.staff, DispatchSeconds=f.DispatchSeconds(role) };
             // Open districts bring reinforcements in alongside the freight lane.
             // Use the fixed approach even when the truck is on its return leg.
@@ -214,7 +237,7 @@ namespace Siltline
         // anyone. A blocked gate can use another approach, never a distant spawn.
         internal bool TryExit(Force f,Production item,out Vector2 leg)
         {
-            var stats=Profile.Roster[(int)item.Role];
+            var stats=item.Stats;
             float radius=stats.Human ? .49f : 3.2f;
             bool Clear(Vector2 a,Vector2 b)
             {
@@ -274,7 +297,7 @@ namespace Siltline
 
         Section Muster(Force f,Role role,Vector2 entry,string source,Production order=null,Vector2 leg=default)
         {
-            var s=Add(f.Side,role,NextCall(f,role),entry,order:order,leg:leg);
+            var s=Add(f.Side,order?.Stats ?? Profile.Roster[(int)role],NextCall(f,role),entry,order:order,leg:leg);
             Desk(f.Side).Units[s.Id].Place=source;
             Desk(f.Side).LogAt(Ticks,order?.Main==true ? $"{s.Call} inbound to {source}" : $"{s.Call} ready at {source}");
             return s;

@@ -18,6 +18,7 @@ namespace Siltline
             public readonly int Id;
             public Choice(Works type) => (Command,Id)=(Action.Blueprint,(int)type);
             public Choice(Role role,Action command=Action.Buy) => (Command,Id)=(command,(int)role);
+            public Choice(Profile model) => (Command,Id)=(Action.Buy,model.OrderId);
         }
         static readonly (string name,float width,string help,Choice[] cards)[] tabs =
         {
@@ -30,9 +31,11 @@ namespace Siltline
                 new(Role.Line),new(Role.Scout),new(Role.Medic),new(Role.Engineer),new(Role.Guard),
                 new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Specialist),new(Role.Drone) }),
             ("Ground",61,"Ground vehicles   R twice",new Choice[] {
-                new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole) }),
+                new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole),
+                new(Profile.Bradley),new(Profile.Marten) }),
             ("Support",70,"Support vehicles and convoy trucks   R three times",new Choice[] {
-                new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet) })
+                new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet),
+                new(Profile.Bowser),new(Profile.Highland) })
         };
         static readonly Choice[] fieldBase=System.Array.FindAll(tabs[0].cards,c=>c.Id!=(int)Works.Research);
         Choice[] Cards => Tab==0 && Game.Company.OpenCountry ? fieldBase : tabs[Tab].cards;
@@ -45,7 +48,7 @@ namespace Siltline
         readonly Dictionary<Site,int> busy = new();
         readonly List<int> lanes = new();
         readonly List<List<int>> orders = new();
-        readonly Dictionary<(Role,bool),(Production first,int count,bool waiting)> queued = new();
+        readonly Dictionary<(Profile,bool),(Production first,int count,bool waiting)> queued = new();
         Rect roster, card, ticker, objectiveBounds;
         const int RosterPitch=30, PageBar=30;
         int rosterStart, rosterRows;
@@ -85,6 +88,8 @@ namespace Siltline
         // The mortar team came after the building portraits filled their rows,
         // so its team portrait and bust sit after them.
         static int Picture(Role role) => role==Role.Drone ? 42 : role==Role.Mortar ? 40 : (int)role;
+        static int Picture(Profile unit) => unit.Human ? Bust(unit.Family) :
+            unit.OrderId<Profile.Roster.Length ? Picture(unit.Family) : 44+unit.OrderId-Profile.Roster.Length;
         static int Bust(Role role) => role==Role.Drone ? 43 : role==Role.Mortar ? 41 : 16+InfantryIndex(role);
 
         static (int picture,int icon) Art(Works type) => type switch
@@ -120,7 +125,7 @@ namespace Siltline
                 }
                 orders[lane].Add(i);
                 if (job.Outpost!=Outpost) continue;
-                var key=(job.Role,job.Fleet);
+                var key=(job.Stats,job.Fleet);
                 queued.TryGetValue(key,out var entry);
                 if (entry.first==null || !job.Waiting && entry.waiting)
                     (entry.first,entry.waiting)=(job,job.Waiting);
@@ -415,7 +420,7 @@ namespace Siltline
                 var choice=Cards[i];
                 bool over=Hitbox(c,choice.Command,null,choice.Id);
                 if (choice.Command==Action.Blueprint) BuildCard(c,(Works)choice.Id,i,over);
-                else RecruitCard(c,(Role)choice.Id,i,full,choice.Command==Action.Fleet,over);
+                else RecruitCard(c,Profile.Orders[choice.Id],i,full,choice.Command==Action.Fleet,over);
             }
         }
 
@@ -447,7 +452,7 @@ namespace Siltline
                 var rect=new Rect(area.x,area.y+80+i*pitch,area.width,pitch);
                 var role=postTeams[i];
                 bool over=Hitbox(rect,Action.Buy,null,(int)role);
-                RecruitCard(rect,role,i,full,false,over);
+                RecruitCard(rect,Profile.Roster[(int)role],i,full,false,over);
             }
         }
 
@@ -485,14 +490,14 @@ namespace Siltline
                 annex:type==Works.Research ? Art(Works.Relay).picture : -1);
         }
 
-        void RecruitCard(Rect c,Role role,int index,bool full,bool fleet,bool over)
+        void RecruitCard(Rect c,Profile unit,int index,bool full,bool fleet,bool over)
         {
-            var unit = Profile.Roster[(int)role];
+            var role=unit.Family;
             var f=Game.Company;
             var source=f.ProductionSite(out int depth,fleet,Outpost);
             Tech? next=f.CanRecruit(role)?null:f.NextStudy(ResearchNode.RequiredFor(role).Id);
             int places=Outpost==null ? 0 : Game.PostVacancies(f,Outpost);
-            queued.TryGetValue((role,fleet),out var entry);
+            queued.TryGetValue((unit,fleet),out var entry);
             var (first,n,waiting)=entry;
             var key=((int)Game.Supplies,Game.Personnel,full,source,depth,Game.Inbound.Fleet,Game.FleetPrice,source?.Lost!=false,n>0,next,Outpost,places);
             ref var check=ref recruitChecks[fleet?Profile.Roster.Length:(int)role];
@@ -521,7 +526,7 @@ namespace Siltline
                 if (Outpost!=null && places<unit.Members) note="No space";
                 else if (full) note="No unit slots";
             }
-            Card(c,unit.Human?Bust(role):Picture(role),fleet?"Convoy truck":unit.Name,complete?"MAX":Number(price),
+            Card(c,Picture(unit),fleet?"Convoy truck":unit.Name,complete?"MAX":Number(price),
                 complete?0:fleet?3:unit.Personnel,error,over,n>0,index,note,next.HasValue,bust:unit.Human);
         }
 
@@ -861,7 +866,7 @@ namespace Siltline
                     _ => "Grounded  /  Waiting for the team to stop"
                 };
                 if (g.Scouting && team.LastDroneReport is Sighting seen && Game.Ticks-seen.At<CommandPost.Expiry)
-                    state=Join("Scouting  /  ",Profile.Roster[(int)seen.Shape].Name,
+                    state=Join("Scouting  /  ",seen.Stats.RivalName,
                         Join(" at ",GridName(seen.Position)),Phrase("  /  {0}s ago",ReportAge(seen.At)));
                 detail=g.Scouting ? "Reports enemies to your map. Move the team to scout elsewhere." :
                     "Scouts automatically when the team stops outdoors.";
@@ -914,7 +919,7 @@ namespace Siltline
         {
             var frame = new Rect(r.x+8,r.y+8,100,100);
             Shade(frame,raised,slate,true);
-            Portrait(g.Stats.Human?Bust(g.Role):(int)g.Role,frame.x,frame.y,100);
+            Portrait(Picture(g.Stats),frame.x,frame.y,100);
             int strength=Profile.Durability(g.Role);
             if (strength==1)
                 Block(frame.x,frame.yMax-3,frame.width,3,g.Wounded>0 || g.Dead>0?accent:unitBlue);

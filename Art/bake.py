@@ -19,11 +19,20 @@ import streets
 import valley
 import works
 
-# Each module owns one family of models. `--only people,machines` (module names) or
+def rival_people():
+    for role in people.LIVERY:
+        model = people.trooper(role, rival=True)
+        model.name = "Rival"+role
+        yield model
+
+
+# Each generator owns one family of models. `--only people,machines` (family names) or
 # `--only Line,Warden` (model names) rebuilds just those FBX files and portraits and
 # leaves the packed Siltline.blend alone; a full bake rewrites everything.
-SOURCES = {"people": people, "machines": machines, "works": works, "valley": valley,
-           "district": district, "landmarks": landmarks, "streets": streets}
+SOURCES = {"people": people.models, "machines": machines.models, "works": works.models,
+           "valley": valley.models, "district": district.models, "landmarks": landmarks.models,
+           "streets": streets.models, "rival_people": rival_people,
+           "rival_machines": lambda: machines.models(rival=True)}
 
 
 def selection():
@@ -33,10 +42,10 @@ def selection():
 
 
 def catalogue(chosen):
-    for key, module in SOURCES.items():
+    for key, generate in SOURCES.items():
         if chosen and chosen.issubset(SOURCES) and key not in chosen:
             continue
-        for model in module.models():
+        for model in generate():
             if chosen is None or key in chosen or model.name in chosen:
                 yield model
 
@@ -79,11 +88,12 @@ class Paints:
     def __init__(self, kit):
         self.cache = {"Field colors": kit}
 
-    def __call__(self, atlas):
+    def __call__(self, atlas, suffix=""):
         name = getattr(atlas, "name", atlas)
-        if name not in self.cache:
-            self.cache[name] = atlas_material(name,MODELS / f"{name}.png",MODELS / f"{name}_Normal.png")
-        return self.cache[name]
+        key = name+suffix
+        if key not in self.cache:
+            self.cache[key] = atlas_material(key,MODELS / f"{key}.png",MODELS / f"{name}_Normal.png")
+        return self.cache[key]
 
 
 def studio(scene):
@@ -202,7 +212,7 @@ def triangles(group):
         if obj.type != "MESH":
             continue
         mesh = obj.evaluated_get(depsgraph).to_mesh()
-        level = next((k for k in ("Site", "Frame", "Detail", "LOD1") if obj.name.endswith("_"+k)), "base")
+        level = next((k for k in ("Site", "Frame", "Detail", "LOD1", "LOD2") if obj.name.endswith("_"+k)), "base")
         count[level] = count.get(level, 0)+sum(len(p.vertices)-2 for p in mesh.polygons)
         obj.evaluated_get(depsgraph).to_mesh_clear()
     return f"{group.name}: " + " ".join(f"{k}={v}" for k, v in count.items()) + " triangles"
@@ -235,10 +245,16 @@ def bake():
     groups = []
     for m in catalogue(chosen):
         if isinstance(m, machines.FieldModel):
-            m.refresh_paint = chosen is None or "machines" in chosen or "works" in chosen
+            m.refresh_paint = chosen is None or bool(chosen & {"machines","works","rival_machines"})
         group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
+        # Export the common material slot for Unity. Show the faction's own
+        # paint in the editable Blender collection.
+        if m.name.startswith("Rival"):
+            for obj in group.objects:
+                if obj.type=="MESH":
+                    obj.active_material=mat(m.atlas,"_Rival")
         groups.append(group)
-        if m.name in {*people.LIVERY,"Tank","IFV","AFV","Bunkhouse","Ambulance","Workshop","Mole","Warden",
+        if m.name in {*people.LIVERY,"Tank","IFV","AFV","Bradley","Marten","Bowser","Highland","Bunkhouse","Ambulance","Workshop","Mole","Warden",
                       "Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"} and "--skip-portraits" not in sys.argv:
             portrait(scene, group)
         group.hide_render = True

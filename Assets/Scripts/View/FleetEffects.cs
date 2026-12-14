@@ -117,14 +117,8 @@ namespace Siltline
 
         void TailLights(in Wake v,float clock,Vector3 right,Vector3 up)
         {
-            // Rear clusters in vehicle space. Steady under braking, paired
-            // loading flashes on the two vehicles with cargo gates.
-            var lamp=v.Role switch
-            {
-                Role.Hauler=>new Vector3(.95f,1,4.29f), Role.IFV=>new Vector3(1.115f,1.94f,3.31f),
-                Role.Warden=>new Vector3(1,1.48f,3.98f), Role.AFV=>new Vector3(.805f,1.32f,2.54f),
-                Role.Tank=>new Vector3(1.27f,1.355f,3.7f), _=>new Vector3(.91f,.98f,2.79f)
-            };
+            // Steady under braking, paired flashes during loading.
+            var lamp=v.Rig.TailLight;
             for (int s=-1;s<=1;s+=2)
             {
                 var p=v.Point+v.Frame*new Vector3(s*lamp.x,lamp.y,lamp.z);

@@ -720,7 +720,17 @@ namespace Siltline
                 lens.targetTexture=narrow;
                 for (int i=0;i<5;i++) yield return null;
                 yield return CheckBranches();
-                yield return Click(mouse,hud.ControlCenter(Action.Tab,3));
+                foreach (var (tab,vehicles) in new[] {
+                    (4,new[]{Profile.Bowser,Profile.Highland}),
+                    (3,new[]{Profile.Bradley,Profile.Marten}) })
+                {
+                    yield return Click(mouse,hud.ControlCenter(Action.Tab,tab));
+                    foreach (var vehicle in vehicles)
+                    {
+                        var hit=hud.Hit(hud.ControlCenter(Action.Buy,vehicle.OrderId),out bool label);
+                        Require(!label && hit==(Action.Buy,vehicle.OrderId) ? null : "Covered vehicle order "+vehicle.Name);
+                    }
+                }
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Tank));
                 Require(hud.ResearchFocus==Tech.Tanks && f.Queue.Count==0 && hud.HasPanelControl(Action.Study,(int)Tech.Carriers)
                     ? null : "Locked heavy armor missed its branch");
@@ -4775,9 +4785,12 @@ namespace Siltline
 
         // Place the two sides of a controlled encounter without a cross-map
         // approach. Keep this opposing section out of the resident's orders.
-        internal Section StageCheck(int side,Role role,Vector2 center,string call=null)
+        internal Section StageCheck(int side,Role role,Vector2 center,string call=null) =>
+            StageCheck(side,Profile.Roster[(int)role],center,call);
+
+        internal Section StageCheck(int side,Profile model,Vector2 center,string call=null)
         {
-            var s=Add(side,role,call ?? (side>0 ? role==Role.Medic ? "Field" : "Brook" : "Reed"),center);
+            var s=Add(side,model,call ?? (side>0 ? model.Family==Role.Medic ? "Field" : "Brook" : "Reed"),center);
             if (side<0)
             {
                 s.NextReport=int.MaxValue;

@@ -20,9 +20,10 @@ namespace Siltline
             void display(int frame) => render(frame,null);
             var game=field.Game;
             var role=p.Team.Role;
+            var model=p.Team.Stats.Model;
             var group=game.Groups[p.Team.Id];
             bool armored=Profile.Armored(role);
-            using var film=DetailFilm.Open(lens,target,"Fleet"+role);
+            using var film=DetailFilm.Open(lens,target,"Fleet"+model);
             void Record()
             {
                 if (film==null) return;
@@ -38,7 +39,7 @@ namespace Siltline
                 film.Frame(focus,span);
             }
             var parts=body.GetComponentsInChildren<Transform>(true);
-            Transform Part(string suffix) => parts.Single(t=>t.name==role+"_"+suffix);
+            Transform Part(string suffix) => parts.Single(t=>t.name==model+"_"+suffix);
             var doors=role switch
             {
                 Role.Ambulance=>new[]{Part("DoorL"),Part("DoorR"),Part("Step_Detail")},
@@ -74,10 +75,10 @@ namespace Siltline
                     var home=lens.transform.position;
                     var focus=body.position+Vector3.up*1.85f+lens.transform.right*1.04f;
                     lens.transform.position+=Vector3.ProjectOnPlane(focus-home,lens.transform.forward);
-                    try { Save(lens,target,"Fleet"+role+state); }
+                    try { Save(lens,target,"Fleet"+model+state); }
                     finally { lens.transform.position=home; }
                 }
-                else Photo(lens,target,"Fleet"+role+state,body);
+                else Photo(lens,target,"Fleet"+model+state,body);
             }
 
             for (int frame=0;frame<(armored ? 240 : 150);frame++)

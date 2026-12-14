@@ -1141,16 +1141,20 @@ namespace Siltline
         }
 
         public Section(int id, int side, Role role, string call, Vector2 at, int party,
-                       Battlefield map, int firstKey, Production order=null)
+                       Battlefield map, int firstKey)
+            : this(id,side,Profile.Roster[(int)role],call,at,party,map,firstKey) {}
+
+        internal Section(int id, int side, Profile stats, string call, Vector2 at, int party,
+                         Battlefield map, int firstKey, Production order=null)
         {
             Id = id;
             Side = side;
-            Role = role;
-            Stats = Profile.Roster[(int)role];
+            Role = stats.Family;
+            Stats = stats;
             Call = call;
             Party = party;
             Isolated = party >= 0;
-            Radio = role == Role.Scout ? 1 : 0;
+            Radio = Role == Role.Scout ? 1 : 0;
             Destination = at;
             People = new Person[party >= 0 ? 3 : Stats.Members];
             LocalReports = new PersonReport[People.Length];

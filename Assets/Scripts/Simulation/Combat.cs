@@ -54,12 +54,14 @@ namespace Siltline
     public readonly struct VisibleEnemy
     {
         public readonly int Key;
-        public readonly Role Role;
+        readonly int orderId;
+        internal Profile Stats => Profile.Orders[orderId];
+        public Role Role => Stats.Family;
         public readonly Motion Motion;
 
         internal VisibleEnemy(Person p,float fraction,int tick)
         {
-            Key=p.Key; Role=p.Team.Role; Motion=new Motion(p,fraction,tick);
+            Key=p.Key; orderId=p.Team.Stats.OrderId; Motion=new Motion(p,fraction,tick);
         }
     }
 

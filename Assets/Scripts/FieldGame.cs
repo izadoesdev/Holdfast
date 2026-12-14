@@ -1008,7 +1008,7 @@ namespace Siltline
                     for (int i=Game.Company.Queue.Count-1;i>=0;i--)
                     {
                         var item=Game.Company.Queue[i];
-                        if (item.Outpost!=hud.Outpost || item.Fleet!=(hit.action==Action.Fleet) || !item.Fleet && (int)item.Role!=hit.value) continue;
+                        if (item.Outpost!=hud.Outpost || item.Fleet!=(hit.action==Action.Fleet) || !item.Fleet && item.Stats.OrderId!=hit.value) continue;
                         Act(Action.CancelProduction,i);
                         break;
                     }
@@ -1527,7 +1527,8 @@ namespace Siltline
                     Result(Game.Enqueue(Role.Hauler,true),$"Convoy truck ordered / {Production.ConvoySeconds}s at {Game.Sites[0].Name}");
                     break;
                 case Action.Buy:
-                    var role=(Role)id;
+                    var model=Profile.Orders[id];
+                    var role=model.Family;
                     if (!Game.Company.CanRecruit(role))
                     {
                         if (!hud.ResearchOpen) Act(Action.Research);
@@ -1536,7 +1537,7 @@ namespace Siltline
                     }
                     var post=hud.Outpost;
                     string route=post!=null ? $"{post.Parent?.Name} to {post.Name}" : Game.DepotName;
-                    Result(Game.Enqueue(role,post:post),$"{Profile.Roster[id].Name} / {route} / {Game.Company.DispatchSeconds(role)}s");
+                    Result(Game.Enqueue(model,post),$"{model.Name} / {route} / {Game.Company.DispatchSeconds(role)}s");
                     break;
                 case Action.Trench: BeginBuild(Works.Trench); break;
                 case Action.ForwardBase: BeginBuild(Works.ForwardBase); break;

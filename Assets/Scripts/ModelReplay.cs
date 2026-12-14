@@ -94,8 +94,8 @@ namespace Siltline
             field.Rig.Inset=0;
             field.Rig.Center(center);
             var cameraHome=lens.transform.position;
-            var roles=Enum.GetValues(typeof(Role)).Cast<Role>().Where(r=>Profile.Roster[(int)r].Human!=fleet).ToArray();
-            Require(roles.Length==(fleet ? 8 : 10) ? null : "Update the model replay for the changed roster");
+            var models=Profile.Orders.Where(unit=>unit.Human!=fleet).ToArray();
+            Require(models.Length==(fleet ? 12 : 10) ? null : "Update the model replay for the changed roster");
             var axis=field.Rig.Right;
             var facing=(axis-field.Rig.North*.48f).normalized;
             int batch=fleet ? 1 : 3;
@@ -115,17 +115,18 @@ namespace Siltline
                 field.View.Display(lens,dt,phase,(frame%3+1f)/3,field.Picture,field.OpenRoofs);
             }
             var meshes=new System.Collections.Generic.HashSet<Mesh>();
-            for (int first=0;first<roles.Length;first+=batch)
+            for (int first=0;first<models.Length;first+=batch)
             {
-                int count=Math.Min(batch,roles.Length-first);
+                int count=Math.Min(batch,models.Length-first);
                 var actors=new Person[count];
                 var bodies=new Transform[count];
-                lens.orthographicSize=fleet ? (roles[first]==Role.Mole ? 5.6f : 4.2f) : 3.15f;
+                lens.orthographicSize=fleet ? (models[first].Family==Role.Mole ? 5.6f : 4.2f) : 3.15f;
                 lens.transform.position=cameraHome+Vector3.up*(fleet ? 1.2f : .8f);
                 for (int i=0;i<count;i++)
                 {
-                    var role=roles[first+i];
-                    var team=field.Game.StageCheck(1,role,center,"Photo"+role);
+                    var model=models[first+i];
+                    var role=model.Family;
+                    var team=field.Game.StageCheck(1,model,center,"Photo"+model.Model);
                     foreach (var person in team.People)
                         person.Previous=person.Position=center+axis*24;
                     var p=actors[i]=team.People[0];
@@ -143,7 +144,7 @@ namespace Siltline
                 }
                 for (int i=0;i<count;i++)
                 {
-                    var role=roles[first+i];
+                    var role=models[first+i].Model;
                     var instance=GameObject.Find($"Photo{role} 1");
                     var asset=Resources.Load<GameObject>("Field/Models/"+role);
                     Require(instance && asset ? null : $"{role}: missing model or staged instance");

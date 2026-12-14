@@ -108,7 +108,7 @@ namespace Siltline
 
         internal void Register(Section s,int rosterNumber=0)
         {
-            Units.Add(new Group(s.Id,s.Call,s.Role,s.Party,rosterNumber));
+            Units.Add(new Group(s.Id,s.Call,s.Stats,s.Party,rosterNumber));
         }
 
         internal void Receive(Sighting report, int now)

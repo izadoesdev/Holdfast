@@ -4,6 +4,7 @@ from random import Random
 
 from mathutils import Vector
 
+from district import canvas, flowers
 from interior import Room, UPPER
 from mesh import rotation
 
@@ -303,6 +304,37 @@ def roof(m,p,damaged):
         _clock(m,p,damaged)
     else:
         _inn_roof(m,p,damaged)
+
+
+def balconies(m,p):
+    """Near-only dressings move with the upper storey and leave with its railings."""
+    f=-p.z
+    if p.name=="Drapers":
+        for s in (-1,1):
+            flowers(m,s*p.front,4.032,f-.147,1.22)
+    elif p.name=="Inn":
+        for x in (-2.11,2.11):
+            m.block((x,3.879,f-1.004),(1.47,.233,.287),"wood",.024,top="log")
+            for dx in (-.48,.48):
+                m.block((x+dx,3.883,f-.987),(.064,.261,.355),"trim")
+            flowers(m,x,3.996,f-1.027,1.398)
+    elif p.name=="Tenement":
+        for s in (-1,1):
+            x=s*p.front
+            # Laundry folds over the rail. Two drops straddle it, so the
+            # cloth stays outside the room when the upper floor is cut away.
+            washing = ((-.42,.596,.615,"rug"),(.308,.454,.467,"cream")) if s<0 else ((.4,.701,.536,"fabric"),)
+            for dx,w,drop,tile in washing:
+                rows=[]
+                for i in range(11):
+                    u=i/10
+                    r=.022*sin(u*17+s)
+                    a=x+dx+(u-.5)*w
+                    foot=4.02-drop+.041*cos(6*u)+r
+                    rows.append([(a,h,-p.z-z) for h,z in (
+                        (foot+.14,.648+r),(4.04,.724),(4.058,.782),(4.052,.849),
+                        (3.919,.88+.42*r),(foot,.929+r))])
+                canvas(m,rows,tile)
 
 
 def detail(m,p):

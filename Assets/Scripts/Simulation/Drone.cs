@@ -96,7 +96,7 @@ namespace Siltline
         // Keep the radio callback out of the per-tick flight update.
         void ReportDrone(Section s,Radio radio,CommandPost desk,Person found)
         {
-            var report=new Sighting(found.Key,Ticks,s.Call,found.Position,found.Facing,found.Team.Role);
+            var report=new Sighting(found.Key,Ticks,s.Call,found.Position,found.Facing,found.Team.Stats);
             desk.PendingDroneReports.Add(report.Key);
             radio.Send(s,Supported(s),()=>
             {

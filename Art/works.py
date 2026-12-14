@@ -4,7 +4,7 @@ from random import Random
 
 from mathutils import Vector
 
-from machines import FieldModel, SIDES, jerrycan, studs
+from machines import ATLAS, FieldModel, SIDES, jerrycan, studs
 from mesh import rotation
 
 
@@ -28,14 +28,15 @@ def stores(m, x, z, scale=1):
         for j in range(5):
             d.block((x+(j-2)*.472*scale,.112*scale,z-.728*scale),
                     (.428*scale,.105*scale,.056*scale),"wood")
-        d.block((x-.19*scale,1.139*scale,z-.572*scale),(.251*scale,.161*scale,.014*scale),
+        d.block((x-.19*scale,1.139*scale,z-.563*scale),(.251*scale,.161*scale,.014*scale),
                 "cream",rot=rotation(0,0,-7))
         for s in SIDES:
             for t in SIDES:
                 d.rounded((x+(s*.59+t*.56)*scale,.52*scale,z),(.04*scale,.72*scale,1.27*scale),"crate",.012*scale)
             d.rounded((x+s*.59*scale,.87*scale,z),(1.15*scale,.03*scale,1.26*scale),"wood",.01*scale)
-            d.tube([(x+(s*.59)*scale-.12*scale,.62*scale,z-.64*scale),(x+s*.59*scale,.68*scale,z-.66*scale),
-                    (x+(s*.59)*scale+.12*scale,.62*scale,z-.64*scale)],.012*scale,"rope",4)
+            d.tube([(x+(s*.59+u)*scale,y*scale,z-v*scale)
+                    for u,y,v in ((-.12,.62,.62),(-.12,.621,.675),(0,.68,.699),
+                                  (.12,.621,.675),(.12,.62,.62))],.012*scale,"rope",5)
 
 
 def drum(m,x,z):
@@ -100,7 +101,7 @@ def generator(m, x, z, turn=0):
 
 
 def site(name,w,d,material="wood"):
-    m = FieldModel(name)
+    m = FieldModel(name,ATLAS)
     pad = m.joint("Site",(0,0,0))
     frame = m.joint("Frame",(0,0,0))
     pad.block((0,.013,0),(w,.026,d),"earth",min(w,d)*.056,top="gravel")
@@ -271,7 +272,7 @@ def container(m,x,z,w,d,h,office=False,wing=0):
         for i in range(int(d/.5)):
             det.block((x+s*(w*.5+.009),h*.5,z-d*.5+.25+i*.5),(.023,h-.35,.06),"armor")
     if not wing:
-        det.rounded((x,h+.06,z-d*.2),(.9,.12,.7),"alloy",.03)
+        det.rounded((x,h+.054,z-d*.2),(.9,.133,.7),"alloy",.03)
         for i in range(4):
             det.block((x-.3+i*.2,h+.13,z-d*.2),(.08,.02,.62),"vent")
         # Bend the service drop down the rear instead of through a side window.
@@ -358,6 +359,7 @@ def mast(m,x,z,h,partial=False):
     m.pipe((x,h+.105,z),(x,h+1.085,z),.035,"steel",n=6)
     m.bulb((x,h+1.12,z),(.088,.104,.088),"red",8,4)
     for s in SIDES:
+        m.bar((x+.227*s,h-.732,z-.25),(x+.227*s,h-.732,z+.25),.08,.074,"steel")
         m.bar((x,h-.732,z),(x+.72*s,h-.732,z),.08,.074,"alloy")
         m.block((x+.713*s,h-.653,z),(.181,1.587,.376),"cream",.061)
         m.block((x+.713*s,h-.381,z),(.191,.266,.39),"team",.061)
@@ -403,11 +405,43 @@ def base():
     return m
 
 
+def flysheet(m,x,wall,width,depth,height,posts=False):
+    """A shallow ridge between the high wall rail and a lower front beam."""
+    front=wall-depth
+    half=width*.5
+    rise=.253 if posts else .107
+    # The middle of each panel sags between the three sloping supports.
+    def section(t):
+        y=height+rise*t
+        dip=.104*4*t*(1-t)
+        seam=[(x+u*half,y+h,front+t*(depth+.018))
+              for u,h in ((-1,0),(-.5,.085-dip),(0,.214),(.5,.085-dip),(1,0))]
+        return seam+[(a,b-.044,c) for a,b,c in reversed(seam)]
+    m.sweep([section(t) for t in (0,.25,.5,.75,1)],"canvas")
+    m.block((x,height-.076,front),(width,.149,.071),"team")
+    m.detail.bar((x,height+.16,front),(x,height+.16+rise,wall),.084,.072,"wood")
+    for side in SIDES:
+        a=x+side*(half-.042)
+        m.bar((a,height-.059,front),(a,height-.059+rise,wall),.086,.085,"alloy")
+        m.detail.block((a,height-.079+rise,wall),(.148,.122,.105),"trim")
+        m.detail.bar((a,height-.032,front),(x,height+.171,front),.064,.052,"web")
+        if posts:
+            m.pipe((a,.03,front),(a,height-.093,front),.041,"alloy",n=6)
+            m.detail.block((a,.092,front),(.185,.098,.185),"wood")
+            m.detail.bar((a,height-.442,front),(a,height+.076,front+.47),.057,.053,"steel")
+        else:
+            m.bar((a,height-.528,wall),(a,height-.033,front+.379),.069,.061,"steel")
+
+
 def barracks():
     m,f = site("Barracks",12,9)
     m.block((0,.023,0),(12,.046,9),"gravel",.453)
     for s in SIDES:
         tent(m,f,s*2.942,.511,4.632,7.018,3.311,paired=True)
+        flysheet(m,s*2.942,-2.998,2.057,1.065,2.236,posts=True)
+        # One or two white dashes distinguish the entrances from the lane.
+        for j in ((0,) if s<0 else (-.11,.11)):
+            m.detail.block((s*2.942+j,2.16,-4.106),(.121,.105,.021),"white")
         bags(m,(s*.221,-3.792),(s*1.767,-3.792),3)
         bags(m,(s*4.276,-3.792),(s*5.593,-3.792),3)
         drum(m,s*5.594,3.278)
@@ -423,6 +457,9 @@ def motor_pool():
     for s in SIDES:
         m.block((s*2.538,.063,0),(4.728,.087,9.579),"crete",.122,top="pad")
         m.block((s*4.823,.118,0),(.108,.028,9.344),"amber")
+        for x in (1.05,4.026):
+            for i in range(4):
+                m.detail.block((s*x,.114,-3.68+i*2.06),(.107,.019,1.133),"cream")
         drum(m,5.876*s,-2.135)
         drum(m,6.307*s,-1.613)
         drum(m,5.619*s,-1.426)
@@ -443,6 +480,19 @@ def motor_pool():
         m.block((s*2.591,2.098,4.639),(5.161,4.134,.133),"rib")
         m.block((s*2.589,4.073,-3.987),(2.679,.169,.23),"trim",front="lamp")
     m.block((0,5.86,.361),(.326,.154,9.192),"hull")
+    # A raised louvred roof monitor leaves the skylights and team band clear.
+    m.block((0,6.007,.946),(1.612,.663,4.445),"rib",front="vent")
+    for s in SIDES:
+        m.block((s*.808,6.065,.946),(.049,.399,4.28),"vent")
+        m.block((s*.456,6.399,.946),(.958,.109,4.746),"armor",rot=rotation(0,0,-s*12),top="roof")
+        for i in range(6):
+            m.detail.block((s*.845,6.074,-1.188+i*.853),(.078,.463,.072),"steel")
+        for i in range(3):
+            m.detail.block((s*.852,5.95+i*.122,.946),(.142,.035,4.277),"alloy",rot=rotation(0,0,-s*24))
+        m.detail.tube([(s*5.48,4.105,4.69),(s*5.552,3.96,4.69),(s*5.552,.292,4.69),
+                       (s*5.70,.141,4.69),(s*5.971,.141,4.69)],.076,"alloy",7)
+        m.detail.block((s*5.553,4.145,.361),(.12,.114,9.158),"steel")
+    m.detail.block((0,6.501,.946),(.113,.074,4.788),"steel")
     m.block((5.811,.581,.931),(1.132,1.087,2.973),"panel",.036,top="steel")
     for z in (.134,1.02,1.927):
         m.block((5.827,1.277,z),(.694,.372,.562),"cargo",.037)
@@ -515,9 +565,27 @@ def depot():
         container(m,x,1.077,2.392,5.073,2.479)
         skeleton(f,x,1.077,2.373,4.976,2.497)
         stores(m,x,-2.301,.827)
-    m.hull([(.075,3.799,3.731,.337,2.667,1.477),(.426,3.733,3.69,.469,2.667,1.477),
-            (.926,3.089,2.93,.613,2.667,1.477),(1.121,2.293,2.186,.529,2.667,1.477)],"tarp")
+        flysheet(m,x,-1.4595,2.317,1.51,2.152)
+    # Each tie follows the fabric bladder's actual shoulders. Anchor the tails
+    # on the pad, with clearance for the pallets and the inspection cap.
+    bladder=[(.075,3.799,3.731,.337,2.667,1.477),(.426,3.733,3.69,.469,2.667,1.477),
+             (.926,3.089,2.93,.613,2.667,1.477),(1.121,2.293,2.186,.529,2.667,1.477)]
+    m.hull(bladder,"tarp")
+    for s in SIDES:
+        a=2.667+s*.488
+        for end in SIDES:
+            path=[(a,y+.016,1.477+end*(d*.5+.015)) for y,_,d,*_ in bladder]
+            for low,high in zip(path,path[1:]):
+                m.bar(low,high,.107,.044,"web")
+            m.detail.block((a,.099,path[0][2]),(.213,.122,.105),"steel")
+            m.detail.block((a,.281,path[0][2]),(.155,.122,.041),"alloy")
+        m.block((a,1.137,1.477),(.107,.044,2.24),"web")
     m.pipe((2.667,1.091,1.477),(2.667,1.231,1.477),.259,"alloy",cap="steel")
+    m.detail.bar((2.51,1.255,1.477),(2.82,1.255,1.477),.063,.064,"trim")
+    m.detail.pipe((4.47,.371,1.21),(4.714,.371,1.21),.136,"steel",n=9)
+    m.detail.tube([(4.68,.371,1.21),(4.828,.356,1.21),(4.909,.233,1.32),
+                   (4.9,.124,1.59),(4.736,.123,2.892),(4.49,.123,3.32),
+                   (4.093,.123,3.589),(3.477,.123,3.639),(3.306,.124,3.47)],.063,"rubber",7)
     for z in (-1.126,-2.649):
         stores(m,1.911,z,.901)
         for a in (0,.668):
@@ -538,6 +606,27 @@ def relay():
     mast(m,1.437,.456,8.893)
     m.block((1.437,.17,.456),(1.942,.337,1.948),"crete",.187)
     m.block((1.437,.967,-.683),(1.466,1.766,.767),"panel",.056,front="vent")
+    # Service landing on the open flank. Keep the ladder opening above the
+    # edge of the plinth and the guard rails clear of both dish faces.
+    m.block((2.238,4.534,.456),(.957,.113,1.076),"alloy",.036,top="pad")
+    m.block((2.695,4.565,.456),(.067,.152,1.054),"hazard")
+    d=m.detail
+    d.block((2.457,.189,-.125),(.255,.297,.236),"crete",.03)
+    for s in SIDES:
+        z=.456+s*.398
+        m.bar((1.828,3.731,z),(2.588,4.51,z),.073,.083,"steel")
+        d.pipe((2.665,4.571,z),(2.665,5.412,z),.034,"steel",n=6)
+        d.pipe((1.797,4.571,z),(1.797,5.412,z),.034,"steel",n=6)
+        for y in (4.987,5.407):
+            d.bar((1.793,y,z),(2.69,y,z),.049,.054,"steel")
+        x=2.245+s*.24
+        d.block((x,2.424,-.125),(.074,4.245,.089),"alloy")
+        d.tube([(x,4.518,-.125),(x,5.237,-.125),(x,5.407,-.024),
+                (2.665 if s>0 else 1.797,5.407,.058)],.036,"steel",6)
+    for y in (4.987,5.407):
+        d.bar((2.665,y,.037),(2.665,y,.874),.054,.049,"steel")
+    for i in range(14):
+        d.block((2.245,.591+i*.288,-.145),(.532,.051,.067),"steel")
     for s in SIDES:
         m.pipe((1.437,6.667,.456),(1.437+s*1.378,.14,2.312),.021,"steel",n=5)
         def dish(a=0,b=0,c=0):
@@ -678,7 +767,7 @@ def nest():
 
 
 def sandbags():
-    m = FieldModel("Sandbags")
+    m = FieldModel("Sandbags",ATLAS)
     bags(m,(0,-1),(0,1),5,height=.234,length=.679,ears=m.detail)
     id_band(m,0,1.183,0,90)
     return m
@@ -692,7 +781,7 @@ MORTAR_ELEVATION, MORTAR_LENGTH, MORTAR_BREECH = 65, 1.0, .072
 def mortar():
     """A light 60 mm mortar in action, muzzle toward -Z. The origin is the
     ground under the baseplate centre, where the breech ball sits."""
-    m = FieldModel("MortarTube")
+    m = FieldModel("MortarTube",ATLAS)
     det = m.detail
     a = radians(MORTAR_ELEVATION)
     breech = Vector((0, MORTAR_BREECH, 0))
@@ -764,7 +853,7 @@ def mortar():
 
 def wire():
     """A concertina coil between screw pickets, one 4 m segment, barbed close up."""
-    m = FieldModel("Wire")
+    m = FieldModel("Wire",ATLAS)
     det = m.detail
     for z in (-1.8,0,1.8):
         for s in SIDES:
@@ -797,7 +886,7 @@ def wire():
 def tank_traps():
     """Two steel hedgehogs per 4 m segment: three angle-iron beams riveted through
     gusset plates, resting on three feet."""
-    m = FieldModel("TankTraps")
+    m = FieldModel("TankTraps",ATLAS)
     det = m.detail
     tilt = rotation(35.26,45,0)
     length = 1.75
@@ -823,7 +912,7 @@ def tank_traps():
 
 def trench():
     # Unit length, laid end to end. The deck and wall panels sit below grade.
-    m = FieldModel("Cut")
+    m = FieldModel("Cut",ATLAS)
     for i in range(5):
         m.block((0, -1.012+(i % 2)*.011, i*.2-.4), (1.277, .132, .185), "wood" if i % 2 else "plank")
     for side in (-1, 1):
@@ -837,14 +926,27 @@ def trench():
 
 
 def supply_yard():
-    m = FieldModel("Stores")
+    m = FieldModel("Stores",ATLAS)
     stores(m,0,0)
+    # A cinched canvas roll fills the free half of the pallet.
+    m.lathe((.738,1.192,-.584),(.738,1.192,.584),
+            [(0,.227),(.053,.31),(.231,.286),(.511,.307),(.761,.283),(.951,.302),(1,.239)],
+            "canvasroll",12,top="tarp")
+    for s in SIDES:
+        m.pipe((.738,1.192,s*.311-.041),(.738,1.192,s*.311+.041),.299,"web",n=12)
+        m.detail.block((.738,1.488,s*.311),(.119,.054,.108),"silver",.012)
+        m.detail.pipe((.738,1.192,s*.58),(.738,1.192,s*.593),.166,"tarp",cap="web",n=10)
+        m.detail.pipe((.738,1.192,s*.588),(.738,1.192,s*.612),.119,"canvas",n=10)
     for i in range(3):
         x = 1.59+i*.633
         m.pipe((x,-.04,.16),(x,.946,.16),.301,"armor",cap="alloy",n=18)
         m.pipe((x,.504,.16),(x,.661,.16),.305,"team",cap="armor",n=18)
         for y in (.16,.428,.769):
             m.pipe((x,y,.16),(x,y+.038,.16),.316,"trim",n=18)
+        m.detail.pipe((x,.945,.16),(x,.969,.16),.281,"steel",cap="armor",n=14)
+        a=.128*cos(i*2.4)
+        z=.16+.128*sin(i*2.4)
+        m.detail.pipe((x+a,.968,z),(x+a,1.01,z),.052,"alloy",n=6)
     for j in range(2):
         for i in range(6):
             m.bulb((-1.836,.145+j*.243,-1.268+i*.491+j*.161),
@@ -853,7 +955,7 @@ def supply_yard():
 
 
 def works():
-    m = FieldModel("Frame")
+    m = FieldModel("Frame",ATLAS)
     for x in (-2.38,2.38):
         for z in (-2.23,0,2.23):
             m.block((x,.183,z),(.46,.481,.46),"crete")
@@ -863,10 +965,19 @@ def works():
         m.block((x,2.54,0),(.185,.134,4.75),"wood")
         m.block((x,2.54,-1.521),(.19,.143,.849),"team")
         m.bar((x,.41,-2.21),(x,2.47,-.277),.14,.106,"log")
-        for y in (.387,.55):
-            m.block((x*.62,y,-1.5),(1.04,.156,.82),"plank")
+        m.block((x*.62,.387,-1.5),(1.04,.156,.82),"plank")
+        m.block((x*.62,.541,-1.5),(1.04,.156,.82),"plank",rot=rotation(0,x*1.7))
     m.block((0,.163,0),(4.72,.301,4.381),"plank")
     m.block((0,3.629,0),(.17,.16,4.75),"wood")
+    # Partial decking leaves the roof trusses open at the front.
+    for i in range(6):
+        m.block((-1.19,3.394,.22+i*.353),(2.606,.085,.329),"plank",rot=rotation(0,0,16))
+    for i in range(3):
+        m.block((.651+i*.691,3.543-i*.197,1.126),(.116,.097,2.399),"wood",rot=rotation(0,0,-16))
+    for x in (-2.29,-1.776):
+        m.bar((x,.282,-1.09),(x,3.327,-.026),.067,.083,"wood")
+    for i in range(10):
+        m.block((-2.033,.59+i*.291,-.982+i*.102),(.587,.057,.087),"log")
     return m
 
 
@@ -877,16 +988,23 @@ def bunkhouse():
         x=side*2.13
         container(m,x,0,4.13,5.48,2.51,wing=side)
         skeleton(frame,x,0,4,5.41,2.52)
-        m.block((x,2.77,0),(4.54,.17,6.05),"roof",.06,rotation(0,0,-side*6))
+        m.block((x,2.77,0),(4.54,.17,6.05),"roof",.06,rotation(0,0,-side*6),top="roof")
         for j in range(11):
             m.block((x,2.88,-2.92+j*.58),(4.51,.06,.075),"steel",.012,rotation(0,0,-side*6))
-        m.block((x,1.45,-2.79),(1.43,.77,.075),"glass")
+        # Close the triangular air gap above the prefabricated walls.
+        for end in SIDES:
+            m.block((x,2.563,end*2.737),(4.257,.486,.109),"armor",rot=rotation(0,0,-side*6))
+        m.block((side*.437,2.695,-2.808),(.561,.198,.074),"vent")
+        m.detail.block((side*4.372,2.577,0),(.147,.126,6.027),"steel")
+        m.detail.tube([(side*4.369,2.561,2.667),(side*4.299,2.392,2.667),
+                       (side*4.299,.436,2.667),(side*4.412,.369,2.667)],.054,"alloy",7)
+        m.block((x,1.45,-2.772),(1.43,.77,.113),"glass")
         for dx in (-.74,0,.74):
             m.block((x+dx,1.45,-2.85),(.07,.89,.1),"cream")
         m.block((x,1.99,-2.88),(1.74,.08,.42),"team",.04,rotation(-12))
         m.block((side*.66,1.2,-2.81),(1.02,2.1,.12),"wood")
         m.block((side*.66,1.77,-2.89),(.65,.47,.05),"glass")
-        m.block((side*.31,1.1,-2.92),(.12,.09,.07),"silver")
+        m.block((side*.31,1.1,-2.898),(.12,.09,.07),"silver")
         m.block((side*.662,.161,-2.993),(1.198,.326,.544),"crete",.029)
         for end in SIDES:
             m.detail.block((x,1.45+end*.392,-2.847),(1.49,.07,.085),"cream")
@@ -898,7 +1016,7 @@ def bunkhouse():
 
 def conversion_mark(name):
     # The origin is the entrance, with the opening kept clear on both sides.
-    m=FieldModel(name+"Sign")
+    m=FieldModel(name+"Sign",ATLAS)
     for side in SIDES:
         m.pipe((side*1.31,-.23,-.48),(side*1.31,2.72,-.48),.053,"steel",n=8)
         m.block((side*1.31,.16,-.48),(.26,.38,.29),"crete")

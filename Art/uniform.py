@@ -101,12 +101,20 @@ def swatch(key, team, seed):
         # Broad overlapping shapes first, then sparse broken edges. The left
         # and right sleeve panels don't share a print with the trousers.
         colors = (("746947","74604a","bbae84","443f34","dbcca9"),
-                  ("384533","595139","778057","232c24","a0a17a"))[team]
+                  ("304432","594930","849159","1e2920","a2aa75"))[team]
         strength = {"cloth":.83,"sleeve":.9,"lid":.81,"smock":.68,"leaf":.52}.get(key,.34)
+        if team:
+            # Coarse woodland islands with a broken, stepped overprint. Keep
+            # dye independent of the relief and the underlying yarn samples.
+            strength = {"canvas":.53,"roll":.52,"bag":.64,"leaf":.82}.get(key,.95)
         for i,tint in enumerate(colors):
             cells = (5,8,10,15,24)[i]
             dye = grain(cells,round(cells*1.6))+.32*grain(cells*3,cells*4)+.11*grain(83)
-            cover = np.clip((dye-(.03,.2,.28,.63,.7)[i])*19,0,1)
+            if team:
+                step = (5,6,4,3,3)[i]
+                dye = dye[(y//step*step).astype(int),(x//step*step).astype(int)]
+            cutoff = ((.03,.2,.28,.63,.7),(-.03,.3,.23,.47,.59))[team]
+            cover = np.clip((dye-cutoff[i])*19,0,1)
             pixels += (rgb(tint)-pixels)*(strength*cover)[:,:,None]
 
     if key in ("cloth","sleeve","lid","canvas","smock","bag","roll","linen","light","dust","collar","scarf","leaf"):

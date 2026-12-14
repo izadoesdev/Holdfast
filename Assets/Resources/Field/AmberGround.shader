@@ -9,7 +9,8 @@ Shader "Siltline/Amber ground"
         _Loam ("Loam", 2D) = "gray" {}
         _Shingle ("Shingle", 2D) = "gray" {}
         _Cover ("Cover", 2D) = "gray" {}
-        _Canopy ("Far tree cover", 2D) = "white" {}
+        _Canopy ("Canopy and snow cover", 2D) = "black" {}
+        [HideInInspector] _ClearedCrowns ("Cleared trees", 2D) = "black" {}
         [HideInInspector] _SnowRelief ("Snow pressure and stain", 2D) = "black" {}
         [HideInInspector] _SnowArea ("Patch origin and scale", Vector) = (0,0,0,0)
         _FieldTime ("Wind clock", Float) = 0
@@ -42,6 +43,7 @@ Shader "Siltline/Amber ground"
             TEXTURE2D(_Shingle);
             TEXTURE2D(_Cover);
             TEXTURE2D(_Canopy);
+            TEXTURE2D(_ClearedCrowns);
             SAMPLER(sampler_Canopy);
             TEXTURE2D(_SnowRelief);
             SAMPLER(sampler_SnowRelief);
@@ -56,7 +58,6 @@ Shader "Siltline/Amber ground"
                 half3 normal : TEXCOORD1;
                 half4 dirtFog : TEXCOORD2;
                 half breeze : TEXCOORD3;
-                half walked : TEXCOORD4;
             };
 
             // Smooth value noise, about one feature per `p` unit.
@@ -103,6 +104,23 @@ Shader "Siltline/Amber ground"
                 return float4(dot(h,weights),dot(stain,weights)/15,slope*_SnowArea.z*(.58+2.52*t*(1-t)));
             }
 
+            // Convert the filtered height change per pixel into a world-space
+            // slope. Soften steep texel boundaries without moving the surface.
+            half3 ReliefNormal(half3 n, float2 xy, float relief, half weight)
+            {
+                float2 dx=ddx(xy), dz=ddy(xy);
+                float det=dx.x*dz.y-dx.y*dz.x;
+                float2 slope=(ddx(relief)*dz.yx-ddy(relief)*dx.yx)*float2(1,-1)
+                            *sign(det)/max(abs(det),1e-8);
+                return normalize(n-float3(slope.x,0,slope.y)*weight*rsqrt(1+dot(slope,slope)*5));
+            }
+
+            half CrownShade(half density, float2 root)
+            {
+                half cut=SAMPLE_TEXTURE2D(_ClearedCrowns,sampler_LinearClamp,root/_Vale.xy).r;
+                return saturate(density*1.56h)*(1-cut);
+            }
+
             Varyings Vert(float3 position : POSITION, half3 normal : NORMAL, half4 mask : COLOR)
             {
                 Varyings o;
@@ -114,8 +132,7 @@ Shader "Siltline/Amber ground"
                         +.2*sin(_FieldTime*3.1-dot(p,float2(.47,-.38)));
                 o.clip = TransformWorldToHClip(o.world);
                 o.normal = TransformObjectToWorldNormal(normal);
-                o.dirtFog = half4(mask.r, ComputeFogFactor(o.clip.z),mask.gb);
-                o.walked=mask.a;
+                o.dirtFog = half4(mask.r, ComputeFogFactor(o.clip.z),mask.ba);
                 return o;
             }
 
@@ -124,19 +141,27 @@ Shader "Siltline/Amber ground"
                 float2 xy = i.world.xz;
                 float2 uv = saturate((xy-.5*_Vale.xy)/_Vale.z+.5);
                 half distant = smoothstep(72,104,unity_OrthoParams.y);
+                half reliefWeight = 1-smoothstep(17,82,unity_OrthoParams.y);
+                half canopyWeight = smoothstep(58,90,unity_OrthoParams.y);
                 half3 albedo = 0;
                 half3 n = normalize(i.normal);
                 half wet = 0;
                 half dug = smoothstep(.045,.46,i.dirtFog.x);
+                half4 ground = 0;
+                half4 coverShade=0;
+                if (_Frostmill>0 || canopyWeight>0)
+                    coverShade=SAMPLE_TEXTURE2D(_Canopy,sampler_Canopy,uv);
+                if (_Frostmill==0)
+                    ground = SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,uv);
                 if (_Frostmill==0 && distant < 1)
                 {
-                    half4 ground = SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,uv);
                     // Cover is linear data. Keep row phase in float even on mobile GPUs.
                     float4 cover = SAMPLE_TEXTURE2D(_Cover,sampler_BaseMap,uv);
-                    float angle = radians(round(cover.a*255)-128);
+                    float bearing = round(cover.a*255)*.25;
+                    float angle = radians(floor(bearing)-32);
                     float2 axis = float2(cos(angle),sin(angle));
                     float2 local = float2(dot(xy,axis),dot(xy,axis.yx*float2(-1,1)));
-                    float phase = local.x * 3.25;
+                    float phase = local.x * 3.25-frac(bearing);
                     half resolved = 1-smoothstep(.22,.52,fwidth(phase));
                     half furrow = cos(phase*TWO_PI)*resolved*cover.b;
                     // Each tile has a mean reflectance of ~0.25 after sRGB decoding.
@@ -166,57 +191,60 @@ Shader "Siltline/Amber ground"
                     albedo *= 1+i.breeze*(1-soil)*(1-stones)*(.045h+.23h*cover.b);
                     dug = smoothstep(.045,.46,i.dirtFog.x*(.84h+.64h*loam.g));
                     albedo = lerp(albedo,half3(.36,.235,.157)*loam,dug);
-                    if (unity_OrthoParams.y < 34)
+                    if (reliefWeight>0)
                     {
-                        // Resolve a centimetre-scale height field in world space.
-                        // Reuse filtered scans; never displace gameplay geometry.
-                        float closeWeight = 1-smoothstep(11,34,unity_OrthoParams.y);
-                        float relief = lerp(detail.g,loam.g,dug)*lerp(.034,.044,stones)
-                                     + furrow*.009 + ground.g*.048 - soil*.012;
-                        float2 dx = ddx(xy), dz = ddy(xy);
-                        float det = dx.x*dz.y-dx.y*dz.x;
-                        float2 slope = (ddx(relief)*dz.yx - ddy(relief)*dx.yx)*float2(1,-1)
-                                     * sign(det)/max(abs(det),1e-8);
-                        n = normalize(n - float3(slope.x,0,slope.y)*closeWeight*rsqrt(1+dot(slope,slope)*5));
+                        float relief = lerp(detail.g,loam.g,dug)*lerp(.036,.054,stones)
+                                     + furrow*.012 + ground.g*.085 - soil*.023;
+                        n=ReliefNormal(n,xy,relief,reliefWeight);
                         // Capillary fringe at the river plane. Grit breaks up
                         // the waterline; raised stones dry before the silt.
                         half exposed=lerp(soil,1,stones);
                         float height=i.world.y+.19*(loam.g-.25)+stones*.24*(gravel.r-.19);
-                        wet=closeWeight*exposed*(1-smoothstep(.035,.48,height));
+                        wet=reliefWeight*exposed*(1-smoothstep(.035,.48,height));
                         albedo*=lerp(half3(1,1,1),half3(.56,.63,.71),wet);
                     }
                 }
                 if (_Frostmill==0 && distant>0)
                 {
-                    half3 proxy = SAMPLE_TEXTURE2D(_Canopy,sampler_Canopy,uv).rgb;
-                    if (i.dirtFog.z>0)
-                        proxy = lerp(proxy,SAMPLE_TEXTURE2D_LOD(_BaseMap,sampler_BaseMap,uv,2).rgb,i.dirtFog.z);
-                    albedo = lerp(albedo,lerp(proxy,half3(.09,.059,.039),dug),distant);
+                    albedo = lerp(albedo,lerp(ground.rgb,half3(.09,.059,.039),dug),distant);
                 }
                 if (_Frostmill>0)
                 {
                     // Packed snow on streets, deeper drifts on unbroken land.
-                    // Keep the far canopy silhouettes and fresh cuts readable.
+                    // Keep contact shade and fresh cuts readable on snow.
                     half grain=SAMPLE_TEXTURE2D(_Shingle,sampler_Pasture,xy/3.7).g;
-                    half drift=SAMPLE_TEXTURE2D(_Loam,sampler_Pasture,xy/float2(23,12)).r;
-                    half width=i.dirtFog.w+(grain-.24)*.24+(drift-.24)*.16;
-                    half lane=smoothstep(.38,.61,width);
+                    float2 wind=float2(dot(xy,float2(.94,.34)),dot(xy,float2(-.34,.94)));
+                    half drift=SAMPLE_TEXTURE2D(_Loam,sampler_Pasture,wind/float2(23,9)).r;
+                    half width=max(coverShade.a,i.dirtFog.z)+(grain-.24)*.24+(drift-.24)*.16;
+                    half lane=smoothstep(.27,.55,width);
                     half nearStreet=1-smoothstep(43,95,unity_OrthoParams.y);
-                    half rut=(1-smoothstep(.014,.072,abs(width-.84)))*nearStreet;
-                    half berm=(1-smoothstep(.04,.185,abs(width-.31)))*nearStreet;
+                    half rut=smoothstep(.8,.96,width)*nearStreet;
+                    half berm=(1-smoothstep(.04,.21,abs(width-.21)))*nearStreet;
                     half shelf=smoothstep(.015,.44,i.world.y+(drift-.24)*.45);
-                    half trees=SAMPLE_TEXTURE2D(_Canopy,sampler_Canopy,uv).r;
-                    half canopy=1-saturate(trees*1.65)*distant*(1-i.dirtFog.z)*.67;
-                    half3 snow=half3(.57,.68,.81)*(.76+.48*drift+.29*grain)*canopy;
+                    half depth=coverShade.g;
+                    half3 snow=lerp(half3(.467,.576,.724),half3(.672,.778,.89),depth)
+                              *(.76+.48*drift+.29*grain);
                     half3 slush=half3(.175,.181,.192)*(.56+1.56*grain+.44*drift);
                     slush*=1.16-.5*rut;
                     snow*=1+.14*berm;
-                    half worn=smoothstep(.14,.88,i.walked+(grain-.24)*.6);
+                    half worn=smoothstep(.14,.88,i.dirtFog.w+(grain-.24)*.6);
+                    half outcrop=smoothstep(.14,.91,coverShade.b+(grain-.24)*.54);
+                    snow=lerp(snow,half3(.21,.197,.184)*(.64+1.45*grain),outcrop*.84);
                     snow=lerp(snow,slush,worn*.67);
                     // Thin ice at water level and exposed earth only in excavations.
                     half3 shore=half3(.22,.29,.34)*(.75+grain);
                     albedo=lerp(lerp(shore,lerp(snow,slush,lane),shelf),half3(.09,.06,.045)*(.72+grain),dug);
                     wet=(1-shelf)*nearStreet;
+                    if (reliefWeight>0)
+                    {
+                        // Wind ridges survive in undisturbed snow. Wheel
+                        // grooves cut into the crown and push up a low berm.
+                        float loose=(1-worn)*(1-lane)*(1-outcrop);
+                        float crust=loose*(drift*.087+depth*.072)+grain*.023;
+                        float relief=crust+berm*.056-rut*.033-lane*.041;
+                        n=ReliefNormal(n,xy,relief,reliefWeight*shelf*(1-dug));
+                        wet=max(wet,.24*lane*rut*shelf*(1-dug));
+                    }
                     if (_SnowArea.z>0 && distant<1)
                     {
                         float2 p=(xy-_SnowArea.xy)*_SnowArea.z-.5;
@@ -254,7 +282,7 @@ Shader "Siltline/Amber ground"
                 {
                     float height=i.world.y;
                     half high=smoothstep(2,18,height);
-                    half relief=clamp(dot(n.xz,normalize(_MainLightPosition.xz)),-.53,.53);
+                    half relief=clamp(dot(i.normal.xz,normalize(_MainLightPosition.xz)),-.53,.53);
                     half3 valley=_Frostmill>0 ? half3(.67,.79,.9) : half3(.79,.91,.78);
                     albedo*=lerp(valley,half3(1.14,1.11,1.04),high)*(1+.49*relief);
                     if (unity_OrthoParams.y>92)
@@ -269,7 +297,23 @@ Shader "Siltline/Amber ground"
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.world));
                 sun.color *= SampleMainLightCookie(i.world);
                 half diffuse = saturate(dot(sun.direction, n)) * sun.shadowAttenuation;
-                half3 indirect = SkyFill()*half3(.31,.389,.493);
+                // Past real-time shadow range, sample the lower and upper
+                // crowns up-sun. Limit the reach on slopes facing away from
+                // a low sun, where the light is already grazing the ground.
+                half canopy=0;
+                if (canopyWeight>0)
+                {
+                    canopy=CrownShade(coverShade.r,xy)*canopyWeight;
+                    float2 stepXZ=3.55*sun.direction.xz/max(.62,dot(i.normal,sun.direction));
+                    float2 shift=stepXZ/_Vale.z;
+                    half low=SAMPLE_TEXTURE2D_BIAS(_Canopy,sampler_Canopy,uv+shift,1.1).r;
+                    half high=SAMPLE_TEXTURE2D_BIAS(_Canopy,sampler_Canopy,uv+shift*2,1.65).r;
+                    half shade=.28h*canopy+canopyWeight*(.38h*CrownShade(low,xy+stepXZ)
+                                                       +.59h*CrownShade(high,xy+stepXZ*2));
+                    diffuse*=1-min(.77h,shade);
+                }
+                half3 indirect = SkyFill()*half3(.31,.389,.493)
+                               *(.56h+.44h*saturate(i.normal.y)-.23h*canopy);
                 half3 color = albedo * (indirect + sun.color * diffuse * .59 + LampLight(i.world)+FlashLight(i.world,n));
                 if (wet>0)
                 {

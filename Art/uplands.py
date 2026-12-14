@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageFilter
 from scipy.ndimage import distance_transform_edt
 
 from frostmill import snow_cover
-from ground import W, H, SPAN, NORTH, OUT, export, far_cover, path, roadmask, saturate
+from ground import W, H, SPAN, NORTH, OUT, cover_map, export, far_cover, landform, path, roadmask, saturate, tussocks
 from paint import image, noise, rgb
 
 
@@ -77,28 +77,47 @@ def relief(x,z,winter,rng):
 def meadow(heights,props,roads,rng):
     # Use the existing ground shader's straw and exposed-earth channels. Late
     # summer pasture stays green along the bottoms and dries along the crests.
-    n=2048
+    n=4096
+    unit=n/SPAN
     def patch(k):
         return noise(rng,n,n,k)
-    def mask(img,r):
-        return np.asarray(img.filter(ImageFilter.GaussianBlur(r)),dtype="f")/255
-    padded=np.pad(heights[::-1],((NORTH-H,NORTH-H),(32,32)),mode="edge")
-    alt=np.asarray(Image.fromarray(padded.astype("f")).resize((n,n)))
-    lanes,ruts=roadmask(n,roads=roads,crossings=[])
-    verge=mask(lanes,5)
-    rut=mask(ruts,.66)
-    fine=patch(462)
-    dry=saturate(.07*alt-.18+.32*patch(16)+.29*patch(55)+.18*fine)
-    dirt=saturate(mask(lanes,1.65)*1.3+rut*.7+verge*(fine*.38-.28))
-    tint=rgb("858f53")+(rgb("d4ad64")-rgb("858f53"))*dry[:,:,None]
-    tint+=(rgb("b39068")-tint)*dirt[:,:,None]
-    tint*= (1+.085*patch(29)+.061*patch(130)+.073*fine-.21*rut-.09*verge)[:,:,None]
+    def mask(img,metres):
+        return np.asarray(img.filter(ImageFilter.GaussianBlur(metres*unit)),dtype="f")/255
+    alt,slope,basin=landform(heights,n)
+    lanes,ruts=roadmask(n,verge=True,roads=roads,crossings=[])
+    verge=mask(lanes,1.27)
+    fine=patch(462)*.84+patch(1536)*.49
+    tuft=tussocks(n,79)
+    rut=mask(ruts,.17)*saturate(.76+fine*.48+tuft*.24)
+    dry=saturate(.065*alt-.08+.31*patch(16)+.26*patch(55)+.23*fine-.36*basin)
+    dirt=saturate(mask(lanes,.32)*1.24+rut*.73+verge*(fine*.39-.27))
+    tint=rgb("73834b")+(rgb("cfaa63")-rgb("73834b"))*dry[:,:,None]
+    # Broken chalk beds show on the steep faces. Loose fragments extend a
+    # little way onto the apron, interrupted by the cut of the road.
+    seam=patch(130)
+    ledge=patch(41)*.59+patch(85)*.46+seam*.36
+    strata=np.cos(alt*3.9+ledge*4+fine*1.7)
+    stone=saturate((slope-.31)*6.7+ledge+.47*fine+.35*tuft+.105*strata)*(1-dirt)
+    tint+=(rgb("958979")-tint)*stone[:,:,None]
+    shoulder=saturate(verge-mask(lanes,.35))
+    damp=saturate(.38+basin*.62-slope+fine*.32)
+    tint+=(rgb("b79c74")-tint)*dirt[:,:,None]
+    tint+=(rgb("6c573b")-tint)*(damp*rut)[:,:,None]
+    contact=Image.new("L",(n,n))
+    stamp=ImageDraw.Draw(contact)
+    for item in props:
+        if item["model"]=="Tuft": continue
+        a,b=unit*(item["x"]+32),unit*(NORTH-item["z"])
+        r=unit*max(item["radius"],item["size"]*(.82 if item["model"] in ("Stone","Brush") else 1.47))
+        stamp.ellipse((a-r,b-r,a+r,b+r),255)
+    tint*=(1+.085*patch(29)+.063*seam+.096*fine+.081*strata*stone-.085*basin
+           +tuft*(.12+.16*stone)-.17*rut-.18*shoulder-.26*mask(contact,.65))[:,:,None]
     atlas=image(tint)
-    far_cover(atlas,props,"HollowCanopy.png")
+    far_cover(props,"HollowCanopy.png")
     atlas.putalpha(image(255*dirt))
     atlas.save(OUT/"HollowGround.png")
-    gravel=dirt*saturate(.51+.26*patch(25)+.22*fine)
-    image(np.stack((dry*255,gravel*255,np.zeros_like(dry),np.full_like(dry,104)),axis=-1)).save(OUT/"HollowCover.png")
+    gravel=saturate(stone+dirt*(.47+.26*patch(25)+.22*fine-.27*rut)+shoulder*.84)
+    cover_map("HollowCover.png",2048,dry,gravel,np.zeros_like(dry),np.full_like(dry,4*(32-24)))
 
 
 def chart(name,heights,roads,sites,props,winter):
@@ -175,7 +194,7 @@ def bake(winter):
         put(model,a,b,rnd.randrange(360),round(rnd.uniform(.6,1.16),2),-1 if model=="Tuft" else 0)
     export(name,home,props,sites,roads,[],None,h)
     chart(name,h,roads,sites,props,winter)
-    if winter: snow_cover(props,rnd,"BasinCover.png")
+    if winter: snow_cover(h,props,rnd,"BasinCover.png",roads,[])
     else: meadow(h,props,roads,rng)
 
 
