@@ -17,6 +17,9 @@ namespace Siltline.Editor
             Array.Clear(flat.levels,0,flat.levels.Length);
             var start=new Vector2(25.5f,157.5f);
             Gestures(flat,start);
+            Contacts(flat,start);
+            MovingFire(flat,start);
+            Priorities(flat,start);
             Triage(flat,start);
             Volunteers(flat,start);
             Rendezvous(flat,start);
@@ -46,6 +49,88 @@ namespace Siltline.Editor
                 Check(new Motion(actor,1,116).ActionFacing==Vector2.up &&
                     new Motion(actor,1,120).ActionFacing==Vector2.zero,role+" gesture changed after losing sight");
             }
+        }
+
+        static void Contacts(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var actor=game.StageCheck(1,Role.Guard,at).Leader;
+            var hidden=game.StageCheck(-1,Role.Line,at+Vector2.right*20);
+            var visible=game.StageCheck(-1,Role.Scout,at+Vector2.up*37);
+            game.Map.BlockSite(at+Vector2.right*10,5,8);
+            actor.NextCheck=0;
+            game.Tick();
+            Check(actor.Target?.Team==visible,"hidden candidates masked an exposed contact");
+
+            var contact=actor.Target;
+            actor.Facing=Vector2.down;
+            actor.FireUntil=10;
+            actor.ShotFacing=actor.LookFacing;
+            contact.Position+=Vector2.right*4;
+            actor.Track(game.Map,2);
+            var pose=new Motion(actor,1,2);
+            Check(actor.Target==contact && pose.Firing &&
+                Vector2.Angle(pose.ActionFacing,contact.Position-actor.Position)<.1f,
+                "lost sight or kept stale aim while turning during a burst");
+            var unknown=hidden.Leader;
+            unknown.Position=contact.Position;
+            Check(!new Look(actor,2).Sees(game.Map,unknown),"tracking granted rear vision for new contacts");
+            game.Map.BlockSite((actor.Position+contact.Position)*.5f,4,8);
+            actor.Track(game.Map,3);
+            Check(actor.Target==null && actor.NextCheck==4,"kept tracking through cover");
+        }
+
+        static void MovingFire(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var actor=game.StageCheck(1,Role.Sniper,at).Leader;
+            var contact=game.StageCheck(-1,Role.Hauler,at+Vector2.right*38).Leader;
+            actor.NextCheck=0;
+            game.Tick();
+            Check(actor.Target==contact,"failed to establish contact before moving");
+            Check(actor.Accept(game.Map,at+new Vector2(-15,26),1),"failed to start movement");
+            for (int i=0;i<65;i++)
+            {
+                game.Tick();
+                if (actor.FireUntil!=game.Ticks+Person.FireGestureTicks || actor.Velocity.sqrMagnitude<1) continue;
+                var aim=contact.Aperture-actor.Aperture;
+                Check(Vector2.Angle(actor.ShotFacing,aim)<.1f,"moving shot followed feet instead of contact");
+                if (Vector2.Angle(actor.Facing,aim)>105) return;
+            }
+            Check(false,"no moving shot after turning away from a visible contact");
+        }
+
+        static void Priorities(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            Person Unit(Role role) => new Section(0,1,role,"Sample",at,-1,map,0).Leader;
+            var rifle=Unit(Role.Line);
+            var tank=Unit(Role.Tank);
+            var anti=Unit(Role.AntiArmor);
+            var sniper=Unit(Role.Sniper);
+            var guard=Unit(Role.Guard);
+            Check(anti.TargetScore(tank,70*70,100)<anti.TargetScore(rifle,5*5,100),"ignored armor");
+            Check(sniper.TargetScore(guard,40*40,100)<sniper.TargetScore(rifle,35*35,100),"ignored gunner");
+            sniper.Velocity=Vector2.right*2;
+            Check(guard.TargetScore(sniper,30*30,100)<guard.TargetScore(rifle,30*30,100),"ignored crossing contact");
+            rifle.Facing=Vector2.right;
+            tank.Position=rifle.Position+Vector2.right*15;
+            rifle.NextThrow=101;
+            Check(rifle.TargetScore(tank,225,100)==float.MaxValue,"selected armor during personal cooldown");
+            rifle.Acquire(tank,101);
+            rifle.Track(map,101);
+            Check(rifle.Target==tank,"acquisition restarted a ready grenade cooldown");
+            rifle.Team.NextAreaEvent=120;
+            rifle.Track(map,102);
+            Check(rifle.Target==null && rifle.TargetScore(tank,225,103)==float.MaxValue,
+                "section cooldown left a rifleman focused on armor");
+            float steady=rifle.MovementAccuracy();
+            rifle.Velocity=Vector2.right*.6f;
+            float shuffle=rifle.MovementAccuracy();
+            rifle.Velocity=Vector2.right*rifle.Team.Stats.Speed;
+            float walk=rifle.MovementAccuracy();
+            rifle.Velocity=Vector2.right*6;
+            Check(steady>shuffle && shuffle>walk && walk>rifle.MovementAccuracy(),"flat movement accuracy");
         }
 
         static void Triage(Vale flat,Vector2 at)

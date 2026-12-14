@@ -9,6 +9,7 @@ namespace Siltline
     {
         public readonly Vector2 Position, Facing;
         internal readonly Vector2 ActionFacing;
+        internal readonly Vector2 TurretFacing;
         internal readonly int ActionUntil;
         internal readonly bool Aiming;
         internal readonly float Wear;
@@ -38,6 +39,8 @@ namespace Siltline
             Position = Vector2.LerpUnclamped(actor.Previous,actor.Position,fraction);
             Facing = actor.PreviousFacing.sqrMagnitude>.5f && Vector2.Dot(actor.PreviousFacing,actor.Facing)>0
                 ? Vector2.Lerp(actor.PreviousFacing,actor.Facing,fraction).normalized : actor.Facing;
+            TurretFacing = actor.TurretFacing==Vector2.zero ? Facing :
+                Vector2.Lerp(actor.PreviousTurret,actor.TurretFacing,fraction).normalized;
             Speed = Vector2.Distance(actor.Previous,actor.Position)/Skirmish.Step;
             Effort = actor.Fatigue;
             Temper = actor.Temper;
@@ -69,7 +72,11 @@ namespace Siltline
             Aiming=Firing || !Diving && !Throwing && tick<actor.LookUntil &&
                 actor.CanShoot && !actor.Ducked && !actor.Pinned;
             ActionUntil = Throwing ? actor.ThrowUntil : Firing ? actor.FireUntil : Aiming ? actor.LookUntil : 0;
-            ActionFacing = Throwing || Firing ? actor.ShotFacing : Aiming ? actor.LookFacing : Vector2.zero;
+            // Keep tracking through recoil, but preserve the last shot gesture
+            // when the contact disappears. Throws stay committed to their arc.
+            ActionFacing = Throwing ? actor.ShotFacing :
+                Aiming && tick<actor.LookUntil && actor.CanShoot ? actor.LookFacing :
+                Firing ? actor.ShotFacing : Vector2.zero;
             Dragging = actor.Dragging && Pose == Duty.Carrying;
             // Only the gesture, never the helper, job or its location.
             bool transported=Pose==Duty.Evacuated && actor.Helper?.Duty==Duty.Carrying;

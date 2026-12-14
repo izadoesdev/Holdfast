@@ -113,41 +113,35 @@ namespace Siltline
             return MobileRelay(s);
         }
 
-        // Enemies within an observer's sight radius, ranked before any line of
-        // sight is traced: the sight test, the costly part, runs only until the
-        // best-ranked visible one is found.
-        Person[] candidates = new Person[64];
-        float[] ranks = new float[64];
-
-        Person FirstVisible(in Look look, int count, int tries)
-        {
-            // Pick the best remaining rank, test it, strike it off: usually the
-            // first or second pick is in sight. A few failed looks and the
-            // observer tries again at the next check rather than scanning everyone.
-            for (int picks = 0; picks < count && picks < tries; ++picks)
-            {
-                int best = -1;
-                float rank = float.MaxValue;
-                for (int i = 0; i < count; ++i)
-                    if (ranks[i] < rank) { rank = ranks[i]; best = i; }
-                if (best < 0) return null;
-                ranks[best] = float.MaxValue;
-                if (look.Sees(Map,candidates[best])) return candidates[best];
-            }
-            return null;
-        }
-
         void Observe(Person observer)
         {
             var s = observer.Team;
             if (!observer.Mobile || s.Isolated) return;
             var look = new Look(observer,Ticks);
             bool available=observer.AvailableForAid(Ticks);
+            float bestTarget=float.MaxValue, nearestReport=float.MaxValue;
             float bestAid=float.PositiveInfinity;
             Person other = null, casualty = null, target = null;
             Person armor=null;
             float nearestArmor=Person.ArmorRadius*Person.ArmorRadius;
-            int count = 0;
+            // Seed the search with a confirmed contact. Only a better choice
+            // or a nearer vehicle then needs another visibility check.
+            var current=observer.Target;
+            if (current!=null && current.Mobile && !current.Team.Isolated)
+            {
+                float d=DistanceSquared(look.Eye,current.Aperture);
+                float score=observer.TargetScore(current,d,Ticks);
+                if (score<float.MaxValue && look.Sees(Map,current))
+                {
+                    target=current;
+                    bestTarget=score;
+                    if (s.Stats.Human && d<nearestArmor && Profile.Armored(current.Team.Role))
+                    {
+                        armor=current;
+                        nearestArmor=d;
+                    }
+                }
+            }
             var area = Nearby(look.Eye,look.Radius);
             for (int y=area.yMin; y<area.yMax; ++y)
             for (int x=area.xMin; x<area.xMax; ++x)
@@ -166,37 +160,31 @@ namespace Siltline
                     casualty=p;
                     continue;
                 }
-                if (!p.Mobile) continue;
-                var point=p.Aperture;
-                // People behind the wall cannot be seen through this window.
-                // Don't spend the lookout's limited checks on them.
-                if (observer.AtPost && Vector2.Dot(observer.Building.Facing(observer.Post),point-look.Eye)<=0) continue;
-                float d = DistanceSquared(look.Eye,point);
-                if (d > look.Radius*look.Radius) continue;
-                if (s.Stats.Human && d<nearestArmor && Profile.Armored(p.Team.Role))
+                if (!p.Mobile || p==target) continue;
+                float d=DistanceSquared(look.Eye,p.Aperture);
+                if (d>look.Radius*look.Radius) continue;
+                float score=observer.TargetScore(p,d,Ticks);
+                bool nearerArmor=s.Stats.Human && d<nearestArmor && Profile.Armored(p.Team.Role);
+                bool nearerReport=target==null && d<nearestReport;
+                if (score>=bestTarget && !nearerReport && !nearerArmor) continue;
+                if (!look.Sees(Map,p)) continue;
+                if (nearerArmor)
                 {
                     armor=p;
                     nearestArmor=d;
                 }
-                if (count == candidates.Length)
+                if (score<bestTarget)
                 {
-                    System.Array.Resize(ref candidates,count*2);
-                    System.Array.Resize(ref ranks,count*2);
+                    target=p;
+                    bestTarget=score;
                 }
-                candidates[count] = p;
-                ranks[count++] = observer.TargetScore(p,d);
+                else if (nearerReport)
+                {
+                    nearestReport=d;
+                    other=p;
+                }
             }
-            // The best target in sight by score; failing one, the nearest enemy in sight.
-            target = FirstVisible(look,count,5);
-            if (target == null && count > 0)
-            {
-                for (int i = 0; i < count; ++i) ranks[i] = DistanceSquared(look.Eye,candidates[i].Aperture);
-                other = FirstVisible(look,count,3);
-            }
-            // A closer infantry target shouldn't mask a visible vehicle.
-            // At most one extra look, never a second target or radio report.
-            if (armor!=null && armor!=target && armor!=other && look.Sees(Map,armor))
-                observer.NoteArmor(armor.Position,Ticks);
+            if (armor!=null) observer.NoteArmor(armor.Position,Ticks);
             observer.Acquire(target,Ticks);
             if (casualty!=null)
             {
@@ -309,8 +297,7 @@ namespace Siltline
                     long t0 = Timings.Now;
                     Observe(person);
                     Timings.Lap(Timings.Part.Sight,t0);
-                    // Someone already engaging looks round less often; the shot
-                    // itself checks the target is still in sight.
+                    // Track the current contact every tick, reassess alternatives less often.
                     person.NextCheck = Ticks+(person.Target!=null ? Person.ContactInterval : 6);
                 }
                 // Base aid reaches the hurt only out of the fight: not under fire

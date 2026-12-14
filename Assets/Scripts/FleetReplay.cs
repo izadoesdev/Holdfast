@@ -91,6 +91,7 @@ namespace Siltline
                         subject.Position=p.Position+(Quaternion.Euler(0,-53,0)*p.Facing.World(0)).Ground()*32;
                         p.Acquire(subject,game.Ticks+1);
                     }
+                    if (armored) p.Traverse(game.Ticks+1);
                     if (frame==195) p.Wound(false,game.Ticks+1);
                 }
                 if (frame==150) render(frame,()=>game.ReplayShot(p,subject));

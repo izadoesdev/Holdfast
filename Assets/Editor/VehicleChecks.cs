@@ -16,6 +16,7 @@ namespace Siltline.Editor
             RunningGear();
             Samples(game.Map);
             WitnessedLoss();
+            Turrets();
             Reports();
             Traffic(game);
             YardLeg();
@@ -165,6 +166,41 @@ namespace Siltline.Editor
             Require(FieldView.VehicleRig.Hinge(0)==0 && FieldView.VehicleRig.Hinge(1)==1 &&
                 FieldView.VehicleRig.Hinge(.46f) is >.2f and <.8f && FieldView.VehicleRig.Hinge(.87f)>1,
                 "service gate lost its swing or its stop");
+        }
+
+        static void Turrets()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            foreach (var role in new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden})
+            {
+                var game=new Skirmish(flat);
+                var at=new Vector2(60.5f,120.5f);
+                var unit=game.StageCheck(1,role,at).Leader;
+                unit.Facing=Vector2.right;
+                var armor=game.StageCheck(-1,Role.Tank,at-Vector2.right*36).Leader;
+                armor.NextRound=int.MaxValue;
+                game.StageCheck(-1,Role.Line,at+Vector2.down*16);
+                bool turned=false,moved=false;
+                for (int i=0;i<160;i++)
+                {
+                    // Control reload timing only; TankGun checks the real cadence.
+                    if (i==100) Require(unit.Accept(game.Map,at+Vector2.up*32,1),role+" route failed");
+                    unit.NextRound=i<100 || turned && unit.Velocity.sqrMagnitude<1 ? int.MaxValue : 0;
+                    var facing=unit.Facing;
+                    game.Tick();
+                    if (i>=12) Require(unit.Target==armor,role+" dropped rear armor for closer infantry");
+                    float arc=Vector2.Angle(unit.PreviousTurret,unit.TurretFacing);
+                    Require(arc<=(role==Role.Tank ? 2.11f : 6.31f),role+" turret snapped");
+                    if (unit.FireUntil!=game.Ticks+Person.FireGestureTicks) continue;
+                    Require(Vector2.Angle(unit.TurretFacing,armor.Position-unit.Position)<.1f,role+" fired off axis");
+                    turned|=Vector2.Angle(facing,unit.Facing)>.1f;
+                    moved|=unit.Velocity.sqrMagnitude>=1;
+                    if (turned && moved) break;
+                }
+                Require(turned && moved,$"{role} fired while turning: {turned}, moving: {moved}");
+            }
         }
 
         static void Reports()

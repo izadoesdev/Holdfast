@@ -97,7 +97,7 @@ namespace Siltline
         public bool Sees(Battlefield map,Person p) =>
             (!observer.Ducked || p==observer.Target) &&
             Sees(map,p.Aperture,p.Team.Stats.Eye+p.Lift,p.Inside ? p.Building : null,
-                p==observer.Target ? 1 : Conspicuous(p));
+                p==observer.Target ? 1 : Conspicuous(p),p==observer.Target && tick<observer.LookUntil);
 
         // How far off someone can be picked out, as a share of the sight radius.
         float Conspicuous(Person p)
@@ -111,15 +111,18 @@ namespace Siltline
             return overall ? Mathf.Lerp(share,1,.45f) : share;
         }
 
-        public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1)
+        public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1,bool tracking=false)
         {
             if (window!=null && (!observer.AtPost || observer.Duty!=Duty.Holding)) return false;
             var delta=point-Eye;
             if (window!=null && Vector2.Dot(window.Facing(observer.Post),delta)<=0) return false;
             float d=delta.sqrMagnitude, reach=Radius*share;
             if (d>reach*reach*(into==null ? 1 : .38f)) return false;
-            if (!overall && d>49 &&
-                Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d)) return false;
+            // Foot travel and attention can diverge while sidestepping or backing
+            // away. Only a known contact can use the last observed bearing.
+            if (!overall && !Profile.Armored(observer.Team.Role) && d>49 &&
+                Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d) &&
+                (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
             if (into!=null && Vector2.Dot(point-into.Center,delta)>0 && into.Floor<=0) return false;
             return map.ClearView(Eye,observer.Team.Stats.Eye+(window!=null ? window.Floor+observer.Lift : 0),
                 point,height+(into?.Floor ?? 0),window,into);
@@ -135,6 +138,30 @@ namespace Siltline
         internal const int ContactInterval=12;
         internal const int FireGestureTicks=12;
         internal Vector2 LookFacing, ShotFacing;
+        internal Vector2 TurretFacing, PreviousTurret;
+
+        // World-space bearing: steering never consumes traverse or restarts aiming.
+        internal bool Traverse(int tick)
+        {
+            if (TurretFacing==Vector2.zero) TurretFacing=Facing;
+            PreviousTurret=TurretFacing;
+            if (!Mobile) return false;
+            var role=Team.Role;
+            bool tracking=Target!=null && tick<LookUntil;
+            float angle;
+            if (tracking)
+                angle=Vector2.SignedAngle(TurretFacing,LookFacing);
+            else
+            {
+                float sweep=tick*Skirmish.Step*(role==Role.AFV ? 1.08f : role==Role.Tank ? .52f : .77f)+Key;
+                float range=role==Role.AFV ? 51 : role==Role.Warden ? 29 : 20;
+                float scan=(Mathf.Sin(sweep)+.27f*Mathf.Sin(sweep*2.37f))*range/(1+Velocity.magnitude*.57f);
+                angle=Vector2.SignedAngle(TurretFacing,Rotate(Facing,scan));
+            }
+            float step=(role==Role.Tank ? 42 : 126)*Skirmish.Step;
+            TurretFacing=Rotate(TurretFacing,Mathf.Clamp(angle,-step,step));
+            return tracking && Mathf.Abs(angle)<=step;
+        }
         internal int LookUntil;
         // When the camera next looks for this person while they are out of sight.
         internal int NextLook;
@@ -203,18 +230,55 @@ namespace Siltline
         bool Withdrawing(int tick) => Walking && (Duty==Duty.Returning || Duty==Duty.Carrying ||
             (Duty==Duty.Moving && tick<alarmUntil && Vector2.Dot(Goal-Position,danger-Position)<0));
 
-        public float TargetScore(Person p,float distance)
+        internal bool CanThrow(int tick,float distanceSquared) =>
+            Grenades>0 && !Pinned && tick>=NextThrow && tick>=Team.NextAreaEvent &&
+            distanceSquared>=8*8 && distanceSquared<=24*24;
+
+        internal bool NeedsGrenade(Person enemy) => Profile.Armored(enemy.Team.Role) &&
+            Team.Stats.Human && Team.Role!=Role.AntiArmor;
+
+        bool CanEngage(Person enemy,float distanceSquared,int tick)
         {
-            if (distance>Range*Range || Range==0) return float.MaxValue;
-            if (Profile.Armored(p.Team.Role) && Team.Role==Role.AntiArmor) return distance*.2f;
-            if (Profile.Armored(p.Team.Role) && !Profile.Armored(Team.Role) &&
-                (Grenades==0 || distance<64 || distance>576)) return float.MaxValue;
-            // Scouts watch and report: they open fire at range only once shot at.
-            if (Team.Role==Role.Scout && distance>45*45 && Strain<.1f && p!=Target) return float.MaxValue;
+            float range=Range;
+            if (range==0 || distanceSquared>range*range) return false;
+            if (NeedsGrenade(enemy)) return CanThrow(tick,distanceSquared);
+            // Scouts watch and report at long range until drawn into a fight.
+            return Team.Role!=Role.Scout || distanceSquared<=45*45 || Strain>=.1f || enemy==Target;
+        }
+
+        internal float TargetScore(Person p,float distanceSquared,int tick)
+        {
+            if (!CanEngage(p,distanceSquared,tick)) return float.MaxValue;
+            float distance=distanceSquared*(p==Target ? .68f : 1);
+            if (Profile.Armored(Team.Role))
+            {
+                // Distance and contact persistence break ties within a preferred class.
+                var role=p.Team.Role;
+                bool armor=Profile.Armored(role);
+                int rank=Team.Role switch
+                {
+                    Role.Tank => role==Role.Tank ? 0 : armor ? 1 : role==Role.AntiArmor ? 2 : 3,
+                    Role.IFV => role==Role.AntiArmor ? 0 : armor ? 1 : 2,
+                    Role.AFV => armor && role!=Role.Tank ? 0 : role==Role.AntiArmor || armor ? 1 : 2,
+                    _ => role==Role.AntiArmor || armor ? 0 : 1
+                };
+                if (p.Team.Party>=0) rank=5;
+                else if (role==Role.Medic || !armor && !p.Team.Stats.Human) rank=4;
+                return rank*(Range*Range+1)+distance;
+            }
+            if (Team.Role==Role.AntiArmor && Profile.Armored(p.Team.Role)) return distance;
             // Prefer an existing contact and spread the section's attention.
             // Engage the escort before the evacuees it is bringing home.
             float priority=p.Team.Party>=0 ? 6 : p.Team.Role==Role.Medic ? 2 : 1;
-            return distance*priority*(p==Target ? .68f : 1+.09f*((p.Key*7+Key*3)%5));
+            if (p.Team.Party<0 && p.Team.Stats.Human)
+            {
+                if (Team.Role==Role.Sniper && (p.Gunner || p.Spotter ||
+                    p.Team.Role is Role.Sniper or Role.Guard or Role.AntiArmor)) priority*=.35f;
+                else if ((Gunner || Team.Role==Role.Guard) && !p.Inside && !p.Sheltered &&
+                    p.Velocity.sqrMagnitude>.25f) priority*=.45f;
+            }
+            float score=distance*priority*(p==Target ? 1 : 1+.09f*((p.Key*7+Key*3)%5));
+            return Team.Role==Role.AntiArmor ? Range*Range+1+score : score;
         }
 
         public void Acquire(Person target,int tick)
@@ -229,14 +293,35 @@ namespace Siltline
             if (Target==null && target!=null)
             {
                 NextRound=Mathf.Max(NextRound,tick+5+Key*7%18);
-                NextThrow=Mathf.Max(NextThrow,tick+25+Key*17%73);
+                if (!Profile.Armored(target.Team.Role))
+                    NextThrow=Mathf.Max(NextThrow,tick+25+Key*17%73);
             }
-            // A tank swings its turret onto each new target before it fires:
-            // a second to lay the gun and a second for every 40 degrees.
-            if (target!=null && Team.Role==Role.Tank)
-                NextRound=Mathf.Max(NextRound,tick+20+(int)(Vector2.Angle(Facing,LookFacing)*.5f));
             Burst=0;
             Target=target;
+        }
+
+        internal void DropContact(int tick)
+        {
+            Acquire(null,tick);
+            NextCheck=tick+1;
+        }
+
+        internal void Track(Battlefield map,int tick)
+        {
+            if (!Mobile || Target==null) return;
+            float d=(Target.Aperture-Aperture).sqrMagnitude;
+            if (!Target.Mobile || Target.Team.Safe || Target.Team.Isolated ||
+                !CanEngage(Target,d,tick) || !new Look(this,tick).Sees(map,Target))
+                DropContact(tick);
+            else Acquire(Target,tick);
+        }
+
+        internal float MovementAccuracy()
+        {
+            float steady=Stance==Stance.Prone ? 1.22f : Stance==Stance.Crouch ? 1.1f : 1;
+            // A shuffle costs little, a normal walk some, a sprint the full penalty.
+            float pace=Mathf.Clamp01(Velocity.magnitude/(Team.Stats.Speed+1.94f));
+            return Mathf.SmoothStep(steady,.35f,pace);
         }
 
         public void Suppress(Vector2 from,float amount,int tick)
@@ -540,25 +625,24 @@ namespace Siltline
             {
                 if (Ticks<=1) p.NextCheck=Ticks+1+p.Key%6;
                 p.Cover(Ticks);
-                if (p.Target==null || !p.CanShoot || Ticks<p.NextRound || Ticks<p.ThrowUntil || Ticks<p.DiveUntil) continue;
+                p.Track(Map,Ticks);
+                if (Profile.Armored(p.Team.Role) && !p.Traverse(Ticks)) continue;
+                if (!p.CanShoot || Ticks<p.NextRound || Ticks<p.ThrowUntil || Ticks<p.DiveUntil) continue;
                 if (p.Ducked) continue;
                 // Under fire at a window: duck the round about half the time.
                 if (p.Inside && p.Strain>=.3f && Roll()<.45f) { p.NextRound=Ticks+14+(int)(Roll()*24); continue; }
                 var enemy=p.Target;
-                float distance=Vector2.Distance(p.Aperture,enemy.Aperture);
-                if (!enemy.Mobile || distance>p.Range || !new Look(p,Ticks).Sees(Map,enemy))
-                { p.Acquire(null,Ticks); continue; }
+                float d=(p.Aperture-enemy.Aperture).sqrMagnitude;
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
-                if (p.Grenades>0 && distance>=8 && distance<=24 && Ticks>=p.NextThrow && Ticks>=p.Team.NextAreaEvent &&
-                    !p.Pinned && TryThrow(p,enemy)) continue;
-                if (Profile.Armored(enemy.Team.Role) && !Profile.Armored(p.Team.Role) && p.Team.Role!=Role.AntiArmor)
-                { p.NextRound=Ticks+6; continue; }
+                if (p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
+                if (p.NeedsGrenade(enemy))
+                { p.DropContact(Ticks); continue; }
                 if (p.Team.Stats.Human)
                 {
                     if (p.Ammo==0) { p.NextRound=Ticks+10; continue; }
                     --p.Ammo;
                 }
-                Shoot(p,enemy,distance);
+                Shoot(p,enemy,Mathf.Sqrt(d));
             }
             MortarStep();
             RecordWrecks();
@@ -595,7 +679,7 @@ namespace Siltline
             float half=sniper ? 70 : heavy || scout ? 40 : 26;
             chance/=1+distance*distance/(half*half);
             chance*=.88f+Mathf.Min(p.Experience,80)*.005f;
-            chance*=p.Velocity.sqrMagnitude>.25f ? .35f : p.Stance==Stance.Prone ? 1.22f : p.Stance==Stance.Crouch ? 1.1f : 1;
+            if (!heavy) chance*=p.MovementAccuracy();
             chance*=1-.78f*p.Strain;
             if (enemy.Inside) chance*=(enemy.Ducked?.055f:.14f)/(1+.7f*enemy.Building.Fortification);
             else if (Map.Sheltered(enemy.Position)) chance*=.13f;
