@@ -229,7 +229,7 @@ namespace Siltline
             danger=from;
             alarmUntil=tick+66;
             if (!Walking && !Inside && patient==null && (from-Position).sqrMagnitude>.1f)
-                Facing=(from-Position).normalized;
+                face=(from-Position).normalized;
         }
 
         public void Wound(bool severe,int tick=-1)
@@ -302,20 +302,19 @@ namespace Siltline
                 alarmUntil=tick+48;
             }
             bool alert=tick<alarmUntil || Strain>=.3f;
-            Sheltered=Inside || map.Sheltered(Position) || (!Walking && map.AtEdge(Position) &&
-                (!alert || Screens(map,Position,danger)));
+            Sheltered=Inside || (map.Sheltered(Position) || !Walking && map.NearBarrier(Position)) &&
+                CoveredHere(map,Position,tick);
             Stance=Inside ? Stance.Crouch : Pinned && !Withdrawing(tick) ? Stance.Prone :
                 alert || Sheltered || patient!=null || Health==Condition.Injured || Serving ? Stance.Crouch : Stance.Stand;
             if (!alert || Inside || Walking || Pinned || patient!=null || Team.Work!=null ||
                 Building!=null || Team.Party>=0 || tick<DiveUntil) return;
-            if (Duty==Duty.Resting) RestUntil=Mathf.Max(RestUntil,tick+40);
-            if (Sheltered) return;
-            Stance=Stance.Prone;
-            if (tick<nextCover) return;
-            nextCover=tick+80+Key%21;
-            if (FindCover(map,out var spot) && Route(map,spot,Duty.SeekingShelter))
-                Stance=Stance.Crouch;
+            if (!Sheltered) Stance=Stance.Prone;
         }
+
+        // The same test when choosing, travelling to and occupying a refuge.
+        // Strain alone (e.g. exhaustion) supplies no direction.
+        internal bool CoveredHere(Battlefield map,Vector2 at,int tick) =>
+            tick>=alarmUntil || map.CutWeight(at)>1.09f || Screens(map,at,danger);
 
         static bool Screens(Battlefield map,Vector2 at,Vector2 threat)
         {
@@ -323,37 +322,6 @@ namespace Siltline
             return map.CrossesRail(at,ahead) || !map.Routes.Free(at+ahead,Travel.Foot) ||
                 !map.Routes.Free(at+ahead*.75f+Vector2.Perpendicular(ahead)*.55f,Travel.Foot) ||
                 !map.Routes.Free(at+ahead*.75f-Vector2.Perpendicular(ahead)*.55f,Travel.Foot);
-        }
-
-        bool FindCover(Battlefield map,out Vector2 spot)
-        {
-            spot=Position;
-            float best=0;
-            var anchor=(Team.Destination-Goal).sqrMagnitude<100 ? Team.Destination : Goal;
-            for (int y=-10;y<=10;y++)
-            for (int x=-10;x<=10;x++)
-            {
-                var at=new Vector2((int)anchor.x+x+.5f,(int)anchor.y+y+.5f);
-                float d=(at-Position).sqrMagnitude;
-                if ((at-anchor).sqrMagnitude>100 || d>121 || d<.1f || !map.Routes.Free(at,Travel.Foot) ||
-                    map.Rail(at) || !map.AtEdge(at)) continue;
-                bool dug=map.Sheltered(at);
-                if (!dug && !Screens(map,at,danger)) continue;
-                float value=(dug ? 175 : 115)-d;
-                if (map.CrossesRail(at,(danger-at).normalized*1.5f)) value+=25;
-                if (value<=best || !map.Routes.OpenSegment(Position,at,Travel.Foot)) continue;
-                foreach (var mate in Team.People)
-                {
-                    if (mate==this) continue;
-                    var slot=mate.Walking ? mate.destination : mate.Position;
-                    if ((slot-at).sqrMagnitude<1.8f) value-=175;
-                }
-                // Prefer a corner with a view to a blind wall.
-                if (value<=best) continue;
-                if (!map.ClearView(at,Team.Stats.Eye,danger,1.59f)) value-=65;
-                if (value>best) { best=value; spot=at; }
-            }
-            return best>0;
         }
 
         public void Dive(Battlefield map,Vector2 landing,int tick)
@@ -369,13 +337,14 @@ namespace Siltline
                 if (!map.Routes.OpenSegment(Position,end,Travel.Foot) || map.CrossesRail(Position,end-Position)) continue;
                 diveGoal=end;
                 DiveUntil=tick+14;
-                Facing=(end-Position).normalized;
+                face=(end-Position).normalized;
                 return;
             }
         }
 
         void DiveStep(Battlefield map,int tick)
         {
+            TurnOnFoot(diveGoal-Position);
             Stance=Stance.Prone;
             Velocity=Vector2.zero;
             if (map.Routes.OpenSegment(Position,diveGoal,Travel.Foot))

@@ -703,8 +703,8 @@ namespace Siltline
                 if (delta.sqrMagnitude > stride*stride)
                 {
                     Lift += (rise[0]-Lift)*stride/delta.magnitude;
-                    Facing = delta.normalized;
-                    Velocity = Facing*Team.Stats.Speed*.62f;
+                    TurnOnFoot(delta);
+                    Velocity = delta.normalized*Team.Stats.Speed*.62f;
                     Position += Velocity*Skirmish.Step;
                     return;
                 }
@@ -734,7 +734,7 @@ namespace Siltline
                 }
             }
             Velocity = Vector2.zero;
-            Facing = Building.Facing(Post);
+            TurnOnFoot(Building.Facing(Post));
             if (Duty != Duty.Resting && Duty != Duty.Recovering) Duty = Duty.Holding;
         }
 

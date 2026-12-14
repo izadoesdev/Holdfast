@@ -227,11 +227,19 @@ namespace Siltline
             {
                 var job=s.Work;
                 var house=job.Building;
-                if (house.Side!=0 && house.Side!=s.Side && job.Away(s.Position)<=job.Reach+3)
+                if (house.Side!=0 && house.Side!=s.Side)
                 {
-                    CancelJob(job,false);
-                    s.Response="Enemy inside "+house.Name;
-                    radio.Report(s,Supported(s));
+                    // The first builder to arrive can report back even when
+                    // the leader is still sheltering away from the site.
+                    foreach (var member in s.People)
+                    {
+                        if (!member.Mobile || member.LastOrder!=s.LastOrder ||
+                            job.Away(member.Position)>job.Reach+3) continue;
+                        CancelJob(job,false);
+                        s.Response="Enemy inside "+house.Name;
+                        radio.Report(s,Supported(s));
+                        break;
+                    }
                 }
             }
             if (s.Work?.Building!=null)

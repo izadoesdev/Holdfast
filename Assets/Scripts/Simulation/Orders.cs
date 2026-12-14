@@ -1145,7 +1145,7 @@ namespace Siltline
                     ++w.Workers;
                     p.Duty = Duty.Working;
                     var look = w.Line ? NearestOnPath(w,p.Position) : w.Start;
-                    if (!p.Inside && (look-p.Position).sqrMagnitude > .01f) p.Facing = (look-p.Position).normalized;
+                    if (!p.Inside && (look-p.Position).sqrMagnitude > .01f) p.TurnOnFoot(look-p.Position);
                     w.Done += rate*Step;
                 }
                 if (rate <= 0) { Leave(s); return; }

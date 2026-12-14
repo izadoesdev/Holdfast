@@ -980,9 +980,16 @@ namespace Siltline.Editor
             // Engineers sent to an unseen garrison find out only when they arrive.
             // Start the crew on the work ring: a long approach through the
             // entire opposing force can now kill them before they get there.
-            // Give the order time to arrive before the garrison opens fire.
+            // The commander already chose and occupied this house. Reserve
+            // the garrison for the collapse fixture as StageCheck does, so
+            // it isn't reassigned while the crew's report is in transit.
             foreach (var holder in held.Holders)
-                if (holder!=null) holder.NextRound=siege.Ticks+160;
+                if (holder!=null)
+                {
+                    holder.Team.NextReport=int.MaxValue;
+                    siege.ResidentDesk.Units[holder.Team.Id].Busy=true;
+                    holder.NextRound=siege.Ticks+160;
+                }
             var crew=siege.Groups[siege.StageCheck(1,Role.Engineer,held.Center+Vector2.right*(held.Radius+1.3f)).Id];
             Require(siege.Fortify(held,crew)==null,"fortify order refused before anyone saw the garrison");
             for (int t=0;t<20*200 && crew.Feedback!="Enemy inside "+held.Name;t++) siege.Tick();

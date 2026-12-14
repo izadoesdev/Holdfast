@@ -164,6 +164,42 @@ namespace Siltline.Editor
             }
         }
 
+        static void Footwork(Battlefield map,Vector2 start)
+        {
+            var p=new Section(0,1,Role.Line,"Motion",start,-1,map,0).Leader;
+            p.Position=p.Previous=start;
+            p.Facing=Vector2.right;
+            p.Suppress(start+Vector2.left*20,.1f,0);
+            Check(p.Facing==Vector2.right,"alert snapped heading");
+            for (int tick=1;tick<=26;tick++)
+            {
+                var before=p.Facing;
+                p.Step(map,tick);
+                Check(Vector2.Angle(before,p.Facing)<=14.3f,"instant stationary turn");
+            }
+            Check(Vector2.Dot(p.Facing,Vector2.left)>.98f,"ignored new heading");
+            p.Steering=Vector2.up;
+            var origin=p.Position;
+            p.Step(map,80);
+            Check(p.Velocity.y>0 && p.Velocity.magnitude<=.26f &&
+                (p.Position-origin-p.Velocity*Skirmish.Step).sqrMagnitude<.000001f,"untracked shuffle");
+            p.Steering=Vector2.zero;
+            Check(p.Accept(map,start+Vector2.up*20,1),"forward order refused");
+            for (int tick=81;tick<=110;tick++) p.Step(map,tick);
+            Check(p.Velocity.y>1,"never built up speed");
+            Check(p.Accept(map,start,2),"reverse order refused");
+            for (int tick=111;tick<=220;tick++)
+            {
+                var heading=p.Facing;
+                var velocity=p.Velocity;
+                p.Step(map,tick);
+                Check(Vector2.Angle(heading,p.Facing)<=14.3f,"instant walking turn");
+                if (velocity.y>0)
+                    Check((velocity-p.Velocity).magnitude<=.46f,"did not brake before reversing");
+            }
+            Check(!p.Walking && (start-p.Position).sqrMagnitude<.01f,"reversal lost destination");
+        }
+
         public static void Run()
         {
             Individuals();
@@ -174,6 +210,7 @@ namespace Siltline.Editor
             Array.Clear(flat.levels,0,flat.levels.Length);
             var start=new Vector2(25.5f,139.5f);
             var goal=start+Vector2.up*78;
+            Footwork(new Battlefield(flat),start);
 
             (float distance,float fatigue) Travel(bool run)
             {

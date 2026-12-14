@@ -35,7 +35,7 @@ namespace Siltline
             Alert = actor.Seen.HasValue && tick-actor.Seen.Value.At < 40;
             Low = actor.Inside && actor.Building != null && (actor.Building.Model == "Bunker" || actor.Building.Model == "MGNest");
             Position = Vector2.LerpUnclamped(actor.Previous,actor.Position,fraction);
-            Facing = actor.Team.Stats.Travel==Travel.Wheel && actor.PreviousFacing.sqrMagnitude>.5f
+            Facing = actor.PreviousFacing.sqrMagnitude>.5f && Vector2.Dot(actor.PreviousFacing,actor.Facing)>0
                 ? Vector2.Lerp(actor.PreviousFacing,actor.Facing,fraction).normalized : actor.Facing;
             Speed = Vector2.Distance(actor.Previous,actor.Position)/Skirmish.Step;
             Effort = actor.Fatigue;
@@ -1193,7 +1193,7 @@ namespace Siltline
                     var point=straight+across*offset;
                     float score=GroundScore(map,point,ground);
                     if (score==0) continue;
-                    if (directional && score==1 && !Screens(map,point,danger)) continue;
+                    if (directional && !CoveredHere(map,point,tick)) continue;
                     score+=GroundScore(map,point+forward*1.75f,ground)*.5f;
                     score+=GroundScore(map,point-forward*1.75f,ground)*.35f;
                     score-=penalty;
@@ -1257,6 +1257,32 @@ namespace Siltline
             Position=step;
         }
 
+        // Blend independent stride changes without a fixed sideways weave
+        // or consuming the shared simulation random stream.
+        float PaceVariation(int tick)
+        {
+            int phase=tick+Key%31;
+            int interval=24+Key%13;
+            float Sample(int index)
+            {
+                uint bits=unchecked((uint)(index*73856093+Key*19349663));
+                bits=unchecked((bits^(bits>>16))*0x45d9f3bu);
+                return ((bits>>16)&255)/127.5f-1;
+            }
+            int i=phase/interval;
+            return Mathf.SmoothStep(Sample(i),Sample(i+1),(phase%interval)/(float)interval);
+        }
+
+        internal void TurnOnFoot(Vector2 forward)
+        {
+            if (forward.sqrMagnitude<.001f) return;
+            if (Facing.sqrMagnitude<.5f) { Facing=forward.normalized; return; }
+            float change=Vector2.SignedAngle(Facing,forward);
+            float limit=Skirmish.Step*(Stance==Stance.Prone ? 145 : 285);
+            Turn=Mathf.Lerp(Turn,Mathf.Clamp(change/55,-1,1),.29f);
+            Facing=Rotate(Facing,Mathf.Clamp(change,-limit,limit));
+        }
+
         void TravelStep(Battlefield map,int tick)
         {
             var nav = map.Routes;
@@ -1287,6 +1313,7 @@ namespace Siltline
             if (!walking)
             {
                 confined=0;
+                var prior=Velocity;
                 Velocity = Vector2.zero;
                 Turn *= .79f;
                 if (Duty == Duty.SeekingShelter)
@@ -1334,8 +1361,14 @@ namespace Siltline
                 // vehicle's path.
                 if (Steering.sqrMagnitude > .0004f && mode == Travel.Foot && Duty != Duty.Recovering)
                 {
-                    var shuffle = OutsideHull(Position+Vector2.ClampMagnitude(Steering,1.4f)*(Skirmish.Step*.5f),nav);
-                    if (nav.OpenSegment(Position,shuffle,mode)) Position = shuffle;
+                    var step=Vector2.MoveTowards(Vector2.ClampMagnitude(prior,.7f),
+                        Vector2.ClampMagnitude(Steering*.5f,.7f),5*Skirmish.Step);
+                    var shuffle=OutsideHull(Position+step*Skirmish.Step,nav);
+                    if (nav.OpenSegment(Position,shuffle,mode))
+                    {
+                        Velocity=Vector2.ClampMagnitude((shuffle-Position)/Skirmish.Step,.7f);
+                        Position=shuffle;
+                    }
                 }
                 if (!nav.Free(Position,mode) && nav.Nearest(Position,mode,out var free))
                     Position = Vector2.MoveTowards(Position,free,Skirmish.Step*Team.Stats.Speed);
@@ -1523,16 +1556,14 @@ namespace Siltline
             if (Marching && OnMarch && Duty==Duty.Moving && !Team.Overwatch &&
                 !InPassage && distance>2 && tick>=independentUntil && tick>=detourAt)
             {
-                float rhythm = tick*(.037f+.004f*(Key%5))+Key*4.18f+LastOrder;
-                float beat=Mathf.Sin(rhythm)+.57f*Mathf.Sin(rhythm*.61f+Key);
                 float blend=Mathf.InverseLerp(2,7,distance);
-                float pace=MarchPace/Mathf.Lerp(1,PersonalPace,.82f)+.08f*beat;
+                float pace=MarchPace/Mathf.Lerp(1,PersonalPace,.82f)+.08f*PaceVariation(tick);
                 if (tick<catchUpUntil && Health==Condition.Fit && Fatigue<.75f &&
                     Headway>.9f && Steering.sqrMagnitude<.1f && left>7)
                     pace=Mathf.Max(pace,1.25f);
                 desired*=Mathf.Lerp(1,Mathf.Clamp(pace,.42f,1.4f),blend);
                 if (Steering.sqrMagnitude<1 && Headway>.7f)
-                    desired+=(MarchSide+Vector2.Perpendicular(heading)*(.24f*Mathf.Sin(rhythm*.76f)))*blend;
+                    desired+=MarchSide*blend;
             }
             if (!final && distance<2.6f)
             {
@@ -1570,6 +1601,7 @@ namespace Siltline
             if (run>0) speed=Mathf.Min(speed,6.4f);
             desired = Vector2.ClampMagnitude(desired,run>0 ? Mathf.Min(speed*1.4f,6.4f) : speed*1.4f);
             const float acceleration = 9;
+            var incoming=Velocity;
             if (final) desired = Vector2.ClampMagnitude(desired,Mathf.Sqrt(2*acceleration*distance));
             Velocity = Vector2.MoveTowards(Velocity,desired,acceleration*Skirmish.Step);
             var candidate = Position+Velocity*Skirmish.Step;
@@ -1584,7 +1616,21 @@ namespace Siltline
                      (candidate-next).sqrMagnitude >= distance*distance-.0001f)
             {
                 // Take the known clear segment if local steering would leave it.
-                candidate = Vector2.MoveTowards(Position,next,speed*Skirmish.Step*(InPassage ? Headway : 1));
+                // Brake through a reversal before stepping onto the clear leg.
+                // Don't snap from a sideways stride to full speed around a corner.
+                var axis=delta.normalized;
+                float along=Mathf.Max(0,Vector2.Dot(incoming,axis));
+                float budget=acceleration*Skirmish.Step-(incoming-axis*along).magnitude;
+                if (budget<=0)
+                {
+                    Velocity=Vector2.MoveTowards(incoming,Vector2.zero,acceleration*Skirmish.Step);
+                    var brake=Position+Velocity*Skirmish.Step;
+                    if (nav.OpenSegment(Position,brake,mode)) Position=OutsideHull(brake,nav);
+                    else Velocity=Vector2.zero;
+                    return;
+                }
+                float stride=Mathf.MoveTowards(along,speed*(InPassage ? Headway : 1),budget);
+                candidate = Vector2.MoveTowards(Position,next,stride*Skirmish.Step);
                 if (nav.Free(Position,mode) && !nav.OpenSegment(Position,candidate,mode))
                 {
                     // Clipped a corner: plan again from here at once, then give a
@@ -1611,11 +1657,7 @@ namespace Siltline
             Velocity = Vector2.ClampMagnitude(Velocity,speed*1.4f);
             Position = candidate;
             if (Velocity.sqrMagnitude < .001f) return;
-            Vector2 forward = Velocity.normalized;
-            float change = Vector2.SignedAngle(Facing,forward);
-            Turn = Mathf.Lerp(Turn,Mathf.Clamp(change/55,-1,1),.29f);
-            Facing = Rotate(Facing,Mathf.Clamp(change,-26,26));
-            if (Facing.sqrMagnitude < .5f) Facing = forward;
+            TurnOnFoot(Velocity);
         }
 
         static Vector2 Rotate(Vector2 v,float degrees)

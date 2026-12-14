@@ -63,7 +63,7 @@ namespace Siltline
         float aidDistance;
         bool delivered, resumeAfterAid;
         int interruptedOrder = -1, restedInjuries, committedUntil;
-        bool settledForAlert;
+        int exposedSince=-1;
 
         float Composure => (Temper switch
         {
@@ -101,6 +101,7 @@ namespace Siltline
             if (number > LastOrder)
             {
                 retries = nextRegroup = catchUpUntil = 0;
+                exposedSince=-1;
                 regrouped = false;
                 // A fresh instruction cancels an approach. Finish a carry
                 // before marching on, but put the patient down for a halt.
@@ -346,7 +347,7 @@ namespace Siltline
             Seen = report;
             face = Vector2.zero;
             if (Team.Stats.Human && !Walking && (report.Position-Position).sqrMagnitude > .001f)
-                Facing = (report.Position-Position).normalized;
+                face = (report.Position-Position).normalized;
         }
 
         public void Hear(Sighting report)
@@ -557,7 +558,7 @@ namespace Siltline
                         return true;
                     }
                 }
-                if (gap > .016f) Facing = delta.normalized;
+                if (gap > .016f) TurnOnFoot(delta);
                 patient.ReceiveAid(Skirmish.Step/(Team.Role == Role.Medic ? 4 : 8));
                 return true;
             }
@@ -590,9 +591,9 @@ namespace Siltline
         bool SeekRefuge(Battlefield map,int tick)
         {
             nextCover=tick+50+Key%17;
-            var refuge=map.Refuge(this,out var detour);
+            var refuge=map.Refuge(this,tick,out var detour);
             if (refuge==Position || !Route(map,refuge,Duty.SeekingShelter,refugePath:detour)) return false;
-            settledForAlert=true;
+            exposedSince=-1;
             if (!Pinned) Stance=Stance.Crouch;
             return true;
         }
@@ -606,21 +607,18 @@ namespace Siltline
             if (Health == Condition.Fit && Fatigue > .91f) Health = Condition.Exhausted;
             if (Health == Condition.Exhausted && Fatigue < .5f) Health = Condition.Fit;
             bool resting = Duty == Duty.Resting;
-            int deadline = RestUntil;
-            // Keep posture updates, but make one local choice below instead of
-            // starting a second route around the team's original destination.
             bool ready=tick>=nextCover;
-            nextCover=Mathf.Max(nextCover,tick+1);
             React(map,tick);
-            if (resting) RestUntil=deadline;
             bool alert=tick<alarmUntil || Strain>=.3f;
-            if (!alert) settledForAlert=false;
+            if (!alert || Sheltered) exposedSince=-1;
+            else if (exposedSince<0) exposedSince=tick;
             if (Inside || patient != null || Helper != null || tick < DiveUntil ||
                 Building != null || Team.Party >= 0) return;
             if (Duty==Duty.SeekingShelter)
             {
                 if (!map.Routes.Free(destination,Travel.Foot) ||
-                    ((tick+Key)%12==0 && !map.RoomFor(this,destination)))
+                    ((tick+Key)%12==0 && (!map.RoomFor(this,destination) ||
+                        ready && !CoveredHere(map,destination,tick))))
                 {
                     if (SeekRefuge(map,tick)) return;
                     steps.Clear();
@@ -632,11 +630,15 @@ namespace Siltline
             }
             if (resting)
             {
-                if (ready && Strain>=RestThreshold)
-                {
-                    nextCover=tick+50+Key%17;
-                    if (!map.AtEdge(Position) || !map.RoomFor(this,Position)) SeekRefuge(map,tick);
-                }
+                // Loss of cover matters immediately. Space checks scan all
+                // residents, so stagger those as on the approach above.
+                if (ready && (alert || Strain>=RestThreshold) &&
+                    (!Sheltered || (tick+Key)%12==0 && !map.RoomFor(this,Position)))
+                    SeekRefuge(map,tick);
+                // An idle walker can stay put. Repeated sightings alone must
+                // not indefinitely suspend a march or a construction order.
+                if (Sheltered && alert && Team.Work==null && interruptedOrder!=LastOrder)
+                    RestUntil=Mathf.Max(RestUntil,tick+1);
                 return;
             }
             if (UnderFire(tick) && Withdrawing(tick)) return;
@@ -664,8 +666,15 @@ namespace Siltline
                 if (!hurt && !Pinned && (tick < committedUntil || Strain < RestThreshold ||
                     (Walking && interruptedOrder == LastOrder)))
                 {
-                    if (alert && ready && !settledForAlert && !Sheltered && !Walking && Team.Work==null)
-                        SeekRefuge(map,tick);
+                    // A fleeting alert can change the walking lane. Sustained
+                    // exposure can interrupt a long move once, not every step.
+                    if (ready && exposedSince>=0 && Team.Work==null)
+                    {
+                        if (!Walking) SeekRefuge(map,tick);
+                        else if (tick>=committedUntil && interruptedOrder!=LastOrder &&
+                            tick-exposedSince>=12+Key%9 && (Goal-Position).sqrMagnitude>25 &&
+                            SeekRefuge(map,tick)) interruptedOrder=LastOrder;
+                    }
                     return;
                 }
             }

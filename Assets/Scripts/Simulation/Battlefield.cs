@@ -542,7 +542,7 @@ namespace Siltline
 
         readonly List<Vector2> shelterPath = new List<Vector2>();
 
-        internal Vector2 Refuge(Person walker,out List<Vector2> detour)
+        internal Vector2 Refuge(Person walker,int tick,out List<Vector2> detour)
         {
             detour=null;
             var at=walker.Position;
@@ -559,7 +559,8 @@ namespace Siltline
                 if (d>144 || d<.25f || d>=best || !Routes.Free(p,Travel.Foot) || Rail(p)) continue;
                 bool shelter=Sheltered(p);
                 float cost=d+(shelter ? 0 : 100);
-                if (cost>=best || (!shelter && !NearBarrier(p))) continue;
+                if (cost>=best || (!shelter && (!NearBarrier(p) || Shore(p)<=1.8f)) ||
+                    !walker.CoveredHere(this,p,tick)) continue;
                 if (!Routes.OpenSegment(at,p,Travel.Foot))
                 {
                     if (shelter && d<indirect && RoomFor(walker,p)) { indirect=d; bend=p; }
