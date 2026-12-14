@@ -449,7 +449,13 @@ namespace Siltline
             return pos + Vector3.up*1.05f;
         }
 
-        public Vector3 Member(Group group,int member) => groups[group.Id][member].DisplayPoint;
+        public Vector3 Member(Group group,int member)
+        {
+            var f=groups[group.Id][member];
+            // Labels, selection and follow use the displayed person. The
+            // trailing simulation anchor stays available to the ground solve.
+            return f.Transfer>0 && f.Placed && !f.CarryHidden ? f.Load.Marker(f) : f.DisplayPoint;
+        }
         public int VisibleGroups => groups.Count;
         public static float Radius(Group group) => group.Role switch
         {
