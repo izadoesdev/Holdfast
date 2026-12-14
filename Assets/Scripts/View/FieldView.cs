@@ -874,7 +874,7 @@ namespace Siltline
                 f.Helping=!fallen && pose.Pose is Duty.Assisting or Duty.Carrying;
                 if (pose.Shouldered || f.Transfer>0 || f.Shouldered)
                     f.Load.Sample(f,pose.Shouldered,fallen,phase,dt);
-                var style=BearingStyle.For(role,f.Person);
+                var style=BearingStyle.For(role,f.Person,pose.Temper);
                 React(f,role,pose,fallen,phase,dt);
                 if (fallen)
                 {
@@ -884,7 +884,7 @@ namespace Siltline
                     if (pose.Pose==Duty.Evacuated)
                         Heading(f,f.Hit.FaceDown ? forward : -forward,dt,true);
                 }
-                else f.Feet.Face(f,pose,forward,style,dt);
+                else f.Feet.Face(f,pose,forward,style,phase,dt);
                 Walk(f,pose,f.Bearing,phase,dt,signal,point,height,building,window,style,role);
                 AdvanceStride(f,pose,dt);
                 if (f.ClipName=="Carry") f.Carry=f.Clip;
@@ -1676,7 +1676,9 @@ namespace Siltline
             readonly bool right;
             Quaternion thighPose,shinPose,bootPose,toePose;
             Vector2 plant;
-            int plantedAt=-2;
+            Vector3 strideEnd;
+            Quaternion strideTurn,plantTurn;
+            int plantedAt=-2, sampledAt=-2;
             bool corrected,rolled;
             public bool Valid => hip && knee && boot;
 
@@ -1798,6 +1800,16 @@ namespace Siltline
                 float side=Mathf.Sign(Vector3.Dot(hip.position-hip.parent.position,f.Bearing*Vector3.right));
                 bool stepping=f.Feet.Place(f,right,side,ref goal,ref rotation);
                 if (toe && f.Feet.Steering) Roll(f,ankle,ref goal,ref rotation);
+                // Remember the outgoing boot in world space, before slope
+                // correction. The next pass fits the slope exactly once.
+                bool gather=f.Feet.Stop.Active && (sampledAt==Time.frameCount-1 || f.Feet.Frozen && sampledAt>=0);
+                sampledAt=Time.frameCount;
+                if (gather) f.Feet.Stop.Place(right,f.Stature,strideEnd,strideTurn,ref goal,ref rotation);
+                else
+                {
+                    strideEnd=goal;
+                    strideTurn=rotation;
+                }
                 float sole=.095f*f.Stature;
                 float clearance=goal.y-origin.y-sole;
                 if (blend<=0 || clearance>.105f || clearance<-.12f)
@@ -1819,9 +1831,20 @@ namespace Siltline
                     // until toe-off, without allowing the legs to cross.
                     pin*=f.Feet.SolePin(right);
                     float turn=Mathf.InverseLerp(90,270,Mathf.Abs(f.Feet.Rate));
-                    reach=Mathf.Lerp(.092f,.21f*f.Stature,turn);
+                    reach=Mathf.Lerp(.116f,.21f,turn)*f.Stature;
                 }
-                if (plantedAt!=Time.frameCount-1 || pin<=0 || f.Feet.Pivoting) plant=at;
+                else if (FreeStride(f.ClipName))
+                {
+                    float t=Mathf.Repeat(f.Clip.normalizedTime+(right ? .5f : 0),1);
+                    pin*=SoleLoad(t,StanceTime(f.ClipName,right));
+                    reach=.116f*f.Stature;
+                }
+                bool consecutive=plantedAt==Time.frameCount-1 || f.Feet.Frozen && plantedAt>=0;
+                if (!consecutive || !f.Feet.Continuous || pin<=0 || f.Feet.Pivoting || gather)
+                {
+                    plant=at;
+                    plantTurn=rotation;
+                }
                 else
                 {
                     var slip=Vector2.ClampMagnitude(plant-at,reach);
@@ -1831,11 +1854,24 @@ namespace Siltline
                         float room=Vector2.Dot(at-origin.Ground(),outside)-.087f*f.Stature;
                         slip+=outside*Mathf.Max(0,-Vector2.Dot(slip,outside)-Mathf.Max(0,room));
                     }
+                    if (f.Feet.Steering)
+                    {
+                        // Lock yaw through the flat part of stance without
+                        // cancelling heel roll, toe-off or the terrain tilt.
+                        var turn=plantTurn*Quaternion.Inverse(rotation);
+                        float yaw=Mathf.DeltaAngle(0,2*Mathf.Rad2Deg*Mathf.Atan2(turn.y,turn.w));
+                        rotation=Quaternion.AngleAxis(Mathf.Clamp(yaw,-38,38)*pin*blend,Vector3.up)*rotation;
+                    }
                     plant=at+slip;
                 }
                 plantedAt=Time.frameCount;
                 float contact=blend*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.018f,.105f,clearance)));
                 var sample=Vector2.Lerp(at,plant,pin);
+                if (!gather)
+                {
+                    strideEnd=sample.World(goal.y);
+                    strideTurn=rotation;
+                }
                 float floor=terrain ? map.Natural(sample) : origin.y;
                 var target=sample.World(floor+sole+Mathf.Max(0,clearance));
                 var ground=f.Fall.Surface;
@@ -1925,8 +1961,7 @@ namespace Siltline
             {
                 foreach (var source in active)
                 {
-                    if (source.Name is not ("Walk" or "Run" or "Sprint" or "CrouchWalk" or "Limp" or "Scramble"))
-                        continue;
+                    if (!FreeStride(source.Name)) continue;
                     var state=source.State;
                     float rate=state==f.Clip ? f.Pace : StrideRate(f,GaitSpeed(source.Name));
                     float period=Mathf.Min(1.1f,state.length/Mathf.Max(.01f,rate));
@@ -2039,14 +2074,15 @@ namespace Siltline
             f.Clip.normalizedTime=h.FaceDown ? f.Phase : 1;
         }
 
-        static float StrideRate(Figure f,float gait) => Mathf.Clamp(f.Speed/(gait*f.Stature),0,1.85f);
+        static float StrideRate(Figure f,float gait) => Mathf.Clamp(f.Feet.Drive.Speed/(gait*f.Stature),0,1.85f);
 
         void Walk(Figure f,Motion pose,Quaternion heading,float phase,float dt,bool signal,
             Vector2 point,float height,Structure building,bool window,BearingStyle style,Role role)
         {
             var duty=pose.Pose;
             var health=pose.Health;
-            f.Speed = f.Placed ? Mathf.MoveTowards(f.Speed,pose.Speed,dt*13) : pose.Speed;
+            f.Speed=f.Hit.Fallen ? pose.Speed : f.Feet.Drive.Speed;
+            float gaitSpeed=f.Feet.Drive.Gait;
             bool moving = f.Speed > .22f;
             bool trench = !pose.Indoors && f.SampleWeight>1.09f;
             bool peeking=trench && pose.Aiming && pose.Stance!=Stance.Prone && !moving && !pose.Low;
@@ -2106,10 +2142,10 @@ namespace Siltline
             f.WindowBlend=false;
             if (pose.Indoors || pose.Diving || pose.Stance==Stance.Prone || pose.Aiming) f.VaultUntil=0;
             // Only filter the gait choice; terrain, footprints and contact stay at the sampled position.
-            f.Striding=f.Speed>(f.Striding ? .14f : .29f);
+            f.Striding=f.Speed>(f.Placed && f.Striding ? .12f : .24f);
             moving=f.Striding;
             string take;
-            float pace = 1.01f+f.Phase*.17f-style.Load*.23f+f.Person.Drive*.092f;
+            float pace = 1.01f+f.Phase*.17f-style.Load*.23f+style.Drive*.092f;
             if (duty == Duty.Carrying) take = pose.Dragging ? "Drag" : "Carry";
             else if (pose.Diving) { take="Dive"; pace=1.25f; }
             else if (pose.Throwing) { take="Throw"; pace=1.1f; }
@@ -2120,10 +2156,10 @@ namespace Siltline
                 else if (health == Condition.Injured && !pose.Indoors && pose.Stance!=Stance.Crouch) take="Limp";
                 else if (pose.Indoors) take="CrouchWalk";
                 else if (duty == Duty.SeekingShelter ||
-                    pose.Stance==Stance.Crouch && f.Speed>(f.ClipName=="Scramble" ? 1.95f : 2.25f)) take="Scramble";
+                    pose.Stance==Stance.Crouch && gaitSpeed>(f.ClipName=="Scramble" ? 1.95f : 2.25f)) take="Scramble";
                 else if (pose.Stance==Stance.Crouch || duty==Duty.Assisting) take="CrouchWalk";
-                else if (f.Speed > (f.ClipName == "Sprint" ? 3.9f : 4.3f)) take="Sprint";
-                else if (f.Speed > (f.ClipName == "Run" ? 1.69f : 1.94f)) take="Run";
+                else if (gaitSpeed > (f.ClipName == "Sprint" ? 3.9f : 4.3f)) take="Sprint";
+                else if (gaitSpeed > (f.ClipName == "Run" ? 1.69f : 1.94f)) take="Run";
                 else take=trench || pose.Low ? "CrouchWalk" : "Walk";
             }
             else if (duty == Duty.Assisting) take = "Help";
@@ -2137,9 +2173,11 @@ namespace Siltline
                 take="Crouch";
                 if (resting || health==Condition.Exhausted) pace=.62f+f.Phase*.14f;
             }
-            else if (signal || (health==Condition.Fit && !pose.Alert &&
-                Mathf.Repeat(phase+39*f.Phase,22-5*f.Person.Curiosity)<1.29f))
-                take = "Signal";
+            else if (signal || f.Feet.Continuous && health==Condition.Fit && !pose.Alert && f.MotionDetail.Signalling)
+            {
+                take="Signal";
+                if (!signal) pace=1;
+            }
             else take = "Stand";
 
             var previous=f.ClipName;
@@ -2151,13 +2189,15 @@ namespace Siltline
                 state=f.Animation[take];
             }
             bool once=(leavingWindow || previous!=take) && state.wrapMode==WrapMode.ClampForever;
-            // Ignore brief stops and interrupted work samples, but never delay a fall or one-shot.
+            // A brake needs an immediate landing. Keep the debounce for
+            // work and small shuffles; never delay a fall or one-shot.
             if (f.Placed && !leavingWindow && previous!=null && previous!=take && !once &&
                 previous is not ("Down" or "Carry" or "Drag") && duty!=Duty.Carrying &&
                 !pose.Aiming && !LevelTake(previous) && f.Clip.wrapMode!=WrapMode.ClampForever)
             {
                 if (f.PendingPose!=take) { f.PendingPose=take; f.PoseSince=phase; }
-                float settle=TaskPose(take) ? .14f : moving && pose.Speed>.5f ? 0 :
+                bool step=moving ? pose.Speed>.5f : FreeStride(previous);
+                float settle=TaskPose(take) ? .14f : step ? 0 :
                     moving || TaskPose(previous) ? .05f : .09f;
                 if (phase-f.PoseSince<settle)
                 {
@@ -2175,8 +2215,16 @@ namespace Siltline
                     GaitSpeed(previous)>0 ? Mathf.Repeat(f.Clip.normalizedTime,1) :
                     // Individuals push off with a preferred foot; changes
                     // between gaits retain the existing support phase above.
-                    f.Person.PushOff(take,f.Phase);
+                    f.Feet.Launch(f,take);
                 float duration=Transition(previous,take,leavingWindow);
+                if (FreeStride(take) && previous is "Stand" or "Signal" or "Aim")
+                    duration=.164f+.044f*style.Load-.021f*style.Drive;
+                if (f.Feet.Continuous && groundBlend>0 && FreeStride(previous) && RestFeet(take))
+                {
+                    bool kneel=Depth(take)==KneeDepth;
+                    if (!kneel) duration=.17f+.057f*style.Load;
+                    f.Feet.Stop.Begin(previous,f.Clip.normalizedTime,kneel,duration);
+                }
                 if (f.Hit.Contact>0 && !GroundPose(take) && !once)
                     duration=Mathf.Max(duration,.76f*f.Hit.Contact);
                 // Changing stride or starting to aim halfway through a rise

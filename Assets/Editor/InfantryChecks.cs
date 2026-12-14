@@ -76,10 +76,94 @@ namespace Siltline.Editor
                 FieldView.ContactsIn("Crawl",.48f,.53f)==FieldView.Beat.Pull,"action lost its contact frame");
         }
 
+        static void Footwork()
+        {
+            foreach (int hz in new[]{20,60,120})
+            {
+                var drive=new FieldView.StepDrive();
+                float dt=1f/hz, metres=0;
+                for (int i=0;i<hz;i++)
+                {
+                    drive.Sample(Vector2.right*(1.6f*dt),Vector2.zero,.5f,dt,true);
+                    metres+=drive.Speed*dt;
+                }
+                drive.Sample(Vector2.zero,Vector2.zero,.5f,dt,true);
+                Check(Mathf.Abs(metres-1.6f)<.0001f && drive.Speed==0 && drive.Gait>0 && drive.Push.x<0,
+                    "sidestep lost travel or the boots coasted through braking");
+                var push=drive.Push;
+                drive.Sample(Vector2.one,Vector2.zero,.5f,0,true);
+                Check(drive.Push==push && drive.Speed==0,"pause advanced a weight transfer");
+                drive.Sample(Vector2.one*4,Vector2.up,.5f,dt,false);
+                Check(drive.Speed==1 && drive.Push==Vector2.zero,"re-entry gap became a stride");
+            }
+
+            foreach (bool right in new[]{false,true})
+            {
+                var stop=new FieldView.Gather();
+                stop.Begin("Walk",right ? .7f : .2f,false,.2f);
+                Vector3 Boot(bool foot)
+                {
+                    var at=Vector3.right*.27f;
+                    var turn=Quaternion.Euler(0,45,0);
+                    stop.Place(foot,1,Vector3.zero,Quaternion.identity,ref at,ref turn);
+                    if (at==Vector3.zero) Check(turn==Quaternion.identity,"loaded boot spun in place");
+                    return at;
+                }
+                stop.Advance(.5f,.1f);
+                Check(Boot(right)==Vector3.zero && Boot(!right).y>.04f,"brake released both feet");
+                var raised=Boot(!right);
+                stop.Advance(.5f,0);
+                Check(Boot(!right)==raised,"paused catch drifted");
+                stop.Advance(.5f,.2f);
+                Check(Boot(!right)==Vector3.right*.27f && Boot(right).y>.04f,"trailing foot dragged in");
+                stop.Advance(.5f,.15f);
+                Check(!stop.Active,"brake never handed back to idle");
+            }
+        }
+
+        static void Temperaments(Section team)
+        {
+            // Give the same rig and the same delay to all five dispositions.
+            var person=new FieldView.Individual(1_000_001);
+            int responses=0;
+            for (int i=0;i<5;i++)
+            {
+                var actor=new Person("Walker",team,Vector2.zero,i,i) { Duty=Duty.Moving, Previous=Vector2.down*.12f };
+                var moving=new Motion(actor,1,20);
+                actor.Previous=actor.Position;
+                var waiting=new Motion(actor,1,21);
+                Check(waiting.Temper==actor.Temper,"motion dropped the recruit's disposition");
+                var style=FieldView.BearingStyle.For(team.Role,person,waiting.Temper);
+                FieldView.Manner Halt(float effort)
+                {
+                    var action=new FieldView.Manner();
+                    for (int n=0;n<24;n++) action.Advance(moving,person,style,effort,true,.05f);
+                    for (int n=0;n<14;n++) action.Advance(waiting,person,style,effort,true,.05f);
+                    return action;
+                }
+                var fresh=Halt(0);
+                int bit=1<<(int)fresh.Current;
+                Check(fresh.Current!=FieldView.Habit.None && (responses&bit)==0,"identical response to a hold-up");
+                responses|=bit;
+                Check(Halt(.8f).Current==FieldView.Habit.Recover,"fatigue failed to interrupt the usual response");
+                var torso=Vector3.zero;
+                var head=Vector3.zero;
+                fresh.Express(style,0,0,ref torso,ref head);
+                fresh.Advance(waiting,person,style,0,true,0);
+                var paused=Vector3.zero;
+                var look=Vector3.zero;
+                fresh.Express(style,0,0,ref paused,ref look);
+                Check(torso==paused && head==look && head.sqrMagnitude>0,"paused gesture lost its pose");
+                fresh.Advance(waiting,person,style,0,false,.05f);
+                Check(fresh.Current==FieldView.Habit.None,"gesture survived a constrained action");
+            }
+        }
+
         public static void Run()
         {
             Individuals();
             Rhythm();
+            Footwork();
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
@@ -90,6 +174,7 @@ namespace Siltline.Editor
             {
                 var game=new Skirmish(flat);
                 var team=game.StageCheck(1,Role.Line,start);
+                if (!run) Temperaments(team);
                 var group=game.Groups[team.Id];
                 game.Tick();
                 Check(game.Move(group,goal,run) && group.Pending && team.RunOrder<0,"order bypassed the radio");
