@@ -686,7 +686,7 @@ namespace Siltline
                     (f.ClipName is "Stand" or "Crouch" or "Walk" or "Run" or "Sprint" or "CrouchWalk" ||
                     f.ClipName=="Signal" && Signalling);
                 float exertion=pose.Health==Condition.Exhausted ? 1 : Mathf.Max(pose.Effort,continuous ? Effort : 0);
-                manner.Advance(pose,f.Person,style,exertion,available,dt);
+                manner.Advance(pose,f.Person,style,exertion,available && pose.WatchSeconds<=0,dt);
                 Detail=f.Hit.Fallen ? detail*(1-Mathf.SmoothStep(0,1,f.Hit.Progress*3)) : detail;
                 brace=settle=0;
                 Support=AimBreath=AimRoll=0;
@@ -826,7 +826,9 @@ namespace Siltline
                 var torso=new Vector3(pitch,yawBody,roll);
                 var look=new Vector3(-pitch*.55f-Effort*10-Aid*8-Tow*15+nod,
                     person.Bias*quiet*free*5+check,-roll*.5f);
-                if (available && !busy && manner.Current!=Habit.None)
+                if (available && !busy && pose.WatchSeconds>0)
+                    Watch(pose,person,f.Feet.Lead,ref torso,ref look);
+                else if (available && !busy && manner.Current!=Habit.None)
                 {
                     float turning=Mathf.InverseLerp(9,32,Mathf.Abs(f.Feet.Lead));
                     shoulders=manner.Express(style,Mathf.Max(speed,turning),Effort,ref torso,ref look);

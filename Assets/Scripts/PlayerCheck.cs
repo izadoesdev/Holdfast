@@ -35,6 +35,10 @@ namespace Siltline
         static string current;
         static bool matched;
         float? startingPhase;
+        // Live replays run alongside FieldGame.Update, which restores last
+        // frame's joints. Wait for animation and FieldPosePass.LateUpdate
+        // before photographing them. These checks run in a standalone player.
+        static readonly WaitForEndOfFrame posed=new();
         static bool Flag(string name)
         {
             if (current==null || !name.StartsWith("-check-",StringComparison.Ordinal))
@@ -2415,6 +2419,7 @@ namespace Siltline
             for (int i=0;i<(film==null ? 4 : 72);i++)
             {
                 yield return null;
+                if (film!=null) yield return posed;
                 film?.Frame();
             }
             Require(field.TrenchNeeded==6 && field.TrenchFits ? null :
@@ -2432,6 +2437,7 @@ namespace Siltline
             for (int i=0;i<1500 && group.Activity!="Holding trench";i++)
             {
                 yield return null;
+                if (film!=null) yield return posed;
                 film?.Frame();
                 if (film!=null)
                     for (int j=0;j<team.People.Length;j++)
@@ -2444,6 +2450,7 @@ namespace Siltline
             for (int i=0;i<80;i++)
             {
                 yield return null;
+                if (film!=null) yield return posed;
                 film?.Frame();
             }
             foreach (var p in team.People) Require(p.AtTrench && p.Sheltered ? null : $"Off the floor: {p.Name} at {p.Position-center}");
@@ -2458,6 +2465,7 @@ namespace Siltline
             for (int frame=0;frame<480;frame++)
             {
                 yield return null;
+                yield return posed;
                 film?.Frame();
                 // Changing the opening roster changes the first recruit's
                 // stature. Compare the pose at authored scale, from the boards.
@@ -2529,11 +2537,14 @@ namespace Siltline
                 Require(game.Move(group,goal) ? null : "Barrier move refused");
                 using var detour=DetailFilm.Open(lens,target,"Detour");
                 float closest=float.MaxValue, gap=float.MaxValue;
-                int tick=game.Ticks, rest=0;
+                int tick=game.Ticks, rest=0, approach=0;
                 for (int frame=0;frame<60*30;frame++)
                 {
                     yield return null;
+                    if (detour!=null) yield return posed;
                     if (team.LastOrder==group.Issued) detour?.Frame();
+                    if (detour!=null && rest>0)
+                        PullBack(field.Rig,approach++,center,goal-axis*2.5f,15,7.6f);
                     if (game.Ticks==tick) continue;
                     Require(game.Ticks==tick+1 ? null : "Barrier replay skipped a tick");
                     tick=game.Ticks;
@@ -2548,8 +2559,14 @@ namespace Siltline
                         done &= !p.Walking && Vector2.Dot(p.Position-center,axis)>2 && !p.Stalled;
                     }
                     rest=done ? rest+1 : 0;
-                    if (rest<20) continue;
+                    if (rest<(detour==null ? 40 : 98)) continue;
                     Require(gap>=Skirmish.BodyGap ? null : $"Runners overlapped at {gap:F3} m");
+                    var watch=team.RearWatch;
+                    Require(watch!=null ? null : "No rear watch after settling");
+                    var body=GameObject.Find($"{group.Call} {watch.Slot+1}").transform;
+                    float turn=Vector2.Angle((body.rotation*Vector3.back).Ground(),axis);
+                    Require(turn>125 ? null : $"Watcher still facing forward after arrival ({turn:F0} degrees)");
+                    Debug.Log($"Watch: member {watch.Slot+1} turned {turn:F0} degrees after arrival");
                     Debug.Log($"Barrier: all six settled, minimum centreline distance {closest:F3} m, closest pair {gap:F3} m");
                     yield break;
                 }
@@ -2603,6 +2620,7 @@ namespace Siltline
                 mean/=start.Length;
                 if (film!=null && (moving>=3 || rolling>0) && rolling<60*7)
                 {
+                    yield return posed;
                     film.Frame();
                     ++rolling;
                 }
@@ -2694,6 +2712,7 @@ namespace Siltline
             for (int frame=0;frame<1800;frame++)
             {
                 yield return null;
+                if (filming && filmed<ClipFrames) yield return posed;
                 if (sampled!=game.Ticks)
                 {
                     sampled=game.Ticks;
@@ -3112,6 +3131,7 @@ namespace Siltline
             for (int frame=0;frame<60*12;frame++)
             {
                 yield return null;
+                if (film!=null) yield return posed;
                 film?.Frame();
                 if (game.Ticks==tick) continue;
                 Require(game.Ticks==tick+1 ? null : "mixed: skipped a movement tick");

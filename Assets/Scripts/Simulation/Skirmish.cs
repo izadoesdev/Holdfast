@@ -387,7 +387,11 @@ namespace Siltline
                 }
                 if (quiet && !person.QuietAt(Ticks)) quiet=false;
             }
-            if (s.Stats.Human) s.BreakStep(Ticks,quiet);
+            if (s.Stats.Human)
+            {
+                s.BreakStep(Ticks,quiet);
+                s.WatchStep(Ticks);
+            }
             if (s.Work != null && s.Leader.Mobile && !s.Leader.Walking) AdvanceWork(s);
             if (s.Leader.Stalled && !s.Leader.Walking && s.Response != "Held up: no way through")
             {

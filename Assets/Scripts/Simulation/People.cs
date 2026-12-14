@@ -98,11 +98,16 @@ namespace Siltline
         public bool Walking => cursor < steps.Count;
         internal bool OnBreak(int tick) => Team.Smoker==this && Mobile && Health==Condition.Fit &&
             Stance==Stance.Stand && tick-Team.SmokeStart<Section.SmokeDuration && QuietAt(tick);
-        internal bool QuietAt(int tick) => Duty==Duty.Waiting && !Walking && !Stalled && !Gunner &&
-            !Pinned && !Team.Overwatch && Team.Work==null && tick>=Team.TransferUntil &&
+        bool Undisturbed(int tick) => !Stalled && !Gunner && !Pinned && !Team.Overwatch &&
+            Team.Work==null && tick>=Team.TransferUntil &&
             !Inside && Building==null && Helper==null && patient==null && Target==null &&
             !UnderFire(tick) && !HasNews(tick) && tick>=DiveUntil && tick>=ThrowUntil &&
-            tick>=FireUntil && tick>=LookUntil && Velocity.sqrMagnitude<.01f;
+            tick>=FireUntil && tick>=LookUntil;
+        internal bool QuietAt(int tick) => Duty==Duty.Waiting && !Walking &&
+            Velocity.sqrMagnitude<.01f && Undisturbed(tick);
+        internal bool FreeToWatch(int tick) => Mobile && !InTrench && !Sheltered &&
+            Stance!=Stance.Prone && !Ducked && Team.Smoker!=this &&
+            (Walking ? Duty==Duty.Moving && OnMarch && !Delayed && Undisturbed(tick) : QuietAt(tick));
         internal int AidDeadline => Mathf.Max(440,950-120*Injuries+Key%80);
         // Where the current route ends, and how many waypoints are left on it.
         internal Vector2 Destination => destination;
@@ -995,6 +1000,49 @@ namespace Siltline
         public bool Safe, Isolated;
         public string Response;
         public Vector2 Position => Leader.Position;
+
+        // One continuing animation assignment, shared by both camera views.
+        // Use actual progress around obstacles. A small change in who is
+        // furthest back shouldn't make two people keep exchanging glances.
+        internal Person RearWatch { get; private set; }
+        internal int WatchStart { get; private set; }
+        internal Vector2 RearFacing { get; private set; }
+        int watchOrder, nextWatch;
+        internal void WatchStep(int tick)
+        {
+            if (People.Length<2 || Party>=0 || Work!=null || Garrison!=null || Overwatch ||
+                LastOrder==ArrivalOrder || LastOrder==TrenchOrder || tick<TransferUntil)
+            {
+                RearWatch=null;
+                return;
+            }
+            bool changed=watchOrder!=LastOrder;
+            if (!changed && tick<nextWatch && (RearWatch==null || RearWatch.FreeToWatch(tick))) return;
+            watchOrder=LastOrder;
+            nextWatch=tick+12+Id%5;
+            var guide=Leader;
+            var forward=Heading==Vector2.zero ? guide.Facing : Heading;
+            Person choice=null;
+            float best=float.NegativeInfinity;
+            foreach (var p in People)
+            {
+                if (p==guide || p.LastOrder!=LastOrder || !p.FreeToWatch(tick)) continue;
+                var offset=guide.Position-p.Position;
+                if (offset.sqrMagnitude>24*24) continue;
+                float depth=Vector2.Dot(offset,forward);
+                if (!changed && p==RearWatch) depth+=1.1f;
+                if (depth<=best) continue;
+                choice=p;
+                best=depth;
+            }
+            if (!changed && choice==RearWatch) return;
+            RearWatch=choice;
+            WatchStart=tick;
+            if (choice==null) return;
+            // Leave a little angle in the stance for the head to finish.
+            float side=(choice.Key&1)==0 ? 1 : -1;
+            RearFacing=(-forward+Vector2.Perpendicular(forward)*(.46f*side)).normalized;
+        }
 
         // Ambient only: never change duty, route, fatigue or the shared RNG.
         // One volunteer per quiet spell, rotating on longer stops.

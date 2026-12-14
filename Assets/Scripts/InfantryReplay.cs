@@ -663,7 +663,10 @@ namespace Siltline
         {
             var game=field.Game;
             var axis=trench ? Vector2.right : field.Rig.Right;
+            // Leave the foreground clear in the tight portrait. Smoke from
+            // a nearby chimney can otherwise hide the whole upper body.
             var center=OpenField(game,axis);
+            if (!trench) center-=axis*4;
             if (trench)
                 for (int i=-5;i<5;i++) game.Map.Excavate(center+axis*i,center+axis*(i+1));
             field.Rig.Inspect(center,true);
@@ -703,6 +706,9 @@ namespace Siltline
             var bones=body.GetComponentsInChildren<Transform>();
             var joints=new[]{"Head","HandL","HandR","FootL","FootR"}
                 .Select(name=>bones.Single(t=>t.name==name)).ToArray();
+            var spine=bones.Single(t=>t.name=="Spine");
+            float ForwardLean() => Vector3.Dot(joints[0].position-spine.position,body.rotation*Vector3.back)/body.localScale.y;
+            float relaxed=ForwardLean();
             var previous=joints.Select(t=>t.position-body.position).ToArray();
             float upright=previous[0].y, low=0, peak=0, stride=0, alignment=0;
             int lowering=0,rising=0,worst=0;
@@ -789,6 +795,12 @@ namespace Siltline
                 }
                 if (frame==149)
                     alignment=Vector2.Dot(((previous[1]+previous[2])*.5f-previous[0]).Ground(),-axis);
+                if (frame==179)
+                {
+                    float lean=ForwardLean()-relaxed;
+                    Debug.Log($"POSE Focus: head advanced {lean:F3} m relative to waist");
+                    Require(lean>.075f ? null : "Held focus still has the relaxed silhouette");
+                }
                 if (frame==239) low=height;
                 if (height>.55f && height<upright-.22f)
                 {

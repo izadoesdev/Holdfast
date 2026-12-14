@@ -96,24 +96,60 @@ namespace Siltline.Editor
                 p.Facing=Vector2.down;
             }
             game.Tick();
-            Check(game.Move(game.Groups[team.Id],goal),"open approach refused");
+            var group=game.Groups[team.Id];
+            Check(game.Move(group,goal),"open approach refused");
             var leader=team.Leader;
             int braking=0;
+            float glance=0;
             for (int t=0;t<400;t++)
             {
                 float prior=leader.Velocity.magnitude;
                 game.Tick();
+                if (team.RearWatch is { Walking:true } back)
+                {
+                    var motion=game.FriendlyMotion(group,back.Slot,1);
+                    Check(motion.DisplayFacing==motion.Facing,"rear glance steered a moving body");
+                    var torso=Vector3.zero;
+                    var head=Vector3.zero;
+                    FieldView.Watch(motion,new FieldView.Individual(back.Key),0,ref torso,ref head);
+                    glance=Mathf.Max(glance,Mathf.Abs(torso.y+head.y));
+                }
                 float speed=leader.Velocity.magnitude;
                 if ((leader.Position-goal).sqrMagnitude<1 && speed>.1f && speed<prior-.04f) braking++;
                 if (team.LastOrder>0 && Array.TrueForAll(team.People,p=>!p.Walking && p.LastOrder==team.LastOrder)) break;
             }
             Check((leader.Position-goal).sqrMagnitude<.01f && braking>=4,"guide failed to brake into position");
+            Check(glance>90,"the moving glance never cleared the shoulder");
             foreach (var p in team.People)
             {
                 float side=offsets[p.Slot].x;
                 Check(!p.Walking && !p.Stalled && (p.Position-p.MarchGoal).sqrMagnitude<.16f &&
                     (side==0 || (p.Position.x-goal.x)*side>0),"wing crossed or stopped short: "+p.Name);
             }
+            for (int t=0;t<60;t++) game.Tick();
+            var rear=team.RearWatch;
+            Check(rear!=null && rear!=leader && rear.Position.y<leader.Position.y-3,"rear watch missed the tail");
+            bool left=false,right=false;
+            foreach (var p in team.People)
+            {
+                var motion=game.FriendlyMotion(group,p.Slot,1);
+                Check((Vector2.Dot(motion.DisplayFacing,Vector2.up)<-.7f)==(p==rear) &&
+                    motion.Facing==p.Facing && !motion.Aiming,"watch changed more than the visible turn");
+                if (p==rear) continue;
+                left|=p.Position.x<goal.x && motion.DisplayFacing.x<-.3f;
+                right|=p.Position.x>goal.x && motion.DisplayFacing.x>.3f;
+            }
+            Check(left && right,"both wings still looking straight ahead");
+            rear.Duty=Duty.Assisting;
+            team.WatchStep(game.Ticks+1);
+            Check(team.RearWatch!=null && team.RearWatch!=rear &&
+                game.FriendlyMotion(group,rear.Slot,1).WatchSeconds==0,"helper kept the watch");
+            rear.Duty=Duty.Waiting;
+            Check(game.Move(group,goal+Vector2.up*8,arrival:Vector2.right),"directed arrival refused");
+            for (int t=0;t<320;t++) game.Tick();
+            Check(team.ArrivalOrder==group.Issued && team.RearWatch==null &&
+                Array.TrueForAll(team.People,p=>Vector2.Dot(game.FriendlyMotion(group,p.Slot,1).DisplayFacing,
+                    Vector2.right)>.97f),"watch overrode explicit facing");
         }
 
         static void BarrierDetour(Vale flat)

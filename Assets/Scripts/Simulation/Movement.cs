@@ -8,6 +8,8 @@ namespace Siltline
     public readonly struct Motion
     {
         public readonly Vector2 Position, Facing;
+        internal readonly Vector2 DisplayFacing;
+        internal readonly float WatchSeconds;
         internal readonly Vector2 ActionFacing;
         internal readonly Vector2 TurretFacing;
         internal readonly int ActionUntil;
@@ -90,6 +92,29 @@ namespace Siltline
             ActionFacing = Throwing ? actor.ShotFacing :
                 Aiming && tick<actor.LookUntil && actor.CanShoot ? actor.LookFacing :
                 Firing ? actor.ShotFacing : Vector2.zero;
+            // Only pass the visible gesture. Never rotate the route, change
+            // observation, or expose information about another member.
+            DisplayFacing=Facing;
+            WatchSeconds=0;
+            var team=actor.Team;
+            bool rear=team.RearWatch==actor;
+            if (human && !Alert && !Ducked && !Diving && ActionUntil==0 &&
+                (rear || Pose==Duty.Waiting && actor.MarchOffset.x!=0 && team.ArrivalOrder!=actor.LastOrder &&
+                    !actor.Walking && actor.OnMarch) && actor.FreeToWatch(tick))
+            {
+                if (rear)
+                {
+                    WatchSeconds=(tick-team.WatchStart+fraction)*Skirmish.Step;
+                    if (!actor.Walking) DisplayFacing=team.RearFacing;
+                }
+                else
+                {
+                    // Ease the outer members into different resting angles.
+                    // Keep the middle and an explicitly directed arrival square.
+                    float side=Mathf.Clamp(actor.MarchOffset.x*.28f,-1.15f,1.15f);
+                    DisplayFacing=(Facing+Vector2.Perpendicular(Facing)*side).normalized;
+                }
+            }
             Dragging = actor.Dragging && Pose == Duty.Carrying;
             // Only the gesture, never the helper, job or its location.
             bool transported=Pose==Duty.Evacuated && actor.Helper?.Duty==Duty.Carrying;
@@ -118,7 +143,7 @@ namespace Siltline
         {
             this=default;
             Position=position;
-            Facing=facing;
+            Facing=DisplayFacing=facing;
             Speed=idle ? 0 : speed;
             Dead=state==Freight.Wrecked;
             Health=Dead ? Condition.Dead : Condition.Fit;

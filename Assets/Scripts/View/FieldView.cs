@@ -282,6 +282,7 @@ namespace Siltline
             public LiveContact Contact;
             public ActionBeat Action;
             public Carriage MotionDetail;
+            public bool Gesturing => ReachWeight>0 || Hit.Active || MotionDetail.Detail>0 || Helping || Carry!=null;
             public Individual Person;
             public Footwork Feet;
             public bool Shouldered, Helping, CarryHidden;
@@ -885,7 +886,7 @@ namespace Siltline
                                 slot=packed++;
                             }
                             distantPoses[slot]=Matrix4x4.TRS(coordinate,
-                                Quaternion.LookRotation(-pose.Facing.World(0)),new Vector3(f.Person.Width,stature,1.13f)*f.Stature);
+                                Quaternion.LookRotation(-pose.DisplayFacing.World(0)),new Vector3(f.Person.Width,stature,1.13f)*f.Stature);
                         }
                         f.Placed=false;
                         continue;
@@ -994,7 +995,7 @@ namespace Siltline
             }
             // The drag take is authored walking backwards, while the motion sample
             // always faces along the path.
-            var forward=pose.Dragging ? -pose.Facing : pose.Facing;
+            var forward=pose.Dragging ? -pose.Facing : pose.DisplayFacing;
             float height=Sample(f,point).y+pose.Lift;
             Structure building=null;
             if (pose.Building>=0)
@@ -1081,7 +1082,9 @@ namespace Siltline
                     f.Placed ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
                 f.Pulse=Mathf.MoveTowards(f.Pulse,0,dt*5);
                 f.Contact.Sample(f,game.Map,contactBlend,building);
-                f.MotionDetail.Sample(f,pose,style,phase,dt,groundBlend);
+                // Keep the one over-the-shoulder gesture legible even after
+                // ordinary close-up mannerisms fade with zoom.
+                f.MotionDetail.Sample(f,pose,style,phase,dt,pose.WatchSeconds>0 ? 1 : groundBlend);
                 f.SmokeWeight=f.SmokeSeconds=f.SmokePull=0;
                 if (pose.SmokeSeconds>0 && !signal && !fallen && !f.Hit.Active &&
                     f.ClipName=="Stand" && f.MotionDetail.Detail>0 && f.ReachWeight==0)
@@ -1092,7 +1095,7 @@ namespace Siltline
                     float remaining=Section.SmokeDuration*Skirmish.Step-f.SmokeSeconds;
                     f.SmokeWeight=Mathf.SmoothStep(0,1,Mathf.Min(f.SmokeSeconds,remaining)*2)*f.MotionDetail.Detail;
                 }
-                if (f.ReachWeight>0 || f.Hit.Active || f.MotionDetail.Detail>0 || f.Helping || f.Carry!=null)
+                if (f.Gesturing)
                 {
                     if (f.Upper==null) BindUpper(f);
                     if (f.Upper.Valid) gesturing.Add(f);
@@ -1298,7 +1301,7 @@ namespace Siltline
                 if (f.Missing<FadeEnd && (f.LastRoom<0 || !buildings[f.LastRoom].Data.Collapsed &&
                     (f.LastFloor<=1.2f || buildings[f.LastRoom].Cut<=.5f)))
                 {
-                    if ((f.ReachWeight>0 || f.Hit.Active || f.Contact.Detail>0 || f.Carry!=null) && f.Upper!=null && f.Upper.Valid) gesturing.Add(f);
+                    if (f.Gesturing && f.Upper!=null && f.Upper.Valid) gesturing.Add(f);
                     if ((f.Hit.Fallen || f.Contact.Detail>0) && !f.CarryHidden && f.Left!=null && f.Left.Valid && f.Right.Valid)
                         grounded.Add(f);
                     Opacity(f,Mathf.Min(f.Opacity,ContactAlpha(f.Missing)));
@@ -1646,6 +1649,7 @@ namespace Siltline
         {
             public readonly Quaternion[] Rotations;
             public readonly Vector3 Prop,LeftGrip;
+            public readonly float Side;
             // The glove centre is a little beyond the wrist, along the
             // forearm (the same landmark used by Art/rig.py hands).
             public static Vector3 Glove(Transform elbow,Transform wrist) =>
@@ -1659,6 +1663,7 @@ namespace Siltline
                 for (int i=1;i<bones.Length;i++) Rotations[i]=bones[i].localRotation;
                 var prop=bones[bones.Length-1];
                 Prop=prop.localPosition;
+                Side=Mathf.Sign(Vector3.Dot(bones[9].position-bones[5].position,f.Body.right));
                 LeftGrip=prop.InverseTransformPoint(Glove(bones[6],bones[7]));
             }
         }
@@ -1856,6 +1861,21 @@ namespace Siltline
                         Bones[i].localRotation=Quaternion.Slerp(before[i],target,w);
                     }
                     prop.localPosition=Vector3.Lerp(position,Vector3.Lerp(Tall.Prop,Flat.Prop,f.Flat),w);
+                    // Give a held focus a distinct silhouette at both skin
+                    // levels. Fold from the waist and lead with the neck.
+                    // Preserve the authored chest frame and both arm chains.
+                    float intent=w*(1-f.Flat);
+                    if (intent>0)
+                    {
+                        var chest=Bones[1].rotation;
+                        var inverse=Quaternion.Inverse(direction);
+                        float lean=22+3*f.Person.Drive+2*f.MotionDetail.AimBreath;
+                        Bones[0].rotation=direction*Quaternion.Euler(-lean*intent,0,0)*inverse*Bones[0].rotation;
+                        Bones[1].rotation=chest;
+                        var head=Bones[3].rotation;
+                        Bones[2].rotation=direction*Quaternion.Euler(-26*intent,0,-Tall.Side*19*intent)*inverse*Bones[2].rotation;
+                        Bones[3].rotation=direction*Quaternion.Euler(-6*intent,0,-Tall.Side*11*intent)*inverse*head;
+                    }
                     // Local rotation blends don't preserve both contacts in
                     // the middle of a reach. Only close tiny gaps in held
                     // poses; leave released hands and stowed kit alone.
