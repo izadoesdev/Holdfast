@@ -267,6 +267,10 @@ namespace Siltline
             var source=v.Rig.Breach.position;
             int detail=Detail(zoom);
             bool water=InRiver(v.Point);
+            // A short white-hot core reads through the first smoke, even on
+            // a wide shot. Drive it from wreck age, never camera entry time.
+            float framing=Mathf.SmoothStep(0,1,Mathf.InverseLerp(15,65,zoom));
+            float burst=scale*(1.16f+.48f*framing);
             if (age<2)
             {
                 var ground=v.Rig.Debris.position;
@@ -300,8 +304,15 @@ namespace Siltline
             if (fire<=0) return;
             Burning.Add(source);
             Burn(source,right,up,v,scale,wind,fire,detail,zoom<42);
-            if (age<.96f) Fireball(source,right,up,v,scale,wind,detail);
-            if (age<.45f) Rupture(source,right,up,age,v.Seed,scale*1.75f,zoom);
+            if (age<.96f) Fireball(source,right,up,v,burst,wind,detail);
+            if (age<.45f) Rupture(source,right,up,age,v.Seed,burst*1.75f,zoom);
+            if (age<.26f)
+            {
+                float t=age/.26f;
+                float radius=burst*(1.1f+1.8f*t);
+                Puff(source+Vector3.up*(t*burst),right*radius,up*(radius*.85f),
+                    new Color(5,3.1f,.85f,.84f*(1-t)*(1-t)));
+            }
             // A second vent through the torn deck after the heavy hull drops.
             if (material==Scrap.Plate && vent>=0 && vent<.45f)
                 Rupture(source+Vector3.up*(.42f*scale),right,up,vent,1-v.Seed,scale,zoom);

@@ -392,6 +392,35 @@ namespace Siltline
         // last witness looks first, then the nearest few in reach: they are the
         // likeliest to see, and a long sight radius must not cost a ray per person.
         readonly List<(float distance,Person observer)> watchers=new List<(float,Person)>(32);
+        // Presentation memory, never a live contact. Check at the actual loss
+        // tick, not at the next rendered frame (which can skip several ticks).
+        internal readonly List<VisibleEnemy> WitnessedWrecks=new(16);
+        internal bool WitnessedLoss(int key,int tick)
+        {
+            foreach (var wreck in WitnessedWrecks)
+                if (wreck.Key==key && wreck.Motion.DamageTick==tick) return true;
+            return false;
+        }
+
+        internal void RecordWrecks()
+        {
+            for (int i=WitnessedWrecks.Count-1;i>=0;i--)
+            {
+                var wreck=WitnessedWrecks[i];
+                // Hidden construction must not erase a remembered hull until
+                // a witness sees the site again. Vehicle keys are roster indices.
+                var hull=people[wreck.Key];
+                if (Ticks-wreck.Motion.DamageTick>=Person.WreckTicks || hull.Scrapped && Visible(hull))
+                    WitnessedWrecks.RemoveAt(i);
+            }
+            foreach (var p in vehicles)
+            {
+                if (p.Team.Side>=0 || p.DamageTick!=Ticks || p.Health!=Condition.Dead ||
+                    p.Team.Isolated || p.Team.Safe || p.WreckExpired(Ticks)) continue;
+                if (!WitnessedLoss(p.Key,Ticks) && Visible(p))
+                    WitnessedWrecks.Add(new VisibleEnemy(p,1,Ticks));
+            }
+        }
         static readonly System.Comparison<(float distance,Person observer)> nearest=(a,b) => a.distance.CompareTo(b.distance);
 
         bool Visible(Person enemy)
@@ -493,6 +522,7 @@ namespace Siltline
                 Shoot(p,enemy,distance);
             }
             MortarStep();
+            RecordWrecks();
         }
 
         Vector3 Point(Person p)
