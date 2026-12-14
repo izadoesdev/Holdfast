@@ -34,8 +34,11 @@ namespace Siltline
         public float MenuTime { get; private set; }
         public bool Paused { get; private set; }
         // Action ids 1..4 retain their literal speeds; zero is the shortcut.
-        internal const int HalfSpeed=-1;
+        internal const int HalfSpeed=-1, MaxSpeed=4;
         public float MatchSpeed { get; private set; } = 1;
+        // Half speed is the first stop on the control, before 1x through 4x.
+        internal int SpeedStep => (int)MatchSpeed;
+        internal static int SpeedChoice(int step) => step==0 ? HalfSpeed : step;
         public bool Fast => MatchSpeed>1;
         public bool Minimal { get; private set; }
         public int SelectedPerson { get; private set; } = -1;
@@ -856,8 +859,15 @@ namespace Siltline
             }
             if (hud.Keys && k[Key.Digit0].wasPressedThisFrame) hud.Press(9);
             if (k.spaceKey.wasPressedThisFrame) Act(Action.Pause);
-            if (k.periodKey.wasPressedThisFrame && !k.ctrlKey.isPressed && !k.leftMetaKey.isPressed && !k.rightMetaKey.isPressed)
-                Act(Action.Speed);
+            if (!k.ctrlKey.isPressed && !k.leftMetaKey.isPressed && !k.rightMetaKey.isPressed)
+            {
+                if (k.periodKey.wasPressedThisFrame) Act(Action.Speed);
+                else if (!k.altKey.isPressed && !k.shiftKey.isPressed)
+                {
+                    int delta=(k.rightBracketKey.wasPressedThisFrame?1:0)-(k.leftBracketKey.wasPressedThisFrame?1:0);
+                    if (delta!=0) Act(Action.Speed,SpeedChoice(Mathf.Clamp(SpeedStep+delta,0,MaxSpeed)));
+                }
+            }
             // Commit only on a matching unmodified release. A focus switch,
             // modifier or menu between press and release cancels the gesture.
             if (k.altKey.isPressed || k.shiftKey.isPressed || k.ctrlKey.isPressed ||
@@ -938,7 +948,8 @@ namespace Siltline
             bool modifier = Prefs.Modifier.Enabled && k != null && (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
             bool click = mouse.leftButton.wasPressedThisFrame;
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
-            if (House!=null && (click || order))
+            // The player can adjust the clock while deciding on an order.
+            if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
             {
                 if (order) { House=null; return; }
                 if (hit.action==Action.Block && hud.OnHouse(Pointer)) return;
@@ -1399,7 +1410,7 @@ namespace Siltline
                 case Action.Speed:
                     // Zero is the saved fast-forward shortcut; explicit HUD
                     // choices are local to this match, including while paused.
-                    MatchSpeed=id==HalfSpeed ? .5f : id==0 ? (MatchSpeed==1 ? Prefs.Fast.Value : 1) : Mathf.Clamp(id,1,4);
+                    MatchSpeed=id==HalfSpeed ? .5f : id==0 ? (MatchSpeed==1 ? Prefs.Fast.Value : 1) : Mathf.Clamp(id,1,MaxSpeed);
                     break;
                 case Action.Guide: Push(Panel.Guide); break;
                 case Action.Menu: Push(Panel.Pause); break;

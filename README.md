@@ -38,8 +38,10 @@ shows why the battle ended, losses and both radio logs. Rematch repeats the setu
 **Esc** clears the current selection. Press it again to open Settings, or once
 if nothing is selected and no tool or overlay is active. The sidebar menu
 button opens the match menu for restarting or leaving a battle.
-**Space** pauses for orders. Choose **0.5×, 1×, 2×, 3× or 4×** on the clock
-even when paused. Period returns to 1× or, from 1×, uses the saved fast
+**Space** or the **Pause** button stops the clock for orders. Choose **0.5×,
+1×, 2×, 3× or 4×** at the bottom of the sidebar, or press **[** to slow down
+and **]** to speed up. While paused, the underline marks the speed you'll
+resume at. Period returns to 1× or, from 1×, uses the saved fast
 speed. New matches start at 1×. Open **Settings** from the title or pause menu.
 Hover over any row for details. Changes save locally, and **Reset this tab**
 only affects the active category. The last deployed setup is remembered separately.

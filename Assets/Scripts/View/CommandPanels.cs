@@ -229,9 +229,16 @@ namespace Siltline
             DistrictMap(map);
             StockColumn(new Rect(map.xMax+13,map.y,w-map.xMax-25,map.height+28));
             float y=map.yMax+36;
-            ResearchButton(new Rect(x+12,y,Side-24,40));
+            ResearchButton(new Rect(x+12,y,Side-112,40));
+            var radio=new Rect(w-96,y,40,40);
+            Paint(radio,Dispatches?raised:slate);
+            ToolIcon(radio,26,Action.Traffic,"Radio log   L");
+            var menu=new Rect(w-52,y,40,40);
+            Paint(menu,slate);
+            ToolIcon(menu,31,Action.Menu,"Match menu   /   Settings   Esc   /   Field guide   F1");
             y+=44;
-            float bottom=ProductionRows(x,y+40,h-52);
+            var playback=new Rect(x+12,h-54,Side-24,44);
+            float bottom=ProductionRows(x,y+40,playback.y-10);
             float tabX=x+12;
             for (int i=0;i<tabs.Length;i++)
             {
@@ -247,7 +254,7 @@ namespace Siltline
             if (ResearchOpen) ResearchBranches(area);
             else if (Outpost!=null) PostOrders(area,used>=Game.Slots);
             else ShowCards(area,used>=Game.Slots);
-            Playback(x);
+            Playback(playback);
         }
 
         void CompanyHeader(float x,int used)
@@ -280,7 +287,10 @@ namespace Siltline
             else chart=slot;
             float y=slot.yMax;
             Paint(new Rect(slot.x,y,slot.width,28),slate);
-            Code(ChartTitle,slot.x+8,y+14,paper,11);
+            Text(ChartTitle,slot.x+6,y+14,11,paper,Type.Mono,max:slot.width-104);
+            var enemy=new Rect(slot.xMax-96,y,30,28);
+            if (Hitbox(enemy,Action.Enemy,Join("Enemy FOB: ",Game.Rival.Sites[0].Name,"   O"))) Paint(enemy,raised);
+            Icon(10,enemy.center.x-9,y+5,18,accent);
             ToolIcon(new Rect(slot.xMax-66,y,32,28),18,Action.Overview,"Whole district   `");
             var toggle=new Rect(slot.xMax-34,y,34,28);
             bool hot=Hitbox(toggle,Action.Chart,ExpandedMap?"Close map   M":"Large map   M");
@@ -326,7 +336,7 @@ namespace Siltline
             Shade(r,hot?raised:slate,ResearchOpen?raised:slate);
             if (ResearchOpen || hot) Block(r.x,r.y,4,r.height,amber);
             KeyCap("U",r.x+10,r.y+10,20);
-            Text(ResearchOpen?"Back to field":"Research",r.x+40,r.center.y,19,white,Type.Heavy);
+            Text(ResearchOpen?"Return":"Research",r.x+40,r.center.y,18,white,Type.Heavy);
             int earned=Game.Company.EarnedPoints;
             if (earned!=lastEarned)
             {
@@ -336,44 +346,45 @@ namespace Siltline
                 awardUntil=Time.unscaledTime+2.5f;
             }
             if (award>0 && Time.unscaledTime<awardUntil)
-                Code(Phrase("+{0}",award),r.x+170,r.center.y,calm,14);
-            Code(Phrase("{0} RP",Game.Company.ResearchPoints),r.xMax-11,r.center.y,amber,17,Align.Right);
+                Text(Phrase("+{0}",award),r.x+117,r.center.y,14,calm,Type.Heavy,max:31);
+            Text(Phrase("{0} RP",Game.Company.ResearchPoints),r.xMax-10,r.center.y,17,amber,Type.Mono,Align.Right,max:60);
         }
 
-        void Playback(float x)
+        void Playback(Rect bar)
         {
-            float fy=h-43;
-            Block(x,fy-6,Side,1,steel);
-            var pause=new Rect(x+12,fy,38,34);
-            if (play.Paused)
+            bool paused=play.Paused;
+            var pause=new Rect(bar.x,bar.y,84,bar.height);
+            bool hot=Hitbox(pause,Action.Pause,paused?"Resume   Space":"Pause   Space");
+            Paint(pause,paused ? hot?white:amber : hot?raised:slate);
+            var tint=paused?ink:white;
+            Icon(paused?13:14,pause.x+7,pause.center.y-10,20,tint);
+            Text(paused?"Resume":"Pause",pause.x+30,pause.center.y,17,tint,Type.Heavy,max:pause.width-36);
+
+            // One continuous scale. While paused, mark the resume speed
+            // without making a second button look like the active command.
+            var track=new Rect(pause.xMax+8,bar.y,bar.width-pause.width-8,bar.height);
+            Paint(track,slate);
+            float pitch=track.width/(FieldGame.MaxSpeed+1);
+            for (int step=0;step<=FieldGame.MaxSpeed;step++)
             {
-                // Tooltips and placement take over the message line. Leave a
-                // visible resume control even while planning a chain of work.
-                bool over=Hitbox(pause,Action.Pause,"Resume   Space");
-                Paint(pause,over?paper:amber);
-                Icon(13,pause.center.x-7,fy+3,14,ink);
-                Text("PAUSED",pause.center.x,fy+25,9,ink,Type.Heavy,Align.Center,max:34);
+                var cell=new Rect(track.x+step*pitch,track.y,pitch,track.height);
+                string rate=step==0?"0.5x":Phrase("{0}x",step);
+                bool active=step==play.SpeedStep;
+                bool over=Hitbox(cell,Action.Speed,null,FieldGame.SpeedChoice(step));
+                if (over)
+                    hint=Join(paused?"Set resume speed to ":"Play at ",rate,"   /   [ ] change speed",
+                        Phrase("   /   Period toggles 1x and {0}x",play.Prefs.Fast.Value));
+                if (active && !paused) Paint(cell,over?white:amber);
+                else
+                {
+                    if (over || active) Paint(cell,raised);
+                    if (active) Block(cell.x,cell.yMax-4,cell.width,4,amber);
+                    else if (step>0 && step-1!=play.SpeedStep)
+                        Block(cell.x,cell.y+12,1,cell.height-24,steel);
+                }
+                var color=active ? paused?amber:ink : over?white:paper;
+                Text(rate,cell.center.x,cell.center.y,step==0?18:21,color,Type.Heavy,Align.Center);
             }
-            else ToolIcon(pause,14,Action.Pause,"Pause   Space");
-            var speed=new Rect(pause.xMax+4,fy,38,34);
-            for (int rate=0;rate<=4;rate++)
-            {
-                string label=rate==0?"0.5x":Phrase("{0}x",rate);
-                bool active=play.MatchSpeed==(rate==0?.5f:rate);
-                bool over=Hitbox(speed,Action.Speed,null,rate==0?FieldGame.HalfSpeed:rate);
-                if (over) hint=Join(play.Paused?"Set resume speed to ":"Play at ",label,
-                    Phrase("   /   Period (.) toggles 1x and {0}x",play.Prefs.Fast.Value));
-                Paint(new Rect(speed.x,fy,speed.width-1,34),active?amber:over?raised:slate);
-                Code(label,speed.center.x,speed.center.y,active?ink:paper,rate==0?11:13,Align.Center);
-                speed.x+=speed.width;
-                speed.width=29;
-            }
-            ToolIcon(new Rect(x+213,fy,36,34),26,Action.Traffic,"Radio log   L");
-            ToolIcon(new Rect(x+251,fy,36,34),31,Action.Menu,"Match menu   /   Settings   Esc   /   Field guide   F1");
-            var op = new Rect(x+289,fy,35,34);
-            bool overOp = Hitbox(op,Action.Enemy,Join("Enemy FOB: ",Game.Rival.Sites[0].Name,"   O"));
-            Paint(op,overOp?raised:slate);
-            Icon(10,op.x+9,op.y+8,18,accent);
         }
 
         void ShowCards(Rect area,bool full)
