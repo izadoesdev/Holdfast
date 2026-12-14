@@ -463,6 +463,26 @@ namespace Siltline
                 yield return Rival(field);
             else if (Flag("-check-convoy"))
                 yield return Convoy(field,lens,target);
+            else if (Flag("-check-drone"))
+            {
+                var origin=game.Map.Layout.home+Vector2.right*25;
+                var team=game.StageCheck(1,Role.Drone,origin);
+                var group=game.Groups[team.Id];
+                field.Rig.Frame(origin);
+                for (int i=0;i<300 && !group.Scouting;i++) yield return null;
+                Require(group.Scouting && game.DronePose(group,1,out _) ? null : "Drone did not launch");
+                field.Act(Action.Chart);
+                for (int i=0;i<12;i++) yield return null;
+                Require(hud.ExpandedMap ? null : "Drone chart stayed closed");
+                Save(lens,target,"DroneChart");
+                field.Act(Action.Chart);
+                field.Rig.Center(team.DronePoint,true);
+                for (int i=0;i<12;i++) yield return null;
+                Save(lens,target,"DroneFlight");
+                Require(game.Move(group,game.Map.Yard) ? null : "Drone team refused movement");
+                for (int i=0;i<60 && group.Scouting;i++) yield return null;
+                Require(!group.Scouting ? null : "Drone kept scouting after recall");
+            }
             else if (Flag("-check-mixed"))
                 yield return Mixed(field,lens,target);
             else if (Flag("-check-depot"))
