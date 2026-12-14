@@ -1,4 +1,4 @@
-"""Time staging fixtures by default. Only --mac can launch a guarded batch editor."""
+"""Time staging fixtures by default. --loop and --mac launch guarded batch editors."""
 import argparse
 import os
 from pathlib import Path
@@ -105,6 +105,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--compile", action="store_true", help="use real editor settings and isolated DLLs")
+    mode.add_argument("--loop", action="store_true", help="run real checks, rebuild a Mono player and verify reuse")
     mode.add_argument("--mac", action="store_true", help="build and package only under Builds/ToolBenchmark")
     args = parser.parse_args()
     if args.compile:
@@ -113,6 +114,17 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory(dir=logs) as folder:
             time_cli(["-c", "import bench_stage; bench_stage.compile_probe()", folder],
                      12, "Roslyn launches 0", cwd=Path(__file__).resolve().parent)
+    elif args.loop:
+        env = dict(os.environ, SILTLINE_PRIORITY="1")
+        app = siltline.ROOT/"Builds"/"QuickChecks"/"Siltline.app"
+        names = "SpatialAudio,Roster,Infantry"
+        build = [siltline.__file__, "build", "--out", str(app)]
+        checks = ["--check", "Art,"+names]
+        time_cli([siltline.__file__, "check", names], 2, "field checks passed", env=env)
+        subprocess.run([sys.executable, "-B", *build, "--force", *checks], check=True, env=env)
+        time_cli([*build, "--reuse"], 12, "reused ", env=env)
+        time_cli([*build, "--reuse", *checks], 1, "reused ", env=env)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     elif args.mac:
         env = dict(os.environ, SILTLINE_RELEASE_FOLDER="ToolBenchmark", SILTLINE_PRIORITY="1")
         for command in (["build", "--release", "--platform", "mac"], ["package", "mac"]):
