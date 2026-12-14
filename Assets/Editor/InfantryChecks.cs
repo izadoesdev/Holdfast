@@ -99,6 +99,11 @@ namespace Siltline.Editor
 
             foreach (bool right in new[]{false,true})
             {
+                var held=right ? FieldView.Beat.Right : FieldView.Beat.Left;
+                var free=right ? FieldView.Beat.Left : FieldView.Beat.Right;
+                Check(FieldView.PlantBeat(.8f,.94f,right)==held &&
+                    FieldView.PlantBeat(.94f,1,right)==FieldView.Beat.None &&
+                    FieldView.PlantBeat(1,0,right)==FieldView.Beat.None,"pivot contact repeated or changed sides");
                 var stop=new FieldView.Gather();
                 stop.Begin("Walk",right ? .7f : .2f,false,.2f);
                 Vector3 Boot(bool foot)
@@ -109,15 +114,15 @@ namespace Siltline.Editor
                     if (at==Vector3.zero) Check(turn==Quaternion.identity,"loaded boot spun in place");
                     return at;
                 }
-                stop.Advance(.5f,.1f);
+                Check(stop.Advance(.5f,.1f)==FieldView.Beat.None,"brake sounded in midair");
                 Check(Boot(right)==Vector3.zero && Boot(!right).y>.04f,"brake released both feet");
                 var raised=Boot(!right);
-                stop.Advance(.5f,0);
+                Check(stop.Advance(.5f,0)==FieldView.Beat.None,"paused brake made contact");
                 Check(Boot(!right)==raised,"paused catch drifted");
-                stop.Advance(.5f,.2f);
+                Check(stop.Advance(.5f,.2f)==free,"missing first catch or wrong boot");
                 Check(Boot(!right)==Vector3.right*.27f && Boot(right).y>.04f,"trailing foot dragged in");
-                stop.Advance(.5f,.15f);
-                Check(!stop.Active,"brake never handed back to idle");
+                Check(stop.Advance(.5f,.15f)==held,"missing follow step or wrong boot");
+                Check(!stop.Active && stop.Advance(.5f,.1f)==FieldView.Beat.None,"brake never handed back to idle");
             }
         }
 
