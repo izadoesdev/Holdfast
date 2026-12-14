@@ -1,8 +1,11 @@
-"""python3 -B Tools/bench_stage.py — local staging only, no Unity or players."""
+"""Time staging fixtures by default. Only --mac can launch a guarded batch editor."""
+import argparse
+import os
 from pathlib import Path
 import shutil
 from statistics import median
 import subprocess
+import sys
 import tempfile
 from time import perf_counter
 from types import ModuleType
@@ -49,7 +52,7 @@ def benchmark(tool, label, root, count):
           f"{len(flags)} flags {stats(scenarios)}")
 
 
-if __name__ == "__main__":
+def stage_fixture():
     baseline = ModuleType("baseline")
     baseline.__file__ = siltline.__file__
     source = subprocess.check_output(["git", "show", "9fb7472:Tools/siltline.py"], cwd=siltline.ROOT)
@@ -62,3 +65,57 @@ if __name__ == "__main__":
         print(f"{count} files; ms, empty stage x1 then median/max warm x20, changed x10, lookup x10")
         benchmark(baseline, "9fb7472", root, count)
         benchmark(siltline, "current", root, count)
+
+
+def compile_probe():
+    """Count actual Roslyn launches independently of the cache summary."""
+    siltline.LOGS = Path(sys.argv[1])
+    cold = not (siltline.LOGS/"compile").exists()
+    launches = 0
+
+    def observe(event, args):
+        nonlocal launches
+        if event == "subprocess.Popen" and any(str(a).endswith("/csc.dll") for a in args[1]):
+            launches += 1
+
+    sys.addaudithook(observe)
+    if siltline.main(["compile"]):
+        raise SystemExit(1)
+    print(f"Roslyn launches {launches}")
+    if cold and launches != 3:
+        raise RuntimeError("Expected a fresh compiler invocation for each assembly")
+
+
+def time_cli(args, repeats, hit, **kwargs):
+    samples = []
+    for i in range(repeats+1):
+        start = perf_counter()
+        result = subprocess.run([sys.executable, "-B", *args], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, **kwargs)
+        elapsed = (perf_counter()-start)*1000
+        print(f"{elapsed:.2f} ms  {result.stdout.strip()}", flush=True)
+        result.check_returncode()
+        if i and hit not in result.stdout.splitlines()[-1]:
+            raise RuntimeError("Expected an unchanged repeat. Check inputs before timing again.")
+        samples.append(elapsed)
+    print(f"First {samples[0]:.2f} ms, repeat median/max {stats(samples[1:])} ms (n={repeats})", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compile", action="store_true", help="use real editor settings and isolated DLLs")
+    mode.add_argument("--mac", action="store_true", help="build and package only under Builds/ToolBenchmark")
+    args = parser.parse_args()
+    if args.compile:
+        logs = siltline.ROOT/"Logs"/"ToolBenchmark"
+        logs.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=logs) as folder:
+            time_cli(["-c", "import bench_stage; bench_stage.compile_probe()", folder],
+                     12, "Roslyn launches 0", cwd=Path(__file__).resolve().parent)
+    elif args.mac:
+        env = dict(os.environ, SILTLINE_RELEASE_FOLDER="ToolBenchmark", SILTLINE_PRIORITY="1")
+        for command in (["build", "--release", "--platform", "mac"], ["package", "mac"]):
+            time_cli([siltline.__file__, *command, "--reuse"], 7, "reused ", env=env, cwd=siltline.ROOT)
+    else:
+        stage_fixture()
