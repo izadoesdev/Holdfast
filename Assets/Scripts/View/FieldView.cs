@@ -333,9 +333,11 @@ namespace Siltline
                     clock.Restart();
                 }
             }
+            contactScenery.Sync(game.Map);
             yield return "Mustering the company";
             inbound=Create("Hauler",1,0);
             Show(inbound,false);
+            inbound.Vehicle.Lift=new FreightLift(this,inbound.Vehicle);
             SyncGroups();
             posePass=root.gameObject.AddComponent<FieldPosePass>();
             posePass.View=this;

@@ -34,6 +34,10 @@ namespace Siltline
             }
 
             static float Ease(float a,float b,float t) => Mathf.SmoothStep(0,1,(t-a)/(b-a));
+
+            // Last short travel onto the deck, or back onto the bed on pickup.
+            public static bool Landed(float before,float after) =>
+                before<.96f && after>=.96f || before>.04f && after<=.04f;
         }
 
         // Observe only the company's two dispatch clocks. A loaded truck can
@@ -95,6 +99,8 @@ namespace Siltline
         {
             var arrival=game.Inbound;
             var lift=truck.Vehicle.Lift ??= new FreightLift(this,truck.Vehicle);
+            var previous=lift.Stop.Pose;
+            bool transferring=truck.Placed && lift.Stop.Handling;
             lift.Stop.Sample(game,run,fraction);
             bool edge=run==null;
             var state=edge ? arrival.State : run.State;
@@ -115,6 +121,8 @@ namespace Siltline
             Show(truck,draw);
             if (draw) Drive(truck,Role.Hauler,pose,phase,dt);
             lift.Display(this,camera,draw,apron,pose.Loaded);
+            if (transferring && dt>0 && (apron || draw && lift.Stop.Handling) && Foley!=null)
+                lift.Land(Foley,previous,truck.Phase);
             truck.Point=pose.Position;
             truck.Placed=draw;
         }
@@ -158,6 +166,7 @@ namespace Siltline
                     skid.localScale=new Vector3(.438f,.73f,.406f);
                     var renderer=skid.GetComponent<Renderer>();
                     renderer.forceRenderingOff=false;
+                    renderer.enabled=false;
                     return renderer;
                 }
 
@@ -240,6 +249,14 @@ namespace Siltline
                 if (show) Position(view.game.Map,apron ? camera.orthographicSize : float.PositiveInfinity);
                 Slide(back.transform,pose.Back,.54f,pose.BackAcross);
                 Slide(front.transform,pose.Front,-.54f,pose.FrontAcross);
+            }
+
+            public void Land(FieldFoley foley,in FreightPose previous,float seed)
+            {
+                if (FreightPose.Landed(previous.BackAcross,Stop.Pose.BackAcross))
+                    foley.Offer(FoleyTone.Freight,back.transform.position,.95f,seed);
+                if (FreightPose.Landed(previous.FrontAcross,Stop.Pose.FrontAcross))
+                    foley.Offer(FoleyTone.Freight,front.transform.position,.87f,seed+.39f);
             }
 
             void Slide(Transform skid,float bed,float slot,float across)

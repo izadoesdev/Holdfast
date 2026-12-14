@@ -21,6 +21,14 @@ namespace Siltline.Editor
             Check(At(.36f,1).Weight==0 && At(0,-3.13f,Structure.Upstairs).Weight==0,
                 "hall or upper landing inherited ground-floor contacts");
             const float pitch=2.8f/11;
+            var lower=Flight(1.5f*pitch-.02f);
+            var upper=Flight(1.5f*pitch+.02f);
+            Check(upper.Strike(lower.Distance,false)==FieldView.Beat.Right &&
+                lower.Strike(upper.Distance,false)==FieldView.Beat.Left &&
+                upper.Strike(lower.Distance,true)==FieldView.Beat.Left &&
+                upper.Strike(upper.Distance,false)==FieldView.Beat.None &&
+                upper.Strike(upper.Distance-1,false)==FieldView.Beat.None,
+                "stair sounds lost the support foot or replayed on pause or a jump");
             for (int i=0;i<11;i++)
             {
                 float d=(i+.5f)*pitch;

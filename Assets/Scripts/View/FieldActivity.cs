@@ -18,7 +18,7 @@ namespace Siltline
             public int Frame;
             public float Depth, Inhale;
             public Beat Pending;
-            public bool Soil;
+            public bool Soil, AudibleStride;
         }
 
         // Half-open intervals: pause on the contact frame, wrap a clip or skip
@@ -79,6 +79,7 @@ namespace Siltline
                 (moving || contactBlend>0 && (work || LevelTake(take) || take is "Dive" or "Vault"));
             float before=listen ? f.Clip.normalizedTime : 0;
             f.Blend.Advance(f,dt);
+            beat.AudibleStride=listen && moving && f.Clip.weight>=.5f && f.Flat<=.15f;
             if (!listen || f.Clip.weight<.5f) return;
             if (LevelTake(take))
             {
@@ -196,7 +197,8 @@ namespace Siltline
             if (forward.sqrMagnitude<.5f) return;
             var foot=ankle.Ground()+forward*(.052f*f.Stature);
             var map=game.Map;
-            float floor=surface!=null ? surface.Floor(ankle) : f.LastRoom>=0 ? f.DisplayPoint.y : map.Elevation(foot);
+            float floor=f.Contact.Tread(f,foot.World(ankle.y),out var tread) ? tread.y :
+                surface!=null ? surface.Floor(ankle) : f.LastRoom>=0 ? f.DisplayPoint.y : map.Elevation(foot);
             if (ankle.y-floor>.177f*f.Stature) return;
             var tone=Tread(map,foot,f.LastRoom>=0);
             if (tone!=FoleyTone.Boards) effects.Bootprint(foot,forward,f.Stature,surface);

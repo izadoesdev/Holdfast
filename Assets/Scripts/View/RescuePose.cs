@@ -36,7 +36,7 @@ namespace Siltline
                     helper=null;
                     assistance[i]=(patient,null);
                 }
-                if (helper!=null && helper.Action.Pending==Beat.Press && helper.LastRoom<0 &&
+                if (helper!=null && (helper.Action.Pending&Beat.Press)!=0 && helper.LastRoom<0 &&
                     patient.Hit.Fallen && !patient.Hit.Dead && !patient.Hit.Dressed)
                 {
                     patient.Hit.Dressed=true;

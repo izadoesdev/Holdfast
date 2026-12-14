@@ -130,6 +130,10 @@ namespace Siltline.Editor
         static void Vehicles() => VehicleChecks.Run();
         static void Behavior() => BehaviorChecks.Run();
         static void Infantry() => InfantryChecks.Run();
+        static void SpatialAudio() => SpatialAudioChecks.Run();
+        static void FieldWear() => FieldWearChecks.Run();
+        static void ConstructionStages() => ConstructionChecks.Run();
+        static void StepContact() => StepContactChecks.Run();
         static void Supply() => SupplyChecks.Run();
         static string Crewing() => BuildingChecks.Run();
 
@@ -150,6 +154,10 @@ namespace Siltline.Editor
             Crewing();
             Behavior();
             Infantry();
+            SpatialAudio();
+            FieldWear();
+            ConstructionStages();
+            StepContact();
             Vale vale=Vale.Load();
             Logistics(vale);
             Adaptations(vale);

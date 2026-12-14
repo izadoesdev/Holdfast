@@ -74,7 +74,7 @@ namespace Siltline
                 while (cleared<map.Cleared.Count)
                 {
                     var p=map.Cleared[cleared++].prop;
-                    if (p.model is not ("Brush" or "SplitRail")) continue;
+                    if (p.model is not ("Brush" or "SplitRail") || !Battlefield.Inside(p.Point)) continue;
                     for (int n=first[Cell(p.Point)];n>0;)
                     {
                         var item=pieces[n-1];

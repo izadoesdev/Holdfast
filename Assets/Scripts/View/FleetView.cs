@@ -197,7 +197,8 @@ namespace Siltline
                 if (Cargo)
                 {
                     bool change=Cargo.gameObject.activeSelf!=pose.Loaded;
-                    FreightChanged=change && placed && dt>0 && !pose.Dead;
+                    // Lift-equipped haulers sound each skid as it lands.
+                    FreightChanged=Lift==null && change && placed && dt>0 && !pose.Dead;
                     if (change) Cargo.gameObject.SetActive(pose.Loaded);
                     float target=pose.Loaded && !pose.Transferring ? 1 : 0;
                     Cover=placed && !pose.Dead ? Mathf.MoveTowards(Cover,target,dt*1.72f) : target;
