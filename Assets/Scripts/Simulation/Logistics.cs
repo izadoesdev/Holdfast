@@ -35,18 +35,9 @@ namespace Siltline
         public Vector2 Position { get; private set; }
         public float Speed => Vector2.Distance(Previous,Position)/Skirmish.Step;
         public Freight State { get; private set; }
-        public Vector2 Direction
-        {
-            get
-            {
-                if (State==Freight.Homebound) return -approach;
-                if (State!=Freight.Unloading) return approach;
-                // Finish the half turn early so the rendered heading can settle.
-                float elapsed=UnloadTicks-(Due-tick);
-                float angle=Mathf.SmoothStep(0,Mathf.PI,elapsed/(UnloadTicks*.8f));
-                return approach*Mathf.Cos(angle)+Vector2.Perpendicular(approach)*Mathf.Sin(angle);
-            }
-        }
+        // The reserved spur is a single straight lane. Keep the cab facing
+        // the yard during transfer and reverse out along the same tyre marks.
+        public Vector2 Direction => approach;
         public string Activity => State==Freight.Unloading ? "Unloading" :
             State==Freight.Homebound ? "Leaving FOB" : "Delivery to FOB";
 

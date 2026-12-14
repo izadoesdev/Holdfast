@@ -21,6 +21,8 @@ namespace Siltline
         public int Deliveries { get; private set; }
         public int Cargo;
         float speed;
+        WheelSteer wheels;
+        internal bool Backing => wheels.Reversing;
         public float Speed => Vector2.Distance(Position,Previous)/Skirmish.Step;
         public bool Linked => deliveredSinceLoss && State != Freight.Blocked;
         // A failed delivery physically returns its stores to the pickup.
@@ -85,6 +87,7 @@ namespace Siltline
             home = map.Routes.LoadingPad(yard + new Vector2(3*Mathf.Sign(site.x-yard.x+.001f),-12));
             baseCenter=site;
             Position = Previous = Base = home;
+            Facing=site.x<yard.x ? Vector2.left : Vector2.right;
         }
 
         // A truck that belongs to no map: for warming up the network's code only.
@@ -120,7 +123,8 @@ namespace Siltline
             foreach (var user in roads.Traffic)
                 if (user!=Driver && (user.At-pad).sqrMagnitude<36) return;
             Position=Previous=pad;
-            Facing=Vector2.right;
+            Facing=baseCenter.x<pad.x ? Vector2.left : Vector2.right;
+            wheels=default;
             State=Freight.Loading;
             DamageTick=-1;
             outbound=true;
@@ -382,33 +386,33 @@ namespace Siltline
             // A plan or detour can leave nothing to drive: the truck is already
             // where it was going.
             if (cursor >= route.Count) return Arrive();
-            Vector2 to = route[cursor];
-            float bend=Vector2.SignedAngle(Facing,to-Position);
-            float remaining=Vector2.Distance(Position,to);
-            if (remaining>.03f)
+            var nav=map.Routes;
+            var to=route[cursor];
+            bool final=cursor==route.Count-1;
+            // Follow fitted curves without stopping at every sample. A
+            // pull-over and a blind corner still require the actual waypoint.
+            while (!final && Driver.YieldingTo==null && (to-Position).sqrMagnitude<WheelSteer.TruckRadius*WheelSteer.TruckRadius &&
+                nav.OpenSegment(Position,route[cursor+1],Travel.Wheel))
             {
-                float maxTurn=Mathf.Lerp(56,28,speed/CruiseSpeed)*Skirmish.Step;
-                Facing=(Quaternion.AngleAxis(Mathf.Clamp(bend,-maxTurn,maxTurn),Vector3.forward)*Facing).normalized;
-                float turnLimit=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(7,40,Mathf.Abs(bend)));
-                float target=Mathf.Min(CruiseSpeed*Throttle*turnLimit,Routes.RoadSpeed(route,cursor,Position,CruiseSpeed,2.6f,2.2f));
-                float nextSpeed=Mathf.MoveTowards(speed,target,(speed<target?2.15f:Throttle<.6f?9:3.2f)*Skirmish.Step);
-                speed=Driver.CheckSpeed(speed,nextSpeed,3.2f);
-                if (Mathf.Abs(bend)>=40 || Throttle<=0) speed=0;
-                var next=Vector2.MoveTowards(Position,to,Skirmish.Step*speed);
-                if ((next-to).sqrMagnitude<=.001f) next=to;
-                // The centre must reach the bend before starting the next
-                // segment. Even a small early turn can cut a blocked corner.
-                if (!map.Routes.OpenSegment(Position,next,Travel.Wheel))
-                {
-                    speed=0;
-                    revision=-1;
-                    return 0;
-                }
-                Position=next;
+                to=route[++cursor];
+                final=cursor==route.Count-1;
             }
-            else if (map.Routes.OpenSegment(Position,to,Travel.Wheel)) Position=to;
-            else { revision=-1; return 0; }
-            if (Position!=to || ++cursor < route.Count) return 0;
+            if ((to-Position).sqrMagnitude>.001f)
+            {
+                var at=Position;
+                var facing=Facing;
+                float target=Mathf.Min(CruiseSpeed*Throttle,Routes.RoadSpeed(route,cursor,at,CruiseSpeed,2.6f,2.2f));
+                var result=wheels.Step(nav,Driver,ref at,ref facing,ref speed,to,final,Driver.YieldingTo!=null,
+                    WheelSteer.TruckRadius,target,Throttle,2.15f,3.2f,Mathf.Lerp(56,28,speed/CruiseSpeed),out _);
+                if (result==WheelSteer.Result.Blocked) revision=-1;
+                if (result!=WheelSteer.Result.Rolled) return 0;
+                Position=at;
+                Facing=facing;
+                if ((to-at).sqrMagnitude>.001f) return 0;
+            }
+            if (!nav.OpenSegment(Position,to,Travel.Wheel)) { revision=-1; return 0; }
+            Position=to;
+            if (++cursor < route.Count) return 0;
             return Arrive();
         }
 
@@ -421,6 +425,8 @@ namespace Siltline
         int Arrive()
         {
             rebays=0;
+            speed=0;
+            wheels=default;
             State = outbound ? Freight.Unloading : Freight.Loading;
             wait = outbound ? 4 : 17;
             outbound = true;

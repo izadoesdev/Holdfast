@@ -159,11 +159,12 @@ namespace Siltline
     }
 
     // A shared snapshot for both kinds of driver. Decisions use the intended
-    // leg, not a hull heading that may still be pivoting into the leg.
+    // leg, which can differ from the hull heading while backing up.
     internal sealed class RoadUser
     {
         internal Vector2 At, Forward, Facing, Target;
         internal bool Moving;
+        internal Vector2 TravelAxis => Moving && (vehicle?.Backing ?? truck.Backing) ? -Facing : Facing;
         internal float Pace, Speed;
         float crossingLimit=float.PositiveInfinity;
         internal RoadUser YieldingTo;
@@ -394,7 +395,11 @@ namespace Siltline
         {
             if (!Moving || along<=0 || along>15) return;
             float across=Mathf.Abs(Vector2.Dot(delta,Vector2.Perpendicular(Forward)));
-            float width=3.15f+1.4f*(1-Mathf.Abs(Vector2.Dot(Forward,other.Facing)));
+            // A parked lorry at an angle projects its overhang into the lane,
+            // including when the approaching driver is backing off a shoulder.
+            float alignment=Mathf.Abs(Vector2.Dot(Forward,other.Facing));
+            float width=other.Moving ? 3.15f+1.4f*(1-alignment) :
+                HalfWidth*(1+alignment)+other.HalfLength*Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(Forward),other.Facing))+.25f;
             if (across>=width) return;
             if (other.Moving && Vector2.Dot(delta,other.Forward)>0 &&
                 Vector2.Dot(Forward,other.Forward)<.5f && across>2.9f) return;
@@ -683,7 +688,7 @@ namespace Siltline
         void Clearance(RoadUser driver,Vector2 target)
         {
             var at=driver.At;
-            var facing=driver.Facing;
+            var facing=driver.TravelAxis;
             Person obstacle=null;
             float nearest=121;
             // Cover the full braking distance, including the rear corners.
@@ -1558,11 +1563,24 @@ namespace Siltline
                 }
                 if (mode==Travel.Foot && tick<glanceUntil && Target==null)
                     TurnOnFoot(danger-Position);
+                else if (mode==Travel.Wheel && !Tracked)
+                {
+                    if (face==Vector2.zero) wheels=default;
+                    else
+                    {
+                        var from=Position;
+                        float current=prior.magnitude;
+                        if (!wheels.Park(nav,ref Position,ref Facing,ref current,face,TurnRadius,2.25f,ServiceBrake,out float yaw))
+                            face=Vector2.zero;
+                        Velocity=(Position-from)/Skirmish.Step;
+                        Turn=Mathf.Lerp(Turn,yaw/(56*Skirmish.Step),.3f);
+                    }
+                }
                 else if (face != Vector2.zero)
                 {
                     // Turn, in a few steps, to face the way the order pointed.
                     float turn = Vector2.SignedAngle(Facing,face);
-                    float limit=mode==Travel.Wheel ? (Tracked?48:56)*Skirmish.Step : 9;
+                    float limit=mode==Travel.Wheel ? 48*Skirmish.Step : 9;
                     float stepTurn=Mathf.Clamp(turn,-limit,limit);
                     Facing = Rotate(Facing,stepTurn);
                     if (mode==Travel.Wheel) Turn=Mathf.Lerp(Turn,stepTurn/limit,.3f);
@@ -1984,6 +2002,9 @@ namespace Siltline
             }
         }
 
+        WheelSteer wheels;
+        internal bool Backing => wheels.Reversing;
+        float TurnRadius => Team.Role==Role.Hauler ? WheelSteer.TruckRadius : 4.6f;
         bool Tracked => Team.Role is Role.Mole or Role.Tank or Role.IFV;
         float ServiceBrake => Tracked?2.35f:3.25f;
 
@@ -1993,15 +2014,13 @@ namespace Siltline
             float distance=Mathf.Min(Remaining(),Velocity.sqrMagnitude/(2*ServiceBrake*.86f)+.08f);
             for (;distance>.1f;distance-=.25f)
             {
-                var end=Position+Facing*distance;
+                var end=Position+Facing*(Backing ? -distance : distance);
                 if (nav.OpenSegment(Position,end,Travel.Wheel)) return end;
             }
             return Position;
         }
 
         // Keep the next waypoint until a swept shortcut is actually clear.
-        // Brake into a bend and pivot at low speed instead of strafing into
-        // a wall or circling a waypoint just behind the front axle.
         void Drive(Battlefield map,Vector2 next,float distance,bool final,float speed,int tick)
         {
             var nav = map.Routes;
@@ -2031,17 +2050,32 @@ namespace Siltline
                 if (final) Velocity=Vector2.zero;
                 return;
             }
-            float bend = Vector2.SignedAngle(Facing,next-Position);
-            bool tracked = Tracked;
-            float acceleration=tracked?1.55f:2.25f;
             float braking=ServiceBrake;
-            float limit=Routes.RoadSpeed(steps,cursor,Position,speed,braking*.86f,tracked?1.9f:2.7f);
+            float limit=Routes.RoadSpeed(steps,cursor,Position,speed,braking*.86f,Tracked?1.9f:2.7f);
+            if (!Tracked)
+            {
+                var from=Position;
+                float rack=Mathf.Lerp(56,26,current/8);
+                var result=wheels.Step(nav,Driver,ref Position,ref Facing,ref current,next,final,Driver?.YieldingTo!=null,
+                    TurnRadius,Mathf.Min(limit,speed*Headway),Headway,2.25f,braking,rack,out float yaw);
+                Turn=Mathf.Lerp(Turn,yaw/(rack*Skirmish.Step),.3f);
+                Velocity=(Position-from)/Skirmish.Step;
+                if (result==WheelSteer.Result.Blocked)
+                {
+                    if (++jammed>4 && nav.Spare) { Replan(map); jammed=0; }
+                    return;
+                }
+                jammed=0;
+                if (Position==next) ++cursor;
+                return;
+            }
+            float bend = Vector2.SignedAngle(Facing,next-Position);
             float steeringLimit=speed*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,56,Mathf.Abs(bend))));
             limit=Mathf.Min(limit,Mathf.Min(steeringLimit,speed*Headway));
             float decel=Headway<.6f?8.5f:braking;
-            float nextSpeed=Mathf.MoveTowards(current,limit,(current<limit?acceleration:decel)*Skirmish.Step);
+            float nextSpeed=Mathf.MoveTowards(current,limit,(current<limit?1.55f:decel)*Skirmish.Step);
             current=Driver!=null ? Driver.CheckSpeed(current,nextSpeed,braking) : nextSpeed;
-            float rate = tracked ? Mathf.Lerp(48,23,current/6) : Mathf.Lerp(56,26,current/8);
+            float rate = Mathf.Lerp(48,23,current/6);
             float turn = Mathf.Clamp(bend,-rate*Skirmish.Step,rate*Skirmish.Step);
             Facing = Rotate(Facing,turn);
             Turn = Mathf.Lerp(Turn,Mathf.Clamp(turn/(rate*Skirmish.Step),-1,1),.3f);

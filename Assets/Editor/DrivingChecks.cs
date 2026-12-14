@@ -21,6 +21,8 @@ namespace Siltline.Editor
 
             Drive(map,Role.Warden,start,goal,false);
             Drive(map,Role.IFV,start,goal,false);
+            Drive(map,Role.Hauler,center,center-Vector2.right*6,false);
+            FreightTurn(map,start,goal);
             var courier=new DeliverySchedule(layout.home);
             float prior=0, fastest=0;
             for (int i=0;i<450;i++)
@@ -61,6 +63,27 @@ namespace Siltline.Editor
             Drive(map,Role.IFV,start,goal,true);
         }
 
+        static void FreightTurn(Battlefield map,Vector2 start,Vector2 goal)
+        {
+            var truck=new SupplyRun(map,goal+Vector2.right*9.5f,start+new Vector2(-3,12));
+            bool curved=false;
+            for (int tick=0;tick<1200;tick++)
+            {
+                map.Routes.NewTick();
+                var from=truck.Position;
+                var face=truck.Facing;
+                truck.Tick(map);
+                float distance=Vector2.Distance(from,truck.Position);
+                float yaw=Vector2.Angle(face,truck.Facing);
+                if (yaw>distance*10+.05f || !map.Routes.OpenSegment(from,truck.Position,Travel.Wheel))
+                    throw new InvalidOperationException($"Freight tick {tick}: {distance:F3} m, {yaw:F2}° at {from}");
+                if (truck.State==Freight.Homebound && yaw>.5f) curved=true;
+                if (truck.Deliveries==1 && truck.State==Freight.Loading && curved &&
+                    (truck.Position-truck.Home).sqrMagnitude<.01f) return;
+            }
+            throw new InvalidOperationException($"Freight did not turn and return to its pad: {truck.State} at {truck.Position}");
+        }
+
         static void CheckSpur(Vector2 home,int side)
         {
             var run=new DeliverySchedule(home,side) { Fleet=4 };
@@ -68,8 +91,11 @@ namespace Siltline.Editor
             for (int tick=1;tick<=(DeliverySchedule.First+run.Interval)*Production.TicksPerSecond;tick++)
             {
                 var previous=run.Position;
+                var heading=run.Direction;
                 bool wasOnMap=run.OnMap;
                 bool delivered=run.Advance();
+                if (run.Direction!=heading && run.Position==previous)
+                    throw new InvalidOperationException("Truck pivoted while unloading on the spur");
                 if (delivered && (!run.OnMap || tick!=(DeliverySchedule.First+(run.Deliveries-1)*run.Interval)*Production.TicksPerSecond))
                     throw new InvalidOperationException("Convoy missed the scheduled handover");
                 if ((run.Position-previous).sqrMagnitude>1 || !run.Visible && Battlefield.Inside(run.Position,-Battlefield.Border))
@@ -105,7 +131,8 @@ namespace Siltline.Editor
                 var at = vehicle.Position;
                 float speed = Vector2.Distance(from,at)/Skirmish.Step;
                 float turn = Vector2.Angle(heading,vehicle.Facing);
-                if (turn>4.01f || speed>vehicle.Team.Stats.Speed*1.3f ||
+                if (turn>4.01f || role==Role.Warden && turn>speed*Skirmish.Step*13+.05f ||
+                    speed>vehicle.Team.Stats.Speed*1.3f ||
                     !map.Routes.OpenSegment(from,at,Travel.Wheel))
                     throw new InvalidOperationException($"{role} tick {tick}: {from} -> {at}, {speed:F2} m/s, turn {turn:F2}°");
 
@@ -122,7 +149,7 @@ namespace Siltline.Editor
                 throw new InvalidOperationException($"{role} stopped short or timed out at {vehicle.Position}, goal {goal}");
             if (detour ? maxAngle<12 : maxAngle>2)
                 throw new InvalidOperationException($"{role} detour={detour}: maximum heading change {maxAngle:F2}°");
-            if (!detour && (peak<3 || first>peak*.5f || accelerating<5 || braking<3))
+            if (!detour && (peak<(role==Role.Hauler ? 2 : 3) || first>peak*.5f || accelerating<5 || braking<3))
                 throw new InvalidOperationException($"{role}: first {first:F2}, peak {peak:F2} m/s, accelerated {accelerating} ticks, braked {braking} ticks");
             if (!detour) Debug.Log($"DRIVE {role}: first {first:F2}, peak {peak:F2} m/s; acceleration {accelerating} ticks, braking {braking} ticks");
         }
