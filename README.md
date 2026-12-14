@@ -191,7 +191,8 @@ python3 Tools/siltline.py package windows --reuse
 
 Substitute `mac` or `web` as needed. Matching inputs and player files skip
 Unity; a matching verified ZIP skips compression too. If packaging reports
-stale files, rerun both steps. Rebuilds with `--reuse` move old output to
+stale files, rerun both steps. Rebuilds with `--reuse` keep the last player
+in place until success. Modified or untracked old output is saved under
 `Builds/Platforms/.previous-*` for manual removal after verification.
 
 ## Reports and decisions

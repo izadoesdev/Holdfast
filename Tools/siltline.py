@@ -18,6 +18,7 @@ Windows and Web builds keep separate stages in Library/WindowsBuild and
 Library/WebBuild. Each costs disk and a first import per checkout, but switching
 back keeps imports warm. Changed code still needs a new player build.
 """
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 import argparse
@@ -596,18 +597,20 @@ def release_inputs(platform, repair=False):
     return fingerprint([entries, args, digest(Path(__file__))]), generated
 
 
-def release_folder(platform):
-    app = PLATFORMS/TARGETS[platform][1]
+def release_folder(platform, app=None):
+    app = app or PLATFORMS/TARGETS[platform][1]
     return app.parent if platform == "windows" else app
 
 
-def release_files(platform):
-    folder = release_folder(platform)
+def release_files(platform, app=None):
+    folder = release_folder(platform, app)
     required = {
-        "mac": ("Contents/MacOS/Siltline",),
+        "mac": (),
         "web": ("index.html", "Build/", "serve_web.py", "README.md"),
         "windows": ("Siltline.exe", "Siltline_Data/", "UnityPlayer.dll", "MonoBleedingEdge/"),
     }
+    if platform == "mac" and not Path(executable(folder)).is_file():
+        raise Failure(f"missing executable in {folder}")
     for item in required[platform]:
         path = folder/item
         if not (path.is_dir() if item.endswith("/") else path.is_file()):
@@ -656,6 +659,33 @@ def build_args(platform, app, release, fixed, dev):
     return args
 
 
+def publish_player(platform, pending, tmp):
+    """Only discard a previous tree known in its entirety to be our own output."""
+    folder = release_folder(platform)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    owner = PLATFORMS/f".{platform}.tree"
+
+    def tree_key(root):
+        return output_key({str(p.relative_to(root)): p for p in root.rglob("*")})
+
+    new_key = tree_key(pending)
+    previous = None
+    if folder.exists() or folder.is_symlink():
+        if not folder.is_symlink() and folder.is_dir() and owner.exists() and matches(owner, tree_key(folder)):
+            previous = tmp/"old"
+        else:
+            previous = Path(tempfile.mkdtemp(prefix=".previous-", dir=PLATFORMS))/folder.name
+            say(f"Previous output saved at {previous}")
+        folder.rename(previous)
+    try:
+        pending.rename(folder)
+    except OSError:
+        if previous:
+            previous.rename(folder)
+        raise
+    save_key(owner, new_key)
+
+
 def cmd_build(options):
     platform = options.platform or "mac"
     target, relative = TARGETS[platform]
@@ -665,49 +695,46 @@ def cmd_build(options):
         raise Failure("--platform requires --release and uses fixed outputs; omit --dev and --out")
     app = PLATFORMS/relative if options.platform else (
         Path(options.out).resolve() if options.out else (RELEASE_APP if options.release else CHECK_APP))
-    args = build_args(platform, app, options.release, options.platform, options.dev)
     log = "build-"+platform if options.platform else "build"
     with StageLock("build"):
-        note = prepare()
         record = PLATFORMS/f".{platform}.build"
         if options.reuse:
-            inputs = release_inputs(platform, repair=True)
+            wait_until_not_playing()
+            inputs = release_inputs(platform)
             try:
                 output = output_key(release_files(platform))
             except (Failure, FileNotFoundError):
                 output = None
             if output and matches(record, fingerprint([inputs, output])):
-                return f"reused {app}; {note}"
+                return f"reused {app}"
+        note = prepare()
         if options.platform:
             PLATFORMS.mkdir(parents=True, exist_ok=True)
             save_key(record, "incomplete")
         if options.reuse:
-            # Unity may leave obsolete files in an existing output. Never
-            # recursively delete a release directory, even on a failed build.
-            folder = release_folder(platform)
-            if folder.exists() or folder.is_symlink():
-                backup = Path(tempfile.mkdtemp(prefix=".previous-", dir=PLATFORMS))/folder.name
-                folder.rename(backup)
-                say(f"Previous output saved at {backup}")
-        app.parent.mkdir(parents=True, exist_ok=True)
-        text, timing = unity("Siltline.Editor.FieldChecks.Build", args, log, options.timeout,
-                             re.compile(r"Siltline build|Build Finished|Exception:"))
-        built = re.search(r"Siltline build Succeeded (\S+) (\d+) MB", text)
-        if not built or f"Siltline build target {target} ->" not in text:
-            raise Failure(f"build failed; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
-        if platform == "web":
-            shutil.copy2(ROOT/"Tools"/"serve_web.py", app/"serve_web.py")
-            shutil.copy2(ROOT/"Tools"/"Web-README.md", app/"README.md")
-        if options.reuse:
-            output = output_key(release_files(platform))
-            after = release_inputs(platform)
-            # Unity can create new materials/GUIDs during a clean import.
-            # Don't credit a build with edits to pre-existing inputs.
-            if inputs[0] != after[0] or not inputs[1].items() <= after[1].items():
-                raise Failure("inputs changed during build; rebuild before packaging")
-            save_key(record, fingerprint([after, output]))
-        elif options.platform:
-            record.unlink()
+            inputs = release_inputs(platform, repair=True)
+        with tempfile.TemporaryDirectory(dir=PLATFORMS) if options.reuse else nullcontext() as tmp:
+            dest = Path(tmp)/relative if tmp else app
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            args = build_args(platform, dest, options.release, options.platform, options.dev)
+            text, timing = unity("Siltline.Editor.FieldChecks.Build", args, log, options.timeout,
+                                 re.compile(r"Siltline build|Build Finished|Exception:"))
+            built = re.search(r"Siltline build Succeeded (\S+) (\d+) MB", text)
+            if not built or f"Siltline build target {target} ->" not in text:
+                raise Failure(f"build failed; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
+            if platform == "web":
+                shutil.copy2(ROOT/"Tools"/"serve_web.py", dest/"serve_web.py")
+                shutil.copy2(ROOT/"Tools"/"Web-README.md", dest/"README.md")
+            if options.reuse:
+                output = output_key(release_files(platform, dest))
+                after = release_inputs(platform)
+                # Unity can create new materials/GUIDs during a clean import.
+                if inputs[0] != after[0] or not inputs[1].items() <= after[1].items():
+                    raise Failure("inputs changed during build; rebuild before packaging")
+                publish_player(platform, release_folder(platform, dest), Path(tmp))
+                save_key(record, fingerprint([after, output]))
+            elif options.platform:
+                record.unlink()
     return f"built {built.group(1)} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({built.group(2)} MB); {timing}; {note}"
 
 

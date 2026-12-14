@@ -52,7 +52,7 @@ class Release(unittest.TestCase):
             (app/"index.html").write_text("game")
         else:
             (app/"Contents"/"MacOS").mkdir(parents=True, exist_ok=True)
-            (app/"Contents"/"MacOS"/"Siltline").write_bytes(b"exe")
+            (app/"Contents"/"MacOS"/"Siltline 2027").write_bytes(b"exe")
         return f"Siltline build target {target} -> {app}\nSiltline build Succeeded Mono 10 MB", ""
 
     def build(self, platform="windows", expected=0):
@@ -108,7 +108,10 @@ class Release(unittest.TestCase):
 
     def test_failed_rebuild_and_midbuild_edit(self):
         self.build()
+        self.source.write_text("different")
         self.unity.side_effect = tool.Failure("failed")
+        self.build(expected=1)
+        self.assertEqual(self.player.read_bytes(), b"exe")
         self.assertEqual(tool.main(["build", "--release", "--platform", "windows"]), 1)
         self.package(1)
 
@@ -122,6 +125,7 @@ class Release(unittest.TestCase):
         self.unity.side_effect = self.fake_build
         self.build()
         self.package()
+        self.assertFalse(list(self.outputs.glob(".previous-*")))
 
     def test_failed_verification_preserves_zip(self):
         self.build()
