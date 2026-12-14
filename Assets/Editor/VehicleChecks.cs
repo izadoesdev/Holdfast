@@ -14,6 +14,7 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(Vale.Load());
             RunningGear(game.Map);
+            FleetOrders();
             SmokeTrail();
             Samples(game.Map);
             WitnessedLoss();
@@ -24,6 +25,46 @@ namespace Siltline.Editor
             UnloadingBay();
             YardLift();
             FreightLoss();
+        }
+
+        static void FleetOrders()
+        {
+            foreach (var model in Profile.Orders)
+            {
+                if (model.OrderId<Profile.Roster.Length) continue;
+                var game=new Skirmish(Vale.Load());
+                var f=game.Company;
+                f.Personnel=40;
+                f.Supplies=900;
+                var role=model.Family;
+                if (!f.CanRecruit(role))
+                {
+                    Require(game.Enqueue(model)!=null && f.Queue.Count==0,"model skipped research");
+                    ResearchChecks.Unlock(game,role);
+                }
+                int start=f.Count;
+                Require(game.Enqueue(role)==null && game.Enqueue(model)==null &&
+                    f.Queue[1].Stats==model && f.Queue[1].Waiting && f.Queue[1].Name==model.Name,
+                    model.Model+" did not queue separately from the original");
+                game.CancelProduction(0);
+                Require(!f.Queue[0].Waiting && f.Supplies==900-model.Cost && f.Personnel==40-model.Personnel,
+                    model.Model+" lost its place or price after refund");
+                f.Queue[0].Left=1;
+                game.Tick();
+                Require(f.Count==start+1 && game.Groups[start].Stats==model,"arrival lost "+model.Model);
+                var unit=game.Sections(1)[start];
+                Require(unit.Stats==model && unit.Role==role && unit.Reserve==model.Cargo &&
+                    unit.Leader.Walking && new VisibleEnemy(unit.Leader,1,game.Ticks).Stats==model,
+                    model.Model+" wrong capacity, motion or visual identity");
+                if (model==Profile.Marten)
+                {
+                    var scout=game.Teams(1)[0];
+                    scout.Leader.Position=unit.Position+Vector2.right*40;
+                    Require(game.MobileRelay(scout),"long-range relay used the short chassis range");
+                    scout.Leader.Position+=Vector2.right*10;
+                    Require(!game.MobileRelay(scout),"relay reached beyond its model's range");
+                }
+            }
         }
 
         static void WitnessedLoss()
@@ -87,15 +128,29 @@ namespace Siltline.Editor
         // The rig reparents moving parts, so never bind the resource itself.
         static void RunningGear(Battlefield map)
         {
-            foreach (Role role in Enum.GetValues(typeof(Role)))
+            foreach (var model in Profile.Orders)
             {
-                if (Profile.Roster[(int)role].Travel!=Travel.Wheel) continue;
-                var copy=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+role));
+                if (model.Travel!=Travel.Wheel) continue;
+                var role=model.Family;
+                var copy=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+model.Model));
                 try
                 {
-                    var v=new FieldView.VehicleRig(copy.transform,role.ToString());
-                    if (role is Role.Mole or Role.Hauler or Role.Ambulance)
-                        Deployment(map,role,v,copy.transform);
+                    var v=new FieldView.VehicleRig(copy.transform,model.Model);
+                    if (role is Role.Mole or Role.Hauler or Role.Ambulance or Role.IFV)
+                        Deployment(map,model,v,copy.transform);
+                    if (model==Profile.Marten)
+                    {
+                        var mast=copy.transform.Find("Marten_Mast");
+                        v.Sway=2;
+                        v.Deploy(role,default,.1f,0,true,map);
+                        var bend=mast.localRotation;
+                        v.Sway=0;
+                        v.Deploy(role,default,0,0,true,map);
+                        Require(v.Wheels.Length==6 && Quaternion.Angle(bend,Quaternion.identity)>1 &&
+                            Quaternion.Angle(bend,mast.localRotation)<.1f,"mast did not flex or moved on pause");
+                        for (int i=0;i<90;++i) v.Deploy(role,default,1f/60,0,true,map);
+                        Require(Quaternion.Angle(mast.localRotation,Quaternion.identity)<.1f,"mast never settled");
+                    }
                     Require(v.Front<0 && v.Rear>0 && v.Track>0 && v.AxleMoment>0 && v.RideRate>0,
                         $"{role}: degenerate suspension footprint");
                     if (v.Hubs.Length>0)
@@ -129,12 +184,13 @@ namespace Siltline.Editor
 
         // Exercise the imported hierarchy through work, a pause, and stowing
         // while moving. A missing parent can look fine in the rest pose.
-        static void Deployment(Battlefield map,Role role,FieldView.VehicleRig rig,Transform body)
+        static void Deployment(Battlefield map,Profile model,FieldView.VehicleRig rig,Transform body)
         {
-            var unit=new Section(0,1,role,"Rig",map.Yard,-1,map,0).Leader;
+            var role=model.Family;
+            var unit=new Section(0,1,model,"Rig",map.Yard,-1,map,0).Leader;
             body.position=map.Yard.World(map.Natural(map.Yard));
             var moving=role switch {
-                Role.Mole=>rig.Stick, Role.Hauler=>body.Find("Hauler_Bow_Detail"),
+                Role.Mole=>rig.Stick, Role.Hauler=>body.Find(model.Model+"_Bow_Detail"), Role.IFV=>rig.Gate,
                 _=>body.Find("Ambulance_Step_Detail")
             };
             unit.Team.Reserve=1;
@@ -154,7 +210,16 @@ namespace Siltline.Editor
                 if (rig.Boom) Require(rig.Boom.localScale==boomScale,"excavator boom changed length");
             }
             Require(swing>5,$"{moving.name} never moved");
-            if (rig.Canopy) Require((position-moving.localPosition).magnitude>4,"roller left over empty bed");
+            if (rig.Canopy)
+            {
+                // The canvas truck's roller is above its pivot even fully
+                // stowed. Compare travel down the length of the bed.
+                float start=rig.Canopy.localPosition.z;
+                float run=Mathf.Abs(position.z-start);
+                Require(run>3.9f && Mathf.Abs(moving.localPosition.z-start)<run*.08f &&
+                    (model!=Profile.Roster[(int)Role.Hauler] || (position-moving.localPosition).magnitude>4),
+                    model.Model+" roller left over empty bed");
+            }
             var held=moving.localRotation;
             rig.Deploy(role,work,0,0,true,map);
             Require(Quaternion.Angle(held,moving.localRotation)<.1f,$"{moving.name} moved on pause");

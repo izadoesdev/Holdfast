@@ -178,12 +178,13 @@ namespace Siltline
         }
 
         enum WearPart : byte { Cloth, Hull, Left, Right, Axle, Bucket, Cargo }
-        readonly WearPart[][] panels=new WearPart[Profile.Roster.Length][];
+        readonly Dictionary<string,WearPart[]> panels=new();
 
         // Make() collects the renderers in prefab order before parenting the
         // moving joints. Resolve that order just once per model, for both teams.
-        static WearPart[] Panels(Figure f)
+        WearPart[] Panels(string model,Figure f)
         {
+            if (panels.TryGetValue(model,out var cached)) return cached;
             var rig=f.Vehicle;
             var parts=new WearPart[f.Renderers.Length];
             for (int i=0;i<parts.Length;i++)
@@ -198,6 +199,7 @@ namespace Siltline
                 else if (joint==rig.Cargo) parts[i]=WearPart.Cargo;
                 else parts[i]=WearPart.Hull;
             }
+            panels.Add(model,parts);
             return parts;
         }
 
@@ -208,7 +210,7 @@ namespace Siltline
         {
             ref var wear=ref f.Wear;
             var rig=f.Vehicle;
-            var layout=rig==null ? null : (panels[(int)wear.Model] ??= Panels(f));
+            var layout=f.Panels;
             var across=Coating.Across(wear.First,wear.Second);
             var damage=rig?.Tint ?? Color.white;
             var previous=WearPart.Cloth;

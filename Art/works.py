@@ -4,7 +4,7 @@ from random import Random
 
 from mathutils import Vector
 
-from machines import FieldModel, SIDES, jerrycan, studs
+from machines import ATLAS, FieldModel, SIDES, jerrycan, studs
 from mesh import rotation
 
 
@@ -100,7 +100,7 @@ def generator(m, x, z, turn=0):
 
 
 def site(name,w,d,material="wood"):
-    m = FieldModel(name)
+    m = FieldModel(name,ATLAS)
     pad = m.joint("Site",(0,0,0))
     frame = m.joint("Frame",(0,0,0))
     pad.block((0,.013,0),(w,.026,d),"earth",min(w,d)*.056,top="gravel")
@@ -678,7 +678,7 @@ def nest():
 
 
 def sandbags():
-    m = FieldModel("Sandbags")
+    m = FieldModel("Sandbags",ATLAS)
     bags(m,(0,-1),(0,1),5,height=.234,length=.679,ears=m.detail)
     id_band(m,0,1.183,0,90)
     return m
@@ -692,7 +692,7 @@ MORTAR_ELEVATION, MORTAR_LENGTH, MORTAR_BREECH = 65, 1.0, .072
 def mortar():
     """A light 60 mm mortar in action, muzzle toward -Z. The origin is the
     ground under the baseplate centre, where the breech ball sits."""
-    m = FieldModel("MortarTube")
+    m = FieldModel("MortarTube",ATLAS)
     det = m.detail
     a = radians(MORTAR_ELEVATION)
     breech = Vector((0, MORTAR_BREECH, 0))
@@ -764,7 +764,7 @@ def mortar():
 
 def wire():
     """A concertina coil between screw pickets, one 4 m segment, barbed close up."""
-    m = FieldModel("Wire")
+    m = FieldModel("Wire",ATLAS)
     det = m.detail
     for z in (-1.8,0,1.8):
         for s in SIDES:
@@ -797,7 +797,7 @@ def wire():
 def tank_traps():
     """Two steel hedgehogs per 4 m segment: three angle-iron beams riveted through
     gusset plates, resting on three feet."""
-    m = FieldModel("TankTraps")
+    m = FieldModel("TankTraps",ATLAS)
     det = m.detail
     tilt = rotation(35.26,45,0)
     length = 1.75
@@ -823,7 +823,7 @@ def tank_traps():
 
 def trench():
     # Unit length, laid end to end. The deck and wall panels sit below grade.
-    m = FieldModel("Cut")
+    m = FieldModel("Cut",ATLAS)
     for i in range(5):
         m.block((0, -1.012+(i % 2)*.011, i*.2-.4), (1.277, .132, .185), "wood" if i % 2 else "plank")
     for side in (-1, 1):
@@ -837,7 +837,7 @@ def trench():
 
 
 def supply_yard():
-    m = FieldModel("Stores")
+    m = FieldModel("Stores",ATLAS)
     stores(m,0,0)
     for i in range(3):
         x = 1.59+i*.633
@@ -853,7 +853,7 @@ def supply_yard():
 
 
 def works():
-    m = FieldModel("Frame")
+    m = FieldModel("Frame",ATLAS)
     for x in (-2.38,2.38):
         for z in (-2.23,0,2.23):
             m.block((x,.183,z),(.46,.481,.46),"crete")
@@ -898,7 +898,7 @@ def bunkhouse():
 
 def conversion_mark(name):
     # The origin is the entrance, with the opening kept clear on both sides.
-    m=FieldModel(name+"Sign")
+    m=FieldModel(name+"Sign",ATLAS)
     for side in SIDES:
         m.pipe((side*1.31,-.23,-.48),(side*1.31,2.72,-.48),.053,"steel",n=8)
         m.block((side*1.31,.16,-.48),(.26,.38,.29),"crete")

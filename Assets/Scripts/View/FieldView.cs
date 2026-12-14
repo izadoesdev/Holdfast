@@ -269,6 +269,7 @@ namespace Siltline
         {
             public Transform Body;
             public VehicleRig Vehicle;
+            public WearPart[] Panels;
             public Animation Animation;
             public AnimationState Clip, Low, High, Lift;
             public PoseBlend Blend;
@@ -470,7 +471,11 @@ namespace Siltline
                 f.Blend=new PoseBlend();
                 Outfit(f,key,kit);
             }
-            else f.Vehicle = new VehicleRig(body,model);
+            else
+            {
+                f.Vehicle = new VehicleRig(body,model);
+                f.Panels = Panels(model,f);
+            }
             return f;
         }
 
@@ -482,7 +487,7 @@ namespace Siltline
                 var figures = new Figure[g.Party >= 0 ? 3 : g.Stats.Members];
                 groups.Add(figures);
                 if (g.Stats.Human) humanCount+=figures.Length;
-                string model=g.Role.ToString();
+                string model=g.Stats.Model;
                 for (int i=0; i<figures.Length; ++i)
                 {
                     int key=g.Stats.Human && g.People!=null ? g.People[i].Key : g.Id*13+i;
@@ -1251,7 +1256,7 @@ namespace Siltline
                 var coordinate=f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
                 bool draw=InFrame(camera,coordinate,enemy.Role) && !CutAway(enemy.Motion);
                 if (draw && f==null)
-                    sightings.Add(enemy.Key,f=Create(enemy.Role.ToString(),-1,enemy.Key,enemy.Motion.Kit));
+                    sightings.Add(enemy.Key,f=Create(enemy.Stats.Model,-1,enemy.Key,enemy.Motion.Kit));
                 ContactWear(f,enemy);
                 if (f!=null && f.Vehicle==null) ObserveWound(f,enemy.Motion,draw);
                 if (!draw)

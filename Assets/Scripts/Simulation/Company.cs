@@ -16,6 +16,10 @@ namespace Siltline
     {
         internal static readonly (int xp,string name)[] Grades = { (0,"Pvt"), (12,"LCpl"), (30,"Cpl"), (60,"Sgt") };
         public readonly string Name, Description;
+        internal Role Family { get; private set; }
+        internal string Model { get; private set; }
+        internal int OrderId { get; private set; }
+        internal readonly int RelayRange;
         public readonly int Members, Cost, Personnel, Cargo;
         public int StockLimit(int members) => Human ? members*12 : Cargo;
         public readonly float Speed;
@@ -28,14 +32,16 @@ namespace Siltline
         };
         public float Eye => Human ? 1.59f : 2.24f;
 
-        Profile(string name, string description, Travel travel, int members, int cost, float speed, int crew = 0, int cargo = 0)
+        Profile(string name, string description, Travel travel, int members, int cost, float speed, int crew = 0, int cargo = 0, int relay = 0)
         {
             Name = name;
-            Description = description;
+            Description = relay>0 ? $"{description} Speeds messages within {relay} m." :
+                cargo>0 ? $"{description} Carries {cargo} stores." : description;
             if (travel == Travel.Foot && members > 6) throw new System.ArgumentOutOfRangeException(nameof(members));
             Members = members;
             Personnel = crew > 0 ? crew : members;
             Cargo = cargo;
+            RelayRange = relay;
             Cost = cost;
             Travel = travel;
             Speed = travel==Travel.Foot ? speed*1.22f : speed;
@@ -55,14 +61,44 @@ namespace Siltline
             new Profile("Workshop", "Park beside builders for 35% faster construction. Does not stack.", Travel.Wheel,1,115,6.2f,2),
             new Profile("AT team", "Specialists with an advantage against armor.", Travel.Foot,3,115,2.48f),
             new Profile("Heavy tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,4.6f,4),
-            new Profile("IFV · Badger", "Park to share a small reserve with nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
-            new Profile("AFV · Swift", "Mobile relay. Speeds nearby friendly messages.", Travel.Wheel,1,160,8.1f,2),
+            new Profile("IFV · Badger", "Park to resupply nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
+            new Profile("AFV · Swift", "Fast mobile relay.", Travel.Wheel,1,160,8.1f,2,relay:35),
             new Profile("Sniper pair", "Slow-moving pair. Pins exposed infantry at long range, even on misses.", Travel.Foot,2,155,1.95f),
             new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
             new Profile("Mortar team", "Halts to fire on enemies reported 70 to 600 m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,120,2.3f),
             new Profile("Drone team", "Scouts by drone when idle. Recalls it to move or work.", Travel.Foot,2,100,2.8f)
         };
+
+        // A chassis shares its family's crew, price, research and orders.
+        // Keep existing role IDs stable for hotkeys and scenario scripts.
+        Profile(Role family,string model,string name,string description,float speed,int cargo=0,int relay=0)
+            : this(name,description,Travel.Wheel,1,Roster[(int)family].Cost,speed,Roster[(int)family].Personnel,cargo,relay)
+        {
+            Family=family;
+            Model=model;
+        }
+
+        internal static readonly Profile Bradley=new(Role.IFV,"Bradley","Bradley IFV",
+            "Slower tracked carrier. Park to resupply infantry.",5.9f,168);
+        internal static readonly Profile Marten=new(Role.AFV,"Marten","Marten 6×6",
+            "Slower six-wheel relay.",7.2f,relay:46);
+        internal static readonly Profile Bowser=new(Role.Hauler,"Bowser","Bowser",
+            "Fast supply tanker. Reload at a stocked FOB.",7.6f,270);
+        internal static readonly Profile Highland=new(Role.Hauler,"Highland","Highland",
+            "Slow heavy truck. Reload at a stocked FOB.",5.8f,480);
+        internal static readonly Profile[] Orders;
+
+        static Profile()
+        {
+            for (int i=0;i<Roster.Length;i++)
+            {
+                Roster[i].Family=(Role)i;
+                Roster[i].Model=((Role)i).ToString();
+            }
+            Orders=new List<Profile>(Roster) { Bradley,Marten,Bowser,Highland }.ToArray();
+            for (int i=0;i<Orders.Length;i++) Orders[i].OrderId=i;
+        }
     }
 
     // Everything either side can build by hand. Any foot unit can build anything;
@@ -263,16 +299,21 @@ namespace Siltline
         public readonly int Key, At;
         public readonly string Source;
         public readonly Vector2 Position, Facing;
-        public readonly Role Shape;
+        public Role Shape => Stats.Family;
+        readonly int orderId;
+        internal Profile Stats => Profile.Orders[orderId];
 
         public Sighting(int key, int at, string source, Vector2 position, Vector2 facing, Role shape)
+            : this(key,at,source,position,facing,Profile.Roster[(int)shape]) {}
+
+        internal Sighting(int key, int at, string source, Vector2 position, Vector2 facing, Profile stats)
         {
             Key = key;
             At = at;
             Source = source;
             Position = position;
             Facing = facing;
-            Shape = shape;
+            orderId = stats.OrderId;
         }
     }
 
@@ -283,7 +324,7 @@ namespace Siltline
         public readonly string Call;
         public readonly string Number;
         public readonly Role Role;
-        public Profile Stats => Profile.Roster[(int)Role];
+        public readonly Profile Stats;
         public PersonReport[] People { get; internal set; }
         internal ServiceRecord[] Service;
         public Vector2 Position { get; internal set; }
@@ -422,11 +463,15 @@ namespace Siltline
             }
         }
         internal Group(int id, string call, Role role, int party, int rosterNumber)
+            : this(id,call,Profile.Roster[(int)role],party,rosterNumber) {}
+
+        internal Group(int id, string call, Profile stats, int party, int rosterNumber)
         {
             Id = id;
             Call = call;
             Number = rosterNumber>0 ? rosterNumber.ToString() : null;
-            Role = role;
+            Stats = stats;
+            Role = stats.Family;
             Party = party;
             ReportedAt = -1;
         }

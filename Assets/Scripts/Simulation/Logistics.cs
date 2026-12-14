@@ -292,9 +292,12 @@ namespace Siltline
         internal bool MobileRelay(Section s)
         {
             foreach (var vehicle in vehicles)
-                if (vehicle.Team.Side==s.Side && vehicle.Team.Role==Role.AFV && vehicle.Mobile &&
-                    !vehicle.Team.Safe && !vehicle.Team.Isolated && (vehicle.Position-s.Position).sqrMagnitude<35*35)
+            {
+                int range=vehicle.Team.Stats.RelayRange;
+                if (range>0 && vehicle.Team.Side==s.Side && vehicle.Mobile &&
+                    !vehicle.Team.Isolated && (vehicle.Position-s.Position).sqrMagnitude<range*range)
                     return true;
+            }
             return false;
         }
 

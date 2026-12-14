@@ -136,6 +136,16 @@ three unit slots and sends teams out from its own perimeter. **G** sets a
 rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
+Under **Ground**, the Bradley IFV moves more slowly than the Badger and
+carries 168 stores compared with the Badger's 120. The Marten 6×6 relays
+messages within 46 m, while the faster Swift covers 35 m. Each pair shares
+the same research, price and crew requirements.
+
+**Support** offers three supply vehicles for the same price. The fast Bowser
+carries 270 stores, the standard supply truck 360 and the slower Highland 480.
+Scheduled deliveries keep using the standard truck. Existing number keys
+still order the same units.
+
 Orders reserve supplies, people and a unit slot. Right-click a unit row to cancel
 its last matching order. Losing the dispatch FOB or destination outpost refunds
 unfinished orders. If an exit is blocked or housing runs out, the FOB tries
@@ -170,14 +180,14 @@ lab pauses its clock and new studies. You keep your points and learned skills
 until the match ends. The rival plays by the same rules.
 
 Each branch starts with one study. You can follow either path from there.
-**Heavy tanks cost 11 RP to unlock** through Carriers (1), Swift (2),
-Badger (3) and Heavy armor (5). Motorization is optional. Research unlocks
+**Heavy tanks cost 11 RP to unlock** through Carriers (1), Relay vehicles (2),
+Tracked IFVs (3) and Heavy armor (5). Motorization is optional. Research unlocks
 the order, then the FOB charges the usual supplies, personnel and slot.
 
 | Branch | First study | One path | Other path |
 |---|---|---|---|
 | Infantry | Machine gunners | AT teams → mortars | Faster muster → two unit slots |
-| Armor | Armored carriers | Swift AFV → Badger IFV → heavy tanks | Swift AFV → faster armor dispatch |
+| Armor | Armored carriers | Relay vehicles → tracked IFVs → heavy tanks | Relay vehicles → faster armor dispatch |
 | Recon | Snipers | Drone teams → faster launch | Extended outpost radio → more frequent reports |
 | Engineering | Specialists | Faster construction → faster digging | Workshops → faster FOB and outpost builds |
 | Logistics | Shorter dispatch times | More supplies → more people per truck | Faster resupply → cheaper convoy trucks |
@@ -422,11 +432,11 @@ Those approaching the road wait for passing traffic or take an open shoulder.
 Walkers slide along vehicle sides when a diagonal step would cut through a
 corner. Both groups keep their move orders.
 
-The eight vehicle roles share a visual driver. It animates wheels, tracks,
-turrets, digging arms and service doors from visible motion. The excavator
+Twelve vehicle models across eight roles share a visual driver. It animates
+wheels, tracks, turrets, digging arms and service doors from visible motion. The excavator
 folds at the elbow and three pairs of hydraulic parts follow the joints.
-The supply truck rolls back its cover as it unloads. The ambulance lowers
-its rear step as the doors swing open.
+Truck covers roll back as the gates open. The Marten's aerials flex as it
+turns and brakes. The ambulance lowers its rear step as the doors swing open.
 The unit card shows the last **reported** hull condition. Destroyed units
 release their slots and stop blocking traffic. Wrecks remain for up to 75
 seconds; construction can reclaim the ground earlier. A destroyed forward

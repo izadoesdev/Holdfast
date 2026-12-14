@@ -238,7 +238,7 @@ def bake():
             m.refresh_paint = chosen is None or "machines" in chosen or "works" in chosen
         group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
         groups.append(group)
-        if m.name in {*people.LIVERY,"Tank","IFV","AFV","Bunkhouse","Ambulance","Workshop","Mole","Warden",
+        if m.name in {*people.LIVERY,"Tank","IFV","AFV","Bradley","Marten","Bowser","Highland","Bunkhouse","Ambulance","Workshop","Mole","Warden",
                       "Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"} and "--skip-portraits" not in sys.argv:
             portrait(scene, group)
         group.hide_render = True

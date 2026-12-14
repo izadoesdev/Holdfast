@@ -494,13 +494,14 @@ namespace Siltline.Editor
 
         public static string CheckArt()
         {
-            foreach (Role role in Enum.GetValues(typeof(Role)))
+            foreach (var unit in Profile.Orders)
             {
-                var model=Resources.Load<GameObject>("Field/Models/"+role);
-                Require(model && Resources.Load<Texture2D>("Field/Portraits/"+role),"missing art: "+role);
-                if (!Profile.Roster[(int)role].Human)
+                var role=unit.Family;
+                var model=Resources.Load<GameObject>("Field/Models/"+unit.Model);
+                Require(model && Resources.Load<Texture2D>("Field/Portraits/"+unit.Model),"missing art: "+unit.Model);
+                if (!unit.Human)
                 {
-                    void Pivot(string part) => Require(model.transform.Find(role+"_"+part),role+" missing "+part);
+                    void Pivot(string part) => Require(model.transform.Find(unit.Model+"_"+part),unit.Model+" missing "+part);
                     Pivot("Debris");
                     Pivot("Breach");
                     if (Profile.Armored(role)) { Pivot("Turret"); Pivot("Cradle"); Pivot("Emitter"); }
@@ -508,7 +509,9 @@ namespace Siltline.Editor
                     {
                         Pivot("Roll0_Detail"); Pivot("BeltL_Detail"); Pivot("BeltR_Detail");
                     }
-                    else if (Profile.Roster[(int)role].Travel==Travel.Wheel) Pivot("Wheel00");
+                    else if (unit.Travel==Travel.Wheel) Pivot("Wheel00");
+                    if (unit==Profile.Marten) { Pivot("Wheel02"); Pivot("Wheel12"); Pivot("Mast"); }
+                    if (unit==Profile.Bradley) Pivot("Gate_Detail");
                     if (role==Role.Mole)
                     {
                         Pivot("Cab"); Pivot("Boom"); Pivot("Stick"); Pivot("Bucket");

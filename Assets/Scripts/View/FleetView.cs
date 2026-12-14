@@ -5,7 +5,7 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
-        readonly List<(Role role,Preview ghost)> arrivals=new();
+        readonly List<(Profile model,Preview ghost)> arrivals=new();
         internal int ArrivalCount { get; private set; }
         internal Transform ArrivalBody(int index) => arrivals[index].ghost.Body;
 
@@ -19,17 +19,17 @@ namespace Siltline
             !name.Contains("_Debris") && !name.Contains("_Breach") && !name.Contains("_Freight");
 
         // Active models occupy the front of the pool. Only grow it for a new
-        // peak count of a role, never for a new unit or a different slot order.
-        Preview Arrival(int index,Role role)
+        // peak count of a model, never for a new unit or a different slot order.
+        Preview Arrival(int index,Profile model)
         {
             int slot=index;
-            while (slot<arrivals.Count && arrivals[slot].role!=role) ++slot;
+            while (slot<arrivals.Count && arrivals[slot].model!=model) ++slot;
             if (slot==arrivals.Count)
             {
-                var ghost=Translucent(role.ToString());
+                var ghost=Translucent(model.Model);
                 foreach (var r in ghost.Parts)
                     if (!EmptyChassisPart(r.name)) r.enabled=false;
-                arrivals.Add((role,ghost));
+                arrivals.Add((model,ghost));
             }
             var item=arrivals[slot];
             if (slot!=index)
@@ -50,7 +50,7 @@ namespace Siltline
                 var group=play.Selection[i];
                 if (group.Stats.Human) continue;
                 var at=Skirmish.MoveGoal(play.MoveSlot(i,play.AimPoint,play.AimHeading));
-                var ghost=Arrival(count++,group.Role);
+                var ghost=Arrival(count++,group.Stats);
                 ghost.Body.SetPositionAndRotation(at.World(game.Map.Natural(at)+.026f),VehicleTilt(at)*heading);
                 Tint(ghost,game.CanOrder(group) && game.Map.PassableGoal(at,group.Stats.Travel));
             }
@@ -72,9 +72,10 @@ namespace Siltline
         {
             public readonly Transform Turret, Cab, Boom, Stick, Bucket, Cargo, Canopy, Gate, LeftDoor, RightDoor;
             public readonly Transform Cradle, Emitter;
-            readonly Transform step, bow;
+            readonly Transform step, bow, mast;
+            Vector2 mastTilt,mastRate;
             readonly Vector3 bowTravel;
-            public readonly Vector3 Extended;
+            public readonly Vector3 Extended, TailLight;
             public Vector3 Launch;
             public int LaunchTick=-1;
             public float Elevation;
@@ -134,6 +135,18 @@ namespace Siltline
                 Half=new Vector2(Mathf.Clamp(extent.extents.x,.6f,3),Mathf.Clamp(extent.extents.z,.9f,6));
                 Wheels=wheels.ToArray();
                 Hubs=hubs.ToArray();
+                // Centre of the right lamp lens, mirrored for the left cluster.
+                TailLight=model switch
+                {
+                    "Hauler" or "Bowser" or "Highland"=>new Vector3(.95f,1,4.29f),
+                    "IFV"=>new Vector3(1.115f,1.94f,3.31f),
+                    "Bradley"=>new Vector3(1.069f,1.986f,3.346f),
+                    "Warden"=>new Vector3(1,1.48f,3.98f),
+                    "AFV"=>new Vector3(.805f,1.32f,2.54f),
+                    "Marten"=>new Vector3(.932f,1.445f,2.821f),
+                    "Tank"=>new Vector3(1.27f,1.355f,3.7f),
+                    _=>new Vector3(.91f,.98f,2.79f)
+                };
                 // Presentation tuning: longitudinal and lateral compliance,
                 // spring rate relative to the empty truck, tread half-width.
                 (PitchGain,RollGain,RideRate,PrintWidth)=model switch
@@ -141,9 +154,13 @@ namespace Siltline
                     "Ambulance"=>(1.04f,1.12f,.94f,.177f),
                     "Workshop"=>(.92f,.97f,.88f,.177f),
                     "AFV"=>(.86f,.78f,1.14f,.231f),
+                    "Marten"=>(.77f,.72f,1.08f,.222f),
+                    "Bowser"=>(.89f,1.11f,.89f,.2185f),
+                    "Highland"=>(.82f,.94f,.82f,.2185f),
                     "Warden"=>(.68f,.72f,.96f,.255f),
                     "Tank"=>(.32f,.28f,.78f,.42f),
                     "IFV"=>(.46f,.41f,.91f,.342f),
+                    "Bradley"=>(.39f,.35f,.86f,.342f),
                     "Mole"=>(.26f,.23f,1.21f,.394f),
                     _=>(1f,1f,1f,.2185f)
                 };
@@ -157,7 +174,7 @@ namespace Siltline
                 }
                 else if (Hubs.Length>0)
                 {
-                    Track=model switch { "Mole"=>1.127f, "IFV"=>1.255f, _=>1.49f };
+                    Track=model switch { "Mole"=>1.127f, "IFV" or "Bradley"=>1.255f, _=>1.49f };
                     Pitch=model=="Mole" ? .231f : .28f;
                     Radius=model=="Mole" ? .289f : .411f;
                     // Each hub mesh spans the hull. The ground under its
@@ -224,6 +241,7 @@ namespace Siltline
                 bow=Part("Bow_Detail");
                 if (bow) bowTravel=bow.localPosition-Canopy.localPosition;
                 Gate=Part("Gate");
+                mast=Part("Mast");
                 LeftDoor=Part("DoorL");
                 RightDoor=Part("DoorR");
                 step=Part("Step_Detail");
@@ -309,6 +327,19 @@ namespace Siltline
 
             public void Deploy(Role role,in Motion pose,float dt,float impact,bool placed,Battlefield map)
             {
+                if (mast)
+                {
+                    // Spring at the foot of the aerial follows measured body motion.
+                    var target=Vector2.ClampMagnitude(new Vector2(-Pitching,-Sway)*3.4f,9);
+                    if (!placed || pose.Dead) { mastTilt=mastRate=Vector2.zero; }
+                    else for (float time=Mathf.Min(dt,.15f);time>0;time-=1f/90)
+                    {
+                        float h=Mathf.Min(time,1f/90);
+                        mastRate+=((target-mastTilt)*242-9*mastRate)*h;
+                        mastTilt+=mastRate*h;
+                    }
+                    mast.localRotation=Quaternion.Euler(mastTilt.x,0,mastTilt.y);
+                }
                 if (!Cab && !Gate && !LeftDoor) return;
                 bool stopped=pose.Speed<.08f && pose.Pose!=Duty.Moving;
                 Stopped=stopped ? placed ? Mathf.Min(Stopped+dt,1) : 1 : 0;

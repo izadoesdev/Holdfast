@@ -62,6 +62,12 @@ Shader "Siltline/Glazed atlas"
                     tint=1;
                     return id==11;
                 #elif defined(_VEHICLES)
+                    // Fleet-only finishes occupy the spare atlas rows after
+                    // the shared building swatches (Art/machines.py).
+                    if (id>=62) id-=49;
+                    else if (id>=53) id-=53;
+                    else if (id==48) id=0;
+                    else if (id==52) id=4;
                     // Housings are painted. Bare alloys and piston rods
                     // pick up a sharper sky highlight than canvas or rubber.
                     bool metal=id>=13 && id<=15;
