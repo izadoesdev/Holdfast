@@ -84,6 +84,8 @@ namespace Siltline
             Ring(tracks,imprints,colors);
             Ring(scars,scarAt,scarTint);
             var home = map.Layout.home;
+            if (map.Layout.Winter)
+                vents.Add((Vale.Train.World(map.Natural(Vale.Train))+new Vector3(7,4.28f,0),false,null));
             vents.Add((home.World(map.Natural(home)) + Quaternion.Euler(0,-17,0)*new Vector3(2.48f,5.24f,2.83f),false,null));
             foreach (var prop in map.Layout.props)
                 if (prop.model=="Ruin") vents.Add((prop.Point.World(map.Natural(prop.Point)+.24f),true,null));

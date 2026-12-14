@@ -10,7 +10,7 @@ namespace Siltline
     // sandbags along the parapet that faces the enemy and a few on the parados.
     // Each run of joined cuts gets its own seeded look, junctions stay open, and
     // only the stretch where digging goes on is rebuilt.
-    public sealed class Trenchworks
+    public sealed partial class Trenchworks
     {
         // The trough Battlefield.Deformation cuts: 1.23 m deep, floor out to
         // 0.68 m from the line, ground level again at about 1.16 m, and a spoil
@@ -48,12 +48,14 @@ namespace Siltline
             field = map;
             parent = root;
             material = new Material(Resources.Load<Shader>("Field/Earthworks")) { name = "Earthworks" };
+            if (map.Layout.Winter) BuildStation();
         }
 
         public void Dispose()
         {
             foreach (var run in runs)
                 foreach (var mesh in run.Meshes) Object.Destroy(mesh);
+            if (station) Object.Destroy(station);
             Object.Destroy(material);
         }
 
@@ -233,6 +235,11 @@ namespace Siltline
             int from = chunk*ChunkCuts, to = Mathf.Min(cuts,from+ChunkCuts);
             for (int i = from; i < to; ++i) Segment(run,i,cuts);
             var mesh = run.Meshes[chunk];
+            Upload(mesh);
+        }
+
+        void Upload(Mesh mesh)
+        {
             mesh.Clear();
             mesh.SetVertices(positions);
             mesh.SetNormals(normals);
