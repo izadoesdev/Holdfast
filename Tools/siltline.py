@@ -23,7 +23,6 @@ from datetime import datetime
 from pathlib import Path
 import argparse
 import fcntl
-import filecmp
 import glob
 import hashlib
 import json
@@ -31,6 +30,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -276,6 +276,31 @@ def start_guard():
 
 # ------------------------------------------------------------------- staging
 
+def same_bytes(src, dst):
+    # filecmp caches by size and mtime, which can both survive an edit.
+    with open(src, "rb") as a, open(dst, "rb") as b:
+        while chunk := a.read(256*1024):
+            if chunk != b.read(len(chunk)):
+                return False
+        return not b.read(1)
+
+
+def stage_file(src, dst, new, previous):
+    try:
+        old = os.stat(dst)
+    except FileNotFoundError:
+        old = None
+    # On macOS ctime changes even when an editor restores the original mtime.
+    if old and old.st_size == new.st_size:
+        stamp = [new.st_ino, new.st_ctime_ns, old.st_ino, old.st_ctime_ns]
+        if previous == stamp or same_bytes(src, dst):
+            return stamp, 0
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copy2(src, dst)
+    old = os.stat(dst)
+    return [new.st_ino, new.st_ctime_ns, old.st_ino, old.st_ctime_ns], 1
+
+
 def stage():
     """Mirror the saved Unity inputs into the staged project.
 
@@ -286,28 +311,33 @@ def stage():
     """
     record = STAGE/"staged.txt"
     before = set(record.read_text().splitlines()) if record.exists() else set()
-    now, copied = set(), 0
+    cache = STAGE/"staged-stats.json"
+    try:
+        previous = json.loads(cache.read_bytes())
+    except (FileNotFoundError, ValueError):
+        previous = {}
+    now, copied = {}, 0
     for folder in INPUTS:
-        for src in (ROOT/folder).rglob("*"):
-            if not src.is_file() or src.name.startswith("."):
-                continue
-            rel = str(src.relative_to(ROOT))
-            now.add(rel)
-            dst = STAGE/rel
-            if dst.exists():
-                old, new = dst.stat(), src.stat()
-                if old.st_size == new.st_size and (old.st_mtime_ns == new.st_mtime_ns
-                                                   or filecmp.cmp(src, dst, shallow=False)):
+        for directory, _, files in os.walk(ROOT/folder):
+            prefix = os.path.relpath(directory, ROOT)
+            target = os.path.join(STAGE, prefix)
+            for name in files:
+                if name.startswith("."):
                     continue
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            copied += 1
-    gone = before-now
+                rel = os.path.join(prefix, name)
+                src, dst = os.path.join(directory, name), os.path.join(target, name)
+                new = os.stat(src)
+                if stat.S_ISREG(new.st_mode):
+                    now[rel], changed = stage_file(src, dst, new, previous.get(rel))
+                    copied += changed
+    gone = before-now.keys()
     for rel in gone:
         (STAGE/rel).unlink(missing_ok=True)
-    if before != now or not record.exists():
+    if before != now.keys() or not record.exists():
         STAGE.mkdir(parents=True, exist_ok=True)
         record.write_text("\n".join(sorted(now)))
+    if previous != now:
+        cache.write_bytes(json.dumps(now).encode())
     return copied, len(gone)
 
 

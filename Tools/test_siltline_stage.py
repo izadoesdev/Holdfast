@@ -1,4 +1,5 @@
 """Run with python3 -m unittest discover -s Tools -p test_siltline_stage.py."""
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -47,6 +48,9 @@ class StageTests(unittest.TestCase):
         cache = self.default/"Library"/"ArtifactDB"
         cache.parent.mkdir()
         cache.write_text("warm")
+        with patch.object(Path, "write_bytes", side_effect=AssertionError("stats rewritten")), \
+             patch.object(tool, "same_bytes", side_effect=AssertionError("warm content read")):
+            self.assertEqual(tool.stage(), (0, 0))
         src.touch()
         with patch.object(Path, "write_text", side_effect=AssertionError("manifest rewritten")):
             self.assertEqual(tool.stage(), (0, 0))
@@ -58,6 +62,26 @@ class StageTests(unittest.TestCase):
         self.assertEqual(tool.stage(), (0, 1))
         self.assertFalse(dst.exists())
         self.assertEqual(cache.read_text(), "warm")
+
+    def test_restored_mtime_rename_and_delete(self):
+        src = self.root/"Assets"/"a.cs"
+        src.parent.mkdir()
+        src.write_bytes(b"old")
+        self.assertEqual(tool.stage(), (1, 0))
+        dst = self.default/"Assets"/"a.cs"
+        for path, content in ((src, b"new"), (dst, b"bad")):
+            stamp = path.stat().st_mtime_ns
+            path.write_bytes(content)
+            os.utime(path, ns=(stamp, stamp))
+            self.assertEqual(tool.stage(), (1, 0))
+            self.assertEqual(dst.read_bytes(), b"new")
+        src = src.rename(src.with_name("b.cs"))
+        self.assertEqual(tool.stage(), (1, 1))
+        self.assertFalse(dst.exists())
+        self.assertEqual(dst.with_name("b.cs").read_bytes(), b"new")
+        src.unlink()
+        self.assertEqual(tool.stage(), (0, 1))
+        self.assertFalse(dst.with_name("b.cs").exists())
 
     def test_metadata_once_per_run(self):
         data = self.root/"Contents"/"Resources"/"Data"
