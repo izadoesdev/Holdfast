@@ -562,7 +562,10 @@ namespace Siltline
                 }
                 float before=game.Supplies;
                 yield return HouseOrder(false);
-                Require(crew.Target==house.Id && game.WorksInProgress.Count==0 && game.Supplies==before?null:"Default engineer order was not a free hold");
+                Require(field.House==house && hud.HasPanelControl(Action.Reinforce,0) &&
+                    game.WorksInProgress.Count==0 && game.Supplies==before ? null : "Crew order did not open the house options for free");
+                yield return Click(mouse,hud.ControlCenter(Action.Reinforce));
+                Require(crew.Target==house.Id && game.WorksInProgress.Count==0 && game.Supplies==before?null:"Reinforcing a house was not a free hold");
                 for (int i=0;i<950 && house.Inside<4;i++) game.Tick();
                 for (int i=0;i<150;i++) game.Tick();
                 Require(house.Inside==4?null:"Crew failed to enter");
@@ -2462,7 +2465,11 @@ namespace Siltline
             field.Rig.Inspect(at,false);
             for (int i=0;i<60;i++) yield return null;
             field.Act(Action.Speed,FieldGame.HalfSpeed);
+            // Keep the truck alive until the scripted loss. Live simulation
+            // can otherwise resolve the encounter during the recording lead-in.
+            if (!field.Paused) field.Act(Action.Pause);
             var truck=game.StageCheck(-1,Role.Hauler,at).Leader;
+            game.AdvancePoseClock();
             for (int i=0;i<6;i++) yield return null;
             Require(field.View.DisplayedAlpha(truck.Key,out _)>0 ? null : "No visible enemy truck");
             Save(lens,target,"WreckBefore");
@@ -2472,6 +2479,8 @@ namespace Siltline
             {
                 if (++frame==6)
                 {
+                    Require(truck.Mobile && field.Paused ? null : "The staged truck was lost before the recording");
+                    field.Act(Action.Pause);
                     game.AdvancePoseClock();
                     truck.Wound(false,game.Ticks);
                     game.RecordWrecks();
