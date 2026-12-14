@@ -41,9 +41,8 @@ namespace Siltline
                 }
                 else
                 {
-                    // Art/district.py: a concrete step before the farmhouse
-                    // and mill plinth. The two larger doors have just a slab.
-                    porch=room.TwoStorey;
+                    // Hinged doors sit on a concrete step, sliding doors on a slab.
+                    porch=room.HasPorch;
                     float into=local.y+room.Half.y+(porch ? .48f : .06f);
                     float end=porch ? 1.18f : .88f;
                     if (storey>0 || into>=end) return;

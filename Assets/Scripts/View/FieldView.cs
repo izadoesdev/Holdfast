@@ -520,7 +520,7 @@ namespace Siltline
             // The two search sites keep their unclaimed paint.
             var body = Place(data.Model,data.Center,data.Id < 2 ? 0 : 1,data.Yaw,out var parts);
             var b = new Building { Data = data, Body = body };
-            char furnishing = (char)('0'+(data.Id*7+data.Id/3)%3);
+            char furnishing = data.Plan!=null ? '0' : (char)('0'+(data.Id*7+data.Id/3)%3);
             // Pick a matched intact/damaged pair once. Alternate roofs never
             // enter the shell list, so cuts and collapse can't resurrect them.
             int style=data.Model is "Farm" or "Mill" or "Barn" ? (data.Id/2+2)%3 : -1;

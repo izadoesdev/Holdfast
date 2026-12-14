@@ -379,14 +379,16 @@ def stairs(m):
         m.block((x1+.02, y+.5, z), (.08, 1.0, .08), "timber")
 
 
-def landing_rail(m):
+def landing_rail(m, through=False):
     """The rail round the stairwell on the upper floor."""
     x0, x1, top, foot = STAIRS
     m.block((x1+.02, UPPER+.95, (top+foot)/2), (.05, .05, foot-top), "wood")
-    m.block(((x0+x1)/2, UPPER+.95, foot+.02), (x1-x0, .05, .05), "wood")
     for i in range(9):
         z = top+.1+i*(foot-top-.2)/8
         m.block((x1+.02, UPPER+.47, z), (.035, .95, .035), "timber")
+    if through:
+        return  # A second flight starts here.
+    m.block(((x0+x1)/2, UPPER+.95, foot+.02), (x1-x0, .05, .05), "wood")
     for k in (.25, .5, .75):
         m.block((x0+(x1-x0)*k, UPPER+.47, foot+.02), (.035, .95, .035), "timber")
 

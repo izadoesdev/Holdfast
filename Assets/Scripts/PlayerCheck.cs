@@ -1315,16 +1315,18 @@ namespace Siltline
             for (int i=0;i<40;i++) yield return null;
             yield return Shot("HouseWindow",Window(Find(false)),20);
 
-            // Furnishings of empty houses: a farmhouse and the mill.
+            // Sample the new street, village, industrial and commercial models
+            // alongside the original district buildings on the same trip.
             field.Selection.Clear();
-            foreach (var model in new[]{"Farm","Mill","Barn","Hangar"})
+            foreach (var model in new[]{"Farm","Mill","Barn","Hangar","Tenement","Chapel","LoomWorks","PostOffice"})
             {
                 Structure empty=null;
                 foreach (var b in game.Structures)
                     if (b.Model==model && b!=house && b.Inside==0 && !b.Collapsed) { empty=b; break; }
                 if (empty==null) continue;
                 field.Rig.Inspect(empty.Center+(empty.TwoStorey ? field.Rig.North*5 : Vector2.zero),true);
-                for (int i=0;i<60;i++) yield return null;
+                if (empty.Plan!=null) yield return Shot(model+"Exterior",away,60);
+                else for (int i=0;i<60;i++) yield return null;
                 // Hover an upstairs window for the upper floor, a ground one for below.
                 for (int floor=empty.TwoStorey ? 1 : 0;floor>=0;floor--)
                 {

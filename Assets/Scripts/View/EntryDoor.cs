@@ -23,10 +23,10 @@ namespace Siltline
                 heading=b.Body.rotation;
                 // A house door swings out over the step, clear of the cross hall.
                 // The larger paired doors run inside the existing outer shutters.
-                closed=b.Body.TransformPoint(s.TwoStorey ? -s.DoorHalfWidth : 0,s.Floor,
-                    -s.Half.y+(s.TwoStorey ? -.075f : .27f));
+                closed=b.Body.TransformPoint(s.HasPorch ? -s.DoorHalfWidth : 0,s.Floor,
+                    -s.Half.y+(s.HasPorch ? -.075f : .27f));
                 leaf=Panel();
-                if (!s.TwoStorey)
+                if (!s.HasPorch)
                 {
                     mate=Panel();
                     mate.localScale=new Vector3(-1,1,1);
@@ -64,7 +64,7 @@ namespace Siltline
                 }
                 if (!motion.Step(now,elapsed)) return;
                 float t=motion.Open;
-                if (s.TwoStorey) leaf.rotation=heading*Quaternion.Euler(0,103*t,0);
+                if (s.HasPorch) leaf.rotation=heading*Quaternion.Euler(0,103*t,0);
                 else
                 {
                     leaf.position=closed+slide*t;
@@ -88,7 +88,7 @@ namespace Siltline
                 // Sliding leaves need no swing clearance. Their sentries
                 // start the outward walk immediately beside the opening.
                 float distance=point.magnitude;
-                float clearance=s.TwoStorey ? Mathf.InverseLerp(1.95f,.85f,distance)
+                float clearance=s.HasPorch ? Mathf.InverseLerp(1.95f,.85f,distance)
                     : Mathf.InverseLerp(.85f,.4f,distance);
                 if (distance<1.95f) request=Mathf.Max(request,Mathf.Max(.01f,clearance));
             }
@@ -128,11 +128,12 @@ namespace Siltline
         EntryDoor FitDoor(Building b)
         {
             var s=b.Data;
-            if (!doorPanels.TryGetValue(s.Model,out var mesh))
+            string panelKey=s.Plan==null ? s.Model : s.HasPorch ? "Shop" : s.Plan.wall=="timber" ? "Barn" : "Industrial";
+            if (!doorPanels.TryGetValue(panelKey,out var mesh))
             {
                 kit.StartDistrict();
                 float w=s.DoorHalfWidth;
-                if (s.TwoStorey)
+                if (s.HasPorch)
                 {
                     // Recessed timber panels, rails, iron straps and latch.
                     kit.Box(s.Model=="Mill" ? Finish.Timber : Finish.Plank,w,.98f,0,2*w-.018f,1.94f,.056f);
@@ -150,10 +151,10 @@ namespace Siltline
                 {
                     // Cut a real opening over each front post. The two halves
                     // share one mesh and part just far enough for a person.
-                    bool barn=s.Model=="Barn";
+                    bool barn=panelKey=="Barn";
                     var panel=barn ? Finish.Plank : Finish.Cargo;
                     var rim=barn ? Finish.Wood : Finish.Steel;
-                    float top=barn ? 2.69f : 2.87f, left=s.DoorSashX-.35f, right=s.DoorSashX+.35f;
+                    float top=s.DoorHeight-.01f, left=s.DoorSashX-.35f, right=s.DoorSashX+.35f;
                     kit.Box(panel,w*.5f,.445f,0,w-.01f,.87f,.057f);
                     kit.Box(panel,w*.5f,(top+1.78f)*.5f,0,w-.01f,top-1.78f,.057f);
                     kit.Box(rim,left*.5f,1.33f,0,left-.01f,.9f,.073f);
@@ -163,8 +164,8 @@ namespace Siltline
                     kit.Box(Finish.Steel,.061f,top*.5f,0,.072f,top-.02f,.081f);
                     kit.Box(Finish.Alloy,.11f,1.13f,-.072f,.038f,.32f,.067f);
                 }
-                mesh=kit.EndDistrict(s.Model+" door");
-                doorPanels.Add(s.Model,mesh);
+                mesh=kit.EndDistrict(panelKey+" door");
+                doorPanels.Add(panelKey,mesh);
             }
             return new EntryDoor(this,b,mesh);
         }

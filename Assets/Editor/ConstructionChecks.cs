@@ -41,34 +41,40 @@ namespace Siltline.Editor
                 {
                     try
                     {
-                        var vertices=mesh.vertices;
-                        var indices=mesh.triangles;
-                        bool Board(Vector2 local,float height)
-                        {
-                            var at=new Vector3(-local.x,b.Floor+height,local.y);
-                            for (int j=0;j<indices.Length;j+=3)
-                            {
-                                var a=vertices[indices[j]];
-                                var u=vertices[indices[j+1]]-a;
-                                var v=vertices[indices[j+2]]-a;
-                                if (Mathf.Abs(a.y-at.y)>.001f || Mathf.Abs(u.y)+Mathf.Abs(v.y)>.001f) continue;
-                                var delta=at-a;
-                                float area=Vector3.Cross(u,v).y;
-                                if (area<=0) continue;
-                                float x=Vector3.Cross(delta,v).y, z=Vector3.Cross(u,delta).y;
-                                if (x>=-.001f && z>=-.001f && x+z<=area+.001f) return true;
-                            }
-                            return false;
-                        }
-                        for (int i=0;i<b.Capacity;i++)
-                            if (b.HasTerrace ? b.IsRoof(i) : b.Storey(i)>0)
-                                Require(Board(b.ToLocal(b.Post(i)),b.Storey(i)),model+" unsupported post "+i);
-                        if (b.HasTerrace)
-                            Require(!Board(new Vector2(-.26f,.85f),Structure.RoofLevel),model+" deck sealed the stairs");
+                        CheckDeckSupport(b,mesh.vertices,mesh.triangles);
                     }
                     finally { Object.DestroyImmediate(mesh); }
                 }
             }
+        }
+
+        // Horizontal, upward-facing surface at the requested point in model space.
+        internal static bool Supports(Vector3[] vertices,int[] indices,Vector2 local,float height,float tolerance=.001f)
+        {
+            var at=new Vector3(-local.x,height,local.y);
+            for (int j=0;j<indices.Length;j+=3)
+            {
+                var a=vertices[indices[j]];
+                var u=vertices[indices[j+1]]-a;
+                var v=vertices[indices[j+2]]-a;
+                if (Mathf.Abs(a.y-at.y)>tolerance || Mathf.Abs(u.y)+Mathf.Abs(v.y)>.001f) continue;
+                var delta=at-a;
+                float area=Vector3.Cross(u,v).y;
+                if (area<=0) continue;
+                float x=Vector3.Cross(delta,v).y, z=Vector3.Cross(u,delta).y;
+                if (x>=-.001f && z>=-.001f && x+z<=area+.001f) return true;
+            }
+            return false;
+        }
+
+        internal static void CheckDeckSupport(Structure b,Vector3[] vertices,int[] indices)
+        {
+            bool Board(Vector2 local,float height) => Supports(vertices,indices,local,b.Floor+height);
+            for (int i=0;i<b.Capacity;i++)
+                if (b.HasTerrace ? b.IsRoof(i) : b.Storey(i)>0)
+                    Require(Board(b.ToLocal(b.Post(i)),b.Storey(i)),b.Model+" unsupported post "+i);
+            if (b.HasTerrace)
+                Require(!Board(new Vector2(-.26f,.85f),Structure.RoofLevel),b.Model+" deck sealed the stairs");
         }
 
         static void Model(FieldView.ConstructionKit kit,string model)

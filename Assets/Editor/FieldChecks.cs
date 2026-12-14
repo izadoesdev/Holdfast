@@ -1010,7 +1010,7 @@ namespace Siltline.Editor
         // the other side's commander takes buildings near its posts.
         static string Buildings(Vale vale)
         {
-            InteriorCuts();
+            DistrictModels(vale);
             WindowWatch(vale);
             TerraceWatch();
             // Both ends are open, but the segment clips the far corner beyond
@@ -1187,12 +1187,97 @@ namespace Siltline.Editor
 
         }
 
-        static void InteriorCuts()
+        static string DistrictModels(Vale vale)
         {
-            foreach (var name in new[]{"Farm","Mill","Barn","Hangar"})
+            var winter=Vale.Load(true);
+            var snow=new Battlefield(winter);
+            foreach (var building in snow.Structures)
+                if (building.Plan!=null)
+                    Require(snow.Routes.Reachable(building.Door,snow.Yard,Travel.Foot),building.Name+" door cut off in Frostmill");
+            int total=0, windows=0, terraces=0;
+            var names=new List<string>{"Farm","Mill","Barn","Hangar"};
+            foreach (var plan in Architecture.Plans.buildings)
+            {
+                names.Add(plan.name);
+                foreach (var map in new[]{vale,winter})
+                {
+                    int count=0;
+                    foreach (var p in map.props)
+                        if (p.model==plan.name && Battlefield.Inside(p.Point)) ++count;
+                    Require(count>0 && count*2==(map.Winter ? plan.frost : plan.alder).Length,
+                        $"{map.Name} misplaced {plan.name} ({count} present)");
+                    total+=count;
+                }
+                var house=snow.Structures.Find(b=>b.Plan==plan);
+                var prefab=Resources.Load<GameObject>("Field/Models/"+plan.name);
+                Require(prefab && house.CanAdapt && house.Capacity<=32,"invalid district model "+plan.name);
+                var parts=new Dictionary<string,MeshFilter>();
+                foreach (var filter in prefab.GetComponentsInChildren<MeshFilter>())
+                    parts.Add(filter.name,filter);
+                MeshFilter Part(string part)
+                {
+                    Require(parts.TryGetValue(plan.name+"_"+part,out var f) && f.sharedMesh.vertexCount>0,
+                        plan.name+" missing "+part);
+                    return f;
+                }
+                Vector3[] Points(string part)
+                {
+                    var f=Part(part);
+                    var local=prefab.transform.worldToLocalMatrix*f.transform.localToWorldMatrix;
+                    var v=f.sharedMesh.vertices;
+                    for (int k=0;k<v.Length;k++) v[k]=local.MultiplyPoint3x4(v[k]);
+                    return v;
+                }
+                foreach (var part in new[]{"Rooms0","ShellDamaged","Rubble","RoofDamaged","Sandbags","Bunker"})
+                    Part(part);
+                if (house.TwoStorey) { Part("Upper_Rooms0"); Part("Upper_ShellDamaged"); }
+                var glass=Points("Glass");
+                var upper=house.TwoStorey ? Points("Upper_Glass") : null;
+                var roof=Points("Roof");
+                if (house.RoofAccess)
+                {
+                    ConstructionChecks.CheckDeckSupport(house,roof,Part("Roof").sharedMesh.triangles);
+                    ConstructionChecks.CheckDeckSupport(house,Points("RoofDamaged"),Part("RoofDamaged").sharedMesh.triangles);
+                }
+                float peak=0;
+                foreach (var v in roof) peak=Mathf.Max(peak,v.y);
+                if (plan.flue!=Vector2.zero)
+                    Require(ConstructionChecks.Supports(roof,Part("Roof").sharedMesh.triangles,plan.flue,peak,.2f),
+                        plan.name+" smoke missed its chimney");
+                Require(Mathf.Abs(peak-house.Height)<.04f,$"{plan.name} peak {peak} vs {house.Height}");
+                int rooftop=0;
+                for (int i=0;i<house.Capacity;i++)
+                {
+                    int last=house.Steps(i)-1;
+                    Require(house.Step(i,0)==house.Doorway && house.Step(i,last)==house.Post(i) &&
+                        house.Rise(i,last)==house.Storey(i),plan.name+" disconnected post "+i);
+                    if (house.IsRoof(i)) { ++rooftop; continue; }
+                    var post=house.ToLocal(house.Post(i));
+                    if (plan.sliding && Mathf.Abs(post.x)<house.DoorHalfWidth) continue;
+                    // Each real sash has a vertical mullion on its centre line.
+                    // Inspect the imported mesh, including FBX axis conversion.
+                    var pane=house.ToLocal(house.Post(i)+house.Facing(i)*.51f);
+                    var vertices=house.Storey(i)>0 ? upper : glass;
+                    bool found=false;
+                    foreach (var v in vertices)
+                        if (Mathf.Abs(v.x+pane.x)<.09f && Mathf.Abs(v.z-pane.y)<.09f &&
+                            v.y>house.Floor+house.Storey(i)+.8f) { found=true; break; }
+                    Require(found,$"{plan.name} post {i} faces a blank wall at {pane}");
+                    ++windows;
+                }
+                Require(rooftop==(house.RoofAccess ? 4 : 0),plan.name+" roof access mismatch");
+                if (rooftop>0) ++terraces;
+            }
+            InteriorCuts(names);
+            return $"{total} lots, {windows} glazed openings, {terraces} new walkable roof designs";
+        }
+
+        static void InteriorCuts(List<string> names)
+        {
+            foreach (var name in names)
             {
                 var model=Resources.Load<GameObject>("Field/Models/"+name);
-                bool two=name=="Farm" || name=="Mill";
+                bool two=name=="Farm" || name=="Mill" || Architecture.Find(name)?.upper==true;
                 int shells=0;
                 foreach (var filter in model.GetComponentsInChildren<MeshFilter>())
                 {
@@ -1206,7 +1291,7 @@ namespace Siltline.Editor
                     var cut=FieldView.CutInterior(source,local,name,upper,room);
                     try
                     {
-                        float floor=(two?.46f:.12f)+(upper ? Structure.Upstairs : 0);
+                        float floor=Structure.FloorFor(name)+(upper ? Structure.Upstairs : 0);
                         float highest=float.NegativeInfinity;
                         foreach (var v in cut.vertices) highest=Mathf.Max(highest,local.MultiplyPoint3x4(v).y);
                         Require(cut.GetIndexCount(0)>0 && highest<=floor+(room?1.06f:.59f) && highest>floor,

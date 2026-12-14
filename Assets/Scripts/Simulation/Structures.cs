@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // A farmhouse, mill, barn, hangar or ruin that people can enter and hold.
+    // A district building or ruin that people can enter and hold.
     // The building is public scenery, so its sandbags and damage are visible to
     // anyone looking; who is inside reaches a command post only through roll
     // calls from its own garrison or sightings by the other side.
@@ -16,10 +16,16 @@ namespace Siltline
         public bool CanAdapt { get; }
         public readonly string Model, Name;
         public readonly int Variant;
-        public bool HasTerrace => TwoStorey && Variant>=3;
+        internal readonly BuildingPlan Plan;
+        internal bool HasPorch => CanAdapt && Floor>.3f;
+        public bool HasTerrace => Plan?.terrace ?? (TwoStorey && Variant>=3);
         public bool RoofAccess => HasTerrace && Stage<3;
-        public float DoorHalfWidth => Model switch { "Farm"=>.55f, "Mill"=>.65f, "Barn"=>1.1f, "Hangar"=>1.3f, _=>.6f };
-        public float DoorSashX => Model=="Barn" ? .56f : .68f;
+        public float DoorHalfWidth => Model switch
+        {
+            "Farm"=>.55f, "Mill"=>.65f, "Barn"=>1.1f, "Hangar"=>1.3f, _=>Plan?.sliding==true ? 1.1f : .6f
+        };
+        internal float DoorHeight => HasPorch ? 1.96f : Model=="Hangar" ? 2.88f : CanAdapt ? 2.7f : 1.95f;
+        public float DoorSashX => Model=="Hangar" ? .68f : .56f;
         public readonly Vector2 Center;
         public readonly float Yaw, Radius;
         // Door is the walkable step outside the opening, Doorway the first step in.
@@ -30,7 +36,7 @@ namespace Siltline
         // point is the post) and the spot beside the window where its holder keeps low.
         readonly Vector3[][] ways;
         readonly Vector2[] covers;
-        // Height of a farmhouse or mill's upper floor above its ground floor.
+        // Height of an upper floor above its ground floor.
         public const float Upstairs = 2.79f, RoofLevel = 2*Upstairs, GalleryRise = .9f;
         readonly Vector2 half;
         readonly float cos, sin;
@@ -45,10 +51,13 @@ namespace Siltline
         internal static float FloorFor(string model) => model switch
         {
             "Farm" or "Mill" => .46f, "Barn" or "Hangar" => .12f,
-            "Watchtower" => 4.6f, "Bunker" => -1, _ => 0
+            "Watchtower" => 4.6f, "Bunker" => -1,
+            _ => Architecture.Find(model) is { } plan ? (plan.sliding ? .12f : .46f) : 0
         };
-        // Roof line for labels and picking.
-        public float Height => Model switch
+        // Narrow spires and stacks should not fill the entire footprint.
+        internal float WallHeight => Plan==null ? Height : Mathf.Min(Height,Plan.top+1.14f);
+        // Full roof line for labels and picking.
+        public float Height => Plan?.height ?? Model switch
         {
             "Hangar" => 6.4f, "Watchtower" => 7.2f, "Bunker" => 1.9f, "MGNest" => 1.6f,
             "Farm" or "Mill" => HasTerrace ? RoofLevel+1.46f : 7.9f, _ => 5.3f
@@ -114,7 +123,7 @@ namespace Siltline
         public Vector2 Window(int i) => posts[i]+facings[i]*(Model == "Ruin" ? 1.6f : Model == "MGNest" || Model == "Watchtower" ? .6f : 1.05f);
 
         public static bool Enterable(string model) =>
-            model == "Farm" || model == "Mill" || model == "Barn" || model == "Hangar" || model == "Ruin";
+            model == "Farm" || model == "Mill" || model == "Barn" || model == "Hangar" || model == "Ruin" || Architecture.Find(model)!=null;
 
         internal Structure(int id, string model, string name, Vector2 center, float yaw, float radius, Routes routes, Vector2 anchor)
             : this(id,model,name,center,yaw,radius,routes)
@@ -126,11 +135,12 @@ namespace Siltline
         {
             Id = id;
             Model = model;
-            TwoStorey=model is "Farm" or "Mill";
-            CanAdapt=TwoStorey || model is "Barn" or "Hangar";
+            Plan=Architecture.Find(model);
+            TwoStorey=Plan?.upper ?? (model is "Farm" or "Mill");
+            CanAdapt=Plan!=null || TwoStorey || model is "Barn" or "Hangar";
             // The same address keeps its architecture across map and prop reorderings.
-            Variant = id<2 || !CanAdapt ? 0 : Mathf.Abs(Mathf.RoundToInt(center.x*31+center.y*17))%6;
-            Name = name ?? Kind()+" "+Skirmish.Grid(center);
+            Variant = Plan!=null || id<2 || !CanAdapt ? 0 : Mathf.Abs(Mathf.RoundToInt(center.x*31+center.y*17))%6;
+            Name = name ?? (Plan?.label ?? Kind())+" "+Skirmish.Grid(center);
             Center = center;
             Yaw = yaw;
             Radius = radius;
@@ -288,11 +298,9 @@ namespace Siltline
             return Vector2.zero;
         }
 
-        // The farmhouse, mill and barn have rooms: partitions, stairs and furniture from
-        // Art/interior.py, which checks its furniture against these ways. Each post: where
-        // it stands, its floor (1 upstairs), the spot beside the window to keep low at, and
-        // the way in from the doorway as (x, z, floor) points. Posts alternate floors so
-        // a squad holds both. Other models return no posts and use Layout.
+        // Match the partitions, stairs and furniture in Art/interior.py and streets.py.
+        // A post has a position, floor, cover beside the opening and a route
+        // from the doorway as (x, z, floor) points. Other models use Layout.
         Vector2 Rooms(string model, List<(Vector2, Vector2)> posts, List<(float, Vector3[], Vector2)> rooms)
         {
             void Post(float x, float z, float fx, float fz, float storey, float cx, float cz, params Vector3[][] via)
@@ -308,6 +316,49 @@ namespace Siltline
                 for (int i = 0; i < a.Length; ++i) a[i] = new Vector3(p[3*i],p[3*i+1],p[3*i+2]);
                 return a;
             }
+            Vector3[] Stairs() => W(.36f,-1.7f,0, .36f,2.42f,0, -.26f,2.42f,0, -.26f,-.8f,1, -.2f,-1.7f,1);
+            void Terrace(float px,float pz,Vector3[] up)
+            {
+                if (!HasTerrace) return;
+                // The second flight sits above the first. Keep to the left
+                // of the hatch on the way to the rear parapet.
+                var roof=W(.36f,-1.15f,1, .36f,2.42f,1, -.26f,2.42f,1, -.26f,-.8f,2);
+                Post(0,-pz,0,-1,2,-.68f,-pz,up,roof);
+                Post(-px,0,-1,0,2,-px,.7f,up,roof,W(-1.2f,-.8f,2));
+                Post(px,0,1,0,2,px,.7f,up,roof,W(1.2f,-.8f,2));
+                Post(-1.6f,pz,0,1,2,-1.05f,pz,up,roof,W(-1.2f,-.8f,2));
+            }
+            if (Plan!=null)
+            {
+                float px=Plan.x-.55f, pz=Plan.z-.55f, cross=Plan.z-.86f;
+                var up=TwoStorey ? Stairs() : null;
+                for (int level=0;level<=(TwoStorey ? 1 : 0);++level)
+                {
+                    var entry=level==0 ? System.Array.Empty<Vector3>() : up;
+                    var landing=W(0,-cross,level);
+                    for (int side=-1;side<=1;side+=2)
+                    {
+                        float front=side*Plan.Front, lane=side*(Plan.x-.88f);
+                        var aisle=W(lane,-cross,level);
+                        float cover=level==0 ? Mathf.Max(.7f,Plan.display*.5f+.17f) : .7f;
+                        Post(front,-pz,0,-1,level,front-side*cover,-pz,entry,landing);
+                        Post(front,pz,0,1,level,front-side*.7f,pz,entry,landing,aisle,W(lane,cross,level));
+                        foreach (float bay in Plan.SideWindows)
+                        for (int end=-1;end<=1;end+=2)
+                        {
+                            float z=Plan.z*bay*end;
+                            Post(side*px,z,side,0,level,side*px,z-end*.7f,entry,landing,aisle,W(lane,z,level));
+                        }
+                    }
+                }
+                if (Plan.sliding)
+                {
+                    Post(-DoorSashX,-pz,0,-1,0,-1.38f,-pz);
+                    Post(DoorSashX,-pz,0,-1,0,1.38f,-pz);
+                }
+                Terrace(px,pz,up);
+                return new Vector2(Plan.x,Plan.z);
+            }
             switch (model)
             {
                 case "Farm":
@@ -318,7 +369,7 @@ namespace Siltline
                     var living = W(.36f,-1.7f,0, 1.3f,-1.7f,0);
                     var back = W(.36f,-1.7f,0, .36f,1.8f,0, 1.3f,1.9f,0);
                     var pantry = W(-lane,-1.15f,0, -lane,1.35f,0);
-                    var up = W(.36f,-1.7f,0, .36f,2.42f,0, -.26f,2.42f,0, -.26f,-.8f,1, -.2f,-1.7f,1);
+                    var up = Stairs();
                     Post(-1.947f,-2.3f,0,-1,0,-1.167f,-2.3f,kitchen);
                     Post(1.947f,-2.3f,0,-1,0,1.167f,-2.3f,living);
                     Post(-1.6f,-2.3f,0,-1,1,-.95f,-2.3f,up,W(-1.3f,-1.7f,1));
@@ -335,16 +386,7 @@ namespace Siltline
                     Post(px,-1.604f,1,0,0,px,-.8f,living);
                     Post(-px,1.604f,-1,0,0,-px,2.38f,kitchen,pantry);
                     Post(px,1.604f,1,0,0,px,2.38f,back);
-                    if (HasTerrace)
-                    {
-                        // The second flight is stacked over the first. Walk
-                        // around the stair opening on the way to the rear.
-                        var roof=W(.36f,-1.15f,1, .36f,2.42f,1, -.26f,2.42f,1, -.26f,-.8f,2);
-                        Post(0,-2.3f,0,-1,2,-.68f,-2.3f,up,roof);
-                        Post(-px,0,-1,0,2,-px,.7f,up,roof,W(-1.2f,-.8f,2));
-                        Post(px,0,1,0,2,px,.7f,up,roof,W(1.2f,-.8f,2));
-                        Post(-1.6f,2.3f,0,1,2,-1.05f,2.3f,up,roof,W(-1.2f,-.8f,2));
-                    }
+                    Terrace(px,2.3f,up);
                     return new Vector2(hx,2.85f);
                 }
                 case "Hangar":

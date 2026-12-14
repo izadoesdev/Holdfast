@@ -35,7 +35,7 @@ namespace Siltline
                 if (!gallery) gallery=kit.Gallery(s.Floor);
                 b.Rooms=Attach(gallery,true);
             }
-            if (!s.CanAdapt || !b.Roof || s.Variant==0) return;
+            if (!s.CanAdapt || !b.Roof || (s.Variant==0 && !s.HasTerrace)) return;
             if (!s.HasTerrace)
             {
                 // Keep the existing pitch, dormers and authored damaged roof.
@@ -60,12 +60,16 @@ namespace Siltline
                 return;
             }
 
-            b.Roof=Replace(b.Roof,false);
-            b.RoofDamaged=Replace(b.RoofDamaged,true);
+            // The commercial roofs already have a matching deck and hatch.
+            if (s.Plan==null)
+            {
+                b.Roof=Replace(b.Roof,false);
+                b.RoofDamaged=Replace(b.RoofDamaged,true);
+                OpenLanding(b);
+            }
             if (!roofFlight) roofFlight=kit.Flight(s.Floor+Structure.Upstairs);
             b.RoofStairs=Attach(roofFlight,true);
             b.Storey.Add((b.RoofStairs,b.Paint));
-            OpenLanding(b);
 
             Renderer Replace(Renderer pitched,bool damaged)
             {

@@ -86,6 +86,7 @@ namespace Siltline
                 throw new InvalidOperationException("Wrong terrain dimensions in "+path);
             map.Winter=winter;
             if (winter) map.BuildStation();
+            Architecture.Populate(map);
             return map;
         }
 
@@ -464,7 +465,7 @@ namespace Siltline
         void Silhouette(Structure b)
         {
             int r=Mathf.CeilToInt(b.Half.magnitude);
-            float top=Natural(b.Center)+(b.Collapsed ? 1.1f : b.Model=="Ruin" ? 2 : b.Height);
+            float top=Natural(b.Center)+(b.Collapsed ? 1.1f : b.Model=="Ruin" ? 2 : b.WallHeight);
             for (int z=(int)b.Center.y-r;z<=(int)b.Center.y+r;z++)
             for (int x=(int)b.Center.x-r;x<=(int)b.Center.x+r;x++)
             {
