@@ -840,6 +840,9 @@ namespace Siltline
             // Leave a pivot before the boot lands. Accelerate through the
             // gaits on a bend, brake and turn again from a planted stance.
             // Measure the actual late rig, including both sides of each blend.
+            var chest=bones.Single(t=>t.name=="Chest");
+            var prop=bones.Single(t=>t.name=="Prop");
+            var chain=joints.Concat(new[]{spine,chest,bones.Single(t=>t.name=="Neck"),prop}).ToArray();
             yield return Bend(axis,"Turn");
             actor.Previous=actor.Position=center-axis*2;
             actor.Facing=axis;
@@ -858,6 +861,10 @@ namespace Siltline
                 float driftMax=0, footJump=0, headJump=0;
                 int driftAt=0, jumpAt=0, contacts=0;
                 var headAt=joints[0].position-body.position;
+                Quaternion waist=default,ribs=default,face=default,held=default,previousHead=default;
+                Vector3 start=default,leftGrip=default,rightGrip=default;
+                float headLead=0,chestLead=0,armSwing=0,headStep=0,gripDrift=0;
+                const int pivot=119*samples;
                 float Clearance(Vector3 p) => p.y-game.Map.Natural(p.Ground())-.095f*body.localScale.y;
                 for (int frame=0;frame<450;frame++)
                 {
@@ -895,9 +902,38 @@ namespace Siltline
                         if (planted[i]==3) sprintSteps++;
                         last[i]=p;
                     }
+                    // Compare the turns of the actual bones to the last
+                    // quiet frame. Bone axes differ across imported models.
+                    if (frame==pivot-1)
+                    {
+                        waist=spine.rotation;
+                        ribs=chest.rotation;
+                        face=previousHead=joints[0].rotation;
+                        held=prop.localRotation;
+                        start=body.rotation*Vector3.back;
+                        leftGrip=FieldView.GripPoint(prop,joints[1]);
+                        rightGrip=FieldView.GripPoint(prop,joints[2]);
+                    }
+                    if (frame>=pivot)
+                    {
+                        if (frame<pivot+24)
+                        {
+                            float sign=Mathf.Sign(Vector3.SignedAngle(start,actor.Facing.World(0),Vector3.up));
+                            float Travel(Transform bone,Quaternion initial) =>
+                                sign*Vector3.SignedAngle(start,bone.rotation*Quaternion.Inverse(initial)*start,Vector3.up);
+                            float turn=Travel(chest,ribs);
+                            headLead=Mathf.Max(headLead,Travel(joints[0],face)-turn);
+                            chestLead=Mathf.Max(chestLead,turn-Travel(spine,waist));
+                            armSwing=Mathf.Max(armSwing,Quaternion.Angle(held,prop.localRotation));
+                        }
+                        headStep=Mathf.Max(headStep,Quaternion.Angle(previousHead,joints[0].rotation));
+                        gripDrift=Mathf.Max(gripDrift,Vector3.Distance(leftGrip,FieldView.GripPoint(prop,joints[1])));
+                        gripDrift=Mathf.Max(gripDrift,Vector3.Distance(rightGrip,FieldView.GripPoint(prop,joints[2])));
+                        previousHead=joints[0].rotation;
+                    }
                     if (frame is 210 or 376)
                     {
-                        var paused=new StillPose(joints);
+                        var paused=new StillPose(chain);
                         for (int i=0;i<5;i++)
                         {
                             field.View.Display(lens,0,phase,(frame%samples+1f)/samples,field.Picture,field.OpenRoofs);
@@ -909,6 +945,10 @@ namespace Siltline
                 }
                 Debug.Log($"{name} {contacts} low boot samples, max ground step {driftMax:F3} at {driftAt}, "+
                     $"swing {footJump:F3} at {jumpAt}, head {headJump:F3}, {sprintSteps} sprint plants, drift {plantedDrift:F3}");
+                Debug.Log($"{name} lead head {headLead:F1}, chest {chestLead:F1}, arms {armSwing:F1}, "+
+                    $"max head step {headStep:F1}, grip drift {gripDrift:F4} m");
+                Require(headLead>5 && chestLead>5 && armSwing>4 ? null : $"{name} upper body turned as one");
+                Require(headStep<10 && gripDrift<.012f ? null : $"{name} abrupt look or detached hand");
                 Require(contacts>300 && sprintSteps>=3 ? null : $"{name} missing foot contacts");
                 Require(plantedDrift<.02f ? null : $"{name} sprint drift {plantedDrift:F3} m");
                 Require(driftMax<.055f ? null : $"{name} boot skimmed {driftMax:F3} m at {driftAt}");

@@ -1643,6 +1643,9 @@ namespace Siltline
         }
 
         // Both skin levels share these joints. Resolve them only on the first close view.
+        internal static Vector3 GripPoint(Transform prop,Transform wrist) =>
+            prop.InverseTransformPoint(Reach.Glove(wrist.parent,wrist));
+
         // Capture the authored closed chain as a unit. Prop is a sibling of
         // the clavicles, not a child of either hand (Art/rig.py).
         sealed class Reach
@@ -1664,7 +1667,7 @@ namespace Siltline
                 var prop=bones[bones.Length-1];
                 Prop=prop.localPosition;
                 Side=Mathf.Sign(Vector3.Dot(bones[9].position-bones[5].position,f.Body.right));
-                LeftGrip=prop.InverseTransformPoint(Glove(bones[6],bones[7]));
+                LeftGrip=GripPoint(prop,bones[7]);
             }
         }
 
@@ -1803,9 +1806,9 @@ namespace Siltline
             public readonly bool Valid;
             public readonly Transform Spade, Mallet, Passenger;
             public Reach Tall,Flat;
-            Vector3 position,pelvis,folded;
+            Vector3 position,pelvis,folded,leftBase,rightBase;
             Quaternion pelvisTurn;
-            bool shifted,masked;
+            bool shifted,masked,swinging;
             int saved;
 
             public UpperBody(List<Transform> joints)
@@ -1828,8 +1831,9 @@ namespace Siltline
                 if (saved!=0) return;
                 // Ordinary breathing and attention touch only spine through
                 // head. A gesture or a fall owns the whole upper chain.
+                swinging=f.MotionDetail.ArmSwing.sqrMagnitude>.0025f;
                 saved=f.ReachWeight>0 || f.SmokeWeight>0 || f.Hit.Active || f.Contact.Arms || f.Helping ||
-                    f.MotionDetail.Support>0 || f.MotionDetail.Tow>0 ? Bones.Length : 4;
+                    f.MotionDetail.Support>0 || f.MotionDetail.Tow>0 || swinging ? Bones.Length : 4;
                 // The imported take includes a generic passenger. Keep its
                 // moving anchor, but never draw a second person, even on fade.
                 masked=f.Carry!=null && Passenger;
@@ -1888,12 +1892,32 @@ namespace Siltline
                     }
                 }
                 if (f.MotionDetail.Detail>0) f.MotionDetail.Apply(f,Bones);
+                if (swinging) SettleArms(f,prop);
                 if (f.SmokeWeight>0)
                 {
                     var glove=Reach.Glove(Bones[6],Bones[7]);
                     FitChain(Bones[5],Bones[6],glove,Vector3.Lerp(glove,SmokeHand(f),f.SmokeWeight));
                 }
                 if (f.Hit.Active) ReactUpper(f);
+            }
+
+            // Both clavicles and the prop are siblings under Chest. Turn the
+            // three together around the sternum. The shoulder roots glide a
+            // few millimetres, preserving both glove contacts exactly.
+            void SettleArms(Figure f,Transform prop)
+            {
+                leftBase=Bones[4].localPosition;
+                rightBase=Bones[8].localPosition;
+                var pivot=(leftBase+rightBase)*.5f;
+                var frame=Quaternion.Inverse(Bones[1].rotation)*f.Body.rotation;
+                var swing=f.MotionDetail.ArmSwing;
+                var tilt=frame*Quaternion.Euler(swing.x,swing.y,0)*Quaternion.Inverse(frame);
+                Swing(Bones[4],leftBase);
+                Swing(Bones[8],rightBase);
+                Swing(prop,prop.localPosition);
+
+                void Swing(Transform bone,Vector3 at) =>
+                    bone.SetLocalPositionAndRotation(pivot+tilt*(at-pivot),tilt*bone.localRotation);
             }
 
             public Vector3 Mouth(Figure f) => Bones[3].position+
@@ -1947,6 +1971,11 @@ namespace Siltline
                 if (saved==0 || !Bones[0]) return;
                 if (shifted) Bones[0].parent.SetLocalPositionAndRotation(pelvis,pelvisTurn);
                 for (int i=0;i<saved;i++) Bones[i].localRotation=before[i];
+                if (swinging)
+                {
+                    Bones[4].localPosition=leftBase;
+                    Bones[8].localPosition=rightBase;
+                }
                 if (saved==Bones.Length) Bones[Bones.Length-1].localPosition=position;
                 if (masked) Passenger.localScale=folded;
                 saved=0;

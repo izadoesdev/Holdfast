@@ -354,6 +354,35 @@ namespace Siltline.Editor
             }
         }
 
+        static void UpperTurns()
+        {
+            foreach (int hz in new[]{20,60,120})
+            foreach (float load in new[]{0f,1f})
+            {
+                var turn=new FieldView.TurnResponse();
+                float dt=1f/hz;
+                for (int i=0;i<hz/4;i++) turn.Advance(90,35,160*dt,load,dt);
+                Check(turn.Gaze>turn.Twist && turn.Twist>0 && turn.Arms.x<0 && turn.Arms.y<0,
+                    "head, shoulders and arms turned as one");
+                var paused=turn;
+                turn.Advance(-90,-35,-8,load,0);
+                Check(turn.Gaze==paused.Gaze && turn.Twist==paused.Twist && turn.Arms==paused.Arms,
+                    "pause changed the turn");
+                // Reverse the order mid-turn, then stop. Check the first
+                // frame after pause as well as the eventual follow-through.
+                for (int i=0;i<hz/2;i++)
+                {
+                    float before=turn.Gaze;
+                    turn.Advance(-90,-35,-160*dt,load,dt);
+                    Check(Mathf.Abs(turn.Gaze-before-160*dt)<dt*820,"gaze snapped through a reversal");
+                }
+                Check(turn.Gaze<turn.Twist && turn.Twist<0 && turn.Arms.y>0,"arms failed to reverse");
+                for (int i=0;i<hz;i++) turn.Advance(0,0,0,load,dt);
+                Check(Mathf.Abs(turn.Gaze)+Mathf.Abs(turn.Twist)+Mathf.Abs(turn.Bank)<.05f && turn.Arms.magnitude<.05f,
+                    "turn did not settle");
+            }
+        }
+
         static void Temperaments(Section team)
         {
             var sentry=new Person("Watch",team,Vector2.zero,8,0) { Duty=Duty.Holding, FireUntil=40 };
@@ -564,6 +593,7 @@ namespace Siltline.Editor
             Individuals();
             Rhythm();
             Footwork();
+            UpperTurns();
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
