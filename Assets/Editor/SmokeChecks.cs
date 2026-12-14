@@ -1,0 +1,78 @@
+using System;
+using UnityEngine;
+
+namespace Siltline.Editor
+{
+    internal static class SmokeChecks
+    {
+        static void Check(bool ok,string reason)
+        {
+            if (!ok) throw new InvalidOperationException("Smoke: "+reason);
+        }
+
+        internal static void Run()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var map=new Battlefield(flat);
+            var at=new Vector2(25.5f,157.5f);
+            var left=at-Vector2.right*9;
+            var right=at+Vector2.right*9;
+            var a=new Section(0,1,Role.Scout,"West",left,-1,map,0).Leader;
+            var b=new Section(1,-1,Role.Scout,"East",right,-1,map,3).Leader;
+            a.Position=left;
+            b.Position=right;
+            a.Facing=Vector2.right;
+            b.Facing=Vector2.left;
+            const int start=120;
+            bool Seen(int tick) => new Look(a,tick).Sees(map,b);
+            var origin=at.World(map.Elevation(at));
+            map.AddSmoke(origin,start,1);
+            Check(Seen(start),"new cloud obscured before it expanded");
+            map.AdvanceSmoke(start+70);
+            var cloud=map.Smoke[0];
+            var center=cloud.Center(start+70);
+            Check(Vector3.Dot(center-origin,Battlefield.Breeze)>0 && center.y>origin.y,
+                "cloud failed to rise or drift with the field");
+            Check(!Seen(start+70) && !new Look(b,start+70,true).Sees(map,a) &&
+                map.ClearView(left,1.6f,right,1.6f),"asymmetric visibility or a solid obstruction");
+            var c=center.Ground();
+            Check(map.ClearSight(left,8,right,8) && map.ClearSight(c,1.6f,c+Vector2.right,1.6f) &&
+                map.ClearSight(left,1.6f,left+Vector2.right*3,1.6f) && !map.ClearSight(c,1.6f,right,1.6f),
+                "missed a cloud boundary or blocked above, before or very close");
+            map.AdvanceSmoke(start+70);
+            Check(!Seen(start+70),"a repeated tick advanced the haze");
+            map.AdvanceSmoke(start+250);
+            Check(Seen(start+250),"thin smoke stayed opaque");
+            int next=start+SmokeCloud.Lifetime;
+            map.AdvanceSmoke(next);
+            Check(map.Smoke.Count==0 && Seen(next),"expired cloud lingered");
+
+            // Faint overlapping clouds still add up. Expire only the older one.
+            map.AddSmoke(origin,next,1);
+            map.AddSmoke(origin,next+2,-1);
+            map.AdvanceSmoke(next+250);
+            Check(!Seen(next+250),"overlapping haze did not accumulate");
+            map.AdvanceSmoke(next+SmokeCloud.Lifetime);
+            Check(map.Smoke.Count==1 && map.Smoke[0].Side==-1 && Seen(next+SmokeCloud.Lifetime),
+                "expiring one cloud lost its neighbour or left stale opacity");
+
+            var game=new Skirmish(flat);
+            var remote=Battlefield.Mirror(at);
+            game.Map.AddSmoke(remote.World(game.Map.Elevation(remote)),game.Ticks,-1);
+            for (int i=0;i<70;i++) game.AdvancePoseClock();
+            game.Map.AdvanceSmoke(game.Ticks);
+            var bank=game.Map.Smoke[0];
+            Check(!game.VisibleSmoke(bank),"smoke revealed an unseen event across the map");
+            var front=remote-Vector2.right*20;
+            game.StageCheck(1,Role.Scout,front);
+            var core=bank.Center(game.Ticks).Ground();
+            Check(game.Map.ClearView(front,1.6f,core,1.6f) && !game.Map.ClearSight(front,1.6f,core,1.6f),
+                "cloud core must be opaque on otherwise open ground");
+            Check(game.VisibleSmoke(bank),"late observer could not see the rim of an opaque cloud");
+            game.Map.BlockSite(remote-Vector2.right*9,4);
+            Check(!game.VisibleSmoke(bank),"smoke behind a building was visible");
+        }
+    }
+}

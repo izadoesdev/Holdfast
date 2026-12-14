@@ -593,6 +593,7 @@ namespace Siltline
                     digControls |= Blueprint.Of(Works.Trench).CanBuild(g.Role);
                 }
                 float ph = (play.Selection.Count>6 ? 166 : 138) + (digControls ? 34 : 0);
+                if (play.Selection.Count==1 && first.Stats.Human && play.SelectedPerson>=0) ph+=20;
                 card = new Rect(0,h-ph-18,Mathf.Min(610,w-Side-36)+20,ph+18);
             }
             // Leave a full line for feedback between the last row and card.
@@ -729,6 +730,23 @@ namespace Siltline
             string health=p.Condition==Condition.Exhausted ? "Exhausted" : p.Condition==Condition.Injured ? "Injured" : "Fit";
             if (p.HeldUp) activity="Waiting for a route";
             return Join(activity,"  /  ",temperNames[(int)p.Temper],Join("  /  ",health,Phrase("  /  Ammo {0}",p.Ammo)));
+        }
+
+        string KitLine(in PersonReport p)
+        {
+            string gear=p.Kit.Load switch
+            {
+                FieldLoad.NoPack=>"No rucksack", FieldLoad.NoBelt=>"No belt",
+                FieldLoad.NoVest=>"No vest", _=>"Full kit"
+            };
+            string item=p.Kit.Issued switch
+            {
+                Special.Smoke=>p.Kit.Spent ? "Smoke grenade used" : "Smoke grenade",
+                Special.Dressing=>p.Kit.Spent ? "Dressing used" : "Field dressing",
+                Special.Thermos=>p.Kit.Spent ? "Empty thermos" : "Thermos",
+                Special.MapCase=>"Map case", Special.Rope=>"Rope", _=>null
+            };
+            return item==null ? gear : Join(gear,"  /  ",item);
         }
 
         string Posture(in PersonReport p)
@@ -902,7 +920,7 @@ namespace Siltline
                     {
                         var pose=Posture(p);
                         var info=pose==null ? PersonLine(p) : Join(PersonLine(p),"  /  ",pose);
-                        hint=Join(PersonName(p),"  /  ",info,Join("  /  ",ReportLabel(p.At)));
+                        hint=Join(PersonName(p),"  /  ",info,Join("  /  ",KitLine(p),"  /  ",ReportLabel(p.At)));
                     }
                     var tint = StatusTint(p);
                     Paint(cell,hot||play.SelectedPerson==i?raised:slate);
@@ -970,6 +988,7 @@ namespace Siltline
                 Block(left+246,r.y+99,100*Mathf.Clamp01(p.Strain),4,p.Strain>.6f?accent:amber);
             }
             if (r.width>492) Text(Posture(p),r.xMax-14,r.y+101,12,ice,align:Align.Right,max:r.width-488);
+            Text(KitLine(p),left,r.y+122,13,p.Kit.Carried==Special.Smoke?ice:paper,max:r.xMax-left-14);
             var senses=(p.SawAt/20,p.HeardAt/20);
             if (p.SawAt<0) senses.Item1=-1;
             if (p.HeardAt<0) senses.Item2=-1;

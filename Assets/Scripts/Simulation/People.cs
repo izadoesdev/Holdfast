@@ -3,12 +3,68 @@ using UnityEngine;
 
 namespace Siltline
 {
+    // Load and Special are the independent shape channels on both skins.
+    // An empty flask stays on the hip. A used dressing or smoke leaves it.
+    internal enum FieldLoad : byte { Full, NoPack, NoBelt, NoVest }
+    internal enum Special : byte { None, Smoke, Dressing, Thermos, MapCase, Rope }
+
+    internal readonly struct PersonalKit
+    {
+        public readonly FieldLoad Load;
+        public readonly Special Issued;
+        public readonly bool Spent;
+        public Special Carried => Spent && Issued!=Special.Thermos ? Special.None : Issued;
+
+        internal PersonalKit(FieldLoad load,Special issued,bool spent=false)
+        {
+            Load=load;
+            Issued=issued;
+            Spent=spent;
+        }
+
+        internal static uint MixKey(uint key)
+        {
+            uint bits=unchecked(key+0x9e3779b9u);
+            bits=unchecked((bits^(bits>>16))*0x7feb352du);
+            bits=unchecked((bits^(bits>>15))*0x846ca68bu);
+            return bits^(bits>>16);
+        }
+
+        internal static PersonalKit Issue(Role role,int key,int slot,int count)
+        {
+            if (!Profile.Roster[(int)role].Human) return default;
+            // Only one omission per person. Keep role equipment such as the
+            // engineer's tool roll and the medic's bag with its wearer.
+            uint choice=MixKey(unchecked((uint)key^0xc2b2ae35u))%100;
+            var load=choice switch
+            {
+                <3 => FieldLoad.NoVest,
+                <9 => FieldLoad.NoBelt,
+                <24 when role is Role.Line or Role.Guard or Role.Scout or Role.Sniper => FieldLoad.NoPack,
+                _ => FieldLoad.Full
+            };
+            // Consecutive recruit keys share a rotation. Spread the extras
+            // across a fresh squad, including one smoke carrier. Replacements
+            // draw from their new identity without reshuffling survivors.
+            uint draw=MixKey(unchecked((uint)(key-slot)+0xa511e9b3u));
+            int index=(slot+(int)(draw%(uint)count))%count;
+            var item=index switch
+            {
+                0 => Special.Smoke,
+                5 => Special.None,
+                _ => (Special)((int)Special.Dressing+((index-1+(int)(draw>>16))%4))
+            };
+            return new PersonalKit(load,item);
+        }
+    }
+
     internal sealed partial class Person
     {
         public readonly string Name, ReportName;
         public readonly int Key;
         public readonly int Slot;
         public readonly Disposition Temper;
+        internal PersonalKit Kit { get; private set; }
         public int Experience, Injuries;
         public Person Helper { get; private set; }
         public readonly Section Team;
@@ -93,6 +149,7 @@ namespace Siltline
             Key = key;
             PersonalPace = .81f + .059f*((key*11)%7);
             Slot = slot;
+            Kit=PersonalKit.Issue(team.Role,key,slot,team.People.Length);
             Temper = (Disposition)((key*3 + Mathf.Max(0,team.Id))%5);
             Experience = slot == 0 ? 38 + key%19 : 4+key*11%25;
             Previous = Position = Goal = destination = at;
@@ -101,6 +158,28 @@ namespace Siltline
             NextCheck = key%6;
             Grenades = team.Role switch { Role.Line or Role.Guard => 2, Role.Scout => 1, _ => 0 };
             NextThrow = 34 + key*17%73;
+        }
+
+        void Spend(int tick)
+        {
+            Kit=new PersonalKit(Kit.Load,Kit.Issued,true);
+            Team.NextReport=Mathf.Min(Team.NextReport,tick+1);
+        }
+
+        // Local initiative on a move or a rescue. A stationary observer
+        // keeps the smoke in their pocket, even when under pressure.
+        void SmokeCover(Battlefield map,int tick)
+        {
+            if (!UnderFire(tick) || Sheltered || Inside || Building!=null || Team.Isolated ||
+                Team.Work!=null || Team.Garrison!=null || tick<DiveUntil || tick<ThrowUntil || tick<FireUntil) return;
+            bool helping=Duty==Duty.Assisting && patient is { Health: Condition.Injured or Condition.Unable };
+            bool travelling=Walking && Duty is Duty.Moving or Duty.Returning &&
+                (Health==Condition.Injured || Strain>=.6f);
+            if (!helping && !travelling) return;
+            foreach (var cloud in map.Smoke)
+                if ((cloud.Center(tick).Ground()-Position).sqrMagnitude<36) return;
+            Spend(tick);
+            map.AddSmoke(Position.World(map.Elevation(Position)),tick,Team.Side);
         }
 
         public bool Accept(Battlefield map, Vector2 at, int number)
@@ -584,7 +663,13 @@ namespace Siltline
                     }
                 }
                 if (gap > .016f) TurnOnFoot(delta);
-                patient.ReceiveAid(Skirmish.Step/(Team.Role == Role.Medic ? 4 : 8));
+                float amount=Skirmish.Step/(Team.Role == Role.Medic ? 4 : 8);
+                if (Kit.Carried==Special.Dressing && patient.Aid<.8f)
+                {
+                    Spend(tick);
+                    amount+=.2f;
+                }
+                patient.ReceiveAid(amount);
                 return true;
             }
             if (tick%14 == Key%14 && (!Walking || (patient.Position-destination).sqrMagnitude>1) &&
@@ -663,6 +748,11 @@ namespace Siltline
             if (Health == Condition.Fit && Fatigue > .91f) Health = Condition.Exhausted;
             if (Health == Condition.Exhausted && Fatigue < .5f) Health = Condition.Fit;
             bool resting = Duty == Duty.Resting;
+            if (resting && !Kit.Spent && Kit.Carried==Special.Thermos && Fatigue>.7f && !UnderFire(tick) && !Walking)
+            {
+                Spend(tick);
+                Fatigue-=.15f;
+            }
             bool ready=tick>=nextCover;
             React(map,tick);
             bool alert=tick<alarmUntil || Strain>=.3f;
@@ -776,6 +866,7 @@ namespace Siltline
             }
             if (Team.Stats.Human)
             {
+                if (Kit.Carried==Special.Smoke) SmokeCover(map,tick);
                 ConditionStep(map,tick);
                 rushing=false;
                 // A stance is a standing preference, independent of the route.

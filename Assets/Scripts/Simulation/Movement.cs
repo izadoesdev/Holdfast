@@ -24,6 +24,7 @@ namespace Siltline
         public readonly Duty Pose;
         public readonly Condition Health;
         internal readonly Disposition Temper;
+        internal readonly PersonalKit Kit;
         public readonly bool Alert, Low;
         public readonly Stance Stance;
         internal readonly float SmokeSeconds;
@@ -45,6 +46,7 @@ namespace Siltline
             Speed = Vector2.Distance(actor.Previous,actor.Position)/Skirmish.Step;
             Effort = actor.Fatigue;
             Temper = actor.Temper;
+            Kit=actor.Kit;
             Turn = actor.Turn;
             Pose = actor.Duty;
             BucketOffset = Pose == Duty.Working && actor.Team.Role == Role.Mole &&

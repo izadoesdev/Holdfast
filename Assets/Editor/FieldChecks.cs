@@ -183,6 +183,7 @@ namespace Siltline.Editor
         static void Behavior() => BehaviorChecks.Run();
         static void StepContact() => StepContactChecks.Run();
         static void MoteContact() => MoteContactChecks.Run();
+        static void Smoke() => SmokeChecks.Run();
         static void SpatialAudio() => SpatialAudioChecks.Run();
         static void FieldWear() => FieldWearChecks.Run();
         static void ConstructionStages() => ConstructionChecks.Run();
@@ -210,6 +211,7 @@ namespace Siltline.Editor
             Infantry();
             StepContact();
             MoteContact();
+            Smoke();
             SpatialAudio();
             FieldWear();
             ConstructionStages();
@@ -497,7 +499,7 @@ namespace Siltline.Editor
                     foreach (string side in new[]{"L","R"})
                         foreach (string joint in new[]{"Pad","Thumb","Index","IndexTip","Fingers","FingerTips"})
                             Require(Array.Exists(skin.bones,b=>b && b.name==joint+side),skin.name+" missing "+joint+side);
-                    foreach (var (kind,count) in new[]{("Face",12),("Dress",6),("Pack",6)})
+                    foreach (var (kind,count) in new[]{("Face",12),("Dress",6),("Pack",6),("Load",4),("Special",6)})
                         for (int i=1;i<count;i++)
                             Require(FieldView.Individual.Shape(skin.sharedMesh,kind+i)>=0,skin.name+" missing "+kind+i);
                 }
@@ -508,6 +510,9 @@ namespace Siltline.Editor
             }
             foreach (var model in new[]{"Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
                 Require(Resources.Load<GameObject>("Field/Models/"+model),"missing "+model);
+            var overview=Resources.Load<GameObject>("Field/Models/DistantPerson").GetComponentsInChildren<MeshFilter>();
+            Require(overview.Length==2 && Array.Exists(overview,m=>m.name.EndsWith("_Pack")),
+                "overview must be able to omit the rucksack");
             foreach(var shader in new[]{"Current","AmberGround","Ink","Weather","Glazing"})
                 Require(!ShaderUtil.ShaderHasError(Resources.Load<Shader>("Field/"+shader)),shader+" errors");
             Require(Resources.Load<Texture2D>("Field/Print").width==2048 && Resources.Load<Texture2D>("Field/Canopy"),"missing map or UI");

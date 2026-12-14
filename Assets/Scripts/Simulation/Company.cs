@@ -190,6 +190,7 @@ namespace Siltline
         public float Suppression => Strain;
         public readonly Stance Stance;
         public readonly int Grenades, Ammo, Reserve;
+        internal readonly PersonalKit Kit;
         public readonly Disposition Temper;
         public readonly int Experience, Injuries, Building;
         internal int GradeIndex
@@ -229,6 +230,7 @@ namespace Siltline
             UnderFire = p.UnderFire(tick) && Strain>0;
             Stance = p.Stance;
             Grenades = p.Grenades;
+            Kit=p.Kit;
             Ammo = p.Ammo;
             Reserve = p.Team.Reserve;
             Temper = p.Temper;

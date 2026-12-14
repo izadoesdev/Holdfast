@@ -249,6 +249,7 @@ namespace Siltline
             if (collapses.Count!=0) Rubble(camera,tick);
             if (fleet.Count!=0) Fleet(camera,time,right,up);
             if (tick<=quietAfter) Motes(tick,toward,pixel);
+            if (map.Smoke.Count!=0) GroundSmoke(camera,game,tick,pixel);
             if (pixel<.045f) field.SmokeBreaks(this,toward,pixel);
             if (game.Shots.Count!=0 || game.Grenades.Count!=0 || game.Shells.Count!=0) Gunfire(game,tick,toward,right,up,pixel,field);
             if (sparks.Count!=0 || fire.vertexCount!=0) Upload(fire,sparks,sparkTint,false);
@@ -318,6 +319,59 @@ namespace Siltline
                     float size=chimney ? .19f+t*2.92f+.145f*Mathf.Min(1,t*15) : (.23f+t*2.65f)*1.72f;
                     color.a=opacity*(1-t)*Mathf.Clamp01(t*(chimney ? 62 : 18));
                     Volume(point,size,color,color,i+index*7,age);
+                }
+            }
+        }
+
+        // Reconstruct the whole bank from its game tick. Returning to view
+        // partway through a cloud never restarts its expansion or drift.
+        void GroundSmoke(Camera camera,Skirmish game,float tick,float pixel)
+        {
+            for (int index=0;index<map.Smoke.Count;index++)
+            {
+                var cloud=map.Smoke[index];
+                float radius=cloud.Radius(tick), opacity=cloud.Opacity(tick);
+                if (opacity<=0 || radius<=0) continue;
+                var center=cloud.Center(tick);
+                // A close inspection can fill the screen with just the edge.
+                var v=camera.WorldToViewportPoint(center);
+                float margin=.77f*radius/camera.orthographicSize;
+                if (Mathf.Abs(v.y-.5f)>.5f+margin || Mathf.Abs(v.x-.5f)>.5f+margin/camera.aspect ||
+                    !game.VisibleSmoke(cloud)) continue;
+
+                var origin=cloud.Origin;
+                float age=(tick-cloud.Tick)*Skirmish.Step;
+                float seed=Mathf.Repeat(origin.x*.173f+origin.z*.47f+(cloud.Tick&255)*.317f,1);
+                int turn=(int)(seed*PuffCount);
+                float gust=Landscape.Gust(tick*Skirmish.Step,center.x,center.z);
+                // The simulation carries the centre. Only the lighter curls
+                // shear away in the wind as they rise through the bank.
+                var shear=Wind*(.09f+.12f*gust);
+                var low=new Color(.36f,.37f,.38f,opacity);
+                var high=new Color(.72f,.71f,.67f,opacity*.85f);
+                Volume(center,radius*.87f,low,high,turn,age);
+                Volume(center+(shear+Vector3.up*.32f)*radius,radius*.59f,low,high,turn+1,age*.83f);
+
+                // Keep the same silhouette at every quality and zoom. The
+                // finer outer folds fade out when they become too small.
+                float detail=Mathf.InverseLerp(pixel*28,pixel*72,radius);
+                int rimPairs=Particles/4-1;
+                for (int i=0;i<6;i++)
+                {
+                    float n=Variation(seed,i);
+                    float roll=age*(.68f+.43f*n)+n*6.28f;
+                    float rise=Mathf.Sin(roll), sweep=Mathf.Cos(roll);
+                    float angle=(seed+i/6f)*2*Mathf.PI+.22f*(n-.5f);
+                    var radial=new Vector3(Mathf.Cos(angle),0,Mathf.Sin(angle));
+                    var offset=radial*(.56f+.067f*sweep)+Vector3.up*(.14f*rise-.089f);
+                    float width=radius*(.47f+.107f*n);
+                    var p=center+offset*radius;
+                    Volume(p,width,low,high,turn+2+i,age);
+                    if (detail<=0 || i%3>=rimPairs) continue;
+                    var rim=high;
+                    rim.a*=detail*(.46f+.21f*rise);
+                    var curl=radial*(.39f+.29f*sweep)+Vector3.up*(.36f+.34f*rise)+shear;
+                    Volume(p+curl*width,width*.54f,rim,rim,turn+8+i,age*1.31f);
                 }
             }
         }

@@ -111,7 +111,7 @@ namespace Siltline
             DistanceSquared(s.DronePoint,p.Position)<=DroneRadius*DroneRadius;
 
         bool ClearDroneView(Section s,Person p) =>
-            Map.ClearView(s.DronePoint,DroneHeight,p.Position,p.Team.Stats.Eye+p.FloorHeight,null,p.Inside ? p.Building : null);
+            Map.ClearSight(s.DronePoint,DroneHeight,p.Position,p.Team.Stats.Eye+p.FloorHeight,null,p.Inside ? p.Building : null);
 
         internal bool DronePose(Group g,float fraction,out Vector3 point)
         {

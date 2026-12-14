@@ -49,7 +49,7 @@ namespace Siltline
         readonly Dictionary<string,GameObject> library = new Dictionary<string,GameObject>();
         readonly Material friendly, rival, neutral, distantPaint;
         readonly Dictionary<(Material,int),Material> painted = new Dictionary<(Material,int),Material>();
-        readonly Mesh distantPerson;
+        readonly Mesh distantPerson,distantPack;
         Matrix4x4[] distantPoses = new Matrix4x4[256];
         int humanCount;
         readonly List<Figure[]> groups = new List<Figure[]>();
@@ -327,7 +327,9 @@ namespace Siltline
             rival = Resources.Load<Material>("Field/Opposition");
             neutral = Resources.Load<Material>("Field/Unclaimed");
             var far=Resources.Load<GameObject>("Field/Models/DistantPerson");
-            distantPerson=far.GetComponentInChildren<MeshFilter>().sharedMesh;
+            foreach (var part in far.GetComponentsInChildren<MeshFilter>())
+                if (part.name.EndsWith("_Pack")) distantPack=part.sharedMesh;
+                else distantPerson=part.sharedMesh;
             distantPaint=far.GetComponentInChildren<MeshRenderer>().sharedMaterial;
             var district = new GameObject("Amber Vale").transform;
             district.SetParent(parent,false);
@@ -451,7 +453,7 @@ namespace Siltline
             return item;
         }
 
-        Figure Create(string model,int side,int key)
+        Figure Create(string model,int side,int key,PersonalKit kit=default)
         {
             var body = Make(model,side,out var parts);
             var f = new Figure { Body = body, Phase = MotionPhase(key),
@@ -465,7 +467,7 @@ namespace Siltline
                 f.Animation.cullingType = AnimationCullingType.AlwaysAnimate;
                 f.Animation.Stop();
                 f.Blend=new PoseBlend();
-                Outfit(f,key);
+                Outfit(f,key,kit);
             }
             else f.Vehicle = new VehicleRig(body,model);
             return f;
@@ -483,7 +485,7 @@ namespace Siltline
                 for (int i=0; i<figures.Length; ++i)
                 {
                     int key=g.Stats.Human && g.People!=null ? g.People[i].Key : g.Id*13+i;
-                    Figure f = figures[i] = Create(model,g.Party < 0 ? 1 : 0,key);
+                    Figure f = figures[i] = Create(model,g.Party < 0 ? 1 : 0,key,g.People?[i].Kit??default);
                     f.Body.name = $"{g.Call} {i+1}";
                     Show(f,false);
                 }
@@ -835,7 +837,7 @@ namespace Siltline
             Sites(camera,fraction,dt,phase);
             t=Timings.Lap(Timings.Part.Buildings,t);
             bool overview=camera.orthographicSize>=45;
-            int distantCount=0;
+            int distantCount=0,packed=0;
             for (int id = 0; id < groups.Count; ++id)
             {
                 Group g = game.Groups[id];
@@ -852,7 +854,7 @@ namespace Siltline
                     var pose = game.FriendlyMotion(g,i,fraction);
                     // A vacancy stays empty until the recruit's first report.
                     if (pose.Recovered || g.People[i].Recovered) { Show(f,false); continue; }
-                    if (g.Stats.Human && f.Person.Key!=g.People[i].Key) Outfit(f,g.People[i].Key);
+                    if (g.Stats.Human && f.Person.Key!=g.People[i].Key) Outfit(f,g.People[i].Key,pose.Kit);
                     f.Wear.Observe(game.Map,g.People[i].Key,g.Role,pose,game.Ticks,wearPass,f.Vehicle?.Track ?? 0);
                     Count(pose);
                     Vector3 coordinate=Sample(f,pose.Position);
@@ -864,14 +866,21 @@ namespace Siltline
                         f.DisplayPoint=coordinate;
                         if (inFrame && !pose.Shouldered)
                         {
-                            // Keep the individual motion in a single instanced draw.
+                            // One batch for all bodies. Pack wearers occupy the prefix
+                            // so the bag draw can reuse the very same transforms.
                             // No animation graphs, skinning or hidden transform updates.
                             float stride=pose.Speed>.22f ? Mathf.Sin(phase*13/f.Stature+f.Phase*11) : 0;
                             float stature=pose.Health==Condition.Unable || pose.Dead || pose.Stance==Stance.Prone ? .17f :
                                 (pose.Exposed || pose.Aiming) && !pose.Indoors && f.SampleWeight>1.09f ? 1 :
                                 pose.Stance==Stance.Crouch || pose.Pose==Duty.Resting || pose.Pose==Duty.Working ? .72f :
                                 1+(.024f+.032f*Mathf.Clamp01(pose.Speed/5))*stride;
-                            distantPoses[distantCount++]=Matrix4x4.TRS(coordinate,
+                            int slot=distantCount++;
+                            if (pose.Kit.Load!=FieldLoad.NoPack)
+                            {
+                                if (slot!=packed) distantPoses[slot]=distantPoses[packed];
+                                slot=packed++;
+                            }
+                            distantPoses[slot]=Matrix4x4.TRS(coordinate,
                                 Quaternion.LookRotation(-pose.Facing.World(0)),new Vector3(f.Person.Width,stature,1.13f)*f.Stature);
                         }
                         f.Placed=false;
@@ -890,6 +899,7 @@ namespace Siltline
             {
                 var batch=new RenderParams(distantPaint) { camera=camera, receiveShadows=false };
                 Graphics.RenderMeshInstanced(batch,distantPerson,0,distantPoses,distantCount);
+                if (packed>0) Graphics.RenderMeshInstanced(batch,distantPack,0,distantPoses,packed);
             }
             t=Timings.Lap(Timings.Part.Figures,t);
             Contacts(camera,fraction,phase,dt);
@@ -965,6 +975,8 @@ namespace Siltline
         void Animate(Figure f,Role role,Motion pose,float phase,float dt,bool signal)
         {
             bool human=Profile.Roster[(int)role].Human;
+            if (human && (f.Person.Item!=pose.Kit.Carried || f.Person.Load!=pose.Kit.Load))
+                Dress(f,f.Person.Key,pose.Kit);
             if (human && f.Wear.Dirty) Opacity(f,f.Opacity,true);
             bool fallen=human && (pose.Dead || pose.Health==Condition.Unable || pose.Pose==Duty.Evacuated);
             if (fallen) f.RejoinOffset=Vector2.zero;
@@ -1236,7 +1248,7 @@ namespace Siltline
                 var coordinate=f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
                 bool draw=InFrame(camera,coordinate,enemy.Role) && !CutAway(enemy.Motion);
                 if (draw && f==null)
-                    sightings.Add(enemy.Key,f=Create(enemy.Role.ToString(),-1,enemy.Key));
+                    sightings.Add(enemy.Key,f=Create(enemy.Role.ToString(),-1,enemy.Key,enemy.Motion.Kit));
                 ContactWear(f,enemy);
                 if (!draw)
                 {

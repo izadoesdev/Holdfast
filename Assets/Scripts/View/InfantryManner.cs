@@ -91,7 +91,7 @@ namespace Siltline
 
                 // Draw only at a decision, never once per frame or per loop
                 // of the walk/idle clips. Keep the simulation RNG untouched.
-                uint bits=MixKey(unchecked((uint)person.Key+sequence++*0x9e3779b9u));
+                uint bits=PersonalKit.MixKey(unchecked((uint)person.Key+sequence++*0x9e3779b9u));
                 Current=Choose(pose,style.Job,effort,(bits&255)/256f,halted);
                 if (!halted && Current==previous && Current!=Habit.Survey) Current=Habit.Survey;
                 previous=Current;

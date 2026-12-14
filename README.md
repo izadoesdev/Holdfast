@@ -352,6 +352,18 @@ ten infantry roles have distinct kit, near and far models, and animations
 for movement, work, injury and aid. Within a role, each recruit keeps a
 face and headgear, clothing cut, pack, height and movement style. The
 inspection card shows their face, even after you zoom away and come back.
+Hover a name or press **I** to see the kit in their last report. Most
+people wear the full set. Some leave the rucksack, belt or vest behind.
+Medics, engineers and other specialists keep the bags their work requires.
+Replacements bring their own gear.
+
+Each new foot unit has one smoke grenade. Soldiers use it on their own
+initiative when moving under heavy strain or helping someone under pressure.
+Smoke drifts for 14 seconds and obscures both sides' view as it thickens.
+It causes no damage. A field dressing gives a helper
+a one-time head start on care. A thermos helps a tired soldier recover
+during a quiet rest. Map cases and rope are personal details.
+
 Watch the fingers open during a signal and the knee pads roll as the legs bend.
 A fall starts from the current stride or prone pose. Eighteen linked points
 move at 120 steps per game second, so the shoulders, wrists and toes can

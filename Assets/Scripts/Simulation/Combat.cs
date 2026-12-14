@@ -143,7 +143,7 @@ namespace Siltline
                 var outward=post>=0 && into.CanAdapt ? into.Facing(post) : point-into.Center;
                 if (Vector2.Dot(outward,delta)>=0) return false;
             }
-            return map.ClearView(Eye,observer.Team.Stats.Eye+observer.FloorHeight,
+            return map.ClearSight(Eye,observer.Team.Stats.Eye+observer.FloorHeight,
                 point,height+(into?.Floor ?? 0),window,into);
         }
     }

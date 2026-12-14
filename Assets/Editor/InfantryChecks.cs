@@ -29,6 +29,101 @@ namespace Siltline.Editor
             Check(count==looks.Length,"wardrobe combinations unreachable");
         }
 
+        static void Kit(Vale flat,Vector2 at)
+        {
+            int[] loads=new int[4];
+            for (int key=0;key<2400;key++)
+            {
+                var kit=PersonalKit.Issue(Role.Line,key,key%6,6);
+                ++loads[(int)kit.Load];
+                Check(PersonalKit.Issue(Role.Medic,key,key%3,3).Load!=FieldLoad.NoPack &&
+                    PersonalKit.Issue(Role.Engineer,key,key%4,4).Load!=FieldLoad.NoPack,
+                    "missing a role bag");
+            }
+            Check(loads[0]>1700 && loads[1]>loads[2] && loads[2]>loads[3] && loads[3]>0,
+                "kit omissions missing or too frequent");
+
+            var game=new Skirmish(flat);
+            var team=game.StageCheck(1,Role.Line,at);
+            var group=game.Groups[team.Id];
+            Person Find(Special item) => Array.Find(team.People,p=>p.Kit.Carried==item);
+            foreach (Special item in Enum.GetValues(typeof(Special)))
+                Check(Find(item)!=null,"missing personal item "+item);
+            var carrier=Find(Special.Smoke);
+            var before=group.People[carrier.Slot];
+            var rounds=carrier.Grenades;
+            game.Tick();
+            Check(!carrier.Kit.Spent && game.Map.Smoke.Count==0,"quiet unit spent its smoke");
+            carrier.Strain=.76f;
+            game.Tick();
+            Check(!carrier.Kit.Spent && game.Map.Smoke.Count==0,"stationary observer wasted smoke");
+            var origin=carrier.Position;
+            Check(carrier.Accept(game.Map,origin+Vector2.up*24,1) && carrier.Walking,"missing departure");
+            game.Tick();
+            var pose=game.FriendlyMotion(group,carrier.Slot,1);
+            Check(game.Map.Smoke.Count==1 && game.Map.Smoke[0].Origin.Ground()==origin &&
+                game.VisibleSmoke(game.Map.Smoke[0]) && pose.Kit.Spent && pose.Kit.Carried==Special.None &&
+                carrier.Grenades==rounds && game.Grenades.Count==0 && carrier.Health==Condition.Fit,
+                "smoke was not a separate non-damaging item");
+            Check(group.People[carrier.Slot].Kit.Carried==Special.Smoke,
+                "a private equipment change bypassed the radio");
+            for (int i=0;i<120;i++) game.Tick();
+            Check(group.People[carrier.Slot].Kit.Spent && before.Kit.Carried==Special.Smoke,
+                "smoke use missing from roll call or changed an old report");
+            for (int i=120;i<SmokeCloud.Lifetime;i++) game.Tick();
+            carrier.Strain=.78f;
+            Check(carrier.Accept(game.Map,carrier.Position+Vector2.up*24,2),"missing second departure");
+            game.Tick();
+            Check(game.Map.Smoke.Count==0 && carrier.Kit.Spent,"spent smoke came back");
+
+            var outfit=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/Line"));
+            try
+            {
+                foreach (var skin in outfit.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    var previous=default(FieldView.Individual);
+                    foreach (var kind in new[]{FieldLoad.NoPack,FieldLoad.NoVest,FieldLoad.NoBelt,FieldLoad.Full})
+                    {
+                        var fresh=new FieldView.Individual(1_000_002,new PersonalKit(kind,Special.Smoke));
+                        fresh.Wear(skin,previous);
+                        float Weight(string name) => skin.GetBlendShapeWeight(FieldView.Individual.Shape(skin.sharedMesh,name));
+                        Check(Weight("Special1")==100,"carrier missing a visible item");
+                        for (int i=1;i<=3;i++)
+                            Check(Weight("Load"+i)==(i==(int)kind ? 100 : 0),"old clothing survived replacement");
+                        if (kind==FieldLoad.NoPack)
+                            for (int i=1;i<=5;i++) Check(Weight("Pack"+i)==0,"floating pack contents");
+                        var used=new FieldView.Individual(fresh.Key,new PersonalKit(kind,Special.Smoke,true));
+                        used.Wear(skin,fresh);
+                        Check(Weight("Special1")==0 && used.Face==fresh.Face && used.Pack==fresh.Pack,
+                            "using smoke did not clear the pocket independently");
+                        previous=used;
+                    }
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(outfit); }
+
+            var terrain=new Battlefield(flat);
+            var unit=new Section(0,1,Role.Line,"Field",at,-1,terrain,0);
+            var helper=Array.Find(unit.People,p=>p.Kit.Carried==Special.Dressing);
+            var patient=Array.Find(unit.People,p=>p.Kit.Carried==Special.None);
+            patient.Health=Condition.Injured;
+            patient.Position=helper.Position+Vector2.right*.4f;
+            helper.Assist(terrain,patient);
+            helper.Step(terrain,1);
+            float aided=patient.Aid;
+            helper.Step(terrain,2);
+            Check(helper.Kit.Spent && aided>.19f && patient.Aid>aided && patient.Aid-aided<.02f,
+                "dressing missing or reused");
+            var resting=Array.Find(unit.People,p=>p.Kit.Carried==Special.Thermos);
+            resting.Fatigue=.9f;
+            resting.Duty=Duty.Resting;
+            resting.RestUntil=80;
+            resting.Step(terrain,1);
+            resting.Step(terrain,2);
+            Check(resting.Kit.Spent && resting.Kit.Carried==Special.Thermos && resting.Fatigue is >.7f and <.8f,
+                "thermos discarded or used more than once");
+        }
+
         static void GroundContacts(Battlefield map,Vector2 at)
         {
             var ground=new LandingSurface();
@@ -342,6 +437,7 @@ namespace Siltline.Editor
             var goal=start+Vector2.up*78;
             Footwork(new Battlefield(flat),start);
             SmokeBreaks(flat,start);
+            Kit(flat,start);
 
             (float distance,float fatigue) Travel(bool run)
             {

@@ -11,34 +11,33 @@ namespace Siltline
             (unchecked((uint)key*step+origin)>>8)*(1f/16777216);
         static float MotionPhase(int key) => SampleKey(key,0x6a09e667u,0x3e353f7du);
 
-        static uint MixKey(uint key)
-        {
-            uint bits=unchecked(key+0x9e3779b9u);
-            bits=unchecked((bits^(bits>>16))*0x7feb352du);
-            bits=unchecked((bits^(bits>>15))*0x846ca68bu);
-            return bits^(bits>>16);
-        }
-
         internal readonly struct Individual
         {
             public readonly int Key, Face, Dress, Pack;
+            public readonly FieldLoad Load;
+            public readonly Special Item;
             public readonly float Height, Drive, Bias, Curiosity;
 
             // 12 bins, .618 cycles per person. Even the closest pair in
             // any six consecutive identities is >1/12 of a cycle apart.
             public static int Head(int key) => (int)(12*SampleKey(key,0x9e3779b9u,0x3ac9565fu));
 
-            public Individual(int key)
+            public Individual(int key,PersonalKit kit=default)
             {
                 Key=key;
                 Face=Head(key);
                 Dress=(int)(6*SampleKey(key,0x2e39dc85u,0x10d39199u));
-                Pack=(int)(6*SampleKey(key,0xbb67ae85u,0x82d98319u));
+                Load=kit.Load;
+                Item=kit.Carried;
+                // Load1 folds the whole pack, including its stowage. Pack3
+                // and Pack5 add cross straps which need the vest underneath.
+                int bag=(int)(6*SampleKey(key,0xbb67ae85u,0x82d98319u));
+                Pack=Load==FieldLoad.NoPack || Load==FieldLoad.NoVest && bag is 3 or 5 ? 0 : bag;
                 Height=.939f+.122f*SampleKey(key,0x5e63152fu,0x76a5de43u);
                 // Keep mannerisms independent of appearance. Recruits with
                 // the same face needn't favour the same foot or look around
                 // at the same time.
-                uint bits=MixKey(unchecked((uint)key));
+                uint bits=PersonalKit.MixKey(unchecked((uint)key));
                 Drive=(bits&255)*(2f/255)-1;
                 Bias=((bits>>8)&255)*(2f/255)-1;
                 Curiosity=((bits>>16)&255)*(2f/255)-1;
@@ -62,10 +61,12 @@ namespace Siltline
             public void Wear(SkinnedMeshRenderer skin,Individual previous)
             {
                 // Art/wardrobe.py: the role's default is the basis shape.
-                // Only set weights at enlistment or when a vacancy is filled.
+                // A spent consumable only switches its own channel.
                 Change(skin,"Face",previous.Face,Face);
                 Change(skin,"Dress",previous.Dress,Dress);
                 Change(skin,"Pack",previous.Pack,Pack);
+                Change(skin,"Load",(int)previous.Load,(int)Load);
+                Change(skin,"Special",(int)previous.Item,(int)Item);
             }
 
             static void Change(SkinnedMeshRenderer skin,string kind,int old,int next)
@@ -93,14 +94,19 @@ namespace Siltline
             }
         }
 
-        static void Outfit(Figure f,int key)
+        static void Dress(Figure f,int key,PersonalKit kit)
         {
-            var person=new Individual(key);
+            var person=new Individual(key,kit);
             foreach (var renderer in f.Renderers)
                 if (renderer is SkinnedMeshRenderer skin) person.Wear(skin,f.Person);
             f.Person=person;
+        }
+
+        static void Outfit(Figure f,int key,PersonalKit kit)
+        {
+            Dress(f,key,kit);
             f.Phase=MotionPhase(key);
-            f.Stature=person.Height;
+            f.Stature=f.Person.Height;
             f.Body.localScale=Vector3.one*f.Stature;
             // Never carry the previous occupant's fall, task or gesture into
             // a new roll call. Ordinary culling never comes through here.
@@ -615,7 +621,7 @@ namespace Siltline
             public static BearingStyle For(Role role,Individual person,Disposition temper)
             {
                 var style=Base(role);
-                float pack=person.Pack switch { 1=>-.14f, 2=>-.055f, 3=>.1f, 4=>.16f, 5=>.075f, _=>0 };
+                float pack=person.Load==FieldLoad.NoPack ? -.33f : person.Pack switch { 1=>-.14f, 2=>-.055f, 3=>.1f, 4=>.16f, 5=>.075f, _=>0 };
                 float drive=temper switch
                 {
                     Disposition.Impulsive=>.64f, Disposition.Resolute=>.32f,
@@ -627,7 +633,7 @@ namespace Siltline
                     Disposition.Impulsive=>.68f, Disposition.Careful=>.8f,
                     Disposition.Resolute=>1.35f, Disposition.Steady=>1.16f, _=>1
                 };
-                return new BearingStyle(Mathf.Clamp01(style.Load+pack-.065f*person.Drive),
+                return new BearingStyle(Mathf.Clamp01(style.Load+pack-(person.Load==FieldLoad.NoVest ? .12f : 0)-.065f*person.Drive),
                     style.Sweep*(1+.22f*person.Curiosity),style.Lift+3.5f*person.Bias,
                     style.Interval*interval*(1-.18f*person.Curiosity+.06f*person.Bias),drive,role);
             }

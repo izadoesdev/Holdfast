@@ -48,7 +48,7 @@ namespace Siltline
             RenderSettings.fogEndDistance=distance+span*Mathf.Lerp(3.25f,2.8f-.52f*glare,detail);
         }
 
-        internal static readonly Vector3 Breeze=new Vector3(1.24f,0,.45f);
+        internal static readonly Vector3 Breeze=Battlefield.Breeze;
         const int Size = 32;
         internal float Foliage=1, DrawDistance=1;
         const int Edges = Size * 2;

@@ -214,10 +214,53 @@ namespace Siltline
         public static Vector2 Ground(this Vector3 p) => new Vector2(p.x, p.z);
     }
 
+    // The view samples the same envelope between ticks. Cache the integer
+    // sample once for all observers, independent of camera and detail settings.
+    internal readonly struct SmokeCloud
+    {
+        public const int Lifetime=280;
+        public readonly Vector3 Origin;
+        public readonly int Tick,Side;
+        readonly Vector3 center;
+        readonly float radiusSquared,density;
+
+        internal SmokeCloud(Vector3 origin,int tick,int side,int now) : this()
+        {
+            Origin=origin;
+            Tick=tick;
+            Side=side;
+            center=Center(now);
+            float r=Radius(now);
+            radiusSquared=r*r;
+            density=r>0 ? Opacity(now)/radiusSquared : 0;
+        }
+
+        public float Radius(float tick) => Mathf.SmoothStep(0,4,(tick-Tick)/48);
+        public float Opacity(float tick) => Mathf.SmoothStep(0,1,(tick-Tick)/22)*
+            Mathf.SmoothStep(0,1,(Tick+Lifetime-tick)/100);
+        public Vector3 Center(float tick) => Origin+Vector3.up*(Radius(tick)*.41f)+
+            Battlefield.Breeze*(Mathf.Max(0,tick-Tick)*Skirmish.Step*.21f);
+
+        // Integrate a soft sphere (density falls with squared radius) only
+        // along the part of the sight segment actually inside the cloud.
+        internal float Depth(Vector3 eye,Vector3 dir,float length)
+        {
+            var offset=center-eye;
+            float along=Vector3.Dot(offset,dir);
+            float chord=radiusSquared-(offset-dir*along).sqrMagnitude;
+            if (chord<=0 || density==0) return 0;
+            float half=Mathf.Sqrt(chord);
+            float lo=Mathf.Max(-half,-along),hi=Mathf.Min(half,length-along);
+            return hi<=lo ? 0 : density*(hi-lo)*(chord-(lo*lo+lo*hi+hi*hi)/3);
+        }
+    }
+
     public sealed class Battlefield
     {
         public const int Width = 640, Height = 512;
         public const float DeckHeight = 1.24f;
+        internal static readonly Vector3 Breeze=new(1.24f,0,.45f);
+        internal readonly List<SmokeCloud> Smoke=new(8);
         public readonly Vale Layout;
         public readonly Routes Routes = new Routes();
         public readonly List<(Vector2 a, Vector2 b)> Cuts = new List<(Vector2, Vector2)>();
@@ -638,6 +681,41 @@ namespace Siltline
                 result = p;
             }
             return result;
+        }
+
+        internal void AddSmoke(Vector3 origin,int tick,int side=0) =>
+            Smoke.Add(new SmokeCloud(origin,tick,side,tick));
+
+        internal void AdvanceSmoke(int tick)
+        {
+            for (int i=Smoke.Count-1;i>=0;--i)
+            {
+                var cloud=Smoke[i];
+                if (tick-cloud.Tick>=SmokeCloud.Lifetime) Smoke.RemoveAt(i);
+                else Smoke[i]=new SmokeCloud(cloud.Origin,cloud.Tick,cloud.Side,tick);
+            }
+        }
+
+        // Only live observations see the haze. Static map queries (road
+        // planning, solid obstructions, etc.) keep using ClearView.
+        internal bool ClearSight(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
+        {
+            if (Smoke.Count==0) return ClearView(a,aHeight,b,bHeight,from,into);
+            var eye=a.World(Elevation(a)+aHeight);
+            var point=b.World(Elevation(b)+bHeight);
+            if (!ClearViewAt(a,eye.y,b,point.y,SightDensity,from,into)) return false;
+            const float obscured=1.55f;
+            var line=point-eye;
+            float length=line.magnitude;
+            if (length<=obscured) return true;
+            var dir=line/length;
+            float depth=0;
+            foreach (var cloud in Smoke)
+            {
+                depth+=cloud.Depth(eye,dir,length);
+                if (depth>=obscured) return false;
+            }
+            return true;
         }
 
         // Walls of the building someone looks out of, or into, don't block that

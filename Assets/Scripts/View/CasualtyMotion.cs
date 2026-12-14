@@ -291,7 +291,13 @@ namespace Siltline
                     Role.Sniper=>(.353f,new Vector3(.12f,.174f,.341f),.048f),
                     _=>(.353f,new Vector3(.12f,.174f,.341f),.047f)
                 };
-                if (role is Role.Line or Role.Scout or Role.Medic or Role.Engineer)
+                if (f.Person.Load==FieldLoad.NoPack)
+                {
+                    // Without the rucksack the back of the vest bears the load.
+                    pack=.172f;
+                    packRim=new Vector3(.153f,.142f,.155f);
+                }
+                else if (role is Role.Line or Role.Scout or Role.Medic or Role.Engineer)
                 {
                     // The soft pack morph scales vertically about the webbing
                     // 15.4 cm below Chest, not about the centre of the bag.
@@ -361,7 +367,7 @@ namespace Siltline
                 // shoulders with both gloves, not the old impact direction.
                 centre=Vector3.Lerp(centre,origin+along*(.037f*scale),f.Hit.Pull);
                 Point(Seat,0,0,f.Hit.FaceDown ? .15f : .166f);
-                Point(Chest,0,.246f,f.Hit.FaceDown ? .204f : pack-.018f);
+                Point(Chest,0,.246f,f.Hit.FaceDown ? (f.Person.Load==FieldLoad.NoVest ? .145f : .204f) : pack-.018f);
                 Point(Skull,.067f*lean,.64f,.153f);
                 Point(Kit,-.74f,.08f+.26f*f.Phase,kitWidth);
                 Side(Left,1);
@@ -631,7 +637,7 @@ namespace Siltline
                 var chest=bones[1].position;
                 var hips=links[0].position;
                 Shadow(hips,chest,.39f,.275f,.72f);
-                Shadow(chest,bones[2].position,.314f,f.Hit.FaceDown ? .215f : pack,.55f);
+                Shadow(chest,bones[2].position,.314f,f.Hit.FaceDown ? (f.Person.Load==FieldLoad.NoVest ? .145f : .215f) : pack,.55f);
                 Shadow(head,head+bones[3].up*(.185f*scale),.226f,.156f,.61f);
                 Side(5,f.Left);
                 Side(9,f.Right);
@@ -710,7 +716,9 @@ namespace Siltline
                 turn=Quaternion.Slerp(chest.rotation,turn,Mathf.SmoothStep(0,1,h.Progress*1.75f));
                 float length=(chest.position-spine.position).magnitude;
                 var probe=spine.position+(ribs-spine.position).normalized*length;
-                float pad=h.FaceDown ? Mathf.Max(Edge(-.074f,-.241f),Edge(.105f,-.204f)) :
+                float pad=h.FaceDown ? f.Person.Load==FieldLoad.NoVest ?
+                    Mathf.Max(Edge(-.074f,-.135f),Edge(.105f,-.15f)) :
+                    Mathf.Max(Edge(-.074f,-.241f),Edge(.105f,-.204f)) :
                     Mathf.Max(Edge(packRim.y,packRim.z,packRim.x),Mathf.Max(Edge(-.086f,pack-.009f),Edge(.135f,pack-.007f)));
                 // The diagonal load also extends below the waist. Support both
                 // ends on slopes so the lower corner cannot sink on a roll.

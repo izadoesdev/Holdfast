@@ -1,7 +1,7 @@
-"""Three independent, static shape selections on each of the two infantry skins.
+"""Personal shape selections on each of the two infantry skins.
 
-The default (index zero) is the role portrait. A soldier wears at most one
-other face, cut and pack. No extra armature, draw, material or animation track.
+Index zero is the role portrait. Each channel adds at most one active
+shape, with no extra armature, draw, material or animation track.
 """
 from contextlib import contextmanager
 
@@ -16,7 +16,7 @@ FACES = ((1,0,1), (1.09,.003,1.02), (.92,-.004,.95), (1.04,.005,1.07),
          (.95,0,1), (1.07,-.001,.95), (.93,.003,1.06), (1.03,-.002,1))
 CUTS = (1,.913,1.114,.966,1.053,.939)
 PACKS = ((1,1),(.85,.78),(.94,.91),(1.06,1.07),(1.145,1.058),(.9,1.12))
-SIZES = {"Face":len(FACES), "Dress":len(CUTS), "Pack":len(PACKS)}
+SIZES = {"Face":len(FACES), "Dress":len(CUTS), "Pack":len(PACKS), "Load":4, "Special":6}
 
 
 @contextmanager
@@ -24,6 +24,15 @@ def option(part,channel,wearers):
     """Mark a whole island, including its own UVs and edge normals."""
     first = len(part.verts)
     yield
+    island(part,first,channel,wearers)
+
+
+def omit(part,first,load):
+    """Fold a complete item including any attachments already on it."""
+    island(part,first,"Load",[i for i in range(SIZES["Load"]) if i!=load])
+
+
+def island(part,first,channel,wearers):
     if len(part.verts)==first:
         return
     if not hasattr(part,"options"):
@@ -45,8 +54,7 @@ def lining(bone,part,p):
 
 
 def dress(mesh,model,lining_points):
-    """Author in Blender bind space. Each channel changes disjoint islands,
-    so the three selections commute and the original rig remains untouched."""
+    """Author the selections in Blender bind space, on the original rig."""
     full = np.empty((len(mesh.data.vertices),3),dtype="f")
     mesh.data.vertices.foreach_get("co",full.ravel())
     folded = np.asarray(lining_points,dtype="f")
@@ -73,13 +81,18 @@ def dress(mesh,model,lining_points):
         for span,kind,wearers in getattr(part,"options",()):
             indices = slice(offset+span.start,offset+span.stop)
             panels[kind].append((indices,wearers))
-            if kind!="Dress":
+            if kind not in ("Dress","Load"):
                 width[indices] = 0
         offset += len(part.verts)
 
     def select(points,kind,index):
         for span,wearers in panels[kind]:
-            points[span] = (full if index in wearers else folded)[span]
+            # Keep the base cut of retained equipment. Restoring the raw
+            # vertices would unfold every Pack option on a retained bag.
+            if index not in wearers:
+                points[span] = folded[span]
+            elif 0 not in wearers:
+                points[span] = full[span]
 
     base = full.copy()
     for kind in panels:

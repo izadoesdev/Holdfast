@@ -121,6 +121,33 @@ namespace Siltline
             return MobileRelay(s);
         }
 
+        // Test the near face, not the opaque core. An unseen source never
+        // exposes a carrier, and a witness can arrive after the cloud formed.
+        internal bool VisibleSmoke(in SmokeCloud cloud)
+        {
+            if (cloud.Side>0) return true;
+            var center=cloud.Center(Ticks);
+            var at=center.Ground();
+            float radius=cloud.Radius(Ticks);
+            foreach (var team in blue)
+            {
+                if (team.Safe || team.Isolated) continue;
+                foreach (var observer in team.People)
+                {
+                    if (!observer.Mobile) continue;
+                    var look=new Look(observer,Ticks,true);
+                    var delta=look.Eye-at;
+                    if (delta.sqrMagnitude>(look.Radius+radius)*(look.Radius+radius)) continue;
+                    var rim=at+Vector2.ClampMagnitude(delta,radius*.85f);
+                    if (look.Sees(Map,rim,Mathf.Max(.45f,center.y-Map.Elevation(rim)))) return true;
+                }
+            }
+            foreach (var drone in Drones)
+                if (Groups[drone.Id].Scouting && DistanceSquared(drone.DronePoint,at)<=DroneRadius*DroneRadius &&
+                    Map.ClearSight(drone.DronePoint,DroneHeight,at,center.y+radius-Map.Elevation(at))) return true;
+            return false;
+        }
+
         void Observe(Person observer)
         {
             var s = observer.Team;
@@ -166,7 +193,7 @@ namespace Siltline
                     float cost=observer.AidCost(p,DistanceSquared(p.Position,look.Eye),Ticks);
                     if (!float.IsFinite(cost) || cost>bestAid || (cost==bestAid && p.Key>=casualty.Key)) continue;
                     bool fallen=p.Health==Condition.Dead;
-                    if (!Map.ClearView(look.Eye,fallen ? 1.5f : s.Stats.Eye,p.Position,fallen ? .5f : p.Team.Stats.Eye)) continue;
+                    if (!Map.ClearSight(look.Eye,fallen ? 1.5f : s.Stats.Eye,p.Position,fallen ? .5f : p.Team.Stats.Eye)) continue;
                     bestAid=cost;
                     casualty=p;
                     continue;
@@ -580,7 +607,7 @@ namespace Siltline
                             edge+=(eye-site.Position)/Mathf.Max(1,scale);
                         }
                         if (p.Inside ? !new Look(p,Ticks,true).Sees(Map,edge,3.3f,site.Host) :
-                            !Map.ClearView(eye,p.Team.Stats.Eye,edge,3.3f,null,site.Host)) continue;
+                            !Map.ClearSight(eye,p.Team.Stats.Eye,edge,3.3f,null,site.Host)) continue;
                         ReportSite(p.Team,desk,site,index);
                         break;
                     }
@@ -658,7 +685,13 @@ namespace Siltline
             {
                 Real(p.Position.x); Real(p.Position.y); Real(p.Facing.x); Real(p.Facing.y);
                 Mix((int)p.Health); Mix((int)p.Duty); Real(p.Strain); Mix(p.Grenades); Mix(p.LastOrder);
+                Mix((int)p.Kit.Load); Mix((int)p.Kit.Issued); Mix(p.Kit.Spent ? 1 : 0);
                 Mix(p.Ammo); Mix(p.Injuries); Mix(p.Bleeding); Mix(p.Helper?.Key??-1); Mix(p.Recovered?1:0);
+            }
+            foreach (var cloud in Map.Smoke)
+            {
+                Mix(cloud.Tick); Mix(cloud.Side);
+                Real(cloud.Origin.x); Real(cloud.Origin.y); Real(cloud.Origin.z);
             }
             Mix(Headquarters.Contacts.Count); Mix(ResidentDesk.Contacts.Count);
             Mix(Map.Routes.Revision); Mix(shots.Count); Mix(live.Count); Mix(shells.Count);
@@ -672,6 +705,7 @@ namespace Siltline
             Timings.Clock = Ticks;
             long start = Timings.Start(), t = start;
             Map.Routes.NewTick(Ticks);
+            Map.AdvanceSmoke(Ticks);
             PrepareMotion();
             t = Timings.Lap(Timings.Part.Motion,t);
             outbound.Advance(Ticks);
