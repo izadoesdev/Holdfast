@@ -25,9 +25,10 @@ namespace Siltline
     // rumble, wrecks crackle, and each line on the radio gets a squelch.
     public sealed class FieldAudio
     {
-        // Six reports, two crossings, four landings. A volley can't consume
+        // Six reports, two crossings, four landings and one incoming scream. A volley can't consume
         // the crossing or landing voices, even while its reports are in flight.
-        const int Pass = 6, Landing = 8, Voices = 12, Beds = 3;
+        const int Pass = 6, Landing = 8, Incoming = 12, Voices = 13, Beds = 3;
+        const float IncomingSeconds = 1.6f;
         // The bus level at the height of a fight, the peak ceiling (-6 dBFS)
         // and the envelope step. A quiet stretch sits 4 dB under the bus.
         const float Bus = .36f, Calm = .62f, Ceiling = .5f, Block = .01f;
@@ -331,6 +332,7 @@ namespace Siltline
             }
             foreach (var round in game.Grenades)
                 if (round.Explosion > heardTo && round.Explosion <= now) Hear(rig,round.Landing.Ground(),"Grenade",1);
+            foreach (var round in game.Shells) Mortar(rig,round,now,fast);
             Collapses(rig);
             heardTo = now;
             if (heard.Count > 0)
@@ -348,7 +350,7 @@ namespace Siltline
                         duckPass = Mathf.Max(duckPass,Mathf.Min(1,item.Gain*1.8f));
                     }
                     else if (item.Lane == Landing) ++impacts;
-                    else ++reports;
+                    else if (item.Lane == 0) ++reports;
                     if (item.Sound == "Ricochet") nextSkip = time+.48f;
                 }
             }
@@ -395,7 +397,7 @@ namespace Siltline
             float delay = item.Delay+Mathf.Min(.6f,Mathf.Max(0,item.Ground-25)/343);
             float start = time+delay;
             float gain = item.Gain*Bus*Mathf.Lerp(Calm,1,intensity)*(fast ? .8f : 1)*(remote ? .76f : 1);
-            int end = item.Lane == 0 ? Pass : item.Lane == Pass ? Landing : Voices;
+            int end = item.Lane == 0 ? Pass : item.Lane == Pass ? Landing : item.Lane == Landing ? Incoming : Voices;
             int slot = -1;
             float weakest = gain;
             for (int v = item.Lane; v < end; ++v)
@@ -423,7 +425,7 @@ namespace Siltline
             var clip = clips[take];
             voice.Stop();
             voice.clip = clip;
-            voice.pitch = .94f+Roll()*.12f;
+            voice.pitch = item.Lane == Incoming ? clip.length/IncomingSeconds : .94f+Roll()*.12f;
             voice.panStereo = item.Pan;
             sweep[slot] = new Vector2(item.Pan,item.EndPan);
             air[slot].cutoffFrequency = Mathf.Min(Muffle(item.Distance),Mathf.Lerp(19500,3100,Mathf.Clamp01(perspective*1.4f)));
@@ -437,6 +439,18 @@ namespace Siltline
             origin[slot] = item.At;
             envelopes.TryGetValue(clip,out shapes[slot]);
             return true;
+        }
+
+        // The hollow thump of the tube, from where it stands when seen and as a
+        // muffled report when not; the incoming scream ends on the burst.
+        void Mortar(FieldCamera rig,in Shell round,int now,bool fast)
+        {
+            if (round.Tick > heardTo && round.Tick <= now)
+                Hear(rig,round.Muzzle.Ground(),"MortarLaunch",round.Launch ? .78f : .34f,delay:round.Launch ? 0 : .2f,distant:!round.Launch);
+            var at = round.Landing.Ground();
+            int warn = round.Explosion-Mathf.RoundToInt(IncomingSeconds/Skirmish.Step*(fast ? 4 : 1));
+            if (warn > heardTo && warn <= now) Hear(rig,at,"MortarIncoming",.9f,Incoming);
+            if (round.Explosion > heardTo && round.Explosion <= now) Hear(rig,at,"MortarBlast",1.2f);
         }
 
         // A building coming down is heard like a blast.

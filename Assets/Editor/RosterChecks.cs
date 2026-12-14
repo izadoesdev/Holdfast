@@ -180,6 +180,7 @@ namespace Siltline.Editor
             CheckInfantry(Role.AntiArmor,Works.Barracks,3);
             CheckInfantry(Role.Sniper,Works.Lookout,2);
             CheckInfantry(Role.Specialist,Works.FieldSchool,4);
+            CheckInfantry(Role.Mortar,Works.Barracks,3);
             CheckQueue();
             CheckActivity();
             for (int i=0;i<roles.Length;i++)

@@ -1,5 +1,5 @@
 """Alder Reach construction stages and field installations. Doors face local -Z."""
-from math import atan2, cos, degrees, sin, pi
+from math import atan2, cos, degrees, radians, sin, pi
 from random import Random
 
 from mathutils import Vector
@@ -587,6 +587,84 @@ def sandbags():
     return m
 
 
+# Light mortar laid for firing: elevation, the tube's length and the
+# height of the breech ball in the baseplate socket.
+MORTAR_ELEVATION, MORTAR_LENGTH, MORTAR_BREECH = 65, 1.0, .072
+
+
+def mortar():
+    """A light 60 mm mortar in action, muzzle toward -Z. The origin is the
+    ground under the baseplate centre, where the breech ball sits."""
+    m = FieldModel("MortarTube")
+    det = m.detail
+    a = radians(MORTAR_ELEVATION)
+    breech = Vector((0, MORTAR_BREECH, 0))
+    axis = Vector((0, sin(a), -cos(a)))
+    def at(t):
+        return breech+axis*(MORTAR_LENGTH*t)
+
+    # Round baseplate, its rim and the raised socket for the breech ball.
+    m.lathe((0,0,0),(0,.046,0),[(0,.235),(.35,.235),(.7,.215),(1,.196)],"armor",18,top="hull",smooth=False)
+    m.lathe((0,.046,0),(0,.09,0),[(0,.072),(1,.058)],"steel",10,top="coal",smooth=False)
+    for i in range(6):
+        u = 2*pi*i/6+pi/6
+        det.bar((.075*cos(u),.049,.075*sin(u)),(.2*cos(u),.049,.2*sin(u)),.024,.022,"armor")
+    det.tube([(-.07,.05,.2),(-.06,.1,.236),(.06,.1,.236),(.07,.05,.2)],.011,"alloy",5)
+
+    # Tube: breech cap, finned breech third, plain barrel, muzzle ring and bore.
+    m.lathe(at(0),at(1),[(0,.044),(.045,.05),(.065,.043),(.34,.043),(.36,.037),
+                         (.95,.037),(.962,.042),(1,.041)],"armor",12,top="night")
+    m.bulb(breech,(.046,.046,.046),"steel",8,4)
+    for i in range(9):
+        t = .085+i*.029
+        det.pipe(at(t),at(t+.011),.052,"alloy",n=12)
+    m.pipe(at(.71),at(.75),.039,"team",n=12)
+    # Collar on the tube and the carrying handle above it.
+    collar = at(.6)
+    m.pipe(at(.57),at(.63),.051,"hull",n=12)
+    det.tube([at(.47)+Vector((0,.032,.068)),at(.5)+Vector((0,.06,.112)),
+              at(.6)+Vector((0,.06,.112)),at(.63)+Vector((0,.032,.068))],.011,"coal",5)
+
+    # Bipod: yoke and traverse under the collar, two shock absorbers back to
+    # the collar, the elevating column and two splayed legs.
+    traverse = collar+Vector((0,-.084,-.09))
+    m.pipe(traverse+Vector((-.135,0,0)),traverse+Vector((.135,0,0)),.024,"alloy",n=8)
+    for s in SIDES:
+        m.pipe(traverse+Vector((s*.058,.01,.012)),collar+Vector((s*.05,-.012,.04)),.019,"hull",n=8)
+    foot = traverse+Vector((0,-.25,-.07))
+    m.pipe(traverse,foot,.026,"hull",n=8)
+    m.pipe(traverse+Vector((0,-.04,-.011)),traverse+Vector((0,-.17,-.048)),.034,"alloy",n=8)
+    for s in SIDES:
+        end = Vector((s*.34,.012,-.68))
+        m.pipe(foot,end,.019,"hull",n=7)
+        m.block(end+Vector((0,.002,0)),(.075,.024,.075),"coal",.012)
+        det.lathe(foot.lerp(end,.08),foot.lerp(end,.22),[(0,.026),(1,.024)],"alloy",8)
+    det.tube([foot.lerp(Vector((-.34,.012,-.68)),.47),Vector((0,foot.y*.45,foot.z-.115)),
+              foot.lerp(Vector((.34,.012,-.68)),.47)],.007,"coal",4)
+    # Hand cranks: elevation under the column head, traverse on the right.
+    crank = traverse+Vector((0,-.17,-.048))
+    det.bar(crank,crank+Vector((.1,-.01,.035)),.012,.012,"steel")
+    det.pipe(crank+Vector((.1,-.01,.035)),crank+Vector((.1,.045,.035)),.011,"coal",n=6)
+    det.bar(traverse+Vector((.135,0,0)),traverse+Vector((.16,-.05,.03)),.012,.012,"steel")
+    det.pipe(traverse+Vector((.16,-.05,.03)),traverse+Vector((.2,-.05,.03)),.011,"coal",n=6)
+    # Optical sight on the left of the yoke, eyepiece toward the crew.
+    sight = traverse+Vector((-.165,.085,.028))
+    m.bar(traverse+Vector((-.135,0,0)),sight,.026,.02,"alloy")
+    m.rounded(sight,(.05,.085,.1),"coal",.012)
+    m.pipe(sight+Vector((0,.025,.04)),sight+Vector((0,.05,.1)),.019,"coal",cap="glass",n=8)
+    det.pipe(sight+Vector((0,.025,-.05)),sight+Vector((0,.025,-.07)),.022,"coal",cap="glass",n=8)
+    det.block(sight+Vector((.028,.02,0)),(.006,.022,.04),"glass")
+
+    # Closed round containers laid beside the weapon, two down and one on top.
+    for x,y,z,turn in ((.47,.047,.06,3),(.575,.047,.09,-2),(.522,.134,.07,1)):
+        u = Vector((sin(radians(turn)),0,cos(radians(turn))))*.22
+        c = Vector((x,y,z))
+        m.lathe(c-u,c+u,[(0,.043),(.04,.047),(.96,.047),(1,.043)],"coal",8,top="olive")
+        m.pipe(c-u*.18,c+u*.18,.049,"olive",n=8)
+        det.pipe(c-u*1.02,c-u,.036,"steel",cap="olive",n=8)
+    return m
+
+
 def wire():
     """A concertina coil between screw pickets, one 4 m segment, barbed close up."""
     m = FieldModel("Wire")
@@ -744,7 +822,7 @@ def conversion_mark(name):
 
 def models():
     for build in (base, barracks, motor_pool, clinic, depot, relay, watchtower,
-                  bunker, nest, sandbags, wire, tank_traps, trench, supply_yard, works,bunkhouse):
+                  bunker, nest, sandbags, mortar, wire, tank_traps, trench, supply_yard, works,bunkhouse):
         yield build()
     for name in ("Clinic","Bunkhouse","Depot","Relay"):
         yield conversion_mark(name)

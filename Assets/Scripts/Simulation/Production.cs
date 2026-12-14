@@ -38,7 +38,7 @@ namespace Siltline
         {
             Role.Scout or Role.Medic => 9, Role.Engineer or Role.Line => 12,
             Role.Guard or Role.Ambulance => 16, Role.Workshop => 20,
-            Role.Sniper => 19, Role.Specialist => 22,
+            Role.Sniper => 19, Role.Specialist => 22, Role.Mortar => 20,
             Role.Warden => 32,
             Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };

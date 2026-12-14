@@ -154,8 +154,8 @@ namespace Siltline
             Role.Sniper => 130, Role.Specialist => 70,
             Role.Warden or Role.Tank or Role.IFV or Role.AFV => 110,
             Role.AntiArmor => 75,
-            // Medics and engineers carry rifles to defend themselves close in.
-            Role.Medic or Role.Engineer => 40, _ => 0
+            // Medics, engineers and mortar crews carry rifles to defend themselves close in.
+            Role.Medic or Role.Engineer or Role.Mortar => 40, _ => 0
         }+(Gunner ? 14 : 0);
         public bool CanShoot => Mobile && Target!=null && patient==null && Duty!=Duty.Working &&
             (!Inside || Duty==Duty.Holding) && Helper==null;
@@ -305,7 +305,7 @@ namespace Siltline
             Sheltered=Inside || map.Sheltered(Position) || (!Walking && map.AtEdge(Position) &&
                 (!alert || Screens(map,Position,danger)));
             Stance=Inside ? Stance.Crouch : Pinned && !Withdrawing(tick) ? Stance.Prone :
-                alert || Sheltered || patient!=null || Health==Condition.Injured ? Stance.Crouch : Stance.Stand;
+                alert || Sheltered || patient!=null || Health==Condition.Injured || Serving ? Stance.Crouch : Stance.Stand;
             if (!alert || Inside || Walking || Pinned || patient!=null || Team.Work!=null ||
                 Building!=null || Team.Party>=0 || tick<DiveUntil) return;
             if (Duty==Duty.Resting) RestUntil=Mathf.Max(RestUntil,tick+40);
@@ -520,6 +520,7 @@ namespace Siltline
                 }
                 Shoot(p,enemy,distance);
             }
+            MortarStep();
         }
 
         Vector3 Point(Person p)

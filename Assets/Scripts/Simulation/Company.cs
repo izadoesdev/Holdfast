@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Hauler, Ambulance, Workshop, AntiArmor, Tank, IFV, AFV, Sniper, Specialist }
+    public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Hauler, Ambulance, Workshop, AntiArmor, Tank, IFV, AFV, Sniper, Specialist, Mortar }
     public enum Works { Trench, ForwardBase, Clinic, Fortify, Barracks, MotorPool, Watchtower, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Lookout, FieldSchool, Outpost }
     public enum Condition { Fit, Injured, Exhausted, Unable, Dead }
     public enum Stance { Stand, Crouch, Prone }
@@ -58,7 +58,9 @@ namespace Siltline
             new Profile("IFV · Badger", "Park to share a small reserve with nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
             new Profile("AFV · Swift", "Mobile relay. Speeds nearby friendly messages.", Travel.Wheel,1,160,8.1f,2),
             new Profile("Sniper pair", "Two observers with extended reach.", Travel.Foot,2,95,2.55f),
-            new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f)
+            new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
+            // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
+            new Profile("Mortar team", "Halts to fire on enemies reported 70 to 600 m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,120,2.3f)
         };
     }
 
@@ -143,7 +145,7 @@ namespace Siltline
         // The building that trains each role. A side's main FOB counts as a forward base.
         public static Works Trains(Role role) => role switch
         {
-            Role.Line or Role.Guard or Role.AntiArmor => Works.Barracks,
+            Role.Line or Role.Guard or Role.AntiArmor or Role.Mortar => Works.Barracks,
             Role.Sniper => Works.Lookout,
             Role.Specialist => Works.FieldSchool,
             Role.Warden or Role.Mole or Role.Hauler or Role.Ambulance or Role.Workshop or
@@ -162,7 +164,7 @@ namespace Siltline
                 false, 65, 2, 72, 9, 7, scale: .78f),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
                 true, Structure.Price, 0, 48, 0, 0),
-            new Blueprint(Works.Barracks, "Barracks", "Barracks", "Trains rifle squads, guards and AT teams. Adds two slots.",
+            new Blueprint(Works.Barracks, "Barracks", "Barracks", "Trains rifle squads, guards, AT and mortar teams. Adds two slots.",
                 false, 90, 2, 104, 12, 9, slots: 2, scale: .75f),
             new Blueprint(Works.MotorPool, "Motor pool", "MotorPool", "Builds tanks, IFVs, AFVs, carriers, excavators and support vehicles.",
                 false, 110, 2, 120, 14, 10, slots: 1, scale: .75f),

@@ -38,11 +38,10 @@ PALETTE = {
     "roll": ("716346","424a39"), "lamp": ("d4bf8a","d4bf8a"),
     "strap": ("786446","434d38"),
 }
-ROLES = ("Line","Scout","Medic","Engineer","Guard","AntiArmor","Sniper","Specialist")
+# Mortar fills the slot an old patch left, so Sniper and Specialist keep
+# the UVs of the exported infantry and the sheet stays 8 by 8.
+ROLES = ("Line","Scout","Medic","Engineer","Guard","AntiArmor","Mortar","Sniper","Specialist")
 for role in ROLES:
-    # Keep the last two patches at the UVs used by the exported infantry.
-    if role=="Sniper":
-        PALETTE["reserved"] = ("000000","000000")
     PALETTE[role] = PALETTE["patch" if role=="Medic" else "binding"]
 UNIFORM = Atlas("Uniform", PALETTE)
 
@@ -77,6 +76,11 @@ def insignia(key):
         for x in (80,128,176):
             line((x,65),(x,191),width=24)
         line((50,128),(206,128),width=15)
+    elif key=="Mortar":
+        # Tube raised over its baseplate, the bipod standing under the muzzle half.
+        line((80,190),(196,56),width=26)
+        line((136,206),(140,124),(198,206),width=18)
+        line((44,204),(116,204),width=22)
     return np.asarray(mask,dtype="f")/255
 
 
@@ -200,8 +204,6 @@ def paint_uniform():
     for team,suffix in enumerate(("", "_Rival")):
         sheet = Image.new("RGB",size)
         for i,(key,(col,row)) in enumerate(UNIFORM.tiles.items()):
-            if key=="reserved":
-                continue
             pigment,normal = swatch(key,team,743+i)
             sheet.paste(pigment,(col*TILE,row*TILE))
             if not team:

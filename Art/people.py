@@ -14,6 +14,7 @@ LIVERY = {
     "Medic": ("dust","linen","patch"), "Engineer": ("canvas","canvas","wood"),
     "Guard": ("pad","sleeve","edge"), "AntiArmor": ("web","smock","wood"),
     "Sniper": ("scarf","leaf","dust"), "Specialist": ("radio","trim","tape"),
+    "Mortar": ("cloth","sleeve","tape"),
 }
 
 
@@ -276,10 +277,10 @@ def arms(m,side,s,role,kit):
 
 def face(h,role,kit):
     skin = {"Scout":"umber","Medic":"ochre","Engineer":"shade",
-            "Specialist":"shade","Guard":"ochre"}.get(role,"face")
+            "Specialist":"shade","Guard":"ochre","Mortar":"umber"}.get(role,"face")
     mask = role in ("Scout","AntiArmor","Sniper")
     visor = role in ("Guard","Specialist")
-    goggles = role in ("Scout","Engineer","AntiArmor")
+    goggles = role in ("Scout","Engineer","AntiArmor","Mortar")
     # Only the catalogue portrait follows the old role defaults. Shared
     # expression, complexion and eyewear islands are modelled just once.
     looks = ((skin,"wrap" if mask else "", "visor" if visor else "shades" if goggles else ""),
@@ -290,7 +291,7 @@ def face(h,role,kit):
     assert len(looks)==len(FACES)
     def who(column,*values):
         return [i for i,look in enumerate(looks) if look[column] in values]
-    jaw = .066 if role in ("Guard","Line","Engineer") else .061
+    jaw = .066 if role in ("Guard","Line","Engineer","Mortar") else .061
     # Chin, jaw, nasolabial plane, cheekbones, eye sockets and brow ridge.
     rows = [(1.504,-.067,.04,.052),(1.519,-.05,jaw,.082),
             (1.545,-.043,.073,.092),(1.571,-.037,.078,.101),
@@ -501,6 +502,15 @@ def headgear(m,role,kit):
             h.pipe((s*.103,1.623,.009),(s*.144,1.623,.009),.054,"carbon",.046,"tape",n=kit.n(8))
             h.pipe((s*.141,1.623,.009),(s*.15,1.623,.009),.029,"steel",.021,"grille",n=kit.n(8))
         h.bar((-.086,1.66,-.126),(.086,1.66,-.126),.012,.013,"light")
+    elif role=="Mortar":
+        # Hearing defenders parked up on the shell between shots. The band
+        # crosses behind the crown patch, so the role still reads from above.
+        for s in (-1,1):
+            h.pipe((s*.108,1.716,.03),(s*.146,1.71,.03),.044,"carbon",.039,"elastic",n=kit.n(8))
+        if kit.fine:
+            cord(h,[(-.13,1.738,.03),(-.098,1.792,.058),(0,1.818,.078),
+                    (.098,1.792,.058),(.13,1.738,.03)],.008,"strap")
+        panel(h,(0,1.72,-.164),.073,.061,role,rotation(13),"binding")
     elif role=="Scout":
         rng = Random(47)
         count=25 if kit.fine else 12
@@ -551,7 +561,8 @@ def stowage(chest,role,kit,width,top,z):
         for x in (.022,.155):
             chest.block((x,rack+.037,center),(.023,.116,.157),"web",.008,rotation(-7,0,-5))
     with option(chest,"Pack",(2,3,4)):
-        x=.199 if not tall else .158
+        # The mortar crew's round carriers take the outer side of the pack.
+        x=.199 if not (tall or role=="Mortar") else .158
         bottle=(x,1.14,.133)
         if kit.fine:
             chest.lathe(bottle,(x+.031,1.365,.143),
@@ -659,7 +670,7 @@ def carrier(m,role,kit):
                     (1.12,width,depth,.065,0,z),(top-.07,width,depth,.065,0,z),
                     (top-.03,width*.95,depth*.93,.06,0,z),(top,width*.84,depth*.8,.05,0,z)],"bag")
         chest.bulb((0,top-.004,z),(width*.42,.03,depth*.42),"bag",12,4)
-        for s in (-1,1):
+        for s in (-1,1) if role!="Mortar" else ():
             chest.rounded((s*(width*.5+.024),1.2,z),(.05,.17,depth*.66),"pocket",.016)
             chest.rounded((s*(width*.5+.027),1.29,z),(.054,.03,depth*.68),"flap",.01)
     else:
@@ -680,7 +691,7 @@ def carrier(m,role,kit):
         if kit.fine:
             chest.block((s*width*.32,1.187,back+.068),(.03,.009,.008),"steel")
             chest.bar((s*width*.32,top-.034,back+.047),(s*width*.32,top,z),.031,.013,"strap")
-    if role not in ("Medic","Specialist"):
+    if role not in ("Medic","Specialist","Mortar"):
         panel(chest,(0,1.312,back+.053),.101,.081,role,rotation(0,180))
     stowage(chest,role,kit,width,top,z)
     if role in ("Line","Scout"):
@@ -738,6 +749,8 @@ def carrier(m,role,kit):
         for s in (-1,1):
             kit.box(chest,(s*.218,1.33,.276),(.151,.447,.247),"metal",.037,rotation(0,0,-s*10))
             kit.box(chest,(s*.24,1.464,.276),(.156,.062,.254),"wood",.01,rotation(0,0,-s*10))
+    if role=="Mortar":
+        mortar_load(chest,kit,width,back,z)
     if role in ("Line","Scout","Medic","Engineer"):
         chest.soft_pack = slice(bag_start,len(chest.verts))
     for s in (-1,1):
@@ -746,13 +759,60 @@ def carrier(m,role,kit):
     return chest
 
 
+def mortar_load(chest,kit,width,back,z):
+    """The team's weapon split across the crew's backs: the round baseplate
+    strapped flat to the pack, the tube slung corner to corner over it with
+    its muzzle above the right shoulder, and two round carriers on the sides."""
+    plate=back+.052
+    chest.lathe((0,1.24,plate),(0,1.24,plate+.03),[(0,.19),(.55,.19),(1,.168)],
+                "metal",20 if kit.fine else 10,top="steel")
+    chest.lathe((0,1.24,plate+.03),(0,1.24,plate+.07),[(0,.056),(1,.042)],"carbon",10 if kit.fine else 6,top="grille")
+    for y in (1.128,1.352):
+        chest.block((0,y,plate+.034),(.37,.04,.012),"web")
+    if kit.fine:
+        for i in range(6):
+            a=2*pi*i/6+pi/6
+            chest.bar((.06*cos(a),1.24+.06*sin(a),plate+.036),(.17*cos(a),1.24+.17*sin(a),plate+.036),
+                      .014,.012,"metal")
+        for x in (-.12,.12):
+            chest.block((x,1.24,plate+.036),(.034,.05,.012),"buckle")
+    # Slung across the plate, clear of the raised socket in its centre.
+    a,b=Vector((-.243,.958,plate+.083)),Vector((.19,1.878,plate+.083))
+    profile=[(0,.042),(.035,.047),(.07,.044),(.36,.044),(.38,.037),(.94,.037),(.955,.041),(1,.04)]
+    chest.lathe(a,b,profile if kit.fine else profile[1:3]+profile[-3:],"carbon",
+                12 if kit.fine else 7,top="lens")
+    if kit.fine:
+        # Cooling rings over the breech end and the carrying handle.
+        for i in range(8):
+            t=.09+i*.034
+            chest.pipe(a.lerp(b,t),a.lerp(b,t+.012),.05,"metal",n=10)
+        handle=a.lerp(b,.58)
+        chest.tube([handle+Vector((.02,-.04,.03)),handle+Vector((.032,-.015,.062)),
+                    handle+Vector((.012,.03,.062)),handle+Vector((0,.045,.03))],.008,"metal",5)
+    for t in (.24,.62):
+        q=a.lerp(b,t)
+        if kit.fine:
+            chest.pipe(a.lerp(b,t-.016),a.lerp(b,t+.016),.046,"web",n=10)
+        chest.bar((q.x,q.y,back+.01),(q.x,q.y,q.z),.03,.01,"web")
+    for s in (-1,1):
+        x=s*(width*.5+.047)
+        chest.lathe((x,1.07,z+.037),(x,1.44,z+.037),[(0,.04),(.03,.046),(.97,.046),(1,.04)],
+                    "radio",12 if kit.fine else 7,top="metal")
+        for y in (1.15,1.36) if kit.fine else (1.25,):
+            chest.pipe((x,y,z+.037),(x,y+.026,z+.037),.05,"web",n=10 if kit.fine else 7)
+        if kit.fine:
+            chest.pipe((x,1.44,z+.037),(x,1.456,z+.037),.034,"metal",n=8)
+            chest.bar((x-s*.03,1.17,z+.037),(s*width*.5,1.17,z+.02),.022,.01,"strap")
+
+
 # Silhouette extent, half width at rest, and worn paint. The two mesh
 # resolutions and the ground pose all use the same outer envelope.
 FIELD_KIT = {
     "Line":(.654,.047,"radio"), "Scout":(.514,.044,"leaf"),
     "Medic":(.453,.044,"web"), "Engineer":(.562,.051,"shell"),
     "Guard":(.73,.068,"metal"), "AntiArmor":(.706,.087,"radio"),
-    "Sniper":(.838,.048,"smock"), "Specialist":(.591,.057,"metal")
+    "Sniper":(.838,.048,"smock"), "Specialist":(.591,.057,"metal"),
+    "Mortar":(.612,.047,"radio")
 }
 
 
@@ -806,6 +866,9 @@ def field_prop(p,role,kit):
             for i in range(3 if role=="Sniper" else 1):
                 kit.box(p,(0,.07,-.35-i*.084),(.068,.075,.052),
                         "scarf" if i%2 else "smock",.008,rotation(-8))
+        elif role=="Mortar":
+            # The crew's short carbine: a stubby fore grip under the handguard.
+            kit.box(p,(0,.012,-.4),(.032,.074,.036),"carbon",.008,rotation(8))
         if role in ("Sniper","Specialist","Guard"):
             kit.box(p,(0,.139,-.08),(.067,.065,.17 if role=="Sniper" else .092),"carbon",.014)
             kit.box(p,(0,.151,-.07),(.077,.025,.044),accent,.006)

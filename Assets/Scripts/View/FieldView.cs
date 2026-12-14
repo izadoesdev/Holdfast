@@ -746,9 +746,34 @@ namespace Siltline
             Contacts(camera,fraction,phase,dt);
             footing.End();
             MatchRescues();
+            Mortars(fraction);
             t=Timings.Lap(Timings.Part.Contacts,t);
             effects.Render(camera,phase,game,fraction,open,this);
             Timings.Lap(Timings.Part.Effects,t);
+        }
+
+        // Each laid mortar where its crew set it down, pointed along its lay:
+        // the company's always, the enemy's while their crew is in sight. The
+        // tube settles a few centimetres into the ground as each round leaves.
+        readonly List<Transform>[] tubes={ new(), new() };
+        void Mortars(float fraction)
+        {
+            int ours=0, theirs=0;
+            foreach (var e in game.Emplacements)
+            {
+                if (!e.Laid) continue;
+                var pool=tubes[e.Side>0 ? 0 : 1];
+                int index=e.Side>0 ? ours++ : theirs++;
+                if (index==pool.Count) pool.Add(Make("MortarTube",e.Side));
+                var tube=pool[index];
+                if (!tube.gameObject.activeSelf) tube.gameObject.SetActive(true);
+                float since=game.Ticks+fraction-(e.Fired-Person.FireGestureTicks);
+                float kick=since>=0 && since<3 ? .035f*(1-since/3) : 0;
+                tube.SetPositionAndRotation(e.Position.World(game.Map.Natural(e.Position)-kick),
+                    Quaternion.LookRotation(-e.Lay.World(0)));
+            }
+            for (int i=ours;i<tubes[0].Count;i++) if (tubes[0][i].gameObject.activeSelf) tubes[0][i].gameObject.SetActive(false);
+            for (int i=theirs;i<tubes[1].Count;i++) if (tubes[1][i].gameObject.activeSelf) tubes[1][i].gameObject.SetActive(false);
         }
 
         // Hide without deactivating: re-enabling a skinned, animated body costs

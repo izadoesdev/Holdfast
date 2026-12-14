@@ -58,6 +58,9 @@ namespace Siltline
             return true;
         }
 
+        // Mortar rounds heard coming in close: one call per bombardment.
+        internal void Incoming(Section s, int now) => Caption(Units[s.Id], now, "Incoming", true, 200);
+
         // What a unit calls in by itself, through its own reports and so with
         // the radio's delay: coming under fire, being pinned down, reaching
         // where it was sent. Each fight is told once, and a unit says at most

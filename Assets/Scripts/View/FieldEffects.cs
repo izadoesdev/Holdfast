@@ -223,7 +223,7 @@ namespace Siltline
             if (collapses.Count!=0) Rubble(camera,tick,right,up);
             if (fleet.Count!=0) Fleet(camera,time,right,up);
             if (tick<=quietAfter) Motes(tick,toward,pixel);
-            if (game.Shots.Count!=0 || game.Grenades.Count!=0) Gunfire(game,tick,toward,right,up,pixel,field);
+            if (game.Shots.Count!=0 || game.Grenades.Count!=0 || game.Shells.Count!=0) Gunfire(game,tick,toward,right,up,pixel,field);
             if (sparks.Count!=0 || fire.vertexCount!=0) Upload(fire,sparks,sparkTint,false);
             Upload(clouds,vertices,shades,true);
         }
@@ -724,6 +724,65 @@ namespace Siltline
             for (int i=0; i<rounds.Count; ++i)
                 if (rounds[i].Explosion>before && rounds[i].Explosion<=tick)
                     Blast(camera,rounds[i].Landing,rounds[i].Explosion,1);
+            var shells=game.Shells;
+            for (int i=0; i<shells.Count; ++i)
+            {
+                var round=shells[i];
+                if (round.Launch && round.Tick>previous && round.Tick<=game.Ticks) Thump(camera,round);
+                if (round.Burst && round.Explosion>before && round.Explosion<=tick) Bombard(camera,round);
+            }
+        }
+
+        // A mortar firing: a short flash straight up the tube, a puff of
+        // propellant smoke and the baseplate's blast lifting the dust around it.
+        void Thump(Camera camera,in Shell round)
+        {
+            if (!InView(camera,round.Muzzle)) return;
+            var along=(round.At(round.Tick+1)-round.Muzzle).normalized;
+            float born=round.Tick;
+            Cloud(round.Muzzle+along*.15f,Vector3.zero,born,.06f,.16f,5,0,new Color(3.2f,2,.8f,.85f));
+            Cloud(round.Muzzle+along*.4f,along*2.6f+Vector3.up*.2f,born,2.4f+Noise(),.16f,.8f,2.3f,new Color(.74f,.73f,.7f,.42f));
+            Cloud(round.Muzzle+along*.2f,along*.6f,born,1.6f,.1f,.5f,2,new Color(.66f,.64f,.6f,.3f));
+            Kick(round.Muzzle,born,7,1.4f,.2f,Soil(.32f));
+            Shake(camera,round.Muzzle,.16f);
+        }
+
+        // A 60 mm round bursting on contact. Heavier than a grenade: the flash,
+        // a steep fountain of earth and dirty smoke, fragments streaking out
+        // tens of metres, a scorch and a grey cloud that drifts off slowly.
+        void Bombard(Camera camera,in Shell round)
+        {
+            var center=round.Landing;
+            float born=round.Explosion;
+            Blast(camera,center,born,1.4f);
+            if (!InView(camera,center) || InRiver(center)) return;
+            var spot=center.Ground();
+            float floor=Mathf.Min(center.y,map.Elevation(spot));
+            Cloud(center+Vector3.up*.6f,Vector3.zero,born,.1f,1.4f,9,0,new Color(3.6f,2.3f,.9f,.95f));
+            Cloud(center+Vector3.up*.8f,Vector3.up*2,born,.35f,.9f,3,1.4f,new Color(3,1.2f,.3f,.8f));
+            // The fountain: earth and smoke thrown steeply up, five to eight
+            // metres, darker at its core.
+            for (int k=0; k<Mathf.Max(6,Particles); ++k)
+            {
+                var lift=Spread()*(.8f+Noise()*1.6f)+Vector3.up*(10+Noise()*9);
+                Cloud(center+Vector3.up*.4f,lift,born,2.6f+Noise()*1.6f,.8f+Noise()*.6f,1.1f,2.1f,
+                    Color.Lerp(new Color(.46f,.38f,.29f,.78f),new Color(.18f,.15f,.12f,.8f),Noise()));
+            }
+            // The blast cloud rolling out low around the burst.
+            for (int k=0; k<7; ++k)
+                Cloud(center+Vector3.up*.7f+Spread()*.5f,Spread()*(3+Noise()*3)+Vector3.up*(1+Noise()*1.5f),born,
+                    5+Noise()*3,1.3f+Noise()*.5f,.75f,1.3f,new Color(.36f,.32f,.27f,.62f));
+            for (int k=0; k<40; ++k)
+                Clod(center+Vector3.up*.3f,Spread()*(1.5f+Noise()*5)+Vector3.up*(7+Noise()*10),born,floor,.08f+Noise()*.12f,
+                    new Color(.15f,.11f,.08f,1),.9f);
+            for (int k=0; k<22; ++k)
+                Ember(center+Vector3.up*.25f,(Spread()+Vector3.up*(.05f+Noise()*.45f)).normalized*(28+Noise()*34),born,
+                    .22f+Noise()*.2f,9.8f,floor,.07f,Fragment);
+            // What hangs afterwards and drifts off on the wind.
+            for (int k=0; k<5; ++k)
+                Cloud(center+Vector3.up*(1.5f+k*.9f)+Spread()*.8f,Vector3.up*(.4f+Noise()*.5f)+Spread()*.5f,born+.6f+k*.5f,
+                    11+Noise()*5,2+Noise()*.8f,.28f,.3f,new Color(.4f,.38f,.35f,.4f));
+            Shake(camera,center,1.15f);
         }
 
         // Lower particle quality thins every burst: the mote written then is a

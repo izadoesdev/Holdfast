@@ -94,6 +94,7 @@ extra(49,[(2,16,2,9,6,5,14,5,17,10,22,12,22,16,20,16),(10,16,14,16),(11,5,11,10,
 
 extra(50,[(12,1,19,12,12,23,5,12,12,1),(12,2,12,22),(2,12,5,12),(19,12,22,12)])
 extra(51,[(2,5,22,5),(6,5,6,19),(18,5,18,19),(2,19,22,19),(2,12,22,12),(12,2,12,22)])
+extra(52,[(6,18,19,2),(17,1,21,4),(13,22,14,10,21,22),(2,22,3,19,10,19,11,22,2,22)])  # mortar
 
 # Two rows in Role order, one in people.LIVERY order, then CommandPanels.Art(Works).
 models = ["Line","Scout","Medic","Engineer","Guard","Warden","Mole","Hauler",
@@ -101,7 +102,9 @@ models = ["Line","Scout","Medic","Engineer","Guard","Warden","Mole","Hauler",
 infantry = models[:5]+["AntiArmor","Sniper","Specialist"]
 PORTRAITS = models+["Bust"+key for key in infantry]+[
     "Cut","Command","Clinic","Frame","Barracks","MotorPool","Watchtower","Bunker",
-    "MGNest","Sandbags","Wire","TankTraps","Depot","Relay","Bunkhouse","Stores"]
+    "MGNest","Sandbags","Wire","TankTraps","Depot","Relay","Bunkhouse","Stores",
+    # Later roles go on the end, so no earlier slot moves.
+    "Mortar","BustMortar"]
 for i,name in enumerate(PORTRAITS):
     source = FIELD/"Portraits"/(name+".png")
     if not source.exists():
@@ -115,8 +118,11 @@ draw.ellipse((1850,650,1978,778),outline="white",width=11)
 for j in range(256):
     draw.line((1700,840+j,2020,840+j),fill=(255,255,255,round(255*(1-j/255)**1.67)))
 
-# 8 roles × 12 individual portraits, 4 px of padding around each face.
-sheet.paste(Image.open(ROOT/"Art"/"Muster.png"),(0,3200))
+# people.LIVERY roles × 12 individual portraits, 4 px of padding around each
+# face, 16 to a row: 9 roles fill 7 rows, down to the bottom edge at 4096.
+muster = Image.open(ROOT/"Art"/"Muster.png")
+assert 3200+muster.height <= sheet.height, muster.size
+sheet.paste(muster,(0,3200))
 sheet.save(FIELD/"Print.png")
 if "--sheet-only" not in sys.argv:
     (FIELD/"Widths.json").write_text(json.dumps(metrics,indent=1))
