@@ -53,6 +53,12 @@ namespace Siltline
         // A runner's trip with the outpost's report: 1 leaving the post, 2 on
         // the road to the parent site, 3 walking back.
         internal int Errand, ErrandStock, ErrandAt, ErrandOrder;
+        // A supply runner picked by the player's count at this outpost, the
+        // site this trip draws from, and the stores in hand. Stores stay with
+        // the person until handed in at a friendly site or lost with them.
+        internal bool Hauls;
+        internal Site ErrandTo;
+        internal int Carry;
         internal bool Gunner => Posting==PostDuty.Gunner && AtPost && PostedAt!=null && !PostedAt.Lost || OnGun;
         internal bool Spotter => Posting==PostDuty.Observer && AtPost && PostedAt!=null && !PostedAt.Lost;
     }
@@ -65,6 +71,8 @@ namespace Siltline
     public sealed partial class Skirmish
     {
         internal const int Load = 120, RadioReach = 150;
+        // What one person carries on foot, and how far a runner will walk for it.
+        public const int RunnerLoad = 12, RunnerReach = 260;
         public static int Capacity(PostDuty duty) => duty switch
         {
             PostDuty.Gunner => 2, PostDuty.Soldier => 3, PostDuty.Runner => 1, PostDuty.Observer => 1, _ => 0
@@ -317,7 +325,7 @@ namespace Siltline
                 Heard(r.site,r.stock,r.at);
                 stockReports.RemoveAt(k);
             }
-            if (Ticks%20==(f.Side>0 ? 7 : 17)) Outposts(f);
+            if (Ticks%20==(f.Side>0 ? 7 : 17)) { Outposts(f); LooseCarry(f,desk); }
         }
 
         int StockDelay(Force f,Site site,int minimum)
@@ -639,7 +647,12 @@ namespace Siltline
                 if (team.Wiped || team.LastOrder>posting.Serial || posting.Post.Lost ||
                     team.LastOrder==posting.Serial && team.Garrison!=posting.Post.Host)
                 {
-                    foreach (var p in team.People) if (p.PostedAt==posting.Post) { p.Posting=PostDuty.None; p.PostedAt=null; p.Errand=0; }
+                    foreach (var p in team.People)
+                        if (p.PostedAt==posting.Post)
+                        {
+                            p.Posting=PostDuty.None; p.PostedAt=null; p.Errand=0; p.Hauls=false; p.ErrandTo=null;
+                            if (p.Carry>0) Stranded(f,p,posting.Post,team.LastOrder==posting.Serial);
+                        }
                     postings.RemoveAt(k);
                     continue;
                 }
@@ -683,14 +696,27 @@ namespace Siltline
                     }
                 }
                 int manned=0;
-                Person runner=null;
+                Person runner=null, spare=null;
+                haulers.Clear();
                 foreach (var p in people)
                 {
-                    if (p.PostedAt!=post || !p.Mobile) continue;
+                    if (p.PostedAt!=post) continue;
+                    if (p.Health==Condition.Dead)
+                    {
+                        if (p.Carry>0) LoseCarry(p,desk,post.Name);
+                        p.Hauls=false;
+                        continue;
+                    }
+                    if (!p.Mobile) continue;
                     ++manned;
                     if (p.Posting==PostDuty.Runner && (runner==null || p.Errand>0)) runner=p;
                     if (p.Errand>0) Errand(f,p,desk);
+                    else if (p.Carry>0 && p.Inside && p.Building==post.Host) HandIn(p,post);
+                    if (p.Hauls) haulers.Add(p);
+                    else if (p.Health==Condition.Fit && p.Errand==0 &&
+                        (spare==null || RunnerRank(p.Posting)<RunnerRank(spare.Posting))) spare=p;
                 }
+                if (post.Runners>0 || haulers.Count>0 || post.RunnerNote!=null) SupplyRunners(f,post,spare);
                 // Rations and medical stores: one a quarter-minute for every three posted.
                 if (Ticks%300<20 && manned>0) post.Ammo=Mathf.Max(0,post.Ammo-(manned+2)/3);
                 if (manned==0 || Ticks<post.NextReport) continue;
@@ -699,9 +725,10 @@ namespace Siltline
                 {
                     ReportStock(f,post,4);
                 }
-                else if (runner!=null && runner.Errand==0 && post.Parent!=null)
+                else if (runner!=null && runner.Errand==0 && runner.Carry==0 && post.Parent!=null)
                 {
                     runner.Errand=1;
+                    runner.ErrandTo=null;
                     runner.ErrandStock=post.Ammo;
                     runner.ErrandAt=Ticks;
                     runner.ErrandOrder=runner.LastOrder;
@@ -711,32 +738,260 @@ namespace Siltline
         }
 
         // A runner walks the report to the parent site and back. Shot or
-        // stopped on the way, the report never arrives.
+        // stopped on the way, the report never arrives. A supply runner makes
+        // the same walk to a stocked site and carries a load home.
         void Errand(Force f,Person p,CommandPost desk)
         {
             var post=p.PostedAt;
-            var to=post.Parent;
-            if (to==null || p.LastOrder!=p.ErrandOrder) { p.Errand=0; return; }
+            bool haul=p.ErrandTo!=null;
+            var to=p.ErrandTo ?? post.Parent;
+            if (to==null || p.LastOrder!=p.ErrandOrder) { p.Errand=0; p.ErrandTo=null; return; }
             switch (p.Errand)
             {
                 case 1:
                     if (p.Inside) { p.LeaveRoom(Map); return; }
                     if (!Map.Routes.Nearest(to.Position+(post.Position-to.Position).normalized*(to.Plan.Yard+3),Travel.Foot,out var door,8) ||
-                        !p.Accept(Map,door,p.LastOrder)) { p.Errand=0; return; }
+                        !p.Accept(Map,door,p.LastOrder))
+                    {
+                        if (haul) TurnBack(p,post,4,to);
+                        else p.Errand=0;
+                        return;
+                    }
                     p.Errand=2;
                     return;
                 case 2:
-                    if (Ticks-p.ErrandAt>3600) { p.Errand=0; return; }
+                    if (haul && (to.Lost || to.Capture>0 || to.Side!=f.Side)) { TurnBack(p,post,6,to); return; }
+                    if (Ticks-p.ErrandAt>3600)
+                    {
+                        if (haul) TurnBack(p,post,4,to);
+                        else p.Errand=0;
+                        return;
+                    }
                     if ((p.Position-to.Position).sqrMagnitude>(to.Plan.Yard+6)*(to.Plan.Yard+6)) return;
                     Heard(post,p.ErrandStock,p.ErrandAt);
-                    desk.LogAt(Ticks,$"Runner from {post.Name} / stores {p.ErrandStock}, {CommandPost.Age(Ticks-p.ErrandAt)} old");
+                    if (haul)
+                    {
+                        // Only what is on the shelf, above the site's own reserve,
+                        // and no more than the outpost still has room for.
+                        int room=post.Goal-post.Ammo-post.RunnerCarry;
+                        int take=Mathf.Max(0,Mathf.Min(RunnerLoad,Mathf.Min(to.Ammo-Floor(f,to),room)));
+                        to.Ammo-=take;
+                        p.Carry=take;
+                        post.RunnerCarry+=take;
+                        if (take==0 && room>0) { post.RunnerWait=3; post.RunnerAbout=to; }
+                    }
+                    else desk.LogAt(Ticks,$"Runner from {post.Name} / stores {p.ErrandStock}, {CommandPost.Age(Ticks-p.ErrandAt)} old");
                     p.Errand=3;
                     if (post.Host!=null) p.Hold(Map,post.Host,p.LastOrder);
                     return;
                 default:
-                    if (p.Inside || p.Building==null) p.Errand=0;
+                    if (p.Inside && p.Building==post.Host)
+                    {
+                        HandIn(p,post);
+                        p.Errand=0;
+                        p.ErrandTo=null;
+                    }
+                    else if (p.Building==null)
+                    {
+                        // The way in was refused. A supply runner keeps
+                        // trying; the report runner's trip simply ends.
+                        if (!haul || post.Host==null) { p.Errand=0; p.ErrandTo=null; }
+                        else if (!p.Hold(Map,post.Host,p.LastOrder)) { post.RunnerWait=7; post.RunnerAbout=null; }
+                    }
                     return;
             }
         }
+
+        readonly List<Person> haulers = new(8);
+
+        static int RunnerRank(PostDuty duty) => duty switch
+        {
+            PostDuty.Runner => 0, PostDuty.Soldier => 1, PostDuty.Observer => 2, _ => 3
+        };
+
+        void TurnBack(Person p,Site post,int why,Site about)
+        {
+            post.RunnerWait=why;
+            post.RunnerAbout=about;
+            post.RunnerHold=Ticks+30*Production.TicksPerSecond;
+            p.Errand=3;
+            if (post.Host!=null) p.Hold(Map,post.Host,p.LastOrder);
+        }
+
+        static void HandIn(Person p,Site post)
+        {
+            post.Ammo+=p.Carry;
+            post.RunnerStores+=p.Carry;
+            p.Carry=0;
+            if (post.RunnerWait==7) post.RunnerWait=0;
+        }
+
+        void LoseCarry(Person p,CommandPost desk,string from)
+        {
+            desk.LogAt(Ticks,$"Runner from {from} down / {p.Carry} stores lost",true);
+            p.Carry=0;
+        }
+
+        // Released with a load in hand (the outpost fell, or the team was
+        // ordered elsewhere). An order is obeyed first; with none, the load
+        // goes back to the nearest friendly site. Nothing is credited until
+        // the person is actually there.
+        void Stranded(Force f,Person p,Site post,bool free)
+        {
+            if (!free || !p.Mobile) return;
+            Site best=null;
+            float near=float.PositiveInfinity;
+            foreach (var s in f.Sites)
+            {
+                if (s==post || s.Lost || s.Capture>0 || !s.Node) continue;
+                float d=(s.Position-p.Position).sqrMagnitude;
+                if (d<near) { near=d; best=s; }
+            }
+            if (best==null || p.Inside) return;
+            if (Map.Routes.Nearest(best.Position+(p.Position-best.Position).normalized*(best.Plan.Yard+3),Travel.Foot,out var door,8))
+                p.Accept(Map,door,p.LastOrder);
+        }
+
+        // Loads carried by people no longer posted: handed in at any friendly
+        // site they reach, lost if they die with it.
+        void LooseCarry(Force f,CommandPost desk)
+        {
+            foreach (var p in people)
+            {
+                if (p.Carry==0 || p.PostedAt!=null || Of(p.Team.Side)!=f) continue;
+                if (p.Health==Condition.Dead) { LoseCarry(p,desk,p.Team.Call); continue; }
+                foreach (var s in f.Sites)
+                {
+                    if (s.Lost || !s.Node || (s.Position-p.Position).sqrMagnitude>(s.Plan.Yard+6)*(s.Plan.Yard+6)) continue;
+                    s.Ammo+=p.Carry;
+                    desk.LogAt(Ticks,$"{s.Name} / {p.Carry} stores handed in by {p.Team.Call}");
+                    p.Carry=0;
+                    break;
+                }
+            }
+        }
+
+        // The nearest friendly FOB or depot headquarters believes has stores
+        // to spare. Runners never draw from a site under capture.
+        Site RunnerSource(Force f,Site post)
+        {
+            Site best=null;
+            float near=RunnerReach*RunnerReach;
+            foreach (var s in f.Sites)
+            {
+                if (s==post || s.Lost || s.Capture>0 || s.Type is not (Works.ForwardBase or Works.Depot) && s!=f.Sites[0]) continue;
+                if (Known(f,s)-Floor(f,s)<=0 || s.Ammo-Floor(f,s)<=0) continue;
+                float d=(s.Position-post.Position).sqrMagnitude;
+                if (d<near) { near=d; best=s; }
+            }
+            return best;
+        }
+
+        // Keep the player's count of runners filled from the people posted
+        // here, and send each one at the ring for a load while there is room
+        // for it and a stocked site to draw from.
+        void SupplyRunners(Force f,Site post,Person spare)
+        {
+            if (haulers.Count<post.Runners && spare!=null) { spare.Hauls=true; haulers.Add(spare); }
+            else if (haulers.Count>post.Runners)
+            {
+                // Whoever is out finishes the trip; the flag only starts new ones.
+                int drop=haulers.Count-1;
+                for (int i=0;i<haulers.Count;++i) if (haulers[i].Errand==0) drop=i;
+                haulers[drop].Hauls=false;
+                haulers.RemoveAt(drop);
+            }
+            int away=0, carry=0;
+            Site going=null;
+            foreach (var p in people)
+            {
+                if (p.PostedAt!=post || p.Health==Condition.Dead) continue;
+                carry+=p.Carry;
+                if (p.ErrandTo!=null && p.Errand>0) { ++away; going=p.ErrandTo; }
+            }
+            post.RunnerCarry=carry;
+            int expected=carry;
+            foreach (var p in haulers) if (p.Errand is 1 or 2) expected+=RunnerLoad;
+            Site source=null;
+            bool looked=false;
+            foreach (var p in haulers)
+            {
+                if (p.Errand>0 || !p.Mobile || p.Health!=Condition.Fit) continue;
+                if (p.Carry>0)
+                {
+                    // An interrupted return: finish it under the current order.
+                    p.Errand=3;
+                    p.ErrandTo??=post.Parent ?? post;
+                    p.ErrandOrder=p.LastOrder;
+                    if (post.Host!=null && !(p.Inside && p.Building==post.Host)) p.Hold(Map,post.Host,p.LastOrder);
+                    ++away;
+                    continue;
+                }
+                if (!p.AtPost || p.Building!=post.Host) continue;
+                if (post.Capture>0) { post.RunnerWait=5; post.RunnerAbout=null; continue; }
+                if (post.Goal-post.Ammo-expected<=0) { post.RunnerWait=2; post.RunnerAbout=null; continue; }
+                if (Ticks<post.RunnerHold) continue;
+                if (!looked) { source=RunnerSource(f,post); looked=true; }
+                if (source==null) { post.RunnerWait=3; post.RunnerAbout=null; continue; }
+                p.Errand=1;
+                p.ErrandTo=source;
+                p.ErrandStock=post.Ammo;
+                p.ErrandAt=Ticks;
+                p.ErrandOrder=p.LastOrder;
+                p.Team.Response=$"Runner to {source.Name}";
+                post.RunnerWait=0;
+                post.RunnerAbout=null;
+                expected+=RunnerLoad;
+                ++away;
+                going=source;
+            }
+            // A trip that failed keeps its reason until the next one starts.
+            bool failed=post.RunnerWait is 3 or 4 or 6 or 7;
+            int wait=post.Runners==0 && away==0 ? 0 : haulers.Count==0 && away==0 ? 1 : away>0 && !failed ? 8 : post.RunnerWait;
+            var about=wait==8 ? going : post.RunnerAbout;
+            var key=(wait,about,away,carry,haulers.Count);
+            post.RunnersPosted=haulers.Count;
+            post.RunnersOut=away;
+            post.RunnerSource=going;
+            if (key==post.RunnerKey) return;
+            post.RunnerKey=key;
+            post.RunnerNote=wait switch
+            {
+                0 => post.Runners==0 ? null : "Ready at the ring",
+                1 => "No one posted to carry stores",
+                2 => "Stores full",
+                3 => about!=null ? $"No stores at {about.Name}" : "No stocked FOB or depot in reach",
+                4 => $"No route to {about.Name} / turned back",
+                5 => "Waiting: outpost under attack",
+                6 => $"{about.Name} lost / turned back",
+                7 => "Cannot re-enter the ring",
+                _ => carry>0 ? $"{away} out / carrying {carry} stores" : $"{away} out / to {about?.Name ?? post.Name}"
+            };
+        }
+
+        // Explicit assignment: how many of the people posted at this outpost
+        // carry stores on foot. Only people already there; nobody is bought.
+        public string SetRunners(Site post,int count)
+        {
+            if (Winner!=0) return "Battle over";
+            if (!AvailablePost(Company,post)) return "Outpost unavailable";
+            count=Mathf.Max(0,count);
+            if (count>post.Runners)
+            {
+                int fit=0;
+                foreach (var p in people)
+                    if (p.PostedAt==post && p.Mobile && p.Health==Condition.Fit) ++fit;
+                if (fit==0) return "No one posted here to carry stores";
+                if (count>fit) return fit==1 ? "Only 1 person posted here" : $"Only {fit} people posted here";
+            }
+            post.Runners=count;
+            return null;
+        }
+
+        // What the outpost's runners are doing, in the words the panels show.
+        // Null when none are assigned. Counts are on the site: Runners (asked
+        // for), RunnersPosted, RunnersOut, RunnerCarry, RunnerStores, RunnerSource.
+        public string RunnerStatus(Site post) =>
+            post==null || post.Lost ? null : post.Runners>0 && post.RunnerNote==null ? "Assigning" : post.RunnerNote;
     }
 }

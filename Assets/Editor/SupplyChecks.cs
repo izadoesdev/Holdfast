@@ -23,6 +23,7 @@ namespace Siltline.Editor
             PartialLoad();
             Paused();
             Runner();
+            SupplyRunners();
             PlannedWatch(false);
             PlannedWatch(true);
             StandingWatch();
@@ -118,6 +119,67 @@ namespace Siltline.Editor
             bool ran=false;
             foreach (var d in game.Headquarters.Log) ran|=d.Text.StartsWith("Runner from "+post.Name,StringComparison.Ordinal);
             Require(ran,"report did not come by runner");
+        }
+
+        // People already posted carry stores on foot: what leaves the source
+        // is what arrives, nobody is bought, a direct order ends the job and
+        // an empty network is reported instead of walked to.
+        static void SupplyRunners()
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            var (fob,post)=Network(game,f);
+            game.SetPriority(fob,Urgency.Paused);
+            game.SetPriority(post,Urgency.Paused);
+            f.Sites[0].Ammo+=200;
+            Advance(game,6);
+            while (f.Queue.Count>0) game.CancelProduction(0);
+            Require(game.SetRunners(post,1)!=null && post.Runners==0 && game.RunnerStatus(post)==null,
+                "a runner was assigned with nobody posted");
+            var team=game.StageCheck(1,Role.Line,post.Host.Door+Vector2.right*4);
+            var group=game.Groups[team.Id];
+            Require(game.Garrison(group,post.Host),"posting refused");
+            Advance(game,20);
+            int groups=game.Groups.Count;
+            Require(game.SetRunners(post,99)!=null && post.Runners==0,"more runners accepted than people posted");
+            Require(game.SetRunners(post,1)==null && post.Runners==1 && post.Ammo==0,"runner refused or stores already present");
+            int taken=0;
+            for (int t=0;t<300*20 && post.RunnerStores==0;++t)
+            {
+                var source=post.RunnerSource;
+                int shelf=source?.Ammo ?? 0, landed=game.Inbound.Deliveries, held=0, carried=0;
+                foreach (var p in team.People) held+=p.Carry;
+                game.Tick();
+                foreach (var p in team.People) carried+=p.Carry;
+                if (carried<=held) continue;
+                taken+=carried-held;
+                Require(source!=null && source!=post && !source.Lost && carried-held<=Skirmish.RunnerLoad,
+                    $"picked up {carried-held} from {source?.Name}");
+                Require(game.Inbound.Deliveries!=landed || shelf-source.Ammo==carried-held,
+                    $"{source.Name} gave up {shelf-source.Ammo} for a load of {carried-held}");
+            }
+            Require(taken>0 && post.RunnerStores==taken && post.Ammo>0 && post.Ammo<=taken,
+                $"carried {taken}, handed in {post.RunnerStores}, stock {post.Ammo}: {game.RunnerStatus(post)}");
+            Require(game.Groups.Count==groups && f.Queue.Count==0 && post.RunnersPosted==1,"runners cost a new team or lost their place");
+            for (int t=0;t<120*20 && post.RunnersOut==0;++t) game.Tick();
+            Require(post.RunnersOut==1,$"no second trip: {game.RunnerStatus(post)}");
+            Require(game.Move(group,post.Host.Door+Vector2.right*14),"posted team refused a move");
+            Advance(game,3);
+            Require(post.Runners==1 && post.RunnersPosted==0 && post.RunnersOut==0 &&
+                game.RunnerStatus(post)=="No one posted to carry stores",$"an ordered team kept running: {game.RunnerStatus(post)}");
+            foreach (var p in team.People) Require(!p.Hauls && p.Errand==0 && p.PostedAt==null,"a runner ignored the order");
+            int stock=post.Ammo;
+            Require(game.Garrison(group,post.Host),"second posting refused");
+            for (int t=0;t<25*20;++t)
+            {
+                foreach (var site in f.Sites) if (site!=post) site.Ammo=0;
+                game.Tick();
+            }
+            Require(post.RunnersPosted==1 && post.RunnersOut==0 && post.Ammo<=stock && post.RunnerStores==taken &&
+                game.RunnerStatus(post)=="No stocked FOB or depot in reach",$"empty network: {game.RunnerStatus(post)}");
+            Require(game.SetRunners(post,0)==null && post.Runners==0,"runner could not be removed");
+            Advance(game,3);
+            Require(post.RunnersPosted==0 && game.RunnerStatus(post)==null,"removed runner still listed");
         }
 
         static void PlannedWatch(bool empty)

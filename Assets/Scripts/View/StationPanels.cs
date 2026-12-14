@@ -57,7 +57,8 @@ namespace Siltline
             Text(plan?"Request on completion":"Automatic crews",r.x+4,r.y+98,16,paper,Type.Heavy);
             Text("Per team",r.xMax-6,r.y+98,14,quiet,align:Align.Right);
             var roles=Skirmish.WatchRoles;
-            float pitch=Mathf.Min(76,(r.height-161)/roles.Length);
+            // An outpost in service keeps a strip under the teams for its runners.
+            float pitch=Mathf.Min(76,(r.height-(plan?161:203))/roles.Length);
             for (int i=0;i<roles.Length;i++)
             {
                 var row=new Rect(r.x,r.y+114+i*pitch,r.width,pitch);
@@ -104,6 +105,24 @@ namespace Siltline
                 Block(row.x,row.yMax-1,row.width,1,steel);
             }
             float end=r.y+114+roles.Length*pitch;
+            if (!plan)
+            {
+                // People already posted here carry stores on foot from the
+                // nearest stocked site. The count is the player's; nobody is bought.
+                string runners=Game.RunnerStatus(post);
+                bool trouble=post.RunnersOut==0 && post.Runners>0 && runners!="Stores full" && runners!="Ready at the ring";
+                Text("Supply runners",r.x+4,end+13,16,paper,Type.Heavy);
+                Text(Pair(post.RunnersPosted,post.Runners),r.x+126,end+13,14,post.RunnersPosted<post.Runners?amber:ice,Type.Heavy);
+                Text(runners ?? "Assign posted people to carry stores",r.x+4,end+31,13,
+                    runners==null?quiet:trouble?amber:calm,max:r.width-84);
+                if (post.Runners>0)
+                    StationButton(new Rect(r.xMax-74,end+5,35,31),"-",Action.PostRunners,post.Runners-1,paper,
+                        "Remove a runner  /  A trip under way is finished first");
+                StationButton(new Rect(r.xMax-35,end+5,35,31),"+",Action.PostRunners,post.Runners+1,ice,
+                    Phrase("Add a runner from the teams posted here  /  {0} stores a trip",Skirmish.RunnerLoad));
+                Block(r.x,end+41,r.width,1,steel);
+                end+=42;
+            }
             string bill=Join(Phrase("{0} supplies",watch.Cost(Game.Company)),Phrase("   /   {0} people",watch.Personnel),
                 watch.Slots==1?"   /   1 slot":Phrase("   /   {0} slots",watch.Slots));
             Text(plan?bill:Join(post.Parent?.Name??"No supply FOB","   /   ",StockReport(post)),r.x+4,end+15,15,ice,Type.Heavy,max:r.width-8);

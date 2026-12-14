@@ -670,6 +670,19 @@ namespace Siltline
         // Outposts: radio cut until this tick (jammed or the mast hit).
         internal int JamUntil;
         internal int NextReport;
+        // Outposts: supply runners the player asked for, how many of the people
+        // posted here are carrying, how many are out, the stores in their hands,
+        // the stores they have brought in so far and where they draw from.
+        public int Runners { get; internal set; }
+        public int RunnersPosted { get; internal set; }
+        public int RunnersOut { get; internal set; }
+        public int RunnerCarry { get; internal set; }
+        public int RunnerStores { get; internal set; }
+        public Site RunnerSource { get; internal set; }
+        internal int RunnerWait, RunnerHold;
+        internal Site RunnerAbout;
+        internal string RunnerNote;
+        internal (int wait,Site about,int away,int carry,int posted) RunnerKey;
     }
 
     public enum Urgency { Normal, High, Paused }

@@ -18,7 +18,8 @@ namespace Siltline
         Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
-        DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch
+        DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
+        PostRunners
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -1726,6 +1727,11 @@ namespace Siltline
                     }
                     bool enable=!Game.PostRequested(ring,request);
                     Result(Game.SetPostRequest(ring,request,enable),$"{ring.Name} / {Profile.Roster[id].Name} automatic staffing {(enable?"on":"off")}");
+                    break;
+                case Action.PostRunners:
+                    if (hud.Outpost==null) break;
+                    Result(Game.SetRunners(hud.Outpost,id),id==0 ? $"{hud.Outpost.Name} / no supply runners" :
+                        $"{hud.Outpost.Name} / {id} supply runner{(id==1?"":"s")}");
                     break;
                 case Action.Buy:
                     var model=Profile.Orders[id];
