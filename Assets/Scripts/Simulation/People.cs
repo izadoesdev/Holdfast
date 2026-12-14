@@ -48,6 +48,10 @@ namespace Siltline
         const int PlanWait = 3;
         Vector2 destination;
         Person patient;
+        // A roll call can name the other person once they make contact.
+        // An assigned or approaching helper is not a recorded intervention.
+        internal string CarePartner => Duty==Duty.Carrying || Duty==Duty.Assisting && !Walking ? patient?.Name :
+            Helper!=null && (Helper.Duty==Duty.Carrying || Helper.Duty==Duty.Assisting && !Helper.Walking) ? Helper.Name : null;
         public bool Recovered { get; private set; }
         public bool ReturningPatient { get; private set; }
         Vector2 carePoint;

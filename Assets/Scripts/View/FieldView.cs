@@ -1405,7 +1405,7 @@ namespace Siltline
         // original fall clock even when another injury changes Unable to Dead.
         struct Reaction
         {
-            public bool Fallen, FaceDown, Low, FatalHead, Dead, Carried, Asleep;
+            public bool Fallen, FaceDown, Low, FatalHead, Dead, Carried, Asleep, Dressed;
             public int FallTick, TerrainStamp;
             public Vector2 TerrainPoint;
             public float Age, Duration, Progress, Contact, Side, Surge, Guard, Brace, Breath, Twitch, Shock, Nod, Pull;
@@ -1453,6 +1453,7 @@ namespace Siltline
                     * (h.Low ? .81f : 1)*(.96f+.08f*f.Phase);
                 h.FallTick=pose.InjuryTick<0 ? game.Ticks : pose.InjuryTick;
                 h.Asleep=false;
+                h.Dressed=false;
                 h.Age=h.Progress=0;
                 h.Contact=prone && !changing ? 1 : 0;
                 h.TerrainStamp=-1;

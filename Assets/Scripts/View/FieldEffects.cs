@@ -16,7 +16,8 @@ namespace Siltline
         static readonly Vector3 Wind = new Vector3(.8f,0,.16f);
         static readonly Color Spark = new Color(3,1.9f,.7f,1), Fragment = new Color(3.4f,1.5f,.4f,1);
         readonly Battlefield map;
-        readonly Vector3[] imprints = new Vector3[Count*4];
+        readonly Vector3[] imprints = new Vector3[TrackVertices];
+        readonly Color32[] trackTint = new Color32[TrackVertices];
         // Bullet holes, pocks and scorch marks. The owner is a building's id
         // plus one, so its holes go when it falls; 0 for marks on the ground.
         readonly Vector3[] scarAt = new Vector3[ScarCount*4];
@@ -79,9 +80,8 @@ namespace Siltline
             contacts=Layer("Contact shade",parent,dust);
             if (RenderSettings.sun) lightRay=RenderSettings.sun.transform.forward;
             // Footprints keep one colour, so a print updates only its four positions.
-            var colors = new Color32[Count*4];
-            for (int i=0; i<Count*4; ++i) colors[i] = new Color32(24,21,19,(byte)(i%4<2 ? 76 : 47));
-            Ring(tracks,imprints,colors);
+            for (int i=0; i<Count*4; ++i) trackTint[i] = new Color32(24,21,19,(byte)(i%4<2 ? 76 : 47));
+            Ring(tracks,imprints,trackTint);
             Ring(scars,scarAt,scarTint);
             var home = map.Layout.home;
             vents.Add((home.World(map.Natural(home)) + Quaternion.Euler(0,-17,0)*new Vector3(2.48f,5.24f,2.83f),false,null));
@@ -139,8 +139,8 @@ namespace Siltline
                 return;
             }
             var side=Vector2.Perpendicular(forward);
-            Mark(point-side*track,forward*.361f,side*halfWidth,1,null);
-            Mark(point+side*track,forward*.361f,side*halfWidth,1,null);
+            Mark(point-side*track,forward*.361f,side*halfWidth,1,null,true);
+            Mark(point+side*track,forward*.361f,side*halfWidth,1,null,true);
         }
 
         internal void Bootprint(Vector2 point,Vector2 forward,float scale,LandingSurface surface)
@@ -150,9 +150,10 @@ namespace Siltline
             Mark(point,forward*(.143f*scale),Vector2.Perpendicular(forward)*(.069f*scale),.71f,surface);
         }
 
-        void Mark(Vector2 p,Vector2 along,Vector2 side,float heel,LandingSurface surface)
+        void Mark(Vector2 p,Vector2 along,Vector2 side,float heel,LandingSurface surface,bool wheel=false)
         {
             if (map.Sheltered(p) || map.Bridge(p)) return;
+            Traffic(p,along,wheel);
             var n=cursor*4;
             imprints[n]=Corner(p+along+side);
             imprints[n+1]=Corner(p+along-side);
@@ -172,6 +173,7 @@ namespace Siltline
         {
             Jolt=0;
             float tick=game.Ticks+fraction;
+            WeatherTracks(time);
             if (pending>0 && time-last > .081f)
             {
                 Rewrite(tracks,imprints,null,cursor,pending,Count);

@@ -36,6 +36,13 @@ namespace Siltline
                     helper=null;
                     assistance[i]=(patient,null);
                 }
+                if (helper!=null && helper.Action.Pending==Beat.Press && helper.LastRoom<0 &&
+                    patient.Hit.Fallen && !patient.Hit.Dead && !patient.Hit.Dressed)
+                {
+                    patient.Hit.Dressed=true;
+                    var at=helper.DisplayPoint+helper.Bearing*new Vector3(-.33f,0,-.32f)*helper.Stature;
+                    effects.Dressing(at.Ground(),(helper.Bearing*Vector3.back).Ground());
+                }
                 bool hide=patient.Shouldered && helper==null;
                 if (hide==patient.CarryHidden) continue;
                 patient.CarryHidden=hide;

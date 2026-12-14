@@ -138,6 +138,64 @@ namespace Siltline.Editor
             Require(!game.ReportedTaken(0),"New report did not restore the site");
         }
 
+        static void CheckService()
+        {
+            var game=new Skirmish(Vale.Load());
+            var team=game.Teams(1)[0];
+            var card=game.Groups[0];
+            var helper=team.People[0];
+            var patient=team.People[1];
+            patient.Position=helper.Position;
+            patient.Health=Condition.Unable;
+            helper.Assist(game.Map,patient);
+            Require(game.FriendlyHelper(card,1,out int id,out int member) && id==0 && member==0,
+                "An actual helper was not paired with the patient");
+            Require(!game.FriendlyHelper(game.ResidentDesk.Units[0],1,out _,out _) && game.VisibleHelper(0)<0,
+                "A roster index exposed an unobserved pair");
+            helper.Duty=Duty.Carrying;
+            patient.Duty=Duty.Evacuated;
+            var lifted=game.FriendlyMotion(card,1,.5f);
+            helper.Dragging=true;
+            Require(lifted.Shouldered && !lifted.BeingDragged && game.FriendlyMotion(card,1,.5f).BeingDragged,
+                "Shoulder and drag samples were interchanged");
+            team.LocalReports[1]=new PersonReport(patient,5);
+            var packet=new RollCall(team,5);
+            helper.Accept(game.Map,helper.Position,1);
+            Require(!game.FriendlyHelper(card,1,out _,out _) && !game.FriendlyMotion(card,1,.5f).Shouldered,
+                "An interrupted carry retained its helper");
+            Require(card.Service[0].Latest.What==Milestone.Joined,"The card read a live rescue");
+            game.Headquarters.Receive(packet,10);
+            Require(card.Service[0].Latest.What==Milestone.Carried && card.Service[0].Latest.Who==patient.Name &&
+                card.Service[1].Latest.What==Milestone.Evacuated && card.Service[1].Latest.Who==helper.Name,
+                "The delayed record lost the individuals involved");
+            game.Headquarters.Receive(new RollCall(team,12),16);
+            Require(card.Service[1].Latest.At==5 && card.Service[1].Previous.What==Milestone.Down,
+                "A repeated local sample duplicated an evacuation");
+            patient.Position+=Vector2.right*5;
+            patient.ReceiveAid(1);
+            team.LocalReports[1]=new PersonReport(patient,20);
+            game.Headquarters.Receive(new RollCall(team,21),26);
+            game.Headquarters.Receive(packet,30);
+            Require(card.Service[1].Latest.What==Milestone.Mobile && card.Service[1].Metres==0,
+                "The ride counted as walking or an old packet rewound recovery");
+            var next=new Person("Bell",team,patient.Position,802,1);
+            var log=card.Service[1];
+            log.Receive(new PersonReport(next,31),31,false);
+            Require(log.Latest.What==Milestone.Replaced && log.Latest.Who==patient.Name &&
+                log.Previous.What==Milestone.None && log.Metres==0,"A replacement inherited the old service record");
+
+            var patch=new FieldEffects.Patch();
+            patch.Press(1,Vector2.zero,Vector2.right,false,3);
+            patch.Press(1,Vector2.right*.4f,Vector2.left,false,4);
+            patch.Press(1,Vector2.zero,Vector2.right,false,5);
+            var centre=patch.Point;
+            patch.Printed=28;
+            patch.Press(1,Vector2.up*.3f,Vector2.up,false,6);
+            Require(patch.Axis==Vector2.right && patch.Point==centre && patch.Pressure(6)>3 &&
+                patch.Pressure(60)<patch.Pressure(6) && patch.Pressure(600)==0,
+                "Repeated contact moved an existing path or the ground never weathered");
+        }
+
         static void CheckClocks(Vector2 home)
         {
             var job=new Assignment { CountedAt=50, Workers=3 };
@@ -233,6 +291,7 @@ namespace Siltline.Editor
             relay.Leader.Health=Condition.Dead;
             Require(!game.MobileRelay(infantry),"Lost relay still active");
             CheckReports(game);
+            CheckService();
             CheckClocks(game.Map.Yard);
             Debug.Log("ROSTER OK: infantry, training, motor pool, stock, relay, delayed reports and delivery clocks");
         }

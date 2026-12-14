@@ -208,6 +208,7 @@ namespace Siltline
         // must never poll a person, their helper or a live route for updates.
         internal readonly bool HeldUp, Approaching, Dragging, Transferring;
         internal readonly byte AidPercent;
+        internal readonly string CarePartner;
 
         internal PersonReport(Person p, int tick)
         {
@@ -235,6 +236,7 @@ namespace Siltline
             HeldUp=p.Stalled && !p.Walking && p.Mobile;
             Approaching=p.Duty==Duty.Assisting && p.Walking;
             Dragging=p.Duty==Duty.Carrying && p.Dragging || p.Duty==Duty.Evacuated && p.Helper?.Dragging==true;
+            CarePartner=p.CarePartner;
             Transferring=!p.Team.Stats.Human && tick<p.Team.TransferUntil && !p.Walking && p.Health!=Condition.Dead;
             AidPercent=p.Health is Condition.Injured or Condition.Unable ?
                 (byte)Mathf.Clamp((int)(p.Aid*100),0,99) : (byte)0;
@@ -269,6 +271,7 @@ namespace Siltline
         public readonly Role Role;
         public Profile Stats => Profile.Roster[(int)Role];
         public PersonReport[] People { get; internal set; }
+        internal ServiceRecord[] Service;
         public Vector2 Position { get; internal set; }
         public Vector2 Destination { get; internal set; }
         public int ReportedAt { get; internal set; }
