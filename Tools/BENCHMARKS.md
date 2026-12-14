@@ -1,0 +1,170 @@
+# Siltline build timings
+
+Measured on 14 December 2026 on an Apple M4 Max with 14 cores and 36 GiB of RAM.
+macOS 26.5.1 (25F80), arm64, Python 3.12.14, Git 2.55.0, Unity 6000.7.0f1
+(ea2b73bb28cf), Unity's .NET SDK 10.0.303 and Roslyn 5.6.0-2.26377.103.
+All times are elapsed wall time unless marked otherwise.
+
+## Reproduce
+
+Run from the repository root. The first Mac editor check or build creates
+the Bee compiler settings. If they are missing, run
+`python3 Tools/siltline.py check SpatialAudio` first.
+
+```sh
+SILTLINE_RELEASE_FIXTURE=1 python3 -B -m unittest discover -s Tools
+python3 -B Tools/bench_stage.py
+python3 -B Tools/bench_stage.py --compile
+python3 -B Tools/bench_stage.py --mac
+```
+
+The default command uses disposable fixtures. The two options use the real
+project, each invocation in a fresh Python process. The first time is
+reported separately from the median and slowest repeat. A missed repeat
+fails the benchmark.
+
+* `--compile` uses temporary output under `Logs/ToolBenchmark` and counts
+  Roslyn processes with a Python audit hook. It leaves the normal compile
+  cache alone. Cold means empty output and digest caches. The OS file cache
+  may already be warm. The final runner invokes Roslyn directly.
+* `--mac` runs the guarded universal IL2CPP build and then packages it.
+  It sets `SILTLINE_PRIORITY=1` and `SILTLINE_RELEASE_FOLDER=ToolBenchmark`,
+  uses `--reuse` on both commands and never launches a player. The first
+  invocation can also be a hit if a matching build exists. Check the output
+  for `built` or `reused`. Keep the regular releases in their own folders.
+
+## Real project
+
+The final runner (`e4d5691`, including `bbec92a`) skipped all compiler launches
+on 60 unchanged checks. The median repeat took 69 ms, about 35 times faster
+than compiling the same scripts into an empty output directory.
+
+| Command | First run or cache miss | Hits | Median hit | Slowest hit |
+| --- | ---: | ---: | ---: | ---: |
+| Mac script compile | 2.374 s median, 2.435 s worst | 60 | 68.57 ms | 192.77 ms |
+| Mac universal release | 44.453 s | 15 | 69.55 ms | 74.03 ms |
+| Mac ZIP with signature check | 17.905 s | 15 | 217.05 ms | 337.82 ms |
+
+Run `--compile` five times to get five cold samples and 60 repeats.
+Each cold run launched three compilers. Run `--mac` twice with identical
+inputs to get one build and package, then seven hits in the first series
+and eight in the second. The table pools every hit, including the second
+series' first call.
+
+The Mac player passed a guarded headless smoke run in 8.7 s. Its build
+used existing Unity imports and spent 17.63 s opening the editor, 24.86 s
+doing work and 0.72 s exiting. Of that work, Unity reported 3.94 s in the
+player build itself. The rest includes asset preparation and signing.
+
+### Compiler checks
+
+There were 78 game scripts and 26 editor scripts. On the old runner
+(`3b7df51`), three checks invoked Roslyn three times each (5.262, 9.478
+and 3.834 s, median 5.262 s).
+The first run of `bbec92a` and its unchanged repeat also launched three
+compilers each (7.839 and 10.614 s). The separate Web smoke test was
+running during those measurements.
+
+Unity supplied `/RuntimeMetadataVersion:v4.0.30319` in every editor response
+file. The cache rejected the unfamiliar switch. Numeric versions now form
+part of the key. Unknown inputs still disable reuse. With only that fix,
+the existing Web-targeted settings took 1.790 s cold and 105.37 / 168.94 ms
+median / worst over 12 hits. After switching back to Mac, Unity reused an
+older Mac response file while the Web one still had the newest timestamp.
+The Mac check now requires both response files from the same Mac editor graph.
+
+With the right graph but a shared compiler (`743c14d`), five cold runs took
+6.336 s median and 32.862 s worst. Sixty repeats took 114 / 195 ms median /
+worst. In a follow-up comparison with the same inputs, shared invocations
+took 42.989 and 11.934 s. Direct invocations took 2.379, 2.509, 2.407 and
+2.565 s. Only misses use the changed invocation. Machine load varied
+between series, so the warm timing difference cannot be credited to Roslyn.
+
+As a negative control, an isolated copy of an editor script was replaced
+with a real C# error while preserving byte count and modification time.
+Only the editor tools compiled. Roslyn returned CS1029 in 200 ms.
+Restoring the source rebuilt that one assembly in 964 ms. The next check
+started zero compilers. The shared compiler took 20.2 and 20.9 s for the
+same failure and recovery.
+
+### Mac build and package
+
+The first Mac benchmark at `2e4b573` switched the existing stage from Web to
+Mac. The play guard moved Unity to background priority during play. The
+144.03 s build included 75.40 s ready, 65.00 s work and 1.41 s exit.
+Packaging took 23.30 s. Seven repeats each took 197 / 264 ms for build
+and 316 / 507 ms for package (median / worst).
+
+The intermediate runner (`743c14d`) took 63.86 s to build and 43.54 s to
+package. System load rose above 60. Across 15 hits each, build times were
+196 / 3,065 ms median / worst and ZIP times were 495 / 837 ms. This includes
+the slowest run, even though the files were unchanged.
+
+* In 20 alternating pairs on the same machine, foreground detection fell
+  from 73.31 to 32.82 ms median (119.87 to 50.43 ms worst). Every pair
+  agreed. The one-off check asks for the front process, with a full scan
+  as fallback. The running guard still checks the entire process tree.
+* In a separate seven-hit profile of the final runner, the median build
+  check took 28.83 ms excluding Python startup. Foreground detection took
+  13.43 ms and input checks took 9.40 ms. Strict deep signature verification
+  took 143.53 ms of a 170.31 ms median package call. Under heavy load on
+  the intermediate runner, it took 868 ms of 944 ms. Every package hit ran
+  `codesign`. The app executable and ZIP retained their inode, size and
+  modification time. Python reused the recorded file digests.
+* The universal app passed `codesign --verify --deep --strict` before and
+  after extraction with `ditto -x -k`. ZIP CRCs passed. Both executables
+  contained arm64 and x86_64. The signature is ad hoc.
+
+## Three-platform release baseline
+
+These were real release runs before merging the tooling, with an existing
+Unity Library shared between targets. Desktop used `3b7df51`. Web used
+`f483ee6`, which changed only Web audio stream identification. Each row
+represents one successful run. Times in seconds include the guard and staging.
+
+| Target | Build | Ready | Work | Exit | Package | ZIP MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mac universal IL2CPP | 91.95 | 17.10 | 73.36 | 0.85 | 18.46 | 282.76 |
+| Windows x64 Mono | 80.35 | 30.30 | 48.35 | 0.84 | 15.08 | 261.36 |
+| Web IL2CPP | 225.67 | 15.64 | 208.76 | 0.82 | 9.63 | 209.06 |
+
+Ready ends at `Initial Refresh End`. Work ends at `Batchmode quit successfully
+invoked`. Exit runs to the last timestamp. Python startup and time outside
+Unity account for the remainder. The play guard lowered priority during part
+of the Web build. An earlier Web compile failure took 37.57 s separately.
+Mac packaging overlapped the end of the player checks.
+
+```sh
+export SILTLINE_PRIORITY=1 SILTLINE_RELEASE_FOLDER=ToolBaseline
+for platform in mac windows web; do
+  /usr/bin/time -p python3 Tools/siltline.py build --release --platform "$platform" &&
+  /usr/bin/time -p python3 Tools/siltline.py package "$platform" || exit 1
+done
+```
+
+Use the baseline revisions for historical comparisons. The current runner
+separates Windows and Web staging, so a first platform import costs extra.
+The Mac editor checks for Roster, Logistics, Load, SpatialAudio, Vehicles
+and Mortars took 41.16 s (17.77 ready, 22.38 work, 0.59 exit). The nine
+headless release scenarios took 44.47 s. The signed app occupied 741 MiB,
+Windows 667 MiB and Web 275 MiB. Saved inputs totaled 155,835,364 bytes
+across 816 files. The staged copy totaled 155,846,214 bytes across 817
+files after Unity rewrote import settings and added one project setting.
+The populated Mac Library occupied about 11 GiB.
+
+## Fixtures
+
+The default staging benchmark copies the 816 inputs into temporary trees.
+It compares `9fb7472` with the current runner. Scenario discovery reads a
+synthetic 1 MiB assembly with 79 flag lookups. Times are milliseconds.
+
+| Operation | Samples | Previous median / worst | Current median / worst |
+| --- | ---: | ---: | ---: |
+| Empty stage | 1 | 319.44 | 298.36 |
+| Unchanged stage | 20 | 31.20 / 40.00 | 8.27 / 9.94 |
+| One changed script | 10 | 36.65 / 39.33 | 9.05 / 10.44 |
+| Scenario lookup | 10 | 9.78 / 10.33 | 4.57 / 4.69 |
+
+The optional release fixture simulated the player build and wrote a real
+ZIP. It took 210 ms for the first build and 853 ms to package, then
+4 ms and 25 ms on repeat. It exercises file handling without Unity or signing.

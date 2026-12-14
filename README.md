@@ -338,19 +338,25 @@ yard is free. Scheduled deliveries at the map edge are separate.
 
 ## Check and build on macOS
 
-Use Unity **6000.7.0f1** with Mac Build Support (IL2CPP). Run these commands
-from the project root. The runner stages saved changes, including renames
-and deletions, in `Library/AlderBuild` so the main editor can stay open.
-It keeps generated imports and waits while the game is in front.
+Save edits and run from the project root. Install Mac Build Support
+(IL2CPP) for the release build below. Omit `--release` for Mono.
+[Tools/siltline.py](Tools/siltline.py) waits while the game is in front.
+It stages saved Unity files and removes deleted inputs automatically.
+Mac checks use `Library/AlderBuild`. Windows and Web releases keep separate
+imports in `Library/WindowsBuild` and `Library/WebBuild`.
 
 ```sh
 app="$PWD/Builds/Detail/Siltline.app"
 python3 Tools/siltline.py check
+python3 Tools/siltline.py compile
 python3 Tools/siltline.py build --release --out "$app"
 ```
 
-Omit `--release` for a Mono check player. Change `app` to preserve an
-existing build. [FieldChecks.Build](Assets/Editor/FieldChecks.cs)
+After the first Mac check or build, `compile` uses the saved editor settings
+to check scripts without opening Unity. See [tool timings and repeat checks](Tools/BENCHMARKS.md).
+
+The absolute output path targets the reviewed app outside staging. Change
+`app` to preserve an existing build. [FieldChecks.Build](Assets/Editor/FieldChecks.cs)
 adds both macOS Game Mode keys to `Info.plist`, then ad-hoc signs the bundle
 and runs `codesign --verify --strict`. This is a local build, not a notarized
 release. Keep logs and provenance files outside the signed bundle.
@@ -360,10 +366,10 @@ the rival and the base objectives. With a check player, run
 `python3 Tools/siltline.py scenario --app "$app" towns` to exercise New battle,
 town navigation and orders, scoring, contestation, the report and rematch.
 
-In the editor, **Siltline → Test FOB Alder** runs the full checks.
-For a single check, use `python3 Tools/siltline.py check Battle`.
-`check Bench` measures simulation ticks. The windowed camera benchmark
-waits for an idle desktop.
+Run the full checks in the editor via **Siltline → Test FOB Alder**.
+`python3 Tools/siltline.py check Battle` runs one test. The editor's
+`check Bench` measures simulation ticks. The player camera benchmark opens
+a window and waits for five minutes of inactivity first.
 
 ```sh
 python3 Tools/siltline.py scenario --app "$app" squad flank
@@ -377,8 +383,11 @@ it to skip recording. The optional last command builds
 environment below and `ffmpeg`/`ffprobe` on PATH.
 
 ```sh
-python3 Tools/siltline.py scenario --app "$app" squad units poses casualties fire fleet enemy -- -capture-detail
-.art-env/bin/python Tools/reel.py "$(dirname "$app")"
+(
+  python3 Tools/siltline.py scenario --app "$app" \
+    squad units poses casualties fire fleet enemy -- -capture-detail || exit 1
+  .art-env/bin/python Tools/reel.py "$(dirname "$app")"
+)
 ```
 
 The squad, rescue and enemy sequences run the simulation. The close-ups
