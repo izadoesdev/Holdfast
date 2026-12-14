@@ -528,6 +528,7 @@ namespace Siltline
                 var lab=game.Prebuild(Works.Research);
                 field.Rig.Inspect(lab.Position,false);
                 for (int i=0;i<45;i++) yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)Tech.Snipers));
                 yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Snipers));
                 Require(!f.Learned(Tech.Snipers) && f.ResearchPoints==0 ? null : "Spent unavailable points");
                 Save(lens,target,"ResearchEmpty");
@@ -544,9 +545,25 @@ namespace Siltline
                 var small=new RenderTexture(1024,590,24,RenderTextureFormat.ARGB32);
                 lens.targetTexture=small;
                 for (int i=0;i<5;i++) yield return null;
-                foreach (var item in ResearchNode.Tree)
-                    Require(hud.Hit(hud.ControlCenter(Action.Study,(int)item.Id),out _)==(Action.Study,(int)item.Id)
-                        ? null : "Covered research control "+item.Id);
+                IEnumerator CheckBranches()
+                {
+                    foreach (var root in ResearchNode.Tree)
+                    {
+                        if (root.Requires!=null) continue;
+                        yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)root.Id));
+                        foreach (var item in ResearchNode.Tree)
+                        {
+                            int id=(int)item.Id;
+                            bool shown=item.Branch==root.Branch;
+                            Require(hud.HasPanelControl(Action.Study,id)==shown ? null : "Wrong research tab for "+item.Id);
+                            if (!shown) continue;
+                            var hit=hud.Hit(hud.ControlCenter(Action.Study,id),out bool label);
+                            Require(!label && hit==(Action.Study,id) ? null : "Covered research control "+item.Id);
+                        }
+                    }
+                }
+                yield return CheckBranches();
+                yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)Tech.Snipers));
                 Save(lens,small,"ResearchCompact");
                 yield return Click(mouse,hud.ControlCenter(Action.Tab,2));
                 Require(!hud.ResearchOpen && !hud.HasPanelControl(Action.Study,(int)Tech.Drones)
@@ -557,9 +574,18 @@ namespace Siltline
                 var narrow=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
                 lens.targetTexture=narrow;
                 for (int i=0;i<5;i++) yield return null;
-                foreach (var item in ResearchNode.Tree)
-                    Require(hud.Hit(hud.ControlCenter(Action.Study,(int)item.Id),out _)==(Action.Study,(int)item.Id)
-                        ? null : "Narrow window covered "+item.Id);
+                yield return CheckBranches();
+                yield return Click(mouse,hud.ControlCenter(Action.Tab,3));
+                yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Tank));
+                Require(hud.ResearchFocus==Tech.Tanks && f.Queue.Count==0 && hud.HasPanelControl(Action.Study,(int)Tech.Carriers)
+                    ? null : "Locked heavy armor missed its branch");
+                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Tanks));
+                Require(!f.Learned(Tech.Tanks) && f.ResearchPoints==2 ? null : "Skipped the armor path");
+                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Carriers));
+                Require(f.Learned(Tech.Carriers) && f.NextStudy(Tech.Tanks)==Tech.AFV && hud.ResearchFocus==Tech.Tanks
+                    ? null : "Lost the next prerequisite");
+                Point(mouse,new Vector2(8,24));
+                yield return null;
                 Save(lens,narrow,"ResearchNarrow");
                 lens.targetTexture=target;
                 narrow.Release();
@@ -567,6 +593,7 @@ namespace Siltline
                 small.Release();
                 Destroy(small);
                 for (int i=0;i<4;i++) yield return null;
+                Save(lens,target,"ResearchArmor");
                 yield return Click(mouse,hud.ControlCenter(Action.Tab,2));
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Sniper));
                 yield return Click(mouse,hud.ControlCenter(Action.Tab,4));

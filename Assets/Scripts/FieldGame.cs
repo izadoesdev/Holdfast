@@ -15,7 +15,7 @@ namespace Siltline
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
-        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, Research, Study, Outpost
+        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, Research, Study, Outpost, ResearchBranch
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -1223,8 +1223,13 @@ namespace Siltline
                     hud.ResearchOpen=open;
                     if (open) Minimal=false;
                     break;
+                case Action.ResearchBranch:
+                    hud.SelectResearch(ResearchNode.For((Tech)id));
+                    break;
                 case Action.Study:
                     var tech=(Tech)id;
+                    if (Game.Company.Status(ResearchNode.For(tech))==StudyState.Locked)
+                        hud.SelectResearch(ResearchNode.For(tech),true);
                     Result(Game.Research(tech),ResearchNode.For(tech).Name+" researched");
                     break;
                 case Action.Outpost:
@@ -1450,11 +1455,10 @@ namespace Siltline
                     break;
                 case Action.Buy:
                     var role=(Role)id;
-                    var research=ResearchNode.RequiredFor(role);
-                    if (research!=null && !Game.Company.Learned(research.Id))
+                    if (!Game.Company.CanRecruit(role))
                     {
                         if (!hud.ResearchOpen) Act(Action.Research);
-                        hud.ResearchFocus=research.Id;
+                        hud.SelectResearch(ResearchNode.RequiredFor(role),true);
                         break;
                     }
                     var post=hud.Outpost;

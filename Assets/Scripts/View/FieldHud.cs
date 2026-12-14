@@ -245,7 +245,7 @@ namespace Siltline
         void Portrait(int slot,float x,float y,float size,float alpha = 1) =>
             Paint(new Rect(x,y,size,size),new Color(1,1,1,alpha),new Rect(8+slot%8*254,1196+slot/8*254,236,236));
 
-        static int Index(char c) => c >= ' ' && c <= '~' ? c-32 : c == '·' || c == '•' ? 14 : 13;
+        static int Index(char c) => c >= ' ' && c <= '~' ? c-32 : c == '·' || c == '•' ? 14 : c=='×' ? 'x'-32 : 13;
 
         float Length(string text,float size,Type type = Type.Book,float spacing = 0)
         {

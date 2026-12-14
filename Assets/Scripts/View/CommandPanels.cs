@@ -36,11 +36,8 @@ namespace Siltline
         };
         Choice[] Cards => tabs[Tab].cards;
         static readonly string[] teamNames = { "ALPHA", "BRAVO" };
-        internal bool ResearchOpen;
-        internal Tech? ResearchFocus;
         int lastEarned, award;
         float awardUntil;
-        static readonly string rewardHelp=$"Enemy losses earn {ResearchNode.PersonPoints} RP per person, {ResearchNode.VehiclePoints} per vehicle.";
         internal Site Outpost;
         internal bool DetailsOpen => ResearchOpen || Outpost!=null;
         static readonly Role[] postTeams={Role.Scout,Role.Guard,Role.Medic,Role.Sniper,Role.AntiArmor,Role.Specialist};
@@ -251,9 +248,10 @@ namespace Siltline
             Block(x+12,56,Side-24,1,steel);
 
             Stock(new Rect(x+12,62,86,48),11,"SUPPLIES",Number((int)Game.Supplies),amber,
-                Phrase(deliveryHelp,Game.Inbound.Interval));
+                Join(Phrase("{0} supplies and ",Game.Company.DeliveryStores),Phrase("{0} people every ",Game.Company.DeliveryRecruits),
+                    Phrase("{0}s after the first truck",Game.Inbound.Interval)));
             Stock(new Rect(x+102,62,82,48),12,"PEOPLE",Number(Game.Personnel),ice,
-                Phrase("Each truck brings {0} people.",DeliverySchedule.Recruits));
+                Phrase("Each truck brings {0} people.",Game.Company.DeliveryRecruits));
             var clock = new Rect(x+188,62,Side-200,48);
             var inbound=Game.Inbound;
             bool offline=Game.Sites[0].Lost;
@@ -272,7 +270,7 @@ namespace Siltline
 
             if (Outpost!=null && (Outpost.Lost || Outpost.Host.Collapsed)) Outpost=null;
             var research=new Rect(x+12,115,Side-24,31);
-            bool hover=Hitbox(research,Action.Research,"Research tree   U   /   Earn RP from enemy losses");
+            bool hover=Hitbox(research,Action.Research,"Research   U   /   Earn points from a lab and enemy losses");
             Shade(research,ResearchOpen || hover?raised:slate,slate);
             Border(research,ResearchOpen||hover?amber:steel);
             KeyCap("U",research.x+6,research.y+6);
@@ -413,7 +411,6 @@ namespace Siltline
             }
         }
 
-        static readonly string deliveryHelp=$"{DeliverySchedule.Stores} supplies and {DeliverySchedule.Recruits} people every {{0}}s after the first truck";
         void Stock(Rect r,int icon,string label,string value,Color32 tint,string help)
         {
             if (Hitbox(r,Action.Block,help)) Paint(r,raised);
@@ -427,8 +424,8 @@ namespace Siltline
         // Ask the simulation for the wording only when its inputs change.
         // The forward-base limit also depends on lost and unfinished posts.
         readonly ((int supplies,int people)? key,string error)[] buildChecks=new ((int,int)?,string)[Blueprint.Catalog.Length];
-        readonly ((int supplies,int people,bool full,Site source,int depth,int fleet,bool lost,bool ordered,bool locked,Site post,int places) key,string error,bool valid)[] recruitChecks=
-            new ((int,int,bool,Site,int,int,bool,bool,bool,Site,int),string,bool)[Profile.Roster.Length+1];
+        readonly ((int supplies,int people,bool full,Site source,int depth,int fleet,int fleetPrice,bool lost,bool ordered,bool locked,Site post,int places) key,string error,bool valid)[] recruitChecks=
+            new ((int,int,bool,Site,int,int,int,bool,bool,bool,Site,int),string,bool)[Profile.Roster.Length+1];
 
         void BuildCard(Rect c,Works type,int index,bool over)
         {
@@ -457,12 +454,11 @@ namespace Siltline
             var unit = Profile.Roster[(int)role];
             var f=Game.Company;
             var source=f.ProductionSite(out int depth,fleet,Outpost);
-            var requirement=ResearchNode.RequiredFor(role);
-            bool locked=requirement!=null && !f.Learned(requirement.Id);
+            bool locked=!f.CanRecruit(role);
             int places=Outpost==null ? 0 : Game.PostVacancies(f,Outpost);
             queued.TryGetValue((role,fleet),out var entry);
             var (first,n,waiting)=entry;
-            var key=((int)Game.Supplies,Game.Personnel,full,source,depth,Game.Inbound.Fleet,source?.Lost!=false,n>0,locked,Outpost,places);
+            var key=((int)Game.Supplies,Game.Personnel,full,source,depth,Game.Inbound.Fleet,Game.FleetPrice,source?.Lost!=false,n>0,locked,Outpost,places);
             ref var check=ref recruitChecks[fleet?Profile.Roster.Length:(int)role];
             if (!check.valid || check.key!=key)
                 check=(key,fleet?Game.FleetError():Game.RecruitError(role,Outpost),true);
@@ -480,7 +476,7 @@ namespace Siltline
             string note=complete?Phrase("{0}s CYCLE",Game.Inbound.Interval):first==null?Phrase("{0}s",seconds):waiting?Phrase("{0} waiting",n):
                 first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds);
             string need=locked?"RESEARCH":n>0?null:Outpost!=null && places<unit.Members?"SPACE":full && !fleet?"UNIT SLOTS":null;
-            if (over && locked) hint=Join(error,ResearchOpen?"  /  Click to highlight":"  /  Click to view research");
+            if (over && locked) hint=Join(f.ResearchError(role),ResearchOpen?"  /  Click to highlight":"  /  Click to view research");
             Card(c,unit.Human?Bust(role):Picture(role),fleet?"Convoy truck":unit.Name,complete?"MAX":Number(price),
                 complete?0:fleet?3:unit.Personnel,error,over,n>0,index,note,need,bust:unit.Human);
         }
