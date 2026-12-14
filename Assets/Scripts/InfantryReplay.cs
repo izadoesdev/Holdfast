@@ -149,15 +149,67 @@ namespace Siltline
                 for (int frame=0;frame<120;frame++)
                 {
                     if (frame%3==0) MoveSample(medic,frame>=36 && frame<84 ? 1.55f : 0,Duty.Assisting);
+                    if (frame==84) medic.Assist(field.Game.Map,patient);
                     display(frame);
                     yield return null;
                     assistance?.Frame((bodies[1].position+bodies[2].position)*.5f+Vector3.up*.66f,1.66f);
                 }
                 var help=bodies[2].GetComponentInChildren<Animation>()["Help"];
-                Require(help.enabled && help.weight>.5f && patient.Health==Condition.Unable &&
+                Require(help.enabled && help.weight>.5f && patient.Health==Condition.Unable && patient.Helper==medic &&
                     Vector2.Distance(patient.Position,medic.Position)<1.3f && Drawn(bodies[1],lens) && Drawn(bodies[2],lens)
                     ? null : "Missing close assistance pose");
                 Photo(lens,target,"UnitsAssistance",bodies[1],bodies[2]);
+
+                // Keep both real rigs and the same helper link. Only script
+                // the travel samples, as above. Cancel while moving, then
+                // verify that the loaded body returns to the actual ground.
+                var hips=bodies[1].GetComponentsInChildren<Transform>().Single(t=>t.name=="Hips");
+                var anchor=bodies[2].GetComponentsInChildren<Transform>().Single(t=>t.name=="Passenger");
+                var forward=-medic.Facing;
+                int raised=0,lowered=0;
+                for (int frame=0;frame<114;frame++)
+                {
+                    if (frame==72) medic.Accept(field.Game.Map,medic.Position,medic.LastOrder+1);
+                    if (frame%3==0)
+                    {
+                        medic.Facing=forward;
+                        MoveSample(medic,frame<72 ? .94f : 0,frame<72 ? Duty.Carrying : Duty.Waiting);
+                        patient.Previous=patient.Position;
+                        if (frame<72)
+                        {
+                            patient.Duty=Duty.Evacuated;
+                            patient.Facing=forward;
+                            patient.Position=medic.Position-forward*.89f;
+                        }
+                    }
+                    display(frame);
+                    yield return null;
+                    assistance?.Frame((bodies[1].position+bodies[2].position)*.5f+Vector3.up,1.83f);
+                    float height=hips.position.y-field.Game.Map.Elevation(hips.position.Ground());
+                    if (height>.53f && height<1.05f)
+                    {
+                        if (frame<72) ++raised;
+                        else ++lowered;
+                    }
+                    if (frame==65)
+                    {
+                        Require(height>1 && (hips.position-anchor.position).sqrMagnitude<.10f &&
+                            anchor.localScale.sqrMagnitude<.001f && Drawn(bodies[1],lens) && Drawn(bodies[2],lens)
+                            ? null : "Carry lost the actual patient, missed support or showed a duplicate");
+                        Photo(lens,target,"UnitsCarry",bodies[1],bodies[2]);
+                        var paused=new StillPose(joints[1].Concat(joints[2]).Append(hips).ToArray());
+                        for (int i=0;i<5;i++)
+                        {
+                            display(-1);
+                            yield return null;
+                            paused.Sample();
+                        }
+                        paused.Check("carry paused",.002f,.18f);
+                    }
+                }
+                Require(patient.Helper==null && raised>=3 && lowered>=3 && Drawn(bodies[1],lens) &&
+                    hips.position.y-field.Game.Map.Elevation(hips.position.Ground())<.5f
+                    ? null : $"Interruption lost the landing or support transition: lift {raised}, set-down {lowered}");
             }
 
             // The role packs have very different depths. Check all of them,
