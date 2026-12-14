@@ -272,6 +272,12 @@ class Release(unittest.TestCase):
             build("B")
             self.assertEqual(run.call_count, 2)
             self.unity.assert_called_once()
+            self.unity.side_effect = None
+            self.unity.return_value = ("Art passed in 0 s: assets\nSpatialAudio passed in 1 s: ok\n", "")
+            checked = build("Checked", "--check", "Art,SpatialAudio")
+            self.assertEqual(checked.read_bytes(), first.read_bytes())
+            self.assertTrue(self.unity.call_args.args[0].endswith(".Run"))
+            self.unity.side_effect = self.fake_build
             other.write_bytes(b"edit")
             self.assertEqual(first.read_bytes(), b"exe")
             first.write_bytes(b"damaged")
@@ -280,8 +286,29 @@ class Release(unittest.TestCase):
             build("D")
             build("E", "--force")
             build("F", "--release", "--reuse")
-            self.assertEqual(self.unity.call_count, 5)
-            self.assertEqual(run.call_count, 2)
+            self.assertEqual(self.unity.call_count, 6)
+            self.assertEqual(run.call_count, 4)
+
+    def test_checked_copy_refuses_partial_checks_and_an_edit_during_checks(self):
+        first = tool.ROOT/"Builds"/"First"/"Siltline.app"
+        checked = first.parent.parent/"Checked"/first.name
+        self.assertEqual(tool.main(["build", "--out", str(first)]), 0)
+        args = ["build", "--out", str(checked), "--check", "Art,SpatialAudio"]
+
+        def run(method, *rest):
+            self.assertTrue(method.endswith(".Run"))
+            if self.unity.call_count == 2:
+                return "Art passed in 0 s: assets\n", ""
+            self.source.write_text("changed while testing")
+            return "Art passed in 0 s: assets\nSpatialAudio passed in 1 s: ok\n", ""
+
+        self.unity.side_effect = run
+        with patch("subprocess.run", side_effect=AssertionError("copied a stale player")):
+            for _ in range(2):
+                self.assertEqual(tool.main(args), 1)
+                self.assertFalse(checked.exists())
+        self.assertEqual(self.unity.call_count, 3)
+        self.assertEqual(Path(tool.executable(first)).read_bytes(), b"exe")
 
     def test_scenarios_use_exact_built_player_and_rerun_on_hit(self):
         args = ["build", "--release", "--reuse", "--scenarios", "smoke,training"]

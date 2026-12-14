@@ -147,6 +147,25 @@ namespace Siltline.Editor
         static void Decisions() => DecisionChecks.Run();
         static string Alder(Vale vale) => TownChecks.District(vale);
         static string Frostmill() => TownChecks.District(Vale.Load(true));
+        static string SurveyIsolation()
+        {
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            var original=Vale.Load();
+            double first=clock.Elapsed.TotalMilliseconds;
+            clock.Restart();
+            var changed=Vale.Load();
+            changed.levels[0]++;
+            changed.props[0].x+=1;
+            var next=Vale.Load();
+            double repeat=clock.Elapsed.TotalMilliseconds/2;
+            Require(next.levels[0]==original.levels[0] && next.levels[0]!=changed.levels[0] &&
+                    next.props[0].x==original.props[0].x && next.props[0].x!=changed.props[0].x,
+                "Terrain edits leaked between checks");
+            foreach (var field in typeof(Vale).GetFields(System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public))
+                if (field.FieldType.IsArray)
+                    Require(field.GetValue(next)!=field.GetValue(changed),"Shared survey array "+field.Name);
+            return $"First load {first:F2} ms, repeat {repeat:F2} ms per load";
+        }
         static string Towns(Vale vale) => TownChecks.Run(vale);
         static void Response() => ResponseChecks.Run();
         static void Traffic() => RoadChecks.Run();
@@ -211,6 +230,7 @@ namespace Siltline.Editor
             FieldWear();
             ConstructionStages();
             Vale vale=Vale.Load();
+            SurveyIsolation();
             Logistics(vale);
             Adaptations(vale);
             UnitOrders(vale);

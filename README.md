@@ -362,11 +362,15 @@ python3 Tools/siltline.py build --check Art,SpatialAudio --scenarios smoke,train
 
 Use `build --force` to rebuild the check player. Use `check` alone for the
 full editor suite. After the first Mac check or build, `compile` checks
-scripts without opening Unity. See [timings and benchmarks](Tools/BENCHMARKS.md).
+scripts without opening Unity. With Unity's reference assemblies, changing
+a method body can reuse the editor tools while recompiling both game DLLs.
+See [timings and benchmarks](Tools/BENCHMARKS.md).
 
 When collecting captures in a new folder under `Builds/`, a plain Mono build
-can clone the last verified player with the same app name. It checks the
-copy and signature before publishing. Development builds keep their symbols.
+can clone the last verified player with the same app name. This also works
+with `--check`. The runner reruns the requested checks, revalidates the
+inputs and verifies the copy and signature before publishing it.
+Development builds keep their symbols.
 Paths outside `Builds/` and releases opt into reuse with `--reuse`. To test an
 IL2CPP release directly and avoid switching backends, run
 
@@ -382,13 +386,16 @@ and runs `codesign --verify --strict`. This is a local build, not a notarized
 release. Keep logs and provenance files outside the signed bundle.
 
 Compatible headless scenarios share one player and reload the scene between
-checks. Each has its own log in `Logs/siltline/`. Timing, startup, persistence,
+checks. Grouped scenarios and batch editor checks decode the Alder map once
+and copy its arrays on every load. Each scenario has its own log in
+`Logs/siltline/`. Timing, startup, persistence,
 and dedicated audio tests still launch separately. Older players and runs
 with extra player flags after `--` use separate launches too. Use
 `scenario --isolated smoke training` to compare with a fresh process each time.
 The runner waits for an available Unity slot across local checkouts before
 launching. Set `SILTLINE_UNITY_SLOTS` consistently across sessions to change
-the default of three. The foreground play guard still applies.
+the default of three. The foreground play guard listens for app switches
+and rechecks the front window before resuming queued work.
 
 `python3 Tools/siltline.py check Towns,Modes` covers town routes, scoring,
 the rival and the base objectives. With a check player, run

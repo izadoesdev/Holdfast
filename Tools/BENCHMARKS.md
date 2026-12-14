@@ -12,9 +12,10 @@ the Bee compiler settings. If they are missing, run
 `python3 Tools/siltline.py check SpatialAudio` first.
 
 ```sh
-SILTLINE_RELEASE_FIXTURE=1 python3 -B -m unittest discover -s Tools
+SILTLINE_COMPILER_FIXTURE=1 SILTLINE_RELEASE_FIXTURE=1 python3 -B -m unittest discover -s Tools
 python3 -B Tools/bench_stage.py
 python3 -B Tools/bench_stage.py --compile
+python3 -B Tools/bench_stage.py --edits
 python3 -B Tools/bench_stage.py --loop
 python3 -B Tools/bench_stage.py --mac
 ```
@@ -28,6 +29,10 @@ fails the benchmark.
   Roslyn processes with a Python audit hook. It leaves the normal compile
   cache alone. Cold means empty output and digest caches. The OS file cache
   may already be warm. The final runner invokes Roslyn directly.
+* `--edits` adds a temporary internal method and an editor consumer to the
+  same project sources. It changes only the return value four times. With
+  Unity's Mac reference assemblies each repeat should launch Roslyn twice.
+  Neither source is written to `Assets`.
 * `--loop` runs SpatialAudio, Roster and Infantry three times. It adds Art
   and forces a signed Mono build in the same editor, times player reuse
   with and without checks and verifies the signature. It owns only the
@@ -39,6 +44,94 @@ fails the benchmark.
   for `built` or `reused`. Keep the regular releases in their own folders.
 
 ## Local iteration
+
+### Script edits
+
+In four alternating pairs against `7fb8be5` each edit changed one integer
+in an internal method. The table measures the compiler command inside one
+Python process, excluding interpreter startup. CPU is child user plus system
+time. The standalone `--edits` command above includes interpreter startup.
+
+| Method edit | Before | With reference assembly |
+| --- | ---: | ---: |
+| Median wall time | 2.80 s | 1.92 s |
+| Slowest wall time | 2.86 s | 2.03 s |
+| Median compiler CPU | 13.00 s | 10.97 s |
+| Roslyn launches | 3 | 2 |
+
+Both player and editor game assemblies were rebuilt. The editor tools read
+the new reference assembly, including visible internals. Renaming the
+method failed with CS0117 in the editor consumer. Restoring it succeeded
+and the unchanged repeat launched zero compilers. The real compiler fixture
+also deletes and corrupts the reference and checks recovery. Older compiler
+settings without that reference still use the full game assembly.
+
+With the final scripts, the fresh-process `--edits` benchmark recorded
+2.38 s median and 2.90 s slowest across four edits. The cold run took 4.10 s.
+In a separate `--compile` series a cold run took 3.01 s, then all 12 repeats
+launched zero compilers (71.43 ms median, 74.52 ms slowest).
+
+### Repeated map loads
+
+Batch editor checks and grouped player scenarios decode Alder Reach once
+per process. Every load gets its own six arrays, including the 74,853 props
+and 328,833 elevation samples. Single player scenarios, regular games and
+Frostmill keep their original loading path.
+
+Run `python3 -B Tools/siltline.py check SurveyIsolation,Roster,Shelter,Alder,Frostmill,Roster`.
+SurveyIsolation edits elevations and scenery, then checks the next load and
+all public array references. Run it first to time the initial parse. The two
+editor sessions below measured 70.89 and 80.60 ms initially, then 2.33 and
+2.47 ms per additional load (two copies each).
+
+For player comparisons, use the same four-scenario command for a signed
+Mono player from `7fb8be5` and the current one. Three pairs used old/new,
+new/old and old/new order on the same Mac.
+
+```sh
+/usr/bin/time -l python3 -B Tools/siltline.py scenario --app Builds/LocalIteration/Siltline.app smoke training drone wreck
+```
+
+| Four scenarios | Before median | After median | Before worst | After worst |
+| --- | ---: | ---: | ---: | ---: |
+| Wall time | 9.18 s | 7.22 s | 10.43 s | 10.83 s |
+| User + system CPU | 6.80 s | 5.23 s | 6.87 s | 5.69 s |
+| Peak resident memory | 1,113 MiB | 1,082 MiB | 1,131 MiB | 1,086 MiB |
+
+All 24 checks passed. Host load varied and one pair ran 0.40 s slower.
+CPU fell in every pair. Peak memory was lower in two out of three pairs.
+Six of ten final PNGs matched byte for byte. The other four scored at
+least 0.999983 on FFmpeg's SSIM comparison.
+
+### Building and capturing
+
+For a new capture folder, `--check` can now reuse a verified local Mono
+player. Both commands ran SurveyIsolation, SpatialAudio and Art. On this Mac
+a forced build took 22.91 s (32.81 s CPU), followed by a verified copy in
+8.31 s (20.39 s CPU). This is a single pair with different editor startup
+times, 7.0 and 4.4 s. The copy avoided the 11.70 s player build. Both
+passed deep, strict signature checks. The six scenarios then passed on
+the copy in 17.3 s.
+
+```sh
+export SILTLINE_PRIORITY=1
+tests=SurveyIsolation,SpatialAudio,Art
+app=Builds/LocalIteration/Siltline.app
+copy=Builds/LocalVerification/Siltline.app
+/usr/bin/time -l python3 -B Tools/siltline.py build --out "$app" --check "$tests" --force
+/usr/bin/time -l python3 -B Tools/siltline.py build --out "$copy" --check "$tests"
+python3 -B Tools/siltline.py build --out "$copy" --scenarios placement,zoom,smoke,training,drone,wreck
+```
+
+Use a fresh copy directory to measure cloning. A subsequent request for the
+same path verifies the existing player. Incomplete checks and changes to
+inputs during the checks both stopped publication in the regression tests.
+While the game is in front, the runner now listens for focus changes. A
+notification wakes it to check the front window again. A real Mac listener
+registered in 5 ms and received two changes in a minute. A missing event
+still triggers a check after 15 s. Without listener support it polls every 2 s.
+
+### Earlier local runs
 
 Run these commands from the same checkout. Use new output folders for the
 first build and copy, then repeat the last two commands in alternating order.

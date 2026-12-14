@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
@@ -12,6 +13,38 @@ import siltline as tool
 
 
 class PlayGuardTests(unittest.TestCase):
+    def test_focus_notification_wakes_but_never_releases_a_foreground_game(self):
+        # Use a real pipe. Send one event while still playing, then switch
+        # focus during the next subscription, before an event is delivered.
+        children = []
+        popen = subprocess.Popen
+
+        def subscribe(command, **kwargs):
+            child = popen([sys.executable, "-u", "-c", 'print("ASN:1"); input(); print("changed"); input()'],
+                          stdin=subprocess.PIPE, **kwargs)
+            children.append(child)
+            return child
+
+        def foreground():
+            if len(children) == 1 and children[0].poll() is None:
+                children[0].stdin.write(b"\n")
+                children[0].stdin.flush()
+            return len(children) < 2
+
+        with patch.dict(os.environ, SILTLINE_IGNORE_PLAY="0"), patch.object(tool, "say"), \
+             patch.object(tool, "playing", side_effect=foreground), patch("subprocess.Popen", side_effect=subscribe), \
+             patch("time.sleep", side_effect=AssertionError("unexpected polling")):
+            tool.wait_until_not_playing()
+        self.assertEqual(len(children), 2)
+        self.assertTrue(all(child.returncode is not None for child in children))
+
+    def test_unavailable_focus_listener_falls_back_to_checking_foreground(self):
+        with patch.dict(os.environ, SILTLINE_IGNORE_PLAY="0"), patch.object(tool, "say"), \
+             patch.object(tool, "playing", side_effect=[True, True, False]), \
+             patch("subprocess.Popen", side_effect=OSError), patch("time.sleep") as wait:
+            tool.wait_until_not_playing()
+        self.assertEqual(wait.call_count, 2)
+
     def test_busy_slot_queues_then_rechecks_foreground_and_releases_on_failure(self):
         waiting = Event()
         def contender():

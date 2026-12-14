@@ -7,7 +7,7 @@ from statistics import median
 import subprocess
 import sys
 import tempfile
-from time import perf_counter
+from time import perf_counter, time_ns
 from types import ModuleType
 
 import siltline
@@ -67,10 +67,19 @@ def stage_fixture():
         benchmark(siltline, "current", root, count)
 
 
-def compile_probe():
+def compile_probe(edit=False):
     """Count actual Roslyn launches independently of the cache summary."""
     siltline.LOGS = Path(sys.argv[1])
     cold = not (siltline.LOGS/"compile").exists()
+    if edit:
+        # Exercise a real internal call from the editor with all project
+        # scripts present, without writing to Assets or staging a change.
+        game, tools = siltline.assembly_sources()
+        source = siltline.LOGS/"Edit.cs"
+        consumer = siltline.LOGS/"Consumer.cs"
+        source.write_text(f"internal class EditProbe {{ internal static long Read() => {time_ns()}L; }}")
+        consumer.write_text("class EditorProbe { long Run() => EditProbe.Read(); }")
+        siltline.assembly_sources = lambda: (game+[source], tools+[consumer])
     launches = 0
 
     def observe(event, args):
@@ -96,7 +105,7 @@ def time_cli(args, repeats, hit, **kwargs):
         print(f"{elapsed:.2f} ms  {result.stdout.strip()}", flush=True)
         result.check_returncode()
         if i and hit not in result.stdout.splitlines()[-1]:
-            raise RuntimeError("Expected an unchanged repeat. Check inputs before timing again.")
+            raise RuntimeError(f"Expected {hit!r} on repeat. Check inputs before timing again.")
         samples.append(elapsed)
     print(f"First {samples[0]:.2f} ms, repeat median/max {stats(samples[1:])} ms (n={repeats})", flush=True)
 
@@ -105,15 +114,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--compile", action="store_true", help="use real editor settings and isolated DLLs")
+    mode.add_argument("--edits", action="store_true", help="time a method body edit with real project scripts")
     mode.add_argument("--loop", action="store_true", help="run real checks, rebuild a Mono player and verify reuse")
     mode.add_argument("--mac", action="store_true", help="build and package only under Builds/ToolBenchmark")
     args = parser.parse_args()
-    if args.compile:
+    if args.compile or args.edits:
         logs = siltline.ROOT/"Logs"/"ToolBenchmark"
         logs.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=logs) as folder:
-            time_cli(["-c", "import bench_stage; bench_stage.compile_probe()", folder],
-                     12, "Roslyn launches 0", cwd=Path(__file__).resolve().parent)
+            time_cli(["-c", f"import bench_stage; bench_stage.compile_probe({args.edits})", folder],
+                     4 if args.edits else 12, "Roslyn launches 2" if args.edits else "Roslyn launches 0",
+                     cwd=Path(__file__).resolve().parent)
     elif args.loop:
         env = dict(os.environ, SILTLINE_PRIORITY="1")
         app = siltline.ROOT/"Builds"/"QuickChecks"/"Siltline.app"
