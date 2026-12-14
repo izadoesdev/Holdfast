@@ -233,6 +233,7 @@ namespace Siltline
         public readonly Vale Layout;
         public readonly Routes Routes = new Routes();
         public readonly List<(Vector2 a, Vector2 b)> Cuts = new List<(Vector2, Vector2)>();
+        internal readonly List<TrenchHub> TrenchHubs = new();
         public readonly List<Structure> Structures = new List<Structure>();
         internal readonly List<Section> Residents = new List<Section>();
         // Finished sandbag walls, wire and tank traps, for the view and the chart.

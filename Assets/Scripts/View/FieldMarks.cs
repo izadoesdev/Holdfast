@@ -189,6 +189,25 @@ namespace Siltline
             }
         }
 
+        void Landing(TrenchEnd end,Color color)
+        {
+            if (!end.Attached) return;
+            Ring(end.Point,Mathf.Max(.72f,stroke*5),stroke*1.7f,color,end.Planned ? 4 : 0);
+            if (end.Point!=end.Sill) Band(end.Point,end.Sill,Mathf.Max(.48f,stroke*3),color);
+        }
+
+        void Sockets(TrenchHub hub,Color color)
+        {
+            if ((hub.Center-play.WorldMouse).sqrMagnitude>22*22) return;
+            for (int i=0;i<4;i++)
+            {
+                var p=hub.Port(i);
+                if (!play.Game.PortOpen(p)) continue;
+                Ring(p,Mathf.Max(.44f,stroke*3),stroke,color);
+                Band(hub.Sill(i),p,stroke,color);
+            }
+        }
+
         // The footprint traced on the ground, a little outside the walls.
         void Outline(Structure b, Color color)
         {
@@ -274,16 +293,32 @@ namespace Siltline
                 if (play.Mode == Tool.Build && play.Conversion == null) Ground();
                 // Who will build it: a dashed line from that crew to the site.
                 if (play.Builder != null && play.Conversion == null && play.Builder.Id < play.View.VisibleGroups)
-                    Dashes(play.View.Anchor(play.Builder).Ground(),play.Plan.Line && play.Dragging ? play.Path[0] : play.BuildPoint,stroke*1.2f,yellow);
+                    Dashes(play.View.Anchor(play.Builder).Ground(),play.PreviewRoute?[0] ?? play.BuildPoint,stroke*1.2f,yellow);
                 if (play.Conversion!=null) Outline(play.Conversion,c);
                 else if (play.Mode == Tool.Build && play.Plan.Line)
                 {
                     // The path as it will be dug or laid: trenches already zigzag and join.
+                    if (play.Construction==Works.Trench)
+                    {
+                        foreach (var hub in field.TrenchHubs)
+                            if (hub.Side==play.Game.Company.Side && hub.Active) Sockets(hub,blue);
+                        foreach (var job in play.Game.WorksInProgress)
+                            if (!job.Line && job.Building==null && job.Plan.Placeable)
+                                Sockets(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side),yellow);
+                    }
                     if (play.PreviewRoute!=null) Path(play.PreviewRoute, play.Plan.Width, c, true);
-                    Ring(p, .56f, stroke, play.Dragging ? c : yellow);
+                    Landing(play.From,c);
+                    Landing(play.To,c);
+                    if (play.Linking && !play.From.Attached) Ring(play.From.Point,.8f,stroke*2,yellow);
+                    Ring(p, .56f, stroke, play.PreviewRoute!=null ? c : yellow);
                 }
                 else if (play.Mode == Tool.Rally) Ring(p, 1.8f, stroke, yellow);
-                else Site(play.BuildPoint,c,play.Plan.Width,play.Plan.Depth,play.BuildYaw);
+                else
+                {
+                    Site(play.BuildPoint,c,play.Plan.Width,play.Plan.Depth,play.BuildYaw);
+                    Landing(play.From,c);
+                    if (play.Fitted && !play.Dragging) Ring(p,.36f,stroke,yellow);
+                }
             }
             if (points.Count==0) return;
             mesh.SetVertices(points);

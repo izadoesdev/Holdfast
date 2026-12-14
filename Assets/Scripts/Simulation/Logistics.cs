@@ -379,7 +379,11 @@ namespace Siltline
                     w.Start,w.Yaw,plan.Radius,Map.Routes,w.Side > 0 ? Map.Yard : Map.Opposite) { BuiltBy=f.Side };
                 Map.Structures.Add(held);
                 StepOff(w);
-                if (w.Type!=Works.Outpost) return;
+                if (w.Type!=Works.Outpost)
+                {
+                    Map.TrenchHubs.Add(new TrenchHub(plan,w.Start,w.Yaw,f.Side,host:held));
+                    return;
+                }
                 int posts=0;
                 foreach (var other in f.Sites) if (other.Type==Works.Outpost) ++posts;
                 // Headquarters knows a new outpost starts empty.
@@ -387,6 +391,7 @@ namespace Siltline
                     Name="Outpost "+(posts+1), Reported=0, ReportedAt=Ticks };
                 held.Service=post;
                 f.Sites.Add(post);
+                Map.TrenchHubs.Add(new TrenchHub(plan,w.Start,w.Yaw,f.Side,post,held));
                 Link(f);
                 Desk(f.Side).LogAt(Ticks,post.Name+" ready / post units to it");
                 return;
@@ -409,6 +414,7 @@ namespace Siltline
             if (w.Type==Works.Depot) site.Run=new SupplyRun(Map,site.Position,f.Yard);
             if (site.Node) { site.Reported=0; site.ReportedAt=Ticks; }
             f.Sites.Add(site);
+            if (!w.Conversion) Map.TrenchHubs.Add(new TrenchHub(plan,w.Start,w.Yaw,f.Side,site));
             Link(f);
             if (w.Type == Works.ForwardBase) Establish(f,site);
             else Desk(f.Side).LogAt(Ticks,site.Name+" ready");

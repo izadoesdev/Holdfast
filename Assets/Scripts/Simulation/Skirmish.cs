@@ -60,6 +60,8 @@ namespace Siltline
             inland = new Radio(ResidentDesk,other);
             foreach (var f in sides)
             {
+                var home=f.Sites[0];
+                Map.TrenchHubs.Add(new TrenchHub(home.Plan,home.Position,home.Yaw,f.Side,home,main:true));
                 var toward = new Vector2(f.Side,0);
                 Add(f.Side,Role.Engineer,NextCall(f,Role.Engineer),f.Yard+toward*12+Vector2.up*f.Side);
                 if (f==Company || rules.Excavators>=1)

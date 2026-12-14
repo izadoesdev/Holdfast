@@ -422,14 +422,14 @@ namespace Siltline
             Text(Game.Rules.Towns?"1 point/s per unchallenged town. A tie plays on. Main FOBs cannot fall.":
                 "Trucks start at 45s intervals. Add convoy trucks to reach 28s.",x+305,y+181,17,quiet,max:550);
             Text("Buildings train in parallel. Click X or a waiting icon for a refund.",x+305,y+204,17,quiet);
-            Text("Placing a building: Q/E turn 15 degrees, R turns 90, or drag to face.",x+305,y+227,17,ice,max:550);
+            Text("Build: Q/E 15°, R 90° or drag to face. Hold V to skip snapping.",x+305,y+227,17,ice,max:550);
             Text("Right-click to move. Click a house with infantry selected for orders.",x+305,y+249,17,quiet,max:550);
             Text(engineerHelp,x+305,y+271,17,ice,max:550);
             Text("Right-click a site to help. Shift-right-click queues help, even on houses.",x+305,y+293,17,quiet,max:550);
             Text("Choose a stance on the unit card. Auto restores individual decisions.",x+305,y+315,17,ice,max:550);
             Text("GROUND: the motor pool builds heavy tanks, IFVs and AFVs. Park IFVs to restock infantry. AFVs relay messages on the move.",x,y+331,13,ice,max:r.width-58);
             Block(x,y+340,r.width-58,1,steel);
-            GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + drag","Draw a trench");
+            GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + two clicks","Link or drag a trench");
             GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Unit / all available","Delete","Cancel planned work");
             GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Inf / ground / support");
             GuideRow(x,y+454,"Space / X","Pause / hold","1-9","Pick a raised card","F1 / F2","Guide / toggle HUD");

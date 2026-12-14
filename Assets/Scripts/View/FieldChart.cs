@@ -1027,6 +1027,7 @@ namespace Siltline
         void Toast(string text) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,16);
 
         (Tool mode,Works type,bool over,bool dragging,int length,string invalid,string conversion,int builder,int eta) placementKey;
+        (bool linking,bool fitted,string from,bool pendingFrom,string to,bool pendingTo) linkKey;
         string placementText;
         string PlacementLabel(int length)
         {
@@ -1036,24 +1037,35 @@ namespace Siltline
             // Coarse steps, so the label doesn't flicker as the crew walks.
             eta=eta<0 ? -1 : eta<60 ? (eta+4)/5*5 : (eta+29)/30*30;
             var key=(play.Mode,play.Construction,play.OverHud,play.Dragging || play.DiggingIn,length,play.Invalid,play.Conversion?.Name,crew?.Id ?? -1,eta);
-            if (placementText!=null && placementKey==key) return placementText;
+            var link=(play.Linking,play.Fitted,play.From.Name,play.From.Planned,play.To.Name,play.To.Planned);
+            if (placementText!=null && placementKey==key && linkKey==link) return placementText;
             placementKey=key;
+            linkKey=link;
+            bool trench=play.Mode==Tool.Build && play.Construction==Works.Trench;
+            string Label(TrenchEnd end) => end.Planned ? "Planned "+end.Name : end.Name ?? "Ground";
             string text=play.Mode==Tool.Rally?"Place rally marker":
-                play.DiggingIn?"Click to dig in or drag a trench":plan.Line?"Drag to lay "+plan.Name.ToLowerInvariant():"Place "+plan.Name.ToLowerInvariant();
-            if (!play.OverHud && (play.Mode!=Tool.Build || !plan.Line || play.Dragging || play.DiggingIn))
+                play.DiggingIn?"Click to dig in or drag a trench":trench?"Click two points or drag   /   Join a trench, outpost or FOB":
+                plan.Line?"Drag to lay "+plan.Name.ToLowerInvariant():"Place "+plan.Name.ToLowerInvariant();
+            if (!play.OverHud && (play.Mode!=Tool.Build || !plan.Line || play.PreviewRoute!=null))
             {
-                if (play.Invalid!=null) text=play.Invalid;
+                if (play.Linking && length==0) text="Choose the next point   /   Shift-click to keep linking";
+                else if (play.Invalid!=null) text=play.Invalid;
                 else if(play.Mode==Tool.Build && plan.Line)
-                    text=(play.DiggingIn?"Click or drag   /   ":"")+$"{length} m   /   {Skirmish.Price(play.Construction,length)} supplies";
+                {
+                    string ends=trench && (play.From.Attached || play.To.Attached) ? $"{Label(play.From)}  →  {Label(play.To)}   /   " : "";
+                    text=(play.DiggingIn?"Click or drag   /   ":"")+ends+$"{length} m   /   {Skirmish.Price(play.Construction,length)} supplies";
+                    if (play.Linking) text+="   /   Shift chains";
+                }
                 else if (play.Mode==Tool.Build)
-                    text+=$"   /   {plan.Cost} supplies"+(plan.Staff>0?$"   {plan.Staff} people":"");
+                    text+=(play.From.Attached ? " + "+Label(play.From) : play.Fitted ? " (fit)" : "")+
+                        $"   /   {plan.Cost} supplies"+(plan.Staff>0?$"   {plan.Staff} people":"");
             }
             if (play.Conversion!=null && !play.OverHud)
             {
                 if (play.Invalid==null) text=$"Convert {play.Conversion.Name} to {plan.Service}   /   {plan.ConversionCost} supplies   1 person";
             }
             else if (play.Mode==Tool.Build && !plan.Line && !play.OverHud)
-                text+=plan.Adaptable?"   /   Or click a house to convert":"   /   Drag to face   Q/E 15°   R 90°";
+                text+=play.Fitted?"   /   Hold V for free placement":plan.Adaptable?"   /   Or click a house to convert":"   /   Drag to face   Q/E 15°   R 90°";
             if (play.Mode==Tool.Build && play.Invalid==null && !play.OverHud && play.Conversion==null)
                 text+=crew==null ? "   /   Next free crew builds" :
                     eta<0 ? $"   /   {crew.Call} builds" : $"   /   {crew.Call} builds, about {(eta<60 ? eta+" s" : eta/60f+" min")}";
@@ -1064,7 +1076,8 @@ namespace Siltline
         {
             var plan=play.Plan;
             int length=play.PreviewLength;
-            bool invalid=!play.OverHud && play.Invalid!=null && (play.Mode!=Tool.Build || !plan.Line || play.Dragging || play.DiggingIn);
+            bool invalid=!play.OverHud && play.Invalid!=null && (play.Mode!=Tool.Build || !plan.Line || play.PreviewRoute!=null) &&
+                !(play.Linking && length==0);
             if (play.Mode==Tool.Build && !plan.Line && !play.OverHud && play.Conversion==null)
             {
                 var center=play.BuildPoint;

@@ -60,9 +60,7 @@ namespace Siltline
         public readonly HashSet<int> OpenRoofs = new HashSet<int>();
         public Works Construction { get; private set; }
         public Blueprint Plan => Blueprint.Of(Construction);
-        // Defences face the nearest known threat and sit behind a trench they
-        // touch; other buildings face a road beside them, else the camera. Once
-        // the player turns it (Q, E, R or a drag) the building keeps that yaw.
+        // A manual turn locks the model's yaw, even when a landing snaps.
         public float BuildYaw => held ?? settledYaw;
         public Vector2 BuildPoint => settledAt;
         Vector2 settledAt;
@@ -78,6 +76,13 @@ namespace Siltline
         public int Front => Plan.Model is "MGNest" or "Bunker" ? 1 : -1;
         // The path being drawn for a line of work, and the job under the cursor.
         public readonly List<Vector2> Path = new List<Vector2>();
+        readonly List<Vector2> drawing = new(40);
+        readonly List<Vector2> trenchPreview = new(24);
+        Vector2? trenchStart;
+        internal bool Linking => trenchStart.HasValue;
+        internal TrenchEnd From, To;
+        internal bool Fitted => Mode==Tool.Build && !Plan.Line && Conversion==null &&
+            (BuildPoint-(Dragging ? DigFrom : WorldMouse)).sqrMagnitude>.01f;
         internal List<Vector2> PreviewRoute { get; private set; }
         internal int PreviewLength { get; private set; }
         public Assignment HoveredWork { get; private set; }
@@ -280,6 +285,7 @@ namespace Siltline
             Hovered = null;
             HoveredStructure = Conversion = House = null;
             DiggingIn=false;
+            trenchStart=null;
             HoveredWork = null;
             lastClicked = null;
             Path.Clear();
@@ -368,6 +374,7 @@ namespace Siltline
         void ReleasePointer()
         {
             Dragging = draggingMap = false;
+            trenchStart=null;
             pressedUnit = -1;
         }
 
@@ -603,7 +610,6 @@ namespace Siltline
                 if (Rig.Steered) following = false;
             }
             WorldMouse = Rig.Intersect(Pointer);
-            Settle();
             bool selecting = !wasModal && Mode == Tool.Select;
             Hovered = !selecting ? null :
                 fieldLabel && hit.action == Action.Unit ? Game.Groups[hit.value] : OverHud ? null : Pick(Pointer);
@@ -622,6 +628,7 @@ namespace Siltline
             }
             var before = Menu;
             if (controls && keyboard!=null) KeyboardOrders(keyboard);
+            Settle();
             // A keyboard transition invalidates the hit from the previous panel.
             if (controls && mouse!=null && Menu==before && Modal==wasModal)
                 MouseOrders(mouse, hit, fieldLabel);
@@ -636,12 +643,13 @@ namespace Siltline
             else if (Mode!=Tool.Build) Invalid=null;
             else if (Conversion!=null) Invalid=Game.AdaptError(Conversion,Construction);
             else if (!Plan.Line) Invalid=Game.CheckWork(Construction,BuildPoint,BuildPoint,First,BuildYaw);
-            else if (Dragging || DiggingIn && !OverHud)
+            else if (Dragging || (Linking || DiggingIn) && !OverHud)
             {
-                var path=Dragging ? Drawn() : DigPath(WorldMouse,Rig.Right);
-                PreviewRoute=Game.Route(Construction,path);
+                var path=Dragging || Linking ? Drawn() : DigPath(WorldMouse,Rig.Right);
+                var problem=Game.PlanLine(Game.Company,Construction,path,out var route,out From,out To,trenchPreview);
+                PreviewRoute=route;
                 PreviewLength=Mathf.CeilToInt(Assignment.PathLength(PreviewRoute));
-                Invalid=Game.BuildError(Construction) ?? Game.PathError(Game.Company,Construction,PreviewRoute);
+                Invalid=Linking && PreviewLength==0 ? null : Game.BuildError(Construction) ?? problem;
             }
             else Invalid=null;
             Builder = Mode==Tool.Build && !OverHud ?
@@ -936,16 +944,17 @@ namespace Siltline
                     DragStart = Pointer;
                     DigFrom = WorldMouse;
                     Path.Clear();
-                    Path.Add(WorldMouse);
+                    Path.Add(trenchStart ?? WorldMouse);
                 }
             }
             // A line of work follows the cursor: a point every couple of metres.
-            if (Dragging && Mode == Tool.Build && Plan.Line && (WorldMouse-Path[Path.Count-1]).sqrMagnitude > 2.4f*2.4f)
+            if (Dragging && Mode == Tool.Build && Plan.Line && !Linking && (WorldMouse-Path[Path.Count-1]).sqrMagnitude > 2.4f*2.4f)
                 Path.Add(WorldMouse);
             if (Dragging && Mode==Tool.Build && !Plan.Line && (Pointer-DragStart).sqrMagnitude>144)
             {
                 Vector2 dir=(WorldMouse-DigFrom)*Front;
                 held=Mathf.Atan2(dir.x,dir.y)*Mathf.Rad2Deg;
+                Settle();
             }
             if (draggingMap)
             {
@@ -987,6 +996,12 @@ namespace Siltline
                 // The selected builders take the job (after their current one with
                 // Shift); with none selected the nearest idle crew picks it up.
                 bool shift = k != null && k.shiftKey.isPressed;
+                if (Construction==Works.Trench && !DiggingIn && !Linking &&
+                    Path.Count==1 && (Pointer-DragStart).sqrMagnitude<=Prefs.Drag.Value*Prefs.Drag.Value)
+                {
+                    trenchStart=DigFrom;
+                    return;
+                }
                 var path = Plan.Line ? Drawn() : null;
                 var at = Plan.Line ? path[0] : BuildPoint;
                 int crews = 0;
@@ -1011,6 +1026,13 @@ namespace Siltline
                     return;
                 }
                 string error = Game.Commission(Construction,at,path,BuildYaw,Selection,shift);
+                if (error==null && Plan.Line)
+                {
+                    var jobs=Game.WorksInProgress;
+                    var placed=jobs[jobs.Count-1];
+                    at=placed.Start;
+                    if (Linking && shift) trenchStart=placed.End;
+                }
                 Result(error,(crews > 0 ? (crews == 1 ? builder : crews+" units")+(shift ? " will build" : " to build") :
                     "Planned: the next free crew builds")+$" the {Plan.Name.ToLowerInvariant()} at {Skirmish.Grid(at)}");
                 if (error == null)
@@ -1025,10 +1047,13 @@ namespace Siltline
         // Where the building under the cursor would go and which way it faces.
         void Settle()
         {
+            From=To=default;
             var raw = Mode==Tool.Build && Dragging && !Plan.Line ? DigFrom : WorldMouse;
             float camera = Mathf.Round((Rig.Bearing+180)/15)*15;
-            settledAt = Mode==Tool.Build ? Game.Settle(Construction,raw,camera,out settledYaw) : raw;
-            if (Mode!=Tool.Build) settledYaw = camera;
+            settledAt=raw;
+            settledYaw=camera;
+            if (Mode==Tool.Build && !Plan.Line && Conversion==null && !OverHud)
+                settledAt=Game.Settle(Construction,raw,camera,held,Keyboard.current?.vKey.isPressed==true,out settledYaw,out From);
         }
 
         // The dragged path with the cursor's current spot as its end.
@@ -1036,10 +1061,11 @@ namespace Siltline
         {
             if (DiggingIn && Path.Count<=1 && (WorldMouse-DigFrom).sqrMagnitude<2.4f*2.4f)
                 return DigPath(WorldMouse,Rig.Right);
-            var path = new List<Vector2>(Path);
-            if (path.Count == 0 || (WorldMouse-path[path.Count-1]).sqrMagnitude > .25f) path.Add(WorldMouse);
-            if (path.Count == 1) path.Add(path[0]+Vector2.right*.01f);
-            return path;
+            drawing.Clear();
+            if (trenchStart is Vector2 anchor) drawing.Add(anchor);
+            else drawing.AddRange(Path);
+            if (drawing.Count<2 || (WorldMouse-drawing[drawing.Count-1]).sqrMagnitude>.0001f) drawing.Add(WorldMouse);
+            return drawing;
         }
 
         internal static List<Vector2> DigPath(Vector2 point,Vector2 right) =>
@@ -1079,7 +1105,8 @@ namespace Siltline
             Construction = type;
             Mode = Tool.Build;
             held = null;
-            Notify(Blueprint.Of(type).Line ? "Drag to draw the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Shift queues it" :
+            Notify(type==Works.Trench ? "Click two points or drag   /   Aim at a building or trench to join   /   Shift chains clicks" :
+                Blueprint.Of(type).Line ? "Drag to draw the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Shift queues it" :
                 "Click to place the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Q and E turn it  /  Shift queues it");
         }
 

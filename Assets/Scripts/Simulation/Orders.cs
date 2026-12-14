@@ -391,7 +391,8 @@ namespace Siltline
             var plan = Blueprint.Of(type);
             if (Winner != 0) return "Battle over";
             if (!plan.Line && f.Supplies < plan.Cost) return $"Need {plan.Cost-(int)f.Supplies} more supplies";
-            if (plan.Line && f.Supplies < plan.Cost*3) return $"Need {plan.Cost*3-(int)f.Supplies} more supplies";
+            int minimum=type==Works.Trench ? plan.Cost : plan.Cost*3;
+            if (plan.Line && f.Supplies < minimum) return $"Need {minimum-(int)f.Supplies} more supplies";
             if (f.Personnel < plan.Staff) return $"Need {plan.Staff-f.Personnel} more personnel";
             if (type == Works.ForwardBase)
             {
@@ -410,7 +411,7 @@ namespace Siltline
         {
             string error = BuildError(Company,type);
             if (error != null) return error;
-            return Blueprint.Of(type).Line ? PathError(Company,type,new List<Vector2>{ a,b }) : Placement(Company,type,a,yaw);
+            return Blueprint.Of(type).Line ? PlanLine(Company,type,new List<Vector2>{ a,b },out _,out _,out _) : Placement(Company,type,a,yaw);
         }
 
         // A dragged line: trenches are checked as they will be dug, zigzag and joined.
@@ -418,7 +419,7 @@ namespace Siltline
         {
             string error = BuildError(Company,type);
             if (error != null) return error;
-            return PathError(Company,type,type == Works.Trench ? Trace(path) : path);
+            return PlanLine(Company,type,path,out _,out _,out _);
         }
 
         static bool InRect(Vector2 p, Vector2 at, float yaw, float width, float depth, float gap)
@@ -525,11 +526,13 @@ namespace Siltline
             string error = AreaError(f,plan,at);
             if (error != null) return error;
             float hw = plan.Width*.5f+.4f, hd = plan.Depth*.5f+.4f;
+            var right=Footprint.ToWorld(Vector2.right,Vector2.zero,yaw);
+            var forward=Vector2.Perpendicular(right);
             float low = float.MaxValue, high = float.MinValue;
             for (float z = -hd; z <= hd+.01f; z += .9f)
             for (float x = -hw; x <= hw+.01f; x += .9f)
             {
-                var p = Footprint.ToWorld(new Vector2(x,z),at,yaw);
+                var p = at+(right*x+forward*z);
                 if (Map.Shore(p) < 1.48f || Map.Bridge(p,4)) return "Too near the water";
                 bool inner = Mathf.Abs(x) <= hw-.4f && Mathf.Abs(z) <= hd-.4f;
                 if (inner && Map.OnRoad(p)) return "On a road";
@@ -549,48 +552,45 @@ namespace Siltline
             {
                 if (!job.Line && Footprint.Overlap(at,yaw,plan.Width,plan.Depth,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,1.2f))
                     return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
-                if (job.Line)
-                    for (float m = 0; m <= job.Length; m += 1)
-                        if (InRect(job.Along(m),at,yaw,plan.Width,plan.Depth,job.Plan.Width*.5f)) return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
+                if (!job.Line) continue;
+                float pad=job.Plan.Width*.5f;
+                float reach=job.Length+plan.Radius+pad*2;
+                if ((job.Start-at).sqrMagnitude>reach*reach) continue;
+                // Test each full segment in footprint space, including its final
+                // fraction of a metre. Don't walk the whole path for each sample.
+                Vector2 Local(Vector2 p) => new(Vector2.Dot(p-at,right),Vector2.Dot(p-at,forward));
+                var a=Local(job.Start);
+                for (int i=1;i<job.Path.Count;i++)
+                {
+                    var b=Local(job.Path[i]);
+                    var mid=(a+b)*.5f;
+                    var half=(b-a)*.5f;
+                    float dx=plan.Width*.5f+pad, dz=plan.Depth*.5f+pad;
+                    if (Mathf.Abs(mid.x)<=dx+Mathf.Abs(half.x) && Mathf.Abs(mid.y)<=dz+Mathf.Abs(half.y) &&
+                        Mathf.Abs(mid.x*half.y-mid.y*half.x)<=dx*Mathf.Abs(half.y)+dz*Mathf.Abs(half.x))
+                        return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
+                    a=b;
+                }
             }
             return null;
         }
 
-        // Where a building settles and which way it faces when the player hasn't
-        // turned it: gun pits, bunkers, towers and outposts face the nearest
-        // known enemy (or the enemy's HQ) and step back behind a trench they
-        // touch; other buildings turn their front to a road beside them.
-        public Vector2 Settle(Works type, Vector2 at, float fallback, out float yaw)
+        // The free-standing orientation when the player hasn't turned the model.
+        float DefaultYaw(Works type, Vector2 at, float fallback)
         {
             var plan = Blueprint.Of(type);
-            yaw = fallback;
-            if (plan.Line || !plan.Placeable) return at;
             var f = Company;
             if (plan.Garrison)
             {
                 var threat = NearestThreat(f,at,150,out var seen) ? seen : Rival.Sites[0].Position;
                 var toward = threat-at;
-                // Behind a trench the footprint touches, on our side, facing across it.
-                float reach = plan.Radius+Blueprint.Of(Works.Trench).Width*.5f+.4f, best = reach;
-                foreach (var cut in Map.Cuts)
-                {
-                    var q = Battlefield.NearestOnLine(at,cut.a,cut.b);
-                    float d = (q-at).magnitude;
-                    if (d >= best) continue;
-                    var across = Vector2.Perpendicular(cut.b-cut.a).normalized;
-                    if (Vector2.Dot(across,toward) > 0) across = -across;
-                    var spot = q+across*(plan.Depth*.5f+Blueprint.Of(Works.Trench).Width*.5f+.6f);
-                    best = d;
-                    at = spot;
-                    toward = -across;
-                }
                 if (toward.sqrMagnitude > .01f)
                 {
                     // The models' fronts: a gun pit's and a bunker's slit face +z.
                     float front = plan.Model is "MGNest" or "Bunker" ? 1 : -1;
-                    yaw = Mathf.Atan2(toward.x*front,toward.y*front)*Mathf.Rad2Deg;
+                    return Mathf.Atan2(toward.x*front,toward.y*front)*Mathf.Rad2Deg;
                 }
-                return at;
+                return fallback;
             }
             // A road within a few metres of the footprint: face it.
             float look = plan.Depth*.5f+5;
@@ -606,28 +606,28 @@ namespace Siltline
                         break;
                     }
             }
-            if (nearest < float.MaxValue) yaw = Mathf.Atan2(-road.x,-road.y)*Mathf.Rad2Deg;
-            return at;
+            return nearest < float.MaxValue ? Mathf.Atan2(-road.x,-road.y)*Mathf.Rad2Deg : fallback;
         }
 
-        internal string PathError(Force f, Works type, List<Vector2> path)
+        string PathError(Force f, Works type, List<Vector2> path,bool link=false)
         {
             float length=Assignment.PathLength(path);
-            if (length < 3) return "Drag a longer line";
+            if (length < (link ? .5f : 3)) return "Drag a longer line";
             if (length > 90) return "Keep it under 90 m";
-            if (f.Supplies < Price(type,length)) return $"Need {Price(type,length)-(int)f.Supplies} more supplies";
             bool cut = type == Works.Trench;
             var plan = Blueprint.Of(type);
             float checkedAt = -10, walked = 0;
             for (int i = 1; i < path.Count; ++i)
             {
                 float leg = (path[i]-path[i-1]).magnitude;
-                for (float m = 0; m <= leg; m += .8f)
+                int steps=Mathf.Max(1,Mathf.CeilToInt(leg/.8f));
+                for (int k=i==1 ? 0 : 1;k<=steps;k++)
                 {
-                    var p = Vector2.Lerp(path[i-1],path[i],leg > 0 ? m/leg : 0);
+                    float m=leg*k/steps;
+                    var p = Vector2.Lerp(path[i-1],path[i],(float)k/steps);
                     if (!Battlefield.Inside(p,1)) return "Too close to the edge";
                     // The area and enemy rules every few metres along the line.
-                    if (walked+m-checkedAt >= 4)
+                    if (walked+m-checkedAt >= 4 || i==path.Count-1 && k==steps)
                     {
                         checkedAt = walked+m;
                         string area = AreaError(f,plan,p);
@@ -639,11 +639,11 @@ namespace Siltline
                     if (Company.Inbound.Reserved(p,0) || Rival.Inbound.Reserved(p,0)) return "Leave the delivery road open";
                     foreach (var side in sides)
                         foreach (var site in side.Sites)
-                            if (!site.Lost && InRect(p,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,.6f))
+                            if (!site.Lost && InRect(p,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,cut ? plan.Width*.5f : .6f))
                                 return "Blocked by "+(site.Seen || site.Side == f.Side ? site.Name : "another building");
                     // A line can't run through a building still being planned.
                     foreach (var job in f.Works)
-                        if (!job.Line && job.Type != Works.Fortify && InRect(p,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,.4f))
+                        if (!job.Line && job.Type != Works.Fortify && InRect(p,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,cut ? plan.Width*.5f : .4f))
                             return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
                 }
                 walked += leg;
@@ -680,8 +680,7 @@ namespace Siltline
             if (plan.Line)
             {
                 if (path == null || path.Count < 2) return "Drag a line";
-                var route = type == Works.Trench ? Trace(path,f) : new List<Vector2>(path);
-                error = PathError(f,type,route);
+                error = PlanLine(f,type,path,out var route,out _,out _);
                 if (error != null) return error;
                 job.Path.AddRange(route);
                 job.Measure();
@@ -728,32 +727,10 @@ namespace Siltline
         public int Queued(Group g) => g != null && g.Id < blue.Count && blue[g.Id].Call == g.Call ? blue[g.Id].Queue.Count : 0;
 
         // How a dragged line will be built: trenches joined and zigzagged.
-        public List<Vector2> Route(Works type, List<Vector2> path) => type == Works.Trench ? Trace(path) : path;
-
-        // Trenches join any trench they start or finish near, then zigzag.
-        List<Vector2> Trace(List<Vector2> path,Force owner=null)
+        public List<Vector2> Route(Works type, List<Vector2> path)
         {
-            var route = new List<Vector2>(path);
-            route[0] = Snap(route[0],owner??Company);
-            route[route.Count-1] = Snap(route[route.Count-1],owner??Company);
-            return Zigzag(route);
-        }
-
-        Vector2 Snap(Vector2 p,Force owner)
-        {
-            float best = 3.6f;
-            var result = p;
-            void Try(Vector2 a, Vector2 b)
-            {
-                var q = Battlefield.NearestOnLine(p,a,b);
-                float d = (q-p).magnitude;
-                if (d < best) { best = d; result = q; }
-            }
-            foreach (var cut in Map.Cuts) Try(cut.a,cut.b);
-            foreach (var job in owner.Works)
-                if (job.Type == Works.Trench)
-                    for (int i = 1; i < job.Path.Count; ++i) Try(job.Path[i-1],job.Path[i]);
-            return result;
+            PlanLine(Company,type,path,out var route,out _,out _);
+            return route;
         }
 
         // Fighting trenches zigzag, so nobody can fire straight down their length.
@@ -761,10 +738,11 @@ namespace Siltline
         // 5.8 m, set 0.75 to 1.7 m off the drawn line, mostly alternating sides.
         // The two ends stay on the drawn line, and the same drag always gives the
         // same trench.
-        static List<Vector2> Zigzag(List<Vector2> path)
+        static void Zigzag(List<Vector2> path,List<Vector2> result)
         {
             float length=Assignment.PathLength(path);
-            var result = new List<Vector2> { path[0] };
+            result.Clear();
+            result.Add(path[0]);
             Vector2 Along(float metres, out Vector2 tangent)
             {
                 tangent = path.Count > 1 ? (path[1]-path[0]).normalized : Vector2.right;
@@ -794,7 +772,6 @@ namespace Siltline
                 if (Next() > .2f) side = -side;
             }
             result.Add(path[path.Count-1]);
-            return result;
         }
 
         // Anyone standing where the work goes steps out of the way.

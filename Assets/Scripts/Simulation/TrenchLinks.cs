@@ -1,0 +1,322 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline
+{
+    // The same four landings are used by the cursor, the work order and the
+    // finished boards. Keep the trough and its spoil outside the foundation.
+    internal readonly struct TrenchHub
+    {
+        public const float Apron = 2.35f;
+        public readonly Vector2 Center;
+        public readonly Blueprint Plan;
+        public readonly int Side;
+        readonly Vector2 back, right;
+        readonly Site site;
+        readonly Structure host;
+        readonly bool main;
+        public bool Active => site?.Lost!=true && host?.Collapsed!=true;
+        public string Name => site?.Name ?? Plan.Name;
+
+        public TrenchHub(Blueprint plan,Vector2 center,float yaw,int side,Site site=null,Structure host=null,bool main=false)
+        {
+            Plan=plan;
+            Center=center;
+            Side=side;
+            this.site=site;
+            this.host=host;
+            this.main=main;
+            back=Footprint.ToWorld(Vector2.down,Vector2.zero,yaw);
+            right=Vector2.Perpendicular(back);
+        }
+
+        public Vector2 Normal(int face) => face switch { 0=>back, 1=>right, 2=>-back, _=>-right };
+        public Vector2 Sill(int face) => Center+Normal(face)*((face&1)==0 ? Plan.Depth*.5f : Plan.Width*.5f);
+        // The starting yards have a circular keep-clear area outside the model.
+        public Vector2 Port(int face) => main ? Center+Normal(face)*7.65f : Sill(face)+Normal(face)*Apron;
+        public bool Contains(Vector2 p,float margin)
+        {
+            var d=p-Center;
+            return Mathf.Abs(Vector2.Dot(d,right))<=Plan.Width*.5f+margin &&
+                Mathf.Abs(Vector2.Dot(d,back))<=Plan.Depth*.5f+margin;
+        }
+    }
+
+    internal readonly struct TrenchEnd
+    {
+        public readonly Vector2 Point, Sill;
+        public readonly string Name;
+        public readonly bool Planned;
+        public bool Attached => Name!=null;
+        public TrenchEnd(Vector2 point,string name=null,bool planned=false,Vector2? sill=null)
+        {
+            Point=point;
+            Name=name;
+            Planned=planned;
+            Sill=sill ?? point;
+        }
+    }
+
+    public sealed partial class Skirmish
+    {
+        public Vector2 Settle(Works type,Vector2 at,float fallback,out float yaw) =>
+            Settle(type,at,fallback,null,false,out yaw,out _);
+
+        // Aim the entrance at the cut, on the side the player is pointing at.
+        // At an end, continue along the run. On the run, try either bank.
+        // A manual turn locks the yaw, not the location of the landing.
+        internal Vector2 Settle(Works type,Vector2 at,float fallback,float? turn,bool free,
+            out float yaw,out TrenchEnd landing)
+        {
+            var plan=Blueprint.Of(type);
+            landing=default;
+            yaw=turn ?? fallback;
+            if (plan.Line || !plan.Placeable) return at;
+            if (!free)
+            {
+                float offset=plan.Depth*.5f+TrenchHub.Apron;
+                var cut=NearestTrench(Company,at,Mathf.Max(plan.Width,plan.Depth)*.5f+TrenchHub.Apron+2.5f,out var axis);
+                if (cut.Attached)
+                {
+                    var delta=at-cut.Point;
+                    var normal=Vector2.Perpendicular(axis);
+                    if (Vector2.Dot(normal,delta)<0) normal=-normal;
+                    if (Vector2.Dot(axis,delta)<0) axis=-axis;
+                    float best=offset*offset+.001f;
+                    var spot=at;
+                    float angle=yaw;
+                    TrenchEnd found=default;
+                    void Try(Vector2 direction,float reach,float rotation)
+                    {
+                        var center=cut.Point+direction*reach;
+                        float distance=(center-at).sqrMagnitude;
+                        if (distance>=best || Placement(Company,type,center,rotation)!=null) return;
+                        best=distance;
+                        spot=center;
+                        angle=rotation;
+                        found=new TrenchEnd(cut.Point,cut.Name,cut.Planned,cut.Point+direction*TrenchHub.Apron);
+                    }
+                    if (turn.HasValue)
+                    {
+                        var hub=new TrenchHub(plan,at,turn.Value,Company.Side);
+                        for (int i=0;i<4;i++)
+                            Try(-hub.Normal(i),(hub.Port(i)-at).magnitude,turn.Value);
+                    }
+                    else
+                    {
+                        void Face(Vector2 n) => Try(n,offset,Mathf.Atan2(n.x,n.y)*Mathf.Rad2Deg);
+                        Face(normal);
+                        Face(-normal);
+                        Face(axis);
+                        Face(-axis);
+                        if (delta.sqrMagnitude>.01f) Face(delta.normalized);
+                    }
+                    if (found.Attached)
+                    {
+                        landing=found;
+                        yaw=angle;
+                        return spot;
+                    }
+                }
+            }
+            yaw=turn ?? DefaultYaw(type,at,fallback);
+            // Only nudge a blocked edge. Do not relocate a click in a house,
+            // across the build boundary or away from the cursor's neighbourhood.
+            if (free || !Map.Routes.Buildable(at) || AreaError(Company,plan,at)!=null ||
+                Placement(Company,type,at,yaw)==null) return at;
+            for (int ring=1;ring<=2;ring++)
+                for (int i=0;i<8;i++)
+                {
+                    float a=i*(Mathf.PI/4);
+                    var p=at+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(1.15f*ring);
+                    if (Placement(Company,type,p,yaw)==null) return p;
+                }
+            return at;
+        }
+
+        // Never consult the other commander's queue. Finished cuts, like the
+        // terrain they deform, are public. A planned branch can itself be a root.
+        TrenchEnd NearestTrench(Force owner,Vector2 p,float radius,out Vector2 axis)
+        {
+            float best=radius*radius;
+            Vector2 along=default;
+            var end=new TrenchEnd(p);
+            void Consider(Vector2 a,Vector2 b,bool planned)
+            {
+                var q=Battlefield.NearestOnLine(p,a,b);
+                float d=(q-p).sqrMagnitude;
+                if (d>=best) return;
+                best=d;
+                end=new TrenchEnd(q,"Trench",planned);
+                along=b-a;
+            }
+            foreach (var cut in Map.Cuts)
+            {
+                if (p.x<Mathf.Min(cut.a.x,cut.b.x)-radius || p.x>Mathf.Max(cut.a.x,cut.b.x)+radius ||
+                    p.y<Mathf.Min(cut.a.y,cut.b.y)-radius || p.y>Mathf.Max(cut.a.y,cut.b.y)+radius) continue;
+                Consider(cut.a,cut.b,false);
+            }
+            foreach (var job in owner.Works)
+                if (job.Type==Works.Trench)
+                    for (int i=1;i<job.Path.Count;i++) Consider(job.Path[i-1],job.Path[i],true);
+            axis=along.normalized;
+            return end;
+        }
+
+        internal bool PortOpen(Vector2 q) => Battlefield.Inside(q,1) && Map.Routes.Buildable(q) &&
+            Map.Shore(q)>=1.2f && !Map.Bridge(q,4) &&
+            !Company.Inbound.Reserved(q,0) && !Rival.Inbound.Reserved(q,0);
+
+        TrenchEnd Join(Force owner,List<Vector2> drawn,bool reverse)
+        {
+            int index=reverse ? drawn.Count-1 : 0, step=reverse ? -1 : 1;
+            var p=drawn[index];
+            var result=NearestTrench(owner,p,3.6f,out _);
+            float best=result.Attached ? (result.Point-p).sqrMagnitude : 3*3;
+            void Consider(TrenchHub hub,bool planned)
+            {
+                float reach=hub.Plan.Radius+6;
+                if ((hub.Center-p).sqrMagnitude>reach*reach) return;
+                bool inside=hub.Contains(p,.65f);
+                // A drag sampled through a roof should leave by the side it
+                // crosses, not double back through the building after snapping.
+                int next=index;
+                while (next+step>=0 && next+step<drawn.Count && hub.Contains(drawn[next],TrenchHub.Apron))
+                    next+=step;
+                var toward=(drawn[next]-hub.Center).normalized;
+                for (int face=0;face<4;face++)
+                {
+                    var q=hub.Port(face);
+                    float score=(q-p).sqrMagnitude;
+                    if (inside) score=-10-Vector2.Dot(toward,hub.Normal(face))+.002f*score;
+                    if (score>=best || !PortOpen(q)) continue;
+                    best=score;
+                    result=new TrenchEnd(q,hub.Name,planned,hub.Sill(face));
+                }
+            }
+            foreach (var hub in Map.TrenchHubs)
+                if (hub.Side==owner.Side && hub.Active) Consider(hub,false);
+            foreach (var job in owner.Works)
+                if (!job.Line && job.Building==null && job.Plan.Placeable)
+                    Consider(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side),true);
+            return result;
+        }
+
+        // Remove the cursor samples between a roof and its landing. Preserve
+        // bends elsewhere, including a hand-drawn detour around an obstacle.
+        static int Trim(List<Vector2> raw,TrenchEnd end,int start,int step)
+        {
+            if (!end.Attached) return start;
+            var shift=end.Point-raw[start];
+            int i=start;
+            while (i+step>=0 && i+step<raw.Count)
+            {
+                var d=raw[i+step]-end.Point;
+                if (d.sqrMagnitude>1 && (d.sqrMagnitude>shift.sqrMagnitude || Vector2.Dot(d,shift)>0)) break;
+                i+=step;
+            }
+            return i;
+        }
+
+        // A second click on the same connection shouldn't buy the same work
+        // twice. Look along the actual bends, not the chord between the ends.
+        bool Covered(Force owner,List<Vector2> path)
+        {
+            // The spoil from the ends of a narrow gap can meet before the
+            // centre lines do. Use actual segments for these small splices.
+            if (path.Count==2 && (path[1]-path[0]).sqrMagnitude<3*3)
+                return NearestTrench(owner,(path[0]+path[1])*.5f,.15f,out _).Attached;
+            for (int i=1;i<path.Count;i++)
+            {
+                var a=path[i-1];
+                var b=path[i];
+                int count=Mathf.Max(1,Mathf.CeilToInt((b-a).magnitude));
+                for (int j=0;j<count;j++)
+                {
+                    var p=Vector2.Lerp(a,b,(j+.5f)/count);
+                    if (Map.CutWeight(p)>1.6f) continue;
+                    bool planned=false;
+                    foreach (var job in owner.Works)
+                        if (job.Type==Works.Trench && job.Away(p)<.25f) { planned=true; break; }
+                    if (!planned) return false;
+                }
+            }
+            return true;
+        }
+
+        // Scratch is local to this match and never returned or kept by a job.
+        readonly List<Vector2> centerline=new(40);
+        readonly List<Vector2> bypass=new(4);
+
+        // A short, bounded dogleg on either side of an obstruction. Only for
+        // point-to-point links; a player who drew a bend chose their own route.
+        bool Bypass(Force owner,Vector2 a,Vector2 b,List<Vector2> route)
+        {
+            var d=b-a;
+            if (d.sqrMagnitude<7*7 || d.sqrMagnitude>90*90) return false;
+            var across=Vector2.Perpendicular(d).normalized;
+            for (int width=4;width<=8;width+=4)
+            for (int side=-1;side<=1;side+=2)
+            {
+                var shift=across*(side*width);
+                bypass.Clear();
+                bypass.Add(a);
+                bypass.Add(a+d*.25f+shift);
+                bypass.Add(b-d*.25f+shift);
+                bypass.Add(b);
+                if (PathError(owner,Works.Trench,bypass,true)!=null) continue;
+                route.Clear();
+                route.AddRange(bypass);
+                return true;
+            }
+            return false;
+        }
+
+        // Resolve geometry before pricing: having fewer supplies must never
+        // change the physical path between preview and commission.
+        internal string PlanLine(Force owner,Works type,List<Vector2> raw,out List<Vector2> route,
+            out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null)
+        {
+            from=to=default;
+            route=raw;
+            if (raw==null || raw.Count<2) return "Drag a line";
+            string error;
+            if (type==Works.Trench)
+            {
+                from=Join(owner,raw,false);
+                to=Join(owner,raw,true);
+                int first=Trim(raw,from,0,1), last=Trim(raw,to,raw.Count-1,-1);
+                centerline.Clear();
+                centerline.Add(from.Point);
+                for (int i=first+1;i<last;i++) centerline.Add(raw[i]);
+                centerline.Add(to.Point);
+                route=buffer ?? new List<Vector2>(24);
+                bool link=from.Attached && to.Attached;
+                // Two clicks describe one connection in either direction.
+                // Seed bends and choose the detour from a canonical end, then
+                // put the crew back at the end the player actually picked first.
+                bool reverse=link && raw.Count==2 && (from.Point.x>to.Point.x ||
+                    from.Point.x==to.Point.x && from.Point.y>to.Point.y);
+                if (reverse) centerline.Reverse();
+                Zigzag(centerline,route);
+                error=PathError(owner,type,route,link);
+                if (error!=null && (from.Attached || to.Attached) && route.Count>2)
+                {
+                    if (PathError(owner,type,centerline,link)==null)
+                    {
+                        route.Clear();
+                        route.AddRange(centerline);
+                        error=null;
+                    }
+                    else if (link && raw.Count==2 && Bypass(owner,centerline[0],centerline[1],route)) error=null;
+                }
+                if (reverse) route.Reverse();
+                if (link && error==null && Covered(owner,route)) return "Already connected";
+            }
+            else error=PathError(owner,type,raw);
+            if (error!=null) return error;
+            int price=Price(type,Assignment.PathLength(route));
+            return owner.Supplies<price ? $"Need {price-(int)owner.Supplies} more supplies" : null;
+        }
+    }
+}

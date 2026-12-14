@@ -201,6 +201,7 @@ namespace Siltline.Editor
             Rescue(vale);
             string combat=Combat();
             Construction(vale);
+            TrenchLinks(vale);
             string works=Labour(vale);
             string defences=Defences(vale);
             string buildings=Buildings(vale);
@@ -1163,6 +1164,118 @@ namespace Siltline.Editor
                     Require(Mathf.Abs(e.direction.x)<.001f,"rail fell along its length");
             }
             Require(!other.Routes.Buildable(at) && !other.Routes.Free(at,Travel.Wheel),"clearing erased permanent obstacles");
+        }
+
+        static string TrenchLinks(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var f=game.Company;
+            f.Supplies+=2500;
+            f.Personnel+=60;
+            var map=game.Map;
+            // A pair of rotated, ordinary foundations on open ground in the yard.
+            const float yaw=30;
+            var north=Footprint.ToWorld(Vector2.up,Vector2.zero,yaw);
+            var east=Vector2.Perpendicular(-north);
+            Vector2 a=default,b=default;
+            for (int i=0;i<1600;i++)
+            {
+                var mid=f.Yard+new Vector2(Mathf.Cos(i*2.39996f),Mathf.Sin(i*2.39996f))*(16+i*.011f);
+                var p=mid-north*13;
+                var q=mid+north*13;
+                if (game.Placement(f,Works.ForwardBase,p,yaw,false)!=null ||
+                    game.Placement(f,Works.Outpost,q,yaw,false)!=null ||
+                    !map.Routes.OpenSegment(p,q,Travel.Foot)) continue;
+                a=p; b=q; break;
+            }
+            Require(a!=default,"room for rotated FOB and outpost");
+            var crew=game.Groups[0];
+            Require(game.Commission(Works.ForwardBase,a,null,yaw,new[]{crew},false)==null,"FOB plan");
+            Require(game.Commission(Works.Outpost,b,null,yaw,new[]{crew},true)==null && game.Queued(crew)==1,"outpost queue");
+            var raw=new List<Vector2>{a,b};
+            var error=game.PlanLine(f,Works.Trench,raw,out var path,out var start,out var end);
+            Require(error==null && start.Planned && end.Planned && path.Count>2,"link queued buildings: "+error);
+            Require((start.Point-(a+north*(Blueprint.Of(Works.ForwardBase).Depth*.5f+TrenchHub.Apron))).magnitude<.01f &&
+                (end.Point-(b-north*(Blueprint.Of(Works.Outpost).Depth*.5f+TrenchHub.Apron))).magnitude<.01f,"wrong faces");
+            var drag=new List<Vector2>();
+            for (int i=10;i>=0;i--) drag.Add(Vector2.Lerp(a,b,i*.1f));
+            error=game.PlanLine(f,Works.Trench,drag,out var backwards,out _,out _);
+            Require(error==null && backwards[0]==end.Point && backwards[backwards.Count-1]==start.Point,
+                "reverse drag through both roofs: "+error);
+            var reverse=new List<Vector2>{b,a};
+            var reversed=game.Route(Works.Trench,reverse);
+            Require(reversed.Count==path.Count,"reversing clicks changed the link");
+            for (int i=0;i<path.Count;i++)
+                Require(reversed[i]==path[path.Count-1-i],"reversed clicks moved a bend or started at the wrong end");
+            var price=Skirmish.Price(Works.Trench,Assignment.PathLength(path));
+            var before=f.Supplies;
+            f.Supplies=price-1;
+            Require(game.CheckPath(Works.Trench,raw)=="Need 1 more supplies" &&
+                game.Commission(Works.Trench,a,raw,0,null,false)!=null && f.Works.Count==2 && f.Supplies==price-1,
+                "low stock changed the shape or placed an unpaid link");
+            f.Supplies=before;
+            var obstruction=new Assignment { Type=Works.Watchtower,Start=(start.Point+end.Point)*.5f,Yaw=yaw };
+            f.Works.Add(obstruction);
+            error=game.PlanLine(f,Works.Trench,raw,out var around,out _,out _);
+            Require(error==null && around.Count==4 && Battlefield.DistanceToLine(obstruction.Start,around[1],around[2])>3,
+                "two-click link did not route around a planned footprint: "+error);
+            f.Works.Remove(obstruction);
+            error=game.Commission(Works.Trench,a,raw,0,new[]{game.Groups[1]},false);
+            Require(error==null && before-f.Supplies==price && map.Cuts.Count==0,"commission preview price: "+error);
+            var line=f.Works[2];
+            Require(line.Path.Count==path.Count && line.Paid==price && line.Start==start.Point && line.End==end.Point,"different work order");
+            for (int i=0;i<path.Count;i++) Require(path[i]==line.Path[i],"preview changed on commit");
+            Require(game.CheckPath(Works.Trench,raw)=="Already connected","bought a duplicate planned route");
+            var branch=path[1];
+            game.PlanLine(f,Works.Trench,new List<Vector2>{branch,branch+east*10},out _,out var fork,out _);
+            Require(fork.Planned && fork.Point==branch,"branch missed planned run");
+            for (int t=0;t<3600 && f.Works.Count>0;t++) game.Tick();
+            int hubs=map.TrenchHubs.FindAll(h=>h.Side==f.Side).Count;
+            Require(f.Works.Count==0 && hubs==3 && line.Dug==price/2,
+                $"queued layout at {a} / {b}: {f.Works.Count} unfinished, {hubs} friendly hubs, {line.Dug}/{price/2} dug, {crew.Activity}");
+            var post=f.Sites.Find(s=>s.Type==Works.Outpost);
+            Require(post?.Host!=null && post.Parent!=null && map.Routes.OpenSegment(post.Host.Door,end.Point,Travel.Foot),
+                "outpost doorway cut off or road supply lost");
+            Require(map.Routes.Free(start.Point,Travel.Foot) && map.Routes.Reachable(start.Point,end.Point,Travel.Foot) &&
+                map.CutWeight(start.Point)>1.5f && map.CutWeight(end.Point)>1.5f,"incomplete or blocked landings");
+            error=game.PlanLine(f,Works.Trench,raw,out _,out var builtFrom,out var builtTo);
+            Require(error=="Already connected","bought a duplicate finished route: "+error);
+            Require(game.CheckPath(Works.Trench,reverse)=="Already connected","reversed clicks bought a duplicate link");
+            Require(builtFrom.Attached && builtTo.Attached && !builtFrom.Planned && !builtTo.Planned &&
+                builtFrom.Point==start.Point && builtTo.Point==end.Point,"built sockets moved");
+            post.Lost=true;
+            game.PlanLine(f,Works.Trench,raw,out _,out _,out var lost);
+            Require(!lost.Attached,"lost outpost still offered a building link");
+
+            // Reverse the order: snap an outpost and FOB onto a trench first,
+            // including manual orientation, a short splice and a rejected repeat.
+            var other=new Skirmish(vale);
+            var owner=other.Company;
+            owner.Supplies+=500;
+            var trunk=new Assignment { Type=Works.Trench,Path={start.Point,end.Point} };
+            trunk.Measure();
+            owner.Works.Add(trunk);
+            var fit=other.Settle(Works.Outpost,b+north,0,null,false,out var angle,out var snap);
+            Require(snap.Planned && (fit-b).magnitude<.02f && Mathf.Abs(Mathf.DeltaAngle(yaw,angle))<.02f,"trench-first post");
+            var free=other.Settle(Works.Outpost,b+north,0,65,true,out var held,out var detached);
+            Require(free==b+north && held==65 && !detached.Attached,"manual placement moved");
+            owner.Works.Clear();
+            var midPoint=(start.Point+end.Point)*.5f;
+            other.Map.Excavate(start.Point,midPoint-north);
+            other.Map.Excavate(midPoint+north,end.Point);
+            fit=other.Settle(Works.ForwardBase,a-north,0,yaw,false,out angle,out snap);
+            Require(snap.Attached && !snap.Planned && (fit-a).magnitude<.02f && angle==yaw,"manual FOB landing");
+            var x=midPoint-north;
+            var y=midPoint+north;
+            Require(other.CheckWork(Works.Trench,x,y)==null && other.Commission(Works.Trench,x,y)==null,"close 2 m gap");
+            Require(other.CheckWork(Works.Trench,x,y)!=null,"charged twice for splice");
+            Require(other.CheckWork(Works.Trench,x+east*6,y+east*6)!=null,"short detached trench");
+            other.Cancel(owner.Works[0]);
+            Require(other.CheckWork(Works.Trench,x,y)==null,"cancelled span blocked a new link");
+            other.Rival.Works.Add(new Assignment { Type=Works.Outpost,Side=-1,Start=b,Yaw=yaw });
+            other.PlanLine(owner,Works.Trench,raw,out _,out _,out var hidden);
+            Require(!hidden.Attached,"snapped to a hidden outpost plan");
+            return $"FOB to outpost: {line.Length:F1} m, {price} supplies, {game.Seconds:F1}s to complete both structures and trench";
         }
 
         static void Construction(Vale vale)

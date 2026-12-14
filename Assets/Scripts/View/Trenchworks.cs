@@ -16,6 +16,9 @@ namespace Siltline
         // 0.68 m from the line, ground level again at about 1.16 m, and a spoil
         // lip about 0.2 m high around 1.42 m out.
         const float Depth = 1.23f, FloorHalf = .66f, TopHalf = 1.17f, LipHalf = 1.46f, LipRise = .2f;
+        // Each metre of a job becomes one straight cut. A planned bend may
+        // be up to half a metre from the chord that eventually spans it.
+        const float JoinRadius = .501f;
         const int ChunkCuts = 10;
 
         enum Revetment { Planks, Sheet, Wattle, Earth }
@@ -26,6 +29,7 @@ namespace Siltline
             public readonly List<int> Bays = new List<int>();
             public readonly List<Mesh> Meshes = new List<Mesh>();
             public readonly List<bool> Dirty = new List<bool>();
+            public readonly List<(int chunk,Vector2 foot,Vector2 sill)> Steps = new();
             public uint Seed;
             public int Front;
             public int Waiting;
@@ -37,6 +41,8 @@ namespace Siltline
         readonly List<Run> runs = new List<Run>();
         // Where one trench joins another, and the direction the joining trench leaves in.
         readonly List<(Vector2 at, Vector2 toward)> openings = new List<(Vector2,Vector2)>();
+        readonly HashSet<Vector2> landings = new();
+        int knownHubs;
         readonly List<Vector3> positions = new List<Vector3>(8192);
         readonly List<Vector3> normals = new List<Vector3>(8192);
         readonly List<Color32> colors = new List<Color32>(8192);
@@ -106,6 +112,47 @@ namespace Siltline
             // The cap at the old end comes off.
             if (chunk > 0 && cut%ChunkCuts == 0) Mark(run,chunk-1);
             Touch(b,(a-b).normalized,run);
+            // A branch may have been dug first. Its tip can fall between the
+            // two metre samples of the trunk, on the opposite side of its wall.
+            foreach (var other in runs)
+            {
+                if (other==run) continue;
+                int end=other.Points.Count-1;
+                Branch(0,1);
+                Branch(end,end-1);
+                void Branch(int tip,int next)
+                {
+                    var p=other.Points[tip];
+                    if ((p-a).sqrMagnitude>2.26f || Battlefield.DistanceToLine(p,a,b)>JoinRadius) return;
+                    openings.Add((p,(other.Points[next]-p).normalized));
+                    MarkAround(other,Mathf.Min(tip,next));
+                    MarkAround(run,cut);
+                }
+            }
+            for (int i=0;i<knownHubs;i++) Connect(field.TrenchHubs[i],run,cut);
+        }
+
+        void MarkAround(Run run,int cut)
+        {
+            for (int c=Mathf.Max(0,(cut-2)/ChunkCuts);c<=Mathf.Min(run.Meshes.Count-1,(cut+2)/ChunkCuts);c++)
+                Mark(run,c);
+        }
+
+        // Only a real cut touching a finished foundation gets steps. Either job
+        // may finish first; a cancelled plan never opens a hole in a wall.
+        void Connect(TrenchHub hub,Run run,int cut)
+        {
+            var a=run.Points[cut];
+            float reach=hub.Plan.Radius+4;
+            if ((hub.Center-a).sqrMagnitude>reach*reach || !hub.Active) return;
+            for (int face=0;face<4;face++)
+            {
+                var port=hub.Port(face);
+                if (Battlefield.DistanceToLine(port,a,run.Points[cut+1])>JoinRadius || !landings.Add(port)) continue;
+                openings.Add((port,-hub.Normal(face)));
+                run.Steps.Add((cut/ChunkCuts,port,hub.Sill(face)));
+                MarkAround(run,cut);
+            }
         }
 
         void Mark(Run run, int chunk)
@@ -126,6 +173,12 @@ namespace Siltline
         // and bags follow a frame or two later shows nothing missing.
         public void Update(Camera camera = null)
         {
+            while (knownHubs<field.TrenchHubs.Count)
+            {
+                var hub=field.TrenchHubs[knownHubs++];
+                foreach (var run in runs)
+                    for (int i=0;i<run.Bays.Count;i++) Connect(hub,run,i);
+            }
             if (waiting == 0) return;
             clock.Restart();
             var eye = camera != null ? camera.transform.position.Ground() : Vector2.zero;
@@ -163,10 +216,9 @@ namespace Siltline
                 if (other == self) continue;
                 for (int i = 1; i < other.Points.Count; ++i)
                 {
-                    if (Battlefield.DistanceToLine(p,other.Points[i-1],other.Points[i]) > .35f) continue;
+                    if (Battlefield.DistanceToLine(p,other.Points[i-1],other.Points[i]) > JoinRadius) continue;
                     openings.Add((p,toward));
-                    for (int c = Mathf.Max(0,(i-2)/ChunkCuts); c <= Mathf.Min(other.Meshes.Count-1,i/ChunkCuts); ++c)
-                        Mark(other,c);
+                    MarkAround(other,i-1);
                     break;
                 }
             }
@@ -234,6 +286,8 @@ namespace Siltline
             int cuts = run.Points.Count-1;
             int from = chunk*ChunkCuts, to = Mathf.Min(cuts,from+ChunkCuts);
             for (int i = from; i < to; ++i) Segment(run,i,cuts);
+            foreach (var step in run.Steps)
+                if (step.chunk==chunk) Landing(step.foot,step.sill);
             var mesh = run.Meshes[chunk];
             Upload(mesh);
         }
@@ -472,6 +526,28 @@ namespace Siltline
                     var along = Rotate(dir,(Roll(seed,i,906+k)-.5f)*.4f);
                     Bag(c,along.World(0)*.25f,Vector3.up*.075f,Vector2.Perpendicular(along).World(0)*.15f,Tone(bags,c.y,floor,.12f));
                 }
+            }
+        }
+
+        // Follow the deformed ground out of the trough, over the lip and
+        // down to the foundation. Close the risers on the steeper steps.
+        void Landing(Vector2 foot,Vector2 sill)
+        {
+            var d=sill-foot;
+            int count=Mathf.CeilToInt(d.magnitude/.24f);
+            var across=Vector2.Perpendicular(d).normalized.World(0)*.57f;
+            var along=(d/(2*count)).World(0);
+            float floor=field.Elevation(foot);
+            float last=floor+.08f;
+            for (int i=0;i<count;i++)
+            {
+                var p=foot+d*((i+.5f)/count);
+                float y=Mathf.Max(field.Elevation(p),field.Elevation(p+along.Ground()))+.05f;
+                if (Mathf.Abs(y-last)>.1f)
+                    Block(p.World((last+y)*.5f)-along,across,Vector3.up*(Mathf.Abs(y-last)*.5f),
+                        along*.2f,Tone(timber,y,floor),0);
+                Block(p.World(y),across,Vector3.up*.047f,along,Tone(boards,y,floor),0);
+                last=y;
             }
         }
 
