@@ -1,8 +1,10 @@
 // Run `node Site/build.ts` with Node 24.12+ and serve Builds/Site at the web root.
 // The site is self-contained. Configure the static host to serve 404.html on misses.
+import { createHash } from "node:crypto"
 import { stripTypeScriptTypes } from "node:module"
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { demonstrations, intelligence } from "./ai.ts"
 import { districts, guide, modes, pitch, systems, examples, groups, related, type Chapter, type SystemId } from "./guide.ts"
 
 const out = join(import.meta.dirname, "../Builds/Site")
@@ -14,8 +16,16 @@ for (const file of ["brand", "media", "site.css"]) {
 const client = readFileSync(join(import.meta.dirname, "site.ts"), "utf8")
 writeFileSync(join(out, "site.js"), stripTypeScriptTypes(client))
 
+function asset(name: string) {
+  const version = createHash("sha256").update(readFileSync(join(out, name))).digest("hex").slice(0, 12)
+  return `/${name}?v=${version}`
+}
+const stylesheet = asset("site.css")
+const script = asset("site.js")
+
 const symbols = {
   next: "M3 12h17m-7-7 7 7-7 7",
+  down: "M12 3v17m-7-7 7 7 7-7",
   left: "m15 5-7 7 7 7",
   right: "m9 5 7 7-7 7",
   close: "M5 5l14 14M5 19 19 5",
@@ -30,7 +40,7 @@ function icon(name: keyof typeof symbols) {
 }
 
 const paths = [
-  ["/", "Overview"], ["/guide/", guide.title], ["/game-modes/", modes.title],
+  ["/", "Overview"], ["/#ai", "Game AI"], ["/guide/", guide.title], ["/game-modes/", modes.title],
   ["/systems/", "Systems"], ["/districts/", "Districts"],
 ]
 const logo = `<a class="logo" href="/" aria-label="Siltline home"><img src="/brand/insignia.svg" width="38" height="41" alt=""><img src="/brand/wordmark.svg" width="119" height="23" alt="Siltline"></a>`
@@ -66,8 +76,8 @@ function render(url: string, title: string, summary: string, body: string) {
   ${home ? `<link rel="preload" as="image" type="image/avif" imagesrcset="${sceneSizes(first.id,"avif")}" imagesizes="100vw" fetchpriority="high">` : ""}
   <link rel="preload" as="font" type="font/woff2" crossorigin href="/media/barlow-700.woff2">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="/media/barlow-500.woff2">
-  <link rel="stylesheet" href="/site.css">
-  <script src="/site.js" defer></script>
+  <link rel="stylesheet" href="${stylesheet}">
+  <script src="${script}" defer></script>
 </head>
 <body class="${home ? "cover" : "inside"}">
   <a class="skip" href="#main">Skip to content</a>
@@ -83,7 +93,7 @@ function render(url: string, title: string, summary: string, body: string) {
     <audio src="/media/valley.mp3" loop preload="none"></audio>
   </header>
   <main id="main">${body}</main>
-  ${home ? "" : `<footer>${logo}${brandLink}</footer>`}
+  <footer>${logo}<a href="/#ai">Game AI</a><a href="/systems/">All systems</a>${brandLink}</footer>
   <div role="status" id="status"></div>
 </body></html>`
   const file = url === "/404.html" ? "404.html" : join(url, "index.html")
@@ -116,6 +126,7 @@ function film(cinematic: boolean) {
     </dialog>`
 }
 render("/", "Siltline", pitch, `
+  <div class="hero">
   <div class="landscapes" aria-hidden="true">
     ${districts.map((d, i) => `<div class="scene${i === 0 ? " current" : ""}">${picture(d.id, "", i === 0)}</div>`).join("")}
     <div class="weather"></div>
@@ -123,7 +134,7 @@ render("/", "Siltline", pitch, `
   <section class="intro">
     <h1><img src="/brand/wordmark.svg" width="523" height="100" alt="Siltline"></h1>
     <p>${pitch}</p>
-    <div class="actions"><a class="band" href="/guide/"><span>Try the first minute</span><span>How to play</span>${icon("next")}</a>${film(true)}</div>
+    <div class="actions"><a class="band" href="#ai"><span>See the AI in action</span><span>See the AI</span>${icon("down")}</a>${film(true)}</div>
   </section>
   <div class="atlas">
     <div role="group" aria-label="Choose district artwork" class="viewer">
@@ -138,7 +149,20 @@ render("/", "Siltline", pitch, `
       <span>${d.name}<small>${d.season} <b>/</b> 2027</small></span>${icon("map")}
     </a>`).join("")}
     </div>
-  </div>`)
+  </div>
+  </div>
+  ${intelligence}
+  <section class="closing">
+    ${picture("hollow", "",false)}
+    <div>
+      <h2>Give your first order</h2>
+      <p>In Town Control, hold towns to earn points. The first side to 4,500 wins.</p>
+      <div class="actions">
+        <a class="band" href="/guide/">Try the first minute ${icon("next")}</a>
+        <a href="/game-modes/">All game modes</a>
+      </div>
+    </div>
+  </section>`)
 
 function fieldImage(chapter: Chapter) {
   return `<picture><source type="image/avif" srcset="/media/field/${chapter.id}.avif">
@@ -228,12 +252,14 @@ render("/guide/", guide.title, guide.intro, `
   ${pager("/", "Overview", "/game-modes/", "How to win")}`)
 
 function spread(chapter: Chapter, extra: string, footer: string) {
+  const demo = demonstrations.find(([, , id]) => id === chapter.id)
   const prefix = chapter === modes ? "/" : "/systems/"
   render(`${prefix}${chapter.id}/`, chapter.title, chapter.intro, `
     <article class="spread">
       <div class="chapter">
         <h1>${chapter.title}</h1>
         <p class="lead">${chapter.intro}</p>
+        ${demo ? `<a class="return-ai" href="/#${demo[0]}">${icon("left")} AI in action · ${demo[1]}</a>` : ""}
         <div class="notes">${notes(chapter)}</div>
       </div>
       <div class="illustration">
@@ -251,9 +277,14 @@ function choice(title: string, values: [string, string][], initial = 0) {
     <output aria-live="polite">${values[initial][1]}</output></fieldset>`
 }
 
+function listen(file: string, label: string, description: string) {
+  return `<button class="listen"><span class="play"></span>${label}</button>
+    <audio controls hidden preload="none" src="/media/${file}.mp3" aria-label="${description}"></audio>`
+}
+
 const audio = {
   orders: `<section class="aside"><h2>Squad radio</h2>
-    <audio controls preload="metadata" src="/media/radio.mp3" aria-label="A squad acknowledges an order and calls for help"></audio>
+    ${listen("radio", "Play radio exchange", "A squad acknowledges an order and calls for help")}
     <details><summary>Radio transcript</summary>
       <p><strong>Command</strong> Squad One, Command, move up, now.</p>
       <p><strong>Squad 01</strong> Squad One. Copy that, heading out.</p>
@@ -263,7 +294,7 @@ const audio = {
     </details></section>`,
   sound: `<section class="aside"><h2>Listen to a passing convoy</h2>
     <p>As the convoy crosses from left to right, its engine sounds move between your speakers.</p>
-    <audio controls preload="metadata" src="/media/convoy.mp3" aria-label="24 seconds of vehicle engines and track noise as a convoy passes the camera"></audio></section>`,
+    ${listen("convoy", "Play convoy audio", "24 seconds of vehicle engines and track noise as a convoy passes the camera")}</section>`,
 }
 
 spread(modes, `
@@ -295,7 +326,11 @@ const systemsIntro = "Follow <a href='/systems/orders/'>an order</a> from your m
 render("/systems/", "Systems", systemsIntro, `
   <div class="directory"><h1>Systems</h1>
     <p class="lead">${systemsIntro}</p>
-    ${groups.map(([title, ids])=>links(title,ids)).join("")}
+    <nav class="topics" aria-label="Explore systems">
+      <a href="/#ai">AI in action ${icon("next")}</a>
+      ${groups.map(([title],i)=>`<a href="#topic-${i}">${title}</a>`).join("")}
+    </nav>
+    ${groups.map(([title, ids],i)=>`<div id="topic-${i}">${links(title,ids)}</div>`).join("")}
   </div>${pager("/guide/", "How to play", "/districts/", "Explore districts")}`)
 
 const districtIntro = "Each district has a different layout, with terrain that shapes how people and vehicles move through it."

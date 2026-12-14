@@ -37,11 +37,28 @@ for (const image of document.querySelectorAll<HTMLImageElement>("picture img")) 
 
 const sound = document.querySelector<HTMLButtonElement>("#sound")!
 const ambience = document.querySelector<HTMLAudioElement>("header audio")!
-const sample = document.querySelector<HTMLMediaElement>("main audio, main video")
+const sample = document.querySelector<HTMLMediaElement>("main audio, dialog video")
 sample?.addEventListener("play", () => ambience.pause())
 sample?.addEventListener("pause", () => {
   if (enabled && !document.hidden) playAmbience()
 })
+const listen = document.querySelector<HTMLButtonElement>(".listen")
+if (listen && sample) {
+  listen.addEventListener("click", async () => {
+    if (sample.error) sample.load()
+    listen.hidden = true
+    sample.hidden = false
+    sample.focus({preventScroll:true})
+    try {
+      await sample.play()
+    } catch {
+      sample.hidden = true
+      listen.hidden = false
+      listen.focus({preventScroll:true})
+      notify("Audio couldn’t load. Try again.")
+    }
+  })
+}
 let enabled = false
 function updateSound(on: boolean) {
   enabled = on
@@ -183,8 +200,12 @@ if (viewer) {
   viewer.querySelectorAll<HTMLButtonElement>("[data-step]").forEach(button => {
     button.addEventListener("click", () => show(requested + Number(button.dataset.step)))
   })
+  const hero = document.querySelector(".hero")!
+  new IntersectionObserver(([entry]) => {
+    hero.classList.toggle("away", !entry.isIntersecting)
+  }).observe(hero)
   document.addEventListener("keydown", event => {
-    if (dialog?.open || event.altKey || event.ctrlKey || event.metaKey) return
+    if (hero.classList.contains("away") || event.target instanceof HTMLInputElement || dialog?.open || event.altKey || event.ctrlKey || event.metaKey) return
     if (event.key === "ArrowRight") show(requested + 1)
     if (event.key === "ArrowLeft") show(requested - 1)
   })
@@ -280,3 +301,107 @@ function walkthrough(lesson: Element) {
 
 const exercise = document.querySelector(".exercise")
 if (exercise) walkthrough(exercise)
+
+for (const group of document.querySelectorAll("#ai [role=group]")) {
+  const buttons = group.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      for (const option of buttons) {
+        const selected = option === button
+        option.setAttribute("aria-pressed", String(selected))
+        document.getElementById(option.getAttribute("aria-controls")!)!.hidden = !selected
+      }
+    })
+  }
+}
+
+const roster = document.querySelector(".cast")
+if (roster) {
+  const inspecting = document.getElementById("profiles")!
+  const names = roster.querySelectorAll<HTMLButtonElement>("[data-name]")
+  const switchMode = () => {
+    const example = inspecting.hidden === true
+    roster.querySelector<HTMLElement>(".profiles")!.hidden = example
+    roster.querySelector<HTMLElement>(".volunteers")!.hidden = !example
+    const selected = roster.querySelector<HTMLElement>("[data-helper][aria-pressed=true]")!
+    for (const name of names) {
+      name.disabled = example
+      name.classList.toggle("volunteer", example && name.dataset.name === selected.dataset.helper)
+    }
+  }
+  document.querySelector(".toggle-mode")!.addEventListener("click", switchMode)
+  roster.querySelector(".views")!.addEventListener("click", switchMode)
+}
+
+// Silent game captures run once when in view. Keep explicit pauses across scrolls.
+function recording(frame: Element) {
+  const movie = frame.querySelector("video")!
+  const control = frame.querySelector<HTMLButtonElement>(".playback")!
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)")
+  let paused = false
+  let visible = false
+  function update() {
+    control.classList.toggle("playing", !movie.paused)
+    control.setAttribute("aria-label", movie.error ? "Retry clip" : movie.ended ? "Replay clip" : movie.paused ? "Play clip" : "Pause clip")
+  }
+  function play() {
+    movie.play().catch(update)
+  }
+  function sync() {
+    if (!visible || document.hidden || dialog?.open) movie.pause()
+    else if (!paused && !reduced.matches && !movie.ended && !movie.error) play()
+  }
+  for (const event of ["play", "pause", "ended", "error"]) movie.addEventListener(event, update)
+  control.addEventListener("click", () => {
+    paused = !movie.paused && !movie.error
+    if (paused) movie.pause()
+    else {
+      if (movie.error) movie.load()
+      play()
+    }
+  })
+  reduced.addEventListener("change", () => reduced.matches ? movie.pause() : sync())
+  document.addEventListener("visibilitychange", sync)
+  dialog?.addEventListener("toggle", sync)
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting && entry.intersectionRatio >= .25
+    sync()
+  }, {threshold: .25}).observe(frame)
+}
+for (const frame of document.querySelectorAll(".recording")) recording(frame)
+
+const minutes = document.querySelector<HTMLInputElement>("#elapsed")
+if (minutes) {
+  const time = minutes.closest<HTMLElement>(".memory-panel")!
+  const influence = time.querySelector("output")!
+  // Staff.Record discounts an outcome over ten minutes. The strip has one frame per minute.
+  const showMinute = () => {
+    const value = minutes.valueAsNumber
+    time.style.setProperty("--minute", String(value))
+    influence.value = (100 - value * 10) + "%"
+    const when = value === 0 ? "Now" : value + (value === 1 ? " minute later" : " minutes later")
+    minutes.setAttribute("aria-valuetext", when + ", " + influence.value + " influence remaining")
+  }
+  minutes.addEventListener("input", showMinute)
+  showMinute()
+}
+
+const chapters = document.querySelector<HTMLElement>(".chapters")
+if (chapters) {
+  const sections = document.querySelectorAll<HTMLElement>("#ai section")
+  const links = chapters.querySelectorAll('a[href^="#"]:not([href="#main"])')
+  const visible = new Set<Element>()
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) visible.add(entry.target)
+      else visible.delete(entry.target)
+    }
+    const active = [...sections].find(section => visible.has(section))
+    if (!active) return
+    for (const link of links) {
+      if (link.getAttribute("href") === "#" + active.id) link.setAttribute("aria-current","location")
+      else link.removeAttribute("aria-current")
+    }
+  }, {rootMargin:"-20% 0px -40% 0px"})
+  for (const section of sections) observer.observe(section)
+}

@@ -1,4 +1,4 @@
-export const pitch = "Capture and hold towns against a rival company in a single‑player RTS. Each person acts on what they know and reports back by radio."
+export const pitch = "Capture and hold towns in a single‑player RTS. Every soldier has a personality, and in modes like Conquest, the rival AI remembers its mistakes."
 
 export const districts = [
   {
@@ -61,6 +61,7 @@ export const systems = [
     intro: "A squad keeps moving until it hears your order to halt.",
     scene: "The command map shows the last reported positions of friendly groups in Alder Reach.",
     notes: [
+      ["Seen and heard", "Select a name to see when that person last saw something and when they heard about it. Another squad can confirm a report only if it recently saw the same person or vehicle."],
       ["What reaches your map", "A squad report can include older check-ins from individual people. A late sighting can’t overwrite a newer one."],
       ["Acknowledgment", "Group orders appear gold until acknowledged. Press <kbd>L</kbd> to open the radio log."],
       ["Command map", "Press <kbd>M</kbd> to view the latest reports. Old sightings stay where reported, become question marks and eventually disappear."],
@@ -73,6 +74,7 @@ export const systems = [
     intro: "A kind teammate may leave their route to help someone in another squad.",
     scene: "Three members of the company walking across the field in their individual kit.",
     notes: [
+      ["Personality", "Every soldier has one of five personalities. Experience increases composure regardless of personality."],
       ["Independent decisions", "Each person has their own route, observations and physical condition. A medic can interrupt a journey for an urgent case."],
       ["Individual view", "Select a person’s name to see what they know. Press <kbd>I</kbd> to follow them."],
       ["Fatigue", "Running tires people out. A tired recruit carrying a thermos can use it once while resting."],
@@ -163,6 +165,7 @@ export const systems = [
     intro: "A replacement starts with a new name and no experience.",
     scene: "A company medic carrying an injured teammate across the field.",
     notes: [
+      ["Keeping pace", "One volunteer may slow down for an injured teammate. Both choose their own routes and keep moving through bottlenecks."],
       ["Getting back on foot", "Medics can carry injured people to care on their own. Treatment can restore mobility before full fitness."],
       ["Permanent losses", "Death is permanent. A replacement comes from your available pool of people."],
       ["Replacements", "Once the fallen person is recovered and the report arrives, a new recruit joins after ten quiet seconds at a supplied base."],
@@ -182,13 +185,14 @@ export const systems = [
   },
   {
     id: "commander", title: "Rival commander",
-    intro: "Your rival can see a town is contested before anyone reports who is there.",
+    intro: "Your rival knows a town is contested before anyone reports who is there.",
     scene: "The resident force building up its base at FOB Thorn.",
     notes: [
       ["Shared rules", "The rival commander uses the same research system, pays the same prices and receives deliveries on the same schedule."],
       ["Town Control", "The commander counts groups already on the way before assigning more people to a town."],
       ["Difficulty", "Easy, Regular and Veteran change how quickly the commander reacts and how often it reviews its plans."],
-      ["Limited information", "Like you, the rival makes decisions from its own reports and public objectives."],
+      ["Limited information", "Like you, the rival makes decisions from its own reports and public objectives. Compare both sides’ last seven dispatches after a battle."],
+      ["Past results", "In base modes, up to 24 outcomes shape the rival’s decisions near each objective. Failures carry more weight than successes and their influence fades over ten game minutes."],
     ],
   },
 ] as const satisfies readonly Chapter[]
@@ -221,7 +225,7 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
   people: ["A teammate needs help", [
     ["Well rested", "A kind person may stop to help someone from another group without receiving an order."],
     ["After a long run", "The same person may now be too tired to help."],
-    ["Regroup", "Everyone gathers around the member closest to the group as a whole, even if their leader is somewhere else."],
+    ["On the move", "Kind and Steady teammates are more likely to slow down for an injured walker. Fatigue and distance can change who volunteers."],
   ]],
   movement: ["Who moves first at a crossing?", [
     ["Vehicle first", "People wait for the back of the vehicle to clear before crossing behind it."],
