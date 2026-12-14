@@ -2,9 +2,9 @@
 import json
 from types import SimpleNamespace
 
-from district import Damage, INTACT, ORIGIN, Shell, VILLAGE, box
+from district import Building, Damage, INTACT, ORIGIN, Shell, box
 from interior import GROUND, STAIRS, UPPER, landing_rail, stairs
-from mesh import Model, RESOURCES
+from mesh import RESOURCES
 import exchange
 import highstreet
 import industry
@@ -19,7 +19,26 @@ def terrace(m, p, damaged):
     y = p.deck
     l, r, a, b = STAIRS
     for x0, z0, x1, z1 in ((-x,-z,l,z), (r,-z,x,z), (l,-z,r,a), (l,b,r,z)):
-        box(m, (x0,p.top,z0), (x1,y,z1), "crete")
+        # Keep a continuous supporting bed around the stairwell. Only the
+        # wearing surface is divided, with the flagstones flush at deck level.
+        box(m, (x0,p.top,z0), (x1,y,z1), "crete",open_top=True)
+        cols,rows = max(1,round((x1-x0)/1.18)),max(1,round((z1-z0)/.928))
+        def surface(left,near,right,far,tile,uv=None):
+            n=len(m.verts)
+            m.verts.extend([(left,y,near),(left,y,far),(right,y,far),(right,y,near)])
+            m.face((n,n+1,n+2,n+3),tile,uv)
+        for j in range(rows):
+            near,far = (z0+(z1-z0)*k/rows for k in (j,j+1))
+            if j:
+                surface(x0,near,x1,near+.018,"trim")
+                near+=.018
+            for i in range(cols):
+                left,right = (x0+(x1-x0)*k/cols for k in (i,i+1))
+                if i:
+                    surface(left,near,left+.018,far,"trim")
+                    left+=.018
+                u,v = .17*((i+2*j)%4),.13*((2*i+j)%5)
+                surface(left,near,right,far,"crete",[(u,v),(u,v+.45),(u+.44,v+.45),(u+.44,v)])
     # Low parapets with independent capstones and scuppers.
     for side in (-1, 1):
         loss = 1.46 if side == -1 and damaged else 0
@@ -27,7 +46,11 @@ def terrace(m, p, damaged):
             m.block((-loss/2,y+h,side*(z-.093)),(2*x-loss,height,width),tile)
             m.block((-side*(x-.093),y+h,loss/2),(width,height,2*z-.38-loss),tile)
         for i in range(3):
-            m.block((side*(x-.09),y+.124,(i-1)*1.1),(.206,.127,.245),"night")
+            at=(i-1)*1.1
+            m.block((side*(x-.09),y+.073,at),(.206,.127,.245),"night")
+            m.block((side*(x-.295),y+.006,at),(.239,.018,.271),"trim")
+            for j in range(-2,3):
+                m.block((side*(x-.295),y+.018,at+j*.054),(.241,.02,.021),"steel")
         for t in (0, .48, 1):
             m.block((side*.38-.26,y+.45,a+.08+t*(b-a-.08)),(.047,.9,.047),"steel")
         for h in (.42,.91):
@@ -55,7 +78,7 @@ def interior(m, p, design, level):
 
 def street_building(p, data):
     design=DESIGNS[p.family]
-    m=Model(p.name, VILLAGE)
+    m=Building(p.name)
     p.floor,p.door = (.12,1.1) if p.sliding else (GROUND,.6)
     p.split = 3.095
     p.deck = 2*UPPER-p.floor
@@ -104,6 +127,8 @@ def street_building(p, data):
     shell.assemble(m,trim,lambda part: roof(part,False),lambda part: roof(part,True),damage,
                    [("left",0), ("right",0), ("back",0)],seed=sum(map(ord,p.name)))
     design.detail(m.detail,p)
+    if p.upper and design is highstreet:
+        highstreet.balconies(m.upper_detail,p)
     interior(m.joint("Rooms0",ORIGIN),p,design,0)
     if p.upper:
         interior(m.joint("Upper_Rooms0",ORIGIN),p,design,1)

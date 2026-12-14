@@ -143,20 +143,34 @@ def spray(name, base, rnd):
         return Image.fromarray(values)
 
     if name in ("grass","rush"):
+        rush=name=="rush"
+        # Upright, folded sedge blades contrast with long, overhanging grass.
         for _ in range(48):
             x = uniform(198,314)
             dx = uniform(-126,126)
             y = uniform(47,330)+abs(dx)*.72
             tone=uniform(.62,1.29)
-            knee=(x+dx*.4,y+74)
-            d.polygon([(x-5,480),knee,(x+dx,y),(knee[0]+6,knee[1]),(x+5,480)],tint(tone))
-            d.line([(x,480),knee,(x+dx,y)],tint(tone*1.22),2)
-        # A few nodding seed heads above the shorter blades.
+            bend=abs(dx)*(.34 if rush else 1.06)
+            width=6.9 if rush else 4.6
+            blade=[]
+            for j in range(9):
+                t=j/8
+                blade.append((x+dx*t**1.65,480+(y-480)*t-bend*4*t*(1-t)))
+            for side in (-1,1):
+                edge=[(a+side*width*(1-(j/8)**2),b) for j,(a,b) in enumerate(blade)]
+                d.polygon(blade+edge[::-1],tint(tone*(1+side*.19)))
+            d.line(blade,tint(tone*1.26),1)
         for x,y,lean in ((163,97,-.48),(274,53,.28),(359,135,.43)):
-            d.line([(252,480),(x-lean*61,y+119),(x,y)],"#ab9a57",4)
+            d.line([(252,480),(x-lean*61,y+119),(x,y)],tint(1.27),4)
             for k in range(9):
                 a,b=x-k*lean*7,y+k*7
-                d.line((a,b,a+lean*16+(-1)**k*7,b-14),"#d9c488" if k%2 else "#b7a267",6)
+                if rush:
+                    if k in (3,6):
+                        d.line((a,b,a+lean*16+(-1)**k*7,b-11),"#8d7046",6)
+                    continue
+                tip=a+lean*16+(-1)**k*7
+                d.line((a,b,tip,b-14),"#d9c488" if k%2 else "#b7a267",6)
+                d.line((tip,b-14,tip+lean*7,b-26),"#caad65",2)
         # Darker tangled growth at the roots, preserving cutout alpha.
         values=np.array(tile)
         values[:,:,:3]=(values[:,:,:3]*np.linspace(1.07,.59,512)[:,None,None]).clip(0,255)
@@ -164,32 +178,47 @@ def spray(name, base, rnd):
         return tile
 
     fir = name.startswith("pine")
-    d.line((256,480,256,67),"#504432",5)
+    # Vary the leader and narrow it towards the bud. Grow each lateral
+    # from the curved centreline so gaps in the cutout reveal connected wood.
+    def axis(t):
+        return 256+(14 if fir else 28)*sin(5*t)*t,480-417*t
+    for j in range(24):
+        a,b=axis(j/24),axis((j+1)/24)
+        d.line([a,b],"#483627",9-j//3)
+        d.line([a,b],"#8e744e",3-j//9)
     for j in range(17):
         t = j/17
         a = (1 if j%2 else -1)*uniform(.78,1.43)
         length = uniform(143,201)*(1-t**2*.81)
-        y = 441-t*349
+        x0,y0=axis(.124+t*.8)
         dx,dy = length*sin(a),-length*cos(a)
-        d.line((256,y,256+dx,y+dy),"#5b4d36",3)
+        def lateral(u):
+            return x0+u*dx,y0+u*dy+u*(1-u)*length*(.28 if fir else .52)
+        d.line([lateral(k/11) for k in range(12)],"#5b4d36",4)
         for k in range(10):
             u = (k+1)/11
-            cx,cy = 256+u*dx,y+u*dy
+            cx,cy = lateral(u)
             b = a+(-1 if k%2 else 1)*uniform(.38,1.29)
             reach = uniform(37,79)*(1-u*.43)
             ex,ey = reach*sin(b),-reach*cos(b)
             d.line((cx,cy,cx+ex,cy+ey),"#685436",2)
-            tone = uniform(.71,1.16)*(.85+t*.27)
-            for _ in range(18 if fir else 6):
-                v = rnd.random()
+            tone = uniform(.71,1.16)*(.83+t*.22+.13*u)
+            count=18 if fir else 6
+            for n in range(count):
+                # Opposing ranks of needles spread at the heel of each shoot
+                # and converge at its tip. Larger leaves follow alternating buds.
+                v = (n+rnd.random())/count
                 x,z = cx+v*ex,cy+v*ey
-                yaw = b+uniform(-1.42,1.42)
-                size = uniform(9,21 if fir else 18)
+                yaw = b+(-1)**n*uniform(.43,1.41)*(1-.52*v)
+                size = uniform(8,19 if fir else 17)
+                if name=="willow":
+                    size*=1.17
                 vx,vz = size*sin(yaw),-size*cos(yaw)
-                light = tone*uniform(.71,1.33)
-                color = tint(light)
+                light = tone*uniform(.77,1.23)*(.79+.42*v)
                 if fir:
-                    d.line((x,z,x+vx,z+vz),color,rnd.randint(2,4))
+                    w=rnd.randint(2,4)
+                    d.line((x,z,x+vx,z+vz),tint(light*.85),w)
+                    d.line((x+vx*.28,z+vz*.28,x+vx,z+vz),tint(light*1.23),w-1)
                 else:
                     px,pz = x+vx*.54,z+vz*.54
                     # Long willow blades and round orchard leaves catch the
@@ -203,9 +232,9 @@ def spray(name, base, rnd):
                     d.line((x,z,x+vx*.74,z+vz*.74),tint(light*1.32),1)
                     if name=="blossom" and rnd.random()<.28:
                         petal=rnd.choice(("#efc8ba","#faf0d6","#da958e"))
-                        for j in range(5):
-                            a=yaw+j*2*pi/5
-                            d.line((x,z,x+6*cos(a),z+6*sin(a)),petal,6)
+                        for petal_index in range(5):
+                            angle=yaw+petal_index*2*pi/5
+                            d.line((x,z,x+6*cos(angle),z+6*sin(angle)),petal,6)
                         d.ellipse((x-2,z-2,x+2,z+2),"#da9153")
     return tile
 
@@ -232,6 +261,11 @@ def grove_sheet():
                 value+=np.clip(fissure*5,-1,1)*8-39*(fissure<-.67)
                 value+=np.clip(np.gradient(fissure,axis=1)*72,-14,14)
             color=base+value[:,:,None]
+            # Keep additional surface variation local to this tile. A new
+            # knot or mineral fleck shouldn't reseed all the other swatches.
+            detail=np.random.default_rng(i+4*j)
+            def texture(x,y=None):
+                return noise(detail,512,512,x,y)
             if tile.startswith("rock"):
                 stratum=np.arange(512)[:,None]*.078+grain(4)*3+grain(15)*.36
                 seam=grain(5)+.22*grain(21)+.054*grain(76)
@@ -241,7 +275,28 @@ def grove_sheet():
                 moss=np.clip((grain(8)+grain(38)*.51+value*.012-.59)*3,0,1)
                 color+=(rgb("83843c")+value[:,:,None]*.8-color)*moss[:,:,None]*.78
                 color+=np.clip((.18-abs(moss-.4))*6,0,1)[:,:,None]*26
+                # Flaking beds, quartz inclusions and pits. Highlights sit
+                # on the edge above the recessed chips rather than their centre.
+                rock=texture(17,26)+.56*texture(47,82)+.25*texture(171)
+                chips=np.clip((rock-.32)*5,0,1)
+                edge=np.gradient(chips,axis=0)
+                color+=(30*edge-14*chips)[:,:,None]
+                quartz=np.clip((texture(119)+rock*.22-.64)*6,0,1)
+                color+=(rgb("dfd4b9")-color)*(.63*quartz*(1-moss))[:,:,None]
             else:
+                # Trunks are much taller than their circumference. Split
+                # the grain into short plates around flattened branch scars.
+                y,x=np.ogrid[:512,:512]
+                warp=texture(8,17)*3+texture(31,80)
+                for a,b,w in ((132,117,37),(356,218,58),(208,343,49)):
+                    ring=np.hypot((x-a)/w,(y-b+warp)*7/w)
+                    knot=np.clip(1-ring,0,1)
+                    lip=np.clip(1-abs(ring-1)*3,0,1)
+                    color+=(rgb("322a1e")-color)*knot[:,:,None]
+                    color+=(lip*34*np.sign(b-y))[:,:,None]
+                flakes=texture(18,26)+.53*texture(48,79)+.3*texture(83,133)
+                ridge=np.clip((flakes+.14)*4,0,1)
+                color+=((ridge-.5)*13+np.gradient(ridge,axis=1)*35)[:,:,None]
                 damp=np.clip((np.arange(512)[:,None]-360)/127+grain(14)*.18,0,1)
                 color+=(rgb("444831")-color)*damp[:,:,None]*.78
             art = image(color)
@@ -321,10 +376,20 @@ class Plant(Cards,Model):
 
 def trunk(m,base,top,r,tip,tile,fine,lean=(0,0)):
     """Tapered trunk with a root flare; close up it is rounder and slightly sinuous."""
+    a,b = Vector(base),Vector(top)
+    points = [a,b]
+
+    # Place every branch root on the actual trunk at its fork height. The
+    # upper stem can be thinner than the offset introduced by trunk lean.
+    def fork(y):
+        for p,q in zip(points,points[1:]):
+            if y<=q.y:
+                return p.lerp(q,(y-p.y)/(q.y-p.y))
+        return points[-1]
+
     if not fine:
         m.pipe(base,top,r,tile,tip,n=8)
-        return
-    a,b = Vector(base),Vector(top)
+        return fork
     points = [a.lerp(b,t)+Vector((lean[0]*sin(t*5.1),0,lean[1]*sin(t*3.7)))*t for t in (0,.04,.12,.3,.55,.8,1)]
     radii = [r*1.55,r*1.2,r,r*.85,r*.62,(r*.4+tip),tip]
     m.tube(points,radii,tile,12)
@@ -334,6 +399,7 @@ def trunk(m,base,top,r,tip,tile,fine,lean=(0,0)):
         dx,dz=reach*cos(angle),reach*sin(angle)
         m.tube([(0,.39,0),(dx*.42,.095,dz*.42),(dx,-.084,dz)],
                [.122,.093,.014],tile,5)
+    return fork
 
 
 def alternative(model,name,build):
@@ -347,7 +413,7 @@ def pine(k):
     def build(m,fine):
         rnd = Random(3412+k)
         h = (12.6,14.5,10.4)[k]
-        trunk(m,(0,-.38,0),(.107,h,-.13),.181,.018,"bark",fine,(.05,.04))
+        fork=trunk(m,(0,-.38,0),(.107,h,-.13),.181,.018,"bark",fine,(.05,.04))
         count = 110 if fine else 74
         for j in range(count):
             t = j/count
@@ -356,9 +422,9 @@ def pine(k):
             r = (2.16-.14*k)*(1-t**1.45*.86)*rnd.uniform(.71,1.23)
             x,z = r*cos(a),r*sin(a)
             y = h*((.19,.31,.16)[k]*(1-t)+t)
-            center = (.107*y/h,y,-.13*y/h)
+            center = fork(y)
             droop = rnd.uniform(-.91,-.15)*(1-t)+.55*t
-            tip = (x+center[0],y+droop,z+center[2])
+            tip = (x+.107*y/h,y+droop,z-.13*y/h)
             color = "pine"+str(min(2,int(t*1.7+rnd.random())))
             if fine and j%2 == 0 and t < .85:
                 # A drooping bough under each layered spray.
@@ -399,7 +465,7 @@ def broadleaf(part,fine,name):
     rnd=Random(612)
     willow=name=="Willow"
     h={"Willow":8.9,"Blossom":8.1,"Copper":11.8}[name]
-    trunk(part,(0,-.37,0),(.16,h*.86,0),.24,.058,"bark",fine,(.11,-.08))
+    fork=trunk(part,(0,-.37,0),(.16,h*.86,0),.24,.058,"bark",fine,(.11,-.08))
     count=22 if fine else 14
     for j in range(count):
         t=j/count
@@ -408,7 +474,7 @@ def broadleaf(part,fine,name):
         x,z=r*cos(a),r*sin(a)
         y=h*(.56+.4*t)
         elbow=(x*.56,y-.74,z*.56)
-        origin=(.16*(.26+.49*t)/.86,h*(.26+.49*t),0)
+        origin=fork(h*(.26+.49*t))
         part.tube([origin,elbow,(x,y,z)],[.119,.072,.022],"bark",5 if fine else 3)
         for k in range(10 if fine else 6):
             u=a+2.4*k
@@ -431,13 +497,13 @@ def aspen(k):
         rnd = Random(8932+k)
         bark = "birch" if k else "bark"
         h = 10.4+k*1.62
-        trunk(m,(0,-.31,0),(.23,h,.1),.193,.032,bark,fine,(.08,.06))
+        fork=trunk(m,(0,-.31,0),(.23,h,.1),.193,.032,bark,fine,(.08,.06))
         for i in range(19):
             t = i/19
             a = i*2.4+rnd.uniform(-.34,.34)
             # The orchard variety forks into a rounder crown than the upright birch.
             r = (1.94-k*.61)*rnd.uniform(.64,1.21)*sin(pi*(.18+t*.8))**.62
-            origin = (.22*t,h*(.29+t*.65),.1*t)
+            origin = fork(h*(.29+t*.65))
             x,y,z = r*cos(a),origin[1]+rnd.uniform(.91,1.67),r*sin(a)
             if fine:
                 # A bent limb that thins out into the crown.

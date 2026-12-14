@@ -23,6 +23,9 @@ class Atlas:
         self.rows = max(1, -(-len(swatches) // columns))
         self.tiles = {key: (index % columns, index // columns) for index, key in enumerate(swatches)}
 
+    def quad(self, tile, verts, ids):
+        return [(1, 1), (1, 0), (0, 0), (0, 1)]
+
 
 KIT = Atlas("Field colors", paint.SWATCHES)
 TILES = KIT.tiles
@@ -66,7 +69,7 @@ class Part:
     def face(self, ids, tile, uv=None):
         if uv is None:
             if len(ids) == 4:
-                uv = [(1, 1), (1, 0), (0, 0), (0, 1)]
+                uv = self.atlas.quad(tile, self.verts, ids)
             else:
                 uv = [(.5 + .5*x, .5 + .5*y) for x, y in circle(len(ids))]
         tx, ty = self.atlas.tiles[tile]
@@ -77,7 +80,6 @@ class Part:
     def sweep(self, layers, tile, top=None, side=None, wrap=False):
         n = len(layers[0])
         start = len(self.verts)
-        self.face(tuple(range(start, start+n)), tile)
         # Round surfaces share a single island. A tile per quad turns wood
         # grain into stripes and repeats every scratch around a wheel.
         if wrap:
@@ -89,7 +91,9 @@ class Part:
             assert len(layer) == n
             index = len(self.verts)
             self.verts.extend(layer)
-            if j:
+            if j==0:
+                self.face(tuple(range(start, start+n)), tile)
+            else:
                 for i in range(n):
                     a, b = index+i, index+(i+1) % n
                     color = side.get((j-1, i), tile) if side else tile

@@ -2,32 +2,25 @@
 from math import cos, sin, pi
 from random import Random
 
-from district import Building, ORIGIN, porch_light
+from district import Building, ORIGIN, canvas, porch_light
 from mesh import rotation
-
-
-def canvas(m,sections,tile):
-    """Separate front and back vertices keep the cloth two-sided after export."""
-    for side in (-1,1):
-        start=len(m.verts)
-        for section in sections:
-            m.verts.extend(section)
-        for i in range(1,len(sections)):
-            for j in range(2):
-                k=start+3*i+j
-                a,b=(i-1)/(len(sections)-1),i/(len(sections)-1)
-                face=(k-3,k-2,k+1,k)
-                uv=[(j/2,a),((j+1)/2,a),((j+1)/2,b),(j/2,b)]
-                m.face(face[::side],tile,uv[::side])
 
 
 def windmill(m):
     m.lathe((0,-.45,0),(0,7.99,0),[(0,2.36),(.17,2.31),(.72,1.73),(1,1.54)],
             "plaster",20,smooth=False)
-    m.pipe((0,-.47,0),(0,.72,0),2.41,"brick",tip=2.35,n=20)
+    # Narrow stone coping protects the top of the masonry skirt.
+    m.sweep([[(r*sin(a*pi/12),y,-r*cos(a*pi/12)) for a in range(24)]
+             for y,r in ((-.47,2.41),(.72,2.35))],"brick")
+    m.lathe((0,.683,0),(0,.864,0),[(0,2.345),(.28,2.427),(.76,2.422),(1,2.32)],"crete",24)
     m.lathe((0,7.8,0),(0,10.32,0),[(0,1.81),(.17,1.856),(.62,1.22),(.93,.38),(1,.06)],
             "roof",16,smooth=False)
-    m.pipe((0,10.25,0),(0,10.72,0),.066,"steel",n=6)
+    for i in range(16):
+        x,z=sin(i*pi/8),cos(i*pi/8)
+        m.tube([(r*x,y,r*z) for y,r in ((7.81,1.817),(8.228,1.863),(9.36,1.233),
+                                         (10.146,.385),(10.32,.066))],.031,"zinc",5)
+    m.pipe((0,7.754,0),(0,7.871,0),1.833,"timber",cap="wood",n=16)
+    m.lathe((0,10.135,0),(0,10.72,0),[(0,.407),(.24,.371),(.32,.152),(.83,.081),(1,.023)],"rust",12)
     m.block((0,1.08,-2.27),(1.28,2.19,.28),"log")
     for s in (-1,1):
         m.block((s*.298,1.04,-2.43),(.56,2.06,.091),"plank")
@@ -47,9 +40,16 @@ def windmill(m):
                 m.block((r*x,y,r*z),(.729,1.08,.164),"trim",rot=rotation(0,i*22.5))
                 m.block(((r+.09)*x,y,(r+.09)*z),(.574,.906,.045),"glass",rot=rotation(0,i*22.5))
                 m.block(((r+.122)*x,y,(r+.122)*z),(.054,.92,.036),"cream",rot=rotation(0,i*22.5))
+                m.block(((r+.124)*x,y+.092,(r+.124)*z),(.596,.056,.036),"cream",rot=rotation(0,i*22.5))
+                m.block(((r+.028)*x,y-.557,(r+.028)*z),(.827,.081,.309),"crete",rot=rotation(0,i*22.5))
+        if i%2:
+            m.bar((x*2.635,4.074,z*2.635),
+                  (2.635*sin(a+pi/8),4.875,2.635*cos(a+pi/8)),.046,.06,"wood")
     for y in (4.47,4.9):
         m.tube([(2.63*sin(i*pi/8),y,2.63*cos(i*pi/8)) for i in range(17)],.047,"timber",6)
     m.pipe((0,7.93,-1.22),(0,7.93,-3.16),.197,"alloy",n=10)
+    for z,r in ((-1.93,.304),(-2.753,.238)):
+        m.pipe((0,7.93,z+.13),(0,7.93,z-.046),r,"wood",cap="trim",n=10)
     sails=m.joint("Sails",ORIGIN)
     sails.lathe((0,0,.13),(0,0,-.341),[(0,.296),(.14,.338),(.74,.338),(.87,.267),(.88,.109),(1,.109)],
                 "wood",12,top="steel",smooth=False)
@@ -69,9 +69,19 @@ def windmill(m):
         # Bellying canvas panels, tied tight at each lath. The existing rotor
         # carries both frame and cloth, clear of the gallery through a full turn.
         for start,end,tile in ((1,9,"cream"),(9,10,"red")):
-            canvas(sails,[[beam(u,1.61+j*.2275,-.086-.141*(j%2)*billow)
-                           for u,billow in ((.053,0),(.62,1),(1.089,0))]
-                          for j in range(2*start,2*end+1)],tile)
+            cloth=[]
+            for j in range(3*start,3*end+1):
+                span=1.61+j*.455/3
+                lift=.076+.056*sin(pi*(j%3)/3)
+                cloth.append([beam(.044+1.046*t,span,-.081-lift*4*t*(1-t))
+                              for t in (0,.18,.5,.82,1)])
+            canvas(sails,cloth,tile)
+        # A light bolt rope follows the outer hem, with short returns
+        # looped over the battens. All attached pieces use the same rotor.
+        sails.pipe(beam(1.089,2.035,-.082),beam(1.089,6.181,-.082),.022,"bag",n=5)
+        for j in (1,4,7,10):
+            v=1.61+j*.455
+            sails.bar(beam(1.06,v-.059,-.098),beam(1.121,v+.047,-.098),.032,.032,"straw")
 
 
 def grain_store(m):
@@ -132,8 +142,24 @@ def clock_hall(m):
         m.bar(dial(0,0,1.289),dial(.323,.284,1.289),.08,.08,"night")
         m.pipe(dial(0,0,1.207),dial(0,0,1.368),.092,"trim",cap="straw",n=8)
     m.hull([(8.33,2.93,2.93,0,0,-1.56),(10.94,.223,.223,0,0,-1.56)],"roof")
+    for s in (-1,1):
+        for t in (-1,1):
+            m.bar((s*1.469,8.336,-1.56+t*1.469),(s*.11,10.951,-1.56+t*.11),.079,.081,"zinc")
+            m.block((s*1.077,4.585,-1.56+t*1.092),(.225,2.564,.241),"cream",.025)
+            m.block((s*1.091,7.08,-1.56+t*1.115),(.166,2.214,.177),"cream",.014)
+        # The loft's louvred vent has a dark recess behind angled boards.
+        m.block((s*.405,4.624,-2.739),(.077,1.51,.14),"wood")
+    m.block((0,4.638,-2.714),(.764,1.378,.056),"night")
+    for j in range(8):
+        m.block((0,4.039+.171*j,-2.781),(.726,.089,.197),"timber",rot=rotation(-26))
+    m.block((0,3.898,-2.775),(.989,.115,.272),"crete")
+    m.block((0,5.401,-2.772),(.986,.091,.302),"zinc")
     m.pipe((0,10.9,-1.56),(0,11.88,-1.56),.046,"steel",n=6)
     m.bulb((0,11.02,-1.56),(.185,.185,.185),"straw",8,4)
+    m.bar((-.814,11.59,-1.56),(.851,11.59,-1.56),.058,.054,"trim")
+    for s in (-1,1):
+        m.bar((.586,11.59+s*.141,-1.56),(.866,11.59,-1.56),.059,.062,"straw")
+        m.bar((-.747,11.59+s*.184,-1.56),(-.48,11.59,-1.56),.144,.049,"rust")
 
 
 def market(m):
@@ -148,15 +174,35 @@ def market(m):
         for i in range(13):
             x=(i-6)*.346
             tile="cream" if i%2 else "red"
-            canvas(m,[[(x+.173*j,y-(1-abs(j))*sag,s*z) for j in (-1,0,1)]
-                      for z,y,sag in ((0,2.905,0),(.79,2.487,.028),(1.542,2.207,0),(1.542,1.972,.109))],tile)
+            canvas(m,[[(x+.173*j,y-(1-j*j)*sag,s*z) for j in (-1,-.5,0,.5,1)]
+                      for z,y,sag in ((0,2.925,0),(.79,2.516,.038),(1.495,2.222,.007),
+                                      (1.542,2.175,.014),(1.565,1.972,.109))],tile)
+        for end in (-1,1):
+            m.bar((end*1.92,1.705,s*1.21),(end*1.428,2.222,s*1.21),.067,.073,"timber")
+            m.bar((end*1.92,2.179,s*1.211),(end*1.92,2.166,s*1.539),.057,.05,"log")
+        m.pipe((-2.257,2.169,s*1.511),(2.257,2.169,s*1.511),.039,"wood",n=6)
     m.block((0,.472,-.96),(3.63,.887,.807),"plank")
+    for x in (-1.748,-.586,.586,1.748):
+        m.block((x,.476,-1.382),(.094,.953,.097),"log")
+    m.block((0,.932,-.96),(3.793,.087,.937),"decking",.033)
+    # A small enamel balance scale, with a raised pan and a round dial.
+    m.block((1.34,.826,.795),(.515,.207,.419),"trim",.054)
+    m.pipe((1.34,1.004,.79),(1.34,1.004,.506),.225,"red",cap="cream",n=12)
+    m.bar((1.34,1.004,.49),(1.237,1.117,.49),.025,.041,"night")
+    m.pipe((1.34,1.195,.686),(1.34,1.323,.686),.127,"steel",tip=.35,n=12)
     for i in range(6):
         x=(i-2.5)*.586
         m.block((x,1.012,-.939),(.561,.218,.683),"crate",top="log")
+        for end in (-1,1):
+            m.block((x,1.114,-.939+end*.334),(.565,.151,.042),"wood")
+        if i%2==0:
+            m.block((x,1.055,-1.312),(.28,.165,.043),"trim")
+            for j in range(3):
+                m.block((x+(j-1)*.064,1.058,-1.336),(.032,.067-.013*j,.013),"cream")
         for j in range(9):
-            m.bulb((x+(j%3-1)*.151,1.136+rnd.random()*.065,-.937+(j//3-1)*.179),
-                   (.087,.094,.094),("red","straw","canvas")[i%3],6,3)
+            p=(x+(j%3-1)*.165,1.152+rnd.random()*.029,-.937+(j//3-1)*.186)
+            shape=((.082,.081,.084),(.065,.067,.113),(.08,.102,.077))[i%3]
+            m.bulb(p,shape,("red","straw","canvas")[i%3],6,3,rotation(0,rnd.uniform(-25,25)))
     for x in (-1.41,.27,1.37):
         m.block((x,.373,.795),(.81,.732,.76),"crate")
     for i in range(3):
@@ -203,10 +249,27 @@ def glasshouse(m,panes):
             for k in range(9):
                 x=s*1.33+.36*(k%3-1)
                 t=z+.36*(k//3-1)
-                y=1.12+rng.uniform(0,.21)
-                m.bulb((x,y,t),(.216,y-1.01,.205),"fabric" if j%2 else "cargo",6,4)
+                y=1.13+rng.uniform(0,.223)
+                # Rooted leaf rosettes, each blade folded down its midrib.
+                # Replacing the little spheres also opens gaps between plants.
+                for leaf in range(6):
+                    a=k*2.17+leaf*2.4
+                    dx,dz=cos(a),sin(a)
+                    w=rng.uniform(.053,.092)
+                    r=.196-.021*leaf
+                    h=y+.05*leaf
+                    blade=[(x,1.028,t),(x+.63*r*dx-w*dz,h-.028,t+.63*r*dz+w*dx),
+                           (x+r*dx,h+.047,t+r*dz),(x+.63*r*dx+w*dz,h-.028,t+.63*r*dz-w*dx),
+                           (x+.59*r*dx,h+.026,t+.59*r*dz)]
+                    for side in (-1,1):
+                        n=len(m.verts)
+                        m.verts.extend(blade)
+                        for edge in range(4):
+                            tile="cargo" if side>0 and (edge+leaf)%4 else "fabric"
+                            m.face((n+edge,n+(edge+1)%4,n+4)[::side],tile)
                 if k%3==1:
-                    m.bulb((x,y*2-1.03,t),(.084,.063,.087),"straw" if s<0 else "red",6,3)
+                    m.pipe((x,1.044,t),(x,y+.349,t),.016,"web",n=4)
+                    m.bulb((x,y+.363,t),(.077,.059,.08),"straw" if s<0 else "red",6,3)
         for j in range(9):
             z=(j-4)*.686
             m.block((s*2.227,1.414,z),(.096,1.94,.073),"cream")

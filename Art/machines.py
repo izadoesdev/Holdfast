@@ -82,6 +82,18 @@ def field_wear(key, x, y, edge):
 
 def relief(key, x, y, edge):
     """Shared by albedo and normals. The direction of light comes from the scene."""
+    if key in ("rib","roof"):
+        # Vertical flutes in the cladding, downhill flutes on the fly roofs.
+        # Parts with an explicit top project X across the ridge and Z along it.
+        u,v = (y,x) if key=="roof" else (x,y)
+        corrugation = np.interp(u%22,[0,4,6,10,13,17,22],[-.38,-.33,.4,.39,.02,0,-.38])
+        fixing = np.hypot(u%22-8,(v+8)%67-32)
+        return corrugation + .64*np.clip(2.1-fixing,0,1)-.29*np.clip(1-abs(fixing-2.6),0,1)
+    if key=="pad":
+        # Expansion cuts divide a concrete slab. Leave the surface between
+        # the pours smooth enough to keep painted bay lines clear.
+        cut = np.minimum(abs((x-17)%111-55),abs((y-17)%55-27))
+        return -.53*np.clip(1.25-cut,0,1)
     if key in ("steel", "alloy", "silver", "rim", "rust"):
         # Rolled steel with pits and narrow scuffs across the brushing.
         rng = np.random.default_rng(347)
@@ -157,10 +169,18 @@ def surface(key, livery, vehicle=False):
     if key in ("glass", "visor"):
         wear = 12*np.cos((y+x*.26)/45) + 27*(y+.32*x < 147) + grain*.22
     if key in ("rib", "roof"):
-        wear += np.interp(x % 22, [0, 4, 6, 10, 13, 17, 21], [-28,-26,15,12,0,0,-12])
-        wear+=rng.uniform(-9,9,12)[x//22]
-        wear-=np.clip(noise(49,4)-.37,0,1)*42
-        wear+=32*((x%22==9)&(y%64<3))
+        u,v = (y,x) if key=="roof" else (x,y)
+        wear += rng.uniform(-11,10,12)[u//22]
+        runs = noise(49,4)
+        wear -= np.clip((runs.T if key=="roof" else runs)-.37,0,1)*42
+        wear += 10*np.cos(v*.027)+6*noise(6,5)
+    if key=="pad":
+        wheel = abs(abs(x-128)-44)+noise(3,8)*5
+        wear -= np.clip((14-wheel)*.09,0,1)*np.maximum(0,11+noise(5,14)*16)
+        wear += noise(9,5)*12
+    if key=="canvas" and not vehicle:
+        # Broad fabric fades and dark gathers beneath the stitched hems.
+        wear += noise(4,3)*13+noise(39,7)*5-10*np.exp(-((edge-16)/6)**2)
     if key in ("vent", "grille"):
         wear += np.where(y % 18 < 6, 35, -14)
     if key == "hazard":
@@ -300,9 +320,8 @@ def finish_normal(key, vehicle=False):
         if key in ("panel","cargo","flap","serial","louver"):
             radius = np.hypot(np.minimum(x,256-x)-28,np.minimum(y,256-y)-28)
             height += np.clip((5-radius)*.31,0,1)
-    if key in ("vent","grille","rib","roof"):
-        height += np.interp((x%22) if key in ("rib","roof") else (y%18),
-                            [0,3,6,9,15,18], [0,.9,.9,0,0,0])
+    if key in ("vent","grille"):
+        height += np.interp(y%18,[0,3,6,9,15,18], [0,.9,.9,0,0,0])
     if key in ("canvas","tarp","flap","bag","web","flag"):
         height += .46*np.sin(.075*x+paint.noise(rng,256,256,4)*3)
         height += .055*(np.sin(x*2)+np.sin(y*2))
