@@ -48,6 +48,53 @@ namespace Siltline
         bool backingToGoal, parking;
         float rolled, stroke;
         int blocks;
+        Vector2 checkedEnd, checkedAxis;
+        float checkedLength;
+        int checkedRevision;
+
+        // On a straight leg the same long ray used to be walked every tick.
+        // A strip narrower than one grid cell cannot hide a blocked cell
+        // entirely inside it. Test all four edges once, then reuse only for
+        // points inside the strip on this exact leg and terrain revision.
+        bool ClearLeg(Routes nav,Vector2 from,Vector2 end)
+        {
+            const float half=.45f;
+            var leg=end-from;
+            int revision=nav.RevisionOf(Travel.Wheel);
+            bool same=checkedRevision==revision && checkedEnd.Equals(end);
+            if (same)
+            {
+                float along=Vector2.Dot(leg,checkedAxis);
+                if (along>0 && along<=checkedLength &&
+                    Mathf.Abs(Vector2.Dot(leg,Vector2.Perpendicular(checkedAxis)))<half) return true;
+            }
+            if (leg.sqrMagnitude>144 && (!same || leg.sqrMagnitude<(checkedLength-4)*(checkedLength-4)))
+            {
+                checkedRevision=revision;
+                checkedEnd=end;
+                checkedLength=leg.magnitude;
+                var axis=leg/checkedLength;
+                var side=Vector2.Perpendicular(axis)*half;
+                bool clear=nav.OpenSegment(from-side,from+side,Travel.Wheel) &&
+                    nav.OpenSegment(end-side,end+side,Travel.Wheel) &&
+                    nav.OpenSegment(from-side,end-side,Travel.Wheel) &&
+                    nav.OpenSegment(from+side,end+side,Travel.Wheel);
+                checkedAxis=clear ? axis : Vector2.zero;
+                if (clear) return true;
+            }
+            return nav.OpenSegment(from,end,Travel.Wheel);
+        }
+
+        // A shortcut just visible past a corner can disappear as the
+        // vehicle rolls forward. Keep the bend until the next stretch
+        // stays clear in the current gear, or we reach the bend itself.
+        internal bool CanSkip(Routes nav,Vector2 at,Vector2 facing,Vector2 bend,Vector2 next)
+        {
+            const float lead=.75f;
+            return nav.OpenSegment(at,next,Travel.Wheel,avoidTrench:true) &&
+                ((at-bend).sqrMagnitude<lead*lead ||
+                 nav.OpenSegment(at+facing*(Reversing ? -lead : lead),next,Travel.Wheel,avoidTrench:true));
+        }
 
         void Shift(bool reverse,float minimum=0)
         {
@@ -153,8 +200,16 @@ namespace Siltline
             else if (Mathf.Abs(aim)>=90) lockAngle=Mathf.Sign(aim)*axles.MaxRack;
             else lockAngle=Mathf.Atan(Mathf.Tan(aim*Mathf.Deg2Rad)*axles.Wheelbase/
                 (axles.Rear+(Reversing ? -.5f : .5f)*travel))*Mathf.Rad2Deg;
+            // A wall forced a change of direction. With the target ahead,
+            // unwind opposite lock before rolling back into the same corner.
+            if (blocks>0 && along>0 && Rack*lockAngle<0)
+            {
+                Rack=Mathf.MoveTowards(Rack,lockAngle,RackRate*Skirmish.Step);
+                speed=0;
+                return Result.Held;
+            }
             var candidate=Roll(axles,at,facing,travel,lockAngle,out var heading,out var turn);
-            bool clear=nav.OpenSegment(at,candidate,Travel.Wheel) && nav.OpenSegment(candidate,next,Travel.Wheel);
+            bool clear=nav.OpenSegment(at,candidate,Travel.Wheel) && ClearLeg(nav,candidate,next);
             if (!clear)
             {
                 speed=0;

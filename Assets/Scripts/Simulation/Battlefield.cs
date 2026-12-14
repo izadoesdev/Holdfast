@@ -404,6 +404,15 @@ namespace Siltline
             {
                 int i=z*Stride+x;
                 float high = Mathf.Max(Mathf.Max(surface[i],surface[i+1]),Mathf.Max(surface[i+Stride],surface[i+Stride+1]));
+                // Gradient of the bilinear ground at the cell centre. A
+                // surfaced road or a level bridge replaces the soil below.
+                float dx=surface[i+1]-surface[i]+surface[i+Stride+1]-surface[i+Stride];
+                float dz=surface[i+Stride]-surface[i]+surface[i+Stride+1]-surface[i+1];
+                if (dx*dx+dz*dz>4*.32f*.32f)
+                {
+                    var point=new Vector2(x+.5f,z+.5f);
+                    if (!OnRoad(point) && !Bridge(point)) Routes.Steep(x,z);
+                }
                 foreach (int crossing in layout.bridges)
                     if (Mathf.Abs(z+.5f-crossing) < 3.75f && Mathf.Abs(x+.5f-layout.middle[crossing]) <= 12.3f)
                         high = Mathf.Max(high,DeckHeight);

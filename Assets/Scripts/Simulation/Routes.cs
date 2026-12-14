@@ -20,7 +20,7 @@ namespace Siltline
         // A trench never closes the ground to wheels. Crossing one costs a
         // vehicle about twenty-five metres of road, so it goes round an end
         // that is near and straight over a cut that is long.
-        const byte Ditch=16;
+        const byte Ditch=16, Slope=32;
         const int DitchCost=50;
         const float Clearance=.64f;
         readonly List<(Vector2 a,Vector2 b)>[] walls=new List<(Vector2,Vector2)>[Blocks];
@@ -150,6 +150,13 @@ namespace Siltline
         }
 
         internal bool InTrench(Vector2 p) => Battlefield.Inside(p) && (blocked[Cell(p)]&Ditch)!=0;
+
+        internal void Steep(int x,int y)
+        {
+            int cell=y*Width+x;
+            blocked[cell]|=Slope;
+            fixedMask[cell]|=Slope;
+        }
 
         // Delivery bays trucks are on their way to. A claim lapses unless its
         // truck keeps renewing it, so a wreck or a cancelled order frees the
@@ -704,7 +711,7 @@ namespace Siltline
             lastCost=-1;
             // Vehicles pay to keep off walls and to turn, which the estimate
             // leaves out: lean on it harder for them.
-            int lean = mode == Travel.Wheel ? 10 : 9;
+            int lean = mode == Travel.Wheel ? 21 : 18;
             // A detour round bodies in the road is optional work: it gives up
             // when the tick's share runs out. The tick's first may use all of it,
             // never more: a way round a queue that long is not worth a stall.
@@ -757,7 +764,15 @@ namespace Siltline
                     {
                         if (Tight(next,nx)) g+=7;
                         if ((blocked[next]&Ditch)!=0) g+=DitchCost;
-                        if (here!=first && next-here!=here-previous[here]) g+=4;
+                        if ((blocked[next]&Slope)!=0) g+=2;
+                        if (here!=first && next-here!=here-previous[here])
+                        {
+                            // A turn of 90 degrees or more needs room to brake
+                            // and swing out. A diagonal correction often rolls.
+                            int prior=previous[here];
+                            int dot=dx*(x-prior%Width)+dy*(y-prior/Width);
+                            g+=dot>0 ? 4 : 12;
+                        }
                         if (known && g>=cost[next]) continue;
                     }
                     // The guide and goal are fixed for this search. Improving
@@ -770,7 +785,7 @@ namespace Siltline
                     // Favour progress on long open stretches instead of expanding an entire
                     // equal-cost front. Smoothing subsequently removes grid-shaped stairs.
                     int estimate = guided ? work.Estimate(next,nx,ny,tx,ty) : Octile(Mathf.Abs(tx-nx),Mathf.Abs(ty-ny));
-                    work.Push(next, here, g, 8*g+lean*estimate);
+                    work.Push(next, here, g, 8*g+lean*estimate/2);
                 }
             }
             ++Failures;
@@ -822,29 +837,44 @@ namespace Siltline
 
         // Brake for the most restrictive upcoming corner, including a stop
         // at the destination. The route is in metres; speeds are metres/sec.
-        internal static float RoadSpeed(List<Vector2> path,int cursor,Vector2 at,float cruise,float brake,float lateral)
+        internal float RoadSpeed(List<Vector2> path,int cursor,Vector2 at,float cruise,float brake,float lateral)
         {
-            float limit=cruise, distance=0, horizon=cruise*cruise/(2*brake)+2;
+            float limit2=cruise*cruise, distance=0, horizon=limit2/(2*brake)+2;
+            // Look ahead one vehicle length. Apply the same braking curve
+            // as for corners, so the front axle reaches rough ground slowly.
+            var leg=path[cursor]-at;
+            float length=leg.magnitude;
+            float spacing=Mathf.Min(6,length)/3;
+            var step=length>6 ? leg*(2/length) : leg/3;
+            for (int i=0;i<=3;i++)
+            {
+                int ground=blocked[Cell(at+step*i)];
+                if ((ground&(Ditch|Slope))==0) continue;
+                float cap=(ground&Ditch)!=0 ? 2.4f : cruise*.78f;
+                limit2=Mathf.Min(limit2,cap*cap+2*brake*Mathf.Max(0,spacing*i-2));
+                if ((ground&Ditch)!=0) break;
+            }
             for (int i=cursor;i<path.Count && i<cursor+18;i++)
             {
-                var leg=path[i]-at;
-                float length=leg.magnitude;
                 distance+=length;
                 if (distance>horizon) break;
-                float exit=0;
+                float exit2=0;
                 if (i+1<path.Count)
                 {
                     var next=path[i+1]-path[i];
-                    float turn=(leg.normalized-next.normalized).magnitude;
+                    float nextLength=next.magnitude;
+                    float turn=((length>1e-5f ? leg/length : Vector2.zero)-
+                        (nextLength>1e-5f ? next/nextLength : Vector2.zero)).magnitude;
                     float span=i==cursor && i>0 ? (path[i]-path[i-1]).magnitude : length;
-                    float radius=Mathf.Min(5,(span+next.magnitude)*.5f)/Mathf.Max(.01f,turn);
-                    exit=turn>1.05f?.45f:Mathf.Sqrt(lateral*radius);
+                    float radius=Mathf.Min(5,(span+nextLength)*.5f)/Mathf.Max(.01f,turn);
+                    exit2=turn>1.05f ? .45f*.45f : lateral*radius;
+                    leg=next;
+                    length=nextLength;
                 }
                 float room=Mathf.Max(0,distance-.08f);
-                limit=Mathf.Min(limit,Mathf.Sqrt(exit*exit+2*brake*room));
-                at=path[i];
+                limit2=Mathf.Min(limit2,exit2+2*brake*room);
             }
-            return Mathf.Max(.16f,limit);
+            return Mathf.Max(.16f,Mathf.Sqrt(limit2));
         }
 
         void Smooth(Vector2 p, Travel mode, List<Vector2> path)

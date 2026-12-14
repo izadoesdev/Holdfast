@@ -438,16 +438,21 @@ namespace Siltline
         void Follow(RoadUser other,Vector2 delta,float along,Routes roads,int tick)
         {
             if (!Moving || along<=0 || along>15) return;
-            float across=Mathf.Abs(Vector2.Dot(delta,Vector2.Perpendicular(Forward)));
+            var side=Vector2.Perpendicular(Forward);
+            float across=Mathf.Abs(Vector2.Dot(delta,side));
             // A parked lorry at an angle projects its overhang into the lane,
             // including when the approaching driver is backing off a shoulder.
             float alignment=Mathf.Abs(Vector2.Dot(Forward,other.Facing));
+            float slant=Mathf.Abs(Vector2.Dot(side,other.Facing));
             float width=other.Moving ? 3.15f+1.4f*(1-alignment) :
-                HalfWidth*(1+alignment)+other.HalfLength*Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(Forward),other.Facing))+.25f;
+                HalfWidth*(1+alignment)+other.HalfLength*slant+.25f;
             if (across>=width) return;
             if (other.Moving && Vector2.Dot(delta,other.Forward)>0 &&
                 Vector2.Dot(Forward,other.Forward)<.5f && across>2.9f) return;
-            Brake(along,truck!=null || other.truck!=null ? 8.9f : 6.8f);
+            // Assigned haulers are as long as scheduled freight. Measure
+            // both bodies, including the overhang of an angled vehicle.
+            float reach=other.HalfLength*alignment+HalfWidth*slant;
+            Brake(along,Mathf.Max(6.8f,HalfLength+reach+.5f));
             if (Pace<.05f) Behind=other;
             // Held ten seconds behind a vehicle that isn't going anywhere: ask
             // it to pull over, as a driver would.
@@ -1768,7 +1773,10 @@ namespace Siltline
                     Short = true;
                     return;
                 }
-                if (!(Duty==Duty.Moving && TrenchDuty) && (Duty!=Duty.SeekingShelter || Sheltered) &&
+                // A multi-point turn can take several seconds without
+                // shortening the route. Let it finish on a clear approach.
+                if ((mode!=Travel.Wheel || Tracked || Headway<.05f) &&
+                    !(Duty==Duty.Moving && TrenchDuty) && (Duty!=Duty.SeekingShelter || Sheltered) &&
                     (left < 1.6f || (cursor==steps.Count-1 && stall >= 100 && left < 4.5f)) &&
                     nav.OpenSegment(Position,steps[steps.Count-1],mode))
                 {
@@ -2092,7 +2100,7 @@ namespace Siltline
             float lookAhead=Tracked ? .75f : TurnRadius;
             while (!final && Driver?.YieldingTo==null && distance<lookAhead &&
                 (distance<.75f || !detourFound || tick>=detourAt || Battlefield.DistanceToLine(detourCenter,Position,steps[cursor+1])>=TurnRadius) &&
-                nav.OpenSegment(Position,steps[cursor+1],Travel.Wheel,avoidTrench:true))
+                wheels.CanSkip(nav,Position,Facing,next,steps[cursor+1]))
             {
                 next=steps[++cursor];
                 distance=(next-Position).magnitude;
@@ -2105,7 +2113,7 @@ namespace Siltline
                 return;
             }
             float braking=ServiceBrake;
-            float limit=Routes.RoadSpeed(steps,cursor,Position,speed,braking*.86f,Tracked?1.9f:2.7f);
+            float limit=nav.RoadSpeed(steps,cursor,Position,speed,braking*.86f,Tracked?1.9f:2.7f);
             if (!Tracked)
             {
                 var from=Position;

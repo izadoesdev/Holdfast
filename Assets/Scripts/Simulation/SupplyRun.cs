@@ -427,7 +427,7 @@ namespace Siltline
                 // The temporary obstacle has gone from the road grid, but
                 // the inside of the bend is still occupied.
                 (!bypassCenter.HasValue || Battlefield.DistanceToLine(bypassCenter.Value,Position,route[cursor+1])>=WheelSteer.TruckRadius) &&
-                nav.OpenSegment(Position,route[cursor+1],Travel.Wheel,avoidTrench:true))
+                wheels.CanSkip(nav,Position,Facing,to,route[cursor+1]))
             {
                 to=route[++cursor];
                 final=cursor==route.Count-1;
@@ -436,7 +436,7 @@ namespace Siltline
             {
                 var at=Position;
                 var facing=Facing;
-                float target=Mathf.Min(CruiseSpeed*Throttle,Routes.RoadSpeed(route,cursor,at,CruiseSpeed,3.2f*.86f,2.2f));
+                float target=Mathf.Min(CruiseSpeed*Throttle,nav.RoadSpeed(route,cursor,at,CruiseSpeed,3.2f*.86f,2.2f));
                 var result=wheels.Step(nav,Driver,ref at,ref facing,ref speed,to,final,Driver.YieldingTo!=null,
                     AxleLayout.Truck,target,Throttle,3.2f,out _);
                 if (result==WheelSteer.Result.Blocked) revision=-1;

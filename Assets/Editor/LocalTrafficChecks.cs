@@ -26,6 +26,8 @@ namespace Siltline.Editor
             BlindCorner(false);
             BlindCorner(true);
             QueuedDriver();
+            FreightQueue();
+            ChangingGround();
             Yard(false);
             Yard(true);
             foreach (var role in new[]{ Role.AFV,Role.Hauler,Role.Mole }) Crossings(role);
@@ -291,6 +293,56 @@ namespace Siltline.Editor
             for (int i=0;i<25;i++) game.Tick();
             if (walker.Goal!=goal || Mathf.Abs(walker.Position.y-Center.y)<.5f || car.Driver.Contains(walker.Position))
                 throw new InvalidOperationException($"Queued driver: {walker.Position} beside {car.Position}");
+        }
+
+        // Two assigned trucks have the same long bodies as the freight
+        // service. Don't creep into the tail of a queue, then resume promptly.
+        static void FreightQueue()
+        {
+            var game=OpenRoad();
+            var car=game.StageCheck(1,Role.Hauler,Center).Leader;
+            var lead=game.StageCheck(1,Role.Hauler,Center+Vector2.right*8.7f).Leader;
+            var driver=new RoadUser(car,null);
+            var other=new RoadUser(lead,null);
+            var end=Center+Vector2.right*30;
+            float Follow(int tick,float gap)
+            {
+                driver.Begin(Center,Vector2.right,true,end,1);
+                other.Begin(Center+Vector2.right*gap,Vector2.right,true,end,1);
+                driver.Meet(other,game.Map.Routes,tick);
+                return driver.Pace;
+            }
+            if (Follow(1,8.7f)>0 || Follow(2,12)<=0 || Follow(3,16)<1)
+                throw new InvalidOperationException("Hauler closed on a queued truck or failed to resume");
+        }
+
+        static void ChangingGround()
+        {
+            var roads=new Routes();
+            var at=Center;
+            var axis=Vector2.right;
+            var end=at+axis*50;
+            var motor=new WheelSteer();
+            float speed=4;
+            WheelSteer.Result Move() => motor.Step(roads,null,ref at,ref axis,ref speed,end,true,false,
+                AxleLayout.Truck,6,1,3.2f,out _);
+            if (Move()!=WheelSteer.Result.Rolled) throw new InvalidOperationException("Open road refused");
+            var wall=Center+axis*25;
+            roads.Scenery(wall,.51f,Travel.Wheel,false);
+            var previous=at;
+            if (Move()!=WheelSteer.Result.Blocked || at!=previous)
+                throw new InvalidOperationException("Driver kept a stale clear leg after the road closed");
+            roads.Scenery(wall,.51f,Travel.Wheel,true);
+            if (Move()!=WheelSteer.Result.Rolled) throw new InvalidOperationException("Reopened road refused");
+
+            var path=new List<Vector2>{end};
+            float Limit(float offset) => roads.RoadSpeed(path,0,wall+axis*offset,7,3,2.6f);
+            float cruise=Limit(0);
+            roads.Steep((int)wall.x,(int)wall.y);
+            float grade=Limit(0);
+            roads.Trench(wall-Vector2.up*5,wall+Vector2.up*5);
+            if (grade>=cruise || Limit(-5)>=grade || Limit(0)>=Limit(-5) || Limit(8)!=cruise)
+                throw new InvalidOperationException("Driver did not anticipate rough ground and recover speed");
         }
 
         static void Yard(bool outbound)
