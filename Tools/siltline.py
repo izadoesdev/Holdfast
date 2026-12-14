@@ -4,7 +4,7 @@
     python3 Tools/siltline.py compile              # C# errors in seconds, no Unity
     python3 Tools/siltline.py check [Battle,Soak]  # editor field checks (all by default)
     python3 Tools/siltline.py build [--release]    # Mono check player, or the IL2CPP player Play opens
-    python3 Tools/siltline.py build --check Art,Battle  # check first, sharing one editor on a rebuild
+    python3 Tools/siltline.py build --check Art,Battle --scenarios smoke,training
     python3 Tools/siltline.py scenario camera zoom # headless player scenarios on the check player
     python3 Tools/siltline.py play                 # open the release player
 
@@ -19,7 +19,7 @@ Windows and Web builds keep separate stages in Library/WindowsBuild and
 Library/WebBuild. Each costs disk and a first import per checkout, but switching
 back keeps imports warm. Changed code still needs a new player build.
 """
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 import argparse
@@ -52,8 +52,7 @@ INPUTS = ("Assets", "Packages", "ProjectSettings")
 NICE = ["nice", "-n", "12"]
 STAMP = re.compile(r"^\S+Z\|0x[0-9a-f]+\|")
 
-# Headless player scenarios: name -> player arguments. Phase 2 moves these into
-# the player as one registry behind -scenario <name>. Some exist only on
+# Headless player scenarios: name -> player arguments. Some exist only on
 # branches being merged (casualties, flank, fleet, load, units); a player whose
 # code lacks a scenario's flag is refused rather than run, since today's player
 # ignores an unknown -check-* flag and would report the plain smoke test passed.
@@ -64,10 +63,18 @@ SCENARIOS = {name: ["-batchmode", "-siltline-smoke", f"-check-{name}"] for name 
 SCENARIOS["smoke"] = ["-batchmode", "-siltline-smoke"]
 # Windowed: they need a real swap chain, so they open a window.
 WINDOWED = {"bench": ["-siltline-bench"], "hitch": ["-siltline-hitch"]}
+# Fresh process state is part of startup, persistence, input and timing checks.
+ISOLATED = {"flow", "towns", "menus", "snow", "session", "load", "soak", "overview", "distant", "mortar", *WINDOWED}
+BATCH_FLAG = "-siltline-scenarios"
+SCENARIO_LINES = re.compile(r"passed|FAILED|Exception|BENCH|Bench complete|hitch", re.I)
 
 
 class Failure(Exception):
     """A step failed; the message says what and where to look."""
+
+
+class RunTimeout(Failure):
+    """The current check did not finish in time."""
 
 
 def say(message):
@@ -198,6 +205,35 @@ def started(pids):
     return ages
 
 
+def unity_slots():
+    return max(1, int(os.environ.get("SILTLINE_UNITY_SLOTS", "3")))
+
+
+@contextmanager
+def unity_slot():
+    """Queue before allocating another Unity instance. The OS releases the
+    shared lock automatically even if the launcher crashes."""
+    GUARD_DIR.mkdir(parents=True, exist_ok=True)
+    slots = unity_slots()
+    waiting = False
+    while True:
+        for i in range(slots):
+            with (GUARD_DIR/f"slot-{i}").open("a") as slot:
+                try:
+                    fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                if waiting:
+                    wait_until_not_playing()
+                    start_guard()
+                yield
+                return
+        if not waiting:
+            say(f"Waiting for one of {slots} Unity slots before starting another process")
+            waiting = True
+        time.sleep(.25)
+
+
 def guard():
     """Keep Unity work from starving the game and each other.
 
@@ -211,7 +247,7 @@ def guard():
     disk use. Processes inherit it, so compilers and shader workers a build starts
     later follow their editor; ones already running are moved with it.
     """
-    slots = max(1, int(os.environ.get("SILTLINE_UNITY_SLOTS", "3")))
+    slots = unity_slots()
     GUARD_DIR.mkdir(parents=True, exist_ok=True)
     lock = open(GUARD_DIR/"lock", "w")
     try:
@@ -446,7 +482,8 @@ def diagnose(log_text):
     return None
 
 
-def run_logged(command, log, timeout, show, done=None, grace=60):
+@unity_slot()
+def run_logged(command, log, timeout, show, done=None, grace=60, progress=None):
     """Run a command at nice 12, following its log, and return (exit code, log text).
 
     Prints the log lines `show` matches while it runs. Once a line matches
@@ -455,6 +492,9 @@ def run_logged(command, log, timeout, show, done=None, grace=60):
     for minutes freeing memory at exit after a cold import.) On timeout or
     Ctrl-C everything it started is stopped.
     """
+    if "-batchmode" not in command:
+        wait_until_user_away()
+        wait_until_not_playing()
     log.parent.mkdir(parents=True, exist_ok=True)
     log.unlink(missing_ok=True)
     process = subprocess.Popen(NICE+command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -464,7 +504,7 @@ def run_logged(command, log, timeout, show, done=None, grace=60):
     finished = None
 
     def follow():
-        nonlocal offset, partial, finished
+        nonlocal offset, partial, finished, deadline
         try:
             with open(log, errors="replace") as handle:
                 handle.seek(offset)
@@ -481,6 +521,8 @@ def run_logged(command, log, timeout, show, done=None, grace=60):
                 say("  "+line.strip()[:300])
             if done and finished is None and done.search(line):
                 finished = time.monotonic()
+            if progress and progress.fullmatch(line):
+                deadline = time.monotonic()+timeout
 
     polls = 0
     try:
@@ -503,7 +545,7 @@ def run_logged(command, log, timeout, show, done=None, grace=60):
             if time.monotonic() > deadline:
                 stop(process, helpers)
                 follow()
-                raise Failure(f"timed out after {seconds(timeout)}; see {log.relative_to(ROOT)}")
+                raise RunTimeout(f"timed out after {seconds(timeout)}; see {log.relative_to(ROOT)}")
             # End short headless runs promptly while keeping the same log and
             # helper discovery cadence during a long build.
             try:
@@ -834,62 +876,115 @@ def cmd_build(options):
         raise Failure("--platform requires --release and uses fixed outputs; omit --dev and --out")
     if options.check and platform != "mac":
         raise Failure("--check requires the Mac editor target")
+    if options.scenarios and (platform != "mac" or any(n not in SCENARIOS for n in options.scenarios)):
+        raise Failure("--scenarios requires a Mac build and comma-separated headless scenarios")
     if options.dev and options.reuse:
         raise Failure("development builds keep profiler and symbol outputs; omit --reuse")
     app = PLATFORMS/relative if options.platform else (
         Path(options.out).resolve() if options.out else (RELEASE_APP if options.release else CHECK_APP))
     if platform == "mac" and app.suffix != ".app":
         raise Failure("Mac player output must end in .app")
-    reuse = not options.dev and (options.reuse or options.force or not (options.release or options.out))
+    with StageLock("build"):
+        summary = build_output(options, platform, app)
+        if options.scenarios:
+            say(summary)
+            return cmd_scenario(argparse.Namespace(app=app, names=options.scenarios, isolated=False,
+                                                  extra=options.extra, timeout=900))
+        return summary
+
+
+def clone_check_player(last, app, record, settings, hashes):
+    """A fresh capture directory need not mean another Mono build."""
+    try:
+        source = Path(last.read_text()).resolve()
+        if (source == app or source.name != app.name or not source.is_relative_to(ROOT/"Builds")
+                or source in app.parents or not source.is_dir()):
+            return False
+        previous = source.with_name(record.name)
+        source_args = build_args("mac", source, False, False, False)
+        before = release_inputs("mac", hashes, args=source_args)
+        output = output_key(release_files("mac", source, hashes), hashes)
+        if not matches(previous, fingerprint([before, output])):
+            return False
+    except (Failure, OSError, ValueError):
+        return False  # a removed or incomplete previous player is a cache miss
+
+    app.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=app.parent) as tmp:
+        pending = Path(tmp)/app.name
+        # Copy-on-write on APFS. Never hard-link files into a signed bundle.
+        subprocess.run(["ditto", "--clone", source, pending], check=True)
+        if output != output_key(release_files("mac", pending, hashes), hashes):
+            raise Failure("copied player differs from the verified bundle")
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", pending], check=True)
+        after = release_inputs("mac", hashes, args=settings)
+        if before != release_inputs("mac", hashes, args=source_args):
+            raise Failure("inputs changed while copying the player")
+        publish_player(app, pending, Path(tmp), hashes, record)
+        save_key(record, fingerprint([after, output]))
+        hashes.save()
+    return True
+
+
+def build_output(options, platform, app):
+    local_check = not options.release and (not options.out or app.is_relative_to(ROOT/"Builds"))
+    reuse = not options.dev and (options.reuse or options.force or local_check)
     # The regular check player and custom apps own only their bundle. Screenshots,
     # other builds and saved data in the containing directory are independent.
     record = PLATFORMS/f".{platform}.build" if options.platform else app.with_name(f".{app.name}.build")
     settings = build_args(platform, app, options.release, options.platform, options.dev)
     log = "build-"+platform if options.platform else "build"
-    with StageLock("build"):
-        hashes = ReleaseDigests() if reuse else None
-        if reuse and not options.force and record.is_file():
-            wait_until_not_playing()
-            inputs = release_inputs(platform, hashes, args=settings)
-            try:
-                files = release_files(platform, app, hashes)
-            except (Failure, FileNotFoundError):
-                files = None
-            if files and matches(record, fingerprint([inputs, output_key(files, hashes)])):
-                checks = ""
-                if options.check:
-                    # A player hit never reuses a test result. Recheck inputs after
-                    # Unity exits as it can generate assets in the staged project.
-                    checks = "; "+run_checks(options.check, options.timeout)
-                    if inputs != release_inputs(platform, hashes, args=settings):
-                        raise Failure("inputs changed during checks; retry the build")
-                hashes.verify()
-                hashes.save()
-                return f"reused {app}{checks}"
-        note = prepare()
-        if options.platform or reuse:
-            record.parent.mkdir(parents=True, exist_ok=True)
-            save_key(record, "incomplete")
-        if reuse:
-            hashes.seen.clear()
-            inputs = release_inputs(platform, hashes, staged=True, args=settings)
+    hashes = ReleaseDigests() if reuse else None
+    last = STAGE/"last-mono-player"
+    if (local_check and reuse and not options.force and not options.check and last.is_file()
+            and not app.exists() and not record.exists()):
+        wait_until_not_playing()
+        if clone_check_player(last, app, record, settings, hashes):
+            return f"cloned verified Mono player to {app}"
+    if reuse and not options.force and record.is_file():
+        wait_until_not_playing()
+        inputs = release_inputs(platform, hashes, args=settings)
+        try:
+            files = release_files(platform, app, hashes)
+        except (Failure, FileNotFoundError):
+            files = None
+        if files and matches(record, fingerprint([inputs, output_key(files, hashes)])):
+            checks = ""
+            if options.check:
+                # A player hit never reuses a test result. Recheck inputs after
+                # Unity exits as it can generate assets in the staged project.
+                checks = "; "+run_checks(options.check, options.timeout)
+                if inputs != release_inputs(platform, hashes, args=settings):
+                    raise Failure("inputs changed during checks; retry the build")
             hashes.verify()
-            hashes.seen.clear()  # Unity rewrites staged settings during import
-        with tempfile.TemporaryDirectory(dir=record.parent) if reuse else nullcontext() as tmp:
-            dest = Path(tmp)/app.relative_to(record.parent) if tmp else app
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            backend, size, timing = build_player(options, platform, dest, log)
-            if reuse:
-                output = output_key(release_files(platform, dest, hashes), hashes)
-                after = release_inputs(platform, hashes, args=settings)
-                # Unity can create new materials/GUIDs during a clean import.
-                if inputs[0] != after[0] or not inputs[1].items() <= after[1].items():
-                    raise Failure("inputs changed during build; rebuild before packaging")
-                publish_player(release_folder(platform, app), release_folder(platform, dest), Path(tmp), hashes, record)
-                save_key(record, fingerprint([after, output]))
-                hashes.save()
-            elif options.platform:
-                record.unlink()
+            hashes.save()
+            return f"reused {app}{checks}"
+    note = prepare()
+    if options.platform or reuse:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        save_key(record, "incomplete")
+    if reuse:
+        hashes.seen.clear()
+        inputs = release_inputs(platform, hashes, staged=True, args=settings)
+        hashes.verify()
+        hashes.seen.clear()  # Unity rewrites staged settings during import
+    with tempfile.TemporaryDirectory(dir=record.parent) if reuse else nullcontext() as tmp:
+        dest = Path(tmp)/app.relative_to(record.parent) if tmp else app
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        backend, size, timing = build_player(options, platform, dest, log)
+        if reuse:
+            output = output_key(release_files(platform, dest, hashes), hashes)
+            after = release_inputs(platform, hashes, args=settings)
+            # Unity can create new materials/GUIDs during a clean import.
+            if inputs[0] != after[0] or not inputs[1].items() <= after[1].items():
+                raise Failure("inputs changed during build; rebuild before packaging")
+            publish_player(release_folder(platform, app), release_folder(platform, dest), Path(tmp), hashes, record)
+            save_key(record, fingerprint([after, output]))
+            hashes.save()
+            if local_check and app.is_relative_to(ROOT/"Builds"):
+                save_key(last, str(app))
+        elif options.platform:
+            record.unlink()
     return f"built {backend} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({size} MB); {timing}; {note}"
 
 
@@ -953,18 +1048,79 @@ def executable(app):
     return found[0]
 
 
-def missing_scenarios(app, names):
+def scenario_support(app, names):
     """Check all requested flags against one snapshot of the player's scripts."""
     data = app/"Contents"/"Resources"/"Data"
     files = [data/"Managed"/"Assembly-CSharp.dll", data/"il2cpp_data"/"Metadata"/"global-metadata.dat"]
     found = [f.read_bytes() for f in files if f.exists()]
     if not found:
-        return []
+        return [], False
 
     def knows(flag):
         return any(flag.encode() in b or flag.encode("utf-16-le") in b for b in found)
 
-    return [n for n in names if not all(knows(a) for a in (SCENARIOS.get(n) or WINDOWED[n]) if a != "-batchmode")]
+    missing = [n for n in names if not all(knows(a) for a in (SCENARIOS.get(n) or WINDOWED[n]) if a != "-batchmode")]
+    return missing, knows(BATCH_FLAG)
+
+
+def missing_scenarios(app, names):
+    return scenario_support(app, names)[0]
+
+
+def scenario_groups(names, batch):
+    group = []
+    for name in names:
+        if batch and name not in ISOLATED:
+            group.append(name)
+        else:
+            if group:
+                yield group
+                group = []
+            yield [name]
+    if group:
+        yield group
+
+
+def batch_results(names, text):
+    """Only credit a contiguous sequence of complete, ordered fixtures."""
+    chunks = re.split(r"^Siltline scenario begin (\w+)\s*$", text, flags=re.M)
+    passed = 0
+    for name, actual, body in zip(names, chunks[1::2], chunks[2::2]):
+        if name != actual:
+            break
+        (LOGS/f"scenario-{name}.log").write_text(body.lstrip())
+        markers = re.findall(r"^Siltline scenario passed (\w+)$", body, re.M)
+        if markers != [name] or len(re.findall("^Headless check passed$", body, re.M)) != 1:
+            break
+        passed += 1
+    if passed == len(names) and len(chunks) > 2*passed+1:
+        return passed-1
+    return passed
+
+
+def run_batch(player, names, timeout):
+    wait_until_not_playing()
+    start_guard()
+    log = LOGS/"scenario-batch.log"
+    for name in names:
+        (LOGS/f"scenario-{name}.log").unlink(missing_ok=True)
+    args = [player, *SCENARIOS["smoke"], BATCH_FLAG, ",".join(names), "-logFile", str(log), *PRIORITY]
+    clock = time.monotonic()
+    try:
+        code, text = run_logged(args, log, timeout, SCENARIO_LINES,
+                                progress=re.compile(r"Siltline scenario passed \w+"))
+    except RunTimeout as failure:
+        say(str(failure))
+        code, text = 1, log.read_text(errors="replace") if log.exists() else ""
+    passed = batch_results(names, text)
+    if code != 0 or passed != len(names):
+        # Attribute an exit failure after all markers to the last test. Any
+        # unstarted fixtures still run in fresh players to collect all failures.
+        passed = min(passed, len(names)-1)
+        say(f"{names[passed]}: FAILED after {passed} passes; see {log.relative_to(ROOT)}")
+    else:
+        say(f"{', '.join(names)}: passed together in {seconds(time.monotonic()-clock)}")
+    return passed
 
 
 def cmd_scenario(options):
@@ -974,11 +1130,21 @@ def cmd_scenario(options):
         raise Failure(f"unknown scenario {', '.join(unknown)}; known: {', '.join(sorted({**SCENARIOS, **WINDOWED}))}")
     app = Path(options.app).resolve() if options.app else CHECK_APP
     player = executable(app)
-    missing = missing_scenarios(app, names)
+    missing, supported = scenario_support(app, names)
     if missing:
         raise Failure(f"{app.name} has no {', '.join(missing)} scenario; build a player from a branch that has it")
     failed = []
-    for name in names:
+    batch = supported and not options.isolated and not options.extra
+    groups = list(scenario_groups(names, batch))
+    while groups:
+        group = groups.pop(0)
+        if len(group) > 1:
+            passed = run_batch(player, group, options.timeout)
+            if passed < len(group):
+                failed.append(group[passed])
+                groups[:0] = [[n] for n in group[passed+1:]]
+            continue
+        name = group[0]
         wait_until_not_playing()
         if name in WINDOWED:
             wait_until_user_away()
@@ -989,7 +1155,7 @@ def cmd_scenario(options):
         try:
             def launch(path, extra):
                 code, text = run_logged([player]+args+["-logFile", str(path)]+options.extra+extra+PRIORITY, path, options.timeout,
-                                        re.compile(r"passed|FAILED|Exception|BENCH|Bench complete|hitch", re.I))
+                                        SCENARIO_LINES)
                 return code == 0 and ("Headless check passed" in text or name in WINDOWED)
 
             if name == "flow":
@@ -1213,13 +1379,16 @@ def main(argv=None):
     package.add_argument("platform", choices=TARGETS)
     build.add_argument("--check", type=check_names, metavar="NAMES",
                        help="run Mac editor checks before building (all or comma-separated, even on reuse)")
+    build.add_argument("--scenarios", type=check_names, metavar="NAMES",
+                       help="run comma-separated headless scenarios on this Mac player, even on reuse")
     mode = build.add_mutually_exclusive_group()
-    mode.add_argument("--reuse", action="store_true", help="reuse a verified player (default for the standard check build)")
+    mode.add_argument("--reuse", action="store_true", help="reuse a verified player (default for local Mono checks under Builds)")
     mode.add_argument("--force", action="store_true", help="always run the build even if a verified player exists")
     package.add_argument("--reuse", action="store_true", help="require a current --reuse build and skip unchanged verified ZIPs")
     build.add_argument("--timeout", type=float, default=2400)
     scenario = sub.add_parser("scenario", help="run player scenarios: "+", ".join(sorted({**SCENARIOS, **WINDOWED})))
     scenario.add_argument("names", nargs="*")
+    scenario.add_argument("--isolated", action="store_true", help="start a fresh player for every scenario")
     scenario.add_argument("--app", help=f"player to run (default {CHECK_APP.relative_to(ROOT)})")
     scenario.add_argument("--timeout", type=float, default=900, help="seconds per scenario")
     play = sub.add_parser("play", help="open the release player")

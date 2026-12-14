@@ -38,6 +38,81 @@ fails the benchmark.
   invocation can also be a hit if a matching build exists. Check the output
   for `built` or `reused`. Keep the regular releases in their own folders.
 
+## Local iteration
+
+Run these commands from the same checkout. Use new output folders for the
+first build and copy, then repeat the last two commands in alternating order.
+The default player and previous releases are left alone.
+
+```sh
+export SILTLINE_PRIORITY=1
+app=Builds/IterationFinal/Siltline.app
+python3 -B Tools/siltline.py build --out "$app" --check SpatialAudio,Art --scenarios smoke,training,drone,wreck
+python3 -B Tools/siltline.py build --out Builds/IterationClone/Siltline.app
+/usr/bin/time -l python3 -B Tools/siltline.py scenario --isolated --app "$app" smoke training drone wreck
+/usr/bin/time -l python3 -B Tools/siltline.py scenario --app "$app" smoke training drone wreck
+```
+
+With other Unity jobs active the signed Mono build spent 55.6 s entering
+the editor, 99 s running the checks and build and 5.3 s exiting. Its four
+scenarios took another 17.5 s. A new output directory with the same app
+name took 3.79 s to clone and verify, including a deep, strict signature
+check. All four scenarios ran again on the copy. The default applies to
+local Mono builds under `Builds/`. It leaves existing releases intact.
+
+For unchanged inputs the median of five warm invocations after the first
+was 88.9 ms for `compile` (all three assemblies reused) and 112.2 ms for
+`build --out "$app"` (verified reuse). These calls launched no compiler,
+editor or player. A request for checks or scenarios always runs them.
+
+### Four headless checks in one player
+
+The same signed arm64 Mono player ran smoke, training, drone and wreck in
+that order. Three pairs used separate/shared, shared/separate and
+separate/shared launches. The measurements include process startup and
+shutdown. CPU time is user plus system time from `/usr/bin/time -l`. Peak
+memory is its maximum resident set size, converted from bytes to MiB.
+
+| Measure | Separate median | Shared median | Separate worst | Shared worst |
+| --- | ---: | ---: | ---: | ---: |
+| Wall time | 24.47 s | 16.13 s | 28.33 s | 39.04 s |
+| CPU time | 12.13 s | 9.04 s | 14.71 s | 36.18 s |
+| Peak memory | 895 MiB | 1,133 MiB | 898 MiB | 1,136 MiB |
+
+Elapsed times were 28.33, 19.86 and 24.47 s for separate launches and
+6.84, 39.04 and 16.13 s for shared launches. Concurrent editor work varied
+substantially. The slow shared run made total CPU across all three runs
+higher (49.69 vs 38.63 s) even though the median was lower. For lower
+peak memory or fresh process state use `--isolated`. The cross-checkout
+queue only coordinates launchers that implement it.
+
+All 24 checks passed. Comparing ten PNGs from a separate and shared run
+using FFmpeg's SSIM filter gave 0.99998 or better after aligning the
+simulation phase on scene reload. The editor test compared mono playback
+with identical stereo channels sample by sample. A separate distant-audio
+run rendered 84 of 84 requested events, with 66 overlapping.
+
+After correcting the separate zoom fixture, a lighter-load confirmation
+pair took 18.10 s in individual players and 6.10 s in one player. CPU
+time was 7.59 s and 4.02 s respectively. This pair used the final player
+and its verified copy, which took 0.67 s to create. It is separate from
+the three pairs above. Zoom passed both alone and after placement, with
+all ten units selected and 0.00 px of drift after the focus change.
+
+### Local Web transfers
+
+The localhost helper sends regular files with the OS sendfile operation
+where supported. Directory listings and hosts without sendfile retain the
+buffered path. This keeps the existing Web export and avoids compressing it
+again after each local build.
+
+On the existing Web export, six alternating pairs of loopback HTTP requests
+for `Web.wasm` and `Web.data` (287,240,652 bytes combined) took a median of
+399 ms with the standard Python copy loop and 58 ms with sendfile. Combined
+client and server CPU fell from 167 ms to 72 ms. These were warm transfers
+under load, with one untimed SHA-256 comparison on each path, 1 MiB client
+reads and no browser. These times exclude WebAssembly and shader compilation.
+
 ## Editor checks and builds
 
 Run the following with a populated Mac Library. A forced build uses Unity's

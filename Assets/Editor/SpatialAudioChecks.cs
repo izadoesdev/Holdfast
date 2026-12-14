@@ -10,8 +10,45 @@ namespace Siltline.Editor
             if (!ok) throw new InvalidOperationException("Spatial audio: "+message);
         }
 
+        // The same recording imported as mono or identical stereo channels
+        // must pan identically, including across blocks and loop boundaries.
+        static void MonoPan()
+        {
+            var mono=AudioClip.Create("Mono check",257,1,44100,false);
+            var stereo=AudioClip.Create("Stereo reference",257,2,44100,false);
+            try
+            {
+                var signal=new float[mono.samples];
+                var pair=new float[signal.Length*2];
+                for (int i=0;i<signal.Length;i++)
+                    pair[2*i]=pair[2*i+1]=signal[i]=Mathf.Sin(i*.12f);
+                Check(mono.SetData(signal,0) && stereo.SetData(pair,0),"audio fixture");
+                BattleBus.Voice Play(AudioClip clip) => new BattleBus.Voice {
+                    Sound=new BattleBus.Sound(clip), Loop=true, Playing=true, Gain=.35f, Pitch=.8f, Delay=13, Cutoff=900
+                };
+                var source=Play(mono);
+                var reference=Play(stereo);
+                foreach (float pan in new[]{-.9f,0f,.8f})
+                {
+                    var a=new float[1024];
+                    var b=new float[1024];
+                    source.Pan=reference.Pan=pan;
+                    source.Mix(a,2,48000);
+                    reference.Mix(b,2,48000);
+                    Check(Mathf.Abs(a[1000])+Mathf.Abs(a[1001])>0,"silent pan");
+                    for (int i=0;i<a.Length;i++) Check(a[i]==b[i],"mono filter changed the stereo image");
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(mono);
+                UnityEngine.Object.DestroyImmediate(stereo);
+            }
+        }
+
         public static void Run()
         {
+            MonoPan();
             float previous=FieldAudio.RangeGain(0);
             for (int metres=1;metres<=700;metres++)
             {

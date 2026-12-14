@@ -1,21 +1,52 @@
 """Run with python3 -m unittest discover -s Tools -p test_release.py."""
 import os
+from functools import partial
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 import random
+import shutil
+import subprocess
 from tempfile import TemporaryDirectory
+from threading import Thread
 import time
 import unittest
 from unittest.mock import patch
 import zipfile
 
 import siltline as tool
+from serve_web import WebFiles
+
+
+class WebServing(unittest.TestCase):
+    def test_local_transfer_preserves_content_headers_and_conditional_get(self):
+        with TemporaryDirectory() as root, patch.object(WebFiles, "log_message"), \
+             ThreadingHTTPServer(("127.0.0.1", 0), partial(WebFiles, directory=root)) as server:
+            data = bytes(range(256))*4097
+            Path(root, "test.wasm").write_bytes(data)
+            worker = Thread(target=server.serve_forever, args=(.01,))
+            worker.start()
+            client = HTTPConnection(*server.server_address, timeout=5)
+            try:
+                client.request("GET", "/test.wasm")
+                reply = client.getresponse()
+                self.assertEqual(reply.getheader("Content-Type"), "application/wasm")
+                self.assertEqual(reply.read(), data)
+                client.request("GET", "/test.wasm", headers={"If-Modified-Since": reply.getheader("Last-Modified")})
+                self.assertEqual(client.getresponse().status, 304)
+                client.request("GET", "/")
+                self.assertIn(b"test.wasm", client.getresponse().read())
+            finally:
+                client.close()
+                server.shutdown()
+                worker.join()
 
 
 class Release(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(tmp.name).resolve()
         self.source = root/"Assets"/"scene"
         self.version = root/"ProjectSettings"/"ProjectVersion.txt"
         for path in (self.source, self.version, root/"Packages"/"manifest.json",
@@ -218,6 +249,53 @@ class Release(unittest.TestCase):
         for args in (first, second, first, first+["--release"], second, first+["--release"], first):
             self.assertEqual(tool.main(args), 0)
         self.assertEqual(self.unity.call_count, 4)
+
+    def test_local_capture_copies_verified_player_and_never_shares_writes(self):
+        root = tool.ROOT/"Builds"
+
+        def build(name, *flags):
+            app = root/name/"Siltline.app"
+            self.assertEqual(tool.main(["build", "--out", str(app), *flags]), 0)
+            return Path(tool.executable(app))
+
+        def copy(command, check):
+            if command[0] == "ditto":
+                shutil.copytree(command[-2], command[-1])
+            else:
+                self.assertEqual(command[:-1], ["codesign","--verify","--deep","--strict"])
+                self.assertTrue(Path(tool.executable(command[-1])).exists())
+            return subprocess.CompletedProcess(command, 0)
+
+        first = build("A")
+        with patch("subprocess.run", side_effect=copy) as run:
+            other = build("B")
+            build("B")
+            self.assertEqual(run.call_count, 2)
+            self.unity.assert_called_once()
+            other.write_bytes(b"edit")
+            self.assertEqual(first.read_bytes(), b"exe")
+            first.write_bytes(b"damaged")
+            self.assertEqual(build("C").read_bytes(), b"exe")
+            self.source.write_text("changed")
+            build("D")
+            build("E", "--force")
+            build("F", "--release", "--reuse")
+            self.assertEqual(self.unity.call_count, 5)
+            self.assertEqual(run.call_count, 2)
+
+    def test_scenarios_use_exact_built_player_and_rerun_on_hit(self):
+        args = ["build", "--release", "--reuse", "--scenarios", "smoke,training"]
+        with patch.object(tool, "cmd_scenario", return_value="passed") as run:
+            self.assertEqual(tool.main(["build","--scenarios","bench"]), 1)
+            self.assertEqual(tool.main(args+["--platform","windows"]), 1)
+            self.unity.assert_not_called()
+            self.assertEqual(tool.main(args), 0)
+            run.side_effect = tool.Failure("scenario failed")
+            self.assertEqual(tool.main(args), 1)
+            self.unity.assert_called_once()
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args.args[0].names, ["smoke","training"])
+            self.assertEqual(run.call_args.args[0].app, tool.RELEASE_APP)
 
     def test_checks_share_editor_on_rebuild_and_always_run_on_hits(self):
         passed = "Art passed in 0 s: assets\nSpatialAudio passed in 1 s: ok\n"

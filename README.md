@@ -352,25 +352,27 @@ Mac checks use `Library/AlderBuild`. Windows and Web releases keep separate
 imports in `Library/WindowsBuild` and `Library/WebBuild`.
 
 For a quick pass, run the affected checks and make the player in one editor
-session. A failed check stops the build. The default Mono player is reused
-when its contents, saved inputs and build settings match. Requested checks
-always run, including on a player hit.
+session. A failed check stops the build. Local Mono players under `Builds/`
+are reused when their contents, saved inputs and settings match. Requested
+checks and scenarios always run, including on a player hit.
 
 ```sh
-python3 Tools/siltline.py build --check Art,SpatialAudio,Roster,Infantry &&
-python3 Tools/siltline.py scenario smoke
+python3 Tools/siltline.py build --check Art,SpatialAudio --scenarios smoke,training,drone,wreck
 ```
 
 Use `build --force` to rebuild the check player. Use `check` alone for the
 full editor suite. After the first Mac check or build, `compile` checks
 scripts without opening Unity. See [timings and benchmarks](Tools/BENCHMARKS.md).
 
-Custom paths and release builds opt into reuse with `--reuse`. For a local
-Mac release with the full suite, run
+When collecting captures in a new folder under `Builds/`, a plain Mono build
+can clone the last verified player with the same app name. It checks the
+copy and signature before publishing. Development builds keep their symbols.
+Paths outside `Builds/` and releases opt into reuse with `--reuse`. To test an
+IL2CPP release directly and avoid switching backends, run
 
 ```sh
 app="$PWD/Builds/Detail/Siltline.app"
-python3 Tools/siltline.py build --release --out "$app" --check all --reuse
+python3 Tools/siltline.py build --release --out "$app" --check all --reuse --scenarios smoke,training
 ```
 
 The absolute output path targets the reviewed app outside staging. Change
@@ -378,6 +380,15 @@ The absolute output path targets the reviewed app outside staging. Change
 adds both macOS Game Mode keys to `Info.plist`, then ad-hoc signs the bundle
 and runs `codesign --verify --strict`. This is a local build, not a notarized
 release. Keep logs and provenance files outside the signed bundle.
+
+Compatible headless scenarios share one player and reload the scene between
+checks. Each has its own log in `Logs/siltline/`. Timing, startup, persistence,
+and dedicated audio tests still launch separately. Older players and runs
+with extra player flags after `--` use separate launches too. Use
+`scenario --isolated smoke training` to compare with a fresh process each time.
+The runner waits for an available Unity slot across local checkouts before
+launching. Set `SILTLINE_UNITY_SLOTS` consistently across sessions to change
+the default of three. The foreground play guard still applies.
 
 `python3 Tools/siltline.py check Towns,Modes` covers town routes, scoring,
 the rival and the base objectives. With a check player, run
