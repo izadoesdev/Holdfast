@@ -983,6 +983,9 @@ def assembly_sources():
 FILE_OPTION = re.compile(r"^[-/](r|reference|analyzer|a|additionalfile|analyzerconfig|ruleset):(.+)$", re.I)
 # Unknown switches (including nested response files) may read other inputs.
 VALUE_OPTION = re.compile(
+    # Unity writes this version into the assembly metadata. Only accept a
+    # numeric version here, since a response line can contain more switches.
+    r"^[-/]runtimemetadataversion:v[0-9]+(?:\.[0-9]+)+$|"
     r"^[-/](?:define|d|target|t|debug|optimize|o|warn|w|nowarn|warnaserror|langversion|"
     r"deterministic|nostdlib|unsafe|nullable|nologo|noconfig|utf8output|preferreduilang|highentropyva|"
     r"filealign|skipanalyzers|checked|platform|pathmap|fullpaths|errorendlocation|"
