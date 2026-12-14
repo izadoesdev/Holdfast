@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Hauler, Ambulance, Workshop, AntiArmor, Tank, IFV, AFV, Sniper, Specialist }
+    public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Hauler, Ambulance, Workshop, AntiArmor, Tank, IFV, AFV, Sniper, Specialist, Drone }
     public enum Works { Trench, ForwardBase, Clinic, Fortify, Barracks, MotorPool, Watchtower, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Lookout, FieldSchool, Outpost }
     public enum Condition { Fit, Injured, Exhausted, Unable, Dead }
     public enum Stance { Stand, Crouch, Prone }
@@ -58,7 +58,8 @@ namespace Siltline
             new Profile("IFV · Badger", "Park to share a small reserve with nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
             new Profile("AFV · Swift", "Mobile relay. Speeds nearby friendly messages.", Travel.Wheel,1,160,8.1f,2),
             new Profile("Sniper pair", "Two observers with extended reach.", Travel.Foot,2,95,2.55f),
-            new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f)
+            new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
+            new Profile("Drone team", "Scouts by drone when idle. Recalls it to move or work.", Travel.Foot,2,100,2.8f)
         };
     }
 
@@ -125,7 +126,7 @@ namespace Siltline
         public static Works Trains(Role role) => role switch
         {
             Role.Line or Role.Guard or Role.AntiArmor => Works.Barracks,
-            Role.Sniper => Works.Lookout,
+            Role.Sniper or Role.Drone => Works.Lookout,
             Role.Specialist => Works.FieldSchool,
             Role.Warden or Role.Mole or Role.Hauler or Role.Ambulance or Role.Workshop or
                 Role.Tank or Role.IFV or Role.AFV => Works.MotorPool,
@@ -165,7 +166,7 @@ namespace Siltline
                 false,60,1,64,6,5),
             new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Provides two extra unit slots.",
                 false,70,2,76,9,6,slots:2),
-            new Blueprint(Works.Lookout,"Lookout","Lookout","Trains sniper pairs. Adds one unit slot.",
+            new Blueprint(Works.Lookout,"Lookout","Lookout","Trains sniper pairs and drone teams. Adds one unit slot.",
                 false,105,2,112,10,6,slots:1),
             new Blueprint(Works.FieldSchool,"Field school","FieldSchool","Trains specialists for rapid field construction. Adds one unit slot.",
                 false,115,2,124,16,7,slots:1),
@@ -303,6 +304,7 @@ namespace Siltline
         internal int Hull => Stats.Human || People==null || Dead>0 ? 0 :
             Mathf.Max(0,Profile.Durability(Role)-People[0].Injuries);
         internal bool Damaged => !Stats.Human && Ready && People[0].Injuries>0;
+        internal bool Scouting;
         public bool Pending => Issued > Acknowledged;
         public string Task { get; internal set; }
         // The building this unit last reported holding, and how many are inside.
@@ -351,7 +353,7 @@ namespace Siltline
                 if (Wounded>0) return "Injured";
                 if (Damaged) return "Damaged";
                 if (resting) return "Resting";
-                return Contact ? "In contact" : "Idle";
+                return Contact ? "In contact" : Scouting ? "Scouting" : "Idle";
             }
         }
         internal Group(int id, string call, Role role, int party, int rosterNumber)

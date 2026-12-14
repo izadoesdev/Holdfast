@@ -123,9 +123,13 @@ def muster(scene, group):
     """Render the same head choices as the two skins. Patch just this role
     on a selective bake. Only the combined HUD sheet goes into the player."""
     path = ROOT/"Art"/"Muster.png"
-    rows = (len(people.LIVERY)*len(FACES)+15)//16
+    # Drone operators wear the scout uniform and share their head portraits.
+    if group.name=="Drone":
+        return
+    faces_by_role = [role for role in people.LIVERY if role!="Drone"]
+    rows = (len(faces_by_role)*len(FACES)+15)//16
     sheet = Image.open(path).convert("RGBA") if path.exists() else Image.new("RGBA",(2048,rows*128))
-    first = list(people.LIVERY).index(group.name)*len(FACES)
+    first = faces_by_role.index(group.name)*len(FACES)
     body = next(o for o in group.objects if o.type=="MESH" and not o.hide_render)
     faces = body.data.shape_keys.key_blocks
     cam = scene.camera

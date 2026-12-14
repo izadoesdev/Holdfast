@@ -33,10 +33,10 @@ KNEEL = ("Crouch","KneelAim","Help","Work","Build")
 KNEE = Vector((.179,-.014,.119))
 FAST = ("Run","Sprint","Scramble")
 # Resting chest height over the folded pack on level ground (metres).
-PACK = {"Line":.378,"Scout":.327,"Medic":.486,"Engineer":.475,
+PACK = {"Drone":.435,"Line":.378,"Scout":.327,"Medic":.486,"Engineer":.475,
         "Guard":.459,"AntiArmor":.48,"Sniper":.405,"Specialist":.467}
 # Height below the shoulders and two resting angles of the shared glove frame.
-HOLD = {"Line":(.205,-23,38), "Scout":(.236,-27,47),
+HOLD = {"Drone":(.25,-4,74),"Line":(.205,-23,38), "Scout":(.236,-27,47),
         "Medic":(.253,-19,55), "Engineer":(.237,-26,45),
         "Guard":(.19,-15,34), "AntiArmor":(.178,-15,38),
         "Sniper":(.214,-19,33), "Specialist":(.203,-24,49)}

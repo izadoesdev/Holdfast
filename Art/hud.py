@@ -95,6 +95,9 @@ extra(49,[(2,16,2,9,6,5,14,5,17,10,22,12,22,16,20,16),(10,16,14,16),(11,5,11,10,
 extra(50,[(12,1,19,12,12,23,5,12,12,1),(12,2,12,22),(2,12,5,12),(19,12,22,12)])
 extra(51,[(2,5,22,5),(6,5,6,19),(18,5,18,19),(2,19,22,19),(2,12,22,12),(12,2,12,22)])
 
+extra(53,[(5,5,19,19),(5,19,19,5),(9,9,15,9,15,15,9,15,9,9)]+
+      [(x-3,y,x,y-3,x+3,y,x,y+3,x-3,y) for x in (5,19) for y in (5,19)])
+
 # Two rows in Role order, one in people.LIVERY order, then CommandPanels.Art(Works).
 models = ["Line","Scout","Medic","Engineer","Guard","Warden","Mole","Hauler",
           "Ambulance","Workshop","AntiArmor","Tank","IFV","AFV","Sniper","Specialist"]
@@ -102,7 +105,7 @@ infantry = models[:5]+["AntiArmor","Sniper","Specialist"]
 PORTRAITS = models+["Bust"+key for key in infantry]+[
     "Cut","Command","Clinic","Frame","Barracks","MotorPool","Watchtower","Bunker",
     "MGNest","Sandbags","Wire","TankTraps","Depot","Relay","Bunkhouse","Stores"]
-for i,name in enumerate(PORTRAITS):
+for i,name in [*enumerate(PORTRAITS),(42,"Drone"),(43,"BustDrone")]:
     source = FIELD/"Portraits"/(name+".png")
     if not source.exists():
         continue

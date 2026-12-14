@@ -202,6 +202,7 @@ namespace Siltline
 
         void StepSection(Section s, Radio radio)
         {
+            if (s.Role==Role.Drone) StepDrone(s,radio);
             if (s.Isolated || s.Safe || s.Wiped) return;
             if (!s.Stats.Human && !s.Leader.Mobile)
             {

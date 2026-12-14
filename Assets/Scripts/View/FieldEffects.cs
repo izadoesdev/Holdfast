@@ -178,6 +178,12 @@ namespace Siltline
             }
             Chimneys(camera,time,openRoofs);
             float pixel=2*camera.orthographicSize/Mathf.Max(1,camera.pixelHeight);
+            for (int i=0;i<game.Groups.Count;i++)
+            {
+                var g=game.Groups[i];
+                if (g.Role==Role.Drone && game.DronePose(g,fraction,out var point))
+                    Drone(point,tick*Skirmish.Step,pixel,right,up,toward);
+            }
             Spawn(camera,game,tick,field);
             // Birds, washing, seeds, clearing dust and the vehicles' wakes,
             // damage smoke and burning wrecks (FleetEffects).
@@ -520,6 +526,34 @@ namespace Siltline
         }
 
         // a and b take the first colour, c and d the second: a streak fades to its tail.
+        void Drone(Vector3 center,float time,float pixel,Vector3 right,Vector3 up,Vector3 toward)
+        {
+            var shell=new Color(.045f,.054f,.058f);
+            var rim=new Color(.34f,.39f,.4f);
+            var blur=new Color(.16f,.19f,.2f,.42f);
+            var lamp=new Color(.32f,.89f,1);
+            float size=Mathf.Clamp(pixel*9,1,2.4f);
+            center+=Vector3.up*(.09f*Mathf.Sin(time*3));
+            var heading=Quaternion.Euler(0,-time*16,6);
+            var across=heading*Vector3.right*size;
+            var ahead=heading*Vector3.forward*size;
+            for (int i=0;i<4;i++)
+            {
+                var hub=center+across*(i<2 ? .31f : -.31f)+ahead*(i%2==0 ? .27f : -.27f);
+                Streak(hub,center,toward,.048f*size,shell,shell);
+                var a=across*.185f;
+                var b=ahead*.185f;
+                Quad(hub-a,hub+b,hub+a,hub-b,blur,blur);
+                float spin=time*41*(i%3==0 ? 1 : -1);
+                var blade=a*Mathf.Cos(spin)+b*Mathf.Sin(spin);
+                Streak(hub-blade,hub+blade,toward,.024f*size,rim,shell);
+            }
+            var x=right*(.17f*size);
+            var y=up*(.11f*size);
+            Quad(center-x,center+y,center+x,center-y,rim,shell);
+            Streak(center-y,center-y*.35f,toward,.052f*size,lamp,lamp);
+        }
+
         void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color first,Color second) => Quad(a,b,c,d,first,first,second,second);
 
         void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color ca,Color cb,Color cc,Color cd)
