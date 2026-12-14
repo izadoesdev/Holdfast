@@ -19,7 +19,7 @@ namespace Siltline.Editor
             report.Add(Footprints());
             report.Add(Placeable());
             report.Add(Reasons());
-            foreach (var type in new[]{ Works.MGNest, Works.Bunker, Works.Watchtower, Works.Outpost })
+            foreach (var type in new[]{ Works.MGNest, Works.Bunker, Works.Outpost })
                 report.Add(Manned(type));
             report.Add(GunFires());
             report.Add(Remanned());
@@ -52,9 +52,10 @@ namespace Siltline.Editor
             foreach (var plan in Blueprint.Catalog)
             {
                 if (plan.Line || !plan.Placeable) continue;
+                // Research combines two separately staged models.
+                if (plan.Type==Works.Research) { sizes.Add($"{plan.Name} {plan.Width:0.#}x{plan.Depth:0.#}"); continue; }
                 var prefab=Resources.Load<GameObject>("Field/Models/"+plan.Model);
-                // The lookout and field school are compounds of other models.
-                if (prefab==null) { sizes.Add($"{plan.Name} {plan.Width:0.#}x{plan.Depth:0.#}"); continue; }
+                Require(prefab!=null,"missing model for "+plan.Name);
                 var copy=UnityEngine.Object.Instantiate(prefab);
                 copy.transform.localScale=new Vector3(plan.Scale,1,plan.Scale);
                 var bounds=new Bounds(copy.transform.position,Vector3.zero);
@@ -69,7 +70,7 @@ namespace Siltline.Editor
             return "footprints "+string.Join(", ",sizes);
         }
 
-        // Every blueprint goes up on ordinary ground: production and services
+        // Every blueprint goes up on ordinary ground: research and services
         // inside the base area, field works there and beside a squad far out.
         static string Placeable()
         {
@@ -98,7 +99,7 @@ namespace Siltline.Editor
                     ++placed;
                 }
             }
-            Require(game.Placement(f,Works.Barracks,far,0)=="Outside build area","a barracks out beside the squad");
+            Require(game.Placement(f,Works.Research,far,0)=="Outside build area","research lab outside the base");
             return $"{placed} placements on ordinary ground";
         }
 
@@ -110,7 +111,7 @@ namespace Siltline.Editor
             f.Supplies+=5000;
             var map=game.Map;
             var mid=Vector2.Lerp(f.Yard,map.Opposite,.5f);
-            Require(game.Placement(f,Works.Barracks,mid,0)=="Outside build area","outside: "+game.Placement(f,Works.Barracks,mid,0));
+            Require(game.Placement(f,Works.Research,mid,0)=="Outside build area","outside: "+game.Placement(f,Works.Research,mid,0));
             // A squad whose leader is moved about makes any spot part of the area.
             var squad=game.StageCheck(1,Role.Line,f.Yard+new Vector2(0,8));
             string At(Vector2 p,Works type=Works.MGNest)
@@ -166,7 +167,7 @@ namespace Siltline.Editor
             return (game,work,squad);
         }
 
-        // A finished gun pit, bunker, tower or outpost is held within a minute.
+        // A finished gun pit, bunker or outpost is held within a minute.
         static string Manned(Works type)
         {
             var (game,work,_)=Fixture(type);
@@ -228,7 +229,7 @@ namespace Siltline.Editor
         }
 
         // Services start on completion: a depot gets stores, a clinic treats
-        // the hurt beside it, production buildings can train at once.
+        // the hurt beside it and a research lab opens the tree.
         static string Services()
         {
             var game=new Skirmish(Vale.Load());
@@ -240,18 +241,15 @@ namespace Siltline.Editor
             var hurt=game.StageCheck(1,Role.Line,clinic.Position+new Vector2(0,-9)).People[2];
             hurt.Wound(false);
             Require(hurt.Health==Condition.Injured,"fixture wound");
-            foreach (var type in new[]{ Works.Barracks, Works.MotorPool, Works.Lookout, Works.FieldSchool })
-                Require(game.Prebuild(f,type)!=null,"no room for "+type);
-            foreach (var role in new[]{ Role.Line, Role.Tank, Role.Sniper, Role.Specialist })
-            {
-                var error=game.RecruitError(role);
-                Require(error==null || !error.StartsWith("Build a",StringComparison.Ordinal),$"{role} not trainable: {error}");
-            }
+            f.ResearchPoints=100;
+            Require(game.Research(Tech.Snipers)!=null && f.ResearchPoints==100,"research without a building");
+            Require(game.Prebuild(f,Works.Research)!=null && game.Research(Tech.Snipers)==null &&
+                f.Learned(Tech.Snipers) && f.ResearchPoints<100,"research did not open on completion");
             int healed=Until(game,120,() => hurt.Health==Condition.Fit);
             int stocked=Until(game,360,() => depot.Ammo>0);
             Require(healed>=0,"clinic never treated a casualty beside it");
             Require(stocked>=0,$"depot never stocked: {depot.Run.State} / {depot.Run.Reason}");
-            return $"clinic healed, depot stocked, four production buildings train";
+            return "clinic healed, depot stocked, research opened";
         }
     }
 }

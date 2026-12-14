@@ -8,17 +8,12 @@ namespace Siltline
         {
             // Bay centres, deck heights and roof pitches follow Art/works.py.
             // These are local metres AFTER the FBX import mirrors X. The two
-            // buildings at a school/lookout use their own origins, not the
+            // buildings at a research lab use their own origins, not the
             // bounding rectangle of the whole compound.
             void Layout(string model)
             {
                 switch (model)
                 {
-                    case "Barracks":
-                        Grade(12,9);
-                        Tent(-2.942f,.511f,4.632f,7.018f,3.311f,Tile.Canvas,0);
-                        Tent( 2.942f,.511f,4.632f,7.018f,3.311f,Tile.Canvas,3);
-                        break;
                     case "Clinic":
                         Grade(9,7);
                         Tent(.71f,.329f,5.544f,5.533f,3.419f,Tile.Cream,0);
@@ -34,20 +29,6 @@ namespace Siltline
                         for (int s=-1;s<=1;s+=2)
                         for (int row=0;row<3;row++)
                             Bags(65+row*9+s,new(s*3.715f,.123f+row*.246f,-4.514f),Vector3.right*1.77f,row);
-                        break;
-                    case "MotorPool":
-                        Grade(14,10);
-                        Portals(0,.361f,10.311f,8.518f,5.773f,0);
-                        for (int s=-1;s<=1;s+=2)
-                        {
-                            Block(33+s,Tile.Pad,s*2.538f,.08f,0,4.728f,.06f,9.579f);
-                            for (int i=0;i<4;i++)
-                            {
-                                Block(42+i*3,Tile.Hazard,s*5.156f,1.024f,-3.903f+2.84f*i,.217f,2.024f,.217f,Frame);
-                                Block(60+3*i+s,Tile.Rib,s*(4.51f-1.29f*i),2.098f,4.639f,1.28f,4.134f,.133f);
-                            }
-                        }
-                        Roof(0,.361f,10.94f,9.166f,4.18f,5.89f);
                         break;
                     case "Depot":
                         Grade(10,8);
@@ -71,7 +52,6 @@ namespace Siltline
                         Cabin( 2.13f,0,4.13f,5.48f,2.51f,3);
                         Roof(0,0,9,6.05f,2.53f,3.01f);
                         break;
-                    case "Watchtower": Tower(); break;
                     case "Bunker": Earthwork(); break;
                     case "MGNest": Rim(); break;
                     default:
@@ -202,35 +182,6 @@ namespace Siltline
                 }
                 Block(92,Tile.Team,x,height,z,.52f,.31f,.52f);
                 Block(94,Tile.Steel,x,height+.52f,z,.06f,1.06f,.06f);
-            }
-
-            void Tower()
-            {
-                int corner=0;
-                for (int s=-1;s<=1;s+=2)
-                {
-                    for (int t=-1;t<=1;t+=2,corner++)
-                    {
-                        float x=s*1.134f, z=t*1.134f;
-                        Block(4+4*corner,Tile.Concrete,x,.14f,z,.414f,.49f,.417f,Frame);
-                        Block(20+4*corner,Tile.Wood,x,2.287f,z,.214f,4.314f,.214f,Frame);
-                        Block(58+2*corner,Tile.Log,x,5.71f,z,.116f,2.22f,.116f);
-                    }
-                    for (int i=0;i<2;i++)
-                    {
-                        float y=.35f+i*1.9f;
-                        float cap=i==0 ? 2.25f : 4.4f;
-                        Beam(35+i*4+s,Tile.Log,new(s*1.13f,y,-1.13f),new(s*1.13f,cap,1.13f),.13f,.13f,Frame);
-                        Beam(36+i*4+s,Tile.Log,new(-1.13f,y,s*1.13f),new(1.13f,cap,s*1.13f),.13f,.13f,Frame);
-                        Block(38+i*4,Tile.Wood,s*1.148f,cap,0,.202f,.192f,2.777f,Frame);
-                        Block(39+i*4,Tile.Wood,0,cap,s*1.148f,2.777f,.192f,.202f,Frame);
-                    }
-                    for (int j=0;j<3;j++)
-                        Bags(65+4*j+s,new(s*1.15f,4.725f+.246f*j,0),Vector3.forward*1.135f,j);
-                }
-                for (int i=0;i<10;i++)
-                    Block(44+i,Tile.Plank,i*.278f-1.251f,4.522f,0,.266f,.156f,2.797f,Frame);
-                Roof(0,0,3,3,6.72f,7.245f);
             }
 
             void Earthwork()

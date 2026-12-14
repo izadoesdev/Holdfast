@@ -6,42 +6,39 @@ namespace Siltline
     {
         internal const int QueueLimit=4, TicksPerSecond=(int)(1f/Skirmish.Step), RefundSeconds=30, ConvoySeconds=30;
         public Role Role;
-        public Site Source;
+        public Site Source, Outpost;
         public int Left, Cost, Staff;
         internal int BlockedSince=-1;
         public bool Fleet, Waiting;
         public int Seconds => (Left+TicksPerSecond-1)/TicksPerSecond;
-        internal int DurationTicks => TicksPerSecond*(Fleet ? ConvoySeconds : Skirmish.Duration(Role));
+        internal int DispatchSeconds;
+        internal int DurationTicks => TicksPerSecond*(Fleet ? ConvoySeconds : DispatchSeconds);
         internal float Progress => Mathf.Clamp01(1f-(float)Left/DurationTicks);
         internal bool Main;
-        internal Vector2 Front => Footprint.ToWorld(Vector2.down,Vector2.zero,Source.Yaw);
+        // The first base draws from the map edge. Other bases use their
+        // open face first and can send the unit round another side if blocked.
+        internal int Gate;
+        internal Vector2 Front => Main ? Vector2.right*Source.Side :
+            Footprint.ToWorld(Vector2.down,Vector2.zero,Source.Yaw+90*Gate);
 
-        // Local -Z is the open face. Match the authored tent gaps, ladder and
-        // school steps (including the compound's offset hall) in Art/works.py.
         internal Vector2 Door(int member)
         {
-            float x=Source.Type switch
-            {
-                Works.Barracks => member%2==0 ? -2.942f : 2.942f,
-                Works.Lookout => -3.25f,
-                Works.FieldSchool => -3.5f+(member%2==0 ? -.66f : .66f),
-                Works.ForwardBase => -.603f,
-                _ => 0
-            };
-            return Footprint.ToWorld(new Vector2(x*Source.Plan.Scale,-Source.Plan.Depth*.5f),Source.Position,Source.Yaw);
+            var front=Front;
+            var door=Main ? new Vector2(Source.Side>0 ? 0 : Battlefield.Width,Source.Position.y+8+Spread(Gate)*7) :
+                Source.Position+front*((Gate%2==0 ? Source.Plan.Depth : Source.Plan.Width)*.5f);
+            return door+Vector2.Perpendicular(front)*(Spread(member%3)*1.5f);
         }
 
+        // One or two ranks of up to three, with the leader at the front.
         internal Vector2 Start(int member)
         {
-            var front=Front;
-            var right=Vector2.Perpendicular(front);
-            // The original yards have a circular nav mask and stores just
-            // right of the steps. Form one rank on the clear side of the path.
-            if (Main) return Door(member)+front*3.3f-right*(1.35f+member*1.04f);
-            if (Source.Type==Works.MotorPool) return Door(member)+front*3.45f;
-            int file=Source.Type==Works.Barracks || Source.Type==Works.FieldSchool ? 2 : 1;
-            return Door(member)+front*(1.55f+member/file*1.1f);
+            var stats=Profile.Roster[(int)Role];
+            float offset=stats.Human ? 1.5f+((stats.Members-1)/3-member/3)*1.5f : 3.65f;
+            return Door(member)+Front*offset;
         }
+
+        internal static int Spread(int i) => (i+1)/2*(i%2==0 ? -1 : 1);
+
         internal int RefundIn(int tick) => BlockedSince<0 ? -1 :
             Mathf.Max(0,RefundSeconds-(tick-BlockedSince)/TicksPerSecond);
         internal int Slots => Fleet ? 0 : 1;
@@ -58,6 +55,8 @@ namespace Siltline
     {
         public int Reserve;
         internal Vector2? ExitRally;
+        internal Site ExitPost;
+        internal bool InboundOrder => ExitPost!=null || ExitRally.HasValue;
         internal int TransferUntil { get; private set; }
         internal void BeginTransfer(int tick) => TransferUntil=tick+Production.TicksPerSecond;
         public int Capacity => Stats.StockLimit(People.Length);
@@ -74,29 +73,42 @@ namespace Siltline
             Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };
 
-        internal static int TruckPrice(Force f) => 150+(f.Inbound.Fleet-1)*75;
+        internal static int TruckPrice(Force f) => 150+(f.Inbound.Fleet-1)*75-
+            (f.Learned(Tech.Fleet) ? ResearchNode.FleetDiscount : 0);
         public int FleetPrice => TruckPrice(Company);
-        public string FleetError() => OrderError(Company,Role.Hauler,true,out _);
-        public string RecruitError(Role role) => RecruitError(Company,role);
-        internal string RecruitError(Force f,Role role) => OrderError(f,role,false,out _);
+        public string FleetError() => OrderError(Company,Role.Hauler,true,null,out _);
+        public string RecruitError(Role role,Site post=null) => OrderError(Company,role,false,post,out _);
 
-        string OrderError(Force f,Role role,bool fleet,out (Site source,bool waiting,int cost,int staff) order)
+        string OrderError(Force f,Role role,bool fleet,Site post,
+            out (Site source,bool waiting,int cost,int staff) order)
         {
             order=default;
+            if (Winner!=0) return "Battle over";
             if (fleet)
             {
-                if (role!=Role.Hauler) return "Invalid convoy order";
-                if (Winner!=0 || f.Sites[0].Lost) return "Main FOB unavailable";
+                if (role!=Role.Hauler || post!=null) return "Invalid convoy order";
+                if (f.Sites[0].Lost) return "Main FOB unavailable";
                 if (f.Inbound.Fleet>=4) return "Fleet complete";
                 foreach (var item in f.Queue) if (item.Fleet) return "Truck on order";
             }
-            else if (Winner!=0) return "Battle over";
+            else
+            {
+                string error=f.ResearchError(role);
+                if (error!=null) return error;
+                if (post!=null && PostError(f,role,post) is string reason) return reason;
+            }
 
-            var type=Blueprint.Trains(role);
-            var source=f.ProductionSite(type,out int depth);
-            if (source==null) return "Build a "+Blueprint.Of(type).Name.ToLowerInvariant()+" first";
+            return ReservationError(f,role,fleet,post,out order);
+        }
+
+        static string ReservationError(Force f,Role role,bool fleet,Site post,
+            out (Site source,bool waiting,int cost,int staff) order)
+        {
+            order=default;
+            var source=f.ProductionSite(out int depth,fleet,post);
+            if (source==null) return "FOB unavailable";
             if (depth>=Production.QueueLimit) return source.Name+" queue full";
-            if (!fleet && f.Count+f.Reserved>=f.Slots) return "Build a forward base or barracks to house more units";
+            if (!fleet && f.Count+f.Reserved>=f.Slots) return "Build a forward base or bunkhouse for more units";
             var profile=Profile.Roster[(int)role];
             order=(source,depth>0,fleet?TruckPrice(f):profile.Cost,fleet?3:profile.Personnel);
             if (fleet && f.Supplies<order.cost) return "Insufficient supplies";
@@ -105,20 +117,22 @@ namespace Siltline
             return null;
         }
 
-        public string Enqueue(Role role,bool fleet=false) => OrderUnit(Company,role,fleet);
+        public string Enqueue(Role role,bool fleet=false,Site post=null) => OrderUnit(Company,role,fleet,post);
 
-        internal string OrderUnit(Force f,Role role,bool fleet=false)
+        internal string OrderUnit(Force f,Role role,bool fleet=false,Site post=null)
         {
-            string error=OrderError(f,role,fleet,out var order);
+            string error=OrderError(f,role,fleet,post,out var order);
             if (error!=null) return error;
-            var item=new Production { Role=role, Source=order.source, Fleet=fleet, Waiting=order.waiting,
-                Cost=order.cost, Staff=order.staff, Main=order.source==f.Sites[0] };
+            // Keep the dispatch time, FOB and any destination post the player
+            // chose. Research and base changes only affect subsequent orders.
+            var item=new Production { Role=role, Source=order.source, Outpost=post, Fleet=fleet, Waiting=order.waiting,
+                Cost=order.cost, Staff=order.staff, Main=order.source==f.Sites[0], DispatchSeconds=f.DispatchSeconds(role) };
             item.Left=item.DurationTicks;
             f.Supplies-=item.Cost;
             f.Personnel-=item.Staff;
             f.Reserved+=item.Slots;
             f.Queue.Add(item);
-            Desk(f.Side).LogAt(Ticks,$"{item.Name} queued at {item.Source.Name}");
+            Desk(f.Side).LogAt(Ticks,$"{item.Name} queued at {item.Source.Name}"+(post!=null ? " for "+post.Name : ""));
             return null;
         }
 
@@ -157,7 +171,7 @@ namespace Siltline
             for (int i=f.Queue.Count-1;i>=0;i--)
             {
                 var item=f.Queue[i];
-                if (item.Source.Lost || item.Fleet && f.Sites[0].Lost) { Refund(f,i); continue; }
+                if (item.Source.Lost || item.Outpost?.Lost==true) { Refund(f,i); continue; }
                 if (item.Waiting) continue;
                 if (item.Left>0 && --item.Left>0) continue;
                 if (item.BlockedSince>=0 && (Ticks-item.BlockedSince)%Production.TicksPerSecond!=0) continue;
@@ -182,57 +196,81 @@ namespace Siltline
                         }
                         continue;
                     }
-                    var unit=Muster(f,item.Role,item.Start(0),item.Source.Name,item);
-                    unit.Destination=unit.Position+leg;
-                    foreach (var person in unit.People)
-                        person.Accept(Map,person.Position+leg,person.LastOrder);
-                    if (f==Company && HasRally) unit.ExitRally=Rally;
+                    var unit=Muster(f,item.Role,item.Start(0),item.Source.Name,item,leg);
+                    unit.ExitPost=item.Outpost;
+                    if (item.Outpost==null && f==Company && f.HasRally && f.Depot==item.Source) unit.ExitRally=f.Rally;
                 }
                 RemoveOrder(f,i);
             }
         }
 
-        internal bool TryExit(Force f,Production item,out Vector2 leg,int laneIndex=-1)
+        // Reserve enough clear ground for the whole section before creating
+        // anyone. A blocked gate can use another approach, never a distant spawn.
+        internal bool TryExit(Force f,Production item,out Vector2 leg)
         {
             var stats=Profile.Roster[(int)item.Role];
-            var front=item.Front;
-            var right=Vector2.Perpendicular(front);
             float radius=stats.Human ? .49f : 3.2f;
-            // Only straight, swept paths out of the doorway. Fan to either
-            // side when earlier arrivals are parked beyond the apron.
-            int end=laneIndex<0 ? 9 : laneIndex+1;
-            for (int i=laneIndex<0?0:laneIndex;i<end;i++)
+            bool Clear(Vector2 a,Vector2 b)
             {
-                float side=(i+1)/2*(i%2==0 ? -1 : 1);
-                leg=front*(stats.Human ? 6 : 10)+right*side*(stats.Human ? 2 : 3.5f);
+                if (f.Inbound.Reserved(b,radius) || Underfoot(f,b,radius)) return false;
+                if (f.Inbound.Visible && Battlefield.DistanceToLine(f.Inbound.Position,a,b)<radius+3) return false;
+                foreach (var p in people)
+                {
+                    if (!p.Mobile || p.Inside) continue;
+                    float gap=radius+(p.Team.Stats.Human ? .46f : 3.2f);
+                    if (Battlefield.DistanceToLine(p.Position,a,b)<gap) return false;
+                    if (p.Team.Side==f.Side && p.Walking && DistanceSquared(p.Goal,b)<gap*gap) return false;
+                }
+                return true;
+            }
+
+            int gates=item.Main ? 9 : 4;
+            for (int gate=0;gate<gates;gate++)
+            {
+                item.Gate=gate;
+                var front=item.Front;
                 bool open=true;
                 for (int j=0;j<stats.Members && open;j++)
                 {
                     var a=item.Start(j);
-                    var b=a+leg;
-                    if (!Map.Routes.OpenSegment(a,b,stats.Travel) || f.Inbound.Reserved(b,radius) ||
-                        Underfoot(f,b,radius)) { open=false; break; }
-                    if (f.Inbound.Visible && Battlefield.DistanceToLine(f.Inbound.Position,a,b)<radius+3)
-                    { open=false; break; }
-                    foreach (var p in people)
-                    {
-                        if (p.Team.Safe || p.Inside || !p.Mobile) continue;
-                        float gap=radius+(p.Team.Stats.Human ? .46f : 3.2f);
-                        if (Battlefield.DistanceToLine(p.Position,a,b)<gap)
-                        { open=false; break; }
-                    }
+                    open=Map.Routes.OpenSegment(a,a+front*3,stats.Travel) && Clear(a,a);
                 }
-                if (open) return true;
+                if (!open) continue;
+                // At home, navigate around scenery to a free gathering point
+                // near the yard. At a forward base sweep a short fan directly
+                // away from the building to clear the apron before rallying.
+                int lanes=item.Main ? 24 : 9;
+                for (int i=0;i<lanes;i++)
+                {
+                    if (item.Main)
+                    {
+                        float angle=i*2.39996f;
+                        var offset=new Vector2(Mathf.Sin(angle),Mathf.Cos(angle))*(12+i*.35f);
+                        leg=f.Yard+offset-item.Start(0);
+                        if (Vector2.Dot(front,leg)<6) continue;
+                    }
+                    else leg=front*(stats.Human ? 6 : 10)+Vector2.Perpendicular(front)*Production.Spread(i)*(stats.Human ? 2 : 3.5f);
+                    open=true;
+                    for (int j=0;j<stats.Members && open;j++)
+                    {
+                        var a=item.Start(j);
+                        var b=a+leg;
+                        open=item.Main ? Map.Routes.Reachable(a,b,stats.Travel) && Clear(b,b) :
+                            Map.Routes.OpenSegment(a,b,stats.Travel) && Clear(a,b);
+                    }
+                    if (open) return true;
+                }
             }
+            item.Gate=0;
             leg=default;
             return false;
         }
 
-        Section Muster(Force f,Role role,Vector2 entry,string source,Production order=null)
+        Section Muster(Force f,Role role,Vector2 entry,string source,Production order=null,Vector2 leg=default)
         {
-            var s=Add(f.Side,role,NextCall(f,role),entry,order:order);
+            var s=Add(f.Side,role,NextCall(f,role),entry,order:order,leg:leg);
             Desk(f.Side).Units[s.Id].Place=source;
-            Desk(f.Side).LogAt(Ticks,$"{s.Call} ready at {source}");
+            Desk(f.Side).LogAt(Ticks,order?.Main==true ? $"{s.Call} inbound to {source}" : $"{s.Call} ready at {source}");
             return s;
         }
 
@@ -255,6 +293,7 @@ namespace Siltline
         // distant section reserve. No supply job changes a unit's move order.
         internal void Distribute(Force f)
         {
+            int rate=f.Learned(Tech.Handling) ? 2 : 1;
             foreach (var s in Teams(f.Side))
             {
                 if (s.Wiped || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
@@ -266,7 +305,7 @@ namespace Siltline
                     {
                         if (depot.Lost || depot.Type is not (Works.ForwardBase or Works.Depot or Works.Outpost) || depot.Ammo<=0 ||
                             (depot.Position-s.Position).sqrMagnitude>400) continue;
-                        Transfer(ref depot.Ammo,ref s.Reserve,s.Capacity,freight?36:18);
+                        Transfer(ref depot.Ammo,ref s.Reserve,s.Capacity,rate*(freight?36:18));
                         if (freight) s.BeginTransfer(Ticks);
                         break;
                     }
@@ -275,7 +314,7 @@ namespace Siltline
                         {
                             if (truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Walking ||
                                 !truck.Mobile || truck.Team.Reserve==0 || (truck.Position-s.Position).sqrMagnitude>225) continue;
-                            Transfer(ref truck.Team.Reserve,ref s.Reserve,s.Capacity,truck.Team.Role==Role.IFV?6:15);
+                            Transfer(ref truck.Team.Reserve,ref s.Reserve,s.Capacity,rate*(truck.Team.Role==Role.IFV?6:15));
                             truck.Team.BeginTransfer(Ticks);
                             break;
                         }

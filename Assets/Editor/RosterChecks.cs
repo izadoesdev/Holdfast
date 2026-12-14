@@ -10,7 +10,7 @@ namespace Siltline.Editor
             if (!ok) throw new InvalidOperationException(message);
         }
 
-        static void CheckInfantry(Role role,Works producer,int members)
+        static void CheckInfantry(Role role,int members)
         {
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
@@ -18,9 +18,8 @@ namespace Siltline.Editor
             f.Personnel=20;
             var stats=Profile.Roster[(int)role];
             Require(stats.Human && stats.Members==members,"Incorrect profile: "+role);
-            Require(Blueprint.Trains(role)==producer && game.Enqueue(role)!=null,"Missing training gate: "+role);
-            var site=game.Prebuild(producer);
-            Require(site!=null && game.Enqueue(role)==null && f.Queue[0].Source==site,"Wrong producer: "+role);
+            ResearchChecks.Unlock(game,role);
+            Require(game.Enqueue(role)==null && f.Queue[0].Source==f.Sites[0],"Wrong FOB: "+role);
             Require(f.Supplies==500-stats.Cost && f.Personnel==20-members && f.Reserved==1,"Incorrect debit: "+role);
             var units=game.Sections(f.Side);
             int start=units.Count;
@@ -30,8 +29,40 @@ namespace Siltline.Editor
             Require(f.Reserved==0 && f.Queue.Count==0 && units.Count==start+1 &&
                 units[start].Role==role && units[start].People.Length==members,"Failed muster: "+role);
             foreach (var p in units[start].People)
-                Require(p.Position==order.Start(p.Slot) && p.Facing==order.Front && p.Walking &&
-                    Vector2.Dot(p.Goal-p.Position,order.Front)>0,"Wrong training exit: "+role);
+                Require(p.Position==order.Start(p.Slot) && p.Position.x<8 && p.Facing==order.Front && p.Walking &&
+                    p.Goal.x>p.Position.x,"Wrong entry: "+role);
+        }
+
+        // Both forces use their own edge. Confirm that the order moves the
+        // new section through the field without manual orders or teleporting.
+        static void CheckArrival(Vale map,Role role)
+        {
+            var game=new Skirmish(map);
+            var stats=Profile.Roster[(int)role];
+            int ours=game.Company.Count, theirs=game.Rival.Count;
+            foreach (var f in new[]{game.Company,game.Rival})
+            {
+                f.Supplies=stats.Cost;
+                f.Personnel=stats.Personnel;
+                ResearchChecks.Unlock(game,role,f);
+                Require(game.OrderUnit(f,role)==null,"Rejected edge arrival: "+role);
+                f.Queue[0].Left=1;
+            }
+            game.Tick();
+            Require(game.Company.Count==ours+1 && game.Rival.Count==theirs+1,"Blocked map entry: "+role);
+            var west=game.Sections(1)[ours];
+            var east=game.Sections(-1)[theirs];
+            Require(west.Role==role && west.Position.x<8 && east.Role==role && east.Position.x>Battlefield.Width-8,
+                "Reinforcement missed its map edge: "+role);
+            float fromWest=west.Position.x, fromEast=east.Position.x;
+            for (int i=0;i<4*Production.TicksPerSecond;i++)
+            {
+                var a=west.Position;
+                var b=east.Position;
+                game.Tick();
+                Require((west.Position-a).magnitude<1 && (east.Position-b).magnitude<1,"Reinforcement jumped: "+role);
+            }
+            Require(west.Position.x>fromWest+4 && east.Position.x<fromEast-4,"Reinforcement did not move into the map: "+role);
         }
 
         static void CheckExit()
@@ -44,21 +75,28 @@ namespace Siltline.Editor
             f.Supplies=1000;
             f.Personnel=50;
             var at=new Vector2(41,157);
-            game.Complete(new Assignment { Type=Works.MotorPool,Side=1,Start=at,End=at,Yaw=90 });
+            game.Complete(new Assignment { Type=Works.ForwardBase,Side=1,Start=at,End=at,Yaw=90 });
+            game.SetBase(1);
             Require(game.Enqueue(Role.Hauler)==null && game.SetRally(at+new Vector2(-20,7)),"Exit fixture");
             var order=f.Queue[0];
-            Require(order.Progress==0 && order.Front==Vector2.left && order.Door(0)==at+Vector2.left*3.75f,
-                "Pool door does not follow yaw");
+            Require(order.Source==f.Sites[1] && order.Progress==0,"Forward FOB ignored");
             order.Left=order.DurationTicks/2;
             Require(order.Progress==.5f && game.TryExit(f,order,out var first) &&
                 game.TryExit(f,order,out var second) && first==second,"Non-deterministic exit or progress");
-            var blocker=game.StageCheck(1,Role.Hauler,order.Start(0)).Leader;
+            Require(order.Front==Vector2.left && (order.Start(0)-at).magnitude<12 && order.Start(0).x<at.x,
+                "Forward exit does not follow yaw");
+            var blockers=new Person[4];
+            blockers[0]=game.StageCheck(1,Role.Hauler,order.Start(0)).Leader;
+            Require(game.TryExit(f,order,out _) && order.Front!=Vector2.left,"Blocked face did not use an open side");
+            for (int i=1;i<blockers.Length;i++)
+                blockers[i]=game.StageCheck(1,Role.Hauler,Footprint.ToWorld(Vector2.left*8,at,i*90)).Leader;
             int count=f.Count;
             order.Left=1;
             game.Tick();
             Require(order.Progress==1 && order.BlockedSince>=0 && f.Count==count && f.Reserved==1,
                 "Occupied door must hold completed order");
-            blocker.Position=blocker.Previous=at+Vector2.up*12;
+            for (int i=0;i<blockers.Length;i++)
+                blockers[i].Position=blockers[i].Previous=at+new Vector2(i*8,24);
             for (int i=0;i<Production.TicksPerSecond;i++) game.Tick();
             Require(f.Count==count+1 && f.Queue.Count==0,"Cleared door did not release vehicle");
             var unit=game.Sections(1)[count];
@@ -73,64 +111,97 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
-            var pool=game.Prebuild(Works.MotorPool);
             f.Supplies=1000;
             f.Personnel=60;
+            ResearchChecks.Unlock(game,Role.Ambulance);
+            ResearchChecks.Unlock(game,Role.Workshop);
             int initial=f.Count;
             Require(game.Enqueue(Role.Ambulance)==null && game.Enqueue(Role.Workshop)==null &&
                 game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Hauler,true)==null,"Service queue rejected");
             var order=f.Queue[0];
             for (int i=0;i<20*56;i++) game.Tick();
             Require(f.Count==initial+3 && f.Queue.Count==1 && f.Queue[0].Fleet,
-                $"Blocked queue at {pool.Position} start {order.Start(0)}, {f.Count-initial}/3 vehicles released");
+                $"Blocked queue at {order.Source.Position} start {order.Start(0)}, {f.Count-initial}/3 vehicles released");
         }
 
         static void CheckQueue()
         {
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
-            game.Prebuild(Works.MotorPool);
-            game.Prebuild(Works.Barracks);
+            var forward=game.Prebuild(Works.ForwardBase);
+            Require(forward!=null,"No forward FOB");
+            ResearchChecks.Unlock(game,Role.Workshop);
             f.Supplies=1500;
             f.Personnel=100;
-            Require(game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Line)==null &&
-                game.Enqueue(Role.Workshop)==null && game.Enqueue(Role.Hauler,true)==null &&
-                game.Enqueue(Role.Hauler)==null,"Interleaved queue fixture");
+            Require(game.Enqueue(Role.Hauler)==null,"No main order");
+            game.SetBase(1);
+            Require(game.Enqueue(Role.Line)==null,"No forward order");
+            game.SetBase(0);
+            Require(game.Enqueue(Role.Workshop)==null,"No main follower");
+            game.SetBase(1);
+            Require(game.Enqueue(Role.Hauler,true)==null,"Convoy rejected from forward selection");
+            game.SetBase(0);
+            Require(game.Enqueue(Role.Hauler)==null,"Interleaved queue fixture");
             var q=f.Queue;
             var line=q[1];
             var fleet=q[3];
             var last=q[4];
-            int left=last.Left;
+            Require(line.Source==forward && fleet.Source==f.Sites[0] && last.Source==fleet.Source,
+                "Selection moved an existing order or convoy left the main FOB");
             var error=game.RecruitError(Role.Hauler);
             Require(error!=null && game.Enqueue(Role.Hauler)==error && q.Count==5 && f.Reserved==4,
-                "Full motor pool accepted an order");
+                "Full FOB accepted an order");
             game.CancelProduction(2);
             Require(fleet.Waiting && last.Waiting && f.Reserved==3,"Middle cancellation promoted a follower");
             game.CancelProduction(0);
             Require(q.Count==3 && q[0]==line && q[1]==fleet && q[2]==last &&
                 !line.Waiting && !fleet.Waiting && last.Waiting && f.Reserved==2,
-                "Head cancellation did not immediately promote the next motor pool order");
+                "Head cancellation did not immediately promote the next FOB order");
             Require(f.Supplies==1500-line.Cost-fleet.Cost-last.Cost && f.Personnel==100-line.Staff-fleet.Staff-last.Staff,
                 "Cancellation did not restore the original debits");
 
             int parallel=line.Left;
             f.Sites[0].Lost=true;
             game.Tick();
-            Require(q.Count==2 && q[0]==line && q[1]==last && line.Left==parallel-1 &&
-                !last.Waiting && last.Left==left && f.Reserved==2 && f.Inbound.Fleet==1 &&
-                f.Supplies==1500-line.Cost-last.Cost && f.Personnel==100-line.Staff-last.Staff,
-                "Fleet refund changed slots or consumed the next order's first tick");
+            Require(q.Count==1 && q[0]==line && line.Left==parallel-1 && f.Reserved==1 && f.Inbound.Fleet==1 &&
+                f.Supplies==1500-line.Cost && f.Personnel==100-line.Staff,
+                "Main FOB loss did not refund both field and convoy orders or interrupted the other FOB");
             f.Sites[0].Lost=false;
-            Require(game.Enqueue(Role.Workshop)==null && q[2].Waiting,"Missing motor pool follower");
+            game.SetBase(0);
+            Require(game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Workshop)==null && q[2].Waiting,
+                "Missing follower after retake");
+            last=q[1];
             var next=q[2];
             int duration=next.Left;
-            Require(game.TryExit(f,last,out _),$"Auto-sited motor pool {last.Source.Position} blocked by subsequent barracks {line.Source.Position}; start {last.Start(0)}, free {game.Map.Routes.Free(last.Start(0),Travel.Wheel)}");
+            Require(game.TryExit(f,last,out _),"No route into the yard after retake");
             last.Left=1;
             game.Tick();
             Require(q.Count==2 && q[1]==next && !next.Waiting && next.Left==duration && f.Reserved==2,
                 "Completion did not immediately promote exactly one follower");
             game.Tick();
             Require(next.Left==duration-1 && line.Left==parallel-3,"Parallel production lost a tick");
+        }
+
+        static void CheckDispatch()
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            f.Supplies=500;
+            f.Personnel=30;
+            ResearchChecks.Unlock(game,Role.Mortar);
+            f.ResearchPoints=ResearchNode.For(Tech.Logistics).Cost;
+            Require(game.Enqueue(Role.Mortar)==null,"Dispatch fixture");
+            game.Tick();
+            var first=f.Queue[0];
+            int elapsed=first.Left;
+            Require(game.Research(Tech.Logistics)==null && game.Enqueue(Role.Mortar)==null,"Dispatch upgrade rejected");
+            var second=f.Queue[1];
+            Require(first.Left==elapsed && first.DurationTicks==elapsed+1 &&
+                second.Waiting && second.Left*5==first.DurationTicks*4,"Dispatch changed an earlier order or skipped its discount");
+            game.CancelProduction(0);
+            game.Tick();
+            Require(!second.Waiting && second.Left==second.DurationTicks-1 && second.Progress>0 && second.Progress<.01f,
+                "Shorter dispatch clock lost progress after cancellation");
         }
 
         static void CheckDrone()
@@ -182,9 +253,9 @@ namespace Siltline.Editor
         static void CheckActivity()
         {
             var crew=new Group(0,"Crew",Role.Engineer,-1,1) {
-                People=new PersonReport[1], Present=1, ReportedAt=20, Task="Build barracks", Busy=true
+                People=new PersonReport[1], Present=1, ReportedAt=20, Task="Build research lab", Busy=true
             };
-            Require(crew.Activity=="Build barracks","Missing work activity");
+            Require(crew.Activity=="Build research lab","Missing work activity");
             crew.Busy=false;
             Require(crew.ReportedAt==20 && crew.Activity=="Idle","Cancelled work stayed visible until the next report");
         }
@@ -341,19 +412,25 @@ namespace Siltline.Editor
             Require(pair.Cost==155 && pair.Speed<Profile.Roster[(int)Role.Guard].Speed &&
                 Skirmish.Duration(Role.Sniper)==34,"Sniper pair lost its cost or mobility tradeoff");
             var recruits=new Skirmish(Vale.Load());
-            recruits.Prebuild(Works.Barracks);
             recruits.Company.Personnel=2*DeliverySchedule.Recruits;
             recruits.Company.Supplies=2*DeliverySchedule.Stores;
             Require(recruits.Enqueue(Role.Line)==null && recruits.Enqueue(Role.Line)==null &&
                 recruits.Enqueue(Role.Line)!=null && recruits.Company.Supplies<line.Cost,
                 "Two deliveries should fund two rifle squads, not three");
-            CheckInfantry(Role.AntiArmor,Works.Barracks,3);
-            CheckInfantry(Role.Sniper,Works.Lookout,2);
-            CheckInfantry(Role.Specialist,Works.FieldSchool,4);
-            CheckInfantry(Role.Mortar,Works.Barracks,3);
-            CheckInfantry(Role.Drone,Works.Lookout,2);
+            CheckInfantry(Role.Guard,5);
+            CheckInfantry(Role.AntiArmor,3);
+            CheckInfantry(Role.Sniper,2);
+            CheckInfantry(Role.Specialist,4);
+            CheckInfantry(Role.Mortar,3);
+            CheckInfantry(Role.Drone,2);
+            foreach (var map in new[]{Vale.Load(),Vale.Load(winter:true)})
+            {
+                CheckArrival(map,Role.Line);
+                CheckArrival(map,Role.Warden);
+            }
             CheckDrone();
             CheckQueue();
+            CheckDispatch();
             CheckExit();
             CheckRollout();
             CheckActivity();
@@ -361,12 +438,12 @@ namespace Siltline.Editor
             {
                 var role=roles[i];
                 Require((int)role==11+i && Profile.Roster[(int)role].Travel==Travel.Wheel,"Invalid roster entry: "+role);
-                Require(Blueprint.Trains(role)==Works.MotorPool && game.Enqueue(role)!=null,"Missing motor pool gate: "+role);
+                Require(game.RecruitError(role)!=null,"Vehicle available before research: "+role);
                 foreach (var plan in Blueprint.Catalog) Require(!plan.CanBuild(role),"Unexpected builder: "+role);
             }
 
-            var pool=game.Prebuild(Works.MotorPool);
-            Require(pool!=null,"No motor pool fixture");
+            // Reaching heavy armor must also unlock its intermediate vehicles.
+            ResearchChecks.Unlock(game,Role.Tank);
             var units=game.Sections(f.Side);
             int start=units.Count;
             foreach (var role in roles)
@@ -376,13 +453,13 @@ namespace Siltline.Editor
                 int staff=f.Personnel;
                 Require(game.Enqueue(role)==null && f.Reserved==1,"Could not reserve "+role);
                 var job=f.Queue[0];
-                Require(job.Source==pool && job.Seconds==Skirmish.Duration(role) &&
+                Require(job.Source==f.Sites[0] && job.Seconds==Skirmish.Duration(role) &&
                     f.Supplies==before-stats.Cost && f.Personnel==staff-stats.Personnel,"Incorrect order: "+role);
                 job.Left=1;
                 game.Tick();
                 Require(f.Reserved==0 && f.Queue.Count==0 && units[units.Count-1].Role==role,"Failed muster: "+role);
-                // This fixture compresses three builds to consecutive ticks.
-                // Clear the one shared doorway between forced completions.
+                // This fixture compresses three dispatches to consecutive ticks.
+                // Clear the shared arrival lane between forced completions.
                 var driver=units[units.Count-1].Leader;
                 Require(driver.Position==job.Start(0) && driver.Walking,"Missing roll-out: "+role);
                 driver.Position=driver.Previous=f.Yard+Vector2.up*(26+8*(units.Count-start));
@@ -416,7 +493,7 @@ namespace Siltline.Editor
             CheckReports(game);
             CheckService();
             CheckClocks(game.Map.Yard);
-            Debug.Log("ROSTER OK: infantry, training, motor pool, stock, relay, delayed reports and delivery clocks");
+            Debug.Log("ROSTER OK: infantry, research, FOB arrivals, stock, relay, delayed reports and delivery clocks");
         }
     }
 }

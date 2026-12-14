@@ -12,7 +12,7 @@ namespace Siltline
     }
 
     // Crewed works man themselves. When a side finishes a gun pit, bunker,
-    // watchtower or outpost, its staff send the nearest unit with no order of
+    // or outpost, its staff send the nearest unit with no order of
     // its own to hold it, and send another when that crew falls. Headquarters
     // decides from its own reports and the order goes by radio like any other.
     // A unit the player has ordered anywhere is never taken.
@@ -36,7 +36,7 @@ namespace Siltline
         const float CrewReach = 110;
 
         static bool Crewed(Structure b) =>
-            b.BuiltBy != 0 && (b.Model is "MGNest" or "Bunker" or "Watchtower" || b.Service?.Type == Works.Outpost);
+            b.BuiltBy != 0 && (b.Model is "MGNest" or "Bunker" || b.Service?.Type == Works.Outpost);
 
         Crew CrewOf(Structure b)
         {
@@ -101,6 +101,12 @@ namespace Siltline
                 return;
             }
             c.Team = null;
+            if (b.Service is { Type: Works.Outpost } post &&
+                PostVacancies(Of(post.Side),post)<b.Capacity)
+            {
+                Set(b,c,Crewing.OnTheWay,null);
+                return;
+            }
             if (!c.Auto) { Set(b,c,Crewing.Off,null); return; }
             Staff(b,c,CrewReach);
         }
@@ -128,7 +134,7 @@ namespace Siltline
                 if (float.IsFinite(reach) && (g.OrderedAt > 0 && Ticks - g.OrderedAt < 1200 ||
                     Planner(side<0 ? Rival : Company)?.Committed(g.Id)==true)) continue;
                 var s = Teams(side)[g.Id];
-                if (s.Wiped || s.Work != null || s.Queue.Count > 0 || Assigned(s)) continue;
+                if (s.Wiped || s.InboundOrder || s.Work != null || s.Queue.Count > 0 || Assigned(s)) continue;
                 float d = Vector2.Distance(g.Position,b.Door);
                 // Builders only on an explicit order, so construction carries on.
                 if (g.Role is Role.Engineer or Role.Specialist)
@@ -145,14 +151,7 @@ namespace Siltline
                 Set(b,c,c.Lost ? Crewing.CrewDown : Crewing.Unmanned,null);
                 return false;
             }
-            var reason = (b.Service is { Type: Works.Outpost } ? "Post at " : "Man ") + (b.Service?.Name ?? b.Name);
-            if (side > 0) Garrison(Groups[best.Id],b);
-            else
-            {
-                best.Standby = false;
-                Transmit(best,Intent.Garrison,b.Door,reason,null,b);
-                if (b.Service is { Type: Works.Outpost }) Post(best,b,ResidentDesk.Units[best.Id].Issued);
-            }
+            HoldPosition(best,b,side<0 && b.Service==null ? "Man "+b.Name : null);
             c.Team = best;
             c.Serial = desk.Units[best.Id].Issued;
             c.SentAt = Ticks;
@@ -179,6 +178,7 @@ namespace Siltline
                 c.Need = need;
                 c.Reason = state switch
                 {
+                    Crewing.OnTheWay when who==null => "Reinforcements inbound",
                     Crewing.OnTheWay => c.Lost ? $"Crew down: re-manning ({who.Call})" : $"Manning: {who.Call} on the way",
                     Crewing.CrewDown => $"Crew down: needs {need}",
                     Crewing.Unmanned => $"Unmanned: needs {need}",

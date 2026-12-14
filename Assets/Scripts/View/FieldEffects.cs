@@ -1244,7 +1244,7 @@ namespace Siltline
                 float d=(s.Center-end).sqrMagnitude;
                 if (d<best) { best=d; wall=s; }
             }
-            if (wall==null || wall.Model=="Watchtower") return false;
+            if (wall==null) return false;
             // A slab test on the footprint, in the building's own frame.
             var a=wall.ToLocal(from.Ground());
             var path=(wall.ToLocal(end)-a)*3;

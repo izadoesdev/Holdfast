@@ -44,7 +44,8 @@ namespace Siltline
             if (!idle && s.Flight==0 && s.PreviousFlight==0) return;
             s.PreviousFlight=s.Flight;
             s.PreviousDronePoint=s.Flight==0 ? s.Position : s.DronePoint;
-            s.Flight=Mathf.MoveTowards(s.Flight,idle ? 1 : 0,Step/3);
+            float speed=idle && Of(s.Side).Learned(Tech.QuickLaunch) ? 2 : 1;
+            s.Flight=Mathf.MoveTowards(s.Flight,idle ? 1 : 0,speed*Step/3);
             var loop=DroneLoop(s.Position,Seconds*.28f+s.Id*2.4f);
             s.DronePoint=Vector2.Lerp(s.Position,loop,Mathf.SmoothStep(0,1,s.Flight));
             var delta=s.DronePoint-s.PreviousDronePoint;

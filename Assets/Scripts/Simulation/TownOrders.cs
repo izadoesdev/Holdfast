@@ -7,15 +7,29 @@ namespace Siltline
     {
         readonly IReadOnlyList<Town> towns;
         readonly int[] townPosts, townSupport;
-        // No checkpoint unlocks in this mode. Pay for mobile units before
-        // optional buildings at the protected starting base.
+        // Use the first secure town as the next base, with an outpost at its edge.
         static readonly Step[] townProgram =
         {
-            new Step(Works.Barracks,17,9,0),
-            new Step(Works.MotorPool,3,-17,1),
-            new Step(Works.Clinic,-4,13,7,90),
-            new Step(Works.Lookout,16,-7,9)
+            OpeningLab,
+            new Step(Works.ForwardBase,0,0,5),
+            new Step(Works.Outpost,17,6,6),
+            new Step(Works.Clinic,-4,13,7,90)
         };
+
+        bool TownBase(out Vector2 point)
+        {
+            point=home;
+            float nearest=float.PositiveInfinity;
+            foreach (var town in towns)
+            {
+                if (town.Owner!=own.Side || town.Contested || town.VacantSeconds>0) continue;
+                float distance=(town.Center-home).sqrMagnitude;
+                if (distance>=nearest) continue;
+                nearest=distance;
+                point=town.Center+(home-town.Center).normalized*15;
+            }
+            return nearest<float.PositiveInfinity;
+        }
 
         // Map each remembered contact to one public objective. Do not use
         // current enemy positions or infer a unit type from a changing flag.

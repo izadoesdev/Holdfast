@@ -38,8 +38,10 @@ shows why the battle ended, losses and both radio logs. Rematch repeats the setu
 **Esc** clears the current selection. Press it again to open Settings, or once
 if nothing is selected and no tool or overlay is active. The sidebar menu
 button opens the match menu for restarting or leaving a battle.
-**Space** pauses for orders. Choose **0.5×, 1×, 2×, 3× or 4×** on the clock
-even when paused. Period returns to 1× or, from 1×, uses the saved fast
+**Space** or the **Pause** button stops the clock for orders. Choose **0.5×,
+1×, 2×, 3× or 4×** at the bottom of the sidebar, or press **[** to slow down
+and **]** to speed up. While paused, the underline marks the speed you'll
+resume at. Period returns to 1× or, from 1×, uses the saved fast
 speed. New matches start at 1×. Open **Settings** from the title or pause menu.
 Hover over any row for details. Changes save locally, and **Reset this tab**
 only affects the active category. The last deployed setup is remembered separately.
@@ -80,7 +82,7 @@ Choose **Easy**, **Regular** or **Veteran** in Gameplay or New battle.
 The rival reviews its field plan every 10, 7.5 or 5 seconds, takes 2, 1 or 0
 seconds to respond to reports, and starts with 0, 1 or 2 excavators alongside
 its engineers. Veteran preserves the original opponent. All three use the same
-radio reports, purchasing cadence, delivery schedule, prices and training times.
+radio reports, purchasing cadence, delivery schedule, prices and dispatch times.
 
 - **Video:** window mode, output resolution, refresh rate, frame cap or VSync,
   3D render scale and a performance overlay. Detailed mode averages FPS, frame
@@ -102,48 +104,68 @@ radio reports, purchasing cadence, delivery schedule, prices and training times.
 
 **Start with one FOB, one four-person crew and two diggers.** By default you have 100 supplies and no
 unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
-Each adds 90 supplies, 12 people and up to 360 ammo. Trucks operate automatically, but deliveries
+Each initially adds 90 supplies, 12 people and up to 360 ammo. Trucks operate automatically, but deliveries
 never spend your resources or dispatch troops.
 
-**First rifle squad:** after the first delivery, select the engineers and place
-a barracks (90 supplies, 2 people). Once it's finished, buy a rifle squad on
-the Inf tab (85 supplies, 6 people, 16 seconds). The six move under one order. New units
-wait at their producer unless you've set a rally point.
+**First rifle squad** — After the first delivery, press **R** then **1** on
+the Infantry tab. The squad costs 85 supplies and 6 people. After 16 seconds the
+six walk in from the edge of the map and gather near your starting FOB.
 
 ## Building and recruiting
 
-Infantry teams range from two to six people. The sidebar cards show prices,
-staff and unmet requirements. For the full catalogue see `Profile.Roster`,
-`Blueprint.Catalog` and the producer mapping in [Company.cs](Assets/Scripts/Simulation/Company.cs).
+Choose a FOB, then order infantry, ground vehicles or support units. Each FOB
+handles four orders in sequence and works independently. A forward FOB adds
+three unit slots and sends teams out from its own perimeter. **G** sets a
+rally point for new arrivals. Changing FOBs leaves existing orders at their
+original base. Extra convoy trucks always come from the main FOB.
 
-- FOBs recruit engineers, scouts and medics. Barracks unlock rifle squads,
-  machine gunners, AT teams and mortar teams.
-- A **lookout** (105 supplies, 2 people) trains sniper pairs (155 supplies,
-  2 people, 34 seconds) and drone teams (100 supplies, 2 people).
-  Sniper pairs move more slowly than machine gunners. An idle drone team
-  automatically scouts nearby ground and reports contacts to the map. Move
-  or work orders recall the drone. It launches again when the team is free.
-  A watchtower is an observation post, not a training building.
-- A **field school** (115 supplies, 2 people) trains specialists (105 supplies,
-  4 people). They build field defences faster than engineers, but work more
-  slowly on base buildings.
-- Motor pools produce vehicles on the **Ground** and **Support** tabs.
-  Under Support, order a supply truck to replenish nearby units while parked,
-  or add convoy trucks to shorten the delivery interval to as little as
-  28 seconds without using unit slots.
+Orders reserve supplies, people and a unit slot. Right-click a unit row to cancel
+its last matching order. Losing the dispatch FOB or destination outpost refunds
+unfinished orders. If an exit is blocked or housing runs out, the FOB tries
+again for 30 seconds before refunding the order.
 
-Each producer handles up to four orders in sequence. Separate buildings work
-in parallel. Watch recruits drill or vehicles take shape at the front of the
-building. Units clear the exit before heading to your rally point.
-Orders reserve supplies, personnel and any required unit slot.
-Right-click a purchase card to cancel its last matching order. Losing the
-producer refunds unfinished orders. A finished unit blocked by lack of space
-or housing waits up to 30 seconds before a refund.
+Press **T** and drag to dig trenches. They cost work time only. Any infantry
+can dig, and excavators work fastest. A nearby FOB or outpost placement
+previews a connecting trench where terrain permits. Hold **V** to place
+the building alone. Other line defences cost supplies per metre, rounded up.
+Use **Adapt** on a suitable existing building to convert it for one person
+and half the usual supplies, rounded up.
 
-Any foot unit can build. Excavators dig trenches and level sites. Drag to draw
-lines; the price is per metre, with length rounded up. Use an **ADAPT** card
-on a suitable existing building to convert it for one person and half the
-usual supplies, rounded up. Hover to check the price before placing.
+Click a friendly **outpost** to see its supply FOB, change road priority or
+request a team. The team reserves places, leaves its supply FOB and walks
+to the post. Right-click with a selected squad to send people already nearby.
+
+## Research
+
+You can order **rifle squads, scouts, medics, engineers, excavators and supply
+trucks** immediately if you have the people, supplies and space. Selecting
+a locked unit opens its research branch and shows what to study next.
+Choose a branch in the sidebar to see its paths. Each filled mark is a
+completed study. The number marked **ready** counts studies you can buy now.
+Choose an order tab below the branches to go straight back to that list.
+
+Press **U** to build a **research lab** inside a base area for 90 supplies
+and two people. Earn **1 RP per enemy killed** and **3 RP per enemy vehicle
+destroyed**, even before the lab opens. A working lab also earns **1 RP per
+minute**. Additional labs keep research running if one falls. Losing the last
+lab pauses its clock and new studies. You keep your points and learned skills
+until the match ends. The rival plays by the same rules.
+
+Each branch starts with one study. You can follow either path from there.
+**Heavy tanks cost 11 RP to unlock** through Carriers (1), Swift (2),
+Badger (3) and Heavy armor (5). Motorization is optional. Research unlocks
+the order, then the FOB charges the usual supplies, personnel and slot.
+
+| Branch | First study | One path | Other path |
+|---|---|---|---|
+| Infantry | Machine gunners | AT teams → mortars | Faster muster → two unit slots |
+| Armor | Armored carriers | Swift AFV → Badger IFV → heavy tanks | Swift AFV → faster armor dispatch |
+| Recon | Snipers | Drone teams → faster launch | Extended outpost radio → more frequent reports |
+| Engineering | Specialists | Faster construction → faster digging | Workshops → faster FOB and outpost builds |
+| Logistics | Shorter dispatch times | More supplies → more people per truck | Faster resupply → cheaper convoy trucks |
+| Medical | Faster medic dispatch | Faster care → wider clinic coverage | Ambulances → faster replacements |
+
+## Automatic construction
 
 Idle engineers and specialists take unclaimed jobs. Dispatch favours specialists
 for field defences and engineers for base buildings. Excavators take trenches
@@ -168,9 +190,10 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | Stand / Crouch / Prone / Auto | Keep the chosen stance through moves or restore independent stances. Aid, shelter, work, cramped spaces and forced reactions can override it temporarily. |
 | C / J | Regroup selected squads / locate the most distant member |
 | X | Halt and clear queued work; planned jobs remain |
-| Z / R | Cycle Base and Defence / Inf, Ground and Support; press the displayed card number (1–9) |
+| Z / R | Cycle Base and Defence / Infantry, Ground and Support. Press the displayed row number (1–9, then 0). |
+| U | Open research and choose a branch. A locked recruit highlights its next study. Esc or U closes the tree. |
 | T / B / H | Draw a trench / place a forward base / place a clinic |
-| Hold Q/E, R or drag while placing a building | Rotate smoothly, turn 90° or face the drag direction. Hold V for exact placement without trench fitting or added access. The outline shows the rotated footprint; linked prices include the trench. |
+| Hold Q/E, R or drag while placing a building | Rotate smoothly, turn 90° or face the drag direction. Hold V for exact placement without trench fitting or added access. The outline shows the rotated footprint and any free access trench. |
 | Shift while placing / Shift-right-click a site | Queue and keep placing / queue help |
 | Delete or Backspace | Cancel work under the cursor and refund the unused portion |
 | G | Set or clear a rally point |
@@ -279,7 +302,7 @@ shader or pipeline state to warm up.
 ### Mortars
 
 A mortar team is three people with a 60 mm mortar, after the US M224: 120
-supplies from a barracks. Its figures follow the published ones:
+supplies from the selected FOB. Its figures follow the published ones:
 - It must halt and lay the tube first, about 30 seconds for a full crew.
 - It reaches 70 to 600 m; the real weapon reaches 3.5 km, more than the district.
 - Each round leaves the tube at the lowest of five charges that reaches,

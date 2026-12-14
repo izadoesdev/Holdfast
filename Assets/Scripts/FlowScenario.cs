@@ -262,9 +262,12 @@ namespace Siltline
             PlayerCheck.Save(lens,lens.targetTexture,"TownOpening");
 
             phase="navigation";
-            Input(Key.Space);
+            Input(click:Action.Pause);
             yield return null;
             Frame(Panel.Field);
+            Check(field.Paused,"pause button ignored");
+            Input();
+            yield return null;
             int paused=game.Ticks;
             int shortcut=field.Prefs.Fast.Value;
             Check(field.MatchSpeed==1,"match did not start at 1x");
@@ -274,7 +277,7 @@ namespace Siltline
             yield return null;
             Check(field.Paused && field.MatchSpeed==.5f && game.Ticks==paused,"half speed changed paused time");
             PlayerCheck.Save(lens,lens.targetTexture,"HalfSpeedPaused");
-            Input(Key.Space);
+            Input(click:Action.Pause);
             yield return null;
             Input();
             int slowStart=game.Ticks;
@@ -286,6 +289,17 @@ namespace Siltline
             Input(Key.Space);
             yield return null;
             paused=game.Ticks;
+            foreach (float expected in new[]{.5f,.5f,1,2,3,4,4})
+            {
+                Input();
+                yield return null;
+                Input(expected<1 ? Key.LeftBracket : Key.RightBracket);
+                yield return null;
+                Check(field.Paused && game.Ticks==paused && field.MatchSpeed==expected,
+                    "stepping the paused clock to "+expected);
+            }
+            Input();
+            yield return null;
             foreach (int rate in new[]{2,4,1,3})
             {
                 Input(click:Action.Speed,id:rate);
@@ -369,6 +383,17 @@ namespace Siltline
             yield return null;
             Frame(Panel.Field);
             Check(field.House!=null,"house order menu missing");
+            Input();
+            yield return null;
+            var house=field.House;
+            Input(click:Action.Speed,id:4);
+            yield return null;
+            Frame(Panel.Field);
+            Check(field.House==house && field.Paused && game.Ticks==paused && field.MatchSpeed==4,
+                "changing speed interrupted house orders");
+            Input(Key.LeftBracket);
+            yield return null;
+            Check(field.MatchSpeed==3 && field.House==house,"slowing down interrupted house orders");
             Input();
             yield return null;
             Input(click:Action.Fortify,right:true);

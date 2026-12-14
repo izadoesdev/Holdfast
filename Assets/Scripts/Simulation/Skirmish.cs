@@ -75,7 +75,7 @@ namespace Siltline
                 "FOB Alder ready. The resident force holds FOB Thorn in the east.");
         }
 
-        Section Add(int side, Role role, string call, Vector2 at, int party = -1, Production order=null)
+        Section Add(int side, Role role, string call, Vector2 at, int party = -1, Production order=null, Vector2 leg=default)
         {
             var f = Of(side);
             var teams = Teams(side);
@@ -89,6 +89,14 @@ namespace Siltline
             if (side>0 && role==Role.Drone) Drones.Add(team);
             people.AddRange(team.People);
             if (team.Stats.Travel==Travel.Wheel) vehicles.Add(team.Leader);
+            // Register a moving arrival on its first roll call. Neither
+            // command post should see a freshly arrived unit idle at the edge.
+            if (order!=null)
+            {
+                team.Destination=team.Position+leg;
+                foreach (var person in team.People)
+                    person.Accept(Map,person.Position+leg,person.LastOrder);
+            }
             desk.Register(team,side>0 ? f.Enlisted : 0);
             desk.Units[team.Id].Radio = team.Radio;
             desk.Receive(new RollCall(team,Ticks),Ticks);
@@ -217,26 +225,31 @@ namespace Siltline
             (s.Side > 0 ? outbound : inland).Share(observer,report,Supported(s));
         }
 
+        void FinishArrival(Section s)
+        {
+            // Fire missions use their own radio path and can supersede a rally.
+            if (s.ExitPost?.Lost==true || Desk(s.Side).Units[s.Id].Issued!=0)
+            {
+                s.ExitRally=null;
+                s.ExitPost=null;
+                return;
+            }
+            if (!s.Leader.Mobile) return;
+            foreach (var p in s.People) if (p.Mobile && p.Walking) return;
+            if (s.ExitPost!=null) HoldPosition(s,s.ExitPost.Host);
+            else
+            {
+                var rally=s.ExitRally.Value;
+                s.ExitRally=null;
+                Move(Groups[s.Id],rally);
+            }
+        }
+
         void StepSection(Section s, Radio radio)
         {
             if (s.Role==Role.Drone) StepDrone(s,radio);
             if (s.Isolated || s.Safe || s.Wiped) return;
-            if (s.ExitRally is Vector2 rally)
-            {
-                // A player order (even one still in transit) supersedes rally.
-                var group=Groups[s.Id];
-                if (group.Issued!=0) s.ExitRally=null;
-                else
-                {
-                    bool moving=false;
-                    foreach (var p in s.People) if (p.Mobile && p.Walking) { moving=true; break; }
-                    if (!moving)
-                    {
-                        s.ExitRally=null;
-                        Move(group,rally);
-                    }
-                }
-            }
+            if (s.InboundOrder) FinishArrival(s);
             if (!s.Stats.Human && !s.Leader.Mobile)
             {
                 Retire(s,radio);
@@ -307,12 +320,13 @@ namespace Siltline
                     float seconds=Parked(s.Side,Role.Ambulance,person.Position)?6:float.PositiveInfinity;
                     foreach (var site in f.Sites)
                     {
-                        if (site.Lost || site.Capture>0 || site.Type is Works.Relay or Works.Depot or Works.Bunkhouse) continue;
+                        if (site.Lost || site.Capture>0 || !site.Plan.ProvidesCare) continue;
                         bool main=site==f.Sites[0];
-                        if (DistanceSquared(person.Position,site.Position) >= (main?19*19:16*16)) continue;
+                        int reach=f.CareReach(site);
+                        if (DistanceSquared(person.Position,site.Position)>=reach*reach) continue;
                         seconds=Mathf.Min(seconds,site.Type==Works.Clinic ? (site.Host==null?4:5) : main?5:12);
                     }
-                    if (float.IsFinite(seconds)) person.ReceiveAid(Step/seconds);
+                    if (float.IsFinite(seconds)) person.ReceiveAid(f.CareRate*Step/seconds);
                 }
                 if (!digging)
                 {
@@ -476,7 +490,7 @@ namespace Siltline
                     case Directive.Build:
                         t = Timings.Now;
                         var spot = FindSite(force,d.Type,d.Point,d.Yaw,4);
-                        string error = spot.HasValue ? Commission(force,d.Type,spot.Value,null,d.Yaw,nobody,false) : "No room";
+                        string error = spot.HasValue ? BuildLinked(force,d.Type,spot.Value,d.Yaw) : "No room";
                         planner.Placed(error == null,error != null && error.StartsWith("Need"));
                         t = Timings.Lap(Timings.Part.Siting,t);
                         break;
@@ -496,6 +510,12 @@ namespace Siltline
                         planner.Placed(error == null,error != null && error.StartsWith("Need"));
                         t = Timings.Lap(Timings.Part.Siting,t);
                         break;
+                    case Directive.Base:
+                        force.SelectBase(d.Building);
+                        break;
+                    case Directive.Study:
+                        force.Study(d.Tech);
+                        break;
                     case Directive.Recruit:
                         planner.PurchaseResult(d.Role,OrderUnit(force,d.Role),Ticks);
                         break;
@@ -503,16 +523,13 @@ namespace Siltline
                         planner.PurchaseResult(Role.Hauler,OrderUnit(force,Role.Hauler,true),Ticks);
                         break;
                     default:
-                        teams[d.Group].Standby = false;
                         if (d.Kind==Directive.Garrison)
+                            HoldPosition(teams[d.Group],Map.Structures[d.Building],d.Reason);
+                        else
                         {
-                            var held=Map.Structures[d.Building];
-                            Transmit(teams[d.Group],Intent.Garrison,d.Point,d.Reason,null,held);
-                            // A commander's outposts take duties by the same rules as the company's.
-                            if (held.Service is { Type: Works.Outpost } && held.Service.Side==force.Side)
-                                Post(teams[d.Group],held,desk.Units[d.Group].Issued);
+                            teams[d.Group].Standby=false;
+                            Transmit(teams[d.Group],Intent.Move,d.Point,d.Reason);
                         }
-                        else Transmit(teams[d.Group],Intent.Move,d.Point,d.Reason);
                         break;
                 }
             }
@@ -606,9 +623,12 @@ namespace Siltline
             {
                 Real(f.Supplies); Mix(f.Personnel); Mix(f.Count); Mix(f.Works.Count); Mix(f.Sites.Count);
                 Mix(f.Reserved); Mix(f.Inbound.Deliveries); Mix(f.Inbound.Fleet); Mix(f.Inbound.Remaining);
+                Mix(f.DeploymentBase); Mix(f.ResearchPoints); Mix(f.EarnedPoints); Mix(f.LabTicks);
+                foreach (var node in ResearchNode.Tree) Mix(f.Learned(node.Id) ? 1 : 0);
                 foreach (var job in f.Queue)
                 {
                     Mix((int)job.Role); Mix(job.Left); Mix(job.Cost); Mix(f.Sites.IndexOf(job.Source));
+                    Mix(f.Sites.IndexOf(job.Outpost));
                 }
                 foreach (var w in f.Works) Real(w.Done);
                 foreach (var site in f.Sites)

@@ -26,7 +26,7 @@ namespace Siltline.Editor
                 for (int j=-4;j<=4;j++)
                 {
                     var at=force.Yard+new Vector2(i,j)*14;
-                    if (game.Placement(force,Works.MotorPool,at,0,clearGrowth:false)==null) ++sites;
+                    if (game.Placement(force,Works.Research,at,0,clearGrowth:false)==null) ++sites;
                 }
                 Require(sites>=24,game.Map.Layout.Name+" cramped yard on side "+force.Side);
                 yards+=$" {sites} plots";
@@ -168,10 +168,9 @@ namespace Siltline.Editor
         static Skirmish LoneCarrier(Vale vale)
         {
             var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl),17);
-            // Only the player's producer is a fixture. Both sides pay for
-            // their recruits; the rival starts with its usual yard.
-            Require(game.Prebuild(Works.MotorPool)!=null,"player motor pool");
+            // Both sides order their reinforcements through the starting FOB.
             while (game.Ticks<20*90) game.Tick();
+            ResearchChecks.Unlock(game,Role.IFV);
             Require(game.Enqueue(Role.IFV)==null,"player IFV purchase");
             var flag=game.Towns[4];
             Require(game.Map.Routes.NearestReachable(game.Map.Yard,flag.Center,Travel.Wheel,out var road,12),

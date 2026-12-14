@@ -34,12 +34,12 @@ namespace Siltline
         int nextRound;
         internal int DoorFreeAt;
         public int Fortification { get; internal set; }
-        // Height of the floor people hold: the platform of a watchtower.
+        // Floor height relative to ground level.
         public readonly float Floor;
         // Roof line for labels and picking.
         public float Height => Model switch
         {
-            "Hangar" => 6.4f, "Watchtower" => 7.2f, "Bunker" => 1.9f, "MGNest" => 1.6f,
+            "Hangar" => 6.4f, "Bunker" => 1.9f, "MGNest" => 1.6f,
             "Farm" or "Mill" => 7.9f, _ => 5.3f
         };
         public float Integrity { get; internal set; } = 1;
@@ -80,7 +80,7 @@ namespace Siltline
             FromModel(new Vector2(i == 0 || i == 3 ? -half.x : half.x,i < 2 ? -half.y : half.y));
         // Where someone at a post looks out: just beyond the wall at the window,
         // or over the low rubble of a ruin.
-        public Vector2 Window(int i) => posts[i]+facings[i]*(Model == "Ruin" ? 1.6f : Model == "MGNest" || Model == "Watchtower" ? .6f : 1.05f);
+        public Vector2 Window(int i) => posts[i]+facings[i]*(Model == "Ruin" ? 1.6f : Model == "MGNest" ? .6f : 1.05f);
 
         public static bool Enterable(string model) =>
             model == "Farm" || model == "Mill" || model == "Barn" || model == "Hangar" || model == "Ruin";
@@ -140,8 +140,8 @@ namespace Siltline
                 covers[i] = i < rooms.Count ? FromModel(rooms[i].cover) : posts[i];
             }
             BlockFootprint(routes);
-            // A watchtower's deck; a bunker's floor is dug a metre below the ground.
-            Floor = model == "Watchtower" ? 4.6f : model == "Bunker" ? -1 : 0;
+            // A bunker floor sits a metre below the ground.
+            Floor = model == "Bunker" ? -1 : 0;
             Fortification = model == "Bunker" ? Fortified : model == "MGNest" ? 1 : 0;
         }
 
@@ -215,13 +215,6 @@ namespace Siltline
                     for (int z = -5; z <= 5; z += 2) { Window(-4.1f,z,-1,0); Window(4.1f,z,1,0); }
                     Window(-2,-6.35f,0,-1); Window(2,-6.35f,0,-1);
                     return new Vector2(4.1f,6.35f);
-                case "Watchtower":
-                    // Four on the platform, one to a side.
-                    posts.Add((new Vector2(0,1),Vector2.up));
-                    posts.Add((new Vector2(1,0),Vector2.right));
-                    posts.Add((new Vector2(-1,0),Vector2.left));
-                    posts.Add((new Vector2(0,-1),Vector2.down));
-                    return new Vector2(1.5f,1.5f);
                 case "Bunker":
                     // Three at the front slit, one at each side slit. The way in is at the back.
                     foreach (float x in new[]{-1.5f,0,1.5f}) Window(x,2,0,1);
@@ -476,11 +469,7 @@ namespace Siltline
         public bool Garrison(Group g, Structure b)
         {
             if (!CanOrder(g) || b == null || b.Collapsed || !g.Stats.Human) return false;
-            blue[g.Id].Standby = false;
-            blue[g.Id].Queue.Clear();
-            bool post=b.Service is { Type: Works.Outpost, Lost: false } && b.Service.Side>0;
-            Transmit(blue[g.Id],Intent.Garrison,b.Door,(post ? "Post at " : "Hold ")+(post ? b.Service.Name : b.Name),null,b);
-            if (post) Post(blue[g.Id],b,Headquarters.Units[g.Id].Issued);
+            HoldPosition(blue[g.Id],b);
             return true;
         }
 

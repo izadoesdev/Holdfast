@@ -15,7 +15,7 @@ namespace Siltline
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
-        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, OccupyTrench
+        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -34,8 +34,11 @@ namespace Siltline
         public float MenuTime { get; private set; }
         public bool Paused { get; private set; }
         // Action ids 1..4 retain their literal speeds; zero is the shortcut.
-        internal const int HalfSpeed=-1;
+        internal const int HalfSpeed=-1, MaxSpeed=4;
         public float MatchSpeed { get; private set; } = 1;
+        // Half speed is the first stop on the control, before 1x through 4x.
+        internal int SpeedStep => (int)MatchSpeed;
+        internal static int SpeedChoice(int step) => step==0 ? HalfSpeed : step;
         public bool Fast => MatchSpeed>1;
         public bool Minimal { get; private set; }
         public int SelectedPerson { get; private set; } = -1;
@@ -415,6 +418,7 @@ namespace Siltline
 
         void BeginNavigation(int person = -1)
         {
+            if (hud.ResearchOpen) hud.Fold();
             ReleasePointer();
             lastClicked=null;
             Rig.CancelNavigation();
@@ -593,6 +597,9 @@ namespace Siltline
                 (keyboard.leftMetaKey.isPressed || keyboard.rightMetaKey.isPressed ||
                  keyboard.ctrlKey.isPressed || keyboard.altKey.isPressed))
             {
+                // A direction pressed in this same input event must not be
+                // treated as a fresh press by the camera after HaltInput.
+                acceptInput=false;
                 following=false;
                 // SetLive will quarantine held keys. Don't read the same
                 // key-down as fresh steering later in this frame.
@@ -652,6 +659,7 @@ namespace Siltline
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
             var before = Menu;
+            bool studying=hud.ResearchOpen;
             if (controls && keyboard!=null) KeyboardOrders(keyboard);
             Settle();
             TrenchNeeded=0;
@@ -662,7 +670,7 @@ namespace Siltline
                  HoveredStructure==null && HoveredWork==null))
                 TrenchNeeded=Game.PlanOccupation(Selection,aimTrench ? AimPoint : WorldMouse,TrenchPlaces);
             // A keyboard transition invalidates the hit from the previous panel.
-            if (controls && mouse!=null && Menu==before && Modal==wasModal)
+            if (controls && mouse!=null && Menu==before && Modal==wasModal && hud.ResearchOpen==studying)
                 MouseOrders(mouse, hit, fieldLabel);
             // Recorded before the loading screen returns early, so a long frame
             // while the field is being prepared is caught too.
@@ -829,6 +837,7 @@ namespace Siltline
             {
                 if (Aiming) { ReleasePointer(); return; }
                 if (House!=null) { House=null; return; }
+                if (hud.DetailsOpen) { hud.Fold(); return; }
                 if (DiggingIn) { Cancel(); return; }
                 if (First != null)
                 {
@@ -863,9 +872,17 @@ namespace Siltline
                 if (hud.Keys) hud.Press(i);
                 else SelectNumber(i);
             }
+            if (hud.Keys && k[Key.Digit0].wasPressedThisFrame) hud.Press(9);
             if (k.spaceKey.wasPressedThisFrame) Act(Action.Pause);
-            if (k.periodKey.wasPressedThisFrame && !k.ctrlKey.isPressed && !k.leftMetaKey.isPressed && !k.rightMetaKey.isPressed)
-                Act(Action.Speed);
+            if (!k.ctrlKey.isPressed && !k.leftMetaKey.isPressed && !k.rightMetaKey.isPressed)
+            {
+                if (k.periodKey.wasPressedThisFrame) Act(Action.Speed);
+                else if (!k.altKey.isPressed && !k.shiftKey.isPressed)
+                {
+                    int delta=(k.rightBracketKey.wasPressedThisFrame?1:0)-(k.leftBracketKey.wasPressedThisFrame?1:0);
+                    if (delta!=0) Act(Action.Speed,SpeedChoice(Mathf.Clamp(SpeedStep+delta,0,MaxSpeed)));
+                }
+            }
             // Commit only on a matching unmodified release. A focus switch,
             // modifier or menu between press and release cancels the gesture.
             if (k.altKey.isPressed || k.shiftKey.isPressed || k.ctrlKey.isPressed ||
@@ -906,9 +923,15 @@ namespace Siltline
             if (k.homeKey.wasPressedThisFrame) Act(Action.LocateBase);
             if (k.backquoteKey.wasPressedThisFrame) Act(Action.Overview);
             if (k.mKey.wasPressedThisFrame) Act(Action.Chart);
+            if (k.uKey.wasPressedThisFrame) Act(Action.Research);
             if (k.zKey.wasPressedThisFrame) Act(Action.Build);
             if (k.lKey.wasPressedThisFrame) Act(Action.Traffic);
-            if (k.f2Key.wasPressedThisFrame) { ReleasePointer(); Minimal = !Minimal; }
+            if (k.f2Key.wasPressedThisFrame)
+            {
+                ReleasePointer();
+                if (hud.ResearchOpen) hud.Fold();
+                Minimal=!Minimal;
+            }
             if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,(SelectedPerson+1)%First.People.Length);
         }
 
@@ -944,7 +967,8 @@ namespace Siltline
             bool modifier = Prefs.Modifier.Enabled && k != null && (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
             bool click = mouse.leftButton.wasPressedThisFrame;
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
-            if (House!=null && (click || order))
+            // The player can adjust the clock while deciding on an order.
+            if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
             {
                 if (order) { House=null; return; }
                 if (hit.action==Action.Block && hud.OnHouse(Pointer)) return;
@@ -962,7 +986,7 @@ namespace Siltline
                     for (int i=Game.Company.Queue.Count-1;i>=0;i--)
                     {
                         var item=Game.Company.Queue[i];
-                        if (item.Fleet!=(hit.action==Action.Fleet) || !item.Fleet && (int)item.Role!=hit.value) continue;
+                        if (item.Outpost!=hud.Outpost || item.Fleet!=(hit.action==Action.Fleet) || !item.Fleet && (int)item.Role!=hit.value) continue;
                         Act(Action.CancelProduction,i);
                         break;
                     }
@@ -978,6 +1002,7 @@ namespace Siltline
                 else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[0].Position,shift);
                 else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.Groups[hit.value].Position,shift);
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value),shift);
+                else if (hit.action == Action.Outpost) Occupy(Game.Sites[hit.value].Host,fortify);
                 else if (HoveredStructure != null && (fortify || !shift || HoveredWork == null || First == null))
                 {
                     if (fortify || First==null || Minimal || SelectedBuilder==null) Occupy(HoveredStructure,fortify);
@@ -1052,6 +1077,9 @@ namespace Siltline
                 bool shift = k != null && k.shiftKey.isPressed;
                 if (box) SelectBox(shift);
                 else if (pressedUnit >= 0) Click(Game.Groups[pressedUnit], shift);
+                else if (!shift && HoveredStructure?.Service is { Type: Works.Outpost, Side: 1, Lost: false } post &&
+                    (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
+                    Act(Action.Outpost,Game.Sites.IndexOf(post));
                 else if (!shift && !Minimal && HoveredStructure!=null && SelectedBuilder!=null &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id)) OpenHouse(HoveredStructure);
                 else if (Hovered != null) Click(Hovered, shift);
@@ -1222,7 +1250,28 @@ namespace Siltline
                     hud.Keys = next >= 0;
                     hud.Tab = next >= 0 ? next : hud.Tab;
                     break;
+                case Action.Research:
+                    bool open=!hud.ResearchOpen;
+                    Cancel();
+                    hud.ResearchOpen=open;
+                    if (open) Minimal=false;
+                    break;
+                case Action.ResearchBranch:
+                    hud.SelectResearch(ResearchNode.For((Tech)id));
+                    break;
+                case Action.Study:
+                    var tech=(Tech)id;
+                    if (Game.Company.Status(ResearchNode.For(tech))==StudyState.Locked)
+                        hud.SelectResearch(ResearchNode.For(tech),true);
+                    Result(Game.Research(tech),ResearchNode.For(tech).Name+" researched");
+                    break;
+                case Action.Outpost:
+                    if (id<0 || id>=Game.Sites.Count || Game.Sites[id].Type!=Works.Outpost || Game.Sites[id].Lost) break;
+                    Cancel();
+                    hud.Outpost=Game.Sites[id];
+                    break;
                 case Action.Tab:
+                    if (hud.DetailsOpen) hud.Fold();
                     hud.Tab = id;
                     break;
                 case Action.Blueprint:
@@ -1238,6 +1287,7 @@ namespace Siltline
                     break;
                 case Action.Traffic:
                     ReleasePointer();
+                    if (hud.ResearchOpen) hud.Fold();
                     hud.ExpandedMap=false;
                     hud.Dispatches = !hud.Dispatches;
                     break;
@@ -1285,6 +1335,7 @@ namespace Siltline
                     }
                     break;
                 case Action.Base:
+                    if (hud.DetailsOpen) hud.Fold();
                     Game.SetBase(id);
                     Notify("Muster at "+Game.DepotName);
                     goto case Action.LocateBase;
@@ -1384,7 +1435,7 @@ namespace Siltline
                 case Action.Speed:
                     // Zero is the saved fast-forward shortcut; explicit HUD
                     // choices are local to this match, including while paused.
-                    MatchSpeed=id==HalfSpeed ? .5f : id==0 ? (MatchSpeed==1 ? Prefs.Fast.Value : 1) : Mathf.Clamp(id,1,4);
+                    MatchSpeed=id==HalfSpeed ? .5f : id==0 ? (MatchSpeed==1 ? Prefs.Fast.Value : 1) : Mathf.Clamp(id,1,MaxSpeed);
                     break;
                 case Action.Guide: Push(Panel.Guide); break;
                 case Action.Menu: Push(Panel.Pause); break;
@@ -1433,15 +1484,22 @@ namespace Siltline
                     break;
                 case Action.CancelProduction:
                     Game.CancelProduction(id);
-                    Notify("Production cancelled / resources refunded");
+                    Notify("Order cancelled / resources refunded");
                     break;
                 case Action.Fleet:
-                    Result(Game.Enqueue(Role.Hauler,true),"Convoy truck ordered / 30s at the motor pool");
+                    Result(Game.Enqueue(Role.Hauler,true),$"Convoy truck ordered / {Production.ConvoySeconds}s at {Game.Sites[0].Name}");
                     break;
                 case Action.Buy:
                     var role=(Role)id;
-                    var producer=Game.MusterName(role);
-                    Result(Game.Enqueue(role),$"{Profile.Roster[id].Name} queued at {producer} / {Skirmish.Duration(role)}s");
+                    if (!Game.Company.CanRecruit(role))
+                    {
+                        if (!hud.ResearchOpen) Act(Action.Research);
+                        hud.SelectResearch(ResearchNode.RequiredFor(role),true);
+                        break;
+                    }
+                    var post=hud.Outpost;
+                    string route=post!=null ? $"{post.Parent?.Name} to {post.Name}" : Game.DepotName;
+                    Result(Game.Enqueue(role,post:post),$"{Profile.Roster[id].Name} / {route} / {Game.Company.DispatchSeconds(role)}s");
                     break;
                 case Action.Trench: BeginBuild(Works.Trench); break;
                 case Action.ForwardBase: BeginBuild(Works.ForwardBase); break;
