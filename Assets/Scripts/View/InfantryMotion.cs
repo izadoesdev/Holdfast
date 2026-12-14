@@ -245,13 +245,15 @@ namespace Siltline
                 elapsed=land=follow=0;
             }
 
-            public void Advance(float load,float dt)
+            public Beat Advance(float load,float dt)
             {
-                if (!Active || dt<=0) return;
+                if (!Active || dt<=0) return Beat.None;
+                float first=land,second=follow;
                 elapsed+=dt;
                 land=Mathf.SmoothStep(0,1,elapsed/duration);
                 follow=Mathf.SmoothStep(0,1,(elapsed-duration)/(.164f+.06f*load));
                 if (follow>=1) Active=false;
+                return PlantBeat(first,land,!holdRight) | PlantBeat(second,follow,holdRight);
             }
 
             public void Place(bool right,float scale,Vector3 start,Quaternion facing,ref Vector3 goal,ref Quaternion rotation)
@@ -422,7 +424,7 @@ namespace Siltline
             // At rest the free foot opens into the turn, then the loaded foot
             // catches up. Subtract pelvis rotation from both world anchors,
             // including the ends of an in-flight step if the order changes.
-            void Pivot(float dt,bool kneeling)
+            Beat Pivot(float dt,bool kneeling)
             {
                 leftYaw-=delta;
                 rightYaw=kneeling ? 0 : rightYaw-delta;
@@ -433,7 +435,7 @@ namespace Siltline
                     float left=Mathf.Abs(remaining-leftYaw);
                     float right=kneeling ? 0 : Mathf.Abs(remaining-rightYaw);
                     float lag=Mathf.Abs(leftYaw)>Mathf.Abs(rightYaw) ? leftYaw : rightYaw;
-                    if (Mathf.Max(left,right)<11 || Mathf.Abs(lag)<11 && Mathf.Abs(Rate)<58) return;
+                    if (Mathf.Max(left,right)<11 || Mathf.Abs(lag)<11 && Mathf.Abs(Rate)<58) return Beat.None;
                     freeFoot=Mathf.Abs(left-right)<.5f ? (remaining>lag ? -1 : 1) : left>right ? -1 : 1;
                     startYaw=freeFoot<0 ? leftYaw : rightYaw;
                     // Open into a quarter turn in one step. A loaded or
@@ -447,6 +449,7 @@ namespace Siltline
                     startYaw-=delta;
                     endYaw-=delta;
                 }
+                float before=swing;
                 swing=Mathf.Min(1,swing+dt*(Mathf.Lerp(4.35f,5.8f,Mathf.Abs(Rate)/300)-.62f*load));
                 // Load the opposite hip before the boot opens. A turn can
                 // still be redirected while lifting, not during touchdown.
@@ -459,7 +462,12 @@ namespace Siltline
                 rightYaw=Mathf.Clamp(rightYaw,-55,55);
                 float effort=Mathf.Lerp(.48f,1,Mathf.InverseLerp(10,78,Mathf.Abs(endYaw-startYaw)));
                 lift=swing>=1 ? 0 : effort*Mathf.Sin(swing*Mathf.PI);
+                // Match Place's physical side to the named boot, including
+                // mirrored rigs. A small swivel on the sole is silent.
+                var contact=leftSide==0 || Mathf.Abs(endYaw-startYaw)<12 ? Beat.None :
+                    PlantBeat(before,swing,kneeling ? freeFoot>0 : freeFoot!=leftSide);
                 if (swing>=1) freeFoot=0;
+                return contact;
             }
 
             public void Balance(Figure f,float detail,float dt)
@@ -475,8 +483,13 @@ namespace Siltline
                 }
                 bool kneeling=f.ClipName is "Crouch" or "KneelAim";
                 bool parked=!f.WindowBlend && RestFeet(f.ClipName);
+                var landing=Beat.None;
                 if (!parked || !Continuous || Mathf.Abs(Rate)>35) Stop=default;
-                else Stop.Advance(load,dt);
+                else
+                {
+                    landing=Stop.Advance(load,dt);
+                    if (kneeling && (landing&Beat.Right)!=0) landing=(landing&~Beat.Right)|Beat.Knee;
+                }
                 if (pushFoot!=0)
                 {
                     if (!FreeStride(f.ClipName) || f.Clip.weight>=1) pushFoot=0;
@@ -514,7 +527,7 @@ namespace Siltline
                 }
                 if (f.Placed && parked && !Stop.Active)
                 {
-                    if (dt>0) Pivot(dt,kneeling);
+                    if (dt>0) landing|=Pivot(dt,kneeling);
                     if (!kneeling)
                         Shift+=f.Bearing*new Vector3(-freeFoot*.04f,-.031f,0)*(lift*f.Stature*detail);
                 }
@@ -538,6 +551,7 @@ namespace Siltline
                     lift=Mathf.MoveTowards(lift,0,dt*8);
                     if (lift==0) freeFoot=0;
                 }
+                if (landing!=Beat.None && Continuous && detail>0 && f.Opacity>.5f) f.Action.Pending|=landing;
             }
 
             public bool Place(Figure f,bool right,float side,ref Vector3 goal,ref Quaternion rotation)

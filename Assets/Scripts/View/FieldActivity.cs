@@ -26,6 +26,11 @@ namespace Siltline
         internal static bool Crossed(float before,float after,float mark) =>
             after>before && Mathf.FloorToInt(after-mark)>Mathf.FloorToInt(before-mark);
 
+        // Braking and pivots outlast the walk clip. The extra swing lift
+        // is below 15 mm here; Step checks the solved boot against the floor.
+        internal static Beat PlantBeat(float before,float after,bool right) =>
+            before<.93f && after>=.93f ? (right ? Beat.Right : Beat.Left) : Beat.None;
+
         // Carriage raises the chest with sin(BreathPhase). Give the start
         // of its release a voice only when the individual is working hard.
         internal static bool Exhale(float before,float after,float effort) =>
@@ -73,7 +78,7 @@ namespace Siltline
             if (!seen || take!="Dig" || pose.Pose!=Duty.Working || contactBlend<=0) beat.Soil=false;
             float from=beat.Depth;
             beat.Depth=LevelTake(take) ? f.Depth : Depth(take);
-            bool moving=pose.Speed>.1f && GaitSpeed(take)>0;
+            bool moving=f.Speed>.1f && GaitSpeed(take)>0;
             bool work=pose.Pose is Duty.Assisting or Duty.Working && TaskPose(take);
             bool listen=seen && dt>0 && !f.Hit.Fallen && f.Hit.Contact<=0 &&
                 (moving || contactBlend>0 && (work || LevelTake(take) || take is "Dive" or "Vault"));
@@ -199,11 +204,13 @@ namespace Siltline
             var map=game.Map;
             float floor=f.Contact.Tread(f,foot.World(ankle.y),out var tread) ? tread.y :
                 surface!=null ? surface.Floor(ankle) : f.LastRoom>=0 ? f.DisplayPoint.y : map.Elevation(foot);
-            if (ankle.y-floor>.177f*f.Stature) return;
+            bool settling=RestFeet(f.ClipName);
+            if (ankle.y-floor>(settling ? .135f : .177f)*f.Stature) return;
             var tone=Tread(map,foot,f.LastRoom>=0);
             if (tone!=FoleyTone.Boards) effects.Bootprint(foot,forward,f.Stature,surface);
             if (surface==null) return;
-            float load=f.ClipName switch
+            // A running catch is heavier than a quiet pivot or follow step.
+            float load=settling ? .35f+.43f*Mathf.InverseLerp(.4f,3,f.Feet.Drive.Gait) : f.ClipName switch
             {
                 "Limp"=>right ? .36f : .84f, "Carry"=>.88f, "Drag"=>.74f,
                 "CrouchWalk"=>.41f, "Vault"=>1, _=>.51f+.4f*Mathf.InverseLerp(1.45f,5,f.Speed)
