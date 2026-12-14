@@ -492,6 +492,54 @@ namespace Siltline
             Point(press);
             yield return null;
             Check((second.Destination-first.Destination-field.Rig.Right*6.5f).magnitude<.1f,"ordinary click retained facing");
+            var carrier=game.StageCheck(1,Role.IFV,game.Company.Yard);
+            game.Tick();
+            var vehicle=game.Groups[carrier.Id];
+            field.Selection.Clear();
+            field.Selection.Add(vehicle);
+            for (int n=1;n<=2;n++)
+            {
+                if (n==2) field.Selection.Insert(0,first);
+                // Adding the vehicle changes world labels and the HUD. Pick
+                // fresh open ground with clearance for both formation slots.
+                found=false;
+                for (int i=0;i<64 && !found;i++)
+                {
+                    press=new Vector2(500+i%8*44,330+i/8*37);
+                    drag=press+new Vector2(94,47);
+                    Point(press);
+                    yield return null;
+                    if (field.OverHud || field.Hovered!=null || field.HoveredWork!=null || field.HoveredStructure!=null) continue;
+                    var direction=(field.Rig.Intersect(drag)-field.WorldMouse).normalized;
+                    found=game.Map.PassableGoal(field.MoveSlot(n-1,field.WorldMouse,direction),vehicle.Stats.Travel);
+                }
+                Check(found,"no vehicle slot");
+                Point(press,true);
+                yield return null;
+                Point(drag,true);
+                yield return null;
+                Frame(Panel.Field);
+                Check(field.Aiming && field.View.ArrivalCount==1,$"missing vehicle preview n={n} selection={field.Selection.Count} aiming={field.Aiming} heading={field.AimHeading}");
+                var body=field.View.ArrivalBody(0);
+                var expected=Skirmish.MoveGoal(field.MoveSlot(n-1,field.AimPoint,field.AimHeading));
+                Check((body.position.Ground()-expected).magnitude<.01f &&
+                    Vector2.Dot(-body.forward.Ground(),field.AimHeading)>.95f,"preview slot or orientation");
+                PlayerCheck.Save(lens,lens.targetTexture,n==1?"ArrivalVehicle":"ArrivalMixed");
+                if (n==1)
+                {
+                    Point(press,true);
+                    yield return null;
+                    Check(field.View.ArrivalCount==0,"preview remained below drag threshold");
+                    InputSystem.QueueStateEvent(keyboard,new KeyboardState(Key.Escape));
+                    yield return null;
+                    InputSystem.QueueStateEvent(keyboard,new KeyboardState());
+                }
+                Point(drag);
+                yield return null;
+                Check(!field.Aiming && !body.gameObject.activeSelf && field.View.ArrivalCount==0,"preview survived release");
+                if (n==2)
+                    Check((vehicle.Destination-expected).magnitude<.1f,"order did not match preview");
+            }
         }
     }
 }

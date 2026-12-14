@@ -108,6 +108,7 @@ namespace Siltline.Editor
             Require(game.Enqueue(Role.Workshop)==null && q[2].Waiting,"Missing motor pool follower");
             var next=q[2];
             int duration=next.Left;
+            Require(game.TryExit(f,last,out _),$"Auto-sited motor pool {last.Source.Position} blocked by subsequent barracks {line.Source.Position}; start {last.Start(0)}, free {game.Map.Routes.Free(last.Start(0),Travel.Wheel)}");
             last.Left=1;
             game.Tick();
             Require(q.Count==2 && q[1]==next && !next.Waiting && next.Left==duration && f.Reserved==2,

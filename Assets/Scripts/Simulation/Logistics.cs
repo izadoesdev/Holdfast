@@ -340,6 +340,8 @@ namespace Siltline
                 Works.ForwardBase => Role.Engineer, _ => null
             };
             var probe=role.HasValue ? new Production { Role=role.Value, Source=new Site { Type=type,Yaw=yaw } } : null;
+            Vector2? fallback=null;
+            var truck=new Production { Role=Role.Hauler };
             for (int i = 0; i < 700; ++i)
             {
                 float angle = i*2.39996f, reach = from+i*.2f;
@@ -350,14 +352,37 @@ namespace Siltline
                 // Automatic siting favors open plots. A player's explicit plan
                 // can instead ask the crew to clear a wooded footprint.
                 if (Placement(f,type,p,yaw,clearGrowth:false)!=null) continue;
+                // A later building must not close the exit that made an
+                // earlier motor pool usable. Protect its actual swept lane,
+                // including the departure point where the vehicle parks.
+                bool obstructs=false;
+                foreach (var site in f.Sites)
+                {
+                    if (site.Lost || site.Type!=Works.MotorPool) continue;
+                    truck.Source=site;
+                    var start=truck.Start(0);
+                    if (!TryExit(f,truck,out var lane)) lane=truck.Front*10;
+                    if (Battlefield.DistanceToLine(p,start,start+lane)<Blueprint.Of(type).Radius+3.2f)
+                    { obstructs=true; break; }
+                }
+                if (obstructs) continue;
                 if (probe!=null)
                 {
                     probe.Source.Position=p;
                     if (!TryExit(f,probe,out _)) continue;
+                    // A second and third truck must be able to pass the
+                    // first parked one. Prefer a clear centre and both flanks
+                    // but keep a usable single lane on constrained ground.
+                    if (type==Works.MotorPool && (!TryExit(f,probe,out _,0) ||
+                        !TryExit(f,probe,out _,5) || !TryExit(f,probe,out _,6)))
+                    {
+                        fallback??=p;
+                        continue;
+                    }
                 }
                 return p;
             }
-            return null;
+            return fallback;
         }
 
         // Check and benchmark fixture: a finished building near the main yard, as

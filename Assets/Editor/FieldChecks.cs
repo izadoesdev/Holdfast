@@ -2878,7 +2878,11 @@ namespace Siltline.Editor
             line.Reserve=0;
             line.Leader.Ammo=0;
             g.Sites[0].Ammo=0;
-            truck.Leader.Position=line.Position+Vector2.right*7;
+            // Park the truck at the handoff point. A newly mustered truck
+            // still has its exit leg; moving freight cannot distribute.
+            truck.Leader.Position=truck.Leader.Previous=line.Position+Vector2.right*7;
+            truck.Leader.Accept(g.Map,truck.Leader.Position,truck.Leader.LastOrder);
+            Require(!truck.Leader.Walking,"stock transfer fixture still rolling");
             int load=truck.Reserve;
             g.Distribute(g.Company);
             Require(line.Leader.Ammo>0 && line.Leader.Ammo+line.Reserve+truck.Reserve==load,"stock conservation");

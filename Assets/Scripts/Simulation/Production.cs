@@ -192,7 +192,7 @@ namespace Siltline
             }
         }
 
-        internal bool TryExit(Force f,Production item,out Vector2 leg)
+        internal bool TryExit(Force f,Production item,out Vector2 leg,int laneIndex=-1)
         {
             var stats=Profile.Roster[(int)item.Role];
             var front=item.Front;
@@ -200,7 +200,7 @@ namespace Siltline
             float radius=stats.Human ? .49f : 3.2f;
             // Only straight, swept paths out of the doorway. Fan to either
             // side when earlier arrivals are parked beyond the apron.
-            for (int i=0;i<9;i++)
+            for (int i=laneIndex<0?0:laneIndex;i<(laneIndex<0?9:laneIndex+1);i++)
             {
                 float side=(i+1)/2*(i%2==0 ? -1 : 1);
                 leg=front*(stats.Human ? 6 : 10)+right*side*(stats.Human ? 2 : 3.5f);
