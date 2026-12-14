@@ -117,6 +117,8 @@ namespace Siltline
         FieldAmbience ambience;
         FieldAudio sounds;
         internal FieldAudio Sounds => sounds;
+        // The company net: squads and the command post talking, with captions.
+        internal SquadVoices Voices { get; private set; }
         AudioClip select, confirm, fail;
         float remainder, toastTime;
         bool draggingMap, frameMap, following, focusTransition, steering;
@@ -269,6 +271,7 @@ namespace Siltline
                 Game.Notice -= Notify;
                 View.Dispose();
                 marks.Dispose();
+                Voices?.Dispose();
                 View=null;
                 marks=null;
                 world.gameObject.SetActive(false);
@@ -294,6 +297,7 @@ namespace Siltline
             yield return "Surveying the valley";
             foreach (var step in View.Build()) yield return step;
             sounds = new FieldAudio(Game, world) { Ear=ambience.Ear };
+            Voices = new SquadVoices(Game, world);
             ApplyOptions();
             marks = new FieldMarks(this, world);
             Selection.Clear();
@@ -324,6 +328,7 @@ namespace Siltline
             AudioListener.volume = Prefs.Mute.Enabled ? 0 : Prefs.Volume.Factor;
             FieldAudio.CombatVolume = Prefs.Combat.Factor;
             FieldAudio.EffectsVolume = Prefs.Effects.Factor;
+            SquadVoices.Volume = Prefs.Voices.Factor;
             tones.mute = Prefs.Mute.Enabled;
             Rig.PanSpeed = Prefs.Pan.Factor;
             Rig.ZoomSpeed = Prefs.Zoom.Factor;
@@ -773,6 +778,7 @@ namespace Siltline
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
             Rig.Shake(View.Jolt);
             sounds.Listen(Rig,MatchSpeed,remainder/Skirmish.Step,View.Burning);
+            Voices.Update(stopped);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,PreviewRoute,BuildYaw,Invalid == null);
             if (Aiming)
             {

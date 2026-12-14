@@ -1,0 +1,235 @@
+"""Field radio voices, spoken by a local open-weight speech model.
+
+Every line a squad or the command post can say is rendered here for each of
+the field voices, so the game only stitches a call together: who is called,
+who is calling, then what they have to say. Variants of each line keep a long
+fight from sounding like a loop, and urgent lines are rendered faster and
+sharper so fear survives the radio filter the game puts on them.
+
+The model is Kokoro-82M (Apache-2.0), run on this machine through kokoro-onnx;
+its voices are synthetic and none imitates a real person. Nothing is sent
+anywhere. Set up once:
+
+    python3 -m venv ~/.cache/siltline-voice/env
+    ~/.cache/siltline-voice/env/bin/pip install kokoro-onnx soundfile scipy numpy
+    # kokoro-v1.0.onnx and voices-v1.0.bin from the kokoro-onnx model-files-v1.0 release
+    ~/.cache/siltline-voice/env/bin/python Art/voices.py [--model-dir ~/.cache/siltline-voice]
+
+Writes Assets/Resources/Field/Voices/<Voice>/<line><variant>.ogg (with importer
+metas) and
+Lines.txt, the caption for every clip (`line|variant|text`), which
+SquadVoices.cs reads so a caption is always exactly what was said.
+"""
+from pathlib import Path
+import argparse
+import uuid
+
+import numpy as np
+from scipy import signal
+
+OUT = Path(__file__).resolve().parents[1]/"Assets"/"Resources"/"Field"/"Voices"
+RATE = 22050
+META = """fileFormatVersion: 2
+guid: {guid}
+AudioImporter:
+  externalObjects: {{}}
+  serializedVersion: 8
+  defaultSettings:
+    serializedVersion: 2
+    loadType: 0
+    sampleRateSetting: 0
+    sampleRateOverride: 22050
+    compressionFormat: 1
+    quality: .5
+    conversionMode: 0
+    preloadAudioData: 1
+  platformSettingOverrides: {{}}
+  forceToMono: 1
+  normalize: 0
+  loadInBackground: 0
+  ambisonic: 0
+  3D: 0
+  userData:
+  assetBundleName:
+  assetBundleVariant:
+"""
+
+# Field voices by slot: a squad keeps one voice for the whole battle. Command
+# is the signaller at the command post who speaks for the player.
+FIELD = ["am_eric", "am_fenrir", "bm_fable", "am_liam", "bm_daniel", "am_michael", "bf_emma"]
+COMMAND = "am_onyx"
+
+# Spoken call signs: the player's units and the command post.
+CALLS = {
+    "Squad": "Squad", "Scout": "Scout", "Crew": "Crew", "Digger": "Digger", "Medic": "Medic",
+    "Carrier": "Carrier", "Gunners": "Gunners", "AT": "A.T.", "Tank": "Tank", "IFV": "I.F.V.",
+    "AFV": "A.F.V.", "Sniper": "Sniper", "Specialists": "Specialists", "Mortar": "Mortar",
+    "Drone": "Drone", "Freight": "Freight", "Ambulance": "Ambulance", "Workshop": "Workshop",
+    "Command": "Command",
+}
+NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+           "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen"]
+
+# What a squad says. Urgent lines (the `!` sets) render faster.
+SQUAD = {
+    # Answers to the player's orders, by kind.
+    "AckMove": ["Copy, moving.", "Moving now.", "On our way.", "Copy that, heading out.", "Roger, moving."],
+    "AckRun": ["Copy, moving fast.", "Going, double time.", "Running now."],
+    "AckHold": ["Copy, holding here.", "Holding.", "Staying put."],
+    "AckBuilding": ["Copy, going into the building.", "Moving in, we'll hold it.", "Copy, taking the house."],
+    "AckWork": ["Copy, starting work.", "On it.", "Getting to work now."],
+    "AckTrench": ["Copy, taking the trench.", "Moving into the trench."],
+    "AckFire": ["Copy, fire mission.", "Fire mission, copy. Guns up."],
+    "Unable": ["Can't do that, there's no way through.", "Negative, we can't get there.", "We're stuck, no way through."],
+    "InPosition": ["In position.", "We're in position.", "Set. In position.", "Here now, in position."],
+    "Paused": ["Work's stopped, we're taking cover.", "Downing tools, taking cover."],
+    # Contact reports; a bearing and range follow.
+    "ContactMen": ["Contact! Enemy infantry.", "Got movement, enemy troops.", "Enemy foot soldiers.", "Contact, infantry."],
+    "ContactArmour": ["Enemy vehicle!", "Armour, enemy armour!", "Contact, vehicle!"],
+    "North": ["North."], "NorthEast": ["North east."], "East": ["East."], "SouthEast": ["South east."],
+    "South": ["South."], "SouthWest": ["South west."], "West": ["West."], "NorthWest": ["North west."],
+    "Close": ["Close!", "Right on top of us!"], "Fifty": ["About fifty metres."],
+    "Hundred": ["About a hundred metres."], "Far": ["Two hundred plus, out."],
+    # Under fire, by how bad it is.
+    "TakingFire": ["Taking fire!", "We're taking fire!", "Shots coming in, we're under fire!", "Under fire!"],
+    "Pinned": ["We're pinned down!", "Pinned! We can't move!", "Can't lift our heads, we're pinned!"],
+    "Flanked": ["They're on our flank!", "Enemy on the flank!", "They're coming round the side!"],
+    "Surrounded": ["We're surrounded!", "They're all around us!", "They've got us boxed in!"],
+    "Swarmed": ["They're all over us!", "There's too many of them!", "We're being overrun!", "They just keep coming!"],
+    "NeedHelp": ["We need help now!", "Send anyone you've got!", "We can't hold without help!"],
+    "Incoming": ["Incoming!", "Mortars! Get down!", "Rounds coming in!"],
+    # Casualties.
+    "ManDown": ["Man down! Man down!", "I've got a casualty here!", "He's hit! He's hit!", "We've got wounded!"],
+    "Wounded": ["Several wounded, we need medics!", "Multiple wounded, need help with them!", "We've got a lot of hurt here!"],
+    "Killed": ["We lost one.", "He's gone. We lost him.", "One of ours is dead."],
+    "Losses": ["We're getting torn apart!", "Half of us are down!", "We can't take much more of this!"],
+    "Hit": ["We're hit!", "Took a hit, still running.", "Hit! Hull's damaged!"],
+    "Burning": ["We're hit bad, we're burning!", "We can't take another one of those!"],
+    # Supplies and condition.
+    "AmmoLow": ["Running low on ammo.", "We'll need ammo soon.", "Ammo's getting low."],
+    "AmmoOut": ["We're nearly out of ammo!", "Last magazines! We need ammo!"],
+    "Spent": ["My lot are spent, we need a rest.", "We're exhausted out here."],
+    "FallBack": ["Falling back!", "We're pulling back!", "Moving back, moving back!"],
+    "Quiet": ["They've pulled back. All quiet.", "Firing's stopped.", "Contact's broken off, we're okay."],
+    "Home": ["All home, safe.", "Everyone's back."],
+    "Back": ["Back on the net.", "We're back with you, how do you read?"],
+    # Answers to another squad's call.
+    "Engaged": ["We're in it too, can't help!", "Our hands are full here!", "Negative, we're in contact ourselves!"],
+    "SeeThem": ["We see them too.", "Got eyes on them as well.", "We can see them from here."],
+    "Near": ["We're close, hang in there!", "Not far from you, hold on!"],
+    "Distant": ["We're a long way off. Hang on.", "Too far out to help, sorry."],
+    "Steady": ["Hang in there!", "Keep your heads down!", "Stay with it!"],
+    "MedicHere": ["Medics hear you. Get them into cover.", "Medics copy. Keep pressure on the wound."],
+    "Gone": ["They're gone! We lost them!", "Did you see that? They're gone!"],
+}
+
+# What the command post says for the player.
+CHIEF = {
+    # Orders, after the call sign.
+    "OrderMove": ["move to the marker.", "move up, now.", "get moving to the marker."],
+    "OrderRun": ["move fast to the marker.", "double time to the marker."],
+    "OrderHold": ["hold where you are.", "stay put, hold there."],
+    "OrderBuilding": ["get into that building and hold it.", "take the house and hold it."],
+    "OrderWork": ["start on the work site.", "get to work on the site."],
+    "OrderTrench": ["occupy the trench.", "get in that trench."],
+    "OrderFire": ["fire mission, stand by.", "fire mission, target follows."],
+    # Answers to a squad.
+    "Copy": ["Copy.", "Understood.", "Copy that."],
+    "CopyUrgent": ["Copy, hold on!", "Understood, stay in cover!", "Copy, keep your heads down!"],
+    "CopyWounded": ["Copy, get your wounded under cover.", "Copy, look after your wounded."],
+    "CopyContact": ["Copy contact.", "Copy, marking it."],
+    "CopyIncoming": ["Copy incoming, stay down."],
+    "WellDone": ["Good work. Stay sharp.", "Copy. Stay alert."],
+    "Check": ["do you copy?", "come in, over.", "talk to me."],
+    "Lost": ["Nothing. We've lost them.", "No answer. They're gone."],
+}
+
+URGENT = {"ContactMen", "ContactArmour", "Close", "TakingFire", "Pinned", "Flanked", "Surrounded", "Swarmed",
+          "NeedHelp", "Incoming", "ManDown", "Wounded", "Losses", "Hit", "Burning", "AmmoOut", "FallBack",
+          "Engaged", "Near", "Steady", "Gone", "CopyUrgent", "Check"}
+# Desperate lines: faster still.
+DESPERATE = {"Swarmed", "Surrounded", "Losses", "Burning", "NeedHelp", "ManDown", "Pinned"}
+
+
+def speed(line, variant):
+    base = 1.32 if line in DESPERATE else 1.2 if line in URGENT else 1.04
+    return base+(variant % 3)*.03
+
+
+def trim(x, sr):
+    """Cut the model's padding to a short natural gap and level the take."""
+    env = np.abs(signal.hilbert(x))
+    env = signal.sosfiltfilt(signal.butter(2, 30, "low", fs=sr, output="sos"), env)
+    voiced = np.flatnonzero(env > env.max()*.04)
+    start, end = max(0, voiced[0]-int(.02*sr)), min(len(x), voiced[-1]+int(.06*sr))
+    x = x[start:end]
+    edge = int(.008*sr)
+    x[:edge] *= np.linspace(0, 1, edge)
+    x[-edge:] *= np.linspace(1, 0, edge)
+    rms = np.sqrt(np.mean(x[np.abs(x) > .01]**2)) if np.any(np.abs(x) > .01) else 1
+    return np.clip(x*(.16/rms), -.97, .97)
+
+
+def render(model, voice, text, rate):
+    lang = "en-gb" if voice.startswith("b") else "en-us"
+    samples, sr = model.create(text, voice=voice, speed=rate, lang=lang)
+    x = trim(np.asarray(samples, dtype=np.float64), sr)
+    return signal.resample_poly(x, RATE, sr)
+
+
+def write(path, x):
+    import soundfile
+    path.parent.mkdir(parents=True, exist_ok=True)
+    soundfile.write(path, np.clip(x, -1, 1).astype(np.float32), RATE, format="OGG", subtype="VORBIS")
+    meta = path.with_name(path.name+".meta")
+    if not meta.exists():
+        # A stable importer per clip: decompressed on load, because the game
+        # mixes a call's clips into one transmission before it plays.
+        guid = uuid.uuid5(uuid.NAMESPACE_URL, "siltline-voice/"+path.parent.name+"/"+path.name).hex
+        meta.write_text(META.format(guid=guid))
+
+
+def folder_meta(path, kind="DefaultImporter", extra=""):
+    meta = path.with_name(path.name+".meta")
+    if not meta.exists():
+        guid = uuid.uuid5(uuid.NAMESPACE_URL, "siltline-voice/"+str(path.relative_to(OUT.parent))).hex
+        meta.write_text(f"fileFormatVersion: 2\nguid: {guid}\n{extra}{kind}:\n  externalObjects: {{}}\n"
+                        "  userData:\n  assetBundleName:\n  assetBundleVariant:\n")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model-dir", type=Path, default=Path.home()/".cache"/"siltline-voice")
+    options = parser.parse_args()
+    from kokoro_onnx import Kokoro
+    model = Kokoro(str(options.model_dir/"kokoro-v1.0.onnx"), str(options.model_dir/"voices-v1.0.bin"))
+    written = set()
+    captions = []
+    calls = {f"Call{key}": [text] for key, text in CALLS.items()}
+    numbers = {f"Number{n}": [NUMBERS[n].capitalize()] for n in range(1, len(NUMBERS))}
+    for slot, voice in enumerate(FIELD+[COMMAND]):
+        folder = OUT/("Command" if voice == COMMAND else f"Field{slot}")
+        lines = {**calls, **numbers, **(CHIEF if voice == COMMAND else SQUAD)}
+        for line, variants in lines.items():
+            for n, text in enumerate(variants):
+                path = folder/f"{line}{n}.ogg"
+                write(path, render(model, voice, text, speed(line, n)))
+                written.add(path)
+                if (line, n, text) not in captions:
+                    captions.append((line, n, text))
+        print(folder.name, voice, sum(len(v) for v in lines.values()), "clips")
+    # Lines that are no longer spoken leave with their importers.
+    for old in OUT.glob("*/*.ogg"):
+        if old not in written:
+            old.unlink()
+            old.with_name(old.name+".meta").unlink(missing_ok=True)
+    folder_meta(OUT, "folderAsset: yes\nDefaultImporter")
+    for folder in OUT.iterdir():
+        if folder.is_dir():
+            folder_meta(folder, "folderAsset: yes\nDefaultImporter")
+    (OUT/"Lines.txt").write_text("".join(f"{line}|{n}|{text}\n" for line, n, text in captions))
+    folder_meta(OUT/"Lines.txt", "TextScriptImporter")
+
+
+if __name__ == "__main__":
+    main()

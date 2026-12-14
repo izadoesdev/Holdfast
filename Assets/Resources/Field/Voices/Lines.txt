@@ -1,0 +1,193 @@
+CallSquad|0|Squad
+CallScout|0|Scout
+CallCrew|0|Crew
+CallDigger|0|Digger
+CallMedic|0|Medic
+CallCarrier|0|Carrier
+CallGunners|0|Gunners
+CallAT|0|A.T.
+CallTank|0|Tank
+CallIFV|0|I.F.V.
+CallAFV|0|A.F.V.
+CallSniper|0|Sniper
+CallSpecialists|0|Specialists
+CallMortar|0|Mortar
+CallDrone|0|Drone
+CallFreight|0|Freight
+CallAmbulance|0|Ambulance
+CallWorkshop|0|Workshop
+CallCommand|0|Command
+Number1|0|One
+Number2|0|Two
+Number3|0|Three
+Number4|0|Four
+Number5|0|Five
+Number6|0|Six
+Number7|0|Seven
+Number8|0|Eight
+Number9|0|Nine
+Number10|0|Ten
+Number11|0|Eleven
+Number12|0|Twelve
+Number13|0|Thirteen
+Number14|0|Fourteen
+Number15|0|Fifteen
+Number16|0|Sixteen
+AckMove|0|Copy, moving.
+AckMove|1|Moving now.
+AckMove|2|On our way.
+AckMove|3|Copy that, heading out.
+AckMove|4|Roger, moving.
+AckRun|0|Copy, moving fast.
+AckRun|1|Going, double time.
+AckRun|2|Running now.
+AckHold|0|Copy, holding here.
+AckHold|1|Holding.
+AckHold|2|Staying put.
+AckBuilding|0|Copy, going into the building.
+AckBuilding|1|Moving in, we'll hold it.
+AckBuilding|2|Copy, taking the house.
+AckWork|0|Copy, starting work.
+AckWork|1|On it.
+AckWork|2|Getting to work now.
+AckTrench|0|Copy, taking the trench.
+AckTrench|1|Moving into the trench.
+AckFire|0|Copy, fire mission.
+AckFire|1|Fire mission, copy. Guns up.
+Unable|0|Can't do that, there's no way through.
+Unable|1|Negative, we can't get there.
+Unable|2|We're stuck, no way through.
+InPosition|0|In position.
+InPosition|1|We're in position.
+InPosition|2|Set. In position.
+InPosition|3|Here now, in position.
+Paused|0|Work's stopped, we're taking cover.
+Paused|1|Downing tools, taking cover.
+ContactMen|0|Contact! Enemy infantry.
+ContactMen|1|Got movement, enemy troops.
+ContactMen|2|Enemy foot soldiers.
+ContactMen|3|Contact, infantry.
+ContactArmour|0|Enemy vehicle!
+ContactArmour|1|Armour, enemy armour!
+ContactArmour|2|Contact, vehicle!
+North|0|North.
+NorthEast|0|North east.
+East|0|East.
+SouthEast|0|South east.
+South|0|South.
+SouthWest|0|South west.
+West|0|West.
+NorthWest|0|North west.
+Close|0|Close!
+Close|1|Right on top of us!
+Fifty|0|About fifty metres.
+Hundred|0|About a hundred metres.
+Far|0|Two hundred plus, out.
+TakingFire|0|Taking fire!
+TakingFire|1|We're taking fire!
+TakingFire|2|Shots coming in, we're under fire!
+TakingFire|3|Under fire!
+Pinned|0|We're pinned down!
+Pinned|1|Pinned! We can't move!
+Pinned|2|Can't lift our heads, we're pinned!
+Flanked|0|They're on our flank!
+Flanked|1|Enemy on the flank!
+Flanked|2|They're coming round the side!
+Surrounded|0|We're surrounded!
+Surrounded|1|They're all around us!
+Surrounded|2|They've got us boxed in!
+Swarmed|0|They're all over us!
+Swarmed|1|There's too many of them!
+Swarmed|2|We're being overrun!
+Swarmed|3|They just keep coming!
+NeedHelp|0|We need help now!
+NeedHelp|1|Send anyone you've got!
+NeedHelp|2|We can't hold without help!
+Incoming|0|Incoming!
+Incoming|1|Mortars! Get down!
+Incoming|2|Rounds coming in!
+ManDown|0|Man down! Man down!
+ManDown|1|I've got a casualty here!
+ManDown|2|He's hit! He's hit!
+ManDown|3|We've got wounded!
+Wounded|0|Several wounded, we need medics!
+Wounded|1|Multiple wounded, need help with them!
+Wounded|2|We've got a lot of hurt here!
+Killed|0|We lost one.
+Killed|1|He's gone. We lost him.
+Killed|2|One of ours is dead.
+Losses|0|We're getting torn apart!
+Losses|1|Half of us are down!
+Losses|2|We can't take much more of this!
+Hit|0|We're hit!
+Hit|1|Took a hit, still running.
+Hit|2|Hit! Hull's damaged!
+Burning|0|We're hit bad, we're burning!
+Burning|1|We can't take another one of those!
+AmmoLow|0|Running low on ammo.
+AmmoLow|1|We'll need ammo soon.
+AmmoLow|2|Ammo's getting low.
+AmmoOut|0|We're nearly out of ammo!
+AmmoOut|1|Last magazines! We need ammo!
+Spent|0|My lot are spent, we need a rest.
+Spent|1|We're exhausted out here.
+FallBack|0|Falling back!
+FallBack|1|We're pulling back!
+FallBack|2|Moving back, moving back!
+Quiet|0|They've pulled back. All quiet.
+Quiet|1|Firing's stopped.
+Quiet|2|Contact's broken off, we're okay.
+Home|0|All home, safe.
+Home|1|Everyone's back.
+Back|0|Back on the net.
+Back|1|We're back with you, how do you read?
+Engaged|0|We're in it too, can't help!
+Engaged|1|Our hands are full here!
+Engaged|2|Negative, we're in contact ourselves!
+SeeThem|0|We see them too.
+SeeThem|1|Got eyes on them as well.
+SeeThem|2|We can see them from here.
+Near|0|We're close, hang in there!
+Near|1|Not far from you, hold on!
+Distant|0|We're a long way off. Hang on.
+Distant|1|Too far out to help, sorry.
+Steady|0|Hang in there!
+Steady|1|Keep your heads down!
+Steady|2|Stay with it!
+MedicHere|0|Medics hear you. Get them into cover.
+MedicHere|1|Medics copy. Keep pressure on the wound.
+Gone|0|They're gone! We lost them!
+Gone|1|Did you see that? They're gone!
+OrderMove|0|move to the marker.
+OrderMove|1|move up, now.
+OrderMove|2|get moving to the marker.
+OrderRun|0|move fast to the marker.
+OrderRun|1|double time to the marker.
+OrderHold|0|hold where you are.
+OrderHold|1|stay put, hold there.
+OrderBuilding|0|get into that building and hold it.
+OrderBuilding|1|take the house and hold it.
+OrderWork|0|start on the work site.
+OrderWork|1|get to work on the site.
+OrderTrench|0|occupy the trench.
+OrderTrench|1|get in that trench.
+OrderFire|0|fire mission, stand by.
+OrderFire|1|fire mission, target follows.
+Copy|0|Copy.
+Copy|1|Understood.
+Copy|2|Copy that.
+CopyUrgent|0|Copy, hold on!
+CopyUrgent|1|Understood, stay in cover!
+CopyUrgent|2|Copy, keep your heads down!
+CopyWounded|0|Copy, get your wounded under cover.
+CopyWounded|1|Copy, look after your wounded.
+CopyContact|0|Copy contact.
+CopyContact|1|Copy, marking it.
+CopyIncoming|0|Copy incoming, stay down.
+WellDone|0|Good work. Stay sharp.
+WellDone|1|Copy. Stay alert.
+Check|0|do you copy?
+Check|1|come in, over.
+Check|2|talk to me.
+Lost|0|Nothing. We've lost them.
+Lost|1|No answer. They're gone.

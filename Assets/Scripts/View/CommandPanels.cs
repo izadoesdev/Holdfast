@@ -617,7 +617,7 @@ namespace Siltline
             float cx = Mathf.Max(472,(w-Side)*.5f);
             objectiveBounds=new Rect(cx-220,0,440,TrafficTop);
             ticker = Dispatches ? new Rect(w-Side-410,0,410,TrafficTop+55+Mathf.Min(10,Game.Headquarters.Log.Count)*TrafficPitch) :
-                new Rect(cx-220,0,440,TrafficTop+(play.Prefs.Radio.Enabled?32:0));
+                new Rect(cx-220,0,440,TrafficTop+(play.Prefs.Radio.Enabled?(play.Voices?.Caption!=null?70:32):0));
         }
 
         void ToolIcon(Rect rect,int icon,Action action,string help)
@@ -1259,6 +1259,23 @@ namespace Siltline
                 return;
             }
             float y = TrafficTop;
+            // Whoever is talking on the net, word for word, while they talk.
+            var net = play.Voices;
+            if (net?.Caption!=null)
+            {
+                if (!ReferenceEquals(net.Caption,spokenText)) Wrap(net.Caption,ticker.width-38);
+                bool two = spokenSecond!=null;
+                float wide = Mathf.Max(Length(spokenFirst,15),two?Length(spokenSecond,15):0);
+                float size = Mathf.Min(ticker.width,Mathf.Max(wide,Length(net.Speaker,10,Type.Mono)+40)+48);
+                var r = new Rect(ticker.center.x-size*.5f,y,size,two?66:48);
+                Hitbox(r,Action.Traffic,"Open dispatches   L");
+                Paint(r,Fade(ink,.92f));
+                Icon(27,r.x+8,r.y+6,16,net.Urgent?amber:ice);
+                Code(Upper(net.Speaker),r.x+30,r.y+14,net.Urgent?amber:ice,10);
+                Text(spokenFirst,r.x+30,r.y+32,15,paper,max:size-38);
+                if (two) Text(spokenSecond,r.x+30,r.y+50,15,paper,max:size-38);
+                return;
+            }
             for (int i=0;i<Mathf.Min(2,log.Count);i++)
             {
                 var item = log[i];
@@ -1272,6 +1289,22 @@ namespace Siltline
                 Text(item.Text,r.x+30,r.y+14,15,Fade(paper,k),max:size-38);
                 break;
             }
+        }
+
+        string spokenText, spokenFirst, spokenSecond;
+
+        // A caption on one line, or two split at the space nearest the middle.
+        void Wrap(string text,float width)
+        {
+            spokenText = spokenFirst = text;
+            spokenSecond = null;
+            if (Length(text,15)<=width) return;
+            int best=-1;
+            for (int i=0;i<text.Length;i++)
+                if (text[i]==' ' && (best<0 || Mathf.Abs(i-text.Length/2)<Mathf.Abs(best-text.Length/2))) best=i;
+            if (best<0) return;
+            spokenFirst = text.Substring(0,best);
+            spokenSecond = text.Substring(best+1);
         }
     }
 }

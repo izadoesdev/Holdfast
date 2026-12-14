@@ -25,6 +25,8 @@ namespace Siltline
         internal readonly Dictionary<int,Vector2> KnownBases=new();
         readonly Dictionary<int,int> siteUpdates=new();
         internal bool ReviewPending;
+        // The player's command post also voices its traffic; the resident's does not.
+        internal RadioNet Net;
 
         internal void BaseReport(int index,Vector2 location,bool occupied,int observed)
         {
@@ -61,7 +63,10 @@ namespace Siltline
         }
 
         // Mortar rounds heard coming in close: one call per bombardment.
-        internal void Incoming(Section s, int now) => Caption(Units[s.Id], now, "Incoming", true, 200);
+        internal void Incoming(Section s, int now)
+        {
+            if (Caption(Units[s.Id], now, "Incoming", true, 200)) Net?.Incoming(Units[s.Id], now);
+        }
 
         // What a unit calls in by itself, through its own reports and so with
         // the radio's delay: coming under fire, being pinned down, reaching
@@ -96,8 +101,9 @@ namespace Siltline
                 return;
             }
             if (!g.UnderFire && g.EnRoute && !report.Moving && !report.Working && report.Number == g.Issued &&
-                (report.AtPoint - report.Destination).sqrMagnitude < 64)
-                Caption(g, now, "In position", false, 60);
+                (report.AtPoint - report.Destination).sqrMagnitude < 64 &&
+                Caption(g, now, "In position", false, 60))
+                Net?.Arrived(g, now);
         }
 
         internal void Register(Section s,int rosterNumber=0)
@@ -147,8 +153,12 @@ namespace Siltline
             // The unit's answer to the latest order always gets through: the
             // player has to know an order landed.
             if (report.Number > g.Acknowledged && report.Number == g.Issued)
+            {
                 Caption(g, now, report.Response ?? "Copy", false, 0);
+                Net?.Answer(g, now, report.Response);
+            }
             else if (!first) Chatter(g, report, now);
+            Net?.Observe(g, report, now, first);
             // Once when a unit starts taking casualties; after that its card
             // and counter keep the count while medics and mates see to them.
             if (report.Wounded > 0 && g.Wounded == 0 && !first)
@@ -194,8 +204,16 @@ namespace Siltline
                     g.CaptionAt = now;
                 }
             }
-            if (report.Safe) LogAt(now, $"{g.Call} / All personnel home");
-            if (first && g.Party >= 0) LogAt(now, $"{g.Call} / Contact restored", true);
+            if (report.Safe)
+            {
+                LogAt(now, $"{g.Call} / All personnel home");
+                Net?.Home(g, now);
+            }
+            if (first && g.Party >= 0)
+            {
+                LogAt(now, $"{g.Call} / Contact restored", true);
+                Net?.Restored(g, now);
+            }
             g.People = report.People;
             g.Position = report.AtPoint;
             g.Present = report.Present;

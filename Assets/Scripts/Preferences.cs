@@ -143,6 +143,7 @@ namespace Siltline
             Volume=Level("RadioVolume","Master volume","Scales every sound."),
             Combat=Level("CombatLevel","Combat volume","Adjust battle sounds independently of interface cues."),
             Effects=Level("EffectsLevel","Effects volume","Engines, tracks, tyres, burning wrecks and the radio squelch."),
+            Voices=Level("VoiceLevel","Radio voices","Squads and the command post talking on the net. Captions show under the objective."),
             Selection=Level("SelectionLevel","Unit selection","Played when selecting a unit or group."),
             Orders=Level("OrderLevel","Orders","Confirm movement, construction and production orders."),
             Errors=Level("ErrorLevel","Invalid orders","Warn when an order cannot be carried out."),
@@ -216,7 +217,7 @@ namespace Siltline
                     new[]{Frames,Scale,Stats} : new[]{Window,Size,Refresh,Frames,Scale,Stats}),
                 ("Graphics",Graphics),
                 ("Effects",new[]{Lighting,Post,Bloom,Exposure,Contrast,Motion,HudScale}),
-                ("Audio",new[]{Mute,Volume,Combat,Effects,Selection,Orders,Errors,Results}),
+                ("Audio",new[]{Mute,Volume,Combat,Effects,Voices,Selection,Orders,Errors,Results}),
                 ("Camera",new[]{Pan,Zoom,Turn,Boost,Invert,Anchor}),
                 ("Interface",new[]{Tips,Hints,Roster,Radio,Notices,Clock}),
                 ("Gameplay",new[]{StartPaused,Rival,FocusPause,Fast,DoubleClick,Drag,Modifier})

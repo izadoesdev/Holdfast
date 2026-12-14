@@ -9,7 +9,7 @@ namespace Siltline
     {
         public const float Step = .05f;
         public readonly Battlefield Map;
-        public readonly CommandPost Headquarters = new CommandPost();
+        public readonly CommandPost Headquarters = new CommandPost { Net = new RadioNet() };
         public IReadOnlyList<Group> Groups => Headquarters.Units;
         public int Ticks { get; private set; }
         public float Seconds => Ticks * Step;

@@ -1,0 +1,207 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+
+namespace Siltline.Editor
+{
+    // The company net: what squads say comes from their own roll calls, a
+    // fight escalates instead of repeating, the player's orders go out and
+    // are answered, every line has a voice for every speaker, and the voices
+    // play one at a time with captions that match the clips. The rendered
+    // exchanges are written to Logs/siltline/RadioNet.wav to be listened to.
+    public static class RadioChecks
+    {
+        static void Check(bool ok,string message)
+        {
+            if (!ok) throw new InvalidOperationException("Radio net: "+message);
+        }
+
+        public static string Run(Vale vale)
+        {
+            Arcs();
+            Library();
+
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var game=new Skirmish(flat);
+            Vector2 Open(Vector2 near)
+            {
+                Check(game.Map.Routes.Nearest(near,Travel.Foot,out var open,12),"no open ground near "+near);
+                return open;
+            }
+            var start=Open(new Vector2(40.5f,120.5f));
+            var squad=game.StageCheck(1,Role.Line,start,"Squad 01");
+            var second=game.StageCheck(1,Role.Line,Open(start+new Vector2(-30,-8)),"Squad 02");
+            var medic=game.StageCheck(1,Role.Medic,Open(start+new Vector2(-40,10)),"Medic 01");
+            var host=new GameObject("Radio check");
+            var voices=new SquadVoices(game,host.transform);
+            var heard=new List<(string speaker,string caption)>();
+            var recording=new List<float>();
+            voices.Heard=(speaker,caption,samples,length) =>
+            {
+                heard.Add((speaker,caption));
+                for (int i=0;i<length;i++) recording.Add(samples[i]);
+                for (int i=0;i<4000;i++) recording.Add(0);
+            };
+            float clock=0;
+            var net=game.Headquarters.Net;
+            void Run(int ticks)
+            {
+                for (int i=0;i<ticks;i++)
+                {
+                    game.Tick();
+                    // Three drawn frames a tick: the net keeps up at 1x.
+                    for (int f=0;f<3;f++) voices.Update(false,clock+=Skirmish.Step/3);
+                }
+            }
+            List<RadioCall> Of(Section s) => new List<RadioCall>(net.Calls).FindAll(c => c.Unit==s.Id);
+            try
+            {
+                Run(20);
+                var group=game.Groups[squad.Id];
+                Check(game.Move(group,Open(start+new Vector2(0,24))),"move refused");
+                Run(300);
+                var own=Of(squad);
+                int order=own.FindIndex(c => c.Say==Say.Order), ack=own.FindIndex(c => c.Say==Say.Ack);
+                Check(order>=0 && ack>order && own[ack].Task==Tasking.Move,"move order not sent and answered: "+Describe(own));
+                Check(own.Exists(c => c.Say==Say.InPosition),"no arrival call: "+Describe(own));
+                Check(heard.Exists(h => h.speaker=="Command" && h.caption.StartsWith("Squad One, Command, ")),
+                    "the command post never voiced the order: "+Transcript(heard));
+                Check(heard.Exists(h => h.speaker=="Squad 01" && h.caption.Contains("Squad One")),
+                    "the squad never answered on the net: "+Transcript(heard));
+
+                // An enemy squad opens up from 40 m. The squad reports the
+                // fight once and only ever gets more urgent until it is over.
+                int calm=net.Serial;
+                var enemy=game.StageCheck(-1,Role.Line,Open(squad.Position+new Vector2(40,0)));
+                foreach (var p in enemy.People) p.Facing=Vector2.left;
+                Run(1200);
+                var fight=Of(squad).FindAll(c => c.Serial>calm);
+                Check(fight.Exists(c => c.Say is Say.Contact or Say.TakingFire or Say.Pinned or Say.Flanked or Say.Surrounded or Say.Swarmed),
+                    "never called the fight: "+Describe(fight));
+                var last=new Dictionary<Say,int>();
+                foreach (var c in fight)
+                {
+                    if (c.Say is Say.Ack or Say.InPosition or Say.Order) continue;
+                    if (last.TryGetValue(c.Say,out int at))
+                        Check(c.At-at>=200 || c.Say is Say.ManDown or Say.Wounded or Say.Killed,
+                            $"{c.Say} repeated {c.At-at} ticks apart: "+Describe(fight));
+                    last[c.Say]=c.At;
+                }
+                Check(fight.FindAll(c => c.Say==Say.TakingFire).Count<=2,"taking fire told over and over: "+Describe(fight));
+
+                // Casualties are told by the unit with how many, and answered.
+                calm=net.Serial;
+                squad.People[2].Wound(false);
+                Run(120);
+                var wounded=Of(squad).FindAll(c => c.Serial>calm);
+                Check(wounded.Exists(c => c.Say is Say.ManDown or Say.Wounded or Say.Losses or Say.Killed),
+                    "a wounded man was never called in: "+Describe(wounded));
+                Run(600);
+                Check(voices.Spoken>=6,"the net said too little: "+voices.Spoken);
+                Check(heard.TrueForAll(h => Ascii(h.caption)),"a caption the HUD cannot draw");
+                for (int i=1;i<heard.Count;i++)
+                    Check(heard[i].caption!=heard[i-1].caption || heard[i].speaker!=heard[i-1].speaker,
+                        "the same line twice in a row: "+heard[i].caption);
+                Check(heard.Exists(h => h.speaker=="Command" && !h.caption.StartsWith("Squad")) ||
+                      heard.Exists(h => h.speaker!="Command" && h.speaker!="Squad 01"),
+                    "nobody ever answered a call: "+Transcript(heard));
+                Write(recording);
+                Debug.Log("RADIO transcript: "+Transcript(heard));
+                return $"{net.Serial} calls, {voices.Spoken} lines spoken, {voices.Dropped} dropped as stale or superseded, " +
+                       $"{recording.Count/22050f:F0} s written";
+            }
+            finally
+            {
+                voices.Dispose();
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        // Threats all round, on one side and on a flank.
+        static void Arcs()
+        {
+            var all=new List<Vector2>{ Vector2.right*20,Vector2.up*30,Vector2.left*25,Vector2.down*15 };
+            Check(RadioNet.LargestGap(all,80)<130,"four sides not surrounded");
+            var flank=new List<Vector2>{ Vector2.right*20,new Vector2(-10,30) };
+            float gap=RadioNet.LargestGap(flank,80);
+            Check(gap>=130 && gap<270,"front and side not a flank: "+gap);
+            var front=new List<Vector2>{ Vector2.right*20,new Vector2(20,4) };
+            Check(RadioNet.LargestGap(front,80)>=270,"one front called a flank");
+            Check(RadioNet.LargestGap(new List<Vector2>{ Vector2.right*200,Vector2.left*200 },80)==360,"far threats counted close");
+        }
+
+        // Every line the net can say has a caption and a clip for every voice.
+        static void Library()
+        {
+            var table=Resources.Load<TextAsset>("Field/Voices/Lines");
+            Check(table!=null,"Lines.txt missing");
+            var rows=new List<(string line,int variant)>();
+            var keys=new HashSet<string>();
+            foreach (var row in table.text.Split('\n'))
+            {
+                var cells=row.Split('|');
+                if (cells.Length!=3) continue;
+                rows.Add((cells[0],int.Parse(cells[1])));
+                keys.Add(cells[0]);
+                Check(Ascii(cells[2]),"caption the HUD cannot draw: "+cells[2]);
+            }
+            var needed=new List<string>{ "CallCommand","Number1","Number12","Copy","CopyUrgent","CopyWounded","CopyContact",
+                "CopyIncoming","WellDone","Check","Lost","Unable","InPosition","Paused","Home","Back","ContactMen",
+                "ContactArmour","Close","Fifty","Hundred","Far","TakingFire","NeedHelp","Incoming","Engaged","SeeThem",
+                "Near","Distant","Steady","MedicHere","Gone","Hit","Burning","Killed","Quiet","FallBack" };
+            foreach (Tasking t in Enum.GetValues(typeof(Tasking)))
+            {
+                needed.Add("Ack"+t);
+                if (t!=Tasking.Fire) needed.Add("Order"+t);
+            }
+            foreach (var say in new[]{ Say.Pinned,Say.Flanked,Say.Surrounded,Say.Swarmed,Say.Losses,Say.ManDown,Say.Wounded,
+                Say.AmmoLow,Say.AmmoOut,Say.Spent }) needed.Add(say.ToString());
+            foreach (var b in new[]{ "North","NorthEast","East","SouthEast","South","SouthWest","West","NorthWest" }) needed.Add(b);
+            foreach (var call in new[]{ "Squad","Scout","Crew","Digger","Medic","Carrier","Gunners","AT","Tank","IFV","AFV",
+                "Sniper","Specialists","Mortar","Drone","Freight","Ambulance","Workshop" }) needed.Add("Call"+call);
+            foreach (var key in needed) Check(keys.Contains(key),"no line for "+key);
+            int folders=0;
+            while (Resources.Load<AudioClip>($"Field/Voices/Field{folders}/CallCommand0")!=null) folders++;
+            Check(folders>=6,"too few field voices: "+folders);
+            for (int f=-1;f<folders;f++)
+            {
+                string folder=f<0 ? "Command" : "Field"+f;
+                foreach (var (line,variant) in rows)
+                {
+                    bool chief=line.StartsWith("Order") || line.StartsWith("Copy") || line is "WellDone" or "Check" or "Lost";
+                    bool shared=line.StartsWith("Call") || line.StartsWith("Number");
+                    if (!shared && chief!=(f<0)) continue;
+                    var clip=Resources.Load<AudioClip>($"Field/Voices/{folder}/{line}{variant}");
+                    Check(clip!=null && clip.channels==1 && clip.length>.15f && clip.length<6,$"bad clip {folder}/{line}{variant}");
+                }
+            }
+        }
+
+        static bool Ascii(string text)
+        {
+            foreach (char c in text) if (c<' ' || c>'~') return false;
+            return text.Length>0;
+        }
+
+        static string Describe(List<RadioCall> calls) =>
+            string.Join(", ",calls.ConvertAll(c => $"{c.Say}@{c.At}"));
+
+        static string Transcript(List<(string speaker,string caption)> lines) =>
+            string.Join(" | ",lines.ConvertAll(l => l.speaker+": "+l.caption));
+
+        static void Write(List<float> samples)
+        {
+            var path=Path.Combine(Directory.GetCurrentDirectory(),"Logs","siltline","RadioNet.wav");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            using var file=new BinaryWriter(File.Create(path));
+            int bytes=samples.Count*2;
+            file.Write(System.Text.Encoding.ASCII.GetBytes("RIFF")); file.Write(36+bytes); file.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
+            file.Write(16); file.Write((short)1); file.Write((short)1); file.Write(22050); file.Write(22050*2);
+            file.Write((short)2); file.Write((short)16); file.Write(System.Text.Encoding.ASCII.GetBytes("data")); file.Write(bytes);
+            foreach (float s in samples) file.Write((short)Mathf.Clamp(Mathf.RoundToInt(s*32767),-32768,32767));
+        }
+    }
+}

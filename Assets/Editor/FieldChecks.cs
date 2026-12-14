@@ -208,6 +208,7 @@ namespace Siltline.Editor
         static void MoteContact() => MoteContactChecks.Run();
         static void Smoke() => SmokeChecks.Run();
         static void SpatialAudio() => SpatialAudioChecks.Run();
+        static string RadioNet(Vale vale) => RadioChecks.Run(vale);
         static void FieldWear() => FieldWearChecks.Run();
         static void ConstructionStages() => ConstructionChecks.Run();
         static void Infantry() => InfantryChecks.Run();
@@ -247,6 +248,7 @@ namespace Siltline.Editor
             ShelterOrders(vale);
             CasualtyLatency(vale);
             RadioCaptions(vale);
+            RadioNet(vale);
             TankGun(vale);
             Mortars(vale);
             HullsApart(vale);
