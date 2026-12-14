@@ -235,6 +235,14 @@ namespace Siltline
             internal float Silhouette, Canopy, Ceiling;
         }
         readonly SightCell[] sight=new SightCell[Width*Height];
+        int sightRevision=1;
+        // All changes to the sight grid invalidate previously traced lines,
+        // including changes too small to affect either routing grid.
+        ref SightCell EditSight(int cell)
+        {
+            ++sightRevision;
+            return ref sight[cell];
+        }
         readonly ushort[,] fences = new ushort[Width*2,Height*2];
         // Remaining scenery a job can clear, by 16 m cell, so starting a job
         // looks only at the ground round it, never at every tuft on the map.
@@ -380,7 +388,7 @@ namespace Siltline
         void MarkCanopy(Vale.Prop prop)
         {
             int x=(int)prop.x,z=(int)prop.z;
-            ref var cell=ref sight[z*Width+x];
+            ref var cell=ref EditSight(z*Width+x);
             cell.Canopy=Mathf.Max(cell.Canopy,Natural(prop.Point)+5.4f*prop.size);
         }
 
@@ -433,7 +441,7 @@ namespace Siltline
             foreach (var tree in felled)
             {
                 int x=(int)tree.x, z=(int)tree.z;
-                sight[z*Width+x].Canopy=0;
+                EditSight(z*Width+x).Canopy=0;
                 foreach (var prop in growth[z/GrowthCell*GrowthColumns+x/GrowthCell])
                     if ((int)prop.x==x && (int)prop.z==z && Tree(prop.model)) MarkCanopy(prop);
             }
@@ -456,7 +464,7 @@ namespace Siltline
             {
                 int x = (int)b.Center.x+i, z = (int)b.Center.y+j;
                 if (x < 0 || x >= Width || z < 0 || z >= Height || i*i+j*j > b.Radius*b.Radius) continue;
-                sight[z*Width+x].Silhouette = Natural(b.Center)+1.1f;
+                EditSight(z*Width+x).Silhouette = Natural(b.Center)+1.1f;
             }
         }
 
@@ -477,7 +485,7 @@ namespace Siltline
             {
                 int x = (int)center.x+i, z = (int)center.y+j;
                 if (x < 0 || x >= Width || z < 0 || z >= Height || i*i+j*j > radius*radius) continue;
-                ref var cell=ref sight[z*Width+x];
+                ref var cell=ref EditSight(z*Width+x);
                 cell.Silhouette=Mathf.Max(cell.Silhouette,top);
             }
         }
@@ -494,7 +502,7 @@ namespace Siltline
                 if (!Inside(p)) continue;
                 Routes.Block(p,.75f,Travel.Foot);
                 Routes.Block(p,1.9f,Travel.Wheel);
-                ref var cell=ref sight[(int)p.y*Width+(int)p.x];
+                ref var cell=ref EditSight((int)p.y*Width+(int)p.x);
                 cell.Silhouette=Mathf.Max(cell.Silhouette,top);
             }
         }
@@ -614,8 +622,32 @@ namespace Siltline
         // Walls of the building someone looks out of, or into, don't block that
         // look: a window does. Every other building, rise and treeline still does.
         const float SightDensity=1.5f;
-        public bool ClearView(Vector2 a, float aHeight, Vector2 b, float bHeight, Structure from = null, Structure into = null) =>
-            ClearView(a,aHeight,b,bHeight,SightDensity,from,into);
+        // Observation, tracking and the camera can ask about the same ground.
+        // Reuse only the terrain trace. Facing, range and posture are always
+        // tested anew by the caller. Collisions simply replace an old entry.
+        struct SightLine
+        {
+            public int Revision;
+            public Vector2 A, B;
+            public float HeightA, HeightB;
+            public Structure From, Into;
+            public bool Clear;
+        }
+        readonly SightLine[] sightLines=new SightLine[1024];
+        internal int SightTraces { get; private set; }
+
+        public bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
+        {
+            int first=(int)a.y*Width+(int)a.x, second=(int)b.y*Width+(int)b.x;
+            ref var line=ref sightLines[((first*397)^second)&(sightLines.Length-1)];
+            if (line.Revision==sightRevision && line.A.Equals(a) && line.B.Equals(b) &&
+                line.HeightA==aHeight && line.HeightB==bHeight && line.From==from && line.Into==into)
+                return line.Clear;
+            ++SightTraces;
+            line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
+                From=from, Into=into, Clear=ClearView(a,aHeight,b,bHeight,SightDensity,from,into) };
+            return line.Clear;
+        }
 
         // `density` samples per metre: 1.5 for anyone looking; planning a route
         // or a post can make do with a sample every two metres.
@@ -634,7 +666,7 @@ namespace Siltline
                 float h = Mathf.LerpUnclamped(start,end,t);
                 // Buildings, trees and walls first: a table lookup, where the
                 // ground height takes interpolation.
-                ref var cell=ref sight[(int)p.y*Width+(int)p.x];
+                ref readonly var cell=ref sight[(int)p.y*Width+(int)p.x];
                 if ((cell.Silhouette > h || cell.Canopy > h) &&
                     !((from != null && from.Contains(p,.8f)) || (into != null && into.Contains(p,.8f)))) return false;
                 if (cell.Ceiling > h && Elevation(p) > h) return false;
@@ -718,7 +750,7 @@ namespace Siltline
                 Routes.Block(p, type == Works.TankTraps ? 1.5f : 1.25f, Travel.Wheel);
                 if (type != Works.Sandbags) continue;
                 rails[(int)(p.x*2),(int)(p.y*2)] = true;
-                ref var cell=ref sight[(int)p.y*Width+(int)p.x];
+                ref var cell=ref EditSight((int)p.y*Width+(int)p.x);
                 cell.Silhouette=Mathf.Max(cell.Silhouette,Natural(p)+1.15f);
             }
             if (type != Works.Sandbags) return;
@@ -753,6 +785,7 @@ namespace Siltline
 
         public void Excavate(Vector2 a, Vector2 b)
         {
+            ++sightRevision;
             hasExcavation = true;
             Cuts.Add((a, b));
             int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-5);

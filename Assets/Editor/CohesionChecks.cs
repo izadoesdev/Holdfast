@@ -208,6 +208,12 @@ namespace Siltline.Editor
             Check(leader.Position.x>start.x && leader.Facing.x>0,"no movement on the order tick");
             var cancelled=squad.People[2];
             cancelled.Accept(map,cancelled.Position,2);
+            var tired=squad.People[3];
+            var stop=tired.Position;
+            tired.Fatigue=.92f;
+            tired.Step(map,1);
+            Check(tired.Duty==Duty.Resting && !tired.Walking && tired.Position==stop,
+                "a cancelled search kept an exhausted walker moving");
             // A simultaneous route preview uses its own scratch space.
             var path=new System.Collections.Generic.List<Vector2>();
             long before=nav.Expanded;
@@ -224,6 +230,7 @@ namespace Siltline.Editor
             Check(ticks<60 && leader.StepsLeft>=path.Count && squad.People[1].StepsLeft>1,"did not finish deferred paths");
             Check(nav.Searches==2,"followers repeated their leader's search");
             Check(!cancelled.Walking && cancelled.LastOrder==2,"old route replaced a new order");
+            Check(!tired.Walking && tired.Position==stop,"queue completion restarted a cancelled walk");
         }
 
         static void Recovery(Vale flat)

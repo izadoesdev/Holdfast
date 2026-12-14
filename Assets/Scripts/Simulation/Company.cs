@@ -270,6 +270,12 @@ namespace Siltline
 
     public readonly struct Sighting
     {
+        internal static bool Recent(int sawAt,int heardAt,int tick)
+        {
+            int latest=Mathf.Max(sawAt,heardAt);
+            return latest>=0 && tick-latest<85;
+        }
+
         public readonly int Key, At;
         public readonly string Source;
         public readonly Vector2 Position, Facing;

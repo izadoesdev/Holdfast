@@ -839,6 +839,21 @@ namespace Siltline.Editor
             }
             var fight=Encounter(30,out var exposed,out var trench);
             var samples=new List<VisibleEnemy>();
+            // Keep the starting yard out of sight. Six closer witnesses are
+            // screened from the outset, then the scouts lose their view too.
+            var screened=new Skirmish(vale);
+            var center=new Vector2(55,270);
+            var opponents=screened.StageCheck(-1,Role.Line,center);
+            screened.StageCheck(1,Role.Line,center+Vector2.left*30);
+            screened.Map.BlockSite(center+Vector2.left*15,6,8);
+            var observers=screened.StageCheck(1,Role.Scout,center+Vector2.up*45);
+            screened.VisibleEnemies(1,samples);
+            Require(samples.Count==opponents.People.Length && Array.TrueForAll(opponents.People,
+                p=>p.Witness?.Team==observers),"a blocked squad masked a scout's clear view");
+            screened.Map.BlockSite(center+Vector2.up*22,6,8);
+            screened.Tick();
+            screened.VisibleEnemies(1,samples);
+            Require(samples.Count==0,"lost witness kept contacts visible through a new obstacle");
             fight.VisibleEnemies(1,samples);
             Require(samples.Count==trench.People.Length && fight.Headquarters.Contacts.Count==0,"direct sight depends on radio");
             Advance(fight,40);
@@ -2660,6 +2675,29 @@ namespace Siltline.Editor
 
         static void UnitOrders(Vale vale)
         {
+            var halt=new Skirmish(vale);
+            var walkers=halt.StageCheck(1,Role.Line,vale.home+Vector2.right*25);
+            var moving=halt.Groups[walkers.Id];
+            var destination=halt.Structures[0];
+            Require(halt.Garrison(moving,destination),"building order refused");
+            for (int i=0;i<240 && walkers.Garrison==null;i++) halt.Tick();
+            Require(walkers.Garrison==destination && walkers.Leader.Walking && !walkers.Leader.Inside,
+                "did not start walking to a post");
+            halt.Stop(moving);
+            Advance(halt,10);
+            Require(!moving.Pending && walkers.Garrison==null && moving.Target<0 &&
+                Array.TrueForAll(walkers.People,p=>p.Building==null && !p.Walking),
+                "halt on approach kept the old assignment");
+            var sentries=halt.StageCheck(1,Role.Scout,destination.Door);
+            var held=halt.Groups[sentries.Id];
+            Require(halt.Garrison(held,destination),"second building order refused");
+            for (int i=0;i<500 && !sentries.Leader.AtPost;i++) halt.Tick();
+            Require(sentries.Leader.AtPost,"never reached a working post");
+            halt.Stop(held);
+            Advance(halt,10);
+            Require(!held.Pending && sentries.Garrison==destination && held.Garrison==destination.Id &&
+                sentries.Leader.AtPost,"halt evicted an existing occupant");
+
             foreach (var role in new[]{Role.Scout,Role.Hauler})
             {
                 var orders=new Skirmish(vale);

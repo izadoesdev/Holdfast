@@ -365,12 +365,9 @@ namespace Siltline
             return supported ? MarchGround.Road : MarchGround.Direct;
         }
 
-        // Pace and cover on the march, from what the section's members can see
-        // of each other: how far the furthest trails its station, and whether
-        // anyone has an enemy in sight or is under fire, so half covers the other.
+        // Choose ground and schedule handovers from the section's own reports.
         void March(Section s)
         {
-            s.Straggle = 0;
             bool wasCovering=s.Overwatch;
             s.Overwatch = false;
             if (!s.Stats.Human) return;
@@ -388,24 +385,18 @@ namespace Siltline
                     break;
                 }
             }
-            if (!leader.Walking || leader.Duty != Duty.Moving) return;
-            int alert = 0, mobile = 0, movingHalves = 0;
+            if (s.Role is not (Role.Line or Role.Guard) || !leader.Walking || leader.Duty!=Duty.Moving) return;
+            int mobile=0, movingHalves=0;
+            bool alert=false;
             foreach (var p in s.People)
             {
                 if (!p.Mobile) continue;
                 ++mobile;
-                if (p.Walking && p.LastOrder==leader.LastOrder && p.Duty==Duty.Moving &&
-                    p.Health==Condition.Fit && !p.Pinned && !p.Inside)
-                    movingHalves |= 1 << (p.Slot&1);
-                if (p != leader && p.Walking && p.LastOrder == leader.LastOrder)
-                {
-                    float behind = Vector2.Dot(leader.Position-p.Position,leader.Facing)-p.Station;
-                    if (behind < 25) s.Straggle = Mathf.Max(s.Straggle,behind);
-                }
-                if ((p.Seen.HasValue && Ticks-p.Seen.Value.At < 60) || p.Strain > .3f) ++alert;
+                if (p.CanBound) movingHalves |= 1 << (p.Slot&1);
+                if ((p.Seen.HasValue && Ticks-p.Seen.Value.At<60) || p.Strain>.3f) alert=true;
             }
             // Don't wait for a handover from a half that can't move.
-            s.Overwatch = mobile >= 4 && movingHalves==3 && alert>0 && (s.Role==Role.Line || s.Role==Role.Guard);
+            s.Overwatch = mobile>=4 && movingHalves==3 && alert;
             if (s.Overwatch && (!wasCovering || Ticks>=s.NextBound))
             {
                 // Time each handover from the squad's contact, not a global beat.

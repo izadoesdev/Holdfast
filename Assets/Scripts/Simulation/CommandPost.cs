@@ -254,7 +254,7 @@ namespace Siltline
                 if (p.Condition == Condition.Injured || p.Condition == Condition.Unable) ++Wounded;
                 if (s.Party >= 0 && (p.Position-Destination).sqrMagnitude > (AtPoint-Destination).sqrMagnitude)
                     AtPoint = p.Position;
-                if ((p.SawAt >= 0 && tick-p.SawAt < 85) || (p.HeardAt >= 0 && tick-p.HeardAt < 85)) Contact = true;
+                if (Sighting.Recent(p.SawAt,p.HeardAt,tick)) Contact = true;
                 if (p.Duty == Duty.Moving || p.Duty == Duty.Returning || p.Duty == Duty.SeekingShelter) Moving = true;
                 if (p.Building >= 0 && (Garrison < 0 || Garrison == p.Building))
                 {

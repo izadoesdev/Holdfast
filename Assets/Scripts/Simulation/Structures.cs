@@ -431,7 +431,7 @@ namespace Siltline
                     if (b.Stage>b.LastStage)
                     {
                         for (int i=0;i<b.Holders.Length;i++)
-                            if (!b.Available(i)) b.Holders[i]?.LeaveRoom(Map);
+                            if (b.Holders[i] is Person holder && !b.Available(i)) holder.LosePost(Map,Ticks);
                         if (b.Side!=0) Desk(b.Side).LogAt(Ticks,$"{b.Name} damaged / {b.Capacity} spaces left",true);
                     }
                     b.LastStage=b.Stage;
@@ -576,6 +576,17 @@ namespace Siltline
         Structure after;
         bool exiting, displaced;
         int retry;
+        const float DoorReachSquared=2.6f;
+
+        // A lost reservation and a lost room have different consequences.
+        // Someone still outside can keep the same route to another window.
+        internal void LosePost(Battlefield map,int tick)
+        {
+            if (Inside || !Mobile) { LeaveRoom(map); return; }
+            Building.Release(this,Post);
+            Post=Building.Reserve(this);
+            if (Post<0) ApproachPost(map,tick);
+        }
 
         public bool Hold(Battlefield map, Structure building, int number)
         {
@@ -592,13 +603,20 @@ namespace Siltline
             if (Building != building) Abandon();
             Building = building;
             Post = building.Reserve(this);
-            if (Post<0) Goal=Outside(map,int.MaxValue);
+            return ApproachPost(map,int.MaxValue);
+        }
+
+        bool ApproachPost(Battlefield map,int tick)
+        {
+            Goal=Post<0 ? Outside(map,tick) : Building.Door;
             if (patient != null || Duty == Duty.SeekingShelter || Duty == Duty.Resting) return true;
-            if (Route(map,Goal,Duty.Moving) && !Short) return true;
-            // The door is beyond wire or water: don't stand at the wire waiting.
-            Abandon();
-            steps.Clear();
-            Duty = Duty.Waiting;
+            // A blocked door can snap to a free cell too far away to enter.
+            // Reject it once instead of repeatedly walking to that same cell.
+            var entry=Goal;
+            bool reachable=Post<0 || map.Routes.NearestReachable(Position,Goal,Travel.Foot,out entry,2) &&
+                (entry-Goal).sqrMagnitude<=DoorReachSquared;
+            if (reachable && Route(map,entry,Duty.Moving) && !Short) return true;
+            LeaveRoom(map);
             return false;
         }
 
@@ -626,9 +644,11 @@ namespace Siltline
                 return;
             }
             Abandon();
+            Goal=Position;
             if (patient!=null || !Mobile) return;
             steps.Clear();
-            Goal=Position;
+            pendingFoot=Short=Stalled=false;
+            destination=Position;
             Velocity=Vector2.zero;
             Duty=Duty.Waiting;
         }
@@ -660,8 +680,16 @@ namespace Siltline
 
         void Return()
         {
-            exiting = false;
             after = null;
+            if (!Building.Available(Post))
+            {
+                // A halt or a repeated hold cannot put someone back into
+                // the room that forced them out.
+                if (exiting) displaced=true;
+                else Exit(forced:true);
+                return;
+            }
+            exiting = displaced = false;
             Way(relief>=0 ? reached : reached+1);
             relief=-1;
         }
@@ -719,7 +747,7 @@ namespace Siltline
         // is free, otherwise wait in cover nearby and try again.
         void Approach(Battlefield map, int tick)
         {
-            bool atDoor = (Position-Building.Door).sqrMagnitude <= 2.6f;
+            bool atDoor = (Position-Building.Door).sqrMagnitude <= DoorReachSquared;
             if (tick<retry && (Post<0 || !atDoor)) return;
             retry = tick+20+Key%7;
             if (Post < 0) Post = Building.Reserve(this);
@@ -734,12 +762,8 @@ namespace Siltline
                 }
                 return;
             }
+            if (!atDoor) { ApproachPost(map,tick); return; }
             Goal=Building.Door;
-            if (!atDoor)
-            {
-                if (!Route(map,Building.Door,Duty.Moving) || Short) { Abandon(); steps.Clear(); Duty = Duty.Waiting; }
-                return;
-            }
             if (tick<Building.DoorFreeAt) return;
             Building.DoorFreeAt=tick+9;
             Inside = true;
@@ -776,10 +800,9 @@ namespace Siltline
             int period=120+Key%41;
             float phase=(tick+Key*37)%period;
             float turn=32*Mathf.Clamp(Mathf.Sin(phase*(2*Mathf.PI/period))*1.35f,-1,1);
-            var report=LatestReport;
-            if (report.HasValue && tick-report.Value.At<85)
+            if (RecentReport(tick) is Sighting report)
             {
-                var toward=report.Value.Position-Building.Window(Post);
+                var toward=report.Position-Building.Window(Post);
                 if (Vector2.Dot(toward,outward)>0) turn=Mathf.Clamp(Vector2.SignedAngle(outward,toward),-65,65);
             }
             if (Pinned) turn=0;
@@ -870,7 +893,7 @@ namespace Siltline
                 // Check the last known direction again in the open. A report
                 // can turn the head, but only a new observation finds a contact.
                 DropContact(tick);
-                if (tick>=pressureUntil && LatestReport is Sighting report && tick-report.At<85)
+                if (tick>=pressureUntil && RecentReport(tick) is Sighting report)
                 {
                     danger=report.Position;
                     alarmUntil=Mathf.Max(alarmUntil,tick+24);

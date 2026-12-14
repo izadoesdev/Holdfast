@@ -81,9 +81,16 @@ namespace Siltline.Editor
             var unknown=hidden.Leader;
             unknown.Position=contact.Position;
             Check(!new Look(actor,2).Sees(game.Map,unknown),"tracking granted rear vision for new contacts");
+            int traces=game.Map.SightTraces;
+            for (int t=3;t<=22;t++) actor.Track(game.Map,t);
+            Check(actor.Target==contact && game.Map.SightTraces==traces,
+                "kept tracing unchanged terrain between stationary actors");
+            contact.Position+=Vector2.right*.05f;
+            actor.Track(game.Map,23);
+            Check(game.Map.SightTraces==traces+1,"movement within a cell reused the old sight line");
             game.Map.BlockSite((actor.Position+contact.Position)*.5f,4,8);
-            actor.Track(game.Map,3);
-            Check(actor.Target==null && actor.NextCheck==4,"kept tracking through cover");
+            actor.Track(game.Map,24);
+            Check(actor.Target==null && actor.NextCheck==25,"kept tracking through cover");
         }
 
         static void MovingFire(Vale flat,Vector2 at)
@@ -216,6 +223,7 @@ namespace Siltline.Editor
             var guard=team.People[1];
             StartLeg(map,runner,at);
             StartLeg(map,guard,at+Vector2.right*3);
+            runner.Fatigue=guard.Fatigue=.2f;
             team.Overwatch=true;
             team.Bound=guard.Slot%2;
             runner.Facing=guard.Facing=Vector2.up;
@@ -237,6 +245,12 @@ namespace Siltline.Editor
                 runner.Running && runner.Fatigue>guard.Fatigue,
                 $"exposed walker did not accelerate: {pose.Stance}, {pose.Speed:F2}");
             Check(guard.Position.y==at.y && guard.Stance!=Stance.Stand,"covering member rushed too");
+            guard.CheckPassage(map.Routes);
+            Check(!guard.Delayed && !guard.InPassage && guard.Fatigue<.2f,
+                $"covering counted as a jam or a march: delayed={guard.Delayed}, fatigue={guard.Fatigue:F3}");
+            team.Bound=runner.Slot%2;
+            for (int t=36;t<=52;t++) guard.Step(map,t);
+            Check(guard.Running && guard.Position.y>at.y+2,"covering member missed the handover");
             team.OrderedStance=Stance.Crouch;
             runner.Step(map,36);
             Check(runner.Stance==Stance.Crouch && !runner.Running,"dash ignored explicit crouch");
@@ -297,16 +311,26 @@ namespace Siltline.Editor
         {
             var map=new Battlefield(flat);
             var house=new Structure(0,"Farm","House",at,0,4,map.Routes,at+Vector2.down*15);
-            var p=new Section(0,-1,Role.Guard,"Watch",house.Door,-1,map,0).Leader;
+            var p=new Section(0,-1,Role.Guard,"Watch",house.Door+Vector2.down*15,-1,map,0).Leader;
             int tick=0;
-            void Enter(int serial)
+            void ReachPost()
             {
-                Check(p.Hold(map,house,serial),"entry refused");
                 for (int i=0;i<400 && !p.AtPost;i++) p.Step(map,++tick);
                 Check(p.AtPost,"never reached the window");
             }
-            Enter(1);
-            p.LeaveRoom(map);
+            Check(p.Hold(map,house,1) && p.Walking,"entry refused");
+            int lost=p.Post, searches=map.Routes.Searches;
+            house.BreakOrigin=house.Post(lost);
+            house.Integrity=.74f;
+            p.LosePost(map,tick);
+            Check(p.Post>=0 && house.Available(p.Post) && house.Holders[lost]==null &&
+                p.Walking && map.Routes.Searches==searches,"lost reservation discarded a good approach");
+            ReachPost();
+            house.BreakOrigin=house.Post(p.Post);
+            house.Integrity=.49f;
+            Check(!house.Available(p.Post),"damage missed the occupied room");
+            p.LosePost(map,tick);
+            Check(p.Accept(map,p.Position,2) && p.Hold(map,house,3),"halt or repeat hold refused");
             var threat=house.Door+Vector2.right*25;
             for (int i=0;i<300 && p.Inside;i++)
             {
@@ -317,9 +341,10 @@ namespace Siltline.Editor
                 p.NextCheck==tick+1 && p.Target==null,"left a lost post into danger or skipped fresh observation");
             for (int i=0;i<12;i++) p.Step(map,++tick);
             Check(p.Facing.x>.8f && p.Position.x<house.Door.x,"walked away still facing down the hall");
-            Enter(2);
+            Check(p.Hold(map,house,4),"reentry refused");
+            ReachPost();
             var order=house.Door+Vector2.down*15;
-            Check(p.Accept(map,order,3),"evacuation refused");
+            Check(p.Accept(map,order,5),"evacuation refused");
             p.Step(map,++tick);
             house.Integrity=0;
             p.Eject(map,tick);
@@ -327,6 +352,11 @@ namespace Siltline.Editor
                 "collapse cancelled the newer move");
             for (int i=0;i<400 && p.Walking;i++) p.Step(map,++tick);
             Check((p.Position-order).sqrMagnitude<.1f,"never finished the interrupted move");
+
+            var blocked=new Structure(1,"Farm","Blocked",at+Vector2.right*25,0,4,map.Routes,order);
+            map.Routes.Block(blocked.Door,3,Travel.Foot);
+            Check(!p.Hold(map,blocked,6) && p.Building==null && !p.Walking &&
+                Array.TrueForAll(blocked.Holders,h=>h==null),"kept trying a sealed doorway");
         }
 
         static void Rendezvous(Vale flat,Vector2 at)
