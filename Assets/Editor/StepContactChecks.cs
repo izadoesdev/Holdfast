@@ -1,0 +1,77 @@
+using System;
+using UnityEngine;
+
+namespace Siltline.Editor
+{
+    public static class StepContactChecks
+    {
+        static void Check(bool ok,string message)
+        {
+            if (!ok) throw new InvalidOperationException("Step contact: "+message);
+        }
+
+        static void House(Structure room)
+        {
+            FieldView.StepRun At(float x,float z,float lift=0) =>
+                new(room,room.ToWorld(new Vector2(x,z)),lift,0,0);
+            FieldView.StepRun Flight(float d) => At(-.26f,2.275f-d,
+                Structure.Upstairs*Mathf.Clamp01((d+.145f)/3.22f));
+            Check(At(0,-4).Height==0 && Mathf.Abs(At(0,-3.13f).Height-.23f)<.001f &&
+                Mathf.Abs(At(0,-2.73f).Height-.46f)<.001f,"yard, step or sill at the wrong height");
+            Check(At(.36f,1).Weight==0 && At(0,-3.13f,Structure.Upstairs).Weight==0,
+                "hall or upper landing inherited ground-floor contacts");
+            const float pitch=2.8f/11;
+            for (int i=0;i<11;i++)
+            {
+                float d=(i+.5f)*pitch;
+                var run=Flight(d);
+                float top=.46f+.0245f+(i+1)*Structure.Upstairs/11;
+                Check(run.Weight>.99f && Mathf.Abs(run.Floor(d)-top)<.001f,"missed stair cap "+i);
+                if ((i&1)!=0) continue;
+                bool odd=(i&2)!=0;
+                var foot=run.Foot(odd);
+                Check(Mathf.Abs(foot.x-d)<.001f && Mathf.Abs(foot.y-top)<.001f &&
+                    foot==Flight(d-.08f).Foot(odd) && foot==Flight(d+.08f).Foot(odd),
+                    "support slid on ascent or descent at "+i);
+            }
+            for (int i=0;i<=280;i++)
+            {
+                var run=Flight(i*.01f);
+                var left=run.Foot(false);
+                var right=run.Foot(true);
+                Check(left.y>=run.Floor(left.x)-.001f && right.y>=run.Floor(right.x)-.001f,
+                    "swing through a riser at "+i);
+            }
+            var still=Flight(1.4f);
+            Check(still.Foot(true)==Flight(1.4f).Foot(true) && still.Foot(false)==Flight(1.4f).Foot(false) &&
+                Mathf.Abs(still.Foot(true).y-still.Foot(false).y)>.2f,"feet not separated on pause");
+        }
+
+        public static void Run()
+        {
+            var layout=Vale.Load();
+            var rail=new Vale.Prop { model="SplitRail", variety="Paddock", size=1, x=31.98f, z=139.5f, yaw=90 };
+            var bush=new Vale.Prop { model="Brush", size=1, x=36, z=140 };
+            layout.props=new[]{rail,bush};
+            var map=new Battlefield(layout);
+            House(map.Structures[0]);
+            House(map.Structures[1]);
+            var scene=new FieldView.ContactScenery();
+            scene.Sync(map);
+            var piece=scene.Near(rail.Point+Vector2.right*.3f,true,1);
+            Check(Mathf.Abs(piece.Top-map.Natural(rail.Point)-.9895f)<.001f &&
+                Mathf.Abs(piece.Closest(rail.Point).x-rail.x+.094f)<.001f,"missed a rotated top rail across cells");
+            Check(scene.Near(bush.Point,false,1).Radius>0 && scene.Near(bush.Point,false,0).Radius==0,
+                "contact disagrees with foliage setting");
+            map.Cleared.Add((rail,1,1,Vector2.right));
+            map.Cleared.Add((bush,1,1,Vector2.up));
+            scene.Sync(map);
+            Check(scene.Near(rail.Point,true,1).Radius==0 && scene.Near(bush.Point,false,1).Radius==0,
+                "cleared scenery still supports a limb");
+            map.Fence(Works.Sandbags,rail.Point-Vector2.up,rail.Point+Vector2.up);
+            scene.Sync(map);
+            Check(Mathf.Abs(scene.Near(rail.Point,true,1).Top-map.Natural(rail.Point)-1.17f)<.001f,
+                "replacement wall did not follow its own pad");
+        }
+    }
+}

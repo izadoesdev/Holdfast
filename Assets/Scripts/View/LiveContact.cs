@@ -20,29 +20,42 @@ namespace Siltline
 
         // A live pose and a fall never use the same rig together. Share the
         // cached triangular height patch, but never the solver or its history.
-        struct LiveContact
+        partial struct LiveContact
         {
             public float Detail, Knee, Palm, Grade;
             public bool Low;
-            Vector3 anchor;
-            bool pinned;
+            public bool Arms => Low || stepWeight>0 || vault>0;
+            Vector3 anchor, bend;
+            ContactShape rail;
+            StepRun steps;
+            bool pinned, held;
+            float vault, stepWeight;
 
-            public void Sample(Figure f,Battlefield map,float detail)
+            static bool Walking(Figure f) => f.ClipName is
+                "Walk" or "Run" or "Sprint" or "CrouchWalk" or "Scramble" or "Limp";
+
+            public void Sample(Figure f,Battlefield map,float detail,Structure room)
             {
-                if (detail<=0 || f.Hit.Fallen || f.Hit.Contact>0 || f.Shouldered)
+                if (f.Hit.Fallen || f.Hit.Contact>0 || f.Shouldered || detail<=0 && room==null)
                 {
                     this=default;
                     return;
                 }
                 Detail=detail;
+                Low=f.Flat>0 || LevelTake(f.ClipName) || f.ClipName=="Dive";
+                Grade=0;
+                // Keep the same floor when zooming through the IK cutoff.
+                Approach(f,map,room);
+                if (detail<=0) { this=default; return; }
                 var ground=f.Fall.Surface;
                 ground.Sample(map,f.DisplayPoint,f.LastRoom>=0,f.SampleWeight,true);
-                Low=f.Flat>0 || LevelTake(f.ClipName) || f.ClipName=="Dive";
                 Knee=LevelTake(f.ClipName) ? Stroke(f.Depth,.16f,KneeDepth,.53f,.73f) :
                     f.WindowBlend ? 1-f.Standing : Depth(f.ClipName)==KneeDepth ? f.Clip.weight : 0;
                 Palm=Low ? PalmLoad(f.ClipName,f.Depth,f.Clip.normalizedTime)*f.Clip.weight*(1-f.ReachWeight) : 0;
                 if (!f.Placed || Palm<.68f || f.RejoinOffset!=Vector2.zero) pinned=false;
-                Grade=0;
+                vault=!Low && room==null && f.ClipName=="Vault" ?
+                    detail*f.Clip.weight*Stroke(f.Clip.normalizedTime,.105f,.31f,.67f,.906f) : 0;
+                if (!f.Placed || vault==0 || f.RejoinOffset!=Vector2.zero) held=false;
                 if (f.Speed>.12f && f.LastRoom<0)
                 {
                     var step=f.Feet.Course*.42f;
@@ -51,8 +64,95 @@ namespace Siltline
             }
 
             // Called after sampling and upper-body work, before either leg.
+            public void Fit(Figure f,FieldView view)
+            {
+                if (Low) Brace(f);
+                else if (stepWeight>0) Climb(f);
+                else if (vault>0) Vault(f,view);
+                else if (f.LastRoom<0 && f.Speed>.12f && f.ReachWeight<1 && Walking(f))
+                    Balance(f,view);
+            }
+
+            void Balance(Figure f,FieldView view)
+            {
+                // Lean into the high bank, but turn the shoulder away from a
+                // branch. Move the entire grip frame. A fading sighting keeps
+                // its last bend even if the brush has since been cleared.
+                if (f.Missing==0)
+                {
+                    var p=f.DisplayPoint;
+                    var side=f.Bearing*Vector3.right;
+                    var ground=f.Fall.Surface;
+                    float cross=ground.Floor(p+side*.32f)-ground.Floor(p-side*.32f);
+                    float roll=-Mathf.Clamp(cross*22,-6,6);
+                    var at=(p+f.Feet.Course*(.26f*f.Stature)).Ground();
+                    var bush=view.contactScenery.Near(at,false,view.land.Foliage);
+                    float duck=0;
+                    if (bush.Radius>0)
+                    {
+                        var offset=bush.At-at;
+                        duck=Mathf.SmoothStep(0,1,(bush.Top-p.y-.52f*f.Stature)/.64f)*
+                            Mathf.SmoothStep(0,1,(bush.Radius+.24f-offset.magnitude)/bush.Radius);
+                        roll+=duck*9*Mathf.Clamp(Vector2.Dot(offset,side.Ground())/.35f,-1,1);
+                    }
+                    bend=new Vector3(-9*duck,0,roll)*(Detail*f.Clip.weight*(1-f.ReachWeight)*Mathf.Clamp01(f.Speed/1.4f));
+                }
+                if (bend.sqrMagnitude<.01f) return;
+                var spine=f.Upper.Bones[0];
+                spine.rotation=f.Bearing*Quaternion.Euler(bend)*Quaternion.Inverse(f.Bearing)*spine.rotation;
+            }
+
+            void Vault(Figure f,FieldView view)
+            {
+                if (f.Missing==0)
+                {
+                    var piece=view.contactScenery.Near(f.DisplayPoint.Ground(),true,1);
+                    if (piece.At!=rail.At) held=false;
+                    rail=piece;
+                }
+                if (rail.Radius==0) return;
+                var plane=view.contactPlane;
+                plane.Sample(view.game.Map,rail.At.World(rail.Top),true,0,true);
+                Clear(f,f.Left,plane);
+                Clear(f,f.Right,plane);
+
+                // Art/rig.py frees only the left glove between the reach and
+                // push-off. Pin along the timber, but let go before the arm
+                // locks if the carrier is already past it or turns away.
+                var bones=f.Upper.Bones;
+                var glove=Reach.Glove(bones[6],bones[7]);
+                float scale=f.Stature;
+                if (!held)
+                    anchor=rail.Closest(glove.Ground(),.052f*scale).World(rail.Top+.055f*scale);
+                float reach=(anchor-bones[5].position).magnitude/scale;
+                float gap=(anchor-glove).magnitude/scale;
+                float load=vault*(1-f.ReachWeight)*Mathf.SmoothStep(0,1,(.77f-reach)/.125f)*
+                    Mathf.SmoothStep(0,1,(.58f-gap)/.26f);
+                if (load<=0) return;
+                if (load>.56f) held=true;
+                FitChain(bones[5],bones[6],glove,Vector3.Lerp(glove,anchor,load),
+                    Vector3.up,rail.Top+.082f*scale,load);
+            }
+
+            void Clear(Figure f,Leg leg,LandingSurface plane)
+            {
+                var ankle=leg.boot.position;
+                var sole=leg.toe ? (ankle+leg.toe.position)*.5f : ankle;
+                float gap=(rail.Closest(sole.Ground())-sole.Ground()).magnitude-rail.Radius;
+                float weight=vault*Mathf.SmoothStep(0,1,(.42f-gap)/.29f);
+                if (weight<=0) return;
+                var angle=leg.boot.rotation;
+                float lift=plane.Sole(leg.toe,angle,ankle,f.Stature)+.026f-ankle.y;
+                if (lift<=0) return;
+                var goal=ankle+Vector3.up*(Mathf.Min(.38f*f.Stature,lift)*weight);
+                float pad=Mathf.Min(rail.Top+.105f*f.Stature,leg.knee.position.y+.12f*f.Stature);
+                leg.Save();
+                if (FitChain(leg.hip,leg.knee,ankle,goal,Vector3.up,pad,weight))
+                    leg.boot.rotation=angle;
+            }
+
             // Fit only the residual error left by the whole-body slope tilt.
-            public void Brace(Figure f)
+            void Brace(Figure f)
             {
                 var bones=f.Upper.Bones;
                 var ground=f.Fall.Surface;
@@ -122,6 +222,10 @@ namespace Siltline
             }
         }
 
+        // Scratch plane for a single horizontal tread or the top of a wall.
+        // Never replace a figure's cached ground with a raised support.
+        readonly LandingSurface contactPlane=new();
+
         // Reuse the fall contact mesh. Height fades the contact at heel lift,
         // knee release and push-off; no dark oval follows a raised limb.
         void ShadeSupport(Figure f)
@@ -148,7 +252,13 @@ namespace Siltline
             void Boot(Leg leg)
             {
                 var foot=leg.boot.position;
-                Shadow(foot,leg.toe ? leg.toe.position : foot,.136f,.09f,.58f);
+                var toe=leg.toe ? leg.toe.position : foot;
+                if (f.Contact.Tread(f,(foot+toe)*.5f,out var at))
+                {
+                    contactPlane.Sample(game.Map,at,true,0,true);
+                    effects.Contact(contactPlane,foot,toe,.084f*scale,.09f*scale,amount*.58f);
+                }
+                else Shadow(foot,toe,.136f,.09f,.58f);
                 if (!f.Contact.Low && f.Contact.Knee<=0) return;
                 var knee=leg.knee.position;
                 Shadow(knee,Vector3.Lerp(knee,foot,.45f),.154f,.115f,.55f);
