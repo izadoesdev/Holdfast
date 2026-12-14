@@ -14,9 +14,9 @@ namespace Siltline
 
         void StationHeader(Rect r,string title,string state,Color32 tint)
         {
-            Text(title,r.x+4,r.y+17,21,white,Type.Heavy,max:155);
-            Text(state,r.xMax-42,r.y+17,14,tint,Type.Heavy,Align.Right,max:110);
-            ToolIcon(new Rect(r.xMax-34,r.y+1,34,32),15,Action.Back,"Close   Esc");
+            Text(title,r.x+4,r.y+17,20,white,Type.Heavy,max:134);
+            Text(state,r.xMax-77,r.y+17,14,tint,Type.Heavy,Align.Right,max:93);
+            StationButton(new Rect(r.xMax-70,r.y+1,70,31),"Back",Action.Back,0,paper,"Back to orders   Esc");
         }
 
         void PostOrders(Rect r)
@@ -91,11 +91,20 @@ namespace Siltline
                     Dot(new Vector2(row.x+11,y),16,on?calm:quiet,true);
                     if (on) Dot(new Vector2(row.x+11,y),8,calm);
                 }
+                bool compact=pitch<34;
                 float size=Mathf.Min(46,pitch-1);
                 Portrait(Bust(role),r.x+22,y-size/2,size,locked?.55f:1);
                 float x=r.x+26+size;
-                Text(name,x,state==null?y:y-7,15,locked?quiet:paper,Type.Heavy,max:r.xMax-x-92);
-                if (state!=null) Text(state,x,y+7,13,locked?ice:eta==0 || plan && on?calm:plan?quiet:amber,max:r.xMax-x-92);
+                float width=r.xMax-x-92;
+                float statusX=compact && state!=null ? x+width*.46f : x;
+                Text(name,x,compact || state==null?y:y-7,15,locked?quiet:paper,Type.Heavy,
+                    max:statusX==x?width:statusX-x-4);
+                if (state!=null)
+                {
+                    if (compact && over) hint=Join(state,"  /  ",hint);
+                    Text(state,statusX,compact?y:y+7,13,locked?ice:eta==0 || plan && on?calm:plan?quiet:amber,
+                        max:r.xMax-statusX-92);
+                }
                 if (team!=null)
                     StationButton(new Rect(r.xMax-84,row.y+2,84,pitch-4),"Locate",Action.LocateTeam,team.Id,ice,team.Call);
                 else

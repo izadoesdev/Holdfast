@@ -49,7 +49,14 @@ shows why the battle ended, losses and both radio logs. Rematch repeats the setu
 cancels it first. **Menu** at the top of the sidebar opens the pause menu
 directly. Choose **Settings** or **Field guide**, then press Esc to return
 to the menu. Esc again returns to the field and keeps any manual pause.
-Restarting or leaving a battle requires confirmation.
+Use the up and down arrows to move through the main menu, pause menu or
+settings categories. Enter opens the selected menu item. Restarting or
+leaving a battle requires confirmation.
+
+The sidebar groups orders under **Build** and **Recruit**. Click a heading
+to cycle through its tabs and show number shortcuts. Choose a tab directly
+to leave research or cancel placement. The unit card has **Hold**, **Focus**
+and **Follow** buttons. Select a name to inspect a person and **Unit** to return.
 
 **Space** or the **Pause** button stops the clock for orders. Choose **0.5×,
 1×, 2×, 3× or 4×** at the bottom of the sidebar, or press **[** to slow down
@@ -210,15 +217,15 @@ cover. A medbay works without a dedicated squad.
 
 Select **Control** or **Supply** below the small map, or open **M** and use
 the tabs. Use **Show control on the field** or **Show supply on the field**
-to keep the overlay while giving orders. Click the highlighted tab below
-the small map to remove it.
+to keep the overlay while giving orders. Click the highlighted tab to reopen its map.
+Use the × beside that tab to remove the overlay.
 
 **Control** estimates friendly, enemy, contested and unclaimed ground from
 known sites and the last 30 seconds of reports. Hover to inspect the area
 within 60 m. In Town Control, flags take precedence inside each capture circle.
 Click a town in the list to focus the camera there.
 
-**Supply** looks down on the live field. **Stock** puts unserved shortages
+**Supply** looks down on the live field. **Destinations** puts unserved shortages
 first. Select a group or site on the map or in the list to see an available
 truck, its proposed pickup and how much the first trip could deliver. Click
 **Dispatch** to start a repeating shuttle. A group's reserve and **Add supply
@@ -230,7 +237,7 @@ To choose a specific truck, drag its marker, label or **Trucks** row onto a
 site or group. Release to preview the trip. Change the load point under
 **Pickups**. If no truck is free, you can order one here. Dragging a truck
 already on a run or using **Reroute** leaves its current assignment in place
-until you click **Replace route**. **Cancel** discards the preview.
+until you click **Replace route**. **Cancel** or **Esc** discards the replacement preview and keeps the map open.
 **Pause** keeps cargo and assignment. **Detach** or a direct order ends it.
 
 Amber dashes mark the shuttle. Blue shows its next leg. Green lines show

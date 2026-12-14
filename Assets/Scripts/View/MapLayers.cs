@@ -27,6 +27,7 @@ namespace Siltline
         static readonly string[] layers={"Map","Control","Supply"};
         internal void ShowLayer(MapLayer next)
         {
+            if (layer==next && ExpandedMap) return;
             layer=next;
             ResetSupply();
             if (next==MapLayer.Supply) OpenSupply();
@@ -39,13 +40,14 @@ namespace Siltline
             {
                 var b=new Rect(r.x+i*third,r.y,third,r.height);
                 bool pinned=mini && !ExpandedMap && i!=0 && (int)Pinned==i;
-                bool on=pinned || ExpandedMap && (int)layer==i;
-                bool hot=Hitbox(b,pinned?Action.PinLayer:mini && i==0?Action.Chart:Action.MapLayer,pinned?"Remove field overlay":i==0?"District map   M":
-                    i==1?"Show reported control and contested ground":"Inspect stores and assign supply trucks",pinned?0:i);
-                if (hot || on) Paint(b,hot?raised:slate);
-                if (on) Block(b.x,b.yMax-2,b.width,2,amber);
-                Text(mini && i==0 ? ExpandedMap?"Close":"Map M":layers[i],b.center.x,b.center.y,
-                    mini?13:16,on?amber:hot?white:paper,Type.Heavy,Align.Center,max:third-4);
+                if (pinned)
+                {
+                    b.width-=29;
+                    ToolIcon(new Rect(b.xMax,b.y,29,b.height),15,Action.PinLayer,"Remove field overlay");
+                }
+                PanelTab(b,mini && i==0?"Map   M":layers[i],mini && i==0?Action.Chart:Action.MapLayer,i,
+                    pinned || ExpandedMap && (int)layer==i,i==0?"District map   M":
+                    i==1?"Show reported control and contested ground":"Inspect stores and assign supply trucks");
             }
         }
 

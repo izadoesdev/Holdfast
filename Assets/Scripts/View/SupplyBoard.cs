@@ -150,6 +150,18 @@ namespace Siltline
             return default;
         }
 
+        // Escape cancels the gesture or draft. The existing assignment stays
+        // visible, and detaching a truck always requires an explicit click.
+        internal bool BackFromSupply()
+        {
+            if (!SupplyOpen) return false;
+            if (dragTruck!=null) { CancelTruckDrag(); return true; }
+            if (editing==null) return false;
+            InspectTruck(truck);
+            routeNotice=null;
+            return true;
+        }
+
         void ResetSupply()
         {
             CancelTruckDrag();
@@ -265,7 +277,7 @@ namespace Siltline
                     if (line!=null) Game.PauseSupply(truck,!line.Paused);
                     return;
                 case Action.CancelSupply:
-                    if (editing!=null) { InspectTruck(truck); return; }
+                    if (BackFromSupply()) return;
                     Game.CancelSupply(truck);
                     truck=null;
                     pickedTruck=false;
@@ -574,10 +586,7 @@ namespace Siltline
             {
                 int step=(i+2)%3;
                 var tab=new Rect(r.x+i*width,r.y,width,32);
-                bool selected=routeStep==step;
-                if (Hitbox(tab,Action.SupplyStep,null,step)) Paint(tab,slate);
-                Text(i==0?"Stock":i==1?"Trucks":"Pickups",tab.center.x,tab.center.y,16,selected?amber:paper,Type.Heavy,Align.Center);
-                Block(tab.x,tab.yMax-2,width,selected?3:1,selected?amber:steel);
+                PanelTab(tab,i==0?"Destinations":i==1?"Trucks":"Pickups",Action.SupplyStep,step,routeStep==step);
             }
             var list=routeStep==Destinations?stops:routeStep==Origins?origins:fleet;
             float top=r.y+38;

@@ -317,6 +317,7 @@ namespace Siltline
             hud.PinLayer(MapLayer.Field);
             hud.Tab = 0;
             parents.Clear();
+            hud.MenuFocus=0;
             Menu = destination;
             Mode = Tool.Select;
             MatchSpeed=1;
@@ -398,6 +399,7 @@ namespace Siltline
         void Push(Panel panel)
         {
             parents.Push(Menu);
+            hud.MenuFocus=0;
             Menu = panel;
             SetLive(false);
         }
@@ -693,7 +695,7 @@ namespace Siltline
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
             var before = Menu;
-            bool studying=hud.ResearchOpen;
+            var panels=(hud.ResearchOpen,hud.ExpandedMap,hud.Dispatches,hud.Tab,Prefs.Page);
             if (controls && keyboard!=null) KeyboardOrders(keyboard);
             Settle();
             TrenchNeeded=0;
@@ -705,7 +707,8 @@ namespace Siltline
                  HoveredStructure==null && HoveredWork==null))
                 TrenchNeeded=Game.PlanOccupation(Selection,aimTrench ? AimPoint : WorldMouse,TrenchPlaces);
             // A keyboard transition invalidates the hit from the previous panel.
-            if (controls && mouse!=null && Menu==before && Modal==wasModal && hud.ResearchOpen==studying)
+            if (controls && mouse!=null && Menu==before && Modal==wasModal &&
+                panels==(hud.ResearchOpen,hud.ExpandedMap,hud.Dispatches,hud.Tab,Prefs.Page))
                 MouseOrders(mouse, hit, fieldLabel);
             // Recorded before the loading screen returns early, so a long frame
             // while the field is being prepared is caught too.
@@ -865,13 +868,22 @@ namespace Siltline
             if (Modal)
             {
                 if (k.escapeKey.wasPressedThisFrame || (Menu == Panel.Guide && k.f1Key.wasPressedThisFrame)) Back();
-                else if ((Menu == Panel.Main || Menu == Panel.Pause) && k.f1Key.wasPressedThisFrame) Act(Action.Guide);
+                else if (Menu is Panel.Main or Panel.Pause)
+                {
+                    if (k.f1Key.wasPressedThisFrame) Act(Action.Guide);
+                    else if (k.upArrowKey.wasPressedThisFrame) hud.NavigateMenu(-1);
+                    else if (k.downArrowKey.wasPressedThisFrame) hud.NavigateMenu(1);
+                    else if (k.enterKey.wasPressedThisFrame) hud.NavigateMenu(0);
+                }
+                else if (Menu==Panel.Options)
+                {
+                    int step=(k.downArrowKey.wasPressedThisFrame?1:0)-(k.upArrowKey.wasPressedThisFrame?1:0);
+                    if (step!=0) Act(Action.SettingsPage,(Prefs.Page+step+Prefs.Pages.Length)%Prefs.Pages.Length);
+                }
                 else if (k.enterKey.wasPressedThisFrame)
                 {
-                    if (Menu == Panel.Main) Act(Action.Setup);
-                    else if (Menu == Panel.Setup) Act(Action.Deploy);
+                    if (Menu == Panel.Setup) Act(Action.Deploy);
                     else if (Menu == Panel.Report) Act(Action.Confirm);
-                    else if (Menu == Panel.Pause) Back();
                 }
                 return;
             }
@@ -881,7 +893,9 @@ namespace Siltline
                 if (House!=null) { House=null; return; }
                 // Back out of the active interaction before clearing its selection.
                 if (Mode!=Tool.Select || Dragging || draggingMap) { Cancel(); return; }
-                if (hud.DetailsOpen || hud.Keys || hud.ExpandedMap || hud.Dispatches) { hud.Fold(); return; }
+                if (hud.BackFromSupply()) return;
+                if (hud.Dispatches) { hud.Dispatches=false; return; }
+                if (hud.DetailsOpen || hud.Keys || hud.ExpandedMap) { hud.Fold(); return; }
                 if (First != null)
                 {
                     HaltInput();
@@ -1011,8 +1025,11 @@ namespace Siltline
             bool modifier = Prefs.Modifier.Enabled && k != null && (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
             bool click = mouse.leftButton.wasPressedThisFrame;
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
-            // The player can adjust the clock while deciding on an order.
-            if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed or Action.Menu)))
+            // A sidebar destination replaces the popup on the first click.
+            if (House!=null && click && !order && hit.action is Action.Menu or Action.Chart or Action.MapLayer or
+                Action.Research or Action.Traffic or Action.Build or Action.Recruit or Action.Tab)
+                House=null;
+            if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
             {
                 if (order) { House=null; return; }
                 if (hit.action==Action.Block && hud.OnHouse(Pointer)) return;
@@ -1335,10 +1352,9 @@ namespace Siltline
             string error = Game.BuildError(type,First);
             if (error != null && !Blueprint.Of(type).Adaptable) { Result(error,null); return; }
             bool keys = hud.Keys;
-            int tab = hud.Tab;
             Cancel();
             hud.Keys = keys;
-            hud.Tab = tab;
+            hud.ShowBlueprint(type);
             Construction = type;
             Watch=PostRoster.Empty;
             Mode = Tool.Build;
@@ -1389,7 +1405,7 @@ namespace Siltline
                     hud.Outpost=Game.Sites[id];
                     break;
                 case Action.Tab:
-                    if (hud.DetailsOpen) hud.Fold();
+                    if (Mode!=Tool.Select || hud.DetailsOpen || hud.Keys || hud.Dispatches || hud.ExpandedMap) Cancel();
                     hud.Tab = id;
                     break;
                 case Action.Blueprint:
@@ -1478,12 +1494,13 @@ namespace Siltline
                     bool showChart=!hud.ExpandedMap;
                     Cancel();
                     hud.ExpandedMap=showChart;
+                    if (showChart) Minimal=false;
                     break;
                 case Action.Traffic:
-                    ReleasePointer();
-                    if (hud.ResearchOpen) hud.Fold();
-                    hud.ExpandedMap=false;
-                    hud.Dispatches = !hud.Dispatches;
+                    bool showLog=!hud.Dispatches;
+                    Cancel();
+                    hud.Dispatches=showLog;
+                    if (showLog) Minimal=false;
                     break;
                 case Action.Group:
                     var picked = Game.Groups[id];

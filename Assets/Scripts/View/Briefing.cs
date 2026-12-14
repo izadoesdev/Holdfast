@@ -57,19 +57,16 @@ namespace Siltline
                 bool leave=play.Menu==Panel.Leave;
                 var ask=new Rect(w/2-211,h/2-108,422,216);
                 PanelPlate(ask,ink);
-                Text(leave?"Leave the battle?":"Restart at FOB Alder?",w/2,h/2-58,30,paper,Type.Heavy,Align.Center);
-                Text("Your current base and units will be lost.",w/2,h/2-14,19,quiet,align:Align.Center);
-                Button(new Rect(w/2-180,h/2+33,170,44),"Cancel",Action.Back);
-                Button(new Rect(w/2+10,h/2+33,170,44),leave?"Main menu":"Restart",leave?Action.Main:Action.Confirm,true);
+                Text(leave?"Leave the battle?":"Restart the battle?",w/2,h/2-58,30,paper,Type.Heavy,Align.Center);
+                Text("All progress in this battle will be lost.",w/2,h/2-14,19,quiet,align:Align.Center);
+                Button(new Rect(w/2-180,h/2+33,170,44),"Cancel   [Esc]",Action.Back);
+                Button(new Rect(w/2+10,h/2+33,170,44),leave?"Leave battle":"Restart",leave?Action.Main:Action.Confirm,true);
                 return;
             }
-            float width=play.Menu==Panel.Options?1056:920;
+            const float width=1056;
             var r=new Rect((w-width)/2,(h-572)/2,width,572);
             PanelPlate(new Rect(r.x-30,r.y-34,r.width+60,r.height+64),ink);
             if (play.Menu==Panel.Options) { Settings(r); return; }
-            RiverMark(r.x+29,r.y+28);
-            Text("Field guide",r.x+91,r.y+44,44,white,Type.Heavy);
-            ToolIcon(new Rect(r.xMax-59,r.y+20,37,37),15,Action.Back,"Close");
             Guide(r);
         }
 
@@ -170,15 +167,42 @@ namespace Siltline
             }
         }
 
-        void MenuLink(float x,float y,string label,Action action,string key="",bool primary=false)
+        static readonly Action[] titleLinks={Action.Setup,Action.Options,Action.Guide,Action.Quit};
+        static readonly Action[] pauseLinks={Action.Back,Action.Options,Action.Guide,Action.Restart,Action.Leave};
+        Action[] MenuLinks => play.Menu==Panel.Main ? titleLinks : pauseLinks;
+        int MenuCount => play.Menu==Panel.Main && Application.platform==RuntimePlatform.WebGLPlayer
+            ? titleLinks.Length-1 : MenuLinks.Length;
+        internal int MenuFocus;
+
+        internal void NavigateMenu(int step)
         {
+            var links=MenuLinks;
+            if (step==0)
+            {
+                play.Act(links[MenuFocus]);
+                MenuFocus=0;
+            }
+            else MenuFocus=(MenuFocus+step+MenuCount)%MenuCount;
+        }
+
+        void MenuLink(float x,float y,int index)
+        {
+            var action=MenuLinks[index];
+            string label=action switch
+            {
+                Action.Setup=>"New battle", Action.Back=>play.Paused?"Back to field":"Resume",
+                Action.Options=>"Settings", Action.Guide=>"Field guide", Action.Quit=>"Quit game",
+                Action.Restart=>"Restart battle", _=>"Leave battle"
+            };
+            bool primary=index==0, focused=MenuFocus==index;
             var box=new Rect(x,y,primary?370:338,primary?66:54);
             bool hot=Hitbox(box,action);
-            if (primary) ActionBand(box,hot);
-            else if (hot) Block(x,y+10,4,34,amber);
-            var color=primary?ink:hot?amber:paper;
-            Text(label,x+(primary?22:hot?18:0),box.center.y,primary?30:26,color,Type.Heavy);
-            Code(key,x+304,box.center.y,primary?ink:quiet,14,Align.Right);
+            if (primary && focused) ActionBand(box,hot);
+            else if (hot || focused) Block(x,box.center.y-17,4,34,amber);
+            var color=primary && focused?ink:hot || focused?amber:paper;
+            Text(label,x+20,box.center.y,primary?30:26,color,Type.Heavy);
+            string key=action==Action.Back?"ESC":focused?"ENTER":action==Action.Guide?"F1":"";
+            Code(key,x+304,box.center.y,primary && focused?ink:quiet,14,Align.Right);
         }
 
         void RiverMark(float x,float y)
@@ -214,18 +238,10 @@ namespace Siltline
             if (main) Wordmark(x,y+55);
             else Text("PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
             if (!main) Text(Objective(Game.Rules,Game.Map.Layout),x,y+176,22,paper);
-            MenuLink(x,y+222,main?"New battle":play.Paused?"Back to field":"Resume",main?Action.Setup:Action.Back,main?"ENTER":"ESC",true);
-            MenuLink(x,y+307,"Settings",Action.Options);
-            MenuLink(x,y+361,"Field guide",Action.Guide,"F1");
-            if (!main || Application.platform!=RuntimePlatform.WebGLPlayer)
+            for (int i=0;i<MenuCount;i++)
             {
-                Block(x,y+433,338,1,steel);
-                if (main) MenuLink(x,y+441,"Quit game",Action.Quit);
-                else
-                {
-                    MenuLink(x,y+441,"Restart battle",Action.Restart);
-                    MenuLink(x,y+495,"Leave battle",Action.Leave);
-                }
+                if (i==3) Block(x,y+433,338,1,steel);
+                MenuLink(x,y+(i==0?222:307+(i-1)*54+(i>=3?26:0)),i);
             }
             if (!main) Wash(new Rect(w-470,h-118,470,118),0,206);
             Text(Game.Map.Layout.Name,w-58,h-76,26,white,Type.Heavy,Align.Right);
@@ -239,7 +255,8 @@ namespace Siltline
             var layout=play.SelectedLayout;
             RiverMark(x,y);
             Text(Season(layout),x+65,y+17,18,amber,Type.Heavy,spacing:4);
-            Text("New battle",x,y+72,60,white,Type.Heavy);
+            Text("New battle",x,y+70,54,white,Type.Heavy);
+            Text("Game mode",x,y+117,18,quiet,Type.Heavy);
             var map=new Rect(w-x-424,y+54,424,339);
             PanelPlate(new Rect(map.x-16,y,map.width+32,600),ink);
             DistrictChart(map,layout);
@@ -266,7 +283,7 @@ namespace Siltline
             for (int i=0;i<4;i++)
             {
                 var mode=i==0 ? BattleMode.TownControl : (BattleMode)(i-1);
-                Option(new Rect(x+137*i,y+126,133,54),MatchRules.Title(mode),Action.ChangeMode,rules.Mode==mode,(int)mode);
+                Option(new Rect(x+137*i,y+137,133,48),MatchRules.Title(mode),Action.ChangeMode,rules.Mode==mode,(int)mode);
             }
             Text(Objective(rules,layout),x,y+224,26,white,Type.Heavy,max:546);
             Text(rules.Mode switch
@@ -288,13 +305,13 @@ namespace Siltline
                 Text("Time limit",x,y+343,20,paper,Type.Heavy);
                 Text("Unlimited",x+546,y+343,20,quiet,align:Align.Right);
             }
-            Choices(x,y+390,"Supplies per side",Action.Stock,rules.Supplies,"",546,100,200,300);
+            Choices(x,y+384,"Supplies per side",Action.Stock,rules.Supplies,"",546,100,200,300);
             Text("Difficulty",x,y+468,20,paper,Type.Heavy);
             for (int i=0;i<3;i++)
                 Option(new Rect(x+186+i*121,y+446,116,44),play.Prefs.Rival.Labels[i],Action.Rival,(int)rules.Rival==i,i);
-            Text($"Review every {rules.ReviewInterval/20f:0.#}s   /   Staff delay {rules.StaffDelay/20}s   /   1 digger per side",
+            Text($"Rival reviews plans every {rules.ReviewInterval/20f:0.#}s and responds after {rules.StaffDelay/20}s.",
                 x,y+514,18,quiet,max:546);
-            Button(new Rect(x,y+544,144,54),"Back",Action.Back);
+            Button(new Rect(x,y+544,144,54),"Back   [Esc]",Action.Back);
             Button(new Rect(x+165,y+544,381,54),"Deploy    [Enter]",Action.Deploy,true);
         }
 
@@ -407,6 +424,7 @@ namespace Siltline
         {
             bool win=Game.Winner>0;
             var r=new Rect(w/2-468,h/2-211,936,527);
+            PanelPlate(new Rect(r.x,r.y+132,r.width,308),ink);
             Code($"{Upper(MatchRules.Title(Game.Rules.Mode))}   /   {Game.Ticks/1200:00}:{Game.Ticks/20%60:00} ELAPSED",r.x+35,r.y-78,amber,16);
             Text(win?"VICTORY":"DEFEAT",r.x+32,r.y-5,96,win?paper:accent,Type.Heavy,spacing:2);
             Text(Game.Result switch
@@ -440,7 +458,7 @@ namespace Siltline
                     // A new recruit may be occupying a fallen person's slot.
                     for (int j=0;j<group.Fallen.Count;j++) if (group.Fallen[j].Recovered) ++recovered;
                 }
-                Text(i==0?"Company":"Resident force",r.x+645,r.y+28+i*40,21,paper);
+                Text(i==0?"You":"Rival",r.x+645,r.y+28+i*40,21,paper);
                 if (Game.Rules.Towns)
                     Code(Phrase("{0} PTS",i==0?Game.CompanyScore:Game.RivalScore),r.xMax-30,r.y+28+i*40,i==0?unitBlue:accent,16,Align.Right);
                 else Code(Phrase(held==1?"{0} FOB LEFT":"{0} FOBS LEFT",held),r.xMax-30,r.y+28+i*40,held>0?calm:accent,15,Align.Right);
@@ -458,57 +476,73 @@ namespace Siltline
             for (int side=0;side<2;++side)
             {
                 float x=r.x+34+451*side;
-                Code(side==0?"COMPANY":"RESIDENT FORCE",x,r.y+166,side==0?ice:accent,14);
+                Code(side==0?"YOUR RADIO LOG":"RIVAL RADIO LOG",x,r.y+166,side==0?ice:accent,14);
                 var force=side==0 ? Game.Company : Game.Rival;
                 string research=Join(Phrase(force.CompletedStudies==1 ? "{0} study" : "{0} studies",force.CompletedStudies),
                     Phrase("   /   {0} RP spent",force.SpentPoints),Phrase("   /   {0} RP earned",force.EarnedPoints));
                 Text(research,x,r.y+191,16,paper,max:410);
                 var log = side==0 ? Game.Headquarters.Log : Game.ResidentLog;
-                int count=Mathf.Min(7,log.Count);
-                for (int i=0;i<count;++i)
-                {
-                    var item=log[count-i-1];
-                    float y=r.y+218+i*27;
-                    Code(Clock(item.At),x,y,quiet);
-                    Text(item.Text,x+82,y,17,item.Urgent?amber:paper,max:328);
-                }
+                RadioRows(log,x,r.y+218,410,27,7);
             }
             Button(new Rect(r.center.x-230,r.yMax-76,214,46),"Main menu",Action.Main);
             Button(new Rect(r.center.x+16,r.yMax-76,214,46),"Rematch    [Enter]",Action.Confirm,true);
         }
 
-        static readonly string engineerHelp=$"Infantry: Alt/Option + right-click to fortify ({Structure.Price} supplies).";
         void Guide(Rect r)
         {
-            float x=r.x+29,y=r.y;
-            DistrictChart(new Rect(x,y+101,274,219),Game.Map.Layout);
-            Text(Objective(Game.Rules,Game.Map.Layout),x+305,y+116,25,paper,Type.Heavy,max:550);
-            Text(Game.Rules.Towns?$"Infantry within {Town.Radius} m: {Town.Seconds}s to clear, {Town.Seconds}s to capture. Contests freeze both.":
-                "An FOB falls when enemies stand in it for 20 s with nobody defending.",x+305,y+158,17,quiet,max:550);
-            Text(Game.Rules.Towns?$"+1/s until challenged. Empty flags lapse after {Town.Grace}s. Main FOBs stay open.":
-                "Trucks start at 45s intervals. Add convoy trucks to reach 28s.",x+305,y+181,17,quiet,max:550);
-            Text("Pick teams on the outpost plan. Open a medbay to request medics.",x+305,y+204,17,quiet);
-            Text("Hold C for nearby open ground, V to place alone. R turns 90°.",x+305,y+227,17,ice,max:550);
-            Text("Right-click to move. Right-drag to face. Click a house for orders.",x+305,y+249,17,quiet,max:550);
-            Text(engineerHelp,x+305,y+271,17,ice,max:550);
-            Text("Pin Control or Supply over the field. Choose a delivery to see a route.",x+305,y+293,17,quiet,max:550);
-            Text("Right-click a trench to occupy it. Use Auto stance to look over the edge.",x+305,y+315,17,ice,max:550);
-            Block(x,y+340,r.width-58,1,steel);
-            GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + 2 clicks","Link or drag a free trench");
-            GuideRow(x,y+396,"Q / E","Rotate view / building","1-9 / Tab","Unit / all available","Delete","Cancel planned work");
-            GuideRow(x,y+425,"M / L","Map / radio log","Z / ZZ","Base / defence","R / RR / RRR","Infantry / ground / support");
-            GuideRow(x,y+454,"X","Hold","1-9 / 0","Choose a numbered order","F1 / F2","Guide / toggle HUD");
-            GuideRow(x,y+483,"U","Research","Space","Pause or resume","Esc","Cancel / menu");
-            Text(Game.Map.Layout.OpenCountry ? OpenCountryHelp :
-                "Open research to build a lab. Spend points on teams and upgrades.",x,y+524,17,quiet);
-            Button(new Rect(r.xMax-214,y+503,184,43),"Back",Action.Back,true);
-        }
-
-        void GuideRow(float x,float y,string key,string label,string key2,string label2,string key3,string label3)
-        {
-            Code(key,x,y,amber,12); Text(label,x+114,y,16,white,max:180);
-            Code(key2,x+306,y,amber,12); Text(label2,x+405,y,16,white,max:175);
-            Code(key3,x+588,y,amber,12); Text(label3,x+700,y,16,white,max:162);
+            float x=r.x,y=r.y;
+            var layout=Game.Map.Layout;
+            Text("Field guide",x,y+23,40,white,Type.Heavy);
+            Text(layout.Name,r.xMax,y+25,21,quiet,Type.Heavy,Align.Right);
+            Block(x,y+55,r.width,1,steel);
+            DistrictChart(new Rect(x,y+75,225,180),layout);
+            float left=x+251;
+            Text(Objective(Game.Rules,layout),left,y+94,26,white,Type.Heavy);
+            Text(Game.Rules.Towns?
+                $"Capture in {Town.Seconds}s within {Town.Radius} m. Each flag earns one point per second until contested.":
+                "An undefended base changes hands after 20 seconds of enemy occupation.",left,y+129,18,paper);
+            Text(Game.Rules.Towns?$"Clearing a held flag takes {Town.Seconds}s. Empty flags turn neutral after {Town.Grace}s.":
+                "Add convoy trucks under Support to shorten delivery intervals.",left,y+155,18,paper);
+            Text("Base management",left,y+197,20,ice,Type.Heavy);
+            Text("Choose teams at an outpost, request medics at a medbay or open a house for orders.",left,y+225,17,paper);
+            Text(layout.OpenCountry?OpenCountryHelp:"Build a lab to earn research points. Select a locked unit to see its requirements.",
+                left,y+249,17,paper);
+            Block(x,y+275,r.width,1,steel);
+            void Column(float offset,string title)
+            {
+                Text(title,x+offset,y+302,20,ice,Type.Heavy);
+                if (offset>0) Block(x+offset-17,y+294,1,194,steel);
+            }
+            void Key(float offset,int row,string key,string meaning)
+            {
+                float cy=y+335+row*29;
+                Code(key,x+offset,cy,amber,13);
+                Text(meaning,x+offset+116,cy,17,paper,max:213);
+            }
+            Column(0,"View and menus");
+            Key(0,0,"WASD / Wheel","Pan / zoom");
+            Key(0,1,"Q / E","Rotate the view");
+            Key(0,2,"M / L","Map / radio log");
+            Key(0,3,"Space","Pause or resume");
+            Key(0,4,"F1 / F2","Guide / toggle HUD");
+            Key(0,5,"Esc","Cancel, go back or open menu");
+            Column(360,"Units");
+            Key(360,0,"1-9 / Tab","Select unit / all available");
+            Key(360,1,"Right-click","Move or occupy a trench");
+            Key(360,2,"Right-drag","Set arrival direction");
+            Key(360,3,"I / F","Inspect / focus");
+            Key(360,4,"X / C","Hold / regroup");
+            Key(360,5,"R","Cycle recruit tabs");
+            Column(720,"Construction and research");
+            Key(720,0,"Z / ZZ","Base / defence");
+            Key(720,1,"1-9 / 0","Choose a numbered order");
+            Key(720,2,"T","Start a trench");
+            Key(720,3,"C / V","Find space / place alone");
+            Key(720,4,"R / Delete","Turn 90 degrees / cancel work");
+            Key(720,5,"U","Research");
+            Block(x,y+505,r.width,1,steel);
+            Button(new Rect(x,y+520,190,50),"Back    [Esc]",Action.Back,true);
+            Text("Choose Control or Supply below the map to pin an overlay on the field.",r.xMax,y+545,17,quiet,align:Align.Right);
         }
     }
 }

@@ -111,7 +111,10 @@ namespace Siltline
                     "settings not restored across processes");
 
             phase="settings";
-            Input(click:Action.Options);
+            Input(Key.DownArrow);
+            yield return null;
+            Frame(Panel.Main);
+            Input(Key.Enter);
             yield return null;
             Frame(Panel.Options);
             Input();
@@ -119,10 +122,10 @@ namespace Siltline
             Frame(Panel.Options);
             var prefs=field.Prefs;
             int graphics=Array.FindIndex(prefs.Pages,p=>p.rows==prefs.Graphics);
-            Input(click:Action.SettingsPage,id:graphics);
+            Input(Key.DownArrow);
             yield return null;
             Frame(Panel.Options);
-            Check(prefs.Page==graphics,"graphics tab unresponsive");
+            Check(prefs.Page==graphics,"settings keyboard navigation missed Graphics");
             Input();
             yield return null;
             Frame(Panel.Options);

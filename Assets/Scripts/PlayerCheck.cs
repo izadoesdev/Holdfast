@@ -522,6 +522,13 @@ namespace Siltline
                 yield return Escape();
                 Require(field.Menu==Panel.Field && !field.Paused?null:"Escape should resume the battle");
                 field.Act(Action.Pause);
+                yield return Click(mouse,hud.ControlCenter(Action.Recruit));
+                Require(hud.Keys && hud.Tab==2?null:"Recruit heading did not show numbered orders");
+                field.Act(Action.Blueprint,(int)Works.Trench);
+                yield return null;
+                Require(field.Mode==Tool.Build && hud.Tab==1?null:"Shortcut did not open the matching build tab");
+                yield return Click(mouse,hud.ControlCenter(Action.Tab,3));
+                Require(field.Mode==Tool.Select && !hud.Keys && hud.Tab==3?null:"Hidden build tool stayed active");
                 field.Act(Action.Chart);
                 yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.Menu));
@@ -840,7 +847,9 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)Tech.Snipers));
                 Save(lens,small,"ResearchCompact");
                 var chartCenter=hud.ControlCenter(Action.Map);
-                yield return Click(mouse,hud.ControlCenter(Action.Tab,2));
+                var infantryTab=hud.ControlCenter(Action.Tab,2);
+                yield return Click(mouse,infantryTab);
+                Require(hud.ControlCenter(Action.Tab,2)==infantryTab?null:"Order tabs moved on leaving research");
                 Require(!hud.ResearchOpen && !hud.HasPanelControl(Action.Study,(int)Tech.Drones)
                     ? null : "Tab left hidden study controls");
                 Require(hud.ControlCenter(Action.Map)==chartCenter ? null : "Map moved on changing tabs");
@@ -1082,6 +1091,13 @@ namespace Siltline
                 Require(game.SupplyFor(hauler)==assigned?null:"Inspecting a route replaced its current assignment");
                 yield return Click(mouse,hud.ControlCenter(Action.CancelSupply));
                 Require(game.SupplyFor(hauler)==assigned?null:"Cancelling a draft detached the truck");
+                yield return Click(mouse,hud.ControlCenter(Action.EditSupply));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,sniper.Id));
+                yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Supply));
+                Require(hud.HasPanelControl(Action.QuickSupply,0)?null:"Active Supply tab reset the draft");
+                yield return Escape();
+                Require(hud.SupplyOpen && game.SupplyFor(hauler)==assigned && hud.HasPanelControl(Action.EditSupply,0)
+                    ?null:"Escape should discard only the route preview");
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyView,2));
                 Require(Vector2.Distance(hud.ToMap(center),hauler.Position)<.2f?null:"Follow missed the selected truck");
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,0));

@@ -212,8 +212,8 @@ namespace Siltline
             Icon(28,16,14,19,ice);
             Code(ChartTitle,44,24,paper,14);
             LayerTabs(new Rect(area.center.x-156,4,312,40));
-            SupplyZoomButtons(new Rect(area.xMax-233,7,178,34));
-            StationButton(new Rect(area.xMax-49,7,40,34),"M",Action.Chart,0,paper,"Close supply map");
+            SupplyZoomButtons(new Rect(area.xMax-254,7,150,34));
+            CloseMap(new Rect(area.xMax-98,7,88,34));
             if (chart.x>.1f)
             {
                 Block(0,area.y,chart.x,area.height,ink);
