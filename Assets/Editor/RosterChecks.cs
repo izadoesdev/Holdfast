@@ -69,6 +69,22 @@ namespace Siltline.Editor
                 unit.Position.x<order.Start(0).x-5,"Vehicle did not drive clear before rally");
         }
 
+        static void CheckRollout()
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            var pool=game.Prebuild(Works.MotorPool);
+            f.Supplies=1000;
+            f.Personnel=60;
+            int initial=f.Count;
+            Require(game.Enqueue(Role.Ambulance)==null && game.Enqueue(Role.Workshop)==null &&
+                game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Hauler,true)==null,"Service queue rejected");
+            var order=f.Queue[0];
+            for (int i=0;i<20*56;i++) game.Tick();
+            Require(f.Count==initial+3 && f.Queue.Count==1 && f.Queue[0].Fleet,
+                $"Blocked queue at {pool.Position} start {order.Start(0)}, {f.Count-initial}/3 vehicles released");
+        }
+
         static void CheckQueue()
         {
             var game=new Skirmish(Vale.Load());
@@ -339,6 +355,7 @@ namespace Siltline.Editor
             CheckDrone();
             CheckQueue();
             CheckExit();
+            CheckRollout();
             CheckActivity();
             for (int i=0;i<roles.Length;i++)
             {

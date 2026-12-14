@@ -328,7 +328,7 @@ namespace Siltline
 
         // Open ground for a building near a point, the way a player would pick it:
         // the nearest spot, facing the given yaw, where it fits and nothing is planned.
-        internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10)
+        internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10,bool requireApron=false)
         {
             float edge = Blueprint.Of(type).Radius+1;
             // Automatic builders should leave a usable front. Manual placement
@@ -340,7 +340,6 @@ namespace Siltline
                 Works.ForwardBase => Role.Engineer, _ => null
             };
             var probe=role.HasValue ? new Production { Role=role.Value, Source=new Site { Type=type,Yaw=yaw } } : null;
-            Vector2? fallback=null;
             var truck=new Production { Role=Role.Hauler };
             for (int i = 0; i < 700; ++i)
             {
@@ -369,20 +368,15 @@ namespace Siltline
                 if (probe!=null)
                 {
                     probe.Source.Position=p;
-                    if (!TryExit(f,probe,out _)) continue;
-                    // A second and third truck must be able to pass the
-                    // first parked one. Prefer a clear centre and both flanks
-                    // but keep a usable single lane on constrained ground.
-                    if (type==Works.MotorPool && (!TryExit(f,probe,out _,0) ||
-                        !TryExit(f,probe,out _,5) || !TryExit(f,probe,out _,6)))
-                    {
-                        fallback??=p;
-                        continue;
-                    }
+                    // Only prebuilt yards need three parking lanes. During
+                    // play return the first usable site without scanning the
+                    // entire district for a preferred orientation.
+                    if (!TryExit(f,probe,out _,requireApron?0:-1)) continue;
+                    if (requireApron && (!TryExit(f,probe,out _,5) || !TryExit(f,probe,out _,6))) continue;
                 }
                 return p;
             }
-            return fallback;
+            return null;
         }
 
         // Check and benchmark fixture: a finished building near the main yard, as
@@ -392,7 +386,18 @@ namespace Siltline
         internal Site Prebuild(Force f,Works type)
         {
             float yaw = f.Side > 0 ? 0 : 180;
-            var spot = FindSite(f,type,f.Yard,yaw,16);
+            Vector2? spot=null;
+            if (type==Works.MotorPool)
+            {
+                // A prebuilt yard has no player-specified orientation. Face
+                // it into clear ground before settling for a single lane.
+                for (int turn=0;turn<4 && !spot.HasValue;turn++)
+                {
+                    spot=FindSite(f,type,f.Yard,yaw,16,requireApron:true);
+                    if (!spot.HasValue) yaw=(yaw+90)%360;
+                }
+            }
+            spot??=FindSite(f,type,f.Yard,yaw,16);
             if (!spot.HasValue) return null;
             var job=new Assignment { Type = type, Side = f.Side, Start = spot.Value, End = spot.Value, Yaw = yaw };
             Map.ClearGrowth(job,Ticks);
