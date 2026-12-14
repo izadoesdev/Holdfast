@@ -45,7 +45,21 @@ namespace Siltline
         readonly Dictionary<(Role,bool),(Production first,int count,bool waiting)> queued = new();
         readonly Dictionary<Works,(Site source,int depth)> muster = new();
         Rect roster, card, ticker;
-        float rosterPitch;
+        const int RosterPitch=26, PageBar=30;
+        int rosterStart, rosterRows;
+        Group rosterFocus;
+        Skirmish rosterGame;
+
+        internal static int RowsThatFit(float bottom,int count)
+        {
+            int rows=Mathf.FloorToInt((bottom-18)/RosterPitch);
+            return Mathf.Max(1,count<=rows ? rows : Mathf.FloorToInt((bottom-18-PageBar)/RosterPitch));
+        }
+
+        internal void PageRoster(int direction)
+        {
+            rosterStart+=direction*rosterRows;
+        }
 
         public void Press(int i)
         {
@@ -445,19 +459,19 @@ namespace Siltline
         readonly List<Group> rosterUnits=new();
         bool squadControls, digControls;
         // Keep the follow caption below the town progress bars and above incoming messages.
-        float FollowSpace => Game.Rules.Towns && play.Following ? 30 : 0;
+        float FollowSpace => play.Following ? 32 : 0;
+        float TrafficTop => (Game.Rules.Towns?92:74)+FollowSpace;
+        float TrafficPitch => Mathf.Min(27,((card.width>0?card.y:h)-TrafficTop-96)/10);
         void Measure()
         {
             rosterUnits.Clear();
             foreach (var g in Units) if (g.Party<0 && !g.Archived(Game.Ticks)) rosterUnits.Add(g);
             int count = rosterUnits.Count;
-            rosterPitch = Mathf.Clamp((h-240)/Mathf.Max(1,count),20,29);
-            roster = play.Prefs.Roster.Enabled ? new Rect(0,0,252,18+count*rosterPitch) : default;
             var first = play.First;
             card = default;
             if (first==null)
             {
-                if (ShowOpening) card = new Rect(0,h-128,472,128);
+                if (ShowOpening) card = new Rect(0,h-94,472,94);
             }
             else
             {
@@ -471,10 +485,24 @@ namespace Siltline
                 float ph = (play.Selection.Count>6 ? 166 : 138) + (digControls ? 34 : 0);
                 card = new Rect(0,h-ph-18,Mathf.Min(610,w-Side-36)+20,ph+18);
             }
+            // Leave a full line for feedback between the last row and card.
+            float bottom=(card.width>0?card.y:h)-48;
+            int rows=RowsThatFit(bottom,count);
+            if (rosterGame!=Game) { rosterGame=Game; rosterStart=0; rosterFocus=null; }
+            if (first!=null && (first!=rosterFocus || rows!=rosterRows))
+            {
+                int index=rosterUnits.IndexOf(first);
+                if (index>=0) rosterStart=index;
+            }
+            rosterFocus=first;
+            rosterRows=rows;
+            rosterStart=Mathf.Clamp(rosterStart,0,Mathf.Max(0,count-1))/rows*rows;
+            int visible=Mathf.Min(count-rosterStart,rows);
+            roster = play.Prefs.Roster.Enabled && visible>0 ?
+                new Rect(0,0,252,18+visible*RosterPitch+(count>rows?PageBar:0)) : default;
             float cx = Mathf.Max(472,(w-Side)*.5f);
-            ticker = Dispatches ? new Rect(w-Side-410,0,410,150+Mathf.Min(10,Game.Headquarters.Log.Count)*27) :
-                new Rect(cx-220,0,440,play.Prefs.Radio.Enabled?156:90);
-            ticker.height+=FollowSpace;
+            ticker = Dispatches ? new Rect(w-Side-410,0,410,TrafficTop+55+Mathf.Min(10,Game.Headquarters.Log.Count)*TrafficPitch) :
+                new Rect(cx-220,0,440,TrafficTop+(play.Prefs.Radio.Enabled?32:0));
         }
 
         void ToolIcon(Rect rect,int icon,Action action,string help)
@@ -496,12 +524,28 @@ namespace Siltline
         // Every unit, top left. The number matches its field label and destination pin.
         void Roster()
         {
-            float pitch = rosterPitch;
-            int slot = 0;
-            foreach (var g in rosterUnits)
+            float y=12;
+            if (rosterUnits.Count>rosterRows)
             {
+                var bar=new Rect(12,y,228,PageBar-3);
+                PanelPlate(bar,ink);
+                Code(Phrase("UNITS  {0}/{1}",1+rosterStart/rosterRows,1+(rosterUnits.Count-1)/rosterRows),
+                    bar.center.x,bar.center.y,paper,12,Align.Center);
+                void Page(int direction,bool enabled)
+                {
+                    var button=new Rect(direction<0?bar.x:bar.xMax-56,bar.y,56,bar.height);
+                    if (enabled && Hitbox(button,Action.RosterPage,null,direction)) Paint(button,raised);
+                    Code(direction<0?"PREV":"NEXT",button.center.x,button.center.y,enabled?amber:steel,11,Align.Center);
+                }
+                Page(-1,rosterStart>0);
+                Page(1,rosterStart+rosterRows<rosterUnits.Count);
+                y+=PageBar;
+            }
+            for (int i=rosterStart;i<rosterUnits.Count && i<rosterStart+rosterRows;i++)
+            {
+                var g=rosterUnits[i];
                 bool active = play.Selection.Contains(g);
-                var row = new Rect(12,12+slot*pitch,228,pitch-3);
+                var row = new Rect(12,y,228,RosterPitch-3);
                 bool over = Hitbox(row,Action.Group,null,g.Id);
                 if (over) hint = Join(OrderInfo(g),"  /  Click again to locate");
                 var tint = UnitTint(g);
@@ -510,9 +554,9 @@ namespace Siltline
                 Code(g.Number,row.x+15,row.center.y,tint,12,Align.Center);
                 Icon(Insignia(g.Role),row.x+27,row.center.y-7,14,active?white:paper);
                 Text(g.Call,row.x+47,row.center.y,14,white,Type.Heavy,max:76);
-                string warning=StockAlert(g);
+                string warning=g.Pending || !g.Ready || g.Wounded>0 ? null : StockAlert(g);
                 Text(warning??g.Activity,row.xMax-8,row.center.y,13,warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,align:Align.Right,max:96);
-                ++slot;
+                y+=RosterPitch;
             }
         }
 
@@ -543,7 +587,7 @@ namespace Siltline
         internal static string Status(in PersonReport p) => p.Condition==Condition.Dead ? p.Recovered?"Returned":"KIA" :
             p.Duty==Duty.Evacuated ? p.Dragging?"Dragged":"Carried" : p.Condition==Condition.Unable ? "Down" :
             p.Transferring ? "Transfer" : p.HeldUp ? "Held up" :
-            p.Smoking && p.Duty==Duty.Holding && !p.UnderFire ? "Smoke break" :
+            p.Smoking ? "On break" :
             p.Duty switch
             {
                 Duty.Carrying => p.Dragging?"Dragging":"Carrying", Duty.Assisting => p.Approaching?"To aid":"Helping",
@@ -892,20 +936,15 @@ namespace Siltline
         {
             PanelPlate(r,ink,false);
             Block(r.x,r.y,3,r.height,amber);
-            string status = Game.Inbound.Deliveries==0 ? Phrase("First truck in {0}s",Game.Inbound.Remaining) :
-                Game.Personnel>0 ? "Supplies and people ready" : "Waiting for people";
-            Text(Upper(MatchRules.Title(Game.Rules.Mode)),r.x+16,r.y+20,16,amber,Type.Heavy,spacing:.8f,max:260);
-            Text(status,r.xMax-14,r.y+20,14,paper,align:Align.Right,max:150);
             if (Game.Rules.Towns)
             {
-                Text("Select scouts, then right-click a town above to send them.",r.x+16,r.y+46,14,paper);
-                Text(Phrase("Hold the circle with infantry for {0}s. Contest it to stop scoring.",Town.Seconds),r.x+16,r.y+67,14,quiet);
-                Text("Keep infantry in town. Empty flags go neutral after 45s.",r.x+16,r.y+88,14,quiet);
+                Text("Select scouts, then right-click a town.",r.x+16,r.y+17,16,paper,Type.Heavy);
+                Text(Phrase("Hold the circle for {0}s. Contested towns stop scoring.",Town.Seconds),r.x+16,r.y+39,14,quiet);
+                Text(Phrase("Empty towns go neutral after {0}s.",Town.Grace),r.x+16,r.y+59,14,quiet);
                 return;
             }
-            Text("Pick a building on the right. Any infantry squad can build it.",r.x+16,r.y+46,14,paper,max:r.width-30);
-            Text(Game.Rules.Objective,r.x+16,r.y+67,14,quiet,max:r.width-30);
-            Text("Lookout trains snipers and drone teams. Field school trains specialists.",r.x+16,r.y+88,14,quiet,max:r.width-30);
+            Text("Select a squad and right-click to move.",r.x+16,r.y+22,16,paper,Type.Heavy);
+            Text("Build with infantry   Z     /     Recruit   R     /     Map   M",r.x+16,r.y+51,14,quiet);
         }
 
         // The battle at a glance: both sides' FOBs, and how far any of them is from
@@ -914,33 +953,32 @@ namespace Siltline
         {
             float cx = Mathf.Max(472,(w-Side)*.5f);
             if (Game.Rules.Towns) { TownBoard(cx); return; }
-            var r = new Rect(cx-200,12,400,72);
+            var r = new Rect(cx-200,12,400,54);
             PanelPlate(r,ink);
             Block(r.x,r.y,r.width,2,Game.Winner!=0?amber:steel);
-            Block(r.x+12,r.y+45,376,1,steel);
             int left=(Game.Rules.Deadline-Game.Ticks+19)/20;
             bool both=play.Prefs.Clock.Enabled && Game.Rules.Deadline>0;
-            Text(Game.Rules.Objective,r.x+12,r.y+58,14,paper,Type.Heavy,max:both?244:309);
+            Text(Game.Rules.Objective,r.x+12,r.y+40,14,paper,Type.Heavy,max:both?244:309);
             string timer=Game.Rules.Deadline>0?Minutes(left):"OPEN";
             if (play.Prefs.Clock.Enabled)
             {
                 int seconds=Game.Ticks/20;
                 string elapsed=seconds<3600?Minutes(seconds):Phrase("{0}m",seconds/60);
                 if (Game.Rules.Deadline==0) timer=elapsed;
-                else Code(elapsed,r.xMax-79,r.y+58,quiet,12,Align.Right);
+                else Code(elapsed,r.xMax-79,r.y+40,quiet,12,Align.Right);
             }
-            Code(timer,r.xMax-12,r.y+58,left<=60 && left>0?accent:amber,13,Align.Right);
+            Code(timer,r.xMax-12,r.y+40,left<=60 && left>0?accent:amber,13,Align.Right);
             for (int i=0;i<2;i++)
             {
                 var f = i==0?Game.Company:Game.Rival;
-                var cell = new Rect(r.x+6+i*196,r.y+6,192,36);
+                var cell = new Rect(r.x+6+i*196,r.y+4,192,24);
                 bool over = Hitbox(cell,i==0?Action.LocateBase:Action.Enemy,i==0?
                     Game.Rules.Mode==BattleMode.Holdout?"Losing Alder ends the battle.":"Lose every FOB and you lose.":
                     Game.Rules.Mode==BattleMode.Breakthrough?"Take Thorn before the deadline.":"Take every enemy FOB to win.",0);
                 if (over) Paint(cell,raised);
                 var tint = i==0?unitBlue:accent;
-                Icon(10,cell.x+6,cell.y+9,18,tint);
-                Text(i==0?"YOUR FOBS":"ENEMY FOBS",cell.x+30,cell.y+12,13,paper,Type.Heavy,spacing:.5f);
+                Icon(10,cell.x+6,cell.y+4,16,tint);
+                Text(i==0?"YOUR FOBS":"ENEMY FOBS",cell.x+28,cell.y+12,13,paper,Type.Heavy);
                 int held = 0;
                 float danger = 0;
                 for (int j=0;j<f.Sites.Count;j++)
@@ -951,12 +989,12 @@ namespace Siltline
                     danger = Mathf.Max(danger,site.Capture);
                 }
                 string state = danger>0 ? Phrase(i==0?"{0}% overrun":"{0}% taken",Mathf.RoundToInt(danger*100)) :
-                    Phrase(i==0?"{0} HELD":"{0} STANDING",held);
-                Code(state,cell.x+30,cell.y+28,danger>0?(i==0?accent:calm):quiet,10);
+                    Number(held);
+                Code(state,cell.xMax-6,cell.y+12,danger>0?(i==0?accent:calm):tint,danger>0?10:14,Align.Right);
                 if (danger>0)
                 {
-                    Block(cell.x+128,cell.y+26,58,4,Fade(steel,1.6f));
-                    Block(cell.x+128,cell.y+26,58*danger,4,i==0?accent:calm);
+                    Block(cell.x+128,cell.y+22,58,2,steel);
+                    Block(cell.x+128,cell.y+22,58*danger,2,i==0?accent:calm);
                 }
             }
         }
@@ -968,7 +1006,8 @@ namespace Siltline
             if (Dispatches)
             {
                 int count = Mathf.Min(10,log.Count);
-                var box = new Rect(w-Side-404,90+FollowSpace,392,55+count*27);
+                float pitch=TrafficPitch;
+                var box = new Rect(w-Side-404,TrafficTop,392,55+count*pitch);
                 PanelPlate(box,ink);
                 Code("FIELD TRAFFIC",box.x+16,box.y+21,ice);
                 ToolIcon(new Rect(box.xMax-80,box.y+6,30,30),play.Muted?17:16,Action.Sound,play.Muted?"Sound off":"Sound on");
@@ -976,24 +1015,24 @@ namespace Siltline
                 for (int i=0;i<count;++i)
                 {
                     var item = log[i];
-                    Code(Clock(item.At),box.x+16,box.y+49+i*27,quiet,11);
-                    Text(item.Text,box.x+92,box.y+49+i*27,15,item.Urgent?amber:paper,max:284);
+                    Code(Clock(item.At),box.x+16,box.y+49+i*pitch,quiet,11);
+                    Text(item.Text,box.x+92,box.y+49+i*pitch,15,item.Urgent?amber:paper,max:284);
                 }
                 return;
             }
-            float y = 90+FollowSpace;
-            float height = 0;
+            float y = TrafficTop;
             for (int i=0;i<Mathf.Min(2,log.Count);i++)
             {
                 var item = log[i];
                 if (item.At==0 || Game.Ticks-item.At>112) continue;
                 float k = Mathf.Clamp01((112-Game.Ticks+item.At)/20f);
-                float size = Length(item.Text,15)+48;
-                var r = new Rect(ticker.center.x-size*.5f,y+height,size,28);
+                float size = Mathf.Min(ticker.width,Length(item.Text,15)+48);
+                var r = new Rect(ticker.center.x-size*.5f,y,size,28);
+                Hitbox(r,Action.Traffic,"Open dispatches   L");
                 Paint(r,Fade(ink,k*.92f));
                 Icon(27,r.x+8,r.y+6,16,Fade(item.Urgent?amber:ice,k));
-                Text(item.Text,r.x+30,r.y+14,15,Fade(paper,k));
-                height += 31;
+                Text(item.Text,r.x+30,r.y+14,15,Fade(paper,k),max:size-38);
+                break;
             }
         }
     }

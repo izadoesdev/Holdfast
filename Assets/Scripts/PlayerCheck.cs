@@ -614,6 +614,8 @@ namespace Siltline
                 field.Rig.Frame(new Vector2(game.Map.Layout.middle[108],108));
                 for(int i=0;i<15;i++) yield return null;
                 yield return Sample("Bridge",game.Count);
+                Save(lens,target,"FullHUD");
+                yield return CompactRoster(field,hud,lens,target);
             }
             lens.targetTexture=null;
             target.Release();
@@ -3448,6 +3450,57 @@ namespace Siltline
                 }
             }
             Destroy(pixels);
+        }
+
+        static IEnumerator CompactRoster(FieldGame field,FieldHud hud,Camera lens,RenderTexture original)
+        {
+            var game=field.Game;
+            var small=new RenderTexture(1024,590,24,RenderTextureFormat.ARGB32);
+            try
+            {
+                lens.targetTexture=small;
+                for (int i=0;i<24;i++)
+                    game.StageCheck(1,Role.Scout,game.Company.Yard+new Vector2(30+i%6*10,15+i/6*10),"Scout "+(i+1));
+                for (int i=0;i<60;i++) game.Tick();
+                for (int i=0;i<4;i++) yield return null;
+                void CheckButton(Action action,int id)
+                {
+                    var center=hud.ControlCenter(action,id);
+                    Require(hud.Hit(center,out _)==(action,id)?null:$"Covered {action} {id}");
+                }
+                CheckButton(Action.RosterPage,1);
+                CheckButton(Action.Posture,-1);
+                Save(lens,small,"CompactHUD");
+                int last=game.Groups.Count-1;
+                for (int page=0;page<game.Groups.Count && !hud.HasPanelControl(Action.Group,last);page++)
+                {
+                    CheckButton(Action.RosterPage,1);
+                    field.Act(Action.RosterPage,1);
+                    yield return null;
+                }
+                CheckButton(Action.Group,last);
+                Require(!hud.HasPanelControl(Action.Group,0)?null:"Hidden roster entry remained clickable");
+                field.Act(Action.Group,last);
+                field.Act(Action.Traffic);
+                yield return null;
+                CheckButton(Action.Posture,-1);
+                Save(lens,small,"CompactDispatches");
+                field.Act(Action.Chart);
+                yield return null;
+                Require(hud.ExpandedMap && !hud.Dispatches && !hud.HasPanelControl(Action.Posture,-1) &&
+                    !hud.HasPanelControl(Action.RosterPage,-1)?null:"Chart retained underlying controls");
+                Save(lens,small,"CompactChart");
+                field.Act(Action.Chart);
+                yield return null;
+                CheckButton(Action.Group,last);
+                CheckButton(Action.RosterPage,-1);
+            }
+            finally
+            {
+                lens.targetTexture=original;
+                small.Release();
+                Destroy(small);
+            }
         }
 
         static void Capture(Camera camera,RenderTexture buffer,Texture2D pixels)

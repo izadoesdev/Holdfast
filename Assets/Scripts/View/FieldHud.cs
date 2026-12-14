@@ -112,6 +112,13 @@ namespace Siltline
         Vector2 ToHud(Vector2 screen) => new Vector2(screen.x,h*Scale-screen.y)/Scale;
         public bool OverChart(Vector2 point) => chart.Contains(ToHud(point));
 
+        internal bool HasPanelControl(Action action,int id)
+        {
+            for (int i=fieldHits;i<hits.Count;i++)
+                if (hits[i].action==action && hits[i].id==id) return true;
+            return false;
+        }
+
         internal Vector2 ControlCenter(Action action,int id=0)
         {
             foreach (var hit in hits)
@@ -415,12 +422,23 @@ namespace Siltline
                 Paint(backdrop,new Color32(11,15,14,161));
                 Hitbox(backdrop,Action.Chart);
             }
-            if (!ExpandedMap && play.Prefs.Roster.Enabled) Roster();
-            if (Dispatches || play.Prefs.Radio.Enabled) Traffic();
-            Selection();
-            Objective();
+            else
+            {
+                if (play.Prefs.Roster.Enabled) Roster();
+                if (Dispatches || play.Prefs.Radio.Enabled) Traffic();
+                Selection();
+                Objective();
+                if (play.Following)
+                    Tag(play.FollowLabel,new Vector2(Mathf.Max(472,(w-Side)*.5f),TrafficTop-17),amber,15);
+            }
             Sidebar();
             Map();
+            if (ExpandedMap)
+            {
+                if (hint!=null && play.Prefs.Hints.Enabled) Tooltip(hint);
+                Performance();
+                return;
+            }
             if (hint == null && play.HoveredStructure != null && !play.OverHud &&
                 (play.Hovered == null || play.Hovered.Garrison == play.HoveredStructure.Id))
                 hint = StructureHint(play.HoveredStructure);
@@ -431,12 +449,14 @@ namespace Siltline
                     "  /  Shift-right-click to queue help  /  Delete cancels");
             }
             if (play.House!=null) HouseOrders(play.House);
+            else if (play.Mode != Tool.Select)
+            {
+                Placement();
+                if (hint!=null && play.Prefs.Hints.Enabled) Tooltip(hint);
+            }
             else if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);
-            else if (play.Mode != Tool.Select) Placement();
             else if (play.Message != null) Toast(play.Message);
             else if (play.Paused) Toast("Paused   /   Space to resume");
-            // Riding along moves the view by itself, so it is always named.
-            if (play.Following) Tag(play.FollowLabel,new Vector2(Mathf.Max(472,(w-Side)*.5f),Game.Rules.Towns?102:80),amber,15);
             Performance();
         }
 

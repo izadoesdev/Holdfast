@@ -34,7 +34,10 @@ namespace Siltline
         internal bool CanSetPosture => Mobile && !Inside && !Pinned && patient==null && Helper==null &&
             Duty is Duty.Waiting or Duty.Moving or Duty.Returning or Duty.Holding;
         public bool Walking => cursor < steps.Count;
+        internal bool OnBreak(int tick) => Team.Smoker==this && Mobile && Health==Condition.Fit &&
+            Stance==Stance.Stand && tick-Team.SmokeStart<Section.SmokeDuration && QuietAt(tick);
         internal bool QuietAt(int tick) => Duty==Duty.Waiting && !Walking && !Stalled && !Gunner &&
+            !Pinned && !Team.Overwatch && Team.Work==null && tick>=Team.TransferUntil &&
             !Inside && Building==null && Helper==null && patient==null && Target==null &&
             !UnderFire(tick) && !HasNews(tick) && tick>=DiveUntil && tick>=ThrowUntil &&
             tick>=FireUntil && tick>=LookUntil && Velocity.sqrMagnitude<.01f;
@@ -828,8 +831,7 @@ namespace Siltline
             }
             if (Smoker!=null)
             {
-                if (tick-SmokeStart<SmokeDuration && Smoker.Mobile && Smoker.Health==Condition.Fit &&
-                    Smoker.Stance==Stance.Stand) return;
+                if (Smoker.OnBreak(tick)) return;
                 Smoker=null;
                 quietTicks=0;
                 return;
@@ -839,7 +841,7 @@ namespace Siltline
             for (int i=0;i<People.Length;i++)
             {
                 var p=People[(Id+nextSmoker++)%People.Length];
-                if (!p.Mobile || p.Health!=Condition.Fit || p.Stance!=Stance.Stand) continue;
+                if (!p.Mobile || p.Health!=Condition.Fit || p.Stance!=Stance.Stand || !p.QuietAt(tick)) continue;
                 Smoker=p;
                 SmokeStart=tick;
                 nextBreak=tick+SmokeDuration+1800+KeyDelay(p.Key);

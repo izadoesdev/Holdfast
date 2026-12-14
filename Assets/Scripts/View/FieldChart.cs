@@ -43,9 +43,8 @@ namespace Siltline
         {
             if (ExpandedMap)
             {
-                float top=Game.Rules.Towns?64+FollowSpace:0;
-                float big=Mathf.Min(w-Side-70,(h-120-top)/.8f);
-                var frame=new Rect((w-Side-big-14)*.5f,(h+top-big*.8f-42)*.5f,big+14,big*.8f+42);
+                float big=Mathf.Min(w-Side-70,(h-120)/.8f);
+                var frame=new Rect((w-Side-big-14)*.5f,(h-big*.8f-42)*.5f,big+14,big*.8f+42);
                 chart=new Rect(frame.x+7,frame.y+35,big,big*.8f);
                 PanelPlate(frame,ink);
                 Icon(28,frame.x+11,frame.y+9,17,ice);
@@ -999,8 +998,8 @@ namespace Siltline
 
         void Tag(string text,Vector2 position,Color32 color,int size,bool hover=false)
         {
-            float width=Mathf.Min(w-12,Length(text,size,Type.Heavy)+18);
-            position.x=Mathf.Clamp(position.x,width*.5f+6,w-width*.5f-6);
+            float width=Mathf.Min(w-Side-12,Length(text,size,Type.Heavy)+18);
+            position.x=Mathf.Clamp(position.x,width*.5f+6,w-Side-width*.5f-6);
             var r=new Rect(position.x-width*.5f,position.y-size*.82f,width,size*1.66f);
             if (hover && mouse.x<w-Side && (ExpandedMap || play.Mode==Tool.Select) && !Clear(r))
             {
@@ -1021,7 +1020,17 @@ namespace Siltline
             Text(text,position.x,position.y,size,color,Type.Heavy,Align.Center,max:width-18);
         }
 
-        void Tooltip(string text) => Tag(text,new Vector2(mouse.x,mouse.y<107?mouse.y+38:mouse.y-32),paper,15,true);
+        void Tooltip(string text)
+        {
+            float y=mouse.y<107?mouse.y+38:mouse.y-32;
+            if (!ExpandedMap && play.Mode!=Tool.Select)
+            {
+                // Never cover the live price or a selection control while comparing cards.
+                float price=card.width>0?card.y-26:h-40;
+                y=Mathf.Min(y,price-34);
+            }
+            Tag(text,new Vector2(mouse.x,y),paper,15,true);
+        }
 
         // Messages sit centred over the field, above the unit card.
         void Toast(string text) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,16);

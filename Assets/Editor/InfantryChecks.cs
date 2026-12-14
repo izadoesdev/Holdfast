@@ -159,6 +159,10 @@ namespace Siltline.Editor
                 var look=Vector3.zero;
                 fresh.Express(style,0,0,ref paused,ref look);
                 Check(torso==paused && head==look && head.sqrMagnitude>0,"paused gesture lost its pose");
+                var guard=fresh;
+                actor.Duty=Duty.Holding;
+                guard.Advance(new Motion(actor,1,22),person,style,0,true,0);
+                Check(guard.Current==FieldView.Habit.None,"idle gesture crossed into a paused guard pose");
                 fresh.Advance(waiting,person,style,0,false,.05f);
                 Check(fresh.Current==FieldView.Habit.None,"gesture survived a constrained action");
             }
@@ -211,6 +215,11 @@ namespace Siltline.Editor
             game.Tick();
             Check(new PersonReport(smoker,game.Ticks).Smoking &&
                 game.FriendlyMotion(group,smoker.Slot,1).SmokeSeconds>0,"break not reflected in roster and pose");
+            Check(FieldHud.Status(new PersonReport(smoker,game.Ticks))=="On break","break status missing");
+            smoker.Duty=Duty.Working;
+            Check(!new PersonReport(smoker,game.Ticks).Smoking && game.FriendlyMotion(group,smoker.Slot,1).SmokeSeconds==0,
+                "work and break claimed the same sample");
+            smoker.Duty=Duty.Waiting;
             Check(game.Move(group,start+Vector2.up*32),"break blocked a move");
             game.Tick();
             Check(team.Smoker==null && !new PersonReport(smoker,game.Ticks).Smoking,"pending order did not interrupt break");

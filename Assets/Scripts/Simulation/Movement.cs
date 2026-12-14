@@ -50,7 +50,7 @@ namespace Siltline
             HeadImpact = actor.HeadImpact;
             ImpactDirection = actor.ImpactDirection;
             Stance = actor.Stance;
-            SmokeSeconds=actor.Team.Smoker==actor && actor.Mobile && actor.QuietAt(tick)
+            SmokeSeconds=actor.OnBreak(tick)
                 ? (tick-actor.Team.SmokeStart+fraction)*Skirmish.Step : 0;
             Dead = Health == Condition.Dead;
             Loaded = actor.Team.Role == Role.Hauler && actor.Team.Reserve > 0 && !Dead;

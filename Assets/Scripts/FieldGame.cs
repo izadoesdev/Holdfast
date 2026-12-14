@@ -15,7 +15,7 @@ namespace Siltline
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
-        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn
+        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -1128,6 +1128,9 @@ namespace Siltline
                     break;
                 case Action.Blueprint:
                     BeginBuild((Works)id);
+                    break;
+                case Action.RosterPage:
+                    hud.PageRoster(id);
                     break;
                 case Action.Chart:
                     bool showChart=!hud.ExpandedMap;

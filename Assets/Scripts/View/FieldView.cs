@@ -865,7 +865,8 @@ namespace Siltline
                 float deck=Deck(building.Model);
                 if (deck>=0) height=game.Map.Natural(building.Center)+deck+pose.Storey;
             }
-            bool window=building!=null && pose.Post>=0 && building.CanAdapt && !fallen;
+            bool window=building!=null && pose.Post>=0 && building.CanAdapt && !fallen &&
+                pose.Pose==Duty.Holding && !pose.Throwing && !pose.Diving;
             if (window)
             {
                 // Keep the feet behind the sill. A short hold absorbs flicker
@@ -939,11 +940,12 @@ namespace Siltline
                     pose.Pose is not (Duty.Carrying or Duty.Assisting) && !TaskPose(f.ClipName) && !LevelTake(f.ClipName);
                 float release=fallen ? 8 : 5;
                 float attention=reach ? Mathf.InverseLerp(-1.18f,.05f,Vector3.Dot(f.Bearing*Vector3.back,f.ActionFacing.World(0))) : 0;
-                f.ReachWeight=f.Placed ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
+                f.ReachWeight=f.Helping || fallen || pose.Pose==Duty.Working || pose.Diving || LevelTake(f.ClipName) ? 0 :
+                    f.Placed ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
                 f.Pulse=Mathf.MoveTowards(f.Pulse,0,dt*5);
                 f.Contact.Sample(f,game.Map,contactBlend,building);
                 f.MotionDetail.Sample(f,pose,style,phase,dt,groundBlend);
-                f.SmokeWeight=0;
+                f.SmokeWeight=f.SmokeSeconds=f.SmokePull=0;
                 if (pose.SmokeSeconds>0 && !signal && !fallen && !f.Hit.Active &&
                     f.ClipName=="Stand" && f.MotionDetail.Detail>0 && f.ReachWeight==0)
                 {
@@ -2218,7 +2220,8 @@ namespace Siltline
             // Keep the active window states alive for the outgoing crossfade.
             bool leavingWindow=f.WindowBlend;
             f.WindowBlend=false;
-            if (pose.Indoors || pose.Diving || pose.Stance==Stance.Prone || pose.Aiming) f.VaultUntil=0;
+            if (pose.Indoors || pose.Diving || pose.Throwing || pose.Stance==Stance.Prone || pose.Aiming ||
+                f.Helping || duty==Duty.Working || resting || !moving) f.VaultUntil=0;
             // Only filter the gait choice; terrain, footprints and contact stay at the sampled position.
             f.Striding=f.Speed>(f.Placed && f.Striding ? .12f : .24f);
             moving=f.Striding;
@@ -2251,7 +2254,9 @@ namespace Siltline
                 take="Crouch";
                 if (resting || health==Condition.Exhausted) pace=.62f+f.Phase*.14f;
             }
-            else if (signal || f.Feet.Continuous && health==Condition.Fit && !pose.Alert && f.MotionDetail.Signalling)
+            else if (!pose.Alert && !pose.Transferring && !f.Hit.Active &&
+                (signal || duty==Duty.Waiting && pose.SmokeSeconds==0 && f.Feet.Continuous &&
+                    health==Condition.Fit && f.MotionDetail.Signalling))
             {
                 take="Signal";
                 if (!signal) pace=1;

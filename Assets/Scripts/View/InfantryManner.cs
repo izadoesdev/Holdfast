@@ -56,19 +56,23 @@ namespace Siltline
 
             public void Advance(in Motion pose,Individual person,BearingStyle style,float effort,bool free,float dt)
             {
-                if (dt<=0) return;
-                if (sequence==0)
-                {
-                    wait=style.Interval*(.16f+.72f*MotionPhase(person.Key));
-                    sequence=1;
-                }
+                // An action can change on a paused sample. Drop the old
+                // gesture immediately, but never advance the idle clock.
                 if (!free || pose.Alert || pose.Ducked || pose.Aiming || pose.Throwing || pose.Diving ||
-                    pose.Pose is Duty.Carrying or Duty.Assisting or Duty.Working or Duty.SeekingShelter)
+                    pose.SmokeSeconds>0 || pose.Transferring || pose.Indoors ||
+                    pose.Pose is Duty.Carrying or Duty.Assisting or Duty.Working or Duty.SeekingShelter or
+                        Duty.Holding or Duty.Resting or Duty.Recovering)
                 {
                     Current=Habit.None;
                     moving=stopped=0;
                     wait=Mathf.Max(wait,.68f+.31f*person.Bias);
                     return;
+                }
+                if (dt<=0) return;
+                if (sequence==0)
+                {
+                    wait=style.Interval*(.16f+.72f*MotionPhase(person.Key));
+                    sequence=1;
                 }
 
                 if (pose.Speed>.8f) moving+=dt;

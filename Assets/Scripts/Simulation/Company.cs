@@ -241,7 +241,7 @@ namespace Siltline
             Facing = p.Facing;
             Duty = p.Duty;
             Running = p.Running;
-            Smoking = p.Team.Smoker==p && p.Mobile && p.QuietAt(tick);
+            Smoking = p.OnBreak(tick);
             Condition = p.Health;
             Fatigue = p.Fatigue;
             Strain = p.Strain;
