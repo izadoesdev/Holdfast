@@ -304,7 +304,13 @@ namespace Siltline
             var head=new Rect(x+1,0,Side-1,54);
             var depot=Game.Company.Depot;
             bool hot=Hitbox(head,Action.LocateBase,null,Game.Sites.IndexOf(depot));
-            if (hot) hint=Join(depot.Name,"  /  ",StockReport(depot),"  /  Click to locate");
+            if (hot)
+            {
+                int orders=0;
+                foreach (var job in Game.Company.Queue) if (job.Source==depot) ++orders;
+                hint=Join(Join(depot.Name," / ",StockReport(depot)),Phrase(" / {0} queued",orders),
+                    depot==Game.Sites[0]?Phrase(" / Truck in {0}s",Game.Inbound.Remaining):null);
+            }
             Shade(head,hot?raised:slate,ink);
             Block(x,0,4,head.height,amber);
             Icon(10,x+13,12,30,amber);
@@ -822,7 +828,7 @@ namespace Siltline
                     p.Stance==Stance.Crouch ? "Low move" : p.Condition==Condition.Injured ? "Limping" : "Moving",
                 Duty.Recovering => "Recovery", Duty.Returning => "Returning",
                 _ => p.Condition==Condition.Injured ? "Hurt" : p.Condition==Condition.Exhausted ? "Winded" :
-                    p.InTrench ? "In trench" : p.Stance==Stance.Prone ? "Prone" : p.Stance==Stance.Crouch ? "Crouched" : p.Sheltered ? "In cover" : "Ready"
+                    p.InTrench ? p.Vigil switch { Vigil.Watching=>"On watch", Vigil.Alert=>"Alert", Vigil.Resting=>"Resting", _=>"In trench" } : p.Stance==Stance.Prone ? "Prone" : p.Stance==Stance.Crouch ? "Crouched" : p.Sheltered ? "In cover" : "Ready"
             };
 
         Color32 StatusTint(in PersonReport p) => p.Recovered ? quiet : p.Condition is Condition.Unable or Condition.Dead ? accent :
@@ -889,7 +895,7 @@ namespace Siltline
                 Order("Dig in",Action.DigIn,"Click or drag to dig. Right-click a finished trench to occupy it.",play.DiggingIn);
                 if (squadControls)
                 {
-                    Order("Occupy",Action.OccupyTrench,"Click a trench to take cover. Auto stance lets the squad look out.",play.Mode==Tool.Occupy);
+                    Order("Occupy",Action.OccupyTrench,"Click a trench to take cover. Auto stance shares watch with nearby squads.",play.Mode==Tool.Occupy);
                     Stance? stance=null;
                     bool first=true,mixed=false;
                     foreach (var unit in play.Selection)
@@ -928,6 +934,20 @@ namespace Siltline
         string Activity(Group g)
         {
             var label=g.Activity;
+            if (!g.Pending && g.TrenchPosts!=null && g.Ready && g.People!=null)
+            {
+                int inside=0,watch=0,alert=0;
+                for (int i=0;i<g.People.Length;i++)
+                {
+                    ref readonly var person=ref g.People[i];
+                    if (!person.InTrench || person.Condition is Condition.Dead or Condition.Unable) continue;
+                    ++inside;
+                    if (person.Vigil==Vigil.Watching) ++watch;
+                    if (person.Vigil==Vigil.Alert) ++alert;
+                }
+                return Join(Pair(inside,g.Present)," in trench",alert>0?" / Alert":watch>0?Phrase(" / {0} on watch",watch):
+                    inside<g.Present?" / Entering":" / Resting");
+            }
             if (g.Role!=Role.Mortar || g.Pending || !g.Ready || g.Busy || g.Safe || g.Garrison>=0) return label;
             var team=Game.Sections(1)[g.Id];
             // The crew moving to its individual stations can leave a stale
@@ -1075,7 +1095,7 @@ namespace Siltline
                 Block(left,r.y+55,(cx-left-10)*job.Progress,2,job.ResumeAt>Game.Ticks?amber:calm);
             }
             float span=end-left;
-            bool place=g.ActiveOrder && g.Party<0 && !g.EnRoute && g.Place!=null && !(g.Pending && g.Task=="Move");
+            bool place=g.TrenchPosts==null && g.ActiveOrder && g.Party<0 && !g.EnRoute && g.Place!=null && !(g.Pending && g.Task=="Move");
             float used=place?Mathf.Min(span*.65f,Length(activity,15)):span;
             Text(activity,left,r.y+45,15,g.Pending?amber:g.Wounded>0?accent:ice,max:used);
             if (place) Text(g.Place,left+used+8,r.y+45,14,quiet,max:span-used-8);
@@ -1086,7 +1106,10 @@ namespace Siltline
             if (g.Stats.Human) Squad(area,g);
             else
             {
-                Text(g.Pending ? UnitDescription(g.Stats) : g.Feedback ?? UnitDescription(g.Stats),left,r.y+70,14,quiet,max:area.width);
+                string info=Game.SupplyFor(g) is SupplyLine line ?
+                    Join(Join(line.Source.Name," → ",line.Destination?.Name??line.Target.Call)," / ",line.Status) :
+                    g.Pending ? UnitDescription(g.Stats) : g.Feedback ?? UnitDescription(g.Stats);
+                Text(info,left,r.y+70,14,quiet,max:area.width);
                 var crew = g.People[0];
                 Code(Upper(crew.Grade),left,r.y+92,quiet,10);
                 Code(Upper(crew.Name),left+36,r.y+92,white,10);

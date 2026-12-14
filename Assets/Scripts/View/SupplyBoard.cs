@@ -113,7 +113,10 @@ namespace Siltline
             {
                 var site=Game.Sites[i];
                 if (!Game.CanSupplyTo(site)) continue;
-                int coming=0;
+                int coming=site.RunnerCarry;
+                foreach (var shuttle in shuttles)
+                    if (shuttle.Destination==site && !shuttle.Loading && !shuttle.Paused && site.Priority!=Urgency.Paused)
+                        coming+=Mathf.Max(0,shuttle.Truck.ReportedReserve);
                 SupplyRun assigned=null;
                 // Automatic trucks can be reassigned away from their home site.
                 foreach (var owner in Game.Sites)
@@ -330,10 +333,12 @@ namespace Siltline
             if (p.Truck)
                 return p.Service!=null?Join(p.Service.Destination?.Name??p.Service.Target.Call,"  /  ",p.Service.Status):
                     p.Group.ActiveOrder?"On orders":"Available";
+            if (p.Site is { Runners:>0 } post && (p.Paused || post.RunnersOut>0))
+                return Join(p.Paused?"Road paused / ":"Runners / ",Game.RunnerStatus(post));
             if (p.Paused) return p.Inbound>0?Phrase("Road paused  /  {0} inbound",p.Inbound):"Road paused";
             if (!detail && p.Assigned>1) return Phrase("{0} trucks assigned",p.Assigned);
             if (p.Service!=null) return Join(p.Service.Truck.Call,"  /  ",p.Service.Status);
-            if (p.Inbound>0) return Phrase("{0} inbound by road",p.Inbound);
+            if (p.Inbound>0) return Phrase("{0} inbound",p.Inbound);
             if (p.Interrupted) return p.Road.TurnedBack?"Road blocked  /  Returning":"Road blocked";
             if (p.Road?.State==Freight.Loading) return p.Road.Cargo>0?Phrase("Loading {0} stores",p.Road.Cargo):"Truck at pickup";
             if (p.Stock<0) return "Awaiting stock report";
@@ -347,7 +352,7 @@ namespace Siltline
             if (Game.Sites[0].Lost) return "Main FOB lost";
             if (stop.Site.Parent==null) return "No road connection";
             if (!hasRoadTruck) return "No automatic truck";
-            if (stop.Inbound>0 && stop.Service!=null) return Phrase("{0} inbound by road",stop.Inbound);
+            if (stop.Inbound>0 && stop.Service!=null) return Phrase("{0} inbound",stop.Inbound);
             if (stop.Interrupted) return "Road interrupted";
             return Join("Auto  /  ",stop.Site.Parent.Name);
         }
@@ -474,7 +479,7 @@ namespace Siltline
                 StationButton(new Rect(x+108,y,96,39),"Reroute",Action.EditSupply,0,paper);
                 StationButton(new Rect(x+208,y,r.width-208,39),"Detach",Action.CancelSupply,0,accent,"Keep the cargo and stop the shuttle");
                 note??=destination.Paused?"Resume the road to allow drops here.":line.Paused?"Cargo stays on board while paused.":
-                    Phrase("{0} stores delivered on this line",line.Delivered);
+                    Join(line.Status," / ",Phrase("{0} stores delivered",line.Delivered));
             }
             else if (editing!=null)
             {

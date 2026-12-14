@@ -352,6 +352,7 @@ namespace Siltline
                 if (State == Freight.Unloading)
                 {
                     ++Deliveries;
+                    State=Freight.Homebound;
                     deliveredSinceLoss=true;
                     outbound = false;
                     Release(map.Routes);
@@ -494,6 +495,7 @@ namespace Siltline
             var s=blue[truck.Id];
             s.Standby=false;
             s.Queue.Clear();
+            DetachSupply(s);
             s.Supply=new SupplyLine(truck,source,destination,target)
             {
                 Loading=PickupFirst(s.Reserve,s.Capacity,s.Position,source)
@@ -503,7 +505,12 @@ namespace Siltline
             return null;
         }
 
-        static void DetachSupply(Section s) => s.Supply=null;
+        void DetachSupply(Section s)
+        {
+            if (s.Supply==null) return;
+            Map.Routes.LeaveBay(s.Supply);
+            s.Supply=null;
+        }
 
         public void PauseSupply(Group truck,bool pause)
         {
@@ -565,10 +572,16 @@ namespace Siltline
 
             if (line.Loading)
             {
-                if (!SupplyStop(s,line,source,source.Position,Company.ResupplyReach,"To pickup")) return;
-                int want=site==null ? s.Capacity : Mathf.Min(s.Capacity,site.Goal-site.Ammo);
+                int want=site==null ? s.Capacity : Mathf.Min(s.Capacity,site.Goal-site.Ammo-Pending(Company,site));
+                if (want<=0) { line.Status="Stores inbound"; return; }
                 int minimum=Floor(Company,source);
                 int available=source.Ammo-minimum;
+                if (available<=0 && s.Reserve==0)
+                {
+                    line.Status=source.Ammo==0 ? "Awaiting stock" : "Local reserve only";
+                    return;
+                }
+                if (!SupplyStop(s,line,source,source.Position,Company.ResupplyReach,"To pickup")) return;
                 if (available>0 && s.Reserve<want)
                 {
                     Transfer(ref source.Ammo,ref s.Reserve,want,Mathf.Min(available,rate*FreightRate));
@@ -586,7 +599,11 @@ namespace Siltline
             if (site!=null)
             {
                 if (!SupplyStop(s,line,site,site.Position,Company.ResupplyReach,"To site")) return;
-                Transfer(ref s.Reserve,ref site.Ammo,site.Goal,rate*FreightRate);
+                // Keep room for loads which have already left an automatic
+                // pickup or are being carried back by the post's own runners.
+                int goal=site.Goal-Pending(Company,site,unloading:true);
+                if (site.Ammo>=goal) { line.Status="Stores inbound"; return; }
+                Transfer(ref s.Reserve,ref site.Ammo,goal,rate*FreightRate);
                 ReportStock(Company,site);
             }
             else
@@ -677,10 +694,30 @@ namespace Siltline
 
         bool SupplyStop(Section s,SupplyLine line,Site stop,Vector2 at,int reach,string leg)
         {
+            // A stationary truck can serve a moving group alongside it.
+            // A building accepts a delivery only from an actual docking spot.
+            const float tolerance=1.5f;
             if (!s.Leader.Walking && DistanceSquared(s.Position,at)<=reach*reach)
             {
-                Map.Routes.LeaveBay(line);
-                return true;
+                if (stop==null) { Map.Routes.LeaveBay(line); return true; }
+                if (line.BayLeg!=leg || !line.Bay.HasValue)
+                {
+                    Bays(Company,stop,dock);
+                    foreach (var point in dock)
+                    {
+                        if (DistanceSquared(s.Position,point)>tolerance*tolerance ||
+                            Map.Routes.BayTaken(point,line,s.Leader.Driver)) continue;
+                        line.Bay=point;
+                        line.BayLeg=leg;
+                        break;
+                    }
+                }
+                if (line.BayLeg==leg && line.Bay is Vector2 pad &&
+                    DistanceSquared(s.Position,pad)<=tolerance*tolerance)
+                {
+                    Map.Routes.HoldBay(line,pad);
+                    return true;
+                }
             }
             if (s.Leader.Walking && DistanceSquared(s.Destination,at)<=reach*reach)
             {
@@ -706,18 +743,19 @@ namespace Siltline
                     return false;
                 }
             }
-            // No site, or none of its bays will do: look on the near side of
-            // the stop, then around it. Leave room for through traffic and
-            // the automatic freight pad.
-            float start=Mathf.Atan2(s.Position.y-at.y,s.Position.x-at.x);
-            for (int i=0;i<16;++i)
+            // Only a moving group lacks fixed receiving points.
+            if (stop==null)
             {
-                float angle=start+((i+1)/2)*(i%2==0 ? 1 : -1)*Mathf.PI/8;
-                var near=at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(reach-4);
-                if (!Map.Routes.NearestReachable(s.Position,near,Travel.Wheel,out var bay,3) ||
-                    !OpenBay(s,line,bay,at,reach)) continue;
-                SendToBay(s,line,bay,leg);
-                return false;
+                float start=Mathf.Atan2(s.Position.y-at.y,s.Position.x-at.x);
+                for (int i=0;i<16;++i)
+                {
+                    float angle=start+((i+1)/2)*(i%2==0 ? 1 : -1)*Mathf.PI/8;
+                    var near=at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(reach-4);
+                    if (!Map.Routes.NearestReachable(s.Position,near,Travel.Wheel,out var bay,3) ||
+                        !OpenBay(s,line,bay,at,reach)) continue;
+                    SendToBay(s,line,bay,leg);
+                    return false;
+                }
             }
             line.Bay=null;
             Map.Routes.LeaveBay(line);

@@ -694,7 +694,11 @@ namespace Siltline
             bool over=action!=Action.Block && alpha>=.5f && Hitbox(r,action,null,id);
             if (over && action==Action.Base) hint=Join(StockReport(Game.Sites[id]),"  /  Muster at ",title," and clear the rally point");
             else if (over && action==Action.Outpost)
-                hint=Join(title,"  /  Manage automatic teams and deliveries");
+            {
+                var post=Game.Sites[id];
+                hint=Join(title," / ",StockReport(post),Game.RunnerStatus(post) is string info ?
+                    Join(" / Runners ",info) : " / Assign teams and supply runners");
+            }
             else if (over && action==Action.PlanWatch) hint="Change the teams requested for this outpost";
             else if (over && action==Action.Care) hint=CareInfo(Game.Sites[id]);
             else if (over && action==Action.SupplySite) hint=StockReport(Game.Sites[id]);
@@ -929,8 +933,12 @@ namespace Siltline
                             status=Join(status,status!=null?"  /  ":null,StructureStatus(site.Host,held));
                         if (action==Action.Block) action=Action.Structure;
                     }
-                    if (action==Action.Outpost && site.Capture<=0 && Game.CrewStatus(site.Host) is string crew)
+                    if (action==Action.Outpost && site.Capture<=0)
+                    {
+                        int held=Known(site.Host).held;
+                        string crew=Game.CrewStatus(site.Host) ?? Join(Pair(held,site.Host.Capacity)," inside");
                         status=Join(crew," / ",status);
+                    }
                     Marker(p,site.Name,status,Glyph(type),tint,action,action==Action.Structure?site.Host.Id:i,bounds,SiteKey|i,alpha:alpha);
                 }
                 if (site.Run==null || site.Lost || !Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car)) continue;

@@ -303,6 +303,15 @@ namespace Siltline
             }
         }
 
+        void SupplyBay(Vector2? bay,Color32 color)
+        {
+            if (bay==null) return;
+            var p=OnSupplyMap(bay.Value);
+            if (!NetworkBounds.Contains(p)) return;
+            Dot(p,13,ink);
+            Dot(p,10,color,true);
+        }
+
         void TruckCourse(Vector2 from,List<Vector2> path,Color32 color)
         {
             foreach (var point in path)
@@ -439,6 +448,7 @@ namespace Siltline
             {
                 if (owner.Lost || owner.Run is not { Idle:false } run) continue;
                 TruckCourse(run.Position,run.Road,run.State==Freight.Blocked?accent:calm);
+                SupplyBay(run.Bay,calm);
                 var at=OnSupplyMap(run.Position);
                 if (!bounds.Contains(at)) continue;
                 if (run.Destination!=null && !run.Wrecked)
@@ -477,6 +487,7 @@ namespace Siltline
                 bool paused=route.Paused || route.Destination?.Priority==Urgency.Paused;
                 RouteSegment(route.Source.Position,to,paused?quiet:route.Truck==truck?amber:Fade(amber,.65f),true,!paused && route.Truck==truck && route.Truck.EnRoute,
                     hasRoadTruck && route.Destination?.Parent==route.Source);
+                if (!paused) SupplyBay(route.Bay,route.Truck==truck?ice:amber);
                 var at=TruckPosition(route.Truck);
                 if (!paused && route.Truck.ActiveOrder && route.Truck.Course.Count>0)
                     TruckCourse(at,route.Truck.Course,route.Truck==truck?ice:quiet);
@@ -489,6 +500,8 @@ namespace Siltline
                 RouteSegment(pickup.Position,destination.Position,amber,true,true,hasRoadTruck && destination.Site?.Parent==pickup);
                 var next=Game.PickupFirst(truck.ReportedReserve,truck.Stats.Cargo,truck.Position,pickup)?
                     pickup.Position:destination.Position;
+                if (Game.DropPoint(pickup,out var load)) SupplyBay(load,ice);
+                if (Game.DropPoint(destination.Site,out var drop)) SupplyBay(drop,amber);
                 var start=TruckPosition(truck);
                 if ((start-next).sqrMagnitude>1) RouteSegment(start,next,ice,true);
             }

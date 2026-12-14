@@ -4242,7 +4242,7 @@ namespace Siltline
             game.StageDigger(game.Company);
             while (game.Inbound.Deliveries<2) game.Tick();
             game.Prebuild(Works.Research);
-            game.Prebuild(Works.Bunkhouse);
+            while (game.Slots<10) Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "No room to house ten units");
             // Fund the display fixture at once. Waiting for each recruit lets
             // the rival overrun the idle starting group before the box test.
             var roster=new[]{Role.Line,Role.Line,Role.Sniper,Role.Medic,Role.Guard,Role.Warden,Role.Line};
@@ -4264,7 +4264,7 @@ namespace Siltline
                 if (!game.Move(g,spot)) Debug.Log($"ZOOM {g.Call} could not be sent to {spot}");
             }
             game.StageCheck(-1,Role.Line,goal+new Vector2(34,20));
-            game.StageCheck(-1,Role.Scout,goal+new Vector2(40,-16));
+            game.StageCheck(-1,Role.Sniper,goal+new Vector2(40,-16));
             for (int i=0;i<20*12;i++) game.Tick();
             for (int i=0;i<10;i++) yield return null;
 

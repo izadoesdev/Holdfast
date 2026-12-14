@@ -168,14 +168,23 @@ namespace Siltline
             return pad;
         }
 
-        int Pending(Force f,Site site,SupplyRun except)
+        // Only committed cargo counts. Paused shuttles keep their loads
+        // aboard, so they must not prevent other deliveries.
+        int Pending(Force f,Site site,SupplyRun except=null,bool unloading=false)
         {
-            int load=0;
+            int load=site.RunnerCarry;
+            if (!unloading && f==Company && site.Priority!=Urgency.Paused)
+                foreach (var truck in blue)
+                {
+                    if (truck.Supply is not { Paused:false, Loading:false } line ||
+                        line.Destination!=site || truck.Wiped || truck.Safe) continue;
+                    load+=truck.Reserve;
+                }
             foreach (var other in f.Sites)
             {
                 var run=other.Run;
-                if (run==null || run==except || other.Lost || run.Wrecked || run.Idle || run.Destination!=site) continue;
-                load+=run.Cargo>0 ? run.Cargo : f.RoadLoad;
+                if (run==null || run==except || run.TurnedBack || other.Lost || run.Wrecked || run.Idle || run.Destination!=site) continue;
+                load+=run.Cargo>0 || unloading || run.Decided ? run.Cargo : f.RoadLoad;
             }
             return load;
         }
@@ -773,7 +782,7 @@ namespace Siltline
                     {
                         // Only what is on the shelf, above the site's own reserve,
                         // and no more than the outpost still has room for.
-                        int room=post.Goal-post.Ammo-post.RunnerCarry;
+                        int room=post.Goal-post.Ammo-Pending(f,post);
                         int take=Mathf.Max(0,Mathf.Min(RunnerLoad,Mathf.Min(to.Ammo-Floor(f,to),room)));
                         to.Ammo-=take;
                         p.Carry=take;
@@ -910,7 +919,7 @@ namespace Siltline
                 if (p.ErrandTo!=null && p.Errand>0) { ++away; going=p.ErrandTo; }
             }
             post.RunnerCarry=carry;
-            int expected=carry;
+            int expected=Pending(f,post);
             foreach (var p in haulers) if (p.Errand is 1 or 2) expected+=RunnerLoad;
             Site source=null;
             bool looked=false;

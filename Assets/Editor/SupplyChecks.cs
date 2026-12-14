@@ -29,8 +29,8 @@ namespace Siltline.Editor
             PlannedWatch(true);
             StandingWatch();
             RedirectWatch();
-            Docks();
             HauledDelivery();
+            Docks();
         }
 
         static int Rank(List<Vector2> bays,Site site,Vector2 face)
@@ -50,7 +50,9 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
-            var (fob,_)=Network(game,f);
+            var (fob,otherPost)=Network(game,f);
+            // Keep the second trip on the same route after closing a bay.
+            game.SetPriority(otherPost,Urgency.Paused);
             var roads=game.Map.Routes;
             var bays=new List<Vector2>();
             var again=new List<Vector2>();
@@ -123,7 +125,7 @@ namespace Siltline.Editor
                     Vector2.Distance(run.Position,bay)<.6f,$"second delivery stopped at {run.Position}, bay {run.Bay}");
             }
             Require(run.Deliveries==trips+1 && fob.Ammo>stock,
-                $"no delivery after the rear bay was blocked: {run.State} / {run.Reason}");
+                $"no delivery after the rear bay was blocked: {run.State} / {run.Reason} from {run.Position} via {run.Bay} load {run.Cargo} trips {trips} -> {run.Deliveries} stock {stock} -> {fob.Ammo}");
         }
 
         // A truck the player assigns stops in the site's bays too. Stopped

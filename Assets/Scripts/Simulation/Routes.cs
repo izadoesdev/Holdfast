@@ -22,7 +22,6 @@ namespace Siltline
         // that is near and straight over a cut that is long.
         const byte Ditch=16;
         const int DitchCost=50;
-        int ditches;
         const float Clearance=.64f;
         readonly List<(Vector2 a,Vector2 b)>[] walls=new List<(Vector2,Vector2)>[Blocks];
         static int GridMask(Travel mode) => mode==Travel.Foot ? (int)mode|WallCenter : (int)mode;
@@ -147,21 +146,10 @@ namespace Siltline
                 added=true;
             }
             if (!added) return;
-            ++ditches;
             for (int i=0;i<yardLegs.Length;i++) yardLegs[i].revision=-1;
         }
 
         internal bool InTrench(Vector2 p) => Battlefield.Inside(p) && (blocked[Cell(p)]&Ditch)!=0;
-
-        // Whether a straight run for wheels touches a trench at any point.
-        bool CrossesTrench(Vector2 a,Vector2 b)
-        {
-            if (ditches==0) return false;
-            int steps=Mathf.CeilToInt(Vector2.Distance(a,b)*2);
-            for (int i=0;i<=steps;i++)
-                if ((blocked[Cell(steps==0 ? a : Vector2.Lerp(a,b,i/(float)steps))]&Ditch)!=0) return true;
-            return false;
-        }
 
         // Delivery bays trucks are on their way to. A claim lapses unless its
         // truck keeps renewing it, so a wreck or a cancelled order frees the
@@ -254,13 +242,14 @@ namespace Siltline
 
         // Supercover grid traversal. A swept segment cannot skip a one-cell
         // obstacle or squeeze diagonally through a closed corner.
-        public bool OpenSegment(Vector2 a, Vector2 b, Travel mode)
+        public bool OpenSegment(Vector2 a, Vector2 b, Travel mode,bool avoidTrench=false)
         {
+            int mask=(int)mode | (avoidTrench && mode==Travel.Wheel ? Ditch : 0);
             if (!Battlefield.Inside(a) || !Battlefield.Inside(b)) return false;
             int x = (int)a.x, y = (int)a.y, ex = (int)b.x, ey = (int)b.y;
             int cell=x+y*Width, end=ex+ey*Width, last=-1;
             int near=mode==Travel.Foot ? NearWall : 0;
-            if (((blocked[cell]|blocked[end])&(int)mode)!=0 ||
+            if (((blocked[cell]|blocked[end])&mask)!=0 ||
                 (blocked[cell]&near)!=0 && !ClearWalls(cell,a,b,ref last)) return false;
             if (x == ex && y == ey) return true;
             int stepX = b.x >= a.x ? 1 : -1, stepY = b.y >= a.y ? 1 : -1;
@@ -274,11 +263,11 @@ namespace Siltline
                 else if (toY<toX) { y+=stepY; cell+=row; toY+=dx; }
                 else
                 {
-                    if (((blocked[cell+stepX]|blocked[cell+row])&(int)mode)!=0) return false;
+                    if (((blocked[cell+stepX]|blocked[cell+row])&mask)!=0) return false;
                     x+=stepX; y+=stepY; cell+=stepX+row;
                     toX+=dy; toY+=dx;
                 }
-                if ((blocked[cell] & (int)mode)!=0 ||
+                if ((blocked[cell] & mask)!=0 ||
                     (blocked[cell]&near)!=0 && !ClearWalls(cell,a,b,ref last)) return false;
             }
             // Once either axis arrives, only a straight run remains.
@@ -286,7 +275,7 @@ namespace Siltline
             while (cell!=end)
             {
                 cell+=stride;
-                if ((blocked[cell] & (int)mode)!=0 ||
+                if ((blocked[cell] & mask)!=0 ||
                     (blocked[cell]&near)!=0 && !ClearWalls(cell,a,b,ref last)) return false;
             }
             return true;
@@ -475,20 +464,33 @@ namespace Siltline
         internal Vector2 LoadingPad(Vector2 origin)
         {
             Nearest(origin,Travel.Wheel,out var first);
-            for (int r=0;r<=32;r+=8)
-            for (int y=-r;y<=r;y+=8)
-            for (int x=-r;x<=r;x+=8)
+            // A cell may fit one parked truck yet be hemmed in between
+            // buildings. Prefer a through lane or a corner with two exits.
+            Vector2? fallback=null;
+            const int spacing=8;
+            for (int r=0;r<=32;r+=spacing)
+            for (int y=-r;y<=r;y+=spacing)
+            for (int x=-r;x<=r;x+=spacing)
             {
                 if (Mathf.Max(Mathf.Abs(x),Mathf.Abs(y))!=r) continue;
                 var pad=first+new Vector2(x,y);
-                if (!OpenSegment(first,pad,Travel.Wheel)) continue;
+                if (!Free(pad,Travel.Wheel) || InTrench(pad)) continue;
                 bool taken=false;
                 foreach (var p in pads) if ((pad-p).sqrMagnitude<49) taken=true;
                 if (taken) continue;
+                fallback??=pad;
+                int exits=0;
+                if (Cruise(pad,pad+Vector2.right*spacing,Travel.Wheel)) ++exits;
+                if (Cruise(pad,pad-Vector2.right*spacing,Travel.Wheel)) ++exits;
+                if (Cruise(pad,pad+Vector2.up*spacing,Travel.Wheel)) ++exits;
+                if (Cruise(pad,pad-Vector2.up*spacing,Travel.Wheel)) ++exits;
+                if (exits<2 || !Reachable(first,pad,Travel.Wheel)) continue;
                 pads.Add(pad);
                 return pad;
             }
-            return first;
+            var last=fallback??first;
+            pads.Add(last);
+            return last;
         }
 
         // Back out of a single lane if necessary, then wait on its shoulder.
@@ -589,9 +591,9 @@ namespace Siltline
 
         // Prefer room on both sides of a vehicle. A narrow compulsory
         // crossing is still valid, but smoothing must not shave off a bend.
-        internal bool Cruise(Vector2 from,Vector2 to,Travel mode=Travel.Wheel)
+        internal bool Cruise(Vector2 from,Vector2 to,Travel mode=Travel.Wheel,bool avoidTrench=false)
         {
-            if (!OpenSegment(from,to,mode)) return false;
+            if (!OpenSegment(from,to,mode,avoidTrench)) return false;
             var offset=Vector2.Perpendicular((to-from).normalized)*(mode==Travel.Wheel?.68f:.32f);
             return OpenSegment(from+offset,to+offset,mode) && OpenSegment(from-offset,to-offset,mode);
         }
@@ -648,7 +650,7 @@ namespace Siltline
         {
             path.Clear();
             if (!Nearest(to, mode, out var end) || !Nearest(from, mode, out var start)) return false;
-            if (!work.Paused && Cruise(start,end,mode) && (mode!=Travel.Wheel || !CrossesTrench(start,end)))
+            if (!work.Paused && Cruise(start,end,mode,avoidTrench:true))
             {
                 if (start != from) path.Add(start);
                 path.Add(end);
@@ -799,7 +801,7 @@ namespace Siltline
                     {
                         float t=k/(float)samples;
                         var p=Vector2.Lerp(Vector2.Lerp(from,b,t),Vector2.Lerp(b,to,t),t);
-                        if (!Cruise(prev,p) || (k==samples && !OpenSegment(p,c,Travel.Wheel))) break;
+                        if (!Cruise(prev,p,avoidTrench:true) || (k==samples && !OpenSegment(p,c,Travel.Wheel,avoidTrench:true))) break;
                         curves.Add(p);
                         prev=p;
                     }
@@ -847,8 +849,7 @@ namespace Siltline
             {
                 int next = first;
                 // A shortcut must not put back the crossing the search paid to avoid.
-                while (next+1 < path.Count && Cruise(p,path[next+1],mode) &&
-                       (mode!=Travel.Wheel || !CrossesTrench(p,path[next+1]))) ++next;
+                while (next+1 < path.Count && Cruise(p,path[next+1],mode,avoidTrench:true)) ++next;
                 p = path[next];
                 path[written++] = p;
                 first = next+1;

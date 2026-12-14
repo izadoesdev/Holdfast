@@ -266,7 +266,11 @@ namespace Siltline
                 Ring(site.Position,site.Plan.Radius+1,stroke*2,color);
                 if (stores>0) Ring(site.Position,game.Company.ResupplyReach,stroke,blue,3);
                 if (site.Parent is { Lost:false }) Dashes(site.Parent.Position,site.Position,stroke*1.8f,color);
-                if (site.Run is { Idle:false } run) Path(run.Road,stroke*2,color,false);
+                if (site.Run is { Idle:false } run)
+                {
+                    Path(run.Road,stroke*2,color,false);
+                    if (run.Bay is Vector2 pad) Ring(pad,2,stroke*2,color);
+                }
             }
             foreach (var g in game.Groups)
             {
@@ -279,6 +283,7 @@ namespace Siltline
                 }
                 var tint=line.Paused || line.Destination?.Priority==Urgency.Paused?Color.gray:yellow;
                 Dashes(line.Source.Position,line.Target?.Position??line.Destination.Position,stroke*3,tint);
+                if (line.Bay is Vector2 bay) Ring(bay,2,stroke*2,tint);
                 if (g.ActiveOrder) Path(g.Course,stroke*2,tint,false);
             }
         }
