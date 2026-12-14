@@ -466,7 +466,8 @@ namespace Siltline.Editor
             own.Sites.Add(new Site { Type=Works.Bunkhouse,Side=-1,Position=home });
             foreach (var role in new[]{Role.Guard,Role.Tank,Role.Workshop,Role.Ambulance})
                 ResearchChecks.Unlock(own,role);
-            // Heavy haul discounts the truck. Leave enough for a scout, but
+            own.Sites.Add(new Site { Side=-1,Type=Works.ForwardBase,Position=home+Vector2.right*40 });
+            // Heavy haul discounts the truck. Leave enough for medics, but
             // one supply short of the service the field actually needs.
             own.Supplies=own.UnitCost(Role.Hauler)-1;
             Require(own.Supplies>=own.UnitCost(Role.Medic),"No cheaper alternative to the supply truck");
@@ -715,6 +716,7 @@ namespace Siltline.Editor
             own.Sites.Add(new Site { Side=-1,Type=Works.Bunkhouse,Position=vale.home });
             own.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
             ResearchChecks.Unlock(own,Role.Guard);
+            own.Sites.Add(new Site { Side=-1,Type=Works.ForwardBase,Position=vale.home+Vector2.right*40 });
             ResearchChecks.Unlock(own,Role.Tank);
             var reports=new CommandPost();
             void Add(Role role)

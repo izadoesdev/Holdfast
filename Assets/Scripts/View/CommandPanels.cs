@@ -26,15 +26,13 @@ namespace Siltline
                 new(Works.ForwardBase),new(Works.Outpost),new(Works.Research),new(Works.Clinic) }),
             ("Defence",69,"Defences   Z twice",new Choice[] {
                 new(Works.Trench),new(Works.Sandbags),new(Works.Wire),new(Works.TankTraps) }),
-            ("Infantry",66,"Infantry squads and specialist teams   R",new Choice[] {
+            ("Infantry",66,"Infantry and support teams   R",new Choice[] {
                 new(Role.Line),new(Role.Medic),new(Role.Engineer),new(Role.Guard),
                 new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Drone) }),
             ("Ground",61,"Ground vehicles   R twice",new Choice[] {
-                new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole),
-                new(Profile.Bradley),new(Profile.Marten) }),
+                new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole) }),
             ("Support",70,"Support vehicles and convoy trucks   R three times",new Choice[] {
-                new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet),
-                new(Profile.Bowser),new(Profile.Highland) })
+                new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet) })
         };
         static readonly Choice[] fieldBase=System.Array.FindAll(tabs[0].cards,c=>c.Id!=(int)Works.Research);
         Choice[] Cards => Tab==0 && Game.Company.OpenCountry ? fieldBase : tabs[Tab].cards;
@@ -67,10 +65,25 @@ namespace Siltline
             SetVerticesDirty();
         }
 
+        // The shortcut and the row resolve the same current model. Changing
+        // the selection never alters a vehicle already in the queue.
+        readonly int[] variants=new int[Profile.Models.Length];
+        internal void NextModel(int family)
+        {
+            variants[family]=(variants[family]+1)%Profile.Models[family].Length;
+            SetVerticesDirty();
+        }
+
+        Choice SelectedCard(int index)
+        {
+            var row=Cards[index];
+            return row.Command==Action.Buy ? new Choice(Profile.Models[row.Id][variants[row.Id]]) : row;
+        }
+
         public void Press(int i)
         {
             if ((uint)i >= Cards.Length) return;
-            var choice=Cards[i];
+            var choice=SelectedCard(i);
             play.Act(choice.Command,choice.Id);
         }
 
@@ -448,7 +461,17 @@ namespace Siltline
             for (int i=0;i<Cards.Length;i++)
             {
                 var c = new Rect(area.x,area.y+i*pitch,area.width,pitch);
-                var choice=Cards[i];
+                var choice=SelectedCard(i);
+                if (choice.Command==Action.Buy && Profile.Models[Cards[i].Id] is { Length: >1 } models)
+                {
+                    int family=Cards[i].Id, current=variants[family];
+                    var next=models[(current+1)%models.Length];
+                    float height=Mathf.Min(36,c.height-4);
+                    StationButton(new Rect(c.xMax-48,c.center.y-height*.5f,48,height),
+                        Join(Pair(current+1,models.Length)," >"),Action.NextModel,family,ice,
+                        Join("Switch to ",next.Name,"  /  ",next.Description));
+                    c.width-=50;
+                }
                 bool over=Hitbox(c,choice.Command,null,choice.Id);
                 if (plans)
                 {
@@ -563,7 +586,7 @@ namespace Siltline
                 if (Outpost!=null && places<unit.Members) note="No space";
                 else if (full) note="No unit slots";
             }
-            Card(c,Picture(unit),fleet?"Convoy truck":unit.Name,complete?"MAX":Number(price),
+            Card(c,Picture(unit),fleet?"More deliveries":unit.Name,complete?"MAX":Number(price),
                 complete?0:fleet?3:unit.Personnel,error,over,n>0,index,note,next.HasValue,bust:unit.Human);
         }
 

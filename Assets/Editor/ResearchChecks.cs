@@ -237,7 +237,7 @@ namespace Siltline.Editor
                 f.DispatchSeconds(Role.Line)<Skirmish.Duration(Role.Line)*.8f &&
                 f.DispatchSeconds(Role.Medic)<Skirmish.Duration(Role.Medic)*.6f,"Roster skills missing");
             Require(f.WorkRate(Works.Trench)>f.WorkRate(Works.Bunker) &&
-                f.WorkRate(Works.Outpost)>f.WorkRate(Works.Bunker) && f.WorkRate(Works.ForwardBase)==f.WorkRate(Works.Outpost),
+                f.WorkRate(Works.Outpost)>f.WorkRate(Works.Bunker) && Mathf.Approximately(f.WorkRate(Works.ForwardBase)+f.Bonus(Tech.Engineers)/100f,f.WorkRate(Works.Outpost)),
                 "Specialized construction rates missing");
             // The extra order slot, supply discounts and refunds must agree
             // with the actual FOB, including the first order over capacity.

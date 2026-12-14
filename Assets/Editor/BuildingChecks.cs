@@ -243,7 +243,12 @@ namespace Siltline.Editor
                 game.Company.Personnel+=Profile.Roster[(int)Role.Line].Members;
                 Require(game.SetPostRequest(work.Service,Role.Line,true)==null,"Infantry watch refused");
             }
-            int seconds=Until(game,post ? 90 : 60,() => work.Inside>0);
+            int seconds=Until(game,post ? game.Company.DispatchSeconds(Role.Line)+90 : 60,() => work.Inside>0);
+            if (seconds<0 && post)
+            {
+                var report=game.PostGroup(work.Service,Role.Line);
+                throw new InvalidOperationException($"Unstaffed {work.Name} at {work.Door}: {game.PostStatus(work.Service,Role.Line)} {report?.Call} at {report?.Position} task {report?.Task} to {report?.Destination} held {report?.Held}, seats {game.PostVacancies(game.Company,work.Service)}");
+            }
             Require(seconds>=0,$"{type} never manned: {game.CrewStatus(work)}");
             if (post) Require(squad.Garrison!=work && Array.Exists(work.Holders,p=>p!=null && p.Inside && p.Team.Role==Role.Line && p.Team!=squad),
                 "outpost commandeered a nearby squad or failed to send its infantry watch");

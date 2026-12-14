@@ -632,7 +632,6 @@ namespace Siltline
             return n;
         }
 
-        static readonly PostDuty[] riflemen = { PostDuty.Soldier, PostDuty.Gunner, PostDuty.Runner, PostDuty.Observer };
         static readonly PostDuty[] heavy = { PostDuty.Gunner, PostDuty.Soldier, PostDuty.Runner, PostDuty.Observer };
         static readonly PostDuty[] eyes = { PostDuty.Observer, PostDuty.Runner, PostDuty.Soldier, PostDuty.Gunner };
 
@@ -657,7 +656,7 @@ namespace Siltline
                     continue;
                 }
                 if (team.LastOrder<posting.Serial) continue;
-                var order=team.Role is Role.Guard or Role.AntiArmor ? heavy : team.Role==Role.Sniper ? eyes : riflemen;
+                var order=team.Role is Role.Guard or Role.AntiArmor ? heavy : eyes;
                 foreach (var p in team.People)
                 {
                     if (p.PostedAt==posting.Post || p.Health==Condition.Dead) continue;

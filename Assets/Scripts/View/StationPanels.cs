@@ -66,7 +66,7 @@ namespace Siltline
                 var unit=Profile.Roster[(int)role];
                 bool on=plan?watch.Has(role):Game.PostRequested(post,role);
                 bool locked=!Game.Company.CanRecruit(role);
-                string name=role==Role.Guard?"Gunners":role==Role.Mortar?"Mortar team":unit.Name;
+                string name=unit.Name;
                 string state=locked?Join("Study  /  ",ResearchNode.RequiredFor(role).Name):
                     plan?Phrase("{0} seats",unit.Members):Game.PostStatus(post,role);
                 var team=plan?null:Game.PostGroup(post,role);

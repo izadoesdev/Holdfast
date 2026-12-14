@@ -19,7 +19,7 @@ namespace Siltline
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
-        PostRunners
+        PostRunners, NextModel
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -1040,7 +1040,7 @@ namespace Siltline
                     }
                     return;
                 }
-                if (hit.action == Action.Tab || hit.action == Action.Blueprint) return;
+                if (hit.action is Action.Tab or Action.Blueprint or Action.NextModel) return;
                 bool shift = k != null && k.shiftKey.isPressed;
                 bool fortify = k != null && k.altKey.isPressed;
                 if (fortify && HoveredStructure==null && (hit.action == Action.Map || !OverHud) &&
@@ -1732,6 +1732,9 @@ namespace Siltline
                     if (hud.Outpost==null) break;
                     Result(Game.SetRunners(hud.Outpost,id),id==0 ? $"{hud.Outpost.Name} / no supply runners" :
                         $"{hud.Outpost.Name} / {id} supply runner{(id==1?"":"s")}");
+                    break;
+                case Action.NextModel:
+                    hud.NextModel(id);
                     break;
                 case Action.Buy:
                     var model=Profile.Orders[id];

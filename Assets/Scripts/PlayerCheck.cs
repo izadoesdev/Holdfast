@@ -849,9 +849,13 @@ namespace Siltline
                     yield return Click(mouse,hud.ControlCenter(Action.Tab,tab));
                     foreach (var vehicle in vehicles)
                     {
+                        yield return Click(mouse,hud.ControlCenter(Action.NextModel,(int)vehicle.Family));
                         var hit=hud.Hit(hud.ControlCenter(Action.Buy,vehicle.OrderId),out bool label);
-                        Require(!label && hit==(Action.Buy,vehicle.OrderId) ? null : "Covered vehicle order "+vehicle.Name);
+                        Require(!label && hit==(Action.Buy,vehicle.OrderId) && f.Queue.Count==0 ? null : "Covered vehicle order "+vehicle.Name);
+                        if (vehicle==Profile.Models[(int)vehicle.Family][^1])
+                            yield return Click(mouse,hud.ControlCenter(Action.NextModel,(int)vehicle.Family));
                     }
+                    Save(lens,narrow,tab==4?"SupportModels":"GroundModels");
                 }
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Tank));
                 Require(hud.ResearchFocus==Tech.Tanks && f.Queue.Count==0 && hud.HasPanelControl(Action.Study,(int)Tech.Carriers)
@@ -967,6 +971,13 @@ namespace Siltline
                 Require(game.PostStatus(post,Role.Line)=="On duty"?null:"Infantry arrival never reported");
                 for (int i=0;i<8;i++) yield return null;
                 Save(lens,target,"OutpostStaffed");
+                yield return Click(mouse,hud.ControlCenter(Action.PostRunners,1));
+                for (int t=0;t<60 && post.RunnersPosted==0;t++) game.Tick();
+                Require(post.Runners==1 && post.RunnersPosted==1 && f.Queue.Count==0 ? null : "Runner control did not assign an occupant");
+                for (int i=0;i<4;i++) yield return null;
+                Save(lens,target,"OutpostRunners");
+                yield return Click(mouse,hud.ControlCenter(Action.PostRunners,0));
+                Require(post.Runners==0 ? null : "Runner control did not release the assignment");
                 int firstStudies=snipers.Cost+ResearchNode.For(Tech.Carriers).Cost;
                 Require(f.CompletedStudies==2 && f.SpentPoints==firstStudies ? null : "Initial studies missing from report totals");
                 Skirmish.StudyForCheck(f,Role.Guard);

@@ -83,8 +83,8 @@ namespace Siltline
             new Profile("Workshop", "Park beside builders. Does not stack.", Travel.Wheel,1,115,6.2f,2),
             new Profile("AT team", "Specialists with an advantage against armor.", Travel.Foot,3,115,2.48f),
             new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,4.6f,4),
-            new Profile("IFV · Badger", "Park to resupply nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
-            new Profile("AFV · Swift", "Fast mobile relay.", Travel.Wheel,1,160,8.1f,2,relay:35),
+            new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
+            new Profile("Swift relay", "Fast mobile relay.", Travel.Wheel,1,160,8.1f,2,relay:35),
             new Profile("Marksmen", "Slow-moving pair. Pins exposed infantry at long range, even on misses.", Travel.Foot,2,155,1.95f),
             new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
@@ -103,13 +103,14 @@ namespace Siltline
 
         internal static readonly Profile Bradley=new(Role.IFV,"Bradley","Bradley IFV",
             "Slower tracked carrier. Park to resupply infantry.",5.9f,168);
-        internal static readonly Profile Marten=new(Role.AFV,"Marten","Marten 6×6",
+        internal static readonly Profile Marten=new(Role.AFV,"Marten","Marten relay",
             "Slower six-wheel relay.",7.2f,relay:46);
-        internal static readonly Profile Bowser=new(Role.Hauler,"Bowser","Bowser",
+        internal static readonly Profile Bowser=new(Role.Hauler,"Bowser","Tanker",
             "Fast supply tanker. Reload at a stocked FOB.",7.6f,270);
-        internal static readonly Profile Highland=new(Role.Hauler,"Highland","Highland",
+        internal static readonly Profile Highland=new(Role.Hauler,"Highland","Heavy truck",
             "Slow heavy truck. Reload at a stocked FOB.",5.8f,480);
         internal static readonly Profile[] Orders;
+        internal static readonly Profile[][] Models;
 
         static Profile()
         {
@@ -119,6 +120,9 @@ namespace Siltline
                 Roster[i].Model=((Role)i).ToString();
             }
             Orders=new List<Profile>(Roster) { Bradley,Marten,Bowser,Highland }.ToArray();
+            Models=new Profile[Roster.Length][];
+            foreach (var entry in Roster)
+                Models[(int)entry.Family]=System.Array.FindAll(Orders,p=>p.Family==entry.Family);
             for (int i=0;i<Orders.Length;i++)
             {
                 Orders[i].OrderId=i;
