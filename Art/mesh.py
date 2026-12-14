@@ -74,10 +74,17 @@ class Part:
         self.faces.append(ids)
         self.uvs.extend([((tx+.068+u*.864)/columns, 1-(ty+.068+v*.864)/rows) for u, v in uv])
 
-    def sweep(self, layers, tile, top=None, side=None):
+    def sweep(self, layers, tile, top=None, side=None, wrap=False):
         n = len(layers[0])
         start = len(self.verts)
         self.face(tuple(range(start, start+n)), tile)
+        # Round surfaces share a single island. A tile per quad turns wood
+        # grain into stripes and repeats every scratch around a wheel.
+        if wrap:
+            distance = [0.]
+            for a, b in zip(layers, layers[1:]):
+                distance.append(distance[-1]+sum((v-u).length for u,v in zip(a,b)))
+            along = [1-d/distance[-1] for d in distance]
         for j, layer in enumerate(layers):
             assert len(layer) == n
             index = len(self.verts)
@@ -86,9 +93,15 @@ class Part:
                 for i in range(n):
                     a, b = index+i, index+(i+1) % n
                     color = side.get((j-1, i), tile) if side else tile
-                    self.face((a-n, a, b, b-n), color)
+                    uv = None
+                    if wrap:
+                        uv = ((i/n,along[j-1]),(i/n,along[j]),
+                              ((i+1)/n,along[j]),((i+1)/n,along[j-1]))
+                    self.face((a-n, a, b, b-n), color, uv)
         uv = None
-        if top:
+        if wrap:
+            uv = [(.5+.5*x,.5+.5*y) for x,y in circle(n)][::-1]
+        elif top:
             # Project cap graphics across the entire polygon, including bevels.
             xs, zs = zip(*[(v[0], v[2]) for v in layers[-1]])
             w, d = max(xs)-min(xs), max(zs)-min(zs)
@@ -116,7 +129,7 @@ class Part:
         rot = align(a, b)
         rim = circle(n, phase)
         self.sweep([[Vector(p)+rot @ Vector((x*radius, 0, z*radius)) for x, z in rim]
-                    for p, radius in ((a, r), (b, tip or r))], tile, cap)
+                    for p, radius in ((a, r), (b, tip or r))], tile, cap, wrap=True)
 
     def bulb(self, p, radii, tile, n=9, rows=5, rot=IDENTITY, rough=None):
         x, y, z = radii
@@ -130,7 +143,7 @@ class Part:
                 ring.append(Vector(p) + rot @ (v*k))
             rings.append(ring)
         start = len(self.faces)
-        self.sweep(rings, tile)
+        self.sweep(rings, tile, wrap=True)
         self.smooth.extend(range(start+1,len(self.faces)-1))
 
     def rounded(self, p, size, tile, r=.03, rot=IDENTITY, top=None, cut=None, side=None):
@@ -152,7 +165,7 @@ class Part:
         rings = [[start.lerp(end, t)+rot @ Vector((x*max(r, .0008), 0, z*max(r, .0008))) for x, z in rim]
                  for t, r in profile]
         first = len(self.faces)
-        self.sweep(rings, tile, top, side)
+        self.sweep(rings, tile, top, side, wrap=not side)
         if smooth:
             self.smooth.extend(range(first+1, len(self.faces)-1))
 
@@ -166,13 +179,17 @@ class Part:
         for i, q in enumerate(points):
             ahead = points[min(i+1, len(points)-1)]-points[max(i-1, 0)]
             ahead.normalize()
+            # Transport the rim around bends without collapsing at right
+            # angles. sweep expects X,Z around +Y, including on the caps.
             if normal is None:
                 normal = ahead.orthogonal().normalized()
-            normal = (normal-ahead*normal.dot(ahead)).normalized()
-            binormal = ahead.cross(normal)
+            else:
+                normal = previous.rotation_difference(ahead) @ normal
+            previous = ahead
+            binormal = normal.cross(ahead)
             rings.append([q+(normal*x+binormal*z)*radii[i] for x, z in circle(n)])
         first = len(self.faces)
-        self.sweep(rings, tile)
+        self.sweep(rings, tile, wrap=True)
         if smooth:
             self.smooth.extend(range(first+1, len(self.faces)-1))
 

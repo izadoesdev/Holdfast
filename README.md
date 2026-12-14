@@ -327,15 +327,18 @@ ten infantry roles have distinct kit, near and far models, and animations
 for movement, work, injury and aid. Within a role, each recruit keeps a
 face and headgear, clothing cut, pack, height and movement style. The
 inspection card shows their face, even after you zoom away and come back.
-Falls combine authored poses with
-spring-driven limb motion and ground contact, not a full rigid-body simulation.
+Watch the fingers open during a signal and the knee pads roll as the legs bend.
+Falls combine authored poses with spring-driven limb motion and ground contact.
 
 When infantry and vehicles share a road, walkers already crossing can finish.
 Those approaching the road wait for passing traffic or take an open shoulder.
 A stopped vehicle can be walked around. Both groups keep their move orders.
 
 The eight vehicle roles share a visual driver. It animates wheels, tracks,
-turrets, digging arms and service doors from visible motion.
+turrets, digging arms and service doors from visible motion. The excavator
+folds at the elbow and three pairs of hydraulic parts follow the joints.
+The supply truck rolls back its cover as it unloads. The ambulance lowers
+its rear step as the doors swing open.
 The unit card shows the last **reported** hull condition. Destroyed units
 release their slots and stop blocking traffic. Wrecks remain for up to 75
 seconds; construction can reclaim the ground earlier. A destroyed forward
@@ -428,9 +431,11 @@ See [PlayerCheck.cs](Assets/Scripts/PlayerCheck.cs) for the other scenarios.
 
 ## Regenerate artwork
 
-`Art/Siltline.blend` is the last full bake. The Python sources and exported
+`Art/Siltline.blend` opens on the intact models from the last full bake.
+Use the Outliner to reveal construction stages, damage and distance variants.
+Timeline markers name the infantry motions. The Python sources and exported
 FBXs may be newer. A full bake replaces the Blender file, exported models
-and textures; preserve hand edits separately.
+and textures. Preserve hand edits separately.
 Ground textures are CC0 from Poly Haven; see the
 [texture credits](Assets/StreamingAssets/Texture%20credits.txt).
 

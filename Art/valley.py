@@ -180,21 +180,33 @@ def spray(name, base, rnd):
             ex,ey = reach*sin(b),-reach*cos(b)
             d.line((cx,cy,cx+ex,cy+ey),"#685436",2)
             tone = uniform(.71,1.16)*(.85+t*.27)
-            for _ in range(21 if fir else 8):
+            for _ in range(18 if fir else 6):
                 v = rnd.random()
                 x,z = cx+v*ex,cy+v*ey
                 yaw = b+uniform(-1.42,1.42)
-                size = uniform(9,21)
+                size = uniform(9,21 if fir else 18)
                 vx,vz = size*sin(yaw),-size*cos(yaw)
-                color = tint(tone*uniform(.71,1.33))
+                light = tone*uniform(.71,1.33)
+                color = tint(light)
                 if fir:
                     d.line((x,z,x+vx,z+vz),color,rnd.randint(2,4))
                 else:
                     px,pz = x+vx*.54,z+vz*.54
-                    d.polygon([(x,z),(px-vz*.39,pz+vx*.39),(x+vx,z+vz),
-                               (px+vz*.39,pz-vx*.39)],color)
+                    # Long willow blades and round orchard leaves catch the
+                    # light on different sides of the vein.
+                    w = .16 if name=="willow" else .47 if name=="blossom" else .39
+                    for side in (-w,w):
+                        leaf=[(x,z),(x+vx*.26-vz*side*.84,z+vz*.26+vx*side*.84),
+                              (px-vz*side,pz+vx*side),(x+vx*.81-vz*side*.55,z+vz*.81+vx*side*.55),
+                              (x+vx,z+vz)]
+                        d.polygon(leaf,tint(light*(1+side*.35)))
+                    d.line((x,z,x+vx*.74,z+vz*.74),tint(light*1.32),1)
                     if name=="blossom" and rnd.random()<.28:
-                        d.ellipse((x-9,z-7,x+9,z+7),rnd.choice(("#efc8ba","#faf0d6","#da958e")))
+                        petal=rnd.choice(("#efc8ba","#faf0d6","#da958e"))
+                        for j in range(5):
+                            a=yaw+j*2*pi/5
+                            d.line((x,z,x+6*cos(a),z+6*sin(a)),petal,6)
+                        d.ellipse((x-2,z-2,x+2,z+2),"#da9153")
     return tile
 
 
@@ -209,21 +221,41 @@ def grove_sheet():
                 return noise(rng,512,512,x,y)
             value = grain(6)*14+grain(31)*9+grain(128)*9+rng.normal(0,6,(512,512))
             if tile=="birch":
-                value -= (grain(8,66)>.57)*78
+                # Paper curls at the scars, short horizontal dark lenticels.
+                scars=grain(8,66)+grain(15,172)*.49
+                value -= 92*np.clip((scars-.54)*6,0,1)
+                value += 27*((scars>.42)&(scars<.54))
+                value += 13*grain(4,185)
             elif tile=="bark":
-                value += grain(19,4)*29
+                value += grain(19,4)*29+grain(47,14)*11
                 fissure=grain(67,7)+.42*grain(121,15)
-                value+=np.clip(fissure*5,-1,1)*8-32*(fissure<-.79)
+                value+=np.clip(fissure*5,-1,1)*8-39*(fissure<-.67)
+                value+=np.clip(np.gradient(fissure,axis=1)*72,-14,14)
             color=base+value[:,:,None]
             if tile.startswith("rock"):
-                # Broken mineral seams and islands of lichen, not uniform grey noise.
                 stratum=np.arange(512)[:,None]*.078+grain(4)*3+grain(15)*.36
-                color+=np.clip((np.sin(stratum)-.94)*15,0,1)[:,:,None]*19
-                moss=np.clip((grain(9)+grain(38)*.51+value*.018-.6)*3,0,1)
-                color+=(rgb("899050")-color)*moss[:,:,None]*.65
+                seam=grain(5)+.22*grain(21)+.054*grain(76)
+                color+=np.clip((np.sin(stratum)-.94)*15,0,1)[:,:,None]*23
+                color-=np.maximum(0,1-abs(seam)*28)[:,:,None]*49
+                color+=np.maximum(0,1-abs(seam-.041)*42)[:,:,None]*27
+                moss=np.clip((grain(8)+grain(38)*.51+value*.012-.59)*3,0,1)
+                color+=(rgb("83843c")+value[:,:,None]*.8-color)*moss[:,:,None]*.78
+                color+=np.clip((.18-abs(moss-.4))*6,0,1)[:,:,None]*26
+            else:
+                damp=np.clip((np.arange(512)[:,None]-360)/127+grain(14)*.18,0,1)
+                color+=(rgb("444831")-color)*damp[:,:,None]*.78
             art = image(color)
         else:
             art = spray(tile,base,rnd)
+            # Sunlit growing tips above a shaded core. Preserve the cutout.
+            pixels=np.array(art)
+            leaf_rng=np.random.default_rng(i+4*j)
+            light=1.14-.31*np.arange(512)[:,None]/512
+            if tile.startswith(("pine","leaf","ochre")):
+                light*=1.21
+            light=light+.12*noise(leaf_rng,512,512,7,9)+.07*noise(leaf_rng,512,512,31)
+            pixels[:,:,:3]=np.clip(pixels[:,:,:3]*light[:,:,None],0,255)
+            art=Image.fromarray(pixels)
         sheet.paste(art,(i*512,j*512))
     sheet.save(MODELS/"Grove.png")
 
@@ -231,12 +263,25 @@ def grove_sheet():
 class Cards:
     """Leaf cards lit like volumes. Opposite faces of one card share the canopy
     normal, so a spray never turns into a dark flat triangle."""
-    def frond(self,p,tip,side,tile):
+    def frond(self,p,tip,side,tile,bow=0):
         if not hasattr(self,"cards"):
             self.cards = set()
         start = len(self.faces)
-        Part.frond(self,p,tip,side,tile)
-        self.cards.update((start,start+1))
+        if not bow:
+            Part.frond(self,p,tip,side,tile)
+        else:
+            # Bow the spray over its supporting branch, preserving the
+            # original UV at both ends. Far meshes keep the single card.
+            a,b,v=Vector(p),Vector(tip),Vector(side)
+            mid=a.lerp(b,.5)+Vector((0,bow,0))
+            # Twist the tip away from the midrib to break up flat silhouettes.
+            tip_side=v*.67+(b-a).cross(v).normalized()*(v.length*.29)
+            for sign in (-1,1):
+                k=len(self.verts)
+                self.verts.extend((a-v*.8,a+v*.8,mid+v,mid-v,b+tip_side,b-tip_side))
+                for ids,t in (((k,k+1,k+2,k+3),1),((k+3,k+2,k+4,k+5),.5)):
+                    self.face(ids[::sign],tile,[(0,t),(1,t),(1,t-.5),(0,t-.5)][::sign])
+        self.cards.update(range(start,len(self.faces)))
 
     def object(self,material,collection):
         obj = Part.object(self,material,collection)
@@ -321,7 +366,7 @@ def pine(k):
                 m.tube([center,mid,(x*.85+center[0],y+droop*.8,z*.85+center[2])],[.05*(1-t)+.012,.025,.008],"bark",4)
             elif j%4 == 0:
                 m.pipe(center,(x*.7,y*.4+tip[1]*.6,z*.7),.041,"bark",.012,n=4)
-            m.frond(center,tip,(-.49*z,rnd.uniform(-.26,.26),.49*x),color)
+            m.frond(center,tip,(-.49*z,rnd.uniform(-.26,.26),.49*x),color,.14*r if fine else 0)
             m.frond(center,tip,(-.19*z,-.33*r,.19*x),color)
             if fine and j%3 == 0:
                 # A second, shorter layer under the bough thickens the tier.
@@ -342,7 +387,7 @@ def pine(k):
                     tile="pineblue" if j%4 else "pine1"
                     if fine:
                         part.pipe((0,y,0),tip,.046,"bark",.009,n=4)
-                    part.frond((0,y+.24,0),tip,(-dz*.58,.11,dx*.58),tile)
+                    part.frond((0,y+.24,0),tip,(-dz*.58,.11,dx*.58),tile,.13*r if fine else 0)
                     part.frond((0,y+.69,0),tip,(-dz*.29,-.41,dx*.29),tile)
         alternative(m,"Spruce",spruce)
     return m
@@ -363,7 +408,8 @@ def broadleaf(part,fine,name):
         x,z=r*cos(a),r*sin(a)
         y=h*(.56+.4*t)
         elbow=(x*.56,y-.74,z*.56)
-        part.tube([(0,h*(.26+.49*t),0),elbow,(x,y,z)],[.119,.072,.022],"bark",5 if fine else 3)
+        origin=(.16*(.26+.49*t)/.86,h*(.26+.49*t),0)
+        part.tube([origin,elbow,(x,y,z)],[.119,.072,.022],"bark",5 if fine else 3)
         for k in range(10 if fine else 6):
             u=a+2.4*k
             dx,dz=cos(u),sin(u)
@@ -372,11 +418,11 @@ def broadleaf(part,fine,name):
                 drop=rnd.uniform(1.48,3.82)
                 start=(x+dx*.38,y+.42,z+dz*.38)
                 tip=(x*1.17+dx*.54,y-drop,z*1.17+dz*.54)
-                part.frond(start,tip,(-dz*.54,0,dx*.54),tile)
+                part.frond(start,tip,(-dz*.54,0,dx*.54),tile,.28 if fine else 0)
                 part.frond((x*.54,y-.79,z*.54),start,(dz*.75,.44,-dx*.75),"willow")
             else:
                 tip=(x+dx*1.02,y+rnd.uniform(-.38,1.19),z+dz*1.02)
-                part.frond((x*.62,y-.58,z*.62),tip,(-dz*.83,.25,dx*.83),tile)
+                part.frond((x*.62,y-.58,z*.62),tip,(-dz*.83,.25,dx*.83),tile,.29 if fine else 0)
                 part.frond((x*.74,y-.35,z*.74),tip,(dz*.42,.72,-dx*.42),tile)
 
 
@@ -407,7 +453,7 @@ def aspen(k):
                 top = (x+dx*span,y+rnd.uniform(-.61,1.16),z+dz*span)
                 hue = "ochre" if k and i%3 else "leaf"
                 tint = hue+str(min(2,int(1.56*t+rnd.random()*1.44)))
-                m.frond(base,top,(dz*.62,rnd.uniform(-.44,.44),-dx*.62),tint)
+                m.frond(base,top,(dz*.62,rnd.uniform(-.44,.44),-dx*.62),tint,.28*span if fine else 0)
                 if j%2==0:
                     m.frond(base,top,(-.27*dz,.51,.27*dx),tint)
     m=Plant("Aspen"+str(k),build)
@@ -429,7 +475,15 @@ def brush():
                 m.tube([(.12*x,-.11,.12*z),(x*.45,y*.5,z*.45),(x*.78,y*.79,z*.78)],[.035,.02,.008],"bark",4)
             elif i%3==0:
                 m.pipe((.12*x,-.11,.12*z),(x*.78,y*.79,z*.78),.031,"bark",.009,n=4)
-            m.frond((0,-.07,0),(x,y,z),(-.53*sin(a),.17,.53*cos(a)),"leaf"+str(i%2))
+            side=(-.53*sin(a),.17,.53*cos(a))
+            if fine:
+                # Short crossing sprays meet the fork instead of spanning
+                # the full height of the bush with a single flat fan.
+                fork=(x*.45,y*.5,z*.45)
+                m.frond(fork,(x,y,z),side,"leaf"+str(i%2),.13)
+                m.frond((x*.12,-.07,z*.12),(x*.89,y*.67,z*.89),(.32*cos(a),-.12,.32*sin(a)),"leaf0",.12)
+            else:
+                m.frond((0,-.07,0),(x,y,z),side,"leaf"+str(i%2))
     def briar(m,fine):
         for j in range(26 if fine else 15):
             a=j*2.4
@@ -437,7 +491,7 @@ def brush():
             h=.87+.52*sin(4.91*j)
             if fine:
                 m.tube([(0,-.13,0),(dx*.51,h*.8,dz*.51),(dx,h*.74,dz)],[.032,.02,.009],"bark",4)
-            m.frond((0,.04,0),(dx,h,dz),(-dz*.54,.24,dx*.54),"blossom" if j%3==0 else "leaf0")
+            m.frond((0,-.04,0),(dx,h,dz),(-dz*.54,.24,dx*.54),"blossom" if j%3==0 else "leaf0",.18 if fine else 0)
             m.frond((dx*.51,h*.64,dz*.51),(dx*1.23,.16,dz*1.23),(-dz*.4,.05,dx*.4),"leaf1")
     m=Plant("Brush",build)
     alternative(m,"Briar",briar)

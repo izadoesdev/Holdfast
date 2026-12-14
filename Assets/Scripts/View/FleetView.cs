@@ -70,8 +70,10 @@ namespace Siltline
         // once, before the model is moved, scaled or given its unit name.
         internal sealed class VehicleRig
         {
-            public readonly Transform Turret, Cab, Boom, Bucket, Cargo, Canopy, Gate, LeftDoor, RightDoor;
+            public readonly Transform Turret, Cab, Boom, Stick, Bucket, Cargo, Canopy, Gate, LeftDoor, RightDoor;
             public readonly Transform Cradle, Emitter;
+            readonly Transform step, bow;
+            readonly Vector3 bowTravel;
             public readonly Vector3 Extended;
             public Vector3 Launch;
             public int LaunchTick=-1;
@@ -86,7 +88,8 @@ namespace Siltline
             public readonly Tyre[] Tyres;
             public readonly float AxleCentre, AxleMoment, RearCentre, PrintWidth;
             public readonly float PitchGain, RollGain, RideRate;
-            readonly Vector3 boomScale, bucketScale;
+            readonly Ram liftRam, reachRam, curlRam;
+            readonly float boomLength, stickLength, restBend;
             public readonly float Radius, Track, Pitch, Front, Rear;
             // Half the hull's width and length on the ground, for its contact shadow.
             public readonly Vector2 Half;
@@ -198,19 +201,29 @@ namespace Siltline
                 }
                 Cab=Part("Cab");
                 Boom=Part("Boom",Cab);
-                Bucket=Part("Bucket",Boom);
+                Stick=Part("Stick",Boom);
+                Bucket=Part("Bucket",Stick);
                 if (Bucket)
                 {
-                    boomScale=Boom.localScale;
-                    bucketScale=Bucket.localScale;
+                    boomLength=Stick.localPosition.magnitude;
+                    stickLength=Bucket.localPosition.magnitude;
+                    restBend=Vector3.Angle(Stick.localPosition,Bucket.localPosition);
+                    liftRam=Hydraulic("Lift",Cab,Boom);
+                    reachRam=Hydraulic("Reach",Boom,Stick);
+                    curlRam=Hydraulic("Curl",Stick,Bucket);
                 }
+                Ram Hydraulic(string name,Transform baseLink,Transform movingLink) =>
+                    new(Part(name+"Ram_Detail",baseLink),Part(name+"Rod_Detail",movingLink));
                 LeftBelt=Part("BeltL_Detail");
                 RightBelt=Part("BeltR_Detail");
                 Cargo=Part("Freight");
                 Canopy=Part("Canopy");
+                bow=Part("Bow_Detail");
+                if (bow) bowTravel=bow.localPosition-Canopy.localPosition;
                 Gate=Part("Gate");
                 LeftDoor=Part("DoorL");
                 RightDoor=Part("DoorR");
+                step=Part("Step_Detail");
                 Debris=Part("Debris");
                 Breach=Part("Breach",Cab);
                 Debris.gameObject.SetActive(false);
@@ -221,23 +234,74 @@ namespace Siltline
             public Vector3 CabLight => Cab.TransformPoint(new Vector3(1.19f,2.34f,.016f));
             public Vector3 BucketEdge => Bucket.TransformPoint(new Vector3(0,-.94f,.82f));
 
-            void MoveBucket(Vector3 target,float blend)
+            // A cylinder spans two adjacent links. Each half stays pinned to
+            // its own link while both point down the same sliding axis.
+            readonly struct Ram
+            {
+                readonly Transform barrel, rod;
+                readonly Vector3 hinge, axis;
+
+                public Ram(Transform barrel,Transform rod)
+                {
+                    this.barrel=barrel;
+                    this.rod=rod;
+                    hinge=rod.parent.localPosition-barrel.localPosition;
+                    axis=hinge+rod.localPosition;
+                }
+
+                public void Align()
+                {
+                    var swing=rod.parent.localRotation;
+                    var turn=Quaternion.FromToRotation(axis,hinge+swing*rod.localPosition);
+                    barrel.localRotation=turn;
+                    rod.localRotation=Quaternion.Inverse(swing)*turn;
+                }
+            }
+
+            void MoveBucket(Vector3 target,float pitch,float blend)
             {
                 // The cab slews about the chassis centre, but the boom is mounted
                 // off-centre. Keep that lateral offset when aiming the wrist.
                 var local=Cab.parent.InverseTransformPoint(target)-Cab.localPosition;
                 var pivot=Boom.localPosition;
                 float forward=Mathf.Sqrt(Mathf.Max(0,local.x*local.x+local.z*local.z-pivot.x*pivot.x));
-                var aim=new Vector3(pivot.x,local.y,-forward);
+                // Stop short of the tracks if the vehicle crosses its own cut.
+                var aim=new Vector3(pivot.x,local.y,-Mathf.Max(3.8f,forward));
                 Cab.localRotation=Quaternion.AngleAxis(blend*Vector2.SignedAngle(local.Ground(),aim.Ground()),Vector3.up);
                 var reach=aim-pivot;
-                var wrist=Vector3.Scale(Bucket.localPosition,boomScale);
-                Boom.localRotation=Quaternion.Slerp(Quaternion.Euler(5,0,0),Quaternion.FromToRotation(wrist,reach),blend);
-                // Telescope the arm, not the scoop. Limit reach if the tracks
-                // are held up by an obstacle alongside the trench.
-                float extension=Mathf.Lerp(1,Mathf.Clamp(reach.magnitude/wrist.magnitude,.55f,1.35f),blend);
-                Boom.localScale=boomScale*extension;
-                Bucket.localScale=bucketScale/extension;
+                // Fold the rigid stick to the required length, then lift the
+                // whole linkage onto the target. Pin travel limits also keep
+                // unreachable cuts from pulling the pistons out of the rams.
+                float cosine=(reach.sqrMagnitude-boomLength*boomLength-stickLength*stickLength)/(2*boomLength*stickLength);
+                float bend=Mathf.Clamp(restBend-Mathf.Acos(Mathf.Clamp(cosine,-1,1))*Mathf.Rad2Deg,-58,35);
+                var wrist=Stick.localPosition+Quaternion.AngleAxis(bend,Vector3.right)*Bucket.localPosition;
+                float raise=Mathf.Clamp(Vector3.SignedAngle(wrist,reach,Vector3.right),-29,32);
+                Boom.localRotation=Quaternion.AngleAxis(Mathf.Lerp(5,raise,blend),Vector3.right);
+                Stick.localRotation=Quaternion.AngleAxis(blend*bend,Vector3.right);
+                Bucket.localRotation=Quaternion.AngleAxis(blend*Mathf.Clamp(pitch-raise-bend,-52,66),Vector3.right);
+            }
+
+            void Dig(in Motion pose,float dt,Battlefield map,float weight)
+            {
+                // Start with an empty scoop. Curl into the cut, lift clear
+                // of the lip, slew to the spoil bank and tip before returning.
+                DigCycle=Mathf.Repeat(DigCycle+dt/4.5f,1);
+                float Ramp(float a,float b) => Mathf.SmoothStep(0,1,(DigCycle-a)/(b-a));
+                float lift=Ramp(.24f,.53f)-Ramp(.8f,1);
+                float swing=Ramp(.42f,.65f)-Ramp(.72f,.96f);
+                float curl=Ramp(.09f,.32f)-Ramp(.61f,.76f);
+                Spill=weight*(Ramp(.64f,.71f)-Ramp(.75f,.84f));
+
+                Vector2 cut;
+                if (pose.BucketOffset is Vector2 offset)
+                    cut=pose.Position+offset+Vector2.Perpendicular(offset.normalized)*(1.86f*swing);
+                else
+                {
+                    // On a building pad rake a strip toward the tracks.
+                    var rake=new Vector3(Boom.localPosition.x,0,-6.65f+1.25f*curl);
+                    cut=Cab.parent.TransformPoint(Quaternion.Euler(0,32*swing-9,0)*rake).Ground();
+                }
+                MoveBucket(cut.World(map.Natural(cut)+.74f+1.68f*lift),12-53*curl+16*swing,weight);
             }
 
             public void Deploy(Role role,in Motion pose,float dt,float impact,bool placed,Battlefield map)
@@ -256,46 +320,30 @@ namespace Siltline
                 float w=Mathf.SmoothStep(0,1,Work);
                 if (Cab)
                 {
-                    if (!service || pose.Dead) DigCycle=0;
+                    if (!service || pose.Dead) DigCycle=Spill=0;
                     // When the cut goes away, fold from the last actual reach,
                     // not a fresh sweep around the chassis centre.
+                    if (!service && !pose.Dead && placed && previous<=0) return;
                     if (!service && !pose.Dead && previous>0)
                     {
                         if (dt<=0) return;
                         float fold=1-w/Mathf.SmoothStep(0,1,previous);
                         Cab.localRotation=Quaternion.Slerp(Cab.localRotation,Quaternion.identity,fold);
                         Boom.localRotation=Quaternion.Slerp(Boom.localRotation,Quaternion.Euler(5,0,0),fold);
+                        Stick.localRotation=Quaternion.Slerp(Stick.localRotation,Quaternion.identity,fold);
                         Bucket.localRotation=Quaternion.Slerp(Bucket.localRotation,Quaternion.identity,fold);
-                        Boom.localScale=Vector3.Lerp(Boom.localScale,boomScale,fold);
-                        Bucket.localScale=bucketScale*(boomScale.x/Boom.localScale.x);
-                        Spill=0;
-                        return;
                     }
-                    // Bite, curl, lift, tip to the side and return empty. Keep
-                    // the loaded wrist over the cut until it clears the lip.
-                    // Start at the cut, not at a random point in a global
-                    // loop. The scoop cannot unload before its first lift.
-                    if (service && !pose.Dead) DigCycle=Mathf.Repeat(DigCycle+dt/4.5f,1);
-                    float stroke=DigCycle;
-                    float lift=Ramp(.24f,.53f)-Ramp(.8f,1);
-                    float swing=Ramp(.42f,.65f)-Ramp(.72f,.96f);
-                    float curl=Ramp(.09f,.32f)-Ramp(.61f,.76f);
-                    float Ramp(float a,float b) => Mathf.SmoothStep(0,1,(stroke-a)/(b-a));
-                    Spill=w*(Ramp(.64f,.71f)-Ramp(.75f,.84f));
-                    if (!pose.Dead && pose.BucketOffset is Vector2 offset)
+                    else if (!service || pose.Dead)
                     {
-                        var cut=pose.Position+offset;
-                        var spill=Vector2.Perpendicular(offset.normalized)*(1.86f*swing);
-                        MoveBucket((cut+spill).World(map.Natural(cut)+.74f+1.68f*lift),w);
+                        Cab.localRotation=Quaternion.Euler(0,17*impact,0);
+                        Boom.localRotation=Quaternion.Euler(5-8*impact,0,0);
+                        Stick.localRotation=Quaternion.identity;
+                        Bucket.localRotation=Quaternion.Euler(23*impact,0,0);
                     }
-                    else
-                    {
-                        Cab.localRotation=Quaternion.Euler(0,w*(32*swing-9)+17*impact,0);
-                        Boom.localRotation=Quaternion.Euler(Mathf.Lerp(5,-5+18*lift,w)-8*impact,0,0);
-                        Boom.localScale=boomScale;
-                        Bucket.localScale=bucketScale;
-                    }
-                    Bucket.localRotation=Quaternion.Euler(w*(12-53*curl+16*swing)+23*impact,0,0);
+                    else Dig(pose,dt,map,w);
+                    liftRam.Align();
+                    reachRam.Align();
+                    curlRam.Align();
                 }
                 if (Gate)
                 {
@@ -314,8 +362,12 @@ namespace Siltline
                     // The leading hoop clears the stack before the fabric
                     // pulls taut. The crates themselves stay rigid on the bed.
                     float slack=4*Cover*(1-Cover);
-                    Canopy.localScale=new Vector3(1,1+.032f*slack,Mathf.SmoothStep(.075f,1,Cover));
+                    // Gather the canvas behind the cab. The end roller keeps
+                    // its round section, even with the sheet fully retracted.
+                    Canopy.localScale=new Vector3(1,1+.032f*slack,Mathf.SmoothStep(.065f,1,Cover));
                     Canopy.localRotation=Quaternion.Euler(-1.1f*slack,0,0);
+                    bow.localPosition=Canopy.localPosition+Canopy.localRotation*Vector3.Scale(bowTravel,Canopy.localScale);
+                    bow.localRotation=Quaternion.Euler((1-Cover)*720,0,0);
                 }
                 if (LeftDoor)
                 {
@@ -323,6 +375,7 @@ namespace Siltline
                     // Hinges sit outside the handles: swing aft, then out.
                     LeftDoor.localRotation=Quaternion.Euler(0,hand*(112*Hinge(Work*1.24f)+57*impact),0);
                     RightDoor.localRotation=Quaternion.Euler(0,-hand*(103*Hinge((Work-.18f)*1.22f)+23*impact),0);
+                    step.localRotation=Quaternion.Euler(-90*Hinge((Work-.32f)*1.48f),0,0);
                 }
             }
 

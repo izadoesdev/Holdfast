@@ -43,51 +43,43 @@ def materials(refresh=True):
     if refresh or not source.exists() or not (RESOURCES / "Wear.png").exists():
         paint.paint_kit(MODELS)
 
-    mat = bpy.data.materials.new("Field colors")
+    return atlas_material("Field colors",source,RESOURCES / "Wear.png",.6)
+
+
+def atlas_material(name,source,normal_path,strength=1.):
+    """Use the same atlas relief in Cycles portraits and the Unity player."""
+    mat = bpy.data.materials.new(name)
     mat.use_nodes = True
-    shader = mat.node_tree.nodes["Principled BSDF"]
-    shader.inputs["Roughness"].default_value = .69
-    tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
-    tex.location = (-445, 185)
-    tex.image = bpy.data.images.load(str(source))
-    mat.node_tree.links.new(tex.outputs["Color"], shader.inputs["Base Color"])
-    mat.node_tree.links.new(tex.outputs["Alpha"], shader.inputs["Alpha"])
-    wear = mat.node_tree.nodes.new("ShaderNodeTexImage")
-    wear.image = bpy.data.images.load(str(RESOURCES / "Wear.png"))
-    wear.image.colorspace_settings.name = "Non-Color"
-    bump = mat.node_tree.nodes.new("ShaderNodeNormalMap")
-    bump.inputs["Strength"].default_value = .6
-    mat.node_tree.links.new(wear.outputs["Color"],bump.inputs["Color"])
-    mat.node_tree.links.new(bump.outputs["Normal"],shader.inputs["Normal"])
+    nodes, links = mat.node_tree.nodes,mat.node_tree.links
+    shader = nodes["Principled BSDF"]
+    shader.inputs["Roughness"].default_value = .7
+    color = nodes.new("ShaderNodeTexImage")
+    color.location = (-600,300)
+    color.image = bpy.data.images.load(str(source))
+    links.new(color.outputs["Color"],shader.inputs["Base Color"])
+    links.new(color.outputs["Alpha"],shader.inputs["Alpha"])
+    if normal_path.exists():
+        relief = nodes.new("ShaderNodeTexImage")
+        relief.location = (-900,-120)
+        relief.image = bpy.data.images.load(str(normal_path))
+        relief.image.colorspace_settings.name = "Non-Color"
+        normal = nodes.new("ShaderNodeNormalMap")
+        normal.location = (-550,-120)
+        normal.inputs["Strength"].default_value = strength
+        links.new(relief.outputs["Color"],normal.inputs["Color"])
+        links.new(normal.outputs["Normal"],shader.inputs["Normal"])
     return mat
 
 
 class Paints:
-    """One Blender material per atlas name, loading Models/<name>.png when it exists."""
+    """One Blender material per atlas shared by the whole family."""
     def __init__(self, kit):
         self.cache = {"Field colors": kit}
 
     def __call__(self, atlas):
         name = getattr(atlas, "name", atlas)
         if name not in self.cache:
-            mat = bpy.data.materials.new(name)
-            mat.use_nodes = True
-            shader = mat.node_tree.nodes["Principled BSDF"]
-            shader.inputs["Roughness"].default_value = .7
-            source = MODELS / f"{name}.png"
-            if source.exists():
-                tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
-                tex.image = bpy.data.images.load(str(source))
-                mat.node_tree.links.new(tex.outputs["Color"], shader.inputs["Base Color"])
-                mat.node_tree.links.new(tex.outputs["Alpha"], shader.inputs["Alpha"])
-                if name=="Uniform":
-                    weave = mat.node_tree.nodes.new("ShaderNodeTexImage")
-                    weave.image = bpy.data.images.load(str(MODELS / "Uniform_Normal.png"))
-                    weave.image.colorspace_settings.name = "Non-Color"
-                    normal = mat.node_tree.nodes.new("ShaderNodeNormalMap")
-                    mat.node_tree.links.new(weave.outputs["Color"], normal.inputs["Color"])
-                    mat.node_tree.links.new(normal.outputs["Normal"], shader.inputs["Normal"])
-            self.cache[name] = mat
+            self.cache[name] = atlas_material(name,MODELS / f"{name}.png",MODELS / f"{name}_Normal.png")
         return self.cache[name]
 
 
@@ -95,6 +87,8 @@ def studio(scene):
     scene.render.engine = "CYCLES"
     scene.cycles.samples = 10
     scene.cycles.max_bounces = 3
+    # Rays cross many transparent cutouts before reaching the far leaves.
+    scene.cycles.transparent_max_bounces = 64
     scene.cycles.use_denoising = True
     scene.render.resolution_x = 384
     scene.render.resolution_y = 384
@@ -211,6 +205,24 @@ def triangles(group):
     return f"{group.name}: " + " ".join(f"{k}={v}" for k, v in count.items()) + " triangles"
 
 
+def display_model(group, offset):
+    """After FBX export, show just the intact, high-resolution variant in Blender."""
+    for obj in group.objects:
+        if not obj.parent:
+            obj.location += offset
+        part = obj.name.removeprefix(group.name+"_")
+        if part=="Sails":
+            obj.location += Vector((0,3.16,7.93))
+        if obj.type!="MESH":
+            continue
+        if obj.active_material.name=="Grove":
+            obj.hide_render = obj.name!=group.name
+        elif obj.active_material.name=="Village":
+            obj.hide_render = obj.name!=group.name and part not in {
+                "Glass","Roof","Detail","Rooms0","Upper_Glass","Upper_Detail","Upper_Rooms0","Sails"}
+        obj.hide_set(obj.hide_render)
+
+
 def bake():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -233,17 +245,28 @@ def bake():
         return
 
     # Store full-size, fully editable source objects together in a packed .blend.
+    columns = 8
+    rows = -(-len(groups)//columns)
     for i, group in enumerate(groups):
         group.hide_render = False
-        for obj in group.objects:
-            if not obj.parent:
-                obj.location += Vector(((i % 5-2)*16, (i//5-2)*14, 0))
+        display_model(group,Vector(((i%columns-(columns-1)/2)*19, (i//columns-(rows-1)/2)*20, 0)))
     for path in sorted((ROOT / "Art").glob("*.py")):
         text = bpy.data.texts.load(str(path), internal=True)
         text.use_fake_user = True
-    scene.camera.data.ortho_scale = 93
-    scene.camera.location = (42, 55, 64)
+    scene.camera.data.ortho_scale = 1.1*np.hypot(columns*19,rows*20)
+    scene.camera.location = (145, 190, 220)
     scene.camera.rotation_euler = scene.camera.location.to_track_quat("Z", "Y").to_euler()
+    # Start on the whole collection in textured solid mode. Hide the armature
+    # overlays in the opening view so the surfaces and poses are visible.
+    for area in bpy.context.screen.areas:
+        if area.type=="VIEW_3D":
+            view = area.spaces.active
+            view.shading.color_type = "TEXTURE"
+            view.overlay.show_bones = False
+            view.overlay.show_extras = False
+            view.region_3d.view_rotation = scene.camera.rotation_euler.to_quaternion()
+            view.region_3d.view_distance = scene.camera.data.ortho_scale*.78
+            view.region_3d.view_perspective = "ORTHO"
     for marker in next(iter(bpy.data.actions)).pose_markers:
         scene.timeline_markers.new(marker.name,frame=marker.frame)
     scene.frame_set(0)

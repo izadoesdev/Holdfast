@@ -8,6 +8,15 @@ from uniform import UNIFORM
 from wardrobe import FACES, option
 
 SIDES = (("L",-1), ("R",1))
+# Name, parent and pivot measured from the wrist with fingers extended.
+# Adjacent fingers share a curl, but the index and thumb can open separately.
+DIGITS = {
+    "Index":    ("Hand",.02,-.083,-.033),
+    "IndexTip": ("Index",.02,-.119,-.033),
+    "Fingers":  ("Hand",.02,-.083,.011),
+    "FingerTips":("Fingers",.02,-.119,.011),
+    "Thumb":    ("Hand",-.008,-.03,-.029),
+}
 # Tunic, sleeves, trim. The tape tile changes with the company, never the role.
 LIVERY = {
     "Line": ("cloth","sleeve","tape"), "Scout": ("leaf","smock","leaf"),
@@ -86,25 +95,6 @@ def garment(part, rows, tile, count=10, rumple=0, kit=None):
                 part.verts[k] = x+r*cos(theta), y+rumple*sin(a), z+r*sin(theta)
 
 
-def cord(part,points,r,tile,n=5):
-    """Outward-facing finger curls, trim and cables, with a single lengthwise UV."""
-    first = len(part.faces)
-    uv = len(part.uvs)
-    part.tube(points,r,tile,n)
-    # Part.tube builds a right-handed cross-section. Part.sweep expects the
-    # opposite winding. Correct our sections for the single-sided material.
-    for j in range(first,len(part.faces)):
-        part.faces[j] = part.faces[j][::-1]
-    col,row = UNIFORM.tiles[tile]
-    uv += n
-    for j in range(1,len(points)):
-        for i in range(n):
-            for u,v in ((i+1,j-1),(i+1,j),(i,j),(i,j-1)):
-                part.uvs[uv] = ((col+.068+u*.864/n)/UNIFORM.columns,
-                                1-(row+.932-v*.864/(len(points)-1))/UNIFORM.rows)
-                uv += 1
-
-
 def panel(part,p,w,h,tile,rot=None,rim="elastic"):
     """One front UV island. A badge on a bevelled box would repeat on every bevel."""
     rot = rot or rotation()
@@ -147,6 +137,7 @@ def legs(m,side,s,kit):
     shin = m.joint("Shin"+side,(x,.52,0))
     foot = m.joint("Foot"+side,(x,.095,0))
     m.joint("Toe"+side,(x,.036,-.112))
+    pad = m.joint("Pad"+side,shin.pivot)
     # One uninterrupted trouser surface across the knee and boot cuff.
     trouser = [(x,y,z,w,d) for y,z,w,d in (
         (.179,.003,.063,.071),(.216,.002,.078,.084),(.236,.006,.072,.075),
@@ -173,36 +164,50 @@ def legs(m,side,s,kit):
         thigh.lathe((s*.213,.79,-.03),(s*.222,.79,-.03),[(0,.011),(1,.009)],"buckle",6,smooth=False)
         for z in (-.05,.09):
             thigh.rounded((s*.155,.73,z),(.012,.17,.014),"web",.004,rotation(-6))
-    # Knee pad on its strap.
-    shin.bulb((x,.519,-.08),(.075,.1,.039),"pad",kit.n(7),5 if kit.fine else 4)
+    # A firm shell floats over the flexible straps as the knee folds.
+    pad.bulb((x,.519,-.08),(.075,.1,.039),"pad",kit.n(7),5 if kit.fine else 4)
     if kit.fine:
-        shin.hull([(.451,.064,.022,.01,x,-.096),(.486,.11,.035,.014,x,-.108),
-                   (.54,.123,.041,.016,x,-.107),(.578,.084,.033,.015,x,-.095)],"shell")
-        for y in (.491,.515,.539):
-            shin.block((x,y,-.128),(.069,.006,.006),"elastic")
+        # Roll the lower edge and the ribs around the knee. Flat corners
+        # used to stick through the ground as the wearer leaned forward.
+        pad.hull([(.451,.064,.022,.01,x,-.093),(.486,.11,.033,.028,x,-.103),
+                   (.54,.123,.041,.027,x,-.106),(.578,.084,.033,.015,x,-.095)],"shell")
+        for y,d in ((.491,.121),(.515,.125),(.539,.127)):
+            pad.tube([(x+a*.042,y,a*a*.012-d) for a in (-1,-.5,0,.5,1)],.0035,"elastic",5)
         for y in (.462,.563):
             garment(shin,[(x,y,.004,.088,.096),(x,y+.025,.004,.088,.097)],"elastic",10)
     else:
-        shin.block((x,.516,-.115),(.091,.043,.009),"web")
+        pad.block((x,.516,-.117),(.091,.043,.009),"web")
     # Boot: laced upper, padded cuff, toe cap and a lugged sole with a heel step.
     garment(foot,[(x,y,z,w,d) for y,z,w,d in (
-        (.002,-.053,.064,.135),(.033,-.055,.069,.14),(.073,-.054,.069,.139),
+        (.022,-.053,.064,.135),(.033,-.055,.069,.14),(.073,-.054,.069,.139),
         (.101,-.025,.064,.107),(.146,.004,.058,.078),(.226,.006,.065,.077))],"boot",8,0,kit)
     if kit.fine:
-        foot.rounded((x,.019,-.105),(.14,.038,.181),"tread",.017)
-        foot.rounded((x,.022,.035),(.13,.044,.1),"sole",.012)
-        foot.bulb((x,.057,-.146),(.063,.042,.055),"leather",10,4)
-        foot.rounded((x,.13,-.084),(.067,.108,.024),"elastic",.008,rotation(25))
-        # Laces follow the slope of the tongue rather than floating over the toe.
-        for i in range(3):
-            for sign in (-1,1):
-                foot.bar((x+.036*sign,.097+i*.024,-.114+i*.011),
-                         (x-.036*sign,.12+i*.024,-.105+i*.011),.005,.006,"strap")
-        for i in range(7):
-            foot.block((x,.012,.068-i*.039),(.137,.021,.021),"sole")
+        # Cut through the flex zone at the ball of the foot. A rigid strip
+        # from heel to toe would bow through the tread when the heel lifts.
+        contour = [(-.196,.036,.016),(-.178,.059,.009),(-.14,.07,.009),
+                   (-.112,.073,.009),(-.079,.072,.009),(-.045,.066,.012),
+                   (-.009,.057,.023),(.014,.063,.009),(.068,.065,.009),(.084,.047,.012)]
+        foot.sweep([[Vector((x+u,h,z)) for u,h in
+                     ((-w+.006,y),(-w,y+.005),(-w,.035),(-w+.005,.04),
+                      (w-.005,.04),(w,.035),(w,y+.005),(w-.006,y))]
+                    for z,w,y in contour],"sole",wrap=True)
+        for sign in (-1,1):
+            for z,w in ((-.166,.052),(-.14,.066),(-.108,.069),(-.076,.068),(-.045,.06),(.026,.058),(.066,.059)):
+                foot.block((x+sign*.54*w,.008,z),(w,.016,.019),"tread",.004,rotation(0,sign*16))
+            foot.tube([(x+sign*w,.036,z) for z,w,_ in contour],.002,"leather",4)
+        foot.bulb((x,.059,-.145),(.063,.04,.055),"leather",10,4)
+        foot.rounded((x,.13,-.084),(.077,.108,.024),"elastic",.008,rotation(25))
+        # Each lace crosses the tongue through a pair of brass eyelets.
+        for sign in (-1,1):
+            for i in range(4):
+                eye = Vector((x+.034*sign,.098+i*.023,-.11+i*.01))
+                foot.pipe(eye+Vector((0,-.005,.012)),eye,.006,"brass",.005,"lining",n=6)
+                if i<3:
+                    foot.tube([eye,(x,eye.y+.011,eye.z-.003*sign),
+                               (x-.034*sign,eye.y+.023,eye.z+.01)],.003,"strap",4)
         garment(foot,[(x,.168,.004,.067,.083),(x,.21,.006,.072,.086),(x,.232,.006,.068,.081)],"pad",8,0,kit)
     else:
-        foot.block((x,.018,-.052),(.14,.036,.28),"sole",.04)
+        foot.block((x,.018,-.05),(.14,.036,.268),"sole",.04)
         foot.block((x,.128,-.085),(.087,.089,.018),"molle",rot=rotation(28))
         foot.block((x,.183,-.056),(.114,.026,.054),"web")
 
@@ -261,19 +266,39 @@ def arms(m,side,s,role,kit):
         with option(sleeve,"Dress",(4,5)):
             garment(sleeve,[(s*.234,1.353,0,.087,.097),(s*.238,1.395,0,.102,.115),
                             (s*.236,1.468,.006,.09,.101),(s*.227,1.501,.009,.048,.064)],"web",rings,.002)
-    garment(hand,[(x,.726,0,.027,.035),(x,.747,0,.041,.05),
-                  (x,.798,0,.043,.051),(x,.851,0,.038,.042)],"glove",7,0,kit)
-    hand.bulb((x-s*.033,.793,-.028),(.021,.039,.022),"grip",kit.n(5),3,rotation(0,0,-s*27))
-    kit.box(hand,(x+s*.035,.774,0),(.015,.042,.068),"pad",.006)
-    for i in range(4):
+    glove(m,hand,side,s,kit)
+
+
+def glove(m,hand,side,s,kit):
+    x = hand.pivot.x
+    fingers = {name:m.joint(name+side,hand.pivot+Vector((s*dx,dy,dz)))
+               for name,(_,dx,dy,dz) in DIGITS.items()}
+    # The palm arches behind the knuckle line. Leave room inside the cupped
+    # hand for fingertips as they fold back in from an open gesture.
+    garment(hand,[(x+s*.014,.745,0,.018,.039),(x+s*.012,.761,0,.025,.05),
+                  (x+s*.006,.796,0,.032,.051),(x,.851,0,.038,.042)],"glove",7,0,kit)
+    kit.box(hand,(x+s*.035,.778,0),(.014,.039,.074),"pad",.006)
+    thumb = fingers["Thumb"]
+    thumb.tube([thumb.pivot,(x-s*.029,.788,-.051),(x-s*.048,.765,-.052),
+                (x-s*.051,.751,-.038)],[.018,.014,.012,.009],"grip",7 if kit.fine else 4)
+    for i,length in enumerate((.077,.082,.076,.061)):
+        finger = fingers["Index" if i==0 else "Fingers"]
+        u,y,_ = finger.pivot
         z = -.033+i*.022
         if kit.fine:
-            cord(hand,[(x+s*.024,.757,z),(x+s*.012,.727,z),
-                       (x-s*.018,.726+.003*i,z),(x-s*.037,.75+.004*i,z)],
-                 [.013,.012,.011,.01],"glove",6)
-            hand.bulb((x+s*.041,.79,z),(.008,.011,.009),"shell",6,3)
-        else:
-            hand.block((x-s*.03,.756,z),(.039,.062,.019),"glove",rot=rotation(0,0,-17*s))
+            # Keep the whole section around the second knuckle. Its three
+            # rings carry the weight transfer into the distal phalanx.
+            finger.tube([(u,y-d,z) for d in (-.008,.005,.027,.036,.045,length-.008,length)],
+                        [.011,.012,.01,.011,.01,.009,.005],"glove",6)
+            hand.bulb((x+s*.041,.763,z),(.008,.012,.009),"shell",6,3)
+            finger.pipe((u,y-.048,z),(u,y-.056,z),.0105,"grip",.01,n=6)
+        elif i<2:
+            # A single tapered mitten for the three coupled fingers at mid zoom.
+            middle = z if i==0 else .011
+            width = .011 if i==0 else .032
+            # Taper at the little finger so the palm can plant on its side.
+            garment(finger,[(u,y-length,z if i==0 else .007,.008,.01 if i==0 else .022),
+                            (u,y-.036,middle,.013,width),(u,y+.005,middle,.014,width)],"glove",5)
 
 
 def face(h,role,kit):
@@ -302,12 +327,13 @@ def face(h,role,kit):
         rows=[rows[i] for i in (0,3,6,8)]
     for tone in ("face","shade","ochre","umber"):
         with option(h,"Face",who(0,tone)):
-            h.cloth([(0,y,z,w,d) for y,z,w,d in rows],tone,20 if kit.fine else 7)
+            h.cloth([(0,y,z,w,d) for y,z,w,d in rows],tone,24 if kit.fine else 7)
         if not kit.fine:
             continue
         with option(h,"Face",[i for i in who(0,tone) if looks[i][1] not in ("wrap","shemagh")]):
-            h.cloth([(0,1.571,-.132,.012,.009),(0,1.582,-.143,.017,.019),
-                     (0,1.592,-.146,.012,.019),(0,1.632,-.129,.009,.01)],tone,8)
+            h.cloth([(0,1.571,-.132,.012,.009),(0,1.578,-.144,.018,.016),
+                     (0,1.586,-.146,.016,.021),(0,1.594,-.145,.011,.018),
+                     (0,1.62,-.132,.009,.011),(0,1.635,-.128,.01,.01)],tone,10)
     for scarf,color in (("wrap","smock" if role=="Scout" else "scarf"),("shemagh","dust")):
         with option(h,"Face",who(1,scarf)):
             folds=[(0,1.484,-.039,.087,.099),(0,1.511,-.044,.101,.11),
@@ -315,14 +341,14 @@ def face(h,role,kit):
                    (0,1.573,-.046,.093,.111),(0,1.599,-.044,.09,.115)]
             garment(h,folds if kit.fine else [folds[i] for i in (0,3,5)],color,14 if kit.fine else 7,.002)
             if kit.fine:
-                cord(h,[(a*.09,1.596-.032*a*a,-.158+.089*a*a) for a in (-1,-.7,-.4,0,.4,.7,1)],
+                h.tube([(a*.09,1.596-.032*a*a,-.158+.089*a*a) for a in (-1,-.7,-.4,0,.4,.7,1)],
                      .003,"strap")
     with option(h,"Face",who(1,"beard")):
         h.cloth([(0,1.486,-.074,.038,.051),(0,1.502,-.061,.069,.08),
                  (0,1.524,-.05,.077,.097),(0,1.543,-.039,.079,.105)],"brow",14 if kit.fine else 6)
         if kit.fine:
             for s in (-1,1):
-                cord(h,[(s*.079,1.591,-.067),(s*.067,1.545,-.096),(s*.033,1.519,-.126)],
+                h.tube([(s*.079,1.591,-.067),(s*.067,1.545,-.096),(s*.033,1.519,-.126)],
                      [.007,.019,.021],"brow")
     for hair,shade in ((("beard","tash"),"brow"),(("grey",),"steel")):
         with option(h,"Face",who(1,*hair)):
@@ -330,20 +356,22 @@ def face(h,role,kit):
                 h.block((0,1.559,-.14),(.062,.012,.014),shade)
                 continue
             for s in (-1,1):
-                cord(h,[(s*.002,1.563,-.14),(s*.019,1.559,-.14),
+                h.tube([(s*.002,1.563,-.14),(s*.019,1.559,-.14),
                         (s*.031,1.552,-.133),(s*.037,1.543,-.125)],
                      [.005,.008,.007,.002],shade)
     if kit.fine:
         with option(h,"Face",who(1,"","tash","grey","beard")):
             for s in (-1,1):
-                h.bulb((s*.012,1.58,-.151),(.005,.0024,.005),"brow",6,3)
-                h.pipe((0,1.55,-.136),(s*.023,1.547,-.13),.0037,"lip",.001,n=5)
-                h.pipe((0,1.547,-.137),(s*.022,1.547,-.13),.0014,"brow",n=5)
+                h.bulb((s*.011,1.578,-.155),(.004,.002,.004),"brow",6,3)
+                h.tube([(0,1.551,-.137),(s*.007,1.552,-.137),(s*.016,1.55,-.135),
+                        (s*.025,1.548,-.13)],[.0027,.003,.002,.0008],"lip",5)
+                h.pipe((0,1.548,-.14),(s*.024,1.547,-.131),.0013,"brow",.0008,n=5)
+            h.bulb((0,1.545,-.135),(.021,.004,.0045),"lip",10,4)
     with option(h,"Face",who(2,"visor")):
         # A continuous curved shield, rather than a box across the face.
         if kit.fine:
             for y in (1.589,1.661):
-                cord(h,[(s*.117,y,-.164+.091*s*s) for s in (-1,-.66,-.33,0,.33,.66,1)],.006,"carbon")
+                h.tube([(s*.117,y,-.164+.091*s*s) for s in (-1,-.66,-.33,0,.33,.66,1)],.006,"carbon")
         for i in range(9):
             a = i*.25-1
             k = len(h.verts)
@@ -373,11 +401,12 @@ def face(h,role,kit):
                 continue
             # Recessed, narrow eyes. The upper lid sits just in front of the iris.
             tilt=rotation(0,-s*23)
-            h.bulb((s*.033,1.619,-.126),(.015,.0058,.004),"eye",9,4,tilt)
-            h.bulb((s*.032,1.619,-.129),(.0056,.0056,.0031),"iris",8,4,tilt)
-            h.bulb((s*.032-.001,1.621,-.132),(.0013,.0013,.001),"light",5,3)
-            h.pipe((s*.018,1.62,-.134),(s*.034,1.624,-.13),.0019,"brow",n=5)
-            h.pipe((s*.034,1.624,-.13),(s*.05,1.62,-.116),.0019,"brow",.0008,n=5)
+            h.bulb((s*.033,1.619,-.126),(.016,.0052,.004),"eye",11,4,tilt)
+            h.bulb((s*.032,1.619,-.129),(.005,.005,.0031),"iris",10,4,tilt)
+            h.bulb((s*.032-.001,1.62,-.132),(.0012,.0012,.001),"light",5,3)
+            h.tube([(s*.018,1.619,-.133),(s*.026,1.623,-.132),(s*.035,1.624,-.13),
+                    (s*.044,1.622,-.124),(s*.05,1.62,-.116)],
+                   [.0006,.0013,.0016,.0012,.0006],"brow",5)
             y=1.64 if role=="Medic" else 1.635
             h.pipe((s*.012,y,-.139),(s*.039,1.641,-.13),.003,"brow",.004,n=6)
             h.pipe((s*.039,1.641,-.13),(s*.058,1.636,-.112),.0039,"brow",.001,n=5)
@@ -445,7 +474,7 @@ def headgear(m,role,kit):
             h.bulb((s*.102,1.607,-.004),(.028,.052,.047),"buckle",7,4)
         h.bar((s*.118,1.624,.015),(s*.115,1.703,-.014),.014,.018,"metal")
     if kit.fine:
-        cord(h,[(.119,1.589,-.036),(.111,1.565,-.107),(.07,1.546,-.155),(.05,1.544,-.161)],.0035,"carbon")
+        h.tube([(.119,1.589,-.036),(.111,1.565,-.107),(.07,1.546,-.155),(.05,1.544,-.161)],.0035,"carbon")
         h.bulb((.039,1.544,-.161),(.016,.008,.009),"grille",7,4)
     if role=="Sniper":
         garment(h,[(0,1.66,-.009,.12,.137),(0,1.677,-.017,.195,.214),
@@ -479,7 +508,7 @@ def headgear(m,role,kit):
             h.bar((s*.105,1.65,.056),(s*.123,1.697,-.044),.014,.013,"strap")
             h.bar((s*.123,1.697,-.044),(s*.105,1.705,-.09),.013,.012,"buckle")
             h.pipe((s*.118,1.688,-.029),(s*.13,1.688,-.029),.008,"steel",n=6)
-            cord(h,[(s*.077,1.739,-.113),(s*.084,1.773,-.069),
+            h.tube([(s*.077,1.739,-.113),(s*.084,1.773,-.069),
                     (s*.074,1.794,-.009),(s*.087,1.765,.056),(s*.081,1.717,.097)],.0027,"web")
         h.rounded((0,1.692,.134),(.097,.053,.026),"pocket",.011,rotation(15))
         h.rounded((0,1.708,.14),(.097,.018,.028),"flap",.005,rotation(15))
@@ -509,7 +538,7 @@ def headgear(m,role,kit):
         for s in (-1,1):
             h.pipe((s*.108,1.716,.03),(s*.146,1.71,.03),.044,"carbon",.039,"elastic",n=kit.n(8))
         if kit.fine:
-            cord(h,[(-.13,1.738,.03),(-.098,1.792,.058),(0,1.818,.078),
+            h.tube([(-.13,1.738,.03),(-.098,1.792,.058),(0,1.818,.078),
                     (.098,1.792,.058),(.13,1.738,.03)],.008,"strap")
         panel(h,(0,1.72,-.164),.073,.061,role,rotation(13),"binding")
     elif role=="Scout":
@@ -546,14 +575,14 @@ def stowage(chest,role,kit,width,top,z):
         y=rack+.008
         n=12 if kit.fine else 7
         for j in range(2 if kit.fine else 1):
-            cord(chest,[(x+.025*j+.108*cos(2*pi*i/n),y+.064*sin(2*pi*i/n),center-.023+.034*j)
+            chest.tube([(x+.025*j+.108*cos(2*pi*i/n),y+.064*sin(2*pi*i/n),center-.023+.034*j)
                         for i in range(n+1)],.019 if kit.fine else .026,"strap",5 if kit.fine else 4)
         for s in (-1,1):
             chest.bar((x+s*.068,y+.068,center-.043),(x+s*.068,y-.032,center+.076),.027,.018,"web")
     with option(chest,"Pack",(2,5)):
         # A rolled waterproof over one shoulder, seen even from the front.
         path=[(.157,1.363,-.14),(.159,1.479,-.074),(.148,1.49,.029),(.127,1.438,.143)]
-        cord(chest,path,[.033,.054,.056,.045],"smock",kit.n(7))
+        chest.tube(path,[.033,.054,.056,.045],"smock",kit.n(7))
         chest.pipe((.154,1.473,-.064),(.153,1.48,-.038),.059,"strap",n=kit.n(8))
         kit.box(chest,(.157,1.412,-.137),(.056,.042,.054),"web",.007,rotation(15))
     with option(chest,"Pack",(3,5)):
@@ -661,7 +690,7 @@ def carrier(m,role,kit):
     kit.box(chest,(-.123,1.344,-.186),(.055,.075,.041),"radio",.008,rotation(-9,0,12))
     if kit.fine:
         panel(chest,(-.123,1.344,-.208),.035,.046,"grille",rotation(-9,0,12),"buckle")
-        cord(chest,[(-.123,1.377,-.19),(-.13,1.43,-.16),(-.14,1.47,-.12),(-.16,1.48,-.07)],.005,"carbon")
+        chest.tube([(-.123,1.377,-.19),(-.13,1.43,-.16),(-.14,1.47,-.12),(-.16,1.48,-.07)],.005,"carbon")
     bag_start=len(chest.verts)
     depth,width,top = {"Scout":(.109,.25,1.39),"Guard":(.229,.38,1.502),
                        "Medic":(.254,.395,1.518),"Engineer":(.197,.349,1.438)}.get(role,(.16,.318,1.442))
@@ -682,7 +711,7 @@ def carrier(m,role,kit):
     kit.box(chest,(0,1.245,back),(.84*width,.239,.092),"pocket",.026)
     if kit.fine:
         chest.rounded((0,1.37,back+.004),(.84*width,.03,.1),"flap",.012)
-        cord(chest,[(-.052,top-.025,z),(-.041,top+.026,z),(.041,top+.026,z),
+        chest.tube([(-.052,top-.025,z),(-.041,top+.026,z),(.041,top+.026,z),
                     (.052,top-.025,z)],.009,"strap")
         chest.block((0,1.151,back+.047),(.69*width,.009,.009),"zip")
         chest.block((.21*width,1.146,back+.054),(.015,.027,.009),"steel")
@@ -957,7 +986,7 @@ def props(m,role,kit):
     spade = m.joint("Spade",(0,0,0))
     if kit.fine:
         spade.lathe((0,-.53,0),(0,.13,0),[(0,.017),(.9,.018),(1,.02)],"wood",8)
-        cord(spade,[(-.05,.13,0),(-.05,.2,0),(0,.235,0),(.05,.2,0),(.05,.13,0),(-.05,.13,0)],.011,"grip",6)
+        spade.tube([(-.05,.13,0),(-.05,.2,0),(0,.235,0),(.05,.2,0),(.05,.13,0),(-.05,.13,0)],.011,"grip",6)
         spade.hull([(-.73,.03,.02,.009,0,-.02),(-.7,.15,.026,.009,0,-.014),(-.62,.18,.032,.009,0,-.006),
                     (-.535,.16,.036,.008,0,0),(-.51,.06,.04,.01,0,.004)],"metal")
         spade.lathe((0,-.56,0),(0,-.49,0),[(0,.026),(1,.02)],"metal",8)

@@ -112,21 +112,30 @@ def swatch(key, team, seed):
     if key in ("cloth","sleeve","lid","canvas","smock","bag","roll","linen","light","dust","collar","scarf","leaf"):
         # Bias-cut twill, ripstop grid, and low-frequency compression folds.
         ribs = np.cos((x+2*y)*1.21)
-        grid = ((x%19<1.4) | (y%19<1.4)).astype("f")
+        # Pull the ripstop yarn and the double seam through the same
+        # compression folds so the print does not look stamped on top.
         bias = y+.24*x+grain(4,2)*13
         fold = np.sin(bias*.12+grain(7,6)*1.8)
         if key in ("scarf","collar"):
             fold = np.sin(.19*y+.034*x+grain(4,3)*2.1)
+        u,v = x+1.4*fold, y+.55*fold
+        grid = ((u%19<1.4) | (v%19<1.4)).astype("f")
         trough = np.maximum(0,-fold-.56)
         value += 3*ribs+6*grid+8*fold-36*trough-26*np.exp(-((y-18)/23)**2)
         height += .055*ribs+.105*grid+.73*fold-1.4*trough
-        if key in ("cloth","sleeve","smock"):
-            s = np.minimum(abs(x-70),abs(x-186))
-            value += np.interp(s,[0,1,2,4],[-25,-18,13,0])
-            height += .48*np.exp(-((s-2.4)/1.4)**2)
-        if key in ("cloth","sleeve","bag","roll"):
-            dirt = np.clip((y-175)/65+.28*grain(13)+.15*grain(71),0,1)
-            pixels += (rgb("705538" if not team else "4c4836")-pixels)*(.55*dirt*dirt)[:,:,None]
+        if key in ("cloth","sleeve","smock","lid","canvas","bag"):
+            s = np.minimum(abs(u-70),abs(u-186))
+            thread = np.exp(-((s-3.4)/.94)**2)*np.clip(2.7-abs(v%7-3.5),0,1)
+            value += np.interp(s,[0,1,2,4,7],[-29,-18,11,-6,0])+39*thread
+            height += .48*np.exp(-((s-2.4)/1.4)**2)+.38*thread
+        if key in ("cloth","sleeve","bag","roll","leaf","smock","canvas"):
+            hem = (y-166)/73
+            grit = grain(71)
+            dirt = np.clip(hem+.28*grain(13)+.19*grit,0,1)
+            flecks = np.clip((grit+.29*hem-.75)*6,0,1)
+            pixels += (rgb("705538" if not team else "4c4836")-pixels)*(.54*dirt*dirt)[:,:,None]
+            value += 7*dirt*grit-21*flecks
+            height += .21*flecks
 
     if key in ("web","strap","molle","pocket","flap","pad","tape","binding","leather",
                "glove","elastic","patch","zip","grip","shell","boot") or key in ROLES:
@@ -152,6 +161,15 @@ def swatch(key, team, seed):
             cracks = abs(grain(43,28))
             value += 10*grain(14)-13*(cracks<.12)
             height += .19*cracks
+            # Flatten the grain where repeated abrasion has polished it.
+            wear = np.clip(1-edge/28+.41*grain(12,6)+.23*grain(42),0,1)
+            height *= 1-.41*wear
+            value += (26+7*grain(9,64))*wear
+        if key in ("strap","web","elastic"):
+            warp = np.sin(1.12*x+.28*np.sin(.68*y))
+            rib = np.cos(.66*y+.5*warp)
+            value += 4*warp+6*rib
+            height += .08*warp+.11*rib
         if key in ROLES or key=="patch":
             embroidery = insignia(key)
             pixels += (rgb("f9efcf")-pixels)*embroidery[:,:,None]
@@ -177,10 +195,13 @@ def swatch(key, team, seed):
     elif key in ("face","shade","ochre","umber"):
         # UV centre is the bridge of the nose. Warm the cheeks, keep the
         # brow in the shade of the helmet and cool the jaw under the lip.
-        cheek = np.exp(-((abs(x-128)-19)/12)**2-((y-111)/24)**2)
-        pixels += cheek[:,:,None]*np.array([14,1,-4])
-        value = 1.4*variation+4*grain(12)+np.interp(y,[22,72,100,145,205,240],[-42,-24,6,0,-12,-32])
-        value -= np.clip((y-150)/45,0,1)*(8+grain(101)*12)
+        # The head rings place the eyes at row 100 and the mouth at 180.
+        cheek = np.exp(-((abs(x-128)-20)/12)**2-((y-133)/21)**2)
+        socket = np.exp(-((abs(x-128)-14)/9)**2-((y-99)/12)**2)
+        jaw = np.clip((y-158+.48*abs(x-128))/45,0,1)
+        pixels += cheek[:,:,None]*np.array([14,1,-4])-jaw[:,:,None]*np.array([5,2,0])
+        value = 1.3*variation+4*grain(12)+np.interp(y,[22,72,100,145,205,240],[-42,-18,4,0,-12,-32])
+        value += 7*cheek-24*socket-jaw*(8+grain(101)*14)
         height *= .25
     elif key in ("sole","tread","wood"):
         detail = grain(9,51)

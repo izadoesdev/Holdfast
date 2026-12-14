@@ -726,7 +726,7 @@ namespace Siltline
             bool intact = !s.Collapsed && !(broken && b.UpperDamaged), split = b.Cut > .02f || b.Inspecting;
             Toggle(b.Whole,intact && !split);
             Toggle(b.Ground,intact && split);
-            Toggle(b.UpperDetail,upper && !b.Inspecting);
+            Toggle(b.UpperDetail,upper && intact && !b.Inspecting);
             Toggle(b.UpperShell,upper && intact && split);
             Toggle(b.UpperDamaged,upper && broken);
             Toggle(b.UpperSandbags,upper && !b.Inspecting && s.Fortification >= 1);

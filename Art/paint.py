@@ -85,6 +85,9 @@ def foliage(name, base, rnd):
     return Image.fromarray(pixels)
 
 
+SEAMS = {"solar":30,"plate":220,"crate":54,"plank":61,"roof":14,"vent":14,"cargo":14}
+
+
 def stencils(p, name, rnd):
     d = ImageDraw.Draw(p)
     bone, dark = "#bab89f", "#2c312b"
@@ -106,8 +109,8 @@ def stencils(p, name, rnd):
     if name == "hazard":
         for x in range(-21,420,61):
             d.line((x,0,x-153,256), "#323126",27)
-    if name in ("crate","cargo","plate","roof","vent","solar","plank"):
-        gap = {"solar": 30, "plate": 220, "crate": 54, "plank": 61}.get(name,14)
+    if name in SEAMS:
+        gap = SEAMS[name]
         for y in range(17,249,gap):
             d.line((9,y,247,y), "#212723",5)
             d.line((9,y+4,247,y+4), "#89836e",2)
@@ -144,8 +147,14 @@ def paint_kit(folder):
         n = lambda a,b=None: noise(rng,256,256,a,b)
         t = np.zeros((256,256,3),dtype="f") + base
         grit = n(7)*9+n(22)*6+n(64)*6+rng.normal(0,5,(256,256))
+        relief = np.random.default_rng(2719+i)
+        height = noise(relief,256,256,104)*.05
         if name in ("sand","olive","field","web","canvas","camo","boot","bag"):
-            grit += (x%3-y%3)*3 + np.sin(y*.23+n(3)*4)*2
+            fold = np.sin(y*.23+n(3)*4)
+            twill = np.sin(x*1.51)*np.sin(y*1.51)+.51*np.cos((x-y)*.76)
+            seam = (border==26)&((x+y)%8<5)
+            grit += twill*5 + fold*3 + 28*seam - 16*(border==24)
+            height += twill*.085+fold*.17+.16*seam+.12*((border>=25)&(border<29))
             grit -= np.maximum(0,26-border)*1.18
             if name in ("camo","olive"):
                 edge = n(10)*.62+n(32)*.31+n(99)*.14
@@ -155,6 +164,7 @@ def paint_kit(folder):
                 t[(n(7)+n(31)*.3 > .68)] += (rgb("3b3832")-base)*scale
         if name == "zinc":
             grit += np.sin(x*.43)*12 + n(77,7)*8
+            height += .55*np.sin(x*.43)
         if name in ("roof","crate","log","rust","wood","brick"):
             drift = n(6)+n(18)*.38+n(67)*.31+n(120)*.115
             t[drift > .82] = rgb("96886a")
@@ -162,12 +172,31 @@ def paint_kit(folder):
             grit -= np.maximum(0, y-111)*(.06+.072*n(57,4))
             grit += (n(4)+n(16)*.17 > .47)*12 - (n(7) < -.52)*14
         if name in ("bark","log","plank","wood"):
-            grit += n(8,118)*18 + n(12,44)*12
+            grain = n(8,118)+n(12,44)*.66
+            knot = np.hypot((x-99)*.37,y-142)
+            grain += np.cos(knot*.84)*np.clip((27-knot)/16,0,1)
+            grit += grain*18-20*(knot<4)
+            height += grain*.16-.17*(grain<-.85)
+        if name in ("steel","silver","alloy","rust","roof"):
+            brush=noise(relief,256,256,5,128)
+            oxide=noise(relief,256,256,14)+noise(relief,256,256,87)*.47
+            t += (rgb("794931")-base)*np.clip((oxide-.78)*2,0,.67)[:,:,None]
+            grit += brush*6
+            height += .075*brush-.18*(oxide>.94)
+        if name in SEAMS:
+            pitch = SEAMS[name]
+            height -= np.clip(3-abs((y-17+pitch/2)%pitch-pitch/2),0,1)*.44
+        if name in ("glass","visor","lamp","night"):
+            height *= 0
         tex = image(t+grit[:,:,None])
         stencils(tex,name,rnd)
         sheet.paste(tex,where)
-        gy,gx = np.gradient(np.asarray(tex.convert("L"),dtype="f")*.013)
-        normal.paste(image(np.stack([128-108*gx,128+108*gy,np.full_like(gx,255)],axis=2)),where)
+        # Print, shadow and discoloration are flat. Only physical surface
+        # features belong in the normal map.
+        gy,gx = np.gradient(height)
+        direction = np.stack([-gx,gy,np.ones_like(gx)],axis=2)
+        direction /= np.linalg.norm(direction,axis=2,keepdims=True)
+        normal.paste(image(127.5+127.5*direction),where)
     sheet.save(folder/"kit.png")
     normal.save(folder.parent/"Wear.png")
     for name,shift in (("Rival",(22,-6,-11)),("Neutral",(12,9,3))):

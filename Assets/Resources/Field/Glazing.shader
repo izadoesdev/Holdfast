@@ -43,7 +43,7 @@ Shader "Siltline/Glazed atlas"
 
             // Art/mesh.py pads each swatch. Classify before mip filtering so
             // small panes don't make neighbouring trim sparkle at map scale.
-            bool Pane(float2 uv, out float2 p, out half tint)
+            bool Finish(float2 uv, inout SurfaceData surface, out float2 p, out half tint)
             {
                 float2 grid=float2(uv.x,1-uv.y);
                 #if defined(_VILLAGE)
@@ -53,16 +53,34 @@ Shader "Siltline/Glazed atlas"
                 #endif
                 int id=int(grid.y)*8+int(grid.x);
                 p=(frac(grid)-.068)/.864;
+                // Reuse the swatch lookup for physical finishes. Offset the
+                // current gloss so rain and accumulated dust still affect it.
                 #if defined(_VILLAGE)
+                    bool metal=id==0 || id==21 || id==29; // alloy, steel, zinc
+                    surface.metallic=metal ? .48h : 0;
+                    surface.smoothness=saturate(surface.smoothness+(metal ? .19h : -.065h));
                     tint=1;
                     return id==11;
                 #elif defined(_VEHICLES)
+                    // Housings are painted. Bare alloys and piston rods
+                    // pick up a sharper sky highlight than canvas or rubber.
+                    bool metal=id>=13 && id<=15;
+                    bool fabric=id==4 || (id>=19 && id<=21) || id==41 || id==42;
+                    surface.metallic=metal ? (id==15 ? .78h : .46h) : 0;
+                    half polish=metal ? (id==15 ? .43h : .22h) : fabric ? -.1h : id<8 ? .07h : 0;
+                    surface.smoothness=saturate(surface.smoothness+polish);
                     tint=id==8 ? .84 : .46;
                     return id==8 || id==9;
                 #elif defined(_UNIFORM)
+                    bool metal=id==17 || id==46 || id==47;
+                    surface.metallic=metal ? .54h : 0;
+                    surface.smoothness=saturate(surface.smoothness+(metal ? .24h : id==44 || id==45 ? .28h : -.08h));
                     tint=.42;
                     return id==18 || id==31 || id==50;
                 #else
+                    bool metal=id>=4 && id<=6;
+                    surface.metallic=metal ? .43h : 0;
+                    surface.smoothness=saturate(surface.smoothness+(metal ? .23h : 0));
                     tint=id==22 ? .93 : .57;
                     return id==7 || id==22;
                 #endif
@@ -120,7 +138,7 @@ Shader "Siltline/Glazed atlas"
                 InitializeBakedGIData(input,data);
                 float2 pane;
                 half tint;
-                [branch] if (Pane(input.uv,pane,tint))
+                [branch] if (Finish(input.uv,surface,pane,tint))
                 {
                     Glaze(pane,tint,data,surface);
                     #if defined(_VILLAGE)

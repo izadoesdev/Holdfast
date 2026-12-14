@@ -41,7 +41,7 @@ namespace Siltline
             Transform Part(string suffix) => parts.Single(t=>t.name==role+"_"+suffix);
             var doors=role switch
             {
-                Role.Ambulance=>new[]{Part("DoorL"),Part("DoorR")},
+                Role.Ambulance=>new[]{Part("DoorL"),Part("DoorR"),Part("Step_Detail")},
                 Role.Workshop=>new[]{Part("Gate")},
                 _=>Array.Empty<Transform>()
             };
@@ -226,17 +226,21 @@ namespace Siltline
             }
             if (role==Role.Mole)
             {
-                var arm=new[]{Part("Cab"),Part("Boom"),Part("Bucket")};
-                Require(arm[1].parent==arm[0] && arm[2].parent==arm[1] ? null : "Mole arm hierarchy disconnected");
+                var arm=new[]{Part("Cab"),Part("Boom"),Part("Stick"),Part("Bucket")};
+                for (int i=1;i<arm.Length;i++)
+                    Require(arm[i].parent==arm[i-1] ? null : $"{arm[i].name} disconnected");
                 var rest=arm.Select(t=>t.localRotation).ToArray();
-                var working=new Quaternion[3];
-                var excursion=new float[3];
+                var size=arm.Select(t=>t.localScale).ToArray();
+                var working=new Quaternion[arm.Length];
+                var excursion=new float[arm.Length];
                 for (int frame=0;frame<198;frame++)
                 {
                     p.Duty=frame<144 ? Duty.Working : Duty.Waiting;
                     display(frame);
                     yield return null;
                     Record();
+                    for (int i=1;i<arm.Length;i++)
+                        Require(arm[i].localScale==size[i] ? null : $"{arm[i].name} stretched during dig");
                     if (frame==48)
                         for (int i=0;i<arm.Length;i++) working[i]=arm[i].localRotation;
                     if (frame>48 && frame<144)

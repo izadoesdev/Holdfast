@@ -13,7 +13,7 @@ namespace Siltline.Editor
         internal static void Run()
         {
             var game=new Skirmish(Vale.Load());
-            RunningGear();
+            RunningGear(game.Map);
             Samples(game.Map);
             WitnessedLoss();
             Turrets();
@@ -64,7 +64,7 @@ namespace Siltline.Editor
 
         // Use the shipped pivots, including the Warden's second steering axle.
         // The rig reparents moving parts, so never bind the resource itself.
-        static void RunningGear()
+        static void RunningGear(Battlefield map)
         {
             foreach (Role role in Enum.GetValues(typeof(Role)))
             {
@@ -73,6 +73,8 @@ namespace Siltline.Editor
                 try
                 {
                     var v=new FieldView.VehicleRig(copy.transform,role.ToString());
+                    if (role is Role.Mole or Role.Hauler or Role.Ambulance)
+                        Deployment(map,role,v,copy.transform);
                     Require(v.Front<0 && v.Rear>0 && v.Track>0 && v.AxleMoment>0 && v.RideRate>0,
                         $"{role}: degenerate suspension footprint");
                     if (v.Hubs.Length>0)
@@ -102,6 +104,44 @@ namespace Siltline.Editor
                 }
                 finally { UnityEngine.Object.DestroyImmediate(copy); }
             }
+        }
+
+        // Exercise the imported hierarchy through work, a pause, and stowing
+        // while moving. A missing parent can look fine in the rest pose.
+        static void Deployment(Battlefield map,Role role,FieldView.VehicleRig rig,Transform body)
+        {
+            var unit=new Section(0,1,role,"Rig",map.Yard,-1,map,0).Leader;
+            body.position=map.Yard.World(map.Natural(map.Yard));
+            var moving=role switch {
+                Role.Mole=>rig.Stick, Role.Hauler=>body.Find("Hauler_Bow_Detail"),
+                _=>body.Find("Ambulance_Step_Detail")
+            };
+            unit.Team.Reserve=1;
+            unit.Duty=Duty.Moving;
+            rig.Deploy(role,new Motion(unit,1,0),0,0,false,map);
+            var home=moving.localRotation;
+            var position=moving.localPosition;
+            var boomScale=rig.Boom ? rig.Boom.localScale : Vector3.one;
+            unit.Duty=Duty.Working;
+            unit.Team.Reserve=0;
+            var work=new Motion(unit,1,1);
+            float swing=0;
+            for (int i=0;i<144;++i)
+            {
+                rig.Deploy(role,work,1f/30,0,true,map);
+                swing=Mathf.Max(swing,Quaternion.Angle(home,moving.localRotation));
+                if (rig.Boom) Require(rig.Boom.localScale==boomScale,"excavator boom changed length");
+            }
+            Require(swing>5,$"{moving.name} never moved");
+            if (rig.Canopy) Require((position-moving.localPosition).magnitude>4,"roller left over empty bed");
+            var held=moving.localRotation;
+            rig.Deploy(role,work,0,0,true,map);
+            Require(Quaternion.Angle(held,moving.localRotation)<.1f,$"{moving.name} moved on pause");
+            unit.Duty=Duty.Moving;
+            unit.Team.Reserve=1;
+            for (int i=0;i<60;++i) rig.Deploy(role,new Motion(unit,1,2),1f/30,0,true,map);
+            Require(Quaternion.Angle(home,moving.localRotation)<.1f && (position-moving.localPosition).magnitude<.001f,
+                $"{moving.name} failed to stow");
         }
 
         static void YardLeg()

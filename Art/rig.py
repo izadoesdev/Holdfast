@@ -11,7 +11,7 @@ import bpy
 from mathutils import Euler, Matrix, Quaternion, Vector
 
 from mesh import MODELS, ROOT, Part, blender
-from people import FIELD_KIT, PASSENGER_GRIP, SIDES
+from people import DIGITS, FIELD_KIT, PASSENGER_GRIP, SIDES
 from uniform import paint_uniform
 import wardrobe
 
@@ -30,7 +30,9 @@ GAIT = {"Walk":(1.36,.58,.076,.902),"Run":(3.01,.34,.224,.841),
         "Carry":(1.12,.63,.072,.804),"Drag":(-.77,.64,.055,.677)}
 CRAWL_SPEED = .58
 KNEEL = ("Crouch","KneelAim","Help","Work","Build")
-KNEE = Vector((.179,-.014,.119))
+KNEE = Vector((.179,-.014,.13))
+# Allow room for the front pouches at the low point of the breathing cycle.
+PRONE_HEIGHT = .204
 FAST = ("Run","Sprint","Scramble")
 # Resting chest height over the folded pack on level ground (metres).
 PACK = {"Drone":.435,"Line":.378,"Scout":.327,"Medic":.486,"Engineer":.475,
@@ -48,6 +50,9 @@ for side,_ in SIDES:
         for link in chain:
             PARENT[link+side] = root
             root = link+side
+    PARENT["Pad"+side] = "Shin"+side
+    for name,(parent,*_) in DIGITS.items():
+        PARENT[name+side] = parent+side
 PROPS = ("Prop","Spade","Mallet","Passenger")
 PARENT.update(dict.fromkeys(PROPS,"Chest"))
 UP = Vector((0,0,1))
@@ -118,6 +123,11 @@ def blend(key,p):
         if z<.122 and f>.068:
             toe = ease((f-.068)/.093)
             return {"Foot"+side:1-toe,"Toe"+side:toe}
+    elif key[:-1] in ("Index","Fingers"):
+        tip = "IndexTip" if key.startswith("Index") else "FingerTips"
+        joint = .837+DIGITS[tip][2]
+        weight = ease(.5+(joint-z)/.022)
+        return {key:1-weight,tip+side:weight}
     elif key.startswith(("Arm","Hand")):
         chain = [("Hand"+side,.837,.046),("Forearm"+side,1.107,.107),
                  ("Arm"+side,1.443,.093),("Clavicle"+side,2,0)]
@@ -139,7 +149,8 @@ def blend(key,p):
 def bind_pose(joints):
     rest = {}
     for name,parent in PARENT.items():
-        q = rot({"Leg":17,"Shin":-17,"Arm":-21,"Forearm":36,"Hand":36}.get(name[:-1],0))
+        limb = "Hand" if name[:-1] in DIGITS else name[:-1]
+        q = rot({"Leg":17,"Shin":-17,"Arm":-21,"Forearm":36,"Hand":36}.get(limb,0))
         head = joints[name]
         if parent:
             base,turn = rest[parent]
@@ -162,8 +173,15 @@ def make_skin(model,group,material):
         bone = data.edit_bones.new(name)
         bone.head = rest[name][0]
         children = [k for k,v in PARENT.items() if v==name and k not in PROPS]
-        tip = FORWARD if name.startswith("Toe") else DOWN if name.startswith("Hand") else UP
-        bone.tail = rest[children[0]][0] if children else bone.head+rest[name][1] @ (tip*.108)
+        # Unity uses wrist.up as the middle of the palm when bracing. Keep
+        # that axis even though the index is now the hand's first child.
+        if name.startswith("Hand") or name[:-1] in DIGITS:
+            bone.tail = bone.head+rest[name][1] @ (DOWN*(.108 if name.startswith("Hand") else .036))
+        elif children:
+            bone.tail = rest[children[0]][0]
+        else:
+            tip = FORWARD if name.startswith("Toe") else UP
+            bone.tail = bone.head+rest[name][1] @ (tip*.108)
         if parent:
             bone.parent = data.edit_bones[parent]
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -293,7 +311,7 @@ def level_body(clip,p):
     spine = rot(-3.95-11.06*kneel-62.99*fold-8*step-11*plant+4*push,.75*roll,.48*twist)
     chest = rot(lean,roll,twist)
     z = .914+(knee_height(side,fwd,hips)-.914)*kneel
-    z += (.195-z)*settle+.006*stroke(p,.72,.852,.857,1)
+    z += (PRONE_HEIGHT-z)*settle+.006*stroke(p,.72,.852,.857,1)
     # Look for the contact point, then lift the eyes before the shoulders.
     look = -3-10*settle-35*stroke(p,1/3,.528,.55,.89)+7*push
     head = rot(look,roll*.21,twist*.28*plant)
@@ -372,7 +390,7 @@ def body(clip,t,role):
     if clip in ("Aim","KneelAim"):
         lean,pan,twist,look = -13+.7*wave,0,-12,0
     if clip in ("Prone","Crawl","ProneAim"):
-        z,fwd = .195+.003*wave,-.23
+        z,fwd = PRONE_HEIGHT+.003*wave,-.23
         lean,look,pan,roll,twist = -78+.7*wave,-13,3*wave,1.3*beat,0
         if clip=="Crawl":
             z += .037-.019*cos(4*pi*t-.56)
@@ -423,7 +441,7 @@ def body(clip,t,role):
         dive = ease((t-.09)/.81)
         drive = stroke(t,0,.112,.136,.354)
         catch = stroke(t,.129,.553,.692,.955)
-        z = .841-.646*dive+.149*sin(pi*dive)-.052*drive
+        z = .841+(PRONE_HEIGHT-.841)*dive+.149*sin(pi*dive)-.052*drive
         side = -.019-.036*drive-.024*catch
         lean = -18-60*ease(t/.76)-7*catch
         fwd = -.23*dive+.042*drive
@@ -535,10 +553,35 @@ def legs(pose,clip,t):
         pose["Leg"+side] = hip,leg
         knee = hip+leg @ (DOWN*.43)
         pose["Shin"+side] = knee,shin
+        # Let the curved hard shell roll between shin and thigh without
+        # being crushed by the two bones' opposing skin weights.
+        pose["Pad"+side] = knee,leg.slerp(shin,.5)
         ankle = knee+shin @ (DOWN*.425)
         pose["Foot"+side] = ankle,foot
         toe = pitch * (.36 if pitch<0 else 1) if clip in GAIT else pitch*.68
         pose["Toe"+side] = ankle+foot @ Vector((0,.112,-.059)),rot(toe,bank,yaw)
+
+
+def fingers(pose,side,s,spread,point):
+    """Uncurl first at the fingertips and open the thumb across the palm."""
+    wrist,frame = pose["Hand"+side]
+    for key,(parent,x,y,z) in DIGITS.items():
+        offset = Vector((s*x,-z,y))
+        if parent=="Hand":
+            pivot = wrist+frame @ offset
+        else:
+            _,dx,dy,dz = DIGITS[parent]
+            origin,turn = pose[parent+side]
+            pivot = origin+turn @ (offset-Vector((s*dx,-dz,dy)))
+        if key=="Thumb":
+            turn = frame @ rot(48*spread) @ rot(0,-s*32*spread)
+        else:
+            opening = point if key.startswith("Index") else spread
+            bend = 62*(1-opening)
+            if parent!="Hand":
+                bend += 86*(1-ease(opening*1.2))
+            turn = frame @ rot(0,s*bend)
+        pose[key+side] = pivot,turn
 
 
 def hands(pose,clip,t,role):
@@ -610,7 +653,7 @@ def hands(pose,clip,t,role):
         # Clear the knee on the reach out, bend the elbow under load and
         # leave the ground only once the other arm can accept the weight.
         palm_weight = plant
-        palm_turn = rot(76,-9,9)
+        palm_turn = rot(65,-9,9) @ rot(0,0,-37)
         wrist = Vector((-.298,.556,.056))-palm_turn @ (DOWN*.072)
         if clip=="Dive":
             wrist.y += .16*(1-ease((t-.455)/.237))
@@ -621,9 +664,9 @@ def hands(pose,clip,t,role):
         targets["L"] = Vector((-.076,.637,.314-.024*press))
         targets["R"] = Vector((.112-.047*press,.557+.12*press,.421-.168*press))
     elif clip=="Work":
-        reach = effort(clip,t)
+        work = effort(clip,t)
         targets["L"] = Vector((-.089,.582,.387))
-        targets["R"] = Vector((.179-.112*reach,.432+.245*reach,.652-.291*reach))
+        targets["R"] = Vector((.179-.112*work,.432+.245*work,.652-.291*work))
     elif clip=="Build":
         lift = effort(clip,t)+.063*stroke(t,.746,.81,.822,.915)
         targets["L"] = Vector((-.079,.543,.419))
@@ -643,10 +686,15 @@ def hands(pose,clip,t,role):
         gesture = stroke(t,.058,.339,.648,.985)
         point = stroke(t,.301,.51,.63,.817)
         head,gaze = pose["Head"]
+        # Approach from outside the ear cup or brim. A straight path from
+        # the two-hand pose passes through the headset before settling.
+        clear = .082*sin(pi*gesture)
         if role in ("Engineer","Specialist"):
-            raised = head+gaze @ Vector((-.143,.014,.079))
+            ear = .22 if role=="Specialist" else .199
+            raised = head+gaze @ Vector((-ear-clear,.014,.079))
         elif role in ("Scout","Sniper"):
-            raised = head+gaze @ Vector((-.078,.207,.128))
+            brim = .265 if role=="Sniper" else .244
+            raised = head+gaze @ Vector((-.078,brim+clear,.128))
         elif role=="Medic":
             come = stroke(t,.292,.404,.429,.552)+stroke(t,.565,.672,.703,.795)
             raised = shoulder+q @ Vector((-.389,.402-.187*come,.275+.072*come))
@@ -709,12 +757,14 @@ def hands(pose,clip,t,role):
         if flat or clip=="Dive" or clip in LEVEL:
             tuck = ease((level(clip,t)-.847)/.153) if clip in LEVEL or clip=="Dive" else 1
             prone_pole = Vector((s*1.14,-.2,-.59-(.74*tuck if s<0 and clip!="Crawl" else 0)))
+            if s<0 and clip=="Crawl":
+                prone_pole.z += .079
             pole = pole.lerp(prone_pole,settle if clip in LEVEL else ease(t/.78) if clip=="Dive" else 1)
             if palm_weight and s<0:
-                pole = pole.lerp(Vector((-1,-.52,-.21)),palm_weight)
+                pole = pole.lerp(Vector((-1,-.52,-.14)),palm_weight)
         if clip in ("Down","Dead"):
             # The low scout pack leaves less room for a tucked elbow.
-            elbow_drop = .45 if s>0 and role=="Scout" else .88 if s>0 else 1.1
+            elbow_drop = min(.88,.23+7*(PACK[role]-.327)) if s>0 else 1.1
             pole = pole.lerp(Vector((s*.56,-.89,-elbow_drop)),fall)
         if clip=="Carry":
             pole = Vector((s*.12,.95,-1.18 if s>0 else -.79))
@@ -742,6 +792,24 @@ def hands(pose,clip,t,role):
         if clip=="Signal" and s<0 and role not in ("Engineer","Specialist","Scout","Sniper"):
             wrist_turn = wrist_turn.slerp(rot(164,0,26),gesture*.72)
         pose["Hand"+side] = wrist,wrist_turn
+        spread = index = palm
+        if clip=="Signal" and s<0:
+            spread = gesture
+            if role=="Medic":
+                spread *= 1-.64*come
+            elif role not in ("Engineer","Specialist","Scout","Sniper","Guard","AntiArmor"):
+                spread *= 1-.9*point
+            index = gesture if role!="Medic" else spread
+        elif clip=="Help":
+            spread = index = .61+.31*press
+        elif clip=="Work":
+            spread = .33-.2*work if s>0 else .46
+            index = .55 if s>0 else .76
+        elif clip=="Vault" and s<0:
+            spread = index = stroke(t,.07,.29,.56,.89)
+        elif clip in ("Down","Dead"):
+            spread = index = .32*release
+        fingers(pose,side,s,spread,index)
 
 
 def sample(clip,t,role):

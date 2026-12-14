@@ -2,8 +2,23 @@
 from math import cos, sin, pi
 from random import Random
 
-from district import Building, ORIGIN
+from district import Building, ORIGIN, porch_light
 from mesh import rotation
+
+
+def canvas(m,sections,tile):
+    """Separate front and back vertices keep the cloth two-sided after export."""
+    for side in (-1,1):
+        start=len(m.verts)
+        for section in sections:
+            m.verts.extend(section)
+        for i in range(1,len(sections)):
+            for j in range(2):
+                k=start+3*i+j
+                a,b=(i-1)/(len(sections)-1),i/(len(sections)-1)
+                face=(k-3,k-2,k+1,k)
+                uv=[(j/2,a),((j+1)/2,a),((j+1)/2,b),(j/2,b)]
+                m.face(face[::side],tile,uv[::side])
 
 
 def windmill(m):
@@ -21,7 +36,10 @@ def windmill(m):
     for i in range(16):
         a=i*pi/8
         x,z=sin(a),cos(a)
-        m.block((2.26*x,4.01,2.26*z),(.93,.134,.96),"decking",rot=rotation(0,i*22.5))
+        # Wedge-shaped planks meet at each post without overlapping flat tops.
+        m.sweep([[(r*sin(a+t),y,r*cos(a+t))
+                  for r,t in ((1.81,.002),(1.81,pi/8-.002),(2.751,pi/8-.002),(2.751,.002))]
+                 for y in (3.944,4.078)],"decking")
         m.bar((1.99*x,3.04,1.99*z),(2.62*x,3.98,2.62*z),.1,.113,"log")
         m.pipe((2.63*x,4,2.63*z),(2.63*x,4.92,2.63*z),.046,"wood",n=5)
         if i%4==0:
@@ -33,19 +51,27 @@ def windmill(m):
         m.tube([(2.63*sin(i*pi/8),y,2.63*cos(i*pi/8)) for i in range(17)],.047,"timber",6)
     m.pipe((0,7.93,-1.22),(0,7.93,-3.16),.197,"alloy",n=10)
     sails=m.joint("Sails",ORIGIN)
-    sails.pipe((0,0,.13),(0,0,-.267),.338,"wood",cap="steel",n=12)
+    sails.lathe((0,0,.13),(0,0,-.341),[(0,.296),(.14,.338),(.74,.338),(.87,.267),(.88,.109),(1,.109)],
+                "wood",12,top="steel",smooth=False)
+    sails.pipe((0,0,-.157),(0,0,-.225),.353,"alloy",n=12)
     for i in range(4):
         a=i*pi/2
         def beam(u,v,z=0):
             return (u*cos(a)-v*sin(a),u*sin(a)+v*cos(a),z)
         sails.bar(beam(0,0),beam(0,6.28),.138,.169,"log")
         sails.bar(beam(1.09,1.56),beam(1.09,6.21),.072,.074,"wood")
+        sails.bar(beam(0,.97),beam(1.09,1.61),.061,.067,"timber")
+        for r in (.46,1.42):
+            sails.block(beam(0,r),(.166,.103,.184),"alloy",rot=rotation(0,0,i*90))
         for j in range(11):
             y=1.61+j*.455
             sails.bar(beam(-.134,y,-.05),beam(1.18,y,-.05),.062,.071,"timber")
-            if j not in (0,10):
-                sails.block(beam(.553,y+.216,.024),(1.027,.447,.045),"cream" if j<9 else "red",
-                            rot=rotation(0,0,i*90))
+        # Bellying canvas panels, tied tight at each lath. The existing rotor
+        # carries both frame and cloth, clear of the gallery through a full turn.
+        for start,end,tile in ((1,9,"cream"),(9,10,"red")):
+            canvas(sails,[[beam(u,1.61+j*.2275,-.086-.141*(j%2)*billow)
+                           for u,billow in ((.053,0),(.62,1),(1.089,0))]
+                          for j in range(2*start,2*end+1)],tile)
 
 
 def grain_store(m):
@@ -54,14 +80,19 @@ def grain_store(m):
         m.pipe((x,.36,z),(x,h,z),1.134,"zinc",n=24)
         for j in range(7):
             y=.5+j*(h-.58)/6
-            m.pipe((x,y,z),(x,y+.072,z),1.151,"alloy",n=24)
+            m.pipe((x,y,z),(x,y+.072,z),1.162,"alloy",n=16)
         m.pipe((x,h,z),(x,h+.947,z),1.229,"roof",tip=.16,n=18)
         m.pipe((x,h+.86,z),(x,h+1.13,z),.218,"rust",n=10)
-        m.tube([(x,h+.99,z),(x,8.61,z),(.05,8.81,.03)],.105,"alloy",7)
+        m.tube([(x,h+.99,z),(x,8.39,z),(.87*x,8.635,.87*z),(.05,8.81,.03)],.105,"alloy",7)
         for s in (-1,1):
-            m.pipe((x+s*.218,.18,z-1.19),(x+s*.218,h+.21,z-1.19),.032,"steel",n=5)
+            a=x+s*.218
+            m.tube([(a,.18,z-1.232),(a,h+.19,z-1.232),(a,h+.265,z-1.15),
+                    (a,h+.229,z-.938)],.032,"steel",5)
+            for y in (.61,h*.5,h-.37):
+                m.block((a,y,z-1.153),(.057,.071,.222),"alloy")
         for i in range(int(h/.34)):
-            m.bar((x-.23,.283+i*.34,z-1.19),(x+.23,.283+i*.34,z-1.19),.038,.04,"steel")
+            m.bar((x-.23,.283+i*.34,z-1.232),(x+.23,.283+i*.34,z-1.232),.038,.04,"steel")
+    m.pipe((.05,8.66,.03),(.05,9.032,.03),.279,"trim",tip=.194,cap="zinc",n=10)
 
 
 def clock_hall(m):
@@ -79,18 +110,27 @@ def clock_hall(m):
     m.block((0,4.122,-1.56),(2.244,8.41,2.296),"plaster",.041)
     m.block((0,1.251,-2.731),(1.438,2.58,.139),"plank")
     m.block((0,.177,-2.943),(1.773,.382,.571),"crete")
+    for s in (-1,1):
+        m.block((s*.747,1.436,-2.752),(.163,2.483,.187),"wood")
+        m.block((s*.119,1.374,-2.825),(.061,.359,.071),"alloy")
+        for y in (.661,2.234):
+            m.block((s*.531,y,-2.819),(.392,.072,.06),"trim")
+    m.block((0,2.647,-2.771),(1.817,.171,.318),"wood")
+    porch_light(m,0,2.99,-2.711)
     for y in (3.24,5.94,8.26):
         m.block((0,y,-1.56),(2.468,.183,2.51),"wood")
     for i in range(4):
         x,z=sin(i*pi/2),cos(i*pi/2)
         def dial(u,v,r):
             return (x*r+z*u,7.097+v,-1.56+z*r-x*u)
-        m.pipe(dial(0,0,1.112),dial(0,0,1.211),.87,"alloy",cap="cream",n=16)
+        m.lathe(dial(0,0,1.112),dial(0,0,1.261),[(0,.885),(1,.869),
+                (1,.805),(.65,.805)],"alloy",18,top="cream",smooth=False)
         for j in range(12):
             a=j*pi/6
             m.bar(dial(.646*sin(a),.646*cos(a),1.227),dial(.77*sin(a),.77*cos(a),1.227),.044,.045,"trim")
         m.bar(dial(0,0,1.24),dial(-.485,.34,1.24),.065,.063,"night")
-        m.bar(dial(0,0,1.24),dial(.323,.284,1.24),.08,.08,"night")
+        m.bar(dial(0,0,1.289),dial(.323,.284,1.289),.08,.08,"night")
+        m.pipe(dial(0,0,1.207),dial(0,0,1.368),.092,"trim",cap="straw",n=8)
     m.hull([(8.33,2.93,2.93,0,0,-1.56),(10.94,.223,.223,0,0,-1.56)],"roof")
     m.pipe((0,10.9,-1.56),(0,11.88,-1.56),.046,"steel",n=6)
     m.bulb((0,11.02,-1.56),(.185,.185,.185),"straw",8,4)
@@ -101,13 +141,15 @@ def market(m):
     for x in (-1.92,1.92):
         for z in (-1.21,1.21):
             m.pipe((x,-.24,z),(x,2.27,z),.069,"timber",n=6)
+            m.bar((x,2.201,z),(x,2.88,0),.082,.095,"log")
+    m.bar((-2.237,2.86,0),(2.237,2.86,0),.082,.095,"log")
     for s in (-1,1):
         m.bar((-2.08,2.206,s*1.21),(2.08,2.206,s*1.21),.113,.112,"wood")
         for i in range(13):
             x=(i-6)*.346
             tile="cream" if i%2 else "red"
-            m.block((x,2.549,s*.76),(.346,.057,1.72),tile,rot=rotation(s*25))
-            m.block((x,2.043,s*1.536),(.346,.315,.048),tile)
+            canvas(m,[[(x+.173*j,y-(1-abs(j))*sag,s*z) for j in (-1,0,1)]
+                      for z,y,sag in ((0,2.905,0),(.79,2.487,.028),(1.542,2.207,0),(1.542,1.972,.109))],tile)
     m.block((0,.472,-.96),(3.63,.887,.807),"plank")
     for i in range(6):
         x=(i-2.5)*.586
@@ -187,17 +229,24 @@ def glasshouse(m,panes):
         m.block((0,y,-2.835),(1.2,.098,.126),"wood")
     pane((-.49,.99,-2.835),(-.49,2.3,-2.835),(.49,2.3,-2.835),(.49,.99,-2.835))
     m.block((0,.205,-3.023),(1.34,.415,.47),"crete")
-    m.block((.446,1.02,-2.971),(.057,.223,.086),"steel")
+    m.block((.537,1.108,-2.91),(.091,.249,.053),"trim")
+    m.tube([(.538,1.152,-2.903),(.538,1.152,-3.009),(.356,1.152,-3.009)],.027,"alloy")
 
 
 def swan(m):
     m.bulb((0,.12,0),(.32,.248,.643),"cream",12,6)
     for s in (-1,1):
         m.bulb((s*.166,.251,-.102),(.176,.213,.499),"cream",10,5,rotation(16))
+        for i in range(4):
+            m.bulb((s*(.159+.047*i),.339-.028*i,-.391+.057*i),
+                   (.054,.069,.322),"cream",6,3,rotation(25,-s*9))
+        m.bulb((s*.067,.879,.526),(.031,.041,.066),"trim",6,3)
         m.bulb((s*.083,.889,.484),(.019,.019,.019),"night",6,4)
-    m.tube([(0,.18,.341),(0,.428,.477),(0,.647,.349),(0,.843,.362),(0,.869,.444)],.071,"cream",8)
+    m.tube([(0,.18,.341),(0,.322,.451),(0,.437,.475),(0,.548,.421),(0,.654,.342),
+            (0,.753,.318),(0,.827,.357),(0,.869,.444)],
+           [.144,.105,.076,.069,.063,.061,.074,.079],"cream",8)
     m.bulb((0,.87,.466),(.093,.092,.134),"cream",10,5)
-    m.pipe((0,.85,.55),(0,.806,.71),.057,"clay",tip=.031,n=7)
+    m.lathe((0,.85,.55),(0,.806,.71),[(0,.056),(.38,.051),(1,.029)],"clay",8,top="trim")
 
 
 def models():

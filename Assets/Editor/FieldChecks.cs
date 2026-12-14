@@ -470,10 +470,18 @@ namespace Siltline.Editor
                         Pivot("Roll0_Detail"); Pivot("BeltL_Detail"); Pivot("BeltR_Detail");
                     }
                     else if (Profile.Roster[(int)role].Travel==Travel.Wheel) Pivot("Wheel00");
-                    if (role==Role.Mole) { Pivot("Cab"); Pivot("Boom"); Pivot("Bucket"); }
-                    if (role==Role.Ambulance) { Pivot("DoorL"); Pivot("DoorR"); }
+                    if (role==Role.Mole)
+                    {
+                        Pivot("Cab"); Pivot("Boom"); Pivot("Stick"); Pivot("Bucket");
+                        foreach (string joint in new[]{"Lift","Reach","Curl"})
+                        {
+                            Pivot(joint+"Ram_Detail");
+                            Pivot(joint+"Rod_Detail");
+                        }
+                    }
+                    if (role==Role.Ambulance) { Pivot("DoorL"); Pivot("DoorR"); Pivot("Step_Detail"); }
                     if (role is Role.Hauler or Role.Workshop or Role.IFV) Pivot("Gate");
-                    if (role==Role.Hauler) { Pivot("Freight"); Pivot("Canopy"); }
+                    if (role==Role.Hauler) { Pivot("Freight"); Pivot("Canopy"); Pivot("Bow_Detail"); }
                     continue;
                 }
                 Require(Resources.Load<Texture2D>("Field/Portraits/Bust"+role),"missing bust: "+role);
@@ -481,9 +489,14 @@ namespace Siltline.Editor
                 Require(Array.Exists(skins,s=>s.name.EndsWith("_LOD1") && s.bones.Length>=13) &&
                     Array.Exists(skins,s=>!s.name.EndsWith("_LOD1") && s.bones.Length>=13),role+" near/far skins");
                 foreach (var skin in skins)
+                {
+                    foreach (string side in new[]{"L","R"})
+                        foreach (string joint in new[]{"Pad","Thumb","Index","IndexTip","Fingers","FingerTips"})
+                            Require(Array.Exists(skin.bones,b=>b && b.name==joint+side),skin.name+" missing "+joint+side);
                     foreach (var (kind,count) in new[]{("Face",12),("Dress",6),("Pack",6)})
                         for (int i=1;i<count;i++)
                             Require(FieldView.Individual.Shape(skin.sharedMesh,kind+i)>=0,skin.name+" missing "+kind+i);
+                }
                 var animation=model.GetComponentInChildren<Animation>();
                 foreach (string clip in new[]{"Stand","Walk","Run","Sprint","Limp","Crouch","Down","Help","Work","Build","Dig","Carry","Signal","Scramble","Vault",
                     "Throw","Dive","Drag","Dead","Prone","Crawl","Aim","KneelAim","ProneAim","CrouchWalk"})
@@ -491,7 +504,7 @@ namespace Siltline.Editor
             }
             foreach (var model in new[]{"Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
                 Require(Resources.Load<GameObject>("Field/Models/"+model),"missing "+model);
-            foreach(var shader in new[]{"Current","AmberGround","Ink","Weather"})
+            foreach(var shader in new[]{"Current","AmberGround","Ink","Weather","Glazing"})
                 Require(!ShaderUtil.ShaderHasError(Resources.Load<Shader>("Field/"+shader)),shader+" errors");
             Require(Resources.Load<Texture2D>("Field/Print").width==2048 && Resources.Load<Texture2D>("Field/Canopy"),"missing map or UI");
             return "Skin, clips, chart and river assets present.";
