@@ -9,6 +9,7 @@ from random import Random
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 from scipy.interpolate import CubicSpline
+from scipy.ndimage import gaussian_filter
 
 if sys.flags.isolated:
     sys.path.append(str(Path(__file__).resolve().parent))
@@ -174,8 +175,6 @@ PLANTING = {
 # not the colour of their flowers, so the fields read as crops from any height.
 CROP_TINT = {"Maize":("859345",.25),"Sunflower":("a99a44",.44),
              "Lavender":("857461",.23),"Flax":("6c8243",.31)}
-CROWNS = {"Spruce":("42675d",12.5,2.27),"Copper":("a9673f",11.8,2.56),
-          "Willow":("829a53",8.9,2.92),"Blossom":("b0a178",8.1,2.52)}
 
 
 def river(z):
@@ -642,7 +641,6 @@ def materials(folder):
     Use the 1k JPG diffuse and OpenGL normal pairs, named <id>_{Diffuse,nor_gl}.jpg.
     Bake the fixed afternoon micro-shading here to save four fetches per pixel.
     """
-    from scipy.ndimage import gaussian_filter
     for tile,source,contrast in (("Pasture","grass_ground",1.62), ("Straw","withered_grass",1.26),
                                  ("Loam","farm_soil",1.05), ("Shingle","gravel_ground_01",1.19)):
         def read(kind):
@@ -702,14 +700,43 @@ def farmyards(props,n):
     return yards,tracks
 
 
-def surface(props,rng):
+def landform(heights,n):
+    """Sample the metre grid at atlas texel centres, including the mist border."""
+    def project(data):
+        padded=np.pad(data[::-1],((NORTH-H,NORTH-H),(32,32)),mode="edge")
+        return np.asarray(Image.fromarray(padded.astype("f")).resize(
+            (n,n),Image.Resampling.BILINEAR,box=(.5,.5,SPAN+.5,SPAN+.5)))
+    # Height relative to the local watershed. A depression on a high shelf
+    # still catches runoff, whereas the crown of a low ridge will dry out.
+    basin=gaussian_filter(heights,10,mode="nearest")-heights
+    return project(heights),project(np.hypot(*np.gradient(heights))),project(np.tanh(basin*1.85))
+
+
+def cover_map(filename,size,straw,gravel,rows,bearing):
+    # Only albedo needs the full 4K. Average the continuous weights separately
+    # so the image resampler never treats the packed bearing as transparency.
+    def weight(data):
+        return image(data*255).resize((size,size),Image.Resampling.BOX)
+    direction=image(bearing).resize((size,size),Image.Resampling.NEAREST)
+    Image.merge("RGBA",(weight(straw),weight(gravel),weight(rows),direction)).save(OUT/filename)
+
+
+def tussocks(n,seed):
+    # Ragged clumps between the two-metre scans and the broad pasture tint.
+    # Keep both isolated seed heads and the darker gaps between tufts.
+    rng=np.random.default_rng(seed)
+    grass=noise(rng,n,n,952,1323)*.65+noise(rng,n,n,2410,1845)*.54
+    grass+=rng.uniform(-.43,.43,(n,n)).astype("f")
+    return np.tanh(1.6*grass)
+
+
+def surface(heights,props,rng):
     # Ground RGB stores the landscape tint; alpha selects exposed soil.
-    # Cover stores straw, gravel, row intensity and the bearing (degrees + 128).
-    n=2880
+    n=4096
     def patch(cells):
         return noise(rng,n,n,cells)
-    def mask(layer,blur):
-        return np.asarray(layer.filter(ImageFilter.GaussianBlur(blur)),dtype="f")/255
+    def mask(layer,metres):
+        return np.asarray(layer.filter(ImageFilter.GaussianBlur(metres*unit)),dtype="f")/255
     unit=n/SPAN
     x=(np.arange(n,dtype="f")[None,:]+.5)/unit-32
     z=NORTH-(np.arange(n,dtype="f")[:,None]+.5)/unit
@@ -717,10 +744,11 @@ def surface(props,rng):
     shore=abs(x-middle)-width
     fine=patch(658)*.62+patch(358)*.48+patch(139)*.39
     broad=patch(12)*.78+patch(36)*.65+patch(88)*.48
-    dry=saturate(.29+broad*.41+fine*.32)
-    # Let the scans provide grain. At the map's 19 cm texel scale, vary
-    # moisture and plant density instead of adding coarse white speckles.
-    exposure=1+broad*.065+fine*.073+patch(264)*.045+patch(1670)*.048
+    alt,slope,basin=landform(heights,n)
+    runoff=saturate(.39+basin*.57-alt*.041-broad*.17+fine*.15)
+    dry=saturate(.47+broad*.36+fine*.29-runoff*.54+slope*.32)
+    tuft=tussocks(n,43)
+    exposure=1+broad*.065+fine*.075+patch(264)*.045+patch(1670)*.048-basin*.079+tuft*.107
     tint=rgb("50643d")+(rgb("a39865")-rgb("50643d"))*dry[:,:,None]
     # Meadow macro colour from its own seed, so every other baked noise is
     # unchanged: lush hollows of deep green, sun-dried olive swells and
@@ -729,8 +757,14 @@ def surface(props,rng):
     lush=noise(own,n,n,9)*.55+noise(own,n,n,23)*.45+noise(own,n,n,61)*.25
     tint+=(rgb("3f5b30")-tint)*saturate(lush*1.3)[:,:,None]*.42
     tint+=(rgb("8f8a4c")-tint)*saturate(-lush*1.3)[:,:,None]*.3
-    drift=saturate((noise(own,n,n,140)*.6+noise(own,n,n,37)*.5-.42)*4)
+    drift=saturate((noise(own,n,n,140)*.6+noise(own,n,n,37)*.5+tuft*.26-.42)*4)
     tint+=(rgb("7a6a40")-tint)*drift[:,:,None]*.22
+    del lush,drift,alt,basin
+    # A soft verge around the real road and yard outlines keeps the crop
+    # setback continuous even on the inside of a bend or at a junction.
+    yards,access=farmyards(props,n)
+    road,tracks=roadmask(n,verge=True)
+    verge=np.maximum(mask(road,.93),mask(yards,.84))
     soil=np.zeros_like(dry)
     rows=np.zeros_like(dry)
     angle=np.full_like(dry,128)
@@ -744,34 +778,50 @@ def surface(props,rng):
         c,s=cos(radians(yaw)),sin(radians(yaw))
         u=dx*c+dz*s
         v=dz*c-dx*s
-        # Leave a slightly ragged unmown margin outside the headland.
-        edge=np.minimum(w/2-abs(u),h/2-abs(v))+.21*broad[section]
-        cut=saturate(edge*2.1+fine[section]*.64)
-        # Interrupted tramlines and rough headlands, distinct from the fine drill rows.
-        lane=np.abs((u+3.6)%7.2-3.6)
-        turning=np.abs(h/2-abs(v)-2.25+.14*np.sin(u*.67))
-        wheel=np.minimum(abs(lane-.91),abs(turning-.91))
-        worn=saturate(1-wheel*3.5+fine[section]*.3)*saturate(edge-.8)
-        # Broad passes remain visible on the aerial map after individual rows fade.
-        passes=np.cos(u*(pi/3.6))*.039+np.sin(u*(pi/1.8)+.4)*.023
-        exposure[section]*=1+passes*cut-.18*worn-.16*saturate(1-abs(edge+.22)*1.7)
+        # Rounded corners where the tractor turns. Keep a cut border along
+        # each side, following the actual lane, yard or river if it cuts in.
+        a=w/2-abs(u)+v*(.019*sin(cx))+.27*np.sin(v*.23+cx)
+        b=h/2-abs(v)+u*(.037*cos(cz))+.36*np.sin(u*.17+cz)
+        corner=1.15+2.8*(.5+.5*np.cos(cx+np.sign(u)*2+np.sign(v)))
+        edge=np.minimum(np.minimum(a,b),corner-np.hypot(np.maximum(0,corner-a),np.maximum(0,corner-b)))
+        edge=np.minimum(edge,np.minimum(shore[section]-1.5,5-26*verge[section]))
+        edge+=.47*broad[section]+.27*fine[section]+.14*tuft[section]
+        cut=saturate(edge*1.65+.24)
+        # Paired wheel tracks sweep into the headland before the last row.
+        turn=saturate((5-b)/3.2)
+        offset=u+np.sin(u*.39+cz)*turn**2*1.5+.09*fine[section]
+        lane=abs((offset+3.6)%7.2-3.6)
+        wheel=np.minimum(abs(lane-.91)+turn**3,abs(abs(b-2.05)-.91))
+        worn=saturate(1-wheel*3.9+fine[section]*.34)*saturate(edge-.4)
+        # Each third drill carries a planted strip. Keep broader differences
+        # between passes after individual stalks become sub-pixel.
+        first=2-w*.5
+        drill=np.cos((u-first)*(2*pi*3.25/3))
+        passes=np.cos(u*(pi/3.6))*.047+np.sin(u*(pi/1.8)+.4)*.028
+        ripeness=broad[section]*.32+fine[section]*.22-runoff[section]*.64+.16
         color,straw=CROP_TINT.get(PLANTING.get((cx,cz)),
                                   (("a39555","be9e62","7f8748","826348")[k],(.68,.95,.32,.08)[k]))
-        color=rgb(color)
-        if (cx,cz) in PLANTING:
-            # Footpaths and harvested headlands show soil beneath the flowers.
-            bare=np.maximum(worn,saturate((2.95-edge)*.57))
-            if k==1: bare=np.maximum(bare,saturate(u-w*.21))
-            color=color+(rgb("99875e")-color)*bare[:,:,None]
+        bare=np.maximum(worn,saturate(np.maximum(2.8-b,1.94-a)*.72))
+        if k==1: bare=np.maximum(bare,saturate(u-w*.21+.4+fine[section]*.21))
+        # Dry cut stubble and open soil replace standing stems on all
+        # harvested strips, including the unmarked grain plots.
+        color=rgb(color)+ripeness[:,:,None]*[26,10,-7]
+        if k!=3:
+            color+=(rgb("ad915d")-color)*bare[:,:,None]
+        exposed=1 if k==3 else bare*(.56+.19*runoff[section])
+        exposure[section]*=1+cut*(passes+(.071-.041*bare)*drill-.16*worn)-.13*saturate(1-abs(edge+.22)*1.7)
         tint[section]+=(color-tint[section])*cut[:,:,None]
-        dry[section]+=(straw-dry[section])*cut
-        soil[section]+=(float(k==3)-soil[section])*cut
+        dry[section]+=(saturate(straw+.27*ripeness+.4*bare)-dry[section])*cut
+        soil[section]+=(exposed-soil[section])*cut
         rows[section]*=1-cut
-        rows[section]+=saturate(edge-.46)*(.56,.68,.46,1)[k]*(1-.8*worn)
-        angle[section][edge>-.4]=128+yaw
+        rows[section]+=saturate(edge-.46)*(.56,.68,.46,1)[k]*(1-bare)
+        # Six bits of heading and two bits of drill phase place each crest
+        # within 4 cm of the row planted by place_objects().
+        phase=round((cx*c+cz*s+first)*3.25*4)%4
+        angle[section][edge>-.4]=4*(32+yaw)+phase
 
     woods=Image.new("L",(n,n))
-    yards,access=farmyards(props,n)
+    del verge
     contact=Image.new("L",(n,n))
     footing=Image.new("L",(n,n))
     stamp_woods,stamp_contact=map(ImageDraw.Draw,(woods,contact))
@@ -797,35 +847,34 @@ def surface(props,rng):
             stamp_footing.ellipse((a-f,b-f,a+f,b+f),255)
         if tree:
             stamp_woods.ellipse((a-r,b-r,a+r,b+r),255)
-    litter=saturate(mask(woods,4)*(1.47+fine*.43))
+    litter=saturate(mask(woods,.97)*(1.47+fine*.43))
     # A tight dark contact line and a wide soft skirt: buildings, poles and
     # stones sit in the ground instead of on it.
-    exposure*=1-.17*mask(contact,3.3)-.045*litter-.2*mask(footing,6)-.09*mask(footing,16)
+    exposure*=1-.17*mask(contact,.8)-.045*litter-.2*mask(footing,1.46)-.09*mask(footing,3.9)
     soil=np.maximum(soil,litter*.77)
     tint+=(rgb("68583f")-tint)*litter[:,:,None]
-    road,tracks=roadmask(n,verge=True)
-    lane=saturate(mask(road,1.18)*(1.23+fine*.26)-.11)
-    rut=np.maximum(mask(tracks,.65),mask(access,.72))
-    shoulder=saturate(mask(road,3.5)-lane)
-    berm=saturate(mask(tracks,1.95)-rut)
+    lane=saturate(mask(road,.28)*(1.23+fine*.3)-.11)
+    rut=np.maximum(mask(tracks,.18),mask(access,.17))*saturate(.71+fine*.44+tuft*.27)
+    shoulder=saturate(mask(road,.86)-lane)
+    berm=saturate(mask(tracks,.47)-rut)
     gravel=np.maximum.reduce([saturate((10-np.hypot((x-a)*.93,z-b))*.72+fine*.61) for a,b in BASES])
     silt=deposits(x,z,middle,shore)
     bank=saturate(1.59-shore*.82+fine*.62+silt*1.75)
     wet=saturate(1.22-shore*1.42+fine*.32)
-    apron=saturate(mask(yards,2.6)*(1+fine*.52))
+    apron=saturate(mask(yards,.62)*(1+fine*.52))
     earth=np.maximum(np.maximum(lane,bank),apron)
     # Loose aggregate collects on lane edges and above the wet bank. The
     # compacted wheel paths are finer, with darker pockets of damp earth.
-    loose=saturate(.65+fine*.49+broad*.25)
+    loose=saturate(.65+fine*.49+broad*.25+tuft*.31)
     gravel=np.maximum(gravel,saturate(shoulder*1.42+berm+bank*(1-wet)*.84+apron*.49)*loose)
     tint+=(rgb("a58b69")-tint)*earth[:,:,None]
     tint+=(rgb("938978")-tint)*gravel[:,:,None]
     tint+=(rgb("c2aa7c")-tint)*silt[:,:,None]
-    damp=saturate(wet+rut*saturate(.32-fine*.5-broad*.32))
+    damp=saturate(wet+rut*saturate(.13+runoff*.78-fine*.5-broad*.25))
     tint+=(rgb("695441")-tint)*damp[:,:,None]*.68
     # Patches of newly rolled stone and washed-out depressions in wheel tracks.
     patchwork=saturate((broad*.58+fine*.19-.14)*3)*lane
-    hollows=saturate((-broad*.6+fine*.42-.29)*5)*rut
+    hollows=saturate((runoff-.48-broad*.32+fine*.29-slope)*5)*rut
     gravel=np.maximum(gravel,patchwork*.77)
     tint+=(rgb("918472")-tint)*patchwork[:,:,None]*.74
     tint+=(rgb("615d51")-tint)*hollows[:,:,None]
@@ -835,7 +884,7 @@ def surface(props,rng):
     ImageDraw.Draw(square).polygon([((a+32)*unit,(NORTH-b)*unit) for a,b in COMMONS[0]],255)
     left,top,right,bottom=square.getbbox()
     area=np.s_[top-6:bottom+6,left-6:right+6]
-    paving=mask(square,1.6)[area]*(1-.79*lane[area])
+    paving=mask(square,.38)[area]*(1-.79*lane[area])
     sx,sz=x[:,area[1]],z[area[0]]
     u,v=sx+.16*sz,sz-.16*sx
     course=np.floor(v/.53)
@@ -845,57 +894,31 @@ def surface(props,rng):
     tint[area]+=(rgb("a79f8b")*stone[:,:,None]-tint[area])*paving[:,:,None]
     gravel[area]*=1-.74*paving
     exposure*=1-.24*hollows+.093*patchwork-.18*shoulder
-    exposure*=1+berm*.23-rut*(.21+.12*gravel)-wet*.18-.06*bank
+    exposure*=1+berm*.17-rut*(.16+.08*gravel)-wet*.18-.06*bank
     ground=tint*exposure[:,:,None]
     atlas=image(ground)
     atlas.putalpha(image(255*np.maximum(soil,earth)))
     atlas.save(OUT/"Ground.png")
-    cover=np.stack([255*dry,255*gravel,255*rows*saturate(.78+fine*.51)*(1-np.maximum(earth,gravel)),angle],axis=2)
-    image(cover).save(OUT/"Cover.png")
-    return atlas.convert("RGB")
+    rows*=saturate(.78+fine*.51)*(1-np.maximum(earth,gravel))
+    cover_map("Cover.png",2880,dry,gravel,rows,angle)
 
 
-def far_cover(atlas,props,filename="Canopy.png"):
-    # Four pixels per metre. Stamp shadows separately so overlapping trees
-    # share shade, then light the crown edges facing the afternoon sun.
-    proxy=atlas.resize((4*SPAN,4*SPAN),Image.Resampling.LANCZOS)
-    shade=Image.new("L",proxy.size)
-    shadow=ImageDraw.Draw(shade)
-    crowns=Image.new("RGBA",proxy.size)
-    leaves=ImageDraw.Draw(crowns)
-    rnd=Random(750)
-    heights={"Aspen0":11.6,"Aspen1":13.1,"Fir0":13,"Fir1":15,"Fir2":11,"Brush":1.7}
+def far_cover(props,filename="Canopy.png"):
+    # Real trees remain visible at full zoom. Only the local sky occlusion
+    # remains under the crown, within the area erased when a tree falls.
+    n=2048
+    unit=n/SPAN
+    shade=Image.new("L",(n,n))
+    stamp=ImageDraw.Draw(shade)
+    widths={"Willow":2.62,"Copper":2.26,"Blossom":2.14,"Spruce":1.99}
     for prop in props:
         name=prop["model"]
-        if name not in heights: continue
-        x,y=4*(prop["x"]+32),4*(NORTH-prop["z"])
-        scale=4*prop["size"]
-        pine=name.startswith("Fir")
-        tone,h,radius=CROWNS.get(prop.get("variety"),
-                ("405338" if pine else "898445" if name=="Aspen1" else "69783f",
-                 heights[name],1 if name=="Brush" else 1.84 if pine else 2.19))
-        width=scale*radius
-        height=scale*h
-        # Light Euler(41,116,0): cast down and right in atlas space.
-        for j in range(18):
-            t=.21+.79*j/18
-            a=x+1.03*height*t
-            b=y+.50*height*t
-            r=width*rnd.uniform(.73,1.12)*(1-t*.85 if pine else sin(pi*t)**.55)
-            shadow.ellipse((a-r,b-r,a+r,b+r),104)
-        base=rgb(tone)
-        base*=rnd.uniform(.83,1.08)
-        for j in range(24):
-            t=j*2.4
-            distance=(1-j/24)**.65
-            dx,dy=distance*cos(t),distance*sin(t)
-            a,b=x+width*dx,y+width*dy
-            r=width*rnd.uniform(.21,.48)
-            light=1.18-.36*distance-.34*dx-.17*dy+rnd.uniform(-.18,.18)
-            leaves.ellipse((a-r,b-r,a+r,b+r),tuple(map(int,base*light)))
-    proxy.paste((28,37,33),(0,0,*proxy.size),shade.filter(ImageFilter.GaussianBlur(1.35)))
-    proxy.paste(crowns,mask=crowns)
-    proxy.save(OUT/filename)
+        if not name.startswith(("Fir","Aspen")): continue
+        x,y=unit*(prop["x"]+32),unit*(NORTH-prop["z"])
+        radius=widths.get(prop.get("variety"),1.72 if name.startswith("Fir") else 2.04)
+        r=unit*prop["size"]*radius
+        stamp.ellipse((x-r,y-r,x+r,y+r),235)
+    shade.filter(ImageFilter.GaussianBlur(.52*unit)).save(OUT/filename)
 
 
 def export(name,home,props,sites,roads,bridges,channel,heights):
@@ -920,7 +943,7 @@ def bake():
     heights=relief(rng,props)
     mid,width=river(np.arange(H+1))
     export("Vale",HOME,props,SITES,ROADS,BRIDGES,river,heights)
-    atlas=surface(props,rng)
+    surface(heights,props,rng)
     if len(sys.argv)>1:
         materials(Path(sys.argv[1]))
 
@@ -1011,7 +1034,7 @@ def bake():
         a,b=plan(mid[cross],cross)
         d.rectangle((a-42,b-9,a+42,b+9),"#ffedc0",outline="#171e1c",width=4)
     chart.resize((640,512),Image.Resampling.LANCZOS).save(OUT/"Chart.png")
-    far_cover(atlas,props)
+    far_cover(props)
 
     # Current samples R and B at different speeds and headings. Bake periodic
     # wave slopes so the highlights drift without the old speckled grit.

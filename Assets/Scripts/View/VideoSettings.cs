@@ -66,8 +66,9 @@ namespace Siltline
             sun.transform.rotation=Quaternion.Euler(elevation,15*(hour-12),0);
             sun.color=Color.Lerp(Color.Lerp(new Color(1,.684f,.411f),new Color(1,.952f,.87f),day),
                 new Color(.535f,.706f,1),night);
-            sun.intensity=Mathf.Lerp(Mathf.Lerp(4.25f,2.32f,day),.84f,night);
-            sun.shadowStrength=.94f-.12f*day-.22f*night;
+            float beam=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.012f,.24f,Mathf.Abs(height)));
+            sun.intensity=Mathf.Lerp(.46f,Mathf.Lerp(Mathf.Lerp(4.25f,2.32f,day),.84f,night),beam);
+            sun.shadowStrength=(.94f-.12f*day-.22f*night)*beam;
 
             RenderSettings.ambientSkyColor=Color.Lerp(Color.Lerp(new Color(.57f,.627f,.873f),new Color(.666f,.785f,.934f),day),
                 new Color(.225f,.324f,.514f),night);
@@ -96,14 +97,14 @@ namespace Siltline
                 }
                 return true;
             }
-            sun.transform.rotation=Landscape.Afternoon;
-            Landscape.Skylight(sun,0,0);
+            sun.transform.rotation=lighting==2 ? Quaternion.Euler(18,104,0) : Landscape.Afternoon;
+            Landscape.Skylight(sun,lighting==2 ? .64f : 0,0,lighting==1);
             switch (lighting)
             {
                 case 1: // Overcast: diffuse sky replaces much of the direct light.
                     sun.color=new Color(.944f,.973f,1);
-                    sun.intensity=2.25f;
-                    sun.shadowStrength=.48f;
+                    sun.intensity=1.78f;
+                    sun.shadowStrength=.29f;
                     RenderSettings.ambientSkyColor=new Color(.765f,.817f,.89f);
                     RenderSettings.ambientEquatorColor=new Color(.585f,.644f,.701f);
                     RenderSettings.ambientGroundColor=new Color(.47f,.466f,.436f);

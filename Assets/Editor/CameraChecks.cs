@@ -44,6 +44,7 @@ namespace Siltline.Editor
                     RunFrames(rig,60);
                     CheckOpening();
                     Canopy(rig,field.Layout);
+                    if (field.Layout.HasRiver) River(field);
                 }
                 Motion(Rig());
                 Response(Rig());
@@ -125,6 +126,36 @@ namespace Siltline.Editor
                 }
                 Require(first>0 && first<poses.Length,"whole stand changed detail at once");
             }
+        }
+
+        static void River(Battlefield field)
+        {
+            var mesh=Landscape.RiverMesh(field);
+            try
+            {
+                var flow=new List<Vector4>();
+                mesh.GetUVs(0,flow);
+                var points=mesh.vertices;
+                Require(flow.Count==points.Length,"missing river data");
+                var wakes=new HashSet<int>();
+                for (int i=0;i<points.Length;i++)
+                {
+                    var p=points[i].Ground();
+                    int row=Mathf.RoundToInt(p.y);
+                    if (row<0 || row>Battlefield.Height) continue;
+                    Require(Mathf.Abs(flow[i].y-Mathf.Max(0,-field.Bed(p)))<.001f,"river depth left the bed");
+                    Require(Mathf.Abs(p.x-flow[i].w-field.Layout.middle[row])<.001f,"piers left the channel");
+                    if (flow[i].z>0) wakes.Add(row);
+                }
+                foreach (int bridge in field.Layout.bridges)
+                {
+                    Require(wakes.Contains(bridge) && wakes.Contains(bridge-6) && !wakes.Contains(bridge+6),
+                        "bridge turbulence missing or flowing upstream");
+                    wakes.RemoveWhere(row=>Mathf.Abs(row-bridge)<12);
+                }
+                Require(wakes.Count==0,"river turbulence without a crossing");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(mesh); }
         }
 
         static void Atmosphere(Camera lens)

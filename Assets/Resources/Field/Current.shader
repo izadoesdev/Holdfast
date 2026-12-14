@@ -42,8 +42,16 @@ Shader "Siltline/Alder River"
                 half fade=smoothstep(-.1,.91,trail)*(1-smoothstep(2,4+speed*6,trail));
                 return (bow+.45*crest+.83*churn)*fade*speed*smoothstep(.07,.42,wave);
             }
-            struct Varying { float4 pos:SV_POSITION; float3 world:TEXCOORD0; float2 flow:TEXCOORD1; half fog:TEXCOORD2; half sunPath:TEXCOORD3; };
-            Varying Vert(float3 pos:POSITION,float2 uv:TEXCOORD0)
+            struct Varying
+            {
+                float4 pos:SV_POSITION;
+                float3 world:TEXCOORD0;
+                float4 flow:TEXCOORD1;
+                half fog:TEXCOORD2;
+                half sunPath:TEXCOORD3;
+                half bedPath:TEXCOORD4;
+            };
+            Varying Vert(float3 pos:POSITION,float4 uv:TEXCOORD0)
             {
                 Varying o;
                 o.world = TransformObjectToWorld(pos);
@@ -52,8 +60,14 @@ Shader "Siltline/Alder River"
                 o.fog = ComputeFogFactor(o.pos.z);
                 // Orthographic rays are parallel. The flat-water reflection is
                 // shared across the reach; ripples below break it into flecks.
-                float3 reflected=reflect(-GetMainLight().direction,float3(0,1,0));
-                o.sunPath=smoothstep(.78,1.0,dot(reflected,GetWorldSpaceNormalizeViewDir(o.world)));
+                float3 sun=GetMainLight().direction;
+                float3 eye=GetWorldSpaceNormalizeViewDir(o.world);
+                o.sunPath=smoothstep(.78,1.0,dot(reflect(-sun,float3(0,1,0)),eye));
+                // Length of the light path to the bed and back per metre
+                // of depth. Refraction bends both rays toward the vertical.
+                float2 elevation=float2(sun.y,eye.y);
+                float2 path=rsqrt(.4375+.5625*elevation*elevation);
+                o.bedPath=path.x+path.y;
                 return o;
             }
             half4 Frag(Varying v):SV_Target
@@ -64,10 +78,8 @@ Shader "Siltline/Alder River"
                 float2 drift = float2(sin(p.y*.44+t*.29)*.06,t*.072);
                 half ripples=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,p/float2(8.2,19.3)+drift).r;
                 half curl=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,(p.yx+xy.yx*.85)/float2(3.7,8.3)+float2(t*.044,0)).b;
-                float depth=max(0,(v.flow.y-abs(p.x)-.24)/3.85);
-                half bank=1-smoothstep(.02,.42,depth+(ripples-.23)*.15);
-                half3 water=lerp(half3(.025,.109,.139),half3(.074,.24,.208),1-smoothstep(.12,1.7,depth));
-                water=lerp(water,half3(.257,.254,.149),.72*bank);
+                float depth=v.flow.y;
+                half bank=1-smoothstep(.02,.42,depth);
                 half nearWater=1-smoothstep(22,61,unity_OrthoParams.y);
                 half wave=ripples*.54+curl*.46;
                 // Crossed wave trains drift downstream. Keep phases in float:
@@ -86,18 +98,24 @@ Shader "Siltline/Alder River"
                     focus=nearWater*(1-smoothstep(.04,.31,bands))
                          *smoothstep(.04,.27,depth)*(1-smoothstep(.33,1.19,depth));
                 }
-                // Refract the bed, never the surface foam or the boat wakes.
+                // Only submerged gravel refracts. Warm silt falls away first
+                // as the optical path lengthens over a shoal into open water.
                 half bed=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,(xy+tilt*min(depth,1.2))/4.63).g;
-                water+=half3(.094,.071,.033)*bank*smoothstep(.21,.4,bed);
-                half reflection=(1-smoothstep(.1,1.05,depth+.32*(wave-.21)))*
-                    smoothstep(-.4,.79,sin(xy.y*.94)+.65*sin(xy.y*2.38+wave*5));
-                water=lerp(water,half3(.046,.105,.064),reflection*.51);
+                half3 stones=lerp(half3(.247,.265,.155),half3(.182,.224,.214),_Frostmill)
+                    *(.68+1.26*bed);
+                half3 deep=lerp(half3(.021,.101,.131),half3(.024,.091,.137),_Frostmill);
+                half3 transmission=exp2(-depth*v.bedPath*half3(1.63,.65,.89));
+                half3 water=lerp(deep,stones,transmission);
                 half glint=smoothstep(.38,.61,wave);
-                water+=half3(.055,.102,.145)*smoothstep(.06,.38,wave);
-                // A short broken line of foam follows the sampled bed, not
-                // a fixed distance from the centre of a bend.
-                half shore=1-smoothstep(.01,.075,abs(depth-.072+(curl-.21)*.12));
-                water+=half3(.51,.56,.47)*shore*smoothstep(.18,.39,ripples)*nearWater;
+                water+=half3(.049,.092,.134)*smoothstep(.06,.38,wave)*(1-.52*bank);
+                // Filter the foam over steep banks without adding brightness
+                // when a pixel covers the entire wet margin.
+                if (nearWater>0)
+                {
+                    float width=max(.075,fwidth(depth));
+                    half shore=1-smoothstep(.01,width,abs(depth-.072+(curl-.29)*.12));
+                    water+=half3(.51,.56,.47)*shore*smoothstep(.18,.39,ripples)*nearWater*(.075/width);
+                }
                 float4 boat=xy.y>110 ? _NorthWake : _SouthWake;
                 water+=half3(.58,.72,.72)*Wake(xy,boat,wave);
                 if (xy.y>214 && xy.y<238)
@@ -106,12 +124,14 @@ Shader "Siltline/Alder River"
                                +Wake((xy-_InnerRipple.xy)*3.8,float4(0,0,_InnerRipple.zw),wave);
                     water+=half3(.31,.43,.44)*ripple;
                 }
-                // Turbulence trails behind each pair of bridge piers.
-                float downstream=min(abs(xy.y-43),min(abs(xy.y-108),abs(xy.y-192)));
-                downstream=min(downstream,min(abs(xy.y-270),abs(xy.y-348)));
-                float stream=abs(abs(p.x)-5.6-.21*sin(xy.y*2.4+t*2.6));
-                half riffle=(1-smoothstep(.14,.87,stream))*(1-smoothstep(3.1,7,downstream));
-                water+=half3(.35,.44,.46)*riffle*smoothstep(.19,.43,wave);
+                // The mesh supplies the downstream wake of each real crossing
+                // and the lateral distance before the flow texture is warped.
+                if (v.flow.z>0)
+                {
+                    float stream=abs(abs(v.flow.w)-5.6-.21*sin(xy.y*2.4+t*2.6+v.flow.w*.41));
+                    half riffle=v.flow.z*(1-smoothstep(.14,.87,stream));
+                    water+=half3(.35,.44,.46)*riffle*smoothstep(.19,.43,wave);
+                }
                 // A rising fish leaves two expanding rings. Keep their whole
                 // lifespan inside each cell and fade before individual rings alias.
                 if (nearWater>0)
@@ -128,35 +148,42 @@ Shader "Siltline/Alder River"
                 }
                 Light l=GetMainLight(TransformWorldToShadowCoord(v.world));
                 half3 light=SampleMainLightCookie(v.world)*l.shadowAttenuation;
-                half3 fill=SkyFill()*(.54+.54*light);
+                half3 fill=.54*SkyFill()+.31*light*l.color*saturate(l.direction.y);
                 water*=fill;
                 if (nearWater>0)
                 {
                     half3 normal=normalize(float3(tilt.x,1,tilt.y));
                     half3 eye=GetWorldSpaceNormalizeViewDir(v.world);
                     half horizon=1-saturate(dot(eye,normal));
-                    half fresnel=.032h+.72h*horizon*horizon*horizon;
-                    half3 sky=lerp(half3(.24,.46,.68),half3(.86,.88,.84),horizon);
+                    half fresnel=.032h+.86h*Pow4(horizon);
+                    // The same passing clouds seen in the village windows.
+                    // The reflected ray changes with the ripple and view angle.
+                    float3 ray=reflect(-eye,normal);
+                    half3 sky=lerp(half3(.76,.806,.811),half3(.156,.334,.552),saturate(ray.y));
+                    sky+=SkyCloud(v.world,ray)*half3(.34,.306,.26);
                     water=lerp(water,sky*SkyFill(),fresnel*nearWater*(1-.68*bank));
                     half shine=pow(saturate(dot(normal,SafeNormalize(eye+l.direction))),96);
                     water+=light*l.color*(half3(.12,.15,.095)*focus*(.5+bed)
                                          +shine*nearWater*(.07+.51*glint));
                 }
-                half sheen=nearWater*v.sunPath*(1-bank);
+                half sheen=(.22+.78*nearWater)*v.sunPath*(1-bank);
                 water+=l.color*.31*light*(glint*glint*(.21+.24*nearWater+1.12*sheen)
                     +sheen*.13*smoothstep(.17,.5,wave));
                 if (_Frostmill>0)
                 {
                     // Still shelf ice hugs the shallow bed. Keep the water
                     // around the working quay and the deep channel open.
-                    half grit=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,xy/2.81).b;
-                    half edge=depth+.28*(bed-.24)+.11*(grit-.24);
-                    half shelf=(1-smoothstep(.19,.235,edge))*smoothstep(1.3,3.1,abs(p.x));
+                    // Use two fixed channels for the lip and trapped snow.
+                    // A passing wave can distort the bed, never the ice.
+                    half2 grit=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,xy/2.81).rb;
+                    half edge=depth+.28*(grit.x-.21)+.11*(grit.y-.29);
+                    half lip=max(.0225,.5*fwidth(edge));
+                    half shelf=(1-smoothstep(.2125-lip,.2125+lip,edge))*smoothstep(1.3,3.1,abs(v.flow.w));
                     float2 quay=abs(xy-float2(74,154))-float2(2,5);
                     shelf*=smoothstep(0,1.8,max(quay.x,quay.y));
                     half rim=smoothstep(.09,.2,edge);
                     half3 ice=lerp(half3(.56,.7,.82),half3(.21,.4,.54),rim);
-                    ice*=.69+.47*grit+.25*bed;
+                    ice*=.71+.47*grit.y+.25*grit.x;
                     water=lerp(water,ice*fill,shelf);
                 }
                 return half4(ValleyMist(MixFog(water,v.fog),xy),1);
