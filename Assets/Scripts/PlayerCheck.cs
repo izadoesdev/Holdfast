@@ -508,7 +508,7 @@ namespace Siltline
                 Require(game.Enqueue(Role.Line));
                 var pool=f.Queue[0];
                 var drill=f.Queue[1];
-                pool.Left=pool.DurationTicks/2;
+                pool.Left=pool.DurationTicks/5;
                 drill.Left=drill.DurationTicks/2;
                 foreach (var order in new[]{drill,pool})
                 {
@@ -516,11 +516,21 @@ namespace Siltline
                     for (int i=0;i<54;i++) yield return null;
                     Save(lens,target,order==drill?"Training":"Production");
                 }
+                var chassis=field.GetComponentsInChildren<Transform>().FirstOrDefault(t=>
+                    t.name=="Hauler" && (t.position.Ground()-pool.Door(0)).sqrMagnitude<1);
+                Require(chassis ? null : "Missing hauler at the assembly bay");
+                foreach (var part in new[]{"Debris","Breach","Freight"})
+                {
+                    var extra=chassis.Find("Hauler_"+part);
+                    Require(extra && !extra.GetComponentsInChildren<Renderer>().Any(r=>r.enabled && !r.forceRenderingOff)
+                        ? null : "Unfinished hauler shows "+part);
+                }
                 int before=f.Count;
                 pool.Left=1;
                 game.Tick();
                 Require(f.Count==before+1 && game.Sections(1)[before].Position==pool.Start(0) ? null : "Wrong pool exit");
                 for (int i=0;i<35;i++) yield return null;
+                Require(!chassis ? null : "Assembly model survived dispatch");
                 Save(lens,target,"Rollout");
                 field.Rig.Inspect(drill.Door(0),false);
                 for (int i=0;i<55;i++) yield return null;

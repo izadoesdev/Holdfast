@@ -14,6 +14,10 @@ namespace Siltline
             while (ArrivalCount>0) ArrivalBody(--ArrivalCount).gameObject.SetActive(false);
         }
 
+        // Preview and assembly models have no live rig to hide wreckage or cargo.
+        static bool EmptyChassisPart(string name) =>
+            !name.Contains("_Debris") && !name.Contains("_Breach") && !name.Contains("_Freight");
+
         // Active models occupy the front of the pool. Only grow it for a new
         // peak count of a role, never for a new unit or a different slot order.
         Preview Arrival(int index,Role role)
@@ -24,11 +28,7 @@ namespace Siltline
             {
                 var ghost=Translucent(role.ToString());
                 foreach (var r in ghost.Parts)
-                {
-                    var name=r.name;
-                    if (name.Contains("_Debris") || name.Contains("_Breach") || name.Contains("_Freight"))
-                        r.enabled=false;
-                }
+                    if (!EmptyChassisPart(r.name)) r.enabled=false;
                 arrivals.Add((role,ghost));
             }
             var item=arrivals[slot];

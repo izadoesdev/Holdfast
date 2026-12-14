@@ -36,7 +36,6 @@ namespace Siltline
         public static float CombatVolume = 1, EffectsVolume = 1;
         readonly Skirmish game;
         readonly FieldView view;
-        readonly GameObject host;
         readonly BattleBus mixer;
         sealed class Playing
         {
@@ -108,7 +107,7 @@ namespace Siltline
         {
             this.game = game;
             view = parent.GetComponent<FieldPosePass>()?.View;
-            host = new GameObject("Field sounds");
+            var host = new GameObject("Field sounds");
             host.transform.SetParent(parent,false);
             mixer=host.AddComponent<BattleBus>();
             mixer.Open();
@@ -376,7 +375,6 @@ namespace Siltline
             lastTake[clips] = take;
             var clip = clips[take];
             bool warning=item.Lane==Incoming;
-            bool wreck=item.Lane is WreckBoom or WreckMetal;
             // Heavy events no longer go through calm, fast-forward and far
             // trims on top of range attenuation. Limit the actual sum instead.
             float gain=item.Gain*Bus;
@@ -642,8 +640,11 @@ namespace Siltline
         {
             var sound=p.Cue;
             var voice=p.Voice;
-            voice.Gain=p.Level*CombatVolume;
-            if (sound.Distant) return;
+            if (sound.Distant)
+            {
+                voice.Gain=p.Level*CombatVolume;
+                return;
+            }
             var (gain,pan,_,_)=Place(rig,sound.At);
             float target=p.Initial*ListenerScale(gain,sound.ListenerGain,sound.Lane is Incoming or Blast);
             p.Level=Mathf.MoveTowards(p.Level,target,p.Initial*dt*10);

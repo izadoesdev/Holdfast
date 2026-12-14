@@ -252,6 +252,8 @@ namespace Siltline
             yield return SnowMap ? "Preparing Frostmill" : "Preparing Alder Reach";
             if (world)
             {
+                HaltInput();
+                Game.Notice -= Notify;
                 View.Dispose();
                 marks.Dispose();
                 View=null;
@@ -290,17 +292,14 @@ namespace Siltline
             Menu = destination;
             Mode = Tool.Select;
             MatchSpeed=1;
-            Paused = draggingMap = Dragging = following = false;
-            lastClicked = null;
+            Paused = following = false;
             Minimal = false;
             SelectedPerson = -1;
             MenuTime = Phase = remainder = Pulse = toastTime = 0;
             Hovered = null;
             HoveredStructure = Conversion = House = null;
             DiggingIn=false;
-            trenchStart=null;
             HoveredWork = null;
-            lastClicked = null;
             Path.Clear();
             OpenRoofs.Clear();
             Message = Invalid = null;

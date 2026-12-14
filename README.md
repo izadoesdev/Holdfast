@@ -127,7 +127,9 @@ staff and unmet requirements. For the full catalogue see `Profile.Roster`,
   28 seconds without using unit slots.
 
 Each producer handles up to four orders in sequence. Separate buildings work
-in parallel. Orders reserve supplies, personnel and any required unit slot.
+in parallel. Watch recruits drill or vehicles take shape at the front of the
+building. Units clear the exit before heading to your rally point.
+Orders reserve supplies, personnel and any required unit slot.
 Right-click a purchase card to cancel its last matching order. Losing the
 producer refunds unfinished orders. A finished unit blocked by lack of space
 or housing waits up to 30 seconds before a refund.
@@ -151,7 +153,7 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | Double-click a unit | Select visible units of the same role |
 | 1–9 / Tab | Select a roster row / all available units |
 | Right-click or Cmd/Ctrl-click | Move or help at a work site |
-| Right-drag on ground | Press at the destination, drag the arrow to set arrival facing, release to send. Groups line up across the chosen heading. Esc cancels. |
+| Right-drag on ground | Press at the destination, drag to turn the vehicle previews and facing arrow, then release to send. Groups line up across the chosen heading. Esc cancels. |
 | Shift + right-click or Shift + Cmd/Ctrl-click on ground or map | Run to this destination. Fit infantry accelerate and tire faster; vehicles keep their normal pace. A plain move restores normal pace. |
 | Click or right-click a house with infantry selected | Reinforce to occupy it, fortify or repair for 35 supplies, or join existing work |
 | Option/Alt + right-click | Send selected infantry straight to fortification work on a house, or order selected mortar teams to fire on a ground point |
@@ -234,7 +236,7 @@ small details. The toolbar's sound button mutes everything.
 Fighting across town is audible even during a local exchange. There is no
 background battle recording: each report, pass, impact and incoming whistle
 comes from the match. Distant reports use darker takes with longer echoes.
-Unseen events have no directional cue. On desktop the game mixes these
+Unseen events have no directional cue. On desktop and Web the game mixes these
 sounds into one stereo stream, measuring the combined peaks against a
 −6 dBFS ceiling instead of cutting off quieter sounds to make room.
 
@@ -242,8 +244,8 @@ Each visible vehicle runs an engine loop with track clatter or tyre noise, whose
 level follow their speed. A digging excavator adds its hydraulics, and a
 tank or IFV watching for targets
 traverses its turret now and then. Engines recede with distance.
-Buildings that fall rumble, burning wrecks crackle, and every
-new line on the radio log gets a short squelch. `FieldAudio.CombatVolume` and
+Buildings that fall rumble, burning wrecks crackle, and a short squelch
+marks a burst of radio messages. `FieldAudio.CombatVolume` and
 `FieldAudio.EffectsVolume` (0 to 1) are the levels for "Combat volume" and
 "Effects volume" sliders beside the master volume.
 
@@ -336,25 +338,19 @@ yard is free. Scheduled deliveries at the map edge are separate.
 
 ## Check and build on macOS
 
-Run from the project root. If `unity` isn't on PATH, use
-`"/Applications/Unity Hub.app/Contents/Resources/unity"`. Install Mac Build
-Support (IL2CPP) for the build below. Omit `-il2cpp` for Mono.
-
-Save changes first. [Tools/stage.py](Tools/stage.py) copies saved files from
-`Assets`, `Packages` and `ProjectSettings` into `Library/AlderBuild`, so the
-main editor can stay open. Rerun it after edits. It doesn't remove stale files:
-start with a fresh staging directory after deletions or renames.
+Use Unity **6000.7.0f1** with Mac Build Support (IL2CPP). Run these commands
+from the project root. The runner stages saved changes, including renames
+and deletions, in `Library/AlderBuild` so the main editor can stay open.
+It keeps generated imports and waits while the game is in front.
 
 ```sh
-python3 Tools/stage.py
-stage="$PWD/Library/AlderBuild"
 app="$PWD/Builds/Detail/Siltline.app"
-unity run "$stage" -- -nographics -executeMethod Siltline.Editor.FieldChecks.Run
-unity run "$stage" -- -executeMethod Siltline.Editor.FieldChecks.Build -il2cpp -buildOutput "$app"
+python3 Tools/siltline.py check
+python3 Tools/siltline.py build --release --out "$app"
 ```
 
-The absolute output path targets the reviewed app outside staging. Change
-`app` to preserve an existing build. [FieldChecks.Build](Assets/Editor/FieldChecks.cs)
+Omit `--release` for a Mono check player. Change `app` to preserve an
+existing build. [FieldChecks.Build](Assets/Editor/FieldChecks.cs)
 adds both macOS Game Mode keys to `Info.plist`, then ad-hoc signs the bundle
 and runs `codesign --verify --strict`. This is a local build, not a notarized
 release. Keep logs and provenance files outside the signed bundle.
@@ -364,15 +360,14 @@ the rival and the base objectives. With a check player, run
 `python3 Tools/siltline.py scenario --app "$app" towns` to exercise New battle,
 town navigation and orders, scoring, contestation, the report and rematch.
 
-Run the full checks in the editor via **Siltline → Test FOB Alder**, or append
-`-check Battle` to the CLI check command for one test. `-check Bench` measures
-simulation ticks, not frame rate. For a rendered squad smoke test or a timed
-camera benchmark, run the player with one of these commands:
+In the editor, **Siltline → Test FOB Alder** runs the full checks.
+For a single check, use `python3 Tools/siltline.py check Battle`.
+`check Bench` measures simulation ticks. The windowed camera benchmark
+waits for an idle desktop.
 
 ```sh
-"$app/Contents/MacOS/Siltline 2027" -batchmode -siltline-smoke -check-squad
-"$app/Contents/MacOS/Siltline 2027" -batchmode -siltline-smoke -check-flank
-"$app/Contents/MacOS/Siltline 2027" -siltline-bench
+python3 Tools/siltline.py scenario --app "$app" squad flank
+python3 Tools/siltline.py scenario --app "$app" bench
 ```
 
 For a visual regression run, each replay saves PNGs beside the app.
@@ -382,13 +377,8 @@ it to skip recording. The optional last command builds
 environment below and `ffmpeg`/`ffprobe` on PATH.
 
 ```sh
-(
-  for check in squad units poses casualties fire fleet enemy; do
-    "$app/Contents/MacOS/Siltline 2027" -batchmode -siltline-smoke \
-      "-check-$check" -capture-detail -logFile "$PWD/Logs/detail-$check.log" || exit 1
-  done
-  .art-env/bin/python Tools/reel.py "$(dirname "$app")"
-)
+python3 Tools/siltline.py scenario --app "$app" squad units poses casualties fire fleet enemy -- -capture-detail
+.art-env/bin/python Tools/reel.py "$(dirname "$app")"
 ```
 
 The squad, rescue and enemy sequences run the simulation. The close-ups

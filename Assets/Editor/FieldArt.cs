@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -42,6 +43,14 @@ namespace Siltline.Editor
                 AssetDatabase.LoadAssetAtPath<TextAsset>("Assets/Editor/Motions.json").text);
             // Remapped materials aren't embedded subassets. A clean import can have
             // the old remap but no generated material, leaving a magenta model.
+            // Several models share each atlas. Import its team variants once per refresh.
+            var materials=new Dictionary<string,Material>();
+            Material Paint(string name)
+            {
+                if (!materials.TryGetValue(name,out var paint))
+                    materials.Add(name,paint=PreparePaint(name));
+                return paint;
+            }
             var vehiclePaint=Paint("VehicleWorks");
             if (!vehiclePaint) throw new InvalidOperationException("Missing VehicleWorks paint");
             foreach (var id in AssetDatabase.FindAssets("t:Model", new[] { Folder + "Models" }))
@@ -66,7 +75,7 @@ namespace Siltline.Editor
                 foreach (var slot in importer.GetExternalObjectMap().Keys)
                     if (slot.type==typeof(Material) && slot.name=="VehicleWorks")
                         importer.AddRemap(slot,vehiclePaint);
-                // Any other material slot N is painted from Models/N.png (see Paint below).
+                // Any other material slot N is painted from Models/N.png (see PreparePaint below).
                 foreach (var embedded in AssetDatabase.LoadAllAssetRepresentationsAtPath(path))
                     if (embedded is Material slot && slot.name != "Field colors" && Paint(slot.name) is Material own)
                         importer.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), slot.name), own);
@@ -79,7 +88,7 @@ namespace Siltline.Editor
         // as cutout) and Models/N_Normal.png when present. N_Rival.png and N_Neutral.png
         // repaint opposing and unclaimed models; the runtime falls back to N otherwise.
         // Materials land in Resources/Field/Materials as N, N_Rival and N_Neutral.
-        static Material Paint(string name)
+        static Material PreparePaint(string name)
         {
             const string models = Folder + "Models/", materials = Folder + "Materials/";
             if (!AssetDatabase.IsValidFolder(Folder + "Materials")) AssetDatabase.CreateFolder("Assets/Resources/Field","Materials");

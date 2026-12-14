@@ -58,6 +58,7 @@ namespace Siltline
                         for (int i=0;i<work.Parts.Length;i++)
                         {
                             string name=work.Parts[i].name;
+                            if (!EmptyChassisPart(name)) work.Parts[i].enabled=false;
                             work.FitAt[i]=name.Contains("_Wheel") || name.Contains("_Roll") ? .23f :
                                 name.EndsWith("_Detail") ? .78f : name.Contains("_") ? .54f : 0;
                         }
