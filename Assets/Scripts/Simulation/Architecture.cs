@@ -26,7 +26,13 @@ namespace Siltline
         public BuildingPlan[] buildings = null;
 
         internal static readonly Architecture Plans =
+#if SILTLINE_WATCH
+            // Unity registers nested records at import. Each watched save
+            // creates a new BuildingPlan type the engine does not know.
+            Newtonsoft.Json.JsonConvert.DeserializeObject<Architecture>(Resources.Load<TextAsset>("Field/Architecture").text);
+#else
             JsonUtility.FromJson<Architecture>(Resources.Load<TextAsset>("Field/Architecture").text);
+#endif
         static readonly Dictionary<string,BuildingPlan> models=new();
         static readonly Dictionary<Vector2Int,BuildingPlan> alder=new(), frost=new();
 
