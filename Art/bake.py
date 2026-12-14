@@ -15,6 +15,7 @@ import district
 import landmarks
 import machines
 import people
+import streets
 import valley
 import works
 
@@ -22,7 +23,7 @@ import works
 # `--only Line,Warden` (model names) rebuilds just those FBX files and portraits and
 # leaves the packed Siltline.blend alone; a full bake rewrites everything.
 SOURCES = {"people": people, "machines": machines, "works": works, "valley": valley,
-           "district": district, "landmarks": landmarks}
+           "district": district, "landmarks": landmarks, "streets": streets}
 
 
 def selection():
@@ -33,6 +34,8 @@ def selection():
 
 def catalogue(chosen):
     for key, module in SOURCES.items():
+        if chosen and chosen.issubset(SOURCES) and key not in chosen:
+            continue
         for model in module.models():
             if chosen is None or key in chosen or model.name in chosen:
                 yield model

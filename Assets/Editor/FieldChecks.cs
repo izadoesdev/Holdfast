@@ -1034,8 +1034,9 @@ namespace Siltline.Editor
         // the other side's commander takes buildings near its posts.
         static string Buildings(Vale vale)
         {
-            InteriorCuts();
+            DistrictModels(vale);
             WindowWatch(vale);
+            TerraceWatch();
             // Both ends are open, but the segment clips the far corner beyond
             // the circular scenery obstacle. Check the swept path, not just stops.
             var routes=new Routes();
@@ -1208,12 +1209,97 @@ namespace Siltline.Editor
 
         }
 
-        static void InteriorCuts()
+        static string DistrictModels(Vale vale)
         {
-            foreach (var name in new[]{"Farm","Mill","Barn","Hangar"})
+            var winter=Vale.Load(true);
+            var snow=new Battlefield(winter);
+            foreach (var building in snow.Structures)
+                if (building.Plan!=null)
+                    Require(snow.Routes.Reachable(building.Door,snow.Yard,Travel.Foot),building.Name+" door cut off in Frostmill");
+            int total=0, windows=0, terraces=0;
+            var names=new List<string>{"Farm","Mill","Barn","Hangar"};
+            foreach (var plan in Architecture.Plans.buildings)
+            {
+                names.Add(plan.name);
+                foreach (var map in new[]{vale,winter})
+                {
+                    int count=0;
+                    foreach (var p in map.props)
+                        if (p.model==plan.name && Battlefield.Inside(p.Point)) ++count;
+                    Require(count>0 && count*2==(map.Winter ? plan.frost : plan.alder).Length,
+                        $"{map.Name} misplaced {plan.name} ({count} present)");
+                    total+=count;
+                }
+                var house=snow.Structures.Find(b=>b.Plan==plan);
+                var prefab=Resources.Load<GameObject>("Field/Models/"+plan.name);
+                Require(prefab && house.CanAdapt && house.Capacity<=32,"invalid district model "+plan.name);
+                var parts=new Dictionary<string,MeshFilter>();
+                foreach (var filter in prefab.GetComponentsInChildren<MeshFilter>())
+                    parts.Add(filter.name,filter);
+                MeshFilter Part(string part)
+                {
+                    Require(parts.TryGetValue(plan.name+"_"+part,out var f) && f.sharedMesh.vertexCount>0,
+                        plan.name+" missing "+part);
+                    return f;
+                }
+                Vector3[] Points(string part)
+                {
+                    var f=Part(part);
+                    var local=prefab.transform.worldToLocalMatrix*f.transform.localToWorldMatrix;
+                    var v=f.sharedMesh.vertices;
+                    for (int k=0;k<v.Length;k++) v[k]=local.MultiplyPoint3x4(v[k]);
+                    return v;
+                }
+                foreach (var part in new[]{"Rooms0","ShellDamaged","Rubble","RoofDamaged","Sandbags","Bunker"})
+                    Part(part);
+                if (house.TwoStorey) { Part("Upper_Rooms0"); Part("Upper_ShellDamaged"); }
+                var glass=Points("Glass");
+                var upper=house.TwoStorey ? Points("Upper_Glass") : null;
+                var roof=Points("Roof");
+                if (house.RoofAccess)
+                {
+                    ConstructionChecks.CheckDeckSupport(house,roof,Part("Roof").sharedMesh.triangles);
+                    ConstructionChecks.CheckDeckSupport(house,Points("RoofDamaged"),Part("RoofDamaged").sharedMesh.triangles);
+                }
+                float peak=0;
+                foreach (var v in roof) peak=Mathf.Max(peak,v.y);
+                if (plan.flue!=Vector2.zero)
+                    Require(ConstructionChecks.Supports(roof,Part("Roof").sharedMesh.triangles,plan.flue,peak,.2f),
+                        plan.name+" smoke missed its chimney");
+                Require(Mathf.Abs(peak-house.Height)<.04f,$"{plan.name} peak {peak} vs {house.Height}");
+                int rooftop=0;
+                for (int i=0;i<house.Capacity;i++)
+                {
+                    int last=house.Steps(i)-1;
+                    Require(house.Step(i,0)==house.Doorway && house.Step(i,last)==house.Post(i) &&
+                        house.Rise(i,last)==house.Storey(i),plan.name+" disconnected post "+i);
+                    if (house.IsRoof(i)) { ++rooftop; continue; }
+                    var post=house.ToLocal(house.Post(i));
+                    if (plan.sliding && Mathf.Abs(post.x)<house.DoorHalfWidth) continue;
+                    // Each real sash has a vertical mullion on its centre line.
+                    // Inspect the imported mesh, including FBX axis conversion.
+                    var pane=house.ToLocal(house.Post(i)+house.Facing(i)*.51f);
+                    var vertices=house.Storey(i)>0 ? upper : glass;
+                    bool found=false;
+                    foreach (var v in vertices)
+                        if (Mathf.Abs(v.x+pane.x)<.09f && Mathf.Abs(v.z-pane.y)<.09f &&
+                            v.y>house.Floor+house.Storey(i)+.8f) { found=true; break; }
+                    Require(found,$"{plan.name} post {i} faces a blank wall at {pane}");
+                    ++windows;
+                }
+                Require(rooftop==(house.RoofAccess ? 4 : 0),plan.name+" roof access mismatch");
+                if (rooftop>0) ++terraces;
+            }
+            InteriorCuts(names);
+            return $"{total} lots, {windows} glazed openings, {terraces} new walkable roof designs";
+        }
+
+        static void InteriorCuts(List<string> names)
+        {
+            foreach (var name in names)
             {
                 var model=Resources.Load<GameObject>("Field/Models/"+name);
-                bool two=name=="Farm" || name=="Mill";
+                bool two=name=="Farm" || name=="Mill" || Architecture.Find(name)?.upper==true;
                 int shells=0;
                 foreach (var filter in model.GetComponentsInChildren<MeshFilter>())
                 {
@@ -1227,7 +1313,7 @@ namespace Siltline.Editor
                     var cut=FieldView.CutInterior(source,local,name,upper,room);
                     try
                     {
-                        float floor=(two?.46f:.12f)+(upper ? Structure.Upstairs : 0);
+                        float floor=Structure.FloorFor(name)+(upper ? Structure.Upstairs : 0);
                         float highest=float.NegativeInfinity;
                         foreach (var v in cut.vertices) highest=Mathf.Max(highest,local.MultiplyPoint3x4(v).y);
                         Require(cut.GetIndexCount(0)>0 && highest<=floor+(room?1.06f:.59f) && highest>floor,
@@ -1238,6 +1324,92 @@ namespace Siltline.Editor
                 }
                 Require(shells==(two?2:1),$"{name}: found {shells} cutaway shells");
             }
+        }
+
+        static void TerraceWatch()
+        {
+            var flat=Vale.Load();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            flat.props=new[]{ new Vale.Prop { model="Farm",x=210,z=211,size=1,radius=3.6f } };
+            var map=new Battlefield(flat);
+            var house=map.Structures.Find(b=>b.HasTerrace);
+            Require(house!=null && house.RoofAccess,"no accessible terrace");
+            var p=new Section(0,1,Role.Scout,"Lookout",house.Door,-1,map,10).Leader;
+            Require(p.Hold(map,house,1) && house.IsRoof(p.Post),"lookout missed the open roof");
+            var outward=house.Facing(p.Post);
+            var far=house.Window(p.Post)+outward*(p.Sight+22);
+            var visitor=new Section(1,-1,Role.Line,"Visitor",house.Door+outward*20,-1,map,30).Leader;
+            visitor.Facing=-outward;
+            int tick=0;
+            var door=new FieldView.DoorMotion();
+            bool crossed=false, climbed=false;
+            void Entrance()
+            {
+                door.Pass(house,new Motion(p,1,tick));
+                door.Step(tick*Skirmish.Step,Skirmish.Step);
+                float open=door.Open;
+                crossed|=open>.95f;
+                door.Step(tick*Skirmish.Step,0);
+                Require(door.Open==open,"door moved while paused");
+            }
+            while (++tick<350 && !p.AtPost)
+            {
+                var lift=p.Lift;
+                p.Step(map,tick);
+                Require(Mathf.Abs(p.Lift-lift)<.2f,"jump between floors");
+                Entrance();
+                climbed|=p.Lift>Structure.Upstairs && p.Lift<Structure.RoofLevel;
+                if (p.CrossingDoor && !house.Contains(p.Position))
+                    Require(new Look(visitor,tick,true).Sees(map,p),"lost a visitor still outside the door");
+                else if (p.Inside && !p.AtPost)
+                    Require(!new Look(visitor,tick,true).Sees(map,p),"spotted a walker at an unoccupied window");
+            }
+            Require(crossed && door.Open==0 && climbed && p.AtPost && !p.CrossingDoor && p.Lift==Structure.RoofLevel,
+                "lookout failed to use door and both flights");
+            for (int i=0;i<16;i++) p.Step(map,++tick);
+            var look=new Look(p,tick);
+            Require(look.Sees(map,far,1.6f) && !look.Sees(map,house.Center-outward*30,1.6f),
+                "lookout missed the clear approach or saw behind the building");
+            map.BlockSite(Vector2.Lerp(p.Aperture,far,.5f),2,12);
+            Require(!look.Sees(map,far,1.6f),"elevated watch ignored a new obstruction");
+            p.Strain=.4f;
+            bool up=false, down=false;
+            for (int i=0;i<80;i++) { p.Cover(++tick); up|=p.Exposed; down|=p.Ducked; }
+            Require(up && down,"pressure stopped all glances or left a lookout exposed");
+            p.Strain=.85f;
+            p.Cover(++tick);
+            Require(p.Ducked && !p.Exposed,"pinned lookout exposed");
+            p.Strain=0;
+            var behind=house.Center-outward*32;
+            int old=p.Post;
+            for (int i=0;i<200 && (!p.AtPost || p.Post==old);i++)
+            {
+                p.Hear(new Sighting(visitor.Key,++tick,"Visitor",behind,outward,Role.Line));
+                p.Step(map,tick);
+                Entrance();
+                Require(door.Open==0 && !p.CrossingDoor && p.Inside && house.Holders[p.Post]==p,"relief opened the door or lost its room");
+            }
+            Require(p.AtPost && Vector2.Dot(house.Facing(p.Post),outward)<-.9f,"ignored sustained reports from the blind side");
+            Require(p.Accept(map,house.Door+Vector2.down*4,2),"exit order refused");
+            crossed=false;
+            while (p.Inside && ++tick<1000)
+            {
+                p.Step(map,tick);
+                Entrance();
+            }
+            for (int i=0;i<30;i++) { ++tick; Entrance(); }
+            Require(crossed && door.Open==0 && !p.Inside && !p.CrossingDoor && p.Lift==0,"roof exit missed the door or left it open");
+            house.Integrity=.2f;
+            int count=0;
+            for (int i=0;i<house.Holders.Length;i++)
+                if (house.Available(i))
+                {
+                    ++count;
+                    Require(!house.IsRoof(i),"ruined terrace still offers posts");
+                }
+            Require(count==house.Capacity && !house.RoofAccess,"damaged capacity disagrees with openings");
+            house.Integrity=1;
+            Require(house.RoofAccess && house.Available(old),"repair failed to restore the terrace");
         }
 
         static void WindowWatch(Vale vale)

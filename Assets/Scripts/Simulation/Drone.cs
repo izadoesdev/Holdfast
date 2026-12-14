@@ -107,11 +107,11 @@ namespace Siltline
             Desk(s.Side).Units[s.Id].Scouting && InDroneView(s,p) && ClearDroneView(s,p);
 
         static bool InDroneView(Section s,Person p) =>
-            p.Mobile && !p.Team.Isolated && !p.Inside &&
+            p.Mobile && !p.Team.Isolated && (!p.Inside || p.AtPost && p.Building.IsRoof(p.Post)) &&
             DistanceSquared(s.DronePoint,p.Position)<=DroneRadius*DroneRadius;
 
         bool ClearDroneView(Section s,Person p) =>
-            Map.ClearView(s.DronePoint,DroneHeight,p.Position,p.Team.Stats.Eye+p.Lift);
+            Map.ClearView(s.DronePoint,DroneHeight,p.Position,p.Team.Stats.Eye+p.FloorHeight,null,p.Inside ? p.Building : null);
 
         internal bool DronePose(Group g,float fraction,out Vector3 point)
         {

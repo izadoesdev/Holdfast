@@ -91,9 +91,21 @@ namespace Siltline
                 if (prop.model=="Ruin") vents.Add((prop.Point.World(map.Natural(prop.Point)+.24f),true,null));
             foreach (var house in map.Structures)
             {
-                if (house.Model!="Farm" && house.Model!="Mill") continue;
-                var roof=house.Center.World(map.Natural(house.Center))+Quaternion.Euler(0,house.Yaw,0)*new Vector3(-1.84f,8.37f,1);
-                vents.Add((roof,false,house));
+                Vector2 flue;
+                float top;
+                if (house.Plan!=null)
+                {
+                    flue=house.Plan.flue;
+                    if (flue==Vector2.zero) continue;
+                    top=house.Height;
+                }
+                else
+                {
+                    if (!house.TwoStorey || house.Variant>3) continue;
+                    flue=house.HasTerrace ? new Vector2(1.83f,1.74f) : new Vector2(1.84f,1);
+                    top=house.HasTerrace ? house.Floor+Structure.RoofLevel+1.78f : 8.37f;
+                }
+                vents.Add((house.ToWorld(flue).World(map.Natural(house.Center)+top),false,house));
             }
         }
 
@@ -267,7 +279,7 @@ namespace Siltline
                         chimney=false;
                         origin=house.Center.World(map.Natural(house.Center)+.24f);
                     }
-                    else if (house.Stage>=3 || openRoofs.Contains(house.Id)) continue;
+                    else if (house.Stage>=3 || openRoofs.Contains(house.Id) || house.Plan!=null && house.Damaged) continue;
                     else if (house.Damaged) origin.y-=1.2f;
                 }
                 var v = camera.WorldToViewportPoint(origin);

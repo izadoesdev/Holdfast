@@ -58,7 +58,7 @@ namespace Siltline
                 var x=b.ToWorld(Vector2.right)-b.Center;
                 var z=b.ToWorld(Vector2.up)-b.Center;
                 float ground=field.Natural(b.Center);
-                float deck=ground+(b.TwoStorey ? .46f : b.Model=="Bunker" ? b.Floor : .12f);
+                float deck=ground+b.Floor;
                 if (b.Contains(focus))
                 {
                     height=deck+1.38f;
@@ -67,16 +67,16 @@ namespace Siltline
                 }
                 // Front openings in Art/district.py. Door is the walkable
                 // approach, sometimes off to one side, not the actual opening.
-                var (door,lintel,loss,bounce)=b.Model switch
+                var (loss,bounce)=(b.Plan?.wall ?? b.Model) switch
                 {
-                    "Farm"   => (.55f,1.96f,.62f,.19f), // plaster
-                    "Mill"   => (.65f,1.96f,.46f,.11f), // timber
-                    "Barn"   => (1.1f,2.7f,.69f,.21f), // brick
-                    "Hangar" => (1.3f,2.88f,.53f,.25f), // sheet metal
-                    _        => (.6f,1.95f,.74f,.12f)
+                    "Farm" or "plaster" or "cream" => (.62f,.19f),
+                    "Mill" or "timber" or "log" => (.46f,.11f),
+                    "Barn" or "brick" => (.69f,.21f),
+                    "Hangar" or "cargo" => (.53f,.25f),
+                    _ => (.74f,.12f)
                 };
                 float solid=1-.16f*b.Stage;
-                Shell(b.Center,x,z,b.Half,ground-1.1f,ground+b.Height,loss*solid,bounce*solid,door,deck+lintel);
+                Shell(b.Center,x,z,b.Half,ground-1.1f,ground+b.WallHeight,loss*solid,bounce*solid,b.DoorHalfWidth,deck+b.DoorHeight);
                 if (b.TwoStorey && distance<14*14)
                     Rooms(b,x,z,deck,loss*solid,house==b ? bounce*solid : 0);
             }
@@ -142,6 +142,13 @@ namespace Siltline
                 Panel(b.ToWorld(new Vector2(u,(a+end)*.5f)),x,(end-a)*.5f,floor,top,loss*.73f,bounce*.74f);
             void Across(float a,float end) =>
                 Panel(b.ToWorld(new Vector2((a+end)*.5f,1)),z,(end-a)*.5f,floor,top,loss*.73f,bounce*.74f);
+            if (b.Plan!=null)
+            {
+                float end=b.Half.y-1.49f;
+                Along(-.733f,-end,end);
+                Along(.733f,-end,end);
+                return;
+            }
             Across(-edge,-edge+.25f);
             Across(-edge+1.09f,-.7f);
             if (b.Model=="Mill") return;

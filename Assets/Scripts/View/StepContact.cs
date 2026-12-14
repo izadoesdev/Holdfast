@@ -22,8 +22,9 @@ namespace Siltline
                 this=default;
                 var local=room.ToLocal(at);
                 float up=2.275f-local.y;
+                float baseRise=room.HasTerrace && storey>Structure.Upstairs ? Structure.Upstairs : 0;
                 if (room.TwoStorey && Mathf.Abs(local.x+.26f)<.34f && up>-.36f && up<3.34f &&
-                    Mathf.Abs(Mathf.Clamp01(up/2.8f)*Structure.Upstairs-storey)<.65f)
+                    Mathf.Abs(baseRise+Mathf.Clamp01(up/2.8f)*Structure.Upstairs-storey)<.65f)
                 {
                     flight=true;
                     Along=(room.Doorway-room.Center).normalized;
@@ -33,34 +34,33 @@ namespace Siltline
                     first=Run*.5f;
                     // At the indoor pace a crouched step spans two boards.
                     stride=2*Run;
-                    bottom=datum+Deck(room.Model);
+                    bottom=datum+room.Floor+baseRise;
                     deck=bottom+Structure.Upstairs;
                     Weight=Stroke(up,-.36f,.04f,2.82f,3.34f)*
                         Mathf.SmoothStep(0,1,(Width-Mathf.Abs(Offset))/.2f);
                 }
                 else
                 {
-                    // Art/district.py: a concrete step before the farmhouse
-                    // and mill plinth. The two larger doors have just a slab.
-                    porch=room.TwoStorey;
+                    // Hinged doors sit on a concrete step, sliding doors on a slab.
+                    porch=room.HasPorch;
                     float into=local.y+room.Half.y+(porch ? .48f : .06f);
                     float end=porch ? 1.18f : .88f;
                     if (storey>0 || into>=end) return;
                     Along=(room.Center-room.Doorway).normalized;
                     Offset=local.x;
-                    Width=room.Model switch { "Farm"=>.55f, "Mill"=>.65f, "Barn"=>1.1f, _=>1.3f };
+                    Width=room.DoorHalfWidth;
                     Distance=into;
                     stride=porch ? .4f : .48f;
                     first=stride*.5f;
                     bottom=yard;
-                    deck=datum+Deck(room.Model);
+                    deck=datum+room.Floor;
                     Weight=Stroke(into,-.77f,-.2f,end-.55f,end)*
                         Mathf.SmoothStep(0,1,(Width+.2f-Mathf.Abs(Offset))/.22f);
                 }
                 float phase=(Distance-first)/stride;
                 int i=Mathf.FloorToInt(phase);
                 float ramp=Mathf.Lerp(Landing(i),Landing(i+1),phase-i);
-                Height=flight ? Mathf.Lerp(bottom+storey,ramp,Weight) : ramp;
+                Height=flight ? Mathf.Lerp(datum+room.Floor+storey,ramp,Weight) : ramp;
             }
 
             // Extend the supporting leg as the other boot comes through.
