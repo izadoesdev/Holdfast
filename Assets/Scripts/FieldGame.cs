@@ -15,7 +15,8 @@ namespace Siltline
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
-        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone
+        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone,
+        CancelResearch
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -1281,16 +1282,22 @@ namespace Siltline
                     bool open=!hud.ResearchOpen;
                     Cancel();
                     hud.ResearchOpen=open;
-                    if (open) Minimal=false;
+                    if (open)
+                    {
+                        Minimal=false;
+                        if (Game.Company.ActiveStudy is ResearchNode active) hud.SelectResearch(active);
+                    }
                     break;
                 case Action.ResearchBranch:
                     hud.SelectResearch(ResearchNode.For((Tech)id));
                     break;
                 case Action.Study:
-                    var tech=(Tech)id;
-                    if (Game.Company.Status(ResearchNode.For(tech))==StudyState.Locked)
-                        hud.SelectResearch(ResearchNode.For(tech),true);
-                    Result(Game.Research(tech),ResearchNode.For(tech).Name+" researched");
+                    var study=ResearchNode.For((Tech)id);
+                    if (Game.Company.Status(study)==StudyState.Locked) hud.SelectResearch(study,true);
+                    Result(Game.Research(study.Id),"Research started / "+study.Name);
+                    break;
+                case Action.CancelResearch:
+                    Result(Game.CancelResearch(),"Research cancelled / points refunded");
                     break;
                 case Action.Outpost:
                     if (id<0 || id>=Game.Sites.Count || Game.Sites[id].Type!=Works.Outpost || Game.Sites[id].Lost) break;
@@ -1524,7 +1531,7 @@ namespace Siltline
                     Notify("Order cancelled / resources refunded");
                     break;
                 case Action.Fleet:
-                    Result(Game.Enqueue(Role.Hauler,true),$"Convoy truck ordered / {Production.ConvoySeconds}s at {Game.Sites[0].Name}");
+                    Result(Game.Enqueue(Role.Hauler,true),$"Convoy truck ordered / {Game.Company.ConvoySeconds}s at {Game.Sites[0].Name}");
                     break;
                 case Action.Buy:
                     var role=(Role)id;

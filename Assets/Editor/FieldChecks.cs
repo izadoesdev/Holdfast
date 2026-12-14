@@ -606,9 +606,14 @@ namespace Siltline.Editor
             Require(game.Deploy(Role.Line,out var recruits)==null && recruits.People.Length==6,"line section size");
             Require(game.Personnel==people-6 && game.Supplies==supplies-lineCost,"line section price charged");
             Require((recruits.Position-game.Depot).magnitude<30,"squad mustered away from the FOB");
-            Advance(game,ResearchNode.LabSeconds);
+            var carriers=ResearchNode.For(Tech.Carriers);
+            // Keep this arrival clear of the rival's first attack. The lab-only
+            // schedule runs separately in ResearchChecks.ArmorPath.
+            game.Company.CreditLoss(Role.Warden);
             Require(game.Enqueue(Role.Warden)!=null && game.Research(Tech.Carriers)==null &&
-                game.RecruitError(Role.Tank)!=null,"carrier research skipped or unlocked heavy armor");
+                game.Enqueue(Role.Warden)!=null,"carrier order bypassed research");
+            Advance(game,carriers.Seconds);
+            Require(game.RecruitError(Role.Tank)!=null,"carrier research unlocked heavy armor");
             supplies=game.Supplies;
             people=game.Personnel;
             int carrierIndex=game.Groups.Count;
@@ -3445,7 +3450,9 @@ namespace Siltline.Editor
             f.Supplies=500;
             f.ResearchPoints=100;
             f.Personnel=Profile.Roster[(int)Role.Sniper].Personnel+Profile.Roster[(int)Role.Line].Personnel;
-            Require(lab!=null && game.Research(Tech.Snipers)==null && f.StudyError(Tech.Drones)==null,"research fixture");
+            Require(lab!=null && game.Research(Tech.Snipers)==null,"research fixture");
+            Skirmish.FinishStudyForCheck(f);
+            Require(game.Research(Tech.Drones)==null,"could not start the second project");
             var away=(lab.Position-game.Map.Yard).normalized;
             foreach (var g in game.Groups) game.Move(g,game.Map.Yard-away*10);
             Advance(game,30);
@@ -3454,11 +3461,15 @@ namespace Siltline.Editor
             int near=0;
             foreach (var p in game.People) if (p.Team.Side>0 && (p.Position-lab.Position).magnitude<17) ++near;
             Require(lab.Lost && game.Winner==0,$"research lab not taken: capture {lab.Capture:P0}, {near} company people within 17 m");
-            int points=f.ResearchPoints;
-            Require(game.Research(Tech.Drones)!=null && f.ResearchPoints==points && !f.Learned(Tech.Drones) &&
+            int points=f.ResearchPoints, left=f.StudyTicksLeft;
+            Advance(game,1);
+            Require(left>0 && f.StudyTicksLeft==left && game.Research(Tech.Drones)!=null &&
+                f.ResearchPoints==points && !f.Learned(Tech.Drones) &&
                 f.Learned(Tech.Snipers) && game.Enqueue(Role.Sniper)==null && game.Enqueue(Role.Line)==null,
                 "loss erased skills, allowed research or blocked the FOB");
-            Require(game.Prebuild(Works.Research)!=null && game.Research(Tech.Drones)==null,"rebuilding did not restore research");
+            Require(game.Prebuild(Works.Research)!=null,"could not rebuild lab");
+            game.Tick();
+            Require(f.StudyTicksLeft==left-1,"rebuilding did not resume the project");
             return "research suspended and restored";
         }
 

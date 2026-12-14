@@ -599,7 +599,7 @@ namespace Siltline
             if (patient.Team.Safe || (patient.Health == Condition.Dead && !ReturningPatient) || patient.Health == Condition.Fit || patient.Health == Condition.Exhausted ||
                 gap > 23*23)
             {
-                if (patient.Health == Condition.Fit) Experience += 16;
+                if (patient.Health == Condition.Fit) Experience += 16+Team.Bonus(Tech.Mentors);
                 Release();
                 Route(map,Goal,Team.Party >= 0 ? Duty.Returning : Duty.Moving);
                 return false;
@@ -668,7 +668,9 @@ namespace Siltline
                     }
                 }
                 if (gap > .016f) TurnOnFoot(delta);
-                float amount=Skirmish.Step/(Team.Role == Role.Medic ? 4 : 8);
+                bool medic=Team.Role==Role.Medic;
+                float amount=Skirmish.Step/(medic ? 4 : 8);
+                amount*=1+Team.Bonus(medic ? Tech.Paramedics : Tech.FirstAid)/100f;
                 if (Kit.Carried==Special.Dressing && patient.Aid<.8f)
                 {
                     Spend(tick);
@@ -697,7 +699,7 @@ namespace Siltline
             SetInjuryCue();
             Bleeding = 0;
             Aid = Strain = 0;
-            Fatigue = .2f;
+            Fatigue = .2f-Team.Bonus(Tech.Convalescence)/100f;
             Duty = Duty.Resting;
             RestUntil = 0;
             steps.Clear();
@@ -746,13 +748,29 @@ namespace Siltline
 
         void ConditionStep(Battlefield map, int tick)
         {
-            Strain = Mathf.Max(0,Strain-.18f*Skirmish.Step);
+            bool resting = Duty == Duty.Resting;
+            if (Strain>0)
+            {
+                float recovery=resting ? 1+Team.Bonus(Tech.SteadyHands)/100f : 1;
+                Strain=Mathf.Max(0,Strain-.18f*Skirmish.Step*recovery);
+            }
             // A reserved route can include long pauses for traffic or handovers.
             bool restingFeet=!Walking || Velocity.sqrMagnitude<.01f;
-            Fatigue = Mathf.Clamp01(Fatigue + Skirmish.Step * (restingFeet ? -.029f : Running ? .037f : .0063f));
+            if (!restingFeet)
+            {
+                bool run=Running;
+                float effort=run ? .037f : .0063f;
+                effort*=1-Team.Bonus(run ? Tech.Pacing : Tech.Conditioning)/100f;
+                Fatigue=Mathf.Min(1,Fatigue+Skirmish.Step*effort);
+            }
+            else if (Fatigue>0)
+            {
+                float recovery=1+Team.Bonus(Tech.Rest)/100f;
+                if (Inside || InTrench) recovery+=Team.Bonus(Tech.ShelteredRest)/100f;
+                Fatigue=Mathf.Max(0,Fatigue-Skirmish.Step*.029f*recovery);
+            }
             if (Health == Condition.Fit && Fatigue > .91f) Health = Condition.Exhausted;
-            if (Health == Condition.Exhausted && Fatigue < .5f) Health = Condition.Fit;
-            bool resting = Duty == Duty.Resting;
+            if (Health == Condition.Exhausted && Fatigue < Mathf.Max(.5f,Team.Bonus(Tech.Rotation)/100f)) Health = Condition.Fit;
             if (resting && !Kit.Spent && Kit.Carried==Special.Thermos && Fatigue>.7f && !UnderFire(tick) && !Walking)
             {
                 Spend(tick);

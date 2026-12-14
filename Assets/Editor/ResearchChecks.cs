@@ -41,15 +41,31 @@ namespace Siltline.Editor
             Hit(people[2],f);
             Hit(people[3],f);
             Require(f.ResearchPoints==2 && f.EarnedPoints==2 && enemy.EarnedPoints==0,"Repeated credit or wrong side");
-            Require(game.Research(Tech.Snipers)!=null && f.ResearchPoints==2,"Spent points before building a lab");
-            var lab=game.Prebuild(Works.Research);
-            Require(lab!=null && game.Research(Tech.Snipers)==null && f.ResearchPoints==0 &&
-                f.ResearchError(Role.Sniper)==null && f.ResearchError(Role.Drone)!=null,"Sniper unlock failed");
-            Require(game.Research(Tech.Snipers)!=null && game.Research(Tech.Drones)!=null &&
-                f.ResearchPoints==0,"Repeated purchase or overdraft");
             Hit(game.Sections(-1)[1].Leader,f);
-            Require(f.ResearchPoints==3 && game.Research(Tech.Recovery)!=null && game.Research(Tech.Drones)==null &&
-                f.ResearchError(Role.Drone)==null && f.ResearchPoints==0,"Vehicle reward or branch requirements failed");
+            Require(f.ResearchPoints==5 && game.Research(Tech.Snipers)!=null && f.ResearchPoints==5,
+                "Vehicle reward lost or points spent without a lab");
+            var lab=game.Prebuild(Works.Research);
+            Require(lab!=null && game.Research(Tech.Snipers)==null && f.ResearchPoints==2 &&
+                !f.CanRecruit(Role.Sniper) && f.ActiveStudy?.Id==Tech.Snipers,"Sniper study skipped");
+            f.AdvanceResearch();
+            Require(game.Research(Tech.Snipers)!=null && game.Research(Tech.Guards)!=null &&
+                f.ResearchPoints==2 && f.StudyProgress>0,"Two projects running at once");
+            lab.Lost=true;
+            Require(game.CancelResearch()==null && f.ResearchPoints==5 && f.EarnedPoints==5 &&
+                f.StudyTicksLeft==0 && f.ActiveStudy==null && game.CancelResearch()!=null && f.ResearchPoints==5,
+                "Paused project refund or duplicate cancellation");
+            lab.Lost=false;
+            Require(game.Research(Tech.Snipers)==null && f.StudyProgress==0,"Project retained cancelled work");
+            while (f.StudyTicksLeft>1) f.AdvanceResearch();
+            Require(!f.CanRecruit(Role.Sniper) && f.StudySecondsLeft==1 && f.AdvanceResearch()?.Id==Tech.Snipers &&
+                f.CanRecruit(Role.Sniper) && !f.CanRecruit(Role.Drone),"Sniper unlocked off schedule");
+            Require(f.ResearchPoints==3 && game.Research(Tech.Snipers)!=null && game.Research(Tech.Drones)!=null &&
+                f.ResearchPoints==3,"Repeated purchase or overdraft");
+            f.CreditLoss(Role.Line);
+            Require(game.Research(Tech.Recovery)!=null && game.Research(Tech.Drones)==null &&
+                f.ResearchPoints==0,"Skipped branch requirements or lost credit");
+            Skirmish.FinishStudyForCheck(f);
+            Require(f.CanRecruit(Role.Drone),"Completed project did not unlock role");
             Hit(game.Sections(1)[1].Leader,enemy);
             Require(enemy.ResearchPoints==3 && !enemy.Learned(Tech.Snipers),"Research leaked across forces");
             var next=new Skirmish(vale);
@@ -57,7 +73,8 @@ namespace Siltline.Editor
                 "Research survived a rematch");
 
             LabClock(vale);
-            ArmorPath(vale);
+            ArmorPath(vale,false);
+            ArmorPath(vale,true);
             FullTree(vale);
             var normal=WorkAndAid(vale,false);
             var improved=WorkAndAid(vale,true);
@@ -93,29 +110,52 @@ namespace Siltline.Editor
             Require(f.ResearchPoints==1 && f.EarnedPoints==1 && f.LabTicks==0,"Lab failed to resume");
         }
 
-        static void ArmorPath(Vale vale)
+        static void ArmorPath(Vale vale,bool funded)
         {
             var game=new Skirmish(vale);
             var f=game.Company;
             Require(game.Prebuild(Works.Research)!=null,"Armor lab fixture");
             f.Supplies=500;
             f.Personnel=40;
-            for (int i=0;i<3;i++) f.CreditLoss(Role.Warden);
-            f.CreditLoss(Role.Line);
-            foreach (var next in new[]{Tech.Carriers,Tech.AFV,Tech.IFV})
+            if (funded) for (int i=0;i<7;++i) f.CreditLoss(Role.Warden);
+            int ticks=0, carrier=0;
+            var forecast=f.StudyPlan(Tech.Tanks);
+            void Advance()
             {
-                int before=f.ResearchPoints;
-                Require(f.NextStudy(Tech.Tanks)==next && game.Research(Tech.Tanks)!=null &&
-                    f.ResearchPoints==before && game.Enqueue(Role.Tank)!=null && game.Research(next)==null,
-                    "Heavy armor skipped "+next);
+                // Run both openings in the match. Isolate the later passive
+                // clock so contact or a victory cannot alter its income.
+                if (funded || carrier==0)
+                {
+                    game.Tick();
+                    Require(game.Winner==0 && f.HasLab,"Match ended during armor opening");
+                }
+                else f.AdvanceResearch();
+                ++ticks;
             }
-            Require(f.ResearchPoints==4 && game.Research(Tech.Tanks)!=null && game.Enqueue(Role.Tank)!=null &&
-                f.ResearchPoints==4 && f.Queue.Count==0 && f.Supplies==500 && f.Personnel==40 && f.Reserved==0,
-                "Tank available one point early or locked attempts charged the company");
-            f.CreditLoss(Role.Line);
-            Require(game.Research(Tech.Tanks)==null && f.ResearchPoints==0 && game.Enqueue(Role.Tank)==null &&
-                f.Queue[0].Role==Role.Tank && !f.Learned(Tech.Motorization) && !game.Rival.CanRecruit(Role.Tank),
-                "Paid armor path failed, granted the side branch, or unlocked the rival's tank");
+            foreach (var next in new[]{Tech.Carriers,Tech.AFV,Tech.IFV,Tech.HeavyTransport,Tech.Tanks})
+            {
+                var node=ResearchNode.For(next);
+                while (f.ResearchPoints<node.Cost && ticks<1800*Production.TicksPerSecond) Advance();
+                int before=f.ResearchPoints, staff=f.Personnel;
+                float supplies=f.Supplies;
+                Require(f.NextStudy(Tech.Tanks)==next && (next==Tech.Tanks || game.Research(Tech.Tanks)!=null) &&
+                    f.ResearchPoints==before && game.Enqueue(Role.Tank)!=null && game.Research(next)==null &&
+                    f.ResearchPoints==before-node.Cost,"Heavy armor skipped "+next);
+                for (int i=1;i<node.Seconds*Production.TicksPerSecond;++i) Advance();
+                Require(!f.Learned(next) && game.Enqueue(Role.Tank)!=null && f.Queue.Count==0 && f.Reserved==0 &&
+                    f.Supplies>=supplies && f.Personnel>=staff,"Early unlock or charge at "+next);
+                Advance();
+                Require(f.Learned(next),"Missed completion for "+next);
+                if (next==Tech.Carriers) carrier=ticks;
+            }
+            int hz=Production.TicksPerSecond;
+            Require(carrier==(funded ? 75 : 300)*hz && ticks==(funded ? 575 : 1755)*hz,
+                $"Armor pacing changed, funded={funded}, carrier {carrier/hz}s, tank {ticks/hz}s");
+            Require(forecast.Cost==21 && forecast.Work==575 && forecast.Elapsed*hz==ticks &&
+                f.StudyPlan(Tech.Tanks)==default,"Forecast disagreed with the completed armor path");
+            Require(game.Enqueue(Role.Tank)==null && f.Queue[0].Role==Role.Tank &&
+                !f.Learned(Tech.Motorization) && !game.Rival.CanRecruit(Role.Tank),"Armor branch leaked");
+            Debug.Log($"Armor timing, banked RP={(funded ? 21 : 0)}, carrier {carrier/hz}s, tank {ticks/hz}s");
         }
 
         static void FullTree(Vale vale)
@@ -138,8 +178,11 @@ namespace Siltline.Editor
                         f.Reserved==0 && f.Supplies==500 && f.Personnel==50,"Premature order for "+role);
                 }
                 f.ResearchPoints=node.Cost;
-                Require(game.Research(node.Id)==null && f.ResearchPoints==0 && f.Learned(node.Id) &&
-                    (node.Unlock is not Role unlocked || game.RecruitError(unlocked)==null),
+                Require(node.Seconds>0 && game.Research(node.Id)==null && f.ResearchPoints==0 &&
+                    !f.Learned(node.Id) && (node.Unlock is not Role pending || !f.CanRecruit(pending)),
+                    "Instant study "+node.Name);
+                Skirmish.FinishStudyForCheck(f);
+                Require(f.Learned(node.Id) && (node.Unlock is not Role unlocked || game.RecruitError(unlocked)==null),
                     "Study did not unlock "+node.Name);
             }
             Require(f.Slots>slots && game.FleetPrice<price &&
@@ -149,6 +192,16 @@ namespace Siltline.Editor
             Require(f.WorkRate(Works.Trench)>f.WorkRate(Works.Bunker) &&
                 f.WorkRate(Works.Outpost)>f.WorkRate(Works.Bunker) && f.WorkRate(Works.ForwardBase)==f.WorkRate(Works.Outpost),
                 "Specialized construction rates missing");
+            // The extra order slot, supply discounts and refunds must agree
+            // with the actual FOB, including the first order over capacity.
+            int cost=f.UnitCost(Role.Line);
+            Require(cost<Profile.Roster[(int)Role.Line].Cost && f.QueueLimit>game.Rival.QueueLimit,
+                "Recruiting or scheduling benefit missing");
+            for (int i=0;i<f.QueueLimit;++i)
+                Require(game.Enqueue(Role.Line)==null && f.Supplies==500-(i+1)*cost,"Discounted order failed");
+            Require(game.Enqueue(Role.Line)!=null && f.Queue.Count==f.QueueLimit,"FOB exceeded its queue");
+            while (f.Queue.Count>0) game.CancelProduction(0);
+            Require(f.Supplies==500 && f.Personnel==50 && f.Reserved==0,"Discounted refund leaked resources");
             var team=game.Sections(1)[0];
             team.Reserve=0;
             f.Sites[0].Ammo=100;
@@ -206,9 +259,8 @@ namespace Siltline.Editor
             Require(game.Prebuild(Works.Research)!=null,"No space for a lab");
             if (study)
             {
-                f.ResearchPoints=20;
-                foreach (var tech in new[]{Tech.Engineers,Tech.Earthworks,Tech.Triage,Tech.Recovery})
-                    Require(game.Research(tech)==null,"Could not learn "+tech);
+                Skirmish.StudyForCheck(f,Tech.Earthworks);
+                Skirmish.StudyForCheck(f,Tech.Recovery);
             }
             var at=game.FindSite(f,Works.Bunkhouse,f.Yard,0,18).Value;
             Require(game.Commission(Works.Bunkhouse,at,at,game.Groups[0])==null,"Build order failed");

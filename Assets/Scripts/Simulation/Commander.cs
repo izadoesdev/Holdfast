@@ -561,7 +561,7 @@ namespace Siltline
             {
                 if (site.Lost || site.Capture>0) continue;
                 if (freight ? site.Ammo<=0 || !site.Node : !site.Plan.ProvidesCare) continue;
-                float radius=freight?20:own.CareReach(site);
+                float radius=freight?own.ResupplyReach:own.CareReach(site);
                 if ((site.Position-point).sqrMagnitude<radius*radius) return true;
             }
             return false;
@@ -599,8 +599,7 @@ namespace Siltline
                 foreach (var site in own.Sites)
                 {
                     if (site.Lost) continue;
-                    float range=site.Type==Works.Relay?65:site.Type==Works.ForwardBase && site.Run!=null &&
-                        site.Run.Linked?52:0;
+                    float range=own.RadioReach(site);
                     if ((g.Position-site.Position).sqrMagnitude<range*range) { linked=true; break; }
                 }
                 if (!linked) requests.Add(new Request(Service.Relay,g.Position,30,g.Id));
@@ -809,7 +808,7 @@ namespace Siltline
         // prerequisite instead of spending every point on a cheap alternative.
         void Research(int casualties,int sawArmor)
         {
-            if (own.ResearchPoints<=0 || !own.HasLab) return;
+            if (own.ActiveStudy!=null || own.ResearchPoints<=0 || !own.HasLab) return;
             bool Pursue(Tech goal)
             {
                 if (own.Learned(goal)) return false;
@@ -823,8 +822,10 @@ namespace Siltline
             if (now<fieldDemandUntil && own.Works.Count>=2 && Unlock(Role.Specialist)) return;
             if (Unlock(Role.Warden)) return;
             if (own.OpenCountry && own.Count+own.Reserved>=own.Slots-1 && Pursue(Tech.Reserves)) return;
-            if (towns.Count>0 && (Unlock(Role.AFV) || Unlock(Role.Mortar))) return;
+            // The IFV path includes the relay vehicle needed by the towns.
+            // Finish it before opening a new branch for optional equipment.
             if (Unlock(Role.IFV)) return;
+            if (sawArmor>0 && Unlock(Role.Tank)) return;
             if (Unlock(Role.Mortar)) return;
             if (fieldPatients>=2 && Unlock(Role.Ambulance)) return;
             if (Unlock(Role.Drone)) return;
@@ -838,7 +839,14 @@ namespace Siltline
             if (Unlock(Role.Sniper) || Pursue(Tech.Logistics)) return;
             if (own.Supplies<DeliverySchedule.Stores && Pursue(Tech.Freight)) return;
             if (own.Personnel<Profile.Roster[(int)Role.Line].Personnel && Pursue(Tech.Volunteers)) return;
-            foreach (var item in ResearchNode.Tree) if (Pursue(item.Id)) return;
+            // Once the goals above are covered there is no need to bank RP
+            // for an arbitrary branch while other useful studies are ready.
+            foreach (var item in ResearchNode.Tree)
+                if (own.Status(item)==StudyState.Ready)
+                {
+                    Orders.Add(Direction.Study(item.Id));
+                    return;
+                }
         }
 
         // One queue per FOB. Prefer a short trip to the current front, but
@@ -853,7 +861,7 @@ namespace Siltline
                 var site=own.Sites[i];
                 if (site.Lost || site.Type!=Works.ForwardBase) continue;
                 int waiting=own.QueueDepth(site);
-                if (waiting>=Production.QueueLimit) continue;
+                if (waiting>=own.QueueLimit) continue;
                 float cost=Vector2.Distance(target,site.Position)+waiting*60+(site.Capture>0 ? 1000 : 0);
                 if (cost>=best) continue;
                 best=cost;
@@ -1064,7 +1072,7 @@ namespace Siltline
                 staff-=Blueprint.Of(next.Type).Staff;
             }
             if (!saveForUnit && !expanding && crews>0 && casualties<2 && shortages==0 &&
-                own.QueueDepth(own.Sites[0])<Production.QueueLimit &&
+                own.QueueDepth(own.Sites[0])<own.QueueLimit &&
                 tick>=purchaseAfter[(int)Role.Hauler] && !own.Sites[0].Lost && own.Inbound.Fleet<4 &&
                 minutes>=5*own.Inbound.Fleet && staff>=6 && cash>=Skirmish.TruckPrice(own)+110)
             {
@@ -1077,15 +1085,14 @@ namespace Siltline
             void Offer(Role role,int score)
             {
                 if (score<=best || !Eligible(role)) return;
-                var p=Profile.Roster[(int)role];
-                if (p.Cost>cash || p.Personnel>staff) return;
+                if (own.UnitCost(role)>cash || Profile.Roster[(int)role].Personnel>staff) return;
                 best=score;
                 recruit=role;
             }
             if (crews==0) Offer(Role.Engineer,150);
             else if (minutes>=6 && roster[(int)Role.Specialist]==0)
             {
-                if (!service.HasValue && tick<fieldDemandUntil && cash>=Profile.Roster[(int)Role.Specialist].Cost+60)
+                if (!service.HasValue && tick<fieldDemandUntil && cash>=own.UnitCost(Role.Specialist)+60)
                     Offer(Role.Specialist,123);
                 if (backlogWork && crews<2 && hasArmour && vehicle is not Role.Warden)
                     Offer(Role.Engineer,122);

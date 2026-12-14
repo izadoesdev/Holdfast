@@ -194,7 +194,9 @@ namespace Siltline.Editor
             game.Tick();
             var first=f.Queue[0];
             int elapsed=first.Left;
-            Require(game.Research(Tech.Logistics)==null && game.Enqueue(Role.Mortar)==null,"Dispatch upgrade rejected");
+            Require(game.Research(Tech.Logistics)==null,"Dispatch upgrade rejected");
+            Skirmish.FinishStudyForCheck(f);
+            Require(game.Enqueue(Role.Mortar)==null,"Dispatch order rejected");
             var second=f.Queue[1];
             Require(first.Left==elapsed && first.DurationTicks==elapsed+1 &&
                 second.Waiting && second.Left*5==first.DurationTicks*4,"Dispatch changed an earlier order or skipped its discount");

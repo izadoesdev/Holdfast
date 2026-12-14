@@ -362,12 +362,11 @@ namespace Siltline
         {
             s = null;
             if (Winner!=0) return "Battle over";
-            string error = ReservationError(f,role,false,null,out _);
+            string error = ReservationError(f,role,false,null,out var order);
             if (error != null) return error;
-            var unit = Profile.Roster[(int)role];
             if (!FindBay(f,role,out Vector2 entry)) return "No open muster space. Select another base.";
-            f.Supplies -= unit.Cost;
-            f.Personnel -= unit.Personnel;
+            f.Supplies-=order.cost;
+            f.Personnel-=order.staff;
             s = Muster(f,role,entry,f.Depot.Name);
             return null;
         }
@@ -417,8 +416,10 @@ namespace Siltline
             var plan = Blueprint.Of(type);
             int hands = 0;
             foreach (var p in crew.People) if (p.Condition != Condition.Dead && p.Duty != Duty.Evacuated) ++hands;
-            float rate = Company.WorkRate(type)*plan.Rate(crew.Role)*(crew.Role == Role.Mole ? 1 : Mathf.Max(1,hands));
+            float rate = Company.WorkRate(type,crew.Role)*plan.Rate(crew.Role)*(crew.Role == Role.Mole ? 1 : Mathf.Max(1,hands));
             if (rate <= 0) return -1;
+            if (!(crew.Role==Role.Mole && type==Works.Trench) && Parked(Company.Side,Role.Workshop,at))
+                rate*=Company.WorkshopRate;
             float total = plan.Line ? plan.Work*Mathf.Max(1,length) : plan.Work;
             // An excavator only levels the first part of a building's ground.
             if (crew.Role == Role.Mole && !plan.Line) total *= .4f;
@@ -1139,7 +1140,7 @@ namespace Siltline
                 // The excavator works its way along the zigzag from beside it.
                 if (w.Away(leader.Position) > 7.5f && w.Done <= 0) return;
                 leader.Duty = Duty.Working;
-                w.Done += w.Plan.Rate(Role.Mole)*Step*f.WorkRate(w.Type);
+                w.Done += w.Plan.Rate(Role.Mole)*Step*f.WorkRate(w.Type,Role.Mole);
                 var p = w.Along(w.Metres);
                 var ahead = w.Along(w.Metres+.6f)-p;
                 if (ahead.sqrMagnitude > .0001f) leader.Facing = ahead.normalized;
@@ -1150,8 +1151,8 @@ namespace Siltline
             }
             else
             {
-                float rate = w.Plan.Rate(s.Role,w.Progress)*f.WorkRate(w.Type);
-                if (Parked(s.Side,Role.Workshop,w.Start)) rate*=1.35f;
+                float rate = w.Plan.Rate(s.Role,w.Progress)*f.WorkRate(w.Type,s.Role,w.Conversion);
+                if (Parked(s.Side,Role.Workshop,w.Start)) rate*=f.WorkshopRate;
                 foreach (var p in s.People)
                 {
                     if (rate<=0 || !p.Mobile || p.Walking || p.LastOrder!=s.LastOrder ||

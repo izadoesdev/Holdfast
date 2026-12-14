@@ -19,20 +19,22 @@ namespace Siltline
         void Replacements(Force f)
         {
             var desk=Desk(f.Side);
+            int radius=20+f.Bonus(Tech.Reception);
             foreach (var s in Teams(f.Side))
             {
                 if (!s.Stats.Human || s.Party>=0 || s.Wiped || s.Safe || s.Isolated) continue;
                 var g=desk.Units[s.Id];
                 int cost=(s.Stats.Cost+s.Stats.Members-1)/s.Stats.Members;
+                if (f.Learned(Tech.Cadre)) cost=Mathf.RoundToInt(cost*(100-f.Bonus(Tech.Cadre))/100f);
                 var vacancy=g.Dead>0 && !g.Pending && f.Personnel>0 && f.Supplies>=cost
                     ? Vacancy(s,g) : null;
-                var site=vacancy==null ? null : ReplacementSite(f,s);
+                var site=vacancy==null ? null : ReplacementSite(f,s,radius);
                 if (site!=s.ReplacementBase)
                 {
                     s.ReplacementBase=site;
                     s.ReplacementDue=site==null ? 0 : Ticks+(f.Learned(Tech.Replacements) ? ReplacementTicks/2 : ReplacementTicks);
                 }
-                if (site==null || Ticks<s.ReplacementDue || !EntryPoint(f,s,site,out var at)) continue;
+                if (site==null || Ticks<s.ReplacementDue || !EntryPoint(f,s,site,radius,out var at)) continue;
 
                 // Commit only on arrival. The section, its orders, reserve and
                 // everyone else's array positions remain unchanged.
@@ -43,7 +45,10 @@ namespace Siltline
                 foreach (var p in s.People) duplicate|=p.Name==name;
                 foreach (var p in g.Fallen) duplicate|=p.Name==name;
                 if (duplicate) name+=" "+(key-FirstReplacement+1);
-                var recruit=new Person(name,s,at,key,vacancy.Slot) { Experience=0, LastOrder=s.LastOrder };
+                var recruit=new Person(name,s,at,key,vacancy.Slot)
+                {
+                    Experience=f.Bonus(Tech.ReliefTraining), LastOrder=s.LastOrder
+                };
                 people[index]=s.People[recruit.Slot]=recruit;
                 s.LocalReports[recruit.Slot]=new PersonReport(recruit,Ticks);
                 s.NextReport=Ticks+1;
@@ -75,7 +80,7 @@ namespace Siltline
             return vacancy;
         }
 
-        Site ReplacementSite(Force f,Section s)
+        Site ReplacementSite(Force f,Section s,int radius)
         {
             foreach (var site in f.Sites)
             {
@@ -83,7 +88,7 @@ namespace Siltline
                     (site!=f.Sites[0] && (f.Sites[0].Lost || site.Run?.Linked!=true))) continue;
                 bool safe=true;
                 foreach (var p in s.People)
-                    if (p.Health!=Condition.Dead && DistanceSquared(p.Position,site.Position)>20*20)
+                    if (p.Health!=Condition.Dead && DistanceSquared(p.Position,site.Position)>radius*radius)
                     { safe=false; break; }
                 if (!safe) continue;
                 foreach (var p in people)
@@ -94,13 +99,13 @@ namespace Siltline
             return null;
         }
 
-        bool EntryPoint(Force f,Section s,Site site,out Vector2 at)
+        bool EntryPoint(Force f,Section s,Site site,int radius,out Vector2 at)
         {
             for (int i=0;i<48;++i)
             {
                 float angle=i*2.39996f;
                 at=s.Position+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(1.6f+i*.09f);
-                if (DistanceSquared(at,site.Position)>400 || f.Inbound.Reserved(at,1) ||
+                if (DistanceSquared(at,site.Position)>radius*radius || f.Inbound.Reserved(at,1) ||
                     !Map.Routes.OpenSegment(s.Position,at,Travel.Foot)) continue;
                 bool clear=true;
                 foreach (var p in people)

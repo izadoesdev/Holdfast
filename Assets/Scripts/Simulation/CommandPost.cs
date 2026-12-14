@@ -355,6 +355,7 @@ namespace Siltline
             float separation = Mathf.Min(1, Vector2.Distance(camp, s.Position)/191);
             float equipment = s.Radio == 2 ? .34f : s.Radio == 1 ? .65f : 1;
             float service = supported ? .61f : 1;
+            service*=1-s.Bonus(Tech.Channels)/100f;
             const float distance = 48;
             return Mathf.Max(2, Mathf.RoundToInt((4 + distance*separation + 24*load)*equipment*service));
         }
@@ -373,7 +374,7 @@ namespace Siltline
                 var person = s.People[i];
                 if (person == s.Leader || s.Safe || s.Wiped) continue;
                 float gap = Mathf.Min(1,Vector2.Distance(person.Position,s.Position)/50);
-                int lag = Mathf.RoundToInt((4+gap*34+person.Strain*11)/(s.Radio+1));
+                int lag = Mathf.RoundToInt((4+gap*34+person.Strain*11)/(s.Radio+1)*(1-s.Bonus(Tech.RollCalls)/100f));
                 messages.Add(new Message(now+lag,s,i,new PersonReport(person,now)));
             }
             var packet = new RollCall(s,now);
@@ -405,6 +406,7 @@ namespace Siltline
         public void Local(Person p, int slot, int serial, System.Action order)
         {
             int response = 2 + (slot*13+p.Key*7+serial*3)%17;
+            response=Mathf.RoundToInt(response*(1-p.Team.Bonus(Tech.Briefings)/100f));
             messages.Add(new Message(now+1+response/(p.Team.Radio+1), () =>
             {
                 if (p.Team.LastOrder == serial) order();

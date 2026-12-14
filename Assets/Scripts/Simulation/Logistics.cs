@@ -169,13 +169,24 @@ namespace Siltline
         // Open districts house both services at the original FOB.
         internal static int OpenSlots => Blueprint.Of(Siltline.Works.Research).Slots+Blueprint.Of(Siltline.Works.Bunkhouse).Slots;
 
+        public int SiteSlots(Works type) => Blueprint.Of(type).Slots+(type switch
+        {
+            Siltline.Works.Bunkhouse => Bonus(Tech.Quarters),
+            Siltline.Works.ForwardBase => Bonus(Tech.Annex),
+            _ => 0
+        });
+
         public int Slots
         {
             get
             {
-                int slots = 4+(Learned(Tech.Reserves) ? ResearchNode.ExtraSlots : 0);
+                int slots=4+Bonus(Tech.Reserves);
                 if (OpenCountry && !Sites[0].Lost) slots+=OpenSlots;
-                foreach (var s in Sites) if (!s.Lost) slots += s.Plan.Slots;
+                foreach (var s in Sites)
+                {
+                    if (s.Lost) continue;
+                    slots+=s==Sites[0] ? s.Plan.Slots : SiteSlots(s.Type);
+                }
                 return slots;
             }
         }
@@ -291,9 +302,10 @@ namespace Siltline
 
         internal bool MobileRelay(Section s)
         {
+            int radius=35+s.Bonus(Tech.MobileRelay);
             foreach (var vehicle in vehicles)
                 if (vehicle.Team.Side==s.Side && vehicle.Team.Role==Role.AFV && vehicle.Mobile &&
-                    !vehicle.Team.Safe && !vehicle.Team.Isolated && (vehicle.Position-s.Position).sqrMagnitude<35*35)
+                    !vehicle.Team.Safe && !vehicle.Team.Isolated && (vehicle.Position-s.Position).sqrMagnitude<radius*radius)
                     return true;
             return false;
         }
@@ -512,13 +524,14 @@ namespace Siltline
         void ReceiveDeliveries(Force f)
         {
             var desk = Desk(f.Side);
-            f.AdvanceResearch();
+            if (f.AdvanceResearch() is ResearchNode completed)
+                desk.LogAt(Ticks,"Research complete / "+completed.Name);
             int recruits=f.NextRecruits;
             if (!f.Sites[0].Lost && f.Inbound.Advance())
             {
                 f.Supplies+=f.DeliveryStores;
                 f.Personnel+=recruits;
-                f.Sites[0].Ammo=Mathf.Min(2400,f.Sites[0].Ammo+360);
+                f.Sites[0].Ammo=Mathf.Min(2400+f.Bonus(Tech.Warehouse),f.Sites[0].Ammo+360+f.Bonus(Tech.Pallets));
                 desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{f.DeliveryStores} supplies  +{recruits} personnel  /  ammo stocked");
             }
             SupplyTrucks(f);

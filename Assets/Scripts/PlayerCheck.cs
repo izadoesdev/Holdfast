@@ -666,10 +666,55 @@ namespace Siltline
                 foreach (var person in game.Sections(-1)[0].People)
                     person.ResolveInjury(game.Map,true,0,game.Ticks,source:f);
                 yield return null;
+                bool resume=!field.Paused;
+                if (resume) field.Act(Action.Pause);
+                int earned=f.ResearchPoints;
+                Require(earned==game.Sections(-1)[0].People.Length*ResearchNode.PersonPoints ? null : "Missing kill credit");
                 yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Drones));
-                Require(!f.Learned(Tech.Drones) && f.ResearchPoints==4 ? null : "Skipped the prerequisite");
+                Require(f.ActiveStudy==null && !f.Learned(Tech.Drones) && f.ResearchPoints==earned ? null : "Skipped the prerequisite");
                 yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Snipers));
-                Require(f.Learned(Tech.Snipers) && f.ResearchPoints==2 ? null : "Sniper research failed");
+                var snipers=ResearchNode.For(Tech.Snipers);
+                Require(f.ActiveStudy==snipers && !f.CanRecruit(Role.Sniper) && f.ResearchPoints==earned-snipers.Cost
+                    ? null : "Sniper research was free or instant");
+                for (int i=0;i<snipers.Seconds*Production.TicksPerSecond/2;i++) f.AdvanceResearch();
+                Point(mouse,new Vector2(10,50));
+                yield return null;
+                Save(lens,target,"ResearchProgress");
+                yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)Tech.Guards));
+                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Guards));
+                Require(f.ActiveStudy==snipers && !f.Learned(Tech.Guards) ? null : "Started a second research project");
+                yield return Click(mouse,hud.ControlCenter(Action.Research));
+                Require(!hud.ResearchOpen && f.ActiveStudy==snipers && !hud.HasPanelControl(Action.CancelResearch,0)
+                    ? null : "Closing research lost the project or left its control active");
+                Save(lens,target,"ResearchRunning");
+                yield return Click(mouse,hud.ControlCenter(Action.Research));
+                Require(hud.HasPanelControl(Action.Study,(int)Tech.Snipers) ? null : "Research did not return to the active project");
+                lab.Lost=true;
+                int remaining=f.StudyTicksLeft;
+                f.AdvanceResearch();
+                Require(f.StudyTicksLeft==remaining ? null : "Research continued after losing the lab");
+                yield return null;
+                Save(lens,target,"ResearchSuspended");
+                int beforeCancel=f.ResearchPoints;
+                yield return Click(mouse,hud.ControlCenter(Action.CancelResearch));
+                Require(f.ActiveStudy==null && !f.CanRecruit(Role.Sniper) && f.ResearchPoints==beforeCancel+snipers.Cost
+                    ? null : "Study cancellation failed to restore points");
+                lab.Lost=false;
+                yield return null;
+
+                // Keep the rest of the scenario frozen while exercising each
+                // research tick, including the final one that unlocks orders.
+                void FinishStudy(Tech id)
+                {
+                    var study=ResearchNode.For(id);
+                    Require(f.ActiveStudy==study ? null : "Study did not start "+id);
+                    for (int i=1;i<study.Seconds*Production.TicksPerSecond;i++) f.AdvanceResearch();
+                    Require(!f.Learned(id) && f.StudySecondsLeft==1 ? null : "Study finished early "+id);
+                    f.AdvanceResearch();
+                    Require(f.Learned(id) && f.ActiveStudy==null ? null : "Study did not finish "+id);
+                }
+                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Snipers));
+                FinishStudy(Tech.Snipers);
                 Point(mouse,new Vector2(10,50));
                 yield return null;
                 Save(lens,target,"ResearchTree");
@@ -719,11 +764,15 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Tank));
                 Require(hud.ResearchFocus==Tech.Tanks && f.Queue.Count==0 && hud.HasPanelControl(Action.Study,(int)Tech.Carriers)
                     ? null : "Locked heavy armor missed its branch");
+                int bank=f.ResearchPoints;
                 yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Tanks));
-                Require(!f.Learned(Tech.Tanks) && f.ResearchPoints==2 ? null : "Skipped the armor path");
+                Require(f.ActiveStudy==null && !f.Learned(Tech.Tanks) && f.ResearchPoints==bank ? null : "Skipped the armor path");
+                for (int i=bank;i<ResearchNode.For(Tech.Carriers).Cost;i++) f.CreditLoss(Role.Line);
                 yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Carriers));
-                Require(f.Learned(Tech.Carriers) && f.NextStudy(Tech.Tanks)==Tech.AFV && hud.ResearchFocus==Tech.Tanks
+                FinishStudy(Tech.Carriers);
+                Require(f.NextStudy(Tech.Tanks)==Tech.AFV && hud.ResearchFocus==Tech.Tanks && !f.CanRecruit(Role.Tank)
                     ? null : "Lost the next prerequisite");
+                if (resume) field.Act(Action.Pause);
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,narrow,"ResearchNarrow");
@@ -4572,12 +4621,26 @@ namespace Siltline
         // They still need a lab and must pass the regular purchase checks.
         internal static void StudyForCheck(Force f,Role role)
         {
-            while (!f.CanRecruit(role))
+            if (ResearchNode.RequiredFor(role) is ResearchNode node) StudyForCheck(f,node.Id);
+        }
+
+        internal static void StudyForCheck(Force f,Tech tech)
+        {
+            while (!f.Learned(tech))
             {
-                var next=f.NextStudy(ResearchNode.RequiredFor(role).Id);
+                var next=f.NextStudy(tech);
                 f.ResearchPoints=Mathf.Max(f.ResearchPoints,ResearchNode.For(next).Cost);
                 if (f.Study(next) is string error) throw new System.InvalidOperationException(error);
+                FinishStudyForCheck(f);
             }
+        }
+
+        internal static void FinishStudyForCheck(Force f)
+        {
+            if (!f.HasLab || f.ActiveStudy==null) throw new System.InvalidOperationException("No working lab project");
+            int remaining=f.StudyTicksLeft;
+            for (int i=0;i<remaining;i++) f.AdvanceResearch();
+            if (f.ActiveStudy!=null) throw new System.InvalidOperationException("Study failed to finish");
         }
 
         // The pose replay supplies its own positions and actions, not AI.

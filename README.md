@@ -131,9 +131,10 @@ six walk in from the edge of the map and gather near your starting FOB.
 ## Building and recruiting
 
 Choose a FOB, then order infantry, ground vehicles or support units. Each FOB
-handles four orders in sequence and works independently. A forward FOB adds
-three unit slots and sends teams out from its own perimeter. **G** sets a
-rally point for new arrivals. Changing FOBs leaves existing orders at their
+handles four orders in sequence and works independently. **Scheduling**
+raises that limit to five. A forward FOB adds three unit slots, or four
+with **Base annex**, and sends teams out from its own perimeter. **G** sets
+a rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
 Orders reserve supplies, people and a unit slot. Right-click a unit row to cancel
@@ -154,34 +155,42 @@ to the post. Right-click with a selected squad to send people already nearby.
 
 ## Research
 
-You can order **rifle squads, scouts, medics, engineers, excavators and supply
-trucks** immediately if you have the people, supplies and space. Selecting
-a locked unit opens its research branch and shows what to study next.
-Choose a branch in the sidebar to see its paths. Each filled mark is a
-completed study. The number marked **ready** counts studies you can buy now.
-Choose an order tab below the branches to go straight back to that list.
+Press **U** to browse **90 studies in ten branches**. Start with rifle squads,
+scouts, medics, engineers, excavators and supply trucks. Choose a locked unit
+to highlight its next study. With the lab idle, the tree shows the remaining
+RP, study time and expected wait if you earn no more combat rewards.
 
-Press **U** to open the research tree. Dry Hollow and White Basin use the
-lab at your main FOB. On Alder Reach and Frostmill, choose **Build research
-lab** to place one inside a base area for 90 supplies and two people. Earn **1 RP per enemy killed** and **3 RP per enemy vehicle
-destroyed**, even before the lab opens. A working lab also earns **1 RP per
-minute**. On the river maps, extra labs keep research running if one falls. Losing the last
-lab pauses its clock and new studies. You keep your points and learned skills
-until the match ends. The rival plays by the same rules.
+On Dry Hollow and White Basin, the main FOB has a lab. On Alder Reach and
+Frostmill, choose **Build research lab** inside a base area. It costs
+90 supplies and two people. Each enemy killed earns **1 RP** and each enemy
+vehicle destroyed earns **3 RP**, even before you have a lab. A working lab
+earns **1 RP every 75 seconds** while you play, including during research.
 
-Each branch starts with one study. You can follow either path from there.
-**Heavy tanks cost 11 RP to unlock** through Carriers (1), Swift (2),
-Badger (3) and Heavy armor (5). Motorization is optional. Research unlocks
-the order, then the FOB charges the usual supplies, personnel and slot.
+Both sides study **one project at a time**. You spend the RP when you start
+and get the benefit when the timer ends. Close the tree to keep playing.
+Reopen it to check progress or cancel for a full refund. Cancellation discards
+the time spent. Extra labs provide backup. Losing your last lab pauses both
+clocks until you retake it or build another. Completed studies last all match.
 
-| Branch | First study | One path | Other path |
-|---|---|---|---|
-| Infantry | Machine gunners | AT teams → mortars | Faster muster → two unit slots |
-| Armor | Armored carriers | Swift AFV → Badger IFV → heavy tanks | Swift AFV → faster armor dispatch |
-| Recon | Snipers | Drone teams → faster launch | Extended outpost radio → more frequent reports |
-| Engineering | Specialists | Faster construction → faster digging | Workshops → faster FOB and outpost builds |
-| Logistics | Shorter dispatch times | More supplies → more people per truck | Faster resupply → cheaper convoy trucks |
-| Medical | Faster medic dispatch | Faster care → wider clinic coverage | Ambulances → faster replacements |
+**Heavy tanks take five studies and 21 RP.** Follow Carriers (3 RP), Swift
+(3), Badger (4), Heavy haul (4) and Heavy armor (7). With the points banked,
+these take 9 minutes 35 seconds. With lab income alone, starting each study
+as soon as you can, carriers unlock after 5 minutes and tanks after 29 minutes
+15 seconds. These times start when the lab opens. Order the unit separately
+at a FOB and allow time for dispatch and travel.
+
+| Branch | First study | What you can work toward |
+|---|---|---|
+| Infantry | Heavy infantry | Mortars, faster recruiting, extra unit slots and less fatigue |
+| Armor | Carriers | Heavy tanks, lower vehicle costs and shorter dispatch times |
+| Recon | Snipers | Drones, quicker scouting reports and trained scouts |
+| Engineering | Field engineering | Workshops, faster digging and faster base construction |
+| Logistics | Dispatch | More supplies, volunteers, bigger shipments and cheaper convoys |
+| Medical | Triage | Ambulances, faster treatment and replacements |
+| Personnel | Rest rotations | Better rest, training and lower recruiting costs |
+| Signals | Signals | Wider radio coverage, faster orders and stock reports |
+| Fieldworks | Bagging crews | Faster fortification, building conversions and site preparation |
+| Bases | Scheduling | Larger queues, more housing and stronger supply roads |
 
 ## Automatic construction
 
@@ -372,8 +381,10 @@ no label over the wounded: a unit's hurt count is on its counter and card, and
 the radio log reports each unit's first casualties and its losses once per
 report rather than each soldier. Death is permanent. After recovery
 and reporting, a depleted foot unit can take a replacement after 10 quiet
-seconds together at an active, supplied FOB. Each replacement costs one
-person and the unit's per-member supply cost rounded up.
+seconds together at an active, supplied FOB. **Relief crews** cuts this to
+five seconds. Each replacement costs one person and the unit's per-member
+supply cost rounded up. **Reserve cadre** discounts that cost by 20% and
+**Induction** gives replacements 12 starting XP.
 
 ## Watching the units
 
