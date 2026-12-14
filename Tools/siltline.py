@@ -74,6 +74,8 @@ def say(message):
 
 
 def seconds(span):
+    if span < 1:
+        return f"{span*1000:.0f}ms"
     return f"{span:.1f}s" if span < 60 else f"{int(span//60)}m{int(span % 60):02d}s"
 
 
@@ -1103,7 +1105,9 @@ def compile_scripts(folder):
         stamp.unlink(missing_ok=True)
         output.unlink(missing_ok=True)
         rsp.write_text(content)
-        process = subprocess.Popen(csc+["-noconfig", "-shared", f"@{rsp}"], cwd=STAGE,
+        # A shared compiler client can spend 20 seconds waiting for its
+        # server. Run Roslyn directly on misses. Hits skip it altogether.
+        process = subprocess.Popen(csc+["-noconfig", f"@{rsp}"], cwd=STAGE,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         return name, output, key.digest(), process
 
