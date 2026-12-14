@@ -164,7 +164,7 @@ namespace Siltline.Editor
 
             internal string Summary =>
                 $"worst tick {Worst:F2} ms, tick p99 {Timings.Percentile(Part.Tick,.99):F2} ms, worst 4x frame {WorstFrame:F2} ms, "+
-                $"{(measured == 0 ? 0 : allocated/measured)} bytes allocated per tick (most {worstAllocation}), vehicle stall {Vehicles.Longest*Skirmish.Step:F0} s, freight stall {Vehicles.FreightLongest*Skirmish.Step:F0} s";
+                $"{(measured == 0 ? 0 : allocated/measured)} bytes allocated per tick (most {worstAllocation}), vehicle stall {Vehicles.Longest*Skirmish.Step:F0} s, freight stall {Vehicles.FreightLongest*Skirmish.Step:F0} s, stationary on route {Vehicles.FreightStill*Skirmish.Step:F1} s";
 
             internal void Require()
             {
@@ -184,11 +184,10 @@ namespace Siltline.Editor
             const int Limit = 30*20;
             readonly string name;
             readonly Dictionary<Person,(Vector2 goal,float best,int since)> tracks = new();
-            // Supply trucks drive through their own road users, not as people.
-            // Measured and reported, not yet required: on the 480 m map trucks
-            // still swap between two blocked detours (seed 20967: 283 s).
+            // A detour or a pull-over can increase remaining distance. Keep the
+            // route high-water mark and check time stopped independently.
             readonly Dictionary<SupplyRun,(Vector2 goal,float best,int since)> freight = new();
-            internal int FreightLongest;
+            internal int FreightLongest, FreightStill;
             internal string FreightWorst = "none";
             internal int Longest;
             internal string Worst = "none";
@@ -223,6 +222,7 @@ namespace Siltline.Editor
                 {
                     var run = site.Run;
                     if (run == null) continue;
+                    if (run.Moving && !site.Lost) FreightStill = Math.Max(FreightStill,run.Driver.Still);
                     float left = run.RouteLeft;
                     if (!freight.TryGetValue(run,out var t) || !run.Moving || site.Lost || (t.goal-run.LegEnd).sqrMagnitude > 1 || now < t.since)
                         t = (run.LegEnd,left,now);
@@ -241,8 +241,11 @@ namespace Siltline.Editor
                 }
             }
 
-            internal void Require() =>
+            internal void Require()
+            {
                 LoadChecks.Require(Longest <= Limit,$"{name}: a vehicle made no progress for {Longest*Skirmish.Step:F0} s: {Worst}");
+                LoadChecks.Require(FreightStill <= Limit,$"{name}: a supply truck stopped on its route for {FreightStill*Skirmish.Step:F1} s");
+            }
         }
 
         // The systems that took most of the last tick.

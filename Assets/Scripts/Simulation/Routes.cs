@@ -530,15 +530,15 @@ namespace Siltline
         // A parked body is a temporary obstacle for one search, not a
         // terrain revision. Save only the bits we set and never cache them.
         readonly List<int> temporary=new(128);
+        int[] detourAreas=new int[Blocks*Parts];
         internal bool Around(Vector2 start,Vector2 goal,Vector2 center,Vector2 facing,Travel mode,List<Vector2> result,bool pedestrian=false,RoadUser driver=null)
         {
-            // A temporary closure forces two full connectivity labellings.
             // Don't pay for several speculative detours in one tick.
             if (spent>=Blocks/4 || mode==Travel.Foot && !FootSpare) return false;
             if (!Free(start,mode) || !Free(goal,mode) || !Reachable(start,goal,mode)) return false;
             byte mask=(byte)mode;
             int first=Cell(start),last=Cell(goal);
-            var layer=layers[mode==Travel.Foot ? 0 : 1];
+            var layer=Layer(mode);
             bool touched=false;
             try
             {
@@ -553,7 +553,10 @@ namespace Siltline
                 }
                 // The pieces see the bodies too, so a way they close fails at
                 // once and a way round them is steered like any other route.
-                touched=true;
+                // Preserve the permanent connectivity map. The same scratch
+                // labels serve both travel modes since detours are synchronous.
+                touched=temporary.Count>0;
+                if (touched) layer.SwapAreas(ref detourAreas);
                 foreach (int cell in temporary) layer.Touch(cell);
                 return mode==Travel.Foot ? TryFootDetour(start,goal,result) : Plan(start,goal,mode,result);
             }
@@ -565,9 +568,14 @@ namespace Siltline
                     blocked[cell]&=(byte)~mask;
                     if (touched) layer.Touch(cell);
                 }
-                // Changing the pieces and back numbers every area twice, about
-                // 360 cells' worth each on the 480 m map (0.08 ms measured):
-                // charge it, so detours in one tick stay within its share.
+                // Only the changed blocks need splitting again. Their original
+                // cells give the same piece indices, so the saved labels are
+                // exact, even for a failed search. Keep the same work budget.
+                if (touched)
+                {
+                    layer.SwapAreas(ref detourAreas);
+                    layer.Refresh(relabel:false);
+                }
                 if (temporary.Count != 0) spent += 2*(Blocks/8);
                 temporary.Clear();
             }
@@ -927,7 +935,8 @@ namespace Siltline
             // masks together, in the same order the guide visits them.
             readonly ushort[] corners = new ushort[Blocks*4];
             readonly bool[] cornersReady = new bool[Blocks];
-            readonly int[] area = new int[Blocks*Parts];
+            int[] area = new int[Blocks*Parts];
+            internal void SwapAreas(ref int[] other) => (area,other)=(other,area);
             // What crossing each piece costs against open ground, in percent:
             // wheels pay for every cell beside a wall or fence (see Tight).
             internal readonly short[] weight = new short[Blocks*Parts];
@@ -955,7 +964,7 @@ namespace Siltline
             internal bool Open(int cell) => part[cell] != 0;
             internal int Area(int cell) => part[cell] == 0 ? 0 : area[Node(cell)];
 
-            internal void Refresh()
+            internal void Refresh(bool relabel=true)
             {
                 if (dirty.Count == 0) return;
                 foreach (int b in dirty) Split(b);
@@ -977,7 +986,7 @@ namespace Siltline
                     marked[b] = false;
                 }
                 dirty.Clear();
-                Label();
+                if (relabel) Label();
             }
 
             void Split(int b)
