@@ -886,6 +886,7 @@ namespace Siltline.Editor
         // the other side's commander takes buildings near its posts.
         static string Buildings(Vale vale)
         {
+            WindowWatch(vale);
             // Both ends are open, but the segment clips the far corner beyond
             // the circular scenery obstacle. Check the swept path, not just stops.
             var routes=new Routes();
@@ -1051,6 +1052,68 @@ namespace Siltline.Editor
                 "blocked doorstep left evacuee in a wall");
             return $"{house.Name} {house.Capacity} posts, {outside} in cover, bunkered in 2 visits, resident held {held.Name} with {inside}, collapse hurt {hurt}";
 
+        }
+
+        static void WindowWatch(Vale vale)
+        {
+            var map=new Battlefield(vale);
+            var house=map.Structures.Find(b=>b.Model=="Farm" || b.Model=="Mill");
+            Require(house!=null,"watch fixture needs a two-storey building");
+            var squad=new Section(0,1,Role.Line,"Watch",house.Door,-1,map,10);
+            int tick=0;
+            foreach (var p in squad.People)
+            {
+                p.Position=p.Previous=house.Door;
+                Require(p.Hold(map,house,1),"window reservation");
+                p.Step(map,++tick);
+                tick+=10;
+            }
+            int sides=0;
+            foreach (var p in squad.People)
+            {
+                bool first=true;
+                foreach (var q in squad.People)
+                    if (q.Key<p.Key && Vector2.Dot(house.Facing(p.Post),house.Facing(q.Post))>.95f) first=false;
+                if (first) ++sides;
+            }
+            Require(sides==4,"squad left a side unwatched");
+            var scout=squad.Leader;
+            int changed=0;
+            float left=0,right=0;
+            for (;tick<1300;tick++)
+            {
+                if (tick==250)
+                {
+                    var wall=house.Facing(scout.Post);
+                    var contact=house.Window(scout.Post)+(wall+Vector2.Perpendicular(wall))*12;
+                    scout.See(new Sighting(500,tick,"Watch",contact,-wall,Role.Line));
+                }
+                int walking=0;
+                foreach (var p in squad.People)
+                {
+                    int old=p.Post;
+                    var from=p.Position;
+                    p.Step(map,tick);
+                    Require(p.Inside && house.Holders[p.Post]==p,"lost window reservation");
+                    Require((p.Position-from).sqrMagnitude<.04f,"jump between posts");
+                    if (!p.AtPost) ++walking;
+                    if (old!=p.Post && Vector2.Dot(house.Facing(old),house.Facing(p.Post))<.5f) ++changed;
+                }
+                if (tick>250) Require(walking<=1,"several sentries patrolling together");
+                if (tick==280)
+                {
+                    Require(walking==0,"left a window during a fresh sighting");
+                    Require(Mathf.Abs(Vector2.SignedAngle(house.Facing(scout.Post),scout.Facing)-45)<1,
+                        "lookout ignored a recent sighting");
+                }
+                if (scout.AtPost)
+                {
+                    float angle=Vector2.SignedAngle(house.Facing(scout.Post),scout.Facing);
+                    left=Mathf.Min(left,angle);
+                    right=Mathf.Max(right,angle);
+                }
+            }
+            Require(changed>0 && left< -15 && right>15,"no change of watch or visual sweep");
         }
 
         static string Movement(Vale vale)

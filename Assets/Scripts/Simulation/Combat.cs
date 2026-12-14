@@ -113,7 +113,7 @@ namespace Siltline
 
         public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1)
         {
-            if (window!=null && observer.Duty!=Duty.Holding) return false;
+            if (window!=null && (!observer.AtPost || observer.Duty!=Duty.Holding)) return false;
             var delta=point-Eye;
             if (window!=null && Vector2.Dot(window.Facing(observer.Post),delta)<=0) return false;
             float d=delta.sqrMagnitude, reach=Radius*share;
@@ -159,7 +159,7 @@ namespace Siltline
             Role.Medic or Role.Engineer or Role.Mortar => 40, _ => 0
         }+(Gunner ? 14 : 0);
         public bool CanShoot => Mobile && Target!=null && patient==null && Duty!=Duty.Working &&
-            (!Inside || Duty==Duty.Holding) && Helper==null;
+            (!Inside || AtPost && Duty==Duty.Holding) && Helper==null;
 
         int nextCover, alarmUntil;
         // Shot at, suppressed or alarmed by a sighting just now.

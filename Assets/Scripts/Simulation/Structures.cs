@@ -30,6 +30,8 @@ namespace Siltline
         readonly Vector2 half;
         readonly float cos, sin;
         internal readonly Person[] Holders;
+        readonly int[] lastWatch;
+        int nextRound;
         internal int DoorFreeAt;
         public int Fortification { get; internal set; }
         // Height of the floor people hold: the platform of a watchtower.
@@ -119,6 +121,7 @@ namespace Siltline
                 facings[i] = (FromModel(layout[i].at+layout[i].facing)-posts[i]).normalized;
             }
             Holders = new Person[posts.Length];
+            lastWatch = new int[posts.Length];
             BreakOrigin=Corner(id%4);
             Doorway = FromModel(new Vector2(0,-half.y+.45f));
             ways = new Vector3[posts.Length][];
@@ -309,20 +312,74 @@ namespace Siltline
             return Vector2.zero;
         }
 
+        int Watching(int post)
+        {
+            int count=0;
+            for (int i=0;i<Holders.Length;i++)
+                if (Holders[i]!=null && Vector2.Dot(facings[post],facings[i])>.95f) ++count;
+            return count;
+        }
+
         // Claim a post for someone outside. No one shares a building with the other side.
         internal int Reserve(Person p)
         {
             if (Collapsed) return -1;
             int free = -1;
+            int fewest=int.MaxValue;
+            bool upstairs=false, occupied=false;
+            for (int i=0;i<Holders.Length;i++)
+                if (Holders[i]!=null) { occupied=true; upstairs|=Storey(i)>0; }
             for (int i = 0; i < Holders.Length; ++i)
             {
                 var other = Holders[i];
                 if (other == p) return i;
-                if (other == null) { if (free < 0 && Available(i)) free = i; }
+                if (other == null)
+                {
+                    if (!Available(i)) continue;
+                    // Spread the first arrivals across walls, then floors.
+                    // Keep the authored order for fixed installations.
+                    int count=CanAdapt ? Watching(i) : 0;
+                    if (count<fewest || count==fewest && CanAdapt && occupied && !upstairs && Storey(i)>Storey(free))
+                    {
+                        free=i;
+                        fewest=count;
+                    }
+                }
                 else if (other.Team.Side != p.Team.Side) return -1;
             }
             if (free >= 0) Holders[free] = p;
             return free;
+        }
+
+        // Only one relief at a time. A spare pair of eyes can change sides;
+        // a lone sentry on a wall moves only to cover a completely blind one.
+        internal int Round(Person p,int tick)
+        {
+            if (tick<nextRound || !CanAdapt || Collapsed || Service!=null) return -1;
+            foreach (var other in Holders)
+                if (other!=null && (!other.AtPost || other.Target!=null || other.UnderFire(tick) ||
+                    other.HasNews(tick) || other.Team.Work!=null)) return -1;
+            int current=Watching(p.Post), best=-1, fewest=current;
+            for (int i=0;i<Holders.Length;i++)
+            {
+                if (Holders[i]!=null || !Available(i) || Vector2.Dot(facings[p.Post],facings[i])>.95f) continue;
+                int count=Watching(i);
+                if (count>current || current==1 && count!=0) continue;
+                if (best<0 || count<fewest || count==fewest && lastWatch[i]<lastWatch[best])
+                {
+                    best=i;
+                    fewest=count;
+                }
+            }
+            if (best>=0)
+            {
+                // Mark the whole side, not just one of its windows, so a
+                // small detail cycles through all the otherwise empty walls.
+                for (int i=0;i<Holders.Length;i++)
+                    if (Vector2.Dot(facings[p.Post],facings[i])>.95f) lastWatch[i]=tick;
+                nextRound=tick+200;
+            }
+            return best;
         }
 
         internal void Release(Person p, int post)
@@ -511,6 +568,7 @@ namespace Siltline
         // the index of the last point of Building.Step reached, -1 outside the doorway.
         readonly System.Collections.Generic.List<float> rise = new System.Collections.Generic.List<float>(8);
         int reached = -1;
+        int relief=-1, nextWatch;
         // Height of the floor under someone inside above the ground floor: up a flight of
         // stairs or on the upper floor of a farmhouse or mill.
         public float Lift { get; private set; }
@@ -589,6 +647,7 @@ namespace Siltline
         // Back the way they came in, down the stairs and out through the door.
         void Exit()
         {
+            relief=-1;
             exiting = true;
             hall.Clear();
             rise.Clear();
@@ -606,7 +665,8 @@ namespace Siltline
         {
             exiting = false;
             after = null;
-            Way(reached+1);
+            Way(relief>=0 ? reached : reached+1);
+            relief=-1;
         }
 
         void Way(int from)
@@ -687,13 +747,53 @@ namespace Siltline
             Building.DoorFreeAt=tick+9;
             Inside = true;
             exiting = false;
+            nextWatch=tick+240+Key%97;
             reached = -1;
             Way(0);
             Duty = Duty.Moving;
         }
 
-        // Inside walls there is no route grid: walk straight between door and post.
-        void Indoors(Battlefield map)
+        // Retrace the authored room path to the last common waypoint. Keep
+        // the old reservation until the junction so an interrupted round
+        // can always retrace the correct stairs or return to the old post.
+        void BeginRound(int other)
+        {
+            int junction=0;
+            while (junction+1<reached && junction+1<Building.Steps(other)-1 &&
+                Building.Step(Post,junction+1)==Building.Step(other,junction+1) &&
+                Building.Rise(Post,junction+1)==Building.Rise(other,junction+1)) ++junction;
+            for (int k=reached-1;k>=junction;k--)
+            {
+                hall.Add(Building.Step(Post,k));
+                rise.Add(Building.Rise(Post,k));
+            }
+            // Remain on holding duty: a round isn't a new march order.
+            relief=other;
+        }
+
+        void Watch(int tick)
+        {
+            var outward=Building.Facing(Post);
+            // Sweep, pause at the edge, then look back. Reports are snapshots,
+            // not permission to track a hidden unit through the wall.
+            int period=120+Key%41;
+            float phase=(tick+Key*37)%period;
+            float turn=32*Mathf.Clamp(Mathf.Sin(phase*(2*Mathf.PI/period))*1.35f,-1,1);
+            var report=Heard.HasValue && (!Seen.HasValue || Heard.Value.At>Seen.Value.At) ? Heard : Seen;
+            if (report.HasValue && tick-report.Value.At<85)
+            {
+                var toward=report.Value.Position-Building.Window(Post);
+                if (Vector2.Dot(toward,outward)>0) turn=Mathf.Clamp(Vector2.SignedAngle(outward,toward),-65,65);
+            }
+            if (Pinned) turn=0;
+            Facing=Rotate(outward,Mathf.MoveTowards(Mathf.Clamp(Vector2.SignedAngle(outward,Facing),-65,65),turn,5));
+            if (tick<nextWatch || Health!=Condition.Fit || PostedAt!=null) return;
+            nextWatch=tick+40+Key%23;
+            int other=Building.Round(this,tick);
+            if (other>=0) BeginRound(other);
+        }
+
+        void Indoors(Battlefield map,int tick)
         {
             if (hall.Count > 0)
             {
@@ -712,8 +812,21 @@ namespace Siltline
                 Lift = rise[0];
                 hall.RemoveAt(0);
                 rise.RemoveAt(0);
-                reached = exiting ? Mathf.Max(-1,reached-1) : reached+1;
+                reached = exiting || relief>=0 ? Mathf.Max(-1,reached-1) : reached+1;
                 if (hall.Count > 0) return;
+                if (relief>=0)
+                {
+                    if (Building.Holders[relief]==null && Building.Available(relief) && !UnderFire(tick) && !HasNews(tick))
+                    {
+                        Building.Release(this,Post);
+                        Post=relief;
+                        Building.Holders[Post]=this;
+                    }
+                    relief=-1;
+                    Way(reached+1);
+                    nextWatch=tick+300+Key%97;
+                    return;
+                }
                 if (exiting)
                 {
                     Inside = exiting = false;
@@ -734,8 +847,9 @@ namespace Siltline
                 }
             }
             Velocity = Vector2.zero;
-            TurnOnFoot(Building.Facing(Post));
             if (Duty != Duty.Resting && Duty != Duty.Recovering) Duty = Duty.Holding;
+            if (Building.CanAdapt && Duty==Duty.Holding) Watch(tick);
+            else TurnOnFoot(Building.Facing(Post));
         }
 
         // Only the original event inflicts injury. Losing a room is not a
@@ -745,6 +859,7 @@ namespace Siltline
             var door = Building != null ? Building.Door : Position;
             var edge=Building!=null && Post>=0 ? Building.Window(Post)+Building.Facing(Post)*1.8f : door;
             Inside = exiting = false;
+            relief=-1;
             hall.Clear();
             rise.Clear();
             reached = -1;

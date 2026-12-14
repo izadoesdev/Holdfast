@@ -726,7 +726,7 @@ namespace Siltline
                 Velocity = Vector2.zero;
                 return;
             }
-            if (Inside) { Indoors(map); return; }
+            if (Inside) { Indoors(map,tick); return; }
             if (Helper != null && Health == Condition.Injured && Duty!=Duty.SeekingShelter &&
                 Building==null && Team.Work==null && Helper.Duty==Duty.Assisting)
             {

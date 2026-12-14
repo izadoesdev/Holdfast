@@ -877,9 +877,9 @@ namespace Siltline
                 if (pose.Exposed && !pose.Ducked) f.HoldUntil=phase+.26f+f.Phase*.13f;
                 bool up=!pose.Ducked && (pose.Exposed || phase<f.HoldUntil);
                 if (dt>0) f.Rise=Mathf.SmoothDamp(f.Rise,up?1:0,ref f.RiseVelocity,up?.19f:.24f,2.8f,Mathf.Min(dt,.05f));
-                forward=building.Facing(pose.Post);
                 var post=building.Post(pose.Post);
-                var rest=post-forward*.34f;
+                // Turn with the lookout, but keep the feet behind the same sill.
+                var rest=post-building.Facing(pose.Post)*.34f;
                 var side=Vector2.ClampMagnitude(building.Cover(pose.Post)-post,.13f);
                 var desired=rest+side*(1-f.Rise);
                 point=f.Placed && (f.DisplayPoint.Ground()-desired).sqrMagnitude<1

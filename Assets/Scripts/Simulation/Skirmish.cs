@@ -165,7 +165,11 @@ namespace Siltline
                     continue;
                 }
                 if (!p.Mobile) continue;
-                float d = DistanceSquared(look.Eye,p.Aperture);
+                var point=p.Aperture;
+                // People behind the wall cannot be seen through this window.
+                // Don't spend the lookout's limited checks on them.
+                if (observer.AtPost && Vector2.Dot(observer.Building.Facing(observer.Post),point-look.Eye)<=0) continue;
+                float d = DistanceSquared(look.Eye,point);
                 if (d > look.Radius*look.Radius) continue;
                 if (count == candidates.Length)
                 {
