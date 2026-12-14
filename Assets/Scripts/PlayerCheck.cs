@@ -1309,16 +1309,20 @@ namespace Siltline
             var keys=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
             keys.MakeCurrent();
             float initial=field.BuildYaw;
+            float heldSeconds=0;
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState(
                 UnityEngine.InputSystem.Key.E,UnityEngine.InputSystem.Key.V));
             for (int i=0;i<6;i++)
             {
                 Point(mouse,Screen(site+field.Rig.Right*(i*.13f)));
                 yield return null;
+                // Capture sets the simulation dt, not the real-time input clock.
+                heldSeconds+=Mathf.Min(Time.unscaledDeltaTime,.05f);
+                float rotation=Mathf.DeltaAngle(initial,field.BuildYaw);
+                Require(rotation>0 && Mathf.Abs(rotation-75*heldSeconds)<.05f ? null :
+                    $"Continuous turn: {rotation} degrees in {heldSeconds}s");
                 Require((field.BuildPoint-field.WorldMouse).sqrMagnitude<.00001f ? null : "Free placement moved cursor");
             }
-            float rotation=Mathf.DeltaAngle(initial,field.BuildYaw);
-            Require(Mathf.Abs(rotation-7.5f)<.05f ? null : "Continuous turn at 60 Hz: "+rotation);
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
             yield return null;
             field.Act(Action.Back);
