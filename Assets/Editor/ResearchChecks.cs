@@ -52,7 +52,8 @@ namespace Siltline.Editor
                 f.ResearchPoints==2 && f.StudyProgress>0,"Two projects running at once");
             lab.Lost=true;
             Require(game.CancelResearch()==null && f.ResearchPoints==5 && f.EarnedPoints==5 &&
-                f.StudyTicksLeft==0 && f.ActiveStudy==null && game.CancelResearch()!=null && f.ResearchPoints==5,
+                f.SpentPoints==0 && f.CompletedStudies==0 && f.StudyTicksLeft==0 && f.ActiveStudy==null &&
+                game.CancelResearch()!=null && f.ResearchPoints==5,
                 "Paused project refund or duplicate cancellation");
             lab.Lost=false;
             Require(game.Research(Tech.Snipers)==null && f.StudyProgress==0,"Project retained cancelled work");
@@ -73,6 +74,7 @@ namespace Siltline.Editor
                 "Research survived a rematch");
 
             LabClock(vale);
+            RivalResearch(vale);
             ArmorPath(vale,false);
             ArmorPath(vale,true);
             FullTree(vale);
@@ -108,6 +110,44 @@ namespace Siltline.Editor
             first.Capture=0;
             game.Tick();
             Require(f.ResearchPoints==1 && f.EarnedPoints==1 && f.LabTicks==0,"Lab failed to resume");
+        }
+
+        static void RivalResearch(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var rival=game.Rival;
+            var first=ResearchNode.RequiredFor(Role.Guard);
+            int hz=Production.TicksPerSecond;
+            Require(!rival.HasLab && rival.EarnedPoints==0 && rival.ResearchPoints==0 &&
+                rival.CompletedStudies==0 && rival.Study(first.Id)!=null,"Rival got a head start");
+            // Leave the commander to pay for and build its lab, then save
+            // for the first study with no staged kills or injected points.
+            for (int i=0;i<180*hz && !rival.HasLab;++i) game.Tick();
+            int built=game.Ticks;
+            Require(rival.HasLab && rival.EarnedPoints==0,"Missing rival lab or income before construction");
+            for (int i=0;i<(ResearchNode.LabSeconds+6)*hz && rival.ActiveStudy==null;++i) game.Tick();
+            int started=game.Ticks;
+            Require(rival.ActiveStudy==first && started-built>=ResearchNode.LabSeconds*hz-1 &&
+                rival.SpentPoints==first.Cost && rival.EarnedPoints==first.Cost && rival.CompletedStudies==0 &&
+                rival.StudyTicksLeft==first.Seconds*hz-1,"Rival failed to earn, pay for or start the first study");
+            var lab=rival.Sites.Find(site=>site.Type==Works.Research);
+            lab.Lost=true;
+            lab.Capture=1;
+            int left=rival.StudyTicksLeft, income=rival.LabTicks;
+            for (int i=0;i<5*hz;++i) game.Tick();
+            Require(!rival.HasLab && rival.StudyTicksLeft==left && rival.LabTicks==income &&
+                !rival.CanRecruit(Role.Guard),"Rival kept researching after its lab fell");
+            lab.Lost=false;
+            lab.Capture=0;
+            for (int i=1;i<left;++i) game.Tick();
+            string locked=rival.ResearchError(Role.Guard);
+            Require(locked!=null && game.OrderUnit(rival,Role.Guard)==locked &&
+                game.Deploy(rival,Role.Guard,out _)==locked,"Rival recruited before the last study tick");
+            game.Tick();
+            Require(rival.CompletedStudies==1 && rival.CanRecruit(Role.Guard) && rival.SpentPoints==first.Cost &&
+                !game.Company.CanRecruit(Role.Guard) && game.Company.SpentPoints==0 && game.ResidentLog==null,
+                "Research leaked to the other side or failed to resume");
+            Debug.Log($"Rival lab {built/hz}s, first study {started/hz}s, finished {game.Ticks/hz}s including 5s offline");
         }
 
         static void ArmorPath(Vale vale,bool funded)
@@ -184,6 +224,12 @@ namespace Siltline.Editor
                 Skirmish.FinishStudyForCheck(f);
                 Require(f.Learned(node.Id) && (node.Unlock is not Role unlocked || game.RecruitError(unlocked)==null),
                     "Study did not unlock "+node.Name);
+                if (node.Unlock is Role unit)
+                {
+                    var reason=game.Rival.ResearchError(unit);
+                    Require(reason!=null && game.OrderUnit(game.Rival,unit)==reason &&
+                        game.Deploy(game.Rival,unit,out _)==reason,"Rival used the player's "+node.Name);
+                }
             }
             Require(f.Slots>slots && game.FleetPrice<price &&
                 f.DispatchSeconds(Role.Tank)<Skirmish.Duration(Role.Tank)*.8f &&

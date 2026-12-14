@@ -361,8 +361,7 @@ namespace Siltline
         internal string Deploy(Force f, Role role, out Section s)
         {
             s = null;
-            if (Winner!=0) return "Battle over";
-            string error = ReservationError(f,role,false,null,out var order);
+            string error = OrderError(f,role,false,null,out var order);
             if (error != null) return error;
             if (!FindBay(f,role,out Vector2 entry)) return "No open muster space. Select another base.";
             f.Supplies-=order.cost;

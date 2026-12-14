@@ -166,6 +166,11 @@ Frostmill, choose **Build research lab** inside a base area. It costs
 vehicle destroyed earns **3 RP**, even before you have a lab. A working lab
 earns **1 RP every 75 seconds** while you play, including during research.
 
+The rival starts with zero RP and the same six basic unit types available.
+It has to earn its own points, hold a lab and finish every prerequisite.
+The post-match report shows each side’s completed studies and RP earned
+and spent. The rival’s progress stays hidden during the match.
+
 Both sides study **one project at a time**. You spend the RP when you start
 and get the benefit when the timer ends. Close the tree to keep playing.
 Reopen it to check progress or cancel for a full refund. Cancellation discards

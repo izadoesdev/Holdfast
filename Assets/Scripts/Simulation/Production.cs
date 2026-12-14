@@ -100,13 +100,6 @@ namespace Siltline
                 if (post!=null && PostError(f,role,post) is string reason) return reason;
             }
 
-            return ReservationError(f,role,fleet,post,out order);
-        }
-
-        static string ReservationError(Force f,Role role,bool fleet,Site post,
-            out (Site source,bool waiting,int cost,int staff) order)
-        {
-            order=default;
             var source=f.ProductionSite(out int depth,fleet,post);
             if (source==null) return "FOB unavailable";
             if (depth>=f.QueueLimit) return source.Name+" queue full";

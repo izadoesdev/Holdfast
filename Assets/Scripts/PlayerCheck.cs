@@ -853,6 +853,12 @@ namespace Siltline
                 Point(mouse,point);
                 yield return null;
                 Require(sniper.Issued>issued && sniper.Target==post.Host.Id ? null : "Right-click did not send the selected team to the post");
+                Require(game.ResidentLog==null ? null : "Enemy research exposed during play");
+                game.DeclareWinner(1);
+                for (int i=0;i<4;++i) yield return null;
+                Require(field.Menu==Panel.Report && game.ResidentLog!=null && f.CompletedStudies==2 &&
+                    f.SpentPoints==snipers.Cost+ResearchNode.For(Tech.Carriers).Cost ? null : "Research report lost the match totals");
+                Save(lens,target,"ResearchReport");
             }
             else if (Flag("-check-service"))
             {
@@ -986,6 +992,7 @@ namespace Siltline
                 game.Prebuild(Works.Bunkhouse);
                 foreach (Role type in new[]{ Role.Line,Role.Line,Role.Medic,Role.Warden })
                 {
+                    Skirmish.StudyForCheck(game.Company,type);
                     string problem=game.Deploy(type,out var group);
                     if(problem!=null) throw new Exception(problem);
                     game.Move(group,new Vector2(107+group.Id*10,125+group.Id*6));
@@ -1946,6 +1953,7 @@ namespace Siltline
             Group squad=null, carrier=null;
             foreach (Role type in new[]{ Role.Line,Role.Warden })
             {
+                Skirmish.StudyForCheck(game.Company,type);
                 Require(game.Deploy(type,out var group));
                 game.Move(group,home+new Vector2(type==Role.Line ? 6 : 12,-8));
                 if (type==Role.Line) squad=group; else carrier=group;
@@ -1990,6 +1998,8 @@ namespace Siltline
             game.Company.Personnel+=500;
             game.Prebuild(Works.Research);
             game.Prebuild(Works.Bunkhouse);
+            Skirmish.StudyForCheck(game.Company,Role.Guard);
+            Skirmish.StudyForCheck(game.Company,Role.Warden);
             field.Act(Action.Speed);
             var roles=new[]{ Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Line,Role.Warden,Role.Line,Role.Scout,Role.Line,Role.Guard,Role.Line,Role.Medic };
             int next=0, dug=0, gc=GC.CollectionCount(0);
@@ -4629,7 +4639,8 @@ namespace Siltline
             while (!f.Learned(tech))
             {
                 var next=f.NextStudy(tech);
-                f.ResearchPoints=Mathf.Max(f.ResearchPoints,ResearchNode.For(next).Cost);
+                int cost=ResearchNode.For(next).Cost;
+                while (f.ResearchPoints<cost) f.CreditLoss(Role.Line);
                 if (f.Study(next) is string error) throw new System.InvalidOperationException(error);
                 FinishStudyForCheck(f);
             }

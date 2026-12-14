@@ -2638,6 +2638,7 @@ namespace Siltline.Editor
             Advance(game,20);
             var pen=OpenGround(game,vale.home+new Vector2(30,-30),9);
             Ring(game,Works.Wire,pen,7);
+            ResearchChecks.Unlock(game,Role.Warden);
             Require(game.Deploy(Role.Line,out var squad)==null,"squad");
             Require(game.Deploy(Role.Warden,out var carrier)==null,"carrier");
             var walls=OpenGround(game,vale.home+new Vector2(26,40),12);

@@ -168,6 +168,8 @@ namespace Siltline
     {
         public int ResearchPoints { get; internal set; }
         public int EarnedPoints { get; private set; }
+        public int CompletedStudies { get; private set; }
+        public int SpentPoints => EarnedPoints-ResearchPoints;
         internal int LabTicks { get; private set; }
         public int LabSecondsLeft => ResearchNode.LabSeconds-LabTicks/Production.TicksPerSecond;
         public ResearchNode ActiveStudy { get; private set; }
@@ -302,6 +304,7 @@ namespace Siltline
             if (ActiveStudy==null || --StudyTicksLeft>0) return null;
             var finished=ActiveStudy;
             learned[(int)finished.Id]=true;
+            ++CompletedStudies;
             ActiveStudy=null;
             return finished;
         }
