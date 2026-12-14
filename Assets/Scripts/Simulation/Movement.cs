@@ -159,6 +159,7 @@ namespace Siltline
 
         internal int Side;
         internal readonly float HalfLength;
+        internal const float HalfWidth=1.45f;
         internal bool Parked => !Moving || Still>=QueuedTicks;
         float eyeAt;
         internal float EyeAt(Battlefield map)
@@ -168,11 +169,31 @@ namespace Siltline
             return eyeAt;
         }
 
+        internal bool Contains(float along,float side) =>
+            Mathf.Abs(along)<HalfLength && Mathf.Abs(side)<HalfWidth;
+
         internal bool Contains(Vector2 point)
         {
             var local=point-At;
-            return local.sqrMagnitude<25 && Mathf.Abs(Vector2.Dot(local,Facing))<HalfLength &&
-                Mathf.Abs(Vector2.Dot(local,Vector2.Perpendicular(Facing)))<1.45f;
+            return local.sqrMagnitude<25 && Contains(Vector2.Dot(local,Facing),Vector2.Dot(local,Vector2.Perpendicular(Facing)));
+        }
+
+        // A diagonal step can cut a corner with both feet outside the hull.
+        // Separate on the two hull axes, then on the normal to the step.
+        internal bool BlocksStep(Vector2 from,Vector2 to)
+        {
+            var start=from-At;
+            var end=to-At;
+            float x=Vector2.Dot(start,Facing), endX=Vector2.Dot(end,Facing);
+            if (x>=HalfLength && endX>=HalfLength || x<=-HalfLength && endX<=-HalfLength) return false;
+            var across=Vector2.Perpendicular(Facing);
+            float y=Vector2.Dot(start,across), endY=Vector2.Dot(end,across);
+            if (y>=HalfWidth && endY>=HalfWidth || y<=-HalfWidth && endY<=-HalfWidth) return false;
+            if (Contains(endX,endY)) return true;
+            // A turning vehicle can catch a walker. Always let them step out.
+            if (Contains(x,y)) return false;
+            float dx=endX-x, dy=endY-y;
+            return Mathf.Abs(x*dy-y*dx)<HalfLength*Mathf.Abs(dy)+HalfWidth*Mathf.Abs(dx);
         }
 
         internal void Begin(Vector2 at,Vector2 facing,bool moving,Vector2 next,float pace)
@@ -591,8 +612,8 @@ namespace Siltline
                     var next=a.Position+dir*Mathf.Min(d<.55f?.18f:.075f,(reach-d)*(mobile?.52f:1));
                     // Interpolation draws a straight segment across the entire
                     // tick, including every separation correction at this corner.
-                    if (a.OutsideHull(next,Map.Routes)==next && Map.Routes.OpenSegment(a.Position,next,Travel.Foot) &&
-                        (a.Position.Equals(a.Previous) || Map.Routes.OpenSegment(a.Previous,next,Travel.Foot))) a.Position=next;
+                    if (a.ClearStep(a.Position,next,Map.Routes) &&
+                        (a.Position.Equals(a.Previous) || a.ClearStep(a.Previous,next,Map.Routes))) a.Position=next;
                 }
             }
         }
@@ -620,7 +641,7 @@ namespace Siltline
                 float along = Vector2.Dot(d,facing), side = Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(facing)));
                 // Someone alongside the hull stops it too, until they step clear;
                 // people pressed to the side of a lane let it pass.
-                if (along < -2.6f || along > 10 || side > (along < 3.4f ? 1.45f : 1.55f)) continue;
+                if (along < -2.6f || along > 10 || side > (along < 3.4f ? RoadUser.HalfWidth : 1.55f)) continue;
                 // Someone down can't step clear, but a vehicle driving away
                 // from them (they lie by the rear half of the hull) may go.
                 if (!b.Mobile && along<=0) continue;
@@ -902,27 +923,30 @@ namespace Siltline
         RoadUser hull;
         bool severalHulls;
 
-        internal Vector2 OutsideHull(Vector2 candidate, Routes nav)
+        internal bool ClearStep(Vector2 from,Vector2 to,Routes nav) =>
+            BlockingHull(from,to,nav)==null && nav.OpenSegment(from,to,Travel.Foot);
+
+        RoadUser BlockingHull(Vector2 from,Vector2 to,Routes nav,RoadUser ignore=null)
         {
-            if (HullGap >= 36) return candidate;
-            if (!severalHulls) return hull.Contains(candidate) ? Slide(candidate,nav) : candidate;
-            // At a passing place the nearest centre need not own the nearest
-            // corner. Don't slide off one vehicle and into the next.
+            if (HullGap>=36) return null;
+            if (!severalHulls) return hull.BlocksStep(from,to) ? hull : null;
             var grid=nav.Walkers;
-            for (int link=grid.First(candidate);link!=0;link=grid.Next(link))
+            for (int link=grid.First(from);link!=0;link=grid.Next(link))
             {
                 var driver=nav.Traffic[grid.Index(link)];
-                if (!driver.Contains(candidate)) continue;
-                hull=driver;
-                var clear=Slide(candidate,nav);
-                for (int next=grid.First(clear);next!=0;next=grid.Next(next))
-                {
-                    var other=nav.Traffic[grid.Index(next)];
-                    if (other!=driver && other.Contains(clear)) return Position;
-                }
-                return clear;
+                if (driver!=ignore && driver.BlocksStep(from,to)) return driver;
             }
-            return candidate;
+            return null;
+        }
+
+        internal Vector2 OutsideHull(Vector2 candidate,Routes nav)
+        {
+            var obstacle=BlockingHull(Position,candidate,nav);
+            if (obstacle==null) return candidate;
+            hull=obstacle;
+            var clear=Slide(candidate,nav);
+            // At a passing place don't slide off one vehicle and into the next.
+            return severalHulls && BlockingHull(Position,clear,nav,hull)!=null ? Position : clear;
         }
 
         Vector2 Slide(Vector2 candidate,Routes nav)
@@ -930,8 +954,10 @@ namespace Siltline
             var hullFacing=hull.Facing;
             var hullAt=hull.At;
             var right = Vector2.Perpendicular(hullFacing);
-            bool trapped=hull.Contains(Position);
-            var local = (trapped ? Position : candidate)-hullAt;
+            var start=Position-hullAt;
+            float entry=Vector2.Dot(start,hullFacing), bank=Vector2.Dot(start,right);
+            bool trapped=hull.Contains(entry,bank);
+            var local = trapped ? start : candidate-hullAt;
             float along = Vector2.Dot(local,hullFacing), side = Vector2.Dot(local,right);
             // Slide along the nearest open face of the hull instead, on this
             // side of it: a closed near face never sends anyone out through
@@ -940,9 +966,13 @@ namespace Siltline
             float nearest = float.MaxValue;
             for (int face = 0; face < 4; ++face)
             {
-                if (face == 0 ? side < 0 : face == 1 ? side > 0 : face == 2 ? along < 0 : along > 0) continue;
-                var exit = face < 2 ? hullAt+hullFacing*along+right*(face == 0 ? 1.46f : -1.46f)
-                                    : hullAt+hullFacing*((face == 2 ? 1 : -1)*(hull.HalfLength+.01f))+right*side;
+                // Retain tangential motion on a face visible from the start.
+                // Projecting onto the next face cuts through the corner.
+                float sign=(face&1)==0 ? 1 : -1;
+                float extent=face<2 ? RoadUser.HalfWidth : hull.HalfLength;
+                if ((face<2 ? bank : entry)*sign<(trapped ? 0 : extent)) continue;
+                float edge=sign*(extent+.01f);
+                var exit = face<2 ? hullAt+hullFacing*along+right*edge : hullAt+hullFacing*edge+right*side;
                 // A pivot can catch a walker in a recess. Probe along the
                 // same face for a way out, rounding one grid corner if needed.
                 for (int i=0;i<=(trapped ? 8 : 0);i++)
@@ -1044,7 +1074,7 @@ namespace Siltline
                 float width=Mathf.Abs(side);
                 float lateral=walking && !pendingFoot ? Vector2.Dot(Leg,across) : 0;
                 bool crossing=Mathf.Abs(lateral)>.55f;
-                bool contact=near<25 && width<1.45f && Mathf.Abs(along)<driver.HalfLength;
+                bool contact=near<25 && driver.Contains(along,side);
                 bool relevant;
                 float beyond=0;
                 if (parked)

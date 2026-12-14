@@ -21,6 +21,7 @@ namespace Siltline.Editor
             Index();
             Pairs();
             HullPileup();
+            CornerSteps();
             Warnings();
             BlindCorner(false);
             BlindCorner(true);
@@ -140,6 +141,42 @@ namespace Siltline.Editor
             game.Tick();
             if (Vector2.Distance(driver.Position,at+Vector2.right*.8f)>.001f)
                 throw new InvalidOperationException($"Skipped or repeated hull correction: {driver.Position-at}");
+        }
+
+        // Two legal endpoints can still draw the walker through a corner
+        // between ticks. Keep the stride along the face, then clear the end.
+        static void CornerSteps()
+        {
+            var game=OpenRoad();
+            var nav=game.Map.Routes;
+            var walker=game.StageCheck(1,Role.Engineer,Center+Vector2.up*20).Leader;
+            var driver=new SupplyRun(Center).Driver;
+            nav.Traffic.Add(driver);
+            foreach (var axis in new[]{Vector2.right,new Vector2(.8f,.6f)})
+            {
+                driver.Begin(Center,axis,false,Center,1);
+                nav.Walkers.Build(nav.Traffic);
+                for (int end=-1;end<=1;end+=2)
+                for (int side=-1;side<=1;side+=2)
+                {
+                    var outwards=axis*end;
+                    var along=Vector2.Perpendicular(axis)*side;
+                    var corner=Center+outwards*driver.HalfLength+along*RoadUser.HalfWidth;
+                    var start=corner+outwards*.07f-along*.15f;
+                    var goal=corner-outwards*.15f+along*.07f;
+                    walker.Position=walker.Previous=start;
+                    walker.ShareRoad(game.Map,1,false);
+                    if (driver.Contains(start) || driver.Contains(goal) || !driver.Contains((start+goal)*.5f) ||
+                        walker.ClearStep(start,goal,nav)) throw new InvalidOperationException("Unprotected diagonal hull corner");
+                    var slide=walker.OutsideHull(goal,nav);
+                    if (Vector2.Dot(slide-corner,outwards)<0 || Vector2.Dot(slide-corner,along)<.06f ||
+                        (slide-start).sqrMagnitude>(goal-start).sqrMagnitude || !nav.OpenSegment(start,slide,Travel.Foot))
+                        throw new InvalidOperationException($"Clipped or stopped at corner: {start} -> {slide}");
+                    walker.Position=slide;
+                    if (walker.OutsideHull(goal,nav)!=goal)
+                        throw new InvalidOperationException("Clear stride after rounding a corner was blocked");
+                }
+            }
         }
 
         // Hold the snapshot fixed while stepping the call clock. One partner

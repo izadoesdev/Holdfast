@@ -14,6 +14,7 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(Vale.Load());
             RunningGear(game.Map);
+            SmokeTrail();
             Samples(game.Map);
             WitnessedLoss();
             Turrets();
@@ -60,6 +61,26 @@ namespace Siltline.Editor
             while (game.Ticks<death+Person.WreckTicks) game.AdvancePoseClock();
             game.RecordWrecks();
             Require(game.WitnessedWrecks.Count==0,"expired wreck retained");
+        }
+
+        static void SmokeTrail()
+        {
+            var track=new FieldEffects.ExhaustPath();
+            Vector3 Road(float t) => new(Mathf.Min(t,4)*6,2,Mathf.Max(0,t-4)*6);
+            foreach (int hz in new[]{5,60})
+            {
+                track.Clear();
+                for (int i=0;i<=hz*6;i++) track.Record(Road((float)i/hz),(float)i/hz,1f/hz);
+                // The oldest sample preceded the turn. The newest spans just
+                // part of a sample interval, even at the lower view rate.
+                foreach (float age in new[]{FieldEffects.ExhaustPath.Life,2,.87f,.04f,0})
+                    Require((track.Origin(age)-Road(6-age)).sqrMagnitude<.00001f,"exhaust followed a turn after release");
+                var before=track.Origin(2.4f);
+                track.Record(Road(6),6,0);
+                Require(track.Origin(2.4f)==before,"exhaust moved on pause");
+                track.Record(Road(10),10,.1f);
+                Require(track.Origin(1)==Road(10),"exhaust traced an unseen route");
+            }
         }
 
         // Use the shipped pivots, including the Warden's second steering axle.

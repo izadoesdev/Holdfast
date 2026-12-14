@@ -98,12 +98,14 @@ namespace Siltline
             public Vector3 RideVelocity, Bed;
             public readonly FieldEffects.TyrePuff[] Dust;
             public float DustUntil, SampleStep;
+            public readonly FieldEffects.ExhaustPath Exhaust=new();
             // Negative and positive local X respectively. The model faces -Z.
             public Vector2 Roll, EndRoll, Run;
             public bool TracksDirty;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover;
             public bool Latched, FreightChanged;
             public FreightLift Lift;
+            public FieldEffects.TumblingPiece[] Fragments;
             public int WreckTick=-1;
             public bool DiscoveredWreck;
             public bool Settled;
@@ -393,6 +395,7 @@ namespace Siltline
                 // The road service reuses the truck model for a replacement
                 // back at the yard. Don't interpolate or print across the map.
                 rig.WreckTick=-1;
+                rig.Fragments=null;
                 rig.DiscoveredWreck=false;
                 rig.Settled=f.Placed=false;
                 rig.Work=rig.Stopped=rig.Sunk=rig.Sway=rig.Pitching=rig.Steering=0;
@@ -584,6 +587,7 @@ namespace Siltline
             float load=v.Lift is { Active:true } ? v.Lift.Stop.Pose.Weight : pose.Loaded ? 1 : 0;
             if (!f.Placed)
             {
+                v.Exhaust.Clear();
                 v.Speed=speed;
                 v.Load=load;
                 v.Steering=v.Brake=v.Pitching=v.Sway=v.YawRate=f.LastPrint=0;

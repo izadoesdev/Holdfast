@@ -242,9 +242,7 @@ namespace Siltline
             for (int i=0;i<5;i++)
             {
                 var flight=cast*(.62f+Noise())+Scatter()*.46f;
-                var end=at+flight*Landing(at.y,flight.y,floor,9.8f);
-                float stop=map.Elevation(end.Ground());
-                Clod(at,flight,tick,Mathf.Min(at.y,stop),.013f+Noise()*.023f,
+                Clod(at,flight,tick,floor,.013f+Noise()*.023f,
                     new Color(.32f,.224f,.13f,.86f*detail),.42f);
             }
         }

@@ -1,0 +1,80 @@
+using System;
+using UnityEngine;
+
+namespace Siltline.Editor
+{
+    public static class MoteContactChecks
+    {
+        static void Check(bool ok,string reason)
+        {
+            if (!ok) throw new InvalidOperationException("Loose debris: "+reason);
+        }
+
+        public static void Run()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            layout.bridges=new[]{108};
+            layout.roads=null;
+            // A flat apron, an uphill grade and a second flat for a fresh cut.
+            for (int z=137;z<=151;z++)
+            for (int x=20;x<=53;x++)
+                layout.levels[z*(Battlefield.Width+1)+x]=150+25*Mathf.Clamp(x-33,0,8);
+            var map=new Battlefield(layout);
+            var surface=new LandingSurface();
+            const float g=9.8f,r=.05f;
+            FieldEffects.Debris Drop(Vector3 at,Vector3 velocity,float life=5) =>
+                new(map,surface,at,velocity,g,r,life);
+
+            var start=new Vector3(23,3.55f,144);
+            var speed=Vector3.right*3;
+            var dry=Drop(start,speed);
+            Vector3 Dry(float age) => dry.Where(start,speed,g,age);
+            float t=Mathf.Sqrt(4/g);
+            Check(Mathf.Abs(dry.Hit-t)<.002f && dry.Stop>dry.Hit && !dry.Wet,
+                "missed the apron or failed to rebound");
+            var settled=Dry(dry.Stop);
+            var midpoint=Dry((dry.Hit+dry.Stop)*.5f);
+            float drift=settled.x-Dry(dry.Hit).x;
+            Check(midpoint.y>settled.y+.03f && drift>0 && drift<speed.x*(dry.Stop-dry.Hit) &&
+                  Mathf.Abs(settled.y-1.55f)<.001f,"bounce lost lift, friction, or radius");
+            Check(Dry(dry.Stop+1)==settled && Dry((dry.Hit+dry.Stop)*.5f)==midpoint &&
+                  Dry(.1f)==start+speed*.1f-Vector3.up*(.005f*g),"settled chip moved or rewinding changed the arc");
+            Check(float.IsPositiveInfinity(Drop(start,speed,.08f).Hit),"a short spark hit after expiry");
+
+            var metal=new FieldEffects.TumblingPiece(map,surface,start,speed,.64f);
+            var rubber=new FieldEffects.TumblingPiece(map,surface,start,speed,1.8f);
+            float touch=metal.Flight.Hit;
+            Check(metal.At(touch)==rubber.At(touch) && metal.At(touch)==metal.Flight.Contact &&
+                rubber.At(metal.Flight.Stop).y>metal.At(metal.Flight.Stop).y+.1f &&
+                rubber.At(2)==rubber.At(rubber.Flight.Stop),"fragment changed its first contact or lost material response");
+
+            start=new Vector3(37,4.6f,144);
+            var slope=Drop(start,Vector3.zero);
+            var end=slope.Where(start,Vector3.zero,g,4);
+            Check(end.x<start.x-.04f && Mathf.Abs(end.y-map.Bed(end.Ground())-r*Mathf.Sqrt(1.0625f))<.002f,
+                "slope did not turn the bounce downhill and support its radius");
+            start=new Vector3(32,2.15f,144);
+            var uphill=Drop(start,Vector3.right*6);
+            Check(uphill.Hit<Mathf.Sqrt(1.2f/g)-.016f,"carried the launch floor through rising ground");
+
+            var deck=new Vector3(layout.middle[108],Battlefield.DeckHeight+2+r,108);
+            var bridge=Drop(deck,Vector3.zero);
+            Check(!bridge.Wet && bridge.Stop-bridge.Hit>dry.Stop-dry.Hit &&
+                  Mathf.Abs(bridge.Where(deck,Vector3.zero,g,4).y-Battlefield.DeckHeight-r)<.002f,
+                "bridge failed to support the chip above the river");
+            var river=new Vector3(layout.middle[80],1,80);
+            var splash=Drop(river,Vector3.zero);
+            Check(splash.Wet && splash.Stop==splash.Hit && Mathf.Abs(splash.Where(river,Vector3.zero,g,1).y-r)<.001f,
+                "chip bounced on water or sank through the free surface");
+
+            var over=new Vector3(46,4,144);
+            var before=Drop(over,Vector3.zero);
+            map.Excavate(new Vector2(43,144),new Vector2(50,144));
+            var after=Drop(over,Vector3.zero);
+            Check(after.Hit>before.Hit && Mathf.Abs(after.Where(over,Vector3.zero,g,4).y-
+                  (map.Natural(over.Ground())+LandingSurface.Boards+r))<.002f,
+                "freshly excavated ground did not land debris on the boardwalk");
+        }
+    }
+}

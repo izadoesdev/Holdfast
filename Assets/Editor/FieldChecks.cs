@@ -182,6 +182,7 @@ namespace Siltline.Editor
         static void Vehicles() => VehicleChecks.Run();
         static void Behavior() => BehaviorChecks.Run();
         static void StepContact() => StepContactChecks.Run();
+        static void MoteContact() => MoteContactChecks.Run();
         static void SpatialAudio() => SpatialAudioChecks.Run();
         static void FieldWear() => FieldWearChecks.Run();
         static void ConstructionStages() => ConstructionChecks.Run();
@@ -208,6 +209,7 @@ namespace Siltline.Editor
             Behavior();
             Infantry();
             StepContact();
+            MoteContact();
             SpatialAudio();
             FieldWear();
             ConstructionStages();

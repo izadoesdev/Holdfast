@@ -295,9 +295,10 @@ Where a round lands it kicks up soil, clods and drifting dust, chips plaster off
 sometimes glances off as a ricochet. It leaves a pock in the ground or a hole
 in the wall, which stays until the building falls. Grenades and tank rounds
 push a ring of dust along the ground, throw soil and burning fragments, light
-the ground, leave a scorch and hanging smoke, and jolt a close view. All of it
-is quads in four meshes with the field's two existing materials, so it adds no
-shader or pipeline state to warm up.
+the ground, leave a scorch and hanging smoke, and jolt a close view. Loose
+earth, masonry and vehicle fragments can hit a bank on the way up or drop
+into a trench. Rubber rebounds farther than heavy sheet metal. Damp soil
+softens the bounce, and pieces disappear at the water surface.
 
 ### Mortars
 
@@ -352,11 +353,21 @@ for movement, work, injury and aid. Within a role, each recruit keeps a
 face and headgear, clothing cut, pack, height and movement style. The
 inspection card shows their face, even after you zoom away and come back.
 Watch the fingers open during a signal and the knee pads roll as the legs bend.
-Falls combine authored poses with spring-driven limb motion and ground contact.
+A fall starts from the current stride or prone pose. Eighteen linked points
+move at 120 steps per game second, so the shoulders, wrists and toes can
+land separately. The body settles against the slope, trench boards or
+intact room walls. Hands and boots keep their last position when paused.
+
+At Medium particle quality and above, nearby smoke and dust have depth.
+Orbit the camera to see the eddies from the other side. Roofs and terrain
+hide the smoke behind them. Low quality and distant views use sprites.
+When a vehicle turns, the smoke it already released keeps drifting in
+the wind. Losing sight of the vehicle breaks the trail.
 
 When infantry and vehicles share a road, walkers already crossing can finish.
 Those approaching the road wait for passing traffic or take an open shoulder.
-A stopped vehicle can be walked around. Both groups keep their move orders.
+Walkers slide along vehicle sides when a diagonal step would cut through a
+corner. Both groups keep their move orders.
 
 The eight vehicle roles share a visual driver. It animates wheels, tracks,
 turrets, digging arms and service doors from visible motion. The excavator

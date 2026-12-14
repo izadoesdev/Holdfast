@@ -10,6 +10,7 @@ namespace Siltline
         readonly Preferences prefs;
         readonly UniversalRenderPipelineAsset pipeline;
         readonly UniversalAdditionalCameraData camera;
+        readonly CameraOverrideOption originalDepth;
         readonly ColorAdjustments color;
         readonly LiftGammaGain grade;
         readonly Bloom bloom;
@@ -26,6 +27,7 @@ namespace Siltline
             originalScale=pipeline.renderScale;
             originalTextures=QualitySettings.globalTextureMipmapLimit;
             camera=lens.GetUniversalAdditionalCameraData();
+            originalDepth=camera.requiresDepthOption;
             var volume=lens.gameObject.AddComponent<Volume>();
             volume.isGlobal=true;
             volume.priority=100;
@@ -89,6 +91,10 @@ namespace Siltline
             pipeline.mainLightShadowmapResolution=prefs.ShadowMap.Value;
             pipeline.shadowDistance=prefs.Distance.Value;
             camera.renderPostProcessing=prefs.Post.Enabled;
+            // Ray integration ends at the opaque scene, including roofs and
+            // the excavated ground. Low particles keep the original pipeline.
+            camera.requiresDepthOption=FieldEffects.SmokeSteps(prefs.Particles.Value)>0 ?
+                CameraOverrideOption.On : originalDepth;
             ApplyLighting();
             bloom.intensity.Override(prefs.Bloom.Value*.001f);
             color.postExposure.Override(prefs.Exposure.Factor);
@@ -128,6 +134,7 @@ namespace Siltline
             pipeline.mainLightShadowmapResolution=originalMap;
             pipeline.shadowDistance=originalDistance;
             pipeline.renderScale=originalScale;
+            if (camera) camera.requiresDepthOption=originalDepth;
             QualitySettings.globalTextureMipmapLimit=originalTextures;
         }
     }

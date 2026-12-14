@@ -4,10 +4,9 @@ using UnityEngine.Rendering;
 
 namespace Siltline
 {
-    // Footprints and battle scars are bounded rings of decals; smoke, dust,
-    // clods and sparks a bounded pool of particles. All of it is quads in four
-    // meshes with the two materials the field already warms up: no scene
-    // object per footstep or round, and no new shader or pipeline state.
+    // Footprints and scars use rings of decals. Smoke, dust, clods and sparks
+    // share dynamic meshes without a scene object for each particle. The
+    // weather mesh carries both flat sprites and bounds for ray-marched smoke.
     public sealed partial class FieldEffects
     {
         const int Count = 2400, ScarCount = 4096, MoteCount = 3072;
@@ -26,16 +25,17 @@ namespace Siltline
         readonly Mote[] motes = new Mote[MoteCount];
         readonly Mesh tracks, scars, clouds, fire, contacts;
         readonly Material dust, smoke;
+        readonly Texture3D turbulence;
         readonly List<Vector3> sparks = new List<Vector3>(8192);
         readonly List<Color> sparkTint = new List<Color>(8192);
         readonly Vector3 lightRay;
         readonly List<Vector3> contactPoints=new(8192);
         readonly List<Color> contactTint=new(8192);
         readonly List<(Vector3 origin,bool ruin,Structure house)> vents = new();
-        readonly List<(Vector3 origin,int tick,float radius)> collapses=new(16);
+        readonly List<(Vector3 origin,int tick,float radius,TumblingPiece[] pieces)> collapses=new(16);
         internal int Sprites => (vertices.Count+sparks.Count)/4;
         readonly List<Vector3> vertices = new List<Vector3>(8192);
-        readonly List<Vector2> tex = new List<Vector2>(8192);
+        readonly List<Vector4> tex = new List<Vector4>(8192);
         readonly List<Color> shades = new List<Color>(8192);
         readonly List<int> faces = new List<int>(12288);
         const int PuffCount = 16;
@@ -62,10 +62,13 @@ namespace Siltline
         {
             public Vector3 At, Velocity;
             public Color Tint;
-            public float Born, Life, Size, Grow, Fall, Drag, Floor, Land, Trail;
+            public float Born, Life, Size, Grow, Fall, Drag, Land, Trail;
+            public Debris Bounce;
             public Kind Kind;
             public byte Turn;
         }
+
+        readonly LandingSurface impactSurface=new();
 
         public FieldEffects(Battlefield map,Transform parent)
         {
@@ -73,6 +76,8 @@ namespace Siltline
             dust = new Material(Resources.Load<Shader>("Field/Orders"));
             smoke = new Material(Resources.Load<Shader>("Field/Weather"));
             smoke.mainTexture = Resources.Load<Texture2D>("Field/Vapour");
+            turbulence=Turbulence();
+            smoke.SetTexture("_Turbulence",turbulence);
             tracks = Layer("Tracks",parent,dust);
             scars = Layer("Scars",parent,dust);
             clouds = Layer("Chimneys",parent,smoke);
@@ -203,11 +208,13 @@ namespace Siltline
                 scarPending=0;
                 swept=false;
             }
-            vertices.Clear(); shades.Clear(); sparks.Clear(); sparkTint.Clear();
+            vertices.Clear(); shades.Clear(); tex.Clear(); sparks.Clear(); sparkTint.Clear();
             var view = camera.transform;
             var right = view.right;
             var up = view.up;
             var toward = view.forward;
+            float pixel=2*camera.orthographicSize/Mathf.Max(1,camera.pixelHeight);
+            BeginSmoke(toward,camera.orthographicSize,pixel);
             for (int i=0; i<PuffCount; ++i)
             {
                 float spin=i*2.17f+time*.182f;
@@ -216,7 +223,6 @@ namespace Siltline
                 puffUp[i]=up*cos-right*sin;
             }
             Chimneys(camera,time,openRoofs);
-            float pixel=2*camera.orthographicSize/Mathf.Max(1,camera.pixelHeight);
             foreach (var team in game.Drones)
             {
                 var g=game.Groups[team.Id];
@@ -240,12 +246,13 @@ namespace Siltline
                 if (camera.orthographicSize<14) Seeds(camera,time,right,up);
             }
             if (clearing) Clearing(camera,tick,time,right,up);
-            if (collapses.Count!=0) Rubble(camera,tick,right,up);
+            if (collapses.Count!=0) Rubble(camera,tick);
             if (fleet.Count!=0) Fleet(camera,time,right,up);
             if (tick<=quietAfter) Motes(tick,toward,pixel);
             if (pixel<.045f) field.SmokeBreaks(this,toward,pixel);
             if (game.Shots.Count!=0 || game.Grenades.Count!=0 || game.Shells.Count!=0) Gunfire(game,tick,toward,right,up,pixel,field);
             if (sparks.Count!=0 || fire.vertexCount!=0) Upload(fire,sparks,sparkTint,false);
+            DrawSmoke(right,up);
             Upload(clouds,vertices,shades,true);
         }
 
@@ -291,18 +298,26 @@ namespace Siltline
                 float phase=time*1.36f-origin.x*.23f-origin.z*.09f;
                 float now=Mathf.Cos(phase);
                 float eddy=time*.7f+index*2.4f;
+                if (chimney)
+                {
+                    var foot=new Color(color.r,color.g,color.b,opacity*.48f);
+                    Volume(origin+Vector3.up*.07f,.155f,foot,color,index,time);
+                }
                 for (int i=0; i<Particles; ++i)
                 {
                     float t=Mathf.Repeat(time*.144f+(float)i/Particles+index*.3f,1);
+                    // The stream accelerates out of the narrow pot. Keep the
+                    // small, newly emitted parcels close enough to overlap.
+                    if (chimney) t*=Mathf.Sqrt(t);
                     float age=t/.144f;
                     float gust=(Mathf.Cos(phase-1.36f*age)-now)/1.36f;
                     float travel=(age+.24f*gust)*(.28f+.72f*t);
                     float curl=Mathf.Sin(eddy-9*t)*t;
                     var point=origin+Landscape.Breeze*travel+
                         new Vector3(-.28f*curl,t*(8-2*t)+.24f*curl,.78f*curl);
-                    float size = (.23f + t*2.65f)*(chimney ? 1 : 1.72f);
-                    color.a = opacity*((1-t)*Mathf.Clamp01(t*18));
-                    Puff(point,puffRight[i]*size,puffUp[i]*size,color);
+                    float size=chimney ? .19f+t*2.92f+.145f*Mathf.Min(1,t*15) : (.23f+t*2.65f)*1.72f;
+                    color.a=opacity*(1-t)*Mathf.Clamp01(t*(chimney ? 62 : 18));
+                    Volume(point,size,color,color,i+index*7,age);
                 }
             }
         }
@@ -490,12 +505,12 @@ namespace Siltline
         internal void Collapse(Structure house,int tick)
         {
             if (collapses.Count==16) collapses.RemoveAt(0);
-            collapses.Add((house.Center.World(map.Natural(house.Center)+.24f),tick,house.Radius));
+            collapses.Add((house.Center.World(map.Natural(house.Center)+.24f),tick,house.Radius,new TumblingPiece[10]));
         }
 
         // The permanent ruin belongs to FieldView. Only its short dust front
         // and fragments live here, using the existing weather and mark meshes.
-        void Rubble(Camera camera,float tick,Vector3 right,Vector3 up)
+        void Rubble(Camera camera,float tick)
         {
             for (int i=collapses.Count-1;i>=0;i--)
             {
@@ -504,18 +519,37 @@ namespace Siltline
                 if (t>=1) { collapses.RemoveAt(i); continue; }
                 var v=camera.WorldToViewportPoint(c.origin);
                 if (v.x<-.3f || v.x>1.3f || v.y<-.3f || v.y>1.3f) continue;
-                for (int j=0;j<10;j++)
+                for (int j=0;j<c.pieces.Length;j++)
                 {
                     float a=j*2.4f+c.origin.x;
                     var dir=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
                     var drift=dir*(c.radius*(.35f+t*(2-t)))+Wind*(2.4f*t*t)+Vector3.up*(.3f+t*(1+j%3));
                     float size=c.radius*(.34f+.62f*t);
-                    Puff(c.origin+drift,right*size,up*(size*.8f),new Color(.55f,.44f,.32f,.6f*(1-t)));
-                    float u=t*2.8f;
-                    if (u>=1 || camera.orthographicSize>52) continue;
-                    var p=c.origin+dir*c.radius*(.6f+u)+Vector3.up*(u*(1-u)*(4+j%4));
-                    var tint=new Color(.26f,.19f,.13f,1-u);
-                    Quad(p-right*.18f,p+up*.13f,p+right*.12f,p-up*.09f,tint,tint);
+                    var haze=new Color(.55f,.44f,.32f,.6f*(1-t));
+                    Volume(c.origin+drift,size,haze,haze,j,t*2.4f);
+                    float age=t*2.4f;
+                    if (age>=2 || camera.orthographicSize>52) continue;
+                    ref var piece=ref c.pieces[j];
+                    if (piece.Flight.Hit==0)
+                    {
+                        var start=c.origin+dir*(c.radius*.6f);
+                        start.y=Mathf.Max(start.y,map.Elevation(start.Ground())+.15f);
+                        piece=new TumblingPiece(map,impactSurface,start,
+                            dir*(c.radius*1.1f)+Vector3.up*(3.6f+.5f*(j%4)),.76f);
+                    }
+                    ref readonly var path=ref piece.Flight;
+                    if (age>=path.Stop+(path.Wet ? 0 : .37f)) continue;
+                    var p=piece.At(age);
+                    float fade=Mathf.Clamp01((path.Stop+.37f-age)/.37f)*Mathf.Clamp01((2-age)*4);
+                    var tint=new Color(.26f,.19f,.13f,fade);
+                    float turn=12*Mathf.Max(0,Mathf.Min(2,path.Hit)-age);
+                    var n=path.Normal==Vector3.zero ? Vector3.up : path.Normal;
+                    var across=Vector3.Cross(dir,n).normalized;
+                    float rise=.16f*Mathf.Sin(turn);
+                    var edge=Vector3.Cross(n,across)*(.16f*Mathf.Cos(turn))+n*rise;
+                    if (turn>0 && turn<1.57f)
+                        p+=n*Mathf.Max(0,Mathf.Abs(rise)+.01f-(p.y-map.Elevation(p.Ground()))*n.y);
+                    Quad(p-edge,p+across*.13f,p+edge*.74f,p-across*.09f,tint,tint*.78f);
                 }
             }
         }
@@ -538,7 +572,8 @@ namespace Siltline
                 float wind=Landscape.Gust(phase,at.x,at.y);
                 float radius=.37f+1.42f*t;
                 var drift=(Wind*(.85f+wind)+Vector3.up*.93f+item.direction.World(0))*t;
-                Puff(origin+drift,right*radius,up*(radius*.7f),new Color(.62f,.49f,.32f,.58f*(1-t)));
+                var haze=new Color(.62f,.49f,.32f,.58f*(1-t));
+                Volume(origin+drift,radius,haze,haze,i,t*2.1f);
                 bool leaves=item.prop.model!="SplitRail";
                 for (int j=0;j<10;j++)
                 {
@@ -624,18 +659,15 @@ namespace Siltline
             if (size==0) return;
             mesh.SetVertices(points,0,size,MeshUpdateFlags.DontRecalculateBounds);
             mesh.SetColors(colors);
+            if (textured)
+            {
+                while (tex.Count<size) tex.Add(default);
+                mesh.SetUVs(0,tex,0,size);
+            }
             if (!resize)
             {
                 mesh.RecalculateBounds();
                 return;
-            }
-            if (textured)
-            {
-                while (tex.Count<size)
-                {
-                    tex.Add(Vector2.zero); tex.Add(Vector2.up); tex.Add(Vector2.one); tex.Add(Vector2.right);
-                }
-                mesh.SetUVs(0,tex,0,size);
             }
             int indices=size/4*6;
             while (faces.Count<indices)
@@ -648,10 +680,87 @@ namespace Siltline
 
         void Puff(Vector3 point,Vector3 u,Vector3 w,Color color)
         {
-            if (vertices.Count>=60000) return;
-            vertices.Add(point-u-w); vertices.Add(point-u+w);
-            vertices.Add(point+u+w); vertices.Add(point+u-w);
-            for(int j=0;j<4;j++) shades.Add(color);
+            Vapour(point-w,u,point+w,u,color,color);
+        }
+
+        // A seamless three-dimensional density field shared by all plumes.
+        // Bake the octaves once, so each step along a ray needs one lookup.
+        static Texture3D Turbulence()
+        {
+            const int n=32;
+            var lattice=new byte[n*n*n];
+            new System.Random(12451).NextBytes(lattice);
+            var cells=new byte[lattice.Length];
+            int Cell(int x,int y,int z) => (x%n)+n*((y%n)+n*(z%n));
+            float Layer(int x,int y,int z,int step)
+            {
+                int a=x/step*step,b=y/step*step,c=z/step*step;
+                float u=(x-a)/(float)step,v=(y-b)/(float)step,w=(z-c)/(float)step;
+                float Row(int j,int k) => Mathf.LerpUnclamped(lattice[Cell(a,j,k)],lattice[Cell(a+step,j,k)],u);
+                float Plane(int k) => Mathf.LerpUnclamped(Row(b,k),Row(b+step,k),v);
+                return Mathf.LerpUnclamped(Plane(c),Plane(c+step),w);
+            }
+            for (int z=0;z<n;z++)
+            for (int y=0;y<n;y++)
+            for (int x=0;x<n;x++)
+            {
+                int i=Cell(x,y,z);
+                float value=.49f*Layer(x,y,z,8)+.28f*Layer(x,y,z,4)+.15f*Layer(x,y,z,2)+.08f*lattice[i];
+                cells[i]=(byte)Mathf.Clamp(128+1.65f*(value-128),0,255);
+            }
+            var texture=new Texture3D(n,n,n,TextureFormat.R8,false)
+                { name="Rolling smoke",wrapMode=TextureWrapMode.Repeat,filterMode=FilterMode.Bilinear };
+            texture.SetPixelData(cells,0);
+            texture.Apply(false,true);
+            return texture;
+        }
+
+        // The existing weather draw also carries snow, glowing lights and
+        // marks. Only smoke and dust large enough to resolve get a volume.
+        struct Billow
+        {
+            public Vector3 Center;
+            public float Radius, Depth, Phase;
+            public Color Low, High;
+        }
+        readonly List<Billow> billows=new(256);
+        Vector3 smokeForward;
+        float minRadius;
+        static readonly int Steps=Shader.PropertyToID("_VolumeSteps");
+        internal static int SmokeSteps(int particles) => particles>=8 ? particles/2 : 0;
+
+        void BeginSmoke(Vector3 forward,float zoom,float pixel)
+        {
+            billows.Clear();
+            smokeForward=forward;
+            int steps=SmokeSteps(Particles);
+            smoke.SetFloat(Steps,steps);
+            minRadius=steps==0 || zoom>=45 ? float.PositiveInfinity : pixel*8;
+        }
+
+        void Volume(Vector3 center,float radius,Color low,Color high,int seed,float age)
+        {
+            int turn=seed&(PuffCount-1);
+            if (radius<minRadius || low.maxColorComponent>1)
+            {
+                Puff(center,puffRight[turn]*radius,puffUp[turn]*radius,(low+high)*.5f);
+                return;
+            }
+            // Anchor turbulence to the moving parcel. Neither a camera turn
+            // nor the wall clock can advance it while the field is paused.
+            billows.Add(new Billow { Center=center, Radius=radius, Low=low, High=high,
+                Depth=Vector3.Dot(center,smokeForward),Phase=turn*1.71f+age*.38f });
+        }
+
+        void DrawSmoke(Vector3 right,Vector3 up)
+        {
+            if (billows.Count>1) billows.Sort((a,b)=>b.Depth.CompareTo(a.Depth));
+            foreach (var b in billows)
+            {
+                var edge=right*b.Radius;
+                var rise=up*b.Radius;
+                Vapour(b.Center-rise,edge,b.Center+rise,edge,b.Low,b.High,b.Radius,b.Phase);
+            }
         }
 
         void Drone(Vector3 center,float time,float pixel,Vector3 right,Vector3 up,Vector3 toward,
@@ -876,7 +985,7 @@ namespace Siltline
             nextMote=(nextMote+1)%MoteCount;
             m=default;
             m.Kind=kind; m.At=at; m.Velocity=velocity; m.Born=born; m.Life=life; m.Size=size; m.Tint=tint;
-            m.Land=float.MaxValue; m.Floor=float.MinValue;
+            m.Land=float.MaxValue;
             m.Turn=(byte)(Noise()*PuffCount);
             quietAfter=Mathf.Max(quietAfter,born+life/Skirmish.Step);
             return ref m;
@@ -915,25 +1024,139 @@ namespace Siltline
             m.Drag=drag;
         }
 
-        // A clod, chip or drop thrown up: it falls back to `floor` and lies
-        // there for `rest` seconds.
+        // Resolve only visible loose particles. The floor at the source is a
+        // launch constraint, never a horizontal plane across the whole field.
         void Clod(Vector3 at,Vector3 velocity,float born,float floor,float size,Color tint,float rest=.35f)
         {
-            float land=Landing(at.y,velocity.y,floor,9.8f);
-            ref var m=ref Add(Kind.Chip,at,velocity,born,land+rest,size,tint);
-            m.Fall=9.8f; m.Floor=floor; m.Land=land;
+            const float lifetime=8;
+            ref var m=ref Add(Kind.Chip,at,velocity,born,rest,size,tint);
+            if (m.Life<=0) return;
+            m.Fall=9.8f;
+            Land(ref m,floor,size*.56f,lifetime);
+            m.Life=Mathf.Min(lifetime,m.Land+(m.Bounce.Wet ? 0 : rest));
+            quietAfter=Mathf.Max(quietAfter,born+m.Life/Skirmish.Step);
         }
 
         // A spark or fragment, drawn as the streak it leaves in `trail` seconds.
         void Ember(Vector3 at,Vector3 velocity,float born,float life,float fall,float floor,float trail,Color tint)
         {
             ref var m=ref Add(Kind.Spark,at,velocity,born,life,0,tint);
-            m.Fall=fall; m.Floor=floor; m.Trail=trail;
-            if (fall>0) m.Land=Landing(at.y,velocity.y,floor,fall);
+            m.Fall=fall; m.Trail=trail;
+            if (fall<=0 || m.Life<=0) return;
+            Land(ref m,floor,.008f,life);
+            if (m.Bounce.Wet) m.Life=m.Land;
         }
 
-        static float Landing(float y,float rise,float floor,float fall) =>
-            (rise+Mathf.Sqrt(Mathf.Max(0,rise*rise+2*fall*(y-floor))))/fall;
+        void Land(ref Mote m,float floor,float radius,float limit)
+        {
+            m.At.y=Mathf.Max(m.At.y,floor+radius);
+            m.Bounce=new Debris(map,impactSurface,m.At,m.Velocity,m.Fall,radius,limit);
+            m.Land=m.Bounce.Stop;
+        }
+
+        // Once detached, a piece no longer follows the rocking body. Solve
+        // both contacts once, retaining the same path over pauses and zooms.
+        internal readonly struct TumblingPiece
+        {
+            readonly Vector3 start,velocity;
+            public readonly Debris Flight;
+            public TumblingPiece(Battlefield field,LandingSurface surface,Vector3 at,Vector3 speed,float resilience)
+            {
+                start=at;
+                velocity=speed;
+                Flight=new Debris(field,surface,at,speed,9.8f,.037f,2,resilience);
+            }
+            public Vector3 At(float age) => Flight.Where(start,velocity,9.8f,age);
+        }
+
+        // Solve once at emission. Evaluating the two arcs at a game-clock age
+        // takes no terrain queries and gives the same pose after a skipped frame.
+        internal readonly struct Debris
+        {
+            public readonly float Hit,Stop;
+            public readonly bool Wet;
+            public readonly Vector3 Normal,Contact;
+            readonly Vector3 rebound,rest;
+
+            public Debris(Battlefield field,LandingSurface surface,Vector3 at,Vector3 velocity,
+                float fall,float radius,float limit,float resilience=1)
+            {
+                Hit=Landing(field,surface,at,velocity,fall,radius,limit,out Contact,out Normal,out bool water);
+                Wet=water;
+                Stop=Hit;
+                rest=Contact;
+                rebound=Vector3.zero;
+                if (water || Hit>=limit) return;
+
+                // Lose the normal impulse to compression, and part of the
+                // tangent to friction. Hard decking skips, damp soil sticks.
+                var spot=Contact.Ground();
+                bool hard=field.Bridge(spot) || field.OnRoad(spot);
+                float elasticity=resilience*(hard ? .36f : field.Shore(spot)<1.38f ? .07f : .21f);
+                velocity.y-=fall*Hit;
+                float incoming=-Vector3.Dot(velocity,Normal);
+                if (incoming*elasticity<.235f) return;
+                var tangent=velocity+Normal*incoming;
+                float loss=(hard ? .19f : .41f)*incoming;
+                rebound=Normal*(incoming*elasticity)+Vector3.MoveTowards(tangent,Vector3.zero,loss);
+                Stop=Hit+Landing(field,surface,Contact,rebound,fall,radius,limit-Hit,out rest,out Normal,out water);
+                Wet=water;
+            }
+
+            public Vector3 Where(Vector3 at,Vector3 velocity,float fall,float age)
+            {
+                if (age>=Stop) return rest;
+                return age<Hit ? Arc(at,velocity,fall,age) : Arc(Contact,rebound,fall,age-Hit);
+            }
+
+            static Vector3 Arc(Vector3 at,Vector3 velocity,float fall,float t)
+            {
+                var p=at+velocity*t;
+                p.y-=.5f*fall*t*t;
+                return p;
+            }
+
+            static float Landing(Battlefield field,LandingSurface surface,Vector3 at,Vector3 velocity,
+                float fall,float radius,float limit,out Vector3 point,out Vector3 normal,out bool water)
+            {
+                // Sweep horizontally in less than a terrain cell. Sample the
+                // costly triangle patch only near contact, including when a
+                // rising particle encounters an uphill bank before its apex.
+                float step=.29f/Mathf.Max(.7f,velocity.Ground().magnitude);
+                for (float lo=0;lo<limit;lo+=step)
+                {
+                    float hi=Mathf.Min(limit,lo+step);
+                    point=Arc(at,velocity,fall,hi);
+                    var p=point.Ground();
+                    if (point.y>Mathf.Max(0,field.Elevation(p))+.28f+radius) continue;
+                    surface.Sample(field,point,false,field.CutWeight(p),true);
+                    if (point.y>Floor(point,out _,out _)) continue;
+                    // The interval is at most 29 cm and lies in this patch.
+                    for (int i=0;i<8;i++)
+                    {
+                        float mid=.5f*(lo+hi);
+                        point=Arc(at,velocity,fall,mid);
+                        if (point.y>Floor(point,out _,out _)) lo=mid;
+                        else hi=mid;
+                    }
+                    point=Arc(at,velocity,fall,hi);
+                    point.y=Floor(point,out normal,out water);
+                    return hi;
+                }
+                point=normal=Vector3.zero;
+                water=false;
+                return float.PositiveInfinity;
+
+                float Floor(Vector3 q,out Vector3 n,out bool wet)
+                {
+                    float y=surface.Support(q,radius,out n);
+                    wet=y<radius && field.Shore(q.Ground())<1.28f;
+                    if (!wet) return y;
+                    n=Vector3.up;
+                    return radius;
+                }
+            }
+        }
 
         // A glancing round goes on as a short bright streak.
         void Ricochet(Vector3 at,Vector3 along,Vector3 normal,float born,int side)
@@ -1343,11 +1566,13 @@ namespace Siltline
 
         static Vector3 Where(in Mote m,float age)
         {
+            if (m.Fall>0) return m.Bounce.Where(m.At,m.Velocity,m.Fall,age);
             float t=Mathf.Min(age,m.Land);
             float travel=m.Drag>0 ? (1-Mathf.Exp(-m.Drag*t))/m.Drag : t;
             var p=m.At+m.Velocity*travel;
-            p.y-=.5f*m.Fall*t*t;
-            if (m.Kind==Kind.Puff) p+=Wind*age;
+            // Drag eases the initial velocity toward the wind. A new parcel
+            // leaves at its source velocity instead of acquiring wind twice.
+            if (m.Kind==Kind.Puff) p+=Wind*(t-travel);
             return p;
         }
 
@@ -1371,7 +1596,7 @@ namespace Siltline
                     {
                         float size=(m.Size+m.Grow*age)*scale;
                         c.a*=Mathf.Clamp01(age*14)*(1-k)*(1-.4f*k);
-                        Puff(p,puffRight[m.Turn]*size,puffUp[m.Turn]*size,c);
+                        Volume(p,size,c,c,m.Turn,age);
                         break;
                     }
                     case Kind.Chip:
@@ -1380,6 +1605,17 @@ namespace Siltline
                         if (age>m.Land) c.a*=1-(age-m.Land)/Mathf.Max(.01f,m.Life-m.Land);
                         var u=puffRight[m.Turn]*s;
                         var w=puffUp[m.Turn]*(s*.7f);
+                        if (m.Fall>0 && age>=m.Land)
+                        {
+                            // At rest the chip lies along the slope and stays
+                            // put as the camera moves, instead of facing it.
+                            var n=m.Bounce.Normal;
+                            var axis=Vector3.ProjectOnPlane(m.Velocity,n);
+                            if (axis.sqrMagnitude<.0001f) axis=Vector3.Cross(n,Vector3.forward);
+                            u=axis.normalized*s;
+                            w=Vector3.Cross(u,n)*.7f;
+                            p.y-=.42f*m.Size;
+                        }
                         Quad(p-u,p+w,p+u,p-w,c,c);
                         break;
                     }
@@ -1388,7 +1624,8 @@ namespace Siltline
                         c.a*=1-k;
                         var cold=c;
                         cold.a=0;
-                        Streak(Where(m,Mathf.Max(0,age-m.Trail)),p,toward,thread,cold,c);
+                        float start=m.Fall>0 && age>=m.Bounce.Hit ? m.Bounce.Hit : 0;
+                        Streak(Where(m,Mathf.Max(start,age-m.Trail)),p,toward,thread,cold,c);
                         break;
                     }
                 }
@@ -1587,7 +1824,7 @@ namespace Siltline
         {
             Object.Destroy(tracks); Object.Destroy(scars); Object.Destroy(clouds); Object.Destroy(fire);
             Object.Destroy(contacts);
-            Object.Destroy(dust); Object.Destroy(smoke);
+            Object.Destroy(dust); Object.Destroy(smoke); Object.Destroy(turbulence);
         }
     }
 }

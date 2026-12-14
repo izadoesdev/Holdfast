@@ -49,6 +49,103 @@ namespace Siltline.Editor
             Check(FieldView.PalmLoad("Dive",0,.735f)==1 && FieldView.PalmLoad("Dive",0,1)==0 &&
                 FieldView.PalmLoad("Crawl",1,.69f)==1 && FieldView.PalmLoad("Crawl",1,.21f)==0,
                 "load did not follow the free glove");
+
+            // A rotated front wall constrains the upper floor even directly
+            // above the door. Opening the shell invalidates its cached bounds.
+            var farm=new Structure(0,"Farm","Orchard",at,37,4,map.Routes);
+            var sill=farm.ToWorld(new Vector2(0,-farm.Half.y)).World(p.y);
+            var side=farm.ToWorld(new Vector2(farm.Half.x,1)).World(p.y);
+            ground.Sample(map,p,true,0,room:farm);
+            var fitted=farm.ToLocal(ground.Inside(side,.09f).Ground());
+            Check(Mathf.Abs(fitted.x-(farm.Half.x-.31f))<.0001f && Mathf.Abs(fitted.y-1)<.0001f &&
+                ground.Inside(sill,.09f)==sill,"missed an inside wall or closed the ground-floor doorway");
+            var upstairs=p+Vector3.up*Structure.Upstairs;
+            ground.Sample(map,upstairs,true,0,room:farm,storey:Structure.Upstairs);
+            var high=sill+Vector3.up*Structure.Upstairs;
+            Check(farm.Contains(ground.Inside(high,.09f).Ground(),-.3f),"fell out through the upper wall");
+            farm.Integrity=.4f;
+            Check(ground.Sample(map,upstairs,true,0,room:farm,storey:Structure.Upstairs) &&
+                ground.Inside(high,.09f)==high,"damaged wall kept an invisible barrier");
+        }
+
+        static void Landings(Vale flat,Vector2 at)
+        {
+            // The same slope, once on each triangle of a grid cell.
+            for (int z=133;z<=146;z++)
+            for (int x=19;x<=32;x++)
+                flat.levels[z*(Battlefield.Width+1)+x]=18*(x-25)-9*(z-139);
+            var map=new Battlefield(flat);
+            var surface=new LandingSurface();
+            var point=at.World(map.Natural(at));
+            surface.Sample(map,point,false,0);
+            foreach (float offset in new[]{-.21f,.21f})
+            {
+                var p=point+new Vector3(offset,0,offset);
+                var height=surface.Support(p,.14f,out var normal);
+                Check(Vector3.Dot(normal,new Vector3(-.18f,1,.09f).normalized)>.99999f &&
+                    Mathf.Abs((height-map.Natural(p.Ground()))*normal.y-.14f)<.0001f,
+                    "sloping contact lost the thickness of a joint");
+            }
+
+            var body=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/Engineer"));
+            try
+            {
+                var joints=body.GetComponentsInChildren<Transform>(true);
+                Transform Bone(string name) => Array.Find(joints,b=>b.name==name);
+                var hips=Bone("Hips");
+                var shoulder=Bone("ClavicleL");
+                var wrist=Bone("HandL");
+                var toe=Bone("ToeL");
+                var shell=Bone("PadL");
+                Check(hips && shoulder && wrist && toe && shell,"missing fall joints");
+                foreach (bool prone in new[]{false,true})
+                {
+                    if (prone) map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
+                    body.transform.position=at.World(map.Elevation(at));
+                    var sample=FieldView.PreviewFall(body,Role.Engineer,map,prone);
+                    sample(0);
+                    var startingHeight=hips.position.y;
+                    var a=shoulder.localRotation;
+                    var b=wrist.localRotation;
+                    var c=toe.localRotation;
+                    var d=shell.localRotation;
+                    for (int i=1;i<=12;i++) sample(i/30f);
+                    var hold=wrist.position;
+                    var foot=toe.rotation;
+                    sample(.4f);
+                    Check((hold-wrist.position).sqrMagnitude<1e-8f && Quaternion.Angle(foot,toe.rotation)<.1f,
+                        "pause moved a falling limb");
+                    for (int i=13;i<=30;i++) sample(i/30f);
+                    var seat=hips.position;
+                    var hand=wrist.position;
+                    var tip=toe.position;
+                    if (!prone)
+                    {
+                        Check(startingHeight-seat.y>.3f,"pelvis did not drop");
+                        Check(Quaternion.Angle(a,shoulder.localRotation)>1 && Quaternion.Angle(b,wrist.localRotation)>1 &&
+                            Quaternion.Angle(c,toe.localRotation)>1 && Quaternion.Angle(d,shell.localRotation)>1,
+                            "clavicle, wrist, toe or pad stayed locked");
+                    }
+                    Check((hand-Bone("HandR").position).sqrMagnitude>.005f &&
+                        (hand-Bone("Head").position).sqrMagnitude>.014f,"hands folded into each other or head");
+                    sample(2);
+                    // Restoring a local rotation re-normalizes it. A single
+                    // float step in world Z here exceeds Vector3's == epsilon.
+                    float shift=Mathf.Max((hand-wrist.position).magnitude,
+                        Mathf.Max((tip-toe.position).magnitude,(seat-hips.position).magnitude));
+                    Check(shift<.0001f,$"settled body drifted {shift*1000:F4} mm (prone={prone})");
+                    var restored=(hips.position,wrist.position,toe.position);
+                    sample(3);
+                    Check(restored.Equals((hips.position,wrist.position,toe.position)),
+                        "resting pose changed between consecutive recalls");
+                    // A reused rig must forget the previous landing. Drive its
+                    // next fall at a different render rate on the same clock.
+                    for (int i=0;i<=60;i++) sample(i/60f);
+                    Check((hand-wrist.position).sqrMagnitude<1e-7f && (tip-toe.position).sqrMagnitude<1e-7f &&
+                        (seat-hips.position).sqrMagnitude<1e-7f,"landing changed with render rate or reuse");
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(body); }
         }
 
         static void Rhythm()
@@ -297,6 +394,7 @@ namespace Siltline.Editor
             var fast=Travel(true);
             Check(fast.distance>normal.distance*1.25f && fast.fatigue>normal.fatigue*2,
                 "run should cover more ground and cost more effort");
+            Landings(flat,start);
         }
     }
 }

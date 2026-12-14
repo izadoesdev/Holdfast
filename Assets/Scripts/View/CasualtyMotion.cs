@@ -15,16 +15,25 @@ namespace Siltline
         float density,deck;
         int cuts=-1, cells;
         bool indoors;
+        Structure enclosure;
+        float doorway;
         public Vector3 Wall { get; private set; }
         Vector3 channel;
 
-        public bool Sample(Battlefield map,Vector3 at,bool inside,float weight,bool walking=false)
+        public bool Sample(Battlefield map,Vector3 at,bool inside,float weight,bool walking=false,
+                           Structure room=null,float storey=0)
         {
             var point=at.Ground();
+            // A damaged shell has openings in different places. Never project
+            // a falling person off an open platform or back through a breach.
+            if (!inside || room is not { CanAdapt:true, Damaged:false } || !room.Contains(point)) room=null;
+            bool entry=room!=null && storey<.1f;
             // A live stride needs a much smaller patch than a loose fall.
             // Retain the full patch at half-metre resolution in excavations.
             int size=walking && weight==0 ? 7 : Side;
-            if (cuts>=0 && cells==size && inside==indoors && (inside ? deck==at.y :
+            float resolution=weight>0 ? 2 : 1;
+            if (cuts>=0 && cells==size && inside==indoors && (inside ?
+                deck==at.y && room==enclosure && entry==(doorway>0) : density==resolution &&
                 (centre-point).sqrMagnitude<.36f && (weight>1.09f)==(Wall!=Vector3.zero)))
             {
                 // Cuts only append. Digging across the map must not wake
@@ -41,6 +50,8 @@ namespace Siltline
             cuts=map.Cuts.Count;
             cells=size;
             indoors=inside;
+            enclosure=room;
+            doorway=entry ? room.Model switch { "Farm"=>.55f, "Mill"=>.65f, "Barn"=>1.1f, _=>1.3f } : 0;
             Wall=Vector3.zero;
             deck=at.y;
             if (inside) return true;
@@ -59,7 +70,7 @@ namespace Siltline
                     Wall=Vector2.Perpendicular(cut.b-cut.a).normalized.World(0);
                 }
             }
-            density=weight>0 ? 2 : 1;
+            density=resolution;
             int half=cells/2;
             start=new Vector2(Mathf.Floor(point.x*density)-half,Mathf.Floor(point.y*density)-half)/density;
             for (int z=0;z<cells;z++)
@@ -74,23 +85,58 @@ namespace Siltline
 
         public Vector3 Inside(Vector3 p,float radius)
         {
+            if (enclosure!=null)
+            {
+                // district.Shell walls run 22 cm inward from the footprint.
+                // The front door is an opening only on the ground floor.
+                var local=enclosure.ToLocal(p.Ground());
+                var extent=enclosure.Half-Vector2.one*(.22f+radius);
+                if (Mathf.Abs(local.x)<=extent.x && Mathf.Abs(local.y)<=extent.y) return p;
+                if (local.y< -extent.y && Mathf.Abs(local.x)+radius<=doorway) return p;
+                local.x=Mathf.Clamp(local.x,-extent.x,extent.x);
+                local.y=Mathf.Clamp(local.y,-extent.y,extent.y);
+                return enclosure.ToWorld(local).World(p.y);
+            }
             if (Wall==Vector3.zero) return p;
             float width=Mathf.Lerp(.54f,1.05f,(p.y-channel.y)/1.2f)-radius;
             float d=Vector3.Dot(p-channel,Wall);
             return p+Wall*(Mathf.Clamp(d,-width,width)-d);
         }
 
-        public float Floor(Vector3 p)
+        public float Floor(Vector3 p) => Floor(p,out _);
+
+        // The unnormalised triangle normal also gives the vertical offset
+        // needed to keep a sphere of a given radius above a sloping face.
+        float Floor(Vector3 p,out Vector3 normal)
         {
-            if (indoors) return deck;
+            if (indoors) { normal=Vector3.up; return deck; }
             float u=Mathf.Clamp((p.x-start.x)*density,0,cells-1.001f);
             float v=Mathf.Clamp((p.z-start.y)*density,0,cells-1.001f);
             int i=(int)u+(int)v*Side;
             u-=(int)u;
             v-=(int)v;
             // Landscape.Grid splits each cell from top left to bottom right.
-            return u+v<=1 ? heights[i]*(1-u-v)+heights[i+1]*u+heights[i+Side]*v :
-                heights[i+Side+1]*(u+v-1)+heights[i+Side]*(1-u)+heights[i+1]*(1-v);
+            int sign=1;
+            if (u+v>1)
+            {
+                i+=Side+1;
+                u=1-u;
+                v=1-v;
+                sign=-1;
+            }
+            float y=heights[i], dx=heights[i+sign]-y, dz=heights[i+sign*Side]-y;
+            normal=new Vector3(-sign*dx*density,1,-sign*dz*density);
+            return y+u*dx+v*dz;
+        }
+
+        public float Support(Vector3 p,float radius,out Vector3 normal)
+        {
+            float floor=Floor(p,out normal);
+            float slope=normal.magnitude;
+            normal/=slope;
+            // At a trench lip the wall constraint takes over. The infinite
+            // extension of the steep cut triangle would otherwise launch a limb.
+            return floor+radius*Mathf.Min(1.32f,slope);
         }
 
         public Vector3 Normal(Vector3 p,float radius)
@@ -122,13 +168,51 @@ namespace Siltline
 
     public sealed partial class FieldView
     {
+#if UNITY_EDITOR
+        // Exercise the real solver on a cloned imported rig without loading a
+        // field, camera or match. Rewind to zero to reuse the same figure.
+        internal static System.Action<float> PreviewFall(GameObject model,Role role,Battlefield map,bool prone)
+        {
+            var joints=new System.Collections.Generic.List<Transform>();
+            model.GetComponentsInChildren(true,joints);
+            var f=new Figure {
+                Body=model.transform, Upper=new UpperBody(joints), Fall=new FallDynamics(),
+                Left=new Leg(joints,"FootL","ShinL","LegL"), Right=new Leg(joints,"FootR","ShinR","LegR"),
+                Person=new Individual(7), Placed=true, Speed=prone ? 0 : 2.8f, Bearing=model.transform.rotation,
+                DisplayPoint=model.transform.position, SampleWeight=map.CutWeight(model.transform.position.Ground())
+            };
+            var animation=model.GetComponentInChildren<Animation>();
+            var start=animation.GetClip(prone ? "Prone" : "Stand");
+            var end=animation.GetClip(prone ? "Prone" : "Dead");
+            return seconds =>
+            {
+                f.Upper.Restore();
+                f.Fall.Restore();
+                f.Left.Restore();
+                f.Right.Restore();
+                if (seconds==0)
+                {
+                    start.SampleAnimation(animation.gameObject,0);
+                    f.Hit=new Reaction { Fallen=true, Dead=true, FaceDown=prone, Side=.47f };
+                    f.Fall.Begin(f,role,prone);
+                }
+                f.Hit.Age=seconds;
+                f.Hit.Asleep=seconds>=FallDynamics.Sleep;
+                f.Hit.Progress=Mathf.Clamp01(seconds/(prone ? .24f : .46f));
+                end.SampleAnimation(animation.gameObject,end.length);
+                f.Upper.Apply(f);
+                f.Fall.Fit(f,map);
+            };
+        }
+#endif
+
         // A small position-based ragdoll per rig. No scene objects, colliders
         // or engine clock. The points run in world metres; the final IK pass
         // restores exact reach, twist and the thickness of the worn kit.
         sealed class FallDynamics
         {
-            const int Seat=0, Chest=1, Skull=2, Kit=3, Left=4, Right=8;
-            const int Knee=0, Ankle=1, Elbow=2, Palm=3;
+            const int Seat=0, Chest=1, Skull=2, Kit=3, Left=4, Right=Left+SideCount;
+            const int Knee=0, Ankle=1, Elbow=2, Palm=3, Shoulder=4, Wrist=5, Toe=6, SideCount=7;
             const int Rate=120;
             const float Step=1f/Rate;
             public const float Sleep=1;
@@ -141,11 +225,16 @@ namespace Siltline
                 public bool Released;
             }
 
-            readonly Mass[] mass=new Mass[12];
+            readonly Mass[] mass=new Mass[Right+SideCount];
             readonly LandingSurface ground=new LandingSurface();
             public LandingSurface Surface => ground;
-            readonly Transform[] links=new Transform[20]; // hips, upper rig, two legs
-            readonly Quaternion[] pose=new Quaternion[20];
+            // Hips, upper rig, two legs, then the four joints only the fall
+            // edits after animation. Save those separately from the gait pass.
+            const int Extras=20;
+            readonly Transform[] links=new Transform[Extras+4];
+            readonly Quaternion[] pose=new Quaternion[Extras+4];
+            readonly Quaternion[] before=new Quaternion[4];
+            bool corrected;
             Vector3 pelvis,prop,origin,along,across,packRim;
             Quaternion heading,dropTurn;
             float yaw,scale,pack,kitWidth,lean,pace,fraction;
@@ -156,8 +245,17 @@ namespace Siltline
 
             public void Reset()
             {
+                Restore();
                 live=stored=asleep=transport=false;
                 fraction=step=0;
+            }
+
+            public void Restore()
+            {
+                if (!corrected) return;
+                for (int i=0;i<before.Length;i++)
+                    if (links[Extras+i]) links[Extras+i].localRotation=before[i];
+                corrected=false;
             }
 
             public void Begin(Figure f,Role role,bool fromProne)
@@ -171,6 +269,10 @@ namespace Siltline
                     bones.CopyTo(links,1);
                     links[14]=f.Left.hip; links[15]=f.Left.knee; links[16]=f.Left.boot;
                     links[17]=f.Right.hip; links[18]=f.Right.knee; links[19]=f.Right.boot;
+                    links[Extras]=f.Left.toe;
+                    links[Extras+1]=f.Right.toe;
+                    links[Extras+2]=f.Left.knee.Find("PadL");
+                    links[Extras+3]=f.Right.knee.Find("PadR");
                 }
                 // Rounded back, upper rim (half width, height above the ribs,
                 // depth) and loose kit. A tall case tips onto its upper edge
@@ -220,7 +322,12 @@ namespace Siltline
                 {
                     Launch(index+Knee,leg.knee.position,motion+outward*.46f+down*.44f);
                     Launch(index+Ankle,leg.boot.position,motion*.28f);
+                    var toe=leg.toe ? leg.toe.position+leg.toe.up*(.07f*scale) :
+                        leg.boot.position+leg.boot.up*(.19f*scale);
+                    Launch(index+Toe,toe,motion*.17f);
+                    Launch(index+Shoulder,bones[arm-1].position,motion+outward*.18f+down+push*.8f);
                     Launch(index+Elbow,bones[arm].position,motion+outward*.73f+down);
+                    Launch(index+Wrist,bones[arm+1].position,motion+outward*1.08f+down*.77f);
                     Launch(index+Palm,Reach.Glove(bones[arm],bones[arm+1]),motion+outward*1.24f+down*.69f);
                 }
             }
@@ -264,9 +371,13 @@ namespace Siltline
                 {
                     float fold=.5f+.5f*side*f.Person.Bias;
                     float sweep=side*f.Person.Curiosity;
-                    Point(index+Knee,side*(.21f+.15f*fold),-.383f,.105f);
-                    Point(index+Ankle,side*(.183f+.15f*(1-fold)),-.837f+.156f*fold,.105f);
+                    float ankle=.183f+.15f*(1-fold), heel=-.837f+.156f*fold;
+                    Point(index+Knee,side*(.21f+.15f*fold),-.383f,.123f);
+                    Point(index+Ankle,side*ankle,heel,.105f);
+                    Point(index+Toe,side*(ankle+.096f),heel-.137f,.042f);
+                    Point(index+Shoulder,side*.222f,.414f,.115f);
                     Point(index+Elbow,side*(.396f+.039f*sweep),.361f+.194f*sweep,.078f);
+                    Point(index+Wrist,side*(.432f+.094f*sweep),.337f+.427f*sweep,.056f);
                     Point(index+Palm,side*(.45f+.112f*sweep),.33f+.496f*sweep,.053f);
                 }
 
@@ -277,7 +388,7 @@ namespace Siltline
                     m.Goal=centre+(across*side+along*length)*scale;
                     if (!place) return;
                     m.At=ground.Inside(m.Goal,m.Radius);
-                    m.At.y=ground.Floor(m.At)+m.Radius;
+                    m.At.y=ground.Support(m.At,m.Radius,out _);
                     m.Previous=m.At;
                 }
             }
@@ -321,7 +432,7 @@ namespace Siltline
                     if (!prone && (i==Left+Ankle || i==Right+Ankle) && !m.Released)
                     {
                         // Peel the heels off separately as the knees buckle.
-                        float load=(i==Left ? 1 : -1)*f.Person.Bias;
+                        float load=(i==Left+Ankle ? 1 : -1)*f.Person.Bias;
                         if (height>.58f+.112f*load) drive=Vector3.zero;
                         else
                         {
@@ -336,29 +447,40 @@ namespace Siltline
                 {
                     Link(Seat,Chest,.271f,.32f);
                     Link(Chest,Skull,.418f,.29f);
+                    Link(Left+Shoulder,Right+Shoulder,.446f,.5f);
                     Side(Left,across);
                     Side(Right,-across);
+                    Separate(Left+Knee,Right+Knee,.208f);
+                    Separate(Left+Ankle,Right+Ankle,.149f);
+                    Separate(Left+Palm,Right+Palm,.107f);
                     for (int i=0;i<mass.Length;i++)
                     {
                         ref var m=ref mass[i];
                         m.At=ground.Inside(m.At,m.Radius);
-                        float floor=ground.Floor(m.At)+m.Radius;
+                        float floor=ground.Support(m.At,m.Radius,out var normal);
                         if (m.At.y>floor) continue;
                         m.At.y=floor;
                         if (pass!=2) continue;
                         // A small inelastic return on a hard landing. Kill
                         // tangential motion at rest instead of skating downhill.
                         var movement=m.At-m.Previous;
-                        float bounce=movement.y<-.012f ? -.13f*movement.y : 0;
-                        movement.y=0;
-                        m.Previous=m.At-(movement.sqrMagnitude<.000002f ? Vector3.zero : movement*.72f)-Vector3.up*bounce;
+                        float approach=Vector3.Dot(movement,normal);
+                        float bounce=approach<-.012f ? -.13f*approach : 0;
+                        movement-=normal*approach;
+                        m.Previous=m.At-(movement.sqrMagnitude<.000002f ? Vector3.zero : movement*.72f)-normal*bounce;
                     }
                 }
 
                 void Side(int i,Vector3 outwards)
                 {
                     var hip=mass[Seat].At+outwards*(.098f*scale);
-                    var shoulder=Vector3.Lerp(mass[Chest].At,mass[Skull].At,.425f)+outwards*(.221f*scale);
+                    // A shoulder can yield under a landing, within the travel
+                    // of the clavicle. Its load transfers into the rib cage.
+                    var girdle=Vector3.Lerp(mass[Chest].At,mass[Skull].At,.425f);
+                    ref var shoulder=ref mass[i+Shoulder].At;
+                    var rest=girdle+outwards*(.223f*scale);
+                    shoulder=rest+Vector3.ClampMagnitude(shoulder-rest,.075f*scale);
+                    Link(Chest,i+Shoulder,.288f,.14f);
                     // Limit knee flexion and keep each bend on its own side
                     // of the leg. A heel that catches shouldn't invert a knee.
                     ref var heel=ref mass[i+Ankle].At;
@@ -370,12 +492,32 @@ namespace Siltline
                     if (inside>0) knee+=outwards*(.31f*inside);
                     Attach(i+Knee,hip,.43f);
                     Link(i+Knee,i+Ankle,.425f,.55f);
-                    Attach(i+Elbow,shoulder,.315f);
-                    Link(i+Elbow,i+Palm,.342f,.47f);
-                    // Don't let a free hand pass through the head or chest.
+                    Link(i+Ankle,i+Toe,.19f,.18f);
+                    Link(i+Shoulder,i+Elbow,.315f,.18f);
+                    Link(i+Elbow,i+Wrist,.27f,.39f);
+                    Link(i+Wrist,i+Palm,.072f,.21f);
+                    // Limit wrist flexion and folding back through the upper
+                    // arm. The final IK solve retains the exact limb lengths.
+                    Exclude(i+Palm,i+Elbow,.314f);
+                    Exclude(i+Wrist,i+Shoulder,.19f);
+                    Exclude(i+Elbow,Chest,.257f);
+                    Exclude(i+Wrist,Skull,.203f);
+                    Exclude(i+Wrist,Chest,.257f);
                     Exclude(i+Palm,Skull,.21f);
                     Exclude(i+Palm,Chest,.278f);
+                    Exclude(i+Palm,Seat,.201f);
                 }
+            }
+
+            void Separate(int left,int right,float distance)
+            {
+                var d=mass[left].At-mass[right].At;
+                float gap=distance*scale;
+                if (d.sqrMagnitude>=gap*gap) return;
+                var apart=d.sqrMagnitude<1e-8f ? across : d.normalized;
+                var correction=(apart*gap-d)*.5f;
+                mass[left].At+=correction;
+                mass[right].At-=correction;
             }
 
             void Attach(int i,Vector3 root,float length)
@@ -401,8 +543,8 @@ namespace Siltline
             Vector3 Position(int i)
             {
                 ref var m=ref mass[i];
-                var p=m.At+(m.At-m.Previous)*fraction;
-                p.y=Mathf.Max(p.y,ground.Floor(p)+m.Radius);
+                var p=ground.Inside(m.At+(m.At-m.Previous)*fraction,m.Radius);
+                p.y=Mathf.Max(p.y,ground.Support(p,m.Radius,out _));
                 return p;
             }
 
@@ -412,13 +554,20 @@ namespace Siltline
                 if (!h.Fallen && (!stored || h.Contact<=.48f)) return false;
                 f.Left.Save();
                 f.Right.Save();
+                if (!corrected)
+                {
+                    for (int i=0;i<before.Length;i++)
+                        if (links[Extras+i]) before[i]=links[Extras+i].localRotation;
+                    corrected=true;
+                }
                 if (!h.Fallen)
                 {
                     // Begin the get-up from this person's actual landing.
                     Recall(Mathf.SmoothStep(0,1,(h.Contact-.48f)/.52f));
                     return true;
                 }
-                bool changed=ground.Sample(map,f.DisplayPoint,f.LastRoom>=0,f.SampleWeight);
+                var room=f.LastRoom>=0 ? map.Structures[f.LastRoom] : null;
+                bool changed=ground.Sample(map,f.DisplayPoint,room!=null,f.SampleWeight,room:room,storey:f.LastFloor);
                 bool moved=origin!=f.DisplayPoint || heading!=f.Bearing;
                 if (stored && (f.Missing>0 || asleep && h.Dead && !changed && !moved && !h.Carried))
                 {
@@ -441,7 +590,8 @@ namespace Siltline
                     {
                         ref var m=ref mass[i];
                         m.At=ground.Inside(m.At,m.Radius);
-                        m.At.y=ground.Floor(m.At)+m.Radius;
+                        m.At.y=ground.Support(m.At,m.Radius,out _);
+                        m.Previous=m.At;
                     }
                 }
                 origin=f.DisplayPoint;
@@ -468,7 +618,7 @@ namespace Siltline
             // last observed limbs without following an unobserved carrier.
             public void Remember()
             {
-                for (int i=0;i<links.Length;i++) pose[i]=links[i].localRotation;
+                for (int i=0;i<links.Length;i++) if (links[i]) pose[i]=links[i].localRotation;
                 pelvis=links[0].localPosition;
                 prop=links[13].localPosition;
                 stored=true;
@@ -494,7 +644,8 @@ namespace Siltline
                     var knee=leg.knee.position;
                     var boot=leg.boot.position;
                     Shadow(bones[arm].position,elbow,.158f,.1f,.48f);
-                    Shadow(elbow,Reach.Glove(bones[arm+1],bones[arm+2]),.124f,.075f,.58f);
+                    var wrist=bones[arm+2];
+                    Shadow(elbow,wrist.position+wrist.up*(.072f*scale),.124f,.075f,.58f);
                     Shadow(leg.hip.position,knee,.192f,.112f,.5f);
                     Shadow(knee,boot,.157f,.102f,.52f);
                     Shadow(boot,leg.toe ? leg.toe.position : boot,.132f,.099f,.53f);
@@ -507,7 +658,7 @@ namespace Siltline
             void Recall(float weight)
             {
                 for (int i=0;i<links.Length;i++)
-                    links[i].localRotation=weight==1 ? pose[i] : Quaternion.Slerp(links[i].localRotation,pose[i],weight);
+                    if (links[i]) links[i].localRotation=weight==1 ? pose[i] : Quaternion.Slerp(links[i].localRotation,pose[i],weight);
                 links[0].localPosition=weight==1 ? pelvis : Vector3.Lerp(links[0].localPosition,pelvis,weight);
                 links[13].localPosition=weight==1 ? prop : Vector3.Lerp(links[13].localPosition,prop,weight);
             }
@@ -605,6 +756,15 @@ namespace Siltline
                 var h=f.Hit;
                 float settle=Mathf.SmoothStep(0,1,h.Progress);
                 var outwards=across*side;
+                // Fit the shoulder first. A planted elbow can push the
+                // clavicle up, but cannot pull it through the rib cage.
+                var clavicle=bones[arm-1];
+                var socket=bones[arm].position-clavicle.position;
+                var shift=Position(index+Shoulder)-clavicle.position;
+                var shrug=Quaternion.FromToRotation(socket,shift);
+                clavicle.rotation=Quaternion.RotateTowards(Quaternion.identity,shrug,22*settle)*clavicle.rotation;
+                var wrist=bones[arm+2];
+                var joint=Position(index+Wrist);
                 var hand=Position(index+Palm);
                 var elbow=Position(index+Elbow);
                 if (h.Brace>0 && side*f.Person.Bias>=0)
@@ -612,11 +772,21 @@ namespace Siltline
                     // One arm can take weight while the other remains loose.
                     var brace=bones[arm].position+along*.255f*scale;
                     brace.y=ground.Floor(brace)+scale*.059f;
-                    hand=Vector3.Lerp(hand,brace,h.Brace*.74f);
+                    var pull=(brace-hand)*(h.Brace*.74f);
+                    joint+=pull;
+                    hand+=pull;
                     elbow+=outwards*(.088f*h.Brace*scale);
                 }
-                var glove=Reach.Glove(bones[arm+1],bones[arm+2]);
-                Solve(bones[arm],bones[arm+1],glove,hand,elbow,.082f,.055f);
+                Solve(bones[arm],bones[arm+1],wrist.position,joint,elbow,.082f,.056f);
+                // Preserve forearm length while a loose hand drops to the
+                // surface. The mitten and detailed glove share this axis.
+                var direction=(hand-joint).normalized;
+                var palm=Vector3.RotateTowards(wrist.up,direction,.76f*settle,0);
+                float reach=.072f*scale;
+                float floor=ground.Support(wrist.position+palm*reach,.053f*scale,out _);
+                if (wrist.position.y+palm.y*reach<floor)
+                    palm=Elevate(palm,(floor-wrist.position.y)/reach);
+                wrist.rotation=Quaternion.FromToRotation(wrist.up,palm)*wrist.rotation;
 
                 // As support goes, the feet roll onto an edge. A toe-down
                 // prone boot must not hold the entire shin above the ground.
@@ -628,11 +798,33 @@ namespace Siltline
                 float swing=Mathf.Clamp(Vector3.SignedAngle(-along,shin,Vector3.up),-48,48);
                 var angle=Quaternion.AngleAxis((yaw*.26f+swing)*settle,Vector3.up)*
                     Quaternion.AngleAxis(roll*settle,Quaternion.AngleAxis(yaw*settle*.74f,Vector3.up)*f.Body.forward)*boot.rotation;
+                if (leg.toe)
+                {
+                    // The toe end lags the heel. Split the response between
+                    // the ankle and a bounded bend around the ball of the foot.
+                    var tip=(Position(index+Toe)-ankle)/scale;
+                    var front=leg.toe.localRotation*Vector3.up;
+                    var bend=Vector3.up*.1266f;
+                    var swingTo=Quaternion.FromToRotation(angle*(bend+front*.07f),tip);
+                    angle=Quaternion.RotateTowards(Quaternion.identity,swingTo,21*settle)*angle;
+                    var target=Vector3.ProjectOnPlane(Quaternion.Inverse(angle)*tip-bend,Vector3.right);
+                    float curl=Mathf.Clamp(Vector3.SignedAngle(front,target,Vector3.right),-13,24);
+                    leg.toe.localRotation=Quaternion.AngleAxis(curl*settle,Vector3.right)*leg.toe.localRotation;
+                }
                 float pad=ground.Sole(leg.toe,angle,ankle,scale);
-                float air=Mathf.Max(0,ankle.y-ground.Floor(ankle)-mass[index+Ankle].Radius);
+                float air=Mathf.Max(0,ankle.y-ground.Support(ankle,mass[index+Ankle].Radius,out _));
                 ankle.y=pad+air;
-                Solve(leg.hip,leg.knee,boot.position,ankle,knee,.104f,(pad-ground.Floor(ankle))/scale);
+                var shell=links[Extras+(index==Left ? 2 : 3)];
+                var thigh=leg.hip.rotation;
+                var calf=leg.knee.rotation;
+                var cover=shell ? shell.rotation : Quaternion.identity;
+                Solve(leg.hip,leg.knee,boot.position,ankle,knee,.123f,(pad-ground.Floor(ankle))/scale);
                 boot.rotation=angle;
+                // Art/rig.py seats the pad half way between thigh and shin.
+                // Carry that relationship through the change made by IK.
+                if (shell)
+                    shell.rotation=Quaternion.Slerp(leg.hip.rotation*Quaternion.Inverse(thigh),
+                        leg.knee.rotation*Quaternion.Inverse(calf),.5f)*cover;
 
                 void Solve(Transform root,Transform middle,Vector3 tip,Vector3 goal,Vector3 bend,float radius,float endPad)
                 {

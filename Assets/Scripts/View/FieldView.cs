@@ -819,6 +819,7 @@ namespace Siltline
             gesturing.Clear();
             foreach (var f in grounded)
             {
+                f.Fall.Restore();
                 f.Left.Restore();
                 f.Right.Restore();
             }
