@@ -113,7 +113,8 @@ namespace Siltline
         readonly Mesh channel;
         int renderedCuts, renderedClearings;
         readonly HashSet<Vector2Int> felled = new HashSet<Vector2Int>();
-        readonly Matrix4x4[] windBatch = new Matrix4x4[511];
+        internal const int BatchSize=511;
+        readonly Matrix4x4[] windBatch = new Matrix4x4[BatchSize];
         int plantMask=-1;
 
         // One 32 m patch of ground. A natural patch keeps the one-metre mesh it
@@ -141,16 +142,33 @@ namespace Siltline
 
         // Every visible patch of one plant or prop goes out in a single
         // instanced draw per frame, instead of one draw per patch.
-        sealed class Kind
+        internal sealed class Kind
         {
-            public Mesh Mesh, Far;
-            public Material Material;
-            public bool Grass, Tree, Brush, Floating;
+            public readonly Mesh Mesh, Far, Crown;
+            public readonly Material Material;
+            public readonly bool Grass, Tree, Brush, Floating;
+            public bool InRange(float detail) => (!Grass || detail<=GrassLimit) && (!Brush || detail<=BrushLimit);
             public Matrix4x4[] Visible;
             public int Count;
             public int Falling;
             public Bounds FallBounds;
             public Bounds Bounds;
+
+            public Kind(Vale.Prop p)
+            {
+                string species=Species(p);
+                string suffix=species==p.model ? "" : "_"+species;
+                var shape=Shape(p.model,suffix);
+                if (!shape) throw new System.InvalidOperationException($"Missing scenery mesh {p.model}{suffix}");
+                Tree=Battlefield.Tree(p.model);
+                Brush=p.model=="Brush";
+                Grass=p.model=="Tuft";
+                Floating=species=="Skiff";
+                Mesh=shape.sharedMesh;
+                Far=Grass ? null : Shape(p.model,suffix+"_LOD1")?.sharedMesh;
+                Crown=Tree ? Shape(p.model,suffix+"_LOD2")?.sharedMesh : null;
+                Material=shape.GetComponent<MeshRenderer>().sharedMaterial;
+            }
         }
 
         // The source heightfield is one metre per sample. Only excavated
@@ -273,20 +291,7 @@ namespace Siltline
                 if (!Battlefield.Inside(p.Point) || Structure.Enterable(p.model)) continue;
                 string species=Species(p);
                 if (!kinds.TryGetValue(species, out var kind))
-                {
-                    string suffix=species==p.model ? "" : "_"+species;
-                    var shape=Shape(p.model,suffix);
-                    if (!shape) throw new System.InvalidOperationException($"Missing scenery mesh {p.model}{suffix}");
-                    kind = new Kind
-                    {
-                        Mesh = shape.sharedMesh, Far = p.model=="Tuft" ? null : Shape(p.model,suffix+"_LOD1")?.sharedMesh,
-                        Material = shape.GetComponent<MeshRenderer>().sharedMaterial,
-                        Grass = p.model == "Tuft", Brush = p.model == "Brush",
-                        Floating = species=="Skiff",
-                        Tree = Battlefield.Tree(p.model)
-                    };
-                    kinds.Add(species, kind);
-                }
+                    kinds.Add(species,kind=new Kind(p));
                 Vector2Int key = Chunk(p.Point);
                 if (!plants.TryGetValue(key, out var batches))
                     plants.Add(key, batches = new List<Batch>());
@@ -304,6 +309,14 @@ namespace Siltline
                 }
                 if (kind.Grass && field.CutWeight(p.Point) > 0) continue;
                 Vector3 at = p.Point.World(p.model=="Landing" ? 0 : field.Natural(p.Point));
+                if (kind.Tree)
+                {
+                    // Hilltop crowns can stand above the nominal patch. The
+                    // first batch also bounds the entire patch for culling.
+                    var top=at+Vector3.up*(kind.Mesh.bounds.max.y*p.size+1);
+                    batch.Bounds.Encapsulate(top);
+                    batches[0].Bounds.Encapsulate(top);
+                }
                 Quaternion rotation = Quaternion.Euler(0,p.yaw,0);
                 var scale=Vector3.one*p.size;
                 if (p.Crop) scale=new Vector3(1,p.size,1.09f);
@@ -419,7 +432,7 @@ namespace Siltline
 
         static string Species(Vale.Prop p) => string.IsNullOrEmpty(p.variety) ? p.model : p.variety;
 
-        // A model's own mesh, or its cheaper level (<Model>_LOD1) when the FBX has one.
+        // The original and its cheaper levels share a material and a pivot.
         static MeshFilter Shape(string model, string level = "")
         {
             var filters = Resources.Load<GameObject>("Field/Models/" + model).GetComponentsInChildren<MeshFilter>();
@@ -427,8 +440,14 @@ namespace Siltline
             return level == "" ? filters[0] : null;
         }
 
-        // Plants switch to their cheaper mesh at the zoom where soldiers do.
-        const float FarPlants = 24;
+        const float FarPlants=24, GrassLimit=27, BrushLimit=80, Cutaway=14;
+
+        // A tree changes level once within each band. Use its root, so the
+        // transition reverses exactly and never crawls when the camera pans.
+        internal static float TreeLevel(float detail) =>
+            Mathf.InverseLerp(21,32,detail)+Mathf.InverseLerp(52,84,detail);
+
+        static float TreePhase(float x,float z) => Mathf.Repeat(x*.754878f+z*.56984f,1);
 
         static Transform MeshObject(Mesh mesh, Material mat, string name, Transform parent)
         {
@@ -865,7 +884,7 @@ namespace Siltline
                     falls.RemoveAt(falls.Count-1);
                     continue;
                 }
-                if (size>52 || (f.kind.Grass && size>27) || (f.kind.Brush && size>40)) continue;
+                if (!f.kind.InRange(size)) continue;
                 float t=Mathf.Clamp01(age/f.duration);
                 float bounce=Mathf.Clamp01((age-f.duration)/.3f);
                 float angle=f.angle*t*(.24f+.76f*t)-4*Mathf.Sin(bounce*Mathf.PI);
@@ -941,9 +960,8 @@ namespace Siltline
             Snow?.View(planes,size);
             // Motion within the same set of patches doesn't change the instance
             // lists. Close trees alone also depend on the exact lens position.
-            const float cutaway=14;
             float detail=size/DrawDistance;
-            int mask=(size<cutaway ? 1 : 0) | (detail<=27 ? 2 : 0) | (detail<=40 ? 4 : 0) | (detail<=52 ? 8 : 0);
+            int mask=(size<Cutaway ? 1 : 0) | (detail<=GrassLimit ? 2 : 0) | (detail<=BrushLimit ? 4 : 0);
             bool rebuild=mask!=plantMask;
             plantMask=mask;
             foreach (var groups in plants.Values)
@@ -953,14 +971,16 @@ namespace Siltline
                 if (visible!=patch.InFrame) rebuild=true;
                 patch.InFrame=visible;
             }
-            if (rebuild || size<cutaway) Collect(camera,detail,rebuild,(1-inset)*.5f,size<cutaway);
+            if (rebuild || size<Cutaway) Collect(camera,detail,rebuild,(1-inset)*.5f);
             if (falls.Count!=0) CollectFalls(detail,tick);
             var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };
             // Terrain chunks include a generous tree-shadow margin. At close
             // zoom most ground cover in those chunks is outside the lens.
             var eye=camera.worldToCameraMatrix;
             float right=size*camera.aspect+2,top=size+2;
-            float grassHeight=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(21,27,detail));
+            float grassHeight=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(21,GrassLimit,detail));
+            float brushScale=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(56,BrushLimit,detail));
+            float treeLevel=TreeLevel(detail);
             foreach (var kind in kinds.Values)
             {
                 int total=kind.Count+kind.Falling;
@@ -975,15 +995,20 @@ namespace Siltline
                 }
                 settings.worldBounds = bounds;
                 settings.shadowCastingMode = kind.Grass || size > 38 ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                if (kind.Tree)
+                {
+                    DrawTrees(settings,kind,total,treeLevel,phase);
+                    continue;
+                }
                 var mesh = kind.Far && detail >= FarPlants ? kind.Far : kind.Mesh;
-                if (!kind.Tree && !kind.Grass && !kind.Brush && !kind.Floating)
+                if (!kind.Grass && !kind.Brush && !kind.Floating)
                 {
                     Graphics.RenderMeshInstanced(settings, mesh, 0, kind.Visible, total);
                     continue;
                 }
                 // Shear the vertical axis only. Roots stay planted and cached
                 // transforms never accumulate drift. Gusts travel down-valley.
-                float flex=kind.Grass ? .32f : kind.Brush ? .085f : .017f;
+                float flex=kind.Grass ? .32f : .085f;
                 int count=0;
                 for (int i=0;i<total;i++)
                 {
@@ -994,6 +1019,12 @@ namespace Siltline
                         var at=eye.MultiplyPoint3x4(new Vector3(pose.m03,pose.m13,pose.m23));
                         if (Mathf.Abs(at.x)>right || Mathf.Abs(at.y)>top) continue;
                         pose.m11*=grassHeight;
+                    }
+                    else if (kind.Brush && brushScale<1)
+                    {
+                        pose.m00*=brushScale; pose.m01*=brushScale; pose.m02*=brushScale;
+                        pose.m10*=brushScale; pose.m11*=brushScale; pose.m12*=brushScale;
+                        pose.m20*=brushScale; pose.m21*=brushScale; pose.m22*=brushScale;
                     }
                     if (kind.Floating)
                     {
@@ -1018,12 +1049,55 @@ namespace Siltline
             }
         }
 
+        void DrawTrees(in RenderParams settings, Kind kind,int total,float level,float phase)
+        {
+            var middle=kind.Far ? kind.Far : kind.Mesh;
+            var crown=kind.Crown ? kind.Crown : middle;
+            var near=level<1 ? kind.Mesh : middle;
+            var far=level<1 ? middle : crown;
+            for (int start=0;start<total;start+=windBatch.Length)
+            {
+                int count=Mathf.Min(windBatch.Length,total-start);
+                if (level>=2)
+                {
+                    // Sway is subpixel here. Submit cached transforms directly.
+                    Graphics.RenderMeshInstanced(settings,crown,0,kind.Visible,count,start);
+                    continue;
+                }
+                int split=TreeBatch(kind.Visible,start,count,windBatch,level,phase);
+                if (split>0) Graphics.RenderMeshInstanced(settings,near,0,windBatch,split);
+                if (split<count) Graphics.RenderMeshInstanced(settings,far,0,windBatch,count-split,split);
+            }
+        }
+
+        // Fill opposite ends of the scratch buffer. A tree is submitted
+        // exactly once, including while it falls or changes level.
+        internal static int TreeBatch(Matrix4x4[] poses,int start,int count,Matrix4x4[] output,float level,float phase)
+        {
+            float blend=level<1 ? level : level-1;
+            float flex=.017f*Mathf.Min(1,2-level);
+            int a=0,b=count;
+            for (int i=start;i<start+count;i++)
+            {
+                var pose=poses[i];
+                float sway=pose.m11*flex*Gust(phase,pose.m03,pose.m23);
+                pose.m01+=sway;
+                pose.m21+=sway*.36f;
+                if (blend>0 && TreePhase(pose.m03,pose.m23)<blend) output[--b]=pose;
+                else output[a++]=pose;
+            }
+            return a;
+        }
+
         internal static float Gust(float phase,float x,float z) =>
             .42f+.38f*Mathf.Sin(phase*1.36f-x*.23f-z*.09f)+.2f*Mathf.Sin(phase*3.1f-x*.47f+z*.38f);
 
-        void Collect(Camera camera,float size,bool rebuild,float center,bool close)
+        void Collect(Camera camera,float detail,bool rebuild,float center)
         {
-            float width=size*camera.aspect;
+            float size=camera.orthographicSize, width=size*camera.aspect;
+            // Ease the inspection cutaway closed in world metres. Scenery
+            // quality must not change which trunks hide a selected unit.
+            float opening=4.1f*Mathf.SmoothStep(1,0,Mathf.InverseLerp(9,Cutaway,size));
             foreach (var kind in kinds.Values)
                 if (rebuild || kind.Tree) kind.Count=0;
             foreach (var groups in plants.Values)
@@ -1033,10 +1107,10 @@ namespace Siltline
                 {
                     var kind = batch.Kind;
                     if (!rebuild && !kind.Tree) continue;
-                    if ((kind.Grass && size > 27) || (kind.Brush && size > 40) || (kind.Tree && size > 52)) continue;
+                    if (!kind.InRange(detail)) continue;
                     if (kind.Count == 0) kind.Bounds = batch.Bounds;
                     else kind.Bounds.Encapsulate(batch.Bounds);
-                    if (!kind.Tree || !close)
+                    if (!kind.Tree || opening<=0)
                     {
                         batch.Poses.CopyTo(kind.Visible,kind.Count);
                         kind.Count+=batch.Poses.Count;
@@ -1046,7 +1120,7 @@ namespace Siltline
                     {
                         var q = camera.WorldToViewportPoint(pose.GetColumn(3));
                         float bottom = (q.y-.5f)*size*2;
-                        if (Mathf.Abs(q.x-center)*width*2 < 4.1f && bottom < 1.4f && bottom > -12) continue;
+                        if (Mathf.Abs(q.x-center)*width*2 < opening && bottom < 1.4f && bottom > -12) continue;
                         kind.Visible[kind.Count++]=pose;
                     }
                 }

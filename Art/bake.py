@@ -212,7 +212,7 @@ def triangles(group):
         if obj.type != "MESH":
             continue
         mesh = obj.evaluated_get(depsgraph).to_mesh()
-        level = next((k for k in ("Site", "Frame", "Detail", "LOD1") if obj.name.endswith("_"+k)), "base")
+        level = next((k for k in ("Site", "Frame", "Detail", "LOD1", "LOD2") if obj.name.endswith("_"+k)), "base")
         count[level] = count.get(level, 0)+sum(len(p.vertices)-2 for p in mesh.polygons)
         obj.evaluated_get(depsgraph).to_mesh_clear()
     return f"{group.name}: " + " ".join(f"{k}={v}" for k, v in count.items()) + " triangles"

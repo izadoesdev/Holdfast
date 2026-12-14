@@ -26,6 +26,10 @@ class Atlas:
     def quad(self, tile, verts, ids):
         return [(1, 1), (1, 0), (0, 0), (0, 1)]
 
+    def region(self, tile):
+        x, y = self.tiles[tile]
+        return x, y, 1, 1
+
 
 KIT = Atlas("Field colors", paint.SWATCHES)
 TILES = KIT.tiles
@@ -72,10 +76,10 @@ class Part:
                 uv = self.atlas.quad(tile, self.verts, ids)
             else:
                 uv = [(.5 + .5*x, .5 + .5*y) for x, y in circle(len(ids))]
-        tx, ty = self.atlas.tiles[tile]
+        tx, ty, w, h = self.atlas.region(tile)
         columns, rows = self.atlas.columns, self.atlas.rows
         self.faces.append(ids)
-        self.uvs.extend([((tx+.068+u*.864)/columns, 1-(ty+.068+v*.864)/rows) for u, v in uv])
+        self.uvs.extend([((tx+.068*w+u*.864*w)/columns, 1-(ty+.068*h+v*.864*h)/rows) for u, v in uv])
 
     def sweep(self, layers, tile, top=None, side=None, wrap=False):
         n = len(layers[0])

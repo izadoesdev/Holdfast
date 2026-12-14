@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -42,6 +43,7 @@ namespace Siltline.Editor
                     rig.EndTitleShot();
                     RunFrames(rig,60);
                     CheckOpening();
+                    Canopy(rig,field.Layout);
                 }
                 Motion(Rig());
                 Response(Rig());
@@ -62,6 +64,66 @@ namespace Siltline.Editor
                 RenderSettings.fogMode = mode;
                 RenderSettings.fogStartDistance = start;
                 RenderSettings.fogEndDistance = end;
+            }
+        }
+
+        static void Canopy(FieldCamera rig,Vale layout)
+        {
+            rig.Overview();
+            RunFrames(rig,120);
+            float widest=rig.Lens.orthographicSize;
+            var seen=new HashSet<(string,string)>();
+            var roots=new List<Matrix4x4>();
+            foreach (var p in layout.props)
+            {
+                if (p.model=="Brush" && seen.Add((p.model,p.variety)))
+                {
+                    var bush=new Landscape.Kind(p);
+                    Require(bush.Far && bush.InRange(52) && !bush.InRange(widest) &&
+                        bush.Far.GetIndexCount(0)<bush.Mesh.GetIndexCount(0),
+                        "brush should thin out between field view and overview");
+                }
+                if (!Battlefield.Tree(p.model) || !Battlefield.Inside(p.Point)) continue;
+                roots.Add(Matrix4x4.TRS(p.Point.World(0),Quaternion.Euler(0,p.yaw,0),Vector3.one*p.size));
+                if (!seen.Add((p.model,p.variety))) continue;
+                var tree=new Landscape.Kind(p);
+                Require(tree.Tree && tree.InRange(widest/.6f) && tree.Far && tree.Crown,
+                    $"{layout.Name} loses {p.model} {p.variety} in overview");
+                var crown=tree.Crown;
+                Require(crown.GetIndexCount(0)*3<tree.Far.GetIndexCount(0) &&
+                    crown.bounds.size.x>tree.Mesh.bounds.size.x*.5f &&
+                    Mathf.Abs(crown.bounds.max.y-tree.Mesh.bounds.max.y)<.7f &&
+                    crown.bounds.min.y<=0 && tree.Material.enableInstancing,
+                    $"{crown.name} must keep the silhouette and root on a cheaper instanced mesh");
+            }
+            Require(roots.Count>0 && Landscape.TreeLevel(widest/1.25f)==2,
+                layout.Name+" failed to reach overview trees");
+            rig.Frame(rig.Focus);
+            RunFrames(rig,120);
+            Require(Landscape.TreeLevel(rig.Lens.orthographicSize)==0,"tree detail did not return at field zoom");
+
+            // Wind changes between frames, but every root must stay in the
+            // same draw at a given zoom, even in a partial final batch.
+            var poses=roots.ToArray();
+            var batch=new Matrix4x4[Landscape.BatchSize];
+            var later=new Matrix4x4[batch.Length];
+            var pending=new HashSet<Vector3>();
+            foreach (float detail in new[]{26f,68f})
+            {
+                float level=Landscape.TreeLevel(detail);
+                int first=0;
+                for (int start=0;start<poses.Length;start+=batch.Length)
+                {
+                    int n=Math.Min(batch.Length,poses.Length-start);
+                    for (int i=start;i<start+n;i++) pending.Add(poses[i].GetColumn(3));
+                    int split=Landscape.TreeBatch(poses,start,n,batch,level,0);
+                    first+=split;
+                    Require(split==Landscape.TreeBatch(poses,start,n,later,level,7),"wind changed tree level");
+                    for (int i=0;i<n;i++)
+                        Require(batch[i].GetColumn(3)==later[i].GetColumn(3) && pending.Remove(batch[i].GetColumn(3)),
+                            "zoom moved or duplicated a trunk");
+                }
+                Require(first>0 && first<poses.Length,"whole stand changed detail at once");
             }
         }
 

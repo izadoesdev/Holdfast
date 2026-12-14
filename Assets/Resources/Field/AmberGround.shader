@@ -128,9 +128,11 @@ Shader "Siltline/Amber ground"
                 half3 n = normalize(i.normal);
                 half wet = 0;
                 half dug = smoothstep(.045,.46,i.dirtFog.x);
+                half4 ground = 0;
+                if (_Frostmill==0)
+                    ground = SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,uv);
                 if (_Frostmill==0 && distant < 1)
                 {
-                    half4 ground = SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,uv);
                     // Cover is linear data. Keep row phase in float even on mobile GPUs.
                     float4 cover = SAMPLE_TEXTURE2D(_Cover,sampler_BaseMap,uv);
                     float angle = radians(round(cover.a*255)-128);
@@ -188,15 +190,16 @@ Shader "Siltline/Amber ground"
                 }
                 if (_Frostmill==0 && distant>0)
                 {
-                    half3 proxy = SAMPLE_TEXTURE2D(_Canopy,sampler_Canopy,uv).rgb;
-                    if (i.dirtFog.z>0)
-                        proxy = lerp(proxy,SAMPLE_TEXTURE2D_LOD(_BaseMap,sampler_BaseMap,uv,2).rgb,i.dirtFog.z);
+                    // The crowns remain in 3D. Retain only soft shade below
+                    // them, so there is no second painted treetop at the root.
+                    half3 shade = SAMPLE_TEXTURE2D(_Canopy,sampler_Canopy,uv).rgb;
+                    half3 proxy = lerp(ground.rgb,min(ground.rgb,shade),.4h*(1-i.dirtFog.z));
                     albedo = lerp(albedo,lerp(proxy,half3(.09,.059,.039),dug),distant);
                 }
                 if (_Frostmill>0)
                 {
                     // Packed snow on streets, deeper drifts on unbroken land.
-                    // Keep the far canopy silhouettes and fresh cuts readable.
+                    // Keep contact shade and fresh cuts readable on snow.
                     half grain=SAMPLE_TEXTURE2D(_Shingle,sampler_Pasture,xy/3.7).g;
                     half drift=SAMPLE_TEXTURE2D(_Loam,sampler_Pasture,xy/float2(23,12)).r;
                     half width=i.dirtFog.w+(grain-.24)*.24+(drift-.24)*.16;
@@ -206,7 +209,7 @@ Shader "Siltline/Amber ground"
                     half berm=(1-smoothstep(.04,.185,abs(width-.31)))*nearStreet;
                     half shelf=smoothstep(.015,.44,i.world.y+(drift-.24)*.45);
                     half trees=SAMPLE_TEXTURE2D(_Canopy,sampler_Canopy,uv).r;
-                    half canopy=1-saturate(trees*1.65)*distant*(1-i.dirtFog.z)*.67;
+                    half canopy=1-saturate(trees*1.65)*distant*(1-i.dirtFog.z)*.38;
                     half3 snow=half3(.57,.68,.81)*(.76+.48*drift+.29*grain)*canopy;
                     half3 slush=half3(.175,.181,.192)*(.56+1.56*grain+.44*drift);
                     slush*=1.16-.5*rut;
