@@ -128,8 +128,8 @@ namespace Siltline.Editor
         internal static string Run(Vale vale)
         {
             var rules=new MatchRules(BattleMode.TownControl);
-            Require(rules.TownTarget==3600,"default points");
-            foreach (int target in new[]{Town.Short,Town.Standard,Town.Long})
+            Require(rules.TownTarget==3000,"default points");
+            foreach (int target in new[]{Town.Short,Town.Standard,Town.Extended,Town.Long})
             {
                 var match=new MatchRules(BattleMode.TownControl,townTarget:target);
                 Require(match.Resolve(0,null,null,target-1,0)==Ending.None &&

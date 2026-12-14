@@ -7,8 +7,8 @@ namespace Siltline
     // standing guard. Positive is the company, negative the resident force.
     public sealed class Town
     {
-        public const int Radius=20, Seconds=20, Grace=45;
-        public const int Short=2400, Standard=3600, Long=5400;
+        public const int Radius=20, Seconds=15, Grace=45;
+        public const int Short=2400, Standard=3000, Extended=3600, Long=5400;
 
         // Home, flank, shared ridge, flank, home. TownChecks measures the
         // paired walking routes on both maps, not just straight-line distance.
