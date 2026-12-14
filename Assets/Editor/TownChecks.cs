@@ -32,7 +32,7 @@ namespace Siltline.Editor
             string routes=Routes(game);
             foreach (var side in new[]{ game.Company,game.Rival })
             {
-                Require(side.Sites.Count==1 && side.HasLab && side.Slots==11 && side.Personnel==0 &&
+                Require(side.Sites.Count==1 && side.HasLab && side.Slots==9 && side.Personnel==0 &&
                     !side.CanRecruit(Role.Guard),id+" opening on side "+side.Side);
                 Require(map.Routes.Nearest(side.Yard,Travel.Wheel,out var gate),id+" motor exit");
                 foreach (var town in game.Towns)
@@ -359,8 +359,8 @@ namespace Siltline.Editor
             var player=new Skirmish(vale,new MatchRules(BattleMode.TownControl,townTarget:Town.Short));
             var first=player.Towns[0];
             Require(player.CompanyScore==0 && player.RivalScore==0 && first.Owner==0,"fresh match");
-            var scout=player.Groups[2];
-            Require(player.Groups.Count==3 && scout.Role==Role.Scout && player.Move(scout,first.Center),"opening order");
+            var infantry=player.Groups[2];
+            Require(player.Groups.Count==3 && infantry.Role==Role.Line && player.Move(infantry,first.Center),"opening order");
             while (player.CompanyScore==0 && player.Ticks<2400) player.Tick();
             int score=player.CompanyScore;
             Require(score>0 && first.Owner==1,"company never reached first town");

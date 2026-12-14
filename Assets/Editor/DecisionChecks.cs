@@ -88,7 +88,7 @@ namespace Siltline.Editor
             Coverage(vale,field);
             Delivery();
             AmbulanceArrival();
-            Specialists(vale,field);
+            Engineering(vale,field);
             ResearchPriorities(vale,field);
             Reinforcements(vale,field);
             NormalProgression(vale);
@@ -156,12 +156,11 @@ namespace Siltline.Editor
             var game=new Skirmish(vale);
             var alder=game.Company.Yard;
             var thorn=game.Rival.Yard;
-            // Reproduce a capture warm-up offset that previously let a
-            // temporarily reassigned scout enter a checkpoint pair.
+            // A local interruption must not stall the rest of the match.
             for (int i=0;i<270*20+warmup;++i) game.Tick();
             var at=thorn+(alder-thorn).normalized*40;
             if (game.Map.Routes.Nearest(at,Travel.Foot,out var open,10)) at=open;
-            game.StageCheck(1,Role.Scout,at);
+            game.StageCheck(1,Role.Medic,at);
             bool responded=false, resumed=false;
             float closest=float.PositiveInfinity;
             for (int i=0;i<603*20 && game.Winner==0;++i)
@@ -172,38 +171,34 @@ namespace Siltline.Editor
                     {
                         if (order.Group<0) continue;
                         responded|=order.Reason=="Defend the base";
-                        if (game.ResidentDesk.Units[order.Group].Role!=Role.Scout) continue;
-                        Require(order.Reason!="Form up","Patrol scout counted toward a checkpoint pair");
-                        resumed|=responded && order.Reason=="Scout";
+                        resumed|=responded && order.Reason=="Form up";
                     }
                 if (i%20!=0) continue;
                 foreach (var team in game.Teams(-1))
                     if (team.Role==Role.Line && !team.Safe && team.Leader.Mobile)
                         closest=Mathf.Min(closest,Vector2.Distance(team.Position,alder));
                 if (closest>=48) continue;
-                Require(resumed && game.Resident.Secured==3,"Skipped local response, patrol return or checkpoint progression");
+                Require(resumed && game.Resident.Secured==3,"Skipped local response, regrouping or checkpoint progression");
                 return;
             }
             Require(false,$"Expansion stalled after distraction (offset {warmup}): {game.Resident.Secured} stops, nearest Line {closest:F1} m");
         }
 
-        static void Specialists(Vale vale,Battlefield field)
+        static void Engineering(Vale vale,Battlefield field)
         {
             var game=new Skirmish(vale);
             var engineer=game.Groups[0];
-            var specialist=game.StageCheck(1,Role.Specialist,engineer.Position);
-            var group=game.Groups[specialist.Id];
             var spot=game.FindSite(game.Company,Works.Bunker,engineer.Position,0,10);
-            Require(spot.HasValue,"Missing specialist job site");
+            Require(spot.HasValue,"Missing engineer job site");
             var at=spot.Value;
-            Require(game.Worker(Works.Bunker,at)==group && game.Worker(Works.Bunker,at,engineer)==engineer &&
+            Require(game.Worker(Works.Bunker,at)==engineer && game.Worker(Works.Bunker,at,engineer)==engineer &&
                 game.Worker(Works.Research,at)==engineer && game.Worker(Works.Trench,game.Groups[1].Position)==game.Groups[1],
-                "Specialist, generalist, excavation or selected builder priority");
-            Require(game.Commission(Works.Bunker,at,at)==null && group.Pending && !engineer.Pending,
+                "Engineering, excavation or selected builder priority");
+            Require(game.Commission(Works.Bunker,at,at)==null && engineer.Pending,
                 "Automatic dispatch disagreed with the preview");
             var work=game.Company.Works[0];
             for (int i=0;i<600 && work.Done==0;++i) game.Tick();
-            Require(work.Done>0 && specialist.Work==work,"Specialist never contributed construction progress");
+            Require(work.Done>0 && game.Sections(1)[engineer.Id].Work==work,"Engineer never contributed construction progress");
 
             const int tick=13*60*20;
             var own=new Force(-1,vale.home,"Test",0){ Supplies=200,Personnel=30 };
@@ -213,14 +208,14 @@ namespace Siltline.Editor
             own.Works.Add(new Assignment { Side=-1,Type=Works.Bunker,Start=at });
             own.Works.Add(new Assignment { Side=-1,Type=Works.Outpost,Start=at+Vector2.up*12 });
             var desk=new CommandPost();
-            foreach (var role in new[]{Role.Engineer,Role.Line,Role.Line,Role.Guard,Role.Scout})
+            foreach (var role in new[]{Role.Engineer,Role.Line,Role.Line,Role.Guard,Role.Medic})
                 Register(desk,field,role,vale.home,tick);
             own.Count=desk.Units.Count;
             var ai=new Commander(own,vale.relays);
-            bool WantsCrew()=>ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.Specialist);
+            bool WantsCrew()=>ai.Orders.Exists(d=>d.Kind==Directive.Recruit && Profile.Retired(d.Role));
             bool WantsStudy()=>ai.Orders.Exists(d=>d.Kind==Directive.Study && d.Tech==Tech.Engineers);
             ai.Think(desk,tick);
-            Require(!WantsCrew() && !WantsStudy(),"Unfunded specialist research");
+            Require(!WantsCrew() && !WantsStudy(),"Unfunded engineering research");
             int cost=ResearchNode.For(Tech.Engineers).Cost;
             for (int i=0;i<cost;i++) own.CreditLoss(Role.Line);
             ai.Think(desk,tick,false);
@@ -231,14 +226,13 @@ namespace Siltline.Editor
             lab.Lost=false;
             ai.Think(desk,tick);
             Require(WantsStudy() && own.ResearchPoints==cost && !WantsCrew(),"Research planning bypassed its order");
-            Require(own.Study(Tech.Engineers)==null,"Specialist research rejected");
+            float baseline=own.WorkRate(Works.Bunker);
+            Require(own.Study(Tech.Engineers)==null,"Engineering research rejected");
             Skirmish.FinishStudyForCheck(own);
             ai.Think(desk,tick);
-            Require(WantsCrew() && !WantsStudy(),"No specialists for a late works backlog");
-            own.Queue.Add(new Production { Role=Role.Specialist,Source=own.Depot,Left=200 });
-            ++own.Reserved;
-            ai.Think(desk,tick);
-            Require(!WantsCrew() && !ai.Orders.Exists(d=>d.Group==0),"Repeated specialist purchase or interrupted engineer");
+            Require(own.WorkRate(Works.Bunker)>baseline && !WantsCrew() && !WantsStudy() &&
+                !own.CanRecruit(Role.Specialist) && !own.CanRecruit(Role.Scout),
+                "Engineering should upgrade the existing crew without a duplicate role");
         }
 
         static void ResearchPriorities(Vale vale,Battlefield field)
@@ -331,7 +325,7 @@ namespace Siltline.Editor
             var first=Register(desk,field,Role.AntiArmor,home,1);
             var second=Register(desk,field,Role.AntiArmor,home,1);
             Register(desk,field,Role.Sniper,home,1);
-            Register(desk,field,Role.Specialist,home,1);
+            Register(desk,field,Role.Engineer,home,1);
             Register(desk,field,Role.Engineer,home,1);
             Register(desk,field,Role.Mole,home,1);
             var ai=new Commander(own,vale.relays);
@@ -475,7 +469,7 @@ namespace Siltline.Editor
             // Heavy haul discounts the truck. Leave enough for a scout, but
             // one supply short of the service the field actually needs.
             own.Supplies=own.UnitCost(Role.Hauler)-1;
-            Require(own.Supplies>=own.UnitCost(Role.Scout),"No cheaper alternative to the supply truck");
+            Require(own.Supplies>=own.UnitCost(Role.Medic),"No cheaper alternative to the supply truck");
             var desk=new CommandPost();
             foreach (var role in new[]{Role.Engineer,Role.Engineer,Role.Line,Role.Line,Role.Guard,
                 Role.Medic,Role.Tank,Role.Warden})

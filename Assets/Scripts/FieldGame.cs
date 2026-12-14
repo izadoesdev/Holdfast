@@ -118,7 +118,7 @@ namespace Siltline
         internal double SimulationMs, FieldMs, MarksMs;
         internal int StepsThisFrame;
 
-        internal PostRoster Watch { get; private set; } = PostRoster.Default;
+        internal PostRoster Watch { get; private set; } = PostRoster.Empty;
         internal FieldHud Display => hud;
         FieldHud hud;
         FieldMarks marks;
@@ -1343,7 +1343,7 @@ namespace Siltline
             hud.Keys = keys;
             hud.Tab = tab;
             Construction = type;
-            Watch=PostRoster.Default;
+            Watch=PostRoster.Empty;
             Mode = Tool.Build;
             held = null;
             Notify(type==Works.Trench ? "Click two points or drag   /   Aim at a building or trench to join   /   Shift chains clicks" :
@@ -1710,13 +1710,14 @@ namespace Siltline
                     {
                         if (hud.WatchJob==null && (Mode!=Tool.Build || Construction!=Works.Outpost)) break;
                         var current=hud.WatchJob?.Watch ?? Watch;
-                        var chosen=action==Action.WatchPreset ? (id==0 ? PostRoster.Empty : PostRoster.Default) :
+                        var chosen=action==Action.WatchPreset ? (id==0 ? PostRoster.Empty : PostRoster.Infantry) :
                             current.With(request,!current.Has(request));
                         string watchError=hud.WatchJob==null ? Game.WatchError(chosen) : Game.SetWatch(hud.WatchJob,chosen);
                         if (watchError==null && hud.WatchJob==null) Watch=chosen;
                         Result(watchError,Skirmish.WatchSummary(chosen));
                         break;
                     }
+                    if (Profile.Retired(request)) break;
                     if (!Game.Company.CanRecruit(request))
                     {
                         Act(Action.Research);
@@ -1729,6 +1730,7 @@ namespace Siltline
                 case Action.Buy:
                     var model=Profile.Orders[id];
                     var role=model.Family;
+                    if (Profile.Retired(role)) break;
                     if (!Game.Company.CanRecruit(role))
                     {
                         if (!hud.ResearchOpen) Act(Action.Research);

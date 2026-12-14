@@ -149,7 +149,7 @@ namespace Siltline
         int nextService, fieldPatients, fieldShortages, nextExpansion, workSince=-1;
         bool expandingServices;
         int fieldDemandUntil;
-        readonly List<Group> available = new List<Group>(), scouts = new List<Group>(), armour = new List<Group>();
+        readonly List<Group> available = new List<Group>(), armour = new List<Group>();
         // Where its own sections were last hurt (a kill zone to keep out of),
         // and how many wounded each section reported before.
         readonly List<(Vector2 at, int tick)> scars = new List<(Vector2,int)>();
@@ -162,12 +162,6 @@ namespace Siltline
         readonly List<(float angle,float terrain,Vector2 at)> approachesOnMap=new(9);
         Vector2 sampledObjective;
         int step, attempts, launched = -1, attacking = -1, regroupUntil;
-        struct PatrolProgress
-        {
-            public int Leg, LastProgress;
-            public float Best;
-        }
-        readonly Dictionary<int,PatrolProgress> patrols=new Dictionary<int,PatrolProgress>();
         // Each committed group's strength when the leg began. A group gone back
         // to top up its rounds leaves the tally; one gone with its wounded does not.
         readonly Dictionary<int,int> committed = new Dictionary<int,int>();
@@ -226,16 +220,15 @@ namespace Siltline
         internal Vector2 FlankPost => flankPost;
         const float FireReach=62, WideReach=58, CloseReach=24;
         // An attack on an objective first assembles out of the enemy's reach
-        // (`rally`, null once released at `released`), with scouts screening
-        // ahead; then one group may probe ahead while the rest wait (`probing`),
+        // (`rally`, null once released at `released`). One group may probe ahead while the rest wait (`probing`),
         // or the fire group may be a feint the other waits on (`feintGo`).
         Vector2? rally;
         // A direct advance halts on a line just inside the enemy's sight and
         // outside rifle range before going in: when each group got there.
         Vector2? phaseLine;
         readonly Dictionary<int,int> halted=new();
-        Vector2 screen, assembly;
-        int released=-1, probing=-1, probeContact=-1, screenUntil, assaultFrom;
+        Vector2 assembly;
+        int released=-1, probing=-1, probeContact=-1, assaultFrom;
         bool feint, feintGo;
         Approach plan;
         // Anti-armour teams going with the attack against reported armour.
@@ -325,7 +318,6 @@ namespace Siltline
             rally=null;
             probing=probeContact=-1;
             feint=feintGo=false;
-            screenUntil=0;
             axis.Clear();
             sent.Clear();
             launched=attacking=-1;
@@ -829,7 +821,7 @@ namespace Siltline
             bool Unlock(Role role) => !own.CanRecruit(role) && Pursue(ResearchNode.RequiredFor(role).Id);
             if ((sawArmor>0 || towns.Count>0) && Unlock(Role.AntiArmor)) return;
             if (Unlock(Role.Guard)) return;
-            if (now<fieldDemandUntil && own.Works.Count>=2 && Unlock(Role.Specialist)) return;
+            if (now<fieldDemandUntil && own.Works.Count>=2 && Pursue(Tech.Engineers)) return;
             if (Unlock(Role.Warden)) return;
             if (own.OpenCountry && own.Count+own.Reserved>=own.Slots-1 && Pursue(Tech.Reserves)) return;
             // The IFV path includes the relay vehicle needed by the towns.
@@ -1031,8 +1023,7 @@ namespace Siltline
                     if (secured>=1) Need(Role.Sniper);
                 }
             }
-            bool needPatrol=!townMatch && canOrder && minutes>3 && roster[(int)Role.Scout]==0 && line>=2 && Eligible(Role.Scout);
-            bool saveForUnit=needPatrol || service.HasValue || vehicle.HasValue ||
+            bool saveForUnit=service.HasValue || vehicle.HasValue ||
                 (!townMatch && canOrder && line>=2 && guard==0 && Eligible(Role.Guard));
             bool needsPost=checkpoint && arrived>=0 && !CheckpointReady();
             if (needsPost)
@@ -1100,15 +1091,9 @@ namespace Siltline
                 recruit=role;
             }
             if (crews==0) Offer(Role.Engineer,150);
-            else if (minutes>=6 && roster[(int)Role.Specialist]==0)
-            {
-                if (!service.HasValue && tick<fieldDemandUntil && cash>=own.UnitCost(Role.Specialist)+60)
-                    Offer(Role.Specialist,123);
-                if (backlogWork && crews<2 && hasArmour && vehicle is not Role.Warden)
-                    Offer(Role.Engineer,122);
-            }
+            else if (minutes>=6 && backlogWork && crews<2 && hasArmour && vehicle is not Role.Warden)
+                Offer(Role.Engineer,122);
             if (!own.OpenCountry && roster[(int)Role.Mole]==0 && own.Works.Exists(w=>w.Type==Works.Trench)) Offer(Role.Mole,130);
-            if (townMatch && roster[(int)Role.Scout]==0 && (line==0 || !saveForUnit)) Offer(Role.Scout,129);
             if (casualties>=2 && medic<1) Offer(Role.Medic,135);
             if (fieldPatients>=3 && medic==1) Offer(Role.Medic,128);
             if (atTeams<Mathf.Min(2,(sawArmor+1)/2)) Offer(Role.AntiArmor,townMatch?145:125-18*atTeams);
@@ -1120,18 +1105,17 @@ namespace Siltline
             else if (vehicle.HasValue)
             {
                 Offer(vehicle.Value,119);
-                if (!recruit.HasValue && !own.Sites[0].Lost && !needPatrol) return;
+                if (!recruit.HasValue && !own.Sites[0].Lost) return;
             }
             if (townMatch)
             {
                 // Specialists occupy a real post too. Only fill vacancies
                 // with extra rifles once the mixed roster has been funded.
-                int posts=line+guard+atTeams+roster[(int)Role.Scout]+roster[(int)Role.Sniper];
+                int posts=line+guard+atTeams+roster[(int)Role.Sniper];
                 if (posts<towns.Count && line<2) Offer(Role.Line,105);
             }
             else if (line<2) Offer(Role.Line,112);
             else if (guard==0) Offer(Role.Guard,110);
-            if (roster[(int)Role.Scout]==0 && minutes>3) Offer(Role.Scout,104);
             if (saveForUnit && !recruit.HasValue) return;
             if (shortages>0 && roster[(int)Role.Hauler]==0) Offer(Role.Hauler,100);
             if (guard==1 && minutes>=8) Offer(Role.Guard,78);
@@ -1668,12 +1652,6 @@ namespace Siltline
             foreach (float step in steps)
                 if (Ground(objective+Turn(u,turn)*(reach+step),start,out var at) && Exposure(at)<=0)
                 {
-                    // Scouts look from beyond their own rifles' reach: to report,
-                    // not to fight, and from ground no reported weapon covers.
-                    screen=at;
-                    for (float s=115;s<=145;s+=15)
-                        if (Ground(objective+u*s,start,out var forward) && Exposure(forward)<1) { screen=forward; break; }
-                    screenUntil=now+3600;
                     assembly=at;
                     return at;
                 }
@@ -1873,7 +1851,6 @@ namespace Siltline
                 objectiveKey==0 && !checkpoint && reports.KnownBases.Count>0)) Finish(false);
 
             available.Clear();
-            scouts.Clear();
             armour.Clear();
             posted.Clear();
             hunters.Clear();
@@ -1922,14 +1899,6 @@ namespace Siltline
                 if (g.Role==Role.Medic || Cover(g,reports)) continue;
                 if (!g.Stats.Human) continue;
                 if (towns.Count>0) { available.Add(g); continue; }
-                // A scout can cover a local vacancy, but must never count
-                // toward a checkpoint pair: it resumes patrol on expiry.
-                if (g.Role==Role.Scout)
-                {
-                    if (!threat.HasValue) scouts.Add(g);
-                    else if (holder==null) holder=g;
-                    continue;
-                }
                 if (defender == null && !assault.Contains(g.Id)) { defender = g; continue; }
                 if (holder == null && !assault.Contains(g.Id)) { holder = g; continue; }
                 available.Add(g);
@@ -2029,13 +1998,6 @@ namespace Siltline
                     Task(holder,new Direction(holder.Id,hold.Door,"Hold "+hold.Name,hold.Id),tick,400);
                 else Task(holder,new Direction(holder.Id,Around(holder,post),"Hold the crossroads"),tick,400);
             }
-            // While an attack assembles and goes forward, scouts screen ahead
-            // of it; otherwise they walk their round.
-            bool screening=launched>=0 && tick<screenUntil && attacking<0;
-            foreach (var g in scouts)
-                if (screening) Task(g,new Direction(g.Id,Around(g,screen),"Screen the attack"),tick,600);
-                else Scout(g,tick);
-
             if (canStart &&
                 (available.Count>=3 || available.Count>=2 && readyPair) && Choose(reports))
             {
@@ -2308,37 +2270,6 @@ namespace Siltline
                 op.AntiArmor=true;
                 operations[current]=op;
             }
-        }
-
-        // Scouts walk a round of the places the company would expand to, and
-        // skip any where its sections were recently hurt.
-        void Scout(Group g, int tick)
-        {
-            // Reissuing an order isn't progress. Conversely, a long crossing
-            // shouldn't time out while reports keep getting closer.
-            if (!patrols.TryGetValue(g.Id,out var state))
-                state=new PatrolProgress { Leg=patrols.Count%patrol.Count, Best=float.PositiveInfinity };
-            var at=patrol[state.Leg];
-            float distance=Vector2.Distance(g.Position,at);
-            if (distance<state.Best-5)
-            {
-                state.LastProgress=tick;
-                state.Best=distance;
-            }
-            bool advance=distance<15 || tick-state.LastProgress>1600 || Danger(at)>0;
-            if (advance)
-            {
-                for (int i=0;i<patrol.Count;i++)
-                {
-                    state.Leg=(state.Leg+1)%patrol.Count;
-                    at=patrol[state.Leg];
-                    if (Danger(at)==0 && (g.Position-at).sqrMagnitude>=15*15) break;
-                }
-                state.Best=Vector2.Distance(g.Position,at);
-                state.LastProgress=tick;
-            }
-            patrols[g.Id]=state;
-            Task(g,new Direction(g.Id,Around(g,at),"Scout"),tick,advance?100:600);
         }
 
         static bool Engaged(Group group,int tick)

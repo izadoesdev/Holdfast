@@ -73,12 +73,12 @@ namespace Siltline
                 Add(f.Side,Role.Engineer,NextCall(f,Role.Engineer),f.Yard+toward*12+Vector2.up*f.Side);
                 Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*9+Vector2.up*9*f.Side);
                 if (rules.Towns)
-                    Add(f.Side,Role.Scout,NextCall(f,Role.Scout),f.Yard+toward*19+Vector2.up*6*f.Side);
+                    Add(f.Side,Role.Line,NextCall(f,Role.Line),f.Yard+toward*19+Vector2.up*6*f.Side);
             }
             OpeningCount=Company.Count;
             var goal=layout.OpenCountry ? "flag" : "town";
             var direction=layout.OpenCountry ? (other.y>camp.y ? "northeast" : "southeast") : "east";
-            Headquarters.LogAt(0,rules.Towns ? $"Scouts ready. Right-click a {goal} to send them." :
+            Headquarters.LogAt(0,rules.Towns ? $"Infantry ready. Right-click a {goal} to send them." :
                 $"FOB Alder ready. The resident force holds FOB Thorn in the {direction}.");
         }
 

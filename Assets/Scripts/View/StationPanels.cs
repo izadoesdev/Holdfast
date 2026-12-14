@@ -36,7 +36,7 @@ namespace Siltline
             if (plan)
             {
                 StationButton(new Rect(r.x,bar,74,31),"Clear",Action.WatchPreset,0,quiet,"Leave the ring empty");
-                StationButton(new Rect(r.x+78,bar,78,31),"Scouts",Action.WatchPreset,1,paper,"Restore the default watch");
+                StationButton(new Rect(r.x+78,bar,78,31),"Infantry",Action.WatchPreset,1,paper,"Request one infantry squad when the ring opens");
                 if (PlanningWatch)
                     StationButton(new Rect(r.x+160,bar,r.width-160,31),"Find open ground",Action.FindGround,0,ice);
                 else

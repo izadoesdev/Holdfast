@@ -232,17 +232,21 @@ namespace Siltline.Editor
             return (game,work,squad);
         }
 
-        // The outpost requests a new scout watch from the base. The other
+        // The outpost requests a new infantry watch from the base. The other
         // works can call over a squad that is already nearby.
         static string Manned(Works type)
         {
             var (game,work,squad)=Fixture(type);
             bool post=type==Works.Outpost;
-            if (post) game.Company.Personnel+=Profile.Roster[(int)Role.Scout].Members;
+            if (post)
+            {
+                game.Company.Personnel+=Profile.Roster[(int)Role.Line].Members;
+                Require(game.SetPostRequest(work.Service,Role.Line,true)==null,"Infantry watch refused");
+            }
             int seconds=Until(game,post ? 90 : 60,() => work.Inside>0);
             Require(seconds>=0,$"{type} never manned: {game.CrewStatus(work)}");
-            if (post) Require(squad.Garrison!=work && Array.Exists(work.Holders,p=>p!=null && p.Inside && p.Team.Role==Role.Scout),
-                "outpost commandeered a nearby squad or failed to send its scout watch");
+            if (post) Require(squad.Garrison!=work && Array.Exists(work.Holders,p=>p!=null && p.Inside && p.Team.Role==Role.Line && p.Team!=squad),
+                "outpost commandeered a nearby squad or failed to send its infantry watch");
             return $"{type} manned in {seconds}s";
         }
 

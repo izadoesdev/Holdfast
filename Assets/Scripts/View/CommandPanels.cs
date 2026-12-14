@@ -27,8 +27,8 @@ namespace Siltline
             ("Defence",69,"Defences   Z twice",new Choice[] {
                 new(Works.Trench),new(Works.Sandbags),new(Works.Wire),new(Works.TankTraps) }),
             ("Infantry",66,"Infantry squads and specialist teams   R",new Choice[] {
-                new(Role.Line),new(Role.Scout),new(Role.Medic),new(Role.Engineer),new(Role.Guard),
-                new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Specialist),new(Role.Drone) }),
+                new(Role.Line),new(Role.Medic),new(Role.Engineer),new(Role.Guard),
+                new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Drone) }),
             ("Ground",61,"Ground vehicles   R twice",new Choice[] {
                 new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole),
                 new(Profile.Bradley),new(Profile.Marten) }),
@@ -462,8 +462,8 @@ namespace Siltline
             var (first,second)=focus switch
             {
                 Works.Clinic => ("Treats nearby wounded once out of fire.", "Open a medbay to order medics for evacuation."),
-                Works.Outpost => ("Pick automatic teams before placing the ring.",
-                    Join(Phrase("Scout watch costs {0} supplies",Game.Company.UnitCost(Role.Scout)),Phrase(" and {0} people.",Profile.Roster[(int)Role.Scout].Personnel))),
+                Works.Outpost => ("Starts empty. Pick teams before or after building.",
+                    "The linked FOB pays for each requested team."),
                 Works.ForwardBase => ("Dispatch units here and extend your build area.", "Supply trucks run here from the main FOB."),
                 Works.Research => ("Earn research points while the lab stands.", "Open Research to unlock new units and skills."),
                 _ when Tab==1 => ("Drag a line to build. Hold Shift to chain orders.", "Snap trenches to the ports on buildings and lines."),
@@ -934,7 +934,7 @@ namespace Siltline
                     state=Join("Scouting  /  ",seen.Stats.RivalName,
                         Join(" at ",GridName(seen.Position)),Phrase("  /  {0}s ago",ReportAge(seen.At)));
                 detail=g.Scouting ? "Reports enemies to your map. Move the team to scout elsewhere." :
-                    "Scouts automatically when the team stops outdoors.";
+                    "Launches automatically when the team stops outdoors.";
                 bool airborne=Game.DronePose(g,1,out _);
                 bool stop=!airborne && g.EnRoute && !g.Busy && !g.Posted;
                 label=airborne ? "Find drone" : stop ? "Stop here" : "Find team";
@@ -1250,7 +1250,7 @@ namespace Siltline
             Block(r.x,r.y,3,r.height,amber);
             if (Game.Rules.Towns)
             {
-                Text(Game.Map.Layout.OpenCountry ? "Select scouts, then right-click a flag." : "Select scouts, then right-click a town.",r.x+16,r.y+17,16,paper,Type.Heavy);
+                Text(Game.Map.Layout.OpenCountry ? "Select infantry, then right-click a flag." : "Select infantry, then right-click a town.",r.x+16,r.y+17,16,paper,Type.Heavy);
                 Text(Phrase("Hold the circle for {0}s. Contested flags stop scoring.",Town.Seconds),r.x+16,r.y+39,14,quiet);
                 Text(Phrase("Empty flags go neutral after {0}s.",Town.Grace),r.x+16,r.y+59,14,quiet);
                 return;

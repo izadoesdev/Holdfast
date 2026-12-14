@@ -115,7 +115,7 @@ namespace Siltline
             {
                 var units=game.Sections(side);
                 Require(units.Count==(game.Rules.Towns ? 3 : 2) && units[0].Role==Role.Engineer &&
-                    units[1].Role==Role.Mole && (!game.Rules.Towns || units[2].Role==Role.Scout)
+                    units[1].Role==Role.Mole && (!game.Rules.Towns || units[2].Role==Role.Line)
                     ? null : $"Incorrect starting roster on {game.Map.Layout.Name} for side {side}");
             }
         }
@@ -828,8 +828,8 @@ namespace Siltline
                 Require(!hud.ResearchOpen && !hud.HasPanelControl(Action.Study,(int)Tech.Drones)
                     ? null : "Tab left hidden study controls");
                 Require(hud.ControlCenter(Action.Map)==chartCenter ? null : "Map moved on changing tabs");
-                foreach (var role in new[]{Role.Line,Role.Scout,Role.Medic,Role.Engineer,Role.Guard,Role.AntiArmor,
-                    Role.Mortar,Role.Sniper,Role.Specialist,Role.Drone})
+                foreach (var role in new[]{Role.Line,Role.Medic,Role.Engineer,Role.Guard,Role.AntiArmor,
+                    Role.Mortar,Role.Sniper,Role.Drone})
                 {
                     var hit=hud.Hit(hud.ControlCenter(Action.Buy,(int)role),out bool label);
                     Require(!label && hit==(Action.Buy,(int)role) ? null : "Covered infantry order "+role);
@@ -940,29 +940,31 @@ namespace Siltline
                     for (int i=0;i<45;i++) yield return null;
                     Save(lens,target,role==Role.Sniper?"MarchIn":"DriveIn");
                 }
-                // No recruitment click. The watch must order its own scouts and
+                // No recruitment click. The watch must order its own infantry and
                 // keep the sniper pair available for a manual posting.
                 if (!field.Paused) field.Act(Action.Pause);
                 var post=game.Prebuild(Works.Outpost);
-                int scouts=f.Count;
+                int infantry=f.Count;
                 field.Rig.Inspect(post.Position,false);
                 for (int i=0;i<45;i++) yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post)));
                 Require(hud.Outpost==post ? null : "Outpost label did not open orders");
-                Require(game.PostRequested(post,Role.Scout) && hud.HasPanelControl(Action.PostTeam,(int)Role.Mortar) &&
+                Require(!game.PostRequested(post,Role.Line) && f.Queue.Count==0 ? null : "Unrequested infantry order");
+                yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)Role.Line));
+                Require(game.PostRequested(post,Role.Line) && hud.HasPanelControl(Action.PostTeam,(int)Role.Mortar) &&
                     hud.HasPanelControl(Action.PostTeam,(int)Role.Guard) ? null : "Missing standing crew controls");
                 for (int i=0;i<200 && f.Queue.Count==0;i++) game.Tick();
-                Require(f.Queue.Count==1 && f.Queue[0].Outpost==post ? null : "No automatic scouts / "+game.PostStatus(post,Role.Scout));
+                Require(f.Queue.Count==1 && f.Queue[0].Outpost==post ? null : "No automatic infantry / "+game.PostStatus(post,Role.Line));
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"OutpostOrders");
-                bool Arrived() => f.Count>scouts && game.Sections(1)[scouts].Role==Role.Scout &&
-                    System.Array.Exists(post.Host.Holders,p=>p!=null && p.Inside && p.Team==game.Sections(1)[scouts]);
+                bool Arrived() => f.Count>infantry && game.Sections(1)[infantry].Role==Role.Line &&
+                    System.Array.Exists(post.Host.Holders,p=>p!=null && p.Inside && p.Team==game.Sections(1)[infantry]);
                 for (int i=0;i<2200 && !Arrived();i++) game.Tick();
-                Require(Arrived() && f.Queue.Count==0 ? null : "The requested scouts never entered the outpost");
+                Require(Arrived() && f.Queue.Count==0 ? null : "The requested infantry never entered the outpost");
                 Point(mouse,new Vector2(10,50));
-                for (int i=0;i<300 && game.PostStatus(post,Role.Scout)!="On duty";i++) game.Tick();
-                Require(game.PostStatus(post,Role.Scout)=="On duty"?null:"Scout arrival never reported");
+                for (int i=0;i<300 && game.PostStatus(post,Role.Line)!="On duty";i++) game.Tick();
+                Require(game.PostStatus(post,Role.Line)=="On duty"?null:"Infantry arrival never reported");
                 for (int i=0;i<8;i++) yield return null;
                 Save(lens,target,"OutpostStaffed");
                 int firstStudies=snipers.Cost+ResearchNode.For(Tech.Carriers).Cost;
@@ -970,7 +972,7 @@ namespace Siltline
                 Skirmish.StudyForCheck(f,Role.Guard);
                 Skirmish.StudyForCheck(f,Role.Mortar);
                 yield return null;
-                foreach (var role in new[]{Role.Guard,Role.Mortar})
+                foreach (var role in new[]{Role.Medic,Role.Mortar})
                 {
                     yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)role));
                     Require(game.PostRequested(post,role) && f.Queue.Exists(order=>order.Outpost==post && order.Role==role)
@@ -979,8 +981,8 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 for (int i=0;i<4;i++) yield return null;
                 Save(lens,target,"OutpostTeams");
-                yield return CompactStation(lens,"WatchNarrow",Action.PostTeam,(int)Role.Specialist);
-                foreach (var role in new[]{Role.Mortar,Role.Guard})
+                yield return CompactStation(lens,"WatchNarrow",Action.PostTeam,(int)Role.Engineer);
+                foreach (var role in new[]{Role.Mortar,Role.Medic})
                     yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)role));
                 Require(f.Queue.Count==0 ? null : "Turning off the watch left a purchase in the queue");
                 var sniper=game.Groups[firstArrival];
@@ -2219,7 +2221,7 @@ namespace Siltline
             yield return null;
             yield return Click(mouse,buildHud.ControlCenter(Action.WatchPreset,0));
             yield return Click(mouse,buildHud.ControlCenter(Action.PostTeam,(int)Role.Medic));
-            Require(field.Watch.Has(Role.Medic) && !field.Watch.Has(Role.Scout)?null:"Custom watch did not stick");
+            Require(field.Watch.Has(Role.Medic) && !field.Watch.Has(Role.Line)?null:"Custom watch did not stick");
             var hub=game.Map.TrenchHubs[0].Center;
             // Choose an available footprint before moving the camera; at
             // inspection scale most of the perimeter is outside the frame.
@@ -2262,12 +2264,12 @@ namespace Siltline
                 works[count+1].Type==Works.Trench && Mathf.Abs(supplies-game.Supplies-quoted)<.01f ?
                 null : $"Outpost release differs from preview: {works.Count-count} jobs, {supplies-game.Supplies} vs {quoted}");
 
-            Require(works[count].Watch.Has(Role.Medic) && !works[count].Watch.Has(Role.Scout)?null:"Order dropped the planned watch");
+            Require(works[count].Watch.Has(Role.Medic) && !works[count].Watch.Has(Role.Line)?null:"Order dropped the planned watch");
             for (int frame=0;frame<6;frame++) yield return null;
             yield return Click(mouse,buildHud.ControlCenter(Action.PlanWatch,count));
             Require(buildHud.WatchJob==works[count]?null:"Could not edit an unfinished outpost");
-            yield return Click(mouse,buildHud.ControlCenter(Action.PostTeam,(int)Role.Scout));
-            Require(works[count].Watch.Has(Role.Scout) && works[count].Watch.Has(Role.Medic)?null:"In-progress watch edit failed");
+            yield return Click(mouse,buildHud.ControlCenter(Action.PostTeam,(int)Role.Line));
+            Require(works[count].Watch.Has(Role.Line) && works[count].Watch.Has(Role.Medic)?null:"In-progress watch edit failed");
             Point(mouse,new Vector2(8,24));
             yield return null;
             Save(lens,target,"WatchPlan");
@@ -2480,7 +2482,7 @@ namespace Siltline
             Skirmish.StudyForCheck(game.Company,Role.Guard);
             Skirmish.StudyForCheck(game.Company,Role.Warden);
             field.Act(Action.Speed);
-            var roles=new[]{ Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Line,Role.Warden,Role.Line,Role.Scout,Role.Line,Role.Guard,Role.Line,Role.Medic };
+            var roles=new[]{ Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Line,Role.Warden,Role.Line,Role.Medic,Role.Line,Role.Guard,Role.Line,Role.Medic };
             int next=0, dug=0, gc=GC.CollectionCount(0);
             float acted=-99, moved=-99, camera=-99;
             int shot=0;
@@ -4226,7 +4228,7 @@ namespace Siltline
             game.Prebuild(Works.Bunkhouse);
             // Fund the display fixture at once. Waiting for each recruit lets
             // the rival overrun the idle starting group before the box test.
-            var roster=new[]{Role.Line,Role.Line,Role.Scout,Role.Medic,Role.Guard,Role.Warden,Role.Line};
+            var roster=new[]{Role.Line,Role.Line,Role.Sniper,Role.Medic,Role.Guard,Role.Warden,Role.Line};
             foreach (var role in roster) game.Company.Personnel+=Profile.Roster[(int)role].Personnel;
             foreach (var role in roster)
             {
@@ -4363,7 +4365,7 @@ namespace Siltline
             }
             yield return Click(mouse,At(first));
             Require(field.Selection.Count==1 && field.First==first ? null : "a click on a counter did not pick its unit");
-            var second=game.Groups.First(g=>g.Role==Role.Scout);
+            var second=game.Groups.First(g=>g.Role==Role.Sniper);
             yield return Click(mouse,At(second),true);
             Require(field.Selection.Count==2 && field.Selection.Contains(second) ? null : "Shift-click did not add a unit");
             yield return Click(mouse,At(second),true);
@@ -5257,7 +5259,7 @@ namespace Siltline
             {
                 lens.targetTexture=small;
                 for (int i=0;i<24;i++)
-                    game.StageCheck(1,Role.Scout,game.Company.Yard+new Vector2(30+i%6*10,15+i/6*10),"Scout "+(i+1));
+                    game.StageCheck(1,Role.Medic,game.Company.Yard+new Vector2(30+i%6*10,15+i/6*10),"Medic "+(i+1));
                 for (int i=0;i<60;i++) game.Tick();
                 for (int i=0;i<4;i++) yield return null;
                 void CheckButton(Action action,int id)
@@ -5477,7 +5479,7 @@ namespace Siltline
             var goals=new[]{ relays[0]+new Vector2(-6,0), relays[Mathf.Min(1,relays.Length-1)]+new Vector2(-6,0),
                 new Vector2(122,109), relays[0]+new Vector2(-9,3), new Vector2(160,120),
                 new Vector2(200,100), new Vector2(149,115) };
-            var roles=new[]{Role.Line,Role.Line,Role.Line,Role.Medic,Role.Warden,Role.Guard,Role.Scout};
+            var roles=new[]{Role.Line,Role.Line,Role.Line,Role.Medic,Role.Warden,Role.Guard,Role.Medic};
             foreach (var role in roles) Company.Personnel+=Profile.Roster[(int)role].Personnel;
             for (int n=0;n<roles.Length;n++)
             {

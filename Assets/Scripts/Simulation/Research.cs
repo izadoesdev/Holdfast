@@ -61,7 +61,7 @@ namespace Siltline
             new("Infantry",Tech.Reserves,"Reserves",4,90,Tech.Muster,Role.Line,"+{0} unit slots",2),
             new("Infantry",Tech.Standby,"Ready squads",3,75,Tech.Reserves,Role.Line,"−{0}s rifle squad wait",3),
             new("Infantry",Tech.Conditioning,"Conditioning",2,50,Tech.Guards,Role.Line,"−{0}% walking fatigue",15),
-            new("Infantry",Tech.Pacing,"Endurance",3,80,Tech.Conditioning,Role.Scout,"−{0}% running fatigue",15),
+            new("Infantry",Tech.Pacing,"Endurance",3,80,Tech.Conditioning,Role.Line,"−{0}% running fatigue",15),
 
             new("Armor",Tech.Carriers,"Carriers",3,75,null,Role.Warden),
             new("Armor",Tech.AFV,"Relay vehicles",3,80,Tech.Carriers,Role.AFV),
@@ -79,11 +79,11 @@ namespace Siltline
             new("Recon",Tech.Recall,"Quick recall",2,55,Tech.QuickLaunch,Role.Drone,"{0}× drone recall speed",2),
             new("Recon",Tech.Sweep,"Survey flights",4,105,Tech.Drones,Role.Drone,"{0}× drone reports",2),
             new("Recon",Tech.FlightCrews,"Flight crews",3,75,Tech.Sweep,Role.Drone,"−{0}% drone team wait",25),
-            new("Recon",Tech.Rangers,"Pathfinders",2,55,Tech.Snipers,Role.Scout,"−{0} scout supplies",10),
-            new("Recon",Tech.Patrol,"Patrol roster",2,60,Tech.Rangers,Role.Scout,"−{0}% scout wait",25),
-            new("Recon",Tech.Fieldcraft,"Fieldcraft",3,85,Tech.Patrol,Role.Sniper,"+{0} XP for scout & sniper",8),
+            new("Recon",Tech.Rangers,"Field kits",2,55,Tech.Snipers,Role.Sniper,"−{0} marksmen supplies",10),
+            new("Recon",Tech.Patrol,"Rapid muster",2,60,Tech.Rangers,Role.Sniper,"−{0}% marksmen wait",25),
+            new("Recon",Tech.Fieldcraft,"Fieldcraft",3,85,Tech.Patrol,Role.Sniper,"+{0} XP for marksmen & drones",8),
 
-            new("Engineering",Tech.Engineers,"Field engineering",3,65,null,Role.Specialist),
+            new("Engineering",Tech.Engineers,"Field engineering",3,65,null,Role.Engineer,"+{0}% engineer defence work",35),
             new("Engineering",Tech.Earthworks,"Construction",4,90,Tech.Engineers,Role.Engineer,"+{0}% work rate",25),
             new("Engineering",Tech.Excavation,"Excavation",3,70,Tech.Earthworks,Role.Mole,"+{0}% trench speed",35),
             new("Engineering",Tech.PlantHire,"Plant hire",3,65,Tech.Excavation,Role.Mole,"−{0}% excavator wait",30),
@@ -123,13 +123,13 @@ namespace Siltline
             new("Personnel",Tech.LocalRecruiting,"Local recruiting",3,70,Tech.Rest,Role.Line,"−{0} rifle squad supplies",10),
             new("Personnel",Tech.Drill,"Basic training",3,80,Tech.LocalRecruiting,Role.Line,"+{0} XP for rifle squads",8),
 
-            new("Signals",Tech.Signals,"Signals",2,50,null,Role.Scout,"+{0} m outpost radio",60),
-            new("Signals",Tech.Survey,"Stock reports",2,55,Tech.Signals,Role.Scout,"{0}× outpost reports",2),
+            new("Signals",Tech.Signals,"Signals",2,50,null,Role.AFV,"+{0} m outpost radio",60),
+            new("Signals",Tech.Survey,"Stock reports",2,55,Tech.Signals,Role.AFV,"{0}× outpost reports",2),
             new("Signals",Tech.Ledgers,"Inventory",2,60,Tech.Survey,Role.Hauler,"{0}× FOB & depot reports",2),
-            new("Signals",Tech.Couriers,"Priority traffic",3,70,Tech.Ledgers,Role.Scout,"Half stock report delay"),
-            new("Signals",Tech.Channels,"Radio operators",3,80,Tech.Signals,Role.Scout,"−{0}% radio delay",15),
+            new("Signals",Tech.Couriers,"Priority traffic",3,70,Tech.Ledgers,Role.AFV,"Half stock report delay"),
+            new("Signals",Tech.Channels,"Radio operators",3,80,Tech.Signals,Role.AFV,"−{0}% radio delay",15),
             new("Signals",Tech.Relay,"Relay masts",3,70,Tech.Channels,Role.AFV,"+{0} m station range",20),
-            new("Signals",Tech.BaseRadio,"FOB network",3,80,Tech.Relay,Role.Scout,"+{0} m base radio",15),
+            new("Signals",Tech.BaseRadio,"FOB network",3,80,Tech.Relay,Role.AFV,"+{0} m base radio",15),
             new("Signals",Tech.Briefings,"Briefings",2,50,Tech.Signals,Role.Line,"−{0}% local order lag",30),
             new("Signals",Tech.RollCalls,"Roll calls",3,70,Tech.Briefings,Role.Line,"−{0}% squad report lag",30),
 
@@ -137,7 +137,7 @@ namespace Siltline
             new("Fieldworks",Tech.Barriers,"Barrier kits",2,55,Tech.Sandbags,Role.Engineer,"+{0}% obstacle work",35),
             new("Fieldworks",Tech.Shoring,"Shoring",3,70,Tech.Barriers,Role.Engineer,"+{0}% fortifying",40),
             new("Fieldworks",Tech.Conversions,"Refitting",3,75,Tech.Shoring,Role.Engineer,"+{0}% conversions",35),
-            new("Fieldworks",Tech.Shelters,"Shelter frames",2,60,Tech.Sandbags,Role.Specialist,"+{0}% bunker & nest work",30),
+            new("Fieldworks",Tech.Shelters,"Shelter frames",2,60,Tech.Sandbags,Role.Engineer,"+{0}% bunker & nest work",30),
             new("Fieldworks",Tech.HandTools,"Hand tools",3,70,Tech.Shelters,Role.Line,"+{0}% digging by hand",25),
             new("Fieldworks",Tech.CrewTools,"Reserve tools",3,80,Tech.HandTools,Role.Line,"+{0}% untrained builders",20),
             new("Fieldworks",Tech.Surveyors,"Site survey",2,55,Tech.Sandbags,Role.Mole,"+{0}% site leveling",35),
@@ -216,7 +216,8 @@ namespace Siltline
             return (points,prior.Work+item.Seconds,start+item.Seconds);
         }
 
-        public bool CanRecruit(Role role) => ResearchNode.RequiredFor(role) is not ResearchNode study || Learned(study.Id);
+        public bool CanRecruit(Role role) => !Profile.Retired(role) &&
+            (ResearchNode.RequiredFor(role) is not ResearchNode study || Learned(study.Id));
         public int DeliveryStores => DeliverySchedule.Stores+Bonus(Tech.Freight);
         public int DeliveryRecruits => DeliverySchedule.Recruits+Bonus(Tech.Volunteers);
         public int NextRecruits => Inbound.Deliveries==0 ? DeliverySchedule.FirstRecruits+Bonus(Tech.Volunteers) : DeliveryRecruits;
@@ -247,6 +248,7 @@ namespace Siltline
         internal float WorkRate(Works type,Role role=Role.Engineer,bool conversion=false)
         {
             int bonus=Bonus(Tech.Earthworks);
+            if (role==Role.Engineer && Blueprint.Of(type).Defence) bonus+=Bonus(Tech.Engineers);
             bonus+=type switch
             {
                 StructureType.Trench => Bonus(Tech.Excavation)+(role==Role.Mole ? 0 : Bonus(Tech.HandTools)),
@@ -268,7 +270,7 @@ namespace Siltline
         {
             int cost=Profile.Roster[(int)role].Cost;
             if (role==Role.Line) return cost-Bonus(Tech.LocalRecruiting);
-            if (role==Role.Scout) return cost-Bonus(Tech.Rangers);
+            if (role==Role.Sniper) return cost-Bonus(Tech.Rangers);
             if (Profile.Roster[(int)role].Human) return cost;
             int discount=Bonus(Profile.Armored(role) ? Tech.Interchange : Tech.HeavyTransport);
             return Mathf.RoundToInt(cost*(100-discount)/100f);
@@ -279,7 +281,7 @@ namespace Siltline
             Role.Line => Bonus(Tech.Drill),
             Role.Guard or Role.AntiArmor or Role.Mortar => Bonus(Tech.CrewTraining),
             Role.Engineer or Role.Specialist => Bonus(Tech.Apprentices),
-            Role.Scout or Role.Sniper => Bonus(Tech.Fieldcraft),
+            Role.Drone or Role.Sniper => Bonus(Tech.Fieldcraft),
             _ => 0
         };
 
@@ -291,7 +293,7 @@ namespace Siltline
             discount+=role switch
             {
                 Role.Medic => Bonus(Tech.Triage),
-                Role.Scout => Bonus(Tech.Patrol),
+                Role.Sniper => Bonus(Tech.Patrol),
                 Role.Drone => Bonus(Tech.FlightCrews),
                 Role.Mole => Bonus(Tech.PlantHire),
                 _ => 0
@@ -370,7 +372,7 @@ namespace Siltline
             StudyTicksLeft=0;
         }
 
-        public string ResearchError(Role role) => CanRecruit(role) ? null :
+        public string ResearchError(Role role) => Profile.Retired(role) ? "Unit retired" : CanRecruit(role) ? null :
             "Research "+ResearchNode.For(NextStudy(ResearchNode.RequiredFor(role).Id)).Name+" first";
     }
 

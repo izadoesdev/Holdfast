@@ -346,14 +346,14 @@ namespace Siltline
             Frame(Panel.Field);
             var town=game.Towns[0];
             Check(Vector2.Distance(field.Rig.Focus,town.Center)<1 && field.Paused && game.Ticks==paused,"scoreboard focus or pause");
-            int scout=-1;
-            foreach (var g in game.Groups) if (g.Role==Role.Scout) scout=g.Id;
-            Check(scout>=0,"no scouts");
-            Input(click:Action.Group,id:scout);
+            int infantryId=-1;
+            foreach (var g in game.Groups) if (g.Role==Role.Line) infantryId=g.Id;
+            Check(infantryId>=0,"no infantry");
+            Input(click:Action.Group,id:infantryId);
             yield return null;
             Frame(Panel.Field);
             phase="unit orders";
-            var squad=game.Groups[scout];
+            var squad=game.Groups[infantryId];
             Input();
             yield return null;
             Input(Key.LeftShift,Action.Group,1);
@@ -378,7 +378,7 @@ namespace Siltline
             Check(!field.DiggingIn && field.Selection.Count==2 && game.Posture(squad)==Stance.Prone,"Esc lost orders");
             Input();
             yield return null;
-            Input(click:Action.Group,id:scout);
+            Input(click:Action.Group,id:infantryId);
             yield return null;
             Frame(Panel.Field);
             Input();
@@ -422,7 +422,7 @@ namespace Siltline
             Input(click:Action.Town,right:true);
             yield return null;
             Frame(Panel.Field);
-            Check(game.Groups[scout].Destination==town.Center && game.Groups[scout].Pending,"town order missing");
+            Check(game.Groups[infantryId].Destination==town.Center && game.Groups[infantryId].Pending,"town order missing");
             Input(Key.Space);
             yield return null;
             Frame(Panel.Field);
@@ -444,7 +444,7 @@ namespace Siltline
             // Fast-forward only the sim between frames. The first flag must be
             // reached on foot via the order above, not awarded by the fixture.
             while (game.CompanyScore==0 && game.Ticks<2400) game.Tick();
-            Check(town.Owner==1 && game.CompanyScore>0,"scouts never scored");
+            Check(town.Owner==1 && game.CompanyScore>0,"infantry never scored");
             Input();
             yield return null;
             Frame(Panel.Field);
@@ -488,7 +488,7 @@ namespace Siltline
             Input();
             yield return null;
             if (!field.Paused) { Input(Key.Space); yield return null; }
-            Input(click:Action.Group,id:scout);
+            Input(click:Action.Group,id:infantryId);
             yield return null;
             Input();
             yield return null;

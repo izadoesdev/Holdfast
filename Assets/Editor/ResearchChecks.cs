@@ -281,7 +281,7 @@ namespace Siltline.Editor
             Finish(Works.Outpost,at+Vector2.right*20);
             var post=f.Sites[2];
             int first=f.Count;
-            Require(post.Parent==f.Sites[1] && f.Depot==f.Sites[0] && game.Enqueue(Role.Scout,post:post)==null &&
+            Require(post.Parent==f.Sites[1] && f.Depot==f.Sites[0] && game.Enqueue(Role.Medic,post:post)==null &&
                 f.Queue[0].Source==post.Parent,"Post ignored its forward supply FOB");
             f.Queue[0].Left=1;
             game.Tick();
@@ -407,14 +407,14 @@ namespace Siltline.Editor
                 "Outpost bypassed research");
             Unlock(game,Role.Guard);
             int initial=f.Count;
-            Require(game.Enqueue(Role.Scout,post:post)==null && f.Queue[0].Source==post.Parent &&
+            Require(game.Enqueue(Role.Medic,post:post)==null && f.Queue[0].Source==post.Parent &&
                 game.Enqueue(Role.Guard,post:post)==null && game.Enqueue(Role.Guard,post:post)!=null &&
                 f.Queue.Count==2,"Outpost overbooked");
             post.Lost=true;
             game.Tick();
             Require(f.Supplies==500 && f.Personnel==30 && f.Reserved==0 && f.Queue.Count==0,"Lost outpost refund");
             post.Lost=false;
-            Require(game.Enqueue(Role.Scout,post:post)==null,"Retaken outpost order failed");
+            Require(game.Enqueue(Role.Medic,post:post)==null,"Retaken outpost order failed");
             for (int i=0;i<400 && f.Count==initial;i++) game.Tick();
             Require(f.Count==initial+1 && game.Sections(1)[initial].ExitPost==post &&
                 game.PostVacancies(f,post)==post.Host.Capacity-3,"March lost reservation");

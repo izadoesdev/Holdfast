@@ -705,7 +705,7 @@ namespace Siltline.Editor
             // gate here so a shortage cannot conceal an unlocked vehicle.
             foreach (Role role in Enum.GetValues(typeof(Role)))
             {
-                bool basic=role is Role.Line or Role.Scout or Role.Medic or Role.Engineer or Role.Hauler or Role.Mole;
+                bool basic=role is Role.Line or Role.Medic or Role.Engineer or Role.Hauler or Role.Mole;
                 var error=game.RecruitError(role);
                 Require(basic ? error==null : error!=null && error==game.Company.ResearchError(role) &&
                     game.Enqueue(role)==error,"opening roster gate: "+role);
@@ -723,7 +723,7 @@ namespace Siltline.Editor
                 game.Tick();
                 walked+=(crew.Position-before).magnitude;
             }
-            Require(game.Company.HasLab && game.Slots==9,"research lab built by hand");
+            Require(game.Company.HasLab && game.Slots==8,"research lab built by hand");
             Require(walked>5 && (crew.Position-site).magnitude<12,$"crew walked {walked:F0} m to the site");
             float supplies=game.Supplies;
             int people=game.Personnel;
@@ -770,7 +770,7 @@ namespace Siltline.Editor
                 Require(squad.Number==game.Count.ToString() && !squad.ActiveOrder,"stable company number or idle order");
             }
             int personnel=game.Personnel;
-            Require(game.Deploy(Role.Scout,out _)!=null && game.Personnel==personnel,"over-cap purchase");
+            Require(game.Deploy(Role.Medic,out _)!=null && game.Personnel==personnel,"over-cap purchase");
         }
 
         // Open ground for a building near a point, the way a player would pick it.
@@ -860,7 +860,7 @@ namespace Siltline.Editor
             Require(group.Position.x>86,"crew failed to cross bridge");
             Require(!game.SetRally(new Vector2(vale.middle[83],83)) && !game.HasRally,"rally in open water");
             game.SetRally(new Vector2(55,114));
-            Require(game.Deploy(Role.Scout,out var team)==null && team.Pending,"explicit rally order");
+            Require(game.Deploy(Role.Medic,out var team)==null && team.Pending,"explicit rally order");
             game.ClearRally();
             Require(game.Deploy(Role.Medic,out var idle)==null && !idle.Pending && team.Pending,"clearing rally affected existing orders");
         }
@@ -2424,8 +2424,8 @@ namespace Siltline.Editor
                 if (!game.Company.HasLab && !Planned(Works.Research)) Build(Works.Research,home+new Vector2(-4,26));
                 else if (Roll()<.4f)
                 {
-                    var roles=new[]{ Role.Line,Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Scout,Role.Warden,Role.Engineer,Role.Mole,
-                        Role.Hauler,Role.Ambulance,Role.Workshop,Role.IFV,Role.AntiArmor,Role.Sniper,Role.Specialist,Role.Drone };
+                    var roles=new[]{ Role.Line,Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Warden,Role.Engineer,Role.Mole,
+                        Role.Hauler,Role.Ambulance,Role.Workshop,Role.IFV,Role.AntiArmor,Role.Sniper,Role.Drone };
                     if (game.Company.ResearchPoints>0 && game.Research(ResearchNode.Tree[Pick(ResearchNode.Tree.Length)].Id)==null) ++Orders;
                     if (game.Enqueue(roles[Pick(roles.Length)])==null) ++Orders;
                 }
@@ -2745,7 +2745,7 @@ namespace Siltline.Editor
             var spot=ClearSite(game,Works.ForwardBase,vale.home+new Vector2(60,10));
             game.Complete(new Assignment{ Type=Works.ForwardBase,Side=1,Start=spot,End=spot });
             game.SetBase(1);
-            Require(game.Deploy(Role.Scout,out var first)==null && (first.Position-spot).magnitude<30,"muster at the new base");
+            Require(game.Deploy(Role.Medic,out var first)==null && (first.Position-spot).magnitude<30,"muster at the new base");
             foreach (var g in game.Groups) game.Move(g,vale.home+new Vector2(-6,0));
             Advance(game,30);
             game.StageCheck(-1,Role.Line,spot+new Vector2(4,0));

@@ -66,27 +66,30 @@ namespace Siltline
             Speed = travel==Travel.Foot ? speed*1.22f : speed;
         }
 
+        // Retain model, portrait, radio and order IDs across roster changes.
+        internal static bool Retired(Role role) => role is Role.Scout or Role.Specialist;
+
         public static readonly Profile[] Roster =
         {
-            new Profile("Rifle squad", "Six people under a single order.", Travel.Foot, 6, 85, 2.65f),
+            new Profile("Infantry", "Six people under a single order.", Travel.Foot, 6, 85, 2.65f),
             new Profile("Scouts", "Small, mobile team.", Travel.Foot, 3, 60, 3.37f),
             new Profile("Medics", "Leave formation to assist people in distress.", Travel.Foot, 3, 65, 2.72f),
             new Profile("Engineers", "Build, convert and fortify buildings.", Travel.Foot, 4, 55, 2.46f),
-            new Profile("Machine Gunners", "Five-person heavy infantry squad. Slower than a rifle squad.", Travel.Foot, 5, 105, 2.28f),
-            new Profile("Armored carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 140, 7.7f, 2),
-            new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105, 3.35f),
+            new Profile("Gunners", "Five-person heavy infantry squad. Slower than a rifle squad.", Travel.Foot, 5, 105, 2.28f),
+            new Profile("Carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 140, 7.7f, 2),
+            new Profile("Digger", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105, 3.35f),
             new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,6.8f,2,360),
             new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,8.4f,3),
             new Profile("Workshop", "Park beside builders. Does not stack.", Travel.Wheel,1,115,6.2f,2),
             new Profile("AT team", "Specialists with an advantage against armor.", Travel.Foot,3,115,2.48f),
-            new Profile("Heavy tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,4.6f,4),
+            new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,4.6f,4),
             new Profile("IFV · Badger", "Park to resupply nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
             new Profile("AFV · Swift", "Fast mobile relay.", Travel.Wheel,1,160,8.1f,2,relay:35),
-            new Profile("Sniper pair", "Slow-moving pair. Pins exposed infantry at long range, even on misses.", Travel.Foot,2,155,1.95f),
+            new Profile("Marksmen", "Slow-moving pair. Pins exposed infantry at long range, even on misses.", Travel.Foot,2,155,1.95f),
             new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
-            new Profile("Mortar team", "Halts to fire on enemies reported 70 to 600 m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,120,2.3f),
-            new Profile("Drone team", "Scouts by drone when idle. Recalls it to move or work.", Travel.Foot,2,100,2.8f)
+            new Profile("Mortars", "Halts to fire on enemies reported 70 to 600 m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,120,2.3f),
+            new Profile("Drones", "Surveys the area when idle. Recalls it to move or work.", Travel.Foot,2,100,2.8f)
         };
 
         // A chassis shares its family's crew, price, research and orders.
@@ -213,8 +216,8 @@ namespace Siltline
                 false, 65, 2, 72, 9, 7, scale: .78f),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
                 true, Structure.Price, 0, 48, 0, 0),
-            new Blueprint(Works.Research,"Research lab","Research",$"Earn 1 RP every {ResearchNode.LabSeconds}s and research units and skills. Adds two slots.",
-                false,90,2,104,16,7,slots:2,scale:.7f),
+            new Blueprint(Works.Research,"Research lab","Research",$"Earn 1 RP every {ResearchNode.LabSeconds}s and research units and skills. Adds one unit slot.",
+                false,90,2,104,16,7,slots:1,scale:.7f),
             new Blueprint(Works.Bunker, "Bunker", "Bunker", "A roofed, dug-in post for five. Very hard to break.",
                 true, 70, 0, 96, 5, 4, scale: .8f),
             new Blueprint(Works.MGNest, "MG nest", "MGNest", "A sandbagged gun pit for a crew of three.",
@@ -229,8 +232,8 @@ namespace Siltline
                 false,80,2,84,10,8),
             new Blueprint(Works.Relay,"Radio station","Relay","Speeds company messages in radio range.",
                 false,60,1,64,6,5,scale:.7f),
-            new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Houses additional units.",
-                false,70,2,76,9,6,slots:2,scale:.78f),
+            new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Adds one unit slot.",
+                false,70,2,76,9,6,slots:1,scale:.78f),
             new Blueprint(Works.Outpost,"Outpost","Outpost","Trench ring linked to a supply FOB. Choose teams now. The FOB trains and replaces them.",
                 true,60,0,90,11,11),
         };
@@ -527,7 +530,7 @@ namespace Siltline
     public sealed class Assignment
     {
         public Works Type;
-        public PostRoster Watch { get; internal set; } = PostRoster.Default;
+        public PostRoster Watch { get; internal set; } = PostRoster.Empty;
         public int Side = 1;
         public Vector2 Start, End;
         public readonly List<Vector2> Path = new List<Vector2>();

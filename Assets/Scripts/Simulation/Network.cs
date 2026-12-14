@@ -12,7 +12,7 @@ namespace Siltline
     {
         public const int Capacity=Skirmish.PostRingSides/2;
         public static readonly PostRoster Empty=default;
-        public static readonly PostRoster Default=Empty.With(Role.Scout,true);
+        public static readonly PostRoster Infantry=Empty.With(Role.Line,true);
         readonly int mask;
         public readonly int Seats, Personnel, Slots;
 
@@ -348,7 +348,7 @@ namespace Siltline
         public bool RadioCut(Site post) => post.Type==Works.Outpost && !RadioUp(Of(post.Side),post);
 
         public static readonly Role[] WatchRoles =
-            { Role.Scout, Role.Guard, Role.Mortar, Role.Medic, Role.Sniper, Role.AntiArmor, Role.Specialist };
+            { Role.Line, Role.Guard, Role.Mortar, Role.Medic, Role.Sniper, Role.AntiArmor, Role.Engineer };
 
         // Research and the physical seats must fit the whole plan. Temporary
         // shortages (including unit slots) are handled when the FOB dispatches.
@@ -559,8 +559,9 @@ namespace Siltline
             // the reservation. Retry with the same team unless the player
             // gave it another order. A failed walk must not buy a second unit.
             var team=request.Team;
-            if (team!=null && !team.Wiped && !team.Safe && request.Serial>0 && Groups[team.Id].Issued==request.Serial)
+            if (team!=null && !team.Wiped)
             {
+                if (team.Safe || request.Serial==0 || Groups[team.Id].Issued!=request.Serial) return;
                 request.Waiting=PostError(Company,request.Role,post);
                 if (request.Waiting!=null) return;
                 request.Waiting="Cannot reach outpost";
@@ -643,7 +644,7 @@ namespace Siltline
                     continue;
                 }
                 if (team.LastOrder<posting.Serial) continue;
-                var order=team.Role is Role.Guard or Role.AntiArmor ? heavy : team.Role is Role.Scout or Role.Sniper ? eyes : riflemen;
+                var order=team.Role is Role.Guard or Role.AntiArmor ? heavy : team.Role==Role.Sniper ? eyes : riflemen;
                 foreach (var p in team.People)
                 {
                     if (p.PostedAt==posting.Post || p.Health==Condition.Dead) continue;
@@ -666,7 +667,20 @@ namespace Siltline
                 if (f==Company && post.Host?.Service==post && !post.Host.Collapsed)
                 {
                     var crew=CrewOf(post.Host);
-                    if (crew.Auto) foreach (var request in crew.Watch) Provision(post,request);
+                    for (int i=0;i<crew.Watch.Count;)
+                    {
+                        var request=crew.Watch[i];
+                        // A new destination releases the paid request, even
+                        // during walk-in. Loss alone calls for a replacement.
+                        if (request.Team is Section team && !team.Wiped && Groups[team.Id].Issued!=request.Serial &&
+                            Groups[team.Id].Issued!=team.MissionOrder)
+                        {
+                            crew.Watch.RemoveAt(i);
+                            continue;
+                        }
+                        if (crew.Auto) Provision(post,request);
+                        ++i;
+                    }
                 }
                 int manned=0;
                 Person runner=null;

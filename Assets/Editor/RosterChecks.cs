@@ -429,12 +429,12 @@ namespace Siltline.Editor
             Require(recruits.Personnel==line.Personnel,"Cancelled lab did not release its staff");
             for (int t=0;t<DeliverySchedule.Period*Production.TicksPerSecond;t++) recruits.Tick();
             Require(recruits.Enqueue(Role.Line)==null && recruits.Supplies>=line.Cost &&
-                recruits.Enqueue(Role.Line)!=null && recruits.Enqueue(Role.Scout)==null && recruits.Personnel==0,
-                "Two deliveries should staff one squad and scouts, even with supplies for two squads");
+                recruits.Enqueue(Role.Line)!=null && recruits.Enqueue(Role.Medic)==null && recruits.Personnel==0,
+                "Two deliveries should staff one squad and medics, even with supplies for two squads");
             CheckInfantry(Role.Guard,5);
             CheckInfantry(Role.AntiArmor,3);
             CheckInfantry(Role.Sniper,2);
-            CheckInfantry(Role.Specialist,4);
+            CheckInfantry(Role.Engineer,4);
             CheckInfantry(Role.Mortar,3);
             CheckInfantry(Role.Drone,2);
             foreach (var map in new[]{Vale.Load(),Vale.Load(winter:true)})
