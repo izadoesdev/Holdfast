@@ -44,17 +44,15 @@ namespace Siltline
     // a unit that has just spoken waits unless things got worse.
     public sealed class RadioNet
     {
-        public const int Kept = 32;
-        readonly List<RadioCall> calls = new(Kept);
-        public IReadOnlyList<RadioCall> Calls => calls;
+        internal event System.Action<RadioCall> Sent;
         public int Serial { get; private set; }
 
         sealed class Track
         {
             public readonly int[] Said = new int[(int)Say.Silent+1];
-            public int Spoke = -100000, Wounded, Dead, Injuries, LastThreat = -100000, Fight = -1, Calm = -100000;
+            public int Spoke = -100000, Wounded, Dead, Injuries, LastThreat = -100000, Fight = -1;
             public byte Worst;
-            public bool Low, Out, Spent, Gone, Known;
+            public bool Low, Out, Spent, Gone;
             public Tasking Order;
             public Track() { for (int i=0;i<Said.Length;i++) Said[i]=-100000; }
         }
@@ -70,11 +68,7 @@ namespace Siltline
             return t;
         }
 
-        void Add(in RadioCall call)
-        {
-            if (calls.Count==Kept) calls.RemoveAt(0);
-            calls.Add(call);
-        }
+        void Add(in RadioCall call) => Sent?.Invoke(call);
 
         bool Speak(Group g,Track t,int now,Say say,byte urgency,int cooldown,int count=0,Tasking task=Tasking.Move,
             Vector2 toward=default,float range=0,bool armour=false,bool answer=false)
@@ -91,13 +85,8 @@ namespace Siltline
         }
 
         // The command post sends the player's order.
-        internal void Order(Group g,int now,Intent intent,string text,bool run,bool trench)
+        internal void Order(Group g,int now,Tasking task)
         {
-            var task = trench ? Tasking.Trench : intent switch
-            {
-                Intent.Garrison => Tasking.Building, Intent.Work => Tasking.Work, Intent.Wait => Tasking.Hold,
-                _ => run ? Tasking.Run : Tasking.Move
-            };
             Of(g.Id).Order=task;
             Add(new RadioCall(now,g.Id,++Serial,Say.Order,0,task:task));
         }
@@ -109,7 +98,6 @@ namespace Siltline
         internal void Answer(Group g,int now,string response)
         {
             var t=Of(g.Id);
-            if (response!=null && response.StartsWith("Copy: fire")) t.Order=Tasking.Fire;
             bool refused = response!=null && (response.StartsWith("Unable") || response.StartsWith("Cannot") ||
                 response.StartsWith("Stopping") || response.StartsWith("Held up"));
             if (refused) Speak(g,t,now,Say.Unable,0,0,answer:true);
@@ -250,7 +238,6 @@ namespace Siltline
             int injuries=0;
             if (report.People!=null) foreach (var p in report.People) injuries+=p.Injuries;
             t.Injuries=injuries;
-            t.Known=true;
         }
 
         // The widest arc, in degrees, with no threat in it within `reach` metres:

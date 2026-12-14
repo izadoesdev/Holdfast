@@ -103,7 +103,11 @@ namespace Siltline
                 job.ClaimedAt = Ticks;
             }
             post.LogAt(Ticks,$"{record.Call} / {text} / {record.Place}");
-            post.Net?.Order(record,Ticks,intent,text,run,posts!=null);
+            post.Net?.Order(record,Ticks,posts!=null ? Tasking.Trench : intent switch
+            {
+                Intent.Garrison => Tasking.Building, Intent.Work => Tasking.Work, Intent.Wait => Tasking.Hold,
+                _ => run ? Tasking.Run : Tasking.Move
+            });
             network.Send(s,Supported(s),() =>
             {
                 if (serial <= s.LastOrder || !s.Leader.Mobile)

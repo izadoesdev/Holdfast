@@ -343,7 +343,7 @@ namespace Siltline
                 bool over=new Rect(x,at,r.width,pitch).Contains(mouse);
                 if (over) help=item.Help;
                 Text(item.Name,x,cy,21,over?amber:paper,Type.Heavy,max:286);
-                if (item==prefs.Combat)
+                if (prefs.MixerSlider(item))
                 {
                     float left=x+324,span=r.width-424;
                     Block(left,cy-2,span,4,steel);

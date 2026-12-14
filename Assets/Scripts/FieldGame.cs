@@ -272,6 +272,7 @@ namespace Siltline
                 View.Dispose();
                 marks.Dispose();
                 Voices?.Dispose();
+                Voices=null;
                 View=null;
                 marks=null;
                 world.gameObject.SetActive(false);
@@ -392,6 +393,7 @@ namespace Siltline
 
         void OnDestroy()
         {
+            Voices?.Dispose();
             ambience?.Dispose();
             loading?.Dispose();
             video?.Restore();
@@ -971,7 +973,7 @@ namespace Siltline
                 if (mouse.rightButton.wasPressedThisFrame) Back();
                 else if (mouse.leftButton.wasPressedThisFrame) Act(hit.action,hit.value);
                 else if (Menu==Panel.Options && mouse.leftButton.isPressed && hit.action==Action.SetPreference &&
-                    Prefs.Rows[hit.value/10] is var dragged && (dragged==Prefs.Combat || dragged==Prefs.Effects) && dragged.Selected!=hit.value%10)
+                    Prefs.Rows[hit.value/10] is var dragged && Prefs.MixerSlider(dragged) && dragged.Selected!=hit.value%10)
                     Act(hit.action,hit.value);
                 return;
             }

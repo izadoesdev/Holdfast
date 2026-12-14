@@ -185,6 +185,7 @@ namespace Siltline
                 record.TrenchPosts=null;
                 record.Task="Fire mission";
                 record.Place=place;
+                desk.Net?.Order(record,Ticks,Tasking.Fire);
             }
             desk.LogAt(Ticks,$"{record.Call} / Fire mission / {place}",ordered);
             var network=s.Side>0 ? outbound : inland;

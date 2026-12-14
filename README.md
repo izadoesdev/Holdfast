@@ -103,8 +103,8 @@ times stay the same.
   density and particles. Custom settings do not change gameplay or unit visibility.
 - **Effects:** post-processing, bloom, brightness, contrast,
   menu motion and HUD size. Bloom and color adjustments require post-processing.
-- **Audio:** mute and master volume, plus individual levels for combat, selection,
-  orders, errors and battle cues.
+- **Audio** has mute and master volume, plus separate levels for combat, effects,
+  radio voices, selection, orders, errors and battle cues.
 - **Camera:** pan, rotation, zoom, Shift boost, scroll direction and zoom target.
 - **Interface:** opening tips, tooltips, roster, radio popups, message duration
   and elapsed time. Timed objectives always retain the countdown.
@@ -293,13 +293,16 @@ level follow their speed. A digging excavator adds its hydraulics, and a
 tank or IFV watching for targets
 traverses its turret now and then. Engines recede with distance.
 Buildings that fall rumble, burning wrecks crackle, and a short squelch
-marks a burst of radio messages. `FieldAudio.CombatVolume` and
-`FieldAudio.EffectsVolume` (0 to 1) are the levels for "Combat volume" and
-"Effects volume" sliders beside the master volume.
+marks a burst of radio messages.
 
-Units speak up on the radio log in their own words: the answer to each order,
-"In position" when they get there, and "Taking fire" or "Pinned down" once
-when a fight reaches them, at most one such line every eight seconds a unit.
+**Squad radio** lets you hear Command send an order, the unit acknowledge it
+and the team report back. Each unit keeps its voice for the match. Reports
+from the field drive the conversation. A squad can call for help as it takes
+casualties or gets surrounded. Medics and other nearby teams can answer.
+Urgent traffic takes precedence between transmissions. The speaker and
+spoken words appear under the objective. Open **L** for the dispatch log.
+Adjust **Audio → Radio voices** independently of the battlefield mix.
+**Interface → Radio popups** controls the captions.
 
 Rounds you can see fly as glowing tracers; machine guns and tank guns add a
 bright slug and a muzzle star. Tanks fire their main gun with a dust ring
@@ -523,8 +526,10 @@ for 12 s each at 30 frames a second (`Clip000.jpg`..., `Clip.wav`,
 `ffmpeg -framerate 30 -i Clip%03d.jpg -i Clip.wav -pix_fmt yuv420p clip.mp4`.
 `-check-convoy` records four tanks driving past at mid zoom (`Convoy.wav`) and
 `-check-depot` a busy base with trucks and a digging excavator (`Depot.wav`).
-`-combat-volume` and `-effects-volume` set the two sliders for a run, so
-`-effects-volume 0` records the mix without engines, fires and the radio.
+`-check-radio` records an order and a casualty exchange in `RadioExchange.wav`
+and saves the radio captions at desktop and compact sizes. Use `-combat-volume`,
+`-effects-volume` and `-voice-volume` to adjust the mix for a run. Each accepts
+a value from 0 to 1.
 
 See [PlayerCheck.cs](Assets/Scripts/PlayerCheck.cs) for the other scenarios.
 
@@ -558,6 +563,8 @@ the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
 after changing portraits, then **Siltline → Refresh field materials** in Unity.
 `Art/sounds.py` synthesises the gunfire, grenade, mortar and passing-round sounds into
 `Assets/Resources/Field/Sounds`; it needs only NumPy and SciPy.
+`Art/voices.py` renders the synthetic radio voices locally with Kokoro and writes
+the matching caption table. The game plays the bundled clips offline.
 Run `.art-env/bin/python Art/audition.py` to check the bank and make
 `Builds/GroundSoundscape.wav`. This is a stereo arrangement of original sounds,
 not a gameplay recording: passes and surfaces at 0:00, tracks at 0:05,

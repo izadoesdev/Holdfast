@@ -37,7 +37,8 @@ namespace Siltline
         readonly AudioClip[] fight;
         readonly int fieldVoices;
         readonly System.Random dice = new(7193);
-        int seen, playingLength = -1;
+        readonly List<RadioCall> pending = new();
+        int playingLength = -1;
         Exchange current;
         int next;
         float resumeAt, clock, lineEnd;
@@ -106,41 +107,28 @@ namespace Siltline
                 if (clip != null && clip.loadType == AudioClipLoadType.DecompressOnLoad) noise.Add(clip);
             }
             fight = noise.ToArray();
-            seen = game.Headquarters.Net?.Serial ?? 0;
+            game.Headquarters.Net.Sent += pending.Add;
         }
 
         internal bool Ready => fieldVoices > 0 && captions.Count > 0;
-        internal int Queued => queue.Count + (current != null ? 1 : 0);
-        internal bool Has(string line) => captions.ContainsKey(line);
 
         // Each rendered line as it goes out: speaker, caption, samples, length.
         internal System.Action<string,string,float[],int> Heard;
 
         // Once a drawn frame: take new calls, then keep the net talking.
-        public void Update(bool paused) => Update(paused,Time.unscaledTime);
+        public void Update(bool paused) => Update(paused,Time.deltaTime);
 
-        internal void Update(bool paused,float now)
+        internal void Update(bool paused,float elapsed)
         {
-            var net = game.Headquarters.Net;
-            if (net == null) return;
-            if (net.Serial != seen)
-            {
-                var calls = net.Calls;
-                int first = calls.Count;
-                while (first > 0 && calls[first-1].Serial > seen) --first;
-                for (int i=first;i<calls.Count;i++) Take(calls[i],now);
-                seen = net.Serial;
-            }
-            // A paused field holds the net where it is: the line resumes and
-            // the next waits the same time again.
-            float since = now-clock;
-            clock = now;
-            if (paused)
-            {
-                resumeAt += since;
-                lineEnd += since;
-                return;
-            }
+            // A paused game holds current speech and the expiry of queued replies.
+            // Match speed scales simulation ticks separately. Frame time also
+            // follows the mixer when rendering a recording faster than real time.
+            if (!paused) clock += elapsed;
+            float now = clock;
+            source.volume = .8f*Volume;
+            foreach (var call in pending) Take(call,now);
+            pending.Clear();
+            if (paused) return;
             if (playingLength >= 0)
             {
                 // Its own clock ends a line, so a missing audio device never stalls the net.
@@ -194,7 +182,7 @@ namespace Siltline
             {
                 var other = queue[i];
                 if (other.Unit != x.Unit) continue;
-                bool sameOrder = other.Say == Say.Order && x.Say == Say.Order;
+                bool sameOrder = x.Say == Say.Order && other.Say is Say.Order or Say.Ack or Say.Unable or Say.InPosition;
                 bool sameAck = other.Say is Say.Ack or Say.Unable && x.Say is Say.Ack or Say.Unable;
                 if (sameOrder || sameAck || (other.Say == x.Say) || (other.Priority >= 3 && x.Priority >= 3))
                 {
@@ -229,18 +217,19 @@ namespace Siltline
             Say.Swarmed or Say.Surrounded or Say.Losses or Say.Silent => 5,
             Say.Pinned or Say.Flanked or Say.ManDown or Say.Wounded or Say.Incoming or Say.Burning or Say.FallBack => 4,
             Say.Contact or Say.TakingFire or Say.Killed or Say.Hit or Say.AmmoOut => 3,
-            Say.Ack or Say.Unable or Say.Back => 2,
+            // Equal priority keeps a pending instruction before its own answer.
+            Say.Order or Say.Ack or Say.Unable or Say.Back => 2,
             _ => 1
         };
 
         Exchange Build(RadioCall call,Group g)
         {
             var x = new Exchange { Unit = call.Unit, Say = call.Say, Priority = Priority(call.Say) };
-            bool fight = g.UnderFire || g.PinnedDown || call.Urgency >= 2;
+            bool fight = g.UnderFire || g.PinnedDown || call.Say is Say.Swarmed or Say.Surrounded or Say.Flanked or Say.Pinned;
             // Full: "Command, Squad Two." Short: "Squad Two." Shouted: no call sign.
             Line Unit(byte urgency,bool full = true,bool shouted = false)
             {
-                var line = New(call.Unit,urgency,fight && call.Say != global::Siltline.Say.Quiet);
+                var line = New(call.Unit,urgency,fight && call.Say != Say.Quiet);
                 if (full) Call(line,-1);
                 if (!shouted) Call(line,call.Unit);
                 x.Lines.Add(line);
@@ -257,7 +246,7 @@ namespace Siltline
             }
             switch (call.Say)
             {
-                case global::Siltline.Say.Order:
+                case Say.Order:
                 {
                     var line = New(-1,0,false);
                     Call(line,call.Unit);
@@ -266,29 +255,29 @@ namespace Siltline
                     x.Lines.Add(line);
                     break;
                 }
-                case global::Siltline.Say.Ack:
+                case Say.Ack:
                     Word(Unit(0,Chance(.55f)),"Ack"+call.Task);
                     break;
-                case global::Siltline.Say.Unable:
+                case Say.Unable:
                     Word(Unit(0),"Unable");
                     Command(-2,"Copy");
                     break;
-                case global::Siltline.Say.InPosition:
+                case Say.InPosition:
                     Word(Unit(0,Chance(.7f)),"InPosition");
                     if (Chance(.4f)) Command(-2,"Copy");
                     break;
-                case global::Siltline.Say.Paused:
+                case Say.Paused:
                     Word(Unit(0),"Paused");
                     break;
-                case global::Siltline.Say.Home:
+                case Say.Home:
                     Word(Unit(0),"Home");
                     Command(-2,"Copy");
                     break;
-                case global::Siltline.Say.Back:
+                case Say.Back:
                     Word(Unit(0),"Back");
                     Command(call.Unit,"Copy");
                     break;
-                case global::Siltline.Say.Contact:
+                case Say.Contact:
                 {
                     var line = Unit(1);
                     Word(line,call.Armour ? "ContactArmour" : "ContactMen");
@@ -296,7 +285,7 @@ namespace Siltline
                     if (!Neighbour(x,call,g,true) && Chance(.6f)) Command(-2,"CopyContact");
                     break;
                 }
-                case global::Siltline.Say.TakingFire:
+                case Say.TakingFire:
                 {
                     var line = Unit(1);
                     Word(line,"TakingFire");
@@ -304,30 +293,30 @@ namespace Siltline
                     if (Chance(.5f)) Command(-2,"CopyUrgent",.3f,1);
                     break;
                 }
-                case global::Siltline.Say.Pinned:
-                case global::Siltline.Say.Flanked:
-                case global::Siltline.Say.Surrounded:
-                case global::Siltline.Say.Swarmed:
-                case global::Siltline.Say.Losses:
+                case Say.Pinned:
+                case Say.Flanked:
+                case Say.Surrounded:
+                case Say.Swarmed:
+                case Say.Losses:
                 {
                     var line = Unit(2);
                     Word(line,call.Say.ToString());
-                    if (call.Say == global::Siltline.Say.Flanked && call.Range > 0) Bearing(line,call.Toward);
-                    if (call.Say != global::Siltline.Say.Pinned || g.Wounded > 0 || Chance(.4f)) Word(line,"NeedHelp");
+                    if (call.Say == Say.Flanked && call.Range > 0) Bearing(line,call.Toward);
+                    if (call.Say != Say.Pinned || g.Wounded > 0 || Chance(.4f)) Word(line,"NeedHelp");
                     Command(call.Unit,"CopyUrgent",.25f,1);
-                    if (Chance(call.Say == global::Siltline.Say.Pinned ? .45f : .75f)) Neighbour(x,call,g,false);
+                    if (Chance(call.Say == Say.Pinned ? .45f : .75f)) Neighbour(x,call,g,false);
                     break;
                 }
-                case global::Siltline.Say.Incoming:
+                case Say.Incoming:
                     Word(Unit(2,false,true),"Incoming");
                     if (Chance(.35f)) Command(-2,"CopyIncoming",.3f,1);
                     break;
-                case global::Siltline.Say.ManDown:
-                case global::Siltline.Say.Wounded:
+                case Say.ManDown:
+                case Say.Wounded:
                 {
                     Word(Unit(call.Urgency),call.Say.ToString());
                     int medic = Nearest(g,call.Unit,Role.Medic);
-                    if (medic >= 0 && Chance(.7f))
+                    if (medic >= 0 && !game.Groups[medic].PinnedDown)
                     {
                         var answer = New(medic,1,false);
                         answer.Before = .4f;
@@ -339,32 +328,32 @@ namespace Siltline
                     else Command(call.Unit,"CopyWounded",.35f);
                     break;
                 }
-                case global::Siltline.Say.Killed:
+                case Say.Killed:
                     Word(Unit(1),"Killed");
                     Command(-2,"Copy",.7f);
                     break;
-                case global::Siltline.Say.Hit:
+                case Say.Hit:
                     Word(Unit(1),"Hit");
                     Command(-2,"Copy",.3f);
                     break;
-                case global::Siltline.Say.Burning:
+                case Say.Burning:
                     Word(Unit(2),"Burning");
                     Command(call.Unit,"CopyUrgent",.25f,1);
                     break;
-                case global::Siltline.Say.AmmoLow:
-                case global::Siltline.Say.AmmoOut:
-                case global::Siltline.Say.Spent:
+                case Say.AmmoLow:
+                case Say.AmmoOut:
+                case Say.Spent:
                     Word(Unit(call.Urgency),call.Say.ToString());
                     Command(-2,"Copy");
                     break;
-                case global::Siltline.Say.FallBack:
+                case Say.FallBack:
                     Word(Unit(2,false,Chance(.5f)),"FallBack");
                     break;
-                case global::Siltline.Say.Quiet:
+                case Say.Quiet:
                     Word(Unit(0),"Quiet");
                     Command(-2,"WellDone",.45f);
                     break;
-                case global::Siltline.Say.Silent:
+                case Say.Silent:
                 {
                     // Someone who saw it says so; then the command post calls
                     // twice into silence before it accepts the unit is gone.
@@ -463,9 +452,8 @@ namespace Siltline
             if (!captions.TryGetValue(key,out var variants)) return;
             int n = variants.Length;
             int last = lastVariant.TryGetValue(key,out int was) ? was : -1;
-            int pick = n == 1 ? 0 : dice.Next(n-1);
-            if (n > 1 && pick >= last && last >= 0) ++pick;
-            if (pick >= n) pick = 0;
+            int pick = n == 1 ? 0 : dice.Next(last < 0 ? n : n-1);
+            if (n > 1 && last >= 0 && pick >= last) ++pick;
             lastVariant[key] = pick;
             line.Parts.Add(new Part { Line = key, Variant = pick });
         }
@@ -519,9 +507,8 @@ namespace Siltline
         {
             int slot = VoiceOf(line.Unit);
             int length = Render(line,slot);
-            if (length <= 0) return;
+            if (length <= 0) { Debug.LogWarning("Radio missing: "+line.Caption); return; }
             output.SetData(mix,0);
-            source.volume = .8f*Volume;
             // A voice used again by a later squad is pitched apart.
             int round = slot < 0 ? 0 : slot/Mathf.Max(1,fieldVoices);
             source.pitch = (round%3 == 1 ? .95f : round%3 == 2 ? 1.05f : 1) * (line.Urgency >= 2 ? 1.03f : 1);
@@ -549,7 +536,7 @@ namespace Siltline
                 if (clip == null || clip.channels != 1) continue;
                 int n = Mathf.Min(clip.samples,take.Length);
                 if (at+n >= mix.Length-Rate) break;
-                if (!clip.GetData(take,0)) continue;
+                if (!clip.GetData(new System.Span<float>(take,0,n),0)) continue;
                 bool call = part.Line.StartsWith("Call");
                 for (int i=0;i<n;i++) mix[at+i] += take[i];
                 at += n + (int)(Rate*(call ? .07f : part.Line.StartsWith("Number") ? .14f : .1f));
@@ -561,7 +548,7 @@ namespace Siltline
                 {
                     var clip = fight[dice.Next(fight.Length)];
                     int n = Mathf.Min(clip.samples/clip.channels,take.Length/clip.channels);
-                    if (!clip.GetData(take,0)) break;
+                    if (!clip.GetData(new System.Span<float>(take,0,n*clip.channels),0)) break;
                     float gain = .12f+(float)dice.NextDouble()*.18f;
                     int offset = (int)(t*Rate);
                     for (int i=0;i<n && offset+i<end;i++) mix[offset+i] += take[i*clip.channels]*gain;
@@ -632,8 +619,9 @@ namespace Siltline
 
         public void Dispose()
         {
-            source.Stop();
-            Object.Destroy(output);
+            game.Headquarters.Net.Sent -= pending.Add;
+            if (source) source.Stop();
+            if (output) Object.Destroy(output);
         }
     }
 }

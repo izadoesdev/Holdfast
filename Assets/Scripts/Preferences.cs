@@ -204,6 +204,8 @@ namespace Siltline
             for (int i=0;i<Graphics.Length;i++) Graphics[i].Choose(presets[index][i]);
         }
 
+        internal bool MixerSlider(Preference row) => row==Combat || row==Effects || row==Voices;
+
         internal int Page;
         internal Preference[] Rows => Pages[Page].rows;
 

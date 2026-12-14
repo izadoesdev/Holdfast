@@ -45,18 +45,19 @@ namespace Siltline.Editor
                 for (int i=0;i<length;i++) recording.Add(samples[i]);
                 for (int i=0;i<4000;i++) recording.Add(0);
             };
-            float clock=0;
             var net=game.Headquarters.Net;
+            var calls=new List<RadioCall>();
+            net.Sent+=calls.Add;
             void Run(int ticks)
             {
                 for (int i=0;i<ticks;i++)
                 {
                     game.Tick();
                     // Three drawn frames a tick: the net keeps up at 1x.
-                    for (int f=0;f<3;f++) voices.Update(false,clock+=Skirmish.Step/3);
+                    for (int f=0;f<3;f++) voices.Update(false,Skirmish.Step/3);
                 }
             }
-            List<RadioCall> Of(Section s) => new List<RadioCall>(net.Calls).FindAll(c => c.Unit==s.Id);
+            List<RadioCall> Of(Section s) => calls.FindAll(c => c.Unit==s.Id);
             try
             {
                 Run(20);
@@ -108,6 +109,40 @@ namespace Siltline.Editor
                 Check(heard.Exists(h => h.speaker=="Command" && !h.caption.StartsWith("Squad")) ||
                       heard.Exists(h => h.speaker!="Command" && h.speaker!="Squad 01"),
                     "nobody ever answered a call: "+Transcript(heard));
+                // Let earlier calls finish, then feed the command post two
+                // different sets of reported sightings with no new battlefield
+                // sounds. Both warnings must reach the handset and get a reply.
+                void Listen()
+                {
+                    for (int i=0;i<400;i++) voices.Update(false,Skirmish.Step);
+                }
+                Listen();
+                var third=game.StageCheck(1,Role.Line,Open(start+Vector2.up*40),"Squad 03");
+                void Distress(int at,Say expected)
+                {
+                    for (int i=0;i<third.People.Length;i++)
+                    {
+                        var member=third.People[i];
+                        member.Strain=.6f;
+                        var offset=Quaternion.Euler(0,0,90*(i%4))*Vector3.right;
+                        Vector2 point=third.Position+(Vector2)offset*22;
+                        member.Seen=new Sighting(i%4,at,"Seen",point,Vector2.up,Role.Line);
+                        member.Heard=expected==Say.Swarmed ?
+                            new Sighting(i+4,at,"Shared",point+Vector2.right,Vector2.up,Role.Line) : member.Seen;
+                        third.LocalReports[i]=new PersonReport(member,at);
+                    }
+                    int before=heard.Count;
+                    game.Headquarters.Receive(new RollCall(third,at),at+4);
+                    var last=calls[calls.Count-1];
+                    Check(last.Unit==third.Id && last.Say==expected && last.Urgency==2,"distress misreported: "+last.Say);
+                    voices.Update(true,30);
+                    Check(heard.Count==before,"spoke while paused");
+                    Listen();
+                    Check(heard.Count>=before+2 && heard[before].speaker==third.Call && heard[before+1].speaker=="Command",
+                        "distress never heard or answered: "+expected);
+                }
+                Distress(game.Ticks+1,Say.Surrounded);
+                Distress(game.Ticks+401,Say.Swarmed);
                 Write(recording);
                 Debug.Log("RADIO transcript: "+Transcript(heard));
                 return $"{net.Serial} calls, {voices.Spoken} lines spoken, {voices.Dropped} dropped as stale or superseded, " +
@@ -115,6 +150,7 @@ namespace Siltline.Editor
             }
             finally
             {
+                net.Sent-=calls.Add;
                 voices.Dispose();
                 UnityEngine.Object.DestroyImmediate(host);
             }
@@ -155,7 +191,7 @@ namespace Siltline.Editor
             foreach (Tasking t in Enum.GetValues(typeof(Tasking)))
             {
                 needed.Add("Ack"+t);
-                if (t!=Tasking.Fire) needed.Add("Order"+t);
+                needed.Add("Order"+t);
             }
             foreach (var say in new[]{ Say.Pinned,Say.Flanked,Say.Surrounded,Say.Swarmed,Say.Losses,Say.ManDown,Say.Wounded,
                 Say.AmmoLow,Say.AmmoOut,Say.Spent }) needed.Add(say.ToString());

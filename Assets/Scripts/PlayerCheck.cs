@@ -327,11 +327,11 @@ namespace Siltline
                 Require(field.Menu==Panel.Main ? null : "Setup did not return to the main menu");
             }
             else Require(field.Menu==Panel.Field ? null : "Scenario blocked by menu");
-            // -combat-volume and -effects-volume set the players' two sliders,
-            // to measure the mix with one part of it muted.
+            // Measure each part of the mix with the others turned down.
             var number=System.Globalization.CultureInfo.InvariantCulture;
             if (float.TryParse(Value("-combat-volume"),System.Globalization.NumberStyles.Float,number,out float combat)) FieldAudio.CombatVolume=combat;
             if (float.TryParse(Value("-effects-volume"),System.Globalization.NumberStyles.Float,number,out float effects)) FieldAudio.EffectsVolume=effects;
+            if (float.TryParse(Value("-voice-volume"),System.Globalization.NumberStyles.Float,number,out float voice)) SquadVoices.Volume=voice;
             if (Flag("-siltline-bench"))
             {
                 // Real window and swap chain, so the GPU and render thread count.
@@ -423,6 +423,8 @@ namespace Siltline
                         {
                             field.Act(Action.SetPreference,row*10+choice);
                             Require(pref.Selected==choice?null:"Choice failed: "+pref.Name);
+                            if (pref==prefs.Voices)
+                                Require(Mathf.Approximately(SquadVoices.Volume,pref.Factor)?null:"Radio volume not applied");
                             if (pref==prefs.Combat)
                                 Require(Mathf.Approximately(FieldAudio.CombatVolume,pref.Factor)?null:"Combat volume not applied");
                             if (pref==prefs.Effects)
@@ -904,6 +906,8 @@ namespace Siltline
                 yield return Depot(field,lens,target);
             else if (Flag("-check-mortar"))
                 yield return Mortar(field,hud,lens,target);
+            else if (Flag("-check-radio"))
+                yield return RadioExchange(field,lens,target);
             else if (Flag("-check-distant"))
                 yield return Distant(field,lens,target);
             else if (Flag("-check-soak"))
@@ -2677,6 +2681,64 @@ namespace Siltline
             yield return Armor(field,lens,target,filming);
         }
 
+        // Record the actual player mix. The squad and medic must hear about
+        // the losses through their reports, never a direct playback request.
+        static IEnumerator RadioExchange(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var net=field.Voices;
+            var axis=field.Rig.Right;
+            var center=OpenField(game,axis);
+            var squad=game.StageCheck(1,Role.Line,center-axis*6,"Squad 01");
+            var medic=game.StageCheck(1,Role.Medic,center-axis*10,"Medic 01");
+            var group=game.Groups[squad.Id];
+            field.Rig.Inspect(center,false);
+            for (int i=0;i<90;++i) yield return null;
+            Require(net.Ready ? null : "Missing squad voices");
+            var small=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+            int frame=0,spoken=net.Spoken,compact=0;
+            bool order=false,ack=false,urgent=false,reply=false;
+            void Observe()
+            {
+                ++frame;
+                if (frame==6) Require(game.Move(group,center+axis*3) ? null : "Squad move refused");
+                if (frame==300)
+                    for (int i=1;i<=2;i++) squad.People[i].ResolveInjury(game.Map,true,.8f,game.Ticks);
+                if (frame==600) game.StageCheck(-1,Role.Line,center+axis*10);
+                if (compact>0 && --compact==0)
+                {
+                    Save(lens,small,"RadioCompact");
+                    lens.targetTexture=target;
+                }
+                if (spoken==net.Spoken || net.Caption==null) return;
+                spoken=net.Spoken;
+                Debug.Log($"RADIO {frame/30f:F1}s {net.Speaker}: {net.Caption}");
+                if (frame<300)
+                {
+                    if (net.Speaker=="Command") order=true;
+                    if (net.Speaker==group.Call && order) ack=true;
+                }
+                else if (net.Urgent && net.Speaker==group.Call && !urgent)
+                {
+                    urgent=true;
+                    Save(lens,target,"RadioCall");
+                    lens.targetTexture=small;
+                    compact=5;
+                }
+                else if (urgent && net.Speaker==game.Groups[medic.Id].Call)
+                {
+                    if (!reply) Save(lens,target,"RadioAnswer");
+                    reply=true;
+                }
+            }
+            yield return Recording("RadioExchange",30*34,0,lens,target,Observe);
+            lens.targetTexture=target;
+            small.Release();
+            Destroy(small);
+            Require(order && ack && urgent && reply ? null :
+                $"Incomplete radio exchange: order={order} answer={ack} distress={urgent} response={reply}");
+        }
+
         // Our tank and IFV against theirs 44 m apart on open ground, with our
         // anti-tank team on their flank, at mid zoom: every vehicle weapon has
         // to fire. Armor.wav, and with -clip a film (Armor000.jpg...).
@@ -3155,7 +3217,7 @@ namespace Siltline
             float peak=0;
             foreach (float v in sound) peak=Mathf.Max(peak,Mathf.Abs(v));
             Debug.Log($"RECORDED {name}: {frames/30f:F0} s, audio {(hearing ? $"{sound.Count/channels/(float)AudioSettings.outputSampleRate:F1} s, peak {peak:F3}" : "unavailable")}");
-            if (Flag("-check-distant"))
+            if (Flag("-check-distant") || Flag("-check-radio"))
                 Require(hearing && channels==2 && peak>0 && peak<1 ? null : "Invalid stereo output: "+name);
         }
 
