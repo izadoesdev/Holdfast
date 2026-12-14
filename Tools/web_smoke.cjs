@@ -16,6 +16,16 @@ async function smoke() {
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM, headless: true,
       args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-webgl'] });
     const page = await browser.newPage({ viewport: { width: 1100, height: 750 } });
+    await page.addInitScript(() => {
+      // Observe browser playback without replacing any audio or changing the mix.
+      window.playedClips = 0;
+      const start = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        const result = start.apply(this, args);
+        if (this.buffer?.duration > 0 && this.context.state === 'running') window.playedClips++;
+        return result;
+      };
+    });
     const errors = new Set();
     page.on('pageerror', error => errors.add(String(error)));
     page.on('console', msg => {
@@ -26,18 +36,24 @@ async function smoke() {
     page.on('dialog', async dialog => { errors.add(dialog.message()); await dialog.dismiss(); });
     await page.goto(url);
     const canvas = page.locator('#unity-canvas');
-    await page.waitForFunction(() => document.querySelector('#unity-loading-bar')?.style.display === 'none',
+    await page.waitForFunction(() => document.querySelector('#unity-loading-container')?.style.display === 'none',
       null, { timeout: 240000 });
     if (!await canvas.evaluate(c => !!c.getContext('webgl2'))) throw Error('WebGL 2 unavailable');
-    await canvas.focus();
+    // The Web loader finishes before the Unity splash and scene initialization.
+    const ready = page.waitForEvent('console', { timeout: 120000,
+      predicate: msg => /Siltline focus back|Siltline rendering: frame/.test(msg.text()) });
+    await canvas.click({ position: { x: 12, y: 12 } });
+    await ready;
     for (const phase of ['Menu', 'Setup', 'Match']) {
-      if (phase !== 'Menu') await page.keyboard.press('Enter', { delay: 250 });
+      if (phase !== 'Menu') await page.keyboard.press('Enter', { delay: 900 });
       await page.evaluate(n => new Promise(resolve => {
         function frame() { if (--n <= 0) resolve(); else requestAnimationFrame(frame); }
         requestAnimationFrame(frame);
-      }), phase === 'Match' ? 120 : 35);
+      }), phase === 'Match' ? 60 : 20);
       await canvas.screenshot({ path: `${root}/Web${phase}.png`, timeout: 60000 });
     }
+    const clips = await page.evaluate(() => window.playedClips);
+    console.log('Browser audio buffer starts:', clips);
     if (errors.size) throw Error([...errors].join('\n').slice(0, 2000));
     console.log('WebGL 2 startup and input complete. Review WebMenu, WebSetup and WebMatch captures.');
   } finally {
