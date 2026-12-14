@@ -14,16 +14,23 @@ or Ctrl-C stops everything the command started and nothing else.
 
 Unity holds an exclusive lock on an open project, so Unity work runs on a
 staged copy of Assets, Packages and ProjectSettings in Library/AlderBuild.
+Windows and Web builds keep separate stages in Library/WindowsBuild and
+Library/WebBuild. Each costs disk and a first import per checkout, but switching
+back keeps imports warm. Changed code still needs a new player build.
 """
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 import argparse
 import fcntl
 import glob
+import hashlib
+import json
 import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -269,6 +276,31 @@ def start_guard():
 
 # ------------------------------------------------------------------- staging
 
+def same_bytes(src, dst):
+    # filecmp caches by size and mtime, which can both survive an edit.
+    with open(src, "rb") as a, open(dst, "rb") as b:
+        while chunk := a.read(256*1024):
+            if chunk != b.read(len(chunk)):
+                return False
+        return not b.read(1)
+
+
+def stage_file(src, dst, new, previous):
+    try:
+        old = os.stat(dst)
+    except FileNotFoundError:
+        old = None
+    # On macOS ctime changes even when an editor restores the original mtime.
+    if old and old.st_size == new.st_size:
+        stamp = [new.st_ino, new.st_ctime_ns, old.st_ino, old.st_ctime_ns]
+        if previous == stamp or same_bytes(src, dst):
+            return stamp, 0
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copy2(src, dst)
+    old = os.stat(dst)
+    return [new.st_ino, new.st_ctime_ns, old.st_ino, old.st_ctime_ns], 1
+
+
 def stage():
     """Mirror the saved Unity inputs into the staged project.
 
@@ -279,24 +311,33 @@ def stage():
     """
     record = STAGE/"staged.txt"
     before = set(record.read_text().splitlines()) if record.exists() else set()
-    now, copied = set(), 0
+    cache = STAGE/"staged-stats.json"
+    try:
+        previous = json.loads(cache.read_bytes())
+    except (FileNotFoundError, ValueError):
+        previous = {}
+    now, copied = {}, 0
     for folder in INPUTS:
-        for src in (ROOT/folder).rglob("*"):
-            if not src.is_file() or src.name.startswith("."):
-                continue
-            rel = str(src.relative_to(ROOT))
-            now.add(rel)
-            dst = STAGE/rel
-            if dst.exists() and dst.stat().st_mtime_ns == src.stat().st_mtime_ns and dst.stat().st_size == src.stat().st_size:
-                continue
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            copied += 1
-    gone = before-now
+        for directory, _, files in os.walk(ROOT/folder):
+            prefix = os.path.relpath(directory, ROOT)
+            target = os.path.join(STAGE, prefix)
+            for name in files:
+                if name.startswith("."):
+                    continue
+                rel = os.path.join(prefix, name)
+                src, dst = os.path.join(directory, name), os.path.join(target, name)
+                new = os.stat(src)
+                if stat.S_ISREG(new.st_mode):
+                    now[rel], changed = stage_file(src, dst, new, previous.get(rel))
+                    copied += changed
+    gone = before-now.keys()
     for rel in gone:
         (STAGE/rel).unlink(missing_ok=True)
-    STAGE.mkdir(parents=True, exist_ok=True)
-    record.write_text("\n".join(sorted(now)))
+    if before != now.keys() or not record.exists():
+        STAGE.mkdir(parents=True, exist_ok=True)
+        record.write_text("\n".join(sorted(now)))
+    if previous != now:
+        cache.write_bytes(json.dumps(now).encode())
     return copied, len(gone)
 
 
@@ -312,50 +353,13 @@ def import_meta():
             say(f"Imported {dst.relative_to(ROOT)}")
 
 
-def seed_library():
-    """Give a new staged project another checkout's import results.
-
-    A fresh worktree otherwise imports and compiles everything (minutes). An
-    APFS clone of a sibling checkout's staged Library costs seconds and no
-    disk; Unity then reimports only what differs. Only a Library no editor has
-    open is cloned.
-    """
-    if (STAGE/"Library").exists():
-        return None
-    for source in sibling_libraries():
-        if (source.parent/"Temp").exists():
-            continue  # an editor has it open, or crashed with it open
-        STAGE.mkdir(parents=True, exist_ok=True)
-        partial = STAGE/"Library.seeding"
-        shutil.rmtree(partial, ignore_errors=True)
-        if subprocess.run(["cp", "-c", "-R", str(source), str(partial)], capture_output=True).returncode == 0:
-            partial.rename(STAGE/"Library")
-            return source
-        shutil.rmtree(partial, ignore_errors=True)
-    return None
-
-
-def sibling_libraries():
-    """Staged Libraries of this repository's other worktrees, newest first."""
-    listing = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=ROOT, capture_output=True, text=True).stdout
-    found = []
-    for line in listing.splitlines():
-        if line.startswith("worktree "):
-            library = Path(line[9:])/"Library"/"AlderBuild"/"Library"
-            if library.parent.parent.parent.resolve() != ROOT and (library/"ArtifactDB").exists():
-                found.append(library)
-    return sorted(found, key=lambda p: (p/"ArtifactDB").stat().st_mtime, reverse=True)
-
-
 def prepare():
-    """Wait for the player, start the guard, seed and stage. Returns a note."""
+    """Only reuse this checkout's own imports under its stage lock."""
     wait_until_not_playing()
     start_guard()
     clock = time.monotonic()
-    seeded = seed_library()
     copied, removed = stage()
-    note = f"staged {copied} changed, {removed} removed in {seconds(time.monotonic()-clock)}"
-    return note + (f"; Library seeded from {seeded.parents[2].name}" if seeded else "")
+    return f"staged {copied} changed, {removed} removed in {seconds(time.monotonic()-clock)}"
 
 
 class StageLock:
@@ -400,20 +404,26 @@ def open_editors():
             if "/Unity.app/Contents/MacOS/Unity" in command and target in command]
 
 
+FIELD_FAILURE = re.compile(r"^[ \t]*(?:(?!Licens(?:e|ing) )\w+ FAILED:|"
+                           r"(?:[\w.]+Exception: )?(?:Field check failed:|No field check named )).*", re.M)
+LICENSE_FAILURE = re.compile(r"No valid Unity Editor license|License is not active|"
+                             r"[Ll]icense (activation|validation) failed")
 DIAGNOSES = (
     (re.compile(r"another Unity instance is running|Multiple Unity instances cannot open the same project"),
      "another Unity editor has Library/AlderBuild open"),
-    (re.compile(r"No valid Unity Editor license|License is not active|"
-                r"[Ll]icense (activation|validation) failed"),
-     "Unity could not get a license: sign in to Unity Hub and check `unity license`"),
     (re.compile(r"Scripts have compiler errors|error CS\d{4}"), "C# compile errors (listed above)"),
 )
 
 
 def diagnose(log_text):
+    failure = FIELD_FAILURE.search(log_text)
+    if failure:
+        return failure.group().strip()[:300]
     for pattern, meaning in DIAGNOSES:
         if pattern.search(log_text):
             return meaning
+    if LICENSE_FAILURE.search(log_text.rpartition("Initial Refresh End")[2]):
+        return "Unity could not get a license: sign in to Unity Hub and check `unity license`"
     return None
 
 
@@ -559,7 +569,7 @@ def cmd_stage(_):
     return f"staged {copied} changed, {removed} removed: {STAGE}"
 
 
-CHECK_LINES = re.compile(r"passed in \d+ s|FAILED|Alder passed|Field check failed|Exception:")
+CHECK_LINES = re.compile(r"passed in \d+ s|Alder passed|Exception:|"+FIELD_FAILURE.pattern)
 
 
 def cmd_check(options):
@@ -570,66 +580,309 @@ def cmd_check(options):
             args += ["-check", ",".join(options.names)]
         text, timing = unity("Siltline.Editor.FieldChecks.Run", args, "check", options.timeout, CHECK_LINES)
     passed = len(re.findall(r"passed in \d+ s", text)) or text.count("Alder passed")
-    if "FAILED" in text or not passed:
-        raise Failure(f"field checks failed; see {(LOGS/'check.log').relative_to(ROOT)}")
+    if FIELD_FAILURE.search(text) or not passed:
+        raise Failure(f"{diagnose(text) or 'field checks failed'}; see {(LOGS/'check.log').relative_to(ROOT)}")
     return f"field checks passed ({', '.join(options.names) or 'all'}); {timing}; {note}"
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024*1024), b""):
+            result.update(block)
+    return result.hexdigest()
+
+
+def fingerprint(entries):
+    return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
+
+
+class ReleaseDigests:
+    """Local to one locked command. File identity survives moving a player directory."""
+
+    def __init__(self, path=None):
+        self.path = path or STAGE/"release-digests.json"
+        self.operation = "compile" if path else "release verification"
+        self.seen = {}
+        self.current = {}
+        self.saved = {}
+        try:
+            checksum, data = self.path.read_bytes().split(b"\n", 1)
+            if hashlib.sha256(data).hexdigest().encode() == checksum:
+                values = json.loads(data)
+                if isinstance(values, dict) and all(isinstance(v, str) and len(v) == 64 for v in values.values()):
+                    self.saved = values
+        except (FileNotFoundError, ValueError):
+            pass
+
+    def identity(self, path):
+        try:
+            s = path.stat()
+        except FileNotFoundError:
+            raise Failure(f"{path} disappeared during {self.operation}") from None
+        return f"{s.st_dev}:{s.st_ino}:{s.st_ctime_ns}:{s.st_mtime_ns}:{s.st_size}:{s.st_mode}"
+
+    def watch(self, path):
+        self.seen[path] = self.identity(path)
+
+    def __call__(self, path):
+        key = self.identity(path)
+        value = self.current.get(key) or self.saved.get(key)
+        if not value:
+            value = digest(path)
+            if key != self.identity(path):
+                raise Failure(f"{path} changed while hashing")
+        self.seen[path] = key
+        self.current[key] = value
+        return value
+
+    def verify(self):
+        for path, key in self.seen.items():
+            if key != self.identity(path):
+                raise Failure(f"{path} changed during {self.operation}")
+
+    def save(self):
+        if not self.current.keys() <= self.saved.keys():
+            data = json.dumps(self.current)
+            save_key(self.path, hashlib.sha256(data.encode()).hexdigest()+"\n"+data)
+
+
+def release_inputs(platform, hash_file, staged=False):
+    """Hash saved inputs (including ProjectVersion), not Git state or timestamps."""
+    def paths(root):
+        for folder in INPUTS:
+            for directory, _, names in os.walk(root/folder):
+                hash_file.watch(Path(directory))
+                prefix = os.path.relpath(directory, root)
+                for name in names:
+                    if not name.startswith("."):
+                        yield os.path.join(prefix, name)
+
+    entries = {}
+    for rel in paths(ROOT):
+        entries[rel] = hash_file(ROOT/rel)
+        if staged and hash_file(STAGE/rel) != entries[rel]:
+            raise Failure(f"{rel} changed while staging")
+    if staged and set(entries) != set((STAGE/"staged.txt").read_text().splitlines()):
+        raise Failure("inputs changed while staging; retry the build")
+    # Unity rewrites staged import settings. Only stage-only files (e.g.
+    # generated materials and GUIDs) have no authoritative saved counterpart.
+    generated = {rel: hash_file(STAGE/rel) for rel in paths(STAGE) if rel not in entries}
+    if platform == "web":
+        for name in ("serve_web.py", "Web-README.md"):
+            entries[name] = hash_file(ROOT/"Tools"/name)
+    args = build_args(platform, PLATFORMS/TARGETS[platform][1], True, True, False)
+    return fingerprint([entries, args, hash_file(Path(__file__))]), generated
+
+
+def release_folder(platform, app=None):
+    app = app or PLATFORMS/TARGETS[platform][1]
+    return app.parent if platform == "windows" else app
+
+
+def release_files(platform, app=None, hashes=None):
+    folder = release_folder(platform, app)
+    required = {
+        "mac": (),
+        "web": ("index.html", "Build/", "serve_web.py", "README.md"),
+        "windows": ("Siltline.exe", "Siltline_Data/", "UnityPlayer.dll", "MonoBleedingEdge/"),
+    }
+    if platform == "mac" and not Path(executable(folder)).is_file():
+        raise Failure(f"missing executable in {folder}")
+    for item in required[platform]:
+        path = folder/item
+        if not (path.is_dir() if item.endswith("/") else path.is_file()):
+            raise Failure(f"missing {path}")
+    entries = {}
+    if hashes:
+        hashes.watch(folder)
+    for path in sorted(folder.rglob("*")):
+        local = path.relative_to(folder)
+        if platform != "mac":
+            if any(part.startswith(".") or "DoNotShip" in part or "ButDontShip" in part or
+                   part in ("__pycache__", "Temp", "SymbolMap") for part in local.parts):
+                continue
+            if path.suffix.lower() in (".pdb", ".mdb", ".map"):
+                continue
+            if path.is_symlink():
+                raise Failure(f"unexpected release symlink: {path}")
+        if hashes and not path.is_symlink() and path.is_dir():
+            hashes.watch(path)
+        if path.is_symlink() or path.is_file() or platform == "mac":
+            entries[str(local)] = path
+    return entries
+
+
+def output_key(files, hash_file=digest):
+    entries = {}
+    for name, path in files.items():
+        mode = path.lstat().st_mode
+        content = os.readlink(path) if stat.S_ISLNK(mode) else hash_file(path) if stat.S_ISREG(mode) else None
+        entries[name] = (mode, content)
+    return fingerprint(entries)
+
+
+def matches(record, key):
+    return record.is_file() and record.read_bytes() == key.encode()
+
+
+def save_key(record, key):
+    with tempfile.TemporaryDirectory(dir=record.parent) as tmp:
+        pending = Path(tmp)/record.name
+        pending.write_text(key)
+        pending.replace(record)
+
+
+def build_args(platform, app, release, fixed, dev):
+    args = ["-buildTarget", TARGETS[platform][0], "-buildOutput", str(app)]
+    if release and platform == "mac":
+        args.append("-il2cpp")
+    if fixed and platform == "mac":
+        args.append("-universal")
+    if dev:
+        args.append("-development")
+    return args
+
+
+def publish_player(platform, pending, tmp, hashes):
+    """Only discard a previous tree known in its entirety to be our own output."""
+    folder = release_folder(platform)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    owner = PLATFORMS/f".{platform}.tree"
+
+    def tree_key(root):
+        return output_key({str(p.relative_to(root)): p for p in root.rglob("*")}, hashes)
+
+    new_key = tree_key(pending)
+    previous = None
+    if folder.exists() or folder.is_symlink():
+        if not folder.is_symlink() and folder.is_dir() and owner.exists() and matches(owner, tree_key(folder)):
+            previous = tmp/"old"
+        else:
+            previous = Path(tempfile.mkdtemp(prefix=".previous-", dir=PLATFORMS))/folder.name
+            say(f"Previous output saved at {previous}")
+    hashes.verify()
+    if previous:
+        folder.rename(previous)
+    try:
+        pending.rename(folder)
+    except OSError:
+        if previous:
+            previous.rename(folder)
+        raise
+    save_key(owner, new_key)
 
 
 def cmd_build(options):
     platform = options.platform or "mac"
     target, relative = TARGETS[platform]
+    if options.reuse and not options.platform:
+        raise Failure("--reuse requires --release --platform")
     if options.platform and (not options.release or options.dev or options.out):
         raise Failure("--platform requires --release and uses fixed outputs; omit --dev and --out")
     app = PLATFORMS/relative if options.platform else (
         Path(options.out).resolve() if options.out else (RELEASE_APP if options.release else CHECK_APP))
-    app.parent.mkdir(parents=True, exist_ok=True)
-    args = ["-buildTarget", target, "-buildOutput", str(app)]
-    if options.release and platform=="mac":
-        args.append("-il2cpp")
-    if options.platform=="mac":
-        args.append("-universal")
-    if options.dev:
-        args.append("-development")
     log = "build-"+platform if options.platform else "build"
     with StageLock("build"):
+        record = PLATFORMS/f".{platform}.build"
+        if options.reuse:
+            hashes = ReleaseDigests()
+        if options.reuse and record.is_file():
+            wait_until_not_playing()
+            inputs = release_inputs(platform, hashes)
+            try:
+                files = release_files(platform, hashes=hashes)
+            except (Failure, FileNotFoundError):
+                files = None
+            if files and matches(record, fingerprint([inputs, output_key(files, hashes)])):
+                hashes.verify()
+                hashes.save()
+                return f"reused {app}"
         note = prepare()
-        text, timing = unity("Siltline.Editor.FieldChecks.Build", args, log, options.timeout,
-                     re.compile(r"Siltline build|Build Finished|Exception:"))
-    built = re.search(r"Siltline build Succeeded (\S+) (\d+) MB", text)
-    if not built or f"Siltline build target {target} ->" not in text:
-        raise Failure(f"build failed; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
-    if platform=="web":
-        shutil.copy2(ROOT/"Tools"/"serve_web.py", app/"serve_web.py")
-        shutil.copy2(ROOT/"Tools"/"Web-README.md", app/"README.md")
+        if options.platform:
+            PLATFORMS.mkdir(parents=True, exist_ok=True)
+            save_key(record, "incomplete")
+        if options.reuse:
+            hashes.seen.clear()
+            inputs = release_inputs(platform, hashes, staged=True)
+            hashes.verify()
+            hashes.seen.clear()  # Unity rewrites staged settings during import
+        with tempfile.TemporaryDirectory(dir=PLATFORMS) if options.reuse else nullcontext() as tmp:
+            dest = Path(tmp)/relative if tmp else app
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            args = build_args(platform, dest, options.release, options.platform, options.dev)
+            text, timing = unity("Siltline.Editor.FieldChecks.Build", args, log, options.timeout,
+                                 re.compile(r"Siltline build|Build Finished|Exception:"))
+            built = re.search(r"Siltline build Succeeded (\S+) (\d+) MB", text)
+            if not built or f"Siltline build target {target} ->" not in text:
+                raise Failure(f"build failed; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
+            if platform == "web":
+                shutil.copy2(ROOT/"Tools"/"serve_web.py", dest/"serve_web.py")
+                shutil.copy2(ROOT/"Tools"/"Web-README.md", dest/"README.md")
+            if options.reuse:
+                output = output_key(release_files(platform, dest, hashes), hashes)
+                after = release_inputs(platform, hashes)
+                # Unity can create new materials/GUIDs during a clean import.
+                if inputs[0] != after[0] or not inputs[1].items() <= after[1].items():
+                    raise Failure("inputs changed during build; rebuild before packaging")
+                publish_player(platform, release_folder(platform, dest), Path(tmp), hashes)
+                save_key(record, fingerprint([after, output]))
+                hashes.save()
+            elif options.platform:
+                record.unlink()
     return f"built {built.group(1)} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({built.group(2)} MB); {timing}; {note}"
 
 
-def cmd_package(options):
-    platform=options.platform
-    app=PLATFORMS/TARGETS[platform][1]
-    archive=PLATFORMS/f"Siltline-{platform}.zip"
-    if platform=="mac":
-        subprocess.run(["codesign","--verify","--deep","--strict",app],check=True)
-        subprocess.run(["ditto","-c","-k","--keepParent","--sequesterRsrc",app,archive],check=True)
+def write_archive(platform, files, archive):
+    if platform == "mac":
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", "--sequesterRsrc",
+                        release_folder(platform), archive], check=True)
     else:
-        folder=app if platform=="web" else app.parent
-        required=["index.html","Build","serve_web.py","README.md"] if platform=="web" else [
-            app.name,"Siltline_Data","UnityPlayer.dll","MonoBleedingEdge"]
-        for item in required:
-            if not (folder/item).exists():
-                raise Failure(f"missing {folder/item}")
-        with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=6) as output:
-            for path in sorted(folder.rglob("*")):
-                local=path.relative_to(folder)
-                if any(part.startswith(".") or "DoNotShip" in part or "ButDontShip" in part or
-                       part in ("__pycache__", "Temp", "SymbolMap") for part in local.parts):
-                    continue
-                if path.is_file() and path.suffix.lower() not in (".pdb",".mdb",".map"):
-                    output.write(path,local)
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as output:
+            for name, path in files.items():
+                compressed = path.suffix.lower() in (".png", ".jpg", ".jpeg", ".ogg", ".mp3", ".zip", ".gz", ".br")
+                output.write(path, name, compress_type=zipfile.ZIP_STORED if compressed else zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(archive) as packed:
-        bad=packed.testzip()
+        bad = packed.testzip()
         if bad:
             raise Failure(f"ZIP integrity failure: {bad}")
+
+
+def cmd_package(options):
+    platform = options.platform
+    archive = PLATFORMS/f"Siltline-{platform}.zip"
+    record = PLATFORMS/f".{platform}.build"
+    stamp = PLATFORMS/f".{platform}.zip.sha256"
+    with StageLock("package"):
+        wait_until_not_playing()
+        if matches(record, "incomplete"):
+            raise Failure("last platform build did not finish; rebuild first")
+        tracked = options.reuse or record.exists()
+        hashes = ReleaseDigests() if tracked else None
+        files = release_files(platform, hashes=hashes)
+        if platform == "mac":
+            subprocess.run(["codesign", "--verify", "--deep", "--strict", release_folder(platform)], check=True)
+        if tracked:
+            key = fingerprint([release_inputs(platform, hashes), output_key(files, hashes)])
+            if not matches(record, key):
+                raise Failure(f"stale or untracked release; run build --release --platform {platform} --reuse")
+            if options.reuse and archive.is_file() and matches(stamp, fingerprint([key, hashes(archive)])):
+                hashes.verify()
+                hashes.save()
+                return f"reused verified {archive}"
+        with tempfile.TemporaryDirectory(dir=PLATFORMS) as tmp:
+            pending = Path(tmp)/archive.name
+            write_archive(platform, files, pending)
+            if options.reuse:
+                verified = fingerprint([key, hashes(pending)])
+            if tracked:
+                if key != fingerprint([release_inputs(platform, hashes), output_key(release_files(platform), hashes)]):
+                    raise Failure("release changed during packaging; rebuild first")
+                hashes.verify()
+            pending.replace(archive)
+        if options.reuse:
+            save_key(stamp, verified)
+            hashes.save()
     return f"verified {archive} ({archive.stat().st_size//1048576} MB)"
 
 
@@ -640,12 +893,18 @@ def executable(app):
     return found[0]
 
 
-def player_knows(app, flag):
-    """Whether the player's scripts contain a flag (Mono assembly or IL2CPP metadata)."""
+def missing_scenarios(app, names):
+    """Check all requested flags against one snapshot of the player's scripts."""
     data = app/"Contents"/"Resources"/"Data"
     files = [data/"Managed"/"Assembly-CSharp.dll", data/"il2cpp_data"/"Metadata"/"global-metadata.dat"]
     found = [f.read_bytes() for f in files if f.exists()]
-    return not found or any(flag.encode() in b or flag.encode("utf-16-le") in b for b in found)
+    if not found:
+        return []
+
+    def knows(flag):
+        return any(flag.encode() in b or flag.encode("utf-16-le") in b for b in found)
+
+    return [n for n in names if not all(knows(a) for a in (SCENARIOS.get(n) or WINDOWED[n]) if a != "-batchmode")]
 
 
 def cmd_scenario(options):
@@ -655,7 +914,7 @@ def cmd_scenario(options):
         raise Failure(f"unknown scenario {', '.join(unknown)}; known: {', '.join(sorted({**SCENARIOS, **WINDOWED}))}")
     app = Path(options.app).resolve() if options.app else CHECK_APP
     player = executable(app)
-    missing = [n for n in names if not all(player_knows(app, a) for a in (SCENARIOS.get(n) or WINDOWED[n]) if a != "-batchmode")]
+    missing = missing_scenarios(app, names)
     if missing:
         raise Failure(f"{app.name} has no {', '.join(missing)} scenario; build a player from a branch that has it")
     failed = []
@@ -712,30 +971,78 @@ def compiler():
     return [str(sdk/"dotnet"), csc[-1]]
 
 
-def assembly_sources(editor_assembly):
-    """The project's scripts that compile into Assembly-CSharp(-Editor)."""
-    files = []
-    for path in sorted((ROOT/"Assets").rglob("*.cs")):
-        in_editor = "Editor" in path.relative_to(ROOT/"Assets").parts[:-1]
-        if in_editor == editor_assembly:
-            files.append(path)
-    return files
+def assembly_sources():
+    assets = ROOT/"Assets"
+    game, tools = [], []
+    for path in sorted(assets.rglob("*.cs")):
+        group = tools if "Editor" in path.relative_to(assets).parts[:-1] else game
+        group.append(path)
+    return game, tools
 
 
-def unity_settings(name):
-    """Compiler options from the response file Unity last wrote for an assembly,
-    without its sources and outputs."""
-    # A player build leaves a newer *.P response without UNITY_EDITOR.
-    # Compiling editor tools against it loses InternalsVisibleTo.
-    rsps = sorted(glob.glob(str(STAGE/"Library"/"Bee"/"artifacts"/"*"/f"{name}.rsp")), key=os.path.getmtime)
-    rsps = [p for p in rsps if "-define:UNITY_EDITOR" in Path(p).read_text().splitlines()]
-    if not rsps:
-        raise Failure("no compiler settings yet: run `python3 Tools/siltline.py check` once in this checkout")
-    return [line for line in Path(rsps[-1]).read_text().splitlines()
-            if line.strip() and not line.strip('"').endswith(".cs") and not line.startswith(("-out:", "-refout:"))]
+FILE_OPTION = re.compile(r"^[-/](r|reference|analyzer|a|additionalfile|analyzerconfig|ruleset):(.+)$", re.I)
+# Unknown switches (including nested response files) may read other inputs.
+VALUE_OPTION = re.compile(
+    r"^[-/](?:define|d|target|t|debug|optimize|o|warn|w|nowarn|warnaserror|langversion|"
+    r"deterministic|nostdlib|unsafe|nullable|nologo|noconfig|utf8output|preferreduilang|highentropyva|"
+    r"filealign|skipanalyzers|checked|platform|pathmap|fullpaths|errorendlocation|"
+    r"reportanalyzer|features|codepage|checksumalgorithm|parallel|refonly)[+-]?(?::.*)?$", re.I)
+
+
+def dependencies(settings):
+    for line in settings:
+        match = FILE_OPTION.match(line)
+        if match:
+            yield STAGE/match[2].strip('"')
+
+
+def response_options(path):
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    return [s for s in map(str.strip, lines) if s and not s.strip('"').endswith(".cs")
+            and not s.startswith(("-out:", "-refout:", "/out:", "/refout:"))]
+
+
+def unity_settings():
+    """Use one editor Bee graph, newest first. Old graphs can outlive their DLLs."""
+    artifacts = STAGE/"Library"/"Bee"/"artifacts"
+    candidates = sorted(artifacts.glob("*/Assembly-CSharp.rsp"),
+                        key=lambda p: p.stat().st_mtime_ns, reverse=True)
+    reason = "no compiler settings yet"
+    for rsp in candidates:
+        try:
+            game = response_options(rsp)
+            if "-define:UNITY_EDITOR" not in game:
+                continue  # player graph
+            tools = response_options(rsp.with_name("Assembly-CSharp-Editor.rsp"))
+            if "-define:UNITY_EDITOR" not in tools:
+                continue
+        except (OSError, UnicodeError) as error:
+            reason = str(error)
+            continue
+
+        # Only this reference is replaced, by our freshly compiled editor DLL.
+        tools = [s for s in tools if not re.match(
+            r'^[-/](?:r|reference):"?(?:.*/)?Assembly-CSharp\.(?:ref\.)?dll"?$', s, re.I)]
+        missing = next((p for p in dict.fromkeys(dependencies(game+tools)) if not p.is_file()), None)
+        if missing is None:
+            return game, tools
+        reason = f"{rsp.parent.name} references missing {missing}"
+    raise Failure(f"{reason}: run `python3 Tools/siltline.py check` once in this checkout")
 
 
 def cmd_compile(_):
+    folder = LOGS/"compile"
+    folder.mkdir(parents=True, exist_ok=True)
+    # Serialize only writers of the same DLLs, never wait for a staged build.
+    with open(folder/"lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            return compile_scripts(folder)
+        except OSError as error:
+            raise Failure(str(error)) from error
+
+
+def compile_scripts(folder):
     """Compile the game's scripts as the player, the editor and the editor
     tools see them, with Unity's own compiler and settings: seconds, no editor.
 
@@ -744,42 +1051,85 @@ def cmd_compile(_):
     #if UNITY_EDITOR, which the editor's own compile cannot.
     """
     # Assembly names stay Unity's, so InternalsVisibleTo still applies.
-    player, game = LOGS/"compile"/"player"/"Assembly-CSharp.dll", LOGS/"compile"/"editor"/"Assembly-CSharp.dll"
-    settings = unity_settings("Assembly-CSharp")
-    editor_only = re.compile(r"^-define:UNITY_EDITOR|^-r:.*(UnityEditor|\.Editor)[^/]*\.dll\"?$")
-    tools = [l for l in unity_settings("Assembly-CSharp-Editor") if not re.search(r"Assembly-CSharp\.(ref\.)?dll\"?$", l)]
-    targets = (  # name, output, settings, sources, extra references
-        ("player", player, [l for l in settings if not editor_only.search(l)], assembly_sources(False), []),
-        ("editor", game, settings, assembly_sources(False), []),
-        ("editor-tools", game.with_name("Assembly-CSharp-Editor.dll"), tools, assembly_sources(True), [f'-r:"{game}"']),
-    )
+    player, game = folder/"player"/"Assembly-CSharp.dll", folder/"editor"/"Assembly-CSharp.dll"
+    settings, tools = unity_settings()
+    sources, tool_sources = assembly_sources()
+    editor_only = re.compile(r'^-define:UNITY_EDITOR|^[-/](?:r|reference):.*(UnityEditor|\.Editor)[^/]*\.dll"?$', re.I)
     clock, failed, csc = time.monotonic(), [], compiler()
+    pending, reused = [], []
+    cacheable = all(FILE_OPTION.match(s) or VALUE_OPTION.match(s) for s in settings+tools)
+    hashes = ReleaseDigests(folder/"digests.json") if cacheable else None
 
-    def start(name, output, settings, sources, refs):
+    def fingerprint(path):
+        # Pin the first observation across targets so verify catches mid-run edits.
+        if path not in hashes.seen:
+            hashes(path)
+        return bytes.fromhex(hashes.current[hashes.seen[path]])
+
+    compiler_key = hashlib.sha256(repr(csc).encode())
+    if cacheable:
+        for path in [*map(Path, csc), *sorted(Path(csc[-1]).parent.glob("Microsoft.CodeAnalysis*.dll"))]:
+            compiler_key.update(fingerprint(path))
+
+    def start(name, output, settings, sources, upstream=b""):
         output.parent.mkdir(parents=True, exist_ok=True)
         rsp = output.with_suffix(".rsp")
-        rsp.write_text("\n".join(settings+refs+[f'-out:"{output}"']+[f'"{p}"' for p in sources]))
-        return name, subprocess.Popen(csc+["-noconfig", "-shared", f"@{rsp}"], cwd=STAGE,
-                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        content = "\n".join(settings+[f'-out:"{output}"']+[f'"{p}"' for p in sources])
+        key = compiler_key.copy()
+        key.update(upstream+content.encode())
+        stamp = output.with_suffix(".sha256")
+        if cacheable:
+            for path in [*dependencies(settings), *sources]:
+                key.update(fingerprint(path))
+            if stamp.is_file() and output.is_file():
+                saved = stamp.read_bytes()
+                if saved.startswith(key.digest()):
+                    if saved == key.digest()+fingerprint(output):
+                        reused.append(name)
+                        return name, output, key.digest(), None
+                    del hashes.seen[output]  # corrupt; hash the replacement below
+        stamp.unlink(missing_ok=True)
+        output.unlink(missing_ok=True)
+        rsp.write_text(content)
+        process = subprocess.Popen(csc+["-noconfig", "-shared", f"@{rsp}"], cwd=STAGE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return name, output, key.digest(), process
 
-    def finish(name, process):
+    def finish(name, output, digest, process):
+        if process is None:
+            return digest
         errors = [l for l in process.communicate()[0].splitlines() if re.search(r"error CS\d{4}", l)]
         for line in errors[:30]:
             say(f"  [{name}] "+line.replace(str(ROOT)+"/", ""))
-        if process.returncode:
-            failed.append(f"{name} ({len(errors)} errors)")
+        if process.returncode or errors or not output.is_file() or not output.stat().st_size:
+            detail = f"{len(errors)} errors" if errors else (
+                f"exit {process.returncode}" if process.returncode else "missing output")
+            failed.append(f"{name} ({detail})")
+            return None
+        if cacheable:
+            pending.append((output.with_suffix(".sha256"), digest+fingerprint(output)))
+        return digest
 
-    player_run, editor_run = start(*targets[0]), start(*targets[1])
-    finish(*editor_run)
-    tools = start(*targets[2])  # references the editor's Assembly-CSharp
-    finish(*player_run)
-    finish(*tools)
+    player_run = start("player", player, [l for l in settings if not editor_only.search(l)], sources)
+    try:
+        editor_key = finish(*start("editor", game, settings, sources))
+        if editor_key:
+            finish(*start("editor-tools", game.with_name("Assembly-CSharp-Editor.dll"),
+                          tools+[f'-r:"{game}"'], tool_sources, editor_key))
+    finally:
+        finish(*player_run)
+    if cacheable:
+        hashes.verify()
+        hashes.save()
+    for stamp, record in pending:
+        stamp.write_bytes(record)
     if failed:
         raise Failure("compile errors in "+", ".join(failed))
-    return f"player, editor and editor tools compile ({seconds(time.monotonic()-clock)})"
+    return f"player, editor and editor tools compile ({seconds(time.monotonic()-clock)}, {len(reused)} reused)"
 
 
 def main(argv=None):
+    global STAGE
     parser = argparse.ArgumentParser(prog="siltline", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("compile", help="compile player and editor scripts with Unity's csc (seconds)")
@@ -794,6 +1144,8 @@ def main(argv=None):
     build.add_argument("--platform", choices=TARGETS, help="release to Builds/Platforms (Mac universal, Windows x64 Mono or Web)")
     package = sub.add_parser("package", help="archive and test a platform release")
     package.add_argument("platform", choices=TARGETS)
+    build.add_argument("--reuse", action="store_true", help="skip unchanged --release --platform builds")
+    package.add_argument("--reuse", action="store_true", help="require a current --reuse build and skip unchanged verified ZIPs")
     build.add_argument("--timeout", type=float, default=2400)
     scenario = sub.add_parser("scenario", help="run player scenarios: "+", ".join(sorted({**SCENARIOS, **WINDOWED})))
     scenario.add_argument("names", nargs="*")
@@ -819,11 +1171,16 @@ def main(argv=None):
     clock = time.monotonic()
     commands = {"compile": cmd_compile, "check": cmd_check, "build": cmd_build, "scenario": cmd_scenario,
                 "play": cmd_play, "stage": cmd_stage, "package": cmd_package}
+    default_stage = STAGE
     try:
+        if options.command in ("build", "package") and options.platform in ("windows", "web"):
+            STAGE = default_stage.with_name(options.platform.title()+"Build")
         summary = commands[options.command](options)
     except Failure as failure:
         say(f"siltline {options.command}: FAILED in {seconds(time.monotonic()-clock)}: {failure}")
         return 1
+    finally:
+        STAGE = default_stage
     say(f"siltline {options.command}: passed in {seconds(time.monotonic()-clock)}: {summary}")
     return 0
 
