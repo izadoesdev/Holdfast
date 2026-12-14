@@ -84,7 +84,7 @@ namespace Siltline
 
         // Scheduled deliveries and forward routes use the same visual driver as
         // a player-owned hauler, without inventing an actor, order or observation.
-        internal Motion(Vector2 position,Vector2 facing,float speed,Freight state,bool loaded,int damageTick=-1)
+        internal Motion(Vector2 position,Vector2 facing,float speed,Freight state,bool loaded,int damageTick=-1,bool idle=false)
         {
             this=default;
             Position=position;
@@ -96,7 +96,8 @@ namespace Siltline
             DamageTick=damageTick;
             InjuryTick=Building=Post=-1;
             Loaded=loaded && !Dead;
-            Transferring=state is Freight.Loading or Freight.Unloading;
+            // Loading also represents a truck waiting at a pad for a job.
+            Transferring=!idle && state is Freight.Loading or Freight.Unloading;
             Pose=Transferring ? Duty.Working :
                 state is Freight.Outbound or Freight.Homebound ? Duty.Moving : Duty.Waiting;
         }

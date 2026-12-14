@@ -33,10 +33,12 @@ namespace Siltline.Editor
         {
             var ground=new LandingSurface();
             var p=at.World(map.Natural(at));
+            Check(FieldView.Tread(map,at,true)==FoleyTone.Boards,"indoor step left an outdoor print");
             Check(ground.Sample(map,p,false,0,true) && Mathf.Abs(ground.Floor(p)-p.y)<.001f,"boot above flat field");
             Check(!ground.Sample(map,p,false,0,true),"stationary support resampled");
             Check(ground.Sample(map,p,false,0),"fall reused the smaller stride patch");
             map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
+            Check(FieldView.Tread(map,at,false)==FoleyTone.Boards,"trench did not sound like the deck");
             Check(ground.Sample(map,p,false,map.CutWeight(at),true) &&
                 Mathf.Abs(ground.Floor(p)-p.y-LandingSurface.Boards)<.001f,"boot missed the duckboards");
             p.y+=2;
@@ -49,9 +51,35 @@ namespace Siltline.Editor
                 "load did not follow the free glove");
         }
 
+        static void Rhythm()
+        {
+            foreach (var take in new[]{"Walk","Run","Sprint","Scramble","CrouchWalk","Limp","Carry","Drag"})
+            foreach (int samples in new[]{5,19,120})
+            {
+                int left=0,right=0;
+                for (int i=1;i<=3*samples;i++)
+                {
+                    float now=(float)i/samples;
+                    var hit=FieldView.ContactsIn(take,(float)(i-1)/samples,now);
+                    if ((hit&FieldView.Beat.Left)!=0) left++;
+                    if ((hit&FieldView.Beat.Right)!=0) right++;
+                    Check(FieldView.ContactsIn(take,now,now)==FieldView.Beat.None,"paused boot stepped twice");
+                }
+                Check(left==3 && right==3,"stride contacts changed with sampling rate: "+take);
+            }
+            Check(FieldView.ContactsIn("Limp",.14f,.17f)==FieldView.Beat.Left &&
+                FieldView.ContactsIn("Limp",.6f,.62f)==FieldView.Beat.Right,"limp lost asymmetric foot timing");
+            Check(FieldView.ContactsIn("Dig",.25f,.4f)==FieldView.Beat.Dig &&
+                FieldView.ContactsIn("Dig",.5f,.75f)==FieldView.Beat.Cast &&
+                FieldView.ContactsIn("Help",.35f,.64f)==FieldView.Beat.None &&
+                FieldView.ContactsIn("Build",.7f,.8f)==FieldView.Beat.Knock &&
+                FieldView.ContactsIn("Crawl",.48f,.53f)==FieldView.Beat.Pull,"action lost its contact frame");
+        }
+
         public static void Run()
         {
             Individuals();
+            Rhythm();
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);

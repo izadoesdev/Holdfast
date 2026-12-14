@@ -104,6 +104,7 @@ namespace Siltline
             f.Fall.Reset();
             f.Feet=default;
             f.Contact=default;
+            f.Action=default;
             f.MotionDetail=default;
             f.ActionUntil=0;
             f.ActionFacing=Vector2.zero;
@@ -406,26 +407,6 @@ namespace Siltline
                 }
                 return Pivoting || Steering;
             }
-        }
-
-        // A step starts on each half-cycle of the authored gait. Use its
-        // landing lead, not a single distance threshold for every stride.
-        void AdvanceStride(Figure f,Motion pose,float dt,bool outside)
-        {
-            float gait=outside && dt>0 && f.Placed && pose.Speed>.1f && !f.Hit.Fallen &&
-                f.ClipName!="Crawl" ? GaitSpeed(f.ClipName) : 0;
-            int before=gait>0 ? Mathf.FloorToInt(f.Clip.normalizedTime*2) : 0;
-            f.Blend.Advance(f,dt);
-            if (gait<=0 || f.Clip.weight<.5f || f.Flat>.15f) return;
-            float cycle=f.Clip.normalizedTime*2;
-            int step=Mathf.FloorToInt(cycle);
-            if (step==before) return;
-            // Centre of the print at flat contact (Art/rig.py step). The
-            // right foot carries less of a limp; a sprint has a flight phase.
-            float stance=StanceTime(f.ClipName,(step&1)!=0);
-            float lead=.5f*(stance-(cycle-step))*f.Speed*f.Clip.length/Mathf.Max(.01f,f.Pace);
-            var print=f.Feet.Course*lead+f.Bearing*Vector3.back*(.052f*f.Stature);
-            effects.Print(pose.Position+print.Ground(),f.Bearing,false);
         }
 
         // Weight changes the follow-through, not the distance covered by a

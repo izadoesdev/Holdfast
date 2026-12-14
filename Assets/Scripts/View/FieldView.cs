@@ -243,6 +243,7 @@ namespace Siltline
             public Reaction Hit;
             public FallDynamics Fall;
             public LiveContact Contact;
+            public ActionBeat Action;
             public Carriage MotionDetail;
             public Individual Person;
             public Footwork Feet;
@@ -855,7 +856,7 @@ namespace Siltline
                 }
                 else f.Feet.Face(f,pose,forward,style,dt);
                 Walk(f,pose,f.Bearing,phase,dt,signal,point,height,building,window,style,role);
-                AdvanceStride(f,pose,dt,building==null);
+                AdvanceStride(f,pose,dt);
                 if (fallen) f.Flat=f.Hit.Contact;
                 float contact=Mathf.Max(f.Hit.Contact,f.Flat);
                 if (LevelTake(f.ClipName))
@@ -875,9 +876,10 @@ namespace Siltline
                     if (f.Upper==null) BindUpper(f);
                     if (f.Upper.Valid) gesturing.Add(f);
                 }
-                bool plant=!fallen && (groundBlend>0 || f.Feet.Turning) && !pose.Diving && !pose.Throwing &&
+                bool plant=!fallen && (groundBlend>0 || f.Feet.Turning) && !pose.Diving &&
                     f.ClipName is "Stand" or "Signal" or "Aim" or "Walk" or "Run" or "Sprint" or "CrouchWalk" or
-                        "Limp" or "Scramble" or "Carry" or "Drag" or "Help" or "KneelAim" or "Crouch" or "Build" or "Work" or "Dig";
+                        "Limp" or "Scramble" or "Carry" or "Drag" or "Help" or "KneelAim" or "Crouch" or "Build" or "Work" or "Dig" or
+                        "Throw" or "Vault";
                 bool changingLevel=f.Contact.Low || groundBlend>0 && (LevelTake(f.ClipName) || f.Flat>0 && f.Flat<1);
                 if (!f.Shouldered && (plant || changingLevel || fallen || f.Hit.Contact>0))
                 {
@@ -1115,7 +1117,7 @@ namespace Siltline
             {
                 var run = item.Key;
                 var at = Vector2.Lerp(run.Previous,run.Position,fraction);
-                Hauler(item.Value,new Motion(at,run.Facing,run.Speed,run.State,run.Loaded,run.DamageTick));
+                Hauler(item.Value,new Motion(at,run.Facing,run.Speed,run.State,run.Loaded,run.DamageTick,run.Idle));
             }
             foreach (var work in game.WorksInProgress)
             {
@@ -1487,6 +1489,7 @@ namespace Siltline
             public readonly Transform[] Bones=new Transform[Names.Length];
             readonly Quaternion[] before=new Quaternion[Names.Length];
             public readonly bool Valid;
+            public readonly Transform Spade, Mallet;
             public Reach Tall,Flat;
             Vector3 position,pelvis;
             Quaternion pelvisTurn;
@@ -1497,7 +1500,10 @@ namespace Siltline
             {
                 foreach (var joint in joints)
                 {
-                    int i=System.Array.IndexOf(Names,joint.name);
+                    string name=joint.name;
+                    if (name=="Spade") Spade=joint;
+                    if (name=="Mallet") Mallet=joint;
+                    int i=System.Array.IndexOf(Names,name);
                     if (i>=0) Bones[i]=joint;
                 }
                 foreach (var bone in Bones) if (!bone) return;
@@ -1629,8 +1635,10 @@ namespace Siltline
                     else f.Right.Fit(f,game.Map,terrain,groundBlend);
                 }
                 if (f.Contact.Detail>0) ShadeSupport(f);
+                if (f.Action.Pending!=Beat.None) OnContact(f);
             }
             effects.DrawContacts();
+            Foley?.Flush();
         }
 
         sealed class Leg

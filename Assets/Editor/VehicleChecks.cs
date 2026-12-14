@@ -49,6 +49,13 @@ namespace Siltline.Editor
             Require(new Motion(truck,1,1).Loaded,"missing cargo mesh");
             truck.Wound(false,2);
             Require(!new Motion(truck,1,2).Loaded && truck.Team.Reserve==0,"lost cargo retained");
+            var parked=new Motion(map.Yard,Vector2.right,0,Freight.Loading,false,idle:true);
+            var loading=new Motion(map.Yard,Vector2.right,0,Freight.Loading,false);
+            Require(parked.Pose==Duty.Waiting && !parked.Transferring && loading.Transferring,
+                "idle truck staged a transfer");
+            Require(FieldView.VehicleRig.Hinge(0)==0 && FieldView.VehicleRig.Hinge(1)==1 &&
+                FieldView.VehicleRig.Hinge(.46f) is >.2f and <.8f && FieldView.VehicleRig.Hinge(.87f)>1,
+                "service gate lost its swing or its stop");
         }
 
         static void Reports()

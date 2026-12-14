@@ -132,21 +132,39 @@ namespace Siltline
 
         public void Print(Vector2 point,Quaternion direction,bool truck,float track=1.176f,float halfWidth=.225f)
         {
-            if (map.Sheltered(point)) return;
-            var side = (direction*Vector3.right).Ground();
-            var along = (direction*Vector3.back).Ground()*(truck ? .361f : .149f);
-            float size = truck ? halfWidth : .079f;
-            for (int i=0; i<(truck ? 2 : 1); ++i)
+            var forward=(direction*Vector3.back).Ground().normalized;
+            if (!truck)
             {
-                var p = point+side*(truck ? (i*2-1)*track : cursor%2==0 ? .112f : -.112f);
-                float y = map.Elevation(p)+.044f;
-                var n = cursor*4;
-                imprints[n]=(p+along+side*size).World(y);
-                imprints[n+1]=(p+along-side*size).World(y);
-                imprints[n+2]=(p-along-side*size).World(y);
-                imprints[n+3]=(p-along+side*size).World(y);
-                cursor=(cursor+1)%Count;
-                if (pending<Count) ++pending;
+                Bootprint(point,forward,1,null);
+                return;
+            }
+            var side=Vector2.Perpendicular(forward);
+            Mark(point-side*track,forward*.361f,side*halfWidth,1,null);
+            Mark(point+side*track,forward*.361f,side*halfWidth,1,null);
+        }
+
+        internal void Bootprint(Vector2 point,Vector2 forward,float scale,LandingSurface surface)
+        {
+            // The actor owns both the handedness and yaw of this tread.
+            // The global decal cursor has no relationship to a person's gait.
+            Mark(point,forward*(.143f*scale),Vector2.Perpendicular(forward)*(.069f*scale),.71f,surface);
+        }
+
+        void Mark(Vector2 p,Vector2 along,Vector2 side,float heel,LandingSurface surface)
+        {
+            if (map.Sheltered(p) || map.Bridge(p)) return;
+            var n=cursor*4;
+            imprints[n]=Corner(p+along+side);
+            imprints[n+1]=Corner(p+along-side);
+            imprints[n+2]=Corner(p-along-side*heel);
+            imprints[n+3]=Corner(p-along+side*heel);
+            cursor=(cursor+1)%Count;
+            if (pending<Count) ++pending;
+
+            Vector3 Corner(Vector2 at)
+            {
+                float floor=surface!=null ? surface.Floor(at.World(0)) : map.Elevation(at);
+                return at.World(floor+(surface!=null ? .009f : .016f));
             }
         }
 
