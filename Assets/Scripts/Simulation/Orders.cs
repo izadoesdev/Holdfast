@@ -735,7 +735,7 @@ namespace Siltline
         // 5.8 m, set 0.75 to 1.7 m off the drawn line, mostly alternating sides.
         // The two ends stay on the drawn line, and the same drag always gives the
         // same trench.
-        static void Zigzag(List<Vector2> path,List<Vector2> result)
+        static void Zigzag(List<Vector2> path,List<Vector2> result,bool mirror=false)
         {
             float length=Assignment.PathLength(path);
             result.Clear();
@@ -762,6 +762,7 @@ namespace Siltline
                 return (seed & 0xFFFFFF)/16777216f;
             }
             int side = Next() < .5f ? 1 : -1;
+            if (mirror) side=-side;
             for (float at = Mathf.Lerp(3.4f,5.8f,Next()); at < length-2.2f; at += Mathf.Lerp(3.4f,5.8f,Next()))
             {
                 var p = Along(at,out var tangent);

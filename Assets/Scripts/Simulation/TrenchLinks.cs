@@ -378,7 +378,14 @@ namespace Siltline
                 if (reverse) centerline.Reverse();
                 Zigzag(centerline,route);
                 error=PathError(owner,type,route,link,draft);
-                if (error!=null && (from.Attached || to.Attached) && route.Count>2)
+                bool adjustable=(from.Attached || to.Attached) && route.Count>2;
+                if (error!=null && adjustable)
+                {
+                    // Snapping shifts the bends. Try their mirror before flattening the branch.
+                    Zigzag(centerline,route,mirror:true);
+                    error=PathError(owner,type,route,link,draft);
+                }
+                if (error!=null && adjustable)
                 {
                     if (PathError(owner,type,centerline,link,draft)==null)
                     {
