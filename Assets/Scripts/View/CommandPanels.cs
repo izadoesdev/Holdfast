@@ -228,7 +228,7 @@ namespace Siltline
                 mapW = mapH/.8f;
             }
             Icon(28,x+14,top+4,15,ice);
-            Code(play.SelectedPerson>=0?"LOCAL VIEW":"ALDER REACH",x+36,top+12,paper,11);
+            Code(ChartTitle,x+36,top+12,paper,11);
             ToolIcon(new Rect(x+Side-84,top,34,24),18,Action.Overview,"Whole district   `");
             var toggle = new Rect(x+Side-46,top,34,24);
             bool hot = Hitbox(toggle,Action.Chart,"Large map   M");

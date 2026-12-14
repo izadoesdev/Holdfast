@@ -148,6 +148,7 @@ namespace Siltline
         {
             field = map;
             parent = root;
+            Shader.SetGlobalFloat("_Frostmill",map.Layout.Winter?1:0);
             paint = company;
             turf = new Material(Resources.Load<Material>("Field/Meadow"));
             water = new Material(Resources.Load<Shader>("Field/Current"));
@@ -249,6 +250,7 @@ namespace Siltline
                 Quaternion rotation = Quaternion.Euler(0,p.yaw,0);
                 var scale=Vector3.one*p.size;
                 if (p.Crop) scale=new Vector3(1,p.size,1.09f);
+                if (field.Layout.Winter && kind.Grass) scale.y*=.26f;
                 if (species=="Tuft" && field.Shore(p.Point)<.75f) scale.y*=2.65f;
                 batch.Poses.Add(Matrix4x4.TRS(at,rotation,scale));
                 ++kind.Count;
@@ -382,6 +384,9 @@ namespace Siltline
         }
 
         // The one-metre mesh of untouched ground, or the border's silhouette.
+        // Use the simulation road mask on both the normal and excavated mesh.
+        byte Ploughed(Vector2 p) => field.Layout.Winter && field.OnRoad(p) ? (byte)255 : (byte)0;
+
         void Fill(Vector2Int key, Mesh mesh)
         {
             Vector2 start = (Vector2)key*Size;
@@ -417,7 +422,7 @@ namespace Siltline
                 int i = z*(grid.Edges+1)+x;
                 var p = start + new Vector2(x,z);
                 grid.Vertices[i] = p.World(field.Bed(p));
-                grid.Colors[i] = new Color32(0,0,0,255) { g = Felled(p) };
+                grid.Colors[i] = new Color32(0,Felled(p),Ploughed(p),255);
             }
             mesh.vertices = grid.Vertices;
             mesh.colors32 = grid.Colors;
@@ -460,7 +465,7 @@ namespace Siltline
                 if (x < x0 || x > x1 || z < z0 || z > z1) continue;
                 int i = z*(Edges+1)+x;
                 patch.Vertices[i] = p.World(h);
-                patch.Colors[i] = new Color32((byte)(Mathf.Clamp01(mask*.88f)*255+.5f), Felled(p), 0, 255);
+                patch.Colors[i] = new Color32((byte)(Mathf.Clamp01(mask*.88f)*255+.5f), Felled(p), Ploughed(p), 255);
             }
             for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x)
@@ -850,6 +855,7 @@ namespace Siltline
 
         public void Dispose()
         {
+            Shader.SetGlobalFloat("_Frostmill",0);
             if (sun && sun.cookie==cloudCover) sun.cookie=null;
             if (cloudCover) Object.Destroy(cloudCover);
             trenches.Dispose();

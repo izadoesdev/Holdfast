@@ -114,6 +114,7 @@ namespace Siltline
         {
             Paint(box,paper,new Rect(1040,640,640,512));
             bool setup=play.Menu==Panel.Setup;
+            if (setup?play.SnowMap:Game.Map.Layout.Winter) WinterSurvey(box);
             if (setup)
             {
                 for (int n=1;n<8;n++)
@@ -172,7 +173,7 @@ namespace Siltline
                 Stroke(new Vector2(x+17,v),new Vector2(x+30,v-8),4,amber);
                 Stroke(new Vector2(x+29,v-8),new Vector2(x+47,v-8),4,amber);
             }
-            Text(main?"LOW WATER":Upper(Game.Rules.Mode.ToString()),x+65,y+17,18,amber,Type.Heavy,spacing:4);
+            Text(main?(Game.Map.Layout.Winter?"FIRST SNOW":"LOW WATER"):Upper(Game.Rules.Mode.ToString()),x+65,y+17,18,amber,Type.Heavy,spacing:4);
             if (main) Wordmark(x,y+55);
             else Text("PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
             if (!main) Text(Game.Rules.Objective,x,y+176,22,paper);
@@ -184,7 +185,7 @@ namespace Siltline
             Block(x,end,338,1,steel);
             MenuLink(x,end+8,main?"Quit game":"Main menu",main?Action.Quit:Action.Leave);
             if (!main) Wash(new Rect(w-470,h-118,470,118),0,206);
-            Text("Alder Reach",w-58,h-76,26,white,Type.Heavy,Align.Right);
+            Text(Game.Map.Layout.Name,w-58,h-76,26,white,Type.Heavy,Align.Right);
             Code(Clock(Game.Ticks)+"   /   2027",w-58,h-45,amber,15,Align.Right);
         }
 
@@ -192,12 +193,16 @@ namespace Siltline
         {
             float x=w*.065f,y=h*.5f-300;
             var rules=play.Setup;
-            Code("SILTLINE   /   LOW WATER",x,y+15,amber,15);
+            Code(play.SnowMap?"SILTLINE   /   FIRST SNOW":"SILTLINE   /   LOW WATER",x,y+15,amber,15);
             Text("New battle",x,y+72,66,white,Type.Heavy);
             var map=new Rect(w-x-424,y+126,424,339);
             District(map);
             Border(map,paper,2);
-            Text("Alder Reach",map.x,map.y-32,27,white,Type.Heavy);
+            Text(play.SnowMap?"Frostmill":"Alder Reach",map.x,map.y-32,27,white,Type.Heavy);
+            Option(new Rect(map.x,y+532,206,44),"Alder Reach",Action.District,!play.SnowMap,0);
+            Option(new Rect(map.x+212,y+532,212,44),"Frostmill",Action.District,play.SnowMap,1);
+            Text(play.SnowMap?"Snow   /   Mill town and freight yards":"Summer   /   Farmland and river crossings",
+                map.x,y+598,18,quiet,max:424);
             Code("NORTH UP",map.xMax,map.y-32,quiet,14,Align.Right);
             Block(map.x,map.yMax,424,49,ink);
             Dot(new Vector2(map.x+23,map.yMax+24),12,unitBlue);

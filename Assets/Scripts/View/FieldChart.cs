@@ -16,6 +16,16 @@ namespace Siltline
         Vector2 MapPoint(Vector2 p) => new Vector2(chart.x+p.x/Battlefield.Width*chart.width,
                                                     chart.yMax-p.y/Battlefield.Height*chart.height);
 
+        string ChartTitle => play.SelectedPerson>=0?"LOCAL VIEW":Game.Map.Layout.Winter?"FROSTMILL":"ALDER REACH";
+
+        void WinterSurvey(Rect box)
+        {
+            Paint(box,new Color(.74f,.85f,.97f,.36f));
+            float sx=box.width/Battlefield.Width,sy=box.height/Battlefield.Height;
+            foreach (var street in Vale.Streets)
+                Block(box.x+street.x*sx,box.yMax-street.yMax*sy,street.width*sx,street.height*sy,Fade(ink,.74f));
+        }
+
         // The chart: in its sidebar slot (set by Sidebar), or large over the field on M.
         void Map()
         {
@@ -26,7 +36,7 @@ namespace Siltline
                 chart=new Rect(frame.x+7,frame.y+35,big,big*.8f);
                 PanelPlate(frame,ink);
                 Icon(28,frame.x+11,frame.y+9,17,ice);
-                Code(play.SelectedPerson>=0?"LOCAL VIEW":"ALDER REACH",frame.x+35,frame.y+17,paper,12);
+                Code(ChartTitle,frame.x+35,frame.y+17,paper,12);
                 Text("Click to center   /   Right-click to move   /   Shift-right-click to run",frame.x+164,frame.y+17,15,quiet,max:big-254);
                 ToolIcon(new Rect(frame.xMax-81,frame.y+4,34,27),18,Action.Overview,"Zoom to district   `");
                 var toggle=new Rect(frame.xMax-43,frame.y+4,37,27);
@@ -36,6 +46,7 @@ namespace Siltline
             float wide=chart.width;
             Hitbox(chart,Action.Map);
             Paint(chart,white,new Rect(1040,640,640,512));
+            if (Game.Map.Layout.Winter) WinterSurvey(chart);
             if (ExpandedMap)
             {
                 Block(chart.x,chart.y,chart.width,22,Fade(ink,.65f));

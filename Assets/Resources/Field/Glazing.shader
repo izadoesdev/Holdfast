@@ -39,6 +39,7 @@ Shader "Siltline/Glazed atlas"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitForwardPass.hlsl"
             #include "ReflectedSky.hlsl"
+            float _Frostmill;
 
             // Art/mesh.py pads each swatch. Classify before mip filtering so
             // small panes don't make neighbouring trim sparkle at map scale.
@@ -119,7 +120,33 @@ Shader "Siltline/Glazed atlas"
                 InitializeBakedGIData(input,data);
                 float2 pane;
                 half tint;
-                [branch] if (Pane(input.uv,pane,tint)) Glaze(pane,tint,data,surface);
+                [branch] if (Pane(input.uv,pane,tint))
+                {
+                    Glaze(pane,tint,data,surface);
+                    #if defined(_VILLAGE)
+                    // A few occupied rooms glow behind the glass. Key the
+                    // lights to the house, not the camera or frame clock.
+                    if (_Frostmill>0)
+                    {
+                        float2 house=TransformObjectToWorld(float3(0,0,0)).xz;
+                        half lit=step(.47,frac(dot(house,float2(.239,.387))));
+                        half2 edge=min(pane,1-pane);
+                        surface.emission+=half3(.81,.35,.076)*lit*smoothstep(.01,.18,min(edge.x,edge.y));
+                    }
+                    #endif
+                }
+                #if defined(_VILLAGE)
+                else if (_Frostmill>0)
+                {
+                    // Snow catches on pitched roofs, not the flat interior
+                    // floors exposed when inspecting an occupied building.
+                    half pitch=normalize(input.normalWS).y;
+                    half cap=smoothstep(.45,.78,pitch)*(1-smoothstep(.97,.999,pitch));
+                    half fleck=saturate(surface.albedo.g*1.9);
+                    surface.albedo=lerp(surface.albedo,half3(.62,.73,.82)*(.81+.32*fleck),cap);
+                    surface.smoothness=lerp(surface.smoothness,.19,cap);
+                }
+                #endif
                 half4 color=UniversalFragmentPBR(data,surface,IsSpecularSetup(),UseSpecularHighlights(),
                     UseAlphaPremultiply(),UseClearCoat() || UseClearCoatMap(),ReceiveShadows(),
                     IsSurfaceTypeTransparent(),UseEnvironmentReflections());

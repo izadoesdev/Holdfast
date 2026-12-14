@@ -13,7 +13,7 @@ namespace Siltline
         Trench, ForwardBase, Clinic, Rally, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray,
-        Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival,
+        Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man
     }
 
@@ -93,7 +93,8 @@ namespace Siltline
         internal static bool? FocusOverride;
         VideoSettings video;
         Camera lens;
-        Vale layout;
+        Vale layout, winter;
+        internal bool SnowMap { get; private set; }
         IEnumerator<string> loading;
         internal string LoadingStep => loading?.Current ?? "Preparing Alder Reach";
         internal string Performance { get; private set; }
@@ -166,6 +167,7 @@ namespace Siltline
             confirm = Tone(598, 908, .14f);
             fail = Tone(278, 165, .18f);
             hud = FieldHud.Create(this);
+            SnowMap=SavedOptions.Read("SnowMap",0)==1;
             Setup = new MatchRules((BattleMode)Mathf.Clamp(SavedOptions.Read("BattleMode",0),0,2),
                 Mathf.Clamp(SavedOptions.Read("BattleMinutes",15),5,30),
                 Mathf.Clamp(SavedOptions.Read("BattleSupplies",100),100,300),(Difficulty)Prefs.Rival.Value);
@@ -176,7 +178,7 @@ namespace Siltline
                 lens.tag="MainCamera";
             }
             video=new VideoSettings(Prefs,lens);
-            if (SavedOptions.Check && !SavedOptions.Flag("-check-menus") && !SavedOptions.Flag("-check-flow")) Restart(Setup);
+            if (SavedOptions.Check && !SavedOptions.Flag("-check-menus") && !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-snow")) Restart(Setup);
             else Load(Setup,Panel.Main);
         }
 
@@ -212,7 +214,7 @@ namespace Siltline
 
         IEnumerable<string> BuildBattle(MatchRules rules,Panel destination)
         {
-            yield return "Preparing Alder Reach";
+            yield return SnowMap ? "Preparing Frostmill" : "Preparing Alder Reach";
             if (world)
             {
                 View.Dispose();
@@ -231,7 +233,8 @@ namespace Siltline
                 layout=Vale.Load();
                 yield return "Mapping the roads";
             }
-            Game = new Skirmish(layout,rules);
+            if (SnowMap) winter ??= layout.Frostmill();
+            Game = new Skirmish(SnowMap ? winter : layout,rules);
             ambience.Reset();
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map);
@@ -1127,12 +1130,14 @@ namespace Siltline
                 case Action.ChangeMode: Setup = new MatchRules((BattleMode)id,Setup.Minutes,Setup.Supplies,Setup.Rival); break;
                 case Action.Duration: Setup = new MatchRules(Setup.Mode,id,Setup.Supplies,Setup.Rival); break;
                 case Action.Stock: Setup = new MatchRules(Setup.Mode,Setup.Minutes,id,Setup.Rival); break;
+                case Action.District: SnowMap=id==1; break;
                 case Action.Deploy:
+                    SavedOptions.Write("SnowMap",SnowMap?1:0);
                     SavedOptions.Write("BattleMode",(int)Setup.Mode);
                     SavedOptions.Write("BattleMinutes",Setup.Minutes);
                     SavedOptions.Write("BattleSupplies",Setup.Supplies);
                     SavedOptions.Save();
-                    if (Game.Ticks == 0 && Game.Rules.Equals(Setup))
+                    if (Game.Ticks == 0 && Game.Rules.Equals(Setup) && Game.Map.Layout.Winter==SnowMap)
                     {
                         Rig.EndTitleShot();
                         parents.Clear();

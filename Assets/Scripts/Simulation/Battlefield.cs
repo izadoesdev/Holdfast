@@ -23,6 +23,85 @@ namespace Siltline
         public float[] middle, halfWidth;
         public int[] bridges, levels;
         public string roads;
+        [NonSerialized] public bool Winter;
+        public string Name => Winter ? "Frostmill" : "Alder Reach";
+
+        internal static readonly RectInt[] Streets={
+            new(139,146,48,4),new(126,160,61,4),new(162,132,4,46),
+            new(183,146,4,33),new(126,141,4,40),new(114,140,16,4)
+        };
+
+        // The winter district shares the watershed, bridge decks and spawn
+        // yards. Copy only the layers changed by its streets and foundations.
+        internal Vale Frostmill()
+        {
+            var town=(Vale)MemberwiseClone();
+            town.Winter=true;
+            town.levels=(int[])levels.Clone();
+            var lanes=Convert.FromBase64String(roads);
+            const int stride=Battlefield.Width+1;
+            var lots=new List<Prop>();
+            foreach (var p in props)
+            {
+                if (p.Crop || p.variety is "Daisy" or "Poppy" or "Iris" or "Goldenrod") continue;
+                if ((p.x>139 && p.x<188 && p.z>137 && p.z<174) ||
+                    (p.x>110 && p.x<132 && p.z>147 && p.z<173)) continue;
+                lots.Add(p);
+            }
+            foreach (var street in Streets)
+            for (int z=street.yMin;z<street.yMax;z++)
+            for (int x=street.xMin;x<street.xMax;x++)
+            {
+                int i=z*Battlefield.Width+x;
+                lanes[i>>3]|=(byte)(1<<(i&7));
+            }
+            void Lot(string model,int x,int z,int yaw)
+            {
+                bool works=model=="Hangar";
+                lots.Add(new Prop{model=model,x=x,z=z,yaw=yaw,size=1,radius=works?5.6f:3.7f});
+                int pad=works?7:4;
+                int height=levels[z*stride+x];
+                for (int j=-4;j<=4;j++)
+                for (int i=-pad;i<=pad;i++) town.levels[(z+j)*stride+x+i]=height;
+            }
+            // Freight sheds face the market lane. Two-storey terraces face
+            // each other across High Street, leaving a square at its bend.
+            Lot("Hangar",118,153,-90);
+            Lot("Hangar",118,169,-90);
+            Lot("Mill",150,141,180);
+            Lot("Farm",158,141,180);
+            Lot("Farm",171,141,180);
+            Lot("Mill",179,142,180);
+            Lot("Farm",146,155,0);
+            Lot("Mill",155,155,0);
+            Lot("Barn",177,155,0);
+            Lot("Mill",144,169,0);
+            Lot("Farm",152,169,0);
+            Lot("Farm",171,169,0);
+            Lot("Mill",179,169,0);
+            // The square and market have their own footprints. Keep the
+            // roadside firs in the normal, clearable growth index.
+            lots.Add(new Prop{model="Landmark",variety="ClockHall",x=159,z=169,yaw=0,size=.85f,radius=3});
+            lots.Add(new Prop{model="Landmark",variety="Market",x=169.5f,z=155,yaw=90,size=.9f,radius=2.3f});
+            lots.Add(new Prop{model="Stores",x=113,z=161,yaw=-90,size=1,radius=1.7f});
+            lots.Add(new Prop{model="Waypost",variety="Fingerpost",x=166.8f,z=150.7f,size=1,radius=-1});
+            lots.Add(new Prop{model="Waypost",x=140,z=163,size=1,radius=-1});
+            void Fir(float x,float z,float size) => lots.Add(new Prop{
+                model="Fir0",variety="Spruce",x=x,z=z,size=size,yaw=x*17%360
+            });
+            Fir(143,143,.9f);
+            Fir(151,151.8f,.76f);
+            Fir(160,157,.95f);
+            Fir(168.5f,144,.68f);
+            Fir(181.4f,151.6f,.82f);
+            Fir(147.8f,165.5f,.72f);
+            Fir(167.5f,165.4f,.88f);
+            Fir(122,160,.81f);
+            Fir(119,161,.67f);
+            town.props=lots.ToArray();
+            town.roads=Convert.ToBase64String(lanes);
+            return town;
+        }
 
         public static Vale Load() => JsonUtility.FromJson<Vale>(Resources.Load<TextAsset>("Field/Vale").text);
     }
