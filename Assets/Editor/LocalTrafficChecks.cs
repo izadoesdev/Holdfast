@@ -19,6 +19,8 @@ namespace Siltline.Editor
         internal static void Run()
         {
             Index();
+            Pairs();
+            HullPileup();
             Warnings();
             BlindCorner(false);
             BlindCorner(true);
@@ -71,6 +73,75 @@ namespace Siltline.Editor
             Debug.Log($"Traffic index: {candidates} candidates for {total} possible pairs");
         }
 
+        static void Pairs()
+        {
+            var roads=new Routes();
+            var traffic=roads.Traffic;
+            var grid=new RoadGrid();
+            for (int i=0;i<100;i++)
+            {
+                var at=new Vector2(i%10*45+.5f,i/10*40+.5f);
+                var driver=new SupplyRun(at).Driver;
+                driver.Begin(at,Vector2.right,true,at,1);
+                traffic.Add(driver);
+            }
+            // Include the exact 25 m limit across a tile boundary and a
+            // dense queue. Index order is also the junction tie breaker.
+            for (int i=0;i<8;i++) traffic[i].At=Center+Vector2.right*(i%2*25);
+            int candidates=0,total=0;
+            for (int pass=0;pass<2;pass++)
+            {
+                grid.BuildPairs(traffic);
+                for (int i=0;i<traffic.Count;i++)
+                {
+                    int link=traffic[i].PairHead;
+                    for (int j=i+1;j<traffic.Count;j++)
+                    {
+                        ++total;
+                        if (link!=0 && grid.Index(link)==j)
+                        {
+                            ++candidates;
+                            link=grid.Next(link);
+                        }
+                        else if ((traffic[i].At-traffic[j].At).sqrMagnitude<=625)
+                            throw new InvalidOperationException($"Missing driver pair {i}, {j}");
+                    }
+                    if (link!=0) throw new InvalidOperationException("Duplicate or out-of-order driver pair");
+                }
+                // Distant agreements still need to end, regardless of which
+                // party comes first in snapshot order.
+                var a=traffic[0];
+                var b=traffic[99];
+                var waiting=pass==0 ? a : b;
+                waiting.YieldingTo=pass==0 ? b : a;
+                grid.Meet(roads,100);
+                if (waiting.YieldingTo!=null) throw new InvalidOperationException("Pass left active out of range");
+                foreach (var driver in traffic) driver.Begin(driver.At,Vector2.right,true,driver.At,1);
+                traffic.Reverse();
+            }
+            if (candidates>=total/10) throw new InvalidOperationException("Too many distant driver pairs");
+            Debug.Log($"Driver index: {candidates} candidates for {total} pairs");
+        }
+
+        static void HullPileup()
+        {
+            var game=OpenRoad();
+            // Six corrections can exhaust the grid's half-metre allowance.
+            // The last two wrecks must still push once, not zero or twice.
+            var at=new Vector2(191.7f,40.5f);
+            var driver=game.StageCheck(1,Role.Hauler,at).Leader;
+            driver.Position=at;
+            for (int i=0;i<8;i++)
+            {
+                var wreck=game.StageCheck(1,Role.Hauler,at-Vector2.right*4).Leader;
+                wreck.Position=at-Vector2.right*4;
+                wreck.Wound(false,game.Ticks);
+            }
+            game.Tick();
+            if (Vector2.Distance(driver.Position,at+Vector2.right*.8f)>.001f)
+                throw new InvalidOperationException($"Skipped or repeated hull correction: {driver.Position-at}");
+        }
+
         // Hold the snapshot fixed while stepping the call clock. One partner
         // sees up the lane; the walker at the corner can't see through the wall.
         static void Warnings()
@@ -81,9 +152,8 @@ namespace Siltline.Editor
             car.Velocity=Vector2.right*7;
             var driver=new RoadUser(car,null);
             driver.Begin(car.Position,Vector2.right,true,Center,1);
-            var grid=new RoadGrid();
             map.Routes.Traffic.Add(driver);
-            grid.Build(map.Routes.Traffic);
+            map.Routes.Walkers.Build(map.Routes.Traffic);
             map.BlockSite(Center+new Vector2(-2,-2),.2f,6);
             var team=game.StageCheck(1,Role.Sniper,Center+Vector2.up*20);
             var caller=team.People[0];
@@ -93,7 +163,7 @@ namespace Siltline.Editor
                 throw new InvalidOperationException("Corner route refused");
             void Expect(int tick,bool wait)
             {
-                walker.ShareRoad(map,grid,tick,true);
+                walker.ShareRoad(map,tick,true);
                 if (walker.WaitingForTraffic!=wait)
                     throw new InvalidOperationException($"Traffic call at {tick}: expected wait={wait}");
             }
@@ -101,7 +171,7 @@ namespace Siltline.Editor
             {
                 caller.Position=walker.Position+Vector2.up*distance;
                 caller.Leg=Vector2.down;
-                caller.ShareRoad(map,grid,tick,true);
+                caller.ShareRoad(map,tick,true);
             }
             Expect(1,false);
             Call(2,5);

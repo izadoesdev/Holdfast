@@ -224,8 +224,13 @@ namespace Siltline
         // Open ground next to each main yard that every doorstep must connect to.
         public Vector2 Yard { get; }
         public Vector2 Opposite { get; }
-        readonly float[,] silhouettes = new float[Width, Height];
-        readonly float[,] canopy = new float[Width, Height];
+        // A sight sample needs all three heights at the same point. Keep
+        // them adjacent, with a single row-major lookup per sample.
+        struct SightCell
+        {
+            internal float Silhouette, Canopy, Ceiling;
+        }
+        readonly SightCell[] sight=new SightCell[Width*Height];
         readonly ushort[,] fences = new ushort[Width*2,Height*2];
         // Remaining scenery a job can clear, by 16 m cell, so starting a job
         // looks only at the ground round it, never at every tuft on the map.
@@ -240,7 +245,6 @@ namespace Siltline
         // The highest the ground can stand anywhere in each one-metre cell: its
         // highest corner or a bridge deck, plus the most a trench's spoil
         // raises it. A sight line above it needs no exact height there.
-        readonly float[] ceiling = new float[Width*Height];
         const float Spoil = .23f;
         readonly bool[] dugTiles = new bool[(Width/4)*(Height/4)];
         readonly bool[] crossingRows = new bool[Height];
@@ -282,7 +286,7 @@ namespace Siltline
                 foreach (int crossing in layout.bridges)
                     if (Mathf.Abs(z+.5f-crossing) < 3.75f && Mathf.Abs(x+.5f-layout.middle[crossing]) <= 12.3f)
                         high = Mathf.Max(high,DeckHeight);
-                ceiling[z*Width+x] = high+Spoil;
+                sight[z*Width+x].Ceiling = high+Spoil;
             }
             BlockSite(layout.home, 6);
             BlockSite(Mirror(layout.home), 6);
@@ -369,7 +373,8 @@ namespace Siltline
         void MarkCanopy(Vale.Prop prop)
         {
             int x=(int)prop.x,z=(int)prop.z;
-            canopy[x,z]=Mathf.Max(canopy[x,z],Natural(prop.Point)+5.4f*prop.size);
+            ref var cell=ref sight[z*Width+x];
+            cell.Canopy=Mathf.Max(cell.Canopy,Natural(prop.Point)+5.4f*prop.size);
         }
 
         // Called once, on actual work rather than the placement preview. The
@@ -421,7 +426,7 @@ namespace Siltline
             foreach (var tree in felled)
             {
                 int x=(int)tree.x, z=(int)tree.z;
-                canopy[x,z]=0;
+                sight[z*Width+x].Canopy=0;
                 foreach (var prop in growth[z/GrowthCell*GrowthColumns+x/GrowthCell])
                     if ((int)prop.x==x && (int)prop.z==z && Tree(prop.model)) MarkCanopy(prop);
             }
@@ -444,7 +449,7 @@ namespace Siltline
             {
                 int x = (int)b.Center.x+i, z = (int)b.Center.y+j;
                 if (x < 0 || x >= Width || z < 0 || z >= Height || i*i+j*j > b.Radius*b.Radius) continue;
-                silhouettes[x,z] = Natural(b.Center)+1.1f;
+                sight[z*Width+x].Silhouette = Natural(b.Center)+1.1f;
             }
         }
 
@@ -465,7 +470,8 @@ namespace Siltline
             {
                 int x = (int)center.x+i, z = (int)center.y+j;
                 if (x < 0 || x >= Width || z < 0 || z >= Height || i*i+j*j > radius*radius) continue;
-                silhouettes[x,z] = Mathf.Max(silhouettes[x,z], top);
+                ref var cell=ref sight[z*Width+x];
+                cell.Silhouette=Mathf.Max(cell.Silhouette,top);
             }
         }
 
@@ -481,7 +487,8 @@ namespace Siltline
                 if (!Inside(p)) continue;
                 Routes.Block(p,.75f,Travel.Foot);
                 Routes.Block(p,1.9f,Travel.Wheel);
-                silhouettes[(int)p.x,(int)p.y] = Mathf.Max(silhouettes[(int)p.x,(int)p.y],top);
+                ref var cell=ref sight[(int)p.y*Width+(int)p.x];
+                cell.Silhouette=Mathf.Max(cell.Silhouette,top);
             }
         }
 
@@ -598,27 +605,31 @@ namespace Siltline
 
         // Walls of the building someone looks out of, or into, don't block that
         // look: a window does. Every other building, rise and treeline still does.
+        const float SightDensity=1.5f;
         public bool ClearView(Vector2 a, float aHeight, Vector2 b, float bHeight, Structure from = null, Structure into = null) =>
-            ClearView(a,aHeight,b,bHeight,1.5f,from,into);
+            ClearView(a,aHeight,b,bHeight,SightDensity,from,into);
 
         // `density` samples per metre: 1.5 for anyone looking; planning a route
         // or a post can make do with a sample every two metres.
-        public bool ClearView(Vector2 a, float aHeight, Vector2 b, float bHeight, float density, Structure from = null, Structure into = null)
+        public bool ClearView(Vector2 a, float aHeight, Vector2 b, float bHeight, float density, Structure from = null, Structure into = null) =>
+            ClearViewAt(a,Elevation(a)+aHeight,b,Elevation(b)+bHeight,density,from,into);
+
+        // Absolute endpoint heights can be reused across the motion snapshot.
+        internal bool ClearViewAt(Vector2 a,float start,Vector2 b,float end,float density=SightDensity,Structure from=null,Structure into=null)
         {
-            float start = Elevation(a)+aHeight, end = Elevation(b)+bHeight;
             int steps = Mathf.CeilToInt((a-b).magnitude*density);
             for (int i = 1; i < steps; ++i)
             {
                 float t = i/(float)steps;
-                var p = Vector2.Lerp(a,b,t);
+                var p = Vector2.LerpUnclamped(a,b,t);
                 if (!Inside(p)) return false;
-                float h = Mathf.Lerp(start,end,t);
+                float h = Mathf.LerpUnclamped(start,end,t);
                 // Buildings, trees and walls first: a table lookup, where the
                 // ground height takes interpolation.
-                int x = (int)p.x, y = (int)p.y;
-                if ((silhouettes[x,y] > h || canopy[x,y] > h) &&
+                ref var cell=ref sight[(int)p.y*Width+(int)p.x];
+                if ((cell.Silhouette > h || cell.Canopy > h) &&
                     !((from != null && from.Contains(p,.8f)) || (into != null && into.Contains(p,.8f)))) return false;
-                if (ceiling[y*Width+x] > h && Elevation(p) > h) return false;
+                if (cell.Ceiling > h && Elevation(p) > h) return false;
             }
             return true;
         }
@@ -699,7 +710,8 @@ namespace Siltline
                 Routes.Block(p, type == Works.TankTraps ? 1.5f : 1.25f, Travel.Wheel);
                 if (type != Works.Sandbags) continue;
                 rails[(int)(p.x*2),(int)(p.y*2)] = true;
-                silhouettes[(int)p.x,(int)p.y] = Mathf.Max(silhouettes[(int)p.x,(int)p.y], Natural(p)+1.15f);
+                ref var cell=ref sight[(int)p.y*Width+(int)p.x];
+                cell.Silhouette=Mathf.Max(cell.Silhouette,Natural(p)+1.15f);
             }
             if (type != Works.Sandbags) return;
             int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-4), x1 = Mathf.Min(Width*2-1, Mathf.CeilToInt(Mathf.Max(a.x, b.x)*2)+4);

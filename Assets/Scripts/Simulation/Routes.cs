@@ -280,6 +280,7 @@ namespace Siltline
         }
 
         internal readonly List<RoadUser> Traffic=new();
+        internal readonly RoadGrid Walkers=new();
 
         // A parked body is a temporary obstacle for one search, not a
         // terrain revision. Save only the bits we set and never cache them.

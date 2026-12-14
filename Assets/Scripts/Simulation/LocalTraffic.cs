@@ -3,35 +3,97 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // Register each driver in the few tiles within earshot. Reverse insertion
-    // keeps the same tie order as the traffic snapshot, even on tile boundaries.
+    // Reverse insertion keeps the original tie order, even on tile boundaries.
     internal sealed class RoadGrid
     {
         internal const int Range=24;
         const int Columns=Battlefield.Width/Range+1;
         readonly int[] heads=new int[Columns*(Battlefield.Height/Range+1)];
-        (int index,int next)[] links=new (int,int)[256];
+        (int index,int next)[] links=new (int,int)[512];
+        int used;
+
+        void Reset(int count,int maxLinks)
+        {
+            System.Array.Clear(heads,0,heads.Length);
+            used=0;
+            // All old links are dead. Grow without copying them.
+            if (links.Length<=count*maxLinks) links=new (int,int)[Mathf.Max(links.Length*2,count*maxLinks+1)];
+        }
+
+        void Insert(int i,Vector2 at,int r)
+        {
+            int x=(int)at.x, y=(int)at.y;
+            int x0=Mathf.Max(0,x-r)/Range,x1=Mathf.Min(Battlefield.Width,x+r)/Range;
+            int y0=Mathf.Max(0,y-r)/Range,y1=Mathf.Min(Battlefield.Height,y+r)/Range;
+            for (int row=y0;row<=y1;row++)
+            for (int col=x0;col<=x1;col++)
+            {
+                ref int head=ref heads[row*Columns+col];
+                links[++used]=(i,head);
+                head=used;
+            }
+        }
 
         internal void Build(List<RoadUser> traffic)
         {
-            System.Array.Clear(heads,0,heads.Length);
-            int used=0;
-            if (links.Length<=traffic.Count*9) System.Array.Resize(ref links,traffic.Count*12);
+            Reset(traffic.Count,9);
+            for (int i=traffic.Count-1;i>=0;i--)
+                Insert(i,traffic[i].At,traffic[i].Parked ? 9 : Range);
+        }
+
+        internal void BuildPairs(List<RoadUser> traffic)
+        {
+            // A 25 m query can just span four 24 m cells on either axis.
+            Reset(traffic.Count,16);
             for (int i=traffic.Count-1;i>=0;i--)
             {
                 var driver=traffic[i];
-                int r=driver.Parked ? 9 : Range;
-                int x=(int)driver.At.x, y=(int)driver.At.y;
-                int x0=Mathf.Max(0,x-r)/Range,x1=Mathf.Min(Battlefield.Width,x+r)/Range;
-                int y0=Mathf.Max(0,y-r)/Range,y1=Mathf.Min(Battlefield.Height,y+r)/Range;
-                for (int row=y0;row<=y1;row++)
-                for (int col=x0;col<=x1;col++)
+                // Only larger indices are present yet: save the start of
+                // this driver's row so each pair is visited exactly once.
+                if (driver.YieldingTo!=null && (driver.At-driver.YieldingTo.At).sqrMagnitude>
+                    RoadUser.MeetingRange*RoadUser.MeetingRange)
                 {
-                    ref int head=ref heads[row*Columns+col];
-                    links[++used]=(i,head);
-                    head=used;
+                    // Existing agreements must still time out or release
+                    // beyond the ordinary meeting radius.
+                    driver.PairHead=driver.YieldingTo.PairHead=-1;
                 }
+                else if (driver.PairHead!=-1) driver.PairHead=First(driver.At);
+                Insert(i,driver.At,RoadUser.MeetingRange);
             }
+        }
+
+        internal void Meet(Routes roads,int tick)
+        {
+            var traffic=roads.Traffic;
+            // For tiny convoys there are fewer pairs than grid insertions.
+            bool indexed=traffic.Count>=8;
+            if (indexed) BuildPairs(traffic);
+            for (int i=0;i<traffic.Count;i++)
+            {
+                var driver=traffic[i];
+                if (!indexed || driver.PairHead<0)
+                {
+                    for (int j=i+1;j<traffic.Count;j++) driver.Meet(traffic[j],roads,tick);
+                    continue;
+                }
+                for (int link=driver.PairHead;link!=0;link=Next(link))
+                    driver.Meet(traffic[Index(link)],roads,tick);
+            }
+        }
+
+        internal void BuildHulls(List<Person> vehicles,int tick,bool dense=false)
+        {
+            Reset(vehicles.Count,4);
+            for (int i=vehicles.Count-1;i>=0;i--)
+            {
+                var b=vehicles[i];
+                if (b.Team.Safe || b.Recovered || b.Team.Stats.Travel!=Travel.Wheel || b.WreckExpired(tick)) continue;
+                if (dense) { links[used+1]=(i,used); ++used; }
+                else Insert(i,b.Position,7);
+            }
+            // One shared list for an exceptional pile-up. Further pushes
+            // can't invalidate it, so at most one refresh is needed per tick.
+            if (dense) System.Array.Fill(heads,used);
         }
 
         internal int First(Vector2 p) => heads[(int)p.y/Range*Columns+(int)p.x/Range];
@@ -84,7 +146,11 @@ namespace Siltline
     {
         TrafficCall previousCall, nextCall;
 
-        internal TrafficCall CallAt(int tick) => tick>=nextCall.Due ? nextCall : previousCall;
+        internal ref readonly TrafficCall CallAt(int tick)
+        {
+            if (tick>=nextCall.Due) return ref nextCall;
+            return ref previousCall;
+        }
 
         internal void WarnTraffic(Person caller,RoadUser driver,int tick)
         {
