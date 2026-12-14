@@ -110,7 +110,8 @@ namespace Siltline.Editor
                 $"{fob.Ammo} stores at the FOB from a load of {cargo}, truck {run.State} / {run.Reason}, bay {run.Bay}");
             Require(used==open,$"truck took {used}, not the open rear bay {open}");
             for (int t=0;t<120*20 && run.State!=Freight.Loading;t++) game.Tick();
-            Require(run.State==Freight.Loading,$"truck never came back to load: {run.State} / {run.Reason}");
+            Require(run.AtHome && Vector2.Distance(run.Position,run.Home)<=SupplyRun.DockReach,
+                $"truck never came back to load: {run.State} at {run.Position}, pad {run.Home} / {run.Reason}");
 
             // The rear bay is built over while the truck is away.
             roads.Block(used,3,Travel.Wheel);
@@ -172,6 +173,7 @@ namespace Siltline.Editor
             for (int t=0;t<240*20 && carrier.Reserve>0 && post.Ammo<post.Goal;t++) game.Tick();
             int reach=f.ResupplyReach;
             Require(line.Delivered>0 && line.Delivered==carrier.Capacity-carrier.Reserve &&
+                line.Bay is Vector2 deliveredAt && Vector2.Distance(carrier.Position,deliveredAt)<=SupplyRun.DockReach &&
                 (carrier.Position-post.Position).sqrMagnitude<=reach*reach,
                 $"delivered {line.Delivered} of {carrier.Capacity-carrier.Reserve} unloaded, {line.Status} at {carrier.Position}");
         }
@@ -225,6 +227,23 @@ namespace Siltline.Editor
             Advance(game,90);
             Require(fob.Ammo==fob.Target && fob.Run.Idle && FreightIncome()==SupplyRun.Shipment/2,
                 $"Half load earned {FreightIncome()} supplies, stock {fob.Ammo}, truck {fob.Run.Reason}");
+
+            // Simulate a second delivery filling the store before the truck
+            // gets there. The surplus must travel back to the loading pad.
+            var run=fob.Run;
+            fob.Target+=Skirmish.Load;
+            for (int i=0;i<1200 && run.State!=Freight.Outbound;i++) game.Tick();
+            int sent=run.Cargo;
+            Require(sent>12 && run.State==Freight.Outbound,"no truck for the concurrent delivery");
+            fob.Ammo=fob.Goal-12;
+            for (int i=0;i<2400 && run.State!=Freight.Homebound;i++) game.Tick();
+            Require(run.State==Freight.Homebound && fob.Ammo==fob.Goal && run.Cargo==sent-12,
+                $"overlapping delivery left {fob.Ammo}/{fob.Goal}, returning {run.Cargo} of {sent}");
+            for (int i=0;i<2400 && !run.AtHome;i++) game.Tick();
+            int stock=game.Sites[0].Ammo;
+            Require(run.AtHome && run.Cargo==sent-12,"excess stores vanished before returning");
+            game.Tick();
+            Require(run.Cargo==0 && game.Sites[0].Ammo>=stock+sent-12,"excess cargo never returned to the yard");
         }
 
         // A paused road gets no trucks; resuming it brings stores.
@@ -322,7 +341,7 @@ namespace Siltline.Editor
                 game.Tick();
             }
             Require(post.RunnersPosted==1 && post.RunnersOut==0 && post.Ammo<=stock && post.RunnerStores==taken &&
-                game.RunnerStatus(post)=="No stocked FOB or depot in reach",$"empty network: {game.RunnerStatus(post)}");
+                game.RunnerStatus(post)=="No stocked base or depot in reach",$"empty network: {game.RunnerStatus(post)}");
             Require(game.SetRunners(post,0)==null && post.Runners==0,"runner could not be removed");
             Advance(game,3);
             Require(post.RunnersPosted==0 && game.RunnerStatus(post)==null,"removed runner still listed");

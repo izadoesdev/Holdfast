@@ -3,6 +3,8 @@ using UnityEngine;
 
 namespace Siltline
 {
+    internal enum RunnerState { Ready, Unassigned, Full, Empty, Blocked, Contested, Lost, LockedOut, Traveling, Inbound }
+
     // What a person posted at an outpost does there.
     public enum PostDuty : byte { None, Gunner, Soldier, Runner, Observer }
 
@@ -177,17 +179,22 @@ namespace Siltline
                 foreach (var truck in blue)
                 {
                     if (truck.Supply is not { Paused:false, Loading:false } line ||
-                        line.Destination!=site || truck.Wiped || truck.Safe) continue;
+                        line.Destination!=site || line.Blocked || truck.Wiped || truck.Safe) continue;
                     load+=truck.Reserve;
                 }
             foreach (var other in f.Sites)
             {
                 var run=other.Run;
-                if (run==null || run==except || run.TurnedBack || other.Lost || run.Wrecked || run.Idle || run.Destination!=site) continue;
+                if (run==null || run==except || run.TurnedBack || other.Lost || run.Wrecked || run.State==Freight.Blocked || run.Idle || run.Destination!=site) continue;
                 load+=run.Cargo>0 || unloading || run.Decided ? run.Cargo : f.RoadLoad;
             }
             return load;
         }
+
+        // Reports guide dispatch. An older report cannot reserve storage
+        // already used by a delivery since the last update.
+        int Shortfall(Force f,Site site,SupplyRun run) =>
+            site.Goal-Mathf.Max(site.Ammo,Known(f,site))-Pending(f,site,run);
 
         // A parked, empty truck picks its next road. Returns the reason it waits.
         void Choose(Force f,SupplyRun run)
@@ -201,7 +208,7 @@ namespace Siltline
             foreach (var n in f.Sites)
             {
                 if (!n.Node || n.Lost || n.Parent==null || n==run.Avoid && Ticks<run.AvoidUntil) continue;
-                int need=n.Goal-Known(f,n)-Pending(f,n,run);
+                int need=Shortfall(f,n,run);
                 if (need<30) continue;
                 if (n.Priority==Urgency.Paused) { if (best==null) { wait=1; about=n; } continue; }
                 var from=n.Parent;
@@ -257,7 +264,7 @@ namespace Siltline
             run.Retarget(Pad(f,run,best.Parent),best.Position);
             if (!run.AtHome) return;
             var source=best.Parent;
-            int want=best.Goal-Known(f,best)-Pending(f,best,run);
+            int want=Shortfall(f,best,run);
             run.Cargo=Mathf.Max(0,Mathf.Min(f.RoadLoad,Mathf.Min(source.Ammo-Floor(f,source),want)));
             source.Ammo-=run.Cargo;
             run.Decided=true;
@@ -284,15 +291,22 @@ namespace Siltline
                 // next: the builders' tick is busy enough.
                 if (run.Seen<0) { run.Seen=Ticks; continue; }
                 var old=run.State;
-                if (run.TurnedBack && run.State==Freight.Loading)
+                if (run.AtHome && (run.TurnedBack || run.Cargo>0 && !run.Decided))
                 {
                     // Back at the pickup with the load it could not deliver.
-                    run.TurnedBack=false;
-                    if (run.Source!=null && !run.Source.Lost) run.Source.Ammo+=run.Cargo;
+                    if (run.Source!=null && !run.Source.Lost && run.Source.Side==f.Side)
+                    {
+                        run.Source.Ammo+=run.Cargo;
+                        ReportStock(f,run.Source);
+                    }
                     run.Cargo=0;
-                    run.Avoid=run.Destination;
-                    run.AvoidUntil=Ticks+1200;
-                    if (run.Destination!=null) desk.LogAt(Ticks,$"Road to {run.Destination.Name} blocked / truck turned back",true);
+                    if (run.TurnedBack)
+                    {
+                        run.TurnedBack=false;
+                        run.Avoid=run.Destination;
+                        run.AvoidUntil=Ticks+1200;
+                        if (run.Destination!=null) desk.LogAt(Ticks,$"Road to {run.Destination.Name} blocked / truck turned back",true);
+                    }
                     run.Destination=null;
                     run.Decided=false;
                     old=run.State;
@@ -309,10 +323,13 @@ namespace Siltline
                 if (shipment>0)
                 {
                     var target=run.Destination;
-                    int cargo=run.Cargo;
-                    run.Cargo=0;
-                    if (target!=null && !target.Lost)
+                    if (target!=null && !target.Lost && target.Side==f.Side)
                     {
+                        // A runner or another truck can arrive first. Excess
+                        // cargo stays aboard until the actual return to source.
+                        int room=Mathf.Max(0,target.Goal-target.Ammo-target.RunnerCarry);
+                        int cargo=Mathf.Min(room,run.Cargo);
+                        run.Cargo-=cargo;
                         shipment=target.Type==Works.ForwardBase ? shipment*cargo/Load : 0;
                         shipment+=Mathf.RoundToInt(shipment*f.Bonus(Tech.Contracts)/100f);
                         f.Supplies+=shipment;
@@ -762,17 +779,17 @@ namespace Siltline
                     if (!Map.Routes.Nearest(to.Position+(post.Position-to.Position).normalized*(to.Plan.Yard+3),Travel.Foot,out var door,8) ||
                         !p.Accept(Map,door,p.LastOrder))
                     {
-                        if (haul) TurnBack(p,post,4,to);
+                        if (haul) TurnBack(p,post,RunnerState.Blocked,to);
                         else p.Errand=0;
                         return;
                     }
                     p.Errand=2;
                     return;
                 case 2:
-                    if (haul && (to.Lost || to.Capture>0 || to.Side!=f.Side)) { TurnBack(p,post,6,to); return; }
+                    if (haul && (to.Lost || to.Capture>0 || to.Side!=f.Side)) { TurnBack(p,post,RunnerState.Lost,to); return; }
                     if (Ticks-p.ErrandAt>3600)
                     {
-                        if (haul) TurnBack(p,post,4,to);
+                        if (haul) TurnBack(p,post,RunnerState.Blocked,to);
                         else p.Errand=0;
                         return;
                     }
@@ -787,7 +804,7 @@ namespace Siltline
                         to.Ammo-=take;
                         p.Carry=take;
                         post.RunnerCarry+=take;
-                        if (take==0 && room>0) { post.RunnerWait=3; post.RunnerAbout=to; }
+                        if (take==0 && room>0) { post.RunnerWait=RunnerState.Empty; post.RunnerAbout=to; }
                     }
                     else desk.LogAt(Ticks,$"Runner from {post.Name} / stores {p.ErrandStock}, {CommandPost.Age(Ticks-p.ErrandAt)} old");
                     p.Errand=3;
@@ -805,7 +822,7 @@ namespace Siltline
                         // The way in was refused. A supply runner keeps
                         // trying; the report runner's trip simply ends.
                         if (!haul || post.Host==null) { p.Errand=0; p.ErrandTo=null; }
-                        else if (!p.Hold(Map,post.Host,p.LastOrder)) { post.RunnerWait=7; post.RunnerAbout=null; }
+                        else if (!p.Hold(Map,post.Host,p.LastOrder)) { post.RunnerWait=RunnerState.LockedOut; post.RunnerAbout=null; }
                     }
                     return;
             }
@@ -818,7 +835,7 @@ namespace Siltline
             PostDuty.Runner => 0, PostDuty.Soldier => 1, PostDuty.Observer => 2, _ => 3
         };
 
-        void TurnBack(Person p,Site post,int why,Site about)
+        void TurnBack(Person p,Site post,RunnerState why,Site about)
         {
             post.RunnerWait=why;
             post.RunnerAbout=about;
@@ -832,7 +849,7 @@ namespace Siltline
             post.Ammo+=p.Carry;
             post.RunnerStores+=p.Carry;
             p.Carry=0;
-            if (post.RunnerWait==7) post.RunnerWait=0;
+            if (post.RunnerWait==RunnerState.LockedOut) post.RunnerWait=RunnerState.Ready;
         }
 
         void LoseCarry(Person p,CommandPost desk,string from)
@@ -902,7 +919,7 @@ namespace Siltline
         void SupplyRunners(Force f,Site post,Person spare)
         {
             if (haulers.Count<post.Runners && spare!=null) { spare.Hauls=true; haulers.Add(spare); }
-            else if (haulers.Count>post.Runners)
+            while (haulers.Count>post.Runners)
             {
                 // Whoever is out finishes the trip; the flag only starts new ones.
                 int drop=haulers.Count-1;
@@ -937,27 +954,34 @@ namespace Siltline
                     continue;
                 }
                 if (!p.AtPost || p.Building!=post.Host) continue;
-                if (post.Capture>0) { post.RunnerWait=5; post.RunnerAbout=null; continue; }
-                if (post.Goal-post.Ammo-expected<=0) { post.RunnerWait=2; post.RunnerAbout=null; continue; }
+                if (post.Capture>0) { post.RunnerWait=RunnerState.Contested; post.RunnerAbout=null; continue; }
+                if (post.Goal-post.Ammo-expected<=0)
+                {
+                    post.RunnerWait=post.Ammo>=post.Goal ? RunnerState.Full : RunnerState.Inbound;
+                    post.RunnerAbout=null;
+                    continue;
+                }
                 if (Ticks<post.RunnerHold) continue;
                 if (!looked) { source=RunnerSource(f,post); looked=true; }
-                if (source==null) { post.RunnerWait=3; post.RunnerAbout=null; continue; }
+                if (source==null) { post.RunnerWait=RunnerState.Empty; post.RunnerAbout=null; continue; }
                 p.Errand=1;
                 p.ErrandTo=source;
                 p.ErrandStock=post.Ammo;
                 p.ErrandAt=Ticks;
                 p.ErrandOrder=p.LastOrder;
                 p.Team.Response=$"Runner to {source.Name}";
-                post.RunnerWait=0;
+                post.RunnerWait=RunnerState.Ready;
                 post.RunnerAbout=null;
                 expected+=RunnerLoad;
                 ++away;
                 going=source;
             }
             // A trip that failed keeps its reason until the next one starts.
-            bool failed=post.RunnerWait is 3 or 4 or 6 or 7;
-            int wait=post.Runners==0 && away==0 ? 0 : haulers.Count==0 && away==0 ? 1 : away>0 && !failed ? 8 : post.RunnerWait;
-            var about=wait==8 ? going : post.RunnerAbout;
+            bool failed=post.RunnerWait is RunnerState.Empty or RunnerState.Blocked or RunnerState.Lost or RunnerState.LockedOut;
+            var wait=post.Runners==0 && away==0 ? RunnerState.Ready :
+                haulers.Count==0 && away==0 ? RunnerState.Unassigned :
+                away>0 && !failed ? RunnerState.Traveling : post.RunnerWait;
+            var about=wait==RunnerState.Traveling ? going : post.RunnerAbout;
             var key=(wait,about,away,carry,haulers.Count);
             post.RunnersPosted=haulers.Count;
             post.RunnersOut=away;
@@ -966,14 +990,15 @@ namespace Siltline
             post.RunnerKey=key;
             post.RunnerNote=wait switch
             {
-                0 => post.Runners==0 ? null : "Ready at the ring",
-                1 => "No one posted to carry stores",
-                2 => "Stores full",
-                3 => about!=null ? $"No stores at {about.Name}" : "No stocked FOB or depot in reach",
-                4 => $"No route to {about.Name} / turned back",
-                5 => "Waiting: outpost under attack",
-                6 => $"{about.Name} lost / turned back",
-                7 => "Cannot re-enter the ring",
+                RunnerState.Ready => post.Runners==0 ? null : "Ready at the ring",
+                RunnerState.Unassigned => "No one posted to carry stores",
+                RunnerState.Full => "Stores full",
+                RunnerState.Inbound => "Stores inbound",
+                RunnerState.Empty => about!=null ? $"No stores at {about.Name}" : "No stocked base or depot in reach",
+                RunnerState.Blocked => $"No route to {about.Name} / turned back",
+                RunnerState.Contested => "Waiting: outpost under attack",
+                RunnerState.Lost => $"{about.Name} lost / turned back",
+                RunnerState.LockedOut => "Cannot re-enter the ring",
                 _ => carry>0 ? $"{away} out / carrying {carry} stores" : $"{away} out / to {about?.Name ?? post.Name}"
             };
         }

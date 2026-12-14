@@ -28,9 +28,11 @@ namespace Siltline
             int free=plan?capacity-watch.Seats:Game.PostVacancies(Game.Company,post);
             StationHeader(r,post?.Name ?? (PlanningWatch?"Outpost plan":"Building outpost"),
                 Join(Pair(free,capacity)," seats free"),free==0?amber:ice);
+            int inside=plan?0:Known(post.Host).held;
+            int reserved=Mathf.Max(0,capacity-free-inside);
             float seat=r.width/capacity;
             for (int i=0;i<capacity;i++)
-                Block(r.x+i*seat,r.y+37,seat-2,5,i<capacity-free?calm:steel);
+                Block(r.x+i*seat,r.y+37,seat-2,5,i<inside?calm:i<capacity-free?ice:steel);
 
             float bar=r.y+49;
             if (plan)
@@ -54,7 +56,8 @@ namespace Siltline
                 StationButton(new Rect(r.x+147,bar,r.width-147,31),"Add supply truck",Action.SupplyPost,id,ice,
                     "Preview a shuttle from a stocked pickup site");
             }
-            Text(plan?"Request on completion":"Automatic crews",r.x+4,r.y+98,16,paper,Type.Heavy);
+            string occupancy=plan?"Request on completion":Join(Phrase("{0} inside",inside),reserved>0?Phrase(" / {0} reserved",reserved):null);
+            Text(occupancy,r.x+4,r.y+98,16,paper,Type.Heavy,max:r.width-79);
             Text("Per team",r.xMax-6,r.y+98,14,quiet,align:Align.Right);
             var roles=Skirmish.WatchRoles;
             // An outpost in service keeps a strip under the teams for its runners.
@@ -110,7 +113,8 @@ namespace Siltline
                 // People already posted here carry stores on foot from the
                 // nearest stocked site. The count is the player's; nobody is bought.
                 string runners=Game.RunnerStatus(post);
-                bool trouble=post.RunnersOut==0 && post.Runners>0 && runners!="Stores full" && runners!="Ready at the ring";
+                bool trouble=post.RunnersOut==0 && post.Runners>0 &&
+                    post.RunnerKey.wait is not (RunnerState.Ready or RunnerState.Full or RunnerState.Inbound);
                 Text("Supply runners",r.x+4,end+13,16,paper,Type.Heavy);
                 Text(Pair(post.RunnersPosted,post.Runners),r.x+126,end+13,14,post.RunnersPosted<post.Runners?amber:ice,Type.Heavy);
                 Text(runners ?? "Assign posted people to carry stores",r.x+4,end+31,13,

@@ -1109,8 +1109,9 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.QuickSupply));
                 Require(game.SupplyFor(hauler)?.Destination==post?null:"Quick dispatch did not reach selected outpost");
                 var trip=game.SupplyFor(hauler);
-                for (int i=0;i<240 && trip.Delivered==0;i++) game.Tick();
-                Require(trip.Delivered>0 && post.Ammo>0?null:"Assigned field truck did not supply the selected outpost");
+                // A vehicle now has to drive around the ring to the unloading bay.
+                for (int i=0;i<60*Production.TicksPerSecond && trip.Delivered==0;i++) game.Tick();
+                Require(trip.Delivered>0 && post.Ammo>0?null:$"Assigned field truck did not supply the selected outpost: {trip.Status} at {game.Sections(1)[hauler.Id].Position} to {trip.Bay}, destination {post.Position}, pickup {trip.Source.Position}, stock {post.Ammo}/{post.Goal}, aboard {game.Sections(1)[hauler.Id].Reserve}");
                 for (int i=0;i<100 && game.ReportedStores(post)<post.Goal;i++) game.Tick();
                 Require(game.ReportedStores(post)>=post.Goal && trip.Delivered>0?null:"Stock report never reached Supply");
                 for (int i=0;i<4;i++) yield return null;
@@ -3111,7 +3112,7 @@ namespace Siltline
                 film?.Frame();
                 // Changing the opening roster changes the first recruit's
                 // stature. Compare the pose at authored scale, from the boards.
-                float clearance=head.position.y-game.Map.Natural(team.Position);
+                float clearance=head.position.y-game.Map.Natural(body.position.Ground());
                 float height=LandingSurface.Boards+(clearance-LandingSurface.Boards)/body.localScale.y;
                 high=Mathf.Max(high,height);
                 low=Mathf.Min(low,height);

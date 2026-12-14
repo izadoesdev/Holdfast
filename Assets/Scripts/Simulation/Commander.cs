@@ -1120,7 +1120,8 @@ namespace Siltline
             if (shortages>0 && roster[(int)Role.Hauler]==0) Offer(Role.Hauler,100);
             if (guard==1 && minutes>=8) Offer(Role.Guard,78);
             if (line>=2 && medic==0 && (casualties>0 || hasArmour)) Offer(Role.Medic,68+Mathf.Min(30,casualties*4));
-            if (!own.OpenCountry && crews<2 && minutes>5) Offer(Role.Engineer,46);
+            // A second crew needs a backlog. A timer alone used to consume a scarce slot.
+            if (!own.OpenCountry && crews<2 && backlogWork && minutes>5) Offer(Role.Engineer,46);
             if (recruit.HasValue)
             {
                 if (depot!=own.DeploymentBase) Orders.Add(Direction.Base(depot));

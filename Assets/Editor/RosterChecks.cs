@@ -62,7 +62,7 @@ namespace Siltline.Editor
                 game.Tick();
                 Require((west.Position-a).magnitude<1 && (east.Position-b).magnitude<1,"Reinforcement jumped: "+role);
             }
-            Require(west.Position.x>fromWest+4 && east.Position.x<fromEast-4,"Reinforcement did not move into the map: "+role);
+            Require(west.Position.x>fromWest+4 && east.Position.x<fromEast-4,$"Reinforcement did not move into the map: {role} west {fromWest} to {west.Position} facing {west.Leader.Facing} -> {west.Leader.RoadTarget}, east {fromEast} to {east.Position} facing {east.Leader.Facing} -> {east.Leader.RoadTarget}");
         }
 
         static void CheckExit()

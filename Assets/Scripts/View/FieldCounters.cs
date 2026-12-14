@@ -261,6 +261,8 @@ namespace Siltline
             // At map scale the clickable plates are wider than their artwork.
             // Reserve the pick halo as a group approaches, so a convoy joins
             // together instead of reshuffling the grid one vehicle at a time.
+            // Reserve the whole pick area before small tiles collide.
+            const float clusterWidth=CounterWidth+2*CounterPad;
             float halo=CounterPad*(clusterGrace>0 ? 1 : wideness);
             for (int k = 0; k < shownCount; ++k) parent[shown[k]] = shown[k];
             for (int a = 0; a < shownCount; ++a)
@@ -275,9 +277,9 @@ namespace Siltline
                 // plates would really overlap.
                 bool settling=clusterGrace<=0 && (p.Hold>0 || q.Hold>0);
                 float dx=Mathf.Abs(p.Anchor.x-q.Anchor.x), dy=Mathf.Abs(p.Anchor.y-q.Anchor.y);
-                if (together && settling && dx<CounterWidth*3 && dy<CounterHeight*3) { Join(shown[a],shown[b]); continue; }
+                if (together && settling && dx<clusterWidth*3 && dy<CounterHeight*3) { Join(shown[a],shown[b]); continue; }
                 float pad = (together ? 14 : 3)+(settling ? 0 : halo);
-                if (dx < CounterWidth+pad && dy < CounterHeight+pad)
+                if (dx < clusterWidth+pad && dy < CounterHeight+pad)
                     Join(shown[a],shown[b]);
             }
             // A grown cluster can cover a neighbour: merge and lay out again.
@@ -306,7 +308,7 @@ namespace Siltline
                     bool settling=clusterGrace<=0 && (tracks[i].Hold>0 || tracks[j].Hold>0);
                     float margin=(settling ? 0 : halo)+(tracks[i].Previous>=0 && tracks[i].Previous==tracks[j].Previous ? 10 : 0);
                     if (clusterGrace>0 && (sums[Root(i)].Size>1 || sums[Root(j)].Size>1)) margin+=CounterPad;
-                    if (Mathf.Abs(r.x-s.x) < CounterWidth+3+margin && Mathf.Abs(r.y-s.y) < CounterHeight+5+margin)
+                    if (Mathf.Abs(r.x-s.x) < clusterWidth+3+margin && Mathf.Abs(r.y-s.y) < CounterHeight+5+margin)
                         merged |= Join(i,j);
                 }
                 if (!merged) break;

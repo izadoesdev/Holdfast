@@ -686,10 +686,11 @@ namespace Siltline
         public int RunnerCarry { get; internal set; }
         public int RunnerStores { get; internal set; }
         public Site RunnerSource { get; internal set; }
-        internal int RunnerWait, RunnerHold;
+        internal RunnerState RunnerWait;
+        internal int RunnerHold;
         internal Site RunnerAbout;
         internal string RunnerNote;
-        internal (int wait,Site about,int away,int carry,int posted) RunnerKey;
+        internal (RunnerState wait,Site about,int away,int carry,int posted) RunnerKey;
     }
 
     public enum Urgency { Normal, High, Paused }

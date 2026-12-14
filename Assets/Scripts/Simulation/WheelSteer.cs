@@ -6,7 +6,7 @@ namespace Siltline
     // travel, and the steering rack can only change heading as the tyres roll.
     internal struct WheelSteer
     {
-        internal const float TruckRadius=6;
+        internal const float TruckRadius=6, Acceleration=2.25f;
         internal enum Result { Rolled, Held, Blocked }
         internal bool Reversing { get; private set; }
         bool backingToGoal, parking;
@@ -72,21 +72,26 @@ namespace Siltline
             float limit=Mathf.Lerp(cruise,Mathf.Min(cruise,lockSpeed),Mathf.InverseLerp(6,38,abs));
             if (Reversing)
             {
-                limit=2.4f*pace;
-                if (backingToGoal && final) limit=Mathf.Min(limit,Mathf.Sqrt(2*brake*.86f*Mathf.Max(0,distance-.025f)));
+                // A straight pull-back down a clear lane has room to
+                // build speed. Keep tight manoeuvres at parking pace.
+                limit=(backingToGoal && (!final || yielding) ? Mathf.Lerp(2.4f,3.6f,Mathf.InverseLerp(radius*.5f,radius,distance)) : 2.4f)*pace;
+                if (backingToGoal) limit=Mathf.Min(limit,Mathf.Sqrt(2*brake*.86f*Mathf.Max(0,distance-.025f)));
             }
             if (reverse!=Reversing) limit=0;
-            float nextSpeed=Mathf.MoveTowards(speed,limit,(speed<limit ? accel : pace<.6f ? 8.5f : brake)*Skirmish.Step);
+            float nextSpeed=Mathf.MoveTowards(speed,limit,(speed<limit ? accel : pace<.6f ? 8.5f : reverse!=Reversing ? 2*brake : brake)*Skirmish.Step);
             speed=driver!=null ? driver.CheckSpeed(speed,nextSpeed,brake) : nextSpeed;
             float travel=speed*Skirmish.Step;
             if (approach) travel=Mathf.Min(travel,distance);
             float most=Mathf.Min(rate*Skirmish.Step,travel/radius*Mathf.Rad2Deg);
-            float turn=Mathf.Clamp(aim,-most,most);
+            // Brake in the existing lane before selecting the opposite
+            // gear. Steering towards a point behind the cab swings the
+            // whole vehicle across the lane before it can reverse.
+            float turn=reverse==Reversing ? Mathf.Clamp(aim,-most,most) : 0;
             var heading=Rotate(facing,turn);
             var candidate=at+(facing+heading).normalized*(Reversing ? -travel : travel);
             // Finish short fitted bends on the route. At a wall a small
             // correction along the known clear leg keeps the tyre path inside.
-            bool aligned=approach && Mathf.Abs(aim)<22;
+            bool aligned=reverse==Reversing && approach && Mathf.Abs(aim)<22;
             bool clear=nav.OpenSegment(at,candidate,Travel.Wheel) && nav.OpenSegment(candidate,next,Travel.Wheel);
             if (aligned && (distance<1.5f || !clear))
             {

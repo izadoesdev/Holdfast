@@ -68,7 +68,7 @@ Choose 2,400, 3,600, 4,500 or 5,400 points in New battle. Holding three towns
 without interruption takes 13:20, 20:00, 25:00 or 30:00 respectively, plus the time
 to reach and capture them. The point goal is saved separately from time limits.
 
-Both sides start with an extra scout team. Each district has five flags,
+Both sides start with an extra six-person infantry squad. Each district has five flags,
 including a central flag about the same walk from either base.
 Click a town on the score strip or
 the **M** map to look at it. Select a squad and right-click the name to send
@@ -140,6 +140,7 @@ with **Base annex**, and sends teams out from its own perimeter. **G** sets
 a rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
+Use the model selector on a vehicle card to switch between variants.
 Under **Ground**, the Bradley IFV moves more slowly than the Badger and
 carries 168 stores compared with the Badger's 120. The Marten 6×6 relays
 messages within 46 m, while the faster Swift covers 35 m. Each pair shares
@@ -147,8 +148,8 @@ the same research, price and crew requirements.
 
 **Support** offers three supply vehicles for the same price. The fast Bowser
 carries 270 stores, the standard supply truck 360 and the slower Highland 480.
-Scheduled deliveries keep using the standard truck. Existing number keys
-still order the same units.
+Scheduled deliveries keep using the standard truck. The number key on a
+card orders its selected model.
 
 Orders reserve supplies, people and a unit slot. Right-click a unit row to cancel
 its last matching order. Losing the dispatch FOB or destination outpost refunds
@@ -173,8 +174,8 @@ FOBs and outposts connect to trenches where the ground allows. Hold **V**
 to place the building alone. Press **T** and click two points or drag to
 extend a trench.
 
-An **outpost** has twelve seats in a trench ring. The plan starts with scouts.
-Choose other teams, or use **Clear** to leave it empty. Click the construction
+An **outpost** has twelve seats in a trench ring. It starts empty.
+Choose **Infantry** to request one squad or select teams individually. Click the construction
 site to edit the roster. Construction and staffing are priced separately.
 Five seconds after completion the supply FOB starts queuing requested teams
 as people, supplies and unit slots become available.
@@ -183,7 +184,14 @@ Click the finished ring to see dispatch and arrival estimates, locate teams,
 change road priority or add a supply truck. A locked role opens its research
 branch. The FOB replaces lost teams at normal cost. Turning a role off refunds
 its pending purchase and recalls its automatic team. You can still send an
-existing team by right-click.
+existing team by right-click. Redirecting an automatic team releases its
+request so the FOB won't buy another one behind your back.
+
+The seat strip counts people inside separately from reserved places. Use
+**Supply runners** **+** and **−** to assign people already posted here.
+They walk to a stocked base or depot within 260 m and bring back up to 12
+stores each. A runner finishes the current trip when you reduce the count.
+Road priority affects trucks. Runners can still walk a paused route.
 
 A **medbay** treats wounded people inside its ring once they are out of fire.
 Treatment pauses during a takeover. Open the medbay to see patient progress
@@ -211,7 +219,9 @@ Click a town in the list to focus the camera there.
 first. Select a group or site on the map or in the list to see an available
 truck, its proposed pickup and how much the first trip could deliver. Click
 **Dispatch** to start a repeating shuttle. A group's reserve and **Add supply
-truck** at an outpost open the same preview.
+truck** at an outpost open the same preview. Trucks approach a fixed bay
+on the home side where possible, use another bay if blocked and prefer a
+detour around short trenches. Stores change hands only after they park.
 
 To choose a specific truck, drag its marker, label or **Trucks** row onto a
 site or group. Release to preview the trip. Change the load point under
@@ -237,8 +247,8 @@ supplies and recruits arrive separately at the main FOB.
 
 ## Research
 
-Press **U** to browse **90 studies in ten branches**. Start with rifle squads,
-scouts, medics, engineers, excavators and supply trucks. Choose a locked unit
+Press **U** to browse **90 studies in ten branches**. Start with infantry,
+medics, engineers, diggers and supply trucks. Choose a locked unit
 to highlight its next study. With the lab idle, the tree shows the remaining
 RP, study time and expected wait if you earn no more combat rewards.
 
@@ -270,7 +280,7 @@ at a FOB and allow time for dispatch and travel.
 |---|---|---|
 | Infantry | Heavy infantry | Mortars, faster recruiting, extra unit slots and less fatigue |
 | Armor | Carriers | Heavy tanks, lower vehicle costs and shorter dispatch times |
-| Recon | Snipers | Drones, quicker scouting reports and trained scouts |
+| Recon | Snipers | Drones, quicker survey reports and marksman training |
 | Engineering | Field engineering | Workshops, faster digging and faster base construction |
 | Logistics | Dispatch | More supplies, volunteers, bigger shipments and cheaper convoys |
 | Medical | Triage | Ambulances, faster treatment and replacements |
@@ -281,8 +291,7 @@ at a FOB and allow time for dispatch and travel.
 
 ## Automatic construction
 
-Idle engineers and specialists take unclaimed jobs. Dispatch favours specialists
-for field defences and engineers for base buildings. Excavators take trenches
+Idle engineers handle both field defences and base buildings. Excavators take trenches
 or help level sites. Dispatch checks queued work first and revisits availability
 once a second while work remains. A redirected crew can resume automatic work
 when idle more than 45 seconds after its last order. A posted garrison stays put.
@@ -295,7 +304,7 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | Double-click a unit | Select visible units of the same role |
 | 1–9 / Tab | Select a roster row / all available units |
 | Right-click or Cmd/Ctrl-click | Move or help at a work site |
-| Right-click a dug trench, or choose Occupy and click one | Preview one ring per person. Selected infantry take cover together if there is room. Vehicles keep their orders. Shift to run. Auto stance lets them take turns looking over the edge. Move elsewhere to leave. |
+| Right-click a dug trench, or choose Occupy and click one | Preview one ring per person. Selected infantry take cover together if there is room. Vehicles keep their orders. Shift to run. Auto stance shares a rotating watch across squads in connected trenches. Check the squad card for who is resting, watching or alert. Move elsewhere to leave. |
 | Right-drag on ground | Press at the destination, drag to turn the vehicle previews and facing arrow, then release to send. Groups line up across the chosen heading. Esc cancels. |
 | Shift + right-click or Shift + Cmd/Ctrl-click on ground or map | Run to this destination. Fit infantry accelerate and tire faster; vehicles keep their normal pace. A plain move restores normal pace. |
 | Click or right-click a house with infantry selected | Reinforce to occupy it, fortify or repair for 35 supplies, or join existing work |
@@ -364,11 +373,11 @@ out of the defenders' sight where the ground allows. Only then do both go in.
 
 ## Sight, fire and sound
 
-People pick out someone standing in the open at about 130 m (scouts and
-snipers 170 m, vehicles 145 m). Someone crouched, prone or dug in is seen only
+People pick out someone standing in the open at about 130 m (marksmen
+170 m, vehicles 145 m). Someone crouched, prone or dug in is seen only
 closer, and anyone firing much further. Rifles reach 80 m and machine guns
 100 m, but hits fall off steeply with distance, so long-range fire mostly
-pins people down. Scouts watch and report instead of opening fire at range.
+pins people down.
 The field shows every enemy in plain sight of any of your people. Each of
 your people still acts only on what they notice themselves. An enemy who
 drops out of sight stays still at the last seen position for 1.25 seconds
@@ -486,9 +495,14 @@ supply cost rounded up. **Reserve cadre** discounts that cost by 20% and
 
 ## Watching the units
 
+At a distance the field shows role icons. A red frame shows contact, a heavy
+bar shows a pinned group and a cross marks an injury or vehicle damage. A
+short bar below the icon shows missing people. The amber dot means an order
+is waiting for a reply. Hover to read a name and activity.
+
 Select a squad and press **I** to follow an individual. **J** finds the
 member farthest from the group; **C** regroups around its main body. The
-ten infantry roles have distinct kit, near and far models, and animations
+eight infantry roles have distinct kit, near and far models, and animations
 for movement, work, injury and aid. Within a role, each recruit keeps a
 face and headgear, clothing cut, pack, height and movement style. The
 inspection card shows their face, even after you zoom away and come back.

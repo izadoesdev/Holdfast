@@ -352,7 +352,7 @@ namespace Siltline.Editor
                 float Yaw(Vector2 axis) => Mathf.Atan2(axis.x,axis.y)*Mathf.Rad2Deg;
                 if (Footprint.Overlap(east.Position,Yaw(east.Facing),2.6f,8.4f,
                     west.Position,Yaw(west.Facing),2.6f,8.4f,.05f))
-                    throw new InvalidOperationException($"Truck bodies intersect at tick {t}: {east.Position} {east.Facing}, {west.Position} {west.Facing}");
+                    throw new InvalidOperationException($"Truck bodies intersect at tick {t}: {east.Position} {east.Facing} {east.State} {east.Driver.Pace} to {east.RoadTarget} backing {east.Backing}, {west.Position} {west.Facing} {west.State} {west.Driver.Pace} to {west.RoadTarget} backing {west.Backing}, yielding {east.Driver.YieldingTo!=null}/{west.Driver.YieldingTo!=null}");
                 if (!game.Map.Routes.OpenSegment(east.Previous,east.Position,Travel.Wheel) ||
                     !game.Map.Routes.OpenSegment(west.Previous,west.Position,Travel.Wheel))
                     throw new InvalidOperationException("Truck crossed a passage wall");

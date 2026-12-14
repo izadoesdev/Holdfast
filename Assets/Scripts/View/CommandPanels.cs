@@ -542,7 +542,7 @@ namespace Siltline
             string note=building>0?Phrase("{0} in progress",building):
                 type==Works.Research?Phrase("+1 RP every {0}s",ResearchNode.LabSeconds):
                 type==Works.Clinic?Phrase("Treats within {0} m",Game.Company.MedbayReach):
-                type==Works.Outpost?"Auto-staffed ring":
+                type==Works.Outpost?Phrase("{0} seats / assign teams",PostRoster.Capacity):
                 type==Works.ForwardBase?Phrase("Supply +{0} slots",slots):
                 type==Works.Trench?"Joins nearby posts":type==Works.Wire?"Stops infantry":
                 type==Works.TankTraps?"Stops vehicles":"Cover for infantry";

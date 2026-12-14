@@ -109,7 +109,7 @@ namespace Siltline
         internal RoadSample(RoadUser driver)
         {
             At=driver.At;
-            Axis=driver.Facing;
+            Axis=driver.TravelAxis;
             Speed=driver.Speed;
             HalfLength=driver.HalfLength;
         }

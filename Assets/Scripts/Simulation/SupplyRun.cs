@@ -26,7 +26,7 @@ namespace Siltline
         public float Speed => Vector2.Distance(Position,Previous)/Skirmish.Step;
         public bool Linked => deliveredSinceLoss && State != Freight.Blocked;
         // A failed delivery physically returns its stores to the pickup.
-        public bool Loaded => !Wrecked && (outbound && State!=Freight.Loading || TurnedBack && Cargo>0);
+        public bool Loaded => !Wrecked && State!=Freight.Loading && (outbound || Cargo>0);
         // Retarget can set Homebound before this truck gets its planning slot.
         public bool Moving => (State == Freight.Outbound || State == Freight.Homebound) && cursor < route.Count;
         internal readonly RoadUser Driver;
@@ -122,7 +122,7 @@ namespace Siltline
             if (!roads.Nearest(home,Travel.Wheel,out var pad,8)) return;
             foreach (var user in roads.Traffic)
                 if (user!=Driver && (user.At-pad).sqrMagnitude<36) return;
-            Position=Previous=pad;
+            Position=Previous=home=pad;
             Facing=baseCenter.x<pad.x ? Vector2.left : Vector2.right;
             wheels=default;
             State=Freight.Loading;
@@ -147,13 +147,13 @@ namespace Siltline
             revision=-1;
         }
 
-        // Parked to load at its pad, or short of it where the yard's approach is
-        // held (PassVehicle parks it within 45 m).
-        internal bool AtHome => State==Freight.Loading && (Position-home).sqrMagnitude<45*45;
+        internal const float DockReach=1.5f;
+        bool OnPad => (Position-home).sqrMagnitude<=DockReach*DockReach;
+        internal bool AtHome => State==Freight.Loading && OnPad;
 
-        internal void PullOver(Vector2 turn,Vector2 shoulder)
+        internal void PullOver(Vector2 turn,Vector2 shoulder,Vector2 rejoin)
         {
-            route.Insert(cursor,turn);
+            route.Insert(cursor,rejoin);
             route.Insert(cursor,shoulder);
             if ((Position-turn).sqrMagnitude>.01f) route.Insert(cursor,turn);
             UpdateRoad();
@@ -161,28 +161,19 @@ namespace Siltline
 
         readonly List<Vector2> bypass=new();
         Vector2 diversionStart;
+        Vector2? bypassCenter;
         int committedTicks;
-        bool ParkAtYard(Vector2 obstruction)
-        {
-            if (outbound || State!=Freight.Homebound || (Position-home).sqrMagnitude>=45*45 ||
-                (obstruction-home).sqrMagnitude>=45*45) return false;
-            State=Freight.Loading;
-            wait=17;
-            outbound=true;
-            revision=-1;
-            speed=0;
-            route.Clear();
-            cursor=0;
-            Road.Clear();
-            return true;
-        }
-
         internal void PassVehicle(Routes roads,Vector2 at,Vector2 facing,bool pedestrian=false)
         {
-            // Nearly home with vehicles parked across the way in (armour holding
-            // the yard): park and load here. Detouring to the other approach,
-            // held too, sent a truck round the yard for fourteen minutes.
-            if (ParkAtYard(at)) return;
+            // A traffic hold counts as arrival only within the loading pad.
+            if (!outbound && State==Freight.Homebound && OnPad)
+            {
+                route.Clear();
+                Road.Clear();
+                cursor=0;
+                Arrive();
+                return;
+            }
             // Don't immediately abandon a diversion for the original blocked
             // lane. Try again if we actually get held here, or leave the queue.
             const int patience=12*20;
@@ -209,6 +200,7 @@ namespace Siltline
             }
             route.Clear();
             route.AddRange(bypass);
+            bypassCenter=at;
             cursor=0;
             UpdateRoad();
         }
@@ -235,6 +227,7 @@ namespace Siltline
         bool Plan(Routes roads)
         {
             committedTicks=0;
+            bypassCenter=null;
             if (!outbound) return roads.YardRoute(Position,home,route);
             // Start with the site's first bay: its rear one, or for a run on
             // its own the nearest. If a wall forces a big detour, sample the
@@ -327,12 +320,6 @@ namespace Siltline
                     speed=0;
                 }
             }
-            // Clearance brakes for a walker beside the rear half of the hull,
-            // but only requests a bypass for obstacles ahead. After the same
-            // five-second grace, use the normal blocked-yard stop here too.
-            if (Driver.Still>=100 && Throttle==0 && Driver.HeldBy is { Mobile:true } walker &&
-                Vector2.Dot(walker.Position-Position,Facing)<=0 && ParkAtYard(walker.Position))
-                return 0;
             // Held still by someone down in the road with no way round, or by
             // anything for half a minute: turn back rather than wait for ever
             // and hold up everyone behind.
@@ -392,7 +379,10 @@ namespace Siltline
             // Follow fitted curves without stopping at every sample. A
             // pull-over and a blind corner still require the actual waypoint.
             while (!final && Driver.YieldingTo==null && (to-Position).sqrMagnitude<WheelSteer.TruckRadius*WheelSteer.TruckRadius &&
-                nav.OpenSegment(Position,route[cursor+1],Travel.Wheel))
+                // The temporary obstacle has gone from the road grid, but
+                // the inside of the bend is still occupied.
+                (!bypassCenter.HasValue || Battlefield.DistanceToLine(bypassCenter.Value,Position,route[cursor+1])>=WheelSteer.TruckRadius) &&
+                nav.OpenSegment(Position,route[cursor+1],Travel.Wheel,avoidTrench:true))
             {
                 to=route[++cursor];
                 final=cursor==route.Count-1;
@@ -401,9 +391,9 @@ namespace Siltline
             {
                 var at=Position;
                 var facing=Facing;
-                float target=Mathf.Min(CruiseSpeed*Throttle,Routes.RoadSpeed(route,cursor,at,CruiseSpeed,2.6f,2.2f));
+                float target=Mathf.Min(CruiseSpeed*Throttle,Routes.RoadSpeed(route,cursor,at,CruiseSpeed,3.2f*.86f,2.2f));
                 var result=wheels.Step(nav,Driver,ref at,ref facing,ref speed,to,final,Driver.YieldingTo!=null,
-                    WheelSteer.TruckRadius,target,Throttle,2.15f,3.2f,Mathf.Lerp(56,28,speed/CruiseSpeed),out _);
+                    WheelSteer.TruckRadius,target,Throttle,WheelSteer.Acceleration,3.2f,Mathf.Lerp(56,28,speed/CruiseSpeed),out _);
                 if (result==WheelSteer.Result.Blocked) revision=-1;
                 if (result!=WheelSteer.Result.Rolled) return 0;
                 Position=at;
@@ -447,6 +437,7 @@ namespace Siltline
         // The bay the truck was last sent to on this leg: where it will stop.
         public Vector2? Bay { get; internal set; }
         internal bool Loading;
+        internal bool Blocked => Status=="Road blocked";
         internal int RetryAt, BayAt;
         // A bay it was sent to and never reached, tried last from then on.
         internal Vector2? Balked;
@@ -702,7 +693,7 @@ namespace Siltline
         {
             // A stationary truck can serve a moving group alongside it.
             // A building accepts a delivery only from an actual docking spot.
-            const float tolerance=1.5f;
+            const float tolerance=SupplyRun.DockReach;
             if (!s.Leader.Walking && DistanceSquared(s.Position,at)<=reach*reach)
             {
                 if (stop==null) { Map.Routes.LeaveBay(line); return true; }

@@ -99,7 +99,7 @@ namespace Siltline
         internal int WatchSection;
         internal bool Watched;
         Vector2 surveyedAt=new(float.NaN,0), openFace;
-        int openGround, watchUntil, relievedAt, standToAt, standDownAt;
+        int openGround, openMask, watchUntil, relievedAt, standToAt, standDownAt;
 
         const int WatchRange=40, Handover=16;
         static readonly Vector2[] compass=
@@ -111,6 +111,8 @@ namespace Siltline
         // Neighbours settling in can nudge someone without changing the view.
         internal bool Surveyed => (Position-surveyedAt).sqrMagnitude<1;
         internal float WatchReach => 34-2*openGround;
+        internal bool SharesOutlook(Person other) =>
+            openMask==0 || other.openMask==0 || (other.openMask&openMask)!=0;
         // Alarmed, or already looking at or engaging a contact of their own.
         internal int RousedUntil(int tick) => Mathf.Max(alarmUntil,
             Target!=null || tick<LookUntil || tick<FireUntil ? tick+1 : 0);
@@ -123,17 +125,30 @@ namespace Siltline
         {
             surveyedAt=Position;
             TrenchRun=run;
-            openGround=0;
+            openMask=openGround=0;
             var open=Vector2.zero;
-            foreach (var direction in compass)
+            for (int i=0;i<compass.Length;i++)
             {
+                var direction=compass[i];
                 var far=Position+direction*WatchRange;
                 if (!Battlefield.Inside(far,1) || !map.ClearView(Position,Team.Stats.Eye,far,1,.5f)) continue;
+                openMask|=1<<i;
                 ++openGround;
                 open+=direction;
             }
             openFace=open.sqrMagnitude>.25f ? open.normalized :
                 ((Team.Side>0 ? map.Opposite : map.Yard)-Position).normalized;
+            // The average of two open directions can point into a wall.
+            float best=-2;
+            var preferred=openFace;
+            for (int i=0;i<compass.Length;i++)
+            {
+                if ((openMask & (1<<i))==0) continue;
+                float alignment=Vector2.Dot(preferred,compass[i]);
+                if (alignment<=best) continue;
+                best=alignment;
+                openFace=compass[i];
+            }
         }
 
         internal bool CanWatch(int tick) => InTrench && Duty==Duty.Waiting && Health==Condition.Fit &&
@@ -476,7 +491,8 @@ namespace Siltline
         {
             float reach=watcher.WatchReach;
             for (int i=from;i<to;i++)
-                if ((watchRoll[i].Position-watcher.Position).sqrMagnitude<=reach*reach) watchRoll[i].Watched=true;
+                if ((watchRoll[i].Position-watcher.Position).sqrMagnitude<=reach*reach &&
+                    watcher.SharesOutlook(watchRoll[i])) watchRoll[i].Watched=true;
         }
 
         // Only reports and the company's own pending orders are known here.
