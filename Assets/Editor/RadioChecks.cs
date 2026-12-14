@@ -42,7 +42,11 @@ namespace Siltline.Editor
             voices.Heard=(speaker,caption,samples,length) =>
             {
                 heard.Add((speaker,caption));
-                for (int i=0;i<length;i++) recording.Add(samples[i]);
+                for (int i=0;i<length;i++)
+                {
+                    if (!(Mathf.Abs(samples[i])<1)) throw new InvalidOperationException("Invalid radio sample: "+caption);
+                    recording.Add(samples[i]);
+                }
                 for (int i=0;i<4000;i++) recording.Add(0);
             };
             var net=game.Headquarters.Net;

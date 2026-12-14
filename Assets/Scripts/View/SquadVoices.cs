@@ -586,7 +586,7 @@ namespace Siltline
             var high2 = new Biquad(command ? 180 : 420,Rate,true);
             var low = new Biquad(command ? 5200 : 2800,Rate,false);
             var low2 = new Biquad(command ? 5200 : 2800,Rate,false);
-            float norm = Tanh(drive);
+            float norm = Tanh(drive), peak = 0;
             uint noise = (uint)(line.Caption.Length*2654435761u) | 1;
             for (int i=0;i<total;i++)
             {
@@ -602,6 +602,14 @@ namespace Siltline
                 x = Tanh(x*drive)/norm;
                 x = low2.Run(low.Run(high2.Run(high.Run(x))));
                 mix[i] = x*.85f;
+                peak = Mathf.Max(peak,Mathf.Abs(mix[i]));
+            }
+            // The handset filters can overshoot even after saturation. Leave
+            // headroom for resampling and preserve dynamics within the line.
+            if (peak > .9f)
+            {
+                float gain = .9f/peak;
+                for (int i=0;i<total;i++) mix[i] *= gain;
             }
             return total;
         }
