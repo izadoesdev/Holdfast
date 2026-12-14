@@ -714,10 +714,10 @@ namespace Siltline
             v.YawRate=Mathf.Lerp(v.YawRate,dt>0 ? turn/dt : 0,response);
             if (Mathf.Abs(v.YawRate)<.001f) v.YawRate=0;
             v.Brake=Mathf.Lerp(v.Brake,Mathf.Clamp01((-push-.08f)*1.9f),response);
-            // Reversing through the same bend puts the rack on the opposite lock.
-            float lockAngle=tracked || v.YawRate==0 ? 0 :
-                Mathf.Atan2((travel<0 ? -v.YawRate : v.YawRate)*(v.RearCentre-v.Front),Mathf.Max(1.5f,v.Speed))*Mathf.Rad2Deg;
-            float steer=Mathf.MoveTowards(v.Steering,Mathf.Clamp(lockAngle,-29,29),dt*117);
+            // The simulation steers in the ground plane. Model forward is
+            // local -Z, so a positive rack angle becomes negative Unity yaw.
+            float steer=tracked ? 0 : !f.Placed ? -pose.Rack :
+                Mathf.MoveTowards(v.Steering,-pose.Rack,dt*WheelSteer.RackRate);
             bool changing=rolling || steer!=v.Steering || v.Load!=load;
             if (!tracked && (rolling || steer!=v.Steering || !f.Placed))
                 RollTyres(v,steer,travel,Vector2.Dot(offset,Vector2.Perpendicular(mid)),turn);

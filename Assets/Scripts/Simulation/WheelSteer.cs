@@ -2,11 +2,47 @@ using UnityEngine;
 
 namespace Siltline
 {
+    // Metres from the model origin to its front axle and fixed bogie.
+    // Art/machines.py places the wheel pivots. VehicleChecks verifies both
+    // liveries against those transforms without loading meshes in simulation.
+    internal readonly struct AxleLayout
+    {
+        internal readonly float Rear, Wheelbase, HalfTrack, Radius, MaxRack;
+        internal static readonly AxleLayout Truck=new(2.736f,(1.556f+3.019f)*.5f,1.035f);
+        static readonly AxleLayout carrier=new(2.63f,(.98f+2.48f)*.5f,1.206f);
+        static readonly AxleLayout van=new(1.73f,1.53f,.93f);
+        static readonly AxleLayout relay=new(1.577f,1.47f,1.039f);
+        static readonly AxleLayout tandem=new(1.68f,(.48f+1.79f)*.5f,1.052f);
+
+        AxleLayout(float front,float rear,float halfTrack)
+        {
+            Rear=rear;
+            Wheelbase=front+rear;
+            HalfTrack=halfTrack;
+            // At 45 degrees of inside wheel lock, its radius to the fixed
+            // axle line is one wheelbase. The rack angle is at the centre.
+            Radius=Wheelbase+halfTrack;
+            MaxRack=Mathf.Atan(Wheelbase/Radius)*Mathf.Rad2Deg;
+        }
+
+        internal static AxleLayout For(Profile model) => model.Family switch
+        {
+            Role.Hauler=>Truck,
+            Role.Warden=>carrier,
+            Role.AFV=>model==Profile.Marten ? tandem : relay,
+            Role.Ambulance or Role.Workshop=>van,
+            _=>default
+        };
+    }
+
     // Wheeled vehicles share one motor. Speed is unsigned, the gear determines
     // travel, and the steering rack can only change heading as the tyres roll.
     internal struct WheelSteer
     {
-        internal const float TruckRadius=6, Acceleration=2.25f;
+        const float Acceleration=2.25f, CornerAcceleration=2.6f;
+        internal const float RackRate=117;
+        internal float Rack { get; private set; }
+        internal static float TruckRadius => AxleLayout.Truck.Radius;
         internal enum Result { Rolled, Held, Blocked }
         internal bool Reversing { get; private set; }
         bool backingToGoal, parking;
@@ -21,10 +57,27 @@ namespace Siltline
             backingToGoal=false;
         }
 
-        static Vector2 Rotate(Vector2 v,float degrees)
+        // Integrate a no-slip bicycle on the fixed axle. The centre of
+        // the body sweeps a larger arc than the rear wheels. Its speed is
+        // the speed reported to traffic, so convert it to rear axle travel.
+        Vector2 Roll(in AxleLayout axles,Vector2 at,Vector2 facing,float travel,float target,
+            out Vector2 heading,out float yaw)
         {
-            float r=degrees*Mathf.Deg2Rad;
-            return (v*Mathf.Cos(r)+Vector2.Perpendicular(v)*Mathf.Sin(r)).normalized;
+            // At speed the tyre grip limit is reached before full lock.
+            float speed=travel/Skirmish.Step;
+            float max=axles.MaxRack;
+            if (speed*speed>CornerAcceleration*axles.Radius)
+                max=Mathf.Atan(CornerAcceleration*axles.Wheelbase/(speed*speed))*Mathf.Rad2Deg;
+            Rack=Mathf.MoveTowards(Rack,Mathf.Clamp(target,-max,max),RackRate*Skirmish.Step);
+            float curvature=Mathf.Tan(Rack*Mathf.Deg2Rad)/axles.Wheelbase;
+            float offset=axles.Rear*curvature;
+            float distance=(Reversing ? -travel : travel)/Mathf.Sqrt(1+offset*offset);
+            float angle=distance*curvature;
+            yaw=angle*Mathf.Rad2Deg;
+            if (angle==0) { heading=facing; return at+facing*distance; }
+            heading=(facing*Mathf.Cos(angle)+Vector2.Perpendicular(facing)*Mathf.Sin(angle)).normalized;
+            float chord=2*Mathf.Sin(angle*.5f)/curvature;
+            return at+(facing+heading).normalized*chord+(heading-facing)*axles.Rear;
         }
 
         // A short reverse straight onto a bay, or back out along a narrow
@@ -38,24 +91,28 @@ namespace Siltline
         }
 
         internal Result Step(Routes nav,RoadUser driver,ref Vector2 at,ref Vector2 facing,ref float speed,
-            Vector2 next,bool final,bool yielding,float radius,float cruise,float pace,float accel,float brake,float rate,out float yaw)
+            Vector2 next,bool final,bool yielding,in AxleLayout axles,float cruise,float pace,float brake,out float yaw)
         {
             yaw=0;
             if (parking) this=default;
             if (pace<=0) { speed=0; return Result.Held; }
+            float radius=axles.Radius;
             var to=next-at;
             float distance=to.magnitude;
             float bend=Vector2.SignedAngle(facing,to), abs=Mathf.Abs(bend);
             // Is the target inside the minimum turning circle? Back up to
             // open the angle, then brake to a stop before changing gear.
             float lateral=Mathf.Abs(Vector2.Dot(to,Vector2.Perpendicular(facing)));
-            float room=to.sqrMagnitude-2*radius*lateral;
+            float along=Vector2.Dot(facing,to);
+            float room=to.sqrMagnitude+2*axles.Rear*along-2*radius*lateral;
             bool reverse=Reversing, tail=backingToGoal;
             if (rolled>=stroke)
             {
                 if (!Reversing)
                 {
-                    tail=BackIn(nav,at,facing,bend,distance,radius,yielding);
+                    // A diagonal reverse into a bay must fit the rear axle's
+                    // circle. Otherwise back away first to line up the nose.
+                    tail=(room>=0 || abs>=160 || yielding) && BackIn(nav,at,facing,bend,distance,radius,yielding);
                     reverse=tail || room<-.08f*radius*radius && abs>25;
                 }
                 else if (tail) reverse=abs>110 && (distance<radius*2.2f || yielding || abs>160);
@@ -68,7 +125,7 @@ namespace Siltline
             }
             bool approach=!Reversing || backingToGoal;
             float aim=backingToGoal ? Vector2.SignedAngle(-facing,to) : bend;
-            float lockSpeed=Mathf.Sqrt(2.6f*radius);
+            float lockSpeed=Mathf.Sqrt(CornerAcceleration*radius);
             float limit=Mathf.Lerp(cruise,Mathf.Min(cruise,lockSpeed),Mathf.InverseLerp(6,38,abs));
             if (Reversing)
             {
@@ -78,26 +135,23 @@ namespace Siltline
                 if (backingToGoal) limit=Mathf.Min(limit,Mathf.Sqrt(2*brake*.86f*Mathf.Max(0,distance-.025f)));
             }
             if (reverse!=Reversing) limit=0;
-            float nextSpeed=Mathf.MoveTowards(speed,limit,(speed<limit ? accel : pace<.6f ? 8.5f : reverse!=Reversing ? 2*brake : brake)*Skirmish.Step);
+            float nextSpeed=Mathf.MoveTowards(speed,limit,(speed<limit ? Acceleration : pace<.6f ? 8.5f : reverse!=Reversing ? 2*brake : brake)*Skirmish.Step);
             speed=driver!=null ? driver.CheckSpeed(speed,nextSpeed,brake) : nextSpeed;
             float travel=speed*Skirmish.Step;
             if (approach) travel=Mathf.Min(travel,distance);
-            float most=Mathf.Min(rate*Skirmish.Step,travel/radius*Mathf.Rad2Deg);
-            // Brake in the existing lane before selecting the opposite
-            // gear. Steering towards a point behind the cab swings the
-            // whole vehicle across the lane before it can reverse.
-            float turn=reverse==Reversing ? Mathf.Clamp(aim,-most,most) : 0;
-            var heading=Rotate(facing,turn);
-            var candidate=at+(facing+heading).normalized*(Reversing ? -travel : travel);
-            // Finish short fitted bends on the route. At a wall a small
-            // correction along the known clear leg keeps the tyre path inside.
-            bool aligned=reverse==Reversing && approach && Mathf.Abs(aim)<22;
+            // Follow the direction of the body centre, which leads the
+            // rear axle into the bend. Brake in lane for a gear change.
+            float lockAngle;
+            if (reverse!=Reversing) lockAngle=0;
+            else if (!approach) lockAngle=-Mathf.Sign(bend)*axles.MaxRack;
+            else if (backingToGoal && distance>2*axles.Rear)
+                lockAngle=Mathf.Atan2(2*axles.Wheelbase*Vector2.Dot(to,Vector2.Perpendicular(facing)),
+                    to.sqrMagnitude+2*axles.Rear*along)*Mathf.Rad2Deg;
+            else if (Mathf.Abs(aim)>=90) lockAngle=Mathf.Sign(aim)*axles.MaxRack;
+            else lockAngle=Mathf.Atan(Mathf.Tan(aim*Mathf.Deg2Rad)*axles.Wheelbase/
+                (axles.Rear+(Reversing ? -.5f : .5f)*travel))*Mathf.Rad2Deg;
+            var candidate=Roll(axles,at,facing,travel,lockAngle,out var heading,out var turn);
             bool clear=nav.OpenSegment(at,candidate,Travel.Wheel) && nav.OpenSegment(candidate,next,Travel.Wheel);
-            if (aligned && (distance<1.5f || !clear))
-            {
-                candidate=Vector2.MoveTowards(at,next,travel);
-                clear=nav.OpenSegment(at,candidate,Travel.Wheel) && nav.OpenSegment(candidate,next,Travel.Wheel);
-            }
             if (!clear)
             {
                 speed=0;
@@ -121,7 +175,7 @@ namespace Siltline
 
         // An explicit arrival bearing can require several short strokes.
         internal bool Park(Routes nav,ref Vector2 at,ref Vector2 facing,ref float speed,Vector2 face,
-            float radius,float accel,float brake,out float yaw)
+            in AxleLayout axles,float brake,out float yaw)
         {
             yaw=0;
             float aim=Vector2.SignedAngle(facing,face), abs=Mathf.Abs(aim);
@@ -131,32 +185,38 @@ namespace Siltline
                 this=default;
                 return false;
             }
-            if (!parking) { this=default; parking=true; }
-            float length=radius*.35f;
-            float left=Mathf.Min(length-rolled,abs*Mathf.Deg2Rad*radius);
-            float limit=Mathf.Min(1.6f,Mathf.Sqrt(2*brake*Mathf.Max(0,left))+.08f);
-            speed=Mathf.MoveTowards(speed,limit,(speed<limit ? accel : brake)*Skirmish.Step);
-            float travel=speed*Skirmish.Step;
-            float most=travel/radius*Mathf.Rad2Deg;
-            float turn=Mathf.Clamp(aim,-most,most);
-            var heading=Rotate(facing,turn);
-            var candidate=at+(facing+heading).normalized*(Reversing ? -travel : travel);
+            float radius=Mathf.Sqrt(axles.Radius*axles.Radius+axles.Rear*axles.Rear);
+            if (!parking)
+            {
+                // Pair equal forward and reverse arcs so the cab finishes
+                // near the ordered point even though it leads the rear axle.
+                this=default;
+                parking=true;
+                stroke=radius*abs*Mathf.Deg2Rad/(2*Mathf.Ceil(abs/90));
+            }
+            float left=Mathf.Min(stroke-rolled,abs*Mathf.Deg2Rad*radius);
+            float limit=Mathf.Min(1.9f,Mathf.Sqrt(2*brake*Mathf.Max(0,left)));
+            float target=Mathf.Sign(aim)*(Reversing ? -axles.MaxRack : axles.MaxRack);
+            if (Mathf.Abs(target-Rack)>RackRate*Skirmish.Step) limit=0;
+            speed=Mathf.MoveTowards(speed,limit,(speed<limit ? Acceleration : brake)*Skirmish.Step);
+            float travel=Mathf.Min(speed*Skirmish.Step,left);
+            var candidate=Roll(axles,at,facing,travel,target,out var heading,out var turn);
             if (!nav.OpenSegment(at,candidate,Travel.Wheel))
             {
                 speed=0;
                 ++blocks;
-                Shift(!Reversing);
+                Shift(!Reversing,stroke);
                 return true;
             }
             at=candidate;
             facing=heading;
             yaw=turn;
             rolled+=travel;
-            if (rolled>=length)
+            if (rolled>=stroke)
             {
                 speed=0;
                 blocks=0;
-                Shift(!Reversing);
+                Shift(!Reversing,stroke);
             }
             return true;
         }

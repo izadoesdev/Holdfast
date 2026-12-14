@@ -22,6 +22,9 @@ namespace Siltline.Editor
             Drive(map,Role.Warden,start,goal,false);
             Drive(map,Role.IFV,start,goal,false);
             Drive(map,Role.Hauler,center,center-Vector2.right*6,false);
+            foreach (var model in Profile.Orders)
+                if (model.Travel==Travel.Wheel && AxleLayout.For(model).Wheelbase>0)
+                    CheckAxles(map,model,center);
             FreightTurn(map,start,goal);
             var courier=new DeliverySchedule(layout.home);
             float prior=0, fastest=0;
@@ -61,6 +64,43 @@ namespace Siltline.Editor
                 throw new InvalidOperationException("Driving fixture failed to block the direct lane");
             Drive(map,Role.Warden,start,goal,true);
             Drive(map,Role.IFV,start,goal,true);
+        }
+
+        // Measure the wheel contact paths from the poses, independently of
+        // the motor. A centre-point turn drags the rear axle sideways even
+        // when heading change per metre looks plausible.
+        static void CheckAxles(Battlefield map,Profile model,Vector2 start)
+        {
+            var layout=AxleLayout.For(model);
+            var driver=new Section(0,1,model,"Driver",start,-1,map,4).Leader;
+            driver.Facing=Vector2.right;
+            var goal=start+new Vector2(-4.24f,4.24f);
+            map.Routes.NewTick();
+            if (!driver.Accept(map,goal,1)) throw new InvalidOperationException($"{model.Model} refused tight turn");
+            bool rolled=false;
+            for (int tick=1;tick<=400 && driver.Walking;tick++)
+            {
+                map.Routes.NewTick();
+                var from=driver.Previous=driver.Position;
+                var axis=driver.Facing;
+                float rack=driver.Rack;
+                driver.Step(map,tick);
+                var delta=driver.Position-from;
+                var swing=driver.Facing-axis;
+                var mid=(axis+driver.Facing).normalized;
+                var normal=Vector2.Perpendicular(mid);
+                var rear=delta-swing*layout.Rear;
+                var front=rear+swing*layout.Wheelbase;
+                var angle=driver.Rack*Mathf.Deg2Rad;
+                var across=normal*Mathf.Cos(angle)-mid*Mathf.Sin(angle);
+                if (Mathf.Abs(Vector2.Dot(rear,normal))>.0001f || Mathf.Abs(Vector2.Dot(front,across))>.0001f ||
+                    Mathf.Abs(driver.Rack-rack)>WheelSteer.RackRate*Skirmish.Step+.001f ||
+                    Mathf.Abs(driver.Rack)>layout.MaxRack+.001f)
+                    throw new InvalidOperationException($"{model.Model} wheel slip or instant lock at tick {tick}");
+                rolled|=swing.sqrMagnitude>.0001f;
+            }
+            if (!rolled || driver.Walking || (driver.Position-goal).sqrMagnitude>.16f)
+                throw new InvalidOperationException($"{model.Model} missed tight turn at {driver.Position}");
         }
 
         static void FreightTurn(Battlefield map,Vector2 start,Vector2 goal)

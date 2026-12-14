@@ -138,8 +138,11 @@ namespace Siltline
                 (state is Freight.Loading or Freight.Unloading) && !lift.Stop.Handling;
             var position=edge ? arrival.Position : run.Position;
             var at=idle ? position : Vector2.Lerp(edge ? arrival.Previous : run.Previous,position,fraction);
-            var pose=new Motion(at,edge ? arrival.Direction : run.Facing,edge ? arrival.Speed : run.Speed,
-                state,edge ? arrival.Loaded : run.Loaded && FreightStop.HasLoad(run),edge ? -1 : run.DamageTick,idle);
+            var facing=edge ? arrival.Direction : idle ? run.Facing :
+                Vector2.Lerp(run.PreviousFacing,run.Facing,fraction).normalized;
+            var pose=new Motion(at,facing,edge ? arrival.Speed : run.Speed,
+                state,edge ? arrival.Loaded : run.Loaded && FreightStop.HasLoad(run),edge ? -1 : run.DamageTick,idle,
+                edge ? 0 : run.Rack);
             if (!edge || arrival.Visible) FreightWear(truck,pose,edge ? owner : null);
 
             // Keep sampling the stop outside the lens, but never the skeleton.

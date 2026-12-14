@@ -23,6 +23,8 @@ namespace Siltline
         float speed;
         WheelSteer wheels;
         internal bool Backing => wheels.Reversing;
+        internal float Rack => wheels.Rack;
+        internal Vector2 PreviousFacing { get; private set; }
         public float Speed => Vector2.Distance(Position,Previous)/Skirmish.Step;
         public bool Linked => deliveredSinceLoss && State != Freight.Blocked;
         // A failed delivery physically returns its stores to the pickup.
@@ -87,7 +89,7 @@ namespace Siltline
             home = map.Routes.LoadingPad(yard + new Vector2(3*Mathf.Sign(site.x-yard.x+.001f),-12));
             baseCenter=site;
             Position = Previous = Base = home;
-            Facing=site.x<yard.x ? Vector2.left : Vector2.right;
+            PreviousFacing=Facing=site.x<yard.x ? Vector2.left : Vector2.right;
         }
 
         // A truck that belongs to no map: for warming up the network's code only.
@@ -107,6 +109,7 @@ namespace Siltline
             Cargo=0;
             Bay=null;
             Previous=Position;
+            PreviousFacing=Facing;
             speed=0;
             Road.Clear();
             route.Clear();
@@ -123,7 +126,7 @@ namespace Siltline
             foreach (var user in roads.Traffic)
                 if (user!=Driver && (user.At-pad).sqrMagnitude<36) return;
             Position=Previous=home=pad;
-            Facing=baseCenter.x<pad.x ? Vector2.left : Vector2.right;
+            PreviousFacing=Facing=baseCenter.x<pad.x ? Vector2.left : Vector2.right;
             wheels=default;
             State=Freight.Loading;
             DamageTick=-1;
@@ -307,6 +310,7 @@ namespace Siltline
             }
             if (committedTicks>0) --committedTicks;
             Previous = Position;
+            PreviousFacing=Facing;
             if (Bay is Vector2 claimed)
             {
                 map.Routes.HoldBay(this,claimed);
@@ -393,7 +397,7 @@ namespace Siltline
                 var facing=Facing;
                 float target=Mathf.Min(CruiseSpeed*Throttle,Routes.RoadSpeed(route,cursor,at,CruiseSpeed,3.2f*.86f,2.2f));
                 var result=wheels.Step(nav,Driver,ref at,ref facing,ref speed,to,final,Driver.YieldingTo!=null,
-                    WheelSteer.TruckRadius,target,Throttle,WheelSteer.Acceleration,3.2f,Mathf.Lerp(56,28,speed/CruiseSpeed),out _);
+                    AxleLayout.Truck,target,Throttle,3.2f,out _);
                 if (result==WheelSteer.Result.Blocked) revision=-1;
                 if (result!=WheelSteer.Result.Rolled) return 0;
                 Position=at;
@@ -401,7 +405,6 @@ namespace Siltline
                 if ((to-at).sqrMagnitude>.001f) return 0;
             }
             if (!nav.OpenSegment(Position,to,Travel.Wheel)) { revision=-1; return 0; }
-            Position=to;
             if (++cursor < route.Count) return 0;
             return Arrive();
         }

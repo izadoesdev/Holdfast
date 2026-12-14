@@ -9,7 +9,7 @@ namespace Siltline
     {
         public readonly Vector2 Position, Facing;
         internal readonly Vector2 DisplayFacing;
-        internal readonly float WatchSeconds;
+        internal readonly float WatchSeconds, Rack;
         internal readonly Vector2 ActionFacing;
         internal readonly Vector2 TurretFacing;
         internal readonly int ActionUntil;
@@ -52,6 +52,7 @@ namespace Siltline
             Temper = actor.Temper;
             Kit=actor.Kit;
             Turn = actor.Turn;
+            Rack=actor.Rack;
             Pose = actor.Duty;
             BucketOffset = Pose == Duty.Working && actor.Team.Role == Role.Mole &&
                 actor.Team.Work is { Type: Works.Trench } trench ? trench.Along(trench.Metres)-Position : null;
@@ -139,12 +140,13 @@ namespace Siltline
 
         // Scheduled deliveries and forward routes use the same visual driver as
         // a player-owned hauler, without inventing an actor, order or observation.
-        internal Motion(Vector2 position,Vector2 facing,float speed,Freight state,bool loaded,int damageTick=-1,bool idle=false)
+        internal Motion(Vector2 position,Vector2 facing,float speed,Freight state,bool loaded,int damageTick=-1,bool idle=false,float rack=0)
         {
             this=default;
             Position=position;
             Facing=DisplayFacing=facing;
             Speed=idle ? 0 : speed;
+            Rack=rack;
             Dead=state==Freight.Wrecked;
             Health=Dead ? Condition.Dead : Condition.Fit;
             Wear=Dead ? 1 : 0;
@@ -1611,7 +1613,7 @@ namespace Siltline
                     {
                         var from=Position;
                         float current=prior.magnitude;
-                        if (!wheels.Park(nav,ref Position,ref Facing,ref current,face,TurnRadius,WheelSteer.Acceleration,ServiceBrake,out float yaw))
+                        if (!wheels.Park(nav,ref Position,ref Facing,ref current,face,Axles,ServiceBrake,out float yaw))
                             face=Vector2.zero;
                         Velocity=(Position-from)/Skirmish.Step;
                         Turn=Mathf.Lerp(Turn,yaw/(56*Skirmish.Step),.3f);
@@ -2048,7 +2050,9 @@ namespace Siltline
         WheelSteer wheels;
         internal bool Backing => wheels.Reversing;
         internal bool Aligning => !Walking && !Tracked && face!=Vector2.zero;
-        float TurnRadius => Team.Role==Role.Hauler ? WheelSteer.TruckRadius : 4.6f;
+        AxleLayout Axles => AxleLayout.For(Team.Stats);
+        float TurnRadius => Tracked ? 4.6f : Axles.Radius;
+        internal float Rack => wheels.Rack;
         bool Tracked => Team.Role is Role.Mole or Role.Tank or Role.IFV;
         float ServiceBrake => Tracked?2.35f:3.25f;
 
@@ -2091,10 +2095,10 @@ namespace Siltline
             if (!Tracked)
             {
                 var from=Position;
-                float rack=Mathf.Lerp(56,26,current/8);
+                float rateScale=Mathf.Lerp(56,26,current/8);
                 var result=wheels.Step(nav,Driver,ref Position,ref Facing,ref current,next,final,Driver?.YieldingTo!=null,
-                    TurnRadius,Mathf.Min(limit,speed*Headway),Headway,WheelSteer.Acceleration,braking,rack,out float yaw);
-                Turn=Mathf.Lerp(Turn,yaw/(rack*Skirmish.Step),.3f);
+                    Axles,Mathf.Min(limit,speed*Headway),Headway,braking,out float yaw);
+                Turn=Mathf.Lerp(Turn,yaw/(rateScale*Skirmish.Step),.3f);
                 Velocity=(Position-from)/Skirmish.Step;
                 if (result==WheelSteer.Result.Blocked)
                 {

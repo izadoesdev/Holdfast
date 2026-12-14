@@ -165,6 +165,10 @@ namespace Siltline.Editor
                             $"{role}: track pivot did not counter-rotate");
                         continue;
                     }
+                    var axles=AxleLayout.For(model);
+                    Require(Mathf.Abs(v.RearCentre-axles.Rear)<.002f && Mathf.Abs(v.Track-axles.HalfTrack)<.002f &&
+                        Mathf.Abs(v.RearCentre-v.Front-axles.Wheelbase)<.002f,
+                        $"{asset}: simulation axle spacing differs from the wheel pivots");
                     FieldView.RollTyres(v,0,v.Radius*Mathf.PI*.5f,0,0);
                     foreach (var tyre in v.Tyres)
                         Require(Mathf.Abs(tyre.Spin-270)<.001f,$"{role}: quarter-turn distance");
