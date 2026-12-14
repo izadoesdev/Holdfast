@@ -54,6 +54,7 @@ namespace Siltline
             public Habit Current;
             Habit previous;
             uint sequence;
+            bool holding;
             float wait, age, duration, side, emphasis, moving, stopped;
 
             static Habit Signature(Disposition temper) => temper switch
@@ -94,12 +95,16 @@ namespace Siltline
 
             public void Advance(in Motion pose,Individual person,BearingStyle style,float effort,bool free,float dt)
             {
+                // A new hold interrupts the traveller's gesture. Once
+                // settled, Choose allows quiet looks within that facing.
+                bool changed=holding!=(pose.Pose==Duty.Holding);
+                holding=pose.Pose==Duty.Holding;
                 // An action can change on a paused sample. Drop the old
                 // gesture immediately, but never advance the idle clock.
-                if (!free || pose.Alert || pose.Ducked || pose.Aiming || pose.Throwing || pose.Diving ||
+                if (changed || !free || pose.Alert || pose.Ducked || pose.Aiming || pose.Throwing || pose.Diving ||
                     pose.SmokeSeconds>0 || pose.Transferring || pose.Indoors ||
                     pose.Pose is Duty.Carrying or Duty.Assisting or Duty.Working or Duty.SeekingShelter or
-                        Duty.Holding or Duty.Resting or Duty.Recovering)
+                        Duty.Resting or Duty.Recovering)
                 {
                     Current=Habit.None;
                     moving=stopped=0;
@@ -142,7 +147,7 @@ namespace Siltline
                 };
                 duration=Current==Habit.Signal ? 1.32f : seconds*(.87f+((bits>>16)&255)*(.29f/255)-.1f*style.Drive);
                 age=0;
-                wait=style.Interval*(.54f+(bits>>24)*(.88f/255))*(pose.Pose==Duty.Holding ? .68f : 1);
+                wait=style.Interval*(.54f+(bits>>24)*(.88f/255))*(holding ? .68f : 1);
             }
 
             // Eyes precede the shoulders. Chest is the parent of both arm

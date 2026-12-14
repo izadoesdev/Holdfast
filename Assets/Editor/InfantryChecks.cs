@@ -280,6 +280,18 @@ namespace Siltline.Editor
 
         static void Footwork()
         {
+            // Switch while either foot is supporting the body, including
+            // just before and after the animation wraps to the next stride.
+            var gaits=new[]{"Walk","Run","Sprint","Scramble","CrouchWalk","Limp","Walk"};
+            for (int i=1;i<gaits.Length;i++)
+            for (int n=0;n<24;n++)
+            {
+                float phase=3+n/24f;
+                string from=gaits[i-1],to=gaits[i];
+                float next=FieldView.MatchStride(from,to,phase);
+                Check(next>=0 && next<1 && Mathf.Abs(FieldView.WeightSide(from,phase)-FieldView.WeightSide(to,next))<.001f,
+                    $"body weight jumped on {from} to {to}");
+            }
             foreach (int hz in new[]{20,60,120})
             {
                 var drive=new FieldView.StepDrive();
@@ -296,7 +308,21 @@ namespace Siltline.Editor
                 drive.Sample(Vector2.one,Vector2.zero,.5f,0,true);
                 Check(drive.Push==push && drive.Speed==0,"pause advanced a weight transfer");
                 drive.Sample(Vector2.one*4,Vector2.up,.5f,dt,false);
-                Check(drive.Speed==1 && drive.Push==Vector2.zero,"re-entry gap became a stride");
+                Check(drive.Speed==1 && drive.Push==Vector2.zero && drive.Bend==Vector2.zero,"re-entry gap became a stride");
+                foreach (int side in new[]{-1,1})
+                {
+                    drive.Sample(Vector2.zero,Vector2.up*4,.5f,dt,false);
+                    for (int i=0;i<hz/2;i++)
+                    {
+                        float angle=side*i*dt;
+                        var direction=new Vector2(Mathf.Sin(angle),Mathf.Cos(angle));
+                        drive.Sample(direction*(4*dt),Vector2.zero,.5f,dt,true);
+                        Check(Mathf.Abs(Vector2.Dot(drive.Bend,direction))<.001f,"lean pushed a runner along the path");
+                    }
+                    Check(drive.Bend.x*side>.2f,"runner leaned away from the bend");
+                    drive.Sample(Vector2.zero,Vector2.zero,.5f,dt,true);
+                    Check(drive.Bend==Vector2.zero,"standing figure kept banking");
+                }
             }
 
             foreach (bool right in new[]{false,true})
@@ -386,6 +412,13 @@ namespace Siltline.Editor
                 actor.Duty=Duty.Holding;
                 guard.Advance(new Motion(actor,1,22),person,style,0,true,0);
                 Check(guard.Current==FieldView.Habit.None,"idle gesture crossed into a paused guard pose");
+                int tick=22;
+                while (guard.Current==FieldView.Habit.None && tick<220)
+                    guard.Advance(new Motion(actor,1,++tick),person,style,0,true,.05f);
+                Check(guard.Current is FieldView.Habit.Survey or FieldView.Habit.Recheck,"missing or inappropriate glance on hold");
+                actor.FireUntil=240;
+                guard.Advance(new Motion(actor,1,tick+1),person,style,0,true,.05f);
+                Check(guard.Current==FieldView.Habit.None,"glance continued over a new action");
                 fresh.Advance(waiting,person,style,0,false,.05f);
                 Check(fresh.Current==FieldView.Habit.None,"gesture survived a constrained action");
             }

@@ -190,7 +190,7 @@ namespace Siltline
             return true;
         }
 
-        static float StanceTime(string name,bool right) => name switch
+        internal static float StanceTime(string name,bool right) => name switch
         {
             "Run"=>.34f, "Sprint"=>.27f, "Scramble"=>.32f, "CrouchWalk"=>.61f,
             "Carry"=>.63f, "Drag"=>.64f, "Limp"=>right ? .508f : .692f,
@@ -200,20 +200,48 @@ namespace Siltline
         static bool FreeStride(string take) => take is "Walk" or "Run" or "Sprint" or "Scramble" or "CrouchWalk" or "Limp";
         static bool RestFeet(string take) => take is "Stand" or "Signal" or "Aim" or "Crouch" or "KneelAim";
 
+        // In Art/rig.py the hips pass over the supporting leg 46% of
+        // the way through stance. This point comes much earlier in a run.
+        // The limp has uneven foot contacts but its pelvis uses their mean.
+        static float Midstance(string gait) => .46f*(gait=="Limp" ? .6f : StanceTime(gait,false));
+        internal static float MatchStride(string from,string to,float phase)
+        {
+            phase=Mathf.Repeat(phase,1);
+            if (!FreeStride(from) || !FreeStride(to)) return phase;
+            return Mathf.Repeat(phase+Midstance(to)-Midstance(from),1);
+        }
+
+        internal static float WeightSide(string gait,float phase) =>
+            Mathf.Cos((phase-Midstance(gait))*(2*Mathf.PI));
+
         // Art/rig.py step: a low swinging boot can skim the dirt. Pin by
         // phase too, from heel strike through the flat sole to toe-off.
         static float SoleLoad(float t,float stance)
         {
+            // A running heel arrives before the sole is flat. Take up the
+            // horizontal slack during that roll, including across phase zero.
+            if (stance<.5f)
+            {
+                if (t>.5f) t-=1;
+                return Mathf.SmoothStep(0,1,Mathf.Min(1+t/.05f,(stance-t)/(.39f*stance)));
+            }
             float v=t/stance;
             return Mathf.SmoothStep(0,1,Mathf.Min((v-.07f)/.16f,(1-v)/.39f));
         }
+
+        // The short baked running clips can flatten the last part of
+        // recovery, particularly on an uphill stride. Keep the heel clear
+        // through extension and let it ease down to the terrain at contact.
+        static float Recovery(float t,float stance) => stance<.5f ?
+            .085f*Stroke(t,.68f,.81f,.87f,1) : 0;
 
         // Only the choice of take has inertia. The feet cover the distance
         // actually shown this frame, even across a simulation tick boundary.
         internal struct StepDrive
         {
             public float Speed, Gait;
-            public Vector2 Push;
+            public Vector2 Push, Bend;
+            public float Curve;
             Vector2 momentum;
 
             public void Sample(Vector2 travel,Vector2 initial,float load,float dt,bool continuous)
@@ -222,7 +250,8 @@ namespace Siltline
                 {
                     momentum=initial;
                     Speed=Gait=initial.magnitude;
-                    Push=Vector2.zero;
+                    Push=Bend=Vector2.zero;
+                    Curve=0;
                     return;
                 }
                 if (dt<=0) return;
@@ -231,6 +260,23 @@ namespace Siltline
                 Gait=Mathf.MoveTowards(Gait,Speed,13*dt);
                 momentum=Vector2.Lerp(momentum,velocity,1-Mathf.Exp(-dt*(8-3*load)));
                 Push=Vector2.Lerp(Push,Vector2.ClampMagnitude(velocity-momentum,2.25f),1-Mathf.Exp(-22*dt));
+                // Only the part of acceleration across the path banks the
+                // body. A change of gaze or a straight stop contributes none.
+                Bend=Vector2.zero;
+                Curve=0;
+                if (Speed>1.2f)
+                {
+                    var forward=velocity/Speed;
+                    var across=Push-forward*Vector2.Dot(Push,forward);
+                    // Ignore interpolation noise on straight paths. That
+                    // also keeps distant walkers off the full leg solver.
+                    if (across.sqrMagnitude>.0009f)
+                    {
+                        float strength=across.magnitude;
+                        Curve=Mathf.InverseLerp(.03f,1,strength)*Mathf.InverseLerp(1.2f,4,Speed);
+                        Bend=across*(Curve/strength);
+                    }
+                }
             }
         }
 
@@ -286,15 +332,22 @@ namespace Siltline
             public Gather Stop;
             public bool Continuous, Frozen;
             float sampled, delta, remaining, redirect, strideWeight;
-            Vector2 leadTime, flare, soleLoad;
+            Vector2 leadTime, flare, soleLoad, recovery;
             float leftYaw, rightYaw, startYaw, endYaw, swing, lift, leftSide, load, launch;
             int freeFoot, pushFoot;
             public bool Steering => strideWeight>.0001f;
             public bool Pivoting => freeFoot!=0 || leftYaw!=0 || rightYaw!=0;
             public bool Turning => strideWeight>.025f || freeFoot!=0 || Pivoting && Mathf.Abs(Rate)>12;
+            float PivotSide(bool right,string take)
+            {
+                float left=take is "Crouch" or "KneelAim" or "Rise" ? -1 : leftSide;
+                return right ? -left : left;
+            }
+            public bool Swinging(bool right,string take) => freeFoot!=0 && freeFoot==PivotSide(right,take);
             public float SoleRoll(Figure f) =>
                 1-.78f*strideWeight*(1-Vector3.Dot(Course,f.Bearing*Vector3.back));
             public float SolePin(bool right) => soleLoad[right ? 1 : 0];
+            public float RecoveryHeight(bool right) => recovery[right ? 1 : 0];
 
             public void Face(Figure f,Motion pose,Vector2 forward,BearingStyle style,float phase,float dt)
             {
@@ -361,7 +414,10 @@ namespace Siltline
                         delta=Rate=0;
                     else
                     {
-                        delta=Mathf.SmoothDamp(0,error,ref Rate,.168f+.034f*load+.066f*f.Flat,cap,dt);
+                        // On a running bend the pelvis follows the path
+                        // sooner so the legs do not have to step sideways.
+                        float chase=Mathf.InverseLerp(1.6f,4.5f,Drive.Speed)*Mathf.InverseLerp(.7f,1,Vector3.Dot(Course,desired));
+                        delta=Mathf.SmoothDamp(0,error,ref Rate,.168f+.034f*load+.066f*f.Flat-.074f*chase,cap,dt);
                         // Don't drag a loaded sole past the hip's twist limit
                         // while the other foot is still crossing the arc.
                         if (still && !f.WindowBlend && RestFeet(f.ClipName))
@@ -370,7 +426,8 @@ namespace Siltline
                     }
                 }
                 remaining=error-delta;
-                Lead=Mathf.Lerp(Lead,Mathf.Clamp(remaining*.72f,-35,35),1-Mathf.Exp(-20*dt));
+                float anticipate=Rate*.09f*Drive.Curve;
+                Lead=Mathf.Lerp(Lead,Mathf.Clamp(remaining*.72f+anticipate,-35,35),1-Mathf.Exp(-20*dt));
 
                 // Warp only when the actual path diverges from the authored
                 // stride. Forward motion keeps the original heel and toe arcs.
@@ -405,7 +462,14 @@ namespace Siltline
                 {
                     float across=leftSide*Vector3.Dot(Course,f.Bearing*Vector3.right);
                     if (Depth(f.ClipName)==KneeDepth) phase=.08f;
-                    else if (Mathf.Abs(across)>.62f) phase=(across>0 ? .5f : 0)+.46f*StanceTime(take,false);
+                    else if (freeFoot!=0 && leftSide!=0)
+                    {
+                        // An order can arrive with one foot already off the
+                        // ground. Finish that step on the same support.
+                        bool right=Swinging(false,f.ClipName);
+                        phase=(right ? .5f : 0)+Midstance(take);
+                    }
+                    else if (Mathf.Abs(across)>.62f) phase=(across>0 ? .5f : 0)+Midstance(take);
                     else if (Vector3.Dot(Course,f.Bearing*Vector3.back)<0) phase=Mathf.Repeat(phase+.5f,1);
                 }
                 pushFoot=phase<.5f ? -1 : 1;
@@ -425,6 +489,7 @@ namespace Siltline
                     leadTime[i]+=(stance*.5f-t+Mathf.SmoothStep(0,1,u))*period*weight;
                     flare[i]+=Mathf.Sin(u*Mathf.PI)*weight;
                     soleLoad[i]+=SoleLoad(t,stance)*weight;
+                    recovery[i]+=Recovery(t,stance)*weight;
                 }
             }
 
@@ -468,7 +533,7 @@ namespace Siltline
                 leftYaw=Mathf.Clamp(leftYaw,-55,55);
                 rightYaw=Mathf.Clamp(rightYaw,-55,55);
                 float effort=Mathf.Lerp(.48f,1,Mathf.InverseLerp(10,78,Mathf.Abs(endYaw-startYaw)));
-                lift=swing>=1 ? 0 : effort*Mathf.Sin(swing*Mathf.PI);
+                lift=effort*Stroke(swing,.09f,.49f,.5f,.93f);
                 // Match Place's physical side to the named boot, including
                 // mirrored rigs. A small swivel on the sole is silent.
                 var contact=leftSide==0 || Mathf.Abs(endYaw-startYaw)<12 ? Beat.None :
@@ -504,18 +569,21 @@ namespace Siltline
                 }
                 // Both skinned meshes need the same step direction. Leave the
                 // fine weight shifts and slope contacts to the close rig.
-                if (detail<=0 && redirect==0 && !Pivoting && Mathf.Abs(Rate)<32) return;
-                if (redirect>0 && !Stop.Active)
+                // On a bend, aim the next footprint along the path before
+                // the hips catch up. Keep the runner's full stride length.
+                float steer=Mathf.Max(redirect,Drive.Curve*.77f);
+                if (detail<=0 && steer==0 && !Pivoting && Mathf.Abs(Rate)<32) return;
+                if (steer>0 && !Stop.Active)
                 {
-                    leadTime=flare=soleLoad=Vector2.zero;
+                    leadTime=flare=soleLoad=recovery=Vector2.zero;
                     f.Blend.Strides(f);
                     if (Steering)
                     {
                         leadTime/=strideWeight;
                         flare/=strideWeight;
                         soleLoad/=strideWeight;
-                        strideWeight*=redirect;
-                        Shift=Vector3.down*(.052f*f.Stature*strideWeight*detail);
+                        Shift=Vector3.down*(.052f*f.Stature*strideWeight*redirect*detail);
+                        strideWeight*=steer;
                     }
                 }
                 if (detail>0 && (parked || FreeStride(f.ClipName)))
@@ -524,7 +592,8 @@ namespace Siltline
                     // Place subtracts this same displacement from the boots.
                     var push=Drive.Push.World(0);
                     var sink=Vector3.down*(push.magnitude*(.016f+.007f*load));
-                    Shift+=(sink-.024f*push)*(detail*f.Stature*(kneeling ? .26f : 1));
+                    var bank=Drive.Bend.World(0)*.039f;
+                    Shift+=(sink-.024f*push+bank)*(detail*f.Stature*(kneeling ? .26f : 1));
                     if (Stop.Active || launch>0)
                     {
                         float cross=Stop.Active ? Stop.Transfer : pushFoot*launch;
@@ -535,8 +604,14 @@ namespace Siltline
                 if (f.Placed && parked && !Stop.Active)
                 {
                     if (dt>0) landing|=Pivot(dt,kneeling);
-                    if (!kneeling)
-                        Shift+=f.Bearing*new Vector3(-freeFoot*.04f,-.031f,0)*(lift*f.Stature*detail);
+                    if (!kneeling && freeFoot!=0)
+                    {
+                        // Load the planted leg before the other boot leaves
+                        // the ground, then let the pelvis follow it down.
+                        float transfer=Stroke(swing,0,.31f,.55f,1);
+                        Shift+=f.Bearing*new Vector3(-freeFoot*.062f*transfer,-.037f*transfer,-.024f*lift)*
+                            (f.Stature*detail);
+                    }
                 }
                 else if (Pivoting)
                 {
@@ -570,7 +645,7 @@ namespace Siltline
                 if (Pivoting)
                 {
                     bool kneeling=f.ClipName is "Crouch" or "KneelAim" or "Rise";
-                    float leg=kneeling ? (right ? 1 : -1) : side;
+                    float leg=PivotSide(right,f.ClipName);
                     float offset=leg<0 ? leftYaw : rightYaw;
                     var turn=Quaternion.AngleAxis(offset,Vector3.up);
                     goal=origin+turn*(goal-origin);
@@ -753,8 +828,7 @@ namespace Siltline
                 float yawBody=f.Feet.Lead*.41f;
                 // Shift weight onto the supporting leg. A light stride
                 // counter-rotates freely; a loaded one rolls more but twists less.
-                float stride=GaitSpeed(f.ClipName)>0 ? f.Clip.weight*Mathf.Min(1,speed*2) : 0;
-                float support=stride>0 ? stride*Mathf.Sin(f.Clip.normalizedTime*2*Mathf.PI) : 0;
+                float support=f.Blend.WeightTransfer(f)*Mathf.Min(1,speed*2);
                 // Some run tall and economical, others drive forward and
                 // swing harder. Don't change foot timing to obtain the effect.
                 yawBody+=support*(6-4*load+style.Drive*(1+2*running));
@@ -762,7 +836,7 @@ namespace Siltline
                 pitch-=Effort*(4+3*quiet)+style.Drive*(2.35f+running*3.5f);
                 float nod=0, check=0;
                 float pitchDrive=3.1f*change.z-21*f.Contact.Grade*speed;
-                float bank=-2.2f*change.x;
+                float bank=-2.2f*change.x-4*Vector3.Dot(f.Bearing*Vector3.right,f.Feet.Drive.Bend.World(0));
                 // Leave a little suspension in the shoulders even at full
                 // reach. The arm pair and prop bank together over each foot.
                 AimRoll=Detail*(1-f.Flat)*(support*(1.35f+.95f*load)+turn*1.4f);
@@ -825,7 +899,7 @@ namespace Siltline
                     Support=Envelope(f.Flat,.61f,1)*(busy ? 1-f.Clip.weight : 1);
                 var torso=new Vector3(pitch,yawBody,roll);
                 var look=new Vector3(-pitch*.55f-Effort*10-Aid*8-Tow*15+nod,
-                    person.Bias*quiet*free*5+check,-roll*.5f);
+                    person.Bias*quiet*free*5+check,-roll*(.5f+.26f*running));
                 if (available && !busy && pose.WatchSeconds>0)
                     Watch(pose,person,f.Feet.Lead,ref torso,ref look);
                 else if (available && !busy && manner.Current!=Habit.None)

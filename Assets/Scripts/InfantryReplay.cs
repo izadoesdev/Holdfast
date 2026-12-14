@@ -718,6 +718,20 @@ namespace Siltline
             var rise=animation["Rise"];
             var anchor=new Vector2[2];
             var planted=new int[2];
+            // Measure from heel-down to heel-off against one world anchor.
+            // A series of small errors can still slide the boot a long way.
+            float Drift(AnimationState clip,int foot)
+            {
+                float stance=Mathf.Repeat(clip.normalizedTime+.5f*foot,1)/FieldView.StanceTime(clip.name,foot==1);
+                if (!clip.enabled || clip.weight<.95f || stance<.23f || stance>.61f)
+                {
+                    planted[foot]=0;
+                    return 0;
+                }
+                var at=joints[3+foot].position.Ground();
+                if (++planted[foot]==1) anchor[foot]=at;
+                return Vector2.Distance(at,anchor[foot]);
+            }
             int steps=0,turnSteps=0,slipFrame=0;
             float slip=0,wall=float.PositiveInfinity;
             bool pushOff=false;
@@ -766,21 +780,10 @@ namespace Siltline
                         Require(point.y>=floor ? null : $"Pose {frame}: {joints[i].name} below trench floor");
                     }
                 }
-                // Art/rig.py step: after heel strike and before toe-off, the
-                // whole sole is flat. Measure drift from first contact in world
-                // space, not frame-to-frame jitter or motion relative to hips.
-                for (int foot=0;foot<2;foot++)
+                for (int foot=0;moving && foot<2;foot++)
                 {
-                    float stance=Mathf.Repeat(gait.normalizedTime+.5f*foot,1)/(trench ? .61f : .58f);
-                    if (!moving || !gait.enabled || gait.weight<.95f || stance<.23f || stance>.61f)
-                    {
-                        planted[foot]=0;
-                        continue;
-                    }
-                    var at=joints[3+foot].position.Ground();
-                    if (++planted[foot]==1) anchor[foot]=at;
+                    float drift=Drift(gait,foot);
                     if (planted[foot]==4) { steps++; if (action) turnSteps++; }
-                    float drift=Vector2.Distance(at,anchor[foot]);
                     if (drift>slip) { slip=drift; slipFrame=frame; }
                 }
                 if (frame>=240 && rise.enabled && rise.weight>.5f) pushOff=true;
@@ -831,6 +834,85 @@ namespace Siltline
             {
                 Debug.Log($"TERRAIN minimum wall clearance {wall:F3} m");
                 Require(game.Map.CutWeight(body.position.Ground())>1.5f && wall>.1f ? null : "Outside trench or too close to wall");
+                yield break;
+            }
+
+            // Leave a pivot before the boot lands. Accelerate through the
+            // gaits on a bend, brake and turn again from a planted stance.
+            // Measure the actual late rig, including both sides of each blend.
+            yield return Bend(axis,"Turn");
+            actor.Previous=actor.Position=center-axis*2;
+            actor.Facing=axis;
+            field.Rig.Center(actor.Position);
+            yield return Bend(-axis,"Return");
+
+            IEnumerator Bend(Vector2 along,string name)
+            {
+                using var corner=DetailFilm.Open(lens,target,name);
+                var north=field.Rig.North;
+                var sprint=animation["Sprint"];
+                float plantedDrift=0;
+                int sprintSteps=0;
+                planted[0]=planted[1]=0;
+                var last=new[]{joints[3].position,joints[4].position};
+                float driftMax=0, footJump=0, headJump=0;
+                int driftAt=0, jumpAt=0, contacts=0;
+                var headAt=joints[0].position-body.position;
+                float Clearance(Vector3 p) => p.y-game.Map.Natural(p.Ground())-.095f*body.localScale.y;
+                for (int frame=0;frame<450;frame++)
+                {
+                    int tick=frame/samples;
+                    if (frame%samples==0)
+                    {
+                        game.AdvancePoseClock();
+                        float angle=tick<14 ? -180 : tick>=119 ? -37 :
+                            Mathf.SmoothStep(-37,-170,(tick-43)/43f);
+                        angle*=Mathf.Deg2Rad;
+                        actor.PreviousFacing=actor.Facing;
+                        actor.Facing=along*Mathf.Cos(angle)+north*Mathf.Sin(angle);
+                        float speed=1.45f*Mathf.SmoothStep(0,1,(tick-22)/9f)+
+                            3.25f*Mathf.SmoothStep(0,1,(tick-42)/18f);
+                        speed*=1-Mathf.SmoothStep(0,1,(tick-80)/23f);
+                        MoveSample(actor,speed,speed>0 ? Duty.Moving : Duty.Waiting);
+                    }
+                    Display((frame%samples+1f)/samples);
+                    yield return null;
+                    corner?.Frame(body.position+Vector3.up*.79f,1.82f);
+                    var head=joints[0].position-body.position;
+                    if (frame>0) headJump=Mathf.Max(headJump,Vector3.Distance(head,headAt));
+                    headAt=head;
+                    for (int i=0;i<2;i++)
+                    {
+                        var p=joints[3+i].position;
+                        float distance=Vector2.Distance(last[i].Ground(),p.Ground());
+                        if (frame>0 && distance>footJump) { footJump=distance; jumpAt=frame; }
+                        if (frame>0 && Clearance(p)<.014f && Clearance(last[i])<.014f)
+                        {
+                            contacts++;
+                            if (distance>driftMax) { driftMax=distance; driftAt=frame; }
+                        }
+                        plantedDrift=Mathf.Max(plantedDrift,Drift(sprint,i));
+                        if (planted[i]==3) sprintSteps++;
+                        last[i]=p;
+                    }
+                    if (frame is 210 or 376)
+                    {
+                        var paused=new StillPose(joints);
+                        for (int i=0;i<5;i++)
+                        {
+                            field.View.Display(lens,0,phase,(frame%samples+1f)/samples,field.Picture,field.OpenRoofs);
+                            yield return null;
+                            paused.Sample();
+                        }
+                        paused.Check(name+(frame==210 ? " sprint paused" : " pivot paused"),.002f,.18f);
+                    }
+                }
+                Debug.Log($"{name} {contacts} low boot samples, max ground step {driftMax:F3} at {driftAt}, "+
+                    $"swing {footJump:F3} at {jumpAt}, head {headJump:F3}, {sprintSteps} sprint plants, drift {plantedDrift:F3}");
+                Require(contacts>300 && sprintSteps>=3 ? null : $"{name} missing foot contacts");
+                Require(plantedDrift<.02f ? null : $"{name} sprint drift {plantedDrift:F3} m");
+                Require(driftMax<.055f ? null : $"{name} boot skimmed {driftMax:F3} m at {driftAt}");
+                Require(footJump<.22f && headJump<.08f ? null : $"{name} abrupt stride or head movement");
             }
         }
     }
