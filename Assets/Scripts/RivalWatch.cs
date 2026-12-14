@@ -305,7 +305,7 @@ namespace Siltline
                     game.StageCheck(1,Role.Line,Ground(game,alder+ahead*14-across*10)),
                     game.StageCheck(1,Role.Line,Ground(game,alder+ahead*10+across*18))
                 };
-                if (outpost) line.Add(game.StageCheck(1,Role.Scout,Ground(game,alder+ahead*65)));
+                if (outpost) line.Add(game.StageCheck(1,Role.Line,Ground(game,alder+ahead*65)));
                 Hold(game,line.ToArray());
                 var watch=new RivalWatch(game);
                 for (int t=0;t<minutes*1200 && game.Winner==0;t++)

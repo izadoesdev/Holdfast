@@ -2021,7 +2021,26 @@ namespace Siltline
             }
             if (assault.Count == 0)
             {
-                DeployVehicles(tick,holder?.Position ?? defender?.Position ?? Frontier,"Support the line");
+                // A handover at a post used to send the whole fleet across
+                // the map and straight back. Keep each vehicle with a nearby
+                // group between assignments, using the latest reports.
+                for (int i=0;i<armour.Count;i++)
+                {
+                    var vehicle=armour[i];
+                    Group closest=null;
+                    float distanceSquared=float.PositiveInfinity;
+                    foreach (var group in reports.Units)
+                    {
+                        if (!group.Ready || group.Party>=0 || !group.Stats.Human ||
+                            group.Role is Role.Medic or Role.Engineer || group.ReportedAt<0 ||
+                            tick-group.ReportedAt>=CommandPost.Expiry || recovering.ContainsKey(group.Id)) continue;
+                        float d=(vehicle.Position-group.Position).sqrMagnitude;
+                        if (d>=distanceSquared) continue;
+                        closest=group;
+                        distanceSquared=d;
+                    }
+                    Support(vehicle,closest?.Position ?? Frontier,"Support the line",i,tick);
+                }
                 return;
             }
             bool closingPair=flank>=0 && phase==2 && !diversion.HasValue;

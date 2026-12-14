@@ -184,8 +184,8 @@ Click the finished ring to see dispatch and arrival estimates, locate teams,
 change road priority or add a supply truck. A locked role opens its research
 branch. The FOB replaces lost teams at normal cost. Turning a role off refunds
 its pending purchase and recalls its automatic team. You can still send an
-existing team by right-click. Redirecting an automatic team releases its
-request so the FOB won't buy another one behind your back.
+existing team by right-click. Redirecting an automatic team also cancels
+its replacement request.
 
 The seat strip counts people inside separately from reserved places. Use
 **Supply runners** **+** and **−** to assign people already posted here.

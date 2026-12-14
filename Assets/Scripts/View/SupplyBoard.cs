@@ -33,7 +33,7 @@ namespace Siltline
             }
 
             // Unserved shortages first. A paused or blocked route still needs attention.
-            int Rank => Paused || Interrupted || Service?.Paused==true || Service?.Status=="Road blocked" ? 1 :
+            int Rank => Paused || Interrupted || Service?.Paused==true || Service?.Blocked==true ? 1 :
                 Low && !Covered ? 0 : Low ? 2 : Stock<0 ? 3 : Missing>0 ? 4 : 5;
             public static int Compare(SupplyPoint a,SupplyPoint b)
             {
@@ -88,7 +88,7 @@ namespace Siltline
                 if (!site.Lost && site.Run is { Wrecked:false }) { hasRoadTruck=true; break; }
             truckOrder=null;
             foreach (var job in Game.Company.Queue)
-                if (job.Stats==Profile.Roster[(int)Role.Hauler] && !job.Fleet) { truckOrder=job; break; }
+                if (job.Role==Role.Hauler && !job.Fleet) { truckOrder=job; break; }
             foreach (var g in Units)
             {
                 if (!Game.CanHaul(g)) continue;
@@ -115,7 +115,7 @@ namespace Siltline
                 if (!Game.CanSupplyTo(site)) continue;
                 int coming=site.RunnerCarry;
                 foreach (var shuttle in shuttles)
-                    if (shuttle.Destination==site && !shuttle.Loading && !shuttle.Paused && site.Priority!=Urgency.Paused)
+                    if (shuttle.Destination==site && !shuttle.Loading && !shuttle.Paused && !shuttle.Blocked && site.Priority!=Urgency.Paused)
                         coming+=Mathf.Max(0,shuttle.Truck.ReportedReserve);
                 SupplyRun assigned=null;
                 // Automatic trucks can be reassigned away from their home site.
@@ -130,7 +130,10 @@ namespace Siltline
                         assigned=run;
                     }
                 }
-                var point=new SupplyPoint(site,null,i,Game.ReportedStores(site),site.Goal,coming,Serving(site,null,out int count),assigned,count);
+                int stock=Game.ReportedStores(site);
+                // Spare cargo stays aboard once the receiving site is full.
+                if (stock>=0) coming=Mathf.Min(coming,Mathf.Max(0,site.Goal-stock));
+                var point=new SupplyPoint(site,null,i,stock,site.Goal,coming,Serving(site,null,out int count),assigned,count);
                 stops.Add(point);
                 if (Game.CanSupplyFrom(site)) origins.Add(point);
             }
