@@ -543,6 +543,7 @@ namespace Siltline
         internal static string Status(in PersonReport p) => p.Condition==Condition.Dead ? p.Recovered?"Returned":"KIA" :
             p.Duty==Duty.Evacuated ? p.Dragging?"Dragged":"Carried" : p.Condition==Condition.Unable ? "Down" :
             p.Transferring ? "Transfer" : p.HeldUp ? "Held up" :
+            p.Smoking && p.Duty==Duty.Holding && !p.UnderFire ? "Smoke break" :
             p.Duty switch
             {
                 Duty.Carrying => p.Dragging?"Dragging":"Carrying", Duty.Assisting => p.Approaching?"To aid":"Helping",

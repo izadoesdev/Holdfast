@@ -225,7 +225,7 @@ namespace Siltline
         public readonly Sighting? Direct, Shared;
         public int SawAt => Direct?.At ?? -1;
         public int HeardAt => Shared?.At ?? -1;
-        public readonly bool Sheltered, Recovered, Running;
+        public readonly bool Sheltered, Recovered, Running, Smoking;
         // Snapshot small, visible distinctions with the roll call. Cards
         // must never poll a person, their helper or a live route for updates.
         internal readonly bool HeldUp, Approaching, Dragging, Transferring, UnderFire;
@@ -241,6 +241,7 @@ namespace Siltline
             Facing = p.Facing;
             Duty = p.Duty;
             Running = p.Running;
+            Smoking = p.Team.Smoker==p && p.Mobile && p.QuietAt(tick);
             Condition = p.Health;
             Fatigue = p.Fatigue;
             Strain = p.Strain;

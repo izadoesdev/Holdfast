@@ -257,6 +257,7 @@ namespace Siltline
             public int ActionUntil;
             public Vector2 ActionFacing;
             public float ReachWeight, Pulse, Flat, Depth;
+            public float SmokeSeconds, SmokePull, SmokeWeight;
             public Reaction Hit;
             public FallDynamics Fall;
             public LiveContact Contact;
@@ -942,6 +943,16 @@ namespace Siltline
                 f.Pulse=Mathf.MoveTowards(f.Pulse,0,dt*5);
                 f.Contact.Sample(f,game.Map,contactBlend,building);
                 f.MotionDetail.Sample(f,pose,style,phase,dt,groundBlend);
+                f.SmokeWeight=0;
+                if (pose.SmokeSeconds>0 && !signal && !fallen && !f.Hit.Active &&
+                    f.ClipName=="Stand" && f.MotionDetail.Detail>0 && f.ReachWeight==0)
+                {
+                    f.SmokeSeconds=pose.SmokeSeconds;
+                    float cycle=f.SmokeSeconds%6;
+                    f.SmokePull=Mathf.SmoothStep(0,1,(cycle-.38f)/.92f)*Mathf.SmoothStep(1,0,(cycle-2.25f)/.86f);
+                    float remaining=Section.SmokeDuration*Skirmish.Step-f.SmokeSeconds;
+                    f.SmokeWeight=Mathf.SmoothStep(0,1,Mathf.Min(f.SmokeSeconds,remaining)*2)*f.MotionDetail.Detail;
+                }
                 if (f.ReachWeight>0 || f.Hit.Active || f.MotionDetail.Detail>0 || f.Helping || f.Carry!=null)
                 {
                     if (f.Upper==null) BindUpper(f);
@@ -1123,6 +1134,7 @@ namespace Siltline
             {
                 var f=activeContacts[i];
                 if (f.SeenAt==Time.frameCount) continue;
+                f.SmokeSeconds=f.SmokeWeight=0;
                 f.Missing+=elapsed;
                 if (f.Missing<FadeEnd && (f.LastRoom<0 || !buildings[f.LastRoom].Data.Collapsed &&
                     (f.LastFloor<=1.2f || buildings[f.LastRoom].Cut<=.5f)))
@@ -1538,6 +1550,17 @@ namespace Siltline
             }
         }
 
+        internal void SmokeBreaks(FieldEffects fx,Vector3 toward,float pixel)
+        {
+            foreach (var f in gesturing)
+            {
+                if (f.SmokeWeight<=0 || !f.Shown || !f.Body) continue;
+                var forward=f.Body.rotation*Vector3.back;
+                fx.Cigarette(f.Upper.Mouth(f),f.Upper.SmokeHand(f),forward,toward,pixel,
+                    f.SmokeSeconds,f.SmokePull,f.SmokeWeight);
+            }
+        }
+
         sealed class UpperBody
         {
             static readonly string[] Names={"Spine","Chest","Neck","Head",
@@ -1572,7 +1595,7 @@ namespace Siltline
                 if (saved!=0) return;
                 // Ordinary breathing and attention touch only spine through
                 // head. A gesture or a fall owns the whole upper chain.
-                saved=f.ReachWeight>0 || f.Hit.Active || f.Contact.Arms || f.Helping ||
+                saved=f.ReachWeight>0 || f.SmokeWeight>0 || f.Hit.Active || f.Contact.Arms || f.Helping ||
                     f.MotionDetail.Support>0 || f.MotionDetail.Tow>0 ? Bones.Length : 4;
                 // The imported take includes a generic passenger. Keep its
                 // moving anchor, but never draw a second person, even on fade.
@@ -1617,7 +1640,23 @@ namespace Siltline
                     }
                 }
                 if (f.MotionDetail.Detail>0) f.MotionDetail.Apply(f,Bones);
+                if (f.SmokeWeight>0)
+                {
+                    var glove=Reach.Glove(Bones[6],Bones[7]);
+                    FitChain(Bones[5],Bones[6],glove,Vector3.Lerp(glove,SmokeHand(f),f.SmokeWeight));
+                }
                 if (f.Hit.Active) ReactUpper(f);
+            }
+
+            public Vector3 Mouth(Figure f) => Bones[3].position+
+                f.Body.rotation*new Vector3(0,.014f,-.125f)*f.Stature;
+
+            public Vector3 SmokeHand(Figure f)
+            {
+                var side=Mathf.Sign(Vector3.Dot(Bones[5].position-Bones[2].position,f.Body.right));
+                var offset=Vector3.Lerp(new Vector3(side*.29f,-.39f,-.12f),
+                    new Vector3(side*.035f,-.025f,-.045f),f.SmokePull);
+                return Mouth(f)+f.Body.rotation*offset*f.Stature;
             }
 
             void Hold(Figure f,int arm,Vector3 target)

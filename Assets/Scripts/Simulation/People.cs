@@ -34,6 +34,10 @@ namespace Siltline
         internal bool CanSetPosture => Mobile && !Inside && !Pinned && patient==null && Helper==null &&
             Duty is Duty.Waiting or Duty.Moving or Duty.Returning or Duty.Holding;
         public bool Walking => cursor < steps.Count;
+        internal bool QuietAt(int tick) => Duty==Duty.Waiting && !Walking && !Stalled && !Gunner &&
+            !Inside && Building==null && Helper==null && patient==null && Target==null &&
+            !UnderFire(tick) && !HasNews(tick) && tick>=DiveUntil && tick>=ThrowUntil &&
+            tick>=FireUntil && tick>=LookUntil && Velocity.sqrMagnitude<.01f;
         internal int AidDeadline => Mathf.Max(440,950-120*Injuries+Key%80);
         // Where the current route ends, and how many waypoints are left on it.
         internal Vector2 Destination => destination;
@@ -806,6 +810,44 @@ namespace Siltline
         public bool Safe, Isolated;
         public string Response;
         public Vector2 Position => Leader.Position;
+
+        // Ambient only: never change duty, route, fatigue or the shared RNG.
+        // One volunteer per quiet spell, rotating on longer stops.
+        internal Person Smoker { get; private set; }
+        internal int SmokeStart { get; private set; }
+        internal const int SmokeDuration=360;
+        int quietTicks, breakOrder, nextSmoker, nextBreak;
+        internal void BreakStep(int tick,bool quiet)
+        {
+            if (!quiet || breakOrder!=LastOrder)
+            {
+                breakOrder=LastOrder;
+                quietTicks=0;
+                Smoker=null;
+                return;
+            }
+            if (Smoker!=null)
+            {
+                if (tick-SmokeStart<SmokeDuration && Smoker.Mobile && Smoker.Health==Condition.Fit &&
+                    Smoker.Stance==Stance.Stand) return;
+                Smoker=null;
+                quietTicks=0;
+                return;
+            }
+            if (++quietTicks<600+(People[0].Key*73)%481 || tick<nextBreak) return;
+            quietTicks=0;
+            for (int i=0;i<People.Length;i++)
+            {
+                var p=People[(Id+nextSmoker++)%People.Length];
+                if (!p.Mobile || p.Health!=Condition.Fit || p.Stance!=Stance.Stand) continue;
+                Smoker=p;
+                SmokeStart=tick;
+                nextBreak=tick+SmokeDuration+1800+KeyDelay(p.Key);
+                break;
+            }
+
+            static int KeyDelay(int key) => (key*97)%900;
+        }
 
         Person escort, companion;
         int nextEscort;

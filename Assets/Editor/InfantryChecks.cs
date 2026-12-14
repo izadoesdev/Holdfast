@@ -200,6 +200,30 @@ namespace Siltline.Editor
             Check(!p.Walking && (start-p.Position).sqrMagnitude<.01f,"reversal lost destination");
         }
 
+        static void SmokeBreaks(Vale flat,Vector2 start)
+        {
+            var game=new Skirmish(flat);
+            var team=game.StageCheck(1,Role.Line,start);
+            var group=game.Groups[team.Id];
+            while (game.Ticks<1400 && team.Smoker==null) game.Tick();
+            var smoker=team.Smoker;
+            Check(smoker!=null && game.Ticks>=600,"missing or premature idle break");
+            game.Tick();
+            Check(new PersonReport(smoker,game.Ticks).Smoking &&
+                game.FriendlyMotion(group,smoker.Slot,1).SmokeSeconds>0,"break not reflected in roster and pose");
+            Check(game.Move(group,start+Vector2.up*32),"break blocked a move");
+            game.Tick();
+            Check(team.Smoker==null && !new PersonReport(smoker,game.Ticks).Smoking,"pending order did not interrupt break");
+            for (int i=0;i<100;i++) game.Tick();
+            Check(smoker.Walking && team.Smoker==null,"break delayed departure");
+
+            var idle=new Section(0,1,Role.Line,"Idle",start,-1,game.Map,0);
+            for (int tick=1;tick<=600;tick++) idle.BreakStep(tick,true);
+            Check(idle.Smoker!=null,"idle break did not start");
+            for (int tick=601;tick<=600+Section.SmokeDuration;tick++) idle.BreakStep(tick,true);
+            Check(idle.Smoker==null,"idle break did not end");
+        }
+
         public static void Run()
         {
             Individuals();
@@ -211,6 +235,7 @@ namespace Siltline.Editor
             var start=new Vector2(25.5f,139.5f);
             var goal=start+Vector2.up*78;
             Footwork(new Battlefield(flat),start);
+            SmokeBreaks(flat,start);
 
             (float distance,float fatigue) Travel(bool run)
             {

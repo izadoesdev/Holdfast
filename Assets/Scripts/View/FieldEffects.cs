@@ -231,6 +231,7 @@ namespace Siltline
             if (collapses.Count!=0) Rubble(camera,tick,right,up);
             if (fleet.Count!=0) Fleet(camera,time,right,up);
             if (tick<=quietAfter) Motes(tick,toward,pixel);
+            if (pixel<.045f) field.SmokeBreaks(this,toward,pixel);
             if (game.Shots.Count!=0 || game.Grenades.Count!=0 || game.Shells.Count!=0) Gunfire(game,tick,toward,right,up,pixel,field);
             if (sparks.Count!=0 || fire.vertexCount!=0) Upload(fire,sparks,sparkTint,false);
             Upload(clouds,vertices,shades,true);
@@ -865,6 +866,31 @@ namespace Siltline
             m.Turn=(byte)(Noise()*PuffCount);
             quietAfter=Mathf.Max(quietAfter,born+life/Skirmish.Step);
             return ref m;
+        }
+
+        // Sample the gesture clock directly so pausing or changing view
+        // never spawns a backlog of puffs or advances the effects RNG.
+        internal void Cigarette(Vector3 mouth,Vector3 hand,Vector3 forward,Vector3 toward,
+            float pixel,float seconds,float pull,float weight)
+        {
+            float fade=weight*(1-Mathf.InverseLerp(.016f,.045f,pixel));
+            var tip=hand+forward*.064f;
+            float width=Mathf.Max(.005f,pixel*.48f);
+            var paper=new Color(.74f,.68f,.53f,.86f*fade);
+            Streak(hand,tip,toward,width,paper,paper);
+            var glow=new Color(1.2f+pull*2,.32f+pull*.35f,.07f,fade);
+            Streak(tip,tip+forward*.013f,toward,width*1.35f,glow,glow);
+            float elapsed=seconds%6-2.25f;
+            for (int i=0;i<6;i++)
+            {
+                float age=elapsed-i*.105f;
+                if (age<=0 || age>=2.3f) continue;
+                float spread=1-Mathf.Exp(-age*3);
+                var at=mouth+forward*(.11f+.36f*spread)+Vector3.up*(.22f*age)+Wind*(.24f*age*age);
+                float size=.045f+.105f*age;
+                float alpha=.29f*fade*spread*(1-age/2.3f);
+                Puff(at,puffRight[i]*size,puffUp[i]*size,new Color(.78f,.81f,.83f,alpha));
+            }
         }
 
         // Smoke or dust that slows as it spreads and drifts with the wind.

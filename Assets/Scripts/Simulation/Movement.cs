@@ -25,6 +25,7 @@ namespace Siltline
         internal readonly Disposition Temper;
         public readonly bool Alert, Low;
         public readonly Stance Stance;
+        internal readonly float SmokeSeconds;
         public readonly bool Firing, Throwing, Diving, Dragging, Dead, Recovered, Indoors;
         public readonly int Building, Post;
         public readonly float Storey;
@@ -49,6 +50,8 @@ namespace Siltline
             HeadImpact = actor.HeadImpact;
             ImpactDirection = actor.ImpactDirection;
             Stance = actor.Stance;
+            SmokeSeconds=actor.Team.Smoker==actor && actor.Mobile && actor.QuietAt(tick)
+                ? (tick-actor.Team.SmokeStart+fraction)*Skirmish.Step : 0;
             Dead = Health == Condition.Dead;
             Loaded = actor.Team.Role == Role.Hauler && actor.Team.Reserve > 0 && !Dead;
             Transferring=tick<actor.Team.TransferUntil && !Dead && !actor.Walking;

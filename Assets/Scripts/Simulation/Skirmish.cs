@@ -272,6 +272,8 @@ namespace Siltline
             }
             March(s);
             if (s.Stats.Human) s.PaceEscort(Map.Routes,Ticks);
+            bool quiet=s.Stats.Human && s.Party<0 && !s.Overwatch && s.Work==null &&
+                s.Garrison==null && s.Queue.Count==0 && !Desk(s.Side).Units[s.Id].Pending;
             foreach (var person in s.People)
             {
                 if (person.Health==Condition.Dead) continue;
@@ -304,7 +306,9 @@ namespace Siltline
                     person.Step(Map,Ticks);
                     Timings.Lap(Timings.Part.Walking,t0);
                 }
+                if (quiet && !person.QuietAt(Ticks)) quiet=false;
             }
+            if (s.Stats.Human) s.BreakStep(Ticks,quiet);
             if (s.Work != null && s.Leader.Mobile && !s.Leader.Walking) AdvanceWork(s);
             if (s.Leader.Stalled && !s.Leader.Walking && s.Response != "Held up: no way through")
             {
