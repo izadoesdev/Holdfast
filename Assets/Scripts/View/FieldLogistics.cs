@@ -1,0 +1,316 @@
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class FieldView
+    {
+        // The two skids queue on the bed, then cross the lowered gate in order.
+        // At the main yard the truck turns for the first 80% of its stop. Keep
+        // the load on the turning bed until the tail lines up with the lift.
+        internal readonly struct FreightPose
+        {
+            public static readonly FreightPose Stowed=new(0,false,false);
+            public readonly float Back, Front, BackAcross, FrontAcross;
+            public readonly float Gate, Cover, Raise, Roll, CartFade, CargoFade;
+            public float Weight => 1-(BackAcross+FrontAcross)*.5f;
+
+            public FreightPose(float t,bool edge,bool pickup,float received=0)
+            {
+                // Run the path backwards for pickup. A returning truck can
+                // spend 17 s at the pad; the last 3 s are common to all loads.
+                float first=edge ? .74f : pickup ? .36f : .44f;
+                float second=edge ? .79f : pickup ? .46f : .58f;
+                Back=Mathf.Lerp(3.08f,4.14f,Ease(.18f,first,t));
+                Front=Mathf.Lerp(1.08f,3.04f,Ease(.23f,second,t));
+                BackAcross=Ease(first,edge ? .94f : pickup ? .59f : .78f,t);
+                FrontAcross=Ease(second,pickup ? .72f : 1,t);
+                Gate=Mathf.Clamp01(Mathf.Min(1,t*5.5f)-received*2.6f);
+                if (pickup) Gate*=Mathf.Clamp01((1-t)*4.5f);
+                Cover=Mathf.Clamp01(1-t*6);
+                Raise=Ease(.06f,first-.025f,t)*(1-(pickup ? Ease(.73f,1,t) : Ease(0,1.18f,received)));
+                Roll=.59f*(1-Ease(0,.24f,t))+1.86f*(pickup ? Ease(1,1.92f,t) : Ease(1.16f,4.5f,received));
+                CargoFade=pickup ? Ease(1.73f,1.92f,t) : Ease(4.5f,5.5f,received);
+                CartFade=Mathf.Max(CargoFade,1-Ease(0,.16f,t));
+            }
+
+            static float Ease(float a,float b,float t) => Mathf.SmoothStep(0,1,(t-a)/(b-a));
+        }
+
+        // Observe only the company's two dispatch clocks. A loaded truck can
+        // still be lost right up to the credit tick. Never lower or take away
+        // a consignment on the strength of the countdown alone.
+        internal struct FreightStop
+        {
+            public FreightPose Pose;
+            public Vector2 Bay, Aft;
+            public bool Handling, Received;
+            int deliveries, due;
+            Site receiver;
+
+            // Even with no extra stores, a regular FOB run brings supplies.
+            public static bool HasLoad(SupplyRun run) => run.Cargo>0 || run.Destination?.Type==Works.ForwardBase;
+
+            public void Sample(Skirmish game,SupplyRun run,float fraction)
+            {
+                var arrival=game.Inbound;
+                bool edge=run==null;
+                var state=edge ? arrival.State : run.State;
+                var target=edge ? game.Sites[0] : run.Destination;
+                int count=edge ? arrival.Deliveries : run.Deliveries;
+                bool pickup=state==Freight.Loading;
+                bool online=!game.Sites[0].Lost;
+                float left=edge ? 0 : run.HandlingLeft-fraction*Skirmish.Step;
+                // A truck can wait a long time at its pad. Bring out the
+                // lift only for the approach and the actual pickup.
+                Handling=online && (edge ? state==Freight.Unloading :
+                    !run.Idle && !run.TurnedBack && target!=null && !target.Lost && HasLoad(run) &&
+                    (pickup ? run.Decided && left<=5.76f : state==Freight.Unloading && run.Loaded));
+                if (Handling)
+                {
+                    Bay=edge ? arrival.Position : run.Position;
+                    Aft=edge ? Vector2.right : -run.Facing;
+                    receiver=pickup ? null : target;
+                    deliveries=count;
+                    Received=false;
+                    // Age a confirmed receipt from the transfer, not from
+                    // the first frame rendered after a fast-forward.
+                    due=game.Ticks+(edge ? arrival.UnloadLeft : Mathf.CeilToInt(run.HandlingLeft/Skirmish.Step));
+                    float t=edge ? arrival.UnloadProgress(fraction) : pickup ? left/3 : 1-left/4;
+                    Pose=new FreightPose(pickup ? Mathf.Max(0,t) : Mathf.Clamp01(t),edge,pickup);
+                    return;
+                }
+                if (receiver!=null)
+                {
+                    Received=online && !receiver.Lost && count==deliveries+1;
+                    receiver=null;
+                }
+                if (!Received) return;
+                float age=Mathf.Max(0,game.Ticks-due+fraction)*Skirmish.Step;
+                Received=online && age<5.5f;
+                Pose=new FreightPose(1,edge,false,age);
+            }
+        }
+
+        void Hauler(Figure truck,Camera camera,float phase,float dt,float fraction,SupplyRun run=null)
+        {
+            var arrival=game.Inbound;
+            var lift=truck.Vehicle.Lift ??= new FreightLift(this,truck.Vehicle);
+            lift.Stop.Sample(game,run,fraction);
+            bool edge=run==null;
+            var state=edge ? arrival.State : run.State;
+            bool idle=game.Sites[0].Lost || !edge && run.Idle ||
+                (state is Freight.Loading or Freight.Unloading) && !lift.Stop.Handling;
+            var position=edge ? arrival.Position : run.Position;
+            var at=idle ? position : Vector2.Lerp(edge ? arrival.Previous : run.Previous,position,fraction);
+            var pose=new Motion(at,edge ? arrival.Direction : run.Facing,edge ? arrival.Speed : run.Speed,
+                state,edge ? arrival.Loaded : run.Loaded && FreightStop.HasLoad(run),edge ? -1 : run.DamageTick,idle);
+            if (!edge || arrival.Visible) FreightWear(truck,pose);
+
+            // Keep sampling the stop outside the lens, but never the skeleton.
+            // The lift has its own bounds: it stays at the bay as the truck leaves.
+            bool apron=lift.OnScreen(camera,game.Map);
+            bool draw=(!edge || arrival.Visible) &&
+                (apron && lift.Stop.Handling || InFrame(camera,Sample(truck,pose.Position),Role.Hauler)) &&
+                (!pose.Dead || game.Map.Routes.Free(pose.Position,Travel.Wheel));
+            Show(truck,draw);
+            if (draw) Drive(truck,Role.Hauler,pose,phase,dt);
+            lift.Display(this,camera,draw,apron,pose.Loaded);
+            truck.Point=pose.Position;
+            truck.Placed=draw;
+        }
+
+        // All pieces belong to this hauler's hierarchy and lifetime, including
+        // the yard hand. No person, unit, order or stock is added to the game.
+        internal sealed class FreightLift
+        {
+            public FreightStop Stop;
+            public bool Active => Stop.Handling || Stop.Received;
+            const float Dock=5.92f, WheelRadius=.12f;
+            readonly Transform body, cart, table, handrail, worker;
+            readonly Transform[] wheels=new Transform[4], braces=new Transform[4];
+            readonly Renderer back, front;
+            readonly AnimationClip pull;
+            readonly GameObject actor;
+            readonly UpperBody upper;
+            readonly Renderer[] parts;
+            readonly Material[] paints;
+            readonly Material wrapping;
+            float cartFade, cargoFade;
+            bool stowed;
+
+            public FreightLift(FieldView view,VehicleRig rig)
+            {
+                body=rig.Cargo.parent;
+                cart=new GameObject("Receiving lift").transform;
+                cart.SetParent(body,false);
+                // Freight is a single non-readable mesh. Turn two instances
+                // across the bed as strapped skids, rigid all the way through.
+                // Keep the original pivot/active flag for the real handover.
+                back=Skid("Rear skid");
+                front=Skid("Forward skid");
+                wrapping=back.sharedMaterial;
+                rig.Cargo.GetComponent<Renderer>().enabled=false;
+
+                Renderer Skid(string name)
+                {
+                    var skid=Object.Instantiate(rig.Cargo,body,false);
+                    skid.name=name;
+                    skid.localScale=new Vector3(.438f,.73f,.406f);
+                    var renderer=skid.GetComponent<Renderer>();
+                    renderer.forceRenderingOff=false;
+                    return renderer;
+                }
+
+                // The gate's ribbed panel doubles as the trolley's deck, with
+                // narrow sections for the crossed arms and the push bar.
+                Transform Panel(string name,float width,float depth,float thickness)
+                {
+                    var panel=Object.Instantiate(rig.Gate,cart,false);
+                    panel.name=name;
+                    panel.localScale=new Vector3(width/2.453f,depth/.602f,thickness/.103f);
+                    return panel;
+                }
+                Centre(Panel("Chassis",1.86f,2.11f,.085f),new Vector3(0,.14f,0),Quaternion.Euler(90,0,0));
+                table=Panel("Lift deck",2.26f,2.18f,.078f);
+                handrail=Panel("Drawbar",.61f,.053f,.05f);
+                for (int i=0;i<4;i++)
+                {
+                    int side=i<2 ? -1 : 1;
+                    var wheel=wheels[i]=Object.Instantiate(rig.Wheels[0],cart,false);
+                    wheel.name="Castor";
+                    wheel.localScale=Vector3.one*(WheelRadius/rig.Radius);
+                    wheel.localPosition=new Vector3(side*1.01f,WheelRadius,(i%2==0 ? -.84f : .84f));
+                    braces[i]=Panel("Lift arm",1.62f,.079f,.063f);
+                    if (i%2==0)
+                        Centre(Panel("Upright",.047f,.77f,.053f),new Vector3(side*.26f,.473f,1.18f),Quaternion.Euler(14,0,0));
+                }
+
+                worker=view.Make("Engineer",1);
+                worker.name="Lift attendant";
+                worker.SetParent(cart,false);
+                var animation=worker.GetComponentInChildren<Animation>();
+                animation.playAutomatically=false;
+                animation.Stop();
+                animation.enabled=false;
+                pull=animation.GetClip("Drag");
+                actor=animation.gameObject;
+                worker.GetComponentsInChildren(true,view.joints);
+                upper=new UpperBody(view.joints);
+                view.joints.Clear();
+                parts=cart.GetComponentsInChildren<Renderer>(true);
+                paints=new Material[parts.Length];
+                for (int i=0;i<parts.Length;i++)
+                {
+                    parts[i].forceRenderingOff=false;
+                    paints[i]=parts[i].sharedMaterial;
+                }
+                cart.gameObject.SetActive(false);
+            }
+
+            static void Centre(Transform panel,Vector3 point,Quaternion turn) =>
+                panel.SetLocalPositionAndRotation(point-turn*new Vector3(0,.31f*panel.localScale.y,0),turn);
+
+            Vector2 CentrePoint => Stop.Bay+Stop.Aft*(Dock+Stop.Pose.Roll);
+
+            public bool OnScreen(Camera camera,Battlefield map) =>
+                Active && InFrame(camera,CentrePoint.World(map.Natural(CentrePoint)),Role.Hauler);
+
+            public void Display(FieldView view,Camera camera,bool draw,bool apron,bool loaded)
+            {
+                bool show=apron || draw && Stop.Handling;
+                if (cart.gameObject.activeSelf!=show) cart.gameObject.SetActive(show);
+                bool visible=show || draw && loaded;
+                Toggle(back,visible);
+                Toggle(front,visible);
+                if (!visible || !show && stowed) return;
+                stowed=!show;
+                var pose=show ? Stop.Pose : FreightPose.Stowed;
+                float dim=show ? pose.CartFade : 0;
+                if (dim!=cartFade)
+                {
+                    cartFade=dim;
+                    for (int i=0;i<parts.Length;i++) view.FadePart(parts[i],paints[i],dim);
+                }
+                if (pose.CargoFade!=cargoFade)
+                {
+                    cargoFade=pose.CargoFade;
+                    view.FadePart(back,wrapping,cargoFade);
+                    view.FadePart(front,wrapping,cargoFade);
+                }
+                if (show) Position(view.game.Map,apron ? camera.orthographicSize : float.PositiveInfinity);
+                Slide(back.transform,pose.Back,.54f,pose.BackAcross);
+                Slide(front.transform,pose.Front,-.54f,pose.FrontAcross);
+            }
+
+            void Slide(Transform skid,float bed,float slot,float across)
+            {
+                var turn=Quaternion.Euler(0,90,0);
+                // FBX pivot is 39.5 mm aft of the middle of the stack.
+                float advance=Mathf.Lerp(bed,Dock+slot,across);
+                float lip=.055f*Mathf.SmoothStep(0,1,(advance-3.55f)/.37f);
+                var local=new Vector3(.016f,1.365f+lip,bed);
+                if (across<=0)
+                {
+                    skid.SetLocalPositionAndRotation(local,turn);
+                    return;
+                }
+                var goal=cart.TransformPoint(new Vector3(.016f,deckHeight,slot));
+                skid.SetPositionAndRotation(Vector3.Lerp(body.TransformPoint(local),goal,across),
+                    Quaternion.Slerp(body.rotation,cart.rotation,across)*turn);
+            }
+
+            float deckHeight;
+            void Position(Battlefield map,float zoom)
+            {
+                var p=Stop.Pose;
+                var at=CentrePoint;
+                float floor=map.Elevation(at);
+                float x=map.Elevation(at-Vector2.right)-map.Elevation(at+Vector2.right);
+                float z=map.Elevation(at-Vector2.up)-map.Elevation(at+Vector2.up);
+                var slope=Quaternion.FromToRotation(Vector3.up,new Vector3(x,2,z).normalized);
+                var facing=Quaternion.LookRotation(Stop.Aft.World(0));
+                cart.SetPositionAndRotation(at.World(floor),slope*facing);
+
+                // Match the lip on sloping ground without tying the raised
+                // deck to a vehicle that's turning into or out of the bay.
+                var lip=Stop.Bay+Stop.Aft*4.76f;
+                float high=cart.InverseTransformPoint(lip.World(map.Natural(lip)+1.415f)).y;
+                deckHeight=Mathf.Lerp(.33f,Mathf.Clamp(high,1.1f,1.68f),p.Raise);
+                Centre(table,new Vector3(0,deckHeight-.039f,0),Quaternion.Euler(90,0,0));
+                float span=deckHeight-.24f;
+                float angle=Mathf.Asin(span/1.62f)*Mathf.Rad2Deg;
+                for (int i=0;i<4;i++)
+                {
+                    int side=i<2 ? -1 : 1;
+                    float tilt=i%2==0 ? -angle : angle;
+                    Centre(braces[i],new Vector3(side*(.78f+.074f*(i%2)),.18f+span*.5f,0),Quaternion.Euler(0,90,tilt));
+                    wheels[i].localRotation=Quaternion.Euler(p.Roll*Mathf.Rad2Deg/WheelRadius,0,0);
+                }
+
+                float press=4*p.Raise*(1-p.Raise);
+                var handle=new Vector3(0,.85f-.045f*press,1.273f);
+                Centre(handrail,handle,Quaternion.identity);
+                bool near=zoom<45;
+                if (worker.gameObject.activeSelf!=near) worker.gameObject.SetActive(near);
+                if (!near) return;
+                // Drag has a stowed prop and a backwards, weight-bearing step.
+                // Sample by actual wheel travel, including in reverse on pickup.
+                pull.SampleAnimation(actor,Mathf.Repeat(.16f+p.Roll/GaitSpeed("Drag"),pull.length));
+                var foot=cart.TransformPoint(new Vector3(0,0,1.62f));
+                foot.y=map.Elevation(foot.Ground());
+                worker.position=foot;
+                if (!upper.Valid || zoom>=DetailSize) return;
+                var bones=upper.Bones;
+                var axis=worker.right;
+                bones[1].rotation=Quaternion.AngleAxis(-6-8*press,axis)*bones[1].rotation;
+                bones[3].rotation=Quaternion.AngleAxis(-7*press,axis)*bones[3].rotation;
+                for (int arm=5;arm<=9;arm+=4)
+                {
+                    float side=Mathf.Sign(Vector3.Dot(bones[arm].position-foot,axis));
+                    var grip=cart.TransformPoint(handle)+axis*(side*.19f);
+                    FitChain(bones[arm],bones[arm+1],Reach.Glove(bones[arm+1],bones[arm+2]),grip);
+                }
+            }
+        }
+    }
+}

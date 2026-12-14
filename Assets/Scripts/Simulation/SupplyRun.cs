@@ -70,6 +70,7 @@ namespace Siltline
         bool outbound = true, deliveredSinceLoss;
         int cursor, revision = -1;
         float wait = 3;
+        internal float HandlingLeft => Mathf.Max(0,wait);
 
         public SupplyRun(Battlefield map,Vector2 site,Vector2 yard)
         {

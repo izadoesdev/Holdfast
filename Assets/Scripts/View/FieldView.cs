@@ -93,15 +93,31 @@ namespace Siltline
             if (camera.cullingMask != mask) camera.cullingMask = mask;
         }
 
-        // A building going up: stakes and stacked materials first, then its frame,
-        // then the finished building once the crew completes it.
+        // Each job owns its temporary geometry. Compound sites have two builds
+        // under the same footprint; laid line sections can stay on completion.
         sealed class Project
         {
             public Transform Body;
-            public Renderer[] Parts;
-            public bool Staged;
-            public readonly List<Transform> Segments = new List<Transform>();
-            public int Shown = -1;
+            public ConstructionKit.Build Main, Annex;
+            public List<Transform> Segments;
+            public int HandedOver;
+            public float Shown = -1;
+
+            static void Remove(Transform item)
+            {
+                if (!item) return;
+                item.gameObject.SetActive(false);
+                Object.Destroy(item.gameObject);
+            }
+
+            public void Clear()
+            {
+                Remove(Body);
+                if (Main!=null) Object.Destroy(Main.Mesh);
+                if (Annex!=null) Object.Destroy(Annex.Mesh);
+                if (Segments!=null)
+                    foreach (var segment in Segments) Remove(segment);
+            }
         }
 
         // One enterable building: its shell, roof, sandbags, timber and damage
@@ -276,6 +292,7 @@ namespace Siltline
             public float Rise, RiseVelocity, HoldUntil, Standing;
             public int LastRoom=-1, LastPost=-1;
             public float LastFloor, Missing, Opacity=1;
+            public FieldWear Wear;
             public Material[] Original;
             public Vector2 Point;
             public Vector2 RejoinOffset;
@@ -675,6 +692,7 @@ namespace Siltline
             tickFraction=fraction;
             footing.Begin();
             assistance.Clear();
+            ++wearPass;
             foreach (var f in gesturing) f.Upper.Restore();
             gesturing.Clear();
             foreach (var f in grounded)
@@ -712,6 +730,7 @@ namespace Siltline
                     // A vacancy stays empty until the recruit's first report.
                     if (pose.Recovered || g.People[i].Recovered) { Show(f,false); continue; }
                     if (g.Stats.Human && f.Person.Key!=g.People[i].Key) Outfit(f,g.People[i].Key);
+                    f.Wear.Observe(game.Map,g.People[i].Key,g.Role,pose,game.Ticks,wearPass,f.Vehicle?.Track ?? 0);
                     Count(pose);
                     Vector3 coordinate=Sample(f,pose.Position);
                     bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);
@@ -821,6 +840,7 @@ namespace Siltline
         void Animate(Figure f,Role role,Motion pose,float phase,float dt,bool signal)
         {
             bool human=Profile.Roster[(int)role].Human;
+            if (human && f.Wear.Dirty) Opacity(f,f.Opacity,true);
             bool fallen=human && (pose.Dead || pose.Health==Condition.Unable || pose.Pose==Duty.Evacuated);
             if (fallen) f.RejoinOffset=Vector2.zero;
             var point=pose.Position;
@@ -984,23 +1004,7 @@ namespace Siltline
                 f.Original=new Material[f.Renderers.Length];
                 for (int i=0;i<f.Renderers.Length;i++) f.Original[i]=f.Renderers[i].sharedMaterial;
             }
-            var paint=f.Vehicle?.Tint ?? Color.white;
-            paint.a=alpha;
-            fade.Clear();
-            fade.SetColor("_BaseColor",paint);
-            for (int i=0;i<f.Renderers.Length;i++)
-            {
-                var r=f.Renderers[i];
-                if (alpha>=1)
-                {
-                    if (f.Opacity<1) r.sharedMaterial=f.Original[i];
-                    r.SetPropertyBlock(paint==Color.white ? null : fade);
-                    continue;
-                }
-                if (f.Opacity==1) r.sharedMaterial=faded;
-                fade.SetTexture("_BaseMap",f.Original[i].GetTexture("_BaseMap") ?? Texture2D.whiteTexture);
-                r.SetPropertyBlock(fade);
-            }
+            PaintWear(f,alpha);
             f.Opacity=alpha;
         }
 
@@ -1078,13 +1082,15 @@ namespace Siltline
                 var point=enemy.Motion.Position;
                 sightings.TryGetValue(enemy.Key,out var f);
                 var coordinate=f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
-                if (!InFrame(camera,coordinate,enemy.Role) || CutAway(enemy.Motion))
+                bool draw=InFrame(camera,coordinate,enemy.Role) && !CutAway(enemy.Motion);
+                if (draw && f==null)
+                    sightings.Add(enemy.Key,f=Create(enemy.Role.ToString(),-1,enemy.Key));
+                ContactWear(f,enemy);
+                if (!draw)
                 {
                     if (f!=null) HideContact(f);
                     continue;
                 }
-                if (f==null)
-                    sightings.Add(enemy.Key,f=Create(enemy.Role.ToString(),-1,enemy.Key));
                 if (f.ActiveIndex<0)
                 {
                     f.ActiveIndex=activeContacts.Count;
@@ -1132,59 +1138,30 @@ namespace Siltline
 
         void Sites(Camera camera,float fraction,float dt,float phase)
         {
-            // Freight has no roster entry. Apply the same camera bounds and
-            // footprint retirement as for player-controlled vehicles.
-            void Hauler(Figure truck,in Motion pose)
-            {
-                bool draw=InFrame(camera,Sample(truck,pose.Position),Role.Hauler) &&
-                    (!pose.Dead || game.Map.Routes.Free(pose.Position,Travel.Wheel));
-                Show(truck,draw);
-                if (draw) Drive(truck,Role.Hauler,pose,phase,dt);
-                truck.Point=pose.Position;
-                truck.Placed=draw;
-            }
-
-            // Dispatch clocks stop while the main yard is lost. Don't play
-            // the last interpolated stride or a transfer every tick on hold.
-            bool offline=game.Sites[0].Lost;
-            var arrival=game.Inbound;
-            if (arrival.Visible)
-            {
-                var p=offline ? arrival.Position : Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
-                Hauler(inbound,new Motion(p,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded,idle:offline));
-            }
-            else if (inbound.Shown)
-            {
-                Show(inbound,false);
-                inbound.Placed=false;
-            }
+            Hauler(inbound,camera,phase,dt,fraction);
             Bases(game.Company,companySites);
             Bases(game.Rival,rivalSites);
             while (fences < game.Map.Defences.Count)
             {
                 var line = game.Map.Defences[fences++];
+                if (KeepLeg(line.type,line.a,line.b,line.side) || line.a==line.b) continue;
+                // Lay counts from the start of this leg, not the previous fence.
+                lines.Clear();
                 Lay(line.type,line.a,line.b,1,lines,line.side);
             }
-            foreach (var item in freight)
-            {
-                var run = item.Key;
-                var at=offline ? run.Position : Vector2.Lerp(run.Previous,run.Position,fraction);
-                Hauler(item.Value,new Motion(at,run.Facing,run.Speed,run.State,run.Loaded,run.DamageTick,offline || run.Idle));
-            }
+            foreach (var item in freight) Hauler(item.Value,camera,phase,dt,fraction,item.Key);
             foreach (var work in game.WorksInProgress)
             {
-                if (work.Type == Works.Trench || work.Building!=null) continue;
+                if (!ShowWork(work)) continue;
                 if (!construction.TryGetValue(work,out var project))
                     construction.Add(work,project = Begin(work));
                 Advance(work,project);
             }
             foreach (var pair in construction)
-                if (!game.WorksInProgress.Contains(pair.Key)) finished.Add(pair.Key);
+                if (!ShowWork(pair.Key) || !game.WorksInProgress.Contains(pair.Key)) finished.Add(pair.Key);
             foreach (var work in finished)
             {
-                var project = construction[work];
-                if (project.Body) Object.Destroy(project.Body.gameObject);
-                foreach (var segment in project.Segments) Object.Destroy(segment.gameObject);
+                construction[work].Clear();
                 construction.Remove(work);
             }
             finished.Clear();
@@ -1236,31 +1213,35 @@ namespace Siltline
 
         static float Segment(Works type) => type == Works.Sandbags ? 2 : 4;
 
-        // Segments along a drawn path, leg by leg; the first share of them only.
-        void LayPath(Works type,List<Vector2> path,float share,List<Transform> into)
+        // Keep the start of the live section planted as the head moves. Only
+        // the last section and any newly reached ones need placement.
+        void LayPath(Assignment work,Project project)
         {
-            float total = 0;
-            for (int i = 1; i < path.Count; ++i) total += (path[i]-path[i-1]).magnitude;
-            float shown = total*share, laid = 0;
+            var path=work.Path;
+            var into=project.Segments;
+            float unit=Segment(work.Type), remaining=work.Metres;
             int index = 0;
-            for (int i = 1; i < path.Count && laid < shown; ++i)
+            for (int i=1; i<path.Count && remaining>0; ++i)
             {
-                var a = path[i-1];
-                var b = path[i];
-                float leg = (b-a).magnitude;
-                int count = Mathf.Max(1,Mathf.RoundToInt(leg/Segment(type)));
-                var along = (b-a)/Mathf.Max(.01f,leg);
-                var turn = Quaternion.LookRotation(along.World(0));
-                for (int k = 0; k < count && laid+leg*(k+1)/count <= shown+.01f; ++k, ++index)
+                var a=path[i-1];
+                var delta=path[i]-a;
+                float leg=delta.magnitude;
+                if (leg<.001f) continue;
+                int count=Mathf.Max(1,Mathf.RoundToInt(leg/unit));
+                float span=leg/count;
+                var along=delta/leg;
+                for (int k=Mathf.Max(0,into.Count-1-index); k<count; ++k)
                 {
-                    if (index < into.Count) continue;
-                    var at = a+along*((k+.5f)*leg/count);
-                    var piece = Make(Blueprint.Of(type).Model,1);
-                    piece.SetPositionAndRotation(at.World(game.Map.Natural(at)),turn);
-                    piece.localScale = new Vector3(1,1,leg/count/Segment(type));
-                    into.Add(piece);
+                    float laid=Mathf.Min(span,remaining-k*span);
+                    if (laid<.001f) return;
+                    if (index+k==into.Count) into.Add(Make(work.Plan.Model,1));
+                    var piece=into[index+k];
+                    var at=a+along*(k*span+laid*.5f);
+                    piece.SetPositionAndRotation(at.World(game.Map.Natural(at)),Quaternion.LookRotation(along.World(0)));
+                    piece.localScale=new Vector3(1,1,laid/unit);
                 }
-                laid += leg;
+                index+=count;
+                remaining-=leg;
             }
         }
 
@@ -1286,32 +1267,50 @@ namespace Siltline
         Project Begin(Assignment work)
         {
             var project = new Project();
-            if (work.Line) return project;
-            project.Body = Place(work.Plan.Model,work.Start,1,work.Yaw,out project.Parts);
-            foreach (var r in project.Parts)
-                if (Stage(r.name)) { project.Staged=true; break; }
+            if (work.Line)
+            {
+                project.Segments=new List<Transform>();
+                return project;
+            }
+            var house=work.Building;
+            if (work.Type==Works.Fortify)
+            {
+                var repair=project.Body=new GameObject("Shoring").transform;
+                repair.SetParent(root,false);
+                repair.SetPositionAndRotation(house.Center.World(game.Map.Natural(house.Center)),Quaternion.Euler(0,house.Yaw,0));
+                project.Main=kit.Assemble(repair,null,house);
+                return project;
+            }
+            var at=work.Conversion ? Footprint.ToWorld(new Vector2(0,-.72f),house.Doorway,house.Yaw) : work.Start;
+            string model=work.Conversion ? work.Plan.Model+"Sign" : work.Plan.Model;
+            var body=project.Body=Place(model,at,1,work.Yaw,out var parts);
+            if (model is "Lookout" or "FieldSchool")
+            {
+                project.Main=kit.Assemble(body.GetChild(0),parts);
+                project.Annex=kit.Assemble(body.GetChild(1),parts);
+            }
+            else project.Main=kit.Assemble(body,parts);
             return project;
         }
 
-        // Stakes and stacked materials when the site is marked out, the frame
-        // once the crew is a third of the way, the building when they finish.
+        // Work, not elapsed time or the last reported crew count, drives every
+        // course. The two halves of a compound share one grading pass.
         void Advance(Assignment work,Project project)
         {
+            float progress=work.Progress;
+            if (progress==project.Shown) return;
+            project.Shown=progress;
             if (work.Line)
             {
-                LayPath(work.Type,work.Path,work.Progress,project.Segments);
+                LayPath(work,project);
                 return;
             }
-            int stage = work.Progress < .34f ? 0 : 1;
-            if (stage == project.Shown) return;
-            project.Shown = stage;
-            foreach (var r in project.Parts)
+            if (project.Annex!=null)
             {
-                var name=r.name;
-                r.enabled = !project.Staged || name.EndsWith("_Site") || stage>=1 && name.EndsWith("_Frame");
+                project.Annex.Show(Mathf.InverseLerp(.12f,1,progress));
+                progress+=.11f*Mathf.InverseLerp(.4f,.88f,progress);
             }
-            float k = work.Plan.Scale;
-            if (!project.Staged) project.Body.localScale = new Vector3(k,stage == 0 ? .25f : .7f,k);
+            project.Main.Show(progress);
         }
 
         // The blueprint under the cursor: translucent green where it can go, red
@@ -2244,6 +2243,8 @@ namespace Siltline
                 if (b.LowerPanes) Object.Destroy(b.LowerPanes);
                 if (b.UpperPanes) Object.Destroy(b.UpperPanes);
             }
+            foreach (var project in construction.Values) project.Clear();
+            construction.Clear();
             effects.Dispose();
             land.Dispose();
         }

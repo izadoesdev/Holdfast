@@ -211,6 +211,7 @@ namespace Siltline
         void Load(MatchRules rules,Panel destination)
         {
             SetLive(false);
+            AudioListener.pause=true;
             Menu=Panel.Loading;
             loading=BuildBattle(rules,destination).GetEnumerator();
             hud.SetVerticesDirty();
@@ -247,7 +248,7 @@ namespace Siltline
             if (SnowMap) winter ??= layout.Frostmill();
             // A new chance for the rival's choices each battle; checks play a fixed one.
             Game = new Skirmish(SnowMap ? winter : layout,rules,Application.isBatchMode ? 0 : System.Environment.TickCount);
-            ambience.Reset();
+            ambience.Reset(Game.Map);
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map);
             Rig.Halt();
@@ -255,7 +256,7 @@ namespace Siltline
             View = new FieldView(Game, world) { Foley=ambience.Foley };
             yield return "Surveying the valley";
             foreach (var step in View.Build()) yield return step;
-            sounds = new FieldAudio(Game, world);
+            sounds = new FieldAudio(Game, world) { Ear=ambience.Ear };
             ApplyOptions();
             marks = new FieldMarks(this, world);
             Selection.Clear();
@@ -688,12 +689,13 @@ namespace Siltline
                 if (MenuMotion) MenuTime+=Mathf.Min(.05f,Time.unscaledDeltaTime);
                 Rig.TitleShot(MenuTime);
             }
-            ambience.Foley.Begin(Rig,Phase,stopped || Muted,Fast);
+            // The last tick can open the results panel. Prime the field ear
+            // before any of the view's contact offers, including the late pass.
+            stopped|=Modal;
+            AudioListener.pause=stopped;
+            ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast);
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
-            ambience.Update(Game.Map,Rig,Phase,stopped,Muted);
             Rig.Shake(View.Jolt);
-            // The field falls silent while it stands still.
-            AudioListener.pause = stopped;
             sounds.Listen(Rig,Fast,remainder/Skirmish.Step,View.Burning);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,Dragging && Mode==Tool.Build && Plan.Line ? Drawn() : null,BuildYaw,Invalid == null);
             FieldMs = Elapsed(ref started);

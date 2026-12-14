@@ -39,6 +39,7 @@ namespace Siltline
             public bool TracksDirty;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover;
             public bool Latched, FreightChanged;
+            public FreightLift Lift;
             public int WreckTick=-1;
             public bool Settled;
             public Color Tint=Color.white;
@@ -187,6 +188,7 @@ namespace Siltline
                 float previous=Work;
                 float deployed=service && !pose.Dead ? 1 : 0;
                 Work=!placed && !Cab ? deployed : Mathf.MoveTowards(Work,deployed,dt*(stopped || service ? 1.3f : 2.6f));
+                if (Lift is { Active:true } && !pose.Dead) Work=Lift.Stop.Pose.Gate;
                 Latched=placed && dt>0 && !pose.Dead && (Gate || LeftDoor) &&
                     (previous<.87f && Work>=.87f || previous>.075f && Work<=.075f);
                 float w=Mathf.SmoothStep(0,1,Work);
@@ -235,7 +237,7 @@ namespace Siltline
                 }
                 if (Gate)
                 {
-                    float open=role==Role.Workshop ? 90 : role==Role.Hauler ? 104 : 88;
+                    float open=role==Role.Workshop || Lift!=null ? 90 : role==Role.Hauler ? 104 : 88;
                     Gate.localRotation=Quaternion.Euler(open*Hinge(Work)+59*impact,0,0);
                 }
                 if (Cargo)
@@ -245,6 +247,7 @@ namespace Siltline
                     if (change) Cargo.gameObject.SetActive(pose.Loaded);
                     float target=pose.Loaded && !pose.Transferring ? 1 : 0;
                     Cover=placed && !pose.Dead ? Mathf.MoveTowards(Cover,target,dt*1.72f) : target;
+                    if (Lift is { Active:true } && !pose.Dead) Cover=Lift.Stop.Pose.Cover;
                     // The leading hoop clears the stack before the fabric
                     // pulls taut. The crates themselves stay rigid on the bed.
                     float slack=4*Cover*(1-Cover);
@@ -363,7 +366,7 @@ namespace Siltline
             }
             var tint=pose.Dead ? Color.Lerp(new Color(.69f,.6f,.49f),new Color(.31f,.31f,.33f),impact)
                 : Color.Lerp(Color.white,new Color(.54f,.47f,.39f),pose.Wear);
-            if (rig.Tint!=tint)
+            if (rig.Tint!=tint || f.Wear.Dirty)
             {
                 rig.Tint=tint;
                 Opacity(f,f.Opacity,true);
@@ -483,7 +486,7 @@ namespace Siltline
             var v=f.Vehicle;
             bool tracked=v.Hubs.Length>0;
             float speed=pose.Dead ? 0 : pose.Speed;
-            float load=pose.Loaded ? 1 : 0;
+            float load=v.Lift is { Active:true } ? v.Lift.Stop.Pose.Weight : pose.Loaded ? 1 : 0;
             if (!f.Placed)
             {
                 v.Speed=speed;

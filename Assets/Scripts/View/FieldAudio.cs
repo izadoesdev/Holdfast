@@ -57,8 +57,9 @@ namespace Siltline
         static float[] samples;
         readonly List<Heard> heard = new List<Heard>(128);
         static readonly System.Comparison<Heard> louder = (a,b) => b.Gain.CompareTo(a.Gain);
-        readonly List<Rumble> rumbles = new List<Rumble>(64);
-        static readonly System.Comparison<Rumble> nearer = (a,b) => b.Gain.CompareTo(a.Gain);
+        internal FieldAcoustics Ear;
+        readonly Rumble[] rumbles = new Rumble[Beds*2];
+        int rumbleCount;
         readonly List<VisibleEnemy> seen = new List<VisibleEnemy>(64);
         bool[] fallen = new bool[64];
         uint dice = 0x9e3779b9;
@@ -84,7 +85,8 @@ namespace Siltline
         {
             public int Key;
             public Role Role;
-            public float Gain, Pan, Distance, Load;
+            public Vector2 Point;
+            public float Gain, Pan, Distance, Load, Cutoff;
             public bool Digging, Watching;
         }
 
@@ -472,7 +474,7 @@ namespace Siltline
         // Our vehicles and the enemy's in sight, loudest first.
         void Gather(FieldCamera rig,float fraction,bool fast)
         {
-            rumbles.Clear();
+            rumbleCount = 0;
             // Zoomed out to the district the engines fall silent; at 4x, under
             // heavy fighting and while rounds fly near the middle of the view
             // they sink under the fire.
@@ -484,7 +486,15 @@ namespace Siltline
                     (shots[i].Impact.Ground()-rig.Focus).sqrMagnitude < reach*reach) ++near;
             float fighting = Mathf.Max(Mathf.Max(intensity,duckPass),near/4f)*CombatVolume;
             float duck = quiet = Mathf.InverseLerp(150,75,rig.Span)*(fast ? .6f : 1)*Mathf.Lerp(1,.35f,fighting);
-            if (duck <= 0) return;
+            if (duck <= 0 || EffectsVolume <= 0 || Ear is { Silent:true } || Ear is { Cut:true })
+            {
+                foreach (var bed in beds)
+                {
+                    bed.Next = int.MinValue;
+                    Stop(bed);
+                }
+                return;
+            }
             var groups = game.Groups;
             for (int i = 0; i < groups.Count; ++i)
             {
@@ -496,35 +506,98 @@ namespace Siltline
             for (int i = 0; i < seen.Count; ++i)
                 if (!Profile.Roster[(int)seen[i].Role].Human && !seen[i].Motion.Dead)
                     Add(rig,-1-seen[i].Key,seen[i].Role,seen[i].Motion,duck);
-            rumbles.Sort(nearer);
+
+            // The visible delivery and our depot trucks aren't roster groups.
+            // Use the same interpolated movement and offline hold as FieldView.
+            bool offline = game.Sites[0].Lost;
+            var arrival = game.Inbound;
+            if (arrival.Visible)
+            {
+                var at = offline ? arrival.Position : Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
+                Add(rig,int.MaxValue,Role.Hauler,new Motion(at,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded,idle:offline),duck);
+            }
+            for (int i = 0; i < game.Sites.Count; ++i)
+            {
+                var site = game.Sites[i];
+                var run = site.Run;
+                if (site.Lost || run == null || run.Wrecked) continue;
+                var at = offline ? run.Position : Vector2.Lerp(run.Previous,run.Position,fraction);
+                Add(rig,int.MaxValue-1-i,Role.Hauler,new Motion(at,run.Facing,run.Speed,run.State,run.Loaded,idle:offline || run.Idle),duck);
+            }
+
+            // Trace at most two candidates per bed, then re-rank the prefix
+            // in place so a screened engine can yield to one on the open road.
+            if (Ear == null) return;
+            int count = rumbleCount;
+            rumbleCount = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                var r = rumbles[i];
+                var path = Ear.Trace(r.Point.World(game.Map.Natural(r.Point)+1.1f));
+                r.Gain *= path.Gain;
+                r.Pan = path.Pan;
+                r.Cutoff = path.Cutoff;
+                if (r.Gain >= .004f) Rank(r);
+            }
         }
 
         void Add(FieldCamera rig,int key,Role role,in Motion pose,float duck)
         {
             var machine = Machine(role);
             if (machine.engine == null) return;
-            var (gain,pan,distance,_) = Place(rig,pose.Position);
-            gain *= machine.level*duck;
+            var (gain,pan,distance,ground) = Place(rig,pose.Position);
+            // Place has a 30 m plateau. Resolve the near field too when
+            // following a vehicle, without raising its existing bus level.
+            float range = Mathf.Max(12,rig.Span*.8f);
+            gain *= machine.level*duck/Mathf.Sqrt(1+ground*ground/(range*range));
             if (gain < .004f) return;
             float load = Mathf.Clamp01(pose.Speed/Mathf.Max(.5f,Profile.Roster[(int)role].Speed)+Mathf.Abs(pose.Turn)*.2f);
-            rumbles.Add(new Rumble
+            Rank(new Rumble
             {
-                Key = key, Role = role, Gain = gain, Pan = pan, Distance = distance, Load = load,
+                Key = key, Role = role, Gain = gain, Pan = pan, Distance = distance, Load = load, Point = pose.Position, Cutoff = 22000,
                 Digging = role == Role.Mole && pose.Pose == Duty.Working,
                 Watching = Profile.Armored(role) && pose.Alert && !pose.Firing && pose.Speed < .3f
             });
+        }
+
+        void Rank(in Rumble item)
+        {
+            if (rumbleCount == rumbles.Length && item.Gain <= rumbles[^1].Gain) return;
+            int i = Mathf.Min(rumbleCount,rumbles.Length-1);
+            while (i > 0 && rumbles[i-1].Gain < item.Gain)
+            {
+                rumbles[i] = rumbles[i-1];
+                --i;
+            }
+            rumbles[i] = item;
+            if (rumbleCount < rumbles.Length) ++rumbleCount;
+        }
+
+        static void Stop(Bed bed)
+        {
+            if (bed.Key == int.MinValue) return;
+            bed.Engine.Stop(); bed.Gear.Stop(); bed.Work.Stop();
+            bed.Key = int.MinValue;
+            bed.Level = bed.Target = 0;
+            bed.Now = default;
         }
 
         // Keep each bed on its vehicle while that stays among the loudest; a
         // bed whose vehicle drops out fades, then takes the next one.
         void Assign(float time)
         {
-            int count = Mathf.Min(Beds,rumbles.Count);
+            int count = Mathf.Min(Beds,rumbleCount);
             foreach (var bed in beds)
             {
                 bed.Target = 0;
                 for (int i = 0; i < count; ++i)
                     if (rumbles[i].Key == bed.Key) { bed.Now = rumbles[i]; bed.Target = rumbles[i].Gain; break; }
+                // Don't fade a last-known engine through a loss of sight.
+                if (bed.Key < 0 && bed.Key != int.MinValue && bed.Target == 0 &&
+                    (view == null || !view.InSight.Contains(-1-bed.Key))) Stop(bed);
+                // If the current engine came back before fading out, release
+                // its queued replacement for another bed this frame.
+                if (bed.Target > 0) bed.Next = int.MinValue;
                 if (bed.Next != int.MinValue)
                 {
                     bool wanted = false;
@@ -653,6 +726,7 @@ namespace Siltline
             }
             foreach (var bed in beds)
             {
+                if (bed.Key == int.MinValue) continue;
                 float lift = bed.Level*bus*EffectsVolume;
                 // An idling engine is a murmur; under load it comes up.
                 bed.Engine.volume = lift*(.3f+.7f*bed.Throttle);
@@ -661,12 +735,9 @@ namespace Siltline
                 bed.Gear.pitch = Mathf.Lerp(.55f,1.25f,bed.Throttle);
                 bed.Work.volume = lift*bed.WorkLevel;
                 bed.Engine.panStereo = bed.Gear.panStereo = bed.Work.panStereo = bed.Now.Pan;
-                bed.Air.cutoffFrequency = Muffle(bed.Now.Distance);
+                bed.Air.cutoffFrequency = Mathf.Min(Muffle(bed.Now.Distance),bed.Now.Cutoff);
                 if (bed.Level <= .002f && bed.Target == 0 && bed.Engine.isPlaying && bed.Next == int.MinValue)
-                {
-                    bed.Engine.Stop(); bed.Gear.Stop(); bed.Work.Stop();
-                    bed.Key = int.MinValue;
-                }
+                    Stop(bed);
             }
             fire.volume = fireLevel*bus*EffectsVolume;
         }

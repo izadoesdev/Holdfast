@@ -1,0 +1,148 @@
+using System;
+using UnityEngine;
+using Object=UnityEngine.Object;
+
+namespace Siltline.Editor
+{
+    public static class ConstructionChecks
+    {
+        static void Require(bool ok,string reason)
+        {
+            if (!ok) throw new InvalidOperationException("Construction: "+reason);
+        }
+
+        public static void Run()
+        {
+            var kit=new FieldView.ConstructionKit();
+            foreach (var plan in Blueprint.Catalog)
+            {
+                // The compounds use the tower, bunkhouse and relay below.
+                if (!plan.Placeable || plan.Line || plan.Type is Works.FieldSchool or Works.Lookout or Works.Outpost) continue;
+                Model(kit,plan.Model);
+                if (plan.Adaptable) Model(kit,plan.Model+"Sign");
+            }
+            Compound(kit);
+            Repair(kit);
+            Require(!FieldView.ShowWork(new Assignment { Type=Works.Barracks, Side=-1 }),"opposing plan drawn");
+            Require(!FieldView.ShowWork(new Assignment { Type=Works.Trench }),"duplicate trench");
+        }
+
+        static void Model(FieldView.ConstructionKit kit,string model)
+        {
+            var asset=Resources.Load<GameObject>("Field/Models/"+model);
+            Require(asset,"missing "+model);
+            var body=Object.Instantiate(asset).transform;
+            body.name=model;
+            var scale=new Vector3(.73f,1,.73f);
+            body.localScale=scale;
+            var parts=body.GetComponentsInChildren<Renderer>();
+            FieldView.ConstructionKit.Build build=null;
+            try
+            {
+                build=kit.Assemble(body,parts);
+                var mesh=build.Mesh;
+                build.Show(0);
+                Require(Array.TrueForAll(parts,r=>r.enabled==r.name.EndsWith("_Site")),model+" already built at mark-out");
+                uint last=0;
+                int changes=0;
+                for (int step=5;step<=95;step+=5)
+                {
+                    build.Show(step*.01f);
+                    uint count=mesh.GetIndexCount(0);
+                    if (count!=last) changes++;
+                    last=count;
+                }
+                Require(changes>=6 && last>0,model+" lacks intermediate courses");
+                if (model=="Barracks")
+                {
+                    var vertices=mesh.vertices;
+                    float Top(float progress)
+                    {
+                        build.Show(progress);
+                        float top=0;
+                        foreach (int index in mesh.triangles) top=Mathf.Max(top,vertices[index].y);
+                        return top;
+                    }
+                    Require(Top(.4f)<1.5f && Top(.5f)>3 && Top(.95f)>3.3f,"grading, trusses and fly out of sequence");
+                }
+                build.Show(.65f);
+                if (!model.EndsWith("Sign"))
+                    Require(Array.Exists(parts,r=>r.enabled && r.name.EndsWith("_Frame")),model+" frame not tied in");
+                var hold=mesh.GetIndexCount(0);
+                build.Show(.65f);
+                Require(hold==mesh.GetIndexCount(0) && body.localScale==scale,model+" changed while paused or resized");
+                build.Show(1);
+                Require(mesh.GetIndexCount(0)==0 && Array.TrueForAll(parts,
+                    r=>r.enabled!=(r.name.EndsWith("_Site") || r.name.EndsWith("_Frame"))),model+" dirty handoff");
+            }
+            finally
+            {
+                if (build!=null) Object.DestroyImmediate(build.Mesh);
+                Object.DestroyImmediate(body.gameObject);
+            }
+        }
+
+        // Both builds see one renderer array, inherit one compact footprint
+        // and borrow the same index scratch. Neither may advance its neighbour.
+        static void Compound(FieldView.ConstructionKit kit)
+        {
+            var root=new GameObject("Lookout").transform;
+            root.localScale=new Vector3(.7f,1,.7f);
+            Transform Add(string name,float x)
+            {
+                var child=Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+name),root,false).transform;
+                child.name=name;
+                child.localPosition=Vector3.right*x;
+                return child;
+            }
+            FieldView.ConstructionKit.Build a=null,b=null;
+            try
+            {
+                var tower=Add("Watchtower",-3.25f);
+                var relay=Add("Relay",2);
+                var parts=root.GetComponentsInChildren<Renderer>();
+                a=kit.Assemble(tower,parts);
+                b=kit.Assemble(relay,parts);
+                a.Show(.67f);
+                uint count=a.Mesh.GetIndexCount(0);
+                b.Show(.2f);
+                Require(count>0 && a.Mesh.GetIndexCount(0)==count &&
+                    Array.Exists(parts,r=>r.enabled && r.name.EndsWith("_Frame") && r.transform.IsChildOf(tower)) &&
+                    Array.Exists(parts,r=>r.enabled && r.name.EndsWith("_Site") && r.transform.IsChildOf(relay)),
+                    "compound stages interfere");
+            }
+            finally
+            {
+                if (a!=null) Object.DestroyImmediate(a.Mesh);
+                if (b!=null) Object.DestroyImmediate(b.Mesh);
+                Object.DestroyImmediate(root.gameObject);
+            }
+        }
+
+        static void Repair(FieldView.ConstructionKit kit)
+        {
+            var house=new Structure(0,"Barn","Repair",new Vector2(40,40),31,5,new Routes()) { Integrity=.2f };
+            house.BreakOrigin=Footprint.ToWorld(new Vector2(0,house.Half.y),house.Center,house.Yaw);
+            var job=new Assignment { Type=Works.Clinic, Building=house };
+            Require(!FieldView.ShowWork(job),"conversion on a ruined shell");
+            job.Type=Works.Fortify;
+            Require(FieldView.ShowWork(job),"repair hidden");
+            var root=new GameObject("Repair");
+            FieldView.ConstructionKit.Build build=null;
+            try
+            {
+                build=kit.Assemble(root.transform,null,house);
+                build.Show(.8f);
+                Require(build.Mesh.bounds.center.z>house.Half.y && build.Mesh.GetIndexCount(0)>0 &&
+                    house.Integrity==.2f,"shoring on wrong face or changed integrity");
+                house.Integrity=0;
+                Require(!FieldView.ShowWork(job),"shoring after collapse");
+            }
+            finally
+            {
+                if (build!=null) Object.DestroyImmediate(build.Mesh);
+                Object.DestroyImmediate(root);
+            }
+        }
+    }
+}

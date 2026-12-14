@@ -19,6 +19,7 @@ namespace Siltline.Editor
             Traffic(game);
             YardLeg();
             UnloadingBay();
+            YardLift();
             FreightLoss();
         }
 
@@ -211,6 +212,40 @@ namespace Siltline.Editor
                 map.Routes.Searches-searches<=4,$"needless {distance:F1} m unloading detour or excessive searches");
         }
 
+        static void YardLift()
+        {
+            var game=new Skirmish(Vale.Load());
+            var stop=new FieldView.FreightStop();
+            int due=DeliverySchedule.First*Production.TicksPerSecond;
+            for (int i=0;i<due-10;i++) game.Tick();
+            stop.Sample(game,null,.5f);
+            var pose=stop.Pose;
+            Require(stop.Handling && !stop.Received && game.Inbound.Deliveries==0 &&
+                pose.BackAcross>pose.FrontAcross && pose.Weight is >0 and <1 && pose.Raise==1,
+                "scheduled freight did not cross the gate in stages");
+            var reentry=new FieldView.FreightStop();
+            reentry.Sample(game,null,.5f);
+            stop.Sample(game,null,.5f);
+            Require(reentry.Pose.BackAcross==pose.BackAcross && stop.Pose.FrontAcross==pose.FrontAcross,
+                "re-entry or pause advanced a skid");
+            game.Sites[0].Lost=true;
+            reentry.Sample(game,null,.5f);
+            Require(!reentry.Handling && !reentry.Received,"offline yard still unloading");
+            game.Sites[0].Lost=false;
+            var bay=stop.Bay;
+            for (int i=0;i<10;i++) game.Tick();
+            stop.Sample(game,null,0);
+            Require(stop.Received && !stop.Handling && stop.Pose.Weight==0 && game.Inbound.Deliveries==1,
+                "yard handover missed the delivery tick");
+            for (int i=0;i<40;i++) game.Tick();
+            stop.Sample(game,null,0);
+            Require(stop.Received && stop.Pose.Raise==0 && stop.Pose.Roll>0 && stop.Bay==bay &&
+                game.Inbound.Position!=bay,"received freight followed the departing truck");
+            for (int i=0;i<80;i++) game.Tick();
+            stop.Sample(game,null,0);
+            Require(!stop.Handling && !stop.Received,"old shipment replayed after leaving the yard");
+        }
+
         static void FreightLoss()
         {
             // Same open road as RoadChecks, away from either side's starting units.
@@ -223,9 +258,18 @@ namespace Siltline.Editor
             game.Sites.Add(site);
             game.Sites[0].Ammo=480;
             var home=run.Position;
+            var stop=new FieldView.FreightStop();
+            bool pickup=false,unload=false;
             void Until(Freight phase)
             {
-                for (int i=0;i<1200 && run.State!=phase;i++) game.Tick();
+                for (int i=0;i<1200 && run.State!=phase;i++)
+                {
+                    game.Tick();
+                    stop.Sample(game,run,.5f);
+                    if (!stop.Handling || stop.Pose.Weight is <=0 or >=1) continue;
+                    pickup|=run.State==Freight.Loading && !run.Loaded && run.Cargo>0;
+                    unload|=run.State==Freight.Unloading && run.Loaded && site.Ammo==0 && !stop.Received;
+                }
                 Require(run.State==phase,$"expected {phase}, got {run.State} at {run.Position}");
             }
             void Loss()
@@ -235,11 +279,14 @@ namespace Siltline.Editor
             }
 
             Until(Freight.Unloading);
+            Require(pickup && stop.Handling && !stop.Received,"missing pickup or premature drop");
             Require(run.Loaded && run.Cargo==120 && run.DamageTick==-1 && site.Ammo==0,"premature credit");
             int tick=game.Ticks;
             Loss();
             game.Tick();
             Loss();
+            stop.Sample(game,run,.5f);
+            Require(!stop.Handling && !stop.Received,"destroyed load reached the lift");
             Require(run.Wrecked && run.DamageTick==tick && run.Cargo==0 && !run.Loaded && !run.Moving &&
                 !run.Linked && run.Speed==0 && !game.Map.Routes.Traffic.Contains(run.Driver),"loss not inert");
             for (int i=1;i<SupplyRun.ReplacementTicks-1;i++) game.Tick();
@@ -253,7 +300,8 @@ namespace Siltline.Editor
             Require(game.Sites[0].Ammo==stores-120 && run.Cargo==120 &&
                 game.Map.Routes.Traffic.Contains(run.Driver),"replacement cargo or traffic registration");
             Until(Freight.Homebound);
-            Require(run.Deliveries==1 && run.Linked && site.Ammo==120 && run.Cargo==0,"incorrect delivery credit");
+            Require(unload && stop.Received && run.Deliveries==1 && run.Linked && site.Ammo==120 && run.Cargo==0,
+                "missing partial unload or incorrect delivery credit");
             Loss();
             game.Tick();
             Require(!run.Linked && run.Wrecked && run.Deliveries==1 && site.Ammo==120,

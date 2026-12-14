@@ -16,6 +16,8 @@ namespace Siltline
         public int Truck => (State==Freight.Homebound?Deliveries-1:Deliveries)%Fleet+1;
         public int Deliveries { get; private set; }
         public int Remaining => Mathf.CeilToInt((Due-tick)*Skirmish.Step);
+        internal int UnloadLeft => Due-tick;
+        internal float UnloadProgress(float fraction) => Mathf.Clamp01(1-(UnloadLeft-fraction)/UnloadTicks);
         // Adding a truck shortens the next cycle. This load keeps its
         // original due date, including while the main yard is offline.
         internal float CycleProgress => Mathf.InverseLerp(Deliveries==0 ? 0 : last,Due,tick);
