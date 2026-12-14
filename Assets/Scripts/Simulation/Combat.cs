@@ -191,7 +191,7 @@ namespace Siltline
         int nextCover, alarmUntil;
         internal const float ArmorRadius=90;
         Vector2 armorAt;
-        int armorUntil, pressureUntil, lowUntil;
+        int armorUntil, pressureUntil, lowUntil, glanceUntil;
 
         // A snapshot, never a link to a unit moving in fog. Radio transit
         // consumes the same short memory as a personal sighting.
@@ -328,10 +328,13 @@ namespace Siltline
         {
             if (!Mobile || !Team.Stats.Human) return;
             Strain=Mathf.Clamp01(Strain+amount*(Sheltered ? .38f : Stance==Stance.Prone ? .74f : 1));
+            if (amount<=.01f && tick<pressureUntil) return;
             danger=from;
             alarmUntil=tick+66;
             if (amount>.01f)
             {
+                if (tick>=pressureUntil && !Inside && Target==null && Vector2.Dot(Facing,from-Position)<0)
+                    glanceUntil=tick+18;
                 pressureUntil=alarmUntil;
                 // Fresh pressure can sustain an existing reaction even when
                 // the original sighting has faded. It cannot renew that sighting.
@@ -404,11 +407,15 @@ namespace Siltline
         void React(Battlefield map,int tick)
         {
             // A sighting far off is watched, not ducked from; fire is another matter (Suppress).
-            if (ArmorAlert(tick))
+            if (tick<pressureUntil)
+            {
+                // A different sighting must not erase the direction of incoming pressure.
+                if (ArmorAlert(tick)) lowUntil=pressureUntil;
+            }
+            else if (ArmorAlert(tick))
             {
                 danger=armorAt;
                 alarmUntil=Mathf.Max(alarmUntil,armorUntil);
-                if (tick<pressureUntil) lowUntil=pressureUntil;
             }
             else if (Seen.HasValue && tick-Seen.Value.At<8 &&
                 (Seen.Value.Position-Position).sqrMagnitude<60*60)

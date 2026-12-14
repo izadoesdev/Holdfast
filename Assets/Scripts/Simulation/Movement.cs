@@ -821,10 +821,11 @@ namespace Siltline
             Mobile && Team.Work==null && Team.Garrison==null && Building==null && !Inside &&
             patient==null && Helper==null && Goal==MarchGoal;
 
-        // The pace belongs to one delivered march. It doesn't spread ahead
-        // of the local radio, to a carry, or to the next move or regroup.
-        float RunEffort => Team.RunOrder==LastOrder && Duty==Duty.Moving && Walking &&
-            Health==Condition.Fit && Stance==Stance.Stand && !Pinned && !Team.Overwatch && OnMarch
+        // A local dash and an ordered run cost the same effort. Only the
+        // latter lasts for the whole march.
+        bool rushing;
+        float RunEffort => Walking && Health==Condition.Fit && Stance==Stance.Stand && !Pinned &&
+            (rushing || Team.RunOrder==LastOrder && Duty==Duty.Moving && OnMarch)
                 ? Mathf.InverseLerp(.81f,.4f,Fatigue) : 0;
         internal bool Running => RunEffort>.05f && Velocity.sqrMagnitude>3.4f*3.4f;
 
@@ -1298,6 +1299,53 @@ namespace Siltline
             Facing=Rotate(Facing,Mathf.Clamp(change,-limit,limit));
         }
 
+        bool Covering => Team.Overwatch && Slot%2==Team.Bound && Duty==Duty.Moving && Health==Condition.Fit;
+
+        void Brace(Routes nav,Vector2 toward)
+        {
+            if (Team.OrderedStance==null && Stance==Stance.Stand) Stance=Stance.Crouch;
+            TurnOnFoot(toward);
+            if (Velocity==Vector2.zero) return;
+            Velocity=Vector2.MoveTowards(Velocity,Vector2.zero,9*Skirmish.Step);
+            var step=OutsideHull(Position+Velocity*Skirmish.Step,nav);
+            if (nav.OpenSegment(Position,step,Travel.Foot)) Position=step;
+            else Velocity=Vector2.zero;
+        }
+
+        // Keep a clear leg round a recently spotted vehicle, even after
+        // recovering from the initial alarm. Never replace the ordered goal.
+        bool BlockedByArmor(Routes nav,int tick)
+        {
+            var toward=armorAt-Position;
+            var next=steps[cursor];
+            if (toward.sqrMagnitude>18*18 || Vector2.Dot(next-Position,toward)<=0 ||
+                Battlefield.DistanceToLine(armorAt,Position,next)>=9) return false;
+            // A vehicle can occupy an intermediate corner. Rejoin one leg
+            // later only if both sides of the replacement are walkable.
+            bool skip=(next-armorAt).sqrMagnitude<=12*12 && cursor+1<steps.Count;
+            if (skip) next=steps[cursor+1];
+            if (tick>=detourAt && (next-armorAt).sqrMagnitude>12*12)
+            {
+                var side=Vector2.Perpendicular(toward.normalized)*14;
+                if (Vector2.Dot(next-armorAt,side)<0) side=-side;
+                detourAt=tick+12;
+                for (int i=0;i<2;i++,side=-side)
+                {
+                    var via=armorAt+side;
+                    if (Battlefield.DistanceToLine(armorAt,via,next)<9 ||
+                        !nav.OpenSegment(Position,via,Travel.Foot) || !nav.OpenSegment(via,next,Travel.Foot)) continue;
+                    if (skip) steps[cursor]=via;
+                    else steps.Insert(cursor,via);
+                    tailCursor=-1;
+                    detourAt=tick+100;
+                    return false;
+                }
+            }
+            // No safe way round yet. Keep observing without running a path
+            // search every tick or marking a deliberate pause as a jam.
+            return toward.sqrMagnitude<12*12;
+        }
+
         void TravelStep(Battlefield map,int tick)
         {
             var nav = map.Routes;
@@ -1338,7 +1386,8 @@ namespace Siltline
                 }
                 else if (Duty == Duty.Moving || Duty == Duty.Returning)
                 {
-                    if (!Stalled && (mode==Travel.Foot ||
+                    if (mode==Travel.Foot && tick<alarmUntil) face=(danger-Position).normalized;
+                    else if (!Stalled && (mode==Travel.Foot ||
                         (LastOrder==Team.LastOrder && LastOrder==Team.ArrivalOrder &&
                          Duty==Duty.Moving && (Goal-Position).sqrMagnitude<1))) face=Team.Heading;
                     Duty = Duty.Waiting;
@@ -1367,7 +1416,9 @@ namespace Siltline
                     if (!Route(map,destination,heldDuty)) Stalled=true;
                     return;
                 }
-                if (face != Vector2.zero)
+                if (mode==Travel.Foot && tick<glanceUntil && Target==null)
+                    TurnOnFoot(danger-Position);
+                else if (face != Vector2.zero)
                 {
                     // Turn, in a few steps, to face the way the order pointed.
                     float turn = Vector2.SignedAngle(Facing,face);
@@ -1401,6 +1452,11 @@ namespace Siltline
             {
                 Velocity=Vector2.zero;
                 Turn*=.79f;
+                return;
+            }
+            if (mode==Travel.Foot && Duty==Duty.Moving && ArmorAlert(tick) && BlockedByArmor(nav,tick))
+            {
+                Brace(nav,armorAt-Position);
                 return;
             }
             // Count progress around bends as well as towards the goal. Shuffling
@@ -1483,8 +1539,7 @@ namespace Siltline
             float left = tailCursor == cursor ? remaining : Remaining();
             // Under fire, half the section covers while the other half moves,
             // except over the last few metres.
-            bool covering = mode == Travel.Foot && Duty == Duty.Moving && Team.Overwatch && Slot%2 == Team.Bound &&
-                            !Withdrawing(tick) && Health == Condition.Fit && left > 6;
+            bool covering = Covering && !Withdrawing(tick) && left>6;
             if (!covering && left < bestGap-.6f) { bestGap = left; stall = 0; }
             // People held up by people rather than ground (a queue at a bridge
             // or a gap) wait it out twice as long before giving up; a
@@ -1539,16 +1594,21 @@ namespace Siltline
                 nav.Cruise(Position,steps[cursor+1],mode)) ++cursor;
             if (covering)
             {
-                var threat=danger-Position;
-                if (threat.sqrMagnitude > 1) Facing = Rotate(Facing,Mathf.Clamp(Vector2.SignedAngle(Facing,threat),-12,12));
-                Velocity = Vector2.MoveTowards(Velocity,Vector2.zero,9*Skirmish.Step);
-                Position = OutsideHull(Position+Velocity*Skirmish.Step,nav);
-                if (!nav.OpenSegment(Previous,Position,mode)) Position = Previous;
+                var watch=tick<alarmUntil ? danger : HasNews(tick) ? LatestReport.Value.Position : steps[cursor];
+                Brace(nav,watch-Position);
                 return;
             }
             Vector2 next = steps[cursor], delta = next-Position;
             float distance = delta.magnitude;
             bool final = cursor == steps.Count-1;
+            if (mode==Travel.Foot && Health==Condition.Fit && !Pinned && !Sheltered && !InPassage &&
+                patient==null && Helper==null && Duty is Duty.Moving or Duty.SeekingShelter or Duty.Returning &&
+                (Stance!=Stance.Prone || Duty==Duty.SeekingShelter || Withdrawing(tick)))
+            {
+                if (!Team.OrderedStance.HasValue) Stance=Stance.Stand;
+                rushing=left>2 && (tick<pressureUntil || Team.Overwatch ||
+                    Duty==Duty.SeekingShelter && tick<alarmUntil);
+            }
             float run=RunEffort;
             float speed = (Team.Stats.Speed+1.94f*run)*PersonalPace*(1-Fatigue*.3f);
             if (Team.OrderedStance==Stance && CanSetPosture)
@@ -1557,7 +1617,7 @@ namespace Siltline
                 speed *= .27f;
             if (Health == Condition.Injured) speed *= .48f;
             if (Duty == Duty.Carrying) speed *= .53f;
-            if (Duty == Duty.SeekingShelter && Health == Condition.Fit) speed *= 1.24f;
+            if (Duty == Duty.SeekingShelter && Health == Condition.Fit && run==0) speed *= 1.24f;
             if (Pinned && !Withdrawing(tick)) speed *= .35f;
             if (mode == Travel.Wheel)
             {
@@ -1572,6 +1632,9 @@ namespace Siltline
                 heading=MarchHeading(map,tick,next,heading,distance,ground);
                 if (ground==MarchGround.Road && map.OnRoad(Position)) speed*=1.12f;
             }
+            // Let the feet catch up to a turn before opening the stride.
+            // A rear glance or a contact behind can mean a few back steps.
+            if (Vector2.Dot(heading,Target!=null ? LookFacing : Facing)<0) speed=Mathf.Min(speed,2.35f);
             float slope=Mathf.Abs(map.Elevation(Position+heading*.62f)-map.Elevation(Position));
             speed*=Mathf.Lerp(1,.46f,Mathf.InverseLerp(.12f,.82f,slope));
             Vector2 desired = heading*speed;
@@ -1679,7 +1742,7 @@ namespace Siltline
             Velocity = Vector2.ClampMagnitude(Velocity,speed*1.4f);
             Position = candidate;
             if (Velocity.sqrMagnitude < .001f) return;
-            TurnOnFoot(Velocity);
+            TurnOnFoot(tick<glanceUntil && Target==null && patient==null ? danger-Position : Velocity);
         }
 
         static Vector2 Rotate(Vector2 v,float degrees)

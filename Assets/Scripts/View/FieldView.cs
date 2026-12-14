@@ -2358,8 +2358,8 @@ namespace Siltline
                 if (pose.Stance==Stance.Prone) take="Crawl";
                 else if (health == Condition.Injured && !pose.Indoors && pose.Stance!=Stance.Crouch) take="Limp";
                 else if (pose.Indoors) take="CrouchWalk";
-                else if (duty == Duty.SeekingShelter ||
-                    pose.Stance==Stance.Crouch && gaitSpeed>(f.ClipName=="Scramble" ? 1.95f : 2.25f)) take="Scramble";
+                else if (pose.Stance==Stance.Crouch && (duty==Duty.SeekingShelter ||
+                    gaitSpeed>(f.ClipName=="Scramble" ? 1.95f : 2.25f))) take="Scramble";
                 else if (pose.Stance==Stance.Crouch || duty==Duty.Assisting) take="CrouchWalk";
                 else if (gaitSpeed > (f.ClipName == "Sprint" ? 3.9f : 4.3f)) take="Sprint";
                 else if (gaitSpeed > (f.ClipName == "Run" ? 1.69f : 1.94f)) take="Run";

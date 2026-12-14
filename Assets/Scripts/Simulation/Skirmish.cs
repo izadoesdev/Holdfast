@@ -371,6 +371,7 @@ namespace Siltline
         void March(Section s)
         {
             s.Straggle = 0;
+            bool wasCovering=s.Overwatch;
             s.Overwatch = false;
             if (!s.Stats.Human) return;
             s.Spacing=Mathf.Max(0,s.Spacing-Step/180);
@@ -388,11 +389,14 @@ namespace Siltline
                 }
             }
             if (!leader.Walking || leader.Duty != Duty.Moving) return;
-            int alert = 0, mobile = 0;
+            int alert = 0, mobile = 0, movingHalves = 0;
             foreach (var p in s.People)
             {
                 if (!p.Mobile) continue;
                 ++mobile;
+                if (p.Walking && p.LastOrder==leader.LastOrder && p.Duty==Duty.Moving &&
+                    p.Health==Condition.Fit && !p.Pinned && !p.Inside)
+                    movingHalves |= 1 << (p.Slot&1);
                 if (p != leader && p.Walking && p.LastOrder == leader.LastOrder)
                 {
                     float behind = Vector2.Dot(leader.Position-p.Position,leader.Facing)-p.Station;
@@ -400,8 +404,14 @@ namespace Siltline
                 }
                 if ((p.Seen.HasValue && Ticks-p.Seen.Value.At < 60) || p.Strain > .3f) ++alert;
             }
-            s.Overwatch = mobile >= 4 && alert > 0 && (s.Role == Role.Line || s.Role == Role.Guard);
-            if (Ticks%70 == 0) s.Bound ^= 1;
+            // Don't wait for a handover from a half that can't move.
+            s.Overwatch = mobile >= 4 && movingHalves==3 && alert>0 && (s.Role==Role.Line || s.Role==Role.Guard);
+            if (s.Overwatch && (!wasCovering || Ticks>=s.NextBound))
+            {
+                // Time each handover from the squad's contact, not a global beat.
+                s.Bound=wasCovering ? 1-s.Bound : ((leader.Key+s.Id)&1);
+                s.NextBound=Ticks+54+(leader.Key+11*s.Bound)%23;
+            }
         }
 
         // Vehicles can retire on the next step. A foot section has to be

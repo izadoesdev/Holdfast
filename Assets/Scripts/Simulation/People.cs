@@ -47,6 +47,7 @@ namespace Siltline
         internal int StepsLeft => steps.Count-cursor;
         public bool HasNews(int tick) => (Seen.HasValue && tick - Seen.Value.At < 85)
                                         || (Heard.HasValue && tick - Heard.Value.At < 85);
+        Sighting? LatestReport => Heard.HasValue && (!Seen.HasValue || Heard.Value.At>Seen.Value.At) ? Heard : Seen;
 
         readonly List<Vector2> steps = new List<Vector2>();
         int cursor, plannedAt;
@@ -686,10 +687,10 @@ namespace Siltline
             if (UnderFire(tick) && Withdrawing(tick)) return;
             // A sighting alone must not pull a stationary post off its spot,
             // including through the ordinary exposed-walker rule below.
-            if (ArmorAlert(tick) && (HoldingStation || Team.Overwatch || Serving) &&
+            if (ArmorAlert(tick) && (HoldingStation || Serving || Covering) && tick>=pressureUntil &&
                 Strain<RestThreshold && Health==Condition.Fit && Fatigue<=.91f) return;
             if (ArmorAlert(tick) && Duty==Duty.Moving && Walking && Team.Work==null &&
-                !HoldingStation && !Team.Overwatch && !InPassage && !pendingFoot &&
+                !HoldingStation && !InPassage && !pendingFoot &&
                 interruptedOrder!=LastOrder && tick>=committedUntil && ready &&
                 (Goal-Position).sqrMagnitude>9 && Vector2.Dot(Goal-Position,armorAt-Position)>0 &&
                 (tick+Key)%6==0)
@@ -762,6 +763,7 @@ namespace Siltline
             if (Team.Stats.Human)
             {
                 ConditionStep(map,tick);
+                rushing=false;
                 // A stance is a standing preference, independent of the route.
                 // Resume after aid, building work, forced dives or entering rooms.
                 if (Team.OrderedStance is Stance order && CanSetPosture && tick>=DiveUntil)
@@ -772,6 +774,7 @@ namespace Siltline
             if (Pinned && Duty!=Duty.SeekingShelter && !Withdrawing(tick) && !Inside &&
                 (patient == null || Team.Role != Role.Medic))
             {
+                if (tick<alarmUntil && patient==null) TurnOnFoot(danger-Position);
                 if (patient!=null && tick-aidProgressAt>100 && (patient.Position-Position).sqrMagnitude>=2.38f)
                 {
                     unreachable=patient;
@@ -847,7 +850,7 @@ namespace Siltline
         // How far the furthest member trails its station behind the leader, and
         // which half of the section covers while the other moves under fire.
         internal float Straggle;
-        internal int Bound;
+        internal int Bound, NextBound;
         internal bool Overwatch, Wiped;
         internal MarchGround PreferredGround;
         internal int NextGroundCheck, CautiousUntil;

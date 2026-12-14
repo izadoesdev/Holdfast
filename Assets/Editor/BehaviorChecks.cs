@@ -20,6 +20,9 @@ namespace Siltline.Editor
             Contacts(flat,start);
             MovingFire(flat,start);
             Priorities(flat,start);
+            OpenGround(flat,start);
+            ArmorCrossing(flat,start);
+            Displacement(flat,start);
             Triage(flat,start);
             Volunteers(flat,start);
             Rendezvous(flat,start);
@@ -57,10 +60,13 @@ namespace Siltline.Editor
             var actor=game.StageCheck(1,Role.Guard,at).Leader;
             var hidden=game.StageCheck(-1,Role.Line,at+Vector2.right*20);
             var visible=game.StageCheck(-1,Role.Scout,at+Vector2.up*37);
+            game.StageCheck(-1,Role.Tank,at+Vector2.right*24);
+            game.StageCheck(-1,Role.IFV,at+new Vector2(19,36));
             game.Map.BlockSite(at+Vector2.right*10,5,8);
             actor.NextCheck=0;
             game.Tick();
             Check(actor.Target?.Team==visible,"hidden candidates masked an exposed contact");
+            Check(actor.ArmorAlert(game.Ticks),"missed a visible vehicle while watching another contact");
 
             var contact=actor.Target;
             actor.Facing=Vector2.down;
@@ -200,6 +206,127 @@ namespace Siltline.Editor
             p.MarchGoal=at+Vector2.up*32;
             Check(p.Accept(map,p.MarchGoal,1) && p.Walking,"missing test route");
             p.CheckPassage(map.Routes);
+        }
+
+        static void OpenGround(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            var team=new Section(0,-1,Role.Line,"Crossing",at,-1,map,0);
+            var runner=team.Leader;
+            var guard=team.People[1];
+            StartLeg(map,runner,at);
+            StartLeg(map,guard,at+Vector2.right*3);
+            team.Overwatch=true;
+            team.Bound=guard.Slot%2;
+            runner.Facing=guard.Facing=Vector2.up;
+            var rear=at-Vector2.up*20;
+            runner.Suppress(rear,.11f,1);
+            guard.Suppress(at+Vector2.up*24,.11f,1);
+            runner.See(new Sighting(66,1,"Scout",at+Vector2.up*30,Vector2.down,Role.Line));
+            for (int t=1;t<=35;t++)
+            {
+                runner.Previous=runner.Position;
+                runner.Step(map,t);
+                guard.Step(map,t);
+                if (t==17)
+                    Check(runner.Facing.y<-.8f && runner.Position.y>at.y+1 && !runner.Running && runner.Target==null,
+                        "lost the rear alert, sprinted backwards or acquired an unseen contact");
+            }
+            var pose=new Motion(runner,1,35);
+            Check(pose.Facing.y>.8f && pose.Stance==Stance.Stand && pose.Speed>3.8f &&
+                runner.Running && runner.Fatigue>guard.Fatigue,
+                $"exposed walker did not accelerate: {pose.Stance}, {pose.Speed:F2}");
+            Check(guard.Position.y==at.y && guard.Stance!=Stance.Stand,"covering member rushed too");
+            team.OrderedStance=Stance.Crouch;
+            runner.Step(map,36);
+            Check(runner.Stance==Stance.Crouch && !runner.Running,"dash ignored explicit crouch");
+            team.OrderedStance=null;
+            team.Overwatch=false;
+            for (int t=37;t<=75;t++) runner.Step(map,t);
+            Check(!runner.Running && runner.Walking && runner.Destination==runner.Goal,
+                "short dash persisted after danger or cost the march order");
+
+            var game=new Skirmish(flat);
+            var squad=game.StageCheck(1,Role.Line,at);
+            foreach (var p in squad.People) StartLeg(game.Map,p,p.Position);
+            squad.Leader.See(new Sighting(66,0,"Scout",at+Vector2.up*30,Vector2.down,Role.Line));
+            game.Tick();
+            Check(squad.Overwatch,"no handover on contact");
+            foreach (var p in squad.People)
+                if (p.Slot%2!=squad.Leader.Slot%2) p.Accept(game.Map,p.Position,1);
+            game.Tick();
+            Check(!squad.Overwatch && squad.Leader.Walking,"waited for a half that had already arrived");
+        }
+
+        static void ArmorCrossing(Vale flat,Vector2 at)
+        {
+            var obstacle=at+Vector2.up*20;
+            foreach (bool occupied in new[]{true,false})
+            {
+                var map=new Battlefield(flat);
+                var p=new Section(0,-1,Role.Line,"Crossing",at,-1,map,0).Leader;
+                var goal=occupied ? obstacle : at+Vector2.up*44;
+                p.Team.LastOrder=p.Team.MarchOrder=1;
+                p.MarchGoal=goal;
+                Check(p.Accept(map,goal,1),"armor crossing refused");
+                p.Team.Overwatch=true;
+                p.Team.Bound=1;
+                int searches=map.Routes.Searches;
+                for (int t=1;t<=500;t++)
+                {
+                    p.Previous=p.Position;
+                    if (t%10==1) p.See(new Sighting(77,t,"Contact",obstacle,Vector2.down,Role.Tank));
+                    p.Step(map,t);
+                    Check((p.Position-obstacle).sqrMagnitude>=8*8 && p.Goal==goal && !p.Stalled,
+                        $"walked into known vehicle or lost route at {t}, {p.Position}");
+                }
+                Check(map.Routes.Searches-searches<6,"repeated route searches around a parked vehicle");
+                if (occupied)
+                {
+                    Check(p.Walking && p.Velocity.sqrMagnitude<.01f && p.Facing.y>.7f,
+                        "failed to stop short of occupied destination");
+                    p.Team.Overwatch=false;
+                    for (int t=501;t<=750;t++) p.Step(map,t);
+                }
+                Check(!p.Walking && (p.Position-goal).sqrMagnitude<.1f,
+                    $"failed to {(occupied ? "resume" : "go around")} at {p.Position}");
+            }
+        }
+
+        static void Displacement(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            var house=new Structure(0,"Farm","House",at,0,4,map.Routes,at+Vector2.down*15);
+            var p=new Section(0,-1,Role.Guard,"Watch",house.Door,-1,map,0).Leader;
+            int tick=0;
+            void Enter(int serial)
+            {
+                Check(p.Hold(map,house,serial),"entry refused");
+                for (int i=0;i<400 && !p.AtPost;i++) p.Step(map,++tick);
+                Check(p.AtPost,"never reached the window");
+            }
+            Enter(1);
+            p.LeaveRoom(map);
+            var threat=house.Door+Vector2.right*25;
+            for (int i=0;i<300 && p.Inside;i++)
+            {
+                p.Hear(new Sighting(90,tick,"Watch",threat,Vector2.left,Role.Line));
+                p.Step(map,++tick);
+            }
+            Check(!p.Inside && p.Post<0 && p.Walking && p.Goal.x<house.Door.x &&
+                p.NextCheck==tick+1 && p.Target==null,"left a lost post into danger or skipped fresh observation");
+            for (int i=0;i<12;i++) p.Step(map,++tick);
+            Check(p.Facing.x>.8f && p.Position.x<house.Door.x,"walked away still facing down the hall");
+            Enter(2);
+            var order=house.Door+Vector2.down*15;
+            Check(p.Accept(map,order,3),"evacuation refused");
+            p.Step(map,++tick);
+            house.Integrity=0;
+            p.Eject(map,tick);
+            Check(!p.Inside && p.Building==null && p.Walking && p.Goal==order && p.Lift==0,
+                "collapse cancelled the newer move");
+            for (int i=0;i<400 && p.Walking;i++) p.Step(map,++tick);
+            Check((p.Position-order).sqrMagnitude<.1f,"never finished the interrupted move");
         }
 
         static void Rendezvous(Vale flat,Vector2 at)

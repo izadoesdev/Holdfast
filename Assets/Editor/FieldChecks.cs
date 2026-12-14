@@ -1075,8 +1075,15 @@ namespace Siltline.Editor
             foreach (var holder in held.Holders)
                 if (holder!=null)
                 {
-                    holder.Team.NextReport=int.MaxValue;
-                    siege.ResidentDesk.Units[holder.Team.Id].Busy=true;
+                    var team=holder.Team;
+                    if (team.NextReport!=int.MaxValue)
+                    {
+                        // Catch up first so an older roll call still in transit
+                        // cannot clear the reservation and send them elsewhere.
+                        siege.ResidentDesk.Receive(new RollCall(team,siege.Ticks),siege.Ticks);
+                        team.NextReport=int.MaxValue;
+                        siege.ResidentDesk.Units[team.Id].Busy=true;
+                    }
                     holder.NextRound=siege.Ticks+160;
                 }
             var crew=siege.Groups[siege.StageCheck(1,Role.Engineer,held.Center+Vector2.right*(held.Radius+1.3f)).Id];

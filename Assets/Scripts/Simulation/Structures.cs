@@ -456,7 +456,7 @@ namespace Siltline
             foreach (var p in people)
             {
                 if (p.Building != b) continue;
-                if (p.Inside) p.Eject(Map);
+                if (p.Inside) p.Eject(Map,Ticks);
                 else p.LeaveRoom(Map);
             }
             System.Array.Clear(b.Holders,0,b.Holders.Length);
@@ -574,7 +574,7 @@ namespace Siltline
         public float Lift { get; private set; }
         public bool AtPost => Inside && hall.Count == 0 && !exiting && Post >= 0;
         Structure after;
-        bool exiting;
+        bool exiting, displaced;
         int retry;
 
         public bool Hold(Battlefield map, Structure building, int number)
@@ -619,13 +619,9 @@ namespace Siltline
         public void LeaveRoom(Battlefield map)
         {
             if (Building==null || exiting) return;
-            var door=Building.Door;
-            var axis=Vector2.Perpendicular((door-Building.Center).normalized);
-            var offset=axis*((Slot%2==0?1:-1)*(1.6f+Slot*.44f));
-            if (!map.Routes.Nearest(door+offset,Travel.Foot,out Goal,5)) Goal=door;
             if (Inside)
             {
-                if (Mobile) Exit();
+                if (Mobile) Exit(forced:true);
                 else Eject(map);
                 return;
             }
@@ -645,10 +641,11 @@ namespace Siltline
         }
 
         // Back the way they came in, down the stairs and out through the door.
-        void Exit()
+        void Exit(bool forced=false)
         {
             relief=-1;
             exiting = true;
+            displaced=forced;
             hall.Clear();
             rise.Clear();
             for (int k = Post >= 0 ? reached : -1; k >= 0; --k)
@@ -779,7 +776,7 @@ namespace Siltline
             int period=120+Key%41;
             float phase=(tick+Key*37)%period;
             float turn=32*Mathf.Clamp(Mathf.Sin(phase*(2*Mathf.PI/period))*1.35f,-1,1);
-            var report=Heard.HasValue && (!Seen.HasValue || Heard.Value.At>Seen.Value.At) ? Heard : Seen;
+            var report=LatestReport;
             if (report.HasValue && tick-report.Value.At<85)
             {
                 var toward=report.Value.Position-Building.Window(Post);
@@ -829,20 +826,7 @@ namespace Siltline
                 }
                 if (exiting)
                 {
-                    Inside = exiting = false;
-                    Lift = 0;
-                    reached = -1;
-                    var target = after;
-                    after = null;
-                    Abandon();
-                    if (target != null && !target.Collapsed)
-                    {
-                        Building = target;
-                        Post = target.Reserve(this);
-                        Goal = target.Door;
-                    }
-                    else if (target!=null) Goal=Position;
-                    Route(map,Goal,Team.Party >= 0 ? Duty.Returning : Duty.Moving);
+                    FinishExit(map,tick,displaced);
                     return;
                 }
             }
@@ -854,19 +838,12 @@ namespace Siltline
 
         // Only the original event inflicts injury. Losing a room is not a
         // second, blanket health penalty for everybody who occupied it.
-        public void Eject(Battlefield map)
+        public void Eject(Battlefield map,int tick=0)
         {
             var door = Building != null ? Building.Door : Position;
             var edge=Building!=null && Post>=0 ? Building.Window(Post)+Building.Facing(Post)*1.8f : door;
-            Inside = exiting = false;
-            relief=-1;
             hall.Clear();
             rise.Clear();
-            reached = -1;
-            Lift = 0;
-            steps.Clear();
-            after = null;
-            Abandon();
             var spot = edge+new Vector2(Mathf.Sin(Key*2.4f),Mathf.Cos(Key*2.4f))*.52f;
             var routes=map.Routes;
             // A window can face a fenced pocket; a later work can also block
@@ -874,10 +851,50 @@ namespace Siltline
             if (!routes.NearestReachable(door,spot,Travel.Foot,out spot,5) &&
                 !routes.Nearest(door,Travel.Foot,out spot))
                 routes.Nearest(door,Travel.Foot,out spot,Battlefield.Width);
-            Short=Stalled=false;
-            destination=Goal=Previous=Position=spot;
-            Velocity = Vector2.zero;
-            Duty = Mobile ? Duty.Waiting : Duty.Recovering;
+            Previous=Position=spot;
+            FinishExit(map,tick,!exiting || displaced);
+        }
+
+        void FinishExit(Battlefield map,int tick,bool forced)
+        {
+            Inside=exiting=displaced=Ducked=Exposed=false;
+            relief=reached=-1;
+            Lift=0;
+            steps.Clear();
+            pendingFoot=Short=Stalled=false;
+            Velocity=face=Vector2.zero;
+            var target=after;
+            after=null;
+            if (Mobile)
+            {
+                // Check the last known direction again in the open. A report
+                // can turn the head, but only a new observation finds a contact.
+                DropContact(tick);
+                if (tick>=pressureUntil && LatestReport is Sighting report && tick-report.At<85)
+                {
+                    danger=report.Position;
+                    alarmUntil=Mathf.Max(alarmUntil,tick+24);
+                }
+                if (tick<alarmUntil)
+                {
+                    glanceUntil=tick+20;
+                    TurnOnFoot(danger-Position);
+                }
+                if (forced)
+                {
+                    // A lost room has no ordered destination. Spread along the
+                    // remaining walls, or reassess the ground around the rubble.
+                    Goal=Building is { Collapsed:false } ? Outside(map,tick) : Position;
+                    nextCover=tick+Key%6;
+                }
+            }
+            Abandon();
+            destination=Position;
+            if (!Mobile) { Goal=Position; Duty=Duty.Recovering; return; }
+            Duty=Duty.Waiting;
+            if (target!=null && !target.Collapsed) Hold(map,target,LastOrder);
+            else if (target!=null) Goal=Position;
+            else if (Goal!=Position) Route(map,Goal,Team.Party>=0 ? Duty.Returning : Duty.Moving);
         }
     }
 }
