@@ -440,7 +440,7 @@ namespace Siltline
             Paint(r,hot ? raised : ink);
             if (hot && !picked) Border(r,Fade(paper,.6f));
             Block(r.x,r.y,3,r.height,side);
-            Icon(Insignia(g.Role),r.x+5.5f,r.y+3,16,picked ? white : side);
+            Icon(Insignia(g.Role),r.x+4.5f,r.y+2,18,picked ? white : side);
             // Strength only once someone is missing: people present out of the full number.
             float share = g.People.Length > 0 ? Mathf.Clamp01(g.Present/(float)g.People.Length) : 0;
             if (share < 1)
@@ -531,7 +531,7 @@ namespace Siltline
                     Stroke(p+ringOffsets[s],p+end,2.4f,accent);
                 }
                 if (hot) Dot(p,19,raised);
-                Icon(Insignia(c.Shape),p.x-7,p.y-7,14,accent);
+                Icon(Insignia(c.Shape),p.x-8,p.y-8,16,accent);
                 // One pip for each merged report, a bar beyond four; the count is on hover.
                 int pips = Mathf.Min(cluster.Count,4);
                 float row = pips*6-2;

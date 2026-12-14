@@ -9,10 +9,12 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import distance_transform_edt
 
+import marks
+
 ROOT = Path(__file__).resolve().parents[1]
 FIELD = ROOT/"Assets"/"Resources"/"Field"
 FONTS = ROOT/".art-tools"/"node_modules"/"@fontsource"
-# 2048 wide, 4096 tall: glyphs, icons and chart on top, portraits below, extra icons under them.
+# 2048 wide, 4096 tall: glyphs, role pictograms, icons and chart on top, portraits below, extra icons under them.
 sheet = Image.new("RGBA",(2048,4096),(255,255,255,0))
 draw = ImageDraw.Draw(sheet)
 metrics = {}
@@ -46,6 +48,7 @@ glyphs.putalpha(Image.fromarray(np.clip(127.5+distance*(255/12),0,255).astype("u
 sheet.paste(glyphs,(0,0))
 
 draw.rectangle((2,599,17,615),fill="white")
+marks.paint(sheet)
 sheet.paste(Image.open(FIELD/"Icons.png"),(0,640))
 sheet.paste(Image.open(FIELD/"Chart.png").convert("RGBA"),(1040,640))
 sheet.paste(Image.open(FIELD/"SnowChart.png").convert("RGBA"),(1040,2732))

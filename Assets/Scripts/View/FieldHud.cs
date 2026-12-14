@@ -240,9 +240,11 @@ namespace Siltline
             if (block) Hitbox(r,Action.Block);
         }
 
-        // Icons 0-31 sit beside the chart; 32 and up in the block below the portraits.
+        // Icons 0-31 sit beside the chart; 32 and up in the block below the portraits;
+        // 80 and up are the solid role pictograms in the strip under the type (Art/marks.py).
         void Icon(int i,float x,float y,float size,Color32 tint) =>
-            Paint(new Rect(x,y,size,size),tint,i < 32 ? new Rect((i%8)*128,640+(i/8)*128,128,128) :
+            Paint(new Rect(x,y,size,size),tint,i >= 80 ? new Rect((i-79)*64,576,64,64) :
+                i < 32 ? new Rect((i%8)*128,640+(i/8)*128,128,128) :
                 new Rect(((i-32)%8)*128,2732+((i-32)/8)*128,128,128));
         void Dot(Vector2 p,float size,Color32 tint,bool ring = false) =>
             Paint(new Rect(p.x-size/2,p.y-size/2,size,size),tint,new Rect(ring?1847:1697,647,134,134));
