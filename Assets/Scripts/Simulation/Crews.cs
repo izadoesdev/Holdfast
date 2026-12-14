@@ -123,8 +123,10 @@ namespace Siltline
                 // on foot, without an order in hand or a building to hold.
                 if (!g.Ready || g.ReportedAt < 0 || g.ActiveOrder || g.Party >= 0 || !g.Stats.Human ||
                     g.Garrison >= 0 || g.Target >= 0 || g.Task == "Hold" || g.Role is Role.Medic or Role.Mole) continue;
-                // A unit its commander used within the last minute is still in someone's plan.
-                if (g.OrderedAt > 0 && Ticks - g.OrderedAt < 1200 && float.IsFinite(reach)) continue;
+                // A planned halt can outlast the recent-order grace period.
+                // Don't let automatic staffing divert a group between waypoints.
+                if (float.IsFinite(reach) && (g.OrderedAt > 0 && Ticks - g.OrderedAt < 1200 ||
+                    Planner(side<0 ? Rival : Company)?.Committed(g.Id)==true)) continue;
                 var s = Teams(side)[g.Id];
                 if (s.Wiped || s.Work != null || s.Queue.Count > 0 || Assigned(s)) continue;
                 float d = Vector2.Distance(g.Position,b.Door);

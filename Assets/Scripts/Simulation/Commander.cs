@@ -183,6 +183,7 @@ namespace Siltline
         bool checkpoint, placingPost;
         Vector2 Frontier => secured==0 ? home : stops[secured-1];
         internal int Secured => secured;
+        internal bool Committed(int id) => assault.Contains(id);
         Works PostType => secured==1 ? Works.Bunker : Works.Watchtower;
         Vector2? diversion;
         int resumeAt, nextDiversion;
@@ -1536,9 +1537,7 @@ namespace Siltline
             return true;
         }
 
-        // The groups gather at the rally point, the vehicles with them. Once
-        // all are there and they have stood a quarter of a minute (or after
-        // two minutes, with whoever came), the attack goes on from there.
+        // Release the groups on arrival, or after two minutes with whoever came.
         bool Assemble(CommandPost reports,int tick)
         {
             bool together=true;
@@ -1916,7 +1915,13 @@ namespace Siltline
                 }
                 if (tick-arrived>=3000) { Finish(true); return; }
                 foreach (var g in available)
-                    if (assault.Contains(g.Id)) Task(g,new Direction(g.Id,objective,"Consolidate"),tick,400);
+                {
+                    // The exact centre can be obstructed. A group holding its
+                    // reachable stop has arrived; repeating the move consumes
+                    // its radio and delays the next leg.
+                    if (!assault.Contains(g.Id) || !g.EnRoute && (g.Position-objective).sqrMagnitude<17*17) continue;
+                    Task(g,new Direction(g.Id,objective,"Consolidate"),tick,400);
+                }
                 Escort(reports,tick);
                 return;
             }
@@ -1935,15 +1940,25 @@ namespace Siltline
                     else if (g.Id==lead || tick-released>=300)
                     {
                         var goal=axis[g.Id];
+                        int waypointFrom=released;
                         if (phaseLine.HasValue)
                         {
                             var spot=phaseLine.Value+Vector2.Perpendicular((phaseLine.Value-objective).normalized)*((g.Id%3)-1)*8;
                             halted.TryGetValue(g.Id,out int reached);
-                            if (reached==0 && (g.Position-spot).sqrMagnitude<15*15) halted[g.Id]=reached=tick;
+                            // A group returning from a diversion may already
+                            // have crossed the line away from its assigned spot.
+                            if (reached==0 && ((g.Position-spot).sqrMagnitude<15*15 ||
+                                Vector2.Dot(g.Position-spot,phaseLine.Value-objective)<=0))
+                                halted[g.Id]=reached=tick;
                             if (reached==0) goal=spot;
                             else if (tick-reached<300) continue;
+                            else waypointFrom=reached;
                         }
-                        Task(g,new Direction(g.Id,Around(g,goal),"Advance"),tick,600);
+                        // Keep the normal radio interval on release from a rally
+                        // or halt. The longer retry delay belongs to this waypoint
+                        // only, not the order that brought the group here.
+                        int patience=lastTask.TryGetValue(g.Id,out int last) && last>=waypointFrom ? 600 : 0;
+                        Task(g,new Direction(g.Id,Around(g,goal),"Advance"),tick,patience);
                     }
                 }
                 Escort(reports,tick);
