@@ -12,19 +12,25 @@ namespace Siltline.Editor
         public static void Run()
         {
             FieldArt.Prepare();
-            var args=Environment.GetCommandLineArgs();
+            RunChecks(Environment.GetCommandLineArgs());
+        }
+
+        static void RunChecks(string[] args)
+        {
             int at=Array.IndexOf(args,"-check");
-            if (at<0 || at+1>=args.Length) { Debug.Log(CheckArt()+" "+Verify()); return; }
+            if (at<0 || at+1>=args.Length || args[at+1]=="all") { Debug.Log(CheckArt()+" "+Verify()); return; }
             // Several names run in turn and all report: -check Soak,Edges.
             Exception failure=null;
             foreach (var name in args[at+1].Split(','))
             {
                 var check=typeof(FieldChecks).GetMethod(name,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static);
-                if (check==null) throw new InvalidOperationException("No field check named "+name);
+                var parameters=check?.GetParameters();
+                if (parameters==null || parameters.Length>1 || parameters.Length==1 && parameters[0].ParameterType!=typeof(Vale))
+                    throw new InvalidOperationException("No field check named "+name);
                 var clock=System.Diagnostics.Stopwatch.StartNew();
                 try
                 {
-                    var result=check.Invoke(null,check.GetParameters().Length>0 ? new object[]{ Vale.Load() } : null);
+                    var result=check.Invoke(null,parameters.Length>0 ? new object[]{ Vale.Load() } : null);
                     Debug.Log($"{name} passed in {clock.Elapsed.TotalSeconds:F0} s: {result}");
                 }
                 catch (System.Reflection.TargetInvocationException e)
@@ -42,6 +48,7 @@ namespace Siltline.Editor
         {
             var args=Environment.GetCommandLineArgs();
             FieldArt.Prepare();
+            if (Array.IndexOf(args,"-check")>=0) RunChecks(args);
             int at=Array.IndexOf(args,"-buildOutput");
             string output=at>=0 && at+1<args.Length ? args[at+1] : "Builds/Siltline.app";
             // Unity must import and compile for this target before the method
@@ -441,6 +448,8 @@ namespace Siltline.Editor
             var ray=lens.ScreenPointToRay(screen);
             return ray.GetPoint((pivot-ray.origin.y)/ray.direction.y).Ground();
         }
+
+        static string Art() => CheckArt();
 
         public static string CheckArt()
         {

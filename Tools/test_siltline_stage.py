@@ -10,6 +10,16 @@ import siltline as tool
 
 
 class PlayGuardTests(unittest.TestCase):
+    def test_wait_for_departing_worker_but_refuse_an_open_editor(self):
+        editor = "/Applications/Unity Hub/Editor/Unity.app/Contents/MacOS/Unity -projectPath "+str(tool.STAGE)
+        worker = editor+" -name AssetImportWorkerHW0 -parentPid 1"
+        with patch.object(tool, "processes", side_effect=[{"2": ("1", worker)}, {}]), patch("time.sleep") as wait:
+            tool.require_closed_stage()
+            wait.assert_called_once()
+        with patch.object(tool, "processes", return_value={"1": ("0", editor), "2": ("1", worker)}), \
+             self.assertRaisesRegex(tool.Failure, "another Unity editor"):
+            tool.require_closed_stage()
+
     def test_scoped_process_lookup(self):
         pid = str(os.getpid())
         self.assertEqual(list(tool.processes(pid)), [pid])
@@ -39,7 +49,7 @@ class StageTests(unittest.TestCase):
         self.default = self.root/"Library"/"AlderBuild"
         for mock in (patch.multiple(tool, ROOT=self.root, STAGE=self.default,
                                     CHECK_APP=self.root/"Check.app", RELEASE_APP=self.root/"Release.app"),
-                     patch.object(tool, "say"), patch.object(tool, "start_guard"),
+                     patch.object(tool, "say"), patch.object(tool, "start_guard"), patch.object(tool, "processes", return_value={}),
                      patch.object(tool, "wait_until_not_playing"),
                      patch("subprocess.Popen", side_effect=AssertionError("unexpected process"))):
             mock.start()
