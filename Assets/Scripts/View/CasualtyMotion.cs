@@ -8,18 +8,23 @@ namespace Siltline
     internal sealed class LandingSurface
     {
         const int Side=11;
+        // Two runners and the top of the slats in Trenchworks.
+        public const float Boards=-1.134f;
         readonly float[] heights=new float[Side*Side];
         Vector2 start,centre;
         float density,deck;
-        int cuts=-1;
+        int cuts=-1, cells;
         bool indoors;
         public Vector3 Wall { get; private set; }
         Vector3 channel;
 
-        public bool Sample(Battlefield map,Vector3 at,bool inside,float weight)
+        public bool Sample(Battlefield map,Vector3 at,bool inside,float weight,bool walking=false)
         {
             var point=at.Ground();
-            if (cuts>=0 && inside==indoors && (inside ? deck==at.y :
+            // A live stride needs a much smaller patch than a loose fall.
+            // Retain the full patch at half-metre resolution in excavations.
+            int size=walking && weight==0 ? 7 : Side;
+            if (cuts>=0 && cells==size && inside==indoors && (inside ? deck==at.y :
                 (centre-point).sqrMagnitude<.36f && (weight>1.09f)==(Wall!=Vector3.zero)))
             {
                 // Cuts only append. Digging across the map must not wake
@@ -34,6 +39,7 @@ namespace Siltline
             }
             centre=point;
             cuts=map.Cuts.Count;
+            cells=size;
             indoors=inside;
             Wall=Vector3.zero;
             deck=at.y;
@@ -54,15 +60,14 @@ namespace Siltline
                 }
             }
             density=weight>0 ? 2 : 1;
-            start=new Vector2(Mathf.Floor(point.x*density)-5,Mathf.Floor(point.y*density)-5)/density;
-            for (int z=0;z<Side;z++)
-            for (int x=0;x<Side;x++)
+            int half=cells/2;
+            start=new Vector2(Mathf.Floor(point.x*density)-half,Mathf.Floor(point.y*density)-half)/density;
+            for (int z=0;z<cells;z++)
+            for (int x=0;x<cells;x++)
             {
                 var p=start+new Vector2(x,z)/density;
-                float cut=map.CutWeight(p);
-                float drop=Battlefield.Deformation(cut);
-                // The tops of the duckboards sit 9–10 cm above the cut.
-                heights[x+z*Side]=map.Natural(p)+Mathf.Max(-1.134f,drop);
+                float drop=cuts==0 ? 0 : Battlefield.Deformation(map.CutWeight(p));
+                heights[x+z*Side]=map.Natural(p)+Mathf.Max(Boards,drop);
             }
             return true;
         }
@@ -78,8 +83,8 @@ namespace Siltline
         public float Floor(Vector3 p)
         {
             if (indoors) return deck;
-            float u=Mathf.Clamp((p.x-start.x)*density,0,Side-1.001f);
-            float v=Mathf.Clamp((p.z-start.y)*density,0,Side-1.001f);
+            float u=Mathf.Clamp((p.x-start.x)*density,0,cells-1.001f);
+            float v=Mathf.Clamp((p.z-start.y)*density,0,cells-1.001f);
             int i=(int)u+(int)v*Side;
             u-=(int)u;
             v-=(int)v;
@@ -93,6 +98,25 @@ namespace Siltline
             var x=Vector3.right*radius;
             var z=Vector3.forward*radius;
             return new Vector3(Floor(p-x)-Floor(p+x),2*radius,Floor(p-z)-Floor(p+z)).normalized;
+        }
+
+        public float Sole(Transform joint,Quaternion angle,Vector3 ankle,float scale)
+        {
+            // Foot.up points down the instep to the toe joint (.112,-.059).
+            // Restore the shoe axes before testing heel, tread and toe cap.
+            var front=angle*new Vector3(0,.885f,.466f);
+            var up=angle*new Vector3(0,-.466f,.885f);
+            var side=angle*Vector3.right*.064f;
+            var toe=joint ? angle*joint.localRotation : angle;
+            return Mathf.Max(Mathf.Max(Edge(-front*.081f-up*.092f),Edge(front*.065f-up*.093f)),
+                Edge(front*.112f-up*.059f+toe*new Vector3(0,.08f,-.032f)));
+
+            float Edge(Vector3 offset)
+            {
+                var lo=(offset-side)*scale;
+                var hi=(offset+side)*scale;
+                return Mathf.Max(Floor(ankle+lo)-lo.y,Floor(ankle+hi)-hi.y);
+            }
         }
     }
 
@@ -119,6 +143,7 @@ namespace Siltline
 
             readonly Mass[] mass=new Mass[12];
             readonly LandingSurface ground=new LandingSurface();
+            public LandingSurface Surface => ground;
             readonly Transform[] links=new Transform[20]; // hips, upper rig, two legs
             readonly Quaternion[] pose=new Quaternion[20];
             Vector3 pelvis,prop,origin,along,across,packRim;
@@ -579,7 +604,7 @@ namespace Siltline
                 float swing=Mathf.Clamp(Vector3.SignedAngle(-along,shin,Vector3.up),-48,48);
                 var angle=Quaternion.AngleAxis((yaw*.26f+swing)*settle,Vector3.up)*
                     Quaternion.AngleAxis(roll*settle,Quaternion.AngleAxis(yaw*settle*.74f,Vector3.up)*f.Body.forward)*boot.rotation;
-                float pad=Sole(leg,angle,ankle);
+                float pad=ground.Sole(leg.toe,angle,ankle,scale);
                 float air=Mathf.Max(0,ankle.y-ground.Floor(ankle)-mass[index+Ankle].Radius);
                 ankle.y=pad+air;
                 Solve(leg.hip,leg.knee,boot.position,ankle,knee,.104f,(pad-ground.Floor(ankle))/scale);
@@ -608,25 +633,6 @@ namespace Siltline
                     float pad=Vector3.Dot(floor,normal)+radius*scale;
                     float rest=settle*Mathf.Clamp01(1-(Vector3.Dot(bend,normal)-pad)/.07f);
                     FitChain(root,middle,tip,goal,normal,pad,1,pole,rest);
-                }
-            }
-
-            float Sole(Leg leg,Quaternion angle,Vector3 ankle)
-            {
-                // Foot.up points down the instep to the toe joint (.112,-.059).
-                // Restore the shoe axes before testing heel, tread and toe cap.
-                var front=angle*new Vector3(0,.885f,.466f);
-                var up=angle*new Vector3(0,-.466f,.885f);
-                var side=angle*Vector3.right*.064f;
-                var toe=leg.toe ? angle*leg.toe.localRotation : angle;
-                return Mathf.Max(Mathf.Max(Edge(-front*.081f-up*.092f),Edge(front*.065f-up*.093f)),
-                    Edge(front*.112f-up*.059f+toe*new Vector3(0,.08f,-.032f)));
-
-                float Edge(Vector3 offset)
-                {
-                    var lo=(offset-side)*scale;
-                    var hi=(offset+side)*scale;
-                    return Mathf.Max(ground.Floor(ankle+lo)-lo.y,ground.Floor(ankle+hi)-hi.y);
                 }
             }
         }

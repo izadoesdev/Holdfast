@@ -29,6 +29,26 @@ namespace Siltline.Editor
             Check(count==looks.Length,"wardrobe combinations unreachable");
         }
 
+        static void GroundContacts(Battlefield map,Vector2 at)
+        {
+            var ground=new LandingSurface();
+            var p=at.World(map.Natural(at));
+            Check(ground.Sample(map,p,false,0,true) && Mathf.Abs(ground.Floor(p)-p.y)<.001f,"boot above flat field");
+            Check(!ground.Sample(map,p,false,0,true),"stationary support resampled");
+            Check(ground.Sample(map,p,false,0),"fall reused the smaller stride patch");
+            map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
+            Check(ground.Sample(map,p,false,map.CutWeight(at),true) &&
+                Mathf.Abs(ground.Floor(p)-p.y-LandingSurface.Boards)<.001f,"boot missed the duckboards");
+            p.y+=2;
+            Check(ground.Sample(map,p,true,0,true) && ground.Floor(p)==p.y && ground.Wall==Vector3.zero,
+                "room inherited the trench floor");
+            Check(FieldView.PalmLoad("Lower",.65f,.65f)==1 && FieldView.PalmLoad("Rise",.65f,.35f)==1 &&
+                FieldView.PalmLoad("Rise",.26f,.74f)==0,"reversing stance lost or retained the support hand");
+            Check(FieldView.PalmLoad("Dive",0,.735f)==1 && FieldView.PalmLoad("Dive",0,1)==0 &&
+                FieldView.PalmLoad("Crawl",1,.69f)==1 && FieldView.PalmLoad("Crawl",1,.21f)==0,
+                "load did not follow the free glove");
+        }
+
         public static void Run()
         {
             Individuals();
@@ -81,6 +101,7 @@ namespace Siltline.Editor
                     var vehicle=game.Groups[1];
                     Check(game.Move(vehicle,goal,true) && vehicle.Task=="Move","vehicle inherited infantry pace");
                 }
+                else GroundContacts(game.Map,start);
                 return (distance,fatigue);
             }
             var normal=Travel(false);

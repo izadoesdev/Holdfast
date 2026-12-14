@@ -17,7 +17,7 @@ namespace Siltline
         internal readonly int InjuryTick;
         internal readonly bool HeadImpact;
         internal readonly Vector2 ImpactDirection;
-        internal readonly bool Digging, BuildingWork, Shouldered, BeingDragged;
+        internal readonly bool Digging, BuildingWork, HandWork, Shouldered, BeingDragged;
         internal readonly Vector2? BucketOffset;
         public readonly float Speed, Turn, Effort, Lift;
         public readonly Duty Pose;
@@ -73,6 +73,7 @@ namespace Siltline
             var work=human && Pose==Duty.Working ? actor.Team.Work : null;
             Digging=work?.Type==Works.Trench;
             BuildingWork=work!=null && !Digging;
+            HandWork=work?.Type is Works.Sandbags or Works.Wire;
             Lift = actor.Inside && actor.Building != null ? actor.Building.Floor : 0;
             Building = Indoors ? actor.Building.Id : -1;
             Post = actor.AtPost && actor.Building != null ? actor.Post : -1;
