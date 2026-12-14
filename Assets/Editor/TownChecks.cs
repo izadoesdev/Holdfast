@@ -170,6 +170,7 @@ namespace Siltline.Editor
             var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl),17);
             // Both sides order their reinforcements through the starting FOB.
             while (game.Ticks<20*90) game.Tick();
+            ResearchChecks.Unlock(game,Role.IFV);
             Require(game.Enqueue(Role.IFV)==null,"player IFV purchase");
             var flag=game.Towns[4];
             Require(game.Map.Routes.NearestReachable(game.Map.Yard,flag.Center,Travel.Wheel,out var road,12),

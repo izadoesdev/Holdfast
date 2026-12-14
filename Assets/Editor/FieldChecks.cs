@@ -521,10 +521,17 @@ namespace Siltline.Editor
                 if(i==300) Require(game.Supplies==190 && game.Personnel==12,"first arrival");
             }
             Require(game.Personnel==24 && game.Supplies==280,"next arrival");
-            // Regular reinforcements need only a staffed FOB. A research
-            // project needs a building completed on the ground by the crew.
-            Require(game.RecruitError(Role.Line)==null && game.RecruitError(Role.Warden)==null &&
-                game.RecruitError(Role.Sniper)!=null,"opening roster gates");
+            // Two deliveries can pay for any one unit. Check the actual order
+            // gate here so a shortage cannot conceal an unlocked vehicle.
+            foreach (Role role in Enum.GetValues(typeof(Role)))
+            {
+                bool basic=role is Role.Line or Role.Scout or Role.Medic or Role.Engineer or Role.Hauler or Role.Mole;
+                var error=game.RecruitError(role);
+                Require(basic ? error==null : error!=null && error==game.Company.ResearchError(role) &&
+                    game.Enqueue(role)==error,"opening roster gate: "+role);
+            }
+            Require(game.Company.Queue.Count==0 && game.Company.Reserved==0 && game.Personnel==24 && game.Supplies==280,
+                "locked unit reserved space or spent resources");
             var site=ClearSite(game,Works.Research,vale.home+new Vector2(-4,26));
             Require(game.Commission(Works.Research,site,site)==null,"research lab order");
             Require(game.Supplies==190 && game.Personnel==22,"research lab price");
@@ -544,14 +551,20 @@ namespace Siltline.Editor
             Require(game.Deploy(Role.Line,out var recruits)==null && recruits.People.Length==6,"line section size");
             Require(game.Personnel==people-6 && game.Supplies==supplies-lineCost,"line section price charged");
             Require((recruits.Position-game.Depot).magnitude<30,"squad mustered away from the FOB");
-            for (int t=0;t<20*60 && game.Supplies<140;t++) game.Tick();
+            Advance(game,ResearchNode.LabSeconds);
+            Require(game.Enqueue(Role.Warden)!=null && game.Research(Tech.Carriers)==null &&
+                game.RecruitError(Role.Tank)!=null,"carrier research skipped or unlocked heavy armor");
             supplies=game.Supplies;
             people=game.Personnel;
-            string bought=game.Deploy(Role.Warden,out var carrier);
+            int carrierIndex=game.Groups.Count;
+            string bought=game.Enqueue(Role.Warden);
             Require(bought==null,"vehicle purchase: "+bought+$" ({game.Supplies} supplies, {game.Personnel} people)");
             Require(game.Personnel==people-2 && game.Supplies==supplies-140,"vehicle price charged");
+            Advance(game,game.Company.DispatchSeconds(Role.Warden));
+            Require(game.Groups.Count==carrierIndex+1 && game.Groups[carrierIndex].Role==Role.Warden &&
+                game.Groups[carrierIndex].EnRoute,"researched carrier did not roll out");
             Advance(game,10);
-            Require(!recruits.ActiveOrder && !carrier.ActiveOrder,"idle recruits");
+            Require(!recruits.ActiveOrder && !game.Groups[carrierIndex].ActiveOrder,"idle recruits");
             Require(game.Supplies>=Profile.Roster[(int)Role.Mole].Cost || game.Deploy(Role.Mole,out _)!=null,"no overspending");
             game.Company.Supplies+=2000;
             game.Company.Personnel+=200;
@@ -2843,6 +2856,7 @@ namespace Siltline.Editor
         static void Composition(Vale vale)
         {
             var g=new Skirmish(vale);
+            ResearchChecks.Unlock(g,Role.AntiArmor,g.Rival);
             var ai=new Commander(g.Rival,vale.relays,g.Structures,g.Map);
             g.Rival.Supplies=400;
             g.Rival.Personnel=30;
@@ -2911,7 +2925,7 @@ namespace Siltline.Editor
             g.Company.Supplies=1500;
             g.Company.Personnel=100;
             int count=g.Count;
-            Require(g.Enqueue(Role.Line)==null && g.Enqueue(Role.Hauler)==null && g.Enqueue(Role.Workshop)==null,"production orders");
+            Require(g.Enqueue(Role.Line)==null && g.Enqueue(Role.Hauler)==null && g.Enqueue(Role.Mole)==null,"production orders");
             Require(g.Count==count && g.Company.Reserved==3,"instant units or missing reservations");
             g.CancelProduction(2);
             Require(g.Supplies==1500-Profile.Roster[(int)Role.Line].Cost-85 && g.Personnel==92 && g.Company.Reserved==2,"queue refund");
@@ -2945,6 +2959,7 @@ namespace Siltline.Editor
             Advance(g,76);
             Require(g.Inbound.Deliveries==4,"upgraded convoy schedule");
             Require(g.Prebuild(Works.ForwardBase)!=null,"second FOB");
+            ResearchChecks.Unlock(g,Role.AntiArmor);
             g.SetBase(1);
             Require(g.Enqueue(Role.Guard)==null,"forward order");
             g.SetBase(0);

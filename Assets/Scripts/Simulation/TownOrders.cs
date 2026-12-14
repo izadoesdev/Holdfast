@@ -10,7 +10,7 @@ namespace Siltline
         // Use the first secure town as the next base, with an outpost at its edge.
         static readonly Step[] townProgram =
         {
-            new Step(Works.Research,10,-15,2.5f),
+            OpeningLab,
             new Step(Works.ForwardBase,0,0,5),
             new Step(Works.Outpost,17,6,6),
             new Step(Works.Clinic,-4,13,7,90)

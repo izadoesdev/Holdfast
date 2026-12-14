@@ -88,11 +88,12 @@ namespace Siltline
             }
         }
 
+        static Step OpeningLab => new(Works.Research,10,-15,DeliverySchedule.First/60f);
         static readonly Step[] baseProgram =
         {
-            new Step(Works.Outpost,22,4,.15f),
+            OpeningLab,
+            new Step(Works.Outpost,22,4,.5f),
             new Step(Works.Trench,36,0,.7f,0,18),
-            new Step(Works.Research,10,-15,1.5f),
             new Step(Works.MGNest,33,-4,4),
             new Step(Works.ForwardBase,0,0,7),
             new Step(Works.Clinic,-4,13,8,90),
@@ -534,8 +535,9 @@ namespace Siltline
             }
             if (planEconomy)
             {
-                Economy(tick,casualties,shortages,Mathf.Max(sawArmor,ArmourReported));
-                Research(casualties);
+                sawArmor=Mathf.Max(sawArmor,ArmourReported);
+                Economy(tick,casualties,shortages,sawArmor);
+                Research(casualties,sawArmor);
             }
             if (!reviewField) return;
             if (review)
@@ -555,7 +557,7 @@ namespace Siltline
             {
                 if (site.Lost || site.Capture>0) continue;
                 if (freight ? site.Ammo<=0 || !site.Node : !site.Plan.ProvidesCare) continue;
-                float radius=freight?20:site==own.Sites[0]?19:16;
+                float radius=freight?20:own.CareReach(site);
                 if ((site.Position-point).sqrMagnitude<radius*radius) return true;
             }
             return false;
@@ -798,21 +800,36 @@ namespace Siltline
             return false;
         }
 
-        // Urgent reports never spend. On a scheduled review, answer the
-        // outstanding need first, then use the next affordable branch.
-        static readonly Tech[] studies={Tech.Snipers,Tech.Logistics,Tech.Engineers,Tech.Recovery,Tech.Drones,Tech.Earthworks};
-        void Research(int casualties)
+        // Choose a goal before looking at the wallet. Save for its next
+        // prerequisite instead of spending every point on a cheap alternative.
+        void Research(int casualties,int sawArmor)
         {
             if (own.ResearchPoints<=0 || !own.HasLab) return;
-            bool Propose(Tech tech)
+            bool Pursue(Tech goal)
             {
-                if (own.Status(ResearchNode.For(tech))!=StudyState.Ready) return false;
-                Orders.Add(Direction.Study(tech));
+                if (own.Learned(goal)) return false;
+                var next=own.NextStudy(goal);
+                if (own.Status(ResearchNode.For(next))==StudyState.Ready) Orders.Add(Direction.Study(next));
                 return true;
             }
-            if (now<fieldDemandUntil && Propose(own.Learned(Tech.Engineers) ? Tech.Earthworks : Tech.Engineers)) return;
-            if (casualties>=3 && Propose(own.Learned(Tech.Logistics) ? Tech.Recovery : Tech.Logistics)) return;
-            foreach (var tech in studies) if (Propose(tech)) return;
+            bool Unlock(Role role) => !own.CanRecruit(role) && Pursue(ResearchNode.RequiredFor(role).Id);
+            if ((sawArmor>0 || towns.Count>0) && Unlock(Role.AntiArmor)) return;
+            if (Unlock(Role.Guard)) return;
+            if (now<fieldDemandUntil && own.Works.Count>=2 && Unlock(Role.Specialist)) return;
+            if (Unlock(Role.Warden)) return;
+            if (fieldPatients>=2 && Unlock(Role.Ambulance)) return;
+            if (Unlock(Role.IFV)) return;
+            if (casualties>=3 && Pursue(Tech.Recovery)) return;
+            if (fieldShortages>=2 && Pursue(Tech.Handling)) return;
+            if (Unlock(Role.Tank)) return;
+            if (own.Count+own.Reserved>=own.Slots && Pursue(Tech.Reserves)) return;
+            if (now<fieldDemandUntil && (Pursue(Tech.Earthworks) || Unlock(Role.Workshop))) return;
+            if (fieldPatients>0 && Unlock(Role.Ambulance)) return;
+            if (own.Queue.Count>=2 && Pursue(Tech.Muster)) return;
+            if (Unlock(Role.Sniper) || Pursue(Tech.Logistics)) return;
+            if (own.Supplies<DeliverySchedule.Stores && Pursue(Tech.Freight)) return;
+            if (own.Personnel<Profile.Roster[(int)Role.Line].Personnel && Pursue(Tech.Volunteers)) return;
+            foreach (var item in ResearchNode.Tree) if (Pursue(item.Id)) return;
         }
 
         // One queue per FOB. Prefer a short trip to the current front, but
@@ -888,13 +905,13 @@ namespace Siltline
 
         // Optional services use surplus after the opening, a new stop, and
         // replacement buildings. Never count a queued building as operational.
-        bool ExpandServices(float minutes,bool full)
+        bool ExpandServices(float minutes,bool full,bool hasArmour)
         {
             if (now<nextExpansion || own.Works.Count!=0 || roster[(int)Role.Engineer]==0) return false;
             Works type;
             var anchor=home;
             if (full && own.Slots<20) type=Works.Bunkhouse;
-            else if (minutes<6 || secured==0 || roster[(int)Role.Tank]==0) return false;
+            else if (minutes<6 || secured==0 || !hasArmour) return false;
             else if (fieldShortages>=2 && !Ready(Works.Depot) && !own.Sites[0].Lost)
             {
                 type=Works.Depot;
@@ -919,22 +936,24 @@ namespace Siltline
             bool full=own.Count+own.Reserved>=own.Slots;
             int depot=ReinforcementBase();
             bool canOrder=!full && depot>=0;
+            bool hasArmour=false;
+            foreach (var role in vehicleMix) if (roster[(int)role]>0) { hasArmour=true; break; }
+            bool Eligible(Role role) => own.CanRecruit(role) && tick>=purchaseAfter[(int)role] &&
+                own.Personnel>=Profile.Roster[(int)role].Personnel;
             if (own.Works.Count==0) workSince=-1;
             else if (workSince<0) workSince=tick;
             bool backlogWork=own.Works.Count>=2 || workSince>=0 && tick-workSince>=900;
             foreach (var work in own.Works)
                 if (work.Plan.Defence && work.Type!=Works.Trench && (backlogWork || work.Workers==0))
                     fieldDemandUntil=tick+3600;
-            // Save across deliveries. Unlock one of each model, including jobs
-            // already paid for, instead of filling every spare slot with Line.
+            // Research sets the pace. Only save supplies for units the FOB
+            // can dispatch, including requests already paid for in the roster.
             Role? vehicle=null;
             if (towns.Count==0 && canOrder && line>=2 && crews>0 && guard>0)
             {
-                int unlocked=Mathf.Clamp(1+Mathf.FloorToInt((minutes-5)/2),1,vehicleMix.Length);
-                for (int i=0;i<unlocked;++i)
+                foreach (var role in vehicleMix)
                 {
-                    var role=vehicleMix[i];
-                    if (roster[(int)role]!=0 || tick<purchaseAfter[(int)role] || own.Personnel<Profile.Roster[(int)role].Personnel) continue;
+                    if (roster[(int)role]!=0 || !Eligible(role)) continue;
                     vehicle=role;
                     break;
                 }
@@ -944,19 +963,19 @@ namespace Siltline
             Role? service=null;
             void Need(Role role)
             {
-                if (service.HasValue || roster[(int)role]>0 || tick<purchaseAfter[(int)role] ||
-                    own.Personnel<Profile.Roster[(int)role].Personnel || own.ResearchError(role)!=null) return;
+                if (service.HasValue || roster[(int)role]>0 || !Eligible(role)) return;
                 service=role;
             }
             bool townMatch=towns.Count>0;
+            if (canOrder && crews>0 && sawArmor>0) Need(Role.AntiArmor);
             if (townMatch && canOrder && crews>0)
             {
                 // Save across trucks for the next role missing at the flags.
-                if (sawArmor>0) Need(Role.AntiArmor);
                 Need(Role.Line);
                 Need(Role.AntiArmor);
                 Need(Role.AFV);
                 Need(Role.Guard);
+                if (!hasArmour) Need(Role.Warden);
                 if (fieldPatients>0) Need(Role.Medic);
                 if (sawArmor>0) Need(Role.Tank);
                 Need(Role.IFV);
@@ -966,7 +985,7 @@ namespace Siltline
                 Need(Role.Tank);
                 Need(Role.Drone);
             }
-            else if (!townMatch && canOrder && line>=2 && guard>0 && crews>0 && roster[(int)Role.Tank]>0)
+            else if (!townMatch && canOrder && line>=2 && guard>0 && crews>0 && hasArmour)
             {
                 if (fieldPatients>0 && medic==0) Need(Role.Medic);
                 if (fieldShortages>0) Need(Role.Hauler);
@@ -982,10 +1001,9 @@ namespace Siltline
                     if (secured>=2) Need(Role.Drone);
                 }
             }
-            bool needPatrol=!townMatch && canOrder && minutes>3 && roster[(int)Role.Scout]==0 && line>=2 &&
-                own.Personnel>=Profile.Roster[(int)Role.Scout].Personnel && tick>=purchaseAfter[(int)Role.Scout];
-            bool saveForUnit=needPatrol || service.HasValue || vehicle.HasValue || (!townMatch && canOrder && line>=2 && guard==0 &&
-                own.Personnel>=Profile.Roster[(int)Role.Guard].Personnel && tick>=purchaseAfter[(int)Role.Guard]);
+            bool needPatrol=!townMatch && canOrder && minutes>3 && roster[(int)Role.Scout]==0 && line>=2 && Eligible(Role.Scout);
+            bool saveForUnit=needPatrol || service.HasValue || vehicle.HasValue ||
+                (!townMatch && canOrder && line>=2 && guard==0 && Eligible(Role.Guard));
             bool needsPost=checkpoint && arrived>=0 && !PostComplete();
             if (needsPost)
                 foreach (var w in own.Works)
@@ -1010,7 +1028,7 @@ namespace Siltline
             }
             else if (retry && Rebuild()) { }
             else if (retry && !needsPost && (full && (!due || Blueprint.Of(next.Type).Slots==0) || !saveForUnit && !due) &&
-                ExpandServices(minutes,full)) { }
+                ExpandServices(minutes,full,hasArmour)) { }
             // One new job at a time, so the crews aren't spread thin.
             else if (build && own.Supplies>=budget && own.Personnel>=Blueprint.Of(next.Type).Staff)
             {
@@ -1046,7 +1064,7 @@ namespace Siltline
             int best=0;
             void Offer(Role role,int score)
             {
-                if (score<=best || purchaseAfter[(int)role]>tick || own.ResearchError(role)!=null) return;
+                if (score<=best || !Eligible(role)) return;
                 var p=Profile.Roster[(int)role];
                 if (p.Cost>cash || p.Personnel>staff) return;
                 best=score;
@@ -1055,9 +1073,9 @@ namespace Siltline
             if (crews==0) Offer(Role.Engineer,150);
             else if (minutes>=6 && roster[(int)Role.Specialist]==0)
             {
-                if (tick<fieldDemandUntil && cash>=Profile.Roster[(int)Role.Specialist].Cost+60)
+                if (!service.HasValue && tick<fieldDemandUntil && cash>=Profile.Roster[(int)Role.Specialist].Cost+60)
                     Offer(Role.Specialist,123);
-                if (backlogWork && crews<2 && roster[(int)Role.Tank]>0 && vehicle is not Role.Warden)
+                if (backlogWork && crews<2 && hasArmour && vehicle is not Role.Warden)
                     Offer(Role.Engineer,122);
             }
             if (roster[(int)Role.Mole]==0 && own.Works.Exists(w=>w.Type==Works.Trench)) Offer(Role.Mole,130);
@@ -1088,7 +1106,7 @@ namespace Siltline
             if (saveForUnit && !recruit.HasValue) return;
             if (shortages>0 && roster[(int)Role.Hauler]==0) Offer(Role.Hauler,100);
             if (guard==1 && minutes>=8) Offer(Role.Guard,78);
-            if (line>=2 && medic==0 && (casualties>0 || roster[(int)Role.Tank]>0)) Offer(Role.Medic,68+Mathf.Min(30,casualties*4));
+            if (line>=2 && medic==0 && (casualties>0 || hasArmour)) Offer(Role.Medic,68+Mathf.Min(30,casualties*4));
             if (crews<2 && minutes>5) Offer(Role.Engineer,46);
             if (recruit.HasValue)
             {
@@ -1141,7 +1159,9 @@ namespace Siltline
         {
             foreach (var type in rebuildOrder)
             {
-                bool lost = false, standing = false;
+                // A lab job can be cancelled before it becomes a site. Retry
+                // it like a captured lab once the opening plan has moved on.
+                bool lost=type==Works.Research && step>0, standing=false;
                 for (int i = 1; i < own.Sites.Count; ++i)
                 {
                     var site = own.Sites[i];

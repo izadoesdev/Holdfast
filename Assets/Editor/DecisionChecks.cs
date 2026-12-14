@@ -88,6 +88,7 @@ namespace Siltline.Editor
             Delivery();
             AmbulanceArrival();
             Specialists(vale,field);
+            ResearchPriorities(vale,field);
             Reinforcements(vale,field);
             NormalProgression(vale);
             InterruptedExpansion(vale);
@@ -205,6 +206,7 @@ namespace Siltline.Editor
             var own=new Force(-1,vale.home,"Test",0){ Supplies=200,Personnel=30 };
             var lab=new Site { Side=-1,Type=Works.Research,Position=vale.home };
             own.Sites.Add(lab);
+            ResearchChecks.Unlock(own,Role.Guard);
             own.Works.Add(new Assignment { Side=-1,Type=Works.Bunker,Start=at });
             own.Works.Add(new Assignment { Side=-1,Type=Works.Outpost,Start=at+Vector2.up*12 });
             var desk=new CommandPost();
@@ -233,6 +235,34 @@ namespace Siltline.Editor
             ++own.Reserved;
             ai.Think(desk,tick);
             Require(!WantsCrew() && !ai.Orders.Exists(d=>d.Group==0),"Repeated specialist purchase or interrupted engineer");
+        }
+
+        static void ResearchPriorities(Vale vale,Battlefield field)
+        {
+            var own=new Force(-1,vale.home,"Test",0) { Supplies=300, Personnel=20 };
+            own.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
+            var desk=new CommandPost();
+            Register(desk,field,Role.Engineer,vale.home,1);
+            var ai=new Commander(own,vale.relays);
+            desk.Receive(new Sighting(42,1,"Test",vale.home+Vector2.right*40,Vector2.left,Role.IFV),1);
+            bool Wants(Role role) => ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==role);
+            void Learn(Tech tech)
+            {
+                ai.Think(desk,1);
+                var order=ai.Orders.Find(d=>d.Kind==Directive.Study);
+                Require(order.Kind==Directive.Study && order.Tech==tech && !Wants(Role.AntiArmor) &&
+                    own.Study(order.Tech)==null,"Failed to plan through prerequisite "+tech);
+            }
+            own.CreditLoss(Role.Line);
+            Learn(Tech.Guards);
+            own.CreditLoss(Role.Line);
+            ai.Think(desk,1);
+            Require(!ai.Orders.Exists(d=>d.Kind==Directive.Study) && Wants(Role.Line) && !Wants(Role.AntiArmor),
+                "Spent the point saved for an urgent unlock, or stalled other recruitment");
+            own.CreditLoss(Role.Line);
+            Learn(Tech.AntiArmor);
+            ai.Think(desk,1);
+            Require(Wants(Role.AntiArmor),"Researched team was never ordered");
         }
 
         static void Reinforcements(Vale vale,Battlefield field)
@@ -412,6 +442,8 @@ namespace Siltline.Editor
             var own=new Force(-1,home,"Test",0){ Supplies=84,Personnel=50 };
             own.Sites.Add(new Site { Type=Works.Research,Side=-1,Position=home });
             own.Sites.Add(new Site { Type=Works.Bunkhouse,Side=-1,Position=home });
+            foreach (var role in new[]{Role.Guard,Role.Tank,Role.Workshop,Role.Ambulance})
+                ResearchChecks.Unlock(own,role);
             var desk=new CommandPost();
             foreach (var role in new[]{Role.Engineer,Role.Engineer,Role.Line,Role.Line,Role.Guard,
                 Role.Medic,Role.Tank,Role.Warden})
@@ -571,12 +603,13 @@ namespace Siltline.Editor
                 foreach (var g in game.ResidentDesk.Units)
                 {
                     if (!g.Ready) continue;
-                    if (g.Role==Role.Tank)
+                    if (g.Role==Role.Warden)
                     {
                         supported|=g.Task!=null && g.Task.StartsWith("Support ");
                         travelled|=Vector2.Distance(g.Position,game.Rival.Yard)>60;
                     }
-                    else if (Profile.Armored(g.Role)) mixed=true;
+                    else if (g.Role is Role.IFV or Role.Tank) mixed=true;
+                    Require(game.Rival.CanRecruit(g.Role),"Rival skipped research for "+g.Role);
                 }
                 built=0;
                 foreach (var b in game.Structures)
@@ -584,7 +617,7 @@ namespace Siltline.Editor
                 if (game.Resident.Secured>=2 && built>=2 && supported && travelled && mixed) return;
             }
             Require(false,$"Normal progression: {game.Resident.Secured} stops, {built} forward structures, "+
-                $"tank support={supported}, travelled={travelled}, other vehicle={mixed} at {game.Seconds:F0}s");
+                $"carrier support={supported}, travelled={travelled}, IFV or tank={mixed} at {game.Seconds:F0}s");
         }
 
         static void MixedRoster(Vale vale,Battlefield field)
@@ -593,6 +626,8 @@ namespace Siltline.Editor
             var own=new Force(-1,vale.home,"Test",0) { Supplies=1000, Personnel=80 };
             own.Sites.Add(new Site { Side=-1,Type=Works.Bunkhouse,Position=vale.home });
             own.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
+            ResearchChecks.Unlock(own,Role.Guard);
+            ResearchChecks.Unlock(own,Role.Tank);
             var reports=new CommandPost();
             void Add(Role role)
             {

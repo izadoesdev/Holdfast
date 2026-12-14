@@ -102,7 +102,7 @@ radio reports, purchasing cadence, delivery schedule, prices and dispatch times.
 
 **Start with one FOB, one four-person crew and two diggers.** By default you have 100 supplies and no
 unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
-Each adds 90 supplies, 12 people and up to 360 ammo. Trucks operate automatically, but deliveries
+Each initially adds 90 supplies, 12 people and up to 360 ammo. Trucks operate automatically, but deliveries
 never spend your resources or dispatch troops.
 
 **First rifle squad** — After the first delivery, press **R** then **1** on
@@ -135,20 +135,30 @@ to the post. Right-click with a selected squad to send people already nearby.
 
 ## Research
 
-Each confirmed enemy loss earns **1 RP per person** or **3 RP per vehicle**.
-You can bank points immediately. Press **U** to build a **research lab**
-inside your base area for 90 supplies and two people, then spend points in
-the same panel. Buy the first item in a row to unlock the second.
+You can order **rifle squads, scouts, medics, engineers, excavators and supply
+trucks** immediately if you have the people, supplies and space. Selecting
+a locked unit opens its research branch and shows what to study next.
 
-| First study | Follow-up |
-|---|---|
-| Sniper pairs (2 RP) | Drone teams (3 RP) |
-| Specialist teams (2 RP) | 25% faster construction (3 RP) |
-| 20% shorter dispatch times for new unit orders (3 RP) | 35% faster care (3 RP) |
+Press **U** to build a **research lab** inside a base area for 90 supplies
+and two people. Earn **1 RP per enemy killed** and **3 RP per enemy vehicle
+destroyed**, even before the lab opens. A working lab also earns **1 RP per
+minute**. Additional labs keep research running if one falls. Losing the last
+lab pauses its clock and new studies. You keep your points and learned skills
+until the match ends. The rival plays by the same rules.
 
-Unlocked teams still cost supplies and people. You keep completed research
-if a lab falls, but need an active lab for new studies. A new battle resets
-both points and skills. The rival uses the same rules.
+Each branch starts with one study. You can follow either path from there.
+**Heavy tanks cost 11 RP to unlock** through Carriers (1), Swift (2),
+Badger (3) and Heavy armor (5). Motorization is optional. Research unlocks
+the order, then the FOB charges the usual supplies, personnel and slot.
+
+| Branch | First study | One path | Other path |
+|---|---|---|---|
+| Infantry | Machine gunners | AT teams → mortars | Faster muster → two unit slots |
+| Armor | Armored carriers | Swift AFV → Badger IFV → heavy tanks | Swift AFV → faster armor dispatch |
+| Recon | Snipers | Drone teams → faster launch | Extended outpost radio → more frequent reports |
+| Engineering | Specialists | Faster construction → faster digging | Workshops → faster FOB and outpost builds |
+| Logistics | Shorter dispatch times | More supplies → more people per truck | Faster resupply → cheaper convoy trucks |
+| Medical | Faster medic dispatch | Faster care → wider clinic coverage | Ambulances → faster replacements |
 
 ## Automatic construction
 

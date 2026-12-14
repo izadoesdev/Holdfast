@@ -589,7 +589,10 @@ namespace Siltline
             {
                 game.Company.Supplies=1000;
                 game.Company.Personnel=60;
-                field.Act(Action.Tab,3);
+                Require(game.Prebuild(Works.Research)!=null ? null : "Missing service lab");
+                Skirmish.StudyForCheck(game.Company,Role.Ambulance);
+                Skirmish.StudyForCheck(game.Company,Role.Workshop);
+                field.Act(Action.Tab,4);
                 field.Act(Action.Buy,(int)Role.Ambulance);
                 field.Act(Action.Buy,(int)Role.Workshop);
                 field.Act(Action.Buy,(int)Role.Hauler);
@@ -2821,6 +2824,16 @@ namespace Siltline
             Save(lens,target,"SessionInfantry");
             yield return Tap(UnityEngine.InputSystem.Key.R);
             Require(hud.Tab==3?null:"Ground tab");
+            yield return Tap(UnityEngine.InputSystem.Key.Digit1);
+            Require(hud.ResearchOpen && game.Company.Queue.Count==0 && !game.Company.CanRecruit(Role.Tank)
+                ? null : "Tank shortcut bypassed research");
+            Save(lens,target,"SessionArmor");
+            Skirmish.StudyForCheck(game.Company,Role.Tank);
+            yield return Tap(UnityEngine.InputSystem.Key.U);
+            Require(!hud.ResearchOpen ? null : "Research did not close");
+            yield return Tap(UnityEngine.InputSystem.Key.R);
+            yield return Tap(UnityEngine.InputSystem.Key.R);
+            Require(hud.Tab==3 && hud.Keys ? null : "Ground shortcuts did not reopen");
             foreach (var key in new[]{UnityEngine.InputSystem.Key.Digit1,UnityEngine.InputSystem.Key.Digit2,UnityEngine.InputSystem.Key.Digit3})
                 yield return Tap(key);
             Require(game.Company.Queue.Count==3?null:"Ground queue: "+field.Message);
@@ -2857,6 +2870,7 @@ namespace Siltline
             game.Prebuild(Works.Bunkhouse);
             foreach (var role in new[]{Role.Line,Role.Line,Role.Scout,Role.Medic,Role.Guard,Role.Warden,Role.Line})
             {
+                Skirmish.StudyForCheck(game.Company,role);
                 for (int i=0;i<20*600 && game.RecruitError(role)!=null && game.RecruitError(role).StartsWith("Need");i++) game.Tick();
                 Require(game.Deploy(role,out _));
             }
@@ -3924,6 +3938,18 @@ namespace Siltline
 {
     public sealed partial class Skirmish
     {
+        // Fixtures for dispatch and movement fund just the required path.
+        // They still need a lab and must pass the regular purchase checks.
+        internal static void StudyForCheck(Force f,Role role)
+        {
+            while (!f.CanRecruit(role))
+            {
+                var next=f.NextStudy(ResearchNode.RequiredFor(role).Id);
+                f.ResearchPoints=Mathf.Max(f.ResearchPoints,ResearchNode.For(next).Cost);
+                if (f.Study(next) is string error) throw new System.InvalidOperationException(error);
+            }
+        }
+
         // The pose replay supplies its own positions and actions, not AI.
         internal void AdvancePoseClock() => ++Ticks;
 
@@ -4001,6 +4027,7 @@ namespace Siltline
             var roles=new[]{Role.Line,Role.Line,Role.Line,Role.Medic,Role.Warden,Role.Guard,Role.Scout};
             for (int n=0;n<roles.Length;n++)
             {
+                StudyForCheck(Company,roles[n]);
                 for (int i=0;i<20*600 && RecruitError(roles[n])!=null && RecruitError(roles[n]).StartsWith("Need");i++) Tick();
                 Need(Deploy(roles[n],out var unit));
                 Move(unit,goals[n]);

@@ -10,7 +10,7 @@ namespace Siltline.Editor
             if (!ok) throw new InvalidOperationException(message);
         }
 
-        static void CheckInfantry(Role role,int members,params Tech[] path)
+        static void CheckInfantry(Role role,int members)
         {
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
@@ -18,18 +18,7 @@ namespace Siltline.Editor
             f.Personnel=20;
             var stats=Profile.Roster[(int)role];
             Require(stats.Human && stats.Members==members,"Incorrect profile: "+role);
-            if (path.Length>0)
-            {
-                Require(game.Prebuild(Works.Research)!=null,"No research building");
-                f.ResearchPoints=100;
-                foreach (var tech in path)
-                {
-                    var error=game.RecruitError(role);
-                    Require(error!=null && game.Enqueue(role)==error && f.Queue.Count==0 && f.Reserved==0 &&
-                        f.Supplies==500 && f.Personnel==20,"Unavailable recruit charged or queued: "+role);
-                    Require(game.Research(tech)==null,"Research failed: "+tech);
-                }
-            }
+            ResearchChecks.Unlock(game,role);
             Require(game.Enqueue(role)==null && f.Queue[0].Source==f.Sites[0],"Wrong FOB: "+role);
             Require(f.Supplies==500-stats.Cost && f.Personnel==20-members && f.Reserved==1,"Incorrect debit: "+role);
             var units=game.Sections(f.Side);
@@ -55,6 +44,7 @@ namespace Siltline.Editor
             {
                 f.Supplies=stats.Cost;
                 f.Personnel=stats.Personnel;
+                ResearchChecks.Unlock(game,role,f);
                 Require(game.OrderUnit(f,role)==null,"Rejected edge arrival: "+role);
                 f.Queue[0].Left=1;
             }
@@ -123,6 +113,8 @@ namespace Siltline.Editor
             var f=game.Company;
             f.Supplies=1000;
             f.Personnel=60;
+            ResearchChecks.Unlock(game,Role.Ambulance);
+            ResearchChecks.Unlock(game,Role.Workshop);
             int initial=f.Count;
             Require(game.Enqueue(Role.Ambulance)==null && game.Enqueue(Role.Workshop)==null &&
                 game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Hauler,true)==null,"Service queue rejected");
@@ -138,6 +130,7 @@ namespace Siltline.Editor
             var f=game.Company;
             var forward=game.Prebuild(Works.ForwardBase);
             Require(forward!=null,"No forward FOB");
+            ResearchChecks.Unlock(game,Role.Workshop);
             f.Supplies=1500;
             f.Personnel=100;
             Require(game.Enqueue(Role.Hauler)==null,"No main order");
@@ -195,8 +188,9 @@ namespace Siltline.Editor
             var f=game.Company;
             f.Supplies=500;
             f.Personnel=30;
+            ResearchChecks.Unlock(game,Role.Mortar);
             f.ResearchPoints=ResearchNode.For(Tech.Logistics).Cost;
-            Require(game.Prebuild(Works.Research)!=null && game.Enqueue(Role.Mortar)==null,"Dispatch fixture");
+            Require(game.Enqueue(Role.Mortar)==null,"Dispatch fixture");
             game.Tick();
             var first=f.Queue[0];
             int elapsed=first.Left;
@@ -423,11 +417,12 @@ namespace Siltline.Editor
             Require(recruits.Enqueue(Role.Line)==null && recruits.Enqueue(Role.Line)==null &&
                 recruits.Enqueue(Role.Line)!=null && recruits.Company.Supplies<line.Cost,
                 "Two deliveries should fund two rifle squads, not three");
+            CheckInfantry(Role.Guard,5);
             CheckInfantry(Role.AntiArmor,3);
-            CheckInfantry(Role.Sniper,2,Tech.Snipers);
-            CheckInfantry(Role.Specialist,4,Tech.Engineers);
+            CheckInfantry(Role.Sniper,2);
+            CheckInfantry(Role.Specialist,4);
             CheckInfantry(Role.Mortar,3);
-            CheckInfantry(Role.Drone,2,Tech.Snipers,Tech.Drones);
+            CheckInfantry(Role.Drone,2);
             foreach (var map in new[]{Vale.Load(),Vale.Load(winter:true)})
             {
                 CheckArrival(map,Role.Line);
@@ -443,10 +438,12 @@ namespace Siltline.Editor
             {
                 var role=roles[i];
                 Require((int)role==11+i && Profile.Roster[(int)role].Travel==Travel.Wheel,"Invalid roster entry: "+role);
-                Require(game.RecruitError(role)==null,"Unexpected vehicle restriction: "+role);
+                Require(game.RecruitError(role)!=null,"Vehicle available before research: "+role);
                 foreach (var plan in Blueprint.Catalog) Require(!plan.CanBuild(role),"Unexpected builder: "+role);
             }
 
+            // Reaching heavy armor must also unlock its intermediate vehicles.
+            ResearchChecks.Unlock(game,Role.Tank);
             var units=game.Sections(f.Side);
             int start=units.Count;
             foreach (var role in roles)
