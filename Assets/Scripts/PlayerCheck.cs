@@ -2033,6 +2033,8 @@ namespace Siltline
             yield return null;
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
             for (int i=0;i<60;i++) yield return null;
+            // Leave room for the full truck at both ends of the crossing.
+            field.Rig.Steer(1/60f,new CameraInput { Wheel=-1, Pointer=new Vector2(target.width,target.height)*.5f });
             Require(field.Minimal && driver.Position.x<center.x-10 && squad.People.All(p=>p.Position.y<center.y-3)
                 ? null : "mixed: bad framing or starting positions");
             Require(game.Move(game.Groups[truck.Id],center+road) && game.Move(game.Groups[squad.Id],center+walk)
@@ -2061,10 +2063,10 @@ namespace Siltline
                     var p=squad.People[i];
                     crossed|=p.Previous.y<center.y && p.Position.y>=center.y && Mathf.Abs(p.Position.x-center.x)<4;
                     var d=p.Position-driver.Position;
-                    // Same oriented truck footprint as HullsApart, checked for every walker every tick.
+                    // Use the hauler's full runtime length at the end-of-tick pose, not the pre-move snapshot.
                     float along=Mathf.Abs(Vector2.Dot(d,driver.Facing));
                     float side=Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(driver.Facing)));
-                    clearance=Mathf.Min(clearance,Mathf.Max(along-2.9f,side-1.45f));
+                    clearance=Mathf.Min(clearance,Mathf.Max(along-driver.Driver.HalfLength,side-1.45f));
                     if (d.sqrMagnitude>49 || driver.Position.x-driver.Previous.x<.5f*Skirmish.Step ||
                         p.Position.y-p.Previous.y<.5f*Skirmish.Step) continue;
                     moving=true;

@@ -332,7 +332,8 @@ namespace Siltline
                 Facing=(Quaternion.AngleAxis(Mathf.Clamp(bend,-maxTurn,maxTurn),Vector3.forward)*Facing).normalized;
                 float turnLimit=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(7,40,Mathf.Abs(bend)));
                 float target=Mathf.Min(CruiseSpeed*Throttle*turnLimit,Routes.RoadSpeed(route,cursor,Position,CruiseSpeed,2.6f,2.2f));
-                speed=Mathf.MoveTowards(speed,target,(speed<target?2.15f:Throttle<.6f?9:3.2f)*Skirmish.Step);
+                float nextSpeed=Mathf.MoveTowards(speed,target,(speed<target?2.15f:Throttle<.6f?9:3.2f)*Skirmish.Step);
+                speed=Driver.CheckSpeed(speed,nextSpeed,3.2f);
                 if (Mathf.Abs(bend)>=40 || Throttle<=0) speed=0;
                 var next=Vector2.MoveTowards(Position,to,Skirmish.Step*speed);
                 if ((next-to).sqrMagnitude<=.001f) next=to;
