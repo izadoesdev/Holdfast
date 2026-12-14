@@ -322,7 +322,8 @@ namespace Siltline
                     {
                         if (site.Lost || site.Capture>0 || !site.Plan.ProvidesCare) continue;
                         bool main=site==f.Sites[0];
-                        if (DistanceSquared(person.Position,site.Position) >= (main?19*19:16*16)) continue;
+                        int reach=f.CareReach(site);
+                        if (DistanceSquared(person.Position,site.Position)>=reach*reach) continue;
                         seconds=Mathf.Min(seconds,site.Type==Works.Clinic ? (site.Host==null?4:5) : main?5:12);
                     }
                     if (float.IsFinite(seconds)) person.ReceiveAid(f.CareRate*Step/seconds);
@@ -622,7 +623,7 @@ namespace Siltline
             {
                 Real(f.Supplies); Mix(f.Personnel); Mix(f.Count); Mix(f.Works.Count); Mix(f.Sites.Count);
                 Mix(f.Reserved); Mix(f.Inbound.Deliveries); Mix(f.Inbound.Fleet); Mix(f.Inbound.Remaining);
-                Mix(f.DeploymentBase); Mix(f.ResearchPoints); Mix(f.EarnedPoints);
+                Mix(f.DeploymentBase); Mix(f.ResearchPoints); Mix(f.EarnedPoints); Mix(f.LabTicks);
                 foreach (var node in ResearchNode.Tree) Mix(f.Learned(node.Id) ? 1 : 0);
                 foreach (var job in f.Queue)
                 {

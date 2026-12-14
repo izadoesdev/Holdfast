@@ -73,7 +73,8 @@ namespace Siltline
             Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };
 
-        internal static int TruckPrice(Force f) => 150+(f.Inbound.Fleet-1)*75;
+        internal static int TruckPrice(Force f) => 150+(f.Inbound.Fleet-1)*75-
+            (f.Learned(Tech.Fleet) ? ResearchNode.FleetDiscount : 0);
         public int FleetPrice => TruckPrice(Company);
         public string FleetError() => OrderError(Company,Role.Hauler,true,null,out _);
         public string RecruitError(Role role,Site post=null) => OrderError(Company,role,false,post,out _);
@@ -292,6 +293,7 @@ namespace Siltline
         // distant section reserve. No supply job changes a unit's move order.
         internal void Distribute(Force f)
         {
+            int rate=f.Learned(Tech.Handling) ? 2 : 1;
             foreach (var s in Teams(f.Side))
             {
                 if (s.Wiped || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
@@ -303,7 +305,7 @@ namespace Siltline
                     {
                         if (depot.Lost || depot.Type is not (Works.ForwardBase or Works.Depot or Works.Outpost) || depot.Ammo<=0 ||
                             (depot.Position-s.Position).sqrMagnitude>400) continue;
-                        Transfer(ref depot.Ammo,ref s.Reserve,s.Capacity,freight?36:18);
+                        Transfer(ref depot.Ammo,ref s.Reserve,s.Capacity,rate*(freight?36:18));
                         if (freight) s.BeginTransfer(Ticks);
                         break;
                     }
@@ -312,7 +314,7 @@ namespace Siltline
                         {
                             if (truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Walking ||
                                 !truck.Mobile || truck.Team.Reserve==0 || (truck.Position-s.Position).sqrMagnitude>225) continue;
-                            Transfer(ref truck.Team.Reserve,ref s.Reserve,s.Capacity,truck.Team.Role==Role.IFV?6:15);
+                            Transfer(ref truck.Team.Reserve,ref s.Reserve,s.Capacity,rate*(truck.Team.Role==Role.IFV?6:15));
                             truck.Team.BeginTransfer(Ticks);
                             break;
                         }

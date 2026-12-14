@@ -401,7 +401,7 @@ namespace Siltline
             var plan = Blueprint.Of(type);
             int hands = 0;
             foreach (var p in crew.People) if (p.Condition != Condition.Dead && p.Duty != Duty.Evacuated) ++hands;
-            float rate = Company.WorkRate*plan.Rate(crew.Role)*(crew.Role == Role.Mole ? 1 : Mathf.Max(1,hands));
+            float rate = Company.WorkRate(type)*plan.Rate(crew.Role)*(crew.Role == Role.Mole ? 1 : Mathf.Max(1,hands));
             if (rate <= 0) return -1;
             float total = plan.Line ? plan.Work*Mathf.Max(1,length) : plan.Work;
             // An excavator only levels the first part of a building's ground.
@@ -1122,7 +1122,7 @@ namespace Siltline
                 // The excavator works its way along the zigzag from beside it.
                 if (w.Away(leader.Position) > 7.5f && w.Done <= 0) return;
                 leader.Duty = Duty.Working;
-                w.Done += w.Plan.Rate(Role.Mole)*Step*f.WorkRate;
+                w.Done += w.Plan.Rate(Role.Mole)*Step*f.WorkRate(w.Type);
                 var p = w.Along(w.Metres);
                 var ahead = w.Along(w.Metres+.6f)-p;
                 if (ahead.sqrMagnitude > .0001f) leader.Facing = ahead.normalized;
@@ -1133,7 +1133,7 @@ namespace Siltline
             }
             else
             {
-                float rate = w.Plan.Rate(s.Role,w.Progress)*f.WorkRate;
+                float rate = w.Plan.Rate(s.Role,w.Progress)*f.WorkRate(w.Type);
                 if (Parked(s.Side,Role.Workshop,w.Start)) rate*=1.35f;
                 foreach (var p in s.People)
                 {

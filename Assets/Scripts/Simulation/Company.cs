@@ -154,7 +154,7 @@ namespace Siltline
                 false, 65, 2, 72, 9, 7, scale: .78f),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
                 true, Structure.Price, 0, 48, 0, 0),
-            new Blueprint(Works.Research,"Research lab","Research","Spend research points on units and company skills. Adds two slots.",
+            new Blueprint(Works.Research,"Research lab","Research",$"Earn 1 RP every {ResearchNode.LabSeconds}s and research units and skills. Adds two slots.",
                 false,90,2,104,16,7,slots:2,scale:.7f),
             new Blueprint(Works.Bunker, "Bunker", "Bunker", "A roofed, dug-in post for five. Very hard to break.",
                 true, 70, 0, 96, 5, 4, scale: .8f),
