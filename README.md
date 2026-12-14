@@ -160,7 +160,8 @@ can come from different places. Unseen fire gives away no direction to its
 source: you hear the landing and a muted, late report. Zooming out quiets
 small details. The toolbar's sound button mutes everything.
 
-Six voices for reports, two for passes and four for impacts share a bus
+Six voices for reports, two for passes, four for impacts and one for the
+incoming mortar sound share a bus
 with a -6 dBFS ceiling. Distant reports use darker takes with longer echoes.
 Earth, masonry and metal sound different; a glancing ring is occasional,
 not part of every impact. The fire swells by about 4 dB as the

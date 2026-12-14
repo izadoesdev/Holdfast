@@ -92,7 +92,7 @@ def montage(bank):
     add(18.9, "MortarLaunch1", .3, -.55)
     add(19.5, "MortarLaunchFar0", .12, .6)
     landing = 20.2+len(bank["MortarIncoming0"])/RATE
-    add(20.2, "MortarIncoming0", .13, .5, .15, landing-20.2)
+    add(20.2, "MortarIncoming0", .255, .5, .15, landing-20.2)
     add(landing, "MortarBlast0", .34, .15)
     add(23, "MortarBlastFar1", .1, -.6)
     peak = np.max(np.abs(mix))

@@ -374,24 +374,23 @@ def mortar_launch(seed, far):
 
 
 def mortar_incoming(seed):
-    """The last second of a mortar round coming down: a rush of air over the
-    body and fins that rises out of nothing, ragged and gusting, and gets
-    brighter as it closes. A broad, wandering resonance, never a whistle. The
-    clip ends where the round lands, so the burst can start on its last sample."""
+    """A distant wavering cry opens into a tearing rush just before the cut."""
     rng = np.random.default_rng(seed)
-    seconds = rng.uniform(1.16, 1.26)
-    n = int(seconds*RATE)
-    u = times(n)/seconds
-    # The pitch climbs while the round closes, then sags as it passes overhead.
-    rate = .82+.5*u**2-.2*np.clip((u-.86)/.14, 0, 1)**2+.03*wander(rng, n, 9)
-    rush = bend(rng, rate, rng.uniform(470, 560), 190)
-    air = band(rng, n, 230, 3100)
-    tear = band(rng, n, 1900, 7400)*u**2.2
-    shove = band(rng, n, 70, 320)*u**5
-    flutter = np.clip(1+.38*wander(rng, n, 13), .25, 1.8)
-    gust = np.clip(1+.45*wander(rng, n, 3.2), .3, 1.8)
-    x = (.75*rush+.65*air+.5*tear+.6*shove)*flutter*gust*u**2.8
-    x *= np.clip((1-u)*48, 0, 1)
+    n = int(1.6*RATE)
+    u = times(n)/1.6
+    # Two uneven whistles climb together, then dip into the low roar.
+    dive = np.clip((u-.78)/.22, 0, 1)**2
+    rate = .66+.94*u**1.6-.84*dive+.025*wander(rng, n, 11)
+    centre = rng.uniform(840, 1060)
+    cry = bend(rng, rate, centre, 24)
+    edge = bend(rng, rate+.035*wander(rng, n, 7), centre*1.53, 54)
+    howl = bend(rng, rate, centre*.48, 130)
+    wind = band(rng, n, 220, 3100)+.72*u*band(rng, n, 1800, 7600)
+    roar = band(rng, n, 75, 340)
+    flutter = np.clip(1+.19*wander(rng, n, 19), .55, 1.45)
+    scream = (.85*cry+.44*edge)*(1-.72*dive)
+    rush = (.9*howl+.72*wind+1.15*u**3*roar)*flutter
+    x = np.tanh(.46*u**1.45*(scream+u*rush))
     # A faint answer from the valley, so the approach doesn't sit in a void.
     space = signal.fftconvolve(x, valley(rng, .9, .8, .5, .25))[:n]
     tail = slice(int(.7*n), n)
