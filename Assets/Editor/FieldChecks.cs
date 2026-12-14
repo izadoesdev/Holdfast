@@ -1012,6 +1012,7 @@ namespace Siltline.Editor
         {
             InteriorCuts();
             WindowWatch(vale);
+            TerraceWatch();
             // Both ends are open, but the segment clips the far corner beyond
             // the circular scenery obstacle. Check the swept path, not just stops.
             var routes=new Routes();
@@ -1216,6 +1217,92 @@ namespace Siltline.Editor
                 }
                 Require(shells==(two?2:1),$"{name}: found {shells} cutaway shells");
             }
+        }
+
+        static void TerraceWatch()
+        {
+            var flat=Vale.Load();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            flat.props=new[]{ new Vale.Prop { model="Farm",x=210,z=211,size=1,radius=3.6f } };
+            var map=new Battlefield(flat);
+            var house=map.Structures.Find(b=>b.HasTerrace);
+            Require(house!=null && house.RoofAccess,"no accessible terrace");
+            var p=new Section(0,1,Role.Scout,"Lookout",house.Door,-1,map,10).Leader;
+            Require(p.Hold(map,house,1) && house.IsRoof(p.Post),"lookout missed the open roof");
+            var outward=house.Facing(p.Post);
+            var far=house.Window(p.Post)+outward*(p.Sight+22);
+            var visitor=new Section(1,-1,Role.Line,"Visitor",house.Door+outward*20,-1,map,30).Leader;
+            visitor.Facing=-outward;
+            int tick=0;
+            var door=new FieldView.DoorMotion();
+            bool crossed=false, climbed=false;
+            void Entrance()
+            {
+                door.Pass(house,new Motion(p,1,tick));
+                door.Step(tick*Skirmish.Step,Skirmish.Step);
+                float open=door.Open;
+                crossed|=open>.95f;
+                door.Step(tick*Skirmish.Step,0);
+                Require(door.Open==open,"door moved while paused");
+            }
+            while (++tick<350 && !p.AtPost)
+            {
+                var lift=p.Lift;
+                p.Step(map,tick);
+                Require(Mathf.Abs(p.Lift-lift)<.2f,"jump between floors");
+                Entrance();
+                climbed|=p.Lift>Structure.Upstairs && p.Lift<Structure.RoofLevel;
+                if (p.CrossingDoor && !house.Contains(p.Position))
+                    Require(new Look(visitor,tick,true).Sees(map,p),"lost a visitor still outside the door");
+                else if (p.Inside && !p.AtPost)
+                    Require(!new Look(visitor,tick,true).Sees(map,p),"spotted a walker at an unoccupied window");
+            }
+            Require(crossed && door.Open==0 && climbed && p.AtPost && !p.CrossingDoor && p.Lift==Structure.RoofLevel,
+                "lookout failed to use door and both flights");
+            for (int i=0;i<16;i++) p.Step(map,++tick);
+            var look=new Look(p,tick);
+            Require(look.Sees(map,far,1.6f) && !look.Sees(map,house.Center-outward*30,1.6f),
+                "lookout missed the clear approach or saw behind the building");
+            map.BlockSite(Vector2.Lerp(p.Aperture,far,.5f),2,12);
+            Require(!look.Sees(map,far,1.6f),"elevated watch ignored a new obstruction");
+            p.Strain=.4f;
+            bool up=false, down=false;
+            for (int i=0;i<80;i++) { p.Cover(++tick); up|=p.Exposed; down|=p.Ducked; }
+            Require(up && down,"pressure stopped all glances or left a lookout exposed");
+            p.Strain=.85f;
+            p.Cover(++tick);
+            Require(p.Ducked && !p.Exposed,"pinned lookout exposed");
+            p.Strain=0;
+            var behind=house.Center-outward*32;
+            int old=p.Post;
+            for (int i=0;i<200 && (!p.AtPost || p.Post==old);i++)
+            {
+                p.Hear(new Sighting(visitor.Key,++tick,"Visitor",behind,outward,Role.Line));
+                p.Step(map,tick);
+                Entrance();
+                Require(door.Open==0 && !p.CrossingDoor && p.Inside && house.Holders[p.Post]==p,"relief opened the door or lost its room");
+            }
+            Require(p.AtPost && Vector2.Dot(house.Facing(p.Post),outward)<-.9f,"ignored sustained reports from the blind side");
+            Require(p.Accept(map,house.Door+Vector2.down*4,2),"exit order refused");
+            crossed=false;
+            while (p.Inside && ++tick<1000)
+            {
+                p.Step(map,tick);
+                Entrance();
+            }
+            for (int i=0;i<30;i++) { ++tick; Entrance(); }
+            Require(crossed && door.Open==0 && !p.Inside && !p.CrossingDoor && p.Lift==0,"roof exit missed the door or left it open");
+            house.Integrity=.2f;
+            int count=0;
+            for (int i=0;i<house.Holders.Length;i++)
+                if (house.Available(i))
+                {
+                    ++count;
+                    Require(!house.IsRoof(i),"ruined terrace still offers posts");
+                }
+            Require(count==house.Capacity && !house.RoofAccess,"damaged capacity disagrees with openings");
+            house.Integrity=1;
+            Require(house.RoofAccess && house.Available(old),"repair failed to restore the terrace");
         }
 
         static void WindowWatch(Vale vale)

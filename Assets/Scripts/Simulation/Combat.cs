@@ -88,16 +88,22 @@ namespace Siltline
             window=p.Inside ? p.Building : null;
             Eye=p.Aperture;
             Radius=p.Sight;
-            if (window!=null) Radius+=8+4*window.Fortification+2.4f*(window.Floor+p.Lift);
+            if (window!=null)
+                Radius+=(window.CanAdapt ? 20+4*p.Lift : 8+2.4f*window.Floor)+4*window.Fortification;
             if (p.Spotter) Radius+=22;
         }
 
-        // Someone down below a sill keeps track of the enemy they were engaging but
-        // sees nothing new until they rise into the window.
-        public bool Sees(Battlefield map,Person p) =>
-            (!observer.Ducked || p==observer.Target) &&
-            Sees(map,p.Aperture,p.Team.Stats.Eye+p.Lift,p.Inside ? p.Building : null,
-                p==observer.Target ? 1 : Conspicuous(p),p==observer.Target && tick<observer.LookUntil);
+        public bool Sees(Battlefield map,Person p)
+        {
+            bool engaged=p==observer.Target, tracking=engaged && tick<observer.LookUntil;
+            // No sight into the hallway. A brief duck can preserve a lock on
+            // the same opening, but cannot expose anyone new to the camera.
+            if (p.Inside && !p.AtPost)
+                return p.CrossingDoor && !p.Building.Contains(p.Position) && Sees(map,p.Position,p.Team.Stats.Eye);
+            if (p.Ducked && (overall || !tracking)) return false;
+            return Sees(map,p.Aperture,p.Team.Stats.Eye+p.Lift,p.Inside ? p.Building : null,
+                engaged ? 1 : Conspicuous(p),tracking,p.Post);
+        }
 
         // How far off someone can be picked out, as a share of the sight radius.
         float Conspicuous(Person p)
@@ -108,23 +114,36 @@ namespace Siltline
             if (p.Velocity.sqrMagnitude>.25f) share=Mathf.Min(1,share*1.25f);
             // The flash and the report give a firer away.
             if (tick<p.FireUntil+40) share=Mathf.Max(share,.9f);
+            // A lookout can follow a change of posture close to the last
+            // direct sighting. The window and terrain still have to be clear.
+            if (share<1 && window!=null && observer.Seen is Sighting last && last.Key==p.Key &&
+                tick-last.At<Person.ContactInterval*2 && (last.Position-p.Position).sqrMagnitude<36)
+                share=Mathf.Lerp(share,1,.65f);
             return overall ? Mathf.Lerp(share,1,.45f) : share;
         }
 
-        public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1,bool tracking=false)
+        public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1,bool tracking=false,int post=-1)
         {
             if (window!=null && (!observer.AtPost || observer.Duty!=Duty.Holding)) return false;
+            if (observer.Ducked && (overall || !tracking || observer.Pinned)) return false;
             var delta=point-Eye;
             if (window!=null && Vector2.Dot(window.Facing(observer.Post),delta)<=0) return false;
             float d=delta.sqrMagnitude, reach=Radius*share;
-            if (d>reach*reach*(into==null ? 1 : .38f)) return false;
+            if (d>reach*reach) return false;
+            if (into!=null && d>reach*reach*(into.IsRoof(post) ? .72f : .38f)) return false;
             // Foot travel and attention can diverge while sidestepping or backing
             // away. Only a known contact can use the last observed bearing.
             if (!overall && !Profile.Armored(observer.Team.Role) && d>49 &&
                 Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d) &&
                 (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
-            if (into!=null && Vector2.Dot(point-into.Center,delta)>0 && into.Floor<=0) return false;
-            return map.ClearView(Eye,observer.Team.Stats.Eye+(window!=null ? window.Floor+observer.Lift : 0),
+            if (into!=null && into.Model!="Watchtower")
+            {
+                // A corner window faces along its wall normal, not the diagonal
+                // from the building centre. Check the opening at both ends.
+                var outward=post>=0 && into.CanAdapt ? into.Facing(post) : point-into.Center;
+                if (Vector2.Dot(outward,delta)>=0) return false;
+            }
+            return map.ClearView(Eye,observer.Team.Stats.Eye+observer.FloorHeight,
                 point,height+(into?.Floor ?? 0),window,into);
         }
     }
@@ -169,7 +188,8 @@ namespace Siltline
         public int FireUntil, ThrowUntil, DiveUntil, NextThrow, Grenades, NextRound, Burst, Bleeding;
         public bool Dragging;
         public bool Pinned => Strain>=.7f;
-        public Vector2 Aperture => Inside ? Building.Window(Post) : Position;
+        public Vector2 Aperture => AtPost ? Building.Window(Post) : Position;
+        internal float FloorHeight => Inside ? Building.Floor+Lift : 0;
         // How far a person picks out someone standing in the open by day; vehicle
         // optics see further.
         public float Sight => Profile.Armored(Team.Role) ? 115 :
@@ -208,11 +228,8 @@ namespace Siltline
         // Shot at, suppressed or alarmed by a sighting just now.
         internal bool UnderFire(int tick) => (Mobile && Strain >= .25f) || tick < alarmUntil;
 
-        // At a window post: down below the sill beside the opening (Ducked: much harder to
-        // hit, sees only the enemy already engaged), or up in the opening to look out and
-        // fire (Exposed). Calm, they keep beside the window and glance out now and then;
-        // alerted, they rise for each round and for a look; under fire only to shoot, and
-        // pinned not at all.
+        // Glances are staggered. Pressure shortens each look, pinning stops
+        // it entirely. A distant contact keeps a calm lookout at the opening.
         public bool Ducked, Exposed;
 
         internal void Cover(int tick)
@@ -221,8 +238,10 @@ namespace Siltline
             bool pressed=Strain>=.3f, alert=tick<alarmUntil || pressed;
             bool firing=tick<FireUntil || tick<ThrowUntil;
             bool aiming=Target!=null && NextRound-tick<=(pressed ? 3 : 8);
-            bool look=!pressed && (tick+Key*13)%(alert ? 64 : 160)<(alert ? 14 : 40);
+            bool look=(tick+Key*13)%(pressed ? 60 : alert ? 44 : 100)<(pressed ? 9 : alert ? 14 : 32);
+            if (!alert && Seen.HasValue && tick-Seen.Value.At<ContactInterval*2) look=true;
             Exposed=!Pinned && (firing || aiming || look);
+            if (Ducked && Exposed) NextCheck=Mathf.Min(NextCheck,tick+1);
             Ducked=!Exposed && alert;
         }
         float lastAid;
@@ -283,12 +302,14 @@ namespace Siltline
 
         public void Acquire(Person target,int tick)
         {
-            if (target!=null)
+            // While either person is below the sill, retain only the last
+            // confirmed bearing until it expires. Never renew it from cover.
+            if (target==null) LookUntil=0;
+            else if (!Ducked && !target.Ducked)
             {
                 LookFacing=(target.Aperture-Aperture).normalized;
                 LookUntil=tick+ContactInterval;
             }
-            else LookUntil=0;
             if (Target==target) return;
             if (Target==null && target!=null)
             {
@@ -479,6 +500,7 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
+        const float FloorTolerance=Structure.Upstairs*.5f;
         // This coarse index includes windows and vehicles, unlike the
         // much finer foot-traffic grid. Pad queries for movement within a tick.
         const int Sector=24, Columns=Battlefield.Width/Sector+1, Rows=Battlefield.Height/Sector+1;
@@ -652,7 +674,7 @@ namespace Siltline
             var at=p.Aperture;
             float height=!p.Team.Stats.Human ? 2.1f : p.Inside && p.Ducked ? .62f : p.Stance==Stance.Prone ? .37f :
                 p.Stance==Stance.Crouch ? 1.02f : 1.38f;
-            if (p.Inside) height+=p.Building.Floor+p.Lift;
+            if (p.Inside) height+=p.FloorHeight;
             else if (Map.CutWeight(at)>1.09f) height+=.42f;
             return at.World(Map.Elevation(at)+height);
         }
@@ -680,7 +702,12 @@ namespace Siltline
             chance*=.88f+Mathf.Min(p.Experience,80)*.005f;
             if (!heavy) chance*=p.MovementAccuracy();
             chance*=1-.78f*p.Strain;
-            if (enemy.Inside) chance*=(enemy.Ducked?.055f:.14f)/(1+.7f*enemy.Building.Fortification);
+            bool atWindow=enemy.AtPost;
+            if (atWindow)
+            {
+                float exposure=enemy.Ducked ? .025f : enemy.Building.IsRoof(enemy.Post) ? .2f : enemy.Exposed ? .14f : .085f;
+                chance*=exposure/(1+.7f*enemy.Building.Fortification);
+            }
             else if (Map.Sheltered(enemy.Position)) chance*=.13f;
             else if (enemy.Sheltered) chance*=.32f;
             if (enemy.Stance==Stance.Prone) chance*=.51f;
@@ -694,17 +721,21 @@ namespace Siltline
             if (!hit)
             {
                 // Misses spread wider the further the shot.
-                var miss=enemy.Aperture+new Vector2(Roll()-.5f,Roll()-.5f)*(enemy.Inside ? 2 : 4.7f+distance*.05f);
-                impact=miss.World(enemy.Inside ? impact.y+Roll()-.5f : Map.Elevation(miss)+.08f);
+                var miss=enemy.Aperture+new Vector2(Roll()-.5f,Roll()-.5f)*(atWindow ? 2 : 4.7f+distance*.05f);
+                impact=miss.World(atWindow ? impact.y+Roll()-.5f : Map.Elevation(miss)+.08f);
             }
             var role=p.Team.Role;
             var weapon=heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
                 role==Role.AntiArmor && Profile.Armored(enemy.Team.Role) ? Weapon.Launcher :
                 guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
-            var strike=hit ? (Profile.Armored(enemy.Team.Role) ? Strike.Armor : Strike.Person) : enemy.Inside ? Strike.Wall : Strike.Ground;
+            var strike=hit ? (Profile.Armored(enemy.Team.Role) ? Strike.Armor : Strike.Person) : atWindow ? Strike.Wall : Strike.Ground;
             int vehicle=heavy ? (p.Team.Side>0 ? p.Team.Id : p.Key) : -1;
             shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,vehicle,sniper));
-            if (enemy.Inside) Damage(enemy.Building,tank ? .16f : heavy ? .049f : .0018f,impact.Ground());
+            // Ordinary wall strikes chip the shell. A direct hit on an
+            // occupant does not also take a bite out of the structure.
+            if (atWindow && (heavy || !hit))
+                Damage(enemy.Building,tank ? .16f : heavy ? .049f : .0002f,impact.Ground());
+            float impactFloor=enemy.FloorHeight;
             if (hit) enemy.ResolveInjury(Map,Roll()<(tank ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head);
             float pressure=tank ? .9f : heavy ? .47f : guard ? .21f : .116f;
             // A tank round bursts: it pins everyone within 7 m and may wound
@@ -721,6 +752,9 @@ namespace Siltline
             {
                 float d=DistanceSquared(q.Aperture,impact.Ground());
                 if (d>=reach*reach || q==p || (sniper && q==enemy)) continue;
+                // The sector grid is flat. A wall strike in one room should
+                // not pin the people upstairs or on their way through the hall.
+                if (!heavy && (q.Inside && !q.AtPost || Mathf.Abs(q.FloorHeight-impactFloor)>FloorTolerance)) continue;
                 q.Suppress(p.Position,pressure*(1-d/(reach*reach)),Ticks);
                 felt|=q==enemy;
                 if (tank && q!=enemy && d<9 && q.Mobile && q.Team.Side!=p.Team.Side && q.Team.Stats.Human &&
@@ -751,7 +785,7 @@ namespace Siltline
             at=Battlefield.Clamp(at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(.8f+Roll()*3.8f));
             var building=enemy.Inside && enemy.Building.Contains(at) ? enemy.Building : null;
             p.Team.NextAreaEvent=Ticks+400+KeyDelay(p);
-            var landing=at.World(Map.Elevation(at)+(building!=null ? building.Floor+enemy.Lift : 0)+.12f);
+            var landing=at.World(Map.Elevation(at)+(building!=null ? enemy.FloorHeight : 0)+.12f);
             var round=new Grenade(Point(p),landing,p.Team.Side,Ticks);
             bool shown=p.Team.Side>0 || Visible(p);
             live.Add((round,building,shown));
@@ -788,7 +822,8 @@ namespace Siltline
         internal void Blast(Grenade round,Structure building)
         {
             var at=round.Landing.Ground();
-            Damage(building,.18f,at);
+            float floor=building!=null ? round.Landing.y-Map.Elevation(at)-.12f : 0;
+            Damage(building,.045f,at);
             if (building==null) DamageFreight(at);
             foreach (var p in people)
             {
@@ -796,7 +831,7 @@ namespace Siltline
                 float d=DistanceSquared(at,p.Position);
                 if (d>=64 || (p.Inside ? p.Building : null)!=building) continue;
                 // A grenade through an upstairs window leaves the floor below standing.
-                if (building!=null && Mathf.Abs(round.Landing.y-Map.Elevation(at)-building.Floor-.12f-p.Lift)>1.5f) continue;
+                if (building!=null && Mathf.Abs(floor-p.FloorHeight)>FloorTolerance) continue;
                 if (building==null && !Map.ClearView(at,1.5f,p.Position,1.5f)) continue;
                 p.Team.Spacing=Mathf.Min(1,p.Team.Spacing+.3f);
                 p.Suppress(at,1.35f*(1-d/64),Ticks);

@@ -85,12 +85,7 @@ namespace Siltline
 
                     spans=kit.courses.ToArray();
                     indices=kit.indices;
-                    Mesh=new Mesh { name="Work in place" };
-                    Mesh.MarkDynamic();
-                    Mesh.SetVertices(kit.points);
-                    Mesh.SetNormals(kit.normals);
-                    Mesh.SetTangents(kit.tangents);
-                    Mesh.SetUVs(0,kit.uv);
+                    Mesh=kit.Part("Work in place",true);
                     Mesh.RecalculateBounds();
                     var obj=new GameObject(Mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
                     obj.transform.SetParent(body,false);
@@ -120,21 +115,42 @@ namespace Siltline
                     for (int i=0;i<spans.Length;i++)
                     {
                         if (!Visible(spans[i].on,spans[i].off)) continue;
-                        for (int j=i*Vertices;j<(i+1)*Vertices;j+=4)
-                        {
-                            indices.Add(j); indices.Add(j+1); indices.Add(j+2);
-                            indices.Add(j); indices.Add(j+2); indices.Add(j+3);
-                        }
+                        Faces(indices,i*Vertices,(i+1)*Vertices);
                     }
                     Mesh.SetTriangles(indices,0,false);
                     Toggle(panels,indices.Count>0);
                 }
             }
 
+            static void Faces(List<int> indices,int start,int end)
+            {
+                for (int j=start;j<end;j+=4)
+                {
+                    indices.Add(j); indices.Add(j+1); indices.Add(j+2);
+                    indices.Add(j); indices.Add(j+2); indices.Add(j+3);
+                }
+            }
+
+            Mesh Part(string name,bool changing)
+            {
+                var mesh=new Mesh { name=name };
+                if (changing) mesh.MarkDynamic();
+                mesh.SetVertices(points);
+                mesh.SetNormals(normals);
+                mesh.SetTangents(tangents);
+                mesh.SetUVs(0,uv);
+                return mesh;
+            }
+
+            void ResetParts()
+            {
+                points.Clear(); normals.Clear(); tangents.Clear(); uv.Clear(); courses.Clear();
+            }
+
             internal Build Assemble(Transform body,Renderer[] parts,Structure repair=null)
             {
                 if (!paint) paint=Resources.Load<Material>("Field/Materials/VehicleWorks");
-                points.Clear(); normals.Clear(); tangents.Clear(); uv.Clear(); courses.Clear();
+                ResetParts();
                 if (repair!=null) Shore(repair);
                 else Layout(body.name);
                 return new Build(this,body,parts);
@@ -152,13 +168,19 @@ namespace Siltline
             void Block(int on,Tile tile,Vector3 center,Vector3 size,Quaternion turn,int off)
             {
                 courses.Add((on,off));
+                Solid((int)tile,8,8,center,size,turn);
+            }
+
+            void Solid(int tile,int columns,int rows,Vector3 center,Vector3 size,Quaternion turn)
+            {
                 var right=turn*Vector3.right;
                 var up=turn*Vector3.up;
                 var forward=turn*Vector3.forward;
                 var x=right*(size.x*.5f);
                 var y=up*(size.y*.5f);
                 var z=forward*(size.z*.5f);
-                var corner=new Vector2(((int)tile%8+.068f)/8,1-((int)tile/8+.932f)/8);
+                var corner=new Vector2((tile%columns+.068f)/columns,1-(tile/columns+.932f)/rows);
+                float u=.864f/columns,v=.864f/rows;
                 Face(center+z,x,y,forward,right);
                 Face(center-z,-x,y,-forward,-right);
                 Face(center+x,-z,y,right,-forward);
@@ -172,9 +194,8 @@ namespace Siltline
                     points.Add(p+across+rise); points.Add(p-across+rise);
                     var t=new Vector4(tangent.x,tangent.y,tangent.z,1);
                     for (int i=0;i<4;i++) { normals.Add(normal); tangents.Add(t); }
-                    const float span=.864f/8;
-                    uv.Add(corner); uv.Add(corner+new Vector2(span,0));
-                    uv.Add(corner+new Vector2(span,span)); uv.Add(corner+new Vector2(0,span));
+                    uv.Add(corner); uv.Add(corner+new Vector2(u,0));
+                    uv.Add(corner+new Vector2(u,v)); uv.Add(corner+new Vector2(0,v));
                 }
             }
         }

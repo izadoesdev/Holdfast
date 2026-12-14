@@ -1,0 +1,300 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class FieldView
+    {
+        // Art/district.py's Village atlas. Keep doors, masonry and the original
+        // FBXs on the same material, including the unclaimed search sites.
+        internal enum Finish
+        {
+            Alloy, Bag, Bark, Brick, Canvas, Cargo,
+            Crate, Cream, Crete, Glass, Lamp, Log,
+            Night, Plank, Red, Roof, Rust, Steel,
+            Straw, Trim, Vent, Web, Wood, Zinc,
+            Plaster, Clay, Timber, Decking, Fabric, Rug
+        }
+
+        readonly Dictionary<(Mesh source,int variant),Mesh> districtMeshes=new();
+        Mesh roofFlight, gallery;
+
+        void ClearDistrict()
+        {
+            foreach (var mesh in districtMeshes.Values) Object.Destroy(mesh);
+            districtMeshes.Clear();
+            if (roofFlight) Object.Destroy(roofFlight);
+            if (gallery) Object.Destroy(gallery);
+        }
+
+        void DressDistrict(Building b)
+        {
+            var s=b.Data;
+            if (s.Model=="Hangar")
+            {
+                if (!gallery) gallery=kit.Gallery(s.Floor);
+                b.Rooms=Attach(gallery,true);
+            }
+            if (!s.CanAdapt || !b.Roof || s.Variant==0) return;
+            if (!s.HasTerrace)
+            {
+                // Keep the existing pitch, dormers and authored damaged roof.
+                // Batch the extra silhouette into the intact roof's single draw.
+                var filter=b.Roof.GetComponent<MeshFilter>();
+                var source=filter.sharedMesh;
+                int type=s.Variant%2;
+                // The second barn style already has a full-length glazed ridge.
+                if (s.Model=="Barn" && type==1 && b.Roof.name.Contains("_Style1_")) return;
+                if (!districtMeshes.TryGetValue((source,type),out var roof))
+                {
+                    var additions=kit.Ridge(s,type==1);
+                    roof=new Mesh { name=source.name+" "+additions.name };
+                    roof.CombineMeshes(new[] {
+                        new CombineInstance { mesh=source,transform=Matrix4x4.identity },
+                        new CombineInstance { mesh=additions,transform=filter.transform.worldToLocalMatrix*b.Body.localToWorldMatrix }
+                    });
+                    Object.Destroy(additions);
+                    districtMeshes.Add((source,type),roof);
+                }
+                filter.sharedMesh=roof;
+                return;
+            }
+
+            b.Roof=Replace(b.Roof,false);
+            b.RoofDamaged=Replace(b.RoofDamaged,true);
+            if (!roofFlight) roofFlight=kit.Flight(s.Floor+Structure.Upstairs);
+            b.RoofStairs=Attach(roofFlight,true);
+            b.Storey.Add((b.RoofStairs,b.Paint));
+            OpenLanding(b);
+
+            Renderer Replace(Renderer pitched,bool damaged)
+            {
+                pitched.gameObject.SetActive(false);
+                // Every gable style of this footprint uses the same deck.
+                var key=(b.Ground.GetComponent<MeshFilter>().sharedMesh,damaged ? -s.Variant : s.Variant);
+                if (!districtMeshes.TryGetValue(key,out var deck))
+                {
+                    deck=kit.Terrace(s,damaged);
+                    districtMeshes.Add(key,deck);
+                }
+                return Attach(deck);
+            }
+
+            Renderer Attach(Mesh mesh,bool interior=false)
+            {
+                var part=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
+                part.transform.SetParent(b.Body,false);
+                part.GetComponent<MeshFilter>().sharedMesh=mesh;
+                var renderer=part.GetComponent<MeshRenderer>();
+                renderer.sharedMaterial=b.Paint;
+                if (interior)
+                {
+                    renderer.enabled=false;
+                    renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
+                return renderer;
+            }
+        }
+
+        // The added flight stacks over the first. Art/interior.py closes the
+        // short end of the landing with a rail. Take just that rail out of each
+        // furnishing once, before the cutaway and damage copies are prepared.
+        void OpenLanding(Building b)
+        {
+            var filter=b.Loft.GetComponent<MeshFilter>();
+            var source=filter.sharedMesh;
+            if (!districtMeshes.TryGetValue((source,0),out var room))
+            {
+                var local=b.Body.worldToLocalMatrix*filter.transform.localToWorldMatrix;
+                var vertices=source.vertices;
+                var triangles=source.triangles;
+                float floor=b.Data.Floor+Structure.Upstairs;
+                int kept=0;
+                for (int i=0;i<triangles.Length;i+=3)
+                {
+                    var p=local.MultiplyPoint3x4((vertices[triangles[i]]+vertices[triangles[i+1]]+vertices[triangles[i+2]])/3);
+                    if (p.x>-.09f && p.x<.61f && p.z>2.24f && p.z<2.31f && p.y>=floor-.01f && p.y<floor+1) continue;
+                    triangles[kept++]=triangles[i];
+                    triangles[kept++]=triangles[i+1];
+                    triangles[kept++]=triangles[i+2];
+                }
+                room=Object.Instantiate(source);
+                room.SetTriangles(triangles,0,kept,0,false);
+                districtMeshes.Add((source,0),room);
+            }
+            filter.sharedMesh=room;
+        }
+
+        internal sealed partial class ConstructionKit
+        {
+            internal void StartDistrict() => ResetParts();
+
+            internal void Box(Finish tile,float x,float y,float z,float w,float h,float d,Quaternion? turn=null) =>
+                Solid((int)tile,6,5,new Vector3(x,y,z),new Vector3(w,h,d),turn??Quaternion.identity);
+
+            internal Mesh EndDistrict(string name)
+            {
+                var mesh=Part(name,false);
+                indices.Clear();
+                Faces(indices,0,points.Count);
+                mesh.SetTriangles(indices,0);
+                return mesh;
+            }
+
+            internal Mesh Ridge(Structure b,bool glazed)
+            {
+                StartDistrict();
+                bool shed=b.Model=="Hangar", barn=b.Model=="Barn";
+                float y=shed ? 5.56f : barn ? 5 : 7.12f;
+                if (!glazed)
+                {
+                    for (int i=0;i<2;i++)
+                        Stack(shed ? 1 : 1.55f+i*.79f,y-.77f,shed ? i*2.6f-1.3f : 1.09f,1.88f-i*.32f);
+                    return EndDistrict("Double stack");
+                }
+
+                // A run of high lights with a shallow zinc gable, across the
+                // house or lengthwise down the hangar between the two vents.
+                float cx=shed ? 0 : barn ? 2.19f : .86f;
+                float length=shed ? 6.45f : barn ? 2.43f : 3.04f;
+                int panes=shed ? 10 : 5;
+                void Light(Finish tile,float x,float h,float z,float w,float rise,float d,float tilt=0)
+                {
+                    if (shed) Box(tile,z,y+h,x,d,rise,w,Quaternion.Euler(0,0,-tilt));
+                    else Box(tile,cx+x,y+h,z,w,rise,d,Quaternion.Euler(tilt,0,0));
+                }
+                Light(Finish.Timber,0,.12f,0,length,.98f,1.13f);
+                for (int side=-1;side<=1;side+=2)
+                {
+                    for (int i=0;i<panes;i++)
+                        Light(Finish.Glass,(i+.5f-panes*.5f)*length/panes,.31f,.577f*side,length/panes-.066f,.45f,.04f);
+                    Light(Finish.Zinc,0,.7f,.349f*side,length+.26f,.09f,.8f,side*20);
+                    Light(Finish.Steel,0,.06f,.61f*side,length+.04f,.063f,.148f);
+                }
+                Light(Finish.Trim,0,.84f,0,length+.34f,.088f,.15f);
+                return EndDistrict("Roof lantern");
+            }
+
+            void Stack(float x,float bottom,float z,float h)
+            {
+                Box(Finish.Brick,x,bottom+h*.5f,z,.57f,h,.56f);
+                Box(Finish.Crete,x,bottom+h,z,.7f,.135f,.7f);
+                Box(Finish.Clay,x,bottom+h+.16f,z,.32f,.25f,.32f);
+                Box(Finish.Night,x,bottom+h+.29f,z,.224f,.024f,.224f);
+            }
+
+            // A loading gallery puts the high industrial sills at chest height.
+            // Keep the ramp clear of the sliding doors and central cargo stack.
+            internal Mesh Gallery(float slab)
+            {
+                StartDistrict();
+                const float rise=Structure.GalleryRise,run=1.5f;
+                float y=slab+rise,tilt=Mathf.Atan2(rise,run);
+                for (int side=-1;side<=1;side+=2)
+                {
+                    for (int bay=0;bay<6;bay++)
+                        Box(Finish.Plank,side*3.3f,y-.047f,-4.75f+1.9f*bay,1.3f,.094f,1.899f);
+                    for (int edge=-1;edge<=1;edge+=2)
+                        Box(Finish.Steel,side*(3.3f+.552f*edge),y-.17f,0,.095f,.157f,11.4f);
+                    for (int i=0;i<=5;i++)
+                    {
+                        float z=-4.35f+i*2;
+                        Box(Finish.Steel,side*2.61f,y+.428f,z,.064f,.888f,.064f);
+                        Box(Finish.Log,side*2.748f,slab+rise*.5f-.077f,z,.13f,rise-.154f,.149f);
+                    }
+                    Box(Finish.Rust,side*2.61f,y+.88f,.65f,.064f,.068f,10.1f);
+                    Box(Finish.Steel,side*2.61f,y+.42f,.65f,.039f,.042f,10.1f);
+                    Box(Finish.Steel,side*2.748f,slab+rise*.5f-.077f,-5.56f,.13f,rise-.154f,.149f);
+                    // Shift the centre by half the thickness along the surface
+                    // normal so the *top* runs exactly between both waypoints.
+                    Box(Finish.Plank,side*(1.90f+.05f*Mathf.Sin(tilt)),slab+rise*.5f-.05f*Mathf.Cos(tilt),-5,
+                        Mathf.Sqrt(run*run+rise*rise),.1f,1.05f,Quaternion.Euler(0,0,side*tilt*Mathf.Rad2Deg));
+                }
+                return EndDistrict("Loading galleries");
+            }
+
+            // Local Unity x mirrors model x. Match the eleven treads of the
+            // lower flight exactly, but leave the space underneath open.
+            internal Mesh Flight(float y)
+            {
+                StartDistrict();
+                const float run=2.8f/11,rise=Structure.Upstairs/11;
+                for (int i=0;i<11;i++)
+                {
+                    float z=2.25f-(i+.5f)*run,top=y+(i+1)*rise;
+                    Box(Finish.Plank,.26f,top-.066f,z,.68f,.132f,run);
+                    Box(Finish.Wood,.26f,top+.012f,z+.01f,.7f,.025f,run+.03f);
+                }
+                float length=Mathf.Sqrt(2.8f*2.8f+Structure.Upstairs*Structure.Upstairs);
+                var slope=Quaternion.Euler(Mathf.Atan2(Structure.Upstairs,2.8f)*Mathf.Rad2Deg,0,0);
+                for (int side=-1;side<=1;side+=2)
+                    Box(Finish.Log,.26f+side*.28f,y+Structure.Upstairs*.5f-.055f,.85f,.087f,.154f,length,slope);
+                Box(Finish.Wood,-.1f,y+Structure.Upstairs*.5f+.95f,.85f,.055f,.064f,length,slope);
+                for (int i=0;i<3;i++)
+                    Box(Finish.Timber,-.1f,y+.48f+i*Structure.Upstairs*.5f,2.25f-1.4f*i,.058f,.98f,.058f);
+                return EndDistrict("Roof stairs");
+            }
+
+            internal Mesh Terrace(Structure b,bool damaged)
+            {
+                StartDistrict();
+                float y=b.Floor+Structure.RoofLevel,x=b.Half.x,z=b.Half.y;
+                bool tile=b.Variant==3, brick=b.Variant==4;
+                var wall=tile ? Finish.Plaster : brick ? Finish.Brick : Finish.Cargo;
+                var cap=tile ? Finish.Clay : brick ? Finish.Crete : Finish.Zinc;
+                var floor=tile ? Finish.Brick : brick ? Finish.Crete : Finish.Timber;
+                // The soffit meets the existing 5.75 m eaves. Four slabs leave
+                // the opening exactly above the two flights, with a coping
+                // around the outside and steel rails on three sides of the well.
+                void Slab(float left,float right,float front,float back)
+                {
+                    Box(floor,(left+right)*.5f,y-.15f,(front+back)*.5f,right-left,.3f,back-front);
+                }
+                Slab(-x-.09f,-.08f,-z-.09f,z+.09f);
+                Slab(.6f,x+.09f,-z-.09f,z+.09f);
+                Slab(-.08f,.6f,-z-.09f,-.55f);
+                Slab(-.08f,.6f,2.25f,z+.09f);
+                for (int side=-1;side<=1;side+=2)
+                {
+                    // The authored break in the wall is the front corner on
+                    // the model's right. Lose the coping and wall there too.
+                    float loss=damaged && side<0 ? 1.34f : 0;
+                    Box(wall,loss*.5f,y+.397f,side*(z-.106f),2*x-loss,.794f,.212f);
+                    Box(cap,loss*.5f,y+.842f,side*(z-.106f),2*x+.08f-loss,.096f,.296f);
+                    Box(wall,side*(x-.106f),y+.397f,loss*.5f,.212f,.794f,2*z-.424f-loss);
+                    Box(cap,side*(x-.106f),y+.842f,loss*.5f,.296f,.096f,2*z-.508f-loss);
+                    float edge=.26f+side*.39f;
+                    for (int i=0;i<4;i++) Box(Finish.Steel,edge,y+.46f,-.44f+i*.909f,.05f,.92f,.05f);
+                    Box(Finish.Steel,edge,y+.92f,.923f,.056f,.054f,2.79f);
+                    Box(Finish.Steel,edge,y+.47f,.923f,.034f,.034f,2.79f);
+                }
+                Box(Finish.Steel,.26f,y+.92f,2.286f,.78f,.054f,.05f);
+                // The rear service corner is clear of all four post approaches.
+                if (tile) Stack(-1.83f,y,1.74f,damaged ? .55f : 1.48f);
+                else if (brick)
+                {
+                    const float tank=1.76f;
+                    for (int side=-1;side<=1;side+=2)
+                        Box(Finish.Log,-1.76f+.42f*side,y+.118f,tank,.16f,.236f,1.47f);
+                    Box(Finish.Cargo,-1.76f,y+.86f,tank,1.34f,1.25f,1.32f);
+                    for (int i=0;i<3;i++) Box(Finish.Steel,-1.76f,y+.294f+i*.576f,tank,1.41f,.065f,1.39f);
+                    Box(Finish.Zinc,-1.76f,y+1.53f,tank,1.43f,.091f,1.42f);
+                    Box(Finish.Alloy,-1.48f,y+1.61f,tank-.21f,.46f,.085f,.44f);
+                    Box(Finish.Rust,-.97f,y+.34f,tank,.093f,.68f,.106f);
+                    Box(Finish.Rust,-1.05f,y+.63f,tank,.25f,.098f,.106f);
+                }
+                else
+                {
+                    for (int i=0;i<2;i++)
+                    {
+                        float cx=-1.34f-i*.86f;
+                        Box(Finish.Vent,cx,y+.446f,1.72f,.71f,.892f,.95f);
+                        for (int j=0;j<4;j++) Box(Finish.Alloy,cx,y+.32f+j*.155f,1.72f,.778f,.043f,1.02f);
+                        Box(Finish.Zinc,cx,y+.918f,1.72f,.816f,.105f,1.08f);
+                    }
+                }
+                return EndDistrict(damaged ? "Damaged terrace" : "Terrace");
+            }
+        }
+    }
+}

@@ -31,6 +31,7 @@ namespace Siltline
         public readonly int Building, Post;
         public readonly float Storey;
         public readonly bool Ducked, Exposed;
+        internal readonly bool CrossingDoor;
 
         internal Motion(Person actor, float fraction, int tick)
         {
@@ -63,6 +64,7 @@ namespace Siltline
             Wear = human ? 0 : Dead ? 1 : Mathf.Clamp01((float)actor.Injuries/Profile.Durability(actor.Team.Role));
             Recovered=actor.Recovered || actor.WreckExpired(tick);
             Indoors=actor.Inside;
+            CrossingDoor=actor.CrossingDoor;
             bool mobile = actor.Mobile;
             Diving = mobile && tick < actor.DiveUntil;
             Throwing = mobile && !Diving && tick < actor.ThrowUntil;

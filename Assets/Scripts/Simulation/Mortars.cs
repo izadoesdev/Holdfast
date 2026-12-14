@@ -388,8 +388,7 @@ namespace Siltline
                 foreach (var p in team.People)
                 {
                     if (!p.Mobile) continue;
-                    float reach=p.Sight+(p.Inside ? 30 : 0);
-                    if (DistanceSquared(p.Aperture,at)<reach*reach && new Look(p,Ticks,true).Sees(Map,at,2)) return true;
+                    if (new Look(p,Ticks,true).Sees(Map,at,2)) return true;
                 }
             }
             return false;

@@ -1,0 +1,172 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class FieldView
+    {
+        // Only observed crossings drive the entrance. Neither a reservation,
+        // a change of window nor someone out of sight can move it.
+        sealed class EntryDoor
+        {
+            readonly Building house;
+            readonly Transform leaf, mate;
+            readonly Vector3 closed, slide;
+            readonly Quaternion heading;
+            DoorMotion motion;
+            bool hidden;
+
+            public EntryDoor(FieldView view,Building b,Mesh mesh)
+            {
+                house=b;
+                var s=b.Data;
+                heading=b.Body.rotation;
+                // A house door swings out over the step, clear of the cross hall.
+                // The larger paired doors run inside the existing outer shutters.
+                closed=b.Body.TransformPoint(s.TwoStorey ? -s.DoorHalfWidth : 0,s.Floor,
+                    -s.Half.y+(s.TwoStorey ? -.075f : .27f));
+                leaf=Panel();
+                if (!s.TwoStorey)
+                {
+                    mate=Panel();
+                    mate.localScale=new Vector3(-1,1,1);
+                    slide=heading*Vector3.right*(s.DoorHalfWidth*.64f);
+                }
+
+                Transform Panel()
+                {
+                    var panel=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
+                    // Keep the moving mesh outside the static shell deformation.
+                    panel.transform.SetParent(b.Body.parent,false);
+                    panel.transform.SetPositionAndRotation(closed,heading);
+                    panel.GetComponent<MeshFilter>().sharedMesh=mesh;
+                    var renderer=panel.GetComponent<MeshRenderer>();
+                    renderer.sharedMaterial=b.Paint;
+                    panel.layer=DetailLayer;
+                    renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+                    // The cutaway keeps the moving bottom rail at wall height.
+                    view.PrepareCut(b,renderer,false);
+                    return panel.transform;
+                }
+            }
+
+            public void Pass(in Motion pose) => motion.Pass(house.Data,pose);
+
+            public void Move(float now,float elapsed)
+            {
+                var s=house.Data;
+                bool hide=s.Damaged || s.Stage>0 && (s.BreakOrigin-s.Doorway).sqrMagnitude<4;
+                if (hidden!=hide)
+                {
+                    hidden=hide;
+                    leaf.gameObject.SetActive(!hide);
+                    if (mate) mate.gameObject.SetActive(!hide);
+                }
+                if (!motion.Step(now,elapsed)) return;
+                float t=motion.Open;
+                if (s.TwoStorey) leaf.rotation=heading*Quaternion.Euler(0,103*t,0);
+                else
+                {
+                    leaf.position=closed+slide*t;
+                    mate.position=closed-slide*t;
+                }
+            }
+        }
+
+        internal struct DoorMotion
+        {
+            float request,amount,closeAt;
+            internal float Open => Mathf.SmoothStep(0,1,amount);
+
+            public void Pass(Structure s,in Motion pose)
+            {
+                if (!pose.CrossingDoor || pose.Health is Condition.Unable or Condition.Dead) return;
+                var point=s.ToLocal(pose.Position);
+                point.y+=s.Half.y;
+                // Leave enough clearance even if a person first becomes visible
+                // halfway through the opening or several ticks ran in one frame.
+                // Sliding leaves need no swing clearance. Their sentries
+                // start the outward walk immediately beside the opening.
+                float distance=point.magnitude;
+                float clearance=s.TwoStorey ? Mathf.InverseLerp(1.95f,.85f,distance)
+                    : Mathf.InverseLerp(.85f,.4f,distance);
+                if (distance<1.95f) request=Mathf.Max(request,Mathf.Max(.01f,clearance));
+            }
+
+            public bool Step(float now,float elapsed)
+            {
+                // Keep the door off the next person's shoulder. Use simulation
+                // time for the latch and both strokes, including pause and 4x.
+                if (request>0) closeAt=now+.34f;
+                bool opening=now<closeAt;
+                if (!opening && amount==0) return false;
+                float next=Mathf.Max(request,Mathf.MoveTowards(amount,opening ? 1 : 0,elapsed*(opening ? 3.4f : 1.6f)));
+                request=0;
+                if (next==amount) return false;
+                amount=next;
+                return true;
+            }
+        }
+
+        float doorTime;
+        readonly Dictionary<string,Mesh> doorPanels=new();
+
+        void MoveDoors(float tick)
+        {
+            float now=tick*Skirmish.Step;
+            float elapsed=Mathf.Max(0,now-doorTime);
+            doorTime=now;
+            foreach (var b in buildings) b.Entry?.Move(now,elapsed);
+        }
+
+        void ClearDoors()
+        {
+            foreach (var panel in doorPanels.Values) Object.Destroy(panel);
+            doorPanels.Clear();
+        }
+
+        EntryDoor FitDoor(Building b)
+        {
+            var s=b.Data;
+            if (!doorPanels.TryGetValue(s.Model,out var mesh))
+            {
+                kit.StartDistrict();
+                float w=s.DoorHalfWidth;
+                if (s.TwoStorey)
+                {
+                    // Recessed timber panels, rails, iron straps and latch.
+                    kit.Box(s.Model=="Mill" ? Finish.Timber : Finish.Plank,w,.98f,0,2*w-.018f,1.94f,.056f);
+                    for (int side=-1;side<=1;side+=2)
+                    {
+                        kit.Box(Finish.Wood,w+side*(w-.067f),.98f,0,.11f,1.94f,.083f);
+                        kit.Box(Finish.Log,w,.98f+side*.722f,0,2*w-.025f,.156f,.085f);
+                        kit.Box(Finish.Steel,w*.43f,.98f+side*.722f,-.051f,w*.86f,.056f,.019f);
+                    }
+                    kit.Box(Finish.Wood,w,.92f,0,2*w-.031f,.1f,.074f);
+                    kit.Box(Finish.Steel,2*w-.14f,.99f,0,.052f,.19f,.102f);
+                    kit.Box(Finish.Alloy,2*w-.19f,1,-.077f,.14f,.028f,.037f);
+                }
+                else
+                {
+                    // Cut a real opening over each front post. The two halves
+                    // share one mesh and part just far enough for a person.
+                    bool barn=s.Model=="Barn";
+                    var panel=barn ? Finish.Plank : Finish.Cargo;
+                    var rim=barn ? Finish.Wood : Finish.Steel;
+                    float top=barn ? 2.69f : 2.87f, left=s.DoorSashX-.35f, right=s.DoorSashX+.35f;
+                    kit.Box(panel,w*.5f,.445f,0,w-.01f,.87f,.057f);
+                    kit.Box(panel,w*.5f,(top+1.78f)*.5f,0,w-.01f,top-1.78f,.057f);
+                    kit.Box(rim,left*.5f,1.33f,0,left-.01f,.9f,.073f);
+                    kit.Box(rim,(w+right)*.5f,1.33f,0,w-right-.01f,.9f,.073f);
+                    kit.Box(rim,w*.5f,.85f,0,w-.012f,.076f,.09f);
+                    kit.Box(rim,w*.5f,1.81f,0,w-.012f,.076f,.09f);
+                    kit.Box(Finish.Steel,.061f,top*.5f,0,.072f,top-.02f,.081f);
+                    kit.Box(Finish.Alloy,.11f,1.13f,-.072f,.038f,.32f,.067f);
+                }
+                mesh=kit.EndDistrict(s.Model+" door");
+                doorPanels.Add(s.Model,mesh);
+            }
+            return new EntryDoor(this,b,mesh);
+        }
+    }
+}

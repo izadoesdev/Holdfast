@@ -1193,7 +1193,7 @@ namespace Siltline
                 ? null : "Last-pose fade not bounded");
             Debug.Log($"HOUSES {house.Name}: {house.Inside}/{house.Capacity} inside, {upstairs} upstairs");
 
-            Vector2 Window(int post) => lens.WorldToScreenPoint(house.Window(post).World(game.Map.Natural(house.Center)+.46f+house.Storey(post)+1.2f));
+            Vector2 Window(int post) => lens.WorldToScreenPoint(house.Window(post).World(game.Map.Natural(house.Center)+house.Floor+house.Storey(post)+1.2f));
             int Find(bool upper) { for (int i=0;i<house.Capacity;i++) if ((house.Storey(i)>1)==upper) return i; return 0; }
             IEnumerator Shot(string name,Vector2 cursor,int frames=40)
             {
@@ -1216,14 +1216,17 @@ namespace Siltline
             yield return Shot("HouseGroundClose",Window(Find(false)));
             var keys=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
             keys.MakeCurrent();
-            for (int toggle=0;toggle<2;toggle++)
+            int levels=house.RoofAccess ? 3 : 2;
+            int Level() => field.View.LookingDownstairs(house) ? 0 : field.View.LookingAtRoof(house) ? 2 : 1;
+            for (int toggle=0;toggle<levels;toggle++)
             {
-                bool ground=field.View.LookingDownstairs(house);
+                int level=Level();
                 UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.V));
                 yield return null;
                 UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
                 for (int i=0;i<20;i++) yield return null;
-                Require(field.View.LookingDownstairs(house)!=ground && field.Mode==Tool.Select ? null : "V did not switch occupied floors");
+                Require(Level()==(level+1)%levels && field.Mode==Tool.Select ? null : "V did not switch occupied floors");
+                if (Level()==2) Save(lens,target,"HouseRoofClose");
             }
             int lower=field.View.GlassIndices(house,false), upperCount=field.View.GlassIndices(house,true);
             Debug.Log($"SASH remaining indices ground={lower} upstairs={upperCount}");
@@ -1314,7 +1317,7 @@ namespace Siltline
 
             // Furnishings of empty houses: a farmhouse and the mill.
             field.Selection.Clear();
-            foreach (var model in new[]{"Farm","Mill","Barn"})
+            foreach (var model in new[]{"Farm","Mill","Barn","Hangar"})
             {
                 Structure empty=null;
                 foreach (var b in game.Structures)
@@ -1327,9 +1330,16 @@ namespace Siltline
                 {
                     int post=0;
                     while (post<empty.Capacity-1 && (empty.Storey(post)>1)!=(floor==1)) ++post;
-                    var at=lens.WorldToScreenPoint(empty.Window(post).World(game.Map.Natural(empty.Center)+.46f+empty.Storey(post)+1.2f));
+                    var at=lens.WorldToScreenPoint(empty.Window(post).World(game.Map.Natural(empty.Center)+empty.Floor+empty.Storey(post)+1.2f));
                     yield return Shot(model+(floor==1 ? "RoomsUpper" : "Rooms"),(Vector2)at);
                 }
+            }
+            foreach (var terrace in game.Structures)
+            {
+                if (!terrace.RoofAccess || terrace.Inside!=0) continue;
+                field.Rig.Inspect(terrace.Center+field.Rig.North*6.5f,true);
+                yield return Shot("TerraceExterior",away,60);
+                break;
             }
             field.Rig.Overview();
             Point(mouse,away);

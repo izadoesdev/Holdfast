@@ -23,8 +23,52 @@ namespace Siltline.Editor
             }
             Compound(kit);
             Repair(kit);
+            Galleries(kit);
             Require(!FieldView.ShowWork(new Assignment { Type=Works.Barracks, Side=-1 }),"opposing plan drawn");
             Require(!FieldView.ShowWork(new Assignment { Type=Works.Trench }),"duplicate trench");
+        }
+
+        static void Galleries(FieldView.ConstructionKit kit)
+        {
+            var routes=new Routes();
+            foreach (var model in new[]{"Farm","Mill","Hangar"})
+            {
+                var b=new Structure(2,model,model,new Vector2(210,211),32,4,routes);
+                CheckDeck(b.HasTerrace ? kit.Terrace(b,false) : kit.Gallery(b.Floor));
+                if (b.HasTerrace) CheckDeck(kit.Terrace(b,true));
+
+                void CheckDeck(Mesh mesh)
+                {
+                    try
+                    {
+                        var vertices=mesh.vertices;
+                        var indices=mesh.triangles;
+                        bool Board(Vector2 local,float height)
+                        {
+                            var at=new Vector3(-local.x,b.Floor+height,local.y);
+                            for (int j=0;j<indices.Length;j+=3)
+                            {
+                                var a=vertices[indices[j]];
+                                var u=vertices[indices[j+1]]-a;
+                                var v=vertices[indices[j+2]]-a;
+                                if (Mathf.Abs(a.y-at.y)>.001f || Mathf.Abs(u.y)+Mathf.Abs(v.y)>.001f) continue;
+                                var delta=at-a;
+                                float area=Vector3.Cross(u,v).y;
+                                if (area<=0) continue;
+                                float x=Vector3.Cross(delta,v).y, z=Vector3.Cross(u,delta).y;
+                                if (x>=-.001f && z>=-.001f && x+z<=area+.001f) return true;
+                            }
+                            return false;
+                        }
+                        for (int i=0;i<b.Capacity;i++)
+                            if (b.HasTerrace ? b.IsRoof(i) : b.Storey(i)>0)
+                                Require(Board(b.ToLocal(b.Post(i)),b.Storey(i)),model+" unsupported post "+i);
+                        if (b.HasTerrace)
+                            Require(!Board(new Vector2(-.26f,.85f),Structure.RoofLevel),model+" deck sealed the stairs");
+                    }
+                    finally { Object.DestroyImmediate(mesh); }
+                }
+            }
         }
 
         static void Model(FieldView.ConstructionKit kit,string model)

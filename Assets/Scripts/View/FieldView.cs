@@ -133,18 +133,20 @@ namespace Siltline
         {
             public Structure Data;
             public Transform Body, Ruin;
+            public EntryDoor Entry;
+            public Renderer RoofStairs;
             public readonly List<Renderer> Shells = new List<Renderer>();
             public Renderer Shell, ShellDamaged, Roof, RoofDamaged, Sandbags, Bunker, Rubble, Glass, Rooms;
             public Renderer Whole, Ground, UpperShell, UpperDamaged, UpperSandbags, UpperBunker, UpperGlass, UpperDetail, Loft;
             public readonly List<(Renderer part, Material paint)> Storey = new List<(Renderer,Material)>();
             public Material Paint;
             public float Open, Cut;
-            public bool Inspecting, GroundView, Lowered;
-            public bool? FloorLock;
+            public bool Inspecting, Lowered;
+            public int ViewLevel, FloorLock=-1;
             public readonly List<(MeshFilter filter,Mesh original,Mesh low,bool upper)> Sections=new();
             public readonly List<Renderer> Trim=new();
             public bool Faded, Near;
-            public int Shown = -1, Upstairs, Downstairs;
+            public int Shown = -1, Upstairs, Downstairs, OnRoof;
             public int Fracture;
             public int Opened;
             public Mesh LowerPanes, UpperPanes;
@@ -166,8 +168,8 @@ namespace Siltline
             // and the other windows intact even after the occupant moves away.
             public void OpenWindow(int post)
             {
-                if (post<0 || (Opened & (1<<post))!=0) return;
-                bool upstairs=Data.Storey(post)>1;
+                if (post<0 || (Opened & (1<<post))!=0 || Data.IsRoof(post)) return;
+                bool upstairs=Data.Level(post)==1;
                 var glass=upstairs?UpperGlass:Glass;
                 if (!glass) return;
                 var filter=glass.GetComponent<MeshFilter>();
@@ -221,6 +223,9 @@ namespace Siltline
                     {
                         var mesh=filter.sharedMesh;
                         if (!mesh || !mesh.isReadable || filter.name.EndsWith("_Rubble") || filter.name.EndsWith("_Glass")) continue;
+                        // Keep the walkable decks level all the way through evacuation.
+                        if (Data.HasTerrace && (filter.transform==Roof.transform || filter.transform==RoofDamaged.transform ||
+                            filter.transform==RoofStairs.transform) || Data.Model=="Hangar" && filter.transform==Rooms.transform) continue;
                         var copy=Object.Instantiate(mesh);
                         Broken.Add(filter,(mesh,copy,mesh.vertices,new Vector3[mesh.vertexCount]));
                         filter.sharedMesh=copy;
@@ -259,12 +264,6 @@ namespace Siltline
                 Broken.Clear();
             }
         }
-
-        // Height of the floor boards above the ground a building stands on.
-        static float Deck(string model) => model switch
-        {
-            "Farm" or "Mill" => .46f, "Barn" or "Hangar" => .12f, _ => -1
-        };
 
         sealed class Figure
         {
@@ -570,10 +569,12 @@ namespace Siltline
             b.Paint = b.Shell ? b.Shell.sharedMaterial : friendly;
             if (data.CanAdapt)
             {
+                DressDistrict(b);
+                b.Entry=FitDoor(b);
                 // The two-storey combined shell is only used with the roof on.
                 PrepareCut(b,data.TwoStorey ? b.Ground : b.Whole,false);
                 PrepareCut(b,b.ShellDamaged,false);
-                PrepareCut(b,b.Rooms,false,true);
+                if (data.Model!="Hangar") PrepareCut(b,b.Rooms,false,true);
                 PrepareCut(b,b.UpperShell,true);
                 PrepareCut(b,b.UpperDamaged,true);
                 PrepareCut(b,b.Loft,true,true);
@@ -603,7 +604,7 @@ namespace Siltline
 
         internal static Mesh CutInterior(Mesh mesh,Matrix4x4 local,string model,bool upper,bool room)
         {
-            float top=Deck(model)+(upper ? Structure.Upstairs : 0)+(room ? 1.05f : .58f);
+            float top=Structure.FloorFor(model)+(upper ? Structure.Upstairs : 0)+(room ? 1.05f : .58f);
             var inverse=local.inverse;
             var vertices=mesh.vertices;
             var above=new bool[vertices.Length];
@@ -670,15 +671,16 @@ namespace Siltline
                         if (!Structure.Enterable(s.Model)) b.Ruin.localScale = new Vector3(1,.5f,1)*Mathf.Clamp(s.Radius/3.2f,.4f,1);
                     }
                 }
-                bool lifted = !s.Collapsed && open.Contains(s.Id);
-                if (!lifted) b.FloorLock=null;
-                float goal = lifted && s.TwoStorey && !s.Collapsed && GroundFloor(camera,b) ? 1 : 0;
-                b.GroundView=goal>0;
+                bool opened=!s.Collapsed && open.Contains(s.Id);
+                if (!opened || b.FloorLock==2 && !s.RoofAccess) b.FloorLock=-1;
+                b.ViewLevel=opened && s.TwoStorey ? FloorLevel(camera,b) : s.RoofAccess ? 2 : 1;
+                bool lifted=opened && b.ViewLevel!=2;
+                float goal=b.ViewLevel==0 ? 1 : 0;
                 bool inspecting=lifted && near && s.CanAdapt;
-                b.Upstairs = b.Downstairs = 0;
+                b.Upstairs=b.Downstairs=b.OnRoof=0;
                 if (!changed && b.Inspecting==inspecting && b.Open==(lifted ? 1 : 0) && b.Cut==goal) continue;
                 b.Near=near;
-                var roof = s.Stage>=3 ? null : s.Damaged && b.RoofDamaged ? b.RoofDamaged : b.Roof;
+                var roof = s.Collapsed || s.Stage>=3 && !s.HasTerrace ? null : s.Damaged && b.RoofDamaged ? b.RoofDamaged : b.Roof;
                 b.Open = Mathf.MoveTowards(b.Open,lifted ? 1 : 0,dt*5.5f);
                 b.Cut = Mathf.MoveTowards(b.Cut,goal,dt*5.5f);
                 b.Inspect(inspecting);
@@ -733,6 +735,7 @@ namespace Siltline
             Toggle(b.UpperBunker,upper && !b.Inspecting && s.Fortification >= 2);
             Toggle(b.UpperGlass,upper && !b.Inspecting && !broken && s.Fortification == 0);
             Toggle(b.Loft,upper && inside);
+            Toggle(b.RoofStairs,upper && inside);
             if (!split && !b.Faded) return;
             b.Faded = split;
             foreach (var (part,paint) in b.Storey)
@@ -744,21 +747,24 @@ namespace Siltline
         {
             if (house.Id>=buildings.Count) return;
             var b=buildings[house.Id];
-            b.FloorLock=!b.GroundView;
+            b.FloorLock=(b.ViewLevel+1)%(house.RoofAccess ? 3 : 2);
         }
 
         internal bool LookingDownstairs(Structure house) =>
-            house.Id<buildings.Count && buildings[house.Id].GroundView;
+            house.Id<buildings.Count && buildings[house.Id].ViewLevel==0;
 
-        bool GroundFloor(Camera camera,Building b)
+        internal bool LookingAtRoof(Structure house) =>
+            house.Id<buildings.Count && buildings[house.Id].ViewLevel==2;
+
+        int FloorLevel(Camera camera,Building b)
         {
-            if (b.FloorLock.HasValue) return b.FloorLock.Value;
+            if (b.FloorLock>=0) return b.FloorLock;
             var s = b.Data;
             var mouse = UnityEngine.InputSystem.Mouse.current;
             if (mouse != null)
             {
                 var cursor = mouse.position.ReadValue();
-                float best = 26*26, floor = game.Map.Natural(s.Center)+Deck(s.Model);
+                float best = 26*26, floor = game.Map.Natural(s.Center)+s.Floor;
                 int hovered = -1;
                 for (int i = 0; i < s.Holders.Length; ++i)
                 {
@@ -767,14 +773,19 @@ namespace Siltline
                     float d = ((Vector2)at-cursor).sqrMagnitude;
                     if (at.z > 0 && d < best) { best = d; hovered = i; }
                 }
-                if (hovered >= 0) return s.Storey(hovered) < .5f;
+                if (hovered>=0) return s.Level(hovered);
             }
-            return b.Downstairs >= b.Upstairs;
+            if (s.RoofAccess && b.OnRoof>0) return 2;
+            return b.Downstairs>=b.Upstairs ? 0 : 1;
         }
 
         // Upstairs people of a building whose upper storey is cut away are not drawn.
-        bool CutAway(Motion pose) =>
-            pose.Building >= 0 && pose.Building < buildings.Count && pose.Storey > 1.2f && buildings[pose.Building].Cut > .5f;
+        bool CutAway(Motion pose)
+        {
+            if (pose.Storey<=1.2f || pose.Building<0 || pose.Building>=buildings.Count) return false;
+            var b=buildings[pose.Building];
+            return b.Cut>.5f || pose.Storey>Structure.Upstairs+1.2f && b.Open>.5f;
+        }
 
         static bool InFrame(Camera camera,Vector3 at,Role role)
         {
@@ -791,9 +802,12 @@ namespace Siltline
         void Count(Motion pose)
         {
             if (pose.Building < 0 || pose.Building >= buildings.Count) return;
-            buildings[pose.Building].OpenWindow(pose.Post);
-            if (pose.Storey > 1.2f) ++buildings[pose.Building].Upstairs;
-            else ++buildings[pose.Building].Downstairs;
+            var b=buildings[pose.Building];
+            b.Entry?.Pass(pose);
+            b.OpenWindow(pose.Post);
+            if (pose.Storey>Structure.Upstairs+1.2f) ++b.OnRoof;
+            else if (pose.Storey>1.2f) ++b.Upstairs;
+            else ++b.Downstairs;
         }
 
         public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open,float inset=0)
@@ -878,6 +892,7 @@ namespace Siltline
             }
             t=Timings.Lap(Timings.Part.Figures,t);
             Contacts(camera,fraction,phase,dt);
+            MoveDoors(game.Ticks+fraction);
             footing.End();
             MatchRescues();
             Mortars(fraction);
@@ -968,8 +983,7 @@ namespace Siltline
             if (pose.Building>=0)
             {
                 building=game.Structures[pose.Building];
-                float deck=Deck(building.Model);
-                if (deck>=0) height=game.Map.Natural(building.Center)+deck+pose.Storey;
+                if (building.CanAdapt) height=game.Map.Natural(building.Center)+building.Floor+pose.Storey;
             }
             bool window=building!=null && pose.Post>=0 && building.CanAdapt && !fallen &&
                 pose.Pose==Duty.Holding && !pose.Throwing && !pose.Diving;
@@ -1210,7 +1224,12 @@ namespace Siltline
                 if (!InSight.Contains(wreck.Key)) visible.Add(wreck);
             foreach (var enemy in visible)
             {
-                if (enemy.Motion.Building>=0) buildings[enemy.Motion.Building].OpenWindow(enemy.Motion.Post);
+                if (enemy.Motion.Building>=0)
+                {
+                    var b=buildings[enemy.Motion.Building];
+                    b.Entry?.Pass(enemy.Motion);
+                    b.OpenWindow(enemy.Motion.Post);
+                }
                 var point=enemy.Motion.Position;
                 sightings.TryGetValue(enemy.Key,out var f);
                 var coordinate=f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
@@ -2466,6 +2485,8 @@ namespace Siltline
             foreach (var work in training.Values) work.Clear();
             training.Clear();
             footing.Dispose();
+            ClearDoors();
+            ClearDistrict();
             foreach (var mesh in lowWalls.Values) Object.Destroy(mesh);
             effects.Dispose();
             land.Dispose();

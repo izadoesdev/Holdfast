@@ -58,7 +58,7 @@ namespace Siltline
                 var x=b.ToWorld(Vector2.right)-b.Center;
                 var z=b.ToWorld(Vector2.up)-b.Center;
                 float ground=field.Natural(b.Center);
-                float deck=ground+(b.TwoStorey ? .46f : b.Model=="Bunker" ? b.Floor : .12f);
+                float deck=ground+b.Floor;
                 if (b.Contains(focus))
                 {
                     height=deck+1.38f;
@@ -67,16 +67,16 @@ namespace Siltline
                 }
                 // Front openings in Art/district.py. Door is the walkable
                 // approach, sometimes off to one side, not the actual opening.
-                var (door,lintel,loss,bounce)=b.Model switch
+                var (lintel,loss,bounce)=b.Model switch
                 {
-                    "Farm"   => (.55f,1.96f,.62f,.19f), // plaster
-                    "Mill"   => (.65f,1.96f,.46f,.11f), // timber
-                    "Barn"   => (1.1f,2.7f,.69f,.21f), // brick
-                    "Hangar" => (1.3f,2.88f,.53f,.25f), // sheet metal
-                    _        => (.6f,1.95f,.74f,.12f)
+                    "Farm"   => (1.96f,.62f,.19f), // plaster
+                    "Mill"   => (1.96f,.46f,.11f), // timber
+                    "Barn"   => (2.7f,.69f,.21f), // brick
+                    "Hangar" => (2.88f,.53f,.25f), // sheet metal
+                    _        => (1.95f,.74f,.12f)
                 };
                 float solid=1-.16f*b.Stage;
-                Shell(b.Center,x,z,b.Half,ground-1.1f,ground+b.Height,loss*solid,bounce*solid,door,deck+lintel);
+                Shell(b.Center,x,z,b.Half,ground-1.1f,ground+b.Height,loss*solid,bounce*solid,b.DoorHalfWidth,deck+lintel);
                 if (b.TwoStorey && distance<14*14)
                     Rooms(b,x,z,deck,loss*solid,house==b ? bounce*solid : 0);
             }

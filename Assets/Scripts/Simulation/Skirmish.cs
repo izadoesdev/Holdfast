@@ -117,6 +117,9 @@ namespace Siltline
         {
             var s = observer.Team;
             if (!observer.Mobile || s.Isolated) return;
+            // Indoor walkers have no view. Track maintains existing contacts
+            // between glances, and Cover schedules a scan on rising.
+            if (observer.Inside && (!observer.AtPost || observer.Duty!=Duty.Holding || observer.Ducked)) return;
             var look = new Look(observer,Ticks);
             bool available=observer.AvailableForAid(Ticks);
             float bestTarget=float.MaxValue, nearestReport=float.MaxValue;
@@ -207,7 +210,7 @@ namespace Siltline
                 observer.Assist(Map,person,returnTo,Ticks);
             }
             other = target ?? other;
-            if (other == null) return;
+            if (other==null || other.Ducked) return;
             string source = observer.ReportName;
             var report = new Sighting(other.Key,Ticks,source,
                 other.Position,other.Facing,other.Team.Role);
@@ -559,7 +562,8 @@ namespace Siltline
                                                   Mathf.Abs(local.y)/(site.Plan.Depth*.5f+.7f));
                             edge+=(eye-site.Position)/Mathf.Max(1,scale);
                         }
-                        if (!Map.ClearView(eye,p.Team.Stats.Eye+p.Lift,edge,3.3f,p.Inside?p.Building:null,site.Host)) continue;
+                        if (p.Inside ? !new Look(p,Ticks,true).Sees(Map,edge,3.3f,site.Host) :
+                            !Map.ClearView(eye,p.Team.Stats.Eye,edge,3.3f,null,site.Host)) continue;
                         ReportSite(p.Team,desk,site,index);
                         break;
                     }

@@ -236,6 +236,7 @@ namespace Siltline
         }
         readonly SightCell[] sight=new SightCell[Width*Height];
         int sightRevision=1;
+        internal int SightRevision => sightRevision;
         // All changes to the sight grid invalidate previously traced lines,
         // including changes too small to affect either routing grid.
         ref SightCell EditSight(int cell)
@@ -304,7 +305,7 @@ namespace Siltline
             BlockSite(Mirror(layout.home), 6);
             BlockSite(layout.home + new Vector2(3,-7.6f),1.37f,1.32f);
             BlockSite(layout.home + new Vector2(-8,2),1.37f,1.32f);
-            foreach (var p in layout.relays) BlockSite(p, 3.6f);
+            for (int i=0;i<layout.relays.Length;i++) BlockSite(layout.relays[i],3.6f,footprint:i==0 || i==2);
             if (layout.Winter)
             {
                 BlockRect(Vale.Train,0,18,2.6f,4);
@@ -337,7 +338,7 @@ namespace Siltline
                 if (prop.radius<0) continue;
                 if (prop.radius > 0)
                 {
-                    BlockSite(prop.Point,prop.radius,prop.radius > 2 ? 4.6f : 1.15f);
+                    BlockSite(prop.Point,prop.radius,prop.radius > 2 ? 4.6f : 1.15f,Structure.Enterable(prop.model));
                     continue;
                 }
                 bool rock = prop.model == "Stone";
@@ -348,8 +349,7 @@ namespace Siltline
             Structures.Add(new Structure(1,"Mill","Sawmill",layout.relays[2],-34,3.6f,Routes));
             foreach (var prop in enterable)
             {
-                string kind = prop.model == "Farm" ? "Farmhouse" : prop.model;
-                Structures.Add(new Structure(Structures.Count,prop.model,kind+" "+Skirmish.Grid(prop.Point),
+                Structures.Add(new Structure(Structures.Count,prop.model,null,
                     prop.Point,prop.yaw,prop.radius,Routes));
             }
             // Label connected ground once, after every rotated footprint is solid.
@@ -357,7 +357,11 @@ namespace Siltline
             Yard = yard;
             Routes.Nearest(Mirror(layout.home),Travel.Foot,out var opposite);
             Opposite = opposite;
-            foreach (var building in Structures) building.SetDoor(Routes,Yard);
+            foreach (var building in Structures)
+            {
+                building.SetDoor(Routes,Yard);
+                Silhouette(building);
+            }
             // Split the ground into pieces now, not in the first tick that asks.
             Routes.Prepare();
         }
@@ -455,9 +459,24 @@ namespace Siltline
             return null;
         }
 
-        // A collapsed building no longer hides what is behind it.
+        // Circular navigation clearance can extend past a side window or miss
+        // a corner. Use the actual walls for vision, including after collapse.
+        void Silhouette(Structure b)
+        {
+            int r=Mathf.CeilToInt(b.Half.magnitude);
+            float top=Natural(b.Center)+(b.Collapsed ? 1.1f : b.Model=="Ruin" ? 2 : b.Height);
+            for (int z=(int)b.Center.y-r;z<=(int)b.Center.y+r;z++)
+            for (int x=(int)b.Center.x-r;x<=(int)b.Center.x+r;x++)
+            {
+                if (x<0 || x>=Width || z<0 || z>=Height || !b.Contains(new Vector2(x+.5f,z+.5f))) continue;
+                ref var cell=ref EditSight(z*Width+x);
+                cell.Silhouette=b.Collapsed ? top : Mathf.Max(cell.Silhouette,top);
+            }
+        }
+
         public void Rubble(Structure b)
         {
+            if (Structure.Enterable(b.Model)) { Silhouette(b); return; }
             int r = Mathf.CeilToInt(b.Radius);
             for (int j = -r; j <= r; ++j)
             for (int i = -r; i <= r; ++i)
@@ -474,10 +493,11 @@ namespace Siltline
         public static Vector2 Clamp(Vector2 p) =>
             new Vector2(Mathf.Clamp(p.x, .5f, Width-.5f), Mathf.Clamp(p.y, .5f, Height-.5f));
 
-        public void BlockSite(Vector2 center, float radius, float high = 3.3f)
+        public void BlockSite(Vector2 center, float radius, float high = 3.3f, bool footprint=false)
         {
             Routes.Block(center, radius + .55f, Travel.Foot);
             Routes.Block(center, radius + 1.68f, Travel.Wheel);
+            if (footprint) return;
             float top = Natural(center) + high;
             int r = Mathf.CeilToInt(radius);
             for (int j = -r; j <= r; ++j)

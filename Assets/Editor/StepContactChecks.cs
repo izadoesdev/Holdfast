@@ -64,6 +64,12 @@ namespace Siltline.Editor
             var map=new Battlefield(layout);
             House(map.Structures[0]);
             House(map.Structures[1]);
+            var terrace=new Structure(2,"Mill","Terrace",new Vector2(210,211),32,3.6f,map.Routes);
+            var mid=terrace.ToWorld(new Vector2(-.26f,.875f));
+            var lower=new FieldView.StepRun(terrace,mid,Structure.Upstairs*.5f,0,0);
+            var upper=new FieldView.StepRun(terrace,mid,Structure.Upstairs*1.5f,0,0);
+            Check(upper.Weight>.99f && Mathf.Abs(upper.Height-lower.Height-Structure.Upstairs)<.001f,
+                "upper flight dropped to the first staircase");
             var scene=new FieldView.ContactScenery();
             scene.Sync(map);
             var piece=scene.Near(rail.Point+Vector2.right*.3f,true,1);

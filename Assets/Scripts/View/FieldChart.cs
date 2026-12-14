@@ -972,9 +972,10 @@ namespace Siltline
                 act=Join(WorkLabel(play.HoveredWork)," / Shift-RMB help / Del cancel");
             else if (play.SelectedBuilder!=null && (b.Fortification<Structure.Fortified || b.Damaged))
                 act=Join("Click for orders / Alt-RMB ",b.Damaged?"repair":"fortify",Phrase(" ({0} supplies)",Structure.Price));
-            string floor=b.TwoStorey && !b.Collapsed
-                ? play.View.LookingDownstairs(b) ? " / Ground · V upstairs" : " / Upstairs · V downstairs"
-                : "";
+            string floor=!b.TwoStorey || b.Collapsed ? "" :
+                play.View.LookingDownstairs(b) ? " / Ground · V upstairs" :
+                play.View.LookingAtRoof(b) ? " / Rooftop · V downstairs" :
+                b.RoofAccess ? " / Upstairs · V rooftop" : " / Upstairs · V downstairs";
             return Join(b.Name,floor," / ",Join(StructureStatus(b,Known(b))," / ",act));
         }
 
