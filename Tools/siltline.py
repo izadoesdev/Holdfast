@@ -79,9 +79,10 @@ def seconds(span):
 
 # ---------------------------------------------------------------- play safety
 
-def processes():
-    """This user's processes: pid -> (parent pid, command)."""
-    rows = subprocess.run(["ps", "-xo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10).stdout
+def processes(pid=None):
+    """One process or this user's process tree: pid -> (parent pid, command)."""
+    scope = ["-p", pid, "-o"] if pid else ["-xo"]
+    rows = subprocess.run(["ps", *scope, "pid=,ppid=,command="], capture_output=True, text=True, timeout=10).stdout
     return {fields[0]: (fields[1], fields[2]) for fields in (line.split(None, 2) for line in rows.splitlines())
             if len(fields) == 3}
 
@@ -100,12 +101,18 @@ def playing(table=None):
     the background does not hold anything up.
     """
     try:
-        windows = games(table or processes())
-        if not windows:
+        # The guard already needs the full tree. A one-off check only needs
+        # the front app's command line, including any -batchmode flag.
+        windows = games(table) if table is not None else None
+        if windows is not None and not windows:
             return None
         front = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=10).stdout.strip()
         info = subprocess.run(["lsappinfo", "info", "-only", "pid", front], capture_output=True, text=True, timeout=10).stdout
         pid = "".join(ch for ch in info.split("=")[-1] if ch.isdigit())
+        if not pid:
+            return None
+        if windows is None:
+            windows = games(processes(pid) or processes())
         return pid if pid in windows else None
     except (OSError, subprocess.SubprocessError):
         return None
@@ -1006,18 +1013,20 @@ def response_options(path):
 
 
 def unity_settings():
-    """Use one editor Bee graph, newest first. Old graphs can outlive their DLLs."""
+    """Use a complete Mac editor graph, even after a legacy cross-platform build."""
     artifacts = STAGE/"Library"/"Bee"/"artifacts"
     candidates = sorted(artifacts.glob("*/Assembly-CSharp.rsp"),
                         key=lambda p: p.stat().st_mtime_ns, reverse=True)
-    reason = "no compiler settings yet"
+    # Bee may reuse an older .rsp unchanged when switching back from Web.
+    required = {"-define:UNITY_EDITOR", "-define:UNITY_STANDALONE_OSX"}
+    reason = "no Mac editor compiler settings yet"
     for rsp in candidates:
         try:
             game = response_options(rsp)
-            if "-define:UNITY_EDITOR" not in game:
-                continue  # player graph
+            if not required.issubset(game):
+                continue
             tools = response_options(rsp.with_name("Assembly-CSharp-Editor.rsp"))
-            if "-define:UNITY_EDITOR" not in tools:
+            if not required.issubset(tools):
                 continue
         except (OSError, UnicodeError) as error:
             reason = str(error)
