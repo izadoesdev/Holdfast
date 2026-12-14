@@ -159,7 +159,7 @@ namespace Siltline
         {
             get
             {
-                int slots = 4;
+                int slots = 4+(Learned(Tech.Reserves) ? ResearchNode.ExtraSlots : 0);
                 foreach (var s in Sites) if (!s.Lost) slots += s.Plan.Slots;
                 return slots;
             }
@@ -497,12 +497,13 @@ namespace Siltline
         void ReceiveDeliveries(Force f)
         {
             var desk = Desk(f.Side);
+            f.AdvanceResearch();
             if (!f.Sites[0].Lost && f.Inbound.Advance())
             {
-                f.Supplies+=DeliverySchedule.Stores;
-                f.Personnel+=DeliverySchedule.Recruits;
+                f.Supplies+=f.DeliveryStores;
+                f.Personnel+=f.DeliveryRecruits;
                 f.Sites[0].Ammo=Mathf.Min(2400,f.Sites[0].Ammo+360);
-                desk.LogAt(Ticks,$"{f.Sites[0].Name}  +90 supplies  +12 personnel  /  ammo stocked");
+                desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{f.DeliveryStores} supplies  +{f.DeliveryRecruits} personnel  /  ammo stocked");
             }
             SupplyTrucks(f);
             Produce(f);

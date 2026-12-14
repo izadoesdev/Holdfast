@@ -291,9 +291,10 @@ namespace Siltline
         bool RadioUp(Force f,Site post)
         {
             if (Ticks<post.JamUntil) return false;
+            int reach=RadioReach+(f.Learned(Tech.Signals) ? ResearchNode.RadioBonus : 0);
             foreach (var s in f.Sites)
                 if (s!=post && !s.Lost && s.Type is Works.ForwardBase or Works.Relay &&
-                    (s.Position-post.Position).sqrMagnitude<RadioReach*RadioReach) return true;
+                    (s.Position-post.Position).sqrMagnitude<reach*reach) return true;
             return false;
         }
 
@@ -399,7 +400,7 @@ namespace Siltline
                 // Rations and medical stores: one a quarter-minute for every three posted.
                 if (Ticks%300<20 && manned>0) post.Ammo=Mathf.Max(0,post.Ammo-(manned+2)/3);
                 if (manned==0 || Ticks<post.NextReport) continue;
-                post.NextReport=Ticks+600;
+                post.NextReport=Ticks+(f.Learned(Tech.Survey) ? 300 : 600);
                 if (RadioUp(f,post))
                 {
                     int delay=4+Mathf.RoundToInt(48*Mathf.Min(1,Vector2.Distance(post.Position,f.Yard)/191));

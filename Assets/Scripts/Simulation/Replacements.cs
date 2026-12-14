@@ -30,7 +30,7 @@ namespace Siltline
                 if (site!=s.ReplacementBase)
                 {
                     s.ReplacementBase=site;
-                    s.ReplacementDue=site==null ? 0 : Ticks+ReplacementTicks;
+                    s.ReplacementDue=site==null ? 0 : Ticks+(f.Learned(Tech.Replacements) ? ReplacementTicks/2 : ReplacementTicks);
                 }
                 if (site==null || Ticks<s.ReplacementDue || !EntryPoint(f,s,site,out var at)) continue;
 
