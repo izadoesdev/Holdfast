@@ -20,6 +20,10 @@ namespace Siltline
         readonly List<(Vector3 at,float alpha)> contacts = new List<(Vector3,float)>(64);
         float stroke, fade = 1;
 
+        // Only player commands use the shared mark shader above the weather.
+        internal static Material CommandMaterial() => new Material(Resources.Load<Shader>("Field/Orders"))
+            { renderQueue = (int)RenderQueue.Transparent + 10 };
+
         public FieldMarks(FieldGame play, Transform parent)
         {
             this.play = play;
@@ -30,7 +34,7 @@ namespace Siltline
             mesh.MarkDynamic();
             node.GetComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = node.GetComponent<MeshRenderer>();
-            renderer.sharedMaterial = material = new Material(Resources.Load<Shader>("Field/Orders"));
+            renderer.sharedMaterial = material = CommandMaterial();
             renderer.shadowCastingMode = ShadowCastingMode.Off;
         }
 
