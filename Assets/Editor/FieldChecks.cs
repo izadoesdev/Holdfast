@@ -887,6 +887,7 @@ namespace Siltline.Editor
         // the other side's commander takes buildings near its posts.
         static string Buildings(Vale vale)
         {
+            InteriorCuts();
             WindowWatch(vale);
             // Both ends are open, but the segment clips the far corner beyond
             // the circular scenery obstacle. Check the swept path, not just stops.
@@ -1053,6 +1054,38 @@ namespace Siltline.Editor
                 "blocked doorstep left evacuee in a wall");
             return $"{house.Name} {house.Capacity} posts, {outside} in cover, bunkered in 2 visits, resident held {held.Name} with {inside}, collapse hurt {hurt}";
 
+        }
+
+        static void InteriorCuts()
+        {
+            foreach (var name in new[]{"Farm","Mill","Barn","Hangar"})
+            {
+                var model=Resources.Load<GameObject>("Field/Models/"+name);
+                bool two=name=="Farm" || name=="Mill";
+                int shells=0;
+                foreach (var filter in model.GetComponentsInChildren<MeshFilter>())
+                {
+                    bool upper=filter.name.Contains("_Upper");
+                    bool room=filter.name.Contains("_Rooms");
+                    if (!room && !(two ? filter.name.EndsWith("_Ground") || filter.name.EndsWith("_Upper") :
+                        filter.name==name)) continue;
+                    var source=filter.sharedMesh;
+                    Require(source.isReadable && source.subMeshCount==1,"unusable cutaway: "+filter.name);
+                    var local=model.transform.worldToLocalMatrix*filter.transform.localToWorldMatrix;
+                    var cut=FieldView.CutInterior(source,local,name,upper,room);
+                    try
+                    {
+                        float floor=(two?.46f:.12f)+(upper ? Structure.Upstairs : 0);
+                        float highest=float.NegativeInfinity;
+                        foreach (var v in cut.vertices) highest=Mathf.Max(highest,local.MultiplyPoint3x4(v).y);
+                        Require(cut.GetIndexCount(0)>0 && highest<=floor+(room?1.06f:.59f) && highest>floor,
+                            $"{filter.name} cut height {highest:F2} over floor {floor:F2}");
+                        if (!room) ++shells;
+                    }
+                    finally { UnityEngine.Object.DestroyImmediate(cut); }
+                }
+                Require(shells==(two?2:1),$"{name}: found {shells} cutaway shells");
+            }
         }
 
         static void WindowWatch(Vale vale)

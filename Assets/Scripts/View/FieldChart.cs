@@ -956,10 +956,13 @@ namespace Siltline
             string act=play.First==null ? "Select infantry for orders" :
                 play.SelectedBuilder!=null ? "Click or right-click for house orders" : "Right-click to move to door";
             if (play.HoveredWork?.Building==b)
-                act=Join(WorkLabel(play.HoveredWork)," / Shift-right-click to queue help / Delete cancels");
+                act=Join(WorkLabel(play.HoveredWork)," / Shift-RMB help / Del cancel");
             else if (play.SelectedBuilder!=null && (b.Fortification<Structure.Fortified || b.Damaged))
-                act=Join(act," / Alt/Option + right-click to ",b.Damaged?"repair":"fortify",Phrase(" ({0} supplies)",Structure.Price));
-            return Join(b.Name," / ",StructureStatus(b,Known(b)),Join(" / ",act));
+                act=Join("Click for orders / Alt-RMB ",b.Damaged?"repair":"fortify",Phrase(" ({0} supplies)",Structure.Price));
+            string floor=b.TwoStorey && !b.Collapsed
+                ? play.View.LookingDownstairs(b) ? " / Ground · V upstairs" : " / Upstairs · V downstairs"
+                : "";
+            return Join(b.Name,floor," / ",Join(StructureStatus(b,Known(b))," / ",act));
         }
 
         Rect houseBox;
@@ -1022,6 +1025,12 @@ namespace Siltline
 
         void Tooltip(string text)
         {
+            if (!ExpandedMap && play.Mode==Tool.Select && play.Rig.Span<64 &&
+                play.HoveredStructure is { CanAdapt:true, Collapsed:false })
+            {
+                Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,15);
+                return;
+            }
             float y=mouse.y<107?mouse.y+38:mouse.y-32;
             if (!ExpandedMap && play.Mode!=Tool.Select)
             {

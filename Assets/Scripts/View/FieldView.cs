@@ -61,6 +61,9 @@ namespace Siltline
         readonly Dictionary<SupplyRun,Figure> freight = new Dictionary<SupplyRun,Figure>();
         Figure inbound;
         readonly List<Building> buildings = new List<Building>();
+        // All instances of one house model share the same inspection meshes.
+        readonly Dictionary<Mesh,Mesh> lowWalls = new();
+        readonly MaterialPropertyBlock roomLight = new();
         readonly List<Transform> lines = new List<Transform>();
         readonly Material faded;
         readonly MaterialPropertyBlock fade = new MaterialPropertyBlock();
@@ -136,12 +139,27 @@ namespace Siltline
             public readonly List<(Renderer part, Material paint)> Storey = new List<(Renderer,Material)>();
             public Material Paint;
             public float Open, Cut;
+            public bool Inspecting, GroundView, Lowered;
+            public bool? FloorLock;
+            public readonly List<(MeshFilter filter,Mesh original,Mesh low,bool upper)> Sections=new();
+            public readonly List<Renderer> Trim=new();
             public bool Faded, Near;
             public int Shown = -1, Upstairs, Downstairs;
             public int Fracture;
             public int Opened;
             public Mesh LowerPanes, UpperPanes;
             public readonly Dictionary<MeshFilter,(Mesh original,Mesh copy,Vector3[] source,Vector3[] buffer)> Broken=new();
+
+            public void Inspect(bool active)
+            {
+                bool lower=active && (!Data.TwoStorey || Cut>.5f);
+                if (active==Inspecting && Lowered==lower) return;
+                Inspecting=active;
+                Lowered=lower;
+                foreach (var (filter,original,low,upper) in Sections)
+                    filter.sharedMesh=(upper ? active : lower) ? low :
+                        Broken.TryGetValue(filter,out var part) ? part.copy : original;
+            }
 
             // A single shared draw per floor until the first window is opened.
             // Remove its sash once on this instance, keeping the outside frame
@@ -193,6 +211,8 @@ namespace Siltline
                 // Recreate the current bend directly if the camera comes back in.
                 int level=detailed ? Mathf.FloorToInt((1-Data.Integrity)*32) : 0;
                 if (level==Fracture || !Structure.Enterable(Data.Model)) return;
+                // Damage must always be computed from the full-height source.
+                Inspect(false);
                 Fracture=level;
                 if (level==0 || Data.Collapsed) { Clear(); return; }
                 if (Broken.Count==0)
@@ -316,6 +336,7 @@ namespace Siltline
             effects = new FieldEffects(game.Map,root);
             footing = new Footing(root);
             faded = Resources.Load<Material>("Field/Faded");
+            roomLight.SetColor("_BaseColor",new Color(1.45f,1.42f,1.34f,1));
         }
 
         internal IEnumerable<string> Build()
@@ -547,7 +568,67 @@ namespace Siltline
                 }
             }
             b.Paint = b.Shell ? b.Shell.sharedMaterial : friendly;
+            if (data.CanAdapt)
+            {
+                // The two-storey combined shell is only used with the roof on.
+                PrepareCut(b,data.TwoStorey ? b.Ground : b.Whole,false);
+                PrepareCut(b,b.ShellDamaged,false);
+                PrepareCut(b,b.Rooms,false,true);
+                PrepareCut(b,b.UpperShell,true);
+                PrepareCut(b,b.UpperDamaged,true);
+                PrepareCut(b,b.Loft,true,true);
+                foreach (var r in b.Shells)
+                    if (r!=b.Whole) b.Trim.Add(r);
+            }
             return b;
+        }
+
+        // Cut walls at sill height and partitions just above the furniture.
+        // Keep the floorboards, footings and stairwell in their original place.
+        // All mesh work happens while raising the district, never on hover.
+        void PrepareCut(Building b,Renderer renderer,bool upper,bool room=false)
+        {
+            if (!renderer || !renderer.TryGetComponent<MeshFilter>(out var filter)) return;
+            var mesh=filter.sharedMesh;
+            if (!mesh || !mesh.isReadable || mesh.subMeshCount!=1) return;
+            if (!lowWalls.TryGetValue(mesh,out var low))
+            {
+                var local=b.Body.worldToLocalMatrix*filter.transform.localToWorldMatrix;
+                low=CutInterior(mesh,local,b.Data.Model,upper,room);
+                low.UploadMeshData(true);
+                lowWalls.Add(mesh,low);
+            }
+            b.Sections.Add((filter,mesh,low,upper));
+        }
+
+        internal static Mesh CutInterior(Mesh mesh,Matrix4x4 local,string model,bool upper,bool room)
+        {
+            float top=Deck(model)+(upper ? Structure.Upstairs : 0)+(room ? 1.05f : .58f);
+            var inverse=local.inverse;
+            var vertices=mesh.vertices;
+            var above=new bool[vertices.Length];
+            for (int i=0;i<vertices.Length;i++)
+            {
+                var v=local.MultiplyPoint3x4(vertices[i]);
+                if (v.y<=top) continue;
+                above[i]=true;
+                v.y=top;
+                vertices[i]=inverse.MultiplyPoint3x4(v);
+            }
+            var indices=mesh.triangles;
+            int count=0;
+            for (int i=0;i<indices.Length;i+=3)
+            {
+                int a=indices[i], b=indices[i+1], c=indices[i+2];
+                if (above[a] && above[b] && above[c]) continue;
+                indices[count++]=a;
+                indices[count++]=b;
+                indices[count++]=c;
+            }
+            var low=Object.Instantiate(mesh);
+            low.vertices=vertices;
+            low.SetTriangles(indices,0,count,0);
+            return low;
         }
 
         static void Toggle(Renderer r,bool on)
@@ -589,14 +670,18 @@ namespace Siltline
                         if (!Structure.Enterable(s.Model)) b.Ruin.localScale = new Vector3(1,.5f,1)*Mathf.Clamp(s.Radius/3.2f,.4f,1);
                     }
                 }
-                bool lifted = open.Contains(s.Id);
+                bool lifted = !s.Collapsed && open.Contains(s.Id);
+                if (!lifted) b.FloorLock=null;
                 float goal = lifted && s.TwoStorey && !s.Collapsed && GroundFloor(camera,b) ? 1 : 0;
+                b.GroundView=goal>0;
+                bool inspecting=lifted && near && s.CanAdapt;
                 b.Upstairs = b.Downstairs = 0;
-                if (!changed && b.Open==(lifted ? 1 : 0) && b.Cut==goal) continue;
+                if (!changed && b.Inspecting==inspecting && b.Open==(lifted ? 1 : 0) && b.Cut==goal) continue;
                 b.Near=near;
                 var roof = s.Stage>=3 ? null : s.Damaged && b.RoofDamaged ? b.RoofDamaged : b.Roof;
                 b.Open = Mathf.MoveTowards(b.Open,lifted ? 1 : 0,dt*5.5f);
                 b.Cut = Mathf.MoveTowards(b.Cut,goal,dt*5.5f);
+                b.Inspect(inspecting);
                 Storeys(b,near);
                 Toggle(b.Roof,b.Roof == roof && b.Open < .98f);
                 Toggle(b.RoofDamaged,b.RoofDamaged == roof && b.Open < .98f);
@@ -628,42 +713,63 @@ namespace Siltline
             bool broken = s.Damaged && !s.Collapsed;
             bool upper = !s.Collapsed && b.Cut < .98f, inside = !s.Collapsed && (b.Open > .01f || near);
             Toggle(b.Rooms,inside);
+            if (b.Rooms) b.Rooms.SetPropertyBlock(b.Lowered ? roomLight : null);
+            if (s.CanAdapt)
+            {
+                foreach (var trim in b.Trim) Toggle(trim,!b.Lowered && !s.Collapsed && !(broken && b.ShellDamaged));
+                Toggle(b.Glass,!b.Lowered && !s.Collapsed && !broken && s.Fortification==0);
+                Toggle(b.Sandbags,!b.Lowered && !s.Collapsed && s.Fortification>=1);
+                Toggle(b.Bunker,!b.Lowered && !s.Collapsed && s.Fortification>=2);
+            }
             if (b.Storey.Count == 0) return;
             // Whole, the house is one mesh; cut, its ground storey and the fading upper one.
-            bool intact = !s.Collapsed && !(broken && b.UpperDamaged), split = b.Cut > .02f;
+            bool intact = !s.Collapsed && !(broken && b.UpperDamaged), split = b.Cut > .02f || b.Inspecting;
             Toggle(b.Whole,intact && !split);
             Toggle(b.Ground,intact && split);
-            Toggle(b.UpperDetail,upper);
+            Toggle(b.UpperDetail,upper && !b.Inspecting);
             Toggle(b.UpperShell,upper && intact && split);
             Toggle(b.UpperDamaged,upper && broken);
-            Toggle(b.UpperSandbags,upper && s.Fortification >= 1);
-            Toggle(b.UpperBunker,upper && s.Fortification >= 2);
-            Toggle(b.UpperGlass,upper && !broken && s.Fortification == 0);
+            Toggle(b.UpperSandbags,upper && !b.Inspecting && s.Fortification >= 1);
+            Toggle(b.UpperBunker,upper && !b.Inspecting && s.Fortification >= 2);
+            Toggle(b.UpperGlass,upper && !b.Inspecting && !broken && s.Fortification == 0);
             Toggle(b.Loft,upper && inside);
             if (!split && !b.Faded) return;
             b.Faded = split;
             foreach (var (part,paint) in b.Storey)
                 if (part.enabled) FadePart(part,paint,b.Cut);
+            if (b.Loft && b.Inspecting && b.Cut<=.02f) b.Loft.SetPropertyBlock(roomLight);
         }
+
+        internal void SwitchFloor(Structure house)
+        {
+            if (house.Id>=buildings.Count) return;
+            var b=buildings[house.Id];
+            b.FloorLock=!b.GroundView;
+        }
+
+        internal bool LookingDownstairs(Structure house) =>
+            house.Id<buildings.Count && buildings[house.Id].GroundView;
 
         bool GroundFloor(Camera camera,Building b)
         {
+            if (b.FloorLock.HasValue) return b.FloorLock.Value;
             var s = b.Data;
             var mouse = UnityEngine.InputSystem.Mouse.current;
             if (mouse != null)
             {
                 var cursor = mouse.position.ReadValue();
-                float best = 90*90, floor = game.Map.Natural(s.Center)+Deck(s.Model);
+                float best = 26*26, floor = game.Map.Natural(s.Center)+Deck(s.Model);
                 int hovered = -1;
-                for (int i = 0; i < s.Capacity; ++i)
+                for (int i = 0; i < s.Holders.Length; ++i)
                 {
+                    if (!s.Available(i)) continue;
                     var at = camera.WorldToScreenPoint(s.Window(i).World(floor+s.Storey(i)+1.2f));
                     float d = ((Vector2)at-cursor).sqrMagnitude;
                     if (at.z > 0 && d < best) { best = d; hovered = i; }
                 }
                 if (hovered >= 0) return s.Storey(hovered) < .5f;
             }
-            return b.Downstairs > b.Upstairs;
+            return b.Downstairs >= b.Upstairs;
         }
 
         // Upstairs people of a building whose upper storey is cut away are not drawn.
@@ -2334,6 +2440,7 @@ namespace Siltline
             }
             foreach (var b in buildings)
             {
+                b.Inspect(false);
                 b.Clear();
                 if (b.LowerPanes) Object.Destroy(b.LowerPanes);
                 if (b.UpperPanes) Object.Destroy(b.UpperPanes);
@@ -2341,6 +2448,7 @@ namespace Siltline
             foreach (var project in construction.Values) project.Clear();
             construction.Clear();
             footing.Dispose();
+            foreach (var mesh in lowWalls.Values) Object.Destroy(mesh);
             effects.Dispose();
             land.Dispose();
         }

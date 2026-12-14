@@ -80,7 +80,7 @@ namespace Siltline
         readonly List<Vector2> trenchPreview = new(24);
         internal readonly List<Vector2> AccessRoute = new(12);
         internal int AccessLength { get; private set; }
-        bool FreePlacement => Keyboard.current?.vKey.isPressed==true;
+        bool FreePlacement => Mode==Tool.Build && !Plan.Line && Keyboard.current?.vKey.isPressed==true;
         Vector2? trenchStart;
         internal bool Linking => trenchStart.HasValue;
         internal TrenchEnd From, To;
@@ -850,6 +850,14 @@ namespace Siltline
             {
                 if (k.cKey.wasPressedThisFrame) Act(Action.Regroup);
                 if (k.jKey.wasPressedThisFrame) Act(Action.LocateStray);
+                if (k.vKey.wasPressedThisFrame && !hud.ExpandedMap && !Dragging)
+                {
+                    var house=HoveredStructure;
+                    if (house==null && First!=null && First.Garrison>=0)
+                        house=Game.Structures[First.Garrison];
+                    if (house!=null && house.TwoStorey && !house.Collapsed)
+                        View.SwitchFloor(house);
+                }
             }
             if (k.xKey.wasPressedThisFrame) Act(Action.Halt);
             if (k.tKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Trench);
