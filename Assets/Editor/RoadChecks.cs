@@ -13,6 +13,154 @@ namespace Siltline.Editor
             Crossing(new Vector2(70.5f,40.5f),false);
         }
 
+        enum Encounter { Committed, Approaching, Oncoming, Freight, Parked }
+
+        public static void MixedTraffic()
+        {
+            string failures="";
+            foreach (Encounter kind in Enum.GetValues(typeof(Encounter))) failures+=MixedLane(kind);
+            if (failures.Length!=0) throw new InvalidOperationException(failures);
+            BlockedFaces();
+        }
+
+        // A pivot by a wall can leave the walker just under a rear corner
+        // with neither perpendicular exit open (seen in the long soak).
+        static void BlockedFaces()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            var game=new Skirmish(layout);
+            var at=new Vector2(185.5f,40.5f);
+            var nav=game.Map.Routes;
+            nav.Block(at+new Vector2(-3,0),.51f,Travel.Foot);
+            nav.Block(at+new Vector2(-2,1),.51f,Travel.Foot);
+            var driver=game.StageCheck(1,Role.Mole,at).Leader;
+            var foot=game.StageCheck(1,Role.Engineer,at+Vector2.up*20).Leader;
+            foot.Position=foot.Previous=at+new Vector2(-2.25f,.47f);
+            if (!driver.Accept(game.Map,at+Vector2.right*12,1) || !foot.Accept(game.Map,at+Vector2.up*6,1))
+                throw new InvalidOperationException("Blocked corner routes refused");
+            for (int i=0;i<200 && (foot.Walking || driver.Walking);i++)
+            {
+                game.Tick();
+                if ((foot.Position-foot.Previous).sqrMagnitude>.09f || !nav.OpenSegment(foot.Previous,foot.Position,Travel.Foot))
+                    throw new InvalidOperationException("Walker jumped through the blocked corner");
+                if (driver.Position!=at && driver.Driver.Contains(foot.Previous))
+                    throw new InvalidOperationException("Driver moved before the walker cleared");
+            }
+            if ((driver.Position-driver.Goal).sqrMagnitude>.25f || (foot.Position-foot.Goal).sqrMagnitude>.25f)
+                throw new InvalidOperationException($"Blocked corner: {driver.Position}, {foot.Position}");
+        }
+
+        static string MixedLane(Encounter kind)
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            layout.home=new Vector2(35,130);
+            var game=new Skirmish(layout);
+            var center=new Vector2(185.5f,40.5f);
+            var road=Vector2.right;
+            var nav=game.Map.Routes;
+            bool parked=kind==Encounter.Parked, crossing=kind is Encounter.Committed or Encounter.Approaching;
+            if (kind==Encounter.Oncoming)
+                for (int x=-18;x<=18;x++) nav.Block(center+new Vector2(x,1),.51f,Travel.Foot);
+            SupplyRun run=null;
+            Person car=null;
+            var end=center+road*30;
+            if (kind==Encounter.Freight)
+            {
+                var site=end+road*9.5f;
+                run=new SupplyRun(game.Map,site,center+new Vector2(-33,12));
+                game.Sites.Add(new Site { Name="Mixed lane",Type=Works.ForwardBase,Position=site,Run=run });
+            }
+            else
+            {
+                car=game.StageCheck(1,Role.AFV,parked ? center : center-road*30).Leader;
+                if (!parked && !car.Accept(game.Map,end,1)) throw new InvalidOperationException("Lane refused");
+            }
+            Vector2 Motor() => run?.Position ?? car.Position;
+            float lead=kind==Encounter.Approaching ? 12.5f : 14;
+            while (game.Ticks<300 && Motor().x<center.x-lead) game.Tick();
+            if (!parked && (Motor().x<center.x-lead || (run?.Speed ?? car.Velocity.magnitude)<5))
+                throw new InvalidOperationException($"{kind}: failed rolling start at {Motor()}");
+
+            // Introduce the walkers only once the driver is up to speed.
+            // Keep the spare member well away from the lane in solo checks.
+            var pair=game.StageCheck(1,Role.Sniper,center+Vector2.up*20).People;
+            int count=kind==Encounter.Committed || parked ? 2 : 1;
+            var goals=new Vector2[count];
+            var direction=crossing ? Vector2.up : kind==Encounter.Oncoming ? -road : road;
+            var start=kind switch {
+                Encounter.Committed => new Vector2(0,-1.8f),
+                Encounter.Approaching => new Vector2(0,-4.2f),
+                Encounter.Oncoming => new Vector2(5,.12f),
+                Encounter.Parked => new Vector2(-6,0),
+                _ => Vector2.zero
+            };
+            for (int i=0;i<count;i++)
+            {
+                var p=pair[i];
+                var row=(parked ? Vector2.up : road)*(i*(parked ? 1.1f : 2.6f));
+                p.Position=p.Previous=center+start+row;
+                p.Facing=direction;
+                goals[i]=center+direction*(crossing ? 10 : 17)+row;
+                if (!p.Accept(game.Map,goals[i],1))
+                    throw new InvalidOperationException("Walk refused");
+            }
+            int stops=0,backsteps=0,wait=0,done=0,arrived=0;
+            float lift=0,clearance=100,shoulder=0,entry=0,early=0,brake=0,front=100;
+            for (int t=1;t<=500;t++)
+            {
+                var before=Motor();
+                float speed=run?.Speed ?? car.Velocity.magnitude;
+                game.Tick();
+                var at=Motor();
+                if (!parked && before.x<center.x+5)
+                {
+                    if (at.x-before.x<.01f) ++stops;
+                    brake=Mathf.Max(brake,(speed-(run?.Speed ?? car.Velocity.magnitude))/Skirmish.Step);
+                    if (lift==0 && brake>.1f) lift=center.x-before.x;
+                }
+                bool complete=true;
+                for (int i=0;i<count;i++)
+                {
+                    var p=pair[i];
+                    var step=p.Position-p.Previous;
+                    if (!nav.OpenSegment(p.Previous,p.Position,Travel.Foot) || step.sqrMagnitude>.36f)
+                        throw new InvalidOperationException($"{kind}: invalid step {p.Previous} -> {p.Position}");
+                    var gap=p.Position-at;
+                    if (Vector2.Dot(step,direction)<-.001f) ++backsteps;
+                    if (gap.x>7) early=gap.y;
+                    if (Mathf.Abs(gap.x)<4 && Mathf.Abs(gap.y)>Mathf.Abs(shoulder)) shoulder=gap.y;
+                    if (crossing && entry==0 && gap.y>=-1.55f) entry=gap.x;
+                    if (crossing && Mathf.Abs(gap.y)<=1.55f) front=Mathf.Min(front,gap.x);
+                    if (crossing && gap.y<-1.55f && step.sqrMagnitude<.0001f && t>2) ++wait;
+                    // Straight lane: signed margin outside the rectangular hull.
+                    clearance=Mathf.Min(clearance,Mathf.Max(Mathf.Abs(gap.x)-(run!=null ? 4.2f : 2.9f),Mathf.Abs(gap.y)-1.45f));
+                    complete &= !p.Walking && !p.Stalled && !p.Short && p.Goal==goals[i] && (p.Position-goals[i]).sqrMagnitude<.25f;
+                }
+                if (!complete) done=0;
+                else if (done==0) done=t;
+                if (arrived==0 && (parked || (run!=null ? run.Deliveries>0 :
+                    !car.Walking && (car.Position-end).sqrMagnitude<.25f))) arrived=t;
+                if (complete && arrived>0) break;
+            }
+            string detail=crossing ? $"entry {entry:F2}, front {front:F2}, waited {wait}" :
+                $"shoulder {shoulder:F2} (at 7 m: {early:F2})";
+            string report=$"Mixed {kind}: lift {lift:F2}, brake {brake:F1}, stopped {stops}, backsteps {backsteps}, "+
+                $"gap {clearance:F2}, {detail}, foot {done}, motor {arrived}";
+            Debug.Log(report);
+            bool coordinated=kind switch {
+                Encounter.Committed => lift>10 && brake<5 && front>4 && front<entry && wait==0,
+                Encounter.Approaching => entry<-4.8f && wait>=5 && brake<.1f,
+                Encounter.Oncoming => early<-1.5f && shoulder<-2,
+                Encounter.Freight => Mathf.Abs(early)>1.5f && shoulder*early>0 && run.Deliveries==1,
+                _ => true
+            };
+            if (!coordinated || clearance<.25f || stops!=0 || backsteps!=0 || done==0 || arrived==0)
+                return report+"\n";
+            return "";
+        }
+
         static void WreckClearance()
         {
             var layout=Vale.Load();

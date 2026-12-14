@@ -120,6 +120,7 @@ namespace Siltline.Editor
         static string Towns(Vale vale) => TownChecks.Run(vale);
         static void Response() => ResponseChecks.Run();
         static void Traffic() => RoadChecks.Run();
+        static void MixedTraffic() => RoadChecks.MixedTraffic();
         static void Driving() => DrivingChecks.Run();
         static void Shelter() => ShelterChecks.Run();
         static void Roster() => RosterChecks.Run();
@@ -163,6 +164,7 @@ namespace Siltline.Editor
             Decisions();
             Response();
             Traffic();
+            MixedTraffic();
             Driving();
             Vehicles();
             Supply();
