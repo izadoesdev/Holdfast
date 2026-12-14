@@ -525,7 +525,14 @@ namespace Siltline
                 field.Act(Action.Chart);
                 field.Rig.Center(team.DronePoint,true);
                 for (int i=0;i<12;i++) yield return null;
+                Require(game.DronePose(group,1,out var air) ? null : "Lost flight while opening chart");
+                var cameraHome=lens.transform.position;
+                float span=lens.orthographicSize;
+                lens.transform.position=air-lens.transform.forward*40;
+                lens.orthographicSize=5;
                 Save(lens,target,"DroneFlight");
+                lens.orthographicSize=span;
+                lens.transform.position=cameraHome;
                 Require(game.Move(group,game.Map.Yard) ? null : "Drone team refused movement");
                 for (int i=0;i<60 && group.Scouting;i++) yield return null;
                 Require(!group.Scouting ? null : "Drone kept scouting after recall");

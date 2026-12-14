@@ -544,8 +544,17 @@ namespace Siltline
                 float pitch=Vector3.Dot(axis,f.Body.up);
                 float limit=h.FaceDown ? .3f : Mathf.Lerp(.3f,.105f,Mathf.InverseLerp(.36f,.44f,pack));
                 if (pitch<-limit) axis=(axis-f.Body.up*((pitch+limit)*fall)).normalized;
+                // A long rigid pack rests along the slope. Fit its pitch to
+                // both ends instead of levering the torso up by the top edge.
+                if (longPack && !h.FaceDown)
+                {
+                    var run=Vector3.ProjectOnPlane(axis,Vector3.up).normalized;
+                    float grade=(ground.Floor(ribs+run*(.64f*scale))-ground.Floor(ribs-run*(.28f*scale)))/(.92f*scale);
+                    axis=Vector3.Slerp(axis,(run+Vector3.up*grade).normalized,fall);
+                }
                 var back=Vector3.Cross(across,axis);
                 float roll=lean*(19-12*fall)+f.Person.Drive*4+h.Breath*1.35f;
+                if (longPack && !h.FaceDown) roll*=1-.8f*fall;
                 var turn=back.sqrMagnitude>.001f ? Quaternion.AngleAxis(roll,axis)*Quaternion.LookRotation(back,axis) : chest.rotation;
                 turn=Quaternion.Slerp(chest.rotation,turn,Mathf.SmoothStep(0,1,h.Progress*1.75f));
                 float length=(chest.position-spine.position).magnitude;
