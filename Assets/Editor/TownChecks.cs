@@ -128,8 +128,8 @@ namespace Siltline.Editor
         internal static string Run(Vale vale)
         {
             var rules=new MatchRules(BattleMode.TownControl);
-            Require(rules.TownTarget==3000,"default points");
-            foreach (int target in new[]{Town.Short,Town.Standard,Town.Extended,Town.Long})
+            Require(rules.TownTarget==4500,"default points");
+            foreach (int target in new[]{Town.Short,Town.Medium,Town.Standard,Town.Long})
             {
                 var match=new MatchRules(BattleMode.TownControl,townTarget:target);
                 Require(match.Resolve(0,null,null,target-1,0)==Ending.None &&
@@ -167,7 +167,8 @@ namespace Siltline.Editor
             Require(game.Ticks==end,"continued after victory");
 
             // Same sim path as -check-towns, with no camera or input devices.
-            var player=new Skirmish(vale,rules);
+            // The player scenario selects the short goal; the passive battle above uses the default.
+            var player=new Skirmish(vale,new MatchRules(BattleMode.TownControl,townTarget:Town.Short));
             var first=player.Towns[0];
             Require(player.CompanyScore==0 && player.RivalScore==0 && first.Owner==0,"fresh match");
             var scout=player.Groups[3];

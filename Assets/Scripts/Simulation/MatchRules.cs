@@ -29,7 +29,7 @@ namespace Siltline
         public MatchRules(BattleMode mode, int minutes = 15, int supplies = 100, Difficulty rival = Difficulty.Veteran,
             int townTarget = Town.Standard)
         {
-            TownTarget=townTarget is Town.Short or Town.Extended or Town.Long ? townTarget : Town.Standard;
+            TownTarget=townTarget is Town.Short or Town.Medium or Town.Long ? townTarget : Town.Standard;
             townObjective=$"Hold towns to score {TownTarget} points.";
             Rival = rival;
             Mode = mode;

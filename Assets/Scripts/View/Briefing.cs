@@ -238,7 +238,7 @@ namespace Siltline
                 Choices(x,y+322,"Minutes",Action.Duration,rules.Minutes,"",546,5,10,15,20,30);
             else if (rules.Towns)
             {
-                Choices(x,y+322,"Point goal",Action.TownGoal,rules.TownTarget,"",546,Town.Short,Town.Standard,Town.Extended,Town.Long);
+                Choices(x,y+322,"Point goal",Action.TownGoal,rules.TownTarget,"",546,Town.Short,Town.Medium,Town.Standard,Town.Long);
             }
             else
             {
