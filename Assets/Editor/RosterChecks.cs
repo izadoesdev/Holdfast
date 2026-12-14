@@ -82,13 +82,37 @@ namespace Siltline.Editor
             var game=new Skirmish(Vale.Load());
             var team=game.StageCheck(1,Role.Drone,game.Map.Layout.home+Vector2.right*25);
             var group=game.Groups[team.Id];
-            for (int i=0;i<80;i++) game.Tick();
-            Require(group.Activity=="Scouting" && game.DronePose(group,1,out var start),"Idle team did not launch");
+            game.Tick();
+            Require(group.Activity=="Launching" && !group.Scouting,"Scouted before takeoff");
+            for (int i=1;i<80;i++) game.Tick();
+            Require(group.Activity=="Scouting","Idle team did not launch");
+            var corner=new Vector2(2,2);
+            var previous=Skirmish.DroneLoop(corner,0);
+            for (int i=1;i<=64;i++)
+            {
+                var at=Skirmish.DroneLoop(corner,i*Mathf.PI/32);
+                Require(Battlefield.Inside(at) && (at-previous).sqrMagnitude>1,"Drone stuck on board edge");
+                previous=at;
+            }
             var visitor=game.StageCheck(-1,Role.Medic,team.DronePoint);
+            game.Tick(); // Include the new group in this tick's spatial index.
+            Require(game.DronePose(group,1,out var start),"Missing airborne pose");
             Require(game.DroneSees(team,visitor.Leader),"Drone missed an open contact");
+            var desk=game.Headquarters;
+            var radio=new Radio(desk,team.Position);
+            radio.Advance(game.Ticks);
+            game.Sweep(team,radio);
+            game.Sweep(team,radio);
+            Require(radio.Backlog>0,"No contact queued for the test sweep");
+            Require(radio.Backlog==desk.PendingDroneReports.Count,
+                "Overlapping sweeps queued duplicate map markers");
+            radio.Advance(game.Ticks+100);
+            Require(desk.PendingDroneReports.Count==0 && desk.Contacts.Count>0,"Map reports never arrived");
             Require(game.Map.Routes.Nearest(team.Position+Vector2.right*24,Travel.Foot,out var goal,12) &&
                 game.Move(group,goal),"Drone team refused movement");
             game.Tick();
+            Require(group.FlightState==DroneState.Recalling && game.DronePose(group,0,out var previousPose) &&
+                (previousPose-start).sqrMagnitude<.001f,"Recall jumped between frames");
             Require(!group.Scouting && !game.DroneSees(team,visitor.Leader),"Drone kept scouting after recall");
             bool moved=false;
             for (int i=0;i<600 && !group.Scouting;i++)
