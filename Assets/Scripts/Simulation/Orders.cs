@@ -29,11 +29,14 @@ namespace Siltline
             return Grid(at);
         }
 
+        internal static Vector2 MoveGoal(Vector2 at) =>
+            new Vector2(Mathf.Clamp(at.x,1.5f,Battlefield.Width-1.5f),Mathf.Clamp(at.y,1.5f,Battlefield.Height-1.5f));
+
         // A point off the map means its edge; open water is refused.
         public bool Move(Group g, Vector2 at, bool run=false, Vector2 arrival=default)
         {
             if (!CanOrder(g)) return false;
-            at = new Vector2(Mathf.Clamp(at.x,1.5f,Battlefield.Width-1.5f),Mathf.Clamp(at.y,1.5f,Battlefield.Height-1.5f));
+            at = MoveGoal(at);
             if (!Map.PassableGoal(at,g.Stats.Travel)) return false;
             blue[g.Id].Standby = false;
             blue[g.Id].Queue.Clear();

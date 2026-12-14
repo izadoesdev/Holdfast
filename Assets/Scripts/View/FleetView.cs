@@ -5,6 +5,67 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
+        readonly List<(Role role,Preview ghost)> arrivals=new();
+        internal int ArrivalCount { get; private set; }
+        internal Transform ArrivalBody(int index) => arrivals[index].ghost.Body;
+
+        internal void ClearArrivals()
+        {
+            while (ArrivalCount>0) ArrivalBody(--ArrivalCount).gameObject.SetActive(false);
+        }
+
+        // Active models occupy the front of the pool. Only grow it for a new
+        // peak count of a role, never for a new unit or a different slot order.
+        Preview Arrival(int index,Role role)
+        {
+            int slot=index;
+            while (slot<arrivals.Count && arrivals[slot].role!=role) ++slot;
+            if (slot==arrivals.Count)
+            {
+                var ghost=Translucent(role.ToString());
+                foreach (var r in ghost.Parts)
+                {
+                    var name=r.name;
+                    if (name.Contains("_Debris") || name.Contains("_Breach") || name.Contains("_Freight"))
+                        r.enabled=false;
+                }
+                arrivals.Add((role,ghost));
+            }
+            var item=arrivals[slot];
+            if (slot!=index)
+            {
+                arrivals[slot]=arrivals[index];
+                arrivals[index]=item;
+            }
+            if (!item.ghost.Body.gameObject.activeSelf) item.ghost.Body.gameObject.SetActive(true);
+            return item.ghost;
+        }
+
+        internal void ShowArrivals(FieldGame play)
+        {
+            var heading=Quaternion.LookRotation(-play.AimHeading.World(0));
+            int count=0;
+            for (int i=0;i<play.Selection.Count;i++)
+            {
+                var group=play.Selection[i];
+                if (group.Stats.Human) continue;
+                var at=Skirmish.MoveGoal(play.MoveSlot(i,play.AimPoint,play.AimHeading));
+                var ghost=Arrival(count++,group.Role);
+                ghost.Body.SetPositionAndRotation(at.World(game.Map.Natural(at)+.026f),VehicleTilt(at)*heading);
+                Tint(ghost,game.CanOrder(group) && game.Map.PassableGoal(at,group.Stats.Travel));
+            }
+            while (ArrivalCount>count) ArrivalBody(--ArrivalCount).gameObject.SetActive(false);
+            ArrivalCount=count;
+        }
+
+        Quaternion VehicleTilt(Vector2 at)
+        {
+            var map=game.Map;
+            float x=map.Natural(at+Vector2.left)-map.Natural(at+Vector2.right);
+            float z=map.Natural(at+Vector2.down)-map.Natural(at+Vector2.up);
+            return Quaternion.FromToRotation(Vector3.up,new Vector3(x,2,z).normalized);
+        }
+
         // All pivots are authored in vehicle space. Link the moving subtrees
         // once, before the model is moved, scaled or given its unit name.
         internal sealed class VehicleRig
@@ -324,9 +385,7 @@ namespace Siltline
                 var at=pose.Position;
                 var map=game.Map;
                 f.GroundHeight=f.SampleCuts>=0 && f.SamplePoint.Equals(at) ? f.SampleNatural : map.Natural(at);
-                float x=map.Natural(at+Vector2.left)-map.Natural(at+Vector2.right);
-                float z=map.Natural(at+Vector2.down)-map.Natural(at+Vector2.up);
-                f.GroundTilt=Quaternion.FromToRotation(Vector3.up,new Vector3(x,2,z).normalized);
+                f.GroundTilt=VehicleTilt(at);
             }
             float impact=pose.Dead ? Mathf.SmoothStep(0,1,age/.34f) : 0;
             float sign=f.Phase>.5f ? 1 : -1;

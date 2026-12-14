@@ -386,6 +386,7 @@ namespace Siltline
 
         void ReleasePointer()
         {
+            if (Aiming) View?.ClearArrivals();
             Aiming=rotatingSite=false;
             AimHeading=default;
             Dragging = draggingMap = false;
@@ -698,6 +699,7 @@ namespace Siltline
             for (int i=Selection.Count-1;i>=0;i--)
                 if (Selection[i].Safe || Selection[i].Archived(Game.Ticks))
                 {
+                    if (Aiming) ReleasePointer();
                     if (i==0) SelectedPerson=-1;
                     Selection.RemoveAt(i);
                 }
@@ -743,6 +745,11 @@ namespace Siltline
             Rig.Shake(View.Jolt);
             sounds.Listen(Rig,MatchSpeed,remainder/Skirmish.Step,View.Burning);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,PreviewRoute,BuildYaw,Invalid == null);
+            if (Aiming)
+            {
+                if (AimHeading==Vector2.zero) View.ClearArrivals();
+                else View.ShowArrivals(this);
+            }
             FieldMs = Elapsed(ref started);
             marks.Render();
             MarksMs = Elapsed(ref started);
@@ -1524,6 +1531,7 @@ namespace Siltline
 
         void Choose(Group g, bool additive)
         {
+            if (Aiming) ReleasePointer();
             House=null;
             if (following) BeginNavigation();
             SelectedPerson = -1;
@@ -1732,24 +1740,30 @@ namespace Siltline
             return true;
         }
 
-        public void Issue(Vector2 destination,bool run=false,Vector2 arrival=default)
+        // Keep infantry in the rank even when only vehicle slots are drawn.
+        internal Vector2 MoveSlot(int i,Vector2 destination,Vector2 arrival)
         {
-            if (First == null) { Notify("Select a group first"); return; }
-            destination = Battlefield.Clamp(destination);
             int columns = Mathf.CeilToInt(Mathf.Sqrt(Selection.Count));
             int rows = Mathf.CeilToInt((float)Selection.Count/columns);
-            int sent = 0, runners = 0;
             var forward=arrival==Vector2.zero ? Rig.North : arrival.normalized;
             var right=arrival==Vector2.zero ? Rig.Right : -Vector2.Perpendicular(forward);
             // Leave room for two 3.5 m groups so Alongside doesn't displace
             // the second destination out of the chosen rank.
             float spacing=arrival==Vector2.zero ? 6.5f : 7.5f;
+            int row = i / columns;
+            int width = Mathf.Min(columns, Selection.Count-row*columns);
+            Vector2 offset = right*(i%columns-(width-1)*.5f) + forward*(row-(rows-1)*.5f);
+            return Battlefield.Clamp(destination)+offset*spacing;
+        }
+
+        public void Issue(Vector2 destination,bool run=false,Vector2 arrival=default)
+        {
+            if (First == null) { Notify("Select a group first"); return; }
+            destination = Battlefield.Clamp(destination);
+            int sent = 0, runners = 0;
             for (int i = 0; i < Selection.Count; ++i)
             {
-                int row = i / columns;
-                int width = Mathf.Min(columns, Selection.Count-row*columns);
-                Vector2 offset = right*(i%columns-(width-1)*.5f) + forward*(row-(rows-1)*.5f);
-                if (!Game.Move(Selection[i],destination+offset*spacing,run,arrival)) continue;
+                if (!Game.Move(Selection[i],MoveSlot(i,destination,arrival),run,arrival)) continue;
                 ++sent;
                 if (run && Selection[i].Stats.Human) ++runners;
             }
