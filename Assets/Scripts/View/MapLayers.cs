@@ -155,8 +155,13 @@ namespace Siltline
                 Block(r.x+6,y-6,12,12,zoneInk[k]);
                 Text(zones[k],r.x+30,y,18,paper,Type.Heavy);
                 total+=totals[k];
-                int cumulative=Mathf.RoundToInt(100f*total/influence.Length);
-                Code(Phrase("{0}%",cumulative-rounded),r.xMax-5,y,zoneInk[k],18,Align.Right);
+                // A contested town alone is less than 1% of this district.
+                // Never print zero beside a visible patch of occupied ground.
+                int cumulative=Mathf.RoundToInt(1000f*total/influence.Length);
+                int tenths=cumulative-rounded;
+                string share=tenths==0 && totals[k]>0?"<0.1%":
+                    Join(Number(tenths/10),".",Number(tenths%10),"%");
+                Code(share,r.xMax-5,y,zoneInk[k],18,Align.Right);
                 rounded=cumulative;
                 Block(r.x,y+22,r.width,1,steel);
             }
