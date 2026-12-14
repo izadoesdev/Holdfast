@@ -494,7 +494,8 @@ namespace Siltline
                 var neck=bones[2];
                 var head=bones[3];
                 float fall=Mathf.SmoothStep(0,1,h.Progress);
-                float support=h.Brace*fall*(.036f+.026f*h.Breath+.035f*h.Twitch);
+                float brace=h.Brace*fall;
+                float support=brace*(.036f+.026f*h.Breath);
                 var seat=Position(Seat);
                 var ribs=Position(Chest);
                 var crown=Position(Skull)+Vector3.up*((support+.235f*h.Pull)*scale);
@@ -524,8 +525,10 @@ namespace Siltline
                 spine.rotation=Quaternion.FromToRotation(spine.up,aim)*spine.rotation;
                 chest.rotation=turn;
 
-                // A loose neck continues past shoulder contact. A conscious
-                // patient retains some neck tone and can lift a cheek to breathe.
+                // Apply a patient's twitch only after fitting the chest. Moving
+                // the shoulder or planted palm with it can swing a nearly
+                // straight elbow a long way across the slope.
+                crown.y+=.035f*scale*brace*h.Twitch;
                 var toCrown=crown-neck.position;
                 var orient=Quaternion.FromToRotation(head.position-neck.position,toCrown)*neck.rotation;
                 neck.rotation=Quaternion.RotateTowards(neck.rotation,orient,38);
@@ -559,7 +562,7 @@ namespace Siltline
                 {
                     // One arm can take weight while the other remains loose.
                     var brace=bones[arm].position+along*.255f*scale;
-                    brace.y=ground.Floor(brace)+scale*(.059f+.019f*h.Twitch);
+                    brace.y=ground.Floor(brace)+scale*.059f;
                     hand=Vector3.Lerp(hand,brace,h.Brace*.74f);
                     elbow+=outwards*(.088f*h.Brace*scale);
                 }
