@@ -15,7 +15,7 @@ namespace Siltline
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
-        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, Research, Study, Outpost
+        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, Research, Study, Outpost, ResearchBranch
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -409,6 +409,7 @@ namespace Siltline
 
         void BeginNavigation(int person = -1)
         {
+            if (hud.ResearchOpen) hud.Fold();
             ReleasePointer();
             lastClicked=null;
             Rig.CancelNavigation();
@@ -647,10 +648,11 @@ namespace Siltline
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
             var before = Menu;
+            bool studying=hud.ResearchOpen;
             if (controls && keyboard!=null) KeyboardOrders(keyboard);
             Settle();
             // A keyboard transition invalidates the hit from the previous panel.
-            if (controls && mouse!=null && Menu==before && Modal==wasModal)
+            if (controls && mouse!=null && Menu==before && Modal==wasModal && hud.ResearchOpen==studying)
                 MouseOrders(mouse, hit, fieldLabel);
             // Recorded before the loading screen returns early, so a long frame
             // while the field is being prepared is caught too.
@@ -899,7 +901,12 @@ namespace Siltline
             if (k.uKey.wasPressedThisFrame) Act(Action.Research);
             if (k.zKey.wasPressedThisFrame) Act(Action.Build);
             if (k.lKey.wasPressedThisFrame) Act(Action.Traffic);
-            if (k.f2Key.wasPressedThisFrame) { ReleasePointer(); Minimal = !Minimal; }
+            if (k.f2Key.wasPressedThisFrame)
+            {
+                ReleasePointer();
+                if (hud.ResearchOpen) hud.Fold();
+                Minimal=!Minimal;
+            }
             if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,(SelectedPerson+1)%First.People.Length);
         }
 
@@ -1214,9 +1221,15 @@ namespace Siltline
                     bool open=!hud.ResearchOpen;
                     Cancel();
                     hud.ResearchOpen=open;
+                    if (open) Minimal=false;
+                    break;
+                case Action.ResearchBranch:
+                    hud.SelectResearch(ResearchNode.For((Tech)id));
                     break;
                 case Action.Study:
                     var tech=(Tech)id;
+                    if (Game.Company.Status(ResearchNode.For(tech))==StudyState.Locked)
+                        hud.SelectResearch(ResearchNode.For(tech),true);
                     Result(Game.Research(tech),ResearchNode.For(tech).Name+" researched");
                     break;
                 case Action.Outpost:
@@ -1241,6 +1254,7 @@ namespace Siltline
                     break;
                 case Action.Traffic:
                     ReleasePointer();
+                    if (hud.ResearchOpen) hud.Fold();
                     hud.ExpandedMap=false;
                     hud.Dispatches = !hud.Dispatches;
                     break;
@@ -1441,9 +1455,10 @@ namespace Siltline
                     break;
                 case Action.Buy:
                     var role=(Role)id;
-                    if (Game.Company.ResearchError(role)!=null)
+                    if (!Game.Company.CanRecruit(role))
                     {
-                        Act(Action.Research);
+                        if (!hud.ResearchOpen) Act(Action.Research);
+                        hud.SelectResearch(ResearchNode.RequiredFor(role),true);
                         break;
                     }
                     var post=hud.Outpost;

@@ -185,7 +185,7 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | C / J | Regroup selected squads / locate the most distant member |
 | X | Halt and clear queued work; planned jobs remain |
 | Z / R | Cycle Base and Defence / Inf, Ground and Support. Press the displayed card number (1–9, then 0). |
-| U | Open or close the research tree |
+| U | Open research and choose a branch. A locked recruit highlights its next study. Esc or U closes the tree. |
 | T / B / H | Draw a trench / place a forward base / place a clinic |
 | Hold Q/E, R or drag while placing a building | Rotate smoothly, turn 90° or face the drag direction. Hold V for exact placement without trench fitting or added access. The outline shows the rotated footprint and any free access trench. |
 | Shift while placing / Shift-right-click a site | Queue and keep placing / queue help |

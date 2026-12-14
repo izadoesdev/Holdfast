@@ -36,10 +36,8 @@ namespace Siltline
         };
         Choice[] Cards => tabs[Tab].cards;
         static readonly string[] teamNames = { "ALPHA", "BRAVO" };
-        internal bool ResearchOpen;
         int lastEarned, award;
         float awardUntil;
-        static readonly string rewardHelp=$"Enemy losses earn {ResearchNode.PersonPoints} RP per person, {ResearchNode.VehiclePoints} per vehicle.";
         internal Site Outpost;
         internal bool DetailsOpen => ResearchOpen || Outpost!=null;
         static readonly Role[] postTeams={Role.Scout,Role.Guard,Role.Medic,Role.Sniper,Role.AntiArmor,Role.Specialist};
@@ -48,7 +46,7 @@ namespace Siltline
         readonly List<List<int>> orders = new();
         readonly Dictionary<(Role,bool),(Production first,int count,bool waiting)> queued = new();
         Rect roster, card, ticker, objectiveBounds;
-        const int RosterPitch=26, PageBar=30;
+        const int RosterPitch=30, PageBar=30;
         int rosterStart, rosterRows;
         Group rosterFocus;
         Skirmish rosterGame;
@@ -223,7 +221,9 @@ namespace Siltline
         {
             float x = w-Side;
             var panel = new Rect(x,0,Side,h);
-            Paint(panel,ink);
+            Paint(panel,new Color32(14,22,27,255));
+            Shade(new Rect(x,0,Side,115),slate,ink,true);
+            Shade(new Rect(x-12,0,12,h),Fade(ink,0),shadow);
             Block(x,0,1,h,steel);
             Hitbox(panel,Action.Block);
 
@@ -234,6 +234,7 @@ namespace Siltline
                 Paint(head,raised);
                 hint=Join(depot.Name,"  /  ",StockReport(depot),"  /  Click to locate");
             }
+            Block(x,0,4,56,amber);
             Icon(10,x+14,15,25,amber);
             Text(Upper(depot.Name),x+48,22,19,white,Type.Heavy,spacing:.9f,max:156);
             NetworkLabel(Game.NetworkTier,x+48,42,ice);
@@ -247,9 +248,10 @@ namespace Siltline
             Block(x+12,56,Side-24,1,steel);
 
             Stock(new Rect(x+12,62,86,48),11,"SUPPLIES",Number((int)Game.Supplies),amber,
-                Phrase(deliveryHelp,Game.Inbound.Interval));
+                Join(Phrase("{0} supplies and ",Game.Company.DeliveryStores),Phrase("{0} people every ",Game.Company.DeliveryRecruits),
+                    Phrase("{0}s after the first truck",Game.Inbound.Interval)));
             Stock(new Rect(x+102,62,82,48),12,"PEOPLE",Number(Game.Personnel),ice,
-                Phrase("Each truck brings {0} people.",DeliverySchedule.Recruits));
+                Phrase("Each truck brings {0} people.",Game.Company.DeliveryRecruits));
             var clock = new Rect(x+188,62,Side-200,48);
             var inbound=Game.Inbound;
             bool offline=Game.Sites[0].Lost;
@@ -263,14 +265,16 @@ namespace Siltline
             Code(offline?"OFFLINE":Minutes(inbound.Remaining),clock.x+4,clock.y+31,offline?accent:amber,18);
             Block(clock.x+4,clock.yMax-4,clock.width-8,2,Fade(steel,1.6f));
             Block(clock.x+4,clock.yMax-4,(clock.width-8)*inbound.CycleProgress,2,offline?quiet:amber);
-            Block(x+12,114,Side-24,1,steel);
+            Block(x+99,66,1,39,steel);
+            Block(x+183,66,1,39,steel);
 
             if (Outpost!=null && (Outpost.Lost || Outpost.Host.Collapsed)) Outpost=null;
-            var research=new Rect(x+12,119,Side-24,27);
-            bool hover=Hitbox(research,Action.Research,"Research tree   U   /   Earn RP from enemy losses");
-            Paint(research,ResearchOpen || hover?raised:slate);
-            Icon(27,research.x+7,research.y+5,17,ResearchOpen?amber:ice);
-            Text(ResearchOpen?"Close research":"Research",research.x+31,research.center.y,15,white,Type.Heavy);
+            var research=new Rect(x+12,115,Side-24,31);
+            bool hover=Hitbox(research,Action.Research,"Research   U   /   Earn points from a lab and enemy losses");
+            Shade(research,ResearchOpen || hover?raised:slate,slate);
+            Border(research,ResearchOpen||hover?amber:steel);
+            KeyCap("U",research.x+6,research.y+6);
+            Text(ResearchOpen?"Close research":"Research",research.x+33,research.center.y,16,white,Type.Heavy);
             int earned=Game.Company.EarnedPoints;
             if (earned!=lastEarned)
             {
@@ -281,11 +285,11 @@ namespace Siltline
             }
             if (award>0 && Time.unscaledTime<awardUntil)
                 Code(Phrase("+{0}",award),research.x+150,research.center.y,calm,13);
-            else Code("U",research.x+150,research.center.y,quiet,11);
+
             Code(Phrase("{0} RP",Game.Company.ResearchPoints),research.xMax-9,research.center.y,amber,14,Align.Right);
 
             // The chart shrinks on short windows to keep every card reachable.
-            int rows = DetailsOpen ? 4 : Mathf.Max(4,(Cards.Length+1)/2);
+            int rows = Outpost!=null ? 4 : Mathf.Max(4,(Cards.Length+1)/2);
             float top = ProductionRows(x);
             float mapW = Side-24, mapH = mapW*.8f;
             float room = h-top-72-56-(rows*80+(rows-1)*6);
@@ -317,17 +321,16 @@ namespace Siltline
             {
                 var r = new Rect(tabX,y,tabs[i].width,28);
                 tabX += r.width+3;
-                bool on = Tab==i && !DetailsOpen;
+                bool on = Tab==i && Outpost==null;
                 bool over = Hitbox(r,Action.Tab,tabs[i].help,i);
-                Paint(r,on?raised:over?slate:Fade(slate,.55f));
-                if (on) Block(r.x,r.yMax-2,r.width,2,Keys?amber:paper);
-                Text(tabs[i].name,r.center.x,r.center.y,11,on?white:quiet,Type.Heavy,Align.Center,.2f,r.width-4);
+                if (on || over) Paint(r,on?slate:raised);
+                Block(r.x,r.yMax-2,r.width,2,on?amber:steel);
+                Text(tabs[i].name,r.center.x,r.center.y-1,12,on?amber:over?white:quiet,Type.Heavy,Align.Center,.2f,r.width-4);
             }
             y += 34;
 
             var area = new Rect(x+12,y,Side-24,h-56-y);
-            if (ResearchOpen) ResearchTree(area);
-            else if (Outpost!=null) PostOrders(area,used>=slots);
+            if (Outpost!=null) PostOrders(area,used>=slots);
             else ShowCards(area,rows,used>=slots);
 
             float fy = h-46;
@@ -385,73 +388,6 @@ namespace Siltline
             }
         }
 
-        void ResearchTree(Rect area)
-        {
-            var f=Game.Company;
-            bool lab=f.HasLab;
-            bool build=!lab && !BuildingLab();
-            var head=new Rect(area.x,area.y,area.width,47);
-            if (build)
-            {
-                var plan=Blueprint.Of(Works.Research);
-                bool hot=Hitbox(head,Action.Blueprint,Game.BuildError(Works.Research) ?? plan.Description,(int)Works.Research);
-                Paint(head,hot?raised:slate);
-                Text("Build research lab",head.x+9,head.y+13,15,amber,Type.Heavy);
-                Code(Join(Number(plan.Cost)," SUP / ",Number(plan.Staff)," PPL"),head.xMax-8,head.y+13,ice,10,Align.Right);
-            }
-            else
-                Text(lab?"Company research":"Lab under construction",head.x+6,head.y+13,16,lab?white:amber,Type.Heavy);
-            Text(rewardHelp,head.x+6,head.y+34,13,quiet,max:area.width-12);
-
-            const float link=18;
-            float width=(area.width-link)*.5f;
-            float pitch=Mathf.Min(118,(area.height-48)/3);
-            int branch=-1;
-            foreach (var node in ResearchNode.Tree)
-            {
-                bool child=node.Requires.HasValue;
-                if (!child) ++branch;
-                var state=f.Status(node);
-                bool learned=state==StudyState.Learned;
-                bool available=state!=StudyState.Locked;
-                bool ready=state==StudyState.Ready;
-                var rect=new Rect(area.x+(child?width+link:0),area.y+54+branch*pitch,width,pitch-6);
-                if (child)
-                {
-                    var end=new Vector2(rect.x-3,rect.center.y);
-                    var tint=available?calm:quiet;
-                    Stroke(end+Vector2.left*(link-3),end,1.5f,tint);
-                    Stroke(end+new Vector2(-5,-4),end,1.5f,tint);
-                    Stroke(end+new Vector2(-5,4),end,1.5f,tint);
-                }
-                bool over=Hitbox(rect,Action.Study,null,(int)node.Id);
-                if (over)
-                    hint=Join(node.Benefit,"  /  ",f.StudyError(node.Id) ?? Phrase("Spend {0} research points",node.Cost));
-                Paint(rect,over?raised:slate);
-                Color32 tintNode=learned?calm:ready?amber:quiet;
-                Block(rect.x,rect.y,3,rect.height,tintNode);
-                float mid=rect.center.y;
-                if (rect.height>84)
-                {
-                    int icon=node.Unlock.HasValue ? Insignia(node.Unlock.Value) :
-                        node.Id==Tech.Logistics ? Insignia(Role.Hauler) : node.Id==Tech.Recovery ? Insignia(Role.Medic) : Glyph(Works.Trench);
-                    Icon(icon,rect.x+8,rect.y+7,19,tintNode);
-                    mid+=10;
-                }
-                Text(node.Name,rect.x+9,mid-19,15,available?white:quiet,Type.Heavy,max:width-14);
-                Text(node.Benefit,rect.x+9,mid,13,available?paper:quiet,max:width-14);
-                Code(learned?"LEARNED":Phrase("{0} RP",node.Cost),rect.x+9,mid+20,tintNode,11);
-                if (!available) Code("LOCKED",rect.xMax-6,mid+20,quiet,10,Align.Right);
-                if (ready || over) Border(rect,tintNode);
-            }
-
-            bool BuildingLab()
-            {
-                foreach (var job in Game.WorksInProgress) if (job.Type==Works.Research) return true;
-                return false;
-            }
-        }
-
         void PostOrders(Rect area,bool full)
         {
             var post=Outpost;
@@ -475,13 +411,12 @@ namespace Siltline
             }
         }
 
-        static readonly string deliveryHelp=$"{DeliverySchedule.Stores} supplies and {DeliverySchedule.Recruits} people every {{0}}s after the first truck";
         void Stock(Rect r,int icon,string label,string value,Color32 tint,string help)
         {
             if (Hitbox(r,Action.Block,help)) Paint(r,raised);
             Icon(icon,r.x+3,r.y+21,17,tint);
-            Code(label,r.x+4,r.y+11,quiet,10);
-            Code(value,r.x+25,r.y+31,white,18);
+            Code(label,r.x+4,r.y+11,quiet,11);
+            Code(value,r.x+25,r.y+31,white,19);
         }
 
         readonly int[] buildCounts=new int[Blueprint.Catalog.Length];
@@ -489,8 +424,8 @@ namespace Siltline
         // Ask the simulation for the wording only when its inputs change.
         // The forward-base limit also depends on lost and unfinished posts.
         readonly ((int supplies,int people)? key,string error)[] buildChecks=new ((int,int)?,string)[Blueprint.Catalog.Length];
-        readonly ((int supplies,int people,bool full,Site source,int depth,int fleet,bool lost,bool ordered,bool locked,Site post,int places) key,string error,bool valid)[] recruitChecks=
-            new ((int,int,bool,Site,int,int,bool,bool,bool,Site,int),string,bool)[Profile.Roster.Length+1];
+        readonly ((int supplies,int people,bool full,Site source,int depth,int fleet,int fleetPrice,bool lost,bool ordered,bool locked,Site post,int places) key,string error,bool valid)[] recruitChecks=
+            new ((int,int,bool,Site,int,int,int,bool,bool,bool,Site,int),string,bool)[Profile.Roster.Length+1];
 
         void BuildCard(Rect c,Works type,int index,bool over)
         {
@@ -519,12 +454,11 @@ namespace Siltline
             var unit = Profile.Roster[(int)role];
             var f=Game.Company;
             var source=f.ProductionSite(out int depth,fleet,Outpost);
-            var requirement=ResearchNode.RequiredFor(role);
-            bool locked=requirement!=null && !f.Learned(requirement.Id);
+            bool locked=!f.CanRecruit(role);
             int places=Outpost==null ? 0 : Game.PostVacancies(f,Outpost);
             queued.TryGetValue((role,fleet),out var entry);
             var (first,n,waiting)=entry;
-            var key=((int)Game.Supplies,Game.Personnel,full,source,depth,Game.Inbound.Fleet,source?.Lost!=false,n>0,locked,Outpost,places);
+            var key=((int)Game.Supplies,Game.Personnel,full,source,depth,Game.Inbound.Fleet,Game.FleetPrice,source?.Lost!=false,n>0,locked,Outpost,places);
             ref var check=ref recruitChecks[fleet?Profile.Roster.Length:(int)role];
             if (!check.valid || check.key!=key)
                 check=(key,fleet?Game.FleetError():Game.RecruitError(role,Outpost),true);
@@ -542,49 +476,64 @@ namespace Siltline
             string note=complete?Phrase("{0}s CYCLE",Game.Inbound.Interval):first==null?Phrase("{0}s",seconds):waiting?Phrase("{0} waiting",n):
                 first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds);
             string need=locked?"RESEARCH":n>0?null:Outpost!=null && places<unit.Members?"SPACE":full && !fleet?"UNIT SLOTS":null;
-            if (over && locked) hint=Join(error,"  /  Click to view research");
-            Card(c,Picture(role),fleet?"Convoy truck":unit.Name,complete?"MAX":Number(price),
-                complete?0:fleet?3:unit.Personnel,error,over,n>0,index,note,need);
+            if (over && locked) hint=Join(f.ResearchError(role),ResearchOpen?"  /  Click to highlight":"  /  Click to view research");
+            Card(c,unit.Human?Bust(role):Picture(role),fleet?"Convoy truck":unit.Name,complete?"MAX":Number(price),
+                complete?0:fleet?3:unit.Personnel,error,over,n>0,index,note,need,bust:unit.Human);
         }
 
         // A sidebar card: the rendered model, its name, the price in supplies and
         // people, and why it can't be had right now.
-        void Card(Rect c,int picture,string name,string cost,int staff,string error,bool over,bool active,int index,string note,string need=null,int annex=-1)
+        void Card(Rect c,int picture,string name,string cost,int staff,string error,bool over,bool active,int index,string note,string need=null,int annex=-1,bool bust=false)
         {
             bool locked = need!=null;
-            Paint(c,over?raised:slate);
-            var well = new Rect(c.x+3,c.y+3,c.width-6,c.height-35);
-            Paint(well,Fade(ink,.5f));
-            float size = Mathf.Min(well.width,well.height*1.22f);
-            float opacity=locked?.28f:error!=null?.6f:1;
-            float top=well.center.y-size*.5f+2;
-            if (annex>=0) Portrait(annex,well.center.x-size*.24f,top,size,opacity);
-            Portrait(picture,well.center.x-size*(annex>=0?.76f:.5f),top,size,opacity);
+            var well=new Rect(c.x,c.y,c.width,c.height-34);
+            Shade(well,over?raised:slate,over?slate:ink,true);
+            // Busts stay legible on the shortest tab. Leave the top corners
+            // clear for a number key and order time, including on small screens.
+            float size=Mathf.Min(well.width*(annex>=0?.64f:.76f),bust?well.height*1.1f:well.height*1.28f);
+            float alpha=locked?.48f:error!=null?.73f:1;
+            float top=well.yMax-size*(bust?1:.88f);
+            if (annex>=0) Portrait(annex,well.center.x-size*.24f,top,size,alpha);
+            Portrait(picture,well.center.x-size*(annex>=0?.76f:.5f),top,size,alpha);
             if (locked)
             {
-                var band = new Rect(well.x,well.center.y-10,well.width,20);
-                Paint(band,Fade(ink,.86f));
-                Text(Join("NEEDS ",need),band.xMax-4,band.center.y,10,accent,Type.Mono,Align.Right,max:band.width-26);
+                var tint=need=="RESEARCH"?ice:amber;
+                Padlock(c.xMax-19,c.y+12,tint);
+                if (well.height>=34)
+                {
+                    var band=new Rect(c.x,well.yMax-17,c.width,17);
+                    Paint(band,Fade(ink,.9f));
+                    Code(need,band.center.x,band.center.y,tint,11,Align.Center);
+                }
             }
-            else if (note!=null) Code(note,well.xMax-5,well.y+9,amber,9,Align.Right);
-            Text(name,c.x+7,c.yMax-23,14,locked?quiet:white,Type.Heavy,max:c.width-14);
-            bool cash = error==null || !error.Contains("suppl");
-            Icon(11,c.x+6,c.yMax-15,12,cash?amber:accent);
-            Code(cost,c.x+21,c.yMax-9,cash?amber:accent,11);
+            else if (!string.IsNullOrEmpty(note))
+            {
+                var width=Length(note,10,Type.Mono,.22f)+8;
+                Block(c.xMax-width,c.y,width,16,ink);
+                Code(note,c.xMax-4,c.y+8,active?amber:quiet,10,Align.Right);
+            }
+            Paint(new Rect(c.x,well.yMax,c.width,34),over?raised:slate);
+            Text(name,c.x+7,c.yMax-25,15,locked?quiet:white,Type.Heavy,max:c.width-14);
+            bool cash=error==null || !error.Contains("suppl");
+            Icon(11,c.x+6,c.yMax-16,13,cash?amber:accent);
+            Code(cost,c.x+22,c.yMax-9,cash?paper:accent,12);
             if (staff>0)
             {
-                bool people = error==null || !(error.Contains("personnel") || error.Contains("people"));
-                Icon(12,c.x+64,c.yMax-15,12,people?ice:accent);
-                Code(Number(staff),c.x+79,c.yMax-9,people?ice:accent,11);
+                bool people=error==null || !(error.Contains("personnel") || error.Contains("people"));
+                Icon(12,c.x+70,c.yMax-16,13,people?ice:accent);
+                Code(Number(staff),c.x+87,c.yMax-9,people?paper:accent,12);
             }
-            if (active) Border(c,amber,2);
-            else if (over) Border(c,Fade(paper,.5f));
-            if (Keys && index<10)
-            {
-                var key = new Rect(c.x+5,c.y+5,17,17);
-                Paint(key,ink);
-                Code(Number((index+1)%10),key.center.x,key.center.y,amber,11,Align.Center);
-            }
+            if (Keys && index<10) KeyCap(Number((index+1)%10),c.x+3,c.y+2,Mathf.Min(well.height-2,19));
+            if (active || over) Border(c,active?amber:paper,active?2:1);
+            else Block(c.x,c.y,c.width,1,Fade(steel,.65f));
+        }
+
+        void KeyCap(string label,float x,float y,float size=19)
+        {
+            var key=new Rect(x,y,size,size);
+            Paint(key,ink);
+            Border(key,steel);
+            Code(label,key.center.x,key.center.y,amber,12,Align.Center);
         }
 
         // Where the panels will be this frame, before anything is drawn.
@@ -678,18 +627,20 @@ namespace Siltline
             {
                 var g=rosterUnits[i];
                 bool active = play.Selection.Contains(g);
-                var row = new Rect(12,y,228,RosterPitch-3);
+                var row = new Rect(12,y,228,RosterPitch);
                 bool over = Hitbox(row,Action.Group,null,g.Id);
                 if (over) hint = Join(OrderInfo(g),"  /  Click again to locate");
                 var tint = UnitTint(g);
-                Paint(row,active?new Color32(43,66,74,248):over?raised:Fade(ink,.9f));
-                Block(row.x,row.y,active?4:2,row.height,tint);
-                Code(g.Number,row.x+15,row.center.y,tint,12,Align.Center);
-                Icon(Insignia(g.Role),row.x+27,row.center.y-7,14,active?white:paper);
-                Text(g.Call,row.x+47,row.center.y,14,white,Type.Heavy,max:76);
+                Paint(row,active?raised:over?slate:Fade(ink,.91f));
+                Block(row.x,row.y,228,1,Fade(steel,.65f));
+                var badge=new Rect(row.x+5,row.y+5,23,20);
+                Paint(badge,active?tint:slate);
+                Code(g.Number,badge.center.x,row.center.y,active?ink:tint,13,Align.Center);
+                Icon(Insignia(g.Role),row.x+33,row.center.y-9,18,tint);
+                Text(g.Call,row.x+56,row.center.y,15,white,Type.Heavy,max:76);
                 string warning=g.Pending || !g.Ready || g.Wounded>0 ? null : StockAlert(g);
                 if (warning!=null || g.Activity!="Idle")
-                    Text(warning??g.Activity,row.xMax-8,row.center.y,13,warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,align:Align.Right,max:96);
+                    Text(warning??g.Activity,row.xMax-8,row.center.y,13,warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,align:Align.Right,max:84);
                 y+=RosterPitch;
             }
         }
@@ -773,7 +724,8 @@ namespace Siltline
                 void Order(string label,Action action,string tip,bool selected=false,int id=0)
                 {
                     bool hot=Hitbox(key,action,tip,id);
-                    Paint(key,selected?amber:hot?raised:action==Action.Posture?slate:raised);
+                    Paint(key,selected?amber:hot?raised:slate);
+                    if (hot || action!=Action.Posture) Border(key,hot?paper:steel);
                     Text(label,key.center.x,key.center.y,14,selected?ink:white,Type.Heavy,Align.Center,max:key.width-6);
                     key.x+=key.width+5;
                 }
@@ -809,7 +761,7 @@ namespace Siltline
         void Unit(Rect r,Group g)
         {
             var frame = new Rect(r.x+8,r.y+8,100,100);
-            Paint(frame,slate);
+            Shade(frame,raised,slate,true);
             Portrait(g.Stats.Human?Bust(g.Role):(int)g.Role,frame.x,frame.y,100);
             int strength=Profile.Durability(g.Role);
             if (strength==1)
@@ -944,7 +896,7 @@ namespace Siltline
         {
             ref readonly var p = ref g.People[index];
             var frame = new Rect(r.x+8,r.y+8,100,100);
-            Paint(frame,slate);
+            Shade(frame,raised,slate,true);
             // Art/bake.py packs the heads in people.LIVERY order. Use the
             // reported identity, just like the name and rank on this card.
             int slot=InfantryIndex(g.Role)*12+FieldView.Individual.Head(p.Key);
@@ -1080,14 +1032,22 @@ namespace Siltline
                 return;
             }
             Text("Select a squad and right-click to move.",r.x+16,r.y+22,16,paper,Type.Heavy);
-            Text("Build with infantry   Z     /     Recruit   R     /     Map   M",r.x+16,r.y+51,14,quiet);
+            void Shortcut(float offset,string key,string label)
+            {
+                KeyCap(key,r.x+offset,r.y+41);
+                Text(label,r.x+offset+26,r.y+51,15,paper);
+            }
+            Shortcut(16,"Z","Build");
+            Shortcut(104,"R","Recruit");
+            Shortcut(208,"U","Research");
+            Shortcut(326,"M","Map");
         }
 
         // The battle at a glance: both sides' FOBs, and how far any of them is from
         // falling. Click a side to look at its main FOB.
         void Objective()
         {
-            float cx = Mathf.Max(472,(w-Side)*.5f);
+            float cx = ResearchOpen ? (w-Side)*.5f : Mathf.Max(472,(w-Side)*.5f);
             if (Game.Rules.Towns) { TownBoard(cx); return; }
             var r = new Rect(cx-200,12,400,54);
             PanelPlate(r,ink);
