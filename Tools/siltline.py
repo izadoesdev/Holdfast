@@ -4,6 +4,7 @@
     python3 Tools/siltline.py compile              # C# errors in seconds, no Unity
     python3 Tools/siltline.py check [Battle,Soak]  # editor field checks (all by default)
     python3 Tools/siltline.py build [--release]    # Mono check player, or the IL2CPP player Play opens
+    python3 Tools/siltline.py build --check Art,Battle  # check first, sharing one editor on a rebuild
     python3 Tools/siltline.py scenario camera zoom # headless player scenarios on the check player
     python3 Tools/siltline.py play                 # open the release player
 
@@ -366,6 +367,7 @@ def prepare():
     """Only reuse this checkout's own imports under its stage lock."""
     wait_until_not_playing()
     start_guard()
+    require_closed_stage()
     clock = time.monotonic()
     copied, removed = stage()
     return f"staged {copied} changed, {removed} removed in {seconds(time.monotonic()-clock)}"
@@ -406,11 +408,19 @@ def editor():
     return path
 
 
-def open_editors():
-    """Pids of Unity editors that have the staged project open."""
-    target = str(STAGE)
-    return [pid for pid, (_, command) in processes().items()
-            if "/Unity.app/Contents/MacOS/Unity" in command and target in command]
+def require_closed_stage():
+    """Fail on another editor before touching its files. A batch editor can
+    exit just before its last import worker, particularly after a failed test."""
+    deadline = time.monotonic()+5
+    while True:
+        editors = {pid: command for pid, (_, command) in processes().items()
+                   if "/Unity.app/Contents/MacOS/Unity" in command and str(STAGE) in command}
+        if not editors:
+            return
+        if time.monotonic() >= deadline or any("-name AssetImportWorker" not in cmd for cmd in editors.values()):
+            raise Failure(f"another Unity editor has Library/{STAGE.name} open (pid "
+                          + ", ".join(editors) + "); wait for it or quit it")
+        time.sleep(.1)
 
 
 FIELD_FAILURE = re.compile(r"^[ \t]*(?:(?!Licens(?:e|ing) )\w+ FAILED:|"
@@ -494,7 +504,12 @@ def run_logged(command, log, timeout, show, done=None, grace=60):
                 stop(process, helpers)
                 follow()
                 raise Failure(f"timed out after {seconds(timeout)}; see {log.relative_to(ROOT)}")
-            time.sleep(0.5)
+            # End short headless runs promptly while keeping the same log and
+            # helper discovery cadence during a long build.
+            try:
+                process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                pass
     except KeyboardInterrupt:
         stop(process, helpers)
         raise Failure("interrupted; everything it started was stopped")
@@ -534,9 +549,6 @@ PRIORITY = ["-siltline-priority"] if os.environ.get("SILTLINE_PRIORITY") == "1" 
 
 def unity(method, args, log_name, timeout, show):
     """Run a static editor method in a windowless editor on the staged project."""
-    if open_editors():
-        raise Failure("another Unity editor has Library/AlderBuild open (pid "
-                      + ", ".join(open_editors()) + "); wait for it or quit it")
     log = LOGS/f"{log_name}.log"
     code, text = run_logged([str(editor()), "-batchmode", "-quit", "-nographics", "-timestamps",
                              "-projectPath", str(STAGE), "-logFile", str(log), "-executeMethod", method]+args+PRIORITY,
@@ -574,6 +586,7 @@ def cmd_stage(_):
     wait_until_not_playing()
     start_guard()
     with StageLock("stage"):  # never under a running check or build
+        require_closed_stage()
         copied, removed = stage()
     return f"staged {copied} changed, {removed} removed: {STAGE}"
 
@@ -581,17 +594,32 @@ def cmd_stage(_):
 CHECK_LINES = re.compile(r"passed in \d+ s|Alder passed|Exception:|"+FIELD_FAILURE.pattern)
 
 
+def check_names(value):
+    names = [name.strip() for name in value.split(",")]
+    if any(not name.isidentifier() for name in names) or ("all" in names and names != ["all"]):
+        raise argparse.ArgumentTypeError("expected all or comma-separated field check names")
+    return names
+
+
+def verify_checks(names, text, log):
+    # A single success in a truncated batch must never certify the other tests.
+    passed = re.findall(r"^(\w+) passed in \d+ s:", text, re.M)
+    complete = "Alder passed:" in text if names == ["all"] else passed == names
+    if FIELD_FAILURE.search(text) or not complete:
+        raise Failure(f"{diagnose(text) or 'incomplete field checks'}; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
+
+
+def run_checks(names, timeout):
+    note = prepare()
+    args = ["-buildTarget", "StandaloneOSX", "-check", ",".join(names)]
+    text, timing = unity("Siltline.Editor.FieldChecks.Run", args, "check", timeout, CHECK_LINES)
+    verify_checks(names, text, "check")
+    return f"field checks passed ({', '.join(names)}); {timing}; {note}"
+
+
 def cmd_check(options):
     with StageLock("check"):
-        note = prepare()
-        args = ["-buildTarget", "StandaloneOSX"]
-        if options.names:
-            args += ["-check", ",".join(options.names)]
-        text, timing = unity("Siltline.Editor.FieldChecks.Run", args, "check", options.timeout, CHECK_LINES)
-    passed = len(re.findall(r"passed in \d+ s", text)) or text.count("Alder passed")
-    if FIELD_FAILURE.search(text) or not passed:
-        raise Failure(f"{diagnose(text) or 'field checks failed'}; see {(LOGS/'check.log').relative_to(ROOT)}")
-    return f"field checks passed ({', '.join(options.names) or 'all'}); {timing}; {note}"
+        return run_checks(options.names, options.timeout)
 
 
 def digest(path):
@@ -656,7 +684,7 @@ class ReleaseDigests:
             save_key(self.path, hashlib.sha256(data.encode()).hexdigest()+"\n"+data)
 
 
-def release_inputs(platform, hash_file, staged=False):
+def release_inputs(platform, hash_file, staged=False, args=None):
     """Hash saved inputs (including ProjectVersion), not Git state or timestamps."""
     def paths(root):
         for folder in INPUTS:
@@ -680,7 +708,7 @@ def release_inputs(platform, hash_file, staged=False):
     if platform == "web":
         for name in ("serve_web.py", "Web-README.md"):
             entries[name] = hash_file(ROOT/"Tools"/name)
-    args = build_args(platform, PLATFORMS/TARGETS[platform][1], True, True, False)
+    args = args or build_args(platform, PLATFORMS/TARGETS[platform][1], True, True, False)
     return fingerprint([entries, args, hash_file(Path(__file__))]), generated
 
 
@@ -753,11 +781,10 @@ def build_args(platform, app, release, fixed, dev):
     return args
 
 
-def publish_player(platform, pending, tmp, hashes):
+def publish_player(folder, pending, tmp, hashes, record):
     """Only discard a previous tree known in its entirety to be our own output."""
-    folder = release_folder(platform)
     folder.parent.mkdir(parents=True, exist_ok=True)
-    owner = PLATFORMS/f".{platform}.tree"
+    owner = record.with_suffix(".tree")
 
     def tree_key(root):
         return output_key({str(p.relative_to(root)): p for p in root.rglob("*")}, hashes)
@@ -768,7 +795,7 @@ def publish_player(platform, pending, tmp, hashes):
         if not folder.is_symlink() and folder.is_dir() and owner.exists() and matches(owner, tree_key(folder)):
             previous = tmp/"old"
         else:
-            previous = Path(tempfile.mkdtemp(prefix=".previous-", dir=PLATFORMS))/folder.name
+            previous = Path(tempfile.mkdtemp(prefix=".previous-", dir=record.parent))/folder.name
             say(f"Previous output saved at {previous}")
     hashes.verify()
     if previous:
@@ -782,69 +809,93 @@ def publish_player(platform, pending, tmp, hashes):
     save_key(owner, new_key)
 
 
+def build_player(options, platform, dest, log):
+    args = build_args(platform, dest, options.release, options.platform, options.dev)
+    if options.check:
+        args += ["-check", ",".join(options.check)]
+    text, timing = unity("Siltline.Editor.FieldChecks.Build", args, log, options.timeout,
+                         re.compile(r"Siltline build|Build Finished|"+CHECK_LINES.pattern))
+    if options.check:
+        verify_checks(options.check, text, log)
+        timing += f"; field checks passed ({', '.join(options.check)})"
+    built = re.search(r"Siltline build Succeeded (\S+) (\d+) MB", text)
+    if not built or f"Siltline build target {TARGETS[platform][0]} ->" not in text:
+        raise Failure(f"build failed; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
+    if platform == "web":
+        shutil.copy2(ROOT/"Tools"/"serve_web.py", dest/"serve_web.py")
+        shutil.copy2(ROOT/"Tools"/"Web-README.md", dest/"README.md")
+    return built.group(1), built.group(2), timing
+
+
 def cmd_build(options):
     platform = options.platform or "mac"
-    target, relative = TARGETS[platform]
-    if options.reuse and not options.platform:
-        raise Failure("--reuse requires --release --platform")
+    relative = TARGETS[platform][1]
     if options.platform and (not options.release or options.dev or options.out):
         raise Failure("--platform requires --release and uses fixed outputs; omit --dev and --out")
+    if options.check and platform != "mac":
+        raise Failure("--check requires the Mac editor target")
+    if options.dev and options.reuse:
+        raise Failure("development builds keep profiler and symbol outputs; omit --reuse")
     app = PLATFORMS/relative if options.platform else (
         Path(options.out).resolve() if options.out else (RELEASE_APP if options.release else CHECK_APP))
+    if platform == "mac" and app.suffix != ".app":
+        raise Failure("Mac player output must end in .app")
+    reuse = not options.dev and (options.reuse or options.force or not (options.release or options.out))
+    # The regular check player and custom apps own only their bundle. Screenshots,
+    # other builds and saved data in the containing directory are independent.
+    record = PLATFORMS/f".{platform}.build" if options.platform else app.with_name(f".{app.name}.build")
+    settings = build_args(platform, app, options.release, options.platform, options.dev)
     log = "build-"+platform if options.platform else "build"
     with StageLock("build"):
-        record = PLATFORMS/f".{platform}.build"
-        if options.reuse:
-            hashes = ReleaseDigests()
-        if options.reuse and record.is_file():
+        hashes = ReleaseDigests() if reuse else None
+        if reuse and not options.force and record.is_file():
             wait_until_not_playing()
-            inputs = release_inputs(platform, hashes)
+            inputs = release_inputs(platform, hashes, args=settings)
             try:
-                files = release_files(platform, hashes=hashes)
+                files = release_files(platform, app, hashes)
             except (Failure, FileNotFoundError):
                 files = None
             if files and matches(record, fingerprint([inputs, output_key(files, hashes)])):
+                checks = ""
+                if options.check:
+                    # A player hit never reuses a test result. Recheck inputs after
+                    # Unity exits as it can generate assets in the staged project.
+                    checks = "; "+run_checks(options.check, options.timeout)
+                    if inputs != release_inputs(platform, hashes, args=settings):
+                        raise Failure("inputs changed during checks; retry the build")
                 hashes.verify()
                 hashes.save()
-                return f"reused {app}"
+                return f"reused {app}{checks}"
         note = prepare()
-        if options.platform:
-            PLATFORMS.mkdir(parents=True, exist_ok=True)
+        if options.platform or reuse:
+            record.parent.mkdir(parents=True, exist_ok=True)
             save_key(record, "incomplete")
-        if options.reuse:
+        if reuse:
             hashes.seen.clear()
-            inputs = release_inputs(platform, hashes, staged=True)
+            inputs = release_inputs(platform, hashes, staged=True, args=settings)
             hashes.verify()
             hashes.seen.clear()  # Unity rewrites staged settings during import
-        with tempfile.TemporaryDirectory(dir=PLATFORMS) if options.reuse else nullcontext() as tmp:
-            dest = Path(tmp)/relative if tmp else app
+        with tempfile.TemporaryDirectory(dir=record.parent) if reuse else nullcontext() as tmp:
+            dest = Path(tmp)/app.relative_to(record.parent) if tmp else app
             dest.parent.mkdir(parents=True, exist_ok=True)
-            args = build_args(platform, dest, options.release, options.platform, options.dev)
-            text, timing = unity("Siltline.Editor.FieldChecks.Build", args, log, options.timeout,
-                                 re.compile(r"Siltline build|Build Finished|Exception:"))
-            built = re.search(r"Siltline build Succeeded (\S+) (\d+) MB", text)
-            if not built or f"Siltline build target {target} ->" not in text:
-                raise Failure(f"build failed; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
-            if platform == "web":
-                shutil.copy2(ROOT/"Tools"/"serve_web.py", dest/"serve_web.py")
-                shutil.copy2(ROOT/"Tools"/"Web-README.md", dest/"README.md")
-            if options.reuse:
+            backend, size, timing = build_player(options, platform, dest, log)
+            if reuse:
                 output = output_key(release_files(platform, dest, hashes), hashes)
-                after = release_inputs(platform, hashes)
+                after = release_inputs(platform, hashes, args=settings)
                 # Unity can create new materials/GUIDs during a clean import.
                 if inputs[0] != after[0] or not inputs[1].items() <= after[1].items():
                     raise Failure("inputs changed during build; rebuild before packaging")
-                publish_player(platform, release_folder(platform, dest), Path(tmp), hashes)
+                publish_player(release_folder(platform, app), release_folder(platform, dest), Path(tmp), hashes, record)
                 save_key(record, fingerprint([after, output]))
                 hashes.save()
             elif options.platform:
                 record.unlink()
-    return f"built {built.group(1)} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({built.group(2)} MB); {timing}; {note}"
+    return f"built {backend} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({size} MB); {timing}; {note}"
 
 
 def write_archive(platform, files, archive):
     if platform == "mac":
-        subprocess.run(["ditto", "-c", "-k", "--keepParent", "--sequesterRsrc",
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", "--sequesterRsrc", "--zlibCompressionLevel", "1",
                         release_folder(platform), archive], check=True)
     else:
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as output:
@@ -1150,7 +1201,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("compile", help="compile player and editor scripts with Unity's csc (seconds)")
     check = sub.add_parser("check", help="run the editor field checks")
-    check.add_argument("names", nargs="?", type=lambda s: [n for n in s.split(",") if n], default=[],
+    check.add_argument("names", nargs="?", type=check_names, default=["all"],
                        help="comma-separated checks, e.g. Battle,Soak (default: all)")
     check.add_argument("--timeout", type=float, default=1800)
     build = sub.add_parser("build", help="build the Mono check player (default) or the IL2CPP release player")
@@ -1160,7 +1211,11 @@ def main(argv=None):
     build.add_argument("--platform", choices=TARGETS, help="release to Builds/Platforms (Mac universal, Windows x64 Mono or Web)")
     package = sub.add_parser("package", help="archive and test a platform release")
     package.add_argument("platform", choices=TARGETS)
-    build.add_argument("--reuse", action="store_true", help="skip unchanged --release --platform builds")
+    build.add_argument("--check", type=check_names, metavar="NAMES",
+                       help="run Mac editor checks before building (all or comma-separated, even on reuse)")
+    mode = build.add_mutually_exclusive_group()
+    mode.add_argument("--reuse", action="store_true", help="reuse a verified player (default for the standard check build)")
+    mode.add_argument("--force", action="store_true", help="always run the build even if a verified player exists")
     package.add_argument("--reuse", action="store_true", help="require a current --reuse build and skip unchanged verified ZIPs")
     build.add_argument("--timeout", type=float, default=2400)
     scenario = sub.add_parser("scenario", help="run player scenarios: "+", ".join(sorted({**SCENARIOS, **WINDOWED})))

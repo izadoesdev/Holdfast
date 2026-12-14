@@ -180,7 +180,8 @@ class Release(unittest.TestCase):
         self.assertEqual(self.archive.read_bytes(), old)
 
     def test_opt_in_and_platform_settings(self):
-        self.assertEqual(tool.main(["build", "--reuse"]), 1)
+        self.assertEqual(tool.main(["build", "--dev", "--reuse"]), 1)
+        self.assertEqual(tool.main(["build", "--release", "--platform", "web", "--check", "Art"]), 1)
         for _ in range(2):
             self.assertEqual(tool.main(["build", "--release", "--platform", "windows"]), 0)
         self.package(1)
@@ -191,6 +192,65 @@ class Release(unittest.TestCase):
         (tool.ROOT/"Tools"/"serve_web.py").write_text("changed")
         self.build("web")
         self.assertEqual(self.unity.call_count, 5)
+
+    def test_check_player_reuses_only_its_own_verified_bundle(self):
+        self.assertEqual(tool.main(["build"]), 0)
+        self.assertEqual(tool.main(["build"]), 0)
+        self.unity.assert_called_once()
+        player = Path(tool.executable(tool.CHECK_APP))
+        player.write_bytes(b"bad")
+        self.assertEqual(tool.main(["build"]), 0)
+        self.assertEqual(player.read_bytes(), b"exe")
+        self.assertEqual(tool.main(["build", "--force"]), 0)
+        self.assertEqual(tool.main(["build"]), 0)
+        self.assertEqual(self.unity.call_count, 3)
+        self.source.write_text("edit")
+        self.unity.side_effect = tool.Failure("bad script")
+        self.assertEqual(tool.main(["build"]), 1)
+        self.assertEqual(player.read_bytes(), b"exe")
+        self.unity.side_effect = self.fake_build
+        self.assertEqual(tool.main(["build"]), 0)
+        self.assertEqual(self.unity.call_count, 5)
+
+    def test_custom_builds_include_output_and_backend(self):
+        first = ["build", "--reuse", "--out", str(tool.ROOT/"First.app")]
+        second = ["build", "--reuse", "--out", str(tool.ROOT/"Second.app")]
+        for args in (first, second, first, first+["--release"], second, first+["--release"], first):
+            self.assertEqual(tool.main(args), 0)
+        self.assertEqual(self.unity.call_count, 4)
+
+    def test_checks_share_editor_on_rebuild_and_always_run_on_hits(self):
+        passed = "Art passed in 0 s: assets\nSpatialAudio passed in 1 s: ok\n"
+
+        def session(method, args, *rest):
+            self.assertEqual(args[-2:], ["-check", "Art,SpatialAudio"])
+            if method.endswith(".Run"):
+                return passed, ""
+            log, timing = self.fake_build(method, args, *rest)
+            return passed+log, timing
+
+        self.unity.side_effect = session
+        command = ["build", "--check", "Art,SpatialAudio"]
+        self.assertEqual(tool.main(command), 0)
+        self.assertEqual(tool.main(command), 0)
+        self.assertEqual([c.args[0].split(".")[-1] for c in self.unity.call_args_list], ["Build", "Run"])
+        passed = "Art passed in 0 s: assets\n"
+        self.assertEqual(tool.main(command), 1)
+        self.source.write_text("change")
+        self.assertEqual(tool.main(command), 1)
+        self.assertTrue(tool.matches(tool.ROOT/".Check.app.build", "incomplete"))
+        passed += "SpatialAudio passed in 1 s: ok\n"
+        self.assertEqual(tool.main(command), 0)
+        self.assertTrue(self.unity.call_args.args[0].endswith(".Build"))
+
+    def test_full_checks_require_full_result(self):
+        self.unity.side_effect = None
+        self.unity.return_value = ("Art passed in 1 s: results", "")
+        self.assertEqual(tool.main(["check"]), 1)
+        self.unity.return_value = ("Alder passed: complete", "")
+        self.assertEqual(tool.main(["check"]), 0)
+        self.unity.return_value = ("Art passed in 1 s: results\nArt FAILED: failure", "")
+        self.assertEqual(tool.main(["check", "Art"]), 1)
 
     @unittest.skipUnless(os.getenv("SILTLINE_RELEASE_FIXTURE"), "optional timing fixture")
     def test_fixture(self):
