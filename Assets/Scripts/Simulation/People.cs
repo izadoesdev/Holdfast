@@ -41,11 +41,12 @@ namespace Siltline
 
         readonly List<Vector2> steps = new List<Vector2>();
         int cursor, plannedAt;
-        // A route held back for the tick's search allowance (see Route): the
-        // order it belongs to, the ticks it may still wait, and a forced plan.
-        int pendingOrder = -1, pendingWait;
-        bool planNow;
-        const int PlanWait = 3;
+        // Orders can change while the map is processing an earlier request.
+        int pendingOrder, footRequest;
+        bool pendingFoot, startingOrder;
+        Vector2 footStart, footEnd;
+        Duty footDuty;
+        bool yardTail;
         Vector2 destination;
         Person patient;
         public bool Recovered { get; private set; }
@@ -108,16 +109,21 @@ namespace Siltline
             if (!Mobile || patient != null) return true;
             if (Health == Condition.Exhausted && (Duty == Duty.Resting || Duty == Duty.SeekingShelter) &&
                 Team.Party < 0 && (alarmUntil == 0 || Vector2.Dot(Goal-Position,danger-Position) >= 0)) return true;
-            return Route(map, Goal, Team.Party >= 0 ? Duty.Returning : Duty.Moving);
+            bool accepted=Route(map, Goal, Team.Party >= 0 ? Duty.Returning : Duty.Moving);
+            startingOrder=pendingFoot;
+            return accepted;
         }
 
-        bool Route(Battlefield map, Vector2 point, Duty next, bool replanning=false)
+        bool Route(Battlefield map, Vector2 point, Duty next, bool replanning=false,List<Vector2> refugePath=null)
         {
+            if (pendingFoot && pendingOrder==LastOrder && footDuty==next && point==destination && Walking)
+                return true;
             resumeAfterAid=false;
             cursor = 0;
             laneTick=0;
             tailCursor = -1;
-            pendingWait = 0;
+            pendingFoot=false;
+            startingOrder=false;
             // A jammed walker's replacement route doesn't count as progress.
             if (!replanning) { stall = 0; bestGap = float.MaxValue; }
             destination = point;
@@ -132,25 +138,24 @@ namespace Siltline
                 Duty = next;
                 return true;
             }
-            bool borrowed = next!=Duty.SeekingShelter && !replanning && Borrow(map.Routes,point);
-            // Orders that land together share the tick's search allowance, so a
-            // company sent across the map can't spend 2 ms in one tick. Past it,
-            // a foot route waits for a tick with room, at most PlanWait ticks,
-            // while the soldier takes the order at once and turns towards it.
-            // The allowance counts cells, not time, so play stays deterministic.
-            if (!borrowed && !replanning && !planNow && mode == Travel.Foot && next is Duty.Moving or Duty.Returning &&
-                !map.Routes.Spare && map.Routes.Reachable(Position,point,mode))
+            if (mode==Travel.Foot)
             {
-                steps.Clear();
-                steps.Add(Position);
-                pendingOrder = LastOrder;
-                pendingWait = PlanWait;
-                if ((point-Position).sqrMagnitude > .01f) face = (point-Position).normalized;
-                Duty = next;
-                return true;
+                if (refugePath!=null)
+                {
+                    // Refuge already searched this detour to measure its length.
+                    steps.Clear();
+                    steps.AddRange(refugePath);
+                    Duty=next;
+                    return true;
+                }
+                if (next!=Duty.SeekingShelter && !replanning && Borrow(map.Routes,point))
+                {
+                    Duty=next;
+                    return true;
+                }
+                return FootRoute(map,point,next);
             }
-            if (!borrowed && !(mode==Travel.Foot && next==Duty.Moving && ApproachYard(map,point)) &&
-                !map.Routes.Plan(Position,point,mode,steps))
+            if (!map.Routes.Plan(Position,point,mode,steps))
             {
                 if (next==Duty.SeekingShelter)
                 {
@@ -174,27 +179,108 @@ namespace Siltline
             return true;
         }
 
+        bool FootRoute(Battlefield map,Vector2 point,Duty next)
+        {
+            var nav=map.Routes;
+            // Resolve a blocked station before deferring, so the order can
+            // report a short stop immediately, even with no cells left.
+            if (!nav.Nearest(Position,Travel.Foot,out var start) ||
+                !nav.Nearest(point,Travel.Foot,out footEnd) || !nav.Reachable(start,footEnd,Travel.Foot))
+            {
+                if (next==Duty.SeekingShelter || !nav.NearestReachable(Position,point,Travel.Foot,out footEnd))
+                {
+                    steps.Clear();
+                    Duty=next==Duty.SeekingShelter ? Duty.Resting : Duty.Waiting;
+                    Short|=next==Duty.Moving && OnMarch;
+                    return false;
+                }
+                Short|=(footEnd-point).sqrMagnitude>6.25f;
+                destination=footEnd;
+            }
+            Duty=next;
+            footStart=Position;
+            yardTail=false;
+            if (next==Duty.Moving && YardTail(map,footEnd,out var entry))
+            {
+                yardTail=true;
+                footEnd=entry;
+            }
+            bool? found=nav.PlanFoot(footStart,footEnd,steps,false);
+            if (found==true && yardTail) steps.AddRange(bypass);
+            if (found.HasValue) return found.Value;
+            // Walking stays true for work, aid and garrison arrival checks.
+            steps.Clear();
+            steps.Add(Position);
+            pendingOrder=LastOrder;
+            pendingFoot=true;
+            footDuty=next;
+            nav.Enqueue(this,++footRequest);
+            face=(footEnd-Position).normalized;
+            Velocity=Vector2.zero;
+            return true;
+        }
+
+        internal bool ResumeFoot(Routes nav,int request,int tick)
+        {
+            if (request!=footRequest || !pendingFoot) return true;
+            pendingFoot=false;
+            if (cursor!=0 || steps.Count!=1) return true;
+            steps.Clear();
+            if (!Mobile || pendingOrder!=LastOrder || Duty!=footDuty) return true;
+            // The leader may have finished while this follower was queued.
+            if (plannedAt==nav.RevisionOf(Travel.Foot) && Duty!=Duty.SeekingShelter && Borrow(nav,destination)) return true;
+            bool resume=plannedAt==nav.RevisionOf(Travel.Foot) &&
+                (Position==footStart || nav.OpenSegment(Position,footStart,Travel.Foot));
+            if (!resume)
+            {
+                footStart=Position;
+                footEnd=destination;
+                yardTail=false;
+                plannedAt=nav.RevisionOf(Travel.Foot);
+            }
+            bool? found=nav.PlanFoot(footStart,footEnd,steps,true,resume);
+            if (!found.HasValue)
+            {
+                pendingFoot=true;
+                steps.Add(Position);
+                return false;
+            }
+            if (!found.Value)
+            {
+                heldDuty=Duty;
+                stalledAt=tick;
+                Stalled=true;
+                Duty=Duty.Waiting;
+            }
+            else
+            {
+                if (Position!=footStart && !nav.OpenSegment(Position,steps[0],Travel.Foot))
+                    steps.Insert(0,footStart);
+                if (yardTail) steps.AddRange(bypass);
+            }
+            return true;
+        }
+
         // A station behind a main yard's blocked footprint can make the
         // cross-map search fan out over thousands of near-equal cells. Solve
         // that last turn locally and use the coarse guide for the long leg.
-        bool ApproachYard(Battlefield map,Vector2 point)
+        bool YardTail(Battlefield map,Vector2 point,out Vector2 entry)
         {
+            entry=default;
             var home=map.Layout.home;
             if ((point-home).sqrMagnitude>144) home=Battlefield.Mirror(home);
             if ((point-home).sqrMagnitude>144 || (Position-home).sqrMagnitude<80*80) return false;
             var nav=map.Routes;
             const Travel foot=Travel.Foot;
             if (!nav.Nearest(point,foot,out var end) ||
-                !nav.Nearest(home+(Position-home).normalized*11,foot,out var entry,4) ||
-                nav.OpenSegment(entry,end,foot) || !nav.Reachable(entry,end,foot)) return false;
+                !nav.Nearest(home+(Position-home).normalized*11,foot,out entry,4) ||
+                nav.OpenSegment(entry,end,foot) || !nav.Reachable(entry,end,foot) || !nav.Reachable(Position,entry,foot)) return false;
             bypass ??= new(12);
-            if (!nav.Plan(entry,end,foot,bypass)) return false;
+            if (!nav.TryFootDetour(entry,end,bypass)) return false;
             float length=0;
             var from=entry;
             foreach (var leg in bypass) { length+=Vector2.Distance(from,leg); from=leg; }
-            if (length>38 || !nav.Plan(Position,entry,foot,steps)) return false;
-            steps.AddRange(bypass);
-            return true;
+            return length<=38;
         }
 
         // Share difficult legs, not the guide's final parking spot.
@@ -202,9 +288,19 @@ namespace Siltline
         {
             if (Team.Stats.Travel != Travel.Foot || (Team.People[0] == this && Mobile)) return false;
             var guide = Team.Leader;
-            if (guide == this || guide.LastOrder != LastOrder || !guide.Walking ||
+            if (BorrowFrom(nav,point,guide)) return true;
+            if (OnMarch)
+                foreach (var peer in Team.People)
+                    if (peer!=guide && peer!=this && peer.Mobile && peer.OnMarch && BorrowFrom(nav,point,peer)) return true;
+            return false;
+        }
+
+        bool BorrowFrom(Routes nav,Vector2 point,Person guide)
+        {
+            if (guide == this || guide.LastOrder != LastOrder || guide.pendingFoot || !guide.Walking ||
+                guide.plannedAt!=nav.RevisionOf(Travel.Foot) ||
                 (point-guide.destination).sqrMagnitude > 15*15 || !nav.Free(Position,Travel.Foot) ||
-                !nav.Nearest(point,Travel.Foot,out var end,3)) return false;
+                !nav.Nearest(point,Travel.Foot,out var end,point==guide.destination ? 12 : 3)) return false;
             var path = guide.steps;
             bool marching=OnMarch;
             if (marching && nav.Cruise(Position,end,Travel.Foot))
@@ -368,7 +464,8 @@ namespace Siltline
                 if (Building==null && Team.Garrison==null && Team.Work==null) Route(map,Goal,Duty.Moving);
                 return false;
             }
-            if (Walking)
+            // A queued carry has no route length to measure yet.
+            if (Walking && !pendingFoot)
             {
                 float distance=Remaining();
                 if (distance<aidDistance-.5f) { aidDistance=distance; aidProgressAt=tick; }
@@ -487,8 +584,8 @@ namespace Siltline
         bool SeekRefuge(Battlefield map,int tick)
         {
             nextCover=tick+50+Key%17;
-            var refuge=map.Refuge(this);
-            if (refuge==Position || !Route(map,refuge,Duty.SeekingShelter)) return false;
+            var refuge=map.Refuge(this,out var detour);
+            if (refuge==Position || !Route(map,refuge,Duty.SeekingShelter,refugePath:detour)) return false;
             settledForAlert=true;
             if (!Pinned) Stance=Stance.Crouch;
             return true;

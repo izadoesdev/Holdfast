@@ -78,8 +78,15 @@ namespace Siltline
         public readonly float Work;
         // Footprint across and deep before the yaw; for lines, the strip they occupy.
         public readonly float Width, Depth;
+        // The model is authored at Width/Scale by Depth/Scale and drawn squeezed
+        // across the ground only, so walls, sandbags and decks keep a soldier's
+        // proportions while the footprint stays compact.
+        public readonly float Scale;
         public readonly int Slots;
         public float Radius => Line ? Width*.5f : .5f*Mathf.Sqrt(Width*Width+Depth*Depth);
+        // The yard a site claims round it: capture, regrouping and resupply keep
+        // the reach they had before the buildings were made compact.
+        public float Yard => Radius/Scale;
         public bool Placeable => Type != Works.Fortify;
         public bool Adaptable => Type is Works.Clinic or Works.Depot or Works.Relay or Works.Bunkhouse;
         public int ConversionCost => (Cost+1)/2;
@@ -88,7 +95,7 @@ namespace Siltline
         public bool Garrison => Type == Works.Watchtower || Type == Works.Bunker || Type == Works.MGNest || Type == Works.Outpost;
 
         Blueprint(Works type, string name, string model, string description, bool defence,
-                  int cost, int staff, float work, float width, float depth, bool line = false, int slots = 0)
+                  int cost, int staff, float work, float width, float depth, bool line = false, int slots = 0, float scale = 1)
         {
             Type = type;
             Name = name;
@@ -99,13 +106,25 @@ namespace Siltline
             Cost = cost;
             Staff = staff;
             Work = work;
-            Width = width;
-            Depth = depth;
+            Scale = scale;
+            Width = width*scale;
+            Depth = depth*scale;
             Line = line;
             Slots = slots;
         }
 
         public static Blueprint Of(Works type) => Catalog[(int)type];
+
+        // The ground scale of a model, shared by every blueprint that uses it.
+        public static float ModelScale(string model)
+        {
+            foreach (var plan in Catalog) if (plan.Model == model) return plan.Scale;
+            return 1;
+        }
+
+        // Production and service buildings go up only inside a base area;
+        // forward bases, outposts and field defences wherever our people are.
+        public bool NeedsBase => !Line && !Defence && Type != Works.ForwardBase;
 
         // How much one person or machine of a role adds, in engineers. Excavators
         // dig trenches quickly and level the ground for the first part of a building.
@@ -138,21 +157,21 @@ namespace Siltline
                 true, 2, 0, 5, 3.3f, 0, line: true),
             new Blueprint(Works.ForwardBase, "Forward base", "Command",
                 "Musters engineers, scouts and medics. Three more unit slots, its own supply road and better comms. Lose them all and you lose.",
-                false, 125, 4, 120, 12, 10, slots: 3),
+                false, 125, 4, 120, 12, 10, slots: 3, scale: .8f),
             new Blueprint(Works.Clinic, "Clinic", "Clinic", "Treats nearby casualties. Convert a house into a medbay.",
-                false, 65, 2, 72, 9, 7),
+                false, 65, 2, 72, 9, 7, scale: .78f),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
                 true, Structure.Price, 0, 48, 0, 0),
             new Blueprint(Works.Barracks, "Barracks", "Barracks", "Trains rifle squads, guards and AT teams. Adds two slots.",
-                false, 90, 2, 104, 12, 9, slots: 2),
+                false, 90, 2, 104, 12, 9, slots: 2, scale: .75f),
             new Blueprint(Works.MotorPool, "Motor pool", "MotorPool", "Builds tanks, IFVs, AFVs, carriers, excavators and support vehicles.",
-                false, 110, 2, 120, 14, 10, slots: 1),
+                false, 110, 2, 120, 14, 10, slots: 1, scale: .75f),
             new Blueprint(Works.Watchtower, "Watchtower", "Watchtower", "Four people on top see over hedges and walls.",
-                true, 45, 0, 64, 3, 3),
+                true, 45, 0, 64, 3, 3, scale: .87f),
             new Blueprint(Works.Bunker, "Bunker", "Bunker", "A roofed, dug-in post for five. Very hard to break.",
-                true, 70, 0, 96, 5, 4),
+                true, 70, 0, 96, 5, 4, scale: .8f),
             new Blueprint(Works.MGNest, "MG nest", "MGNest", "A sandbagged gun pit for a crew of three.",
-                true, 35, 0, 40, 3.5f, 3.5f),
+                true, 35, 0, 40, 3.5f, 3.5f, scale: .8f),
             new Blueprint(Works.Sandbags, "Sandbag wall", "Sandbags", "Waist-high cover. People vault it; vehicles can't cross.",
                 true, 2, 0, 3.2f, 2, 0, line: true),
             new Blueprint(Works.Wire, "Wire", "Wire", "Concertina wire stops people on foot. Vehicles roll over it.",
@@ -162,15 +181,15 @@ namespace Siltline
             new Blueprint(Works.Depot,"Supply depot","Depot","Receives ammo by truck and refills nearby units.",
                 false,80,2,84,10,8),
             new Blueprint(Works.Relay,"Radio station","Relay","Speeds company messages within 65 m.",
-                false,60,1,64,6,5),
+                false,60,1,64,6,5,scale:.7f),
             new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Provides two extra unit slots.",
-                false,70,2,76,9,6,slots:2),
+                false,70,2,76,9,6,slots:2,scale:.78f),
             new Blueprint(Works.Lookout,"Lookout","Lookout","Trains sniper pairs. Adds one unit slot.",
-                false,105,2,112,10,6,slots:1),
+                false,105,2,112,10,6,slots:1,scale:.7f),
             new Blueprint(Works.FieldSchool,"Field school","FieldSchool","Trains specialists for rapid field construction. Adds one unit slot.",
-                false,115,2,124,16,7,slots:1),
+                false,115,2,124,16,7,slots:1,scale:.7f),
             new Blueprint(Works.Outpost,"Outpost","Bunker","A supplied post. Right-click it with a unit selected to post gunners, soldiers, runners and observers.",
-                true,60,0,90,5,4),
+                true,60,0,90,5,4,scale:.8f),
         };
     }
 

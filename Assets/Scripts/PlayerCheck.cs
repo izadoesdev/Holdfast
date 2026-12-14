@@ -418,6 +418,8 @@ namespace Siltline
                 yield return Houses(field,lens,target);
             else if (Flag("-check-base"))
                 yield return Base(field,lens,target);
+            else if (Flag("-check-placement"))
+                yield return Placing(field,lens,target);
             else if (Flag("-check-fire"))
                 yield return Firefight(field,lens,target);
             else if (Flag("-check-enemy"))
@@ -1121,6 +1123,89 @@ namespace Siltline
         // Build a base by hand the way a player does: the menu, the ghost under
         // the cursor, the site, the frame, the finished barracks, a sandbag line
         // and the first squad mustering there.
+        // Close-ups of the build tool: the tinted ground and base area round a
+        // barracks, a gun pit refused on a farmhouse, a sandbag line being
+        // dragged, then the field works at their compact sizes beside a squad.
+        static IEnumerator Placing(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            while (game.Inbound.Deliveries<2) game.Tick();
+            game.Company.Supplies+=600;
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            mouse.MakeCurrent();
+            var home=game.Map.Layout.home;
+            var site=game.FindSite(game.Company,Works.Barracks,home,0,18) ?? home;
+            Vector2 Screen(Vector2 at) => lens.WorldToScreenPoint(at.World(game.Map.Natural(at)));
+            field.Rig.Inspect(site,false);
+            for (int i=0;i<60;i++) yield return null;
+            field.Act(Action.Build);
+            field.Act(Action.Blueprint,(int)Works.Barracks);
+            Point(mouse,Screen(site));
+            for (int i=0;i<40;i++) { Point(mouse,Screen(site)); yield return null; }
+            Require(field.Invalid==null ? null : "Barracks preview refused: "+field.Invalid);
+            Save(lens,target,"PlaceBarracks");
+            field.Act(Action.Back);
+
+            Structure house=null;
+            foreach (var b in game.Structures)
+                if (b.Model=="Farm" && (house==null || (b.Center-home).sqrMagnitude<(house.Center-home).sqrMagnitude)) house=b;
+            var squad=game.StageCheck(1,Role.Line,house.Door+(house.Door-house.Center).normalized*4);
+            for (int i=0;i<20*3;i++) game.Tick();
+            field.Rig.Inspect(house.Center,false);
+            for (int i=0;i<60;i++) yield return null;
+            field.Act(Action.Build);
+            field.Act(Action.Tab,1);
+            field.Act(Action.Blueprint,(int)Works.MGNest);
+            for (int i=0;i<40;i++) { Point(mouse,Screen(house.Center)); yield return null; }
+            Require(field.Invalid!=null && field.Invalid.StartsWith("Blocked by",StringComparison.Ordinal) ? null : "Nest on a farmhouse: "+field.Invalid);
+            Save(lens,target,"PlaceRefused");
+            field.Act(Action.Back);
+
+            var a=game.FindSite(game.Company,Works.Bunker,squad.Position,0,6) ?? squad.Position;
+            field.Rig.Inspect(a,false);
+            for (int i=0;i<60;i++) yield return null;
+            // A 9 m wall that fits and stays well inside the field of view.
+            var run=Vector2.right*9;
+            for (int k=0;k<16;k++)
+            {
+                var d=new Vector2(Mathf.Cos(k*Mathf.PI/8),Mathf.Sin(k*Mathf.PI/8))*9;
+                Vector2 from=Screen(a), to=Screen(a+d);
+                if (to.x>120 && to.x<1000 && to.y>140 && to.y<760 && game.CheckWork(Works.Sandbags,a,a+d)==null) { run=d; break; }
+            }
+            field.Act(Action.Build);
+            field.Act(Action.Tab,1);
+            field.Act(Action.Blueprint,(int)Works.Sandbags);
+            for (int i=0;i<10;i++) { Point(mouse,Screen(a)); yield return null; }
+            string State() => $"mode {field.Mode} over {field.OverHud} modal {field.Modal} dragging {field.Dragging} pointer {field.Pointer} aim {Screen(a)} invalid '{field.Invalid}'";
+            Debug.Log("Line drag before: "+State());
+            for (int i=0;i<=24;i++)
+            {
+                Point(mouse,Screen(a+run*(i/24f)),0,true);
+                yield return null;
+            }
+            for (int i=0;i<10;i++) { Point(mouse,Screen(a+run),0,true); yield return null; }
+            Debug.Log("Line drag during: "+State());
+            Require(field.Dragging && field.Mode==Tool.Build && !field.OverHud ? null : "Sandbag drag did not register: "+State());
+            Save(lens,target,"PlaceLine");
+            field.Act(Action.Back);
+            Point(mouse,new Vector2(80,80));
+            for (int i=0;i<5;i++) yield return null;
+            field.Act(Action.Back);
+
+            // The field works at their new sizes, built beside the squad.
+            var anchor=squad.Position;
+            foreach (var type in new[]{ Works.MGNest, Works.Watchtower, Works.Bunker, Works.Outpost })
+            {
+                var spot=game.FindSite(game.Company,type,anchor,0,5);
+                Require(spot.HasValue ? null : "No room for "+type);
+                game.Complete(new Assignment { Type=type, Side=1, Start=spot.Value, End=spot.Value });
+            }
+            for (int i=0;i<20*40;i++) game.Tick();
+            field.Rig.Inspect(anchor,false);
+            for (int i=0;i<90;i++) yield return null;
+            Save(lens,target,"WorkSizes");
+        }
+
         static IEnumerator Base(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;

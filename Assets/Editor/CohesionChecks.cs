@@ -17,6 +17,8 @@ namespace Siltline.Editor
             Array.Clear(flat.levels,0,flat.levels.Length);
             MarchSurface(flat);
             Recovery(flat);
+            ResidentOrders(flat);
+            GuideEdits();
             var game=new Skirmish(flat);
             var start=new Vector2(25.5f,139.5f);
             var goal=start+Vector2.up*78;
@@ -144,6 +146,84 @@ namespace Siltline.Editor
                 Check(Parallel(68)>100,"missed a faster parallel road");
             }
             finally { flat.roads=original; }
+        }
+
+        // A wall across several block boundaries changes diagonal links
+        // even in blocks that contain no edited cells.
+        static void GuideEdits()
+        {
+            var nav=new Routes();
+            var fresh=new Routes();
+            var start=new Vector2(3.5f,3.5f);
+            var goal=new Vector2(99.5f,99.5f);
+            var path=new System.Collections.Generic.List<Vector2>();
+            var expected=new System.Collections.Generic.List<Vector2>();
+            var barrier=new Vector2(18.5f,18.5f);
+            nav.Block(barrier,2,Travel.Foot);
+            fresh.Block(barrier,2,Travel.Foot);
+            Check(nav.Plan(start,goal,Travel.Foot,path),"could not prime diagonal guide");
+            void Wall(Routes routes,bool remove)
+            {
+                for (int y=32;y<80;y++)
+                    routes.Scenery(new Vector2(51.5f,y+.5f),.51f,Travel.Foot,remove);
+            }
+            void Compare(Routes reference)
+            {
+                nav.NewTick();
+                reference.NewTick();
+                Check(nav.Plan(start,goal,Travel.Foot,path) && reference.Plan(start,goal,Travel.Foot,expected) &&
+                    nav.Largest==reference.Largest && path.Count==expected.Count,"stale guide after terrain change");
+                for (int i=0;i<path.Count;i++) Check(path[i]==expected[i],"guide changed the route");
+            }
+            Wall(nav,false);
+            Wall(fresh,false);
+            Compare(fresh);
+            Wall(nav,true);
+            var clear=new Routes();
+            clear.Block(barrier,2,Travel.Foot);
+            Compare(clear);
+        }
+
+        static void ResidentOrders(Vale flat)
+        {
+            var map=new Battlefield(flat);
+            var nav=map.Routes;
+            var start=new Vector2(54.5f,155.5f);
+            var goal=start+Vector2.right*16;
+            // Close as the crow flies, but a long walk around the end of a wall.
+            for (int y=-155;y<=180;y++) nav.Block(start+new Vector2(8,y),.51f,Travel.Foot);
+            var squad=new Section(1,-1,Role.Line,"Queue",start,-1,map,100);
+            squad.LastOrder=squad.MarchOrder=1;
+            var leader=squad.Leader;
+            leader.Facing=Vector2.up;
+            foreach (var p in squad.People)
+            {
+                p.Position=start-Vector2.right*p.Slot;
+                Check(nav.OpenSegment(p.Position,start,Travel.Foot),"fixture starts behind an obstacle");
+                p.MarchGoal=goal;
+                Check(p.Accept(map,goal,1) && p.Walking,"did not accept a queued order");
+            }
+            Check(nav.FootSpent==Routes.FootBudget,"long route did not pause on budget");
+            leader.Step(map,1);
+            Check(leader.Position.x>start.x && leader.Facing.x>0,"no movement on the order tick");
+            var cancelled=squad.People[2];
+            cancelled.Accept(map,cancelled.Position,2);
+            // A simultaneous route preview uses its own scratch space.
+            var path=new System.Collections.Generic.List<Vector2>();
+            long before=nav.Expanded;
+            Check(nav.Plan(start,goal,Travel.Foot,path),"preview failed during resident search");
+            long full=nav.Expanded-before;
+            Check(full>11731,"fixture no longer exercises a huge single search: "+full);
+            int ticks=0;
+            do
+            {
+                nav.NewTick(ticks+2);
+                Check(nav.FootSpent<=Routes.FootBudget,"foot searches exceeded the tick limit");
+            } while (nav.FootSpent==Routes.FootBudget && ++ticks<60);
+            Check(nav.Expanded==2*full,$"resumed search repeated or skipped cells: {nav.Expanded}, full {full}, searches {nav.Searches}, ticks {ticks}");
+            Check(ticks<60 && leader.StepsLeft>=path.Count && squad.People[1].StepsLeft>1,"did not finish deferred paths");
+            Check(nav.Searches==2,"followers repeated their leader's search");
+            Check(!cancelled.Walking && cancelled.LastOrder==2,"old route replaced a new order");
         }
 
         static void Recovery(Vale flat)

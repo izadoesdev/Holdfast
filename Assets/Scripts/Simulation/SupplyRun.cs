@@ -24,7 +24,8 @@ namespace Siltline
         public float Speed => Vector2.Distance(Position,Previous)/Skirmish.Step;
         public bool Linked => deliveredSinceLoss && State != Freight.Blocked;
         public bool Loaded => outbound && State != Freight.Loading && !Wrecked;
-        public bool Moving => State == Freight.Outbound || State == Freight.Homebound;
+        // Retarget can set Homebound before this truck gets its planning slot.
+        public bool Moving => (State == Freight.Outbound || State == Freight.Homebound) && cursor < route.Count;
         internal readonly RoadUser Driver;
         internal Vector2 RoadTarget => Moving && cursor < route.Count ? route[cursor] : Position;
         // For the progress watchdog: where this leg ends and how far is left.
@@ -145,24 +146,42 @@ namespace Siltline
         }
 
         readonly List<Vector2> bypass=new();
+        bool ParkAtYard(Vector2 obstruction)
+        {
+            if (outbound || State!=Freight.Homebound || (Position-home).sqrMagnitude>=45*45 ||
+                (obstruction-home).sqrMagnitude>=45*45) return false;
+            State=Freight.Loading;
+            wait=17;
+            outbound=true;
+            revision=-1;
+            speed=0;
+            route.Clear();
+            cursor=0;
+            Road.Clear();
+            return true;
+        }
+
         internal void PassVehicle(Routes roads,Vector2 at,Vector2 facing,bool pedestrian=false)
         {
             // Nearly home with vehicles parked across the way in (armour holding
             // the yard): park and load here. Detouring to the other approach,
             // held too, sent a truck round the yard for fourteen minutes.
-            if (!outbound && State == Freight.Homebound && (Position-home).sqrMagnitude < 45*45 && (at-home).sqrMagnitude < 45*45)
-            {
-                State = Freight.Loading;
-                wait = 17;
-                outbound = true;
-                revision = -1;
-                speed = 0;
-                route.Clear();
-                cursor = 0;
-                Road.Clear();
-                return;
-            }
+            if (ParkAtYard(at)) return;
             if (route.Count == 0 || !roads.Around(Position,route[route.Count-1],at,facing,Travel.Wheel,bypass,pedestrian)) return;
+            // Near the bay, a temporary obstruction can send the truck around
+            // the entire valley. Keep the original approach if the extra drive
+            // alone would outlast the driver's wait, even at cruising speed.
+            if (outbound && (Position-LegEnd).sqrMagnitude<45*45)
+            {
+                float remaining=RouteLeft+CruiseSpeed*TurnBackTicks*Skirmish.Step;
+                var from=Position;
+                foreach (var point in bypass)
+                {
+                    remaining-=Vector2.Distance(from,point);
+                    if (remaining<0) return;
+                    from=point;
+                }
+            }
             route.Clear();
             route.AddRange(bypass);
             cursor=0;
@@ -178,7 +197,7 @@ namespace Siltline
 
         bool Plan(Routes roads)
         {
-            if (!outbound) return roads.Plan(Position,home,Travel.Wheel,route);
+            if (!outbound) return roads.YardRoute(Position,home,route);
             // Start with the nearest bay. If a wall forces a big detour, sample
             // its neighbours while there is search budget, keeping a valid
             // route even when no optional search completes.
@@ -202,7 +221,7 @@ namespace Siltline
                 bool optional=best<float.PositiveInfinity;
                 if (optional && (!roads.Spare || alternatives--==0)) break;
                 var path=optional ? bypass : route;
-                if (!roads.Plan(Position,bay,Travel.Wheel,path)) continue;
+                if (!roads.YardRoute(Position,bay,path)) continue;
                 float length=0;
                 var from=Position;
                 foreach (var point in path)
@@ -241,15 +260,24 @@ namespace Siltline
             return route.Count > 0;
         }
 
+        const float CruiseSpeed=6.77f;
+        const int TurnBackTicks=600;
+
         public int Tick(Battlefield map)
         {
             if (Wrecked) { Replace(map.Routes); return 0; }
             Previous = Position;
+            // Clearance brakes for a walker beside the rear half of the hull,
+            // but only requests a bypass for obstacles ahead. After the same
+            // five-second grace, use the normal blocked-yard stop here too.
+            if (Driver.Still>=100 && Throttle==0 && Driver.HeldBy is { Mobile:true } walker &&
+                Vector2.Dot(walker.Position-Position,Facing)<=0 && ParkAtYard(walker.Position))
+                return 0;
             // Held still by someone down in the road with no way round, or by
             // anything for half a minute: turn back rather than wait for ever
             // and hold up everyone behind.
             if (outbound && State==Freight.Outbound &&
-                (Driver.Still>=240 && Driver.HeldBy is { Mobile: false } || Driver.Still>=600))
+                (Driver.Still>=240 && Driver.HeldBy is { Mobile: false } || Driver.Still>=TurnBackTicks))
             {
                 outbound=false;
                 State=Freight.Homebound;
@@ -300,10 +328,10 @@ namespace Siltline
             float remaining=Vector2.Distance(Position,to);
             if (remaining>.03f)
             {
-                float maxTurn=Mathf.Lerp(56,28,speed/6.77f)*Skirmish.Step;
+                float maxTurn=Mathf.Lerp(56,28,speed/CruiseSpeed)*Skirmish.Step;
                 Facing=(Quaternion.AngleAxis(Mathf.Clamp(bend,-maxTurn,maxTurn),Vector3.forward)*Facing).normalized;
                 float turnLimit=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(7,40,Mathf.Abs(bend)));
-                float target=Mathf.Min(6.77f*Throttle*turnLimit,Routes.RoadSpeed(route,cursor,Position,6.77f,2.6f,2.2f));
+                float target=Mathf.Min(CruiseSpeed*Throttle*turnLimit,Routes.RoadSpeed(route,cursor,Position,CruiseSpeed,2.6f,2.2f));
                 speed=Mathf.MoveTowards(speed,target,(speed<target?2.15f:Throttle<.6f?9:3.2f)*Skirmish.Step);
                 if (Mathf.Abs(bend)>=40 || Throttle<=0) speed=0;
                 var next=Vector2.MoveTowards(Position,to,Skirmish.Step*speed);

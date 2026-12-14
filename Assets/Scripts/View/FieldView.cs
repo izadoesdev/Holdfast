@@ -324,7 +324,17 @@ namespace Siltline
 
         Transform Make(string name,int side) => Make(name,side,out _);
 
+        // Built works are drawn squeezed across the ground to their compact
+        // footprint (Blueprint.Scale); heights stay true to the soldiers.
         Transform Make(string name,int side,out Renderer[] parts)
+        {
+            var t = Model(name,side,out parts);
+            float k = Blueprint.ModelScale(name);
+            if (k != 1) t.localScale = new Vector3(k,1,k);
+            return t;
+        }
+
+        Transform Model(string name,int side,out Renderer[] parts)
         {
             // Keep the same compound footprint for placement, construction and completed sites.
             if (name is "Lookout" or "FieldSchool")
@@ -332,8 +342,8 @@ namespace Siltline
                 var compound = new GameObject(name).transform;
                 compound.SetParent(root,false);
                 bool school = name=="FieldSchool";
-                var hall = Make(school ? "Bunkhouse" : "Watchtower",side);
-                var mast = Make("Relay",side);
+                var hall = Model(school ? "Bunkhouse" : "Watchtower",side,out _);
+                var mast = Model("Relay",side,out _);
                 hall.SetParent(compound,false);
                 mast.SetParent(compound,false);
                 hall.localPosition = Vector3.left * (school ? 3.5f : 3.25f);
@@ -1256,7 +1266,8 @@ namespace Siltline
                 var name=r.name;
                 r.enabled = !project.Staged || name.EndsWith("_Site") || stage>=1 && name.EndsWith("_Frame");
             }
-            if (!project.Staged) project.Body.localScale = new Vector3(1,stage == 0 ? .25f : .7f,1);
+            float k = work.Plan.Scale;
+            if (!project.Staged) project.Body.localScale = new Vector3(k,stage == 0 ? .25f : .7f,k);
         }
 
         // The blueprint under the cursor: translucent green where it can go, red

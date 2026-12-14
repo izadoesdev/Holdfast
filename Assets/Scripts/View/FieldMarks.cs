@@ -59,7 +59,7 @@ namespace Siltline
             for (int i = 0; i < n; i++) Band(a + d*(i/(float)n), a + d*((i+.63f)/n), width, color);
         }
 
-        static readonly Vector2[] nearRing=Circle(32), farRing=Circle(20);
+        static readonly Vector2[] nearRing=Circle(32), farRing=Circle(20), wideRing=Circle(72);
         static Vector2[] Circle(int n)
         {
             var directions=new Vector2[n+1];
@@ -74,7 +74,7 @@ namespace Siltline
 
         void Ring(Vector2 center, float radius, float width, Color color, int gap = 0)
         {
-            var directions=play.Rig.Span < 18 ? nearRing : farRing;
+            var directions=radius > 12 ? wideRing : play.Rig.Span < 18 ? nearRing : farRing;
             Vector2 last = center + directions[0]*radius;
             for (int i = 1; i < directions.Length; ++i)
             {
@@ -96,6 +96,88 @@ namespace Siltline
             Band(b,c,stroke,color);
             Band(c,d,stroke,color);
             Band(d,a,stroke,color);
+        }
+
+        // The build tool's ground, quiet and local: within about 22 m of the
+        // cursor a faint wash where this kind of work can go, a thin red edge
+        // round ground that stops it and a thin blue edge where the build area
+        // ends. Cells are judged on a world-aligned grid, a few hundred a frame.
+        const float Cell = 2.5f, Near = 12, Far = 22;
+        const int Reach = 9, Columns = (int)(Battlefield.Width/Cell), Rows = (int)(Battlefield.Height/Cell);
+        readonly sbyte[] ground = new sbyte[Columns*Rows];
+        readonly int[] judged = new int[Columns*Rows];
+        Works groundType = (Works)(-1);
+        int groundEpoch = 1, groundCursor;
+
+        // A cell's judgement while it is fresh: 1 open, -1 blocked, 0 outside, 2 unknown.
+        int Judged(int x, int y)
+        {
+            if (x < 0 || y < 0 || x >= Columns || y >= Rows) return 2;
+            int i = y*Columns+x;
+            return judged[i] < groundEpoch-1 ? 2 : ground[i];
+        }
+
+        void Ground()
+        {
+            var type = play.Construction;
+            if (type != groundType) { groundType = type; groundEpoch += 2; }
+            // The rules move with the battle (units, contacts, new works): forget
+            // the old judgement every couple of seconds.
+            if (Time.frameCount%120 == 0) ++groundEpoch;
+            var at = play.BuildPoint;
+            int cx = (int)(at.x/Cell), cy = (int)(at.y/Cell), side = Reach*2+1;
+            int budget = 120;
+            for (int n = 0; n < side*side && budget > 0; ++n)
+            {
+                groundCursor = (groundCursor+1)%(side*side);
+                int x = cx-Reach+groundCursor%side, y = cy-Reach+groundCursor/side;
+                if (x < 0 || y < 0 || x >= Columns || y >= Rows) continue;
+                int i = y*Columns+x;
+                if (judged[i] == groundEpoch) continue;
+                judged[i] = groundEpoch;
+                --budget;
+                var p = new Vector2((x+.5f)*Cell,(y+.5f)*Cell);
+                string why = play.Game.GroundAt(type,p);
+                ground[i] = (sbyte)(why == null ? 1 : why == "Outside build area" || why == "Too close to the edge" ? 0 : -1);
+            }
+            const float h = Cell*.5f;
+            float edge = Mathf.Max(.12f,stroke*2.2f);
+            for (int y = cy-Reach; y <= cy+Reach; ++y)
+            for (int x = cx-Reach; x <= cx+Reach; ++x)
+            {
+                int value = Judged(x,y);
+                if (value == 2 || value == 0) continue;
+                var m = new Vector2((x+.5f)*Cell,(y+.5f)*Cell);
+                float fade = 1-Mathf.Clamp01(((m-at).magnitude-Near)/(Far-Near));
+                if (fade <= 0) continue;
+                if (value > 0)
+                    Quad(Lift(m+new Vector2(-h,-h)),Lift(m+new Vector2(h,-h)),Lift(m+new Vector2(h,h)),Lift(m+new Vector2(-h,h)),
+                        new Color(blue.r,blue.g,blue.b,.09f*fade));
+                // Edges where the judgement changes: red round blocked ground,
+                // blue where open ground meets the end of the build area.
+                for (int k = 0; k < 4; ++k)
+                {
+                    int dx = k == 0 ? 1 : k == 1 ? -1 : 0, dy = k == 2 ? 1 : k == 3 ? -1 : 0;
+                    int other = Judged(x+dx,y+dy);
+                    if (other == 2 || other == value) continue;
+                    Color c;
+                    if (value < 0) c = new Color(red.r,red.g,red.b,.9f*fade);
+                    else if (other == 0) c = new Color(blue.r,blue.g,blue.b,.85f*fade);
+                    else continue;
+                    // The side of this cell facing the other, drawn just inside it.
+                    var n = new Vector2(dx,dy);
+                    var t = new Vector2(-dy,dx);
+                    var mid = m+n*(h-edge*.5f);
+                    Band(mid-t*h,mid+t*h,edge,c);
+                }
+            }
+            // Base areas, where production and service buildings may go.
+            if (play.Plan.NeedsBase)
+                foreach (var site in play.Game.Company.Sites)
+                {
+                    float r = Skirmish.BaseReach(site.Type);
+                    if (!site.Lost && r > 0) Ring(site.Position,r,Mathf.Max(.14f,stroke*2.4f),new Color(blue.r,blue.g,blue.b,.9f));
+                }
         }
 
         void Path(System.Collections.Generic.List<Vector2> path, float width, Color color, bool band)
@@ -189,6 +271,10 @@ namespace Siltline
             {
                 Vector2 p = play.WorldMouse;
                 Color c = play.Invalid == null ? blue : red;
+                if (play.Mode == Tool.Build && play.Conversion == null) Ground();
+                // Who will build it: a dashed line from that crew to the site.
+                if (play.Builder != null && play.Conversion == null && play.Builder.Id < play.View.VisibleGroups)
+                    Dashes(play.View.Anchor(play.Builder).Ground(),play.Plan.Line && play.Dragging ? play.Path[0] : play.BuildPoint,stroke*1.2f,yellow);
                 if (play.Conversion!=null) Outline(play.Conversion,c);
                 else if (play.Mode == Tool.Build && play.Plan.Line)
                 {

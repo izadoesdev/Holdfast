@@ -15,17 +15,13 @@ namespace Siltline
         // Keep the hot path on the combined byte mask, even after clearing.
         readonly byte[] fixedMask = new byte[Count];
         readonly ushort[] trunks = new ushort[Count], obstacles = new ushort[Count];
-        readonly int[] previous = new int[Count];
-        readonly int[] cost = new int[Count];
-        readonly int[] priority = new int[Count];
-        readonly int[] heap = new int[Count + 1];
-        readonly int[] position = new int[Count];
-        readonly int[] seen = new int[Count];
+        readonly Frontier immediate = new();
+        Frontier foot;
         readonly int[] modeRevision = { 0, 0 };
         // Foot and wheel ground in blocks (see Pieces): which areas connect, and
         // the way round obstacles that steers a long search.
         readonly Pieces[] layers;
-        int open, search, spent;
+        int spent;
         public int Revision { get; private set; }
 
         public Routes()
@@ -34,12 +30,30 @@ namespace Siltline
         }
         // Grid cells a tick may expand on optional replanning (a route someone is
         // already walking that a new obstacle crossed, a jam, a stall). Orders and
-        // first plans always run; optional ones wait for the next tick. A piece
+        // first plans on foot also have a separate ceiling. A piece
         // the guide settles costs about what a cell does and counts the same:
         // on a big map the guide is a third of a long search.
         public const int Budget = 4000;
         public bool Spare => spent < Budget;
-        public void NewTick() { spent = 0; Largest = default; }
+        // One in-flight search, not a map-sized heap per walker. Previews and
+        // vehicles can use the immediate frontier while this one is suspended.
+        internal const int FootBudget = 960;
+        internal int FootSpent { get; private set; }
+        readonly Queue<(Person walker,int request)> waiting = new();
+        internal void PrepareFoot() => foot ??= new Frontier();
+
+        public void NewTick(int tick=0)
+        {
+            spent = FootSpent = 0;
+            Largest = default;
+            while (waiting.Count!=0 && FootSpent<FootBudget)
+            {
+                var (walker,request)=waiting.Peek();
+                if (!walker.ResumeFoot(this,request,tick)) break;
+                waiting.Dequeue();
+                foot.Paused=false;
+            }
+        }
         // The search that expanded most cells this tick, for the load check's spike report.
         internal (int cells, Vector2 from, Vector2 to, Travel mode, bool found, bool around, int cost, int estimate) Largest;
         int lastCost, lastEstimate;
@@ -51,7 +65,7 @@ namespace Siltline
         public int Failures { get; private set; }
         public long Expanded { get; private set; }
 
-        static int Octile(int a, int b) => 10*Mathf.Max(a,b)+4*Mathf.Min(a,b);
+        static int Octile(int a, int b) => a>b ? 10*a+4*b : 10*b+4*a;
 
         static int Cell(Vector2 p) => Mathf.Clamp((int)p.y, 0, Height - 1) * Width
                                    + Mathf.Clamp((int)p.x, 0, Width - 1);
@@ -72,15 +86,25 @@ namespace Siltline
             float dx = Mathf.Abs(b.x-a.x), dy = Mathf.Abs(b.y-a.y);
             float toX = (stepX > 0 ? x+1-a.x : a.x-x) * dy;
             float toY = (stepY > 0 ? y+1-a.y : a.y-y) * dx;
-            while (x != ex || y != ey)
+            int cell=x+y*Width, row=stepY*Width, end=ex+ey*Width;
+            while (x != ex && y != ey)
             {
-                bool advanceX = x != ex && (y == ey || toX <= toY);
-                bool advanceY = y != ey && (x == ex || toY <= toX);
-                if (advanceX && advanceY && ((blocked[x+stepX+y*Width] | blocked[x+(y+stepY)*Width]) & (int)mode) != 0)
-                    return false;
-                if (advanceX) { x += stepX; toX += dy; }
-                if (advanceY) { y += stepY; toY += dx; }
-                if ((blocked[x+y*Width] & (int)mode) != 0) return false;
+                if (toX<toY) { x+=stepX; cell+=stepX; toX+=dy; }
+                else if (toY<toX) { y+=stepY; cell+=row; toY+=dx; }
+                else
+                {
+                    if (((blocked[cell+stepX]|blocked[cell+row])&(int)mode)!=0) return false;
+                    x+=stepX; y+=stepY; cell+=stepX+row;
+                    toX+=dy; toY+=dx;
+                }
+                if ((blocked[cell] & (int)mode)!=0) return false;
+            }
+            // Once either axis arrives, only a straight run remains.
+            int stride=x==ex ? row : stepX;
+            while (cell!=end)
+            {
+                cell+=stride;
+                if ((blocked[cell] & (int)mode)!=0) return false;
             }
             return true;
         }
@@ -191,6 +215,30 @@ namespace Siltline
             return best < float.PositiveInfinity;
         }
 
+        // Trucks revisit the same loading pads and unloading bays. Cache only
+        // complete permanent-ground legs, never detours around moving bodies.
+        readonly (Vector2 from,Vector2 to,int revision,List<Vector2> path)[] yardLegs = new (Vector2,Vector2,int,List<Vector2>)[16];
+        int nextYardLeg;
+
+        internal bool YardRoute(Vector2 from,Vector2 to,List<Vector2> path)
+        {
+            int revision=RevisionOf(Travel.Wheel);
+            foreach (var leg in yardLegs)
+                if (leg.path!=null && leg.revision==revision && leg.from.Equals(from) && leg.to.Equals(to))
+                {
+                    path.Clear();
+                    path.AddRange(leg.path);
+                    return true;
+                }
+            if (!Plan(from,to,Travel.Wheel,path)) return false;
+            var saved=yardLegs[nextYardLeg].path ?? new List<Vector2>(path.Count);
+            saved.Clear();
+            saved.AddRange(path);
+            yardLegs[nextYardLeg]=(from,to,revision,saved);
+            nextYardLeg=(nextYardLeg+1)%yardLegs.Length;
+            return true;
+        }
+
         // Runs from one yard must not all park on the same loading pad.
         readonly List<Vector2> pads = new();
         internal Vector2 LoadingPad(Vector2 origin)
@@ -238,10 +286,14 @@ namespace Siltline
         readonly List<int> temporary=new(128);
         internal bool Around(Vector2 start,Vector2 goal,Vector2 center,Vector2 facing,Travel mode,List<Vector2> result,bool pedestrian=false)
         {
+            // A temporary closure forces two full connectivity labellings.
+            // Don't pay for several speculative detours in one tick.
+            if (spent>=Blocks/4 || mode==Travel.Foot && !FootSpare) return false;
             if (!Free(start,mode) || !Free(goal,mode) || !Reachable(start,goal,mode)) return false;
             byte mask=(byte)mode;
             int first=Cell(start),last=Cell(goal);
             var layer=layers[mode==Travel.Foot ? 0 : 1];
+            bool touched=false;
             try
             {
                 if (!Reserve(center,facing,pedestrian)) return false;
@@ -255,12 +307,18 @@ namespace Siltline
                 }
                 // The pieces see the bodies too, so a way they close fails at
                 // once and a way round them is steered like any other route.
+                touched=true;
                 foreach (int cell in temporary) layer.Touch(cell);
-                return Plan(start,goal,mode,result);
+                return mode==Travel.Foot ? TryFootDetour(start,goal,result) : Plan(start,goal,mode,result);
             }
             finally
             {
-                foreach (int cell in temporary) { blocked[cell]&=(byte)~mask; layer.Touch(cell); }
+                // A failed reservation never changed the connectivity layer.
+                foreach (int cell in temporary)
+                {
+                    blocked[cell]&=(byte)~mask;
+                    if (touched) layer.Touch(cell);
+                }
                 // Changing the pieces and back numbers every area twice, about
                 // 360 cells' worth each on the 480 m map (0.08 ms measured):
                 // charge it, so detours in one tick stay within its share.
@@ -272,19 +330,23 @@ namespace Siltline
             {
                 float margin=mode==Travel.Wheel ? 4.65f : .55f;
                 var away=start-at;
-                for (int y=Mathf.Max(0,(int)at.y-10);y<=Mathf.Min(Height-1,(int)at.y+10);y++)
-                for (int x=Mathf.Max(0,(int)at.x-10);x<=Mathf.Min(Width-1,(int)at.x+10);x++)
+                var side=Vector2.Perpendicular(axis);
+                float gap=away.sqrMagnitude;
+                int x0=Mathf.Max(0,(int)at.x-10), x1=Mathf.Min(Width-1,(int)at.x+10);
+                int y1=Mathf.Min(Height-1,(int)at.y+10);
+                for (int y=Mathf.Max(0,(int)at.y-10);y<=y1;y++)
+                for (int x=x0;x<=x1;x++)
                 {
                     int cell=x+y*Width;
                     if (cell==first || (blocked[cell]&mask)!=0) continue;
-                    var d=Center(cell)-at;
+                    var d=new Vector2(x+.5f-at.x,y+.5f-at.y);
                     // A truck can pivot on a bend. Reserve its half-diagonal
                     // plus half a grid cell around a person who can't step away.
                     if (person ? d.sqrMagnitude>5.2f*5.2f :
                         Mathf.Abs(Vector2.Dot(d,axis))>3+margin ||
-                        Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(axis)))>1.5f+margin) continue;
+                        Mathf.Abs(Vector2.Dot(d,side))>1.5f+margin) continue;
                     // When already inside the buffer leave a way to back out.
-                    if (Vector2.Dot(d,away)>=away.sqrMagnitude) continue;
+                    if (Vector2.Dot(d,away)>=gap) continue;
                     if (cell==last) return false;
                     temporary.Add(cell);
                     blocked[cell]|=mask;
@@ -302,42 +364,70 @@ namespace Siltline
             return OpenSegment(from+offset,to+offset,mode) && OpenSegment(from-offset,to-offset,mode);
         }
 
-        bool Tight(int cell)
+        bool Tight(int cell,int x)
         {
-            if (cell<Width || cell>=Count-Width || cell%Width==0 || cell%Width==Width-1) return true;
+            if (cell<Width || cell>=Count-Width || x==0 || x==Width-1) return true;
             return ((blocked[cell-1]|blocked[cell+1]|blocked[cell-Width]|blocked[cell+Width])&(byte)Travel.Wheel)!=0;
         }
 
-        public bool Plan(Vector2 from, Vector2 to, Travel mode, List<Vector2> path)
+        public bool Plan(Vector2 from, Vector2 to, Travel mode, List<Vector2> path) =>
+            Plan(from,to,mode,path,immediate,false)==true;
+
+        // Local alternatives are disposable: never resume a search through
+        // temporary vehicle footprints after those vehicles have moved.
+        bool FootSpare => waiting.Count==0 && FootSpent<FootBudget;
+        internal bool TryFootDetour(Vector2 from,Vector2 to,List<Vector2> path) =>
+            FootSpare &&
+            Plan(from,to,Travel.Foot,path,immediate,true)==true;
+
+        internal void Enqueue(Person walker,int request) => waiting.Enqueue((walker,request));
+
+        // Null is a paused or queued request, distinct from an unreachable goal.
+        internal bool? PlanFoot(Vector2 from,Vector2 to,List<Vector2> path,bool queued,bool resume=false)
+        {
+            PrepareFoot();
+            if (!queued && waiting.Count!=0)
+            {
+                if (!Free(from,Travel.Foot) || !Cruise(from,to,Travel.Foot)) return null;
+                path.Clear();
+                path.Add(to);
+                return true;
+            }
+            return Plan(from,to,Travel.Foot,path,foot,true,resume);
+        }
+
+        bool? Plan(Vector2 from,Vector2 to,Travel mode,List<Vector2> path,Frontier work,bool limited,bool resume=false)
         {
             long t = Timings.Now;
             long before = Expanded;
-            bool found = Search(from,to,mode,path);
+            int start=spent;
+            int limit=limited ? spent+FootBudget-FootSpent : int.MaxValue;
+            if (!resume || work.Revision!=RevisionOf(mode)) work.Paused=false;
+            bool? found = Search(from,to,mode,path,work,limit);
+            if (found.HasValue) work.Paused=false;
+            if (limited) FootSpent+=spent-start;
             Timings.Lap(Timings.Part.Routes,t);
             int cells = (int)(Expanded-before);
-            if (cells > Largest.cells) Largest = (cells,from,to,mode,found,temporary.Count != 0,lastCost,lastEstimate);
+            if (cells > Largest.cells) Largest = (cells,from,to,mode,found==true,temporary.Count != 0,lastCost,lastEstimate);
             return found;
         }
 
-        bool Search(Vector2 from, Vector2 to, Travel mode, List<Vector2> path)
+        bool? Search(Vector2 from, Vector2 to, Travel mode, List<Vector2> path,Frontier work,int limit)
         {
             path.Clear();
             if (!Nearest(to, mode, out var end) || !Nearest(from, mode, out var start)) return false;
-            if (Cruise(start,end,mode))
+            if (!work.Paused && Cruise(start,end,mode))
             {
                 if (start != from) path.Add(start);
                 path.Add(end);
                 return true;
             }
-            if (!Reachable(start,end,mode))
+            if (!work.Paused && !Reachable(start,end,mode))
             {
                 ++Failures;
                 return false;
             }
 
-            if (++search == int.MaxValue) { System.Array.Clear(seen,0,Count); search = 1; }
-            ++Searches;
-            open = 0;
             int target = Cell(end), first = Cell(start);
             int tx = target % Width, ty = target / Width;
             int mask = (byte)mode;
@@ -345,9 +435,26 @@ namespace Siltline
             // So does any detour round bodies: its two ends may be close, but the
             // way round a queue can be long, and unguided it floods the ground.
             bool guided = temporary.Count != 0 || Octile(Mathf.Abs(tx-first%Width),Mathf.Abs(ty-first/Width)) > 240;
-            if (guided) Guide(Layer(mode),first,target);
-            lastEstimate = guided ? Estimate(first,first%Width,first/Width,tx,ty) : Octile(Mathf.Abs(tx-first%Width),Mathf.Abs(ty-first/Width));
-            lastCost = -1;
+            if (!work.Paused)
+            {
+                if (spent>=limit) return null;
+                ++Searches;
+                work.Begin(RevisionOf(mode));
+                if (guided) work.BeginGuide(Layer(mode),first,target);
+            }
+            if (guided && !work.FinishGuide(ref spent,limit)) return null;
+            var cost=work.cost;
+            var seen=work.seen;
+            var previous=work.previous;
+            var position=work.position;
+            int search=work.search;
+            if (work.open==0)
+            {
+                work.EstimateAtStart=guided ? work.Estimate(first,first%Width,first/Width,tx,ty) : Octile(Mathf.Abs(tx-first%Width),Mathf.Abs(ty-first/Width));
+                work.Push(first,-1,0,0);
+            }
+            lastEstimate=work.EstimateAtStart;
+            lastCost=-1;
             // Vehicles pay to keep off walls and to turn, which the estimate
             // leaves out: lean on it harder for them.
             int lean = mode == Travel.Wheel ? 10 : 9;
@@ -355,11 +462,11 @@ namespace Siltline
             // when the tick's share runs out. The tick's first may use all of it,
             // never more: a way round a queue that long is not worth a stall.
             bool optional = temporary.Count != 0;
-            Push(first, -1, 0, 0);
-            while (open > 0)
+            while (work.open > 0)
             {
                 if (optional && !Spare) return false;
-                int here = Pop();
+                if (spent>=limit) return null;
+                int here = work.Pop();
                 ++Expanded;
                 ++spent;
                 if (here == target)
@@ -383,28 +490,31 @@ namespace Siltline
                     return true;
                 }
                 int x = here % Width, y = here / Width;
+                int baseCost=cost[here];
                 for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx)
                 {
                     int nx = x + dx, ny = y + dy;
                     if (nx < 0 || ny < 0 || nx >= Width || ny >= Height) continue;
                     int next = nx + ny * Width;
-                    if ((blocked[next] & mask) != 0 || (seen[next] == search && position[next] < 0)) continue;
+                    if ((blocked[next] & mask) != 0) continue;
                     bool diagonal = dx != 0 && dy != 0;
+                    int g = baseCost + (diagonal ? 14 : 10);
+                    // Turn and wall penalties can only raise this lower bound.
+                    bool known=seen[next]==search;
+                    if (known && (position[next]<0 || g>=cost[next])) continue;
                     if (diagonal && ((blocked[here + dx] | blocked[here + dy * Width]) & mask) != 0)
                         continue;
-                    int g = cost[here] + (diagonal ? 14 : 10);
                     if (mode==Travel.Wheel)
                     {
-                        if (Tight(next)) g+=7;
+                        if (Tight(next,nx)) g+=7;
                         if (here!=first && next-here!=here-previous[here]) g+=4;
+                        if (known && g>=cost[next]) continue;
                     }
-                    if (seen[next] == search && g >= cost[next]) continue;
-                    int a = Mathf.Abs(tx - nx), b = Mathf.Abs(ty - ny);
                     // Favour progress on long open stretches instead of expanding an entire
                     // equal-cost front. Smoothing subsequently removes grid-shaped stairs.
-                    int estimate = guided ? Estimate(next,nx,ny,tx,ty) : Octile(a,b);
-                    Push(next, here, g, 8*g+lean*estimate);
+                    int estimate = guided ? work.Estimate(next,nx,ny,tx,ty) : Octile(Mathf.Abs(tx-nx),Mathf.Abs(ty-ny));
+                    work.Push(next, here, g, 8*g+lean*estimate);
                 }
             }
             ++Failures;
@@ -502,6 +612,9 @@ namespace Siltline
         // pieces do, without flooding the whole field after each new obstacle.
         // Only blocks whose ground changed are split again.
         const int Side = 8, Across = Width/Side, Down = Height/Side, Blocks = Across*Down, Parts = 16;
+        // Only follow an offset when the corresponding edge mask is nonzero;
+        // Join never links across the edge of the map.
+        static readonly int[] neighbour = { Parts, Across*Parts, -Parts, -Across*Parts };
 
         static int BlockOf(int cell) => cell/Width/Side*Across+cell%Width/Side;
 
@@ -523,6 +636,10 @@ namespace Siltline
             readonly byte[] parts = new byte[Blocks];
             // Per piece and direction, the pieces it touches in that neighbouring block, as bits.
             internal readonly ushort[] touch = new ushort[Blocks*Parts*4];
+            // Almost every block has just one piece. Cache its four two-hop
+            // masks together, in the same order the guide visits them.
+            readonly ushort[] corners = new ushort[Blocks*4];
+            readonly bool[] cornersReady = new bool[Blocks];
             readonly int[] area = new int[Blocks*Parts];
             // What crossing each piece costs against open ground, in percent:
             // wheels pay for every cell beside a wall or fence (see Tight).
@@ -557,7 +674,19 @@ namespace Siltline
                 foreach (int b in dirty) Split(b);
                 foreach (int b in dirty)
                 {
-                    for (int dir = 0; dir < 4; ++dir) Join(b,dir);
+                    // Join writes both sides. A marked neighbour still has
+                    // its turn to come, so leave that edge to it.
+                    for (int dir = 0; dir < 4; ++dir)
+                    {
+                        int other=Beside(b,dir);
+                        if (other>=0 && !marked[other]) Join(b,dir,other);
+                    }
+                    // A changed block can be the start, middle or end of
+                    // a diagonal, including while a truck reserves ground.
+                    int x=b%Across, y=b/Across;
+                    for (int j=y>0 ? y-1 : y;j<=y+1 && j<Down;j++)
+                    for (int i=x>0 ? x-1 : x;i<=x+1 && i<Across;i++)
+                        cornersReady[j*Across+i]=false;
                     marked[b] = false;
                 }
                 dirty.Clear();
@@ -610,11 +739,10 @@ namespace Siltline
                 for (int k = 0; k < parts[b]; ++k) weight[b*Parts+k] = (short)(100+70*tight[k]/Mathf.Max(1,size[k]));
             }
 
-            void Join(int b, int dir)
+            void Join(int b, int dir,int other)
             {
-                int other = Beside(b,dir), back = (dir+2)%4;
+                int back = (dir+2)%4;
                 for (int k = 0; k < Parts; ++k) touch[(b*Parts+k)*4+dir] = 0;
-                if (other < 0) return;
                 for (int k = 0; k < Parts; ++k) touch[(other*Parts+k)*4+back] = 0;
                 int x0 = b%Across*Side, y0 = b/Across*Side;
                 for (int i = 0; i < Side; ++i)
@@ -633,6 +761,32 @@ namespace Siltline
                 }
             }
 
+            int Through(int node,int first,int second)
+            {
+                int bits=touch[node*4+first];
+                if (bits==0) return 0;
+                int other=node/Parts*Parts+neighbour[first];
+                if (bits==1) return touch[other*4+second];
+                int reach=0;
+                for (int j=0;bits!=0;++j,bits>>=1)
+                    if ((bits&1)!=0) reach|=touch[(other+j)*4+second];
+                return reach;
+            }
+
+            internal int Diagonal(int node,int h,int v)
+            {
+                if (node%Parts!=0) return Through(node,h,v)|Through(node,v,h);
+                int block=node/Parts;
+                if (!cornersReady[block])
+                {
+                    for (int x=0;x<=2;x+=2)
+                    for (int y=1;y<=3;y+=2)
+                        corners[block*4+x+y/2]=(ushort)(Through(node,x,y)|Through(node,y,x));
+                    cornersReady[block]=true;
+                }
+                return corners[block*4+h+v/2];
+            }
+
             // Number the connected areas, piece by piece.
             void Label()
             {
@@ -648,12 +802,12 @@ namespace Siltline
                     stack[top++] = seed;
                     while (top > 0)
                     {
-                        int node = stack[--top], block = node/Parts;
+                        int node = stack[--top], first = node/Parts*Parts;
                         for (int dir = 0; dir < 4; ++dir)
                         {
                             int bits = touch[node*4+dir];
                             if (bits == 0) continue;
-                            int other = Beside(block,dir)*Parts;
+                            int other = first+neighbour[dir];
                             for (int j = 0; bits != 0; ++j, bits >>= 1)
                                 if ((bits & 1) != 0 && area[other+j] == 0)
                                 {
@@ -666,175 +820,218 @@ namespace Siltline
             }
         }
 
-        // A search over pieces from the target towards the start: for every
-        // piece it settles, the way round obstacles to the target and the piece
-        // that way goes through next. Each piece stands at its block's centre,
-        // the target's at the target. It stops a block past the start: the cell
-        // search stays near that way, and further pieces are only bounded.
-        const int Nodes = Blocks*Parts;
-        readonly int[] guideCost = new int[Nodes], guideNext = new int[Nodes], guideSeen = new int[Nodes];
-        readonly int[] guideHeap = new int[Nodes+1], guideRank = new int[Nodes], guideSlot = new int[Nodes];
-        int guideOpen, guideSearch, guideFloor, guideTarget, guideX, guideY, guideStartX, guideStartY;
-        Pieces guideLayer;
-
-        void Anchor(int node, out int x, out int y)
+        sealed class Frontier
         {
-            if (node == guideTarget) { x = guideX; y = guideY; return; }
-            int b = node/Parts;
-            x = b%Across*Side+Side/2;
-            y = b/Across*Side+Side/2;
-        }
+            public readonly int[] previous = new int[Count], cost = new int[Count];
+            readonly int[] priority = new int[Count], heap = new int[Count + 1];
+            public readonly int[] position = new int[Count], seen = new int[Count];
+            public int open, search, Revision, EstimateAtStart;
+            public bool Paused;
 
-        void Guide(Pieces layer, int first, int target)
-        {
-            guideLayer = layer;
-            if (++guideSearch == int.MaxValue) { System.Array.Clear(guideSeen,0,Nodes); guideSearch = 1; }
-            guideOpen = 0;
-            guideTarget = layer.Node(target);
-            int start = layer.Node(first);
-            guideX = target%Width; guideY = target/Width;
-            guideStartX = first%Width; guideStartY = first/Width;
-            GuideReach(guideTarget,-1,0);
-            int stop = int.MaxValue;
-            guideFloor = 0;
-            while (guideOpen > 0)
+            public void Begin(int revision)
             {
-                int node = GuidePop();
-                ++spent;
-                guideFloor = guideRank[node];
-                if (guideFloor > stop) break;
-                // Settle two blocks round the start as well: cells in pieces the
-                // guide never settled fall back to the straight line, and a long
-                // search would flood the ground about its start.
-                if (node == start) stop = guideFloor+Side*20;
-                int block = node/Parts, cost = guideCost[node];
-                for (int dir = 0; dir < 4; ++dir)
+                if (++search == int.MaxValue)
                 {
-                    int bits = layer.touch[node*4+dir];
-                    if (bits == 0) continue;
-                    int other = Beside(block,dir)*Parts;
-                    for (int j = 0; bits != 0; ++j, bits >>= 1)
-                        if ((bits & 1) != 0) GuideReach(other+j,node,cost);
+                    System.Array.Clear(seen, 0, Count);
+                    search = 1;
                 }
-                // Diagonal neighbours, through either block beside both.
-                for (int h = 0; h <= 2; h += 2)
-                for (int v = 1; v <= 3; v += 2)
+                open = 0;
+                Revision = revision;
+                Paused = true;
+            }
+
+            // A search over pieces from the target towards the start: for every
+            // piece it settles, the way round obstacles to the target and the piece
+            // that way goes through next. Each piece stands at its block's centre,
+            // the target's at the target. It stops a block past the start: the cell
+            // search stays near that way, and further pieces are only bounded.
+            const int Nodes = Blocks * Parts;
+            readonly int[] guideCost = new int[Nodes], guideNext = new int[Nodes], guideSeen = new int[Nodes];
+            readonly int[] guideHeap = new int[Nodes + 1], guideRank = new int[Nodes], guideSlot = new int[Nodes];
+            int guideOpen, guideSearch, guideFloor, guideTarget, guideX, guideY, guideStartX, guideStartY;
+            Pieces guideLayer;
+
+            void Anchor(int node, out int x, out int y)
+            {
+                if (node == guideTarget)
                 {
-                    int across = Beside(block,h), along = Beside(block,v);
-                    if (across < 0 || along < 0) continue;
-                    int corner = Beside(across,v), reach = 0;
-                    for (int bits = layer.touch[node*4+h], j = 0; bits != 0; ++j, bits >>= 1)
-                        if ((bits & 1) != 0) reach |= layer.touch[(across*Parts+j)*4+v];
-                    for (int bits = layer.touch[node*4+v], j = 0; bits != 0; ++j, bits >>= 1)
-                        if ((bits & 1) != 0) reach |= layer.touch[(along*Parts+j)*4+h];
-                    for (int j = 0; reach != 0; ++j, reach >>= 1)
-                        if ((reach & 1) != 0) GuideReach(corner*Parts+j,node,cost);
+                    x = guideX;
+                    y = guideY;
+                    return;
                 }
+                int b = node / Parts;
+                x = b % Across * Side + Side / 2;
+                y = b / Across * Side + Side / 2;
             }
-        }
 
-        void GuideReach(int node, int from, int cost)
-        {
-            bool seen = guideSeen[node] == guideSearch;
-            if (seen && guideSlot[node] < 0) return;
-            Anchor(node,out int x,out int y);
-            if (from >= 0)
+            int guideStart, guideStop;
+            public void BeginGuide(Pieces layer, int first, int target)
             {
-                Anchor(from,out int fx,out int fy);
-                cost += Octile(Mathf.Abs(x-fx),Mathf.Abs(y-fy))*guideLayer.weight[node]/100;
+                guideLayer = layer;
+                if (++guideSearch == int.MaxValue)
+                {
+                    System.Array.Clear(guideSeen, 0, Nodes);
+                    guideSearch = 1;
+                }
+                guideOpen = 0;
+                guideTarget = layer.Node(target);
+                guideStart = layer.Node(first);
+                guideX = target % Width;
+                guideY = target / Width;
+                guideStartX = first % Width;
+                guideStartY = first / Width;
+                GuideReach(guideTarget, -1, 0, 0);
+                guideStop = int.MaxValue;
+                guideFloor = 0;
             }
-            if (seen && cost >= guideCost[node]) return;
-            guideCost[node] = cost;
-            guideNext[node] = from;
-            int rank = cost+Octile(Mathf.Abs(x-guideStartX),Mathf.Abs(y-guideStartY));
-            guideRank[node] = rank;
-            int slot = seen ? guideSlot[node] : ++guideOpen;
-            guideSeen[node] = guideSearch;
-            while (slot > 1 && guideRank[guideHeap[slot/2]] > rank)
-            {
-                guideHeap[slot] = guideHeap[slot/2];
-                guideSlot[guideHeap[slot]] = slot;
-                slot /= 2;
-            }
-            guideHeap[slot] = node;
-            guideSlot[node] = slot;
-        }
 
-        int GuidePop()
-        {
-            int node = guideHeap[1], last = guideHeap[guideOpen--];
-            guideSlot[node] = -1;
-            if (guideOpen == 0) return node;
-            int slot = 1;
-            while (slot*2 <= guideOpen)
+            public bool FinishGuide(ref int spent, int limit)
             {
-                int child = slot*2;
-                if (child < guideOpen && guideRank[guideHeap[child+1]] < guideRank[guideHeap[child]]) ++child;
-                if (guideRank[guideHeap[child]] >= guideRank[last]) break;
-                guideHeap[slot] = guideHeap[child];
-                guideSlot[guideHeap[slot]] = slot;
-                slot = child;
+                var layer = guideLayer;
+                while (guideOpen > 0)
+                {
+                    if (spent >= limit) return false;
+                    int node = GuidePop();
+                    ++spent;
+                    guideFloor = guideRank[node];
+                    if (guideFloor > guideStop)
+                    {
+                        guideOpen = 0;
+                        break;
+                    }
+                    // Settle two blocks round the start as well: cells in pieces the
+                    // guide never settled fall back to the straight line, and a long
+                    // search would flood the ground about its start.
+                    if (node == guideStart) guideStop = guideFloor + Side * 20;
+                    int first = node / Parts * Parts, cost = guideCost[node];
+                    for (int dir = 0; dir < 4; ++dir)
+                    {
+                        int bits = layer.touch[node * 4 + dir];
+                        if (bits == 0) continue;
+                        int other = first+neighbour[dir];
+                        for (int j = 0; bits != 0; ++j, bits >>= 1)
+                            if ((bits & 1) != 0) GuideReach(other + j, node, cost, Side*10);
+                    }
+                    // Diagonal neighbours, through either block beside both.
+                    for (int h = 0; h <= 2; h += 2)
+                        for (int v = 1; v <= 3; v += 2)
+                        {
+                            int reach=layer.Diagonal(node,h,v);
+                            int corner=first+neighbour[h]+neighbour[v];
+                            for (int j = 0; reach != 0; ++j, reach >>= 1)
+                                if ((reach & 1) != 0) GuideReach(corner + j, node, cost, Side*14);
+                        }
+                }
+                return true;
             }
-            guideHeap[slot] = last;
-            guideSlot[last] = slot;
-            return node;
-        }
 
-        // The cell search's estimate of the way on from a cell: through the
-        // piece the guide's way leaves its piece by, or, where the guide did not
-        // settle, at least what it had reached less the way back to the start.
-        int Estimate(int cell, int x, int y, int tx, int ty)
-        {
-            int direct = Octile(Mathf.Abs(tx-x),Mathf.Abs(ty-y));
-            if (!guideLayer.Open(cell)) return direct;
-            int node = guideLayer.Node(cell);
-            if (guideSeen[node] == guideSearch && guideSlot[node] < 0)
+            void GuideReach(int node, int from, int cost, int distance)
             {
-                int next = guideNext[node];
-                if (next < 0) return direct;
-                Anchor(next,out int ax,out int ay);
-                return Mathf.Max(direct,guideCost[next]+Octile(Mathf.Abs(ax-x),Mathf.Abs(ay-y))*guideLayer.weight[node]/100);
+                bool seen = guideSeen[node] == guideSearch;
+                if (seen && guideSlot[node] < 0) return;
+                // Centres are exactly one block apart except at the target,
+                // anchored to the requested cell rather than its block centre.
+                if (from == guideTarget)
+                {
+                    Anchor(node,out int nx,out int ny);
+                    distance=Octile(Mathf.Abs(nx-guideX),Mathf.Abs(ny-guideY));
+                }
+                cost+=distance*guideLayer.weight[node]/100;
+                if (seen && cost >= guideCost[node]) return;
+                Anchor(node, out int x, out int y);
+                guideCost[node] = cost;
+                guideNext[node] = from;
+                int rank = cost + Octile(Mathf.Abs(x - guideStartX), Mathf.Abs(y - guideStartY));
+                guideRank[node] = rank;
+                int slot = seen ? guideSlot[node] : ++guideOpen;
+                guideSeen[node] = guideSearch;
+                while (slot > 1 && guideRank[guideHeap[slot / 2]] > rank)
+                {
+                    guideHeap[slot] = guideHeap[slot / 2];
+                    guideSlot[guideHeap[slot]] = slot;
+                    slot /= 2;
+                }
+                guideHeap[slot] = node;
+                guideSlot[node] = slot;
             }
-            return Mathf.Max(direct,guideFloor-Octile(Mathf.Abs(x-guideStartX),Mathf.Abs(y-guideStartY))-Side*20);
-        }
 
-        void Put(int slot, int cell)
-        {
-            heap[slot] = cell;
-            position[cell] = slot;
-        }
-
-        void Push(int cell, int parent, int g, int f)
-        {
-            previous[cell] = parent;
-            cost[cell] = g;
-            priority[cell] = f;
-            int slot = seen[cell] == search ? position[cell] : ++open;
-            seen[cell] = search;
-            while (slot > 1 && priority[heap[slot / 2]] > f)
+            int GuidePop()
             {
-                Put(slot, heap[slot / 2]);
-                slot /= 2;
+                int node = guideHeap[1], last = guideHeap[guideOpen--];
+                guideSlot[node] = -1;
+                if (guideOpen == 0) return node;
+                int slot = 1;
+                while (slot * 2 <= guideOpen)
+                {
+                    int child = slot * 2;
+                    if (child < guideOpen && guideRank[guideHeap[child + 1]] < guideRank[guideHeap[child]]) ++child;
+                    if (guideRank[guideHeap[child]] >= guideRank[last]) break;
+                    guideHeap[slot] = guideHeap[child];
+                    guideSlot[guideHeap[slot]] = slot;
+                    slot = child;
+                }
+                guideHeap[slot] = last;
+                guideSlot[last] = slot;
+                return node;
             }
-            Put(slot, cell);
-        }
 
-        int Pop()
-        {
-            int cell = heap[1], last = heap[open--];
-            position[cell] = -1;
-            if (open == 0) return cell;
-            int slot = 1;
-            while (slot * 2 <= open)
+            // The cell search's estimate of the way on from a cell: through the
+            // piece the guide's way leaves its piece by, or, where the guide did not
+            // settle, at least what it had reached less the way back to the start.
+            public int Estimate(int cell, int x, int y, int tx, int ty)
             {
-                int child = slot * 2;
-                if (child < open && priority[heap[child + 1]] < priority[heap[child]]) ++child;
-                if (priority[heap[child]] >= priority[last]) break;
-                Put(slot, heap[child]);
-                slot = child;
+                int direct = Octile(Mathf.Abs(tx - x), Mathf.Abs(ty - y));
+                if (!guideLayer.Open(cell)) return direct;
+                int node = guideLayer.Node(cell);
+                if (guideSeen[node] == guideSearch && guideSlot[node] < 0)
+                {
+                    int next = guideNext[node];
+                    if (next < 0) return direct;
+                    Anchor(next, out int ax, out int ay);
+                    return Mathf.Max(direct,
+                                     guideCost[next] + Octile(Mathf.Abs(ax - x), Mathf.Abs(ay - y)) * guideLayer.weight[node] / 100);
+                }
+                return Mathf.Max(direct, guideFloor - Octile(Mathf.Abs(x - guideStartX), Mathf.Abs(y - guideStartY)) - Side * 20);
             }
-            Put(slot, last);
-            return cell;
+
+            void Put(int slot, int cell)
+            {
+                heap[slot] = cell;
+                position[cell] = slot;
+            }
+
+            public void Push(int cell, int parent, int g, int f)
+            {
+                previous[cell] = parent;
+                cost[cell] = g;
+                priority[cell] = f;
+                int slot = seen[cell] == search ? position[cell] : ++open;
+                seen[cell] = search;
+                while (slot > 1 && priority[heap[slot / 2]] > f)
+                {
+                    Put(slot, heap[slot / 2]);
+                    slot /= 2;
+                }
+                Put(slot, cell);
+            }
+
+            public int Pop()
+            {
+                int cell = heap[1], last = heap[open--];
+                position[cell] = -1;
+                if (open == 0) return cell;
+                int slot = 1;
+                while (slot * 2 <= open)
+                {
+                    int child = slot * 2;
+                    if (child < open && priority[heap[child + 1]] < priority[heap[child]]) ++child;
+                    if (priority[heap[child]] >= priority[last]) break;
+                    Put(slot, heap[child]);
+                    slot = child;
+                }
+                Put(slot, last);
+                return cell;
+            }
         }
     }
 }

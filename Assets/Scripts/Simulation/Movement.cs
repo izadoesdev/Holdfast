@@ -661,6 +661,7 @@ namespace Siltline
         // Metres of route left: to the next waypoint, then along the rest.
         float Remaining()
         {
+            if (pendingFoot) return (destination-Position).magnitude;
             if (tailCursor != cursor)
             {
                 tailCursor = cursor;
@@ -951,27 +952,34 @@ namespace Siltline
             return map.NearBarrier(p) && map.Shore(p)>1.8f ? 1 : 0;
         }
 
+        // Take a short, reversible first step while A* still owns its original
+        // start cell. Never round a blind corner before we know the first leg.
+        void StartFootOrder(Routes nav)
+        {
+            var direction=(footEnd-Position).normalized;
+            Facing=Rotate(Facing,Mathf.Clamp(Vector2.SignedAngle(Facing,direction),-9,9));
+            // Replans often mean the direct way is already jammed.
+            if (!startingOrder) return;
+            float speed=Mathf.Min(1,Team.Stats.Speed)*Headway;
+            Velocity=Vector2.MoveTowards(Velocity,direction*speed,9*Skirmish.Step);
+            var step=Vector2.MoveTowards(Position,footEnd,Velocity.magnitude*Skirmish.Step);
+            if ((step-footStart).sqrMagnitude>1 || OutsideHull(step,nav)!=step ||
+                !nav.OpenSegment(Position,step,Travel.Foot) || !nav.OpenSegment(step,footStart,Travel.Foot))
+            {
+                Velocity=Vector2.zero;
+                return;
+            }
+            Position=step;
+        }
+
         void TravelStep(Battlefield map,int tick)
         {
             var nav = map.Routes;
             var mode = Team.Stats.Travel;
-            // A held-back route: plan it when the tick has room or the wait is
-            // up; meanwhile stand on the one-point path, turning to the goal.
-            if (pendingWait > 0)
+            if (pendingFoot)
             {
-                if (LastOrder != pendingOrder || cursor != 0 || steps.Count != 1) pendingWait = 0;
-                else if (nav.Spare || --pendingWait == 0)
-                {
-                    planNow = true;
-                    Route(map,destination,Duty);
-                    planNow = false;
-                }
-                else
-                {
-                    Velocity = Vector2.zero;
-                    if (face != Vector2.zero) Facing = Rotate(Facing,Mathf.Clamp(Vector2.SignedAngle(Facing,face),-9,9));
-                    return;
-                }
+                StartFootOrder(nav);
+                return;
             }
             bool walking = Walking;
             int revision = walking ? nav.RevisionOf(mode) : plannedAt;
@@ -984,6 +992,7 @@ namespace Siltline
                     if (!nav.OpenSegment(from,steps[i],mode))
                     {
                         Route(map,destination,Duty);
+                        if (pendingFoot) return;
                         walking = Walking;
                         break;
                     }
@@ -1101,7 +1110,7 @@ namespace Siltline
                 else if (mode==Travel.Wheel && Driver?.Behind is { } parked && (!parked.Moving || parked.Still>=60))
                     PassVehicle(nav,parked.At,parked.Facing,tick);
                 else Replan(map);
-                if (!Walking) return;
+                if (!Walking || pendingFoot) return;
             }
             if (confined>=200 && Duty==Duty.SeekingShelter)
             {
@@ -1333,7 +1342,7 @@ namespace Siltline
         }
         internal void PassVehicle(Routes nav,Vector2 center,Vector2 axis,int tick,bool pedestrian=false)
         {
-            if (!Walking || !nav.Spare || (!pedestrian && tick<detourAt)) return;
+            if (!Walking || pendingFoot || !nav.Spare || (!pedestrian && tick<detourAt)) return;
             if (Team.Stats.Human && Battlefield.DistanceToLine(center,Position,steps[cursor])>3.25f) return;
             detourAt=tick+40;
             bypass ??= new(12);

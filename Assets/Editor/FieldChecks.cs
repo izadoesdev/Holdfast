@@ -719,11 +719,12 @@ namespace Siltline.Editor
             int returnTicks=6000*Battlefield.Width/320;
             for (int i=0;i<returnTicks && !alone.Recovered;i++)
             {
+                map.Routes.NewTick(i);
                 escort.Step(map,i);
                 returning|=escort.Duty==Duty.Carrying;
             }
             Require(returning && alone.Recovered && alone.Health==Condition.Dead &&
-                (alone.Position-map.Opposite).sqrMagnitude<25,"resident recovery did not bring the fallen home");
+                (alone.Position-map.Opposite).sqrMagnitude<25,$"resident recovery did not bring the fallen home: carrying {returning}, {escort.Position} {escort.Duty} walking {escort.Walking}, patient {alone.Position}, goal {map.Opposite}, searches {map.Routes.Searches}");
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             var isolated=new Battlefield(flat);

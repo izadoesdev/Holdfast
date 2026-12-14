@@ -102,7 +102,15 @@ namespace Siltline
             var layout = new List<(Vector2 at, Vector2 facing)>();
             var rooms = new List<(int storey, Vector3[] via, Vector2 cover)>();
             half = Rooms(model,layout,rooms);
-            if (layout.Count == 0) half = Layout(model,layout);
+            if (layout.Count == 0)
+            {
+                // Built works are drawn squeezed across the ground (Blueprint.Scale):
+                // their posts and walls move in with the model.
+                half = Layout(model,layout);
+                float k = Blueprint.ModelScale(model);
+                half *= k;
+                for (int i = 0; i < layout.Count; ++i) layout[i] = (layout[i].at*k,layout[i].facing);
+            }
             posts = new Vector2[layout.Count];
             facings = new Vector2[layout.Count];
             for (int i = 0; i < layout.Count; ++i)

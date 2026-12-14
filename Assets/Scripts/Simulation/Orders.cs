@@ -355,6 +355,20 @@ namespace Siltline
             return nearest;
         }
 
+        // Roughly how long a crew takes to walk over and build it, for the preview.
+        public static int BuildSeconds(Works type, float length, Group crew, Vector2 at)
+        {
+            var plan = Blueprint.Of(type);
+            int hands = 0;
+            foreach (var p in crew.People) if (p.Condition != Condition.Dead && p.Duty != Duty.Evacuated) ++hands;
+            float rate = plan.Rate(crew.Role)*(crew.Role == Role.Mole ? 1 : Mathf.Max(1,hands));
+            if (rate <= 0) return -1;
+            float total = plan.Line ? plan.Work*Mathf.Max(1,length) : plan.Work;
+            // An excavator only levels the first part of a building's ground.
+            if (crew.Role == Role.Mole && !plan.Line) total *= .4f;
+            return Mathf.CeilToInt(total/rate+(crew.Position-at).magnitude/crew.Stats.Speed);
+        }
+
         // Why the company can't start this blueprint at all right now. Work
         // never waits on a free crew: it is planned and picked up when one is.
         public string BuildError(Works type, Group selected = null) => BuildError(Company,type);
@@ -400,36 +414,187 @@ namespace Siltline
             return Mathf.Abs(local.x) <= width*.5f+gap && Mathf.Abs(local.y) <= depth*.5f+gap;
         }
 
-        // Whether a building fits: open, dry ground clear of other buildings,
-        // planned work, trenches and the delivery lanes. People standing on the
-        // spot are no obstacle; they step aside when the work is placed.
+        // Base areas: production and service buildings go up near a forward base
+        // or the HQ, or close to an outpost or depot that keeps them supplied.
+        public static float BaseReach(Works type) => type switch
+        {
+            Works.ForwardBase => 50, Works.Outpost or Works.Depot => 28, _ => 0
+        };
+        public const float PresenceReach = 30, BuildingStandoff = 25, DefenceStandoff = 8;
+
+        internal bool InBaseArea(Force f, Vector2 p)
+        {
+            foreach (var site in f.Sites)
+            {
+                float r = BaseReach(site.Type);
+                if (!site.Lost && r > 0 && DistanceSquared(site.Position,p) < r*r) return true;
+            }
+            return false;
+        }
+
+        // Where our people are: a base area, or within reach of any unit on the ground.
+        internal bool Present(Force f, Vector2 p)
+        {
+            if (InBaseArea(f,p)) return true;
+            foreach (var team in Teams(f.Side))
+                if (!team.Safe && !team.Wiped &&
+                    DistanceSquared(team.Leader.Position,p) < PresenceReach*PresenceReach) return true;
+            return false;
+        }
+
+        // The nearest enemy this side's headquarters has heard of in the last minute.
+        internal bool NearestThreat(Force f, Vector2 p, float within, out Vector2 threat)
+        {
+            threat = p;
+            float best = within*within;
+            bool found = false;
+            foreach (var pair in Desk(f.Side).Contacts)
+            {
+                var c = pair.Value;
+                if (Ticks-c.At > 1200) continue;
+                float d = DistanceSquared(c.Position,p);
+                if (d < best) { best = d; threat = c.Position; found = true; }
+            }
+            return found;
+        }
+
+        // Area and enemy rules shared by buildings, lines and the ground tint.
+        internal string AreaError(Force f, Blueprint plan, Vector2 p)
+        {
+            if (plan.NeedsBase ? !InBaseArea(f,p) : !Present(f,p)) return "Outside build area";
+            if (NearestThreat(f,p,plan.Defence ? DefenceStandoff : BuildingStandoff,out _)) return "Enemy too close";
+            return null;
+        }
+
+        // The most height a footprint may span: buildings a fifth of their
+        // length, dug-in defences nearly a third, never less than 70 cm.
+        static float Size(Blueprint plan) => plan.Line ? 2 : Mathf.Max(plan.Width,plan.Depth);
+        static float Grade(Blueprint plan) => Mathf.Max(.7f/Size(plan),plan.Defence ? .3f : .2f);
+        static float Steepness(Blueprint plan) => Grade(plan)*Size(plan);
+
+        // Why a point of ground can't take work: a building, scenery or trees.
+        string Blocker(Vector2 p, bool clearGrowth)
+        {
+            foreach (var b in Map.Structures)
+                if (!b.Collapsed && b.Contains(p,.3f)) return "Blocked by "+(b.Service?.Name ?? b.Name);
+            if (!clearGrowth && Map.Routes.Buildable(p)) return "Trees in the way";
+            return "Blocked by rocks or fences";
+        }
+
+        // Whether one point of ground could take this kind of work: the tint
+        // under the build tool. The full footprint is checked by Placement.
+        public string GroundAt(Works type, Vector2 p)
+        {
+            var plan = Blueprint.Of(type);
+            var f = Company;
+            if (!Battlefield.Inside(p,1)) return "Too close to the edge";
+            string error = AreaError(f,plan,p);
+            if (error != null) return error;
+            if (Map.Shore(p) < 1.3f || Map.Bridge(p,4)) return "Too near the water";
+            if (!plan.Line && Map.OnRoad(p)) return "On a road";
+            if (!Map.Routes.Buildable(p)) return Blocker(p,true);
+            if (type != Works.Trench && Map.CutWeight(p) > .45f) return "A trench is in the way";
+            if (Company.Inbound.Reserved(p,.2f) || Rival.Inbound.Reserved(p,.2f)) return "Leave the delivery road open";
+            const float span = 1.5f;
+            float h = Map.Natural(p);
+            float rise = Mathf.Max(Mathf.Abs(Map.Natural(p+new Vector2(span,0))-h),Mathf.Abs(Map.Natural(p+new Vector2(0,span))-h));
+            return rise > Grade(plan)*span ? "Too steep" : null;
+        }
+
+        // Whether a building fits: open, dry, fairly level ground inside the
+        // build area, off the roads and clear of other buildings, planned work,
+        // trenches and the delivery lanes. People standing on the spot are no
+        // obstacle; they step aside when the work is placed.
         internal string Placement(Force f, Works type, Vector2 at, float yaw,bool clearGrowth=true)
         {
             var plan = Blueprint.Of(type);
             if (!Battlefield.Inside(at,plan.Radius+1)) return "Too close to the edge";
+            string error = AreaError(f,plan,at);
+            if (error != null) return error;
             float hw = plan.Width*.5f+.4f, hd = plan.Depth*.5f+.4f;
+            float low = float.MaxValue, high = float.MinValue;
             for (float z = -hd; z <= hd+.01f; z += .9f)
             for (float x = -hw; x <= hw+.01f; x += .9f)
             {
                 var p = Footprint.ToWorld(new Vector2(x,z),at,yaw);
                 if (Map.Shore(p) < 1.48f || Map.Bridge(p,4)) return "Too near the water";
-                if (!(clearGrowth ? Map.Routes.Buildable(p) : Map.Routes.Free(p,Travel.Foot))) return "Obstructed ground";
+                bool inner = Mathf.Abs(x) <= hw-.4f && Mathf.Abs(z) <= hd-.4f;
+                if (inner && Map.OnRoad(p)) return "On a road";
+                if (!(clearGrowth ? Map.Routes.Buildable(p) : Map.Routes.Free(p,Travel.Foot))) return Blocker(p,clearGrowth);
                 if (Map.CutWeight(p) > .45f) return "A trench is in the way";
                 if (Company.Inbound.Reserved(p,.2f) || Rival.Inbound.Reserved(p,.2f)) return "Leave the delivery road open";
+                float h = Map.Natural(p);
+                if (h < low) low = h;
+                if (h > high) high = h;
             }
+            if (high-low > Steepness(plan)) return "Too steep";
             foreach (var side in sides)
                 foreach (var site in side.Sites)
                     if (!site.Lost && Footprint.Overlap(at,yaw,plan.Width,plan.Depth,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,1.2f))
-                        return "Too close to "+(site.Seen || site.Side == f.Side ? site.Name : "another building");
+                        return "Blocked by "+(site.Seen || site.Side == f.Side ? site.Name : "another building");
             foreach (var job in f.Works)
             {
                 if (!job.Line && Footprint.Overlap(at,yaw,plan.Width,plan.Depth,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,1.2f))
-                    return "Work area reserved";
+                    return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
                 if (job.Line)
                     for (float m = 0; m <= job.Length; m += 1)
-                        if (InRect(job.Along(m),at,yaw,plan.Width,plan.Depth,job.Plan.Width*.5f)) return "Work area reserved";
+                        if (InRect(job.Along(m),at,yaw,plan.Width,plan.Depth,job.Plan.Width*.5f)) return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
             }
             return null;
+        }
+
+        // Where a building settles and which way it faces when the player hasn't
+        // turned it: gun pits, bunkers, towers and outposts face the nearest
+        // known enemy (or the enemy's HQ) and step back behind a trench they
+        // touch; other buildings turn their front to a road beside them.
+        public Vector2 Settle(Works type, Vector2 at, float fallback, out float yaw)
+        {
+            var plan = Blueprint.Of(type);
+            yaw = fallback;
+            if (plan.Line || !plan.Placeable) return at;
+            var f = Company;
+            if (plan.Garrison)
+            {
+                var threat = NearestThreat(f,at,150,out var seen) ? seen : Rival.Sites[0].Position;
+                var toward = threat-at;
+                // Behind a trench the footprint touches, on our side, facing across it.
+                float reach = plan.Radius+Blueprint.Of(Works.Trench).Width*.5f+.4f, best = reach;
+                foreach (var cut in Map.Cuts)
+                {
+                    var q = Battlefield.NearestOnLine(at,cut.a,cut.b);
+                    float d = (q-at).magnitude;
+                    if (d >= best) continue;
+                    var across = Vector2.Perpendicular(cut.b-cut.a).normalized;
+                    if (Vector2.Dot(across,toward) > 0) across = -across;
+                    var spot = q+across*(plan.Depth*.5f+Blueprint.Of(Works.Trench).Width*.5f+.6f);
+                    best = d;
+                    at = spot;
+                    toward = -across;
+                }
+                if (toward.sqrMagnitude > .01f)
+                {
+                    // The models' fronts: a gun pit's and a bunker's slit face +z.
+                    float front = plan.Model is "MGNest" or "Bunker" ? 1 : -1;
+                    yaw = Mathf.Atan2(toward.x*front,toward.y*front)*Mathf.Rad2Deg;
+                }
+                return at;
+            }
+            // A road within a few metres of the footprint: face it.
+            float look = plan.Depth*.5f+5;
+            Vector2 road = default;
+            float nearest = float.MaxValue;
+            for (int k = 0; k < 16; ++k)
+            {
+                var dir = new Vector2(Mathf.Cos(k*Mathf.PI/8),Mathf.Sin(k*Mathf.PI/8));
+                for (float r = plan.Depth*.5f; r <= look; r += 1)
+                    if (Map.OnRoad(at+dir*r))
+                    {
+                        if (r < nearest) { nearest = r; road = dir; }
+                        break;
+                    }
+            }
+            if (nearest < float.MaxValue) yaw = Mathf.Atan2(-road.x,-road.y)*Mathf.Rad2Deg;
+            return at;
         }
 
         internal string PathError(Force f, Works type, List<Vector2> path)
@@ -440,6 +605,8 @@ namespace Siltline
             if (length > 90) return "Keep it under 90 m";
             if (f.Supplies < Price(type,length)) return $"Need {Price(type,length)-(int)f.Supplies} more supplies";
             bool cut = type == Works.Trench;
+            var plan = Blueprint.Of(type);
+            float checkedAt = -10, walked = 0;
             for (int i = 1; i < path.Count; ++i)
             {
                 float leg = (path[i]-path[i-1]).magnitude;
@@ -447,19 +614,27 @@ namespace Siltline
                 {
                     var p = Vector2.Lerp(path[i-1],path[i],leg > 0 ? m/leg : 0);
                     if (!Battlefield.Inside(p,1)) return "Too close to the edge";
+                    // The area and enemy rules every few metres along the line.
+                    if (walked+m-checkedAt >= 4)
+                    {
+                        checkedAt = walked+m;
+                        string area = AreaError(f,plan,p);
+                        if (area != null) return area;
+                    }
                     if (Map.Shore(p) < 1.2f || Map.Bridge(p,4)) return "Too near the water";
-                    if (!Map.Routes.Buildable(p)) return "Obstructed ground";
+                    if (!Map.Routes.Buildable(p)) return Blocker(p,true);
                     if (!cut && Map.CutWeight(p) > .45f) return "A trench is in the way";
                     if (Company.Inbound.Reserved(p,0) || Rival.Inbound.Reserved(p,0)) return "Leave the delivery road open";
                     foreach (var side in sides)
                         foreach (var site in side.Sites)
                             if (!site.Lost && InRect(p,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,.6f))
-                                return "Too close to "+(site.Seen || site.Side == f.Side ? site.Name : "another building");
+                                return "Blocked by "+(site.Seen || site.Side == f.Side ? site.Name : "another building");
                     // A line can't run through a building still being planned.
                     foreach (var job in f.Works)
                         if (!job.Line && job.Type != Works.Fortify && InRect(p,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,.4f))
-                            return "Work area reserved";
+                            return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
                 }
+                walked += leg;
             }
             return null;
         }

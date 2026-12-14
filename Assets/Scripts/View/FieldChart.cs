@@ -704,7 +704,8 @@ namespace Siltline
             foreach(var job in Game.WorksInProgress)
             {
                 if(!Project(job.Focus.World(Game.Map.Natural(job.Focus)+1.8f),out var at)) continue;
-                Marker(at,job.Label,job.ResumeAt>Game.Ticks?"Paused / shelter":job.Workers>0?Percent(job.Progress):job.Progress>0?Phrase("Waiting, {0}% done",Mathf.Clamp(Mathf.RoundToInt(job.Progress*100),0,100)):"Waiting for builders",
+                Marker(at,job.Label,play.HoveredWork==job ? Phrase("Del cancels / {0} supplies back",Mathf.FloorToInt(job.Paid*(1-job.Progress))) :
+                    job.ResumeAt>Game.Ticks?"Paused / shelter":job.Workers>0?Percent(job.Progress):job.Progress>0?Phrase("Waiting, {0}% done",Mathf.Clamp(Mathf.RoundToInt(job.Progress*100),0,100)):"Waiting for builders",
                     Glyph(job.Type),amber,job.Building!=null?Action.Structure:Action.Block,job.Building?.Id??0,
                     bounds,JobKey|(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(job)&0xFFFF));
             }
@@ -879,12 +880,16 @@ namespace Siltline
         // Messages sit centred over the field, above the unit card.
         void Toast(string text) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,16);
 
-        (Tool mode,Works type,bool over,bool dragging,int length,string invalid,string conversion) placementKey;
+        (Tool mode,Works type,bool over,bool dragging,int length,string invalid,string conversion,int builder,int eta) placementKey;
         string placementText;
         string PlacementLabel(int length)
         {
             var plan=play.Plan;
-            var key=(play.Mode,play.Construction,play.OverHud,play.Dragging,length,play.Invalid,play.Conversion?.Name);
+            var crew=play.Conversion==null ? play.Builder : null;
+            int eta=crew!=null ? Skirmish.BuildSeconds(play.Construction,length,crew,plan.Line && play.Path.Count>0 ? play.Path[0] : play.BuildPoint) : -1;
+            // Coarse steps, so the label doesn't flicker as the crew walks.
+            eta=eta<0 ? -1 : eta<60 ? (eta+4)/5*5 : (eta+29)/30*30;
+            var key=(play.Mode,play.Construction,play.OverHud,play.Dragging,length,play.Invalid,play.Conversion?.Name,crew?.Id ?? -1,eta);
             if (placementText!=null && placementKey==key) return placementText;
             placementKey=key;
             string text=play.Mode==Tool.Rally?"Place rally marker":
@@ -903,14 +908,23 @@ namespace Siltline
             }
             else if (play.Mode==Tool.Build && !plan.Line && !play.OverHud)
                 text+=plan.Adaptable?"   /   Or click a house to convert":"   /   Drag to face   Q/E 15°   R 90°";
+            if (play.Mode==Tool.Build && play.Invalid==null && !play.OverHud && play.Conversion==null)
+                text+=crew==null ? "   /   Next free crew builds" :
+                    eta<0 ? $"   /   {crew.Call} builds" : $"   /   {crew.Call} builds, about {(eta<60 ? eta+" s" : eta/60f+" min")}";
             return placementText=text+"    [Esc]";
         }
 
         void Placement()
         {
             var plan=play.Plan;
-            int length=play.Mode==Tool.Build && plan.Line && play.Dragging ?
-                Mathf.CeilToInt(Vector2.Distance(play.WorldMouse,play.DigFrom)):0;
+            // The length along the drawn path, as it will be priced.
+            float drawn=0;
+            if (play.Mode==Tool.Build && plan.Line && play.Dragging && play.Path.Count>0)
+            {
+                for (int i=1;i<play.Path.Count;i++) drawn+=(play.Path[i]-play.Path[i-1]).magnitude;
+                drawn+=(play.WorldMouse-play.Path[play.Path.Count-1]).magnitude;
+            }
+            int length=Mathf.CeilToInt(drawn);
             bool invalid=!play.OverHud && play.Invalid!=null && (play.Mode!=Tool.Build || !plan.Line || play.Dragging);
             if (play.Mode==Tool.Build && !plan.Line && !play.OverHud && play.Conversion==null)
             {

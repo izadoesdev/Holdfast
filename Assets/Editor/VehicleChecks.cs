@@ -17,6 +17,7 @@ namespace Siltline.Editor
             Samples(game.Map);
             Reports();
             Traffic(game);
+            YardLeg();
             UnloadingBay();
             FreightLoss();
         }
@@ -61,6 +62,22 @@ namespace Siltline.Editor
                 }
                 finally { UnityEngine.Object.DestroyImmediate(copy); }
             }
+        }
+
+        static void YardLeg()
+        {
+            var nav=new Routes();
+            var path=new System.Collections.Generic.List<Vector2>();
+            var a=new Vector2(30.5f,40.5f);
+            var b=a+Vector2.right*40;
+            nav.Block((a+b)*.5f,4,Travel.Wheel);
+            Require(nav.YardRoute(a,b,path) && path.Count>1,"missing yard detour");
+            int searches=nav.Searches;
+            var bend=path[0];
+            path.Clear();
+            Require(nav.YardRoute(a,b,path) && path[0]==bend && nav.Searches==searches,"lost shared yard leg");
+            nav.Block(bend,1,Travel.Wheel);
+            Require(nav.YardRoute(a,b,path) && path[0]!=bend && nav.Searches>searches,"reused a blocked yard leg");
         }
 
         static void Samples(Battlefield map)
