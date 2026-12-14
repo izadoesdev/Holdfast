@@ -112,7 +112,7 @@ doesn't return should change what the next morning feels like.
 
 ## Roles and progression
 
-Line personnel, scouts, engineers, medics and guards share the same human model.
+Line personnel, scouts, engineers, medics and machine gunners share the same human model.
 Their differences come from training, responsibilities, equipment and team composition.
 Add leaders, radio operators, drivers, crews, mechanics, supply personnel and relief
 specialists as the underlying responsibilities become playable. A vehicle should

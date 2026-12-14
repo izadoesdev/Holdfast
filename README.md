@@ -100,7 +100,7 @@ staff and unmet requirements. For the full catalogue see `Profile.Roster`,
 `Blueprint.Catalog` and the producer mapping in [Company.cs](Assets/Scripts/Simulation/Company.cs).
 
 - FOBs recruit engineers, scouts and medics. Barracks unlock rifle squads,
-  guards, AT teams and mortar teams.
+  machine gunners, AT teams and mortar teams.
 - A **lookout** (105 supplies, 2 people) trains sniper pairs (95 supplies,
   2 people) and drone teams (100 supplies, 2 people). An idle drone team
   automatically scouts nearby ground and reports contacts to the map. Move

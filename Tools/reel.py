@@ -14,7 +14,7 @@ FONTS = ROOT / ".art-tools/node_modules/@fontsource"
 PAPER, INK, ACCENT = "#f4efe3", "#172226", "#8ecdda"
 INFANTRY = [
     ("UnitsLineScoutMedic", "Rifle squad   /   Scouts   /   Medics"),
-    ("UnitsEngineerGuardAntiArmor", "Engineers   /   Guard   /   AT team"),
+    ("UnitsEngineerGuardAntiArmor", "Engineers   /   Machine Gunners   /   AT team"),
     ("UnitsSniperSpecialist", "Snipers   /   Specialists"),
 ]
 FLEET = [

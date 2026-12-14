@@ -116,10 +116,19 @@ def rumble(rng, n, swell=.22, decay=1.1):
     return filtered(filtered(rng.standard_normal(n), "lowpass", 150, 4)*shape*roll, "highpass", 28)
 
 
-def gunshot(seed, far, body_tau, top, wash_tau, low, tail, tail_db, echo_db, drive):
+def gunshot(seed, far, body_tau, top, wash_tau, low, tail, tail_db, echo_db, drive, clatter=False):
     rng = np.random.default_rng(seed)
     jitter = lambda v: v*rng.uniform(.88, 1.12)
     dry = blast(rng, int(.45*RATE), jitter(body_tau), jitter(top), jitter(wash_tau), low*(.45 if far else 1))
+    if clatter:
+        # Short bass accents leave space between overlapping takes. The
+        # metallic afterbeat should disappear into the distant wash.
+        n = len(dry)
+        dry += 1.45*pressure(n, jitter(102), .018)
+        dry += .85*band(rng, n, 230, 710)*fade(n, .025)
+        if not far:
+            at = int(RATE*jitter(.032))
+            dry[at:] += .53*band(rng, n-at, 1900, 4900)*fade(n-at, .005)
     if far:
         # Over a few hundred metres the air takes the top off gently and the
         # ground the low end: what is left is a crack and its echoes.
@@ -482,7 +491,7 @@ def radio(seed):
 WEAPONS = {
     "Rifle": dict(body_tau=.035, top=9000, wash_tau=.12, low=.8, tail=1.6, tail_db=-22, echo_db=-14, drive=3),
     "Marksman": dict(body_tau=.045, top=8000, wash_tau=.16, low=1.1, tail=2.0, tail_db=-20, echo_db=-12, drive=3.5),
-    "Machinegun": dict(body_tau=.03, top=8500, wash_tau=.1, low=.9, tail=1.2, tail_db=-24, echo_db=-16, drive=3),
+    "Machinegun": dict(body_tau=.018, top=7400, wash_tau=.061, low=1.2, tail=1.5, tail_db=-26, echo_db=-17, drive=3.2, clatter=True),
 }
 
 
