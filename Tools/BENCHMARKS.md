@@ -15,10 +15,11 @@ the Bee compiler settings. If they are missing, run
 SILTLINE_RELEASE_FIXTURE=1 python3 -B -m unittest discover -s Tools
 python3 -B Tools/bench_stage.py
 python3 -B Tools/bench_stage.py --compile
+python3 -B Tools/bench_stage.py --loop
 python3 -B Tools/bench_stage.py --mac
 ```
 
-The default command uses disposable fixtures. The two options use the real
+The default command uses disposable fixtures. The options use the real
 project, each invocation in a fresh Python process. The first time is
 reported separately from the median and slowest repeat. A missed repeat
 fails the benchmark.
@@ -27,13 +28,85 @@ fails the benchmark.
   Roslyn processes with a Python audit hook. It leaves the normal compile
   cache alone. Cold means empty output and digest caches. The OS file cache
   may already be warm. The final runner invokes Roslyn directly.
+* `--loop` runs SpatialAudio, Roster and Infantry three times. It adds Art
+  and forces a signed Mono build in the same editor, times player reuse
+  with and without checks and verifies the signature. It owns only the
+  test bundle under `Builds/QuickChecks` and never opens the game.
 * `--mac` runs the guarded universal IL2CPP build and then packages it.
   It sets `SILTLINE_PRIORITY=1` and `SILTLINE_RELEASE_FOLDER=ToolBenchmark`,
   uses `--reuse` on both commands and never launches a player. The first
   invocation can also be a hit if a matching build exists. Check the output
   for `built` or `reused`. Keep the regular releases in their own folders.
 
-## Real project
+## Editor checks and builds
+
+Run the following with a populated Mac Library. A forced build uses Unity's
+incremental build pipeline. A reuse hit verifies the saved inputs, generated
+files, build settings and player without running that pipeline. Requested
+tests always run. Only the final scenario starts a player, in batch mode.
+
+```sh
+export SILTLINE_PRIORITY=1 SILTLINE_RELEASE_FOLDER=SpeedBench
+python3 -B Tools/bench_stage.py --loop
+python3 -B Tools/siltline.py build --release --platform mac --reuse
+python3 -B Tools/siltline.py build --release --platform mac --force
+python3 -B Tools/siltline.py build --release --platform mac --reuse
+python3 -B Tools/siltline.py package mac --reuse
+python3 -B Tools/siltline.py scenario --app Builds/SpeedBench/Mac/Siltline.app smoke
+```
+
+| Operation | Earlier run | Updated run |
+| --- | ---: | ---: |
+| SpatialAudio, Roster and Infantry | 67.37 s | 19.80 s median across five runs |
+| Same checks plus Art and a warm Mono rebuild | Separate invocations | 12.64 s |
+| Warm universal IL2CPP rebuild | 44.45 s | 11.78 s |
+| Universal Mac package including signature and CRC checks | 17.91 s | 13.18 s |
+
+The three checks took 7.86 and 8.36 s in the first series and 19.80,
+52.08 and 39.61 s in a second series under heavier load. The 19.80 s run
+restored the original inputs after the import test below. The slowest
+run spent 17.8 s opening Unity, 5.3 s on the work and 28.3 s exiting.
+The one-minute system load average exceeded 100 during this series.
+The other rows show individual runs. The earlier checks on `8cd2e7f`
+included 15.7 s spent shutting down. Before the editor
+was ready it imported 30 models and 13 textures. Preparation triggered 60
+more model imports and 34 more texture imports. The unchanged repeat had
+zero of either kind. Material and project settings still refresh. The
+universal player build itself took 3.94 s before and 3.89 s after. Editor
+startup fell from 17.63 to 4.6 s and total work from 24.86 to 5.7 s.
+
+The first switch from IL2CPP to Mono took 66.36 s with four checks. Switching
+back to universal IL2CPP took 44.45 s. The second switch to Mono under load
+took 2 min 47 s, including 70.43 s rebuilding scripts in Bee. The first check
+after editing the importer took 87.82 s, including 38.14 s in a Bee script
+build. A new checkout also needs its first import.
+
+| Verified repeat | Repeats | Median | Slowest |
+| --- | ---: | ---: | ---: |
+| Mono player | 24 | 83.19 ms | 97.01 ms |
+| Mac universal player | 7 | 75.66 ms | 77.30 ms |
+| Mac package | 7 | 286.45 ms | 321.86 ms |
+
+Each series excludes its first lookup. Mono combines two series of 12
+repeats. Adding `--check Art,SpatialAudio,Roster,Infantry` to the same Mono
+reuse request ran all four checks in 10.83 and 9.99 s, including editor
+startup and shutdown. The package command runs deep,
+strict signature verification on every hit. In a separate comparison on
+the same 741 MiB app, `ditto` with default compression plus ZIP verification
+took 25.94 s. Level 1 took 7.35 s and increased the archive from 282.76 to
+299.93 MiB. All 102 entries matched by name, uncompressed size, permissions
+and CRC. Both extracted apps passed deep, strict signature verification.
+The new universal build and its extracted copy contained arm64 and x86_64.
+The Mono and universal players both passed headless smoke checks.
+
+For a negative control, a disposable input copy changed mesh readability,
+one animation end frame and normal map compression. The editor corrected
+and reimported exactly those two models and one texture. Art and Infantry
+passed. Asking for an unknown check after Art prevented the build from
+starting and preserved the signed player. The immediate retry completed
+after the previous editor's import worker exited.
+
+## Earlier compile and release measurements
 
 The final runner (`e4d5691`, including `bbec92a`) skipped all compiler launches
 on 60 unchanged checks. The median repeat took 69 ms, about 35 times faster

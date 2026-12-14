@@ -343,15 +343,27 @@ It stages saved Unity files and removes deleted inputs automatically.
 Mac checks use `Library/AlderBuild`. Windows and Web releases keep separate
 imports in `Library/WindowsBuild` and `Library/WebBuild`.
 
+For a quick pass, run the affected checks and make the player in one editor
+session. A failed check stops the build. The default Mono player is reused
+when its contents, saved inputs and build settings match. Requested checks
+always run, including on a player hit.
+
 ```sh
-app="$PWD/Builds/Detail/Siltline.app"
-python3 Tools/siltline.py check
-python3 Tools/siltline.py compile
-python3 Tools/siltline.py build --release --out "$app"
+python3 Tools/siltline.py build --check Art,SpatialAudio,Roster,Infantry &&
+python3 Tools/siltline.py scenario smoke
 ```
 
-After the first Mac check or build, `compile` uses the saved editor settings
-to check scripts without opening Unity. See [tool timings and repeat checks](Tools/BENCHMARKS.md).
+Use `build --force` to rebuild the check player. Use `check` alone for the
+full editor suite. After the first Mac check or build, `compile` checks
+scripts without opening Unity. See [timings and benchmarks](Tools/BENCHMARKS.md).
+
+Custom paths and release builds opt into reuse with `--reuse`. For a local
+Mac release with the full suite, run
+
+```sh
+app="$PWD/Builds/Detail/Siltline.app"
+python3 Tools/siltline.py build --release --out "$app" --check all --reuse
+```
 
 The absolute output path targets the reviewed app outside staging. Change
 `app` to preserve an existing build. [FieldChecks.Build](Assets/Editor/FieldChecks.cs)
