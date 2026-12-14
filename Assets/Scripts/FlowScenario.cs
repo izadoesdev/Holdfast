@@ -283,6 +283,62 @@ namespace Siltline
             Input(click:Action.Group,id:scout);
             yield return null;
             Frame(Panel.Field);
+            phase="unit orders";
+            var squad=game.Groups[scout];
+            Input();
+            yield return null;
+            Input(Key.LeftShift,Action.Group,1);
+            yield return null;
+            Frame(Panel.Field);
+            Check(field.Selection.Count==2 && !game.Groups[1].Stats.Human,"mixed selection missing");
+            Input();
+            yield return null;
+            Input(click:Action.Posture,id:(int)Stance.Prone);
+            yield return null;
+            Frame(Panel.Field);
+            Check(game.Posture(squad)==Stance.Prone && game.Posture(game.Groups[1])==null,"mixed stance");
+            Input();
+            yield return null;
+            Input(click:Action.DigIn);
+            yield return null;
+            Frame(Panel.Field);
+            Check(field.DiggingIn,"dig card ignored");
+            Input(Key.Escape);
+            yield return null;
+            Frame(Panel.Field);
+            Check(!field.DiggingIn && field.Selection.Count==2 && game.Posture(squad)==Stance.Prone,"Esc lost orders");
+            Input();
+            yield return null;
+            Input(click:Action.Group,id:scout);
+            yield return null;
+            Frame(Panel.Field);
+            Input();
+            yield return null;
+            Input(click:Action.Posture,id:-1);
+            yield return null;
+            Frame(Panel.Field);
+            Check(game.Posture(squad)==null,"Auto ignored");
+
+            // Pick an uncovered roof near the objective through the native mouse path.
+            float supplies=game.Supplies;
+            foreach (var b in game.Structures)
+            {
+                var p=lens.WorldToScreenPoint(b.Center.World(game.Map.Natural(b.Center)+.3f));
+                if (b.Collapsed || p.z<=0 || !lens.pixelRect.Contains(p) || hud.Hit(p,out _).action!=Action.Ground) continue;
+                InputSystem.QueueStateEvent(mouse,new MouseState{position=p}.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+                break;
+            }
+            yield return null;
+            Frame(Panel.Field);
+            Check(field.House!=null,"house order menu missing");
+            Input();
+            yield return null;
+            Input(click:Action.Fortify,right:true);
+            yield return null;
+            Frame(Panel.Field);
+            Check(field.House==null && game.Supplies==supplies && !squad.Pending,"right-click confirmed house order");
+            Input();
+            yield return null;
             Input(click:Action.Town,right:true);
             yield return null;
             Frame(Panel.Field);

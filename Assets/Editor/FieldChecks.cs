@@ -182,6 +182,7 @@ namespace Siltline.Editor
             Vale vale=Vale.Load();
             Logistics(vale);
             Adaptations(vale);
+            UnitOrders(vale);
             ShelterOrders(vale);
             CasualtyLatency(vale);
             RadioCaptions(vale);
@@ -2262,6 +2263,47 @@ namespace Siltline.Editor
             Advance(game,10);
             Require(group.People[slot].Condition==Condition.Fit && group.Wounded==0,"recovery never reached roster");
             return $"local +{local-start}, headquarters +{received-start} ticks; recovery delivered";
+        }
+
+        static void UnitOrders(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var team=game.StageCheck(1,Role.Scout,vale.home+Vector2.right*25);
+            var g=game.Groups[team.Id];
+            Require(!game.SetPosture(game.Groups[1],Stance.Prone),"Vehicle accepted infantry posture");
+            foreach (var stance in new[]{ Stance.Crouch, Stance.Stand, Stance.Prone })
+            {
+                Require(game.SetPosture(g,stance),"Posture rejected");
+                Advance(game,1);
+                Require(System.Array.Exists(team.People,p=>p.Stance==stance),"Posture did not hold: "+stance);
+            }
+            Require(game.Map.Routes.Nearest(team.Position+Vector2.right*12,Travel.Foot,out var goal,10) &&
+                game.Move(g,goal),"Move refused");
+            Advance(game,2);
+            Require(team.Leader.Walking && game.Posture(g)==Stance.Prone,"Move cleared prone order");
+            Require(game.SetPosture(g,null),"Could not release stance");
+            Advance(game,1);
+            Require(game.Posture(g)==null && team.Leader.Stance!=Stance.Prone,"Auto did not release stance");
+            var house=game.Structures[0];
+            float before=game.Supplies;
+            Require(game.Fortify(house,g,new[]{g,game.Groups[0]})==null,"Selected infantry could not fortify");
+            Require(game.Fortify(house,g)!=null && game.Supplies==before-Structure.Price,"Work charged twice");
+            Advance(game,3);
+            Require(game.CurrentWork(g)!=null && game.CurrentWork(game.Groups[0])==game.CurrentWork(g),"Crew did not join");
+            var path=FieldGame.DigPath(Vector2.zero,Vector2.right);
+            before=game.Supplies;
+            Require(game.Commission(Works.Trench,path[0],path,0,new[]{g},false)!=null && game.Supplies==before,
+                "Invalid dig charged supplies");
+            for (int i=10;i<65;i+=4)
+            {
+                path=FieldGame.DigPath(vale.home+Vector2.right*i,Vector2.up);
+                if (game.CheckPath(Works.Trench,path)!=null) continue;
+                Require(game.Commission(Works.Trench,path[0],path,0,new[]{g},false)==null,"Dig refused");
+                Advance(game,3);
+                Require(game.CurrentWork(g)?.Type==Works.Trench,"Dig did not replace prior order");
+                return;
+            }
+            throw new System.InvalidOperationException("No open dig site");
         }
 
         static void ShelterOrders(Vale vale)

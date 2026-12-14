@@ -138,9 +138,12 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | Click / Shift-click / drag | Select, toggle a unit or box-select |
 | Double-click a unit | Select visible units of the same role |
 | 1–9 / Tab | Select a roster row / all available units |
-| Right-click or Cmd/Ctrl-click | Move, occupy a building or help at a work site |
+| Right-click or Cmd/Ctrl-click | Move or help at a work site |
 | Shift + right-click or Shift + Cmd/Ctrl-click on ground or map | Run to this destination. Fit infantry accelerate and tire faster; vehicles keep their normal pace. A plain move restores normal pace. |
-| Option/Alt + right-click | Order engineers to fortify or repair a building (35 supplies), or selected mortar teams to fire on the point |
+| Click or right-click a house with infantry selected | Reinforce to occupy it, fortify or repair for 35 supplies, or join existing work |
+| Option/Alt + right-click | Send selected infantry straight to fortification work on a house, or order selected mortar teams to fire on a ground point |
+| Dig in on the unit card | Click for a short trench, or drag to choose the line. Shift queues it. |
+| Stand / Crouch / Prone / Auto | Keep the chosen stance through moves or restore independent stances. Aid, shelter, work, cramped spaces and forced reactions can override it temporarily. |
 | C / J | Regroup selected squads / locate the most distant member |
 | X | Halt and clear queued work; planned jobs remain |
 | Z / R | Cycle Base and Defence / Inf, Ground and Support; press the displayed card number (1–9) |

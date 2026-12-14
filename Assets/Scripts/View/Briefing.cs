@@ -411,7 +411,7 @@ namespace Siltline
             Button(new Rect(r.center.x+16,r.yMax-76,214,46),"Rematch    [Enter]",Action.Confirm,true);
         }
 
-        static readonly string engineerHelp=$"Engineers: Alt/Option + right-click to fortify ({Structure.Price} supplies).";
+        static readonly string engineerHelp=$"Infantry: Alt/Option + right-click to fortify ({Structure.Price} supplies).";
         void Guide(Rect r)
         {
             float x=r.x+29,y=r.y;
@@ -423,10 +423,10 @@ namespace Siltline
                 "Trucks start at 45s intervals. Add convoy trucks to reach 28s.",x+305,y+181,17,quiet,max:550);
             Text("Buildings train in parallel. Click X or a waiting icon for a refund.",x+305,y+204,17,quiet);
             Text("Placing a building: Q/E turn 15 degrees, R turns 90, or drag to face.",x+305,y+227,17,ice,max:550);
-            Text("Double-click a unit to select its kind. Right-click to move or hold a house.",x+305,y+249,17,quiet,max:550);
+            Text("Right-click to move. Click a house with infantry selected for orders.",x+305,y+249,17,quiet,max:550);
             Text(engineerHelp,x+305,y+271,17,ice,max:550);
             Text("Right-click a site to help. Shift-right-click queues help, even on houses.",x+305,y+293,17,quiet,max:550);
-            Text("C regroups mobile squads outside buildings. J finds the farthest member.",x+305,y+315,17,ice,max:550);
+            Text("Choose a stance on the unit card. Auto restores individual decisions.",x+305,y+315,17,ice,max:550);
             Text("GROUND: the motor pool builds heavy tanks, IFVs and AFVs. Park IFVs to restock infantry. AFVs relay messages on the move.",x,y+331,13,ice,max:r.width-58);
             Block(x,y+340,r.width-58,1,steel);
             GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + drag","Draw a trench");

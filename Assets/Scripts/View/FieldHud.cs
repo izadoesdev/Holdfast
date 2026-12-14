@@ -430,7 +430,8 @@ namespace Siltline
                 hint=Join(work.Label,"  /  ",WorkLabel(work),
                     "  /  Shift-right-click to queue help  /  Delete cancels");
             }
-            if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);
+            if (play.House!=null) HouseOrders(play.House);
+            else if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);
             else if (play.Mode != Tool.Select) Placement();
             else if (play.Message != null) Toast(play.Message);
             else if (play.Paused) Toast("Paused   /   Space to resume");

@@ -31,6 +31,8 @@ namespace Siltline
         public bool Sheltered;
         public int RestUntil, NextBroadcast, NextCheck, LastOrder;
         public bool Mobile => Health != Condition.Unable && Health != Condition.Dead && !Team.Safe;
+        internal bool CanSetPosture => Mobile && !Inside && !Pinned && patient==null && Helper==null &&
+            Duty is Duty.Waiting or Duty.Moving or Duty.Returning or Duty.Holding;
         public bool Walking => cursor < steps.Count;
         internal int AidDeadline => Mathf.Max(440,950-120*Injuries+Key%80);
         // Where the current route ends, and how many waypoints are left on it.
@@ -693,7 +695,14 @@ namespace Siltline
                 lastAid = Aid;
                 return;
             }
-            if (Team.Stats.Human) ConditionStep(map,tick);
+            if (Team.Stats.Human)
+            {
+                ConditionStep(map,tick);
+                // A stance is a standing preference, independent of the route.
+                // Resume after aid, building work, forced dives or entering rooms.
+                if (Team.OrderedStance is Stance order && CanSetPosture && tick>=DiveUntil)
+                    Stance=order;
+            }
             if (tick < DiveUntil) { DiveStep(map,tick); return; }
             // Pinned down, except a medic crawling to a casualty.
             if (Pinned && Duty!=Duty.SeekingShelter && !Withdrawing(tick) && !Inside &&
@@ -754,6 +763,7 @@ namespace Siltline
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed partial class Section
     {
+        internal Stance? OrderedStance;
         public float Spacing;
         public int NextAreaEvent;
         public int Id;

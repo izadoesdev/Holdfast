@@ -488,10 +488,16 @@ namespace Siltline
             return Mathf.Sqrt(dx*dx+dz*dz);
         }
 
+        internal static float PathLength(List<Vector2> path)
+        {
+            float length=0;
+            for (int i=1;i<path.Count;i++) length+=(path[i]-path[i-1]).magnitude;
+            return length;
+        }
+
         public void Measure()
         {
-            Length = 0;
-            for (int i = 1; i < Path.Count; ++i) Length += (Path[i]-Path[i-1]).magnitude;
+            Length = PathLength(Path);
             if (Path.Count > 0) { Start = Path[0]; End = Path[Path.Count-1]; }
         }
     }
