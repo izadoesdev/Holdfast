@@ -150,7 +150,7 @@ namespace Siltline
             Quaternion heading,dropTurn;
             float yaw,scale,pack,kitWidth,lean,pace,fraction;
             int step;
-            bool live,prone,stored,asleep,transport;
+            bool live,prone,stored,asleep,transport,longPack;
             public bool Observed => stored && !transport;
             public Vector3 Landing => links[0].parent.TransformPoint(pelvis);
 
@@ -175,8 +175,11 @@ namespace Siltline
                 // Rounded back, upper rim (half width, height above the ribs,
                 // depth) and loose kit. A tall case tips onto its upper edge
                 // before the centre of the pack touches (Art/people.py).
+                longPack=role==Role.Mortar;
                 (pack,packRim,kitWidth)=role switch
                 {
+                    Role.Drone=>(.39f,new Vector3(.144f,.222f,.385f),.05f),
+                    Role.Mortar=>(.483f,new Vector3(.19f,.639f,.458f),.047f),
                     Role.Scout=>(.299f,new Vector3(.095f,.134f,.288f),.044f),
                     Role.Medic=>(.445f,new Vector3(.127f,.253f,.438f),.044f),
                     Role.Guard=>(.422f,new Vector3(.139f,.238f,.408f),.068f),
@@ -549,6 +552,9 @@ namespace Siltline
                 var probe=spine.position+(ribs-spine.position).normalized*length;
                 float pad=h.FaceDown ? Mathf.Max(Edge(-.074f,-.241f),Edge(.105f,-.204f)) :
                     Mathf.Max(Edge(packRim.y,packRim.z,packRim.x),Mathf.Max(Edge(-.086f,pack-.009f),Edge(.135f,pack-.007f)));
+                // The diagonal load also extends below the waist. Support both
+                // ends on slopes so the lower corner cannot sink on a roll.
+                if (longPack && !h.FaceDown) pad=Mathf.Max(pad,Edge(-.281f,.46f,.243f));
                 float lift=scale*(h.Breath*.009f+h.Pull*.096f);
                 ribs.y=Mathf.Max(ribs.y,pad)+lift;
                 float raise=pad+lift-spine.position.y-length*.966f;

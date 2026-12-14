@@ -224,7 +224,7 @@ namespace Siltline
         readonly Dictionary<int,int> halted=new();
         Vector2 screen, assembly;
         int released=-1, probing=-1, probeContact=-1, screenUntil, assaultFrom;
-        bool feint, feintGo, settled;
+        bool feint, feintGo;
         Approach plan;
         // Anti-armour teams going with the attack against reported armour.
         readonly List<Group> hunters=new();
@@ -1465,11 +1465,6 @@ namespace Siltline
                 op.Main=flank>=0 ? flankWay : approaches[0];
                 operations[current]=op;
             }
-            // Groups already standing at their rally spots (a checkpoint the
-            // attack sets out from) have been in view there; they go on.
-            settled=rally.HasValue;
-            foreach (var g in reports.Units)
-                if (settled && assault.Contains(g.Id) && (g.Position-RallySpot(g)).sqrMagnitude>=20*20) settled=false;
             if (rally.HasValue) Assemble(reports,now);
             else if (flank>=0) Maneuver(reports,now);
             else Escort(reports,now);
@@ -1549,7 +1544,8 @@ namespace Siltline
             bool together=true;
             foreach (var g in reports.Units)
                 if (assault.Contains(g.Id) && (g.Position-RallySpot(g)).sqrMagnitude>=20*20) together=false;
-            if (together && (settled || tick-launched>=300) || tick-launched>=2400)
+            // Arrival of the last group releases the order, including after a diversion.
+            if (together || tick-launched>=2400)
             {
                 rally=null;
                 released=launched=progressAt=tick;

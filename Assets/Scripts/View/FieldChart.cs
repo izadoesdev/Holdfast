@@ -958,16 +958,31 @@ namespace Siltline
             return Join(b.Name," / ",StructureStatus(b,Known(b)),Join(" / ",act));
         }
 
-        void Tag(string text,Vector2 position,Color32 color,int size)
+        void Tag(string text,Vector2 position,Color32 color,int size,bool hover=false)
         {
             float width=Mathf.Min(w-12,Length(text,size,Type.Heavy)+18);
             position.x=Mathf.Clamp(position.x,width*.5f+6,w-width*.5f-6);
             var r=new Rect(position.x-width*.5f,position.y-size*.82f,width,size*1.66f);
+            if (hover && mouse.x<w-Side && (ExpandedMap || play.Mode==Tool.Select) && !Clear(r))
+            {
+                // Try the other side of the cursor before covering the label
+                // being inspected. Match the final, edge-clamped text width.
+                for (int i=0;i<5;i++)
+                {
+                    float y=mouse.y+(i%2==0?1:-1)*(38+30*((i+1)/2));
+                    var next=r;
+                    next.y=y-size*.82f;
+                    if (next.y<6 || next.yMax>h-6 || !Clear(next)) continue;
+                    r=next;
+                    position.y=y;
+                    break;
+                }
+            }
             Paint(r,ink);
             Text(text,position.x,position.y,size,color,Type.Heavy,Align.Center,max:width-18);
         }
 
-        void Tooltip(string text) => Tag(text,new Vector2(mouse.x,mouse.y<107?mouse.y+38:mouse.y-32),paper,15);
+        void Tooltip(string text) => Tag(text,new Vector2(mouse.x,mouse.y<107?mouse.y+38:mouse.y-32),paper,15,true);
 
         // Messages sit centred over the field, above the unit card.
         void Toast(string text) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,16);

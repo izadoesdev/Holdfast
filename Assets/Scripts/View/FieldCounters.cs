@@ -196,7 +196,7 @@ namespace Siltline
                         if (weight > 0 && t.Label.y-head.y < 132) rise = Mathf.Max(rise,weight*(t.Label.y-head.y)/perMetre);
                     }
                 float eased=Mathf.Lerp(t.Rise,rise,rise>t.Rise?up:down);
-                t.Rise = fresh ? rise : Mathf.MoveTowards(t.Rise,eased,24*frameDt/(perMetre*Scale));
+                t.Rise = fresh ? rise : Mathf.MoveTowards(t.Rise,eased,Mathf.Min(1,24*frameDt)/(perMetre*Scale));
                 if (t.Shown) shown[shownCount++] = id;
             }
             Layout();
