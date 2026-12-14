@@ -14,11 +14,15 @@ or Ctrl-C stops everything the command started and nothing else.
 
 Unity holds an exclusive lock on an open project, so Unity work runs on a
 staged copy of Assets, Packages and ProjectSettings in Library/AlderBuild.
+Windows and Web builds keep separate stages in Library/WindowsBuild and
+Library/WebBuild. Each costs disk and a first import per checkout, but switching
+back keeps imports warm. Changed code still needs a new player build.
 """
 from datetime import datetime
 from pathlib import Path
 import argparse
 import fcntl
+import filecmp
 import glob
 import hashlib
 import json
@@ -289,16 +293,20 @@ def stage():
             rel = str(src.relative_to(ROOT))
             now.add(rel)
             dst = STAGE/rel
-            if dst.exists() and dst.stat().st_mtime_ns == src.stat().st_mtime_ns and dst.stat().st_size == src.stat().st_size:
-                continue
+            if dst.exists():
+                old, new = dst.stat(), src.stat()
+                if old.st_size == new.st_size and (old.st_mtime_ns == new.st_mtime_ns
+                                                   or filecmp.cmp(src, dst, shallow=False)):
+                    continue
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
             copied += 1
     gone = before-now
     for rel in gone:
         (STAGE/rel).unlink(missing_ok=True)
-    STAGE.mkdir(parents=True, exist_ok=True)
-    record.write_text("\n".join(sorted(now)))
+    if before != now or not record.exists():
+        STAGE.mkdir(parents=True, exist_ok=True)
+        record.write_text("\n".join(sorted(now)))
     return copied, len(gone)
 
 
@@ -314,50 +322,13 @@ def import_meta():
             say(f"Imported {dst.relative_to(ROOT)}")
 
 
-def seed_library():
-    """Give a new staged project another checkout's import results.
-
-    A fresh worktree otherwise imports and compiles everything (minutes). An
-    APFS clone of a sibling checkout's staged Library costs seconds and no
-    disk; Unity then reimports only what differs. Only a Library no editor has
-    open is cloned.
-    """
-    if (STAGE/"Library").exists():
-        return None
-    for source in sibling_libraries():
-        if (source.parent/"Temp").exists():
-            continue  # an editor has it open, or crashed with it open
-        STAGE.mkdir(parents=True, exist_ok=True)
-        partial = STAGE/"Library.seeding"
-        shutil.rmtree(partial, ignore_errors=True)
-        if subprocess.run(["cp", "-c", "-R", str(source), str(partial)], capture_output=True).returncode == 0:
-            partial.rename(STAGE/"Library")
-            return source
-        shutil.rmtree(partial, ignore_errors=True)
-    return None
-
-
-def sibling_libraries():
-    """Staged Libraries of this repository's other worktrees, newest first."""
-    listing = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=ROOT, capture_output=True, text=True).stdout
-    found = []
-    for line in listing.splitlines():
-        if line.startswith("worktree "):
-            library = Path(line[9:])/"Library"/"AlderBuild"/"Library"
-            if library.parent.parent.parent.resolve() != ROOT and (library/"ArtifactDB").exists():
-                found.append(library)
-    return sorted(found, key=lambda p: (p/"ArtifactDB").stat().st_mtime, reverse=True)
-
-
 def prepare():
-    """Wait for the player, start the guard, seed and stage. Returns a note."""
+    """Only reuse this checkout's own imports under its stage lock."""
     wait_until_not_playing()
     start_guard()
     clock = time.monotonic()
-    seeded = seed_library()
     copied, removed = stage()
-    note = f"staged {copied} changed, {removed} removed in {seconds(time.monotonic()-clock)}"
-    return note + (f"; Library seeded from {seeded.parents[2].name}" if seeded else "")
+    return f"staged {copied} changed, {removed} removed in {seconds(time.monotonic()-clock)}"
 
 
 class StageLock:
@@ -794,12 +765,18 @@ def executable(app):
     return found[0]
 
 
-def player_knows(app, flag):
-    """Whether the player's scripts contain a flag (Mono assembly or IL2CPP metadata)."""
+def missing_scenarios(app, names):
+    """Check all requested flags against one snapshot of the player's scripts."""
     data = app/"Contents"/"Resources"/"Data"
     files = [data/"Managed"/"Assembly-CSharp.dll", data/"il2cpp_data"/"Metadata"/"global-metadata.dat"]
     found = [f.read_bytes() for f in files if f.exists()]
-    return not found or any(flag.encode() in b or flag.encode("utf-16-le") in b for b in found)
+    if not found:
+        return []
+
+    def knows(flag):
+        return any(flag.encode() in b or flag.encode("utf-16-le") in b for b in found)
+
+    return [n for n in names if not all(knows(a) for a in (SCENARIOS.get(n) or WINDOWED[n]) if a != "-batchmode")]
 
 
 def cmd_scenario(options):
@@ -809,7 +786,7 @@ def cmd_scenario(options):
         raise Failure(f"unknown scenario {', '.join(unknown)}; known: {', '.join(sorted({**SCENARIOS, **WINDOWED}))}")
     app = Path(options.app).resolve() if options.app else CHECK_APP
     player = executable(app)
-    missing = [n for n in names if not all(player_knows(app, a) for a in (SCENARIOS.get(n) or WINDOWED[n]) if a != "-batchmode")]
+    missing = missing_scenarios(app, names)
     if missing:
         raise Failure(f"{app.name} has no {', '.join(missing)} scenario; build a player from a branch that has it")
     failed = []
@@ -1022,6 +999,7 @@ def compile_scripts(folder):
 
 
 def main(argv=None):
+    global STAGE
     parser = argparse.ArgumentParser(prog="siltline", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("compile", help="compile player and editor scripts with Unity's csc (seconds)")
@@ -1063,11 +1041,16 @@ def main(argv=None):
     clock = time.monotonic()
     commands = {"compile": cmd_compile, "check": cmd_check, "build": cmd_build, "scenario": cmd_scenario,
                 "play": cmd_play, "stage": cmd_stage, "package": cmd_package}
+    default_stage = STAGE
     try:
+        if options.command == "build" and options.platform in ("windows", "web"):
+            STAGE = default_stage.with_name(options.platform.title()+"Build")
         summary = commands[options.command](options)
     except Failure as failure:
         say(f"siltline {options.command}: FAILED in {seconds(time.monotonic()-clock)}: {failure}")
         return 1
+    finally:
+        STAGE = default_stage
     say(f"siltline {options.command}: passed in {seconds(time.monotonic()-clock)}: {summary}")
     return 0
 
