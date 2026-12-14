@@ -135,7 +135,7 @@ namespace Siltline
         {
             var uv = Rect.PointToNormalized(chart,ToHud(point));
             var at=new Vector2(uv.x*Battlefield.Width,(1-uv.y)*Battlefield.Height);
-            return SupplyOpen ? supplyWindow.min+at/supplyZoom : at;
+            return SupplyOpen ? supplyWindow.min+new Vector2(uv.x*supplyWindow.width,(1-uv.y)*supplyWindow.height) : at;
         }
 
         // Panels win over the field. Among field marks under the pointer the
@@ -378,6 +378,17 @@ namespace Siltline
             Timings.Add(Timings.Part.View,BuildMs);
         }
 
+        void MeasureScreen()
+        {
+            Vector2 resolution=rectTransform.rect.size;
+            float nominal = Mathf.Min(resolution.x/1420f,resolution.y/828f);
+            float compact = Mathf.Min(resolution.x/1170f,resolution.y/676f);
+            Scale = Mathf.Max(.1f,Mathf.Max(nominal,Mathf.Min(compact,.93f)));
+            if (!play.Modal) Scale=Mathf.Max(.1f,Mathf.Min(compact,Scale*play.Prefs.HudScale.Factor));
+            w = resolution.x/Scale;
+            h = resolution.y/Scale;
+        }
+
         void Populate()
         {
             if (!play) return;
@@ -386,13 +397,8 @@ namespace Siltline
             chart=default;
             Inset = 0;
             if (play.Game==null && play.Menu!=Panel.Loading) return;
-            Vector2 resolution=rectTransform.rect.size;
-            float nominal = Mathf.Min(resolution.x/1420f,resolution.y/828f);
-            float compact = Mathf.Min(resolution.x/1170f,resolution.y/676f);
-            Scale = Mathf.Max(.1f,Mathf.Max(nominal,Mathf.Min(compact,.93f)));
-            if (!play.Modal) Scale=Mathf.Max(.1f,Mathf.Min(compact,Scale*play.Prefs.HudScale.Factor));
-            w = resolution.x/Scale;
-            h = resolution.y/Scale;
+            MeasureScreen();
+            if (w<=0 || h<=0) return;
             if (play.Minimal && !play.Modal) { if (play.Aiming) MoveArrow(); return; }
             Inset = play.Modal ? 0 : Side/w;
             mouse = ToHud(play.Pointer);
@@ -452,7 +458,7 @@ namespace Siltline
             else if (ExpandedMap)
             {
                 var backdrop=new Rect(0,0,w-Side,h);
-                Paint(backdrop,new Color32(11,15,14,161));
+                if (!SupplyOpen) Paint(backdrop,new Color32(11,15,14,161));
                 Hitbox(backdrop,Action.Chart);
             }
             else

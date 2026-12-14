@@ -286,16 +286,16 @@ namespace Siltline
             indices.Clear();
             colors.Clear();
             if (play.Minimal) return;
+            foreach (var g in play.Game.Groups) play.Game.UpdateCourse(g);
+            if (play.Display.SupplyOpen) return;
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
             if (play.Display.FieldLayer==MapLayer.Control) ControlGround();
             if (play.Display.FieldLayer==MapLayer.Supply) SupplyGround();
             // Ground routes fade out as the HUD's screen routes fade in.
             fade = 1-play.Rig.Wideness;
-            foreach (var g in play.Game.Groups)
-            {
-                play.Game.UpdateCourse(g);
-                if (fade > .01f && (play.Selection.Contains(g) || play.Hovered==g)) DrawOrder(g);
-            }
+            if (fade>.01f)
+                foreach (var g in play.Game.Groups)
+                    if (play.Selection.Contains(g) || play.Hovered==g) DrawOrder(g);
             fade = 1;
             if (play.Hovered != null && !play.Selection.Contains(play.Hovered))
                 Ring(play.View.Anchor(play.Hovered).Ground(), FieldView.Radius(play.Hovered), stroke, Color.white, 5);

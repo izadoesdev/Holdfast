@@ -193,29 +193,33 @@ known sites and the last 30 seconds of reports. Hover to inspect the area
 within 60 m. In Town Control, flags take precedence inside each capture circle.
 Click a town in the list to focus the camera there.
 
-**Supply** opens on your network. Scroll to zoom, drag to pan, or click the
-district inset to see the whole map. **Fit network** brings everyone back into
-view. Click the selected destination at the top of the sidebar to frame its
-trip. **Stock** puts unserved shortages first. The time beside a count tells
-you how old the report is. Stores on the way appear separately until unloading
-and the next report.
+**Supply** looks down on the live field. **Stock** puts unserved shortages
+first. Select a group or site on the map or in the list to see an available
+truck, its proposed pickup and how much the first trip could deliver. Click
+**Dispatch** to start a repeating shuttle. A group's reserve and **Add supply
+truck** at an outpost open the same preview.
 
-Blue circles mark local supply from stocked sites and parked, loaded field
-trucks. Green lines show automatic roads. A forward base or depot adds an
-automatic truck that can serve other sites too. Change road priority on the
-destination card. Pausing a road also suspends field truck drops at that site.
+To choose a specific truck, drag its marker, label or **Trucks** row onto a
+site or group. Release to preview the trip. Change the load point under
+**Pickups**. If no truck is free, you can order one here. Dragging a truck
+already on a run or using **Reroute** leaves its current assignment in place
+until you click **Replace route**. **Cancel** discards the preview.
+**Pause** keeps cargo and assignment. **Detach** or a direct order ends it.
 
-Select a group or site in **Stock** or on the map to preview a repeating
-shuttle. A group’s reserve and **Add supply truck** at an outpost open the
-same preview. Check the suggested idle truck and load point or change them
-under **Trucks** and **Pickups**. If no truck is free, order one here. The
-amber dashed line shows the proposed route. Click **Dispatch** to start it.
+Amber dashes mark the shuttle. Blue shows its next leg. Green lines show
+automatic roads. A forward base or depot adds an automatic truck that can
+serve other sites too. Pausing a road also suspends field truck drops at
+that site. Stock counts show the latest report. An incoming load appears
+separately until it unloads and the next report arrives. Construction
+supplies and recruits arrive separately at the main FOB.
 
-A truck follows a moving group and retries blocked roads. **Pause** keeps the
-cargo and assignment. **Reroute** previews a change while the old line runs.
-**Replace route** confirms it and **Cancel** keeps the original line.
-**Detach** or a direct order ends the assignment. Field trucks move stores.
-Construction supplies and recruits arrive separately at the main FOB.
+* **Track** follows the selected truck. Click the destination header or the
+  arrow at the edge to see the whole trip.
+* Scroll or use **+ / −** to zoom. Drag the ground or use **WASD** to pan.
+  Click the district inset for the whole map or **Fit network** for your
+  sites and groups. Closing Supply returns to your field camera.
+* **Coverage** shows where stocked sites and loaded, parked trucks supply
+  nearby units. **All labels** adds names and reserves for healthy groups.
 
 ## Research
 

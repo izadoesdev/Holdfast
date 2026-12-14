@@ -16,7 +16,7 @@ namespace Siltline
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
         Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
-        CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder,
+        CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone
     }
@@ -427,6 +427,7 @@ namespace Siltline
             Aiming=aimTrench=rotatingSite=false;
             AimHeading=default;
             Dragging = draggingMap = false;
+            hud?.CancelTruckDrag();
             trenchStart=null;
             pressedUnit = -1;
         }
@@ -586,6 +587,7 @@ namespace Siltline
 
         void Update()
         {
+            Rig?.EndSurveyShot();
             bool arriving=loading!=null;
             if (arriving)
             {
@@ -666,7 +668,9 @@ namespace Siltline
             SetLive(live);
             if (Live)
             {
-                Rig.Update(Mathf.Min(dt, 1f/30), OverHud && !fieldLabel, draggingMap || Dragging || Aiming);
+                float navigationTime=Mathf.Min(dt,1f/30);
+                var navigation=Rig.Update(navigationTime,OverHud && !fieldLabel,draggingMap || Dragging || Aiming,hud.SupplyOpen);
+                if (hud.SupplyOpen && !draggingMap) hud.SteerSupply(navigation,navigationTime);
                 if (Rig.Steered && draggingMap) ReleasePointer();
                 steering = Rig.Steered || draggingMap;
                 if (Rig.Steered) following = false;
@@ -795,6 +799,7 @@ namespace Siltline
             stopped|=Modal;
             AudioListener.pause=stopped;
             ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast);
+            if (hud.SupplyOpen) hud.PrepareSupplyShot(remainder/Skirmish.Step);
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
             Rig.Shake(View.Jolt);
             sounds.Listen(Rig,MatchSpeed,remainder/Skirmish.Step,View.Burning);
@@ -996,6 +1001,8 @@ namespace Siltline
                 return;
             }
             if (Rig.Grabbing) return;
+            if (hud.SupplyOpen && hud.UpdateTruckDrag(hit.action,hit.value,mouse.leftButton.isPressed,
+                mouse.leftButton.wasReleasedThisFrame,mouse.rightButton.wasPressedThisFrame)) return;
             if (hud.SupplyOpen && hud.OverChart(Pointer) && !draggingMap && Rig.RawWheel!=0)
                 hud.ZoomSupply(Pointer,Mathf.Clamp(Rig.RawWheel,-1,1));
             var k = Keyboard.current;
@@ -1071,6 +1078,11 @@ namespace Siltline
                     return;
                 }
                 bool unit = fieldLabel && hit.action == Action.Unit;
+                if (hud.SupplyOpen && hit.action==Action.SupplyUnit && Game.Groups[hit.value].Role==Role.Hauler)
+                {
+                    hud.StartTruckDrag(Game.Groups[hit.value]);
+                    return;
+                }
                 if (hit.action == Action.Map && !Modal)
                 {
                     BeginNavigation();
@@ -1444,6 +1456,7 @@ namespace Siltline
                 case Action.EditSupply:
                 case Action.SupplyOrder:
                 case Action.SupplyZoom:
+                case Action.SupplyView:
                 case Action.SupplyUnit:
                 case Action.SupplySite:
                 case Action.SupplyStep:

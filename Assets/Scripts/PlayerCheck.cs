@@ -902,10 +902,28 @@ namespace Siltline
                 var center=hud.ControlCenter(Action.Map);
                 var sample=center+new Vector2(131,0);
                 float extent=Vector2.Distance(hud.ToMap(center),hud.ToMap(sample));
+                Vector2 Overhead(Vector2 p) => lens.WorldToScreenPoint(p.World(0));
+                Require(Vector2.Distance(hud.ToMap(Overhead(post.Position)),post.Position)<.05f?
+                    null:"Supply map and field positions disagree");
+                var mapKeys=UnityEngine.InputSystem.Keyboard.current;
+                var fieldFocus=field.Rig.Focus;
+                var mapCenter=hud.ToMap(center);
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(mapKeys,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.D));
+                for (int i=0;i<6;i++) yield return null;
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(mapKeys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                yield return null;
+                Require(hud.ToMap(center).x>mapCenter.x && field.Rig.Focus==fieldFocus?null:"Map pan moved the field camera");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,0));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyView,0));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyView,1));
+                Save(lens,target,"SupplyLabels");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyView,0));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyView,1));
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,-1));
                 Require(Vector2.Distance(hud.ToMap(center),hud.ToMap(sample))>extent?null:"Supply zoom did not move the map");
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,3));
                 Require(Vector2.Distance(hud.ToMap(center),hud.ToMap(sample))>extent*2?null:"District locator did not zoom out");
+                Save(lens,target,"SupplyDistrict");
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,0));
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,-1));
                 var ground=hud.ToMap(center);
@@ -942,14 +960,33 @@ namespace Siltline
                 Require(game.SupplyFor(hauler)==assigned?null:"Inspecting a route replaced its current assignment");
                 yield return Click(mouse,hud.ControlCenter(Action.CancelSupply));
                 Require(game.SupplyFor(hauler)==assigned?null:"Cancelling a draft detached the truck");
-                yield return Click(mouse,hud.ControlCenter(Action.EditSupply));
-                yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,sniper.Id));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyView,2));
+                Require(Vector2.Distance(hud.ToMap(center),hauler.Position)<.2f?null:"Follow missed the selected truck");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,0));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,-1));
+                yield return Drag(mouse,Overhead(hauler.Position),pan);
+                Require(game.SupplyFor(hauler)==assigned && !hud.HasPanelControl(Action.QuickSupply,0)?
+                    null:"A missed drop changed the truck route");
+                Point(mouse,Overhead(hauler.Position),0,true);
+                yield return null;
+                Point(mouse,Overhead(sniper.Position),0,true);
+                yield return null;
+                yield return null;
+                Save(lens,target,"SupplyDrag");
+                Point(mouse,Overhead(sniper.Position));
+                yield return null;
+                yield return null;
+                Require(game.SupplyFor(hauler)==assigned && hud.HasPanelControl(Action.QuickSupply,0)?
+                    null:"A truck drop should preview its new assignment");
+                Save(lens,target,"SupplyReroute");
                 yield return Click(mouse,hud.ControlCenter(Action.QuickSupply));
                 Require(game.SupplyFor(hauler)?.Target==sniper ? null : "Failed to resupply moving group");
                 var compactMap=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
                 lens.targetTexture=compactMap;
                 for (int i=0;i<5;i++) yield return null;
                 Save(lens,compactMap,"SupplyNarrow");
+                Require(Vector2.Distance(hud.ToMap(Overhead(post.Position)),post.Position)<.05f?
+                    null:"Supply map shifted on resize");
                 yield return Click(mouse,hud.ControlCenter(Action.CancelSupply));
                 Require(game.SupplyFor(hauler)==null ? null : "Failed to detach truck");
                 lens.targetTexture=target;
@@ -974,6 +1011,8 @@ namespace Siltline
                 Save(lens,target,"SupplyDelivery");
                 yield return Click(mouse,hud.ControlCenter(Action.PinLayer,(int)MapLayer.Supply));
                 Require(!hud.ExpandedMap && hud.FieldLayer==MapLayer.Supply?null:"Failed to overlay supply on the field");
+                Require(Mathf.Abs(lens.orthographicSize*2-field.Rig.Span)<.01f && lens.transform.forward.y>-.99f?
+                    null:"Closing Supply left the camera overhead");
                 Point(mouse,new Vector2(8,24));
                 for (int i=0;i<8;i++) yield return null;
                 Save(lens,target,"SupplyField");
@@ -1007,6 +1046,45 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"SupplyInbound");
+
+                // Two trucks can have the same destination. The roster and
+                // controls must still refer to the particular vehicle clicked.
+                int secondId=f.Count;
+                Require(game.Enqueue(Role.Hauler));
+                for (int i=0;i<1300 && (f.Count==secondId || !game.CanHaul(game.Groups[secondId]));i++) game.Tick();
+                Require(f.Count>secondId && game.CanHaul(game.Groups[secondId])?null:"Second truck did not arrive");
+                var secondTruck=game.Groups[secondId];
+                Require(game.AssignSupply(hauler,f.Sites[0],post));
+                Require(game.AssignSupply(secondTruck,f.Sites[0],post));
+                yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyStep,0));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,secondTruck.Id));
+                yield return Click(mouse,hud.ControlCenter(Action.PauseSupply));
+                Require(game.SupplyFor(secondTruck).Paused && !game.SupplyFor(hauler).Paused?
+                    null:"Pause changed the other truck serving the same site");
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"SupplyFleet");
+                yield return Click(mouse,hud.ControlCenter(Action.CancelSupply));
+                Require(game.SupplyFor(secondTruck)==null && game.SupplyFor(hauler)?.Destination==post?
+                    null:"Detaching one truck changed another line");
+                Require(game.AssignSupply(secondTruck,f.Sites[0],null,sniper));
+                for (int i=0;i<800 && secondTruck.Position.x<56;i++) game.Tick();
+                yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,secondTruck.Id));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyView,2));
+                var tracked=hud.ToMap(center);
+                for (int i=0;i<24;i++) game.Tick();
+                for (int i=0;i<3;i++) yield return null;
+                Require(Vector2.Distance(hud.ToMap(center),tracked)>1 &&
+                    Vector2.Distance(hud.ToMap(center),field.View.Member(secondTruck,0).Ground())<.35f?
+                    null:"Tracking did not follow a moving field truck");
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Save(lens,target,"SupplyTracking");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,2));
+                Require(hud.OverChart(Overhead(sniper.Position)) && hud.OverChart(Overhead(secondTruck.Position))?
+                    null:"Trip framing left the truck or recipient outside the map");
             }
             else if (Flag("-check-service"))
             {

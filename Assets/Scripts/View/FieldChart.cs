@@ -84,12 +84,14 @@ namespace Siltline
         // The chart: in its sidebar slot (set by Sidebar), or large over the field on M.
         void MeasureChart()
         {
+            if (SupplyOpen) { MeasureSupply(); return; }
             float big=Mathf.Min(w-Side-70,(h-120)/.8f);
             chart=new Rect((w-Side-big)*.5f,(h-big*.8f-42)*.5f+35,big,big*.8f);
         }
 
         void Map()
         {
+            if (SupplyOpen) { SupplyChart(); return; }
             if (ExpandedMap)
             {
                 var frame=new Rect(chart.x-7,chart.y-35,chart.width+14,chart.height+42);
@@ -97,15 +99,13 @@ namespace Siltline
                 Icon(28,frame.x+11,frame.y+9,17,ice);
                 Code(ChartTitle,frame.x+35,frame.y+17,paper,12);
                 LayerTabs(new Rect(frame.center.x-138,frame.y+2,276,31));
-                if (SupplyOpen) SupplyZoomButtons(new Rect(frame.xMax-202,frame.y+3,152,29));
-                else ToolIcon(new Rect(frame.xMax-81,frame.y+4,34,27),18,Action.Overview,"Zoom to district   `");
+                ToolIcon(new Rect(frame.xMax-81,frame.y+4,34,27),18,Action.Overview,"Zoom to district   `");
                 var toggle=new Rect(frame.xMax-43,frame.y+4,37,27);
                 bool hot=Hitbox(toggle,Action.Chart,"Close map   M");
                 Code("- M",toggle.center.x,toggle.center.y,hot?amber:paper,12,Align.Center);
             }
             float wide=chart.width;
             Hitbox(chart,Action.Map);
-            if (SupplyOpen) { SupplyChart(); return; }
             Survey(chart,Game.Map.Layout);
             if (ExpandedMap && layer==MapLayer.Control || FieldLayer==MapLayer.Control) ControlOverlay();
             if (FieldLayer==MapLayer.Supply)
