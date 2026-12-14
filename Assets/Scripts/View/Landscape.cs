@@ -407,6 +407,17 @@ namespace Siltline
                     if (field.OnRoad(new Vector2(x+i,z+j))) edge++;
                 winterWear[index].b=(byte)(n*31+edge*8);
             }
+            // Forklift lanes between the log deck and lumber, and the
+            // lorry's curved approach from the market road. Visual only.
+            for (int side=-1;side<=1;side+=2)
+            {
+                for (int i=0;i<48;i++)
+                {
+                    float t=i/47f;
+                    Wear(new Vector2(97+14*t,173.65f+side*.81f+.35f*Mathf.Sin(4*t)));
+                    Wear(new Vector2(111+17*t,176.5f+side*.92f+1.2f*Mathf.Sin(3.14f*t)));
+                }
+            }
             foreach (var house in field.Structures)
             {
                 var door=house.Door;
@@ -423,17 +434,17 @@ namespace Siltline
                 }
                 if (end==door) continue;
                 int steps=Mathf.CeilToInt(Mathf.Sqrt(best)*2);
-                for (int k=0;k<=steps;k++)
+                for (int k=0;k<=steps;k++) Wear(Vector2.Lerp(door,end,(float)k/steps));
+            }
+            void Wear(Vector2 p)
+            {
+                int left=(int)p.x,bottom=(int)p.y;
+                for (int z=bottom;z<=bottom+1;z++)
+                for (int x=left;x<=left+1;x++)
                 {
-                    var p=Vector2.Lerp(door,end,(float)k/steps);
-                    int left=(int)p.x,bottom=(int)p.y;
-                    for (int z=bottom;z<=bottom+1;z++)
-                    for (int x=left;x<=left+1;x++)
-                    {
-                        int index=z*WearStride+x;
-                        int wear=Mathf.RoundToInt(255*Mathf.Clamp01(1.25f-Vector2.Distance(p,new Vector2(x,z))));
-                        winterWear[index].a=(byte)Mathf.Max(winterWear[index].a,wear);
-                    }
+                    int index=z*WearStride+x;
+                    int wear=Mathf.RoundToInt(255*Mathf.Clamp01(1.25f-Vector2.Distance(p,new Vector2(x,z))));
+                    winterWear[index].a=(byte)Mathf.Max(winterWear[index].a,wear);
                 }
             }
         }

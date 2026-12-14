@@ -20,27 +20,18 @@ namespace Siltline
             positions.Clear(); normals.Clear(); colors.Clear(); grains.Clear(); triangles.Clear();
         }
 
-        void BuildStation()
-        {
-            var steel=new Color32(24,33,40,255);
-            var black=new Color32(8,11,15,255);
-            var red=new Color32(88,11,7,255);
-            var ivory=new Color32(167,132,79,255);
-            var gold=new Color32(149,77,18,255);
-            var frost=new Color32(157,187,218,255);
-            var wood=new Color32(46,28,19,255);
-            var teal=new Color32(8,36,43,255);
-            var glass=new Color32(25,52,67,255);
-            var x=Vector3.right;
-            var y=Vector3.up;
-            var z=Vector3.forward;
-            var origin=Vector3.zero;
-            void Box(float a,float b,float c,float w,float h,float d,Color32 color,int grain=2)
-                => Block(origin+new Vector3(a,b,c),x*(w*.5f),y*(h*.5f),z*(d*.5f),color,grain);
+        static readonly Color32 steel=new(24,33,40,255), black=new(8,11,15,255),
+            red=new(88,11,7,255), ivory=new(167,132,79,255), gold=new(149,77,18,255),
+            frost=new(157,187,218,255), wood=new(46,28,19,255), teal=new(8,36,43,255), glass=new(25,52,67,255);
+        Vector3 origin;
+        void Box(float a,float b,float c,float w,float h,float d,Color32 color,int grain=2)
+            => Block(origin+new Vector3(a,b,c),Vector3.right*(w*.5f),Vector3.up*(h*.5f),Vector3.forward*(d*.5f),color,grain);
 
-            // Octagonal wheels, boiler jackets, hoops and circular dials.
-            void Drum(Vector3 at,Vector3 axis,float radius,float length,Color32 color,int sides=12)
-            {
+        // Wheels, boiler jackets, hoops and circular dials.
+        void Drum(Vector3 at,Vector3 axis,float radius,float length,Color32 color,int sides=12)
+        {
+                var x=Vector3.right;
+                var y=Vector3.up;
                 var u=axis==y?x:y;
                 var v=Vector3.Cross(axis,u);
                 var end=axis*(length*.5f);
@@ -68,8 +59,14 @@ namespace Siltline
                     }
                     prev=next;
                 }
-            }
+        }
 
+        void BuildStation()
+        {
+            var x=Vector3.right;
+            var y=Vector3.up;
+            var z=Vector3.forward;
+            origin=Vector3.zero;
             // Continue into the fog off both map edges. Offset each pair of
             // rail heads perpendicular to the curve to maintain the gauge.
             Vector3 Across(float a)
@@ -265,6 +262,7 @@ namespace Siltline
             for (int i=0;i<25;i++) Box(0,.46f+i*.4f,-2.24f,.68f,.055f,.06f,steel);
 
             FinishSection("Frostmill station");
+            BuildBlocks();
         }
     }
 }

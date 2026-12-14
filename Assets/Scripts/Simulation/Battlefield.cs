@@ -26,6 +26,23 @@ namespace Siltline
         [NonSerialized] public bool Winter;
         public string Name => Winter ? "Frostmill" : "Alder Reach";
         internal static readonly Vector2 Train=new(151,155), Platform=new(150,158), Tower=new(170,158.5f);
+        // Shared by the scenery and route grid. Dimensions are the solid
+        // objects only; leave the space beneath wires and overhangs open.
+        internal enum Fixture { Logs, Boards, Transformer, Lorry, Estate, Saloon, Stall }
+        internal static readonly (Fixture type,Vector2 at,float width,float depth,float height)[] Parcels={
+            (Fixture.Logs,new(106,171),6.2f,2.8f,1.8f),
+            (Fixture.Boards,new(107,176),6,2.1f,1.6f),
+            (Fixture.Transformer,new(109,151),2.7f,3.2f,2.8f),
+            (Fixture.Lorry,new(117,176.5f),6,2.1f,2.6f),
+            (Fixture.Estate,new(146,151.3f),4.3f,1.8f,1.52f),
+            (Fixture.Saloon,new(155,151.3f),4.3f,1.8f,1.4f),
+            (Fixture.Estate,new(174,151.3f),4.3f,1.8f,1.52f),
+            (Fixture.Stall,new(155.6f,165.2f),3.4f,1.7f,2.4f),
+            (Fixture.Stall,new(175,165.2f),3.4f,1.7f,2.4f)
+        };
+        internal static readonly Vector2[] PowerLine={
+            new(109,153.4f),new(109,161),new(110.5f,172),new(110.5f,178.5f),new(124,178.5f)
+        };
 
         // Survey chainage (west to east), northing and finished bed height.
         // The river span and the station throat must each be straight and level.
@@ -66,6 +83,8 @@ namespace Siltline
             foreach (var p in props)
             {
                 if (p.Crop || p.variety is "Daisy" or "Poppy" or "Iris" or "Goldenrod") continue;
+                if (p.x>102 && p.x<126 && p.z>167 && p.z<180 ||
+                    p.x>106 && p.x<112 && p.z>148 && p.z<167) continue;
                 if (Mathf.Abs(p.z-Railway(p.x).z)<3.6f &&
                     (Battlefield.Tree(p.model) || p.model is "Stone" or "Brush" or "SplitRail" or "Tuft" or "Waypost")) continue;
                 if ((p.x>139 && p.x<188 && p.z>137 && p.z<174) ||
@@ -153,6 +172,14 @@ namespace Siltline
             Fir(167.5f,165.4f,.88f);
             Fir(123,164,.81f);
             Fir(112,165,.67f);
+            foreach (var lot in Parcels)
+            {
+                int cx=Mathf.RoundToInt(lot.at.x),cz=Mathf.RoundToInt(lot.at.y);
+                int h=town.levels[cz*stride+cx];
+                for (int z=Mathf.FloorToInt(lot.at.y-lot.depth*.5f);z<=Mathf.CeilToInt(lot.at.y+lot.depth*.5f);z++)
+                for (int x=Mathf.FloorToInt(lot.at.x-lot.width*.5f);x<=Mathf.CeilToInt(lot.at.x+lot.width*.5f);x++)
+                    town.levels[z*stride+x]=h;
+            }
             town.props=lots.ToArray();
             town.roads=Convert.ToBase64String(lanes);
             return town;
@@ -251,6 +278,9 @@ namespace Siltline
                 BlockRect(Vale.Train,0,18,2.6f,4);
                 BlockRect(Vale.Platform,0,13,2.6f,4.4f);
                 BlockSite(Vale.Tower,2.45f,11);
+                foreach (var lot in Vale.Parcels)
+                    BlockRect(lot.at,0,lot.width,lot.depth,lot.height);
+                foreach (var pole in Vale.PowerLine) BlockSite(pole,.18f,7.6f);
                 // The high span is rail-only, not another road bridge.
                 BlockRect(Vale.Railway(67).Ground(),0,Vale.EastPier-Vale.WestPier,3.8f,4);
             }

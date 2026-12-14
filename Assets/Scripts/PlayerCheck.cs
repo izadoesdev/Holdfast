@@ -81,6 +81,23 @@ namespace Siltline
                 field.Rig.Inspect(Vale.Train,false);
                 for (int i=0;i<75;i++) yield return null;
                 Save(lens,target,"FrostmillStreet");
+                foreach (var lot in Vale.Parcels)
+                {
+                    Require(!district.OnRoad(lot.at) && !district.Routes.Free(lot.at,Travel.Foot)
+                        && !district.Routes.Free(lot.at,Travel.Wheel) ? null : "Invalid winter parcel: "+lot.type+" "+lot.at);
+                    foreach (var house in district.Structures)
+                        Require(Mathf.Abs(house.Door.x-lot.at.x)>lot.width*.5f+.5f ||
+                            Mathf.Abs(house.Door.y-lot.at.y)>lot.depth*.5f+.5f ? null : "Blocked doorway: "+house.Name);
+                }
+                field.Rig.Center(new Vector2(111,173));
+                for (int i=0;i<12;i++) yield return null;
+                Save(lens,target,"FrostmillYard");
+                field.Rig.Center(new Vector2(155,164));
+                for (int i=0;i<12;i++) yield return null;
+                Save(lens,target,"FrostmillMarket");
+                field.Rig.Center(new Vector2(110,153));
+                for (int i=0;i<12;i++) yield return null;
+                Save(lens,target,"FrostmillPower");
                 field.Act(Action.Menu);
                 field.Act(Action.Leave);
                 field.Act(Action.Main);
