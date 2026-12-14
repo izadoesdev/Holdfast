@@ -1093,32 +1093,7 @@ namespace Siltline
 
         void Sites(Camera camera,float fraction,float dt,float phase)
         {
-            // Freight has no roster entry. Apply the same camera bounds and
-            // footprint retirement as for player-controlled vehicles.
-            void Hauler(Figure truck,in Motion pose)
-            {
-                bool draw=InFrame(camera,Sample(truck,pose.Position),Role.Hauler) &&
-                    (!pose.Dead || game.Map.Routes.Free(pose.Position,Travel.Wheel));
-                Show(truck,draw);
-                if (draw) Drive(truck,Role.Hauler,pose,phase,dt);
-                truck.Point=pose.Position;
-                truck.Placed=draw;
-            }
-
-            // Dispatch clocks stop while the main yard is lost. Don't play
-            // the last interpolated stride or a transfer every tick on hold.
-            bool offline=game.Sites[0].Lost;
-            var arrival=game.Inbound;
-            if (arrival.Visible)
-            {
-                var p=offline ? arrival.Position : Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
-                Hauler(inbound,new Motion(p,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded,idle:offline));
-            }
-            else if (inbound.Shown)
-            {
-                Show(inbound,false);
-                inbound.Placed=false;
-            }
+            Hauler(inbound,camera,phase,dt,fraction);
             Bases(game.Company,companySites);
             Bases(game.Rival,rivalSites);
             while (fences < game.Map.Defences.Count)
@@ -1126,12 +1101,7 @@ namespace Siltline
                 var line = game.Map.Defences[fences++];
                 Lay(line.type,line.a,line.b,1,lines,line.side);
             }
-            foreach (var item in freight)
-            {
-                var run = item.Key;
-                var at=offline ? run.Position : Vector2.Lerp(run.Previous,run.Position,fraction);
-                Hauler(item.Value,new Motion(at,run.Facing,run.Speed,run.State,run.Loaded,run.DamageTick,offline || run.Idle));
-            }
+            foreach (var item in freight) Hauler(item.Value,camera,phase,dt,fraction,item.Key);
             foreach (var work in game.WorksInProgress)
             {
                 if (work.Type == Works.Trench || work.Building!=null) continue;
