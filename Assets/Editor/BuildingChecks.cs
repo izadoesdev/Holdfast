@@ -244,12 +244,14 @@ namespace Siltline.Editor
             f.ResearchPoints=100;
             Require(game.Research(Tech.Snipers)!=null && f.ResearchPoints==100,"research without a building");
             Require(game.Prebuild(f,Works.Research)!=null && game.Research(Tech.Snipers)==null &&
-                f.Learned(Tech.Snipers) && f.ResearchPoints<100,"research did not open on completion");
+                f.ActiveStudy?.Id==Tech.Snipers && f.ResearchPoints<100,"research did not open on completion");
             int healed=Until(game,120,() => hurt.Health==Condition.Fit);
             int stocked=Until(game,360,() => depot.Ammo>0);
             Require(healed>=0,"clinic never treated a casualty beside it");
             Require(stocked>=0,$"depot never stocked: {depot.Run.State} / {depot.Run.Reason}");
-            return "clinic healed, depot stocked, research opened";
+            Require(Until(game,ResearchNode.For(Tech.Snipers).Seconds,() => f.Learned(Tech.Snipers))>=0,
+                "The completed lab did not finish its first study");
+            return "clinic healed, depot stocked, research finished";
         }
     }
 }

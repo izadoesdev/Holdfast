@@ -127,7 +127,7 @@ namespace Siltline
             {
                 var run=other.Run;
                 if (run==null || run==except || other.Lost || run.Wrecked || run.Idle || run.Destination!=site) continue;
-                load+=run.Cargo>0 ? run.Cargo : Load;
+                load+=run.Cargo>0 ? run.Cargo : f.RoadLoad;
             }
             return load;
         }
@@ -154,7 +154,7 @@ namespace Siltline
                 // The emptier a site is against its target, the sooner it is served:
                 // a near, half-full FOB must not starve an empty outpost.
                 float shortfall=Mathf.Clamp01(need/(float)Mathf.Max(1,n.Goal));
-                float score=Mathf.Min(need,Load)*(.25f+3*shortfall*shortfall)*(n.Priority==Urgency.High ? 3 : 1)/(60+distance);
+                float score=Mathf.Min(need,f.RoadLoad)*(.25f+3*shortfall*shortfall)*(n.Priority==Urgency.High ? 3 : 1)/(60+distance);
                 // A FOB's own truck favours its own road.
                 if (n==own) score*=1.5f;
                 // A site headquarters believes empty comes first.
@@ -200,7 +200,7 @@ namespace Siltline
             if (!run.AtHome) return;
             var source=best.Parent;
             int want=best.Goal-Known(f,best)-Pending(f,best,run);
-            run.Cargo=Mathf.Max(0,Mathf.Min(Load,Mathf.Min(source.Ammo-Floor(f,source),want)));
+            run.Cargo=Mathf.Max(0,Mathf.Min(f.RoadLoad,Mathf.Min(source.Ammo-Floor(f,source),want)));
             source.Ammo-=run.Cargo;
             run.Decided=true;
         }
@@ -256,10 +256,11 @@ namespace Siltline
                     if (target!=null && !target.Lost)
                     {
                         shipment=target.Type==Works.ForwardBase ? shipment*cargo/Load : 0;
+                        shipment+=Mathf.RoundToInt(shipment*f.Bonus(Tech.Contracts)/100f);
                         f.Supplies+=shipment;
                         target.Ammo+=cargo;
                         // The driver's word reaches headquarters by radio.
-                        int delay=2+Mathf.RoundToInt(48*Mathf.Min(1,Vector2.Distance(target.Position,f.Yard)/191));
+                        int delay=StockDelay(f,target,2);
                         stockReports.Add((Ticks+delay,target,target.Ammo,Ticks));
                         if (shipment>0 || cargo>0)
                             desk.LogAt(Ticks,target.Name+(shipment>0?$"  +{shipment} supplies":"")+$"  +{cargo} stores");
@@ -280,6 +281,12 @@ namespace Siltline
             if (Ticks%20==(f.Side>0 ? 7 : 17)) Outposts(f);
         }
 
+        int StockDelay(Force f,Site site,int minimum)
+        {
+            int delay=minimum+Mathf.RoundToInt(48*Mathf.Min(1,Vector2.Distance(site.Position,f.Yard)/191));
+            return f.Learned(Tech.Couriers) ? delay/2 : delay;
+        }
+
         static void Heard(Site site,int stock,int at)
         {
             if (at<site.ReportedAt) return;
@@ -290,7 +297,7 @@ namespace Siltline
         bool RadioUp(Force f,Site post)
         {
             if (Ticks<post.JamUntil) return false;
-            int reach=RadioReach+(f.Learned(Tech.Signals) ? ResearchNode.RadioBonus : 0);
+            int reach=RadioReach+f.Bonus(Tech.Signals);
             foreach (var s in f.Sites)
                 if (s!=post && !s.Lost && s.Type is Works.ForwardBase or Works.Relay &&
                     (s.Position-post.Position).sqrMagnitude<reach*reach) return true;
@@ -382,8 +389,8 @@ namespace Siltline
                 // FOBs and depots radio their stock every half minute.
                 if (post.Type is Works.ForwardBase or Works.Depot && post!=f.Sites[0] && !post.Lost && Ticks>=post.NextReport)
                 {
-                    post.NextReport=Ticks+600;
-                    int delay=2+Mathf.RoundToInt(48*Mathf.Min(1,Vector2.Distance(post.Position,f.Yard)/191));
+                    post.NextReport=Ticks+600/Mathf.Max(1,f.Bonus(Tech.Ledgers));
+                    int delay=StockDelay(f,post,2);
                     stockReports.Add((Ticks+delay,post,post.Ammo,Ticks));
                 }
                 if (post.Type!=Works.Outpost || post.Lost) continue;
@@ -399,10 +406,10 @@ namespace Siltline
                 // Rations and medical stores: one a quarter-minute for every three posted.
                 if (Ticks%300<20 && manned>0) post.Ammo=Mathf.Max(0,post.Ammo-(manned+2)/3);
                 if (manned==0 || Ticks<post.NextReport) continue;
-                post.NextReport=Ticks+(f.Learned(Tech.Survey) ? 300 : 600);
+                post.NextReport=Ticks+600/Mathf.Max(1,f.Bonus(Tech.Survey));
                 if (RadioUp(f,post))
                 {
-                    int delay=4+Mathf.RoundToInt(48*Mathf.Min(1,Vector2.Distance(post.Position,f.Yard)/191));
+                    int delay=StockDelay(f,post,4);
                     stockReports.Add((Ticks+delay,post,post.Ammo,Ticks));
                 }
                 else if (runner!=null && runner.Errand==0 && post.Parent!=null)

@@ -350,12 +350,15 @@ namespace Siltline
 
         void ResearchButton(Rect r)
         {
+            var f=Game.Company;
+            var study=ResearchOpen ? null : f.ActiveStudy;
             bool hot=Hitbox(r,Action.Research,ResearchOpen?"Close research   U":"Research   U   /   Earn points from a lab and enemy losses");
             Shade(r,hot?raised:slate,ResearchOpen?raised:slate);
             if (ResearchOpen || hot) Block(r.x,r.y,4,r.height,amber);
             KeyCap("U",r.x+10,r.y+10,20);
-            Text(ResearchOpen?"Return":"Research",r.x+40,r.center.y,18,white,Type.Heavy);
-            int earned=Game.Company.EarnedPoints;
+            float y=study==null ? r.center.y : r.y+11;
+            Text(ResearchOpen?"Return":"Research",r.x+40,y,18,white,Type.Heavy);
+            int earned=f.EarnedPoints;
             if (earned!=lastEarned)
             {
                 int gain=earned-lastEarned;
@@ -364,8 +367,16 @@ namespace Siltline
                 awardUntil=Time.unscaledTime+2.5f;
             }
             if (award>0 && Time.unscaledTime<awardUntil)
-                Text(Phrase("+{0}",award),r.x+117,r.center.y,14,calm,Type.Heavy,max:31);
-            Text(Phrase("{0} RP",Game.Company.ResearchPoints),r.xMax-10,r.center.y,17,amber,Type.Mono,Align.Right,max:60);
+                Text(Phrase("+{0}",award),r.x+117,y,14,calm,Type.Heavy,max:31);
+            Text(Phrase("{0} RP",f.ResearchPoints),r.xMax-10,y,17,amber,Type.Mono,Align.Right,max:60);
+            if (study!=null)
+            {
+                bool lab=f.HasLab;
+                var color=!lab || play.Paused ? amber : ice;
+                Text(study.Name,r.x+40,r.y+28,15,paper,max:r.width-108);
+                Text(lab?Minutes(f.StudySecondsLeft):"No lab",r.xMax-10,r.y+28,14,color,Type.Mono,Align.Right);
+                Block(r.x,r.yMax-3,r.width*f.StudyProgress,3,color);
+            }
         }
 
         void Playback(Rect bar)
@@ -461,8 +472,8 @@ namespace Siltline
         // Ask the simulation for the wording only when its inputs change.
         // The forward-base limit also depends on lost and unfinished posts.
         readonly ((int supplies,int people)? key,string error)[] buildChecks=new ((int,int)?,string)[Blueprint.Catalog.Length];
-        readonly ((int supplies,int people,bool full,Site source,int depth,int fleet,int fleetPrice,bool lost,bool ordered,Tech? need,Site post,int places) key,string error,bool valid)[] recruitChecks=
-            new ((int,int,bool,Site,int,int,int,bool,bool,Tech?,Site,int),string,bool)[Profile.Roster.Length+1];
+        readonly ((int supplies,int people,bool full,Site source,int depth,int limit,int fleet,int price,bool lost,bool ordered,Tech? need,Site post,int places) key,string error,bool valid)[] recruitChecks=
+            new ((int,int,bool,Site,int,int,int,int,bool,bool,Tech?,Site,int),string,bool)[Profile.Roster.Length+1];
 
         void BuildCard(Rect c,Works type,int index,bool over)
         {
@@ -474,20 +485,30 @@ namespace Siltline
             bool convert=plan.Adaptable && Game.Supplies>=plan.ConversionCost && Game.Personnel>0;
             string error = convert ? null : check.error;
             bool active = play.Mode==Tool.Build && play.Construction==type;
+            int slots=Game.Company.SiteSlots(type);
             if (over)
             {
-                hint=plan.Adaptable ? Join(plan.Description,Phrase("  /  Convert: {0} supplies + 1 person",plan.ConversionCost)) :
-                    Join(plan.Name,"  /  ",plan.Description);
+                string description=type is Works.Bunkhouse or Works.ForwardBase ?
+                    Join(plan.Description,Phrase("  /  +{0} unit slots",slots)) : plan.Description;
+                hint=plan.Adaptable ? Join(description,Phrase("  /  Convert: {0} supplies + 1 person",plan.ConversionCost)) :
+                    Join(plan.Name,"  /  ",description);
                 if (error!=null) hint=Join(hint,"  /  ",error);
             }
             int building=buildCounts[(int)type];
             string note=building>0?Phrase("{0} in progress",building):
                 type==Works.Research?Phrase("+1 RP every {0}s",ResearchNode.LabSeconds):
+                type==Works.Bunkhouse?Join(Phrase("+{0} slots",slots),Phrase(" / Adapt {0}",plan.ConversionCost)):
                 plan.Adaptable?Phrase("Adapt for {0} supplies",plan.ConversionCost):
-                plan.Slots>0?Phrase("+{0} unit slots",plan.Slots):plan.Garrison?"Garrison":plan.Line?"Drag to place":"";
+                slots>0?Phrase("+{0} unit slots",slots):plan.Garrison?"Garrison":plan.Line?"Drag to place":"";
             Card(c,Art(type).picture,plan.Name,plan.Cost==0?"FREE":plan.Line?Phrase("{0}/m",plan.Cost):Number(plan.Cost),plan.Staff,error,
                 over,active,index,note,
                 annex:type==Works.Research ? Art(Works.Relay).picture : -1);
+        }
+
+        string UnitDescription(Profile unit)
+        {
+            string description=unit.Description;
+            return unit.Family==Role.Workshop ? Join(Phrase("+{0}% construction speed. ",Game.Company.WorkshopPercent),description) : description;
         }
 
         void RecruitCard(Rect c,Profile unit,int index,bool full,bool fleet,bool over)
@@ -499,17 +520,17 @@ namespace Siltline
             int places=Outpost==null ? 0 : Game.PostVacancies(f,Outpost);
             queued.TryGetValue((unit,fleet),out var entry);
             var (first,n,waiting)=entry;
-            var key=((int)Game.Supplies,Game.Personnel,full,source,depth,Game.Inbound.Fleet,Game.FleetPrice,source?.Lost!=false,n>0,next,Outpost,places);
+            int price=fleet?Game.FleetPrice:f.UnitCost(role);
+            var key=((int)Game.Supplies,Game.Personnel,full,source,depth,f.QueueLimit,Game.Inbound.Fleet,price,source?.Lost!=false,n>0,next,Outpost,places);
             ref var check=ref recruitChecks[fleet?Profile.Roster.Length:(int)role];
             if (!check.valid || check.key!=key)
                 check=(key,fleet?Game.FleetError():Game.RecruitError(role,Outpost),true);
             string error=check.error;
-            int seconds=fleet?Production.ConvoySeconds:f.DispatchSeconds(role);
-            int price=fleet?Game.FleetPrice:unit.Cost;
+            int seconds=fleet?f.ConvoySeconds:f.DispatchSeconds(role);
             bool complete=fleet && Game.Inbound.Fleet>=4;
             if (over)
             {
-                string purpose=fleet?"Convoy truck / Shortens the next delivery cycle":unit.Description;
+                string purpose=fleet?"Convoy truck / Shortens the next delivery cycle":UnitDescription(unit);
                 hint=complete?Phrase("Fleet complete / {0}s deliveries",Game.Inbound.Interval):
                     first!=null && first.Left<=0?Join(first.Name," / ",BlockReason(first)," / Right-click cancels last"):
                     Join(purpose,"  /  ",n>0?"Right-click cancels last":error??Join(Number(seconds),"s at ",source?.Name));
@@ -518,7 +539,8 @@ namespace Siltline
                 first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds);
             if (next.HasValue)
             {
-                note=ResearchNode.RequiredFor(role).Name;
+                note=f.ActiveStudy?.Id==next ? Join(!f.HasLab || play.Paused?"Paused ":"Studying ",Minutes(f.StudySecondsLeft))
+                    : ResearchNode.For(next.Value).Name;
                 if (over) hint=Join(error,"  /  Click to view research");
             }
             else if (n==0 && !fleet)
@@ -995,7 +1017,7 @@ namespace Siltline
             if (g.Stats.Human) Squad(area,g);
             else
             {
-                Text(g.Pending ? g.Stats.Description : g.Feedback ?? g.Stats.Description,left,r.y+70,14,quiet,max:area.width);
+                Text(g.Pending ? UnitDescription(g.Stats) : g.Feedback ?? UnitDescription(g.Stats),left,r.y+70,14,quiet,max:area.width);
                 var crew = g.People[0];
                 Code(Upper(crew.Grade),left,r.y+92,quiet,10);
                 Code(Upper(crew.Name),left+36,r.y+92,white,10);

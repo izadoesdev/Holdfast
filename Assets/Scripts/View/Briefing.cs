@@ -440,13 +440,18 @@ namespace Siltline
             {
                 float x=r.x+34+451*side;
                 Code(side==0?"COMPANY":"RESIDENT FORCE",x,r.y+166,side==0?ice:accent,14);
+                var force=side==0 ? Game.Company : Game.Rival;
+                string research=Join(Phrase(force.CompletedStudies==1 ? "{0} study" : "{0} studies",force.CompletedStudies),
+                    Phrase("   /   {0} RP spent",force.SpentPoints),Phrase("   /   {0} RP earned",force.EarnedPoints));
+                Text(research,x,r.y+191,16,paper,max:410);
                 var log = side==0 ? Game.Headquarters.Log : Game.ResidentLog;
                 int count=Mathf.Min(7,log.Count);
                 for (int i=0;i<count;++i)
                 {
                     var item=log[count-i-1];
-                    Code(Clock(item.At),x,r.y+203+i*29,quiet);
-                    Text(item.Text,x+82,r.y+203+i*29,17,item.Urgent?amber:paper,max:328);
+                    float y=r.y+218+i*27;
+                    Code(Clock(item.At),x,y,quiet);
+                    Text(item.Text,x+82,y,17,item.Urgent?amber:paper,max:328);
                 }
             }
             Button(new Rect(r.center.x-230,r.yMax-76,214,46),"Main menu",Action.Main);

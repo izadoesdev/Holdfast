@@ -25,6 +25,58 @@ namespace Siltline.Editor
             Require(p.Recovered && p.Health==Condition.Dead && p.Helper==null,"Recovery fixture failed");
         }
 
+        static void TrainedRelief()
+        {
+            var game=new Skirmish(Vale.Load(District.DryHollow));
+            var f=game.Company;
+            var team=game.StageCheck(1,Role.Engineer,f.Yard+Vector2.right*22);
+            var lost=team.People[1];
+            lost.Health=Condition.Dead;
+            Recover(game,lost);
+            f.Personnel=1;
+            f.Supplies=14;
+            Advance(game,60);
+            Require(team.ReplacementDue==0,"Ordinary replacement started beyond the assembly area");
+
+            foreach (var tech in new[]{Tech.Reception,Tech.Cadre,Tech.ReliefTraining})
+                Skirmish.StudyForCheck(f,tech);
+            f.Supplies=11;
+            Advance(game,220);
+            var recruit=team.People[1];
+            Require(recruit!=lost && recruit.Experience==12 && f.Supplies==0 && f.Personnel==0 &&
+                Vector2.Distance(recruit.Position,f.Yard)<=25,"Trained relief failed at the extended perimeter");
+
+            foreach (var tech in new[]{Tech.FirstAid,Tech.Paramedics,Tech.Mentors,Tech.Convalescence})
+                Skirmish.StudyForCheck(f,tech);
+            foreach (var role in new[]{Role.Line,Role.Medic})
+            {
+                var helpers=game.StageCheck(1,role,f.Yard+Vector2.right*30);
+                var helper=Array.Find(helpers.People,p=>p.Kit.Carried!=Special.Dressing);
+                var patient=Array.Find(helpers.People,p=>p!=helper);
+                patient.Position=helper.Position+Vector2.right*.4f;
+                patient.Health=Condition.Injured;
+                int before=helper.Experience;
+                helper.Assist(game.Map,patient);
+                int elapsed=0;
+                while (patient.Helper!=null && elapsed<180) helper.Step(game.Map,++elapsed);
+                int normal=(role==Role.Medic ? 4 : 8)*Production.TicksPerSecond;
+                Require(Mathf.Abs(elapsed-normal*.8f)<=2 && helper.Experience==before+24 &&
+                    patient.Health==Condition.Fit && patient.Fatigue==.1f,"Trained aid failed for "+role);
+            }
+
+            foreach (var tech in new[]{Tech.Rest,Tech.ShelteredRest,Tech.Rotation,Tech.SteadyHands})
+                Skirmish.StudyForCheck(f,tech);
+            recruit.Duty=Duty.Resting;
+            recruit.Health=Condition.Exhausted;
+            recruit.RestUntil=game.Ticks+40;
+            recruit.Fatigue=.55f;
+            recruit.Strain=.15f;
+            recruit.InTrench=true;
+            recruit.Step(game.Map,game.Ticks+1);
+            Require(recruit.Health==Condition.Fit && recruit.Fatigue<.548f && recruit.Strain<.1405f,
+                "Trained rest did not help an exhausted recruit in a trench");
+        }
+
         public static void Run()
         {
             var game=new Skirmish(Vale.Load());
@@ -105,6 +157,7 @@ namespace Siltline.Editor
             Advance(blocked,260);
             Require(team.Wiped && blocked.Groups[0].Dead==4 && blocked.Headquarters.Fatalities==4 &&
                 team.People[0]==casualty,"Wiped section revived");
+            TrainedRelief();
             Debug.Log("Replacement checks passed");
         }
     }

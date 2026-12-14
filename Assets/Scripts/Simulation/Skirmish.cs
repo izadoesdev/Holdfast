@@ -3,6 +3,12 @@ using UnityEngine;
 
 namespace Siltline
 {
+    internal sealed partial class Section
+    {
+        internal Force Company;
+        internal int Bonus(Tech tech) => Company?.Bonus(tech) ?? 0;
+    }
+
     // The company starts at FOB Alder and the resident force at FOB Thorn,
     // mirrored across the district centre.
     public sealed partial class Skirmish
@@ -86,7 +92,11 @@ namespace Siltline
             var desk = Desk(side);
             if (Map.Routes.Nearest(at,stats.Travel,out var open,8)) at = open;
             var team = new Section(teams.Count,side,stats,call,at,party,Map,people.Count,order);
+            team.Company=f;
             team.Radio = f.NetworkTier;
+            int xp=f.RecruitExperience(role);
+            if (xp>0)
+                foreach (var member in team.People) member.Experience+=xp;
             ++f.Count;
             ++f.Enlisted;
             teams.Add(team);
@@ -121,9 +131,8 @@ namespace Siltline
             for (int i = 0; i < f.Sites.Count; ++i)
             {
                 var site = f.Sites[i];
-                if (!site.Lost && site.Type==Works.Relay && DistanceSquared(site.Position,s.Position)<65*65) return true;
-                if (site.Lost || site.Type != Works.ForwardBase) continue;
-                float reach = i == 0 ? 40 : site.Run != null && site.Run.Linked ? 52 : 0;
+                if (site.Lost) continue;
+                int reach=f.RadioReach(site);
                 if (reach > 0 && DistanceSquared(site.Position,s.Position) < reach*reach) return true;
             }
             return MobileRelay(s);
@@ -378,7 +387,9 @@ namespace Siltline
                         bool main=site==f.Sites[0];
                         int reach=f.CareReach(site);
                         if (DistanceSquared(person.Position,site.Position)>=reach*reach) continue;
-                        seconds=Mathf.Min(seconds,site.Type==Works.Clinic ? (site.Host==null?4:5) : main?5:12);
+                        float duration=site.Type==Works.Clinic ? (site.Host==null?4:5) : main?5:12;
+                        if (site.Type==Works.Outpost) duration/=1+f.Bonus(Tech.Dispensary)/100f;
+                        seconds=Mathf.Min(seconds,duration);
                     }
                     if (float.IsFinite(seconds)) person.ReceiveAid(f.CareRate*Step/seconds);
                 }
@@ -689,6 +700,7 @@ namespace Siltline
                 Real(f.Supplies); Mix(f.Personnel); Mix(f.Count); Mix(f.Works.Count); Mix(f.Sites.Count);
                 Mix(f.Reserved); Mix(f.Inbound.Deliveries); Mix(f.Inbound.Fleet); Mix(f.Inbound.Remaining);
                 Mix(f.DeploymentBase); Mix(f.ResearchPoints); Mix(f.EarnedPoints); Mix(f.LabTicks);
+                Mix(f.ActiveStudy==null ? -1 : (int)f.ActiveStudy.Id); Mix(f.StudyTicksLeft);
                 foreach (var node in ResearchNode.Tree) Mix(f.Learned(node.Id) ? 1 : 0);
                 foreach (var job in f.Queue)
                 {

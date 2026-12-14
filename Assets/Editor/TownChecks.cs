@@ -61,10 +61,17 @@ namespace Siltline.Editor
                 id+" reinforcements never reached the map");
             Require(game.Personnel==DeliverySchedule.Recruits &&
                 game.BuildError(Works.Research)!=null,id+" unexpected recruits or duplicate lab");
-            Require(game.Company.ResearchPoints==1 && game.Research(Tech.Guards)==null &&
-                game.Company.CanRecruit(Role.Guard),id+" research unavailable at the starting FOB");
+            var guards=ResearchNode.RequiredFor(Role.Guard);
+            Require(game.Company.ResearchPoints==1 && game.Research(guards.Id)==null &&
+                game.Company.ActiveStudy==guards && !game.Company.CanRecruit(Role.Guard),
+                id+" first study did not start at the FOB");
+            for (int i=1;i<guards.Seconds*Production.TicksPerSecond;++i) game.Tick();
+            Require(!game.Company.CanRecruit(Role.Guard) && game.Rival.ActiveStudy==guards,
+                id+" early unlock or rival did not use its FOB lab");
+            game.Tick();
+            Require(game.Company.CanRecruit(Role.Guard),id+" guards unavailable after research");
             for (int i=0;i<2*game.Rules.ReviewInterval;++i) game.Tick();
-            Require(game.Rival.Learned(Tech.Guards),id+" rival waited for a lab");
+            Require(game.Rival.CanRecruit(Role.Guard),id+" rival's first study did not finish");
 
             // Let the rival play without player intervention. It should be
             // able to occupy flags and advance in Conquest on the initial FOB.

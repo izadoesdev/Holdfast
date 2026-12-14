@@ -46,7 +46,7 @@ namespace Siltline
             if (!idle && s.Flight==0 && s.PreviousFlight==0) return;
             s.PreviousFlight=s.Flight;
             s.PreviousDronePoint=s.Flight==0 ? s.Position : s.DronePoint;
-            float speed=idle && Of(s.Side).Learned(Tech.QuickLaunch) ? 2 : 1;
+            float speed=Mathf.Max(1,s.Bonus(idle ? Tech.QuickLaunch : Tech.Recall));
             s.Flight=Mathf.MoveTowards(s.Flight,idle ? 1 : 0,speed*Step/3);
             var loop=DroneLoop(s.Position,Seconds*.28f+s.Id*2.4f);
             s.DronePoint=Vector2.Lerp(s.Position,loop,Mathf.SmoothStep(0,1,s.Flight));
@@ -62,7 +62,8 @@ namespace Siltline
                 s.Flight<1 ? DroneState.Launching : DroneState.Scouting;
             if (!record.Scouting) return;
             // Check on arrival, then spread recurring work across the second.
-            if (wasScouting && (Ticks+s.Id)%Production.TicksPerSecond!=0) return;
+            int interval=Production.TicksPerSecond/Mathf.Max(1,s.Bonus(Tech.Sweep));
+            if (wasScouting && (Ticks+s.Id)%interval!=0) return;
             Sweep(s,radio);
         }
 
