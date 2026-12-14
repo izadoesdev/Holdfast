@@ -1036,7 +1036,7 @@ namespace Siltline
         void Toast(string text) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,16);
 
         (Tool mode,Works type,bool over,bool dragging,int length,string invalid,string conversion,int builder,int eta) placementKey;
-        (bool linking,bool fitted,string from,bool pendingFrom,string to,bool pendingTo) linkKey;
+        (bool linking,bool fitted,string from,bool pendingFrom,string to,bool pendingTo,int access) linkKey;
         string placementText;
         string PlacementLabel(int length)
         {
@@ -1046,7 +1046,7 @@ namespace Siltline
             // Coarse steps, so the label doesn't flicker as the crew walks.
             eta=eta<0 ? -1 : eta<60 ? (eta+4)/5*5 : (eta+29)/30*30;
             var key=(play.Mode,play.Construction,play.OverHud,play.Dragging || play.DiggingIn,length,play.Invalid,play.Conversion?.Name,crew?.Id ?? -1,eta);
-            var link=(play.Linking,play.Fitted,play.From.Name,play.From.Planned,play.To.Name,play.To.Planned);
+            var link=(play.Linking,play.Fitted,play.From.Name,play.From.Planned,play.To.Name,play.To.Planned,play.AccessLength);
             if (placementText!=null && placementKey==key && linkKey==link) return placementText;
             placementKey=key;
             linkKey=link;
@@ -1065,6 +1065,12 @@ namespace Siltline
                     text=(play.DiggingIn?"Click or drag   /   ":"")+ends+$"{length} m   /   {Skirmish.Price(play.Construction,length)} supplies";
                     if (play.Linking) text+="   /   Shift chains";
                 }
+                else if (play.AccessLength>0)
+                {
+                    int total=plan.Cost+Skirmish.Price(Works.Trench,play.AccessLength);
+                    text=$"{plan.Name} + {play.AccessLength} m trench to {Label(play.To)}   /   {total} supplies total"+
+                        (plan.Staff>0?$"   {plan.Staff} people":"");
+                }
                 else if (play.Mode==Tool.Build)
                     text+=(play.From.Attached ? " + "+Label(play.From) : play.Fitted ? " (fit)" : "")+
                         $"   /   {plan.Cost} supplies"+(plan.Staff>0?$"   {plan.Staff} people":"");
@@ -1074,8 +1080,9 @@ namespace Siltline
                 if (play.Invalid==null) text=$"Convert {play.Conversion.Name} to {plan.Service}   /   {plan.ConversionCost} supplies   1 person";
             }
             else if (play.Mode==Tool.Build && !plan.Line && !play.OverHud)
-                text+=play.Fitted?"   /   Hold V for free placement":plan.Adaptable?"   /   Or click a house to convert":"   /   Drag to face   Q/E 15°   R 90°";
-            if (play.Mode==Tool.Build && play.Invalid==null && !play.OverHud && play.Conversion==null)
+                text+=play.AccessLength>0?"   /   Hold V for building only":play.Fitted?"   /   Hold V for free placement":
+                    plan.Adaptable?"   /   Or click a house to convert":"   /   Drag to face   Q/E 15°   R 90°";
+            if (play.Mode==Tool.Build && play.Invalid==null && !play.OverHud && play.Conversion==null && play.AccessLength==0)
                 text+=crew==null ? "   /   Next free crew builds" :
                     eta<0 ? $"   /   {crew.Call} builds" : $"   /   {crew.Call} builds, about {(eta<60 ? eta+" s" : eta/60f+" min")}";
             return placementText=text+"    [Esc]";

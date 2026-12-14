@@ -78,6 +78,9 @@ namespace Siltline
         public readonly List<Vector2> Path = new List<Vector2>();
         readonly List<Vector2> drawing = new(40);
         readonly List<Vector2> trenchPreview = new(24);
+        internal readonly List<Vector2> AccessRoute = new(12);
+        internal int AccessLength { get; private set; }
+        bool FreePlacement => Keyboard.current?.vKey.isPressed==true;
         Vector2? trenchStart;
         internal bool Linking => trenchStart.HasValue;
         internal TrenchEnd From, To;
@@ -640,10 +643,17 @@ namespace Siltline
 
             PreviewRoute=null;
             PreviewLength=0;
+            AccessLength=0;
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
             else if (Mode!=Tool.Build) Invalid=null;
             else if (Conversion!=null) Invalid=Game.AdaptError(Conversion,Construction);
-            else if (!Plan.Line) Invalid=Game.CheckWork(Construction,BuildPoint,BuildPoint,First,BuildYaw);
+            else if (!Plan.Line)
+            {
+                Invalid=Game.CheckWork(Construction,BuildPoint,BuildPoint,First,BuildYaw);
+                if (Invalid==null && !OverHud && !FreePlacement && !From.Attached &&
+                    Construction is Works.Outpost or Works.ForwardBase)
+                    AccessLength=Game.PreviewAccess(Construction,BuildPoint,BuildYaw,AccessRoute,out From,out To);
+            }
             else if (Dragging || (Linking || DiggingIn) && !OverHud)
             {
                 var path=Dragging || Linking ? Drawn() : DigPath(WorldMouse,Rig.Right);
@@ -1026,7 +1036,10 @@ namespace Siltline
                     if (problem==null && !shift) Cancel();
                     return;
                 }
-                string error = Game.Commission(Construction,at,path,BuildYaw,Selection,shift);
+                bool linked=false;
+                string error=AccessLength>0 && !FreePlacement && !From.Attached && !Plan.Line
+                    ? Game.PlaceConnected(Construction,at,BuildYaw,Selection,shift,AccessRoute,out linked)
+                    : Game.Commission(Construction,at,path,BuildYaw,Selection,shift);
                 if (error==null && Plan.Line)
                 {
                     var jobs=Game.WorksInProgress;
@@ -1035,7 +1048,8 @@ namespace Siltline
                     if (Linking && shift) trenchStart=placed.End;
                 }
                 Result(error,(crews > 0 ? (crews == 1 ? builder : crews+" units")+(shift ? " will build" : " to build") :
-                    "Planned: the next free crew builds")+$" the {Plan.Name.ToLowerInvariant()} at {Skirmish.Grid(at)}");
+                    "Planned: the next free crew builds")+$" the {Plan.Name.ToLowerInvariant()} at {Skirmish.Grid(at)}"+
+                    (linked ? $"  /  {AccessLength} m access trench queued" : ""));
                 if (error == null)
                 {
                     Mark(at);
@@ -1054,7 +1068,7 @@ namespace Siltline
             settledAt=raw;
             settledYaw=camera;
             if (Mode==Tool.Build && !Plan.Line && Conversion==null && !OverHud)
-                settledAt=Game.Settle(Construction,raw,camera,held,Keyboard.current?.vKey.isPressed==true,out settledYaw,out From);
+                settledAt=Game.Settle(Construction,raw,camera,held,FreePlacement,out settledYaw,out From);
         }
 
         // The dragged path with the cursor's current spot as its end.
@@ -1076,6 +1090,7 @@ namespace Siltline
         {
             House=null;
             DiggingIn=false;
+            AccessLength=0;
             Conversion=null;
             ReleasePointer();
             Mode = Tool.Select;
@@ -1107,6 +1122,7 @@ namespace Siltline
             Mode = Tool.Build;
             held = null;
             Notify(type==Works.Trench ? "Click two points or drag   /   Aim at a building or trench to join   /   Shift chains clicks" :
+                type is Works.Outpost or Works.ForwardBase ? "Click to build with nearby trench access   /   Hold V to place alone" :
                 Blueprint.Of(type).Line ? "Drag to draw the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Shift queues it" :
                 "Click to place the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Q and E turn it  /  Shift queues it");
         }

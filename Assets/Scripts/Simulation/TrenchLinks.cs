@@ -167,7 +167,7 @@ namespace Siltline
             Map.Shore(q)>=1.2f && !Map.Bridge(q,4) &&
             !Company.Inbound.Reserved(q,0) && !Rival.Inbound.Reserved(q,0);
 
-        TrenchEnd Join(Force owner,List<Vector2> drawn,bool reverse)
+        TrenchEnd Join(Force owner,List<Vector2> drawn,bool reverse,TrenchHub? draft=null)
         {
             int index=reverse ? drawn.Count-1 : 0, step=reverse ? -1 : 1;
             var p=drawn[index];
@@ -199,7 +199,94 @@ namespace Siltline
             foreach (var job in owner.Works)
                 if (!job.Line && job.Building==null && job.Plan.Placeable)
                     Consider(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side),true);
+            if (draft.HasValue) Consider(draft.Value,true);
             return result;
+        }
+
+        // One placement can include one local spur. Prefer the nearest cut or
+        // base, try the other if blocked, and never make a standalone site wait
+        // for more stock. A landing already sitting on a cut needs no new job.
+        const int AccessLimit=24;
+        readonly List<Vector2> accessEnds=new(2);
+        internal int PreviewAccess(Works type,Vector2 at,float yaw,List<Vector2> route,
+            out TrenchEnd from,out TrenchEnd to)
+        {
+            from=to=default;
+            route.Clear();
+            var plan=Blueprint.Of(type);
+            if (type is not (Works.Outpost or Works.ForwardBase) ||
+                Company.Supplies<plan.Cost+Price(Works.Trench,1)) return 0;
+            var draft=new TrenchHub(plan,at,yaw,Company.Side);
+            float reach=AccessLimit+plan.Radius+TrenchHub.Apron;
+            var cut=NearestTrench(Company,at,reach,out _);
+            Vector2? site=null;
+            float best=reach+8;
+            void Consider(Works kind,Vector2 point,float radius)
+            {
+                if (kind is not (Works.ForwardBase or Works.Outpost)) return;
+                float gap=(point-at).magnitude-radius-TrenchHub.Apron;
+                if (gap>=best) return;
+                best=gap;
+                site=point;
+            }
+            foreach (var hub in Map.TrenchHubs)
+                if (hub.Side==Company.Side && hub.Active) Consider(hub.Plan.Type,hub.Center,hub.Plan.Radius);
+            foreach (var w in Company.Works)
+                if (!w.Line) Consider(w.Type,w.Start,w.Plan.Radius);
+
+            bool cutFirst=cut.Attached && (!site.HasValue || (cut.Point-at).magnitude<=best);
+            for (int i=0;i<2;i++)
+            {
+                bool trench=(i==0)==cutFirst;
+                if (trench ? !cut.Attached : !site.HasValue) continue;
+                accessEnds.Clear();
+                accessEnds.Add(at);
+                accessEnds.Add(trench ? cut.Point : site.Value);
+                if (PlanLine(Company,Works.Trench,accessEnds,out _,out var a,out var b,route,draft)!=null ||
+                    !a.Planned || a.Sill==a.Point || !b.Attached) continue;
+                int metres=Mathf.CeilToInt(Assignment.PathLength(route));
+                if (metres>AccessLimit || plan.Cost+Price(Works.Trench,metres)>Company.Supplies) continue;
+                from=a;
+                to=b;
+                return metres;
+            }
+            route.Clear();
+            return 0;
+        }
+
+        // The site is the player's order. The idle dispatcher can take the
+        // trench in parallel without replacing the selected builder's queue.
+        // Recheck the displayed path against the now real foundation: if the
+        // world changed under the pointer, never silently buy a different link.
+        internal string PlaceConnected(Works type,Vector2 at,float yaw,IList<Group> builders,bool queue,
+            List<Vector2> preview,out bool linked)
+        {
+            linked=false;
+            string error=Commission(type,at,null,yaw,builders,queue);
+            if (error!=null || preview.Count<2 || type is not (Works.Outpost or Works.ForwardBase)) return error;
+            var site=Company.Works[Company.Works.Count-1];
+            // Reuse the previewed landing, not the roof centre. Turning a
+            // diagonal centre-to-centre line into a centre-to-port line can
+            // otherwise select the adjacent face on release.
+            var hub=new TrenchHub(site.Plan,at,yaw,Company.Side);
+            bool matches=false;
+            for (int face=0;face<4;face++) matches|=hub.Port(face)==preview[0];
+            if (!matches) return null;
+            accessEnds.Clear();
+            accessEnds.Add(preview[0]);
+            accessEnds.Add(preview[preview.Count-1]);
+            var job=new Assignment { Type=Works.Trench, Side=Company.Side };
+            if (PlanLine(Company,Works.Trench,accessEnds,out _,out var from,out var to,job.Path)!=null ||
+                !from.Planned || !to.Attached || job.Path.Count!=preview.Count) return null;
+            for (int i=0;i<preview.Count;i++) if (job.Path[i]!=preview[i]) return null;
+            job.Measure();
+            if (job.Length>AccessLimit) return null;
+            site.Access=job;
+            job.AccessFor=site;
+            Book(Company,job);
+            Dispatch(Company,true);
+            linked=true;
+            return null;
         }
 
         // Remove the cursor samples between a roof and its landing. Preserve
@@ -250,7 +337,7 @@ namespace Siltline
 
         // A short, bounded dogleg on either side of an obstruction. Only for
         // point-to-point links; a player who drew a bend chose their own route.
-        bool Bypass(Force owner,Vector2 a,Vector2 b,List<Vector2> route)
+        bool Bypass(Force owner,Vector2 a,Vector2 b,List<Vector2> route,TrenchHub? draft)
         {
             var d=b-a;
             if (d.sqrMagnitude<7*7 || d.sqrMagnitude>90*90) return false;
@@ -264,7 +351,7 @@ namespace Siltline
                 bypass.Add(a+d*.25f+shift);
                 bypass.Add(b-d*.25f+shift);
                 bypass.Add(b);
-                if (PathError(owner,Works.Trench,bypass,true)!=null) continue;
+                if (PathError(owner,Works.Trench,bypass,true,draft)!=null) continue;
                 route.Clear();
                 route.AddRange(bypass);
                 return true;
@@ -275,7 +362,7 @@ namespace Siltline
         // Resolve geometry before pricing: having fewer supplies must never
         // change the physical path between preview and commission.
         internal string PlanLine(Force owner,Works type,List<Vector2> raw,out List<Vector2> route,
-            out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null)
+            out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null,TrenchHub? draft=null)
         {
             from=to=default;
             route=raw;
@@ -283,7 +370,7 @@ namespace Siltline
             string error;
             if (type==Works.Trench)
             {
-                from=Join(owner,raw,false);
+                from=Join(owner,raw,false,draft);
                 to=Join(owner,raw,true);
                 int first=Trim(raw,from,0,1), last=Trim(raw,to,raw.Count-1,-1);
                 centerline.Clear();
@@ -299,16 +386,16 @@ namespace Siltline
                     from.Point.x==to.Point.x && from.Point.y>to.Point.y);
                 if (reverse) centerline.Reverse();
                 Zigzag(centerline,route);
-                error=PathError(owner,type,route,link);
+                error=PathError(owner,type,route,link,draft);
                 if (error!=null && (from.Attached || to.Attached) && route.Count>2)
                 {
-                    if (PathError(owner,type,centerline,link)==null)
+                    if (PathError(owner,type,centerline,link,draft)==null)
                     {
                         route.Clear();
                         route.AddRange(centerline);
                         error=null;
                     }
-                    else if (link && raw.Count==2 && Bypass(owner,centerline[0],centerline[1],route)) error=null;
+                    else if (link && raw.Count==2 && Bypass(owner,centerline[0],centerline[1],route,draft)) error=null;
                 }
                 if (reverse) route.Reverse();
                 if (link && error==null && Covered(owner,route)) return "Already connected";

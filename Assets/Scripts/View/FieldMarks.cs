@@ -316,6 +316,11 @@ namespace Siltline
                 else
                 {
                     Site(play.BuildPoint,c,play.Plan.Width,play.Plan.Depth,play.BuildYaw);
+                    if (play.AccessLength>0)
+                    {
+                        Path(play.AccessRoute,Blueprint.Of(Works.Trench).Width,c,true);
+                        Landing(play.To,c);
+                    }
                     Landing(play.From,c);
                     if (play.Fitted && !play.Dragging) Ring(p,.36f,stroke,yellow);
                 }

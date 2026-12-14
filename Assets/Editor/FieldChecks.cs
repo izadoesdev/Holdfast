@@ -202,6 +202,7 @@ namespace Siltline.Editor
             string combat=Combat();
             Construction(vale);
             TrenchLinks(vale);
+            AutoAccess(vale);
             string works=Labour(vale);
             string defences=Defences(vale);
             string buildings=Buildings(vale);
@@ -1339,6 +1340,78 @@ namespace Siltline.Editor
             other.PlanLine(owner,Works.Trench,raw,out _,out _,out var hidden);
             Require(!hidden.Attached,"snapped to a hidden outpost plan");
             return $"FOB to outpost: {line.Length:F1} m, {price} supplies, {game.Seconds:F1}s to complete both structures and trench";
+        }
+
+        static string AutoAccess(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var f=game.Company;
+            var home=game.Map.TrenchHubs[0];
+            var route=new List<Vector2>();
+            const Works type=Works.Outpost;
+            Vector2 spot=default;
+            float yaw=0;
+            // Ordinary first outpost, using only starting supplies. No manual
+            // trench, hand-picked crew, or extra stock to make the order fit.
+            for (int i=0;i<72;i++)
+            {
+                var p=home.Center+Footprint.ToWorld(Vector2.up*22,Vector2.zero,i*5);
+                if (game.CheckWork(type,p,p,null,i*5)!=null) continue;
+                spot=p;
+                yaw=i*5;
+                break;
+            }
+            Require(spot!=default,"first outpost footprint");
+            float stock=f.Supplies;
+            var across=Footprint.ToWorld(Vector2.right,Vector2.zero,yaw);
+            var branchAt=spot-Footprint.ToWorld(Vector2.up*10,Vector2.zero,yaw);
+            var trunk=new Assignment { Type=Works.Trench,Path={branchAt-across*4,branchAt+across*4} };
+            trunk.Measure();
+            f.Works.Add(trunk);
+            f.Supplies+=200;
+            int spur=game.PreviewAccess(Works.ForwardBase,spot,yaw,route,out _,out var fork);
+            Require(spur>0 && fork.Planned && fork.Point==branchAt,"FOB bypassed the nearer planned trench");
+            f.Works.Remove(trunk);
+            f.Supplies=stock;
+            int length=game.PreviewAccess(type,spot,yaw,route,out var source,out var target);
+            Require(length>0 && length<=24 && source.Planned && target.Name==home.Name &&
+                f.Works.Count==0 && f.Supplies==stock,"outpost did not preview a free-standing link to the main yard");
+            int total=Skirmish.Price(type)+Skirmish.Price(Works.Trench,length);
+            Require(game.PlaceConnected(type,spot,yaw,null,false,route,out var linked)==null && linked &&
+                f.Works.Count==2 && f.Supplies==stock-total,"one-click quote and charge differ");
+            var building=f.Works[0];
+            var link=f.Works[1];
+            Require(building.Access==link && link.Start==source.Point && link.End==target.Point &&
+                building.CancellationRefund==total,"missing link or wrong combined refund");
+            game.Cancel(building);
+            Require(f.Works.Count==0 && f.Supplies==stock,"cancel site left a paid spur");
+            game.PlaceConnected(type,spot,yaw,null,false,route,out linked);
+            Require(linked,"partial refund fixture");
+            var partial=f.Works[1];
+            partial.Done=partial.Total*.5f;
+            int used=partial.Paid-partial.CancellationRefund;
+            game.Cancel(f.Works[0]);
+            Require(f.Works.Count==0 && f.Supplies==stock-used,"partial trench refunded finished work");
+            f.Supplies=stock;
+            game.PlaceConnected(type,spot,yaw,null,false,route,out linked);
+            Require(linked,"could not replace cancelled site");
+            game.Cancel(f.Works[1]);
+            Require(f.Works.Count==1 && f.Works[0].CancellationRefund==Skirmish.Price(type) &&
+                f.Supplies==stock-Skirmish.Price(type),"cancel spur affected building");
+            game.Cancel(f.Works[0]);
+            f.Supplies=total-1;
+            Require(game.PlaceConnected(type,spot,yaw,null,false,route,out linked)==null && !linked &&
+                f.Works.Count==1 && f.Supplies==total-1-Skirmish.Price(type),"stale quote overspent or blocked building");
+            game.Cancel(f.Works[0]);
+            Require(game.PreviewAccess(type,spot,yaw,route,out _,out _)==0 && route.Count==0,"unaffordable preview");
+            f.Supplies=stock;
+            game.PreviewAccess(type,spot,yaw,route,out _,out _);
+            game.PlaceConnected(type,spot,yaw,null,false,route,out linked);
+            Require(linked,"repeat one-click link");
+            for (int i=0;i<2400 && f.Works.Count>0;i++) game.Tick();
+            Require(f.Works.Count==0 && f.Sites.Exists(s=>s.Type==type) && game.Map.CutWeight(source.Point)>1.5f &&
+                game.Map.CutWeight(target.Point)>1.5f,"idle crews did not complete both one-click jobs");
+            return $"{length} m access to {home.Name}, {total} supplies including outpost, finished at {game.Seconds:F1}s";
         }
 
         static void Construction(Vale vale)

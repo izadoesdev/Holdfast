@@ -609,7 +609,7 @@ namespace Siltline
             return nearest < float.MaxValue ? Mathf.Atan2(-road.x,-road.y)*Mathf.Rad2Deg : fallback;
         }
 
-        string PathError(Force f, Works type, List<Vector2> path,bool link=false)
+        string PathError(Force f, Works type, List<Vector2> path,bool link=false,TrenchHub? draft=null)
         {
             float length=Assignment.PathLength(path);
             if (length < (link ? .5f : 3)) return "Drag a longer line";
@@ -636,6 +636,7 @@ namespace Siltline
                     if (Map.Shore(p) < 1.2f || Map.Bridge(p,4)) return "Too near the water";
                     if (!Map.Routes.Buildable(p)) return Blocker(p,true);
                     if (!cut && Map.CutWeight(p) > .45f) return "A trench is in the way";
+                    if (draft.HasValue && draft.Value.Contains(p,plan.Width*.5f)) return "Blocked by new building";
                     if (Company.Inbound.Reserved(p,0) || Rival.Inbound.Reserved(p,0)) return "Leave the delivery road open";
                     foreach (var side in sides)
                         foreach (var site in side.Sites)
@@ -690,15 +691,20 @@ namespace Siltline
                 error = Placement(f,type,at,yaw);
                 if (error != null) return error;
             }
-            job.Paid = Price(type,job.Length);
-            job.Staff = plan.Staff;
+            Book(f,job);
+            foreach (var crew in crews) Assign(crew,job,queue);
+            if (crews.Count == 0) Dispatch(f,true);
+            return null;
+        }
+
+        void Book(Force f,Assignment job)
+        {
+            job.Paid = Price(job.Type,job.Length);
+            job.Staff = job.Plan.Staff;
             f.Supplies -= job.Paid;
             f.Personnel -= job.Staff;
             f.Works.Add(job);
             Clear(f,job);
-            foreach (var crew in crews) Assign(crew,job,queue);
-            if (crews.Count == 0) Dispatch(f,true);
-            return null;
         }
 
         // Builders join a job already planned: any of them that can build it.
@@ -1025,6 +1031,9 @@ namespace Siltline
         bool Release(Assignment job, string response, bool completed)
         {
             if (!Of(job.Side).Works.Remove(job)) return false;
+            if (job.AccessFor!=null) job.AccessFor.Access=null;
+            if (job.Access!=null) job.Access.AccessFor=null;
+            job.AccessFor=job.Access=null;
             DispatchedRoster(job.Side) = -1;
             foreach (var section in Teams(job.Side))
             {
@@ -1048,9 +1057,11 @@ namespace Siltline
 
         void CancelJob(Assignment job, bool notice = true)
         {
-            if (!Release(job,"Job cancelled",false)) return;
-            var f = Of(job.Side);
+            var access=job.Access;
             int refund = job.CancellationRefund;
+            if (!Release(job,"Job cancelled",false)) return;
+            if (access!=null) Release(access,"Job cancelled",false);
+            var f = Of(job.Side);
             f.Supplies += refund;
             f.Personnel += job.Staff;
             if (notice && job.Side > 0) Notice?.Invoke($"{job.Plan.Name} cancelled / {refund} supplies, {job.Staff} personnel returned");

@@ -460,7 +460,10 @@ namespace Siltline
         public bool Line => Plan.Line;
         public float Total => Line ? Plan.Work*Mathf.Max(1,Length) : Conversion ? Plan.Work*.55f : Plan.Work;
         public float Progress => Mathf.Min(1, Done / Total);
-        public int CancellationRefund => Mathf.FloorToInt(Paid*(1-Progress));
+        // Cancelling the site includes unfinished automatic access. Cancelling
+        // just the access leaves the independently buildable site in place.
+        internal Assignment Access, AccessFor;
+        public int CancellationRefund => Mathf.FloorToInt(Paid*(1-Progress))+(Access?.CancellationRefund ?? 0);
         // How far along the line the work has got, and where the crew works now.
         public float Metres => Line ? Progress*Length : 0;
         public Vector2 Focus => Line ? Along(Metres+.5f) : Start;
