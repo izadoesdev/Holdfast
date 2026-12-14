@@ -244,13 +244,20 @@ namespace Siltline
             Input(click:Action.Setup);
             yield return null;
             Frame(Panel.Setup);
-            Check(field.Setup.Towns,"Town Control is not the default");
+            Check(field.Setup.Towns && field.Setup.TownTarget==Town.Standard,"wrong Town Control defaults");
+            Input();
+            yield return null;
+            Frame(Panel.Setup);
+            Input(click:Action.TownGoal,id:Town.Short);
+            yield return null;
+            Frame(Panel.Setup);
+            Check(field.Setup.TownTarget==Town.Short,"point goal ignored");
             Input(Key.Enter);
             yield return null;
             while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }
             Frame(Panel.Field);
             var game=field.Game;
-            Check(game.Rules.Towns && game.Towns.Count==5 && !field.Paused,"wrong setup");
+            Check(game.Rules.Towns && game.Rules.TownTarget==Town.Short && game.Towns.Count==5 && !field.Paused,"wrong setup");
             var lens=field.Rig.Lens;
             PlayerCheck.Save(lens,lens.targetTexture,"TownOpening");
 
@@ -365,13 +372,13 @@ namespace Siltline
             game.FinishTownCheck();
             yield return null;
             Frame(Panel.Report);
-            Check(game.Result==Ending.TownsWon && game.CompanyScore>=Town.Target,"missing point victory");
+            Check(game.Result==Ending.TownsWon && game.CompanyScore>=game.Rules.TownTarget,"missing point victory");
             phase="town rematch";
             Input(Key.Enter);
             yield return null;
             while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }
             Frame(Panel.Field);
-            Check(field.Game!=game && field.Game.Rules.Towns && field.Game.Winner==0 &&
+            Check(field.Game!=game && field.Game.Rules.Towns && field.Game.Rules.TownTarget==Town.Short && field.Game.Winner==0 &&
                 field.Game.CompanyScore==0 && field.Game.RivalScore==0,"stale score or mode");
             foreach (var flag in field.Game.Towns)
                 Check(flag.Owner==0 && !flag.Contested && flag.Claim==0,"stale "+flag.Name);

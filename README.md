@@ -19,7 +19,7 @@ rail only. Use the marked road crossings to reach the yards.
 Set starting supplies for both sides (100, 200 or 300)
 and, for timed modes, choose 5, 10, 15, 20 or 30 minutes. **Deploy** starts the clock.
 
-- **Town Control** (default): Score 1,200 points by holding towns. No time limit.
+- **Town Control** (default): Hold towns to score 3,600 points. No time limit.
 - **Conquest:** Take every enemy FOB. There is no deadline.
 - **Holdout:** Keep FOB Alder until time expires, or take all enemy FOBs early.
   Losing Alder ends the battle even if you hold other bases.
@@ -38,7 +38,14 @@ only affects the active category. The last deployed setup is remembered separate
 
 ### Town Control
 
-Both sides start with an extra scout team. Click a town on the score strip or
+Choose 2,400, 3,600 or 5,400 points in New battle. Holding three towns
+without interruption takes 13:20, 20:00 or 30:00 respectively, plus the time
+to reach and capture them. The point goal is saved separately from time limits.
+
+Both sides start with an extra scout team. Bellmarket and Granary are the
+closest towns to their respective bases. Ferry and Sawpit are the flanks;
+Highridge is about the same walk from either base on both maps.
+Click a town on the score strip or
 the **M** map to look at it. Select a squad and right-click the name to send
 it there. The circle on the ground shows the 20 m boundary. Blue is yours,
 red is the rival's and white is neutral.
@@ -46,13 +53,15 @@ red is the rival's and white is neutral.
 - One mobile person on foot inside the circle is enough, including inside a
   house. Vehicles, incapacitated people and evacuees don't count. More people
   don't speed up capture.
-- Hold a neutral town alone for 15 seconds. To take a rival town, first spend
-  15 seconds neutralizing it, then 15 capturing it. When both sides are
+- Hold a neutral town alone for 20 seconds. To take a rival town, first spend
+  20 seconds neutralizing it, then 20 capturing it. When both sides are
   present, **Contested** freezes progress and stops scoring. An unfinished
   claim recedes one second per second when abandoned or pushed back.
-- A captured town stays yours when empty. It pays one point per second from
-  the next second until challenged. Both sides score together. If both reach
-  1,200 in the same second, the higher score wins; a tie plays on until
+- Each town pays one point per second starting the second after capture.
+  An empty town scores for 45 more seconds before going neutral. Watch the
+  amber countdown and send infantry back to renew it. An enemy in the circle
+  stops scoring immediately. Both sides score together. If both reach the
+  goal in the same second, the higher score wins; a tie plays on until
   someone leads.
 - The two original FOBs always stay open for recruits. Other buildings can
   still fall, but only points win the match. Rematch resets all flags and points.

@@ -13,7 +13,7 @@ namespace Siltline
         Trench, ForwardBase, Clinic, Rally, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray,
-        Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District,
+        Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
         Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn
     }
@@ -192,7 +192,8 @@ namespace Siltline
             int mode=fixture ? (int)BattleMode.Conquest : SavedOptions.Read("BattleMode",(int)BattleMode.TownControl);
             Setup = new MatchRules((BattleMode)Mathf.Clamp(mode,0,(int)BattleMode.TownControl),
                 Mathf.Clamp(SavedOptions.Read("BattleMinutes",15),5,30),
-                Mathf.Clamp(SavedOptions.Read("BattleSupplies",100),100,300),(Difficulty)Prefs.Rival.Value);
+                Mathf.Clamp(SavedOptions.Read("BattleSupplies",100),100,300),(Difficulty)Prefs.Rival.Value,
+                SavedOptions.Read("TownTarget",Town.Standard));
             lens=Camera.main;
             if (!lens)
             {
@@ -321,7 +322,7 @@ namespace Siltline
             }
             else option.Choose(choice);
             if (option==Prefs.Rival || option==null)
-                Setup=new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,(Difficulty)Prefs.Rival.Value);
+                Setup=new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,(Difficulty)Prefs.Rival.Value,Setup.TownTarget);
             bool window=option==Prefs.Window || option==Prefs.Size || option==Prefs.Refresh || (option==null && Prefs.Page==0);
             if (option==Prefs.Size || (option==null && window)) Prefs.UpdateRates();
             SavedOptions.Save();
@@ -1281,14 +1282,16 @@ namespace Siltline
                 case Action.Options: Push(Panel.Options); break;
                 case Action.Setup: Push(Panel.Setup); break;
                 case Action.Rival: ChangePreference(Prefs.Rival,id); break;
-                case Action.ChangeMode: Setup = new MatchRules((BattleMode)id,Setup.Minutes,Setup.Supplies,Setup.Rival); break;
-                case Action.Duration: Setup = new MatchRules(Setup.Mode,id,Setup.Supplies,Setup.Rival); break;
-                case Action.Stock: Setup = new MatchRules(Setup.Mode,Setup.Minutes,id,Setup.Rival); break;
+                case Action.ChangeMode: Setup = new MatchRules((BattleMode)id,Setup.Minutes,Setup.Supplies,Setup.Rival,Setup.TownTarget); break;
+                case Action.Duration: Setup = new MatchRules(Setup.Mode,id,Setup.Supplies,Setup.Rival,Setup.TownTarget); break;
+                case Action.TownGoal: Setup = new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,Setup.Rival,id); break;
+                case Action.Stock: Setup = new MatchRules(Setup.Mode,Setup.Minutes,id,Setup.Rival,Setup.TownTarget); break;
                 case Action.District: SnowMap=id==1; break;
                 case Action.Deploy:
                     SavedOptions.Write("SnowMap",SnowMap?1:0);
                     SavedOptions.Write("BattleMode",(int)Setup.Mode);
                     SavedOptions.Write("BattleMinutes",Setup.Minutes);
+                    SavedOptions.Write("TownTarget",Setup.TownTarget);
                     SavedOptions.Write("BattleSupplies",Setup.Supplies);
                     SavedOptions.Save();
                     if (Game.Ticks == 0 && Game.Rules.Equals(Setup) && Game.Map.Layout.Winter==SnowMap)

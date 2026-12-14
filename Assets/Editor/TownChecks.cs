@@ -25,7 +25,8 @@ namespace Siltline.Editor
             }
             string summary="";
             float west=0,east=0;
-            int nearWest=0,nearEast=0;
+            var fromWest=new List<float>();
+            var fromEast=new List<float>();
             foreach (var town in game.Towns)
             {
                 Require(map.Routes.Free(town.Center,Travel.Foot),"blocked "+town.Name);
@@ -36,10 +37,14 @@ namespace Siltline.Editor
                         "duplicate or crowded: "+town.Name);
                 float a=Distance(map.Yard,town),b=Distance(map.Opposite,town);
                 west+=a; east+=b;
-                if (a<b) ++nearWest; else ++nearEast;
+                fromWest.Add(a);
+                fromEast.Add(b);
                 summary+=$" {town.Name} {a:F0}/{b:F0}m";
             }
-            Require(nearWest>=2 && nearEast>=2 && Mathf.Max(west,east)<1.2f*Mathf.Min(west,east),"uneven routes:"+summary);
+            Require(Mathf.Abs(fromWest[0]-fromEast[4])<=8 && Mathf.Abs(fromWest[1]-fromEast[3])<=5 &&
+                Mathf.Abs(fromWest[2]-fromEast[2])<=4,"uneven opening routes:"+summary);
+            Require(Mathf.Abs(fromWest[3]-fromEast[1])<=10 && Mathf.Abs(fromWest[4]-fromEast[0])<=25 &&
+                Mathf.Abs(west-east)<=.03f*Mathf.Min(west,east),"uneven cross-map routes:"+summary);
             return map.Layout.Name+":"+summary;
         }
 
@@ -80,11 +85,20 @@ namespace Siltline.Editor
                 Require(flag.Owner==side && flag.Scoring==0,"neutralization timing");
                 flag.Advance(!blue,blue);
                 Require(flag.Owner==0 && flag.Claim==0,"skipped neutral phase");
+                for (int i=0;i<Town.Seconds;i++) flag.Advance(blue,!blue);
+                for (int i=0;i<Town.Grace;i++) flag.Advance(false,false);
+                Require(flag.Owner==side && flag.Scoring==side,"early abandonment");
+                flag.Advance(!blue,blue);
+                Require(flag.VacantSeconds==Town.Grace && flag.Scoring==0,"challenger renewed an empty flag");
+                flag.Advance(blue,!blue);
+                Require(flag.VacantSeconds==0 && flag.Scoring==side,"relief did not renew control");
+                for (int i=0;i<=Town.Grace;i++) flag.Advance(false,false);
+                Require(flag.Owner==0 && flag.Scoring==0,"unguarded town kept scoring");
             }
             game.Company.Sites[0].Lost=game.Rival.Sites[0].Lost=true;
             Ending Result(int a,int b) => game.Rules.Resolve(100000,game.Company,game.Rival,a,b);
-            Require(Result(0,0)==Ending.None && Result(Town.Target,Town.Target)==Ending.None &&
-                Result(Town.Target+1,Town.Target)==Ending.TownsWon && Result(Town.Target,Town.Target+1)==Ending.TownsLost,
+            Require(Result(0,0)==Ending.None && Result(Town.Standard,Town.Standard)==Ending.None &&
+                Result(Town.Standard+1,Town.Standard)==Ending.TownsWon && Result(Town.Standard,Town.Standard+1)==Ending.TownsLost,
                 "HQ shortcut or side-biased tiebreak");
         }
 
@@ -114,6 +128,15 @@ namespace Siltline.Editor
         internal static string Run(Vale vale)
         {
             var rules=new MatchRules(BattleMode.TownControl);
+            Require(rules.TownTarget==3600,"default points");
+            foreach (int target in new[]{Town.Short,Town.Standard,Town.Long})
+            {
+                var match=new MatchRules(BattleMode.TownControl,townTarget:target);
+                Require(match.Resolve(0,null,null,target-1,0)==Ending.None &&
+                    match.Resolve(0,null,null,target,target)==Ending.None &&
+                    match.Resolve(0,null,null,target,0)==Ending.TownsWon &&
+                    match.Resolve(0,null,null,0,target)==Ending.TownsLost,"point goal "+target);
+            }
             var game=new Skirmish(vale,rules,17);
             var replay=new Skirmish(vale,rules,17);
             string summary=Routes(game)+"; "+Routes(new Skirmish(vale.Frostmill(),rules,17));
@@ -123,7 +146,7 @@ namespace Siltline.Editor
             Flags(replay);
             Relief(replay);
             bool defended=false;
-            while (game.Winner==0 && game.Ticks<1200*16)
+            while (game.Winner==0 && game.Ticks<20*(Town.Standard+120))
             {
                 game.Tick();
                 if (game.Ticks%100!=0) continue;
@@ -136,8 +159,9 @@ namespace Siltline.Editor
                 defended|=staffed>=2;
                 Require(game.Resident.Attacks==0 && !game.Company.Sites[0].Lost,"scripted base attack");
             }
-            Require(defended && game.Result==Ending.TownsLost && game.RivalScore>=Town.Target,
+            Require(defended && game.Result==Ending.TownsLost && game.RivalScore>=Town.Standard,
                 $"passive battle: defended={defended}, score {game.RivalScore} at {game.Seconds}s");
+            Require(game.Seconds>=Town.Standard/5+Town.Seconds,"faster than a five-town sweep");
             int end=game.Ticks;
             game.Tick();
             Require(game.Ticks==end,"continued after victory");

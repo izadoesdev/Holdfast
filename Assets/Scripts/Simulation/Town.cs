@@ -7,18 +7,18 @@ namespace Siltline
     // standing guard. Positive is the company, negative the resident force.
     public sealed class Town
     {
-        public const int Radius=20, Seconds=15, Target=1200;
-        public static readonly string Objective=$"Hold towns to score {Target} points.";
+        public const int Radius=20, Seconds=20, Grace=45;
+        public const int Short=2400, Standard=3600, Long=5400;
 
-        // Village streets and commons in Art/ground.py, west to east. Both
-        // districts use this watershed; resolve against the loaded street grid.
+        // Home, flank, shared ridge, flank, home. TownChecks measures the
+        // paired walking routes on both maps, not just straight-line distance.
         internal static readonly (string name,Vector2 point)[] District =
         {
             ("Bellmarket",new Vector2(158,104)),
             ("Ferry",new Vector2(118,270)),
-            ("Highridge",new Vector2(210,230)),
-            ("Eastcourt",new Vector2(288,123)),
-            ("Junction",new Vector2(354,225))
+            ("Highridge",new Vector2(215,228)),
+            ("Sawpit",new Vector2(351.5f,85.5f)),
+            ("Granary",new Vector2(315.5f,309.5f))
         };
 
         public readonly string Name;
@@ -28,6 +28,7 @@ namespace Siltline
         public int Claim { get; private set; } // signed seconds of the current phase
         public float Progress => Mathf.Abs(Claim)/(float)Seconds;
         public int Scoring { get; private set; }
+        public int VacantSeconds { get; private set; }
 
         internal Town(Battlefield map,int index)
         {
@@ -56,18 +57,30 @@ namespace Siltline
         {
             Contested=blue && red;
             Scoring=0;
+            // Only the flag's own side can renew it. A brief challenge pauses
+            // scoring without buying the absent defenders another grace period.
+            if (Owner>0 ? blue : red) VacantSeconds=0;
             if (Contested) return;
             int side=blue ? 1 : red ? -1 : 0;
             if (side==0 || side==Owner)
             {
-                // Abandoned attempts decay. An established flag stays up.
+                // Allow a handover between squads, but no permanent income
+                // from flags a single scout visited on its way across the map.
                 Claim-=System.Math.Sign(Claim);
+                if (Owner!=0 && side==0 && ++VacantSeconds>Grace)
+                {
+                    Owner=0;
+                    Claim=0;
+                    VacantSeconds=0;
+                    return;
+                }
                 Scoring=Owner;
                 return;
             }
             Claim+=side;
             if (Mathf.Abs(Claim)<Seconds) return;
             Owner=Owner==0 ? side : 0;
+            VacantSeconds=0;
             Claim=0; // first point comes after a full second of control
         }
     }

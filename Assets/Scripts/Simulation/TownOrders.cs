@@ -76,7 +76,7 @@ namespace Siltline
                 float cost=Vector2.Distance(g.Position,town.Center);
                 if (g.EnRoute && (g.Destination-town.Center).sqrMagnitude<24*24) cost-=100;
                 if (danger) cost-=ours ? 210 : 100;
-                else if (ours) cost+=100;
+                else if (ours) cost+=town.VacantSeconds>0 ? -90 : 100;
                 else if (town.Owner!=0) cost-=35;
                 if (support)
                 {

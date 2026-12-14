@@ -228,7 +228,7 @@ namespace Siltline
             Text(rules.Objective,x,y+224,26,white,Type.Heavy,max:546);
             Text(rules.Mode switch
             {
-                BattleMode.TownControl => "Five towns. Each scores 1 point per second until challenged.",
+                BattleMode.TownControl => $"Each town scores 1/s. Hold three for {Minutes(rules.TownTarget/3)} to win.",
                 BattleMode.Holdout => "Lose Alder and you lose. Take all enemy FOBs for an early win.",
                 BattleMode.Breakthrough => "You lose if time expires or your last FOB falls.",
                 _ => "You can retake a lost base while you still hold another."
@@ -238,8 +238,7 @@ namespace Siltline
                 Choices(x,y+322,"Minutes",Action.Duration,rules.Minutes,"",546,5,10,15,20,30);
             else if (rules.Towns)
             {
-                Text("Hold the circle with infantry for 15s to claim a neutral town.",x,y+326,19,paper,max:546);
-                Text("Allow 15s first to clear a rival flag. Main FOBs stay open.",x,y+353,19,quiet,max:546);
+                Choices(x,y+322,"Point goal",Action.TownGoal,rules.TownTarget,"",546,Town.Short,Town.Standard,Town.Long);
             }
             else
             {
@@ -350,8 +349,8 @@ namespace Siltline
             Text(win?"VICTORY":"DEFEAT",r.x+32,r.y-5,96,win?paper:accent,Type.Heavy,spacing:2);
             Text(Game.Result switch
             {
-                Ending.TownsWon => $"Your company won the race to {Town.Target} points.",
-                Ending.TownsLost => $"The rival won the race to {Town.Target} points.",
+                Ending.TownsWon => $"Your company won the race to {Game.Rules.TownTarget} points.",
+                Ending.TownsLost => $"The rival won the race to {Game.Rules.TownTarget} points.",
                 Ending.BasesTaken => "All enemy FOBs have fallen.",
                 Ending.BasesLost => "Your last FOB has fallen.",
                 Ending.AlderLost => "FOB Alder fell before the deadline.",
@@ -417,9 +416,9 @@ namespace Siltline
             float x=r.x+29,y=r.y;
             District(new Rect(x,y+101,274,219));
             Text(Game.Rules.Objective,x+305,y+116,25,paper,Type.Heavy,max:550);
-            Text(Game.Rules.Towns?"Infantry within 20 m: 15s to clear a flag, 15s to capture. Both sides freeze progress.":
+            Text(Game.Rules.Towns?$"Infantry within {Town.Radius} m: {Town.Seconds}s to clear, {Town.Seconds}s to capture. Contests freeze both.":
                 "An FOB falls when enemies stand in it for 20 s with nobody defending.",x+305,y+158,17,quiet,max:550);
-            Text(Game.Rules.Towns?"1 point/s per unchallenged town. A tie plays on. Main FOBs cannot fall.":
+            Text(Game.Rules.Towns?$"+1/s until challenged. Empty flags lapse after {Town.Grace}s. Main FOBs stay open.":
                 "Trucks start at 45s intervals. Add convoy trucks to reach 28s.",x+305,y+181,17,quiet,max:550);
             Text("Buildings train in parallel. Click X or a waiting icon for a refund.",x+305,y+204,17,quiet);
             Text("Build: Q/E 15°, R 90° or drag to face. Hold V to skip snapping.",x+305,y+227,17,ice,max:550);

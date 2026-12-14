@@ -576,7 +576,7 @@ namespace Siltline
                 Mix(CompanyScore); Mix(RivalScore);
                 foreach (var town in towns)
                 {
-                    Mix(town.Owner); Mix(town.Claim); Mix(town.Contested?1:0); Mix(town.Scoring);
+                    Mix(town.Owner); Mix(town.Claim); Mix(town.Contested?1:0); Mix(town.Scoring); Mix(town.VacantSeconds);
                 }
             }
             foreach (var f in sides)

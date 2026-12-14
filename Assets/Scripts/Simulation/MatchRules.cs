@@ -13,19 +13,24 @@ namespace Siltline
         internal int StaffDelay => Rival switch { Difficulty.Easy=>40, Difficulty.Regular=>20, _=>0 };
         internal int Excavators => (int)Rival;
         public readonly int Minutes, Supplies;
+        public readonly int TownTarget;
+        readonly string townObjective;
         public bool Towns => Mode==BattleMode.TownControl;
         public int Deadline => Mode is BattleMode.Holdout or BattleMode.Breakthrough ? Minutes*1200 : 0;
         public static string Title(BattleMode mode) => mode==BattleMode.TownControl ? "Town Control" : mode.ToString();
         public string Objective => Mode switch
         {
-            BattleMode.TownControl => Town.Objective,
+            BattleMode.TownControl => townObjective,
             BattleMode.Holdout => "Hold FOB Alder until time runs out.",
             BattleMode.Breakthrough => "Take FOB Thorn before time runs out.",
             _ => "Take every enemy FOB. Keep at least one."
         };
 
-        public MatchRules(BattleMode mode, int minutes = 15, int supplies = 100, Difficulty rival = Difficulty.Veteran)
+        public MatchRules(BattleMode mode, int minutes = 15, int supplies = 100, Difficulty rival = Difficulty.Veteran,
+            int townTarget = Town.Standard)
         {
+            TownTarget=townTarget is Town.Short or Town.Long ? townTarget : Town.Standard;
+            townObjective=$"Hold towns to score {TownTarget} points.";
             Rival = rival;
             Mode = mode;
             Minutes = minutes;
@@ -39,7 +44,7 @@ namespace Siltline
             if (Towns)
             {
                 // Compare the complete second. A tie at the target plays on.
-                if (blueScore==redScore || blueScore<Town.Target && redScore<Town.Target) return Ending.None;
+                if (blueScore==redScore || blueScore<TownTarget && redScore<TownTarget) return Ending.None;
                 return blueScore>redScore ? Ending.TownsWon : Ending.TownsLost;
             }
             if (Mode == BattleMode.Holdout && company.Sites[0].Lost) return Ending.AlderLost;

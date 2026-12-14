@@ -9,6 +9,7 @@ namespace Siltline
         string TownState(Town town)
         {
             if (town.Contested) return "Contested";
+            if (town.VacantSeconds>0 && town.Scoring!=0) return Phrase("Empty {0}s",Town.Grace-town.VacantSeconds+1);
             if (town.Claim==0) return OwnerName(town.Owner);
             int progress=Mathf.RoundToInt(town.Progress*100);
             if (town.Scoring!=0) return Phrase("Recover {0}%",100-progress);
@@ -21,13 +22,23 @@ namespace Siltline
             ? Join(OwnerName(town.Owner)," / ",TownState(town)) : TownState(town);
 
         string TownHint(Town town) => Join(Join(town.Name,"  /  ",TownStatus(town)),
-            town.Contested ? "  /  Scoring paused" : town.Scoring!=0 ? "  /  +1/s" : "",
+            town.Scoring==0 ? town.Owner!=0 ? "  /  Scoring paused" : "" :
+                town.VacantSeconds>0 ? "  /  +1/s until the flag expires" : "  /  +1/s",
             "  /  Click to look, right-click to move");
 
         void TownBoard(float cx)
         {
             var r=new Rect(cx-215,10,430,74);
             PanelPlate(r,ink);
+            // Both tracks use the victory goal, not the current leader's score.
+            float track=r.width*.5f-8;
+            float scale=track/Game.Rules.TownTarget;
+            Block(r.x+5,r.y+1,track,3,steel);
+            Block(cx+3,r.y+1,track,3,steel);
+            float ours=Mathf.Min(track,Game.CompanyScore*scale);
+            float theirs=Mathf.Min(track,Game.RivalScore*scale);
+            if (ours>0) Block(r.x+5,r.y+1,ours,3,unitBlue);
+            if (theirs>0) Block(r.xMax-5-theirs,r.y+1,theirs,3,accent);
             int blue=0,red=0;
             for (int i=0;i<Game.Towns.Count;++i)
             {
@@ -39,7 +50,7 @@ namespace Siltline
                 bool hot=Hitbox(cell,Action.Town,TownHint(town),i);
                 if (hot) Paint(cell,raised);
                 var owner=OwnerTint(town.Owner);
-                var state=town.Contested ? amber : town.Scoring==0 && town.Claim!=0 ? OwnerTint(town.Claim) : owner;
+                var state=town.Contested || town.VacantSeconds>0 ? amber : town.Scoring==0 && town.Claim!=0 ? OwnerTint(town.Claim) : owner;
                 Block(cell.x,cell.y,cell.width,2,owner);
                 Text(town.Name,cell.center.x,cell.y+12,14,owner,Type.Heavy,Align.Center,max:width-5);
                 Text(TownState(town),cell.center.x,cell.y+27,12,state,align:Align.Center,max:width-5);
@@ -57,9 +68,9 @@ namespace Siltline
             Text("RIVAL",r.xMax-10,y,14,accent,Type.Heavy,Align.Right);
             Code(Number(Game.RivalScore),r.xMax-99,y,accent,17);
             Code(Phrase("+{0}/s",red),r.xMax-109,y,accent,12,Align.Right);
-            string goal=Game.CompanyScore>=Town.Target && Game.RivalScore==Game.CompanyScore ?
-                "TIED / NEXT LEAD" : Phrase("GOAL {0}",Town.Target);
-            if (play.Prefs.Clock.Enabled && Game.CompanyScore<Town.Target)
+            string goal=Game.CompanyScore>=Game.Rules.TownTarget && Game.RivalScore==Game.CompanyScore ?
+                "TIED / NEXT LEAD" : Phrase("GOAL {0}",Game.Rules.TownTarget);
+            if (play.Prefs.Clock.Enabled && Game.CompanyScore<Game.Rules.TownTarget)
                 goal=Join(goal,"   ",Minutes(Game.Ticks/20));
             Code(goal,cx,y,amber,12,Align.Center);
         }

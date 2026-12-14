@@ -3492,10 +3492,14 @@ namespace Siltline
 
         internal void FinishTownCheck()
         {
-            // Stage the rest of the company, then play through the actual
-            // captures and scoring against the live rival. No result override.
-            for (int i=1;i<=3;++i) StageCheck(1,Role.Line,Towns[i].Center,"Post "+i);
-            while (Winner==0 && Ticks<1200*15) Tick();
+            // A full-length defense needs relief as well as the first wave.
+            // Stage two squads per post; all capture, combat and scoring stay live.
+            for (int i=1;i<=3;++i)
+            {
+                StageCheck(1,Role.Line,Towns[i].Center,"Post "+i);
+                StageCheck(1,Role.Guard,Towns[i].Center+Vector2.left*6,"Relief "+i);
+            }
+            while (Winner==0 && Ticks<20*(Rules.TownTarget+120)) Tick();
         }
 
         // Place the two sides of a controlled encounter without a cross-map
