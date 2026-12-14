@@ -22,6 +22,7 @@ namespace Siltline
         public readonly float Speed, Turn, Effort, Lift;
         public readonly Duty Pose;
         public readonly Condition Health;
+        internal readonly Disposition Temper;
         public readonly bool Alert, Low;
         public readonly Stance Stance;
         public readonly bool Firing, Throwing, Diving, Dragging, Dead, Recovered, Indoors;
@@ -38,6 +39,7 @@ namespace Siltline
                 ? Vector2.Lerp(actor.PreviousFacing,actor.Facing,fraction).normalized : actor.Facing;
             Speed = Vector2.Distance(actor.Previous,actor.Position)/Skirmish.Step;
             Effort = actor.Fatigue;
+            Temper = actor.Temper;
             Turn = actor.Turn;
             Pose = actor.Duty;
             BucketOffset = Pose == Duty.Working && actor.Team.Role == Role.Mole &&

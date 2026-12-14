@@ -1,0 +1,160 @@
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class FieldView
+    {
+        internal enum Habit : byte
+        {
+            None, Survey, Recheck, Hitch, SquareUp, Fidget, CheckBack, Recover, Signal
+        }
+
+        // An interruption is local to the person who experienced it. No
+        // orders, neighbours or unobserved events are consulted by the view.
+        internal struct Manner
+        {
+            public Habit Current;
+            Habit previous;
+            uint sequence;
+            float wait, age, duration, side, emphasis, moving, stopped;
+
+            static Habit Signature(Disposition temper) => temper switch
+            {
+                Disposition.Careful=>Habit.Recheck,
+                Disposition.Steady=>Habit.Hitch,
+                Disposition.Resolute=>Habit.SquareUp,
+                Disposition.Impulsive=>Habit.Fidget,
+                Disposition.Kind=>Habit.CheckBack,
+                _=>Habit.Survey
+            };
+
+            static Habit Choose(in Motion pose,Role role,float effort,float pick,bool halted)
+            {
+                bool watch=pose.Pose==Duty.Holding || pose.Exposed;
+                if (pose.Speed>.45f || watch)
+                {
+                    if (!watch && (pose.Pose==Duty.Returning || pose.Temper==Disposition.Kind)) return Habit.CheckBack;
+                    return pose.Temper==Disposition.Careful ? Habit.Recheck : Habit.Survey;
+                }
+                if (effort>.55f && (halted || pick<effort*.72f)) return Habit.Recover;
+                if (pose.Stance!=Stance.Stand || pose.Low || pose.Indoors || pose.Pose is Duty.Resting or Duty.Recovering)
+                    return Habit.Survey;
+                // A check in mid-march gets a personal response. On arrival
+                // the job also matters: look down the line, listen, settle kit.
+                if (halted && pose.Pose is Duty.Moving or Duty.Returning) return Signature(pose.Temper);
+                if (!halted && pick<.18f && pose.Health==Condition.Fit && pose.Pose==Duty.Waiting) return Habit.Signal;
+                if (pick<.49f)
+                    return role switch
+                    {
+                        Role.Medic=>Habit.CheckBack,
+                        Role.Scout or Role.Sniper=>Habit.Survey,
+                        Role.Engineer or Role.Specialist or Role.Guard=>Habit.Hitch,
+                        _=>Signature(pose.Temper)
+                    };
+                return pick<.84f ? Signature(pose.Temper) : Habit.Survey;
+            }
+
+            public void Advance(in Motion pose,Individual person,BearingStyle style,float effort,bool free,float dt)
+            {
+                if (dt<=0) return;
+                if (sequence==0)
+                {
+                    wait=style.Interval*(.16f+.72f*MotionPhase(person.Key));
+                    sequence=1;
+                }
+                if (!free || pose.Alert || pose.Ducked || pose.Aiming || pose.Throwing || pose.Diving ||
+                    pose.Pose is Duty.Carrying or Duty.Assisting or Duty.Working or Duty.SeekingShelter)
+                {
+                    Current=Habit.None;
+                    moving=stopped=0;
+                    wait=Mathf.Max(wait,.68f+.31f*person.Bias);
+                    return;
+                }
+
+                if (pose.Speed>.8f) moving+=dt;
+                stopped=pose.Speed<.4f ? stopped+dt : 0;
+                bool halted=moving>.78f && stopped>.39f-.105f*style.Drive+.12f*person.Bias;
+                if (halted || stopped>1) moving=0;
+                if (Current!=Habit.None)
+                {
+                    age+=dt;
+                    bool leaving=pose.Speed>.45f && Current is Habit.Hitch or Habit.SquareUp or Habit.Recover or Habit.Signal;
+                    if (!halted && !leaving && age<duration) return;
+                    Current=Habit.None;
+                }
+                wait-=dt;
+                if (!halted && wait>0) return;
+
+                // Draw only at a decision, never once per frame or per loop
+                // of the walk/idle clips. Keep the simulation RNG untouched.
+                uint bits=MixKey(unchecked((uint)person.Key+sequence++*0x9e3779b9u));
+                Current=Choose(pose,style.Job,effort,(bits&255)/256f,halted);
+                if (!halted && Current==previous && Current!=Habit.Survey) Current=Habit.Survey;
+                previous=Current;
+                side=side!=0 && (bits&256)!=0 ? -side : (bits&512)==0 ? -1 : 1;
+                emphasis=.82f+((bits>>10)&63)*(.32f/63);
+                float seconds=Current switch
+                {
+                    Habit.Fidget=>.91f, Habit.Recheck=>1.52f, Habit.Hitch=>1.28f,
+                    Habit.Recover=>1.94f, Habit.SquareUp=>1.78f, _=>1.36f
+                };
+                duration=Current==Habit.Signal ? 1.32f : seconds*(.87f+((bits>>16)&255)*(.29f/255)-.1f*style.Drive);
+                age=0;
+                wait=style.Interval*(.54f+(bits>>24)*(.88f/255))*(pose.Pose==Duty.Holding ? .68f : 1);
+            }
+
+            // Eyes precede the shoulders. Chest is the parent of both arm
+            // chains and their shared load; never move a glove independently.
+            public Vector3 Express(BearingStyle style,float speed,float effort,ref Vector3 torso,ref Vector3 head)
+            {
+                if (Current is Habit.None or Habit.Signal) return Vector3.zero;
+                float t=age/duration;
+                float weight=emphasis*(1-.74f*speed);
+                float glance=weight*Stroke(t,0,.17f,.57f,1);
+                float follow=weight*Stroke(t,.09f,.34f,.6f,.98f);
+                switch (Current)
+                {
+                    case Habit.Hitch:
+                        float tug=weight*(Stroke(t,.14f,.29f,.36f,.57f)-.58f*Stroke(t,.47f,.59f,.63f,.91f));
+                        head+=new Vector3(-17,side*11,0)*glance;
+                        torso+=new Vector3(-4,-side*6,-side*3)*follow;
+                        return new Vector3(6,side*3,side*8)*tug;
+                    case Habit.Recover:
+                        float exhale=weight*Envelope(t,.32f,.92f);
+                        torso.x-=(6+4*effort)*exhale;
+                        head.x+=-13*glance+9*Envelope(t-.51f,.21f,.49f);
+                        torso.z+=side*3*follow;
+                        break;
+                    case Habit.SquareUp:
+                        torso.x+=5*follow;
+                        torso.z*=1-.7f*follow;
+                        head.x+=6*glance;
+                        head.y+=side*style.Sweep*.49f*follow;
+                        break;
+                    case Habit.CheckBack:
+                        torso.y+=side*14*follow;
+                        head.y+=side*(34+.45f*style.Sweep)*glance;
+                        head.x-=(style.Job==Role.Medic ? 17 : 8)*glance+7*weight*Envelope(t-.27f,.14f,.43f);
+                        break;
+                    case Habit.Fidget:
+                        float dart=weight*(Stroke(t,0,.14f,.21f,.42f)-.78f*Stroke(t,.33f,.51f,.68f,.98f));
+                        head.y+=side*(14+style.Sweep)*dart;
+                        torso.z+=side*5*dart;
+                        torso.x-=6*follow;
+                        break;
+                    default:
+                        if (Current==Habit.Recheck)
+                        {
+                            glance+=weight*(.49f*Envelope(t-.51f,.16f,.42f)-.52f*Envelope(t-.21f,.19f,.35f));
+                            head.x-=9*follow;
+                        }
+                        head.x+=style.Lift*glance;
+                        head.y+=side*style.Sweep*glance;
+                        torso.y+=side*style.Sweep*.26f*follow;
+                        break;
+                }
+                return Vector3.zero;
+            }
+        }
+    }
+}
