@@ -104,6 +104,7 @@ namespace Siltline
             var at=idle ? position : Vector2.Lerp(edge ? arrival.Previous : run.Previous,position,fraction);
             var pose=new Motion(at,edge ? arrival.Direction : run.Facing,edge ? arrival.Speed : run.Speed,
                 state,edge ? arrival.Loaded : run.Loaded && FreightStop.HasLoad(run),edge ? -1 : run.DamageTick,idle);
+            if (!edge || arrival.Visible) FreightWear(truck,pose);
 
             // Keep sampling the stop outside the lens, but never the skeleton.
             // The lift has its own bounds: it stays at the bay as the truck leaves.

@@ -291,6 +291,7 @@ namespace Siltline
             public float Rise, RiseVelocity, HoldUntil, Standing;
             public int LastRoom=-1, LastPost=-1;
             public float LastFloor, Missing, Opacity=1;
+            public FieldWear Wear;
             public Material[] Original;
             public Vector2 Point;
             public Vector2 RejoinOffset;
@@ -678,6 +679,7 @@ namespace Siltline
         {
             tickFraction=fraction;
             assistance.Clear();
+            ++wearPass;
             foreach (var f in gesturing) f.Upper.Restore();
             gesturing.Clear();
             foreach (var f in grounded)
@@ -715,6 +717,7 @@ namespace Siltline
                     // A vacancy stays empty until the recruit's first report.
                     if (pose.Recovered || g.People[i].Recovered) { Show(f,false); continue; }
                     if (g.Stats.Human && f.Person.Key!=g.People[i].Key) Outfit(f,g.People[i].Key);
+                    f.Wear.Observe(game.Map,g.People[i].Key,g.Role,pose,game.Ticks,wearPass,f.Vehicle?.Track ?? 0);
                     Count(pose);
                     Vector3 coordinate=Sample(f,pose.Position);
                     bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);
@@ -798,6 +801,7 @@ namespace Siltline
         void Animate(Figure f,Role role,Motion pose,float phase,float dt,bool signal)
         {
             bool human=Profile.Roster[(int)role].Human;
+            if (human && f.Wear.Dirty) Opacity(f,f.Opacity,true);
             bool fallen=human && (pose.Dead || pose.Health==Condition.Unable || pose.Pose==Duty.Evacuated);
             if (fallen) f.RejoinOffset=Vector2.zero;
             var point=pose.Position;
@@ -961,23 +965,7 @@ namespace Siltline
                 f.Original=new Material[f.Renderers.Length];
                 for (int i=0;i<f.Renderers.Length;i++) f.Original[i]=f.Renderers[i].sharedMaterial;
             }
-            var paint=f.Vehicle?.Tint ?? Color.white;
-            paint.a=alpha;
-            fade.Clear();
-            fade.SetColor("_BaseColor",paint);
-            for (int i=0;i<f.Renderers.Length;i++)
-            {
-                var r=f.Renderers[i];
-                if (alpha>=1)
-                {
-                    if (f.Opacity<1) r.sharedMaterial=f.Original[i];
-                    r.SetPropertyBlock(paint==Color.white ? null : fade);
-                    continue;
-                }
-                if (f.Opacity==1) r.sharedMaterial=faded;
-                fade.SetTexture("_BaseMap",f.Original[i].GetTexture("_BaseMap") ?? Texture2D.whiteTexture);
-                r.SetPropertyBlock(fade);
-            }
+            PaintWear(f,alpha);
             f.Opacity=alpha;
         }
 
@@ -1055,13 +1043,15 @@ namespace Siltline
                 var point=enemy.Motion.Position;
                 sightings.TryGetValue(enemy.Key,out var f);
                 var coordinate=f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
-                if (!InFrame(camera,coordinate,enemy.Role) || CutAway(enemy.Motion))
+                bool draw=InFrame(camera,coordinate,enemy.Role) && !CutAway(enemy.Motion);
+                if (draw && f==null)
+                    sightings.Add(enemy.Key,f=Create(enemy.Role.ToString(),-1,enemy.Key));
+                ContactWear(f,enemy);
+                if (!draw)
                 {
                     if (f!=null) HideContact(f);
                     continue;
                 }
-                if (f==null)
-                    sightings.Add(enemy.Key,f=Create(enemy.Role.ToString(),-1,enemy.Key));
                 if (f.ActiveIndex<0)
                 {
                     f.ActiveIndex=activeContacts.Count;

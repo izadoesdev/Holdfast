@@ -317,7 +317,7 @@ namespace Siltline
             }
             var tint=pose.Dead ? Color.Lerp(new Color(.69f,.6f,.49f),new Color(.31f,.31f,.33f),impact)
                 : Color.Lerp(Color.white,new Color(.54f,.47f,.39f),pose.Wear);
-            if (rig.Tint!=tint)
+            if (rig.Tint!=tint || f.Wear.Dirty)
             {
                 rig.Tint=tint;
                 Opacity(f,f.Opacity,true);
