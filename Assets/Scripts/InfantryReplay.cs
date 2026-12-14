@@ -242,7 +242,9 @@ namespace Siltline
         // A straight approach to Alder and the climb east of the orchard.
         // Compare identical squads after delivery, not after the click: the
         // two courses have very different radio delays. Keep every obstacle.
-        static readonly Vector2 Ascent=new Vector2(166.5f,257.5f);
+        // Start below the crest so both six-second samples traverse the
+        // rising face of the hill on the expanded Alder survey.
+        static readonly Vector2 Ascent=new Vector2(159.5f,254.5f);
 
         static void TerrainPace(Vale layout)
         {
@@ -354,6 +356,119 @@ namespace Siltline
             }
         }
 
+        static IEnumerator WinterContacts(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var snow=field.View.Snow;
+            void CaptureSnow(string label)
+            {
+                // Headless captures render manually before the next late
+                // pose pass. Resubmit its single-frame meshes for this draw.
+                field.View.DrawLosses();
+                Save(lens,target,label);
+            }
+            var axis=field.Rig.Right;
+            var up=field.Rig.North;
+            var center=OpenField(game,axis,p=>game.Map.Bed(p)>1 && !game.Map.OnRoad(p));
+            field.Rig.Inspect(center,true);
+            for (int i=0;i<90;i++) yield return null;
+            field.enabled=false;
+            hud.canvas.enabled=false;
+            field.Rig.Inset=0;
+            field.Rig.Center(center);
+            var patrol=game.StageCheck(1,Role.Line,center,"Patrol");
+            var driver=game.StageCheck(1,Role.Tank,center-axis*6+up*3,"Track").Leader;
+            var walker=patrol.People[0];
+            var patient=patrol.People[1];
+            var casualty=patrol.People[2];
+            for (int i=0;i<patrol.People.Length;i++)
+            {
+                var p=patrol.People[i];
+                p.Previous=p.Position=center+(i==0 ? -axis*6-up*.85f : i==1 ? axis*3-up*2 :
+                    i==2 ? -axis-up*2.7f : up*15+axis*i);
+                p.Duty=Duty.Waiting;
+                p.PreviousFacing=p.Facing=axis;
+            }
+            driver.Previous=driver.Position=center-axis*6+up*3;
+            driver.PreviousFacing=driver.Facing=axis;
+            const int samples=2;
+            float dt=Skirmish.Step/samples, phase=field.Phase;
+            for (int frame=0;frame<260;frame++)
+            {
+                if (frame%samples==0)
+                {
+                    game.AdvancePoseClock();
+                    walker.Previous=walker.Position;
+                    driver.Previous=driver.Position;
+                    if (frame<186)
+                    {
+                        walker.Position+=axis*.102f;
+                        walker.Duty=Duty.Moving;
+                    }
+                    else walker.Duty=Duty.Waiting;
+                    if (frame<170) driver.Position+=axis*.201f;
+                    if (frame==136)
+                    {
+                        casualty.ResolveInjury(game.Map,true,0,game.Ticks,axis,blast:true);
+                        patient.ResolveInjury(game.Map,true,.9f,game.Ticks,-up,blast:true);
+                    }
+                }
+                phase+=dt;
+                field.View.Display(lens,dt,phase,(frame%samples+1f)/samples,field.Picture,field.OpenRoofs);
+                yield return null;
+                if (frame==104) CaptureSnow("SnowTreads");
+                if (frame==145) CaptureSnow("SnowImpact");
+            }
+            CaptureSnow("SnowAftermath");
+            float Peak(Vector2 at,float distance,bool blood)
+            {
+                float best=0;
+                for (float x=-distance;x<=distance;x+=.046f)
+                for (float z=-distance;z<=distance;z+=.046f)
+                {
+                    var here=snow.Sample(at+new Vector2(x,z));
+                    best=Mathf.Max(best,blood ? here.z : here.x);
+                }
+                return best;
+            }
+            var tread=center+up*3;
+            Require(Peak(tread-up*1.49f,.3f,false)>.15f && Peak(tread+up*1.49f,.3f,false)>.15f &&
+                snow.Sample(tread).x==0 ? null : "Tracked vehicle did not leave two separate compressed belts");
+            Require(Peak(center-axis*3-up*.85f,.73f,false)>.11f ? null : "Walking feet left no prints");
+            Require(patient.Health==Condition.Unable && patient.LimbLoss==LostLimb.None &&
+                Peak(patient.Position,1,true)>.45f && Peak(patient.Position,1,false)>.18f
+                ? null : "Recoverable injury did not settle into stained snow");
+            Require(field.View.DetachedContact(casualty.Key,out var piece) && Peak(piece.Ground(),.25f,true)>.5f
+                ? null : "Detached part did not settle or mark its contact");
+            var joint=casualty.LimbLoss switch {
+                LostLimb.LeftArm=>"ForearmL", LostLimb.RightArm=>"ForearmR",
+                LostLimb.LeftLeg=>"ShinL", _=>"ShinR"
+            };
+            var body=GameObject.Find(game.Groups[patrol.Id].Call+" 3");
+            var cut=body.GetComponentsInChildren<Transform>().Single(t=>t.name==joint);
+            Require(cut.localScale.sqrMagnitude<.00001f ? null : "Original segment still visible");
+            for (int i=0;i<6;i++)
+            {
+                field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
+                yield return null;
+            }
+            Require(field.View.DetachedContact(casualty.Key,out var still) && (piece-still).sqrMagnitude<.00001f
+                ? null : "Paused casualty drifted");
+            field.Rig.Center(game.Map.Layout.home);
+            field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
+            yield return null;
+            field.Rig.Center(center);
+            for (int i=0;i<3;i++)
+            {
+                field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
+                yield return null;
+            }
+            Require(Peak(piece.Ground(),.25f,true)>.5f && field.View.DetachedContact(casualty.Key,out var back) &&
+                (piece-back).sqrMagnitude<.001f ? null : "Lost settled pose or stain after a camera cut");
+            CaptureSnow("SnowReturn");
+            Debug.Log("Winter contacts passed: tracks, boots, fall, stain, separated part, pause and return");
+        }
+
         static IEnumerator Casualties(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool hillside=false)
         {
             var game=field.Game;
@@ -415,6 +530,7 @@ namespace Siltline
                     actor.HeadImpact=head;
                     actor.ImpactDirection=!hit ? Vector2.zero : head ? -axis : axis;
                     float peak=0,highest=0,clearance=float.PositiveInfinity;
+                    int closest=0,lowest=0;
                     float startHeight=Height(hips.position),first=0,early=0;
                     int intermediate=0;
                     StillPose settled=null;
@@ -429,7 +545,12 @@ namespace Siltline
                             var screen=lens.WorldToViewportPoint(point);
                             Require(body.gameObject.activeInHierarchy && screen.z>0 && screen.x>0 && screen.x<1 && screen.y>0 && screen.y<1
                                 ? null : $"{name} {frame}: {joints[j].name} out of view");
-                            if (hillside) clearance=Mathf.Min(clearance,Height(point));
+                            if (hillside && Height(point)<clearance)
+                            {
+                                clearance=Height(point);
+                                closest=j;
+                                lowest=frame;
+                            }
                             peak=Mathf.Max(peak,Vector3.Distance(previous[j],point));
                             previous[j]=point;
                         }
@@ -474,7 +595,7 @@ namespace Siltline
                     if (hillside)
                     {
                         Debug.Log($"TERRAIN {name}: minimum joint clearance {clearance:F3} m");
-                        Require(clearance>=0 ? null : $"{name}: buried joint at {clearance:F3} m");
+                        Require(clearance>=0 ? null : $"{name} frame {lowest}: {joints[closest].name} buried at {clearance:F3} m");
                     }
                     Require(peak<.38f ? null : $"{name}: abrupt joint step {peak:F3} m");
                     Require(!low || previous.All(p=>Height(p)>-.18f && Height(p)<.65f)
@@ -507,6 +628,33 @@ namespace Siltline
                     yield return Stage("ProneHit",Condition.Unable,hit:true);
                 }
             }
+            if (hillside) yield break;
+            // Use the other half of the section to check the loose parts on
+            // grass, well away from the original contact points.
+            var row=center+field.Rig.North*4;
+            field.Rig.Center(row);
+            for (int i=3;i<team.People.Length;i++)
+            {
+                var p=team.People[i];
+                p.Previous=p.Position=row+axis*(i-4.5f)*2.7f;
+            }
+            for (int i=0;i<150;i++)
+            {
+                if (i==18)
+                    for (int j=3;j<team.People.Length;j++)
+                        team.People[j].ResolveInjury(game.Map,true,0,game.Ticks+1,field.Rig.North,blast:true);
+                Display(i);
+                yield return null;
+            }
+            field.View.DrawLosses();
+            Save(lens,target,"FieldAftermath");
+            for (int i=3;i<team.People.Length;i++)
+            {
+                var p=team.People[i];
+                Require(field.View.DetachedContact(p.Key,out var loose) &&
+                    Mathf.Abs(HeightAt(loose))<.15f ? null : $"Missing settled {p.LimbLoss} for {p.Key}");
+            }
+            float HeightAt(Vector3 p) => p.y-game.Map.Elevation(p.Ground());
         }
 
         // Drive the normal view with controlled 20 Hz movement samples. Leave

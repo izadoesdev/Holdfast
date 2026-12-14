@@ -113,6 +113,7 @@ namespace Siltline
             f.Placed=f.WindowBlend=f.Striding=false;
             f.ClipName=f.PendingPose=null;
             f.Hit=default;
+            f.Wound=default;
             f.Fall ??= new FallDynamics();
             f.Fall.Reset();
             f.Feet=default;

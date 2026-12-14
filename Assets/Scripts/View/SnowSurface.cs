@@ -1,0 +1,244 @@
+using System.Collections.Generic;
+using Unity.Collections;
+using UnityEngine;
+
+namespace Siltline
+{
+    internal enum SnowMark { Boot, Wheel, Track, Body, Blood }
+
+    // One persistent surface per winter match. History is area, not a list of
+    // events. Only allocate the strips that have actually felt a contact.
+    internal sealed class SnowSurface : System.IDisposable
+    {
+        const int Size=Landscape.Size, Across=Battlefield.Width/Size, Down=Battlefield.Height/Size;
+        const int Scale=16, Pad=4, Side=Size*Scale+2*Pad;
+        const int Strips=8, Lines=Side/Strips, Cells=Lines*Side;
+        const float Margin=(float)Pad/Scale;
+        static readonly int MapId=Shader.PropertyToID("_SnowRelief");
+        static readonly int AreaId=Shader.PropertyToID("_SnowArea");
+
+        sealed class Patch
+        {
+            internal readonly NativeArray<byte>[] Rows=new NativeArray<byte>[Strips];
+            internal Vector2 Origin;
+            internal MeshRenderer Ground;
+            internal Bounds Bounds;
+            internal Texture2D Texture;
+            internal int Dirty;
+            internal bool Marked;
+        }
+
+        readonly Battlefield field;
+        readonly Patch[] patches=new Patch[Across*Down];
+        readonly List<Patch> marked=new(Across*Down);
+        readonly Stack<Texture2D> spare=new();
+        readonly MaterialPropertyBlock block=new();
+        readonly NativeArray<byte> empty=new(Cells,Allocator.Persistent);
+        Plane[] planes;
+
+        internal SnowSurface(Battlefield field)
+        {
+            this.field=field;
+            for (int z=0;z<Down;z++)
+            for (int x=0;x<Across;x++)
+                patches[z*Across+x]=new Patch { Origin=new Vector2(x*Size-Margin,z*Size-Margin) };
+        }
+
+        internal void Register(Vector2Int key,MeshRenderer ground)
+        {
+            if ((uint)key.x>=Across || (uint)key.y>=Down) return;
+            var bounds=ground.bounds;
+            bounds.Expand(new Vector3(0,3,0)); // Also cover later cuts.
+            var patch=patches[key.y*Across+key.x];
+            patch.Ground=ground;
+            patch.Bounds=bounds;
+        }
+
+        // 6.25 cm texels, with identical samples on both sides of the seam
+        // so filtering and the oblique view into a rut cross patches cleanly.
+        internal bool Stamp(SnowMark kind,Vector2 at,Vector2 forward,float width,float length,
+            float strength=1,float travel=0)
+        {
+            if (!field.Layout.Winter || !Battlefield.Inside(at) || field.Bridge(at) || field.Shore(at)<.28f ||
+                field.Bed(at)<.15f || field.CutWeight(at)>.13f ||
+                width<=0 || length<=0 || strength<=0) return false;
+            forward=forward.sqrMagnitude>.0001f ? forward.normalized : Vector2.up;
+            var side=Vector2.Perpendicular(forward);
+            float w=Mathf.Max(.045f,width*.5f), l=Mathf.Max(.045f,length*.5f);
+            float rx=Mathf.Abs(side.x)*w+Mathf.Abs(forward.x)*l+.16f;
+            float ry=Mathf.Abs(side.y)*w+Mathf.Abs(forward.y)*l+.16f;
+            int x0=Mathf.Max(0,Mathf.FloorToInt((at.x-rx-Margin)/Size));
+            int z0=Mathf.Max(0,Mathf.FloorToInt((at.y-ry-Margin)/Size));
+            int x1=Mathf.Min(Across-1,(int)((at.x+rx+Margin)/Size));
+            int z1=Mathf.Min(Down-1,(int)((at.y+ry+Margin)/Size));
+            strength=Mathf.Clamp01(strength);
+            float load=strength*(field.OnRoad(at) ? .42f : 1);
+            for (int z=z0;z<=z1;z++)
+            for (int x=x0;x<=x1;x++)
+            {
+                var patch=patches[z*Across+x];
+                var rel=at-patch.Origin;
+                int left=Mathf.Max(0,(int)((rel.x-rx)*Scale));
+                int right=Mathf.Min(Side-1,(int)((rel.x+rx)*Scale));
+                int first=Mathf.Max(0,(int)((rel.y-ry)*Scale));
+                int last=Mathf.Min(Side-1,(int)((rel.y+ry)*Scale));
+                for (int j=first;j<=last;j++)
+                {
+                    int strip=j/Lines;
+                    ref var row=ref patch.Rows[strip];
+                    for (int i=left;i<=right;i++)
+                    {
+                        var d=new Vector2((i+.5f)/Scale,(j+.5f)/Scale)-rel;
+                        float across=Mathf.Abs(Vector2.Dot(d,side)), along=Vector2.Dot(d,forward);
+                        float u=across/w, v=along/l;
+                        int depth, stain=0;
+                        if (kind==SnowMark.Blood)
+                        {
+                            // Wet edges wick through the same little channels
+                            // as a stain grows. World coordinates prevent a seam
+                            // between neighbouring patches or a swimming edge.
+                            float r2=u*u+v*v;
+                            if (r2>1.78f) continue;
+                            float wick=0;
+                            if (width>.23f)
+                            {
+                                var world=d+at;
+                                wick=(Mathf.PerlinNoise(world.x*6,world.y*6)-.5f)*1.15f+
+                                    (Mathf.PerlinNoise(world.x*15,world.y*15)-.5f)*.63f;
+                            }
+                            float dose=Mathf.Clamp01(1.17f-r2+wick*Mathf.Min(r2,1))*strength;
+                            stain=Mathf.RoundToInt(15*dose);
+                            depth=Mathf.RoundToInt(dose*load); // Wet snow settles slightly.
+                        }
+                        else
+                        {
+                            // The two ends of a rolling contact meet the next
+                            // segment. They mustn't throw a ridge across the rut.
+                            float edge, rim;
+                            float force=load;
+                            if (kind is SnowMark.Track or SnowMark.Wheel)
+                            {
+                                float end=Mathf.Abs(along)-l;
+                                edge=Mathf.Max(across-w,end);
+                                rim=end<=0 ? across-w : -1;
+                                bool tyre=kind==SnowMark.Wheel;
+                                float pitch=tyre ? .18f : .26f;
+                                float t=(travel+along+(tyre ? across*.56f : 0))/pitch;
+                                float lug=Mathf.Clamp01(2-5*Mathf.Abs(t-Mathf.Round(t)));
+                                // Slots in the middle and squared shoulders distinguish
+                                // broad steel shoes from a narrow herringbone tyre.
+                                float channel=Mathf.Clamp01(1-Mathf.Abs(u-.58f)*8);
+                                force*=tyre ? .42f+.32f*lug :
+                                    .61f+(.38f-.24f*channel)*lug-.06f*channel;
+                            }
+                            else
+                            {
+                                // Narrow waist and a separate heel under a boot.
+                                // A shoulder or hip instead makes a soft hollow.
+                                if (kind==SnowMark.Boot)
+                                {
+                                    float waist=Mathf.Clamp01(1-Mathf.Abs(v+.26f)*3.7f);
+                                    u*=1+.31f*waist-.11f*v;
+                                    force*=.73f-.35f*waist;
+                                }
+                                // Approximate signed distance along the ellipse
+                                // normal, so the lip has the same width at a
+                                // long heel as along the side of the sole.
+                                float radius=Mathf.Sqrt(u*u+v*v);
+                                float gx=u/w, gy=v/l;
+                                edge=rim=radius<.01f ? -Mathf.Min(w,l) :
+                                    radius*(radius-1)/Mathf.Sqrt(gx*gx+gy*gy);
+                            }
+                            float press=Mathf.Clamp01(.5f-edge*11);
+                            float bank=Mathf.Clamp01(1-Mathf.Abs(rim-.076f)*13);
+                            depth=Mathf.RoundToInt(force*(11*press-4*bank));
+                        }
+                        if ((depth|stain)==0) continue;
+                        if (!row.IsCreated)
+                        {
+                            if (!patch.Marked) { marked.Add(patch); patch.Marked=true; }
+                            row=new NativeArray<byte>(Cells,Allocator.Persistent);
+                        }
+                        int index=(j%Lines)*Side+i;
+                        int old=row[index], prior=Depth(old);
+                        // A later tread flattens displaced powder. Piled snow
+                        // never raises the bottom of a previous impression.
+                        depth=prior>0 || depth>0 ? Mathf.Max(depth,prior) : Mathf.Min(depth,prior);
+                        int pixel=(depth&15) | (Mathf.Max(stain,old>>4)<<4);
+                        if (pixel==old) continue;
+                        row[index]=(byte)pixel;
+                        patch.Dirty|=1<<strip;
+                    }
+                }
+            }
+            return true;
+        }
+
+        // Signed pressure in the low nibble (-4 .. 11), stain in the high.
+        static int Depth(int pixel) => (pixel&15)>11 ? (pixel&15)-16 : pixel&15;
+
+        internal Vector3 Sample(Vector2 at)
+        {
+            if (!Battlefield.Inside(at)) return default;
+            var patch=patches[(int)at.y/Size*Across+(int)at.x/Size];
+            var local=(at-patch.Origin)*Scale;
+            int j=(int)local.y;
+            var row=patch.Rows[j/Lines];
+            if (!row.IsCreated) return default;
+            int pixel=row[(j%Lines)*Side+(int)local.x], depth=Depth(pixel);
+            return new Vector3(Mathf.Max(0,depth)/11f,Mathf.Max(0,-depth)/4f,(pixel>>4)/15f);
+        }
+
+        // The existing terrain frustum decides which textures are resident.
+        // At chart zoom the shader has already faded all contact detail.
+        internal void View(Plane[] frustum,float size)
+        {
+            planes=size<52 ? frustum : null;
+            foreach (var p in marked)
+                if (p.Texture && (planes==null || !GeometryUtility.TestPlanesAABB(planes,p.Bounds)))
+                {
+                    p.Ground.SetPropertyBlock(null);
+                    spare.Push(p.Texture);
+                    p.Texture=null;
+                }
+        }
+
+        internal void Flush()
+        {
+            if (planes==null) return;
+            foreach (var p in marked)
+            {
+                if (!p.Texture)
+                {
+                    if (!GeometryUtility.TestPlanesAABB(planes,p.Bounds)) continue;
+                    p.Texture=spare.Count!=0 ? spare.Pop() :
+                        new Texture2D(Side,Side,TextureFormat.R8,false,true) {
+                            name="Snow relief", filterMode=FilterMode.Point, wrapMode=TextureWrapMode.Clamp
+                        };
+                    block.SetTexture(MapId,p.Texture);
+                    block.SetVector(AreaId,new Vector4(p.Origin.x,p.Origin.y,Scale,1f/Side));
+                    p.Ground.SetPropertyBlock(block);
+                    p.Dirty=(1<<Strips)-1;
+                }
+                if (p.Dirty==0) continue;
+                var data=p.Texture.GetPixelData<byte>(0);
+                for (int i=0;i<Strips;i++)
+                    if ((p.Dirty&(1<<i))!=0)
+                        NativeArray<byte>.Copy(p.Rows[i].IsCreated ? p.Rows[i] : empty,0,data,i*Cells,Cells);
+                p.Texture.Apply(false,false);
+                p.Dirty=0;
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (var p in marked)
+            {
+                for (int i=0;i<Strips;i++) if (p.Rows[i].IsCreated) p.Rows[i].Dispose();
+                if (p.Texture) Object.Destroy(p.Texture);
+            }
+            foreach (var texture in spare) Object.Destroy(texture);
+            empty.Dispose();
+        }
+    }
+}

@@ -49,7 +49,8 @@ namespace Siltline
         }
 
         internal static readonly Vector3 Breeze=Battlefield.Breeze;
-        const int Size = 32;
+        internal const int Size = 32;
+        internal readonly SnowSurface Snow;
         internal float Foliage=1, DrawDistance=1;
         const int Edges = Size * 2;
         readonly Battlefield field;
@@ -165,7 +166,11 @@ namespace Siltline
         public Landscape(Battlefield map, Transform root, Material company)
         {
             field = map;
-            if (map.Layout.Winter) PackSnow();
+            if (map.Layout.Winter)
+            {
+                PackSnow();
+                Snow=new SnowSurface(map);
+            }
             parent = root;
             Shader.SetGlobalFloat("_Frostmill",map.Layout.Winter?1:0);
             paint = company;
@@ -226,7 +231,9 @@ namespace Siltline
                 if (field.Cuts.Count > 0 && Battlefield.Inside((Vector2)key*Size)) Refine(patch);
                 else Fill(key, mesh);
                 var tile = MeshObject(mesh, turf, $"Land {x}/{z}", parent);
-                tile.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+                var renderer=tile.GetComponent<MeshRenderer>();
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                Snow?.Register(key,renderer);
                 if (clock.ElapsedMilliseconds>=9)
                 {
                     yield return "Surveying the valley";
@@ -902,6 +909,7 @@ namespace Siltline
             Timings.Lap(Timings.Part.Trenches,rebuilt);
             GeometryUtility.CalculateFrustumPlanes(camera, planes);
             float size = camera.orthographicSize;
+            Snow?.View(planes,size);
             // Motion within the same set of patches doesn't change the instance
             // lists. Close trees alone also depend on the exact lens position.
             const float cutaway=14;
@@ -1022,6 +1030,7 @@ namespace Siltline
             Shader.SetGlobalVector("_Vale",Vector4.zero);
             if (sun && sun.cookie==cloudCover) sun.cookie=null;
             if (cloudCover) Object.Destroy(cloudCover);
+            Snow?.Dispose();
             trenches.Dispose();
             Object.Destroy(cablePaint);
             Object.Destroy(cables);

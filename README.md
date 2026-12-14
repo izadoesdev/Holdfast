@@ -353,9 +353,9 @@ flat, and their unit calls "Incoming". Fragments thin out with the square of
 the distance: at 12 m about two in five people standing in the open are hit,
 and far fewer lying flat. A trench stops all but a near-direct hit, and walls
 stop them all unless the round comes through the roof. Everyone within 55 m
-is shaken. The tube's thump, the rush of the round coming in and the burst
-each have their own sound. The burst throws a fountain of earth and smoke,
-fragments and a scorch.
+is shaken. A sharp whistle dives in pitch and grows louder as the round
+arrives. The burst throws up earth and smoke, with a low ring of powder
+and scattered clumps of snow on winter ground.
 
 Each person has a route, condition and local observations. Medics can move
 casualties to care and recover the fallen without orders, so the field puts
@@ -391,6 +391,16 @@ A fall starts from the current stride or prone pose. Eighteen linked points
 move at 120 steps per game second, so the shoulders, wrists and toes can
 land separately. The body settles against the slope, trench boards or
 intact room walls. Hands and boots keep their last position when paused.
+Wounded walkers leave intermittent drops. Blood spreads where a casualty
+comes to rest and along a drag. A fatal blast can separate a forearm or
+lower leg. The loose part falls and comes to rest independently. Anyone
+who can still receive aid keeps all four limbs.
+
+On Frostmill and White Basin, boots crunch through the crust. Knees,
+crawling soldiers and falling bodies press into the snow and throw up
+powder. Tyres and tracks leave distinct grooves with raised edges. Old
+prints and bloodstains stay on the ground when you move the camera away.
+A new battle starts with fresh snow.
 
 At Medium particle quality and above, nearby smoke and dust have depth.
 Orbit the camera to see the eddies from the other side. Roofs and terrain

@@ -3,6 +3,9 @@ using UnityEngine;
 
 namespace Siltline
 {
+    // The presentation of a fatal injury is stable across view changes.
+    public enum LostLimb : byte { None, LeftArm, RightArm, LeftLeg, RightLeg }
+
     // Load and Special are the independent shape channels on both skins.
     // An empty flask stays on the hip. A used dressing or smoke leaves it.
     internal enum FieldLoad : byte { Full, NoPack, NoBelt, NoVest }
@@ -74,12 +77,14 @@ namespace Siltline
         // Presentation only. A timed transition without a push is not a direct hit.
         internal int InjuryTick = -1;
         internal bool HeadImpact;
+        public LostLimb LimbLoss { get; private set; }
         internal Vector2 ImpactDirection;
 
         void SetInjuryCue(int tick = -1, Vector2 direction = default, bool head = false)
         {
             InjuryTick = tick;
             HeadImpact = head;
+            LimbLoss = LostLimb.None;
             ImpactDirection = direction.normalized;
         }
         public Duty Duty;

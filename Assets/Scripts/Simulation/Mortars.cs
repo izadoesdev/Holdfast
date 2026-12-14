@@ -527,7 +527,7 @@ namespace Siltline
                 if (exposure<=0 || (!p.Inside && !Map.ClearView(at,.6f,p.Position,.8f))) continue;
                 float hit=1-Mathf.Exp(-exposure*81/(d*d));
                 if (Roll()<hit)
-                    p.ResolveInjury(Map,Roll()<(d<6 ? .6f : .25f),Roll(),Ticks,(p.Position-at).normalized,false,Of(round.Side));
+                    p.ResolveInjury(Map,Roll()<(d<6 ? .6f : .25f),Roll(),Ticks,(p.Position-at).normalized,false,Of(round.Side),blast:true);
             }
         }
     }

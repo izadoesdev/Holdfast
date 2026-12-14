@@ -314,6 +314,7 @@ namespace Siltline
                     Require(field.Game.Map.Layout==loaded && field.Game.Company.HasLab
                         ? null : "Restart changed district "+id);
                 }
+                yield return WinterContacts(field,hud,lens,target);
                 Debug.Log("Headless check passed: snow");
                 Application.Quit();
                 yield break;

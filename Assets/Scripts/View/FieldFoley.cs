@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    internal enum FoleyTone { Turf, Grit, Bank, Boards, Cloth, Spade, Knock, Latch, Freight, Breath }
+    internal enum FoleyTone { Turf, Grit, Bank, Boards, Cloth, Spade, Knock, Latch, Freight, Breath, Snow }
 
     // Short contact sounds under the field mix. The view offers only contacts
     // it actually rendered. No scene queries, timers on actors or event queue
@@ -21,7 +21,7 @@ namespace Siltline
         readonly FieldAcoustics ear;
         readonly FieldVoice[] voices=new FieldVoice[Voices];
         readonly FieldVoice echo;
-        readonly AudioClip[] clips=new AudioClip[(int)FoleyTone.Breath+1];
+        readonly AudioClip[] clips=new AudioClip[(int)FoleyTone.Snow+1];
         readonly Pick[] playing=new Pick[Voices], picks=new Pick[2*Lanes];
         readonly float[] next=new float[Lanes];
         float gain, clock, interval, breath, bounce;
@@ -96,7 +96,7 @@ namespace Siltline
         }
 
         public void Offer(FoleyTone tone,Vector3 point,float load,float seed) =>
-            Propose(tone<=FoleyTone.Cloth ? Step : Work,tone,point,load,seed,null);
+            Propose(tone<=FoleyTone.Cloth || tone==FoleyTone.Snow ? Step : Work,tone,point,load,seed,null);
 
         // Two finalists per lane: a muffled step behind a wall can lose to
         // one in the open. A crowd never costs more than six path traces.
@@ -200,7 +200,7 @@ namespace Siltline
             const int rate=22050;
             var data=new float[tone==FoleyTone.Breath ? rate*43/100 : rate/4];
             var random=new System.Random(9053+(int)tone);
-            float low=0,mid=0,high=0;
+            float low=0,mid=0,high=0,crust=0;
             for (int i=0;i<data.Length;i++)
             {
                 float t=i/(float)rate;
@@ -221,6 +221,18 @@ namespace Siltline
                 float tick=(high-mid)*Mathf.Exp(-64*t);
                 float u=Mathf.Max(0,t-.054f);
                 float follow=Mathf.Clamp01(u*340)*Mathf.Exp(-37*u);
+                // A boot breaks the crust in little clusters, then the
+                // forefoot rolls through a second, softer layer of crystals.
+                if (tone==FoleyTone.Snow)
+                {
+                    crust*=.941f;
+                    if (random.NextDouble()<.014) crust=.2f+.8f*Mathf.Abs(n);
+                    float press=Mathf.Clamp01(t*115)*Mathf.Exp(-23*t)+.68f*follow;
+                    float grains=(high-mid)*(.18f+.93f*crust)+(mid-low)*(.82f+.45f*crust);
+                    data[i]=Mathf.Clamp(.57f*thump+press*grains,-.76f,.76f)*
+                        Mathf.Clamp01(t*570)*Mathf.Clamp01((.25f-t)*35);
+                    continue;
+                }
                 float sound=tone switch
                 {
                     FoleyTone.Grit=>thump*.75f+tick*.55f+scrape*.68f+(n-low)*follow*.17f,

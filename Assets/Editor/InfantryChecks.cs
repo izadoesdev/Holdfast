@@ -425,6 +425,59 @@ namespace Siltline.Editor
             Check(idle.Smoker==null,"idle break did not end");
         }
 
+        static void Injuries(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var group=game.StageCheck(1,Role.Line,at);
+            var wounded=group.People[0];
+            wounded.ResolveInjury(game.Map,true,.8f,10,Vector2.right,blast:true);
+            Check(wounded.Health==Condition.Unable && wounded.LimbLoss==LostLimb.None,
+                "A recoverable casualty lost a limb");
+            wounded.Bleeding=wounded.AidDeadline;
+            wounded.Step(game.Map,11);
+            Check(wounded.Health==Condition.Dead && wounded.LimbLoss==LostLimb.None &&
+                wounded.ImpactDirection==Vector2.zero,"Delayed death replayed the initial impact");
+            var fatal=group.People[1];
+            fatal.ResolveInjury(game.Map,true,0,12,Vector2.left,blast:true);
+            var sample=new Motion(fatal,.5f,13);
+            Check(sample.Dead && sample.LimbLoss!=LostLimb.None && sample.LimbLoss==new Motion(fatal,1,314).LimbLoss,
+                "Fatal injury changed between sightings");
+            var other=group.People[2];
+            other.ResolveInjury(game.Map,true,0,12,Vector2.right);
+            Check(other.Health==fatal.Health && other.LimbLoss==LostLimb.None,
+                "Ordinary injury inherited blast damage");
+        }
+
+        static void SnowTracks()
+        {
+            var map=new Battlefield(Vale.Load(District.WhiteBasin));
+            using var snow=new SnowSurface(map);
+            // A belt crosses a patch seam. Compression, lip and stain must
+            // survive another pass in the other direction and a pause.
+            for (int y=32;y<Battlefield.Height-32;y+=7)
+            {
+                var at=new Vector2(Landscape.Size*3,y);
+                if (map.OnRoad(at) || map.Shore(at)<3 || !map.ClearPlot(at,2) ||
+                    !snow.Stamp(SnowMark.Track,at,Vector2.right,.62f,1.4f)) continue;
+                var a=snow.Sample(at-Vector2.right*.032f);
+                var b=snow.Sample(at+Vector2.right*.032f);
+                Check(a.x>.4f && b.x>.4f && snow.Sample(at+Vector2.up*.39f).y>0,"snow seam or bank missing");
+                snow.Stamp(SnowMark.Blood,at,Vector2.right,.56f,.71f);
+                snow.Stamp(SnowMark.Wheel,at,Vector2.left,.4f,1.1f);
+                var pass=snow.Sample(at);
+                Check(pass.z>.8f && pass.x>=b.x && snow.Sample(at+Vector2.up)==Vector3.zero,
+                    "traffic erased blood or moved undisturbed snow");
+                var foot=at+Vector2.up;
+                Check(FieldView.Tread(map,foot,false)==FoleyTone.Snow &&
+                    snow.Stamp(SnowMark.Boot,foot,Vector2.up,.16f,.33f) && snow.Sample(foot).x>0,
+                    "boot contact failed to compress fresh snow");
+                map.Excavate(at-Vector2.right*4,at+Vector2.right*4);
+                Check(!snow.Stamp(SnowMark.Body,at,Vector2.up,.45f,1),"a body pressed snow through trench boards");
+                return;
+            }
+            Check(false,"no open snow across a patch seam");
+        }
+
         public static void Run()
         {
             Individuals();
@@ -438,6 +491,8 @@ namespace Siltline.Editor
             Footwork(new Battlefield(flat),start);
             SmokeBreaks(flat,start);
             Kit(flat,start);
+            Injuries(flat,start);
+            SnowTracks();
 
             (float distance,float fatigue) Travel(bool run)
             {

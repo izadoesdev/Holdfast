@@ -313,6 +313,7 @@ namespace Siltline
             public int LastRoom=-1, LastPost=-1;
             public float LastFloor, Missing, Opacity=1;
             public FieldWear Wear;
+            public WoundTrace Wound;
             public Material[] Original;
             public Vector2 Point;
             public Vector2 RejoinOffset;
@@ -334,7 +335,7 @@ namespace Siltline
             var district = new GameObject("Amber Vale").transform;
             district.SetParent(parent,false);
             land = new Landscape(game.Map,district,friendly);
-            effects = new FieldEffects(game.Map,root);
+            effects = new FieldEffects(game.Map,root,land.Snow);
             footing = new Footing(root);
             faded = Resources.Load<Material>("Field/Faded");
             roomLight.SetColor("_BaseColor",new Color(1.45f,1.42f,1.34f,1));
@@ -860,6 +861,7 @@ namespace Siltline
                     Vector3 coordinate=Sample(f,pose.Position);
                     bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);
                     bool draw=inFrame && !(overview && g.Stats.Human);
+                    if (g.Stats.Human && (pose.InjuryTick>=0 || f.Wound.Active)) ObserveWound(f,pose,draw);
                     Show(f,draw);
                     if (!draw)
                     {
@@ -1249,6 +1251,7 @@ namespace Siltline
                 if (draw && f==null)
                     sightings.Add(enemy.Key,f=Create(enemy.Role.ToString(),-1,enemy.Key,enemy.Motion.Kit));
                 ContactWear(f,enemy);
+                if (f!=null && f.Vehicle==null) ObserveWound(f,enemy.Motion,draw);
                 if (!draw)
                 {
                     if (f!=null) HideContact(f);
@@ -1620,6 +1623,7 @@ namespace Siltline
         {
             public bool Fallen, FaceDown, Low, FatalHead, Dead, Carried, Asleep, Dressed;
             public int FallTick, TerrainStamp;
+            public LostLimb Loss;
             public Vector2 TerrainPoint;
             public float Age, Duration, Progress, Contact, Side, Surge, Guard, Brace, Breath, Twitch, Shock, Nod, Pull;
             public bool Active => Fallen || Contact>0 || Guard>0 || Shock!=0 || Nod!=0;
@@ -1658,6 +1662,7 @@ namespace Siltline
                 h.Low=f.Placed ? Depth(f.ClipName)==KneeDepth || changing && f.Depth>.19f :
                     pose.Stance==Stance.Crouch;
                 h.FatalHead=pose.Dead && pose.HeadImpact;
+                h.Loss=pose.Dead ? pose.LimbLoss : LostLimb.None;
                 // The back fall and prone take point in opposite directions.
                 // Choose once, before the pelvis drops; never yaw a planted body.
                 float momentum=f.Placed ? Mathf.Min(.8f,f.Speed*.23f) : 0;
@@ -1877,6 +1882,8 @@ namespace Siltline
                 if (!f.Body || !f.Shown || f.CarryHidden || !f.Animation.isPlaying) continue;
                 if ((f.Hit.Fallen || f.Hit.Contact>0) && f.Upper.Valid && f.Fall.Fit(f,game.Map))
                 {
+                    if (f.Hit.Fallen && f.Missing<=0 && f.Transfer<.28f && f.LastRoom<0)
+                        BodyContact(f);
                     if (groundBlend>0 && f.Transfer<.28f)
                         f.Fall.Shade(f,effects,groundBlend*f.Opacity*(f.Hit.Fallen ? 1 : f.Hit.Contact)*(1-f.Transfer/.28f));
                     continue;
@@ -1898,8 +1905,19 @@ namespace Siltline
                 if (f.Action.Pending!=Beat.None) OnContact(f);
             }
             FitRescues();
+            // Carrying fits both extremities at full length. Close the
+            // garment only once that last pose has been applied.
+            DrawLosses();
+            land.Snow?.Flush();
             effects.DrawContacts();
             Foley?.Flush();
+        }
+
+        internal void DrawLosses()
+        {
+            foreach (var f in grounded)
+                if (f.Hit.Dead && f.Hit.Loss!=LostLimb.None && f.Shown && !f.CarryHidden && f.Animation.isPlaying)
+                    f.Fall.DrawLoss(f,this);
         }
 
         sealed class Leg
@@ -2494,6 +2512,7 @@ namespace Siltline
             foreach (var project in construction.Values) project.Clear();
             construction.Clear();
             footing.Dispose();
+            foreach (var piece in casualtyParts.Values) Object.Destroy(piece);
             ClearDoors();
             ClearDistrict();
             foreach (var mesh in lowWalls.Values) Object.Destroy(mesh);

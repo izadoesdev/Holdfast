@@ -416,14 +416,22 @@ namespace Siltline
         }
 
         internal void ResolveInjury(Battlefield map,bool severe,float fate,int tick=-1,
-            Vector2 direction=default,bool head=false,Force source=null)
+            Vector2 direction=default,bool head=false,Force source=null,bool blast=false)
         {
             if (!Mobile) return;
             Wound(severe,tick,source);
             if (!Team.Stats.Human) return;
             if (Injuries>=4 || (severe && fate<.32f) || (Health==Condition.Unable && Injuries>=2 && fate<.18f))
                 Die(map);
-            if (tick>=0) SetInjuryCue(tick,direction,head);
+            if (tick<0) return;
+            SetInjuryCue(tick,direction,head);
+            // Presentation only. Never consume another simulation roll, or
+            // leave a limb behind for someone who could receive aid and walk.
+            if (blast && severe && !head && Health==Condition.Dead)
+            {
+                uint variation=PersonalKit.MixKey(unchecked((uint)(Key*31+tick)));
+                LimbLoss=(LostLimb)(1+(variation&3));
+            }
         }
 
         // Someone who dies at a window is carried out to the door, not left
@@ -756,7 +764,7 @@ namespace Siltline
             if (atWindow && (heavy || !hit))
                 Damage(enemy.Building,tank ? .16f : heavy ? .049f : .0002f,impact.Ground());
             float impactFloor=enemy.FloorHeight;
-            if (hit) enemy.ResolveInjury(Map,Roll()<(tank ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head,Of(p.Team.Side));
+            if (hit) enemy.ResolveInjury(Map,Roll()<(tank ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head,Of(p.Team.Side),blast:heavy);
             float pressure=tank ? .9f : heavy ? .47f : guard ? .21f : .116f;
             // A tank round bursts: it pins everyone within 7 m and may wound
             // the enemy within 3 m of where it lands, as well as its target.
@@ -779,7 +787,7 @@ namespace Siltline
                 felt|=q==enemy;
                 if (tank && q!=enemy && d<9 && q.Mobile && q.Team.Side!=p.Team.Side && q.Team.Stats.Human &&
                     !Profile.Armored(enemy.Team.Role) && Roll()<.35f*(1-d/9))
-                    q.ResolveInjury(Map,Roll()<.15f,Roll(),Ticks,(q.Aperture-impact.Ground()).normalized,false,Of(p.Team.Side));
+                    q.ResolveInjury(Map,Roll()<.15f,Roll(),Ticks,(q.Aperture-impact.Ground()).normalized,false,Of(p.Team.Side),blast:true);
             }
             // A round that cracks past its target still keeps their head down.
             if (!sniper && !felt && !hit) enemy.Suppress(p.Position,pressure*.5f,Ticks);
@@ -860,7 +868,7 @@ namespace Siltline
                 float chance=d<4 ? .96f : .68f;
                 if (p.Sheltered || p.Inside) chance*=.32f;
                 if (p.DiveUntil>Ticks) chance*=.25f;
-                if (Roll()<chance) p.ResolveInjury(Map,d<4 && Roll()<.87f,Roll(),Ticks,p.Position-at,source:Of(round.Side));
+                if (Roll()<chance) p.ResolveInjury(Map,d<4 && Roll()<.87f,Roll(),Ticks,p.Position-at,source:Of(round.Side),blast:true);
             }
         }
     }

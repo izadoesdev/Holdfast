@@ -102,6 +102,7 @@ namespace Siltline
             // Negative and positive local X respectively. The model faces -Z.
             public Vector2 Roll, EndRoll, Run;
             public bool TracksDirty;
+            public SnowTrail LeftTrail, RightTrail;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover;
             public bool Latched, FreightChanged;
             public FreightLift Lift;
@@ -579,6 +580,45 @@ namespace Siltline
             return new Vector3(pitch*Mathf.Rad2Deg,roll*Mathf.Rad2Deg,sum/v.Axles.Length+pitch*v.AxleCentre);
         }
 
+        // Integrate each shoe independently. On a pivot the inner and outer
+        // tracks even run in opposite directions. Don't join separate sightings.
+        internal struct SnowTrail
+        {
+            Vector2 last,heading;
+            float travel;
+            public void Roll(SnowSurface snow,VehicleRig rig,Vector2 center,Vector2 facing,int side,bool begin)
+            {
+                var p=center+Vector2.Perpendicular(facing)*(side*rig.Track)-facing*rig.Rear;
+                var delta=p-last;
+                float distance=delta.magnitude;
+                bool belt=rig.Hubs.Length>0;
+                if (begin || distance>6)
+                {
+                    if (distance<.19f && (heading-facing).sqrMagnitude<.001f) return;
+                    last=p;
+                    heading=facing;
+                    travel=0;
+                    if (belt)
+                    {
+                        float span=rig.Rear-rig.Front;
+                        snow.Stamp(SnowMark.Track,p+facing*(span*.5f),facing,rig.PrintWidth*2,span,.94f,span*.5f);
+                    }
+                    else
+                        for (int i=0;i<rig.Axles.Length;i+=2)
+                            snow.Stamp(SnowMark.Wheel,p+facing*(rig.Rear-rig.Axles[i].z),facing,rig.PrintWidth*2,.35f,.78f);
+                    return;
+                }
+                if (distance<.19f) return;
+                float signed=Vector2.Dot(delta,facing)<0 ? -distance : distance;
+                var axis=delta/signed;
+                snow.Stamp(belt ? SnowMark.Track : SnowMark.Wheel,(last+p)*.5f,axis,
+                    rig.PrintWidth*2,distance+.12f,belt ? 1 : .82f,travel+signed*.5f);
+                travel+=signed;
+                last=p;
+                heading=facing;
+            }
+        }
+
         bool GroundRide(Figure f,in Motion pose,Quaternion heading,Quaternion previous,float dt,ref float height)
         {
             var v=f.Vehicle;
@@ -607,6 +647,12 @@ namespace Siltline
             var mid=turn==0 ? forward.Ground() : (forward+previous*Vector3.back).Ground().normalized;
             float travel=Vector2.Dot(offset,mid);
             bool rolling=travel!=0 || turn!=0;
+            if (land.Snow!=null && !pose.Dead && (!f.Placed || rolling))
+            {
+                var axis=forward.Ground().normalized;
+                v.LeftTrail.Roll(land.Snow,v,pose.Position,axis,-1,!f.Placed);
+                v.RightTrail.Roll(land.Snow,v,pose.Position,axis,1,!f.Placed);
+            }
             if (rolling)
             {
                 if (tracked) RollTracks(v,travel,turn);
@@ -615,7 +661,7 @@ namespace Siltline
                 var rear=pose.Position-forward.Ground()*v.Rear;
                 var trail=rear-(f.Point-(previous*Vector3.back).Ground()*v.Rear);
                 float distance=trail.magnitude;
-                f.LastPrint+=distance;
+                if (land.Snow==null) f.LastPrint+=distance;
                 if (distance>0 && f.LastPrint>=spacing)
                 {
                     int count=Mathf.Min(3,(int)(f.LastPrint/spacing));

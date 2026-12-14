@@ -10,6 +10,8 @@ Shader "Siltline/Amber ground"
         _Shingle ("Shingle", 2D) = "gray" {}
         _Cover ("Cover", 2D) = "gray" {}
         _Canopy ("Far tree cover", 2D) = "white" {}
+        [HideInInspector] _SnowRelief ("Snow pressure and stain", 2D) = "black" {}
+        [HideInInspector] _SnowArea ("Patch origin and scale", Vector) = (0,0,0,0)
         _FieldTime ("Wind clock", Float) = 0
         _Uplands ("Open terrain", Float) = 0
     }
@@ -41,6 +43,9 @@ Shader "Siltline/Amber ground"
             TEXTURE2D(_Cover);
             TEXTURE2D(_Canopy);
             SAMPLER(sampler_Canopy);
+            TEXTURE2D(_SnowRelief);
+            SAMPLER(sampler_SnowRelief);
+            float4 _SnowArea;
             float _FieldTime;
             float _Frostmill, _Uplands;
 
@@ -74,6 +79,28 @@ Shader "Siltline/Amber ground"
                 half3 b=SAMPLE_TEXTURE2D(tile,smp,float2(uv.x*.799-uv.y*.602,uv.x*.602+uv.y*.799)*.83+.37).rgb;
                 half3 mean=SAMPLE_TEXTURE2D_LOD(tile,smp,float2(.5,.5),10).rgb;
                 return max(0,mean+(lerp(a,b,mix)-mean)*rsqrt(mix*mix+(1-mix)*(1-mix)));
+            }
+
+            // Decode the packed points before filtering. The low nibble is
+            // signed relief, 9 mm per step, the high nibble absorbed stain.
+            // The same four samples give both slopes of the local surface.
+            float4 SnowBed(float2 p)
+            {
+                float2 uv=(floor(p)+.5)*_SnowArea.w;
+                float2 s=float2(_SnowArea.w,0);
+                float4 code=round(255*float4(
+                    SAMPLE_TEXTURE2D_LOD(_SnowRelief,sampler_SnowRelief,uv,0).r,
+                    SAMPLE_TEXTURE2D_LOD(_SnowRelief,sampler_SnowRelief,uv+s.xy,0).r,
+                    SAMPLE_TEXTURE2D_LOD(_SnowRelief,sampler_SnowRelief,uv+s.yx,0).r,
+                    SAMPLE_TEXTURE2D_LOD(_SnowRelief,sampler_SnowRelief,uv+s.xx,0).r));
+                float4 stain=floor(code/16);
+                float4 q=code-16*stain;
+                float4 h=(16*step(11.5,q)-q)*.009;
+                float2 t=frac(p);
+                float2 f=lerp(t,t*t*(3-2*t),.42);
+                float4 weights=float4(1-f.x,f.x,1-f.x,f.x)*float4(1-f.y,1-f.y,f.y,f.y);
+                float2 slope=float2(lerp(h.y-h.x,h.w-h.z,f.y),lerp(h.z-h.x,h.w-h.y,f.x));
+                return float4(dot(h,weights),dot(stain,weights)/15,slope*_SnowArea.z*(.58+2.52*t*(1-t)));
             }
 
             Varyings Vert(float3 position : POSITION, half3 normal : NORMAL, half4 mask : COLOR)
@@ -190,6 +217,35 @@ Shader "Siltline/Amber ground"
                     half3 shore=half3(.22,.29,.34)*(.75+grain);
                     albedo=lerp(lerp(shore,lerp(snow,slush,lane),shelf),half3(.09,.06,.045)*(.72+grain),dug);
                     wet=(1-shelf)*nearStreet;
+                    if (_SnowArea.z>0 && distant<1)
+                    {
+                        float2 p=(xy-_SnowArea.xy)*_SnowArea.z-.5;
+                        float4 bed=SnowBed(p);
+                        // Shift the bottom of the print behind its nearer lip
+                        // when looking across the ground. The 1 m terrain mesh
+                        // stays in contact with feet and structure foundations.
+                        if (unity_OrthoParams.y<32 && abs(bed.x)>.0001)
+                        {
+                            float3 eye=GetWorldSpaceNormalizeViewDir(i.world);
+                            float2 ray=eye.xz/max(.5,eye.y);
+                            float shift=(1-smoothstep(12,32,unity_OrthoParams.y))*_SnowArea.z;
+                            bed=lerp(bed,SnowBed(p+ray*bed.x*shift*.75),.65);
+                        }
+                        half layer=shelf*(1-dug)*(1-distant);
+                        half pressed=saturate(-bed.x/.099)*layer;
+                        half bank=saturate(bed.x/.036)*layer;
+                        half groove=1-smoothstep(18,68,unity_OrthoParams.y);
+                        n=normalize(n-float3(bed.z,0,bed.w)*layer*groove);
+                        albedo*=1+bank*.31-pressed*half3(.59,.49,.40);
+                        wet=max(wet,pressed*.32);
+                        // A dilute, pink fringe spreads farther than the dark
+                        // centre. Individual crystals break up the wet edge.
+                        half stain=saturate(bed.y*(1+(1-bed.y)*(grain-.24)*1.7));
+                        half soaked=smoothstep(.13,.86,stain);
+                        half3 dye=lerp(half3(.59,.084,.10),half3(.175,.004,.009),soaked);
+                        albedo=lerp(albedo,dye*(.80+.85*grain),layer*saturate(stain*2.1));
+                        wet=max(wet,layer*soaked*.54);
+                    }
                 }
                 // The steep side of a fold stays legible at command-map scale.
                 // Trace four-metre contours from the same surface used for sight,

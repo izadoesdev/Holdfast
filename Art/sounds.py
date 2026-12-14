@@ -408,23 +408,28 @@ def mortar_launch(seed, far):
 
 
 def mortar_incoming(seed):
-    """A distant wavering cry opens into a tearing rush just before the cut."""
+    """A distant, unsteady whistle that dives into the burst in the last 1.6 s."""
     rng = np.random.default_rng(seed)
     n = int(1.6*RATE)
     u = times(n)/1.6
-    # Two uneven whistles climb together, then dip into the low roar.
-    dive = np.clip((u-.78)/.22, 0, 1)**2
-    rate = .66+.94*u**1.6-.84*dive+.025*wander(rng, n, 11)
-    centre = rng.uniform(840, 1060)
-    cry = bend(rng, rate, centre, 24)
-    edge = bend(rng, rate+.035*wander(rng, n, 7), centre*1.53, 54)
-    howl = bend(rng, rate, centre*.48, 130)
-    wind = band(rng, n, 220, 3100)+.72*u*band(rng, n, 1800, 7600)
-    roar = band(rng, n, 75, 340)
-    flutter = np.clip(1+.19*wander(rng, n, 19), .55, 1.45)
-    scream = (.85*cry+.44*edge)*(1-.72*dive)
-    rush = (.9*howl+.72*wind+1.15*u**3*roar)*flutter
-    x = np.tanh(.46*u**1.45*(scream+u*rush))
+    # Start thin and high. The pitch bends down faster as the sound swells.
+    # Keep a continuous core even when the noisy resonances die away.
+    high = rng.uniform(1410, 1860)
+    dive = .43*u+.57*u**rng.uniform(1.7, 3.3)
+    low = rng.uniform(410, 830)
+    pitch = high+(low-high)*dive
+    pitch *= 1+.016*wander(rng, n, 9)+.011*wander(rng, n, 62)
+    phase = 2*np.pi*np.cumsum(pitch)/RATE
+    cry = np.sin(phase)+.18*np.sin(2*phase)
+    # A fraying edge and a lower growl move with the whistle. Leave the
+    # bottom open for the impact, even in the muffled distant mix.
+    rate = pitch/high
+    edge = bend(rng, rate, high*1.42, 79)
+    growl = bend(rng, rate, high*.55, 112)
+    grit = band(rng, n, 1800, 6600)
+    flutter = np.clip(1+.16*wander(rng, n, 22)+.09*wander(rng, n, 84), .52, 1.48)
+    scream = cry*flutter+.32*bend(rng, rate, high, 42)+.4*edge
+    x = np.tanh(.83*u**1.14*(scream+u**1.5*(.26*growl+.15*grit)))
     # A faint answer from the valley, so the approach doesn't sit in a void.
     space = signal.fftconvolve(x, valley(rng, .9, .8, .5, .25))[:n]
     tail = slice(int(.7*n), n)
@@ -444,7 +449,13 @@ def mortar_blast(seed, far):
     boom = 1.25*band(rng, n, 70, 720)*fade(n, rng.uniform(.085, .11))
     punch = 1.7*pressure(n, 46*scale, .042)
     weight = band(rng, n, 32, 190)*np.clip(t/.006, 0, 1)*fade(n, .21)
-    x = crack+boom+punch+weight
+    # Give the initial snap a short, torn midrange slap before the deep
+    # roll. It carries on smaller speakers even when the bass falls away.
+    body = np.random.default_rng([seed, 1])
+    after = np.maximum(0, t-.018*scale)
+    slap = band(body, n, 185, 1540)*np.clip(after/.003, 0, 1)*np.exp(-after/.053)
+    slap *= np.clip(1+.46*wander(body, n, 63), .24, 1.8)
+    x = crack+boom+punch+weight+.87*slap
     # A shower of soil over the next second and a half, heavier clods first.
     shower = np.clip(t/.08, 0, 1)*np.exp(-np.clip(t-.16, 0, None)/.42)*np.clip((1.72-t)/.25, 0, 1)
     x += .1*band(rng, n, 700, 5200)*shower*np.clip(1+.5*wander(rng, n, 17), .2, 2)

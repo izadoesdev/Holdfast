@@ -20,6 +20,25 @@ def centroid(x):
     return np.sum(power*np.fft.rfftfreq(len(x), 1/RATE))/power.sum()
 
 
+def check_whistle(name, x):
+    """The approach should get louder, dive in pitch and stay pitched to impact."""
+    assert len(x) == round(1.6*RATE), name
+    pitches, levels = [], []
+    for at in (.3, .84, 1.42):
+        frame = x[round(at*RATE):round((at+.12)*RATE)]
+        power = np.abs(np.fft.rfft(frame*np.hanning(len(frame))))**2
+        hz = np.fft.rfftfreq(len(frame), 1/RATE)
+        pitch = hz[power.argmax()]
+        # A loud wash can have a spectral peak but no clear whistling tone.
+        assert power[np.abs(hz-pitch) < 90].sum() > .5*power.sum(), (name, at, pitch)
+        pitches.append(pitch)
+        levels.append(np.std(frame))
+    first, middle, last = pitches
+    assert first > middle > last > 400 and first > 1.5*last, (name, pitches)
+    assert levels[-1] > 2*levels[0], (name, levels)
+    print(f"{name}: whistle {first:.0f} to {last:.0f} Hz, rising {db(levels[-1]/levels[0]):.1f} dB")
+
+
 def check():
     bank = {}
     guids = set()
@@ -40,6 +59,9 @@ def check():
         guids.add(guid)
     assert len(bank) == len(list(OUT.glob("*.wav.meta")))
     assert LOOPS.keys() <= bank.keys()
+    for take in range(2):
+        name = f"MortarIncoming{take}"
+        check_whistle(name, bank[name])
     for name in sorted(k[:-1] for k in bank if k.endswith("0") and k[:-1]+"Far0" in bank):
         near = [centroid(x) for k, x in bank.items() if k[:-1] == name]
         far = [centroid(x) for k, x in bank.items() if k[:-1] == name+"Far"]

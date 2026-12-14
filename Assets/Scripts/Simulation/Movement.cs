@@ -17,6 +17,7 @@ namespace Siltline
         internal readonly bool Loaded, Transferring;
         internal readonly int InjuryTick;
         internal readonly bool HeadImpact;
+        public readonly LostLimb LimbLoss;
         internal readonly Vector2 ImpactDirection;
         internal readonly bool Digging, BuildingWork, HandWork, Shouldered, BeingDragged;
         internal readonly Vector2? BucketOffset;
@@ -54,6 +55,7 @@ namespace Siltline
             Health = actor.Health;
             InjuryTick = actor.InjuryTick;
             HeadImpact = actor.HeadImpact;
+            LimbLoss = actor.LimbLoss;
             ImpactDirection = actor.ImpactDirection;
             Stance = actor.Stance;
             SmokeSeconds=actor.OnBreak(tick)

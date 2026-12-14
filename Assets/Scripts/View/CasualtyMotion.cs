@@ -209,7 +209,7 @@ namespace Siltline
         // A small position-based ragdoll per rig. No scene objects, colliders
         // or engine clock. The points run in world metres; the final IK pass
         // restores exact reach, twist and the thickness of the worn kit.
-        sealed class FallDynamics
+        sealed partial class FallDynamics
         {
             const int Seat=0, Chest=1, Skull=2, Kit=3, Left=4, Right=Left+SideCount;
             const int Knee=0, Ankle=1, Elbow=2, Palm=3, Shoulder=4, Wrist=5, Toe=6, SideCount=7;
@@ -246,12 +246,18 @@ namespace Siltline
             public void Reset()
             {
                 Restore();
-                live=stored=asleep=transport=false;
+                live=stored=asleep=transport=retrieved=false;
+                looseRoot=looseTip=-1;
                 fraction=step=0;
             }
 
             public void Restore()
             {
+                if (folded)
+                {
+                    folded.localScale=unfold;
+                    folded=null;
+                }
                 if (!corrected) return;
                 for (int i=0;i<before.Length;i++)
                     if (links[Extras+i]) links[Extras+i].localRotation=before[i];
@@ -307,6 +313,15 @@ namespace Siltline
                 scale=f.Stature;
                 prone=fromProne;
                 var h=f.Hit;
+                if (h.Loss!=LostLimb.None)
+                {
+                    // Reuse the two masses below the missing joint for the
+                    // released piece. The elbow or knee stays with the body.
+                    int side=h.Loss is LostLimb.LeftArm or LostLimb.LeftLeg ? Left : Right;
+                    lowerLeg=h.Loss is LostLimb.LeftLeg or LostLimb.RightLeg;
+                    looseRoot=side+(lowerLeg ? Ankle : Wrist);
+                    looseTip=side+(lowerLeg ? Toe : Palm);
+                }
                 lean=h.Side*.75f+f.Person.Bias*.25f;
                 pace=prone || !f.Placed ? 0 : Mathf.Clamp01(f.Speed/4);
                 live=f.Placed && !h.Carried;
@@ -335,6 +350,12 @@ namespace Siltline
                     Launch(index+Elbow,bones[arm].position,motion+outward*.73f+down);
                     Launch(index+Wrist,bones[arm+1].position,motion+outward*1.08f+down*.77f);
                     Launch(index+Palm,Reach.Glove(bones[arm],bones[arm+1]),motion+outward*1.24f+down*.69f);
+                    if (looseRoot!=index+(lowerLeg ? Ankle : Wrist)) return;
+                    var hinge=lowerLeg ? leg.knee : bones[arm];
+                    var impulse=outward*(2.15f+.46f*f.Person.Bias)+motion+push*.9f;
+                    var spin=f.Body.forward*(1.1f+f.Phase);
+                    Launch(looseRoot,hinge.position,impulse+spin+Vector3.up*1.83f);
+                    Launch(looseTip,hinge.position+hinge.up*(PieceLength*scale),impulse-spin+Vector3.up*.48f);
                 }
             }
 
@@ -385,6 +406,14 @@ namespace Siltline
                     Point(index+Elbow,side*(.396f+.039f*sweep),.361f+.194f*sweep,.078f);
                     Point(index+Wrist,side*(.432f+.094f*sweep),.337f+.427f*sweep,.056f);
                     Point(index+Palm,side*(.45f+.112f*sweep),.33f+.496f*sweep,.053f);
+                    if (looseRoot==index+(lowerLeg ? Ankle : Wrist))
+                    {
+                        // First observed after death. Keep the piece beside
+                        // the corresponding side without replaying a launch.
+                        float end=(lowerLeg ? -.43f : .28f)+sweep*.17f;
+                        Point(looseRoot,side*.87f,end,lowerLeg ? .092f : .075f);
+                        Point(looseTip,side*(.87f+.6f*PieceLength),end-.8f*PieceLength,lowerLeg ? .08f : .046f);
+                    }
                 }
 
                 void Point(int index,float side,float length,float radius)
@@ -430,12 +459,14 @@ namespace Siltline
                 {
                     ref var m=ref mass[i];
                     var velocity=m.At-m.Previous;
-                    velocity.x*=.949f;
-                    velocity.z*=.949f;
+                    bool detached=i==looseRoot || i==looseTip;
+                    float drag=detached ? .994f : .949f;
+                    velocity.x*=drag;
+                    velocity.z*=drag;
                     velocity.y*=.996f;
-                    var drive=m.Goal-m.At;
+                    var drive=detached ? Vector3.zero : m.Goal-m.At;
                     drive.y=0;
-                    if (!prone && (i==Left+Ankle || i==Right+Ankle) && !m.Released)
+                    if (!detached && !prone && (i==Left+Ankle || i==Right+Ankle) && !m.Released)
                     {
                         // Peel the heels off separately as the knees buckle.
                         float load=(i==Left+Ankle ? 1 : -1)*f.Person.Bias;
@@ -457,8 +488,9 @@ namespace Siltline
                     Side(Left,across);
                     Side(Right,-across);
                     Separate(Left+Knee,Right+Knee,.208f);
-                    Separate(Left+Ankle,Right+Ankle,.149f);
-                    Separate(Left+Palm,Right+Palm,.107f);
+                    if (looseRoot>=0) Link(looseRoot,looseTip,PieceLength,.5f);
+                    if (looseRoot<0 || !lowerLeg) Separate(Left+Ankle,Right+Ankle,.149f);
+                    if (looseRoot<0 || lowerLeg) Separate(Left+Palm,Right+Palm,.107f);
                     for (int i=0;i<mass.Length;i++)
                     {
                         ref var m=ref mass[i];
@@ -492,21 +524,28 @@ namespace Siltline
                     ref var heel=ref mass[i+Ankle].At;
                     float fold=(i==Left ? 1 : -1)*f.Person.Bias;
                     float shortfall=scale*(.65f-.079f*fold)*unload-Vector3.Dot(hip-heel,along);
-                    if (shortfall>0) heel-=along*(.1f*shortfall);
+                    if (shortfall>0 && looseRoot!=i+Ankle) heel-=along*(.1f*shortfall);
                     ref var knee=ref mass[i+Knee].At;
-                    float inside=.09f*scale*unload-Vector3.Dot(knee-(hip+heel)*.5f,outwards);
+                    float inside=.09f*scale*unload-Vector3.Dot(knee-(looseRoot==i+Ankle ? hip : (hip+heel)*.5f),outwards);
                     if (inside>0) knee+=outwards*(.31f*inside);
                     Attach(i+Knee,hip,.43f);
-                    Link(i+Knee,i+Ankle,.425f,.55f);
-                    Link(i+Ankle,i+Toe,.19f,.18f);
+                    if (looseRoot!=i+Ankle)
+                    {
+                        Link(i+Knee,i+Ankle,.425f,.55f);
+                        Link(i+Ankle,i+Toe,.19f,.18f);
+                    }
                     Link(i+Shoulder,i+Elbow,.315f,.18f);
-                    Link(i+Elbow,i+Wrist,.27f,.39f);
-                    Link(i+Wrist,i+Palm,.072f,.21f);
-                    // Limit wrist flexion and folding back through the upper
-                    // arm. The final IK solve retains the exact limb lengths.
-                    Exclude(i+Palm,i+Elbow,.314f);
-                    Exclude(i+Wrist,i+Shoulder,.19f);
+                    if (looseRoot!=i+Wrist)
+                    {
+                        Link(i+Elbow,i+Wrist,.27f,.39f);
+                        Link(i+Wrist,i+Palm,.072f,.21f);
+                        // Limit wrist flexion and folding back through the upper
+                        // arm. The final IK solve retains the exact limb lengths.
+                        Exclude(i+Palm,i+Elbow,.314f);
+                        Exclude(i+Wrist,i+Shoulder,.19f);
+                    }
                     Exclude(i+Elbow,Chest,.257f);
+                    if (looseRoot==i+Wrist) return;
                     Exclude(i+Wrist,Skull,.203f);
                     Exclude(i+Wrist,Chest,.257f);
                     Exclude(i+Palm,Skull,.21f);
@@ -570,7 +609,26 @@ namespace Siltline
                 {
                     // Begin the get-up from this person's actual landing.
                     Recall(Mathf.SmoothStep(0,1,(h.Contact-.48f)/.52f));
+                    // Blending two valid endpoint poses can swing a hand or
+                    // boot through the uphill face before gait IK takes over.
+                    var arms=f.Upper.Bones;
+                    Brace(arms[5],arms[6],arms[7],.058f);
+                    Brace(arms[9],arms[10],arms[11],.058f);
+                    Brace(f.Left.hip,f.Left.knee,f.Left.boot,.094f);
+                    Brace(f.Right.hip,f.Right.knee,f.Right.boot,.094f);
                     return true;
+
+                    void Brace(Transform root,Transform joint,Transform end,float pad)
+                    {
+                        var tip=end.position;
+                        float floor=ground.Support(tip,pad*scale,out _);
+                        if (floor<=tip.y) return;
+                        var goal=tip;
+                        goal.y=floor;
+                        var rotation=end.rotation;
+                        if (FitChain(root,joint,tip,goal,Vector3.up,ground.Floor(joint.position)+.087f*scale,1))
+                            end.rotation=rotation;
+                    }
                 }
                 var room=f.LastRoom>=0 ? map.Structures[f.LastRoom] : null;
                 bool changed=ground.Sample(map,f.DisplayPoint,room!=null,f.SampleWeight,room:room,storey:f.LastFloor);
@@ -602,6 +660,9 @@ namespace Siltline
                 }
                 origin=f.DisplayPoint;
                 transport=h.Carried;
+                // Ground pieces are gathered at pickup. Neither a turn nor
+                // an interrupted evacuation may tow a second limb along.
+                retrieved|=h.Carried;
                 var bones=f.Upper.Bones;
                 Torso(f,bones);
                 Limb(f,bones,Left,5,f.Left,1);
@@ -639,20 +700,22 @@ namespace Siltline
                 Shadow(hips,chest,.39f,.275f,.72f);
                 Shadow(chest,bones[2].position,.314f,f.Hit.FaceDown ? (f.Person.Load==FieldLoad.NoVest ? .145f : .215f) : pack,.55f);
                 Shadow(head,head+bones[3].up*(.185f*scale),.226f,.156f,.61f);
-                Side(5,f.Left);
-                Side(9,f.Right);
+                Side(5,f.Left,Left);
+                Side(9,f.Right,Right);
+                if (looseRoot>=0 && !retrieved) Shadow(Position(looseRoot),Position(looseTip),lowerLeg ? .164f : .125f,.083f,.54f);
                 var item=bones[12];
                 Shadow(item.position+item.forward*.17f,item.position-item.forward*.31f,.095f,kitWidth,.42f);
 
-                void Side(int arm,Leg leg)
+                void Side(int arm,Leg leg,int index)
                 {
                     var elbow=bones[arm+1].position;
                     var knee=leg.knee.position;
                     var boot=leg.boot.position;
                     Shadow(bones[arm].position,elbow,.158f,.1f,.48f);
                     var wrist=bones[arm+2];
-                    Shadow(elbow,wrist.position+wrist.up*(.072f*scale),.124f,.075f,.58f);
+                    if (looseRoot!=index+Wrist) Shadow(elbow,wrist.position+wrist.up*(.072f*scale),.124f,.075f,.58f);
                     Shadow(leg.hip.position,knee,.192f,.112f,.5f);
+                    if (looseRoot==index+Ankle) return;
                     Shadow(knee,boot,.157f,.102f,.52f);
                     Shadow(boot,leg.toe ? leg.toe.position : boot,.132f,.099f,.53f);
                 }
@@ -785,16 +848,20 @@ namespace Siltline
                     hand+=pull;
                     elbow+=outwards*(.088f*h.Brace*scale);
                 }
-                Solve(bones[arm],bones[arm+1],wrist.position,joint,elbow,.082f,.056f);
-                // Preserve forearm length while a loose hand drops to the
-                // surface. The mitten and detailed glove share this axis.
-                var direction=(hand-joint).normalized;
-                var palm=Vector3.RotateTowards(wrist.up,direction,.76f*settle,0);
-                float reach=.072f*scale;
-                float floor=ground.Support(wrist.position+palm*reach,.053f*scale,out _);
-                if (wrist.position.y+palm.y*reach<floor)
-                    palm=Elevate(palm,(floor-wrist.position.y)/reach);
-                wrist.rotation=Quaternion.FromToRotation(wrist.up,palm)*wrist.rotation;
+                if (looseRoot==index+Wrist) Upper(bones[arm],bones[arm+1],elbow,.082f);
+                else
+                {
+                    Solve(bones[arm],bones[arm+1],wrist.position,joint,elbow,.082f,.056f);
+                    // Preserve forearm length while a loose hand drops to the
+                    // surface. The mitten and detailed glove share this axis.
+                    var direction=(hand-joint).normalized;
+                    var palm=Vector3.RotateTowards(wrist.up,direction,.76f*settle,0);
+                    float reach=.072f*scale;
+                    float floor=ground.Support(wrist.position+palm*reach,.053f*scale,out _);
+                    if (wrist.position.y+palm.y*reach<floor)
+                        palm=Elevate(palm,(floor-wrist.position.y)/reach);
+                    wrist.rotation=Quaternion.FromToRotation(wrist.up,palm)*wrist.rotation;
+                }
 
                 // As support goes, the feet roll onto an edge. A toe-down
                 // prone boot must not hold the entire shin above the ground.
@@ -802,6 +869,11 @@ namespace Siltline
                 var boot=leg.boot;
                 var ankle=Position(index+Ankle);
                 var knee=Position(index+Knee);
+                if (looseRoot==index+Ankle)
+                {
+                    Upper(leg.hip,leg.knee,knee,.123f);
+                    return;
+                }
                 var shin=Vector3.ProjectOnPlane(ankle-knee,Vector3.up);
                 float swing=Mathf.Clamp(Vector3.SignedAngle(-along,shin,Vector3.up),-48,48);
                 var angle=Quaternion.AngleAxis((yaw*.26f+swing)*settle,Vector3.up)*
@@ -833,6 +905,17 @@ namespace Siltline
                 if (shell)
                     shell.rotation=Quaternion.Slerp(leg.hip.rotation*Quaternion.Inverse(thigh),
                         leg.knee.rotation*Quaternion.Inverse(calf),.5f)*cover;
+
+                // No hand or foot remains to plant on this side.
+                void Upper(Transform root,Transform end,Vector3 target,float radius)
+                {
+                    var link=end.position-root.position;
+                    var direction=(target-root.position).normalized;
+                    float clearance=ground.Support(root.position+direction*link.magnitude,radius*scale,out _);
+                    if (root.position.y+direction.y*link.magnitude<clearance)
+                        direction=Elevate(direction,(clearance-root.position.y)/link.magnitude);
+                    root.rotation=Quaternion.FromToRotation(link,direction)*root.rotation;
+                }
 
                 void Solve(Transform root,Transform middle,Vector3 tip,Vector3 goal,Vector3 bend,float radius,float endPad)
                 {

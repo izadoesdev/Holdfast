@@ -150,11 +150,14 @@ namespace Siltline
                 case Beat.Pull:
                     at=bones[7].position;
                     if (at.y-surface.Floor(at)>.18f*f.Stature) return;
+                    if (f.LastRoom<0 && land.Snow!=null)
+                        DragSnow(f,at,f.Upper.Bones[1].position);
                     volume=f.ClipName=="Dive" ? .94f : .48f;
                     break;
                 case Beat.Knee:
                     at=f.Right.knee.position;
                     if (at.y-surface.Floor(at)>.18f*f.Stature) return;
+                    if (f.LastRoom<0) land.Snow?.Stamp(SnowMark.Body,at.Ground(),(f.Bearing*Vector3.back).Ground(),.19f,.28f,.56f);
                     break;
                 case Beat.Land:
                     Step(f,f.Left,false);
@@ -191,7 +194,7 @@ namespace Siltline
         {
             if (indoors || map.Bridge(point) || map.CutWeight(point)>1.09f) return FoleyTone.Boards;
             if (map.Shore(point)<1.38f) return FoleyTone.Bank;
-            return map.OnRoad(point) ? FoleyTone.Grit : FoleyTone.Turf;
+            return map.OnRoad(point) ? FoleyTone.Grit : map.Layout.Winter ? FoleyTone.Snow : FoleyTone.Turf;
         }
 
         void Step(Figure f,Leg leg,bool right)
@@ -217,8 +220,9 @@ namespace Siltline
             };
             var at=foot.World(floor);
             Foley?.Offer(tone,at,load*f.Opacity,f.Phase+(right ? .39f : 0));
-            if (tone!=FoleyTone.Boards && load>.63f)
-                effects.Scuff(at,f.Feet.Course,tone,game.Ticks+tickFraction,(load-.63f)*f.Contact.Detail);
+            float drag=load-(tone==FoleyTone.Snow ? .36f : .63f);
+            if (tone!=FoleyTone.Boards && drag>0)
+                effects.Scuff(at,f.Feet.Course,tone,game.Ticks+tickFraction,drag*f.Contact.Detail);
         }
     }
 
@@ -227,7 +231,9 @@ namespace Siltline
         internal void Scuff(Vector3 at,Vector3 course,FoleyTone surface,float tick,float force)
         {
             if (Particles<=0) return;
-            if (surface==FoleyTone.Grit)
+            if (surface==FoleyTone.Snow)
+                Powder(at,-course,tick,force);
+            else if (surface==FoleyTone.Grit)
                 Cloud(at+Vector3.up*.035f,-course*.31f+Vector3.up*.26f,tick,.47f,.051f,.37f,2,
                     new Color(.67f,.57f,.42f,force*.68f));
             else if (surface==FoleyTone.Bank || force>.19f)

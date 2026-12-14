@@ -139,7 +139,7 @@ namespace Siltline
         {
             public Vector3 Origin, Drift;
             public float Born, Strength;
-            public bool Wet;
+            public bool Wet, Powder;
         }
 
         void RoadDust(in Wake v,float clock,float size,Vector3 right,Vector3 up,Vector3 side)
@@ -173,9 +173,11 @@ namespace Siltline
                         if (map.Bridge(at) || front && road) continue;
                         contact.y=map.Bed(at);
                         puff.Wet=contact.y<0 && map.Shore(at)<1.28f;
+                        puff.Powder=map.Layout.Winter && !puff.Wet && !road && map.CutWeight(at)<.1f;
                         if (puff.Wet) contact.y=.04f;
                         puff.Origin=contact+side*(s*.14f);
                         puff.Drift=side*(s*(.34f+scrub*.23f))+along*.16f;
+                        if (puff.Powder) puff.Drift+=along*(.21f*Mathf.Abs(speed))+side*(s*.32f);
                         puff.Strength=strength*(front ? .61f : 1)*(road && !puff.Wet ? .34f : 1);
                         puff.Born=rig.LastPhase-age;
                         rig.DustUntil=Mathf.Max(rig.DustUntil,puff.Born+life);
@@ -186,7 +188,8 @@ namespace Siltline
                     var p=puff.Origin+puff.Drift*t+Wind*(t*t*.61f);
                     p.y+=.1f+t*(puff.Wet ? .72f : .47f);
                     float opacity=puff.Strength*Mathf.Clamp01(t*9)*(1-t)*(1-t)*.64f;
-                    var tint=puff.Wet ? new Color(.69f,.82f,.86f,opacity) : Soil(opacity);
+                    var tint=puff.Wet ? new Color(.69f,.82f,.86f,opacity) :
+                        puff.Powder ? new Color(.83f,.91f,1,opacity*1.48f) : Soil(opacity);
                     if (puff.Wet) Puff(p,right*r,up*(r*.91f),tint);
                     else Volume(p,r*.85f,tint,tint,i+s*7,t*life);
                 }

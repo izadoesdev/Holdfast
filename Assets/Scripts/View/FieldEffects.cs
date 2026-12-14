@@ -54,7 +54,7 @@ namespace Siltline
         // Wrecks burning now, for the crackle of their fires (FleetEffects.Wreck).
         public readonly List<Vector3> Burning = new List<Vector3>(6);
 
-        enum Kind : byte { Puff, Chip, Spark }
+        enum Kind : byte { Puff, Chip, Spark, Drop }
 
         // Born is a game tick, so the field's effects pause and speed up with
         // the battle; the rest are seconds, metres and metres per second.
@@ -70,9 +70,12 @@ namespace Siltline
 
         readonly LandingSurface impactSurface=new();
 
-        public FieldEffects(Battlefield map,Transform parent)
+        readonly SnowSurface snow;
+
+        internal FieldEffects(Battlefield map,Transform parent,SnowSurface snow)
         {
             this.map = map;
+            this.snow=snow;
             dust = new Material(Resources.Load<Shader>("Field/Orders"));
             smoke = new Material(Resources.Load<Shader>("Field/Weather"));
             smoke.mainTexture = Resources.Load<Texture2D>("Field/Vapour");
@@ -166,6 +169,7 @@ namespace Siltline
         {
             // The actor owns both the handedness and yaw of this tread.
             // The global decal cursor has no relationship to a person's gait.
+            if (snow?.Stamp(SnowMark.Boot,point,forward,.158f*scale,.322f*scale,.82f)==true) return;
             Mark(point,forward*(.143f*scale),Vector2.Perpendicular(forward)*(.069f*scale),.71f,surface);
         }
 
@@ -1443,6 +1447,7 @@ namespace Siltline
             var spot=point.Ground();
             float floor=map.Elevation(spot);
             bool hard=map.Bridge(spot);
+            bool powder=snow?.Stamp(SnowMark.Body,spot,along.Ground(),.28f,.35f,.8f)==true;
             Mark(spot.World(floor+.05f),Vector3.right,Vector3.forward,.16f+Noise()*.08f,4,
                 hard ? new Color32(70,66,60,185) : new Color32(30,23,17,210),0,true);
             if (!shown) return;
@@ -1453,6 +1458,12 @@ namespace Siltline
                     Ember(point,(Vector3.up*.6f+away*.5f+Scatter()*.6f).normalized*(3+Noise()*4),born,.15f+Noise()*.15f,9.8f,floor,.03f,Spark);
                 Cloud(point,Vector3.up*.6f+away*.3f,born,.8f,.07f,.4f,2.6f,new Color(.66f,.63f,.57f,.45f));
                 if (Noise()<.35f) Ricochet(point,along,Vector3.up,born,side);
+                return;
+            }
+            if (powder)
+            {
+                Powder(point,away,born,.69f);
+                Cloud(point,Vector3.up*3+away,born,.66f,.091f,.75f,2.6f,new Color(.82f,.9f,.98f,.83f));
                 return;
             }
             Cloud(point+Vector3.up*.05f,Vector3.up*(3+Noise()*2)+away*.8f,born,.6f+Noise()*.15f,.13f,.95f,3.2f,new Color(.47f,.37f,.26f,.9f));
@@ -1472,8 +1483,10 @@ namespace Siltline
             bool water=InRiver(center);
             var spot=center.Ground();
             float floor=water ? 0 : map.Elevation(spot);
+            bool powder=false;
             if (!water && center.y<floor+.6f)
             {
+                powder=snow?.Stamp(SnowMark.Body,spot,Vector2.up,2.9f*size,2.9f*size)==true;
                 var mid=spot.World(floor+.05f);
                 Mark(mid,Vector3.right,Vector3.forward,1.5f*size,8,new Color32(20,16,13,200),0,true);
                 Mark(mid,Vector3.right,Vector3.forward,.68f*size,6,new Color32(10,8,7,225),0,true);
@@ -1503,7 +1516,11 @@ namespace Siltline
             {
                 float a=turn+k*6.2832f/ring;
                 var away=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
-                Cloud(ground+away*.5f,away*(6+Noise()*2.5f)*size+Vector3.up*.2f,born,1.2f+Noise()*.5f,.45f*size,1.5f*size,3.4f,Soil(.6f));
+                Cloud(ground+away*.5f,away*(6+Noise()*2.5f)*size+Vector3.up*.2f,born,1.2f+Noise()*.5f,
+                    .45f*size,1.5f*size,3.4f,powder ? new Color(.81f,.89f,.95f,.83f) : Soil(.6f));
+                if (powder)
+                    Clod(ground+away*.63f,away*(2+Noise()*4)*size+Vector3.up*(2+Noise()*4),born,
+                        floor,.034f+Noise()*.067f,new Color(.79f,.85f,.94f,1),.28f);
             }
             for (int k=0; k<16*size; ++k)
                 Clod(center+Vector3.up*.2f,Spread()*(1.5f+Noise()*3)+Vector3.up*(4.5f+Noise()*4.5f)*size,born,floor,.05f+Noise()*.045f,
@@ -1640,6 +1657,13 @@ namespace Siltline
                 if (m.Life<=0) continue;
                 float age=(tick-m.Born)*Skirmish.Step;
                 if (age<0) continue;
+                if (m.Kind==Kind.Drop && age>=m.Land)
+                {
+                    if (!m.Bounce.Wet)
+                        Stain(m.Bounce.Contact.Ground(),m.Velocity.Ground().normalized,m.Size*4,.87f);
+                    m.Life=0;
+                    continue;
+                }
                 if (age>=m.Life) { m.Life=0; continue; }
                 float k=age/m.Life;
                 var p=Where(m,age);
@@ -1651,6 +1675,13 @@ namespace Siltline
                         float size=(m.Size+m.Grow*age)*scale;
                         c.a*=Mathf.Clamp01(age*14)*(1-k)*(1-.4f*k);
                         Volume(p,size,c,c,m.Turn,age);
+                        break;
+                    }
+                    case Kind.Drop:
+                    {
+                        var tail=Where(m,Mathf.Max(0,age-.033f));
+                        float width=Mathf.Max(m.Size*.57f,pixel*.46f);
+                        Streak(tail,p,toward,width,new Color(c.r,c.g,c.b,.35f),c);
                         break;
                     }
                     case Kind.Chip:
