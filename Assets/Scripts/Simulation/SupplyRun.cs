@@ -66,6 +66,13 @@ namespace Siltline
         internal Site Avoid;
         internal int AvoidUntil;
         internal Site WaitAbout;
+        // Where the destination takes deliveries, best first: the network
+        // fills this for each job (see Skirmish.Bays). Empty for a run on
+        // its own, which unloads on the near side of its site.
+        internal readonly List<Vector2> Bays = new(12);
+        // The bay this delivery is driving to or unloading at.
+        public Vector2? Bay { get; private set; }
+        int rebays;
         readonly List<Vector2> route = new List<Vector2>();
         bool outbound = true, deliveredSinceLoss;
         int cursor, revision = -1;
@@ -95,6 +102,7 @@ namespace Siltline
             ReplacementRemaining=ReplacementTicks;
             deliveredSinceLoss=false;
             Cargo=0;
+            Bay=null;
             Previous=Position;
             speed=0;
             Road.Clear();
@@ -224,26 +232,29 @@ namespace Siltline
         {
             committedTicks=0;
             if (!outbound) return roads.YardRoute(Position,home,route);
-            // Start with the nearest bay. If a wall forces a big detour, sample
-            // its neighbours while there is search budget, keeping a valid
-            // route even when no optional search completes.
+            // Start with the site's first bay: its rear one, or for a run on
+            // its own the nearest. If a wall forces a big detour, sample the
+            // next while there is search budget, keeping a valid route even
+            // when no optional search completes.
             const float radius=9.5f;
             var offset=Position-baseCenter;
             var axis=offset.sqrMagnitude>.01f ? offset.normalized : Vector2.left;
             var side=Vector2.Perpendicular(axis);
+            bool docks=Bays.Count>0;
             float direct=Mathf.Abs(offset.magnitude-radius);
             float best=float.PositiveInfinity;
+            Vector2 chosen=default;
             // Each viable bay costs a full wheel search and corner fit.
             // Try one improvement, never cap attempts to find a first route.
             int alternatives=1;
-            // A bay where another vehicle stands is taken: use one only when
-            // every bay is.
+            // A bay where another vehicle stands, or that another truck is
+            // driving to, is taken: use one only when every bay is.
             for (int pass=0;pass<2 && best==float.PositiveInfinity;pass++)
-            for (int i=0;i<12;i++)
+            for (int i=0;i<(docks ? Bays.Count : 12);i++)
             {
                 float angle=(i%2==0?1:-1)*((i+1)/2)*Mathf.PI/6;
-                var bay=baseCenter+(axis*Mathf.Cos(angle)+side*Mathf.Sin(angle))*radius;
-                if (!roads.Free(bay,Travel.Wheel) || pass==0 && Taken(roads,bay)) continue;
+                var bay=docks ? Bays[i] : baseCenter+(axis*Mathf.Cos(angle)+side*Mathf.Sin(angle))*radius;
+                if (!roads.Free(bay,Travel.Wheel) || pass==0 && roads.BayTaken(bay,this,Driver)) continue;
                 bool optional=best<float.PositiveInfinity;
                 if (optional && (!roads.Spare || alternatives--==0)) break;
                 var path=optional ? bypass : route;
@@ -255,23 +266,21 @@ namespace Siltline
                     length+=Vector2.Distance(from,point);
                     from=point;
                 }
-                if (length>=best) continue;
+                // A later bay has to save real road to beat the preferred one.
+                if (length>=(docks ? best*.8f : best)) continue;
                 best=length;
+                chosen=bay;
                 if (optional)
                 {
                     route.Clear();
                     route.AddRange(path);
                 }
-                if (best<=direct*1.15f+6) break;
+                if (best<=(docks ? Vector2.Distance(Position,bay) : direct)*1.15f+6) break;
             }
-            return best<float.PositiveInfinity;
-        }
-
-        bool Taken(Routes roads,Vector2 bay)
-        {
-            foreach (var user in roads.Traffic)
-                if (user!=Driver && !user.Moving && (user.At-bay).sqrMagnitude<7*7) return true;
-            return false;
+            if (best==float.PositiveInfinity) return false;
+            Bay=chosen;
+            roads.HoldBay(this,chosen);
+            return true;
         }
 
         // A barrier elsewhere bumps the map revision; keep driving if this road is untouched.
@@ -301,6 +310,19 @@ namespace Siltline
             }
             if (committedTicks>0) --committedTicks;
             Previous = Position;
+            if (Bay is Vector2 claimed)
+            {
+                map.Routes.HoldBay(this,claimed);
+                // Someone parked in the bay while this truck was on its way.
+                // Take the next one before the half-minute wait turns it back.
+                if (outbound && State==Freight.Outbound && revision>=0 && rebays<2 && Driver.Still>=100 &&
+                    (Position-claimed).sqrMagnitude<30*30 && map.Routes.BayTaken(claimed,this,Driver))
+                {
+                    ++rebays;
+                    revision=-1;
+                    speed=0;
+                }
+            }
             // Clearance brakes for a walker beside the rear half of the hull,
             // but only requests a bypass for obstacles ahead. After the same
             // five-second grace, use the normal blocked-yard stop here too.
@@ -316,6 +338,7 @@ namespace Siltline
                 outbound=false;
                 State=Freight.Homebound;
                 TurnedBack=true;
+                Release(map.Routes);
                 revision=-1;
                 speed=0;
             }
@@ -331,6 +354,7 @@ namespace Siltline
                     ++Deliveries;
                     deliveredSinceLoss=true;
                     outbound = false;
+                    Release(map.Routes);
                     revision = -1;
                     return Shipment;
                 }
@@ -387,8 +411,15 @@ namespace Siltline
             return Arrive();
         }
 
+        void Release(Routes roads)
+        {
+            Bay=null;
+            roads.LeaveBay(this);
+        }
+
         int Arrive()
         {
+            rebays=0;
             State = outbound ? Freight.Unloading : Freight.Loading;
             wait = outbound ? 4 : 17;
             outbound = true;
@@ -406,8 +437,13 @@ namespace Siltline
         public string Status { get; internal set; } = "Assigned";
         public int Delivered { get; internal set; }
         public bool Paused { get; internal set; }
+        // The bay the truck was last sent to on this leg: where it will stop.
+        public Vector2? Bay { get; internal set; }
         internal bool Loading;
-        internal int RetryAt;
+        internal int RetryAt, BayAt;
+        // A bay it was sent to and never reached, tried last from then on.
+        internal Vector2? Balked;
+        internal string BayLeg;
 
         internal SupplyLine(Group truck,Site source,Site destination,Group target)
         {
@@ -476,6 +512,9 @@ namespace Siltline
             line.Paused=pause;
             line.Status=pause?"Paused":"Resuming";
             line.RetryAt=Ticks;
+            // Held by order, not stopped short: the same bay is still first choice.
+            line.Bay=null;
+            Map.Routes.LeaveBay(line);
             var team=blue[truck.Id];
             if (pause && (team.Leader.Walking || team.InboundOrder || team.LastOrder!=truck.Issued))
                 Transmit(team,Intent.Wait,team.Position,"Hold",supplyOrder:true);
@@ -526,7 +565,7 @@ namespace Siltline
 
             if (line.Loading)
             {
-                if (!SupplyStop(s,line,source.Position,Company.ResupplyReach,"To pickup")) return;
+                if (!SupplyStop(s,line,source,source.Position,Company.ResupplyReach,"To pickup")) return;
                 int want=site==null ? s.Capacity : Mathf.Min(s.Capacity,site.Goal-site.Ammo);
                 int minimum=Floor(Company,source);
                 int available=source.Ammo-minimum;
@@ -546,14 +585,14 @@ namespace Siltline
             int before=s.Reserve;
             if (site!=null)
             {
-                if (!SupplyStop(s,line,site.Position,Company.ResupplyReach,"To site")) return;
+                if (!SupplyStop(s,line,site,site.Position,Company.ResupplyReach,"To site")) return;
                 Transfer(ref s.Reserve,ref site.Ammo,site.Goal,rate*FreightRate);
                 ReportStock(Company,site);
             }
             else
             {
                 int reach=Company.TruckReach;
-                if (!SupplyStop(s,line,line.Target.Position,reach,"Following")) return;
+                if (!SupplyStop(s,line,null,line.Target.Position,reach,"Following")) return;
                 if (DistanceSquared(s.Position,recipient.Position)>reach*reach || !recipient.Leader.Mobile)
                 { line.Status="Awaiting group"; return; }
                 if (recipient.Reserve>=recipient.Capacity) { line.Status="On station"; return; }
@@ -565,32 +604,144 @@ namespace Siltline
             line.Loading=s.Reserve==0;
         }
 
-        bool SupplyStop(Section s,SupplyLine line,Vector2 at,int reach,string leg)
+        const float BayStandoff=4.5f, BaySpacing=7;
+        readonly List<Vector2> dock=new(12);
+
+        // Where trucks stop at a site, best first. Every site has the same
+        // bays for every truck: three along each face of its footprint, the
+        // rear face first. The rear is the side towards the home yard, turned
+        // away from the nearest hostile base headquarters has had reported.
+        // Bays in a trench or across the door are left out; whether one is
+        // free and reachable right now is for the truck to find out.
+        internal void Bays(Force f,Site site,List<Vector2> bays)
         {
-            if (!s.Leader.Walking && DistanceSquared(s.Position,at)<=reach*reach) return true;
-            if (s.Leader.Walking && DistanceSquared(s.Destination,at)<=reach*reach) return false;
+            bays.Clear();
+            var safe=f.Sites[0].Position-site.Position;
+            safe=safe.sqrMagnitude>1 ? safe.normalized : Vector2.zero;
+            float nearest=float.PositiveInfinity;
+            var threat=site.Position;
+            foreach (var known in Desk(f.Side).KnownBases)
+            {
+                float d=(known.Value-site.Position).sqrMagnitude;
+                if (d<nearest) { nearest=d; threat=known.Value; }
+            }
+            if (nearest>1 && nearest<float.PositiveInfinity) safe+=(site.Position-threat).normalized*.75f;
+            if (safe.sqrMagnitude<.01f) safe=Vector2.left*f.Side;
+            var back=Footprint.ToWorld(Vector2.down,Vector2.zero,site.Yaw);
+            var right=Vector2.Perpendicular(back);
+            var plan=site.Plan;
+            bool main=site==f.Sites[0];
+            int used=0;
+            for (int rank=0;rank<4;rank++)
+            {
+                int face=-1;
+                float top=float.NegativeInfinity;
+                for (int k=0;k<4;k++)
+                {
+                    if ((used&(1<<k))!=0) continue;
+                    float score=Vector2.Dot(Normal(k),safe);
+                    if (score>top) { top=score; face=k; }
+                }
+                used|=1<<face;
+                // The starting yard keeps a round area clear, not a footprint.
+                float edge=main ? 7.65f : (face&1)==0 ? plan.Depth*.5f : plan.Width*.5f;
+                var normal=Normal(face);
+                var along=Vector2.Perpendicular(normal);
+                for (int slot=0;slot<3;slot++)
+                {
+                    var bay=site.Position+normal*(edge+BayStandoff)+along*((slot==2 ? -1 : slot)*BaySpacing);
+                    if (!Battlefield.Inside(bay,2) || Map.Routes.InTrench(bay) ||
+                        site.Host!=null && DistanceSquared(bay,site.Host.Door)<25) continue;
+                    bays.Add(bay);
+                }
+            }
+            Vector2 Normal(int k) => k switch { 0=>back, 1=>right, 2=>-back, _=>-right };
+        }
+
+        // For the HUD: where a truck sent to this friendly site now would
+        // stop. False when every bay is blocked or taken. A truck already on
+        // the job reports its own choice: SupplyRun.Bay and SupplyLine.Bay.
+        public bool DropPoint(Site site,out Vector2 bay)
+        {
+            bay=default;
+            if (site==null || site.Side!=Company.Side || !Company.Sites.Contains(site)) return false;
+            Bays(Company,site,dock);
+            foreach (var candidate in dock)
+            {
+                if (!Map.Routes.Free(candidate,Travel.Wheel) || Map.Routes.BayTaken(candidate,null)) continue;
+                bay=candidate;
+                return true;
+            }
+            return false;
+        }
+
+        bool SupplyStop(Section s,SupplyLine line,Site stop,Vector2 at,int reach,string leg)
+        {
+            if (!s.Leader.Walking && DistanceSquared(s.Position,at)<=reach*reach)
+            {
+                Map.Routes.LeaveBay(line);
+                return true;
+            }
+            if (s.Leader.Walking && DistanceSquared(s.Destination,at)<=reach*reach)
+            {
+                if (line.Bay is Vector2 held && line.BayLeg==leg) Map.Routes.HoldBay(line,held);
+                return false;
+            }
             if (Ticks<line.RetryAt) return false;
             line.RetryAt=Ticks+40;
-            // Look for a bay on the near side of the site, then around it.
-            // Leave room for through traffic and the automatic freight pad.
+            if (line.BayLeg!=leg) { line.BayLeg=leg; line.Bay=line.Balked=null; }
+            // Sent to a bay five seconds ago or more and stopped short of it.
+            else if (line.Bay is Vector2 missed && Ticks-line.BayAt>=100) line.Balked=missed;
+            if (stop!=null && Map.Routes.Nearest(s.Position,Travel.Wheel,out var from,8))
+            {
+                // The site's own bays, rear first; one it failed to reach last.
+                Bays(Company,stop,dock);
+                for (int pass=0;pass<2;++pass)
+                foreach (var bay in dock)
+                {
+                    bool balked=line.Balked is Vector2 b && DistanceSquared(bay,b)<1;
+                    if (balked!=(pass==1) || !Map.Routes.Free(bay,Travel.Wheel) ||
+                        !Map.Routes.Reachable(from,bay,Travel.Wheel) || !OpenBay(s,line,bay,at,reach)) continue;
+                    SendToBay(s,line,bay,leg);
+                    return false;
+                }
+            }
+            // No site, or none of its bays will do: look on the near side of
+            // the stop, then around it. Leave room for through traffic and
+            // the automatic freight pad.
             float start=Mathf.Atan2(s.Position.y-at.y,s.Position.x-at.x);
             for (int i=0;i<16;++i)
             {
                 float angle=start+((i+1)/2)*(i%2==0 ? 1 : -1)*Mathf.PI/8;
                 var near=at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(reach-4);
                 if (!Map.Routes.NearestReachable(s.Position,near,Travel.Wheel,out var bay,3) ||
-                    DistanceSquared(bay,at)>reach*reach || Company.Inbound.Reserved(bay,4) || Alongside(s,bay)!=bay) continue;
-                bool reserved=false;
-                foreach (var site in Company.Sites)
-                    if (site.Run is SupplyRun run && (DistanceSquared(bay,run.Base)<64 || DistanceSquared(bay,run.Home)<64))
-                    { reserved=true; break; }
-                if (reserved) continue;
-                line.Status=leg;
-                Transmit(s,Intent.Move,bay,"Supply",supplyOrder:true);
+                    !OpenBay(s,line,bay,at,reach)) continue;
+                SendToBay(s,line,bay,leg);
                 return false;
             }
+            line.Bay=null;
+            Map.Routes.LeaveBay(line);
             line.Status="Road blocked";
             return false;
+        }
+
+        bool OpenBay(Section s,SupplyLine line,Vector2 bay,Vector2 at,int reach)
+        {
+            if (DistanceSquared(bay,at)>reach*reach || Company.Inbound.Reserved(bay,4) || Alongside(s,bay)!=bay ||
+                Map.Routes.BayTaken(bay,line,s.Leader.Driver)) return false;
+            foreach (var site in Company.Sites)
+                if (site.Run is SupplyRun run && (DistanceSquared(bay,run.Base)<64 || DistanceSquared(bay,run.Home)<64))
+                    return false;
+            return true;
+        }
+
+        void SendToBay(Section s,SupplyLine line,Vector2 bay,string leg)
+        {
+            line.Status=leg;
+            line.Bay=bay;
+            line.BayAt=Ticks;
+            Map.Routes.HoldBay(line,bay);
+            Transmit(s,Intent.Move,bay,"Supply",supplyOrder:true);
         }
     }
 }

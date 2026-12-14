@@ -988,6 +988,7 @@ namespace Siltline
             ++sightRevision;
             hasExcavation = true;
             Cuts.Add((a, b));
+            Routes.Trench(a,b);
             int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-5);
             int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y)*2)-5);
             int x1 = Mathf.Min(Width*2, Mathf.CeilToInt(Mathf.Max(a.x, b.x)*2)+5);

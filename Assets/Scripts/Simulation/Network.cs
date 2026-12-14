@@ -244,6 +244,7 @@ namespace Siltline
             run.Destination=best;
             run.Reason=linking ? $"Opening road to {best.Name}" :
                 best.Priority==Urgency.High ? $"To {best.Name}: high priority" : $"To {best.Name}: stores low";
+            Bays(f,best,run.Bays);
             run.Retarget(Pad(f,run,best.Parent),best.Position);
             if (!run.AtHome) return;
             var source=best.Parent;

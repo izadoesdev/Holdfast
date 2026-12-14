@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -28,6 +29,149 @@ namespace Siltline.Editor
             PlannedWatch(true);
             StandingWatch();
             RedirectWatch();
+            Docks();
+            HauledDelivery();
+        }
+
+        static int Rank(List<Vector2> bays,Site site,Vector2 face)
+        {
+            for (int i=0;i<bays.Count;i++)
+            {
+                var offset=bays[i]-site.Position;
+                if (Vector2.Dot(offset.normalized,face)>.95f) return i;
+            }
+            return bays.Count;
+        }
+
+        // Every site takes deliveries at the same bays, rear face first; a
+        // scheduled truck unloads in one, and moves to the next when the
+        // first is built over. Stores arrive only once it has unloaded.
+        static void Docks()
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            var (fob,_)=Network(game,f);
+            var roads=game.Map.Routes;
+            var bays=new List<Vector2>();
+            var again=new List<Vector2>();
+            game.Bays(f,fob,bays);
+            game.Bays(f,fob,again);
+            Require(bays.Count>=6,$"only {bays.Count} bays at the FOB");
+            for (int i=0;i<bays.Count;i++)
+                Require(bays[i]==again[i] && Vector2.Distance(bays[i],fob.Position)>=Mathf.Min(fob.Plan.Width,fob.Plan.Depth)*.5f+4.49f,
+                    $"bay {i} moved between two looks or stands inside the footprint");
+            var home=(f.Sites[0].Position-fob.Position).normalized;
+            Require(Vector2.Dot(bays[0]-fob.Position,home)>0 && Vector2.Dot(bays[bays.Count-1]-fob.Position,home)<0,
+                "first bay is not on the home side, or the last not on the far side");
+
+            // A hostile base reported on one flank puts that flank behind the other.
+            var back=Footprint.ToWorld(Vector2.down,Vector2.zero,fob.Yaw);
+            var flank=Mathf.Abs(Vector2.Dot(back,home))>.7071f ? Vector2.Perpendicular(back) : back;
+            game.Headquarters.BaseReport(0,fob.Position+flank*60,true,game.Ticks+1);
+            game.Bays(f,fob,again);
+            Require(Rank(again,fob,-flank)<Rank(again,fob,flank),"bays did not turn away from a reported base");
+            game.Headquarters.BaseReport(0,fob.Position-flank*60,true,game.Ticks+2);
+            game.Bays(f,fob,again);
+            Require(Rank(again,fob,flank)<Rank(again,fob,-flank),"bays did not follow the newer report");
+            game.Headquarters.BaseReport(0,default,false,game.Ticks+3);
+
+            // One truck's promise keeps another out, and lapses if not renewed.
+            Require(game.DropPoint(fob,out var open) && bays.Contains(open),"no drop point shown for an open FOB");
+            object first=new object(), second=new object();
+            roads.HoldBay(first,open);
+            Require(roads.BayTaken(open,second) && !roads.BayTaken(open,first) &&
+                game.DropPoint(fob,out var other) && other!=open,"a promised bay was offered twice");
+            roads.LeaveBay(first);
+            Require(!roads.BayTaken(open,second),"a released bay stayed taken");
+            roads.HoldBay(first,open);
+            roads.NewTick(game.Ticks+400);
+            Require(!roads.BayTaken(open,second),"an abandoned promise never lapsed");
+
+            // The first trip may only open the road: follow trips until one carries stores.
+            var run=fob.Run;
+            var used=open;
+            int cargo=0;
+            bool unloading=false;
+            for (int t=0;t<360*20 && fob.Ammo==0;t++)
+            {
+                unloading=run.State==Freight.Unloading;
+                if (unloading)
+                {
+                    Require(run.Bay is Vector2 bay && bays.Contains(bay) && Vector2.Distance(run.Position,bay)<.6f,
+                        $"truck unloading at {run.Position}, not in its bay {run.Bay}: {run.Reason}");
+                    used=run.Bay.Value;
+                    cargo=run.Cargo;
+                }
+                game.Tick();
+            }
+            Require(unloading && cargo>0 && fob.Ammo>0 && fob.Ammo<=cargo && run.Bay==null,
+                $"{fob.Ammo} stores at the FOB from a load of {cargo}, truck {run.State} / {run.Reason}, bay {run.Bay}");
+            Require(used==open,$"truck took {used}, not the open rear bay {open}");
+            for (int t=0;t<120*20 && run.State!=Freight.Loading;t++) game.Tick();
+            Require(run.State==Freight.Loading,$"truck never came back to load: {run.State} / {run.Reason}");
+
+            // The rear bay is built over while the truck is away.
+            roads.Block(used,3,Travel.Wheel);
+            Require(!roads.Free(used,Travel.Wheel) && game.DropPoint(fob,out var next) && next!=used,
+                "no fallback drop point for a blocked bay");
+            int trips=run.Deliveries, stock=fob.Ammo;
+            for (int t=0;t<360*20 && run.Deliveries==trips;t++)
+            {
+                game.Tick();
+                if (run.State!=Freight.Unloading) continue;
+                Require(run.Bay is Vector2 bay && bay!=used && bays.Contains(bay) && roads.Free(bay,Travel.Wheel) &&
+                    Vector2.Distance(run.Position,bay)<.6f,$"second delivery stopped at {run.Position}, bay {run.Bay}");
+            }
+            Require(run.Deliveries==trips+1 && fob.Ammo>stock,
+                $"no delivery after the rear bay was blocked: {run.State} / {run.Reason}");
+        }
+
+        // A truck the player assigns stops in the site's bays too. Stopped
+        // short of one, it tries another; the stores it hands over are
+        // exactly the stores it loses.
+        static void HauledDelivery()
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            var (_,post)=Network(game,f);
+            var roads=game.Map.Routes;
+            Require(roads.Nearest(f.Yard+new Vector2(f.Side*16,10),Travel.Wheel,out var park),"nowhere to stage a truck");
+            var carrier=game.StageCheck(1,Role.Hauler,park);
+            carrier.Reserve=carrier.Capacity;
+            var truck=game.Groups[carrier.Id];
+            var bays=new List<Vector2>();
+            game.Bays(f,post,bays);
+            foreach (var bay in bays)
+                Require(!roads.InTrench(bay) && (bay-post.Host.Door).sqrMagnitude>=25,"outpost bay in the trench or across the door");
+            Require(game.DropPoint(post,out var rear),"no drop point at the outpost");
+            Require(game.AssignSupply(truck,f.Sites[0],post)==null,"supply order refused");
+            var line=game.SupplyFor(truck);
+            for (int t=0;t<400 && line.Bay==null;t++) game.Tick();
+            Require(line.Bay==rear,$"truck sent to {line.Bay}, not the rear bay {rear}: {line.Status}");
+
+            // Halted on the way for more than five seconds: as good as blocked.
+            game.PauseSupply(truck,true);
+            for (int t=0;t<400 && carrier.Leader.Walking;t++) game.Tick();
+            Require(!carrier.Leader.Walking && line.Bay==null && carrier.Reserve==carrier.Capacity && post.Ammo==0,
+                "paused truck kept driving or handed over stores");
+            game.PauseSupply(truck,false);
+            for (int t=0;t<400 && line.Bay==null;t++) game.Tick();
+            Require(line.Bay==rear && line.Balked==null,"a pause by order was counted against the rear bay");
+            line.BayAt=game.Ticks-100;
+            game.PauseSupply(truck,true);
+            for (int t=0;t<400 && carrier.Leader.Walking;t++) game.Tick();
+            line.Paused=false;
+            line.Bay=rear;
+            line.RetryAt=game.Ticks;
+            for (int t=0;t<400 && (line.Bay==null || line.Bay==rear);t++) game.Tick();
+            Require(line.Balked==rear && line.Bay is Vector2 second && second!=rear && bays.Contains(second),
+                $"truck stopped short of {rear} was sent to {line.Bay} ({line.Status})");
+
+            for (int t=0;t<240*20 && carrier.Reserve>0 && post.Ammo<post.Goal;t++) game.Tick();
+            int reach=f.ResupplyReach;
+            Require(line.Delivered>0 && line.Delivered==carrier.Capacity-carrier.Reserve &&
+                (carrier.Position-post.Position).sqrMagnitude<=reach*reach,
+                $"delivered {line.Delivered} of {carrier.Capacity-carrier.Reserve} unloaded, {line.Status} at {carrier.Position}");
         }
 
         static (Site fob,Site post) Network(Skirmish game,Force f)

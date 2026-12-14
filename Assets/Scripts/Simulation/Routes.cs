@@ -17,6 +17,12 @@ namespace Siltline
         // Paths use cell centres. Actual bodies can stand closer to the wall
         // than a whole cell, especially when it lies exactly on a grid line.
         const byte NearWall=4, WallCenter=8;
+        // A trench never closes the ground to wheels. Crossing one costs a
+        // vehicle about twenty-five metres of road, so it goes round an end
+        // that is near and straight over a cut that is long.
+        const byte Ditch=16;
+        const int DitchCost=50;
+        int ditches;
         const float Clearance=.64f;
         readonly List<(Vector2 a,Vector2 b)>[] walls=new List<(Vector2,Vector2)>[Blocks];
         static int GridMask(Travel mode) => mode==Travel.Foot ? (int)mode|WallCenter : (int)mode;
@@ -51,6 +57,7 @@ namespace Siltline
         public void NewTick(int tick=0)
         {
             spent = FootSpent = 0;
+            now = tick;
             Largest = default;
             while (waiting.Count!=0 && FootSpent<FootBudget)
             {
@@ -121,6 +128,73 @@ namespace Siltline
         }
 
         static float Distance2(Vector2 p,Vector2 a,Vector2 b) => (p-Battlefield.NearestOnLine(p,a,b)).sqrMagnitude;
+
+        // The trough of a new cut. Routes already driven stay as they are:
+        // only the next plan weighs the crossing.
+        internal void Trench(Vector2 a,Vector2 b)
+        {
+            const float trough=1.7f;
+            int x0=Mathf.Max(0,Mathf.FloorToInt(Mathf.Min(a.x,b.x)-trough)), x1=Mathf.Min(Width-1,Mathf.CeilToInt(Mathf.Max(a.x,b.x)+trough));
+            int y0=Mathf.Max(0,Mathf.FloorToInt(Mathf.Min(a.y,b.y)-trough)), y1=Mathf.Min(Height-1,Mathf.CeilToInt(Mathf.Max(a.y,b.y)+trough));
+            bool added=false;
+            for (int y=y0;y<=y1;y++)
+            for (int x=x0;x<=x1;x++)
+            {
+                int cell=x+y*Width;
+                if ((blocked[cell]&Ditch)!=0 || Distance2(Center(cell),a,b)>trough*trough) continue;
+                fixedMask[cell]|=Ditch;
+                blocked[cell]|=Ditch;
+                added=true;
+            }
+            if (!added) return;
+            ++ditches;
+            for (int i=0;i<yardLegs.Length;i++) yardLegs[i].revision=-1;
+        }
+
+        internal bool InTrench(Vector2 p) => Battlefield.Inside(p) && (blocked[Cell(p)]&Ditch)!=0;
+
+        // Whether a straight run for wheels touches a trench at any point.
+        bool CrossesTrench(Vector2 a,Vector2 b)
+        {
+            if (ditches==0) return false;
+            int steps=Mathf.CeilToInt(Vector2.Distance(a,b)*2);
+            for (int i=0;i<=steps;i++)
+                if ((blocked[Cell(steps==0 ? a : Vector2.Lerp(a,b,i/(float)steps))]&Ditch)!=0) return true;
+            return false;
+        }
+
+        // Delivery bays trucks are on their way to. A claim lapses unless its
+        // truck keeps renewing it, so a wreck or a cancelled order frees the
+        // bay without anyone having to remember to.
+        const int BayLease=200;
+        readonly List<(object truck,Vector2 bay,int until)> claims=new(8);
+        int now;
+
+        internal void HoldBay(object truck,Vector2 bay)
+        {
+            for (int i=0;i<claims.Count;i++)
+                if (claims[i].truck==truck) { claims[i]=(truck,bay,now+BayLease); return; }
+            claims.Add((truck,bay,now+BayLease));
+        }
+
+        internal void LeaveBay(object truck)
+        {
+            for (int i=claims.Count-1;i>=0;--i)
+                if (claims[i].truck==truck) claims.RemoveAt(i);
+        }
+
+        // Promised to another truck, or a vehicle is parked in it.
+        internal bool BayTaken(Vector2 bay,object truck,RoadUser driver=null)
+        {
+            for (int i=claims.Count-1;i>=0;--i)
+            {
+                if (claims[i].until<now) { claims.RemoveAt(i); continue; }
+                if (claims[i].truck!=truck && (claims[i].bay-bay).sqrMagnitude<7*7) return true;
+            }
+            foreach (var user in Traffic)
+                if (user!=driver && !user.Moving && (user.At-bay).sqrMagnitude<7*7) return true;
+            return false;
+        }
 
         internal bool ByWall(Vector2 p) => Battlefield.Inside(p) && (blocked[Cell(p)]&NearWall)!=0;
 
@@ -574,7 +648,7 @@ namespace Siltline
         {
             path.Clear();
             if (!Nearest(to, mode, out var end) || !Nearest(from, mode, out var start)) return false;
-            if (!work.Paused && Cruise(start,end,mode))
+            if (!work.Paused && Cruise(start,end,mode) && (mode!=Travel.Wheel || !CrossesTrench(start,end)))
             {
                 if (start != from) path.Add(start);
                 path.Add(end);
@@ -675,6 +749,7 @@ namespace Siltline
                     if (mode==Travel.Wheel)
                     {
                         if (Tight(next,nx)) g+=7;
+                        if ((blocked[next]&Ditch)!=0) g+=DitchCost;
                         if (here!=first && next-here!=here-previous[here]) g+=4;
                         if (known && g>=cost[next]) continue;
                     }
@@ -771,7 +846,9 @@ namespace Siltline
             while (first < path.Count)
             {
                 int next = first;
-                while (next+1 < path.Count && Cruise(p,path[next+1],mode)) ++next;
+                // A shortcut must not put back the crossing the search paid to avoid.
+                while (next+1 < path.Count && Cruise(p,path[next+1],mode) &&
+                       (mode!=Travel.Wheel || !CrossesTrench(p,path[next+1]))) ++next;
                 p = path[next];
                 path[written++] = p;
                 first = next+1;
