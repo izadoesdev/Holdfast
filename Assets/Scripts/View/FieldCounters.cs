@@ -24,7 +24,7 @@ namespace Siltline
             public float[] Influence;  // contribution of each member to the main body
             public float Rise;         // eased height of heads above the label point, in metres
             public Vector2 Ground, Anchor; // projected centre and preferred counter position
-            public Vector2 Raw;        // the unsmoothed centre projected, for checks
+            public Vector2 Raw;        // projected centre before easing
             public Vector2 Label;
             public bool LabelVisible;
             public Vector2 Offset;     // eased counter offset from Anchor
@@ -181,12 +181,20 @@ namespace Siltline
                 // Lift before clustering so the layout accounts for the space
                 // above selected infantry and leaves their actual positions clear.
                 if (t.Shown && g.Stats.Human && play.Selection.Contains(g)) t.Anchor.y-=29;
+                var previous=t.Raw;
                 if (t.World.Equals(centre)) t.Raw=t.Ground;
                 else Place(centre,out t.Raw);
                 // Heads near the label point lift the label above them, eased
                 // in metres so it follows the zoom exactly but never bobs.
                 float rise = 0;
+                bool following=t.LabelVisible && !fresh;
+                var lastLabel=t.Label;
                 t.LabelVisible = t.Shown && wideness < 1 && Place(LabelPoint(g,t.World),out t.Label);
+                // When a unit brakes the smoothed centre still has momentum.
+                // Follow its actual screen travel, closing any lag at a steady pace.
+                if (following && t.LabelVisible)
+                    t.Label=Vector2.MoveTowards(lastLabel,t.Label,
+                        Vector2.Distance(previous,t.Raw)+24*frameDt/Scale);
                 if (t.LabelVisible && g.Stats.Human)
                     for (int i = 0; i < g.People.Length; ++i)
                     {
