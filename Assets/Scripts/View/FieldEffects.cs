@@ -13,7 +13,7 @@ namespace Siltline
         const int Count = 2400, ScarCount = 4096, MoteCount = 3072;
         internal int Particles=12;
         // Dust and smoke drift with the chimney smoke.
-        static readonly Vector3 Wind = new Vector3(.8f,0,.16f);
+        static readonly Vector3 Wind = Landscape.Breeze*.65f;
         static readonly Color Spark = new Color(3,1.9f,.7f,1), Fragment = new Color(3.4f,1.5f,.4f,1);
         readonly Battlefield map;
         readonly Vector3[] imprints = new Vector3[TrackVertices];
@@ -273,11 +273,20 @@ namespace Siltline
                 if (v.x < -.49f || v.x > 1.4f || v.y < -.63f || v.y > 1.1f) continue;
                 var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
                 float opacity=color.a;
-                float wind=.72f+.55f*Landscape.Gust(time,origin.x,origin.z);
+                // Integrate the wind over each puff's lifetime. A gust carries
+                // the older smoke onward instead of swinging the whole column.
+                float phase=time*1.36f-origin.x*.23f-origin.z*.09f;
+                float now=Mathf.Cos(phase);
+                float eddy=time*.7f+index*2.4f;
                 for (int i=0; i<Particles; ++i)
                 {
                     float t=Mathf.Repeat(time*.144f+(float)i/Particles+index*.3f,1);
-                    var point=origin+new Vector3(t*t*9*wind,t*6+Mathf.Sin(t*5)*.467f,t*1.75f*wind);
+                    float age=t/.144f;
+                    float gust=(Mathf.Cos(phase-1.36f*age)-now)/1.36f;
+                    float travel=(age+.24f*gust)*(.28f+.72f*t);
+                    float curl=Mathf.Sin(eddy-9*t)*t;
+                    var point=origin+Landscape.Breeze*travel+
+                        new Vector3(-.28f*curl,t*(8-2*t)+.24f*curl,.78f*curl);
                     float size = (.23f + t*2.65f)*(chimney ? 1 : 1.72f);
                     color.a = opacity*((1-t)*Mathf.Clamp01(t*18));
                     Puff(point,puffRight[i]*size,puffUp[i]*size,color);
@@ -486,7 +495,7 @@ namespace Siltline
                 {
                     float a=j*2.4f+c.origin.x;
                     var dir=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
-                    var drift=dir*(c.radius*(.35f+t)) + Vector3.up*(.3f+t*(1+j%3));
+                    var drift=dir*(c.radius*(.35f+t*(2-t)))+Wind*(2.4f*t*t)+Vector3.up*(.3f+t*(1+j%3));
                     float size=c.radius*(.34f+.62f*t);
                     Puff(c.origin+drift,right*size,up*(size*.8f),new Color(.55f,.44f,.32f,.6f*(1-t)));
                     float u=t*2.8f;
@@ -515,7 +524,7 @@ namespace Siltline
                 --budget;
                 float wind=Landscape.Gust(phase,at.x,at.y);
                 float radius=.37f+1.42f*t;
-                var drift=(new Vector3(.65f+wind,.93f,.31f)+item.direction.World(0))*t;
+                var drift=(Wind*(.85f+wind)+Vector3.up*.93f+item.direction.World(0))*t;
                 Puff(origin+drift,right*radius,up*(radius*.7f),new Color(.62f,.49f,.32f,.58f*(1-t)));
                 bool leaves=item.prop.model!="SplitRail";
                 for (int j=0;j<10;j++)

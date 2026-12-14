@@ -69,12 +69,12 @@ namespace Siltline
                     color.saturation.Override(4);
                     break;
                 default:
-                    sun.color=new Color(1,.924f,.81f);
-                    sun.intensity=3.48f;
-                    sun.shadowStrength=.94f;
-                    RenderSettings.ambientSkyColor=new Color(.61f,.735f,.91f);
-                    RenderSettings.ambientEquatorColor=new Color(.485f,.558f,.653f);
-                    RenderSettings.ambientGroundColor=new Color(.441f,.408f,.354f);
+                    sun.color=new Color(1,.915f,.786f);
+                    sun.intensity=3.28f;
+                    sun.shadowStrength=.88f;
+                    RenderSettings.ambientSkyColor=new Color(.666f,.785f,.934f);
+                    RenderSettings.ambientEquatorColor=new Color(.56f,.615f,.682f);
+                    RenderSettings.ambientGroundColor=new Color(.486f,.465f,.412f);
                     grade.gamma.Override(new Vector4(.99f,1,1.018f,-.075f));
                     grade.gain.Override(new Vector4(1.012f,1,.985f,.135f));
                     color.saturation.Override(7);

@@ -217,9 +217,9 @@ namespace Siltline
             {
                 Lens.orthographicSize = Span*.5f;
                 Lens.farClipPlane = Mathf.Max(470,distance+Span*.5f+32);
-                RenderSettings.fogStartDistance = distance+Span*.29f;
-                RenderSettings.fogEndDistance = distance+Span*3.25f;
             }
+            if (Span!=applied.span || Bearing!=applied.bearing)
+                Landscape.Haze(Lens,rotation,distance,Span);
             Lens.transform.SetPositionAndRotation(Focus.World(pivot)+rotation*Vector3.right*shift-rotation*Vector3.forward*distance,rotation);
             applied = pose;
         }

@@ -42,7 +42,7 @@ Shader "Siltline/Alder River"
                 half fade=smoothstep(-.1,.91,trail)*(1-smoothstep(2,4+speed*6,trail));
                 return (bow+.45*crest+.83*churn)*fade*speed*smoothstep(.07,.42,wave);
             }
-            struct Varying { float4 pos:SV_POSITION; float3 world:TEXCOORD0; float2 flow:TEXCOORD1; half fog:TEXCOORD2; };
+            struct Varying { float4 pos:SV_POSITION; float3 world:TEXCOORD0; float2 flow:TEXCOORD1; half fog:TEXCOORD2; half sunPath:TEXCOORD3; };
             Varying Vert(float3 pos:POSITION,float2 uv:TEXCOORD0)
             {
                 Varying o;
@@ -50,6 +50,10 @@ Shader "Siltline/Alder River"
                 o.pos = TransformWorldToHClip(o.world);
                 o.flow = uv;
                 o.fog = ComputeFogFactor(o.pos.z);
+                // Orthographic rays are parallel. The flat-water reflection is
+                // shared across the reach; ripples below break it into flecks.
+                float3 reflected=reflect(-GetMainLight().direction,float3(0,1,0));
+                o.sunPath=smoothstep(.78,1.0,dot(reflected,GetWorldSpaceNormalizeViewDir(o.world)));
                 return o;
             }
             half4 Frag(Varying v):SV_Target
@@ -137,7 +141,9 @@ Shader "Siltline/Alder River"
                     water+=light*l.color*(half3(.12,.15,.095)*focus*(.5+bed)
                                          +shine*nearWater*(.07+.51*glint));
                 }
-                water+=half3(.98,.89,.68)*light*glint*glint*(.21+.24*nearWater);
+                half sheen=nearWater*v.sunPath*(1-bank);
+                water+=half3(.98,.84,.59)*light*(glint*glint*(.21+.24*nearWater+1.12*sheen)
+                    +sheen*.13*smoothstep(.17,.5,wave));
                 if (_Frostmill>0)
                 {
                     // Still shelf ice hugs the shallow bed. Keep the water

@@ -13,7 +13,7 @@ namespace Siltline
         public static void Daylight(Light sun)
         {
             sun.type = LightType.Directional;
-            sun.transform.rotation = Quaternion.Euler(36, 116, 0);
+            sun.transform.rotation = Quaternion.Euler(32, 116, 0);
             sun.useColorTemperature = false;
             sun.shadows = LightShadows.Soft;
             RenderSettings.sun = sun;
@@ -25,12 +25,30 @@ namespace Siltline
         public static void Sky(Camera lens)
         {
             lens.clearFlags = CameraClearFlags.SolidColor;
-            lens.backgroundColor = new Color(.228f,.268f,.291f);
+            lens.backgroundColor = DistantSky;
             RenderSettings.fog = true;
             RenderSettings.fogColor = lens.backgroundColor;
             RenderSettings.fogMode = FogMode.Linear;
         }
 
+        static readonly Color DistantSky=new Color(.228f,.268f,.291f);
+        internal static void Haze(Camera lens,Quaternion rotation,float distance,float span)
+        {
+            // The clear colour meets the river and terrain at the map edge.
+            // Warm the far air when looking up-sun, never the foreground or HUD.
+            float detail=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(24,88,span));
+            var sun=RenderSettings.sun;
+            var toward=rotation*Vector3.forward;
+            float glare=sun ? Mathf.Clamp01(Vector3.Dot(toward.Ground().normalized,
+                -sun.transform.forward.Ground().normalized)) : 0;
+            glare*=glare;
+            var sky=Color.Lerp(new Color(.49f,.576f,.635f),new Color(.89f,.764f,.558f),glare);
+            lens.backgroundColor=RenderSettings.fogColor=Color.Lerp(DistantSky,sky,detail);
+            RenderSettings.fogStartDistance=distance+span*Mathf.Lerp(.29f,.14f,detail);
+            RenderSettings.fogEndDistance=distance+span*Mathf.Lerp(3.25f,2.8f-.52f*glare,detail);
+        }
+
+        internal static readonly Vector3 Breeze=new Vector3(1.24f,0,.45f);
         const int Size = 32;
         internal float Foliage=1, DrawDistance=1;
         const int Edges = Size * 2;
@@ -162,7 +180,7 @@ namespace Siltline
             {
                 sunlight=sun.GetUniversalAdditionalLightData();
                 sunlight.lightCookieSize=new Vector2(174,136);
-                cloudVelocity=sun.transform.InverseTransformDirection(new Vector3(1.24f,0,.45f));
+                cloudVelocity=sun.transform.InverseTransformDirection(Breeze);
                 cloudCover=CloudCover();
                 sun.cookie=cloudCover;
             }
@@ -802,7 +820,7 @@ namespace Siltline
             }
             if (sunlight) sunlight.lightCookieOffset=phase*cloudVelocity;
             // Reflected cloud layer follows the same wind and pause clock as the sun cookie.
-            Shader.SetGlobalVector(GlassDrift,new Vector4(1.24f,.45f,0,0)*phase);
+            Shader.SetGlobalVector(GlassDrift,new Vector4(Breeze.x,Breeze.z,0,0)*phase);
             water.SetFloat(RiverTime,phase);
             turf.SetFloat(FieldTime,phase);
             foreach (var mill in mills)

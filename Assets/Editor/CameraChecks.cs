@@ -29,6 +29,7 @@ namespace Siltline.Editor
                 Relief(Rig(),map);
                 Drag(Rig());
                 StaticView(Rig(),map);
+                Atmosphere(lens);
                 Debug.Log("Camera stability checks passed");
             }
             finally
@@ -41,6 +42,32 @@ namespace Siltline.Editor
                 RenderSettings.fogMode = mode;
                 RenderSettings.fogStartDistance = start;
                 RenderSettings.fogEndDistance = end;
+            }
+        }
+
+        static void Atmosphere(Camera lens)
+        {
+            var previous=RenderSettings.sun;
+            var light=new GameObject("Haze check").AddComponent<Light>();
+            try
+            {
+                light.type=LightType.Directional;
+                light.transform.rotation=Quaternion.Euler(32,0,0);
+                RenderSettings.sun=light;
+                Landscape.Haze(lens,Quaternion.Euler(40,180,0),60,16);
+                float facingSun=lens.backgroundColor.r;
+                Require(RenderSettings.fogStartDistance>60,"haze obscured focus");
+                Landscape.Haze(lens,Quaternion.Euler(40,0,0),60,16);
+                Require(lens.backgroundColor.r<facingSun,"haze ignored sun direction");
+                Landscape.Haze(lens,Quaternion.Euler(60,0,0),180,200);
+                var wide=lens.backgroundColor;
+                Landscape.Haze(lens,Quaternion.Euler(60,180,0),180,200);
+                Require(lens.backgroundColor==wide,"overview changed tint on rotation");
+            }
+            finally
+            {
+                RenderSettings.sun=previous;
+                UnityEngine.Object.DestroyImmediate(light.gameObject);
             }
         }
 
