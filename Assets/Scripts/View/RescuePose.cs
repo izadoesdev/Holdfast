@@ -1,0 +1,210 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class FieldView
+    {
+        // Resolve only after both rosters have been drawn. A helper may be in
+        // an earlier or later section. Proximity alone never pairs two people.
+        readonly List<(Figure patient,Figure helper)> assistance=new(12);
+
+        static bool NeedsHelp(Figure f,in Motion pose) => f.Animation &&
+            (pose.Health is Condition.Unable or Condition.Injured || pose.Pose==Duty.Evacuated ||
+             f.CarryHidden || f.Transfer>0);
+
+        void MatchRescues()
+        {
+            for (int i=0;i<visible.Count;i++)
+            {
+                var sample=visible[i];
+                if (!sightings.TryGetValue(sample.Key,out var f) || !f.Shown || !NeedsHelp(f,sample.Motion)) continue;
+                int index=game.VisibleHelper(i);
+                Figure other=null;
+                if (index>=0) sightings.TryGetValue(visible[index].Key,out other);
+                if (other!=null || f.Transfer>0 || f.CarryHidden) assistance.Add((f,other));
+            }
+            for (int i=0;i<assistance.Count;i++)
+            {
+                var (patient,helper)=assistance[i];
+                // Never consult the pose of an offscreen, cut-away or remembered
+                // helper. In particular a moving ghost must not give away a turn.
+                if (helper!=null && (!helper.Shown || !helper.Placed || !helper.Helping ||
+                    helper.Missing>0 || helper.Upper==null || !helper.Upper.Valid ||
+                    (patient.Point-helper.Point).sqrMagnitude>2.56f))
+                {
+                    helper=null;
+                    assistance[i]=(patient,null);
+                }
+                bool hide=patient.Shouldered && helper==null;
+                if (hide==patient.CarryHidden) continue;
+                patient.CarryHidden=hide;
+                foreach (var part in patient.Renderers) part.forceRenderingOff=hide;
+            }
+        }
+
+        // Late pass: the patient's landing and both sets of feet are already
+        // fitted. The same pre-sample restore owns all rotations changed here.
+        void FitRescues()
+        {
+            foreach (var (patient,helper) in assistance)
+            {
+                if (patient.CarryHidden || !patient.Shown || !patient.Animation.isPlaying ||
+                    patient.Upper==null || !patient.Upper.Valid) continue;
+                if (patient.Transfer>0 && patient.Hit.Fallen && patient.Left.Valid && patient.Right.Valid)
+                {
+                    patient.Load.Fit(patient,helper);
+                    patient.Fall.Remember();
+                }
+                else if (helper!=null && groundBlend>0)
+                    Attend(helper,patient,groundBlend);
+            }
+        }
+
+        static Vector3 Palm(Transform[] bones,int arm) => Reach.Glove(bones[arm+1],bones[arm+2]);
+
+        static void Grip(Transform[] bones,int arm,Vector3 target,float weight)
+        {
+            var hand=Palm(bones,arm);
+            if (weight>0 && (hand-target).sqrMagnitude>.000004f)
+                FitChain(bones[arm],bones[arm+1],hand,Vector3.Lerp(hand,target,weight));
+        }
+
+        static void Attend(Figure helper,Figure patient,float detail)
+        {
+            if (helper.ClipName is not ("Help" or "Drag")) return;
+            var hands=helper.Upper.Bones;
+            var body=patient.Upper.Bones;
+            float weight=detail*helper.Clip.weight;
+            if (helper.ClipName=="Drag")
+            {
+                // Crossing from face up to face down reverses the shoulder
+                // order. Pair on the helper's lateral axis, not by bone name.
+                bool parallel=Vector3.Dot(body[5].position-body[9].position,helper.Body.right)>0;
+                var offset=(helper.Body.forward*.05f+Vector3.up*.061f)*patient.Stature;
+                Grip(hands,5,body[parallel ? 5 : 9].position+offset,weight*patient.Hit.Pull);
+                Grip(hands,9,body[parallel ? 9 : 5].position+offset,weight*patient.Hit.Pull);
+                return;
+            }
+            // Let one palm brace while the other keeps the authored rhythm.
+            // Use the near surface of the torso even after the patient rises.
+            var a=body[0].parent.position;
+            var axis=body[2].position-a;
+            float length=Mathf.Max(.01f,axis.sqrMagnitude);
+            float beat=Mathf.Sin(helper.Clip.normalizedTime*2*Mathf.PI);
+            Touch(5,.21f,weight);
+            Touch(9,-.09f,weight*(.73f+.27f*beat));
+
+            void Touch(int arm,float along,float strength)
+            {
+                var hand=Palm(hands,arm);
+                var at=a+axis*Mathf.Clamp(Vector3.Dot(hand-a,axis)/length+along,.13f,.93f);
+                var towards=hands[arm].position-at;
+                var skin=at+towards.normalized*(.21f*patient.Stature);
+                float reach=(skin-hands[arm].position).magnitude/helper.Stature;
+                Grip(hands,arm,skin,strength*(1-Mathf.SmoothStep(0,1,(reach-.65f)/.23f)));
+            }
+        }
+
+        // World-space support cached on the patient, never on the simulation
+        // or the shared clip. On release the last shoulder position stays put
+        // while the helper steps away and this body settles to its own floor.
+        struct Evacuation
+        {
+            Vector3 start,centre,grip;
+            Quaternion frame;
+            float last,swing;
+            bool supported;
+
+            public void Sample(Figure f,bool lift,bool fallen,float phase,float dt)
+            {
+                if (lift && !f.Shouldered)
+                {
+                    start=f.DisplayPoint;
+                    supported=false;
+                }
+                bool continuous=f.Placed || supported && phase==last;
+                f.Transfer=continuous && fallen ? Mathf.MoveTowards(f.Transfer,lift ? 1 : 0,dt/(lift ? .58f : .48f)) : lift ? 1 : 0;
+                f.Shouldered=lift;
+                last=phase;
+                if (f.Transfer==0) supported=false;
+            }
+
+            public void Fit(Figure f,Figure helper)
+            {
+                float w=Mathf.SmoothStep(0,1,f.Transfer);
+                float load=4*w*(1-w);
+                float scale=f.Stature;
+                var up=Vector3.up;
+                if (helper!=null)
+                {
+                    var arms=helper.Upper.Bones;
+                    // Dip into the handoff above the planted lower body.
+                    arms[0].rotation=Quaternion.AngleAxis(-13*load,helper.Body.right)*arms[0].rotation;
+                    if (f.Shouldered)
+                    {
+                        var shoulders=(arms[5].position+arms[9].position)*.5f;
+                        var lateral=arms[5].position-arms[9].position;
+                        frame=Quaternion.LookRotation(up,lateral.normalized);
+                        var anchor=helper.Upper.Passenger;
+                        var rest=shoulders+(helper.Body.forward*.19f+up*.12f)*helper.Stature;
+                        centre=anchor && helper.Carry!=null ? Vector3.Lerp(rest,anchor.position,helper.Carry.weight) : rest;
+                        grip=Palm(arms,5);
+                        // Lag the free limbs behind the planted step, including
+                        // the half stride held during a pause or interruption.
+                        swing=helper.Carry==null ? 0 : Mathf.Sin(helper.Carry.normalizedTime*2*Mathf.PI-.86f)*
+                            Mathf.Clamp01(helper.Speed)*.071f;
+                        supported=true;
+                    }
+                }
+                if (!supported) return;
+                var bones=f.Upper.Bones;
+                var hips=bones[0].parent;
+                var across=frame*Vector3.up;
+                var rear=frame*Vector3.right;
+                var seat=centre+(up*.026f-across*.163f)*scale;
+                var floor=hips.position;
+                // The simulation's trailing point can move to the other side
+                // of a turning helper in one tick. Lift from the old landing.
+                if (f.Shouldered && w<1) floor+=start-f.DisplayPoint;
+                hips.SetPositionAndRotation(Vector3.Lerp(floor,seat,w)+up*(.086f*load),
+                    Quaternion.Slerp(hips.rotation,frame*Quaternion.Euler(18,0,0),w));
+                Drape(bones[0],frame,5,0,w);
+                Drape(bones[1],frame,-19,0,w);
+                Drape(bones[2],frame,-34,9,w);
+                Drape(bones[3],frame,-48+24*swing,28+11*f.Person.Bias,w);
+                // A wrist and a bent thigh are supported. The opposite arm
+                // and trailing shoes hang under their own weight.
+                var loose=bones[5].position+(rear*(.098f+swing)-up*.606f+across*.087f)*scale;
+                Grip(bones,5,loose,w);
+                Grip(bones,9,grip+across*(.059f*scale),w);
+                Hang(f.Right,across,rear,swing-.12f,w);
+                Hang(f.Left,across,rear,swing+.14f,w);
+                if (helper!=null)
+                {
+                    var arms=helper.Upper.Bones;
+                    Grip(arms,5,bones[11].position-up*(.045f*scale),w);
+                    Grip(arms,9,f.Right.knee.position-up*(.072f*scale),w);
+                }
+                // Stow the loose kit against the pack instead of towing it
+                // along the ground or leaving a second copy at the pickup.
+                var item=bones[12];
+                item.SetPositionAndRotation(Vector3.Lerp(item.position,centre+(up*.26f+rear*.22f)*scale,w),
+                    Quaternion.Slerp(item.rotation,frame*Quaternion.Euler(90,0,0),w));
+            }
+
+            static void Drape(Transform bone,Quaternion basis,float pitch,float twist,float w) =>
+                bone.rotation=Quaternion.Slerp(bone.rotation,basis*Quaternion.Euler(pitch,twist,0),w);
+
+            static void Hang(Leg leg,Vector3 across,Vector3 rear,float trail,float w)
+            {
+                var thigh=leg.knee.position-leg.hip.position;
+                var direction=Vector3.down*.84f-across*.52f+rear*trail;
+                leg.hip.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(thigh,direction),w)*leg.hip.rotation;
+                var shin=leg.boot.position-leg.knee.position;
+                var down=Vector3.down+across*.16f+rear*(trail*1.54f);
+                leg.knee.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(shin,down),w)*leg.knee.rotation;
+            }
+        }
+    }
+}

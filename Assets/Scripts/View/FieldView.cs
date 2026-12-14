@@ -247,7 +247,9 @@ namespace Siltline
             public Carriage MotionDetail;
             public Individual Person;
             public Footwork Feet;
-            public bool Shouldered;
+            public bool Shouldered, Helping, CarryHidden;
+            public AnimationState Carry;
+            public Evacuation Load;
             public float Transfer;
             public string ClipName;
             public int ActiveIndex=-1, SampleCuts=-1;
@@ -653,6 +655,7 @@ namespace Siltline
         public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open,float inset=0)
         {
             tickFraction=fraction;
+            assistance.Clear();
             foreach (var f in gesturing) f.Upper.Restore();
             gesturing.Clear();
             foreach (var f in grounded)
@@ -698,7 +701,7 @@ namespace Siltline
                     if (!draw)
                     {
                         f.DisplayPoint=coordinate;
-                        if (inFrame)
+                        if (inFrame && !pose.Shouldered)
                         {
                             // Keep the individual motion in a single instanced draw.
                             // No animation graphs, skinning or hidden transform updates.
@@ -713,6 +716,12 @@ namespace Siltline
                         continue;
                     }
                     Animate(f,g.Role,pose,phase,dt,g.Pending && i==0);
+                    if (NeedsHelp(f,pose))
+                    {
+                        bool paired=game.FriendlyHelper(g,i,out int teamId,out int slot);
+                        if (paired || f.Transfer>0 || f.CarryHidden)
+                            assistance.Add((f,paired ? groups[teamId][slot] : null));
+                    }
                 }
             }
             if (distantCount>0)
@@ -722,6 +731,7 @@ namespace Siltline
             }
             t=Timings.Lap(Timings.Part.Figures,t);
             Contacts(camera,fraction,phase,dt);
+            MatchRescues();
             t=Timings.Lap(Timings.Part.Contacts,t);
             effects.Render(camera,phase,game,fraction,open,this);
             Timings.Lap(Timings.Part.Effects,t);
@@ -733,6 +743,7 @@ namespace Siltline
         {
             if (f.Shown == on) return;
             f.Shown = on;
+            f.CarryHidden=false;
             foreach (var r in f.Renderers) r.forceRenderingOff = !on;
             if (!on && f.Animation) f.Placed=false;
             if (f.Animation) f.Animation.enabled = on;
@@ -832,18 +843,9 @@ namespace Siltline
             }
             if (human)
             {
-                // Carry already contains a folded passenger. Suppress the
-                // duplicate ground mesh, not the identity or its display point.
-                // Show() restores the renderer flags on a visibility change.
-                // Hand off near the midpoint of the Carry crossfade in both directions.
-                float transfer=pose.Shouldered ? 1 : 0;
-                f.Transfer=f.Placed && fallen ? Mathf.MoveTowards(f.Transfer,transfer,dt/.36f) : transfer;
-                bool shoulder=f.Transfer>=.5f;
-                if (f.Shouldered!=shoulder || (!f.Placed && shoulder))
-                {
-                    f.Shouldered=shoulder;
-                    foreach (var part in f.Renderers) part.forceRenderingOff=f.Shouldered;
-                }
+                f.Helping=!fallen && pose.Pose is Duty.Assisting or Duty.Carrying;
+                if (pose.Shouldered || f.Transfer>0 || f.Shouldered)
+                    f.Load.Sample(f,pose.Shouldered,fallen,phase,dt);
                 var style=BearingStyle.For(role,f.Person);
                 React(f,role,pose,fallen,phase,dt);
                 if (fallen)
@@ -857,6 +859,8 @@ namespace Siltline
                 else f.Feet.Face(f,pose,forward,style,dt);
                 Walk(f,pose,f.Bearing,phase,dt,signal,point,height,building,window,style,role);
                 AdvanceStride(f,pose,dt);
+                if (f.ClipName=="Carry") f.Carry=f.Clip;
+                else if (f.Carry!=null && !f.Carry.enabled) f.Carry=null;
                 if (fallen) f.Flat=f.Hit.Contact;
                 float contact=Mathf.Max(f.Hit.Contact,f.Flat);
                 if (LevelTake(f.ClipName))
@@ -871,7 +875,7 @@ namespace Siltline
                 f.Pulse=Mathf.MoveTowards(f.Pulse,0,dt*5);
                 f.Contact.Sample(f,game.Map,contactBlend);
                 f.MotionDetail.Sample(f,pose,style,phase,dt,groundBlend);
-                if (f.ReachWeight>0 || f.Hit.Active || f.MotionDetail.Detail>0)
+                if (f.ReachWeight>0 || f.Hit.Active || f.MotionDetail.Detail>0 || f.Helping || f.Carry!=null)
                 {
                     if (f.Upper==null) BindUpper(f);
                     if (f.Upper.Valid) gesturing.Add(f);
@@ -881,7 +885,7 @@ namespace Siltline
                         "Limp" or "Scramble" or "Carry" or "Drag" or "Help" or "KneelAim" or "Crouch" or "Build" or "Work" or "Dig" or
                         "Throw" or "Vault";
                 bool changingLevel=f.Contact.Low || groundBlend>0 && (LevelTake(f.ClipName) || f.Flat>0 && f.Flat<1);
-                if (!f.Shouldered && (plant || changingLevel || fallen || f.Hit.Contact>0))
+                if (plant || changingLevel || fallen || f.Hit.Contact>0)
                 {
                     if (f.Left==null) BindLegs(f);
                     if (f.Left.Valid && f.Right.Valid) grounded.Add(f);
@@ -1070,8 +1074,8 @@ namespace Siltline
                 if (f.Missing<FadeEnd && (f.LastRoom<0 || !buildings[f.LastRoom].Data.Collapsed &&
                     (f.LastFloor<=1.2f || buildings[f.LastRoom].Cut<=.5f)))
                 {
-                    if ((f.ReachWeight>0 || f.Hit.Active || f.Contact.Detail>0) && f.Upper!=null && f.Upper.Valid) gesturing.Add(f);
-                    if ((f.Hit.Fallen || f.Contact.Detail>0) && !f.Shouldered && f.Left!=null && f.Left.Valid && f.Right.Valid)
+                    if ((f.ReachWeight>0 || f.Hit.Active || f.Contact.Detail>0 || f.Carry!=null) && f.Upper!=null && f.Upper.Valid) gesturing.Add(f);
+                    if ((f.Hit.Fallen || f.Contact.Detail>0) && !f.CarryHidden && f.Left!=null && f.Left.Valid && f.Right.Valid)
                         grounded.Add(f);
                     Opacity(f,Mathf.Min(f.Opacity,ContactAlpha(f.Missing)));
                     continue;
@@ -1493,11 +1497,11 @@ namespace Siltline
             public readonly Transform[] Bones=new Transform[Names.Length];
             readonly Quaternion[] before=new Quaternion[Names.Length];
             public readonly bool Valid;
-            public readonly Transform Spade, Mallet;
+            public readonly Transform Spade, Mallet, Passenger;
             public Reach Tall,Flat;
-            Vector3 position,pelvis;
+            Vector3 position,pelvis,folded;
             Quaternion pelvisTurn;
-            bool shifted;
+            bool shifted,masked;
             int saved;
 
             public UpperBody(List<Transform> joints)
@@ -1507,6 +1511,7 @@ namespace Siltline
                     string name=joint.name;
                     if (name=="Spade") Spade=joint;
                     if (name=="Mallet") Mallet=joint;
+                    if (name=="Passenger") Passenger=joint;
                     int i=System.Array.IndexOf(Names,name);
                     if (i>=0) Bones[i]=joint;
                 }
@@ -1519,8 +1524,16 @@ namespace Siltline
                 if (saved!=0) return;
                 // Ordinary breathing and attention touch only spine through
                 // head. A gesture or a fall owns the whole upper chain.
-                saved=f.ReachWeight>0 || f.Hit.Active || f.Contact.Low ||
+                saved=f.ReachWeight>0 || f.Hit.Active || f.Contact.Low || f.Helping ||
                     f.MotionDetail.Support>0 || f.MotionDetail.Tow>0 ? Bones.Length : 4;
+                // The imported take includes a generic passenger. Keep its
+                // moving anchor, but never draw a second person, even on fade.
+                masked=f.Carry!=null && Passenger;
+                if (masked)
+                {
+                    folded=Passenger.localScale;
+                    Passenger.localScale=Vector3.one*.0001f;
+                }
                 shifted=f.Feet.Shift.sqrMagnitude>0 || f.Hit.Fallen || f.Hit.Contact>0 || f.Contact.Low;
                 if (shifted)
                 {
@@ -1600,6 +1613,7 @@ namespace Siltline
                 if (shifted) Bones[0].parent.SetLocalPositionAndRotation(pelvis,pelvisTurn);
                 for (int i=0;i<saved;i++) Bones[i].localRotation=before[i];
                 if (saved==Bones.Length) Bones[Bones.Length-1].localPosition=position;
+                if (masked) Passenger.localScale=folded;
                 saved=0;
             }
         }
@@ -1618,11 +1632,11 @@ namespace Siltline
                 if (f.Body && f.Shown) f.Upper.Apply(f);
             foreach (var f in grounded)
             {
-                if (!f.Body || !f.Shown || !f.Animation.isPlaying) continue;
+                if (!f.Body || !f.Shown || f.CarryHidden || !f.Animation.isPlaying) continue;
                 if ((f.Hit.Fallen || f.Hit.Contact>0) && f.Upper.Valid && f.Fall.Fit(f,game.Map))
                 {
-                    if (groundBlend>0 && !f.Shouldered)
-                        f.Fall.Shade(f,effects,groundBlend*f.Opacity*(f.Hit.Fallen ? 1 : f.Hit.Contact));
+                    if (groundBlend>0 && f.Transfer<.28f)
+                        f.Fall.Shade(f,effects,groundBlend*f.Opacity*(f.Hit.Fallen ? 1 : f.Hit.Contact)*(1-f.Transfer/.28f));
                     continue;
                 }
                 if (f.Contact.Low && f.Upper.Valid) f.Contact.Brace(f);
@@ -1641,6 +1655,7 @@ namespace Siltline
                 if (f.Contact.Detail>0) ShadeSupport(f);
                 if (f.Action.Pending!=Beat.None) OnContact(f);
             }
+            FitRescues();
             effects.DrawContacts();
             Foley?.Flush();
         }

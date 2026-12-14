@@ -234,7 +234,7 @@ namespace Siltline
                 origin=f.DisplayPoint;
                 heading=f.Bearing;
                 float sign=f.Hit.FaceDown ? -1 : 1;
-                yaw=sign*(lean*34+f.Person.Drive*6)*(prone ? .28f : 1);
+                yaw=sign*(lean*34+f.Person.Drive*6)*(prone ? .28f : 1)*(1-.85f*f.Hit.Pull);
                 var turn=Quaternion.AngleAxis(yaw,Vector3.up)*heading;
                 if (ground.Wall!=Vector3.zero)
                 {
@@ -246,6 +246,9 @@ namespace Siltline
                 along=turn*Vector3.forward*sign;
                 across=turn*Vector3.right;
                 var centre=origin+scale*(along*(prone ? -.19f : .045f+.16f*pace)+across*(.076f*lean));
+                // In a drag the helper is behind the crown. Align the
+                // shoulders with both gloves, not the old impact direction.
+                centre=Vector3.Lerp(centre,origin+along*(.037f*scale),f.Hit.Pull);
                 Point(Seat,0,0,f.Hit.FaceDown ? .15f : .166f);
                 Point(Chest,0,.246f,f.Hit.FaceDown ? .204f : pack-.018f);
                 Point(Skull,.067f*lean,.64f,.153f);
@@ -452,14 +455,19 @@ namespace Siltline
                 point.y=Mathf.Max(point.y,clearance);
                 float loose=step>=Last ? 1 : Mathf.SmoothStep(0,1,h.Age/(prone ? .17f : .38f));
                 item.SetPositionAndRotation(point,loose==1 ? rest : Quaternion.Slerp(dropTurn,rest,loose));
-                // Cache the solved local pose, not a new animation asset.
-                // A faded contact must also keep its last observed limbs.
+                if (f.Transfer==0) Remember();
+                asleep=step>=Last && h.Dead && h.Brace==0 && h.Pull==0 && f.Transfer==0;
+                return true;
+            }
+
+            // Also called after a paired lift. A fading contact must keep its
+            // last observed limbs without following an unobserved carrier.
+            public void Remember()
+            {
                 for (int i=0;i<links.Length;i++) pose[i]=links[i].localRotation;
                 pelvis=links[0].localPosition;
-                prop=item.localPosition;
+                prop=links[13].localPosition;
                 stored=true;
-                asleep=step>=Last && h.Dead && h.Brace==0 && h.Pull==0;
-                return true;
             }
 
             public void Shade(Figure f,FieldEffects effects,float weight)

@@ -302,6 +302,32 @@ namespace Siltline
             return new Motion(blue[group.Id].People[index], Mathf.Clamp01(fraction), Ticks);
         }
 
+        // A pair is a link between two drawable samples, not a property of a
+        // Motion. In particular, a visible casualty cannot identify a hidden
+        // helper, nor can a replacement take over a former occupant's pose.
+        internal bool FriendlyHelper(Group group,int slot,out int team,out int member)
+        {
+            team=member=-1;
+            if (group.ReportedAt<0 || group.Safe || (uint)group.Id>=Groups.Count || Groups[group.Id]!=group) return false;
+            var p=blue[group.Id].People[slot];
+            var helper=p.Helper;
+            if (p.Recovered || group.People[slot].Key!=p.Key || helper==null ||
+                helper.Duty is not (Duty.Assisting or Duty.Carrying)) return false;
+            int id=helper.Team.Id;
+            if ((uint)id>=Groups.Count || blue[id]!=helper.Team || !Groups[id].Ready ||
+                Groups[id].People[helper.Slot].Key!=helper.Key || helper.Team.People[helper.Slot]!=helper) return false;
+            team=id;
+            member=helper.Slot;
+            return true;
+        }
+
+        internal int VisibleHelper(int sample)
+        {
+            if (visibleAt!=Ticks || (uint)sample>=visible.Count) return -1;
+            var helper=visible[sample].Helper;
+            return helper!=null && helper.Duty is Duty.Assisting or Duty.Carrying ? visible.IndexOf(helper) : -1;
+        }
+
         // Vehicles and supply trucks people make way for this tick.
         readonly System.Collections.Generic.List<(Vector2 at, Vector2 facing, bool moving, bool rolling)> movers =
             new System.Collections.Generic.List<(Vector2, Vector2, bool, bool)>(16);

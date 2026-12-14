@@ -106,6 +106,9 @@ namespace Siltline
             f.Contact=default;
             f.Action=default;
             f.MotionDetail=default;
+            f.Load=default;
+            f.Helping=f.Shouldered=false;
+            f.Carry=null;
             f.ActionUntil=0;
             f.ActionFacing=Vector2.zero;
             f.Pulse=f.ReachWeight=f.Transfer=f.Flat=f.Depth=f.Peek=f.VaultUntil=0;
