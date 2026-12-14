@@ -29,6 +29,7 @@ namespace Siltline
         public Duty Duty;
         public float Strain, Fatigue, Aid;
         public bool Sheltered;
+        internal bool InTrench;
         public int RestUntil, NextBroadcast, NextCheck, LastOrder;
         public bool Mobile => Health != Condition.Unable && Health != Condition.Dead && !Team.Safe;
         internal bool CanSetPosture => Mobile && !Inside && !Pinned && patient==null && Helper==null &&
@@ -685,9 +686,9 @@ namespace Siltline
             }
             if (resting)
             {
-                // Loss of cover matters immediately. Space checks scan all
-                // residents, so stagger those as on the approach above.
-                if (ready && (alert || Strain>=RestThreshold) &&
+                // Assigned positions already have spacing. The wider search
+                // radius for improvised shelter would evict resting neighbours.
+                if (ready && !AtTrench && (alert || Strain>=RestThreshold) &&
                     (!Sheltered || (tick+Key)%12==0 && !map.RoomFor(this,Position)))
                     SeekRefuge(map,tick);
                 // An idle walker can stay put. Repeated sightings alone must
@@ -749,7 +750,8 @@ namespace Siltline
             if (Walking && !quiet) interruptedOrder = LastOrder;
             restedInjuries = Injuries;
             RestUntil = tick + Mathf.RoundToInt(105-100*Composure) + Key%19 + (hurt ? 42 : 0);
-            if ((!spent || hurt || !quiet) && (!Sheltered || !map.RoomFor(this,Position)) && SeekRefuge(map,tick)) return;
+            if (!AtTrench && (!spent || hurt || !quiet) &&
+                (!Sheltered || !map.RoomFor(this,Position)) && SeekRefuge(map,tick)) return;
             steps.Clear();
             Velocity = Vector2.zero;
             Duty = Duty.Resting;
@@ -830,7 +832,7 @@ namespace Siltline
                 Route(map,Goal,Team.Party >= 0 ? Duty.Returning : Duty.Moving);
             }
             if ((tick+Key)%40==0 && tick>=nextRegroup && OnMarch &&
-                !UnderFire(tick) && !HasNews(tick) && HullGap>=36 && !Team.Overwatch)
+                !UnderFire(tick) && (TrenchDuty || !HasNews(tick)) && HullGap>=36 && !Team.Overwatch)
                 Regroup(map,tick);
             TravelStep(map,tick);
             if (Building != null && !Walking && patient == null && Duty != Duty.Resting) Approach(map,tick);
@@ -857,7 +859,7 @@ namespace Siltline
         // and facing on arrival; zero for work and holds.
         public Vector2 Heading;
         public int ArrivalOrder=-1;
-        internal int MarchOrder=-1, RunOrder=-1;
+        internal int MarchOrder=-1, RunOrder=-1, TrenchOrder=-1;
         public int LastOrder, Radio, NextReport, FreeChannel;
         // Which half of the section covers and when to hand over.
         internal int Bound, NextBound;

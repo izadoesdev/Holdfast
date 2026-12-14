@@ -151,6 +151,7 @@ namespace Siltline
                 record.Destination=record.Position;
                 record.Course.Clear();
                 record.CourseRevision=-1;
+                record.TrenchPosts=null;
                 record.Task="Fire mission";
                 record.Place=place;
             }

@@ -227,7 +227,7 @@ namespace Siltline
                 else Path(job.Path, job.Plan.Width, play.HoveredWork == job ? Color.white : yellow, false);
             }
             if (play.Pulse > 0) Ring(play.Marker, 2.95f-play.Pulse*2.81f, stroke*2, yellow, 10);
-            if (!play.OverHud && play.Mode != Tool.Select && !play.Modal)
+            if (!play.OverHud && (play.Mode is Tool.Build or Tool.Rally) && !play.Modal)
             {
                 Vector2 p = play.WorldMouse;
                 Color c = play.Invalid == null ? blue : red;

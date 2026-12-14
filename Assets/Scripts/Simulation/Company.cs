@@ -228,7 +228,7 @@ namespace Siltline
         public readonly bool Sheltered, Recovered, Running, Smoking;
         // Snapshot small, visible distinctions with the roll call. Cards
         // must never poll a person, their helper or a live route for updates.
-        internal readonly bool HeldUp, Approaching, Dragging, Transferring, UnderFire;
+        internal readonly bool HeldUp, Approaching, Dragging, Transferring, UnderFire, InTrench;
         internal readonly byte AidPercent;
         internal readonly string CarePartner;
 
@@ -256,6 +256,7 @@ namespace Siltline
             Direct = p.Seen;
             Shared = p.Heard;
             Sheltered = p.Sheltered;
+            InTrench=p.InTrench;
             Recovered=p.Recovered;
             HeldUp=p.Stalled && !p.Walking && p.Mobile;
             Approaching=p.Duty==Duty.Assisting && p.Walking;
@@ -351,6 +352,8 @@ namespace Siltline
         internal bool Scouting => FlightState==DroneState.Scouting;
         public bool Pending => Issued > Acknowledged;
         public string Task { get; internal set; }
+        internal Vector2[] TrenchPosts;
+        internal bool Posted => Garrison>=0 || Target>=0 || TrenchPosts!=null;
         // The building this unit last reported holding, and how many are inside.
         public int Garrison { get; internal set; } = -1;
         // The building this unit was last ordered to hold, until another order.
@@ -393,11 +396,12 @@ namespace Siltline
                 // The first name on the roll is not necessarily the person
                 // doing the work. Preserve a rescue even while others move.
                 bool resting=false, shelter=false, helping=false, approaching=false, waiting=false;
-                int moving=0, running=0, crawling=0;
+                int moving=0, running=0, crawling=0, trenched=0;
                 for (int i=0;i<People.Length;i++)
                 {
                     ref readonly var p=ref People[i];
                     if (p.Condition is Condition.Dead or Condition.Unable) continue;
+                    if (p.InTrench) ++trenched;
                     if (p.Duty==Duty.Carrying) return p.Dragging ? "Dragging casualty" : "Carrying casualty";
                     if (p.Duty==Duty.Assisting)
                     {
@@ -418,6 +422,8 @@ namespace Siltline
                 if (approaching) return "Going to help";
                 if (shelter) return "Seeking shelter";
                 if (People[0].HeldUp) return "Held up";
+                if (TrenchPosts!=null && !waiting)
+                    return trenched==Present ? "Holding trench" : "Taking trench positions";
                 if (EnRoute) return Label(running*2>moving ? "Running to " : crawling*2>moving ? "Crawling to " : "Moving to ",Place);
                 if (waiting) return "Held up";
                 if (Wounded>0) return "Injured";

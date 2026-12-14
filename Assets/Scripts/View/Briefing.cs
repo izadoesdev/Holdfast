@@ -427,7 +427,7 @@ namespace Siltline
             Text("Right-click to move. Right-drag to face. Click a house for orders.",x+305,y+249,17,quiet,max:550);
             Text(engineerHelp,x+305,y+271,17,ice,max:550);
             Text("Right-click a site to help. Shift-right-click queues help, even on houses.",x+305,y+293,17,quiet,max:550);
-            Text("Choose a stance on the unit card. Auto restores individual decisions.",x+305,y+315,17,ice,max:550);
+            Text("Right-click a trench to occupy it. Use Auto stance to look over the edge.",x+305,y+315,17,ice,max:550);
             Text("GROUND: the motor pool builds heavy tanks, IFVs and AFVs. Park IFVs to restock infantry. AFVs relay messages on the move.",x,y+331,13,ice,max:r.width-58);
             Block(x,y+340,r.width-58,1,steel);
             GuideRow(x,y+367,"WASD / Wheel","Pan / zoom","I / F","Inspect / focus","T + two clicks","Link or drag a trench");

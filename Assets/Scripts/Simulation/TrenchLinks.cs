@@ -154,6 +154,127 @@ namespace Siltline
             return end;
         }
 
+        // Index the actual line as the excavator advances. Adjacent cells join
+        // bends and branches, but never jump across a bank to a parallel trench.
+        const int SamplesPerMetre=4;
+        readonly Dictionary<Vector2Int,Vector2> trenchLine=new();
+        readonly Queue<Vector2Int> frontier=new();
+        readonly HashSet<Vector2Int> visitedLine=new();
+        readonly List<Vector2> reservedLine=new();
+        int indexedCuts;
+
+        // Only reports and the company's own pending orders are known here.
+        // Reuse this preview for the order so each ring means one real place.
+        internal int PlanOccupation(List<Group> selection,Vector2 at,List<Vector2> places)
+        {
+            places.Clear();
+            if (Map.CutWeight(at)<=.13f) return 0;
+            int needed=InfantryCount(selection);
+            if (needed==0) return 0;
+
+            while (indexedCuts<Map.Cuts.Count)
+            {
+                var (a,b)=Map.Cuts[indexedCuts++];
+                // Two samples per cell avoid holes at half-cell rounding ties.
+                int count=Mathf.Max(1,Mathf.CeilToInt((b-a).magnitude*SamplesPerMetre*2));
+                for (int i=0;i<=count;i++)
+                {
+                    var p=Vector2.Lerp(a,b,i/(float)count);
+                    trenchLine[Vector2Int.RoundToInt(p*SamplesPerMetre)]=p;
+                }
+            }
+            var center=Vector2Int.RoundToInt(at*SamplesPerMetre);
+            var start=center;
+            const int reach=2, radius=reach*SamplesPerMetre;
+            float best=reach*reach;
+            for (int y=-radius;y<=radius;y++)
+            for (int x=-radius;x<=radius;x++)
+            {
+                var key=center+new Vector2Int(x,y);
+                if (!trenchLine.TryGetValue(key,out var p)) continue;
+                float d=(p-at).sqrMagnitude;
+                if (d>=best) continue;
+                start=key;
+                best=d;
+            }
+            if (best>=reach*reach) return 0;
+            // A disconnected destination would otherwise turn into a partial
+            // route and strand the squad on the near bank.
+            foreach (var g in selection)
+            {
+                if (!CanOrder(g) || !g.Stats.Human) continue;
+                var from=g.Garrison>=0 ? Structures[g.Garrison].Door : g.Position;
+                if (!Map.Routes.Nearest(from,Travel.Foot,out var open) ||
+                    !Map.Routes.Reachable(open,trenchLine[start],Travel.Foot)) return needed;
+            }
+            reservedLine.Clear();
+            foreach (var g in Groups)
+            {
+                if (g.Safe || selection.Contains(g)) continue;
+                if (g.TrenchPosts!=null && g.Ready) reservedLine.AddRange(g.TrenchPosts);
+                foreach (var person in g.People)
+                    if (person.Building<0 && person.Condition!=Condition.Dead && Map.CutWeight(person.Position)>1.09f)
+                        reservedLine.Add(person.Position);
+            }
+
+            frontier.Clear();
+            visitedLine.Clear();
+            frontier.Enqueue(start);
+            visitedLine.Add(start);
+            while (frontier.Count>0 && places.Count<needed)
+            {
+                var key=frontier.Dequeue();
+                var point=trenchLine[key];
+                if (Map.CutWeight(point)<Battlefield.TrenchFloor || !Map.Routes.Free(point,Travel.Foot)) continue;
+                bool free=true;
+                foreach (var taken in reservedLine)
+                    if ((point-taken).sqrMagnitude<1.15f*1.15f) { free=false; break; }
+                if (free)
+                {
+                    places.Add(point);
+                    reservedLine.Add(point);
+                }
+                for (int y=-1;y<=1;y++)
+                for (int x=-1;x<=1;x++)
+                {
+                    var near=key+new Vector2Int(x,y);
+                    if (trenchLine.TryGetValue(near,out var next) && !visitedLine.Contains(near) &&
+                        Map.Routes.OpenSegment(point,next,Travel.Foot))
+                    {
+                        visitedLine.Add(near);
+                        frontier.Enqueue(near);
+                    }
+                }
+            }
+            return needed;
+        }
+
+        int InfantryCount(List<Group> selection)
+        {
+            int total=0;
+            foreach (var g in selection)
+                if (CanOrder(g) && g.Stats.Human) total+=g.Present;
+            return total;
+        }
+
+        internal bool OccupyTrench(List<Group> selection,List<Vector2> places,bool run)
+        {
+            if (places.Count==0 || InfantryCount(selection)!=places.Count) return false;
+            int index=0;
+            foreach (var g in selection)
+            {
+                if (!CanOrder(g) || !g.Stats.Human) continue;
+                var posts=new Vector2[g.Present];
+                places.CopyTo(index,posts,0,posts.Length);
+                index+=posts.Length;
+                var team=blue[g.Id];
+                team.Standby=false;
+                team.Queue.Clear();
+                Transmit(team,Intent.Move,posts[0],"Occupy trench",run:run,posts:posts);
+            }
+            return true;
+        }
+
         internal bool PortOpen(Vector2 q) => Battlefield.Inside(q,1) && Map.Routes.Buildable(q) &&
             Map.Shore(q)>=1.2f && !Map.Bridge(q,4) &&
             !Company.Inbound.Reserved(q,0) && !Rival.Inbound.Reserved(q,0);

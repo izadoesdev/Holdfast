@@ -424,7 +424,9 @@ namespace Siltline
                 alarmUntil=tick+48;
             }
             bool alert=tick<alarmUntil || Strain>=.3f;
-            Sheltered=Inside || (map.Sheltered(Position) || !Walking && map.NearBarrier(Position)) &&
+            bool cover=map.Sheltered(Position,out bool onFloor);
+            InTrench=onFloor && !Inside && !Walking;
+            Sheltered=Inside || InTrench || (cover || !Walking && map.NearBarrier(Position)) &&
                 CoveredHere(map,Position,tick);
             bool stayLow=tick<lowUntil && !Sheltered && patient==null && Helper==null &&
                 Building==null && Team.Work==null && Team.Party<0 && !Serving;

@@ -67,7 +67,7 @@ namespace Siltline
         public static string RadioName(int tier) => tier == 0 ? "Voice" : tier == 1 ? "Buffered" : "Data link";
 
         void Transmit(Section s, Intent intent, Vector2 at, string text, Assignment job = null, Structure building = null,
-            bool run=false, Vector2 arrival=default)
+            bool run=false, Vector2 arrival=default,Vector2[] posts=null)
         {
             bool friendly = s.Side > 0;
             var network = friendly ? outbound : inland;
@@ -80,6 +80,7 @@ namespace Siltline
             record.CourseRevision=-1;
             record.Place = Location(at);
             record.Task = text;
+            record.TrenchPosts=posts;
             record.Target = intent == Intent.Garrison ? building.Id : -1;
             if (job != null)
             {
@@ -143,7 +144,7 @@ namespace Siltline
                     }
                     if (s.Work != job) Leave(s);
                     s.Work = job;
-                    if (intent == Intent.Move) at = Alongside(s,at);
+                    if (intent == Intent.Move && posts==null) at = Alongside(s,at);
                     s.Destination = intent == Intent.Wait ? s.Leader.BrakePoint(Map.Routes) : at;
                     s.Garrison=job?.Building;
                     if (intent==Intent.Wait)
@@ -164,7 +165,17 @@ namespace Siltline
                         s.MarchOrder=serial;
                         s.RunOrder=run ? serial : -1;
                         var forward=s.Heading==Vector2.zero ? s.Leader.Facing : s.Heading;
-                        AssignMarch(s,forward,at);
+                        if (posts==null) AssignMarch(s,forward,at);
+                        else
+                        {
+                            s.TrenchOrder=serial;
+                            int index=1;
+                            foreach (var p in s.People)
+                            {
+                                p.MarchOffset=Vector2.zero;
+                                p.MarchGoal=p==s.Leader ? at : p.Mobile && index<posts.Length ? posts[index++] : p.Position;
+                            }
+                        }
                     }
                     for (int i = 0; i < s.People.Length; ++i)
                     {
@@ -370,7 +381,7 @@ namespace Siltline
             {
                 if (!CanOrder(g) || g.Busy || g.Pending) continue;
                 var s=blue[g.Id];
-                if (s.Queue.Count>0 || !s.Standby && (g.Garrison>=0 || g.ActiveOrder || Ticks-g.OrderedAt<=900)) continue;
+                if (s.Queue.Count>0 || !s.Standby && (g.Posted || g.ActiveOrder || Ticks-g.OrderedAt<=900)) continue;
                 float score=WorkerScore(g.Role,type,DistanceSquared(g.Position,at));
                 if (score<best) { best=score; nearest=g; }
             }
@@ -959,7 +970,7 @@ namespace Siltline
             {
                 if (!Available(s)) continue;
                 var record = desk.Units[s.Id];
-                if (s.Garrison!=null && s.Queue.Count==0 && !s.Standby) continue;
+                if ((s.Garrison!=null || record.TrenchPosts!=null) && s.Queue.Count==0 && !s.Standby) continue;
                 if (!s.Standby && !record.ActiveOrder && Ticks-record.OrderedAt > 900) s.Standby = true;
                 if (s.Queue.Count == 0) continue;
                 var next = s.Queue[0];

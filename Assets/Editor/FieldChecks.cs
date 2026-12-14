@@ -232,6 +232,7 @@ namespace Siltline.Editor
             string combat=Combat();
             Construction(vale);
             TrenchLinks(vale);
+            TrenchOrders(vale);
             AutoAccess(vale);
             string works=Labour(vale);
             string defences=Defences(vale);
@@ -1394,6 +1395,107 @@ namespace Siltline.Editor
                     Require(Mathf.Abs(e.direction.x)<.001f,"rail fell along its length");
             }
             Require(!other.Routes.Buildable(at) && !other.Routes.Free(at,Travel.Wheel),"clearing erased permanent obstacles");
+        }
+
+        static string TrenchOrders(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var map=game.Map;
+            var center=OpenGround(game,vale.home+new Vector2(25,-27),13);
+            var a=game.StageCheck(1,Role.Line,center-Vector2.up*8);
+            var b=game.StageCheck(1,Role.Line,center+Vector2.up*8);
+            var first=game.Groups[a.Id];
+            var second=game.Groups[b.Id];
+            var selected=new List<Group>{ first };
+            var places=new List<Vector2>();
+            bool Order(Vector2 click)
+            {
+                Require(game.PlanOccupation(selected,click,places)==6,"trench hit test");
+                return game.OccupyTrench(selected,places,false);
+            }
+            void Advance(int ticks) { for (int i=0;i<ticks;i++) game.Tick(); }
+            void Check(Section s)
+            {
+                foreach (var p in s.People)
+                    Require(p.AtTrench && !p.Walking && p.Sheltered && map.Natural(p.Position)-map.Elevation(p.Position)>1.22f,
+                        $"{s.Id}/{p.Slot} on bank at {p.Position-center}, wanted {p.Goal-center}, {p.Duty}, stalled={p.Stalled}");
+            }
+
+            Require(game.PlanOccupation(selected,center,places)==0,"bare ground offered a trench");
+            map.Excavate(center-Vector2.right,center+Vector2.right);
+            map.Excavate(center+Vector2.up*4-Vector2.right*6,center+Vector2.up*4+Vector2.right*6);
+            Require(!Order(center) && first.Issued==0,"short trench split a squad or jumped banks");
+            for (int i=1;i<4;i++)
+            {
+                map.Excavate(center+Vector2.right*i,center+Vector2.right*(i+1));
+                map.Excavate(center-Vector2.right*i,center-Vector2.right*(i+1));
+            }
+            Require(Order(center),"six do not fit the short dig-in line");
+            selected[0]=second;
+            Require(!Order(center) && !second.Pending,"delayed order double booked");
+            var tip=center+Vector2.right*4;
+            for (int i=0;i<11;i++)
+            {
+                var next=tip+new Vector2(i%2==0 ? .5f : -.5f,-.87f);
+                map.Excavate(tip,next);
+                tip=next;
+            }
+            Require(Order(center),"joined trench did not accept the second squad");
+            Advance(600);
+            Check(a);
+            Check(b);
+            Require(first.Activity=="Holding trench" && second.Activity=="Holding trench","trench roll call");
+            int up=0,down=0;
+            for (int i=0;i<140;i++)
+            {
+                game.Tick();
+                for (int j=0;j<a.People.Length;j++)
+                    if (game.FriendlyMotion(first,j,1).Exposed) up|=1<<j;
+                    else down|=1<<j;
+            }
+            Require(up==63 && down==63,"lookouts did not rise and lower");
+            a.Leader.Strain=.95f;
+            for (int i=0;i<24;i++)
+            {
+                game.Tick();
+                Require(a.Leader.AtTrench && !game.FriendlyMotion(first,0,1).Exposed,"resting lookout lost its post");
+            }
+            Advance(160);
+            game.SetPosture(first,Stance.Prone);
+            Advance(40);
+            Require(!game.FriendlyMotion(first,0,1).Exposed,"prone lookout");
+            game.SetPosture(first,null);
+            a.Leader.Position+=Vector2.up*2;
+            Advance(240);
+            Check(a);
+            game.Move(first,center+Vector2.up*9);
+            game.Stop(second);
+            Advance(360);
+            Require(first.TrenchPosts==null && second.TrenchPosts==null && !a.Leader.TrenchDuty &&
+                !b.Leader.TrenchDuty && (a.Position-center).sqrMagnitude>36,"new orders failed to release the trench");
+            // Use the real Dig in tool's 8 m footprint and the construction
+            // worker's metre-long cuts, including its last fractional length.
+            game=new Skirmish(vale);
+            map=game.Map;
+            var crew=game.StageCheck(1,Role.Line,center+Vector2.up*6);
+            var unit=game.Groups[crew.Id];
+            selected[0]=unit;
+            var dig=FieldGame.DigPath(center,new Vector2(.8f,.6f));
+            string problem=game.Commission(Works.Trench,dig[0],dig,0,selected,false);
+            Require(problem==null,"dig in: "+problem);
+            Require(game.PlanOccupation(selected,center,places)==0,"plan mistaken for a dug trench");
+            for (int t=0;t<20*120 && game.WorksInProgress.Count>0;t++) game.Tick();
+            Require(game.WorksInProgress.Count==0 && map.Cuts.Count>=8,"unfinished dig-in trench");
+            foreach (var cut in map.Cuts)
+                Require(game.PlanOccupation(selected,cut.a,places)==6 && places.Count==6,
+                    $"rotated Dig in only fits {places.Count} near {cut.a-center}");
+            selected.Add(game.Groups[1]);
+            int prior=selected[1].Issued;
+            Require(game.OccupyTrench(selected,places,true) && selected[1].Issued==prior,"mixed occupation moved a vehicle");
+            Advance(1000);
+            Check(crew);
+            Require(!crew.Standby && unit.Activity=="Holding trench","builder lost its station");
+            return "12 distinct positions, short and linked cuts, watch, recovery, departure and rotated Dig in";
         }
 
         static string TrenchLinks(Vale vale)

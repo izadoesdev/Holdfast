@@ -159,6 +159,7 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | Double-click a unit | Select visible units of the same role |
 | 1–9 / Tab | Select a roster row / all available units |
 | Right-click or Cmd/Ctrl-click | Move or help at a work site |
+| Right-click a dug trench, or choose Occupy and click one | Preview one ring per person. Selected infantry take cover together if there is room. Vehicles keep their orders. Shift to run. Auto stance lets them take turns looking over the edge. Move elsewhere to leave. |
 | Right-drag on ground | Press at the destination, drag to turn the vehicle previews and facing arrow, then release to send. Groups line up across the chosen heading. Esc cancels. |
 | Shift + right-click or Shift + Cmd/Ctrl-click on ground or map | Run to this destination. Fit infantry accelerate and tire faster; vehicles keep their normal pace. A plain move restores normal pace. |
 | Click or right-click a house with infantry selected | Reinforce to occupy it, fortify or repair for 35 supplies, or join existing work |

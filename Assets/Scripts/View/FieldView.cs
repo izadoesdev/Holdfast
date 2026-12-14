@@ -854,6 +854,7 @@ namespace Siltline
                             // No animation graphs, skinning or hidden transform updates.
                             float stride=pose.Speed>.22f ? Mathf.Sin(phase*13/f.Stature+f.Phase*11) : 0;
                             float stature=pose.Health==Condition.Unable || pose.Dead || pose.Stance==Stance.Prone ? .17f :
+                                (pose.Exposed || pose.Aiming) && !pose.Indoors && f.SampleWeight>1.09f ? 1 :
                                 pose.Stance==Stance.Crouch || pose.Pose==Duty.Resting || pose.Pose==Duty.Working ? .72f :
                                 1+(.024f+.032f*Mathf.Clamp01(pose.Speed/5))*stride;
                             distantPoses[distantCount++]=Matrix4x4.TRS(coordinate,
@@ -2287,7 +2288,7 @@ namespace Siltline
             float gaitSpeed=f.Feet.Drive.Gait;
             bool moving = f.Speed > .22f;
             bool trench = !pose.Indoors && f.SampleWeight>1.09f;
-            bool peeking=trench && pose.Aiming && pose.Stance!=Stance.Prone && !moving && !pose.Low;
+            bool peeking=trench && (pose.Exposed || pose.Aiming) && pose.Stance!=Stance.Prone && !moving && !pose.Low;
             f.Peek=Mathf.MoveTowards(f.Peek,peeking?1:0,dt*(peeking?6:4));
             // Rise over the lip by changing stance. Lifting the entire rig
             // for a look left even the standing boots airborne.

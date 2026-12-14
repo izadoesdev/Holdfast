@@ -722,11 +722,19 @@ namespace Siltline
                 Mathf.Lerp(brush[i,j+1], brush[i+1,j+1], x-i), z-j);
         }
 
+        internal const float TrenchFloor=1.523f;
         public static float Deformation(float w) =>
             w <= .13f ? 0f :
-            .225f * (Smooth(.13f, .776f, w) - Smooth(.776f, 1.15f, w)) - 1.23f*Smooth(.945f, 1.523f, w);
+            .225f * (Smooth(.13f, .776f, w) - Smooth(.776f, 1.15f, w)) - 1.23f*Smooth(.945f, TrenchFloor, w);
         public float Elevation(Vector2 p) => Natural(p) + Deformation(CutWeight(p));
-        public bool Sheltered(Vector2 p) => CutWeight(p) > 1.09f || (Inside(p) && cover[(int)(p.x*2),(int)(p.y*2)]);
+        public bool Sheltered(Vector2 p) => Sheltered(p,out _);
+
+        internal bool Sheltered(Vector2 p,out bool onFloor)
+        {
+            float cut=CutWeight(p);
+            onFloor=cut>=TrenchFloor;
+            return cut>1.09f || (Inside(p) && cover[(int)(p.x*2),(int)(p.y*2)]);
+        }
 
         public static Vector2 NearestOnLine(Vector2 p, Vector2 a, Vector2 b)
         {

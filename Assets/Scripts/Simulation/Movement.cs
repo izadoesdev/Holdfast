@@ -91,7 +91,13 @@ namespace Siltline
             Post = actor.AtPost && actor.Building != null ? actor.Post : -1;
             Storey = Indoors ? actor.Lift : 0;
             Ducked = actor.Ducked;
-            Exposed = actor.Exposed;
+            // A quiet watch alternates between squad members. Keep it a
+            // gesture, independent of window exposure and contact reports.
+            bool lookout=actor.InTrench && actor.Team.OrderedStance==null &&
+                Pose==Duty.Waiting && Health==Condition.Fit && Stance==Stance.Crouch &&
+                !Diving && !Throwing && actor.CanSetPosture && !actor.UnderFire(tick) &&
+                (tick+actor.Key*23)%112<34;
+            Exposed = actor.Exposed || lookout;
         }
 
         // Scheduled deliveries and forward routes use the same visual driver as
@@ -678,7 +684,7 @@ namespace Siltline
                 if (guide==null) { guide=p; guideLeft=left; }
                 p.Lag=left-guideLeft;
                 var delta=guide.Position-p.Position;
-                if (p!=guide && !p.InPassage && !guide.InPassage && delta.sqrMagnitude<576 &&
+                if (TrenchOrder!=LastOrder && p!=guide && !p.InPassage && !guide.InPassage && delta.sqrMagnitude<576 &&
                     Vector2.Dot(guide.Leg,p.Leg)>.72f)
                 {
                     var offset=p.MarchOffset-guide.MarchOffset;
@@ -829,6 +835,9 @@ namespace Siltline
                 ? Mathf.InverseLerp(.81f,.4f,Fatigue) : 0;
         internal bool Running => RunEffort>.05f && Velocity.sqrMagnitude>3.4f*3.4f;
 
+        internal bool TrenchDuty => Team.TrenchOrder==LastOrder && OnMarch;
+        internal bool AtTrench => TrenchDuty && InTrench && (Position-Goal).sqrMagnitude<.25f;
+
         int nextRegroup, catchUpUntil;
         bool regrouped;
 
@@ -848,7 +857,7 @@ namespace Siltline
                 return;
             }
             // Stalled routes already have a backoff timer in TravelStep.
-            if (Duty!=Duty.Waiting || Stalled || gap<=25 || !nav.Spare ||
+            if (Duty!=Duty.Waiting || Stalled || (TrenchDuty ? AtTrench : gap<=25) || !nav.Spare ||
                 !nav.Free(Position,Travel.Foot)) return;
             nextRegroup=tick+100+Key%17;
             if (nav.OpenSegment(Position,Goal,Travel.Foot) || nav.Reachable(Position,Goal,Travel.Foot))
@@ -860,7 +869,7 @@ namespace Siltline
             // An inaccessible station is not a reason to chase a moving
             // teammate. Pick one clear spot beside a settled peer, once per
             // order. Keep Goal intact in case the original path opens.
-            if (regrouped) return;
+            if (TrenchDuty || regrouped) return;
             Vector2 best=Position;
             float score=float.PositiveInfinity;
             foreach (var peer in Team.People)
@@ -1567,7 +1576,8 @@ namespace Siltline
                     Short = true;
                     return;
                 }
-                if ((left < 1.6f || (cursor==steps.Count-1 && stall >= 100 && left < 4.5f)) &&
+                if (!(Duty==Duty.Moving && TrenchDuty) &&
+                    (left < 1.6f || (cursor==steps.Count-1 && stall >= 100 && left < 4.5f)) &&
                     nav.OpenSegment(Position,steps[steps.Count-1],mode))
                 {
                     steps.Clear();

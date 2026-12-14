@@ -608,7 +608,7 @@ namespace Siltline
                     p.Stance==Stance.Crouch ? "Low move" : p.Condition==Condition.Injured ? "Limping" : "Moving",
                 Duty.Recovering => "Recovery", Duty.Returning => "Returning",
                 _ => p.Condition==Condition.Injured ? "Hurt" : p.Condition==Condition.Exhausted ? "Winded" :
-                    p.Stance==Stance.Prone ? "Prone" : p.Stance==Stance.Crouch ? "Crouched" : p.Sheltered ? "In cover" : "Ready"
+                    p.InTrench ? "In trench" : p.Stance==Stance.Prone ? "Prone" : p.Stance==Stance.Crouch ? "Crouched" : p.Sheltered ? "In cover" : "Ready"
             };
 
         Color32 StatusTint(in PersonReport p) => p.Recovered ? quiet : p.Condition is Condition.Unable or Condition.Dead ? accent :
@@ -646,7 +646,7 @@ namespace Siltline
             PanelPlate(r,ink);
             if (digControls)
             {
-                var key=new Rect(r.x+8,r.yMax-34,(r.width-62)/7,27);
+                var key=new Rect(r.x+8,r.yMax-34,(r.width-67)/8,27);
                 void Order(string label,Action action,string tip,bool selected=false,int id=0)
                 {
                     bool hot=Hitbox(key,action,tip,id);
@@ -654,9 +654,10 @@ namespace Siltline
                     Text(label,key.center.x,key.center.y,14,selected?ink:white,Type.Heavy,Align.Center,max:key.width-6);
                     key.x+=key.width+5;
                 }
-                Order("Dig in",Action.DigIn,"Click a spot or drag a trench. Shift queues the work.",play.DiggingIn);
+                Order("Dig in",Action.DigIn,"Click or drag to dig. Right-click a finished trench to occupy it.",play.DiggingIn);
                 if (squadControls)
                 {
+                    Order("Occupy",Action.OccupyTrench,"Click a trench to take cover. Auto stance lets the squad look out.",play.Mode==Tool.Occupy);
                     Stance? stance=null;
                     bool first=true,mixed=false;
                     foreach (var unit in play.Selection)

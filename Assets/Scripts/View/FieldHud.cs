@@ -416,6 +416,18 @@ namespace Siltline
             Measure();
             if (!ExpandedMap && play.Mode==Tool.Select) FieldLabels();
             Timings.Lap(Timings.Part.Counters,counted);
+            if (!ExpandedMap && play.ShowTrench)
+            {
+                // Project just above the boards so revetments cannot hide the slots.
+                float size=Mathf.Clamp(420/play.Rig.Span,7,21);
+                foreach (var spot in play.TrenchPlaces)
+                {
+                    if (!Project(spot.World(Game.Map.Elevation(spot)+.75f),out var at)) continue;
+                    Dot(at,size+3,ink);
+                    Dot(at,size,play.TrenchFits ? calm : accent,true);
+                    Dot(at,size*.26f,white);
+                }
+            }
             fieldHits=hits.Count;
             if (ExpandedMap)
             {
@@ -448,6 +460,17 @@ namespace Siltline
                 var work=play.HoveredWork;
                 hint=Join(work.Label,"  /  ",WorkLabel(work),
                     "  /  Shift-right-click to queue help  /  Delete cancels");
+            }
+            if (play.Mode==Tool.Occupy || play.ShowTrench)
+            {
+                string trench=play.TrenchNeeded==0 ? "Click a dug trench  /  Esc to cancel" :
+                    play.TrenchPlaces.Count==0 ? "No free positions within reach" :
+                    !play.TrenchFits ? Join(Phrase("Only {0} of ",play.TrenchPlaces.Count),
+                        Phrase("{0} places free  /  Extend the trench or select fewer troops",play.TrenchNeeded)) :
+                    Phrase(play.Mode==Tool.Occupy ? "Click to occupy trench  /  {0} infantry  /  Shift to run" :
+                        "Right-click to occupy trench  /  {0} infantry  /  Shift to run",play.TrenchNeeded);
+                if (play.Mode==Tool.Occupy) { Toast(trench); return; }
+                hint=trench;
             }
             if (play.Aiming) MoveArrow();
             else if (play.House!=null) HouseOrders(play.House);

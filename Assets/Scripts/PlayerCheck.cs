@@ -645,6 +645,8 @@ namespace Siltline
                 yield return CloseUp(field,lens,target);
             else if (Flag("-check-motion"))
                 yield return Crossing(field,target);
+            else if (Flag("-check-trench"))
+                yield return TrenchWatch(field,hud,lens,target);
             else if (Flag("-check-squad"))
                 yield return Squad(field,lens,target);
             else if (Flag("-check-zoom"))
@@ -2069,6 +2071,104 @@ namespace Siltline
                 return q;
             }
             throw new Exception("No open field for replay");
+        }
+
+        static IEnumerator TrenchWatch(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var axis=field.Rig.Right;
+            var center=OpenField(game,axis);
+            for (int i=-6;i<6;i++) game.Map.Excavate(center+axis*i,center+axis*(i+1));
+            var team=game.StageCheck(1,Role.Line,center+field.Rig.North*8);
+            var group=game.Groups[team.Id];
+            field.Act(Action.Group,group.Id);
+            field.Rig.Inspect(center,true);
+            for (int i=0;i<90;i++) yield return null;
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            mouse.MakeCurrent();
+            var at=(Vector2)lens.WorldToScreenPoint(center.World(game.Map.Elevation(center)));
+            using var film=DetailFilm.Open(lens,target,"TrenchWatch");
+            Point(mouse,at);
+            for (int i=0;i<(film==null ? 4 : 72);i++)
+            {
+                yield return null;
+                film?.Frame();
+            }
+            Require(field.TrenchNeeded==6 && field.TrenchFits ? null :
+                $"Trench preview {field.TrenchPlaces.Count}/{field.TrenchNeeded} at {field.WorldMouse-center}, HUD {field.OverHud}");
+            Save(lens,target,"OccupyTrench");
+            var state=new UnityEngine.InputSystem.LowLevel.MouseState { position=at };
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+            yield return null;
+            Point(mouse,at);
+            yield return null;
+            Require(group.TrenchPosts!=null ? null : "Right-click missed the trench");
+            Point(mouse,new Vector2(1090,50));
+            if (film==null) for (int i=0;i<500;i++) game.Tick();
+            for (int i=0;i<1500 && group.Activity!="Holding trench";i++)
+            {
+                yield return null;
+                film?.Frame();
+            }
+            for (int i=0;i<80;i++)
+            {
+                yield return null;
+                film?.Frame();
+            }
+            foreach (var p in team.People) Require(p.AtTrench && p.Sheltered ? null : $"Off the floor: {p.Name} at {p.Position-center}");
+            Require(group.Activity=="Holding trench" ? null : group.Activity);
+            Save(lens,target,"HoldingTrench");
+
+            // Test the animated head against the bank, not just the pose request.
+            var head=GameObject.Find($"{group.Call} 1").GetComponentsInChildren<Transform>().Single(t=>t.name=="Head");
+            float low=float.PositiveInfinity,high=float.NegativeInfinity;
+            bool raised=false,lowered=false;
+            for (int frame=0;frame<480;frame++)
+            {
+                yield return null;
+                film?.Frame();
+                float height=head.position.y-game.Map.Natural(team.Position);
+                high=Mathf.Max(high,height);
+                low=Mathf.Min(low,height);
+                if (!raised && height>.32f)
+                {
+                    Save(lens,target,"TrenchLookout");
+                    raised=true;
+                }
+                if (raised && !lowered && height<.07f)
+                {
+                    Save(lens,target,"TrenchCover");
+                    lowered=true;
+                }
+                if (lowered && (film==null || frame>=360)) break;
+            }
+            Require(raised && lowered ? null : $"Lookout head above ground {low:F2} to {high:F2} m");
+            yield return Click(mouse,hud.ControlCenter(Action.OccupyTrench));
+            Require(field.Mode==Tool.Occupy ? null : "No Occupy tool on squad card");
+            int order=group.Issued;
+            var turf=center+field.Rig.North*2.8f;
+            var grass=(Vector2)lens.WorldToScreenPoint(turf.World(game.Map.Elevation(turf)));
+            Require(hud.Hit(grass,out _).action==Action.Ground && game.Map.CutWeight(field.Rig.Intersect(grass))==0 ?
+                null : $"Invalid test ground at {grass} near {field.Rig.Intersect(grass)-center}");
+            yield return Click(mouse,grass);
+            Require(field.Mode==Tool.Occupy && group.Issued==order ? null : $"Occupy on bare ground: {field.Mode} / {group.Task} at {field.WorldMouse-center}");
+            Point(mouse,at);
+            for (int i=0;i<4;i++) yield return null;
+            Save(lens,target,"TrenchOrder");
+            yield return Click(mouse,at);
+            Require(field.Mode==Tool.Select && group.Issued==order+1 && group.TrenchPosts!=null ?
+                null : "Could not reassign via Occupy");
+            Point(mouse,at);
+            yield return null;
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+            yield return null;
+            Point(mouse,at+Vector2.up*130);
+            yield return null;
+            Require(group.TrenchPosts==null && group.Task=="Move" ? null : "Trench captured right-drag");
+            field.Issue(center+field.Rig.North*8);
+            for (int i=0;i<400;i++) game.Tick();
+            Require(team.People.All(p=>!p.InTrench && !p.TrenchDuty) ? null : "Squad refused to leave trench");
+            Debug.Log($"TRENCH right-click, six in cover, head above ground {low:F2} to {high:F2} m");
         }
 
         static IEnumerator Squad(FieldGame field,Camera lens,RenderTexture target)
@@ -3804,6 +3904,7 @@ namespace Siltline
                 }
                 CheckButton(Action.RosterPage,1);
                 CheckButton(Action.Posture,-1);
+                CheckButton(Action.OccupyTrench,0);
                 CheckButton(Action.Pause,0);
                 CheckButton(Action.Traffic,0);
                 CheckButton(Action.Menu,0);

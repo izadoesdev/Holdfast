@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace Siltline
 {
-    public enum Tool { Select, Build, Rally }
+    public enum Tool { Select, Build, Rally, Occupy }
     public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading }
     public enum Action
     {
@@ -15,7 +15,7 @@ namespace Siltline
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
-        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage
+        Reinforce, Fortify, HelpWork, DismissHouse, Posture, DigIn, RosterPage, OccupyTrench
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -58,7 +58,7 @@ namespace Siltline
         internal Vector2 AimPoint { get; private set; }
         internal Vector2 AimHeading { get; private set; }
         Vector2 aimPress;
-        bool aimRun, rotatingSite;
+        bool aimRun, aimTrench, rotatingSite;
         public bool OverHud { get; private set; }
         public bool Boxing => Dragging && Mode == Tool.Select && (Pointer-DragStart).sqrMagnitude > Prefs.Drag.Value*Prefs.Drag.Value;
         public Group Hovered { get; private set; }
@@ -97,6 +97,10 @@ namespace Siltline
         internal List<Vector2> PreviewRoute { get; private set; }
         internal int PreviewLength { get; private set; }
         public Assignment HoveredWork { get; private set; }
+        internal readonly List<Vector2> TrenchPlaces=new();
+        internal int TrenchNeeded { get; private set; }
+        internal bool TrenchFits => TrenchNeeded>0 && TrenchPlaces.Count==TrenchNeeded;
+        internal bool ShowTrench => TrenchNeeded>0 && AimHeading==Vector2.zero && (Mode==Tool.Occupy || Pulse<=0);
         public Group First => Selection.Count > 0 ? Selection[0] : null;
         // Milliseconds spent in parts of the last frame, read by the player benchmark.
         internal double SimulationMs, FieldMs, MarksMs;
@@ -300,6 +304,8 @@ namespace Siltline
             HoveredStructure = Conversion = House = null;
             DiggingIn=false;
             HoveredWork = null;
+            TrenchNeeded=0;
+            TrenchPlaces.Clear();
             Path.Clear();
             OpenRoofs.Clear();
             Message = Invalid = null;
@@ -386,7 +392,7 @@ namespace Siltline
         void ReleasePointer()
         {
             if (Aiming) View?.ClearArrivals();
-            Aiming=rotatingSite=false;
+            Aiming=aimTrench=rotatingSite=false;
             AimHeading=default;
             Dragging = draggingMap = false;
             trenchStart=null;
@@ -648,6 +654,13 @@ namespace Siltline
             var before = Menu;
             if (controls && keyboard!=null) KeyboardOrders(keyboard);
             Settle();
+            TrenchNeeded=0;
+            TrenchPlaces.Clear();
+            if (Mode==Tool.Occupy && !Modal && First==null) Cancel();
+            if (!Modal && First!=null && (!OverHud || aimTrench) &&
+                (Mode==Tool.Occupy || aimTrench || Mode==Tool.Select && !Dragging && !Aiming &&
+                 HoveredStructure==null && HoveredWork==null))
+                TrenchNeeded=Game.PlanOccupation(Selection,aimTrench ? AimPoint : WorldMouse,TrenchPlaces);
             // A keyboard transition invalidates the hit from the previous panel.
             if (controls && mouse!=null && Menu==before && Modal==wasModal)
                 MouseOrders(mouse, hit, fieldLabel);
@@ -906,7 +919,11 @@ namespace Siltline
             float threshold=Mathf.Max(7,Prefs.Drag.Value);
             AimHeading=(Pointer-aimPress).sqrMagnitude>threshold*threshold ?
                 (WorldMouse-AimPoint).normalized : default;
-            if (mouse.rightButton.wasReleasedThisFrame) Issue(AimPoint,aimRun,AimHeading);
+            if (mouse.rightButton.wasReleasedThisFrame)
+            {
+                if (aimTrench && AimHeading==Vector2.zero) TakeTrench(aimRun);
+                else Issue(AimPoint,aimRun,AimHeading);
+            }
             if (!mouse.rightButton.isPressed) ReleasePointer();
         }
 
@@ -973,14 +990,16 @@ namespace Siltline
                     Result(sent ? null : "Nobody selected can build that",$"Helping build the {HoveredWork.Plan.Name.ToLowerInvariant()}");
                     if (sent) Mark(HoveredWork.Focus);
                 }
-                else if (!OverHud && mouse.rightButton.wasPressedThisFrame && First!=null && Hovered==null)
+                else if (!OverHud && mouse.rightButton.wasPressedThisFrame && First!=null && (Hovered==null || TrenchNeeded>0))
                 {
                     Aiming=true;
+                    aimTrench=TrenchNeeded>0;
                     AimPoint=WorldMouse;
                     aimPress=Pointer;
                     aimRun=shift;
                     AimMove(mouse);
                 }
+                else if (TrenchNeeded>0) TakeTrench(shift);
                 else if (!OverHud) Issue(WorldMouse,shift);
                 return;
             }
@@ -1039,6 +1058,7 @@ namespace Siltline
                 else if (HoveredStructure != null && SelectGarrison(HoveredStructure,shift)) { }
                 else if (!shift) Selection.Clear();
             }
+            else if (Mode==Tool.Occupy) TakeTrench(k!=null && k.shiftKey.isPressed);
             else if (Mode == Tool.Rally)
             {
                 if (!Game.SetRally(WorldMouse))
@@ -1289,6 +1309,9 @@ namespace Siltline
                     if (id>0 && id<Game.Sites.Count)
                         Notify($"Supply road to {Game.Sites[id].Name}: {Game.Sites[id].Priority.ToString().ToLowerInvariant()}");
                     break;
+                case Action.OccupyTrench:
+                    BeginTool(Tool.Occupy);
+                    break;
                 case Action.DigIn:
                     BeginBuild(Works.Trench);
                     DiggingIn=Mode==Tool.Build && Construction==Works.Trench;
@@ -1437,10 +1460,10 @@ namespace Siltline
                     foreach (var squad in Selection)
                     {
                         if (!Game.CanOrder(squad) || !squad.Stats.Human || squad.Busy ||
-                            squad.Garrison>=0 || squad.Target>=0) continue;
+                            squad.Posted) continue;
                         if (SquadCenter(squad,out var at) && Game.Move(squad,at)) ++sent;
                     }
-                    Result(sent==0 ? "Select mobile infantry outside buildings" : null,
+                    Result(sent==0 ? "Select infantry outside buildings and trenches" : null,
                         sent==1 ? "Squad regrouping" : $"{sent} squads regrouping");
                     break;
                 case Action.LocateStray:
@@ -1687,6 +1710,20 @@ namespace Siltline
             House=house;
             HousePointer=Pointer;
             ReleasePointer();
+        }
+
+        void TakeTrench(bool run)
+        {
+            if (!TrenchFits)
+            {
+                Result(TrenchNeeded==0 ? "Choose a dug trench" : TrenchPlaces.Count==0 ? "No free positions within reach" :
+                    $"Only {TrenchPlaces.Count} of {TrenchNeeded} places free / Extend the trench or select fewer troops",null);
+                return;
+            }
+            if (!Game.OccupyTrench(Selection,TrenchPlaces,run)) return;
+            if (Mode==Tool.Occupy) Cancel();
+            Mark(TrenchPlaces[0]);
+            Result(null,$"Occupy trench  /  {TrenchNeeded} infantry"+(run ? "  /  Run" : ""));
         }
 
         // Only an explicit fortify order spends supplies or singles out a crew.
