@@ -23,6 +23,26 @@ namespace Siltline.Editor
                 lens.targetTexture = target;
                 lens.aspect = 1.6f;
                 FieldCamera Rig() => new FieldCamera(lens,map) { Inset = .2f };
+                foreach (District district in Enum.GetValues(typeof(District)))
+                {
+                    var field=district==District.Alder ? map : new Battlefield(Vale.Load(district));
+                    var rig=new FieldCamera(lens,field);
+                    var home=field.Layout.home;
+                    var enemy=Battlefield.Mirror(home);
+                    void CheckOpening()
+                    {
+                        var own=lens.WorldToViewportPoint(home.World(field.Elevation(home)));
+                        var rival=lens.WorldToViewportPoint(enemy.World(field.Elevation(enemy)));
+                        Require(own.x>0 && own.x<1 && own.y>0 && own.y<1 &&
+                            Mathf.Abs(own.x-rival.x)<.001f && rival.y>own.y,
+                            district+" should open over the home base looking toward its opponent");
+                    }
+                    CheckOpening();
+                    rig.TitleShot(1);
+                    rig.EndTitleShot();
+                    RunFrames(rig,60);
+                    CheckOpening();
+                }
                 Motion(Rig());
                 Response(Rig());
                 Commands(Rig());
@@ -256,10 +276,11 @@ namespace Siltline.Editor
             Still(rig);
             rig.Center(Vector2.zero);
             rig.Steer(Dt,grab);
-            grab.Pointer.x += 300;
+            float towardWest = Mathf.Sign(rig.Right.x);
+            grab.Pointer.x += 300*towardWest;
             rig.Steer(Dt,grab);
             Require(rig.Focus.x == 0,"drag passed map boundary");
-            grab.Pointer.x -= 10;
+            grab.Pointer.x -= 10*towardWest;
             rig.Steer(Dt,grab);
             Require(rig.Focus.x > .1f,"drag stuck after reversing at edge");
             rig.Halt();

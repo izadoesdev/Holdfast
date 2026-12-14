@@ -286,7 +286,7 @@ namespace Siltline
             Text("Rival command",x,y+468,20,paper,Type.Heavy);
             for (int i=0;i<3;i++)
                 Option(new Rect(x+186+i*121,y+446,116,44),play.Prefs.Rival.Labels[i],Action.Rival,(int)rules.Rival==i,i);
-            Text($"Review every {rules.ReviewInterval/20f:0.#}s   /   Staff delay {rules.StaffDelay/20}s   /   Excavators: {rules.Excavators}",
+            Text($"Review every {rules.ReviewInterval/20f:0.#}s   /   Staff delay {rules.StaffDelay/20}s   /   1 digger per side",
                 x,y+514,18,quiet,max:546);
             Button(new Rect(x,y+544,144,54),"Back",Action.Back);
             Button(new Rect(x+165,y+544,381,54),"Deploy    [Enter]",Action.Deploy,true);

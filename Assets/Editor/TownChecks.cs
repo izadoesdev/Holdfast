@@ -352,8 +352,8 @@ namespace Siltline.Editor
             var player=new Skirmish(vale,new MatchRules(BattleMode.TownControl,townTarget:Town.Short));
             var first=player.Towns[0];
             Require(player.CompanyScore==0 && player.RivalScore==0 && first.Owner==0,"fresh match");
-            var scout=player.Groups[3];
-            Require(scout.Role==Role.Scout && player.Move(scout,first.Center),"opening order");
+            var scout=player.Groups[2];
+            Require(player.Groups.Count==3 && scout.Role==Role.Scout && player.Move(scout,first.Center),"opening order");
             while (player.CompanyScore==0 && player.Ticks<2400) player.Tick();
             int score=player.CompanyScore;
             Require(score>0 && first.Owner==1,"company never reached first town");

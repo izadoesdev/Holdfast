@@ -33,7 +33,7 @@ namespace Siltline
     {
         public Camera Lens { get; }
         public Vector2 Focus { get; private set; }
-        public float Span { get; private set; } = Opening;
+        public float Span { get; private set; }
         public float PanSpeed = 1, ZoomSpeed = 1, TurnSpeed = 1, ShiftBoost = 1.74f;
         public bool ReverseWheel;
         // Share of the screen's width the HUD sidebar covers on the right: the
@@ -41,7 +41,7 @@ namespace Siltline
         public float Inset { get; set; }
         // Q and E belong to the build tool while a building is being placed.
         public bool SpinLocked { get; set; }
-        public float Bearing { get; private set; } = 27;
+        public float Bearing { get; private set; }
         public bool Wide => Span >= 60;
         // 0 up close, 1 from the field view outwards: the HUD cross-fades
         // unit labels into counters over this band instead of switching at once.
@@ -66,7 +66,7 @@ namespace Siltline
         readonly Battlefield map;
         Vector2 goal, lastPointer;
         Vector3 held;
-        float spanGoal = Opening, bearingGoal = 27, pivot;
+        float spanGoal, bearingGoal, pivot;
         Vector2? zoomAt;
         bool gliding, turning, optionDrag;
         // A trackpad keeps scrolling after the fingers lift. That tail is swallowed
@@ -102,10 +102,19 @@ namespace Siltline
             lens.nearClipPlane = .18f;
             lens.allowMSAA = true;
             Landscape.Sky(lens);
-            Focus = goal = Battlefield.Clamp(map.Layout.home+new Vector2(9,-.75f));
-            pivot = GroundHeight(Focus);
+            SetOpening();
             Apply();
             watched = (Focus,pivot,Bearing,Span);
+        }
+
+        void SetOpening()
+        {
+            var home=map.Layout.home;
+            var forward=Battlefield.Mirror(home)-home;
+            Bearing = bearingGoal = Mathf.Atan2(forward.x,forward.y)*Mathf.Rad2Deg;
+            Focus = goal = Battlefield.Clamp(home+new Vector2(9,-.75f));
+            Span = spanGoal = Opening;
+            pivot = GroundHeight(Focus);
         }
 
         // Immediate: dragging the minimap, following a target, scripted checks.
@@ -199,11 +208,14 @@ namespace Siltline
                   float.IsFinite(pivot) && float.IsFinite(Bearing)))
             {
                 Debug.LogWarning($"Camera recovered from an invalid state: focus {Focus}, span {Span}, pivot {pivot}, bearing {Bearing}");
-                bool known = applied.span > 0;
-                Focus = goal = known ? applied.focus : Battlefield.Clamp(map.Layout.home+new Vector2(9,-.75f));
-                Span = spanGoal = known ? applied.span : Opening;
-                Bearing = bearingGoal = known ? applied.bearing : 27;
-                pivot = known ? applied.pivot : GroundHeight(Focus);
+                if (applied.span>0)
+                {
+                    Focus = goal = applied.focus;
+                    Span = spanGoal = applied.span;
+                    Bearing = bearingGoal = applied.bearing;
+                    pivot = applied.pivot;
+                }
+                else SetOpening();
                 gliding = turning = Grabbing = false;
                 zoomAt = null;
             }

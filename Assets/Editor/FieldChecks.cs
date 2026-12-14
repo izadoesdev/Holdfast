@@ -294,7 +294,12 @@ namespace Siltline.Editor
                 var rules=new MatchRules(BattleMode.Holdout,1,100,difficulty);
                 var a=new Skirmish(vale,rules);
                 var b=new Skirmish(vale,rules);
-                Require(a.Rival.Count==1+rules.Excavators && a.Company.Count==3,"starting companies "+difficulty);
+                foreach (var side in new[]{a.Company,a.Rival})
+                {
+                    var units=a.Sections(side.Side);
+                    Require(side.Count==2 && units.Count==2 && units[0].Role==Role.Engineer && units[1].Role==Role.Mole,
+                        $"starting company on side {side.Side}, {difficulty}");
+                }
                 Require(a.Rival.Supplies==100 && a.Rival.Personnel==0,"opening stock "+difficulty);
                 for (int tick=1;tick<=rules.Deadline;tick++)
                 {
@@ -416,13 +421,14 @@ namespace Siltline.Editor
 
                 // Pan over the middle bridge: the picture moves the same distance
                 // every frame, with no step where the ground drops to the water.
-                rig.Center(new Vector2(vale.middle[108]-60,138));
+                rig.Center(new Vector2(vale.middle[108]-60,108));
+                var east=new Vector2(rig.Right.x,rig.North.x);
                 Vector3 Picture() => lens.transform.position-lens.transform.forward*Vector3.Dot(lens.transform.position,lens.transform.forward);
                 var last=Picture();
                 float slowest=float.MaxValue, fastest=0;
                 for (int i=0;i<150;i++)
                 {
-                    rig.Steer(dt,new CameraInput{Pointer=center,Pan=Vector2.right});
+                    rig.Steer(dt,new CameraInput{Pointer=center,Pan=east});
                     var now=Picture();
                     float step=(now-last).magnitude;
                     last=now;
@@ -433,9 +439,9 @@ namespace Siltline.Editor
                 float lift=fastest/slowest-1;
                 Require(lift<.05f,$"picture jolted {lift:P0} crossing the river");
 
-                Run(900,new CameraInput{Pointer=center,Pan=Vector2.right,Fast=true});
+                Run(900,new CameraInput{Pointer=center,Pan=east,Fast=true});
                 var edge=rig.Focus;
-                Run(20,new CameraInput{Pointer=center,Pan=Vector2.left});
+                Run(20,new CameraInput{Pointer=center,Pan=-east});
                 Require((rig.Focus-edge).magnitude>2,"stuck at the district edge");
 
                 // A slow trackpad scroll on a 120 Hz display zooms: it isn't noise.
@@ -547,8 +553,8 @@ namespace Siltline.Editor
         static void Opening(Vale vale)
         {
             var game=new Skirmish(vale);
-            Require(game.Bases==1 && game.Groups.Count==3 && game.Groups[0].Role==Role.Engineer &&
-                game.Groups[1].Role==Role.Mole && game.Groups[2].Role==Role.Mole,"starting roster");
+            Require(game.Bases==1 && game.Groups.Count==2 && game.Groups[0].Role==Role.Engineer &&
+                game.Groups[1].Role==Role.Mole,"starting roster");
             Require(game.Map.Cuts.Count==0 && game.Personnel==0,"no prebuilt trenches or recruits");
             Require(game.Deploy(Role.Line,out _)!=null && game.Supplies==100,"personnel gate");
             var positions=new List<Vector2>();
@@ -701,7 +707,7 @@ namespace Siltline.Editor
             Require(group.Pending && initial==group.Position,"instant order or reply");
             Advance(game,5);
             Require(!group.Pending && group.Position!=initial,"missing acknowledgement");
-            Require(game.Groups[1].Issued==0 && game.Groups[2].Issued==0,"unselected diggers dispatched");
+            Require(game.Groups[1].Issued==0,"unselected digger dispatched");
             game.UpdateCourse(group);
             Require(group.Course.Count>0 && group.Place=="B5","destination or planned route missing");
             Advance(game,55);
@@ -841,7 +847,7 @@ namespace Siltline.Editor
                 Require(!p.Mobile && p.Health==Condition.Dead,"a fatal outcome was revived");
             }
             Advance(game,8);
-            Require(game.Count==2 && game.Groups[0].Dead==4 && game.Groups[0].Activity=="No survivors" &&
+            Require(game.Count==1 && game.Groups[0].Dead==4 && game.Groups[0].Activity=="No survivors" &&
                 game.Headquarters.Fatalities==4,"permanent losses not reported correctly");
             int finalReport=game.Groups[0].ReportedAt;
             Advance(game,12);
@@ -898,6 +904,8 @@ namespace Siltline.Editor
             Skirmish Encounter(float gap,out Section open,out Section dug,bool excavate=true)
             {
                 var game=new Skirmish(vale);
+                // This replay compares the same two seeded squads on every run.
+                game.StageSecondDiggers();
                 open=game.StageCheck(1,Role.Line,at);
                 dug=game.StageCheck(-1,Role.Line,at+Vector2.right*gap);
                 if (excavate) game.Map.Excavate(dug.Destination-Vector2.up*10,dug.Destination+Vector2.up*10);
@@ -1946,13 +1954,14 @@ namespace Siltline.Editor
         static void Construction(Vale vale)
         {
             var game=new Skirmish(vale);
+            var second=game.Groups[game.StageDigger(game.Company).Id];
             Vector2 start=vale.home+new Vector2(9,-2),end=start+Vector2.right*7;
             var site=vale.home+new Vector2(-12,-38);
             Require(game.Commission(Works.ForwardBase,site,site)!=null,"base without staff");
-            Require(game.CheckWork(Works.Trench,start,game.Groups[2].Position,game.Groups[1])==null,"an idle digger in the way blocks work");
+            Require(game.CheckWork(Works.Trench,start,second.Position,game.Groups[1])==null,"an idle digger in the way blocks work");
             Require(game.Commission(Works.Trench,start,start)!=null,"zero length");
-            Require(game.Commission(Works.Trench,start,end,game.Groups[2])==null,"dig request");
-            Require(game.Groups[2].Pending && !game.Groups[1].Pending,"selected digger");
+            Require(game.Commission(Works.Trench,start,end,second)==null,"dig request");
+            Require(second.Pending && !game.Groups[1].Pending,"selected digger");
             game.Cancel(game.WorksInProgress[0]);
             Advance(game,3);
             Require(game.Supplies==100 && game.Map.Cuts.Count==0 && game.WorksInProgress.Count==0,"cancel and refund");
@@ -2045,6 +2054,7 @@ namespace Siltline.Editor
         static string Labour(Vale vale)
         {
             var game=new Skirmish(vale);
+            var dozer=game.StageDigger(game.Company);
             game.Company.Supplies+=2500;
             game.Company.Personnel+=80;
             Require(game.Deploy(Role.Line,out var squad)==null,"squad");
@@ -2130,13 +2140,12 @@ namespace Siltline.Editor
                     who+=$" {person.Duty} walking {person.Walking} goal {project.Away(person.Goal):F1} m out {person.Health};";
                 }
             Require(inside==0,$"{inside} still standing on the site:{who} at {game.Ticks*Skirmish.Step:F0} s");
-            var from=game.Groups[2].Position;
-            Require(game.Help(project,new[]{game.Groups[2]},false),"excavator sent to level the site");
+            var from=dozer.Position;
+            Require(game.Help(project,new[]{game.Groups[dozer.Id]},false),"excavator sent to level the site");
             float before=project.Progress;
             // The excavator may be across the district.
             for (int t=0;t<20*90 && project.Progress<=before;t++) game.Tick();
             string track=$" from {from}, {project.Away(from):F0} m off";
-            var dozer=game.Teams(1)[game.Groups[2].Id];
             Require(project.Progress>before,$"site work under way: digger {dozer.Work?.Type} '{dozer.Response}' walking {dozer.Leader.Walking} stall {dozer.Leader.Stall} {dozer.Leader.Duty} {project.Away(dozer.Position):F1} m from the site, headway {dozer.Leader.Headway:F2}, progress {project.Progress:P0}"+track);
             return $"squad sandbags, queued nest and bunker, idle crew took the clinic, zigzag branch of {job.Path.Count} points joined";
         }
@@ -2520,7 +2529,7 @@ namespace Siltline.Editor
             float at=job.Progress;
             for (int t=0;t<20*120 && game.WorksInProgress.Contains(job);t++) game.Tick();
             Require(!game.WorksInProgress.Contains(job) || job.Progress>at+.1f,$"job held by a dead crew: {at:P0} -> {job.Progress:P0}, spare {spare.Work?.Type} '{spare.Response}'");
-            Require(game.Count==3,$"the dead crew still takes a unit slot ({game.Count} units)");
+            Require(game.Count==2,$"the dead crew still takes a unit slot ({game.Count} units)");
             return "dead crew's job taken over";
         }
 
@@ -3368,12 +3377,13 @@ namespace Siltline.Editor
             isolated.Distribute(isolated.Company);
             Require(straggler.Ammo==0,"separated soldier refilled remotely");
             var jam=new Skirmish(vale);
+            int vacancies=jam.Slots-jam.Count;
+            for (int i=0;i<vacancies;i++) jam.StageCheck(1,Role.Scout,new Vector2(15,150+i*6));
             // Keep this bunkhouse outside the main crew's automatic retake radius.
             var capacity=new Site{ Type=Works.Bunkhouse,Side=1,Position=new Vector2(190,50),Name="Remote" };
             jam.Sites.Add(capacity);
             jam.Company.Supplies=1000;
             jam.Company.Personnel=100;
-            for (int i=0;i<4;i++) jam.StageCheck(1,Role.Scout,new Vector2(15,150+i*6));
             Require(jam.Enqueue(Role.Medic)==null,"capacity fixture rejected");
             capacity.Lost=true;
             capacity.Capture=1;
@@ -3399,7 +3409,7 @@ namespace Siltline.Editor
                 game.Tick();
                 Require(game.Rival.Supplies>=0 && game.Company.Supplies>=0,"spent below zero");
             }
-            Require(!game.Rival.Works.Exists(w=>w.Type!=Works.Trench) && game.Rival.Count==3 &&
+            Require(!game.Rival.Works.Exists(w=>w.Type!=Works.Trench) && game.Rival.Count==2 &&
                 game.Rival.Queue.Count==0 && game.Rival.Sites.Count==1,"resident force built or recruited on credit");
             return "no credit";
         }

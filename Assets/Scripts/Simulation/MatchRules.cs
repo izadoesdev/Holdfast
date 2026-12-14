@@ -8,10 +8,9 @@ namespace Siltline
     {
         public readonly BattleMode Mode;
         public readonly Difficulty Rival;
-        // Ticks at 20 Hz. Veteran preserves the original commander's timing and roster.
+        // Ticks at 20 Hz. Veteran uses the original command timing.
         internal int ReviewInterval => Rival switch { Difficulty.Easy=>200, Difficulty.Regular=>150, _=>100 };
         internal int StaffDelay => Rival switch { Difficulty.Easy=>40, Difficulty.Regular=>20, _=>0 };
-        internal int Excavators => (int)Rival;
         public readonly int Minutes, Supplies;
         public readonly int TownTarget;
         readonly string townObjective;

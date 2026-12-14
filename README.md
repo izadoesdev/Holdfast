@@ -13,7 +13,8 @@ at runtime. The imported art is included; you don't need Blender to play.
 
 Choose **New battle** to pick a 640 × 512 metre district. Both starting bases
 have a 60 metre building radius. Leave the short supply road to the nearest
-map edge open for deliveries.
+map edge open for deliveries. Every battle and rematch opens over FOB Alder
+with the camera facing FOB Thorn.
 
 - **Alder Reach** starts in the northwest. Six crossings link the west bank
   to orchards, farmland and the eastern mill. The rival starts in the southeast.
@@ -87,10 +88,10 @@ red is the rival's and white is neutral.
 ### Difficulty and settings
 
 Choose **Easy**, **Regular** or **Veteran** in Gameplay or New battle.
-The rival reviews its field plan every 10, 7.5 or 5 seconds, takes 2, 1 or 0
-seconds to respond to reports, and starts with 0, 1 or 2 excavators alongside
-its engineers. Veteran preserves the original opponent. All three use the same
-radio reports, purchasing cadence, delivery schedule, prices and dispatch times.
+The rival reviews its field plan every 10, 7.5 or 5 seconds and takes 2, 1 or 0
+seconds to respond to reports. Both sides start with one digger on every
+difficulty. Radio reports, purchasing cadence, deliveries, prices and dispatch
+times stay the same.
 
 - **Video:** window mode, output resolution, refresh rate, frame cap or VSync,
   3D render scale and a performance overlay. Detailed mode averages FPS, frame
@@ -110,7 +111,7 @@ radio reports, purchasing cadence, delivery schedule, prices and dispatch times.
 - **Gameplay:** start paused, pause on focus loss, fast-forward speed, double-click
   timing, box selection threshold and Ctrl/Cmd-click orders.
 
-**Start with one FOB, one four-person crew and two diggers.** By default you have 100 supplies and no
+**Start with one FOB, one four-person crew and one digger.** By default you have 100 supplies and no
 unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
 The first truck brings six people, enough for one rifle squad. On Alder Reach and Frostmill,
 staffing a research lab instead leaves four available. Each later truck brings three people. Researching **Volunteers** adds one person per truck.

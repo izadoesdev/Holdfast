@@ -31,6 +31,8 @@ namespace Siltline
         readonly List<Person> people = new List<Person>();
         readonly Force[] sides;
 
+        public int OpeningCount { get; }
+
         public Skirmish(Vale layout) : this(layout,new MatchRules(BattleMode.Conquest)) {}
 
         // `seed` gives the resident commander's choices their chance; the
@@ -63,13 +65,11 @@ namespace Siltline
                 Map.TrenchHubs.Add(new TrenchHub(home.Plan,home.Position,home.Yaw,f.Side,home,main:true));
                 var toward = new Vector2(f.Side,0);
                 Add(f.Side,Role.Engineer,NextCall(f,Role.Engineer),f.Yard+toward*12+Vector2.up*f.Side);
-                if (f==Company || rules.Excavators>=1)
-                    Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*9+Vector2.up*9*f.Side);
-                if (f==Company || rules.Excavators>=2)
-                    Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*18-Vector2.up*5*f.Side);
+                Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*9+Vector2.up*9*f.Side);
                 if (rules.Towns)
                     Add(f.Side,Role.Scout,NextCall(f,Role.Scout),f.Yard+toward*19+Vector2.up*6*f.Side);
             }
+            OpeningCount=Company.Count;
             var goal=layout.OpenCountry ? "flag" : "town";
             var direction=layout.OpenCountry ? (other.y>camp.y ? "northeast" : "southeast") : "east";
             Headquarters.LogAt(0,rules.Towns ? $"Scouts ready. Right-click a {goal} to send them." :

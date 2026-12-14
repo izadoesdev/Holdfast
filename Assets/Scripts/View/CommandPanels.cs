@@ -1159,7 +1159,7 @@ namespace Siltline
             ToolIcon(new Rect(cx,r.y+42,36,30),18,Action.Frame,"Focus   F");
         }
 
-        bool ShowOpening => play.Prefs.Tips.Enabled && Game.Count<=(Game.Rules.Towns?4:3) && Game.Seconds<240 && play.Mode==Tool.Select && !ExpandedMap;
+        bool ShowOpening => play.Prefs.Tips.Enabled && Game.Count<=Game.OpeningCount && Game.Seconds<240 && play.Mode==Tool.Select && !ExpandedMap;
 
         // First minutes: what to do, in the corner where unit cards appear later.
         void Opening(Rect r)
