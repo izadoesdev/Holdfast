@@ -353,8 +353,10 @@ namespace Siltline
             // A direct advance takes the best covered way in (see Plan); fire
             // and flank needs covered ground out to the sides. Ground counts
             // for at most ten either way: it informs the choice, not makes it.
-            float ground=Mathf.Clamp((any-sides)*.25f,-10,10);
-            float advance=44+ground+(front>=any-10 ? 6 : 0)+(enemy<mine*.5f ? 10 : 0)+18*Record(target,Approach.Advance)-Habit(Approach.Advance)+Luck(20);
+            // Compare independent samples. The best overall score already
+            // includes the sides, so subtracting them could never favour them.
+            float ground=Mathf.Clamp((front-sides)*.25f,-10,10);
+            float advance=44+ground+(front>=any-10 ? 6 : 0)+(known>0 && enemy<mine*.5f ? 10 : 0)+18*Record(target,Approach.Advance)-Habit(Approach.Advance)+Luck(20);
             float flank=pair ? 44-ground+(guns ? 8 : 0)+(enemy>=mine*.8f ? 6 : 0)+18*Record(target,Approach.Flank)-Habit(Approach.Flank)+Luck(20) : float.MinValue;
             float feint=pair && spread>0 ? 36+(guns ? 6 : 0)+(enemy>=mine*.8f ? 10 : 0)+18*Record(target,Approach.Feint)-Habit(Approach.Feint)+Luck(20) : float.MinValue;
             // A probe finds out what holds a place nobody has attacked lately;
