@@ -129,8 +129,10 @@ namespace Siltline
         readonly Person vehicle;
         readonly SupplyRun truck;
 
-        internal RoadUser(Person person,SupplyRun run) { vehicle=person; truck=run; }
+        internal RoadUser(Person person,SupplyRun run) { vehicle=person; truck=run; Side=person?.Team.Side ?? 0; }
 
+        internal int Side;
+        internal float Eye => vehicle?.Team.Stats.Eye ?? Profile.Roster[(int)Role.Hauler].Eye;
         internal bool Parked => !Moving || Still>=QueuedTicks;
         internal float HalfLength => truck!=null || vehicle.Team.Role==Role.Hauler ? 4.2f : 2.9f;
         internal bool Contains(Vector2 point)
@@ -323,6 +325,7 @@ namespace Siltline
         readonly Person[] cells = new Person[CellWidth*(Battlefield.Height/3+4)];
         readonly System.Collections.Generic.List<int> occupiedCells = new(256);
         readonly System.Collections.Generic.List<Person> vehicles = new System.Collections.Generic.List<Person>();
+        readonly RoadGrid roadGrid=new();
         public Motion FriendlyMotion(Group group, int index, float fraction)
         {
             if (group.ReportedAt < 0 || group.Id >= Groups.Count || Groups[group.Id] != group)
@@ -378,9 +381,11 @@ namespace Siltline
                 foreach (var site in f.Sites)
                     if (site.Run is { Wrecked:false } run && !site.Lost)
                     {
+                        run.Driver.Side=f.Side;
                         run.Driver.Begin(run.Position,run.Facing,run.Moving && !f.Sites[0].Lost,run.RoadTarget,1);
                         traffic.Add(run.Driver);
                     }
+            roadGrid.Build(traffic);
             for (int i=0; i<people.Count; ++i)
             {
                 var a = people[i];
@@ -448,7 +453,7 @@ namespace Siltline
                 a.Neighbor=cells[key];
                 if (a.Neighbor==null) occupiedCells.Add(key);
                 cells[key]=a;
-                if (mobile) a.ShareRoad(Map.Routes,Ticks,walking);
+                if (mobile) a.ShareRoad(Map,roadGrid,Ticks,walking);
             }
             foreach (var driver in traffic)
                 if (driver.Moving) Clearance(driver,driver.Target);
@@ -471,6 +476,7 @@ namespace Siltline
             {
                 var a=vehicles[i];
                 if (!a.Mobile || a.Team.Safe || a.Team.Stats.Travel!=Travel.Wheel) continue;
+                a.WreckContact=null;
                 for (int j=0;j<vehicles.Count;j++)
                 {
                     var b=vehicles[j];
@@ -486,6 +492,7 @@ namespace Siltline
                         push+=(gap>.01f ? d/gap : (a.Key<b.Key ? Vector2.left : Vector2.right))*(2*Radius-gap);
                     }
                     if (push==Vector2.zero) continue;
+                    if (!b.Mobile) a.WreckContact=b;
                     // Two moving hulls each give half the way; a wreck gives none.
                     float share=b.Mobile ? .5f : 1;
                     var next=a.Position+Vector2.ClampMagnitude(push*share,.1f);
@@ -566,7 +573,10 @@ namespace Siltline
                 }
                 else
                 {
-                    driver.Pace=Mathf.Min(driver.Pace,Mathf.Clamp01((along-driver.HalfLength-.5f)/5));
+                    // Include the next stride when someone is cutting across
+                    // the nose; neither body sees the other's step until next tick.
+                    float margin=b.CrossingFront==driver ? .85f : .5f;
+                    driver.Pace=Mathf.Min(driver.Pace,Mathf.Clamp01((along-driver.HalfLength-margin)/5));
                     // Someone who has not stepped clear in five seconds (at a
                     // firing position, at work) is driven round like a body.
                     if (driver.Still>=100 && along>0 && d.sqrMagnitude<nearest) { nearest=d.sqrMagnitude; obstacle=b; }
@@ -669,6 +679,7 @@ namespace Siltline
         float closestGoal, shortestRoute;
         int confined, independentUntil, nextReplan, nextBypass;
         internal Person Blocker;
+        internal Person WreckContact;
         float bestGap = float.MaxValue, tail;
 
         internal int Stall => stall;
@@ -919,86 +930,122 @@ namespace Siltline
         }
 
         RoadUser passing;
+        internal RoadUser CrossingFront;
         Vector2 shoulder;
         float shoulderError, stopShort=float.PositiveInfinity;
+        int dismissedCall=-1;
 
-        internal void ShareRoad(Routes nav,int tick,bool walking)
+        internal bool WaitingForTraffic => stopShort<.05f;
+
+        internal void ShareRoad(Battlefield map,RoadGrid grid,int tick,bool walking)
         {
+            var nav=map.Routes;
             var previous=passing;
+            var previousShoulder=shoulder;
             passing=null;
+            CrossingFront=null;
             stopShort=float.PositiveInfinity;
             HullGap=36;
             severalHulls=false;
             float closest=float.PositiveInfinity;
-            foreach (var driver in nav.Traffic)
+            var call=Team.CallAt(tick);
+            bool heard=walking && !pendingFoot && call.Sent>dismissedCall && call.HeardBy(this,tick);
+            for (int link=grid.First(Position);link!=0;link=grid.Next(link))
             {
+                var driver=nav.Traffic[grid.Index(link)];
                 var offset=Position-driver.At;
                 float near=offset.sqrMagnitude;
-                if (near>=24*24) continue;
+                if (near>=RoadGrid.Range*RoadGrid.Range) continue;
                 if (near<36)
                 {
                     severalHulls|=HullGap<36;
                     if (near<HullGap) { HullGap=near; hull=driver; }
                 }
+                // A queue is a parked obstacle to walkers going around it,
+                // but an idle teammate just in front can still give it room.
                 bool parked=driver.Parked;
-                if (parked && near>=81) continue;
-                if (!walking && parked && !driver.Contains(Position)) continue;
+                if (parked && driver.Moving && !walking && driver.Side==Team.Side && near<36 &&
+                    (Duty is Duty.Waiting or Duty.Holding) && Team.Work==null) parked=false;
+                bool update=heard && call.Driver==driver;
+                if (parked && near>=81 && !update) continue;
                 var axis=driver.Facing;
                 var across=Vector2.Perpendicular(axis);
                 float along=Vector2.Dot(offset,axis), side=Vector2.Dot(offset,across);
                 float width=Mathf.Abs(side);
+                float lateral=walking ? Vector2.Dot(Leg,across) : 0;
+                bool crossing=Mathf.Abs(lateral)>.55f && !pendingFoot;
+                bool relevant;
+                if (parked)
+                    relevant=near<81 && (walking ? !pendingFoot && tick>=detourAt : near<closest && driver.Contains(Position));
+                else if (crossing)
+                    relevant=along>=-4.8f && width<=8;
+                else
+                {
+                    float closing=driver.Speed-Vector2.Dot(Velocity,axis);
+                    relevant=near<closest && width<=3.1f && along>=-4.8f && along<=Mathf.Max(8,4.8f+closing*1.65f);
+                }
+
+                // Filter by geometry before tracing the sight line. Only actual
+                // contact and the driver's hard clearance strip bypass vision.
+                if (!relevant && !update) continue;
+                if ((near>=25 || !driver.Contains(Position)) && !map.ClearView(Position,Team.Stats.Eye,driver.At,driver.Eye)) continue;
+                if (update)
+                {
+                    heard=false;
+                    dismissedCall=call.Sent;
+                    if (!relevant) continue;
+                }
                 if (parked && walking)
                 {
-                    if (pendingFoot || tick<detourAt) continue;
-                    var to=steps[cursor]-driver.At;
-                    float end=driver.HalfLength+.4f;
-                    // A leg running past the side, or away from the end, is
-                    // already clear. Don't spend a search or replace it.
-                    float beyond=Vector2.Dot(to,axis)*Mathf.Sign(along);
-                    if (width>=2 && Vector2.Dot(to,across)*Mathf.Sign(side)>=2 ||
-                        Mathf.Abs(along)>=end && beyond>=end) continue;
-                    // On an open lane take the two visible corners without
-                    // spending a search or replacing the rest of the route.
-                    if (width<2 && Mathf.Abs(along)>end && beyond<-end &&
-                        Battlefield.DistanceToLine(driver.At,Position,steps[cursor])<2 &&
-                        RoundHull(nav,driver))
-                    {
-                        detourAt=tick+100;
-                        continue;
-                    }
-                    PassVehicle(nav,driver.At,axis,tick);
+                    PassParked(nav,driver,along,side,tick);
                     continue;
                 }
-                if (along < -4.8f || width>8) continue;
-                // Local, straight-line prediction only. A parallel street
-                // behind a wall isn't shared ground.
-                if (near>16 && !nav.OpenSegment(Position,driver.At,Travel.Foot)) continue;
-                float lateral=walking ? Vector2.Dot(Leg,across) : 0;
-                float closing=driver.Speed-Vector2.Dot(Velocity,axis);
-                if (Mathf.Abs(lateral)>.55f && !pendingFoot)
+                if (driver.Side==Team.Side && driver.Speed>1.2f && along>0 && near>16)
+                    Team.WarnTraffic(this,driver,tick);
+                if (crossing)
                 {
-                    CrossLane(driver,along,side,across,lateral,closing);
+                    CrossLane(new RoadSample(driver),driver);
                     continue;
                 }
-                // Parallel and opposing walkers start merging before either
-                // reaches the other. Let a slow queue pass as a parked hull
-                // once it stops making progress.
-                if (width>3.1f || along>(parked ? 3.5f : Mathf.Max(8,4.8f+closing*1.65f)) ||
-                    along<(parked ? -3.5f : -4.8f) || near>=closest) continue;
-                if (!ChooseShoulder(nav,driver,along,side,walking,previous==driver)) continue;
+                if (near>16 && !nav.OpenSegment(Position,driver.At,Travel.Foot)) continue;
+                float sign=previous==driver ? Mathf.Sign(Vector2.Dot(previousShoulder,across)) : Mathf.Sign(side);
+                if (!ChooseShoulder(nav,driver,along,side,walking,sign)) continue;
                 passing=driver;
                 closest=near;
             }
+            if (heard) CrossLane(call.Sample,null,tick-call.Sent);
             if (!walking && passing!=null)
                 Steering+=shoulder*Mathf.Max(0,shoulderError*2.3f);
         }
 
+        void PassParked(Routes nav,RoadUser driver,float along,float side,int tick)
+        {
+            var to=steps[cursor]-driver.At;
+            float end=driver.HalfLength+.4f;
+            // A leg running past the side, or away from the end, is already clear.
+            float beyond=Vector2.Dot(to,driver.Facing)*Mathf.Sign(along);
+            if (Mathf.Abs(side)>=2 && Vector2.Dot(to,Vector2.Perpendicular(driver.Facing))*Mathf.Sign(side)>=2 ||
+                Mathf.Abs(along)>=end && beyond>=end) return;
+            // Open lane: take the visible corners without replacing the route.
+            if (Mathf.Abs(side)<2 && Mathf.Abs(along)>end && beyond<-end &&
+                Battlefield.DistanceToLine(driver.At,Position,steps[cursor])<2 && RoundHull(nav,driver))
+                detourAt=tick+100;
+            else PassVehicle(nav,driver.At,driver.Facing,tick);
+        }
+
         // Compare the interval needed to cross with the time until the nose
         // arrives. Never send a committed walker back to the bank they left.
-        void CrossLane(RoadUser driver,float along,float side,Vector2 across,float lateral,float closing)
+        void CrossLane(in RoadSample sample,RoadUser driver,int age=0)
         {
-            float inward=-side*Mathf.Sign(lateral);
-            if (inward < -2) return;
+            var offset=Position-sample.At;
+            var across=Vector2.Perpendicular(sample.Axis);
+            float lateral=Vector2.Dot(Leg,across);
+            float inward=-Vector2.Dot(offset,across)*Mathf.Sign(lateral);
+            float along=Vector2.Dot(offset,sample.Axis)-sample.Speed*(age*Skirmish.Step);
+            if (Mathf.Abs(lateral)<=.55f || inward < -2 || inward>8 || along< -4.8f) return;
+            float closing=sample.Speed-Vector2.Dot(Velocity,sample.Axis);
+            if (driver!=null && inward<=2.1f && along>=sample.HalfLength && along<sample.HalfLength+2.5f)
+                CrossingFront=driver;
             float pace=Team.Stats.Speed*PersonalPace;
             if (Health==Condition.Injured) pace*=.48f;
             if (Duty==Duty.Carrying) pace*=.53f;
@@ -1006,24 +1053,28 @@ namespace Siltline
             float seconds=(inward+2)/speed;
             // A walker arriving beside a passing truck waits for the tail
             // even when the front has already cleared the crossing.
-            if (inward>1.75f && along<=0 && along>=-driver.HalfLength-.35f && driver.Speed>1.2f)
+            if (inward>1.75f && along<=0 && along>=-sample.HalfLength-.35f && sample.Speed>1.2f)
                 stopShort=Mathf.Min(stopShort,Mathf.Max(0,inward-2.45f));
             else if (inward>2.1f)
             {
                 // Release as soon as traffic stops, turns off or clears us.
                 // A driver who is only planning to move can't hold a walker.
-                if (driver.Speed>1.2f && closing>.5f && along<4.8f+closing*Mathf.Min(2.2f,seconds+.3f))
+                if (sample.Speed>1.2f && closing>.5f && along<4.8f+closing*Mathf.Min(2.2f,seconds+.3f))
                     stopShort=Mathf.Min(stopShort,Mathf.Max(0,inward-2.45f));
             }
-            else if (along>0 && !Delayed && along<5+Mathf.Max(2,closing)*2.4f)
-                driver.AllowCrossing(along,seconds);
+            else if (driver!=null && along>0 && !Delayed && along<5+Mathf.Max(2,closing)*2.4f)
+            {
+                // An opposing walker cannot signal intent. React only once
+                // their actual stride shows them crossing the lane.
+                if (driver.Side==Team.Side || Mathf.Abs(Vector2.Dot(Velocity,across))>.3f)
+                    driver.AllowCrossing(along,seconds);
+            }
         }
 
-        bool ChooseShoulder(Routes nav,RoadUser driver,float along,float side,bool walking,bool keepSide)
+        bool ChooseShoulder(Routes nav,RoadUser driver,float along,float side,bool walking,float sign)
         {
             var axis=driver.Facing;
             var across=Vector2.Perpendicular(axis);
-            float sign=keepSide ? Mathf.Sign(Vector2.Dot(shoulder,across)) : Mathf.Sign(side);
             // Don't swap banks through a bonnet. Try a narrow verge before
             // giving up; this probes only a few metres of ground.
             for (int attempt=0;attempt<4;attempt++,sign=-sign)
@@ -1273,11 +1324,19 @@ namespace Siltline
                 // Held by someone down in the road or a vehicle that doesn't
                 // move: a fresh plan would lead straight back into it.
                 if (mode==Travel.Wheel && Driver?.HeldBy is { } body) PassVehicle(nav,body.Position,Facing,tick,true);
+                // A wreck has no driver in the traffic list. A normal replan
+                // can keep aiming at the very corner pushing this hull back.
+                else if (mode==Travel.Wheel && WreckContact!=null && !WreckContact.WreckExpired(tick))
+                    PassVehicle(nav,WreckContact.Position,WreckContact.Facing,tick);
                 // A vehicle under way but queued as long holds the road as a
                 // parked one: pass it too, rather than replan back behind it.
                 else if (mode==Travel.Wheel && Driver?.Behind is { } parked && (!parked.Moving || parked.Still>=60))
                     PassVehicle(nav,parked.At,parked.Facing,tick);
-                else Replan(map);
+                // A long vehicle may spend most of the first five seconds
+                // turning onto a bypass. Don't send it back into the queue
+                // just as it gets rolling. A real stall still retries normally.
+                else if (mode!=Travel.Wheel || !detourFound || tick>=detourAt+100 || Driver is not { Still:<40 })
+                    Replan(map);
                 if (!Walking || pendingFoot) return;
             }
             if (confined>=200 && Duty==Duty.SeekingShelter)
@@ -1417,6 +1476,13 @@ namespace Siltline
             }
             if (Duty==Duty.Moving) desired*=Headway;
             desired += Steering*Mathf.Clamp01(distance);
+            // Square off a diagonal crossing at the bonnet. Preserve the
+            // stride across the road without walking into the stopped vehicle.
+            if (CrossingFront!=null)
+            {
+                var axis=CrossingFront.Facing;
+                desired-=axis*Mathf.Min(0,Vector2.Dot(desired,axis));
+            }
             if (passing!=null)
             {
                 // Correct just the inward component, including formation
@@ -1426,7 +1492,7 @@ namespace Siltline
             }
             if (stopShort<float.PositiveInfinity)
                 desired=Vector2.ClampMagnitude(desired,Mathf.Sqrt(2*7*stopShort));
-            if (stopShort<.05f || Headway<.3f && Steering.sqrMagnitude<.12f && distance>1)
+            if (WaitingForTraffic || Headway<.3f && Steering.sqrMagnitude<.12f && distance>1)
             {
                 Velocity=Vector2.MoveTowards(Velocity,Vector2.zero,12*Skirmish.Step);
                 var coast=Position+Velocity*Skirmish.Step;
@@ -1521,7 +1587,9 @@ namespace Siltline
         }
         internal void PassVehicle(Routes nav,Vector2 center,Vector2 axis,int tick,bool pedestrian=false)
         {
-            if (!Walking || pendingFoot || !nav.Spare || (!pedestrian && tick<detourAt)) return;
+            // A new body still stops the driver immediately, but don't
+            // replace a successful bypass mid-pivot every two seconds.
+            if (!Walking || pendingFoot || !nav.Spare || (tick<detourAt && (!pedestrian || detourFound))) return;
             if (Team.Stats.Human && Battlefield.DistanceToLine(center,Position,steps[cursor])>3.25f) return;
             detourAt=tick+40;
             bypass ??= new(12);
