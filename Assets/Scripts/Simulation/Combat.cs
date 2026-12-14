@@ -162,6 +162,22 @@ namespace Siltline
             (!Inside || AtPost && Duty==Duty.Holding) && Helper==null;
 
         int nextCover, alarmUntil;
+        internal const float ArmorRadius=90;
+        Vector2 armorAt;
+        int armorUntil, pressureUntil, lowUntil;
+
+        // A snapshot, never a link to a unit moving in fog. Radio transit
+        // consumes the same short memory as a personal sighting.
+        internal void NoteArmor(Vector2 point,int at)
+        {
+            if (!Team.Stats.Human || at+48<=armorUntil ||
+                (point-Position).sqrMagnitude>ArmorRadius*ArmorRadius) return;
+            armorAt=point;
+            armorUntil=at+48;
+        }
+
+        internal bool ArmorAlert(int tick) => tick<armorUntil &&
+            (armorAt-Position).sqrMagnitude<=ArmorRadius*ArmorRadius;
         // Shot at, suppressed or alarmed by a sighting just now.
         internal bool UnderFire(int tick) => (Mobile && Strain >= .25f) || tick < alarmUntil;
 
@@ -229,6 +245,13 @@ namespace Siltline
             Strain=Mathf.Clamp01(Strain+amount*(Sheltered ? .38f : Stance==Stance.Prone ? .74f : 1));
             danger=from;
             alarmUntil=tick+66;
+            if (amount>.01f)
+            {
+                pressureUntil=alarmUntil;
+                // Fresh pressure can sustain an existing reaction even when
+                // the original sighting has faded. It cannot renew that sighting.
+                if (tick<lowUntil) lowUntil=pressureUntil;
+            }
             if (!Walking && !Inside && patient==null && (from-Position).sqrMagnitude>.1f)
                 face=(from-Position).normalized;
         }
@@ -296,7 +319,13 @@ namespace Siltline
         void React(Battlefield map,int tick)
         {
             // A sighting far off is watched, not ducked from; fire is another matter (Suppress).
-            if (Seen.HasValue && tick-Seen.Value.At<8 &&
+            if (ArmorAlert(tick))
+            {
+                danger=armorAt;
+                alarmUntil=Mathf.Max(alarmUntil,armorUntil);
+                if (tick<pressureUntil) lowUntil=pressureUntil;
+            }
+            else if (Seen.HasValue && tick-Seen.Value.At<8 &&
                 (Seen.Value.Position-Position).sqrMagnitude<60*60)
             {
                 danger=Seen.Value.Position;
@@ -305,7 +334,9 @@ namespace Siltline
             bool alert=tick<alarmUntil || Strain>=.3f;
             Sheltered=Inside || (map.Sheltered(Position) || !Walking && map.NearBarrier(Position)) &&
                 CoveredHere(map,Position,tick);
-            Stance=Inside ? Stance.Crouch : Pinned && !Withdrawing(tick) ? Stance.Prone :
+            bool stayLow=tick<lowUntil && !Sheltered && patient==null && Helper==null &&
+                Building==null && Team.Work==null && Team.Party<0 && !Serving;
+            Stance=Inside ? Stance.Crouch : (Pinned || stayLow) && !Withdrawing(tick) ? Stance.Prone :
                 alert || Sheltered || patient!=null || Health==Condition.Injured || Serving ? Stance.Crouch : Stance.Stand;
             if (!alert || Inside || Walking || Pinned || patient!=null || Team.Work!=null ||
                 Building!=null || Team.Party>=0 || tick<DiveUntil) return;

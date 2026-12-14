@@ -899,7 +899,70 @@ namespace Siltline.Editor
             guard.Suppress(at+Vector2.right*25,.58f,0);
             for (int i=1;i<65;i++) guard.Step(map,i);
             Require(map.Sheltered(guard.Position) && guard.Stance==Stance.Crouch,"did not take cover behind sandbags");
+            VehicleReaction(vale,at);
             return $"open/trench wounds {losses}/{protectedLosses}, equal at 5/40s {opening}/{sustained}, cover, grenade dive, bleed-out";
+        }
+
+        static void VehicleReaction(Vale vale,Vector2 at)
+        {
+            var ahead=at+Vector2.right*32;
+            var goal=at+Vector2.right*20;
+            var game=new Skirmish(vale);
+            var watcher=game.StageCheck(1,Role.Line,at).Leader;
+            game.StageCheck(1,Role.IFV,ahead);
+            game.StageCheck(-1,Role.Tank,at-Vector2.right*16);
+            watcher.NextCheck=0;
+            game.Tick();
+            Require(!watcher.ArmorAlert(game.Ticks),"friendly or unseen armor caused alarm");
+            watcher.Facing=Vector2.left;
+            watcher.NextCheck=0;
+            game.Tick();
+            Require(watcher.ArmorAlert(game.Ticks),"visible hostile armor ignored");
+
+            var map=new Battlefield(vale);
+            var p=new Section(0,1,Role.Line,"Test",at,-1,map,0).Leader;
+            Sighting Contact(int tick) => new Sighting(99,tick,"Test",ahead,Vector2.left,Role.IFV);
+            p.Hear(Contact(0));
+            Require(!p.ArmorAlert(60),"late radio report renewed a stale vehicle");
+            p.Accept(map,goal,1);
+            p.See(Contact(60));
+            p.Step(map,60);
+            Require(p.Duty==Duty.SeekingShelter && p.Destination.x<at.x && p.Goal==goal,
+                "open advance did not backtrack or lost its order");
+            for (int tick=61;tick<=300;tick++)
+            {
+                if (tick%12==0) p.See(Contact(tick));
+                p.Step(map,tick);
+            }
+            Require(p.Duty==Duty.Moving && p.Destination==goal && p.Position.x>at.x,
+                "repeated sightings indefinitely interrupted the same move");
+            for (int tick=301;tick<=420;tick++)
+            {
+                if (tick==301 || tick==351)
+                {
+                    if (tick==351) Require(!p.ArmorAlert(tick),"lost vehicle tracked through fog");
+                    p.Suppress(ahead,.12f,tick);
+                }
+                p.Step(map,tick);
+                if (tick<=416) Require(p.Stance==Stance.Prone,"rose between pressure pulses");
+            }
+            Require(!p.ArmorAlert(420) && p.Stance==Stance.Stand,"vehicle pressure never expired");
+
+            map=new Battlefield(vale);
+            var wall=at+Vector2.right*5;
+            map.Fence(Works.Sandbags,wall-Vector2.up*5,wall+Vector2.up*5);
+            p=new Section(0,1,Role.Line,"Test",at,-1,map,0).Leader;
+            p.Accept(map,at+new Vector2(4,14),1);
+            p.Hear(Contact(6));
+            p.Step(map,6);
+            Require(p.Duty==Duty.SeekingShelter && map.Sheltered(p.Destination) &&
+                p.CoveredHere(map,p.Destination,6),"ignored usable shelter on a shared sighting");
+            p.Team.OrderedStance=Stance.Stand;
+            p.Accept(map,at-Vector2.right*10,2);
+            p.Suppress(ahead,.1f,7);
+            p.Step(map,7);
+            Require(p.Duty==Duty.Moving && p.Destination.x<at.x && p.Stance==Stance.Stand,
+                "vehicle reaction overrode a withdrawal or manual posture");
         }
 
         // A squad walks in through the door to the window posts, the rest take

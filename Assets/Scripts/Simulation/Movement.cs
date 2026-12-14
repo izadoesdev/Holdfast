@@ -1546,6 +1546,8 @@ namespace Siltline
             float speed = (Team.Stats.Speed+1.94f*run)*PersonalPace*(1-Fatigue*.3f);
             if (Team.OrderedStance==Stance && CanSetPosture)
                 speed *= Stance==Stance.Prone ? .27f : Stance==Stance.Crouch ? .63f : 1;
+            else if (Stance==Stance.Prone && tick<lowUntil && !Pinned)
+                speed *= .27f;
             if (Health == Condition.Injured) speed *= .48f;
             if (Duty == Duty.Carrying) speed *= .53f;
             if (Duty == Duty.SeekingShelter && Health == Condition.Fit) speed *= 1.24f;

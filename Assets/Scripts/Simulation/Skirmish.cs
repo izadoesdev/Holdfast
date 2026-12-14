@@ -145,6 +145,8 @@ namespace Siltline
             bool available=observer.AvailableForAid(Ticks);
             float bestAid=float.PositiveInfinity;
             Person other = null, casualty = null, target = null;
+            Person armor=null;
+            float nearestArmor=Person.ArmorRadius*Person.ArmorRadius;
             int count = 0;
             var area = Nearby(look.Eye,look.Radius);
             for (int y=area.yMin; y<area.yMax; ++y)
@@ -171,6 +173,11 @@ namespace Siltline
                 if (observer.AtPost && Vector2.Dot(observer.Building.Facing(observer.Post),point-look.Eye)<=0) continue;
                 float d = DistanceSquared(look.Eye,point);
                 if (d > look.Radius*look.Radius) continue;
+                if (s.Stats.Human && d<nearestArmor && Profile.Armored(p.Team.Role))
+                {
+                    armor=p;
+                    nearestArmor=d;
+                }
                 if (count == candidates.Length)
                 {
                     System.Array.Resize(ref candidates,count*2);
@@ -186,6 +193,10 @@ namespace Siltline
                 for (int i = 0; i < count; ++i) ranks[i] = DistanceSquared(look.Eye,candidates[i].Aperture);
                 other = FirstVisible(look,count,3);
             }
+            // A closer infantry target shouldn't mask a visible vehicle.
+            // At most one extra look, never a second target or radio report.
+            if (armor!=null && armor!=target && armor!=other && look.Sees(Map,armor))
+                observer.NoteArmor(armor.Position,Ticks);
             observer.Acquire(target,Ticks);
             if (casualty!=null)
             {
