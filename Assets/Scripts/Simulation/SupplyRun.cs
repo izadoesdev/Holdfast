@@ -23,7 +23,8 @@ namespace Siltline
         float speed;
         public float Speed => Vector2.Distance(Position,Previous)/Skirmish.Step;
         public bool Linked => deliveredSinceLoss && State != Freight.Blocked;
-        public bool Loaded => outbound && State != Freight.Loading && !Wrecked;
+        // A failed delivery physically returns its stores to the pickup.
+        public bool Loaded => !Wrecked && (outbound && State!=Freight.Loading || TurnedBack && Cargo>0);
         public bool Moving => State == Freight.Outbound || State == Freight.Homebound;
         internal readonly RoadUser Driver;
         internal Vector2 RoadTarget => Moving && cursor < route.Count ? route[cursor] : Position;

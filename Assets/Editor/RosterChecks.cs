@@ -87,6 +87,80 @@ namespace Siltline.Editor
             Require(crew.ReportedAt==20 && crew.Activity=="Idle","Cancelled work stayed visible until the next report");
         }
 
+        static void CheckReports(Skirmish game)
+        {
+            var team=game.Teams(1)[0];
+            var point=new Person("Point",team,game.Map.Yard,0,0) { Duty=Duty.Moving, Stance=Stance.Prone };
+            var mate=new Person("Mate",team,game.Map.Yard,1,1) { Duty=Duty.Moving };
+            var group=new Group(0,"Crew",team.Role,-1,1);
+            Require(group.Activity=="Awaiting report","Unreported crew labelled as casualties");
+            group.People=new[]{new PersonReport(point,20),new PersonReport(mate,20)};
+            group.Present=2;
+            group.EnRoute=true;
+            group.Place="A1";
+            group.ReportedAt=20;
+            Require(FieldHud.Status(group.People[0])=="Crawling" && group.Activity=="Moving to A1",
+                "One member's posture misreported as the pace of the whole crew");
+            mate.Duty=Duty.Carrying;
+            mate.Dragging=true;
+            group.People[1]=new PersonReport(mate,21);
+            mate.Dragging=false;
+            Require(group.Activity=="Dragging casualty" && FieldHud.Status(group.People[1])=="Dragging",
+                "March obscured an evacuation or the card read a live gesture");
+            mate.Duty=Duty.Assisting;
+            group.People[1]=new PersonReport(mate,22);
+            Require(group.Activity=="Giving aid","An interruption stayed stuck on the previous duty");
+            point.Duty=Duty.Waiting;
+            point.Stalled=true;
+            var stalled=new PersonReport(point,23);
+            point.Stalled=false;
+            point.Health=Condition.Exhausted;
+            Require(FieldHud.Status(stalled)=="Held up" && FieldHud.Status(new PersonReport(point,24))=="Winded",
+                "Lost hold or exhaustion in the roll call");
+            point.Health=Condition.Unable;
+            point.Duty=Duty.Evacuated;
+            point.Aid=.5f;
+            var down=new PersonReport(point,25);
+            point.ReceiveAid(.5f);
+            Require(down.AidPercent==50 && FieldHud.Status(down)=="Carried" &&
+                new PersonReport(point,26).AidPercent==0,"Care changed an old packet or failed to reset after recovery");
+            point.Health=Condition.Dead;
+            Require(FieldHud.Status(new PersonReport(point,27))=="KIA","Death retained a live status");
+
+            var forward=new Site { Type=Works.ForwardBase, Ammo=120 };
+            Require(game.ReportedStores(forward)<0,"Missing stock report read as current");
+            forward.Reported=24;
+            Require(game.ReportedStores(forward)==24,"Remote stores bypassed the radio");
+            // The original site is standing: a retake is invisible until reported.
+            game.Headquarters.BaseReport(0,game.Rival.Yard,false,100);
+            Require(game.ReportedTaken(0),"Unseen retake revealed on the command map");
+            game.Headquarters.BaseReport(0,game.Rival.Yard,true,101);
+            Require(!game.ReportedTaken(0),"New report did not restore the site");
+        }
+
+        static void CheckClocks(Vector2 home)
+        {
+            var job=new Assignment { CountedAt=50, Workers=3 };
+            Require(job.WorkingAt(50)==3 && job.WorkingAt(51)==0,"Old crew count survived a work interruption");
+            job.ResumeAt=90;
+            Require(job.WorkingAt(50)==0 && job.WorkingAt(90)==0,"Shelter delay manufactured work");
+            var order=new Production { Fleet=true };
+            const int hz=Production.TicksPerSecond;
+            Require(order.DurationTicks==30*hz && order.RefundIn(0)==-1,"Unblocked convoy refund clock");
+            order.BlockedSince=100;
+            Require(order.RefundIn(100)==30 && order.RefundIn(100+30*hz-1)==1 && order.RefundIn(100+30*hz)==0,
+                "Blocked queue refund clock expired at the wrong tick");
+            var schedule=new DeliverySchedule(home);
+            for (int i=0;i<(DeliverySchedule.First+10)*hz;i++) schedule.Advance();
+            float progress=schedule.CycleProgress;
+            schedule.Fleet=2;
+            Require(Mathf.Approximately(progress,10f/DeliverySchedule.Period) && schedule.CycleProgress==progress &&
+                schedule.Remaining==DeliverySchedule.Period-10,"Fleet change moved a delivery already scheduled");
+            for (int i=0;i<(DeliverySchedule.Period-10)*hz;i++) schedule.Advance();
+            Require(schedule.Deliveries==2 && schedule.CycleProgress==0 && schedule.Remaining==schedule.Interval,
+                "Next delivery missed the fleet upgrade");
+        }
+
         public static void Run()
         {
             var game=new Skirmish(Vale.Load());
@@ -158,7 +232,9 @@ namespace Siltline.Editor
             Require(!game.MobileRelay(rival),"Relay crossed sides");
             relay.Leader.Health=Condition.Dead;
             Require(!game.MobileRelay(infantry),"Lost relay still active");
-            Debug.Log("ROSTER OK: infantry sizes and training, motor pool, IFV stock and AFV relay");
+            CheckReports(game);
+            CheckClocks(game.Map.Yard);
+            Debug.Log("ROSTER OK: infantry, training, motor pool, stock, relay, delayed reports and delivery clocks");
         }
     }
 }

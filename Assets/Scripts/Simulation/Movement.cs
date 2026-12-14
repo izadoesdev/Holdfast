@@ -89,7 +89,7 @@ namespace Siltline
             this=default;
             Position=position;
             Facing=facing;
-            Speed=speed;
+            Speed=idle ? 0 : speed;
             Dead=state==Freight.Wrecked;
             Health=Dead ? Condition.Dead : Condition.Fit;
             Wear=Dead ? 1 : 0;
@@ -97,8 +97,8 @@ namespace Siltline
             InjuryTick=Building=Post=-1;
             Loaded=loaded && !Dead;
             // Loading also represents a truck waiting at a pad for a job.
-            Transferring=!idle && state is Freight.Loading or Freight.Unloading;
-            Pose=Transferring ? Duty.Working :
+            Transferring=!idle && (state is Freight.Loading or Freight.Unloading);
+            Pose=idle ? Duty.Waiting : Transferring ? Duty.Working :
                 state is Freight.Outbound or Freight.Homebound ? Duty.Moving : Duty.Waiting;
         }
     }

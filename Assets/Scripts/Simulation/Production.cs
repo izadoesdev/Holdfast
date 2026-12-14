@@ -4,13 +4,16 @@ namespace Siltline
 {
     public sealed class Production
     {
-        internal const int QueueLimit=4, TicksPerSecond=(int)(1f/Skirmish.Step), RefundSeconds=30;
+        internal const int QueueLimit=4, TicksPerSecond=(int)(1f/Skirmish.Step), RefundSeconds=30, ConvoySeconds=30;
         public Role Role;
         public Site Source;
         public int Left, Cost, Staff;
         internal int BlockedSince=-1;
         public bool Fleet, Waiting;
         public int Seconds => (Left+TicksPerSecond-1)/TicksPerSecond;
+        internal int DurationTicks => TicksPerSecond*(Fleet ? ConvoySeconds : Skirmish.Duration(Role));
+        internal int RefundIn(int tick) => BlockedSince<0 ? -1 :
+            Mathf.Max(0,RefundSeconds-(tick-BlockedSince)/TicksPerSecond);
         internal int Slots => Fleet ? 0 : 1;
         public string Name => Fleet ? "Convoy truck" : Profile.Roster[(int)Role].Name;
     }
@@ -78,7 +81,8 @@ namespace Siltline
             string error=OrderError(f,role,fleet,out var order);
             if (error!=null) return error;
             var item=new Production { Role=role, Source=order.source, Fleet=fleet, Waiting=order.waiting,
-                Left=Production.TicksPerSecond*(fleet?30:Duration(role)), Cost=order.cost, Staff=order.staff };
+                Cost=order.cost, Staff=order.staff };
+            item.Left=item.DurationTicks;
             f.Supplies-=item.Cost;
             f.Personnel-=item.Staff;
             f.Reserved+=item.Slots;

@@ -12,7 +12,6 @@ namespace Siltline
         readonly Vector2[] footprint=new Vector2[10], clipping=new Vector2[10];
         static readonly string[] columns={"A","B","C","D","E","F","G","H"};
         readonly Dictionary<Vector2,string> gridNames=new();
-        readonly Dictionary<string,string> supplyNames=new();
         Vector2 MapPoint(Vector2 p) => new Vector2(chart.x+p.x/Battlefield.Width*chart.width,
                                                     chart.yMax-p.y/Battlefield.Height*chart.height);
 
@@ -71,6 +70,7 @@ namespace Siltline
                 Paint(new Rect(p.x-size*.5f-1,p.y-size*.5f-1,size+2,size+2),ink);
                 Paint(new Rect(p.x-size*.5f,p.y-size*.5f,size,size),known.side>0?unitBlue:known.side<0?accent:Fade(paper,.6f));
             }
+            var depot=Game.Company.Depot;
             for(int i=0;i<Game.Sites.Count;++i)
             {
                 var site=Game.Sites[i];
@@ -80,41 +80,51 @@ namespace Siltline
                 var badge=new Rect(p.x-8,p.y-8,16,16);
                 reserved.Add(badge);
                 Paint(badge,ink);
-                var color=site.Lost?quiet:site.Type==Works.Clinic?calm:i==Game.DeploymentBase?amber:unitBlue;
+                var color=site.Lost?quiet:site.Type==Works.Clinic?calm:site==depot?amber:unitBlue;
                 Border(badge,color);
                 Icon(site.Lost?15:Glyph(site.Type),p.x-6,p.y-6,12,color);
                 if(muster)
                 {
                     bool hot=Hitbox(badge,Action.Base,null,i);
-                    if (hot) hint=$"{site.Name} / {site.Ammo} ammo / Click to muster here";
+                    if (hot) hint=Join(site.Name,"  /  ",StockReport(site),"  /  Click to muster here");
                 }
-                else if (Hitbox(badge,Action.LocateBase,null,i)) hint=site.Lost?site.Name+" (lost)":site.Name;
+                else if (Hitbox(badge,Action.LocateBase,null,i))
+                    hint=site.Lost ? Join(site.Name," (lost)") : site.Node ? Join(site.Name,"  /  ",StockReport(site)) : site.Name;
                 var run=site.Run;
-                if (run==null || site.Lost || Game.Sites[0].Lost) continue;
-                MapPath(run.Road,1.35f,run.Linked?calm:amber);
+                if (run==null || site.Lost) continue;
+                if (!Game.Sites[0].Lost && !run.Idle) MapPath(run.Road,1.35f,run.Linked?calm:amber);
                 var vehicle=MapPoint(run.Position);
-                Vehicle(vehicle);
-                if ((vehicle-mouse).sqrMagnitude<81) hint=$"{site.Name} / {run.State} / {run.Cargo} ammo";
+                Vehicle(vehicle,run);
+                if ((vehicle-mouse).sqrMagnitude<81)
+                    hint=Join(site.Name,"  /  ",FreightLabel(site),run.Loaded && run.Cargo>0 && run.State!=Freight.Unloading ?
+                        Phrase("  /  {0} stores on board",run.Cargo) : null);
             }
             // Enemy buildings show once someone has seen them; FOB Thorn is known from the start.
-            foreach(var site in Game.Rival.Sites)
+            for (int i=0;i<Game.Rival.Sites.Count;i++)
             {
+                var site=Game.Rival.Sites[i];
                 if(!site.Seen) continue;
                 var p=MapPoint(site.Position);
                 var badge=new Rect(p.x-8,p.y-8,16,16);
                 reserved.Add(badge);
                 Paint(badge,ink);
-                var color=site.Lost?quiet:accent;
+                bool taken=Game.ReportedTaken(i);
+                var color=taken?quiet:accent;
                 Border(badge,color);
-                Icon(site.Lost?15:Glyph(site.Type),p.x-6,p.y-6,12,color);
-                if (Hitbox(badge,Action.Enemy)) hint="Enemy "+site.Name+(site.Lost?" (taken)":"");
+                Icon(taken?15:Glyph(site.Type),p.x-6,p.y-6,12,color);
+                if (Hitbox(badge,Action.Enemy)) hint=Join("Enemy ",site.Name,taken?" (taken)":null);
             }
             foreach(var job in Game.WorksInProgress)
             {
                 if(job.Line) MapPath(job.Path,ExpandedMap?2.6f:1.3f,amber);
                 else Dot(MapPoint(job.Start),ExpandedMap?9:6,amber,true);
             }
-            if(Game.Inbound.Visible) Vehicle(MapPoint(Game.Inbound.Position));
+            if(Game.Inbound.Visible)
+            {
+                var truck=MapPoint(Game.Inbound.Position);
+                Vehicle(truck,null);
+                if ((truck-mouse).sqrMagnitude<81) hint=InboundLabel();
+            }
             if(Game.HasRally)
             {
                 var p=MapPoint(Game.Rally);
@@ -143,7 +153,7 @@ namespace Siltline
                 if (!ExpandedMap) continue;
                 var rect=new Rect(p.x-8,p.y-8,16,16);
                 reserved.Add(rect);
-                if (Hitbox(rect,Action.Group,null,g.Id)) hint=g.Call+" / "+g.Activity;
+                if (Hitbox(rect,Action.Group,null,g.Id)) hint=OrderInfo(g);
             }
             foreach(var contact in play.Picture.Values)
             {
@@ -196,11 +206,64 @@ namespace Siltline
             }
         }
 
-        void Vehicle(Vector2 p)
+        string StockReport(Site site)
         {
-            var r=new Rect(p.x-5,p.y-3,10,7);
-            Paint(r,amber);
-            Border(r,ink);
+            int stores=Game.ReportedStores(site);
+            if (site==Game.Sites[0]) return Phrase("{0} stores",stores);
+            if (stores<0) return "Stock not reported";
+            return Join(Pair(stores,site.Goal)," stores  /  ",ReportLabel(site.ReportedAt));
+        }
+
+        string InboundLabel() => Game.Sites[0].Lost ? "Main FOB lost" : Game.Inbound.State==Freight.Homebound ?
+            Game.Inbound.Activity : Join(Game.Inbound.Activity,Phrase(" / {0}s",Game.Inbound.Remaining));
+
+        string FreightLabel(Site site)
+        {
+            var run=site.Run;
+            if (Game.Sites[0].Lost) return run.Wrecked ? "Lost / yard offline" : "Main FOB lost";
+            if (run.Wrecked) return run.ReplacementRemaining>0 ?
+                Phrase("Lost / replace in {0}s",(run.ReplacementRemaining+19)/20) : "Awaiting clear bay";
+            if (run.Idle) return run.Reason ?? "Waiting for work";
+            if (run.TurnedBack && run.State!=Freight.Blocked) return "Road blocked / returning";
+            return run.State switch
+            {
+                Freight.Outbound=>Join("To ",run.Destination?.Name ?? site.Name),
+                Freight.Loading=>run.Cargo>0 ? Phrase("Loading {0} stores",run.Cargo) : "Loading",
+                Freight.Unloading=>run.Cargo>0 ? Phrase("Unloading {0} stores",run.Cargo) : "Unloading",
+                Freight.Homebound=>run.Source!=null ? Join("Back to ",run.Source.Name) : "Homebound",
+                _=>run.Loaded ? "Blocked / loaded" : "Road blocked"
+            };
+        }
+
+        string WorkLabel(Assignment job)
+        {
+            int workers=job.WorkingAt(Game.Ticks);
+            string progress=Percent(Mathf.Min(.99f,job.Progress));
+            if (job.ResumeAt>Game.Ticks) return Join("Sheltering / ",progress);
+            if (workers>0) return Join(progress,Phrase(" / {0} working",workers));
+            return job.Progress>0 ? Join("Waiting / ",progress) : "Waiting for builders";
+        }
+
+        // A bright cab gives the heading; a hollow bed marks an empty return.
+        // The map stays north up even when the distant field rotates.
+        void Vehicle(Vector2 p,SupplyRun run,bool field=false)
+        {
+            if (run?.Wrecked==true)
+            {
+                Dot(p,10,ink);
+                Stroke(p-new Vector2(3,3),p+new Vector2(3,3),2,accent);
+                Stroke(p-new Vector2(3,-3),p+new Vector2(3,-3),2,accent);
+                return;
+            }
+            var face=run?.Facing ?? Game.Inbound.Direction;
+            var along=field ? new Vector2(Vector2.Dot(face,play.Rig.Right),-Vector2.Dot(face,play.Rig.North)) :
+                new Vector2(face.x,-face.y);
+            bool waiting=Game.Sites[0].Lost || run?.Idle==true;
+            var tint=waiting ? quiet : run?.State==Freight.Blocked ? accent : amber;
+            Stroke(p-along*5,p+along*5,7,ink);
+            Stroke(p-along*4,p+along*4,5,tint);
+            if (!(run?.Loaded ?? Game.Inbound.Loaded)) Stroke(p-along*3,p+along,3,ink);
+            Stroke(p+along*2,p+along*4,3,waiting?ink:paper);
         }
 
         void Viewport()
@@ -272,7 +335,7 @@ namespace Siltline
                 Dot(pin,23,ink);
                 Dot(pin,22,tint,true);
                 Text(g.Number,pin.x,pin.y,14,white,Type.Heavy,Align.Center);
-                if (r.Contains(mouse)) hint=g.Call+" / "+g.Activity;
+                if (r.Contains(mouse)) hint=OrderInfo(g);
                 return;
             }
             Dot(point,9,tint,true);
@@ -467,9 +530,15 @@ namespace Siltline
         {
             opacity=alpha;
             bool over=action!=Action.Block && alpha>=.5f && Hitbox(r,action,null,id);
-            if (over && action==Action.Base) hint="Muster at "+title+" and clear the rally point";
-            else if (over && action==Action.Unit) hint=title+"  /  "+Game.Groups[id].Activity+"  /  Double-click: all of this kind on screen";
-            else if (over && action==Action.Group) hint=title+" / "+Game.Groups[id].Activity+" / Click twice to focus";
+            if (over && action==Action.Base) hint=Join(StockReport(Game.Sites[id]),"  /  Muster at ",title," and clear the rally point");
+            else if (over && action==Action.Route)
+            {
+                var site=Game.Sites[id];
+                string next=site.Priority==Urgency.Normal ? "raise priority" : site.Priority==Urgency.High ? "pause deliveries" : "resume deliveries";
+                hint=Join(site.Name,"  /  ",StockReport(site),Join("  /  Click to ",next));
+            }
+            else if (over && action==Action.Unit) hint=Join(OrderInfo(Game.Groups[id]),"  /  Double-click: all of this kind on screen");
+            else if (over && action==Action.Group) hint=Join(OrderInfo(Game.Groups[id]),"  /  Click twice to focus");
             else if (over && action==Action.Structure) hint=StructureHint(Game.Structures[id]);
             Paint(r,over?raised:ink);
             float offset=number==null?0:22;
@@ -632,47 +701,42 @@ namespace Siltline
                 float alpha=type==Works.ForwardBase || site.Host!=null?1:district;
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+(site.Host?.Height??4.23f)),out var p))
                 {
-                    string status=site.Lost?"Lost":site.Capture>0?Phrase("{0}% overrun",Mathf.Clamp(Mathf.RoundToInt(site.Capture*100),0,100)):null;
+                    string status=site.Lost ? site.Capture>0 && site.Capture<1 ?
+                        Phrase("{0}% reclaimed",Mathf.Min(99,Mathf.RoundToInt((1-site.Capture)*100))) : "Lost" :
+                        site.Capture>0 ? Phrase("{0}% overrun",Mathf.Min(99,Mathf.RoundToInt(site.Capture*100))) : null;
                     // Stock as headquarters last heard it, and the road's priority.
                     bool node=site.Node && i>0;
                     if (status==null && node)
-                        status=Join(Pair(Mathf.Max(0,site.Reported),site.Goal)," stores",
+                        status=Join(site.Reported<0?"Awaiting report":Pair(site.Reported,site.Goal),site.Reported<0?null:" stores",
                             site.Priority==Urgency.Paused?" / paused":site.Priority==Urgency.High?" / high":null,
                             Game.RadioCut(site)?" / radio cut":null);
                     var tint=site.Lost||site.Capture>0?accent:type==Works.Clinic?calm:
-                        node && site.Priority==Urgency.Paused?quiet:node && site.Reported*4<site.Goal?amber:ice;
+                        node && (site.Priority==Urgency.Paused || site.Reported<0)?quiet:node && site.Reported*4<site.Goal?amber:ice;
                     Marker(p,site.Name,status,Glyph(type),tint,
                         type==Works.ForwardBase&&!site.Lost?Action.Base:node&&!site.Lost?Action.Route:Action.Block,i,bounds,SiteKey|i,alpha:alpha);
                 }
                 if (site.Run==null || site.Lost || !Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car)) continue;
                 if (near>.01f)
                 {
-                    var bound=site.Run.Destination?.Name ?? site.Name;
-                    if (!supplyNames.TryGetValue(bound,out var destination))
-                        Store(supplyNames,bound,destination="To "+bound);
-                    Marker(car,"Supply",site.Run.Idle ? site.Run.Reason : site.Run.State switch
-                    {
-                        Freight.Outbound => destination,
-                        Freight.Wrecked => site.Run.ReplacementRemaining>0
-                            ? Phrase("Lost / replace in {0}s",(site.Run.ReplacementRemaining+19)/20) : "Awaiting clear bay",
-                        Freight.Loading => "Loading", Freight.Unloading => "Unloading", Freight.Homebound => "Homebound", _ => "Blocked"
-                    },9,site.Run.Wrecked?accent:amber,Action.Block,0,bounds,SupplyKey|i,alpha:near);
+                    var tint=site.Run.Wrecked || site.Run.State==Freight.Blocked ? accent : site.Run.Idle ? quiet : amber;
+                    Marker(car,"Supply",FreightLabel(site),9,tint,Action.Block,0,bounds,SupplyKey|i,alpha:near);
                 }
-                if (wide>.01f && !site.Run.Wrecked) { opacity=wide; Vehicle(car); opacity=1; }
+                if (wide>.01f) { opacity=wide; Vehicle(car,site.Run,true); opacity=1; }
             }
             for(int i=0;i<Game.Rival.Sites.Count;++i)
             {
                 var site=Game.Rival.Sites[i];
                 if(!site.Seen) continue;
                 float alpha=site.Type==Works.ForwardBase?1:district;
-                string status=site.Lost?"Taken":site.Capture>0?Phrase("{0}% taken",Mathf.Clamp(Mathf.RoundToInt(site.Capture*100),0,100)):"Enemy";
+                bool taken=Game.ReportedTaken(i);
+                string status=taken?"Taken":site.Capture>0?Phrase("{0}% taken",Mathf.Min(99,Mathf.RoundToInt(site.Capture*100))):"Enemy";
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
-                    Marker(p,site.Name,status,Glyph(site.Type),site.Capture>0||site.Lost?calm:accent,Action.Enemy,0,bounds,EnemySiteKey|i,alpha:alpha);
+                    Marker(p,site.Name,status,Glyph(site.Type),site.Capture>0||taken?calm:accent,Action.Enemy,0,bounds,EnemySiteKey|i,alpha:alpha);
             }
-            if(Game.Inbound.Visible && Project(Game.Inbound.Position.World(3.7f),out var dock))
+            if(Game.Inbound.Visible && Project(Game.Inbound.Position.World(Game.Map.Natural(Game.Inbound.Position)+3.7f),out var dock))
             {
-                if (near>.01f) Marker(dock,Phrase("Truck {0}",Game.Inbound.Truck),Game.Inbound.Activity,9,amber,Action.Block,0,bounds,ConvoyKey,alpha:near);
-                if (wide>.01f) { opacity=wide; Vehicle(dock); opacity=1; }
+                if (near>.01f) Marker(dock,Phrase("Truck {0}",Game.Inbound.Truck),InboundLabel(),9,amber,Action.Block,0,bounds,ConvoyKey,alpha:near);
+                if (wide>.01f) { opacity=wide; Vehicle(dock,null,true); opacity=1; }
             }
             if(Game.HasRally && Project(Game.Rally.World(Game.Map.Elevation(Game.Rally)),out var rally))
                 Marker(rally,"Rally point","G to clear",20,amber,Action.Block,0,bounds,RallyKey);
@@ -693,7 +757,8 @@ namespace Siltline
             foreach(var job in Game.WorksInProgress)
             {
                 if(!Project(job.Focus.World(Game.Map.Natural(job.Focus)+1.8f),out var at)) continue;
-                Marker(at,job.Label,job.ResumeAt>Game.Ticks?"Paused / shelter":job.Workers>0?Percent(job.Progress):job.Progress>0?Phrase("Waiting, {0}% done",Mathf.Clamp(Mathf.RoundToInt(job.Progress*100),0,100)):"Waiting for builders",
+                Marker(at,job.Label,play.HoveredWork==job ? Phrase("Del cancels / {0} supplies back",Mathf.FloorToInt(job.Paid*(1-job.Progress))) :
+                    WorkLabel(job),
                     Glyph(job.Type),amber,job.Building!=null?Action.Structure:Action.Block,job.Building?.Id??0,
                     bounds,JobKey|(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(job)&0xFFFF));
             }
@@ -807,16 +872,19 @@ namespace Siltline
         // garrisons from roll calls, the other side's only from sightings.
         (int side,int held,int age) Known(Structure b) => garrisons[b.Id];
 
-        readonly Dictionary<int,(int key,string text)> structureLines=new Dictionary<int,(int,string)>();
+        readonly Dictionary<int,((int,int,int,int,int,int) key,string text)> structureLines=new();
         string StructureStatus(Structure b,(int side,int held,int age) known)
         {
-            int seconds=Mathf.RoundToInt(known.age*Skirmish.Step/5)*5;
-            int key=((((known.side+1)*64+known.held)*4+b.Fortification)*21+Mathf.RoundToInt(b.Integrity*20))*200+Mathf.Min(seconds,199);
+            // A blank on the radio map is not evidence of an empty building.
+            // Keep the age of the actual observation, even on the first second.
+            int seconds=known.age/20;
+            int remaining=b.Stage>0 ? Mathf.RoundToInt(b.Integrity*100) : -1;
+            var key=(known.side,known.held,b.Capacity,b.Fortification,remaining,seconds);
             if (structureLines.TryGetValue(b.Id,out var line) && line.key==key) return line.text;
             string state=known.side>0 ? known.held>b.Capacity ? $"Leaving damaged rooms / {b.Capacity} posts" : $"{known.held}/{b.Capacity} held" :
-                known.side<0 ? $"Enemy, {Mathf.Max(5,seconds)}s ago" : $"Empty, {b.Capacity} posts";
+                known.side<0 ? seconds==0 ? "Enemy seen <1s ago" : $"Enemy seen {seconds}s ago" : $"No report / {b.Capacity} posts";
             string works=b.Fortification==Structure.Fortified ? ", bunker" : b.Fortification==1 ? ", sandbags" : "";
-            string text=state+works+(b.Stage>0 ? $", {Mathf.RoundToInt(b.Integrity*100)}% left" : "");
+            string text=state+works+(remaining>=0 ? $", {remaining}% left" : "");
             structureLines[b.Id]=(key,text);
             return text;
         }
@@ -845,25 +913,22 @@ namespace Siltline
             string act=play.First==null ? "Select infantry, then right-click to hold" :
                 play.Selection.Exists(g=>g.Stats.Human) ? "Right-click to hold" : "Right-click to move to door";
             if (play.HoveredWork?.Building==b)
-                act+=" / Shift-right-click to queue help";
+                act=Join(WorkLabel(play.HoveredWork)," / Shift-right-click to queue help");
             else if (play.SelectedEngineer!=null && (b.Fortification<Structure.Fortified || b.Damaged))
-                act+=" / Alt/Option + right-click to "+(b.Damaged?"repair":"fortify")+$" ({Structure.Price} supplies)";
-            return b.Name+" / "+StructureStatus(b,Known(b))+" / "+act;
+                act=Join(act," / Alt/Option + right-click to ",b.Damaged?"repair":"fortify",Phrase(" ({0} supplies)",Structure.Price));
+            return Join(b.Name," / ",StructureStatus(b,Known(b)),Join(" / ",act));
         }
 
         void Tag(string text,Vector2 position,Color32 color,int size)
         {
-            float width=Length(text,size,Type.Heavy)+18;
+            float width=Mathf.Min(w-12,Length(text,size,Type.Heavy)+18);
+            position.x=Mathf.Clamp(position.x,width*.5f+6,w-width*.5f-6);
             var r=new Rect(position.x-width*.5f,position.y-size*.82f,width,size*1.66f);
             Paint(r,ink);
-            Text(text,position.x,position.y,size,color,Type.Heavy,Align.Center);
+            Text(text,position.x,position.y,size,color,Type.Heavy,Align.Center,max:width-18);
         }
 
-        void Tooltip(string text)
-        {
-            float length=Length(text,15,Type.Heavy)+24;
-            Tag(text,new Vector2(Mathf.Clamp(mouse.x,length*.5f+6,w-length*.5f-6),mouse.y<107?mouse.y+38:mouse.y-32),paper,15);
-        }
+        void Tooltip(string text) => Tag(text,new Vector2(mouse.x,mouse.y<107?mouse.y+38:mouse.y-32),paper,15);
 
         // Messages sit centred over the field, above the unit card.
         void Toast(string text) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,16);

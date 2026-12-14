@@ -1095,11 +1095,14 @@ namespace Siltline
                 truck.Placed=draw;
             }
 
+            // Dispatch clocks stop while the main yard is lost. Don't play
+            // the last interpolated stride or a transfer every tick on hold.
+            bool offline=game.Sites[0].Lost;
             var arrival=game.Inbound;
             if (arrival.Visible)
             {
-                var p=Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
-                Hauler(inbound,new Motion(p,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded));
+                var p=offline ? arrival.Position : Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
+                Hauler(inbound,new Motion(p,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded,idle:offline));
             }
             else if (inbound.Shown)
             {
@@ -1116,8 +1119,8 @@ namespace Siltline
             foreach (var item in freight)
             {
                 var run = item.Key;
-                var at = Vector2.Lerp(run.Previous,run.Position,fraction);
-                Hauler(item.Value,new Motion(at,run.Facing,run.Speed,run.State,run.Loaded,run.DamageTick,run.Idle));
+                var at=offline ? run.Position : Vector2.Lerp(run.Previous,run.Position,fraction);
+                Hauler(item.Value,new Motion(at,run.Facing,run.Speed,run.State,run.Loaded,run.DamageTick,offline || run.Idle));
             }
             foreach (var work in game.WorksInProgress)
             {
@@ -1149,7 +1152,8 @@ namespace Siltline
             for (int i = 0; i < f.Sites.Count; ++i)
             {
                 var site = f.Sites[i];
-                if (!site.Lost && ruined.Remove(site))
+                bool lost=f.Side>0 ? site.Lost : game.ReportedTaken(i);
+                if (!lost && ruined.Remove(site))
                 {
                     if (bodies[i]) Object.Destroy(bodies[i].gameObject);
                     bodies[i]=null;
@@ -1164,7 +1168,7 @@ namespace Siltline
                     else bodies[i] = Finished(site.Plan.Model,site.Position,site.Yaw,f.Side);
                     if (site.Run != null && f.Side > 0) freight.Add(site.Run,Create("Hauler",1,i+1));
                 }
-                if (!site.Lost || bodies[i] == null || ruined.Contains(site)) continue;
+                if (!lost || bodies[i] == null || ruined.Contains(site)) continue;
                 ruined.Add(site);
                 if (site.Host!=null) bodies[i].gameObject.SetActive(false);
                 else

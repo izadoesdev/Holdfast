@@ -339,16 +339,26 @@ namespace Siltline
             {
                 int held=(i==0?Game.Company:Game.Rival).Bases;
                 var desk=i==0?Game.Headquarters:Game.ResidentDesk;
-                int wounded=0;
+                int wounded=0,lost=0,recovered=0;
                 foreach (var group in desk.Units)
-                    if (group.Stats.Human && !group.Safe) wounded+=group.Wounded;
+                {
+                    if (!group.Stats.Human) { lost+=group.Dead; continue; }
+                    if (!group.Safe) wounded+=group.Wounded;
+                    // A new recruit may be occupying a fallen person's slot.
+                    for (int j=0;j<group.Fallen.Count;j++) if (group.Fallen[j].Recovered) ++recovered;
+                }
                 Text(i==0?"Company":"Resident force",r.x+645,r.y+28+i*40,21,paper);
                 Code(Phrase(held==1?"{0} FOB LEFT":"{0} FOBS LEFT",held),r.xMax-30,r.y+28+i*40,held>0?calm:accent,15,Align.Right);
                 float right=r.x+34+451*i+410;
                 Code(Phrase("{0} HURT",wounded),right-80,r.y+166,wounded>0?amber:quiet,12,Align.Right);
                 Code(Phrase("{0} KIA",desk.Fatalities),right,r.y+166,desk.Fatalities>0?accent:quiet,12,Align.Right);
+                int loads=(i==0?Game.Company:Game.Rival).Inbound.Deliveries;
+                Code(Phrase(loads==1?"{0} FOB DELIVERY":"{0} FOB DELIVERIES",loads),right-410,r.y+416,ice,11);
+                Code(Phrase(lost==1?"{0} VEHICLE LOST":"{0} VEHICLES LOST",lost),right-205,r.y+416,lost>0?amber:quiet,11,Align.Center);
+                Code(Phrase("{0} KIA RECOVERED",recovered),right,r.y+416,quiet,11,Align.Right);
             }
             Block(r.x+30,r.y+132,r.width-60,1,steel);
+            Block(r.x+30,r.y+398,r.width-60,1,steel);
             Block(r.center.x,r.y+152,1,246,steel);
             for (int side=0;side<2;++side)
             {

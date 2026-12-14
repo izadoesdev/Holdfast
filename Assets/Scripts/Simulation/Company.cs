@@ -204,6 +204,10 @@ namespace Siltline
         public int SawAt => Direct?.At ?? -1;
         public int HeardAt => Shared?.At ?? -1;
         public readonly bool Sheltered, Recovered, Running;
+        // Snapshot small, visible distinctions with the roll call. Cards
+        // must never poll a person, their helper or a live route for updates.
+        internal readonly bool HeldUp, Approaching, Dragging, Transferring;
+        internal readonly byte AidPercent;
 
         internal PersonReport(Person p, int tick)
         {
@@ -228,6 +232,12 @@ namespace Siltline
             Shared = p.Heard;
             Sheltered = p.Sheltered;
             Recovered=p.Recovered;
+            HeldUp=p.Stalled && !p.Walking && p.Mobile;
+            Approaching=p.Duty==Duty.Assisting && p.Walking;
+            Dragging=p.Duty==Duty.Carrying && p.Dragging || p.Duty==Duty.Evacuated && p.Helper?.Dragging==true;
+            Transferring=!p.Team.Stats.Human && tick<p.Team.TransferUntil && !p.Walking && p.Health!=Condition.Dead;
+            AidPercent=p.Health is Condition.Injured or Condition.Unable ?
+                (byte)Mathf.Clamp((int)(p.Aid*100),0,99) : (byte)0;
             Building = p.Inside ? p.Building.Id : -1;
         }
     }
@@ -331,23 +341,49 @@ namespace Siltline
             get
             {
                 if (Safe) return "Home";
-                if (People!=null && Dead==People.Length) return Stats.Human?"No survivors":"Destroyed";
-                if (!Ready) return "Needs aid";
+                if (ReportedAt<0 || People==null) return "Awaiting report";
+                if (Dead==People.Length) return Stats.Human?"No survivors":"Destroyed";
+                if (!Ready)
+                {
+                    for (int i=0;i<People.Length;i++)
+                        if (People[i].Condition==Condition.Unable && People[i].Duty==Duty.Evacuated) return "Wounded in transit";
+                    return "Needs aid";
+                }
                 if (Party>=0) return "Returning to FOB";
                 if (Pending) return Task=="Move" ? Label("Sent to ",Place) : Label("Sent: ",Task);
                 if (Busy) return WorkPaused ? "Taking shelter" : EnRoute ? Label("To site ",Place) : Task;
-                if (Garrison >= 0 && !EnRoute) return Label(Contact ? "Under fire in " : "Holding ",GarrisonName);
-                if (EnRoute && People[0].Duty==Duty.Moving) return Label(People[0].Running ? "Running to " : "Moving to ",Place);
-                bool resting=false;
-                foreach (var p in People)
+                if (Garrison>=0 && !EnRoute) return Label(Contact ? "Contact at " : "Holding ",GarrisonName);
+                if (People[0].Transferring) return "Transferring stores";
+                // The first name on the roll is not necessarily the person
+                // doing the work. Preserve a rescue even while others move.
+                bool resting=false, shelter=false, helping=false, approaching=false, waiting=false;
+                int moving=0, running=0, crawling=0;
+                for (int i=0;i<People.Length;i++)
                 {
-                    if (EnRoute && p.Running) return Label("Running to ",Place);
-                    if (p.Duty==Duty.Carrying) return "Moving casualty";
-                    if (p.Duty==Duty.Assisting) return "Helping";
-                    if (p.Duty==Duty.SeekingShelter) return "Seeking shelter";
+                    ref readonly var p=ref People[i];
+                    if (p.Condition is Condition.Dead or Condition.Unable) continue;
+                    if (p.Duty==Duty.Carrying) return p.Dragging ? "Dragging casualty" : "Carrying casualty";
+                    if (p.Duty==Duty.Assisting)
+                    {
+                        approaching|=p.Approaching;
+                        helping|=!p.Approaching;
+                    }
+                    shelter|=p.Duty==Duty.SeekingShelter;
+                    if (p.Duty==Duty.Moving)
+                    {
+                        ++moving;
+                        if (p.Stance==Stance.Prone) ++crawling;
+                        else if (p.Running) ++running;
+                    }
+                    waiting|=p.HeldUp;
                     resting |= p.Duty==Duty.Resting;
                 }
-                if (EnRoute) return Label("Moving to ",Place);
+                if (helping) return "Giving aid";
+                if (approaching) return "Going to help";
+                if (shelter) return "Seeking shelter";
+                if (People[0].HeldUp) return "Held up";
+                if (EnRoute) return Label(running*2>moving ? "Running to " : crawling*2>moving ? "Crawling to " : "Moving to ",Place);
+                if (waiting) return "Held up";
                 if (Wounded>0) return "Injured";
                 if (Damaged) return "Damaged";
                 if (resting) return "Resting";
@@ -384,6 +420,7 @@ namespace Siltline
         // The side of a trench line its excavator works from: +1 left, -1 right, 0 not chosen yet.
         internal int Flank;
         internal int ClaimedAt, CountedAt = -1;
+        internal int WorkingAt(int tick) => CountedAt==tick && ResumeAt<=tick ? Workers : 0;
         public Blueprint Plan => Blueprint.Of(Type);
         public bool Line => Plan.Line;
         public float Total => Line ? Plan.Work*Mathf.Max(1,Length) : Conversion ? Plan.Work*.55f : Plan.Work;
