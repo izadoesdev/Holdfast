@@ -91,10 +91,10 @@ namespace Siltline
         // infantry order as the individual faces. Icons have their own slots.
         static int Insignia(Role role) => role switch
         {
-            // Solid pictograms of the thing itself, in Art/marks.py order from 80.
+            // Role strip in Art/marks.py order.
             Role.Line=>80, Role.Engineer=>81, Role.Guard=>82, Role.Warden=>83, Role.Ambulance=>84, Role.Workshop=>85,
             Role.AntiArmor=>86, Role.Tank=>87, Role.IFV=>88, Role.AFV=>89, Role.Sniper=>90, Role.Specialist=>91,
-            Role.Mortar=>92, Role.Drone=>93, Role.Hauler=>9, _=>(int)role
+            Role.Mortar=>92, Role.Drone=>93, Role.Medic=>94, Role.Mole=>95, Role.Hauler=>96, _=>(int)role
         };
         static int InfantryIndex(Role role) => role switch
         {

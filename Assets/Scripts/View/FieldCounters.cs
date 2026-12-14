@@ -439,8 +439,8 @@ namespace Siltline
             else Border(Grow(r,1),Fade(ink,.9f));
             Paint(r,hot ? raised : ink);
             if (hot && !picked) Border(r,Fade(paper,.6f));
-            Block(r.x,r.y,3,r.height,side);
-            Icon(Insignia(g.Role),r.x+4.5f,r.y+2,18,picked ? white : side);
+            Block(r.x,r.y,2,r.height,side);
+            Icon(Insignia(g.Role),r.x+3,r.y+1,20,picked ? white : side);
             // Strength only once someone is missing: people present out of the full number.
             float share = g.People.Length > 0 ? Mathf.Clamp01(g.Present/(float)g.People.Length) : 0;
             if (share < 1)
