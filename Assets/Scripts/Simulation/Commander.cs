@@ -396,9 +396,12 @@ namespace Siltline
         public IReadOnlyList<Vector2> Approaches => approaches;
         public int Attacks { get; private set; }
 
-        public Commander(Force own, Vector2[] posts, IReadOnlyList<Structure> buildings = null, Battlefield map = null, int seed = 0)
+        public Commander(Force own, Vector2[] posts, IReadOnlyList<Structure> buildings = null, Battlefield map = null,
+            int seed = 0, IReadOnlyList<Town> towns = null)
         {
             this.own = own;
+            this.towns=towns ?? System.Array.Empty<Town>();
+            townPosts=new int[this.towns.Count];
             luck=((uint)seed*2654435761u)^0x9e3779b9u;
             if (luck==0) luck=1;
             compareGroups=CompareGroups;
@@ -948,6 +951,7 @@ namespace Siltline
             else if (backlogWork && crews<2 && minutes>=6 && roster[(int)Role.Tank]>0 && vehicle is not Role.Warden)
                 Offer(Role.Engineer,122);
             if (roster[(int)Role.Mole]==0 && own.Works.Exists(w=>w.Type==Works.Trench)) Offer(Role.Mole,130);
+            if (towns.Count>0 && roster[(int)Role.Scout]==0) Offer(Role.Scout,129);
             if (casualties>=2 && medic<1) Offer(Role.Medic,135);
             if (fieldPatients>=3 && medic==1) Offer(Role.Medic,128);
             if (atTeams<Mathf.Min(2,(sawArmor+1)/2)) Offer(Role.AntiArmor,125-18*atTeams);
@@ -963,6 +967,7 @@ namespace Siltline
             }
             if (line<2) Offer(Role.Line,112);
             else if (guard==0) Offer(Role.Guard,110);
+            else if (towns.Count>0 && line+guard+roster[(int)Role.Scout]<towns.Count+1) Offer(Role.Line,105);
             if (saveForUnit && !recruit.HasValue) return;
             if (roster[(int)Role.Scout]==0 && minutes>3) Offer(Role.Scout,104);
             if (shortages>0 && roster[(int)Role.Hauler]==0) Offer(Role.Hauler,100);
@@ -1692,6 +1697,7 @@ namespace Siltline
                 if (g.Role==Role.AntiArmor && hunting) { hunters.Add(g); continue; }
                 if (g.Role==Role.Medic || Cover(g,reports)) continue;
                 if (!g.Stats.Human) continue;
+                if (towns.Count>0) { available.Add(g); continue; }
                 // A scout can cover a local vacancy, but must never count
                 // toward a checkpoint pair: it resumes patrol on expiry.
                 if (g.Role==Role.Scout)
@@ -1703,6 +1709,12 @@ namespace Siltline
                 if (defender == null && !assault.Contains(g.Id)) { defender = g; continue; }
                 if (holder == null && !assault.Contains(g.Id)) { holder = g; continue; }
                 available.Add(g);
+            }
+
+            if (towns.Count>0)
+            {
+                TownOrders(reports);
+                return;
             }
 
             // A building of its own being overrun counts as a threat even unseen.

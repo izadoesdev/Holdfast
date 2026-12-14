@@ -16,7 +16,7 @@ namespace Siltline
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Install()
         {
-            if (Flag("-check-flow")) return;
+            if (Flag("-check-flow") || Flag("-check-towns")) return;
             if (!(Application.isBatchMode && Flag("-siltline-smoke")) && !Flag("-siltline-bench") && !Flag("-siltline-hitch")) return;
             BeginTrace();
             var probe = new GameObject("Player check");
@@ -3054,6 +3054,21 @@ namespace Siltline
 
         // The camera check ends the battle on the spot.
         internal void DeclareWinner(int side) => Result=side>0 ? Ending.BasesTaken : side<0 ? Ending.BasesLost : Ending.None;
+
+        internal void StageTownContest()
+        {
+            while (Ticks%20!=19 && Winner==0) Tick();
+            StageCheck(-1,Role.Scout,Towns[0].Center);
+            Tick();
+        }
+
+        internal void FinishTownCheck()
+        {
+            // Stage the rest of the company, then play through the actual
+            // captures and scoring against the live rival. No result override.
+            for (int i=1;i<=3;++i) StageCheck(1,Role.Line,Towns[i].Center,"Post "+i);
+            while (Winner==0 && Ticks<1200*15) Tick();
+        }
 
         // Place the two sides of a controlled encounter without a cross-map
         // approach. Keep this opposing section out of the resident's orders.

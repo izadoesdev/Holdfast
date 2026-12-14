@@ -100,7 +100,7 @@ namespace Siltline
 
     // One side's stock, buildings and works: the company's and the resident
     // force's are kept apart and neither reads the other's. Sites[0] is the main
-    // FOB; losing every FOB loses the battle.
+    // FOB; it stays open throughout Town Control.
     public sealed class Force
     {
         public readonly int Side;
@@ -468,14 +468,15 @@ namespace Siltline
         }
 
         // Any building falls to whoever stands in it unopposed for twenty seconds,
-        // and is taken back the same way. A side that loses its last FOB loses the
-        // battle; a lost barracks, motor pool or clinic simply stops serving.
+        // and is taken back the same way. In Town Control the two starting
+        // yards are permanent so neither side can lose its only source of recruits.
         void Bastions()
         {
             if (Ticks%20 != 0) return;
             foreach (var f in sides)
                 foreach (var site in f.Sites)
                 {
+                    if (Rules.Towns && site==f.Sites[0]) continue;
                     if (site.Host!=null && site.Host.Collapsed) continue;
                     float reach = Mathf.Max(11,site.Plan.Radius+4), guard = reach+5;
                     int defenders = 0, attackers = 0;

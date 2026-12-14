@@ -19,6 +19,8 @@ namespace Siltline
 
         public string Location(Vector2 at)
         {
+            foreach (var town in towns)
+                if ((town.Center-at).sqrMagnitude<9*9) return town.Name;
             foreach (var f in sides)
                 foreach (var site in f.Sites)
                     if ((site.Seen || f == Company) && (site.Position-at).sqrMagnitude < 9*9) return site.Name;

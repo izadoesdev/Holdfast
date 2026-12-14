@@ -137,7 +137,7 @@ namespace Siltline
             new Blueprint(Works.Trench, "Trench", "Cut", "A zigzag fighting trench. Excavators dig it fast; anyone can dig by hand.",
                 true, 2, 0, 5, 3.3f, 0, line: true),
             new Blueprint(Works.ForwardBase, "Forward base", "Command",
-                "Musters engineers, scouts and medics. Three more unit slots, its own supply road and better comms. Lose them all and you lose.",
+                "Musters engineers, scouts and medics. Three more unit slots, its own supply road and better comms.",
                 false, 125, 4, 120, 12, 10, slots: 3),
             new Blueprint(Works.Clinic, "Clinic", "Clinic", "Treats nearby casualties. Convert a house into a medbay.",
                 false, 65, 2, 72, 9, 7),
