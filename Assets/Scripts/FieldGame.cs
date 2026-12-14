@@ -734,7 +734,7 @@ namespace Siltline
             ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast);
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
             Rig.Shake(View.Jolt);
-            sounds.Listen(Rig,Fast,remainder/Skirmish.Step,View.Burning);
+            sounds.Listen(Rig,Fast ? Prefs.Fast.Value : 1,remainder/Skirmish.Step,View.Burning);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,PreviewRoute,BuildYaw,Invalid == null);
             FieldMs = Elapsed(ref started);
             marks.Render();

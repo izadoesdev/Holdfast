@@ -12,6 +12,16 @@ namespace Siltline.Editor
 
         public static void Run()
         {
+            for (int speed=1;speed<=4;speed++)
+                Check(Mathf.Abs(FieldAudio.WarningTicks(speed)*Skirmish.Step/speed-1.6f)<.001f,
+                    "incoming cue ends before impact at "+speed+"x");
+            var away=FieldAudio.BlastMix(.009f,550,.9f,10);
+            Check(away.gain>.7f && away.delay==0,"camera cut dropped or delayed the blast");
+            var toward=FieldAudio.BlastMix(1.2f,10,.09f,230);
+            Check(toward.gain==1.2f && toward.delay>.59f,"zoom-in detached the blast from the delayed rush");
+            var unpaired=FieldAudio.BlastMix(.12f,230,0,0);
+            Check(unpaired.gain==.12f && unpaired.delay>.59f,"unheard rush changed distant blast");
+
             // Real rotated house layouts on level ground; no audio device,
             // frame clock or playback timing required.
             var flat=Vale.Load();
