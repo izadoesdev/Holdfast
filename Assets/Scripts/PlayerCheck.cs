@@ -530,6 +530,8 @@ namespace Siltline
                 yield return Base(field,lens,target);
             else if (Flag("-check-placement"))
                 yield return Placing(field,lens,target);
+            else if (Flag("-check-wreck"))
+                yield return WitnessedWreck(field,lens,target);
             else if (Flag("-check-fire"))
                 yield return Firefight(field,lens,target);
             else if (Flag("-check-enemy"))
@@ -1660,6 +1662,48 @@ namespace Siltline
         // whole district. Logs what every simulation and view system cost.
         // Fixed 60 Hz capture at 4x. Apply scripted impacts to the ordinary
         // siege path; no dependency on opposing orders or frame wall time.
+        static IEnumerator WitnessedWreck(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var observer=game.Teams(1)[0].Leader;
+            Require(game.Map.Routes.Nearest(observer.Position+Vector2.right*7,Travel.Wheel,out var at)
+                ? null : "No ground for the visible truck");
+            field.Rig.Inspect(at,false);
+            for (int i=0;i<60;i++) yield return null;
+            field.Act(Action.Speed,FieldGame.HalfSpeed);
+            var truck=game.StageCheck(-1,Role.Hauler,at).Leader;
+            for (int i=0;i<6;i++) yield return null;
+            Require(field.View.DisplayedAlpha(truck.Key,out _)>0 ? null : "No visible enemy truck");
+            Save(lens,target,"WreckBefore");
+            var voices=Resources.FindObjectsOfTypeAll<AudioSource>();
+            bool boom=false,metal=false,fire=false;
+            int frame=0;
+            void Observe()
+            {
+                if (++frame==6)
+                {
+                    game.AdvancePoseClock();
+                    truck.Wound(false,game.Ticks);
+                    game.RecordWrecks();
+                    Require(game.WitnessedLoss(truck.Key,game.Ticks)?null:"Visible loss was not recorded");
+                }
+                if (frame<=6) return;
+                foreach (var voice in voices)
+                {
+                    if (!voice || !voice.isPlaying || !voice.clip || voice.volume<=0 || voice.priority!=48) continue;
+                    boom|=voice.clip.name.StartsWith("MortarBlast",StringComparison.Ordinal);
+                    metal|=voice.clip.name.StartsWith("Crush",StringComparison.Ordinal);
+                }
+                fire|=field.View.Burning.Count>0;
+                if (frame==11) Save(lens,target,"WreckFlash");
+            }
+            yield return Recording("Wreck",90,0,lens,target,Observe);
+            Save(lens,target,"WreckAfter");
+            float alpha=field.View.DisplayedAlpha(truck.Key,out _);
+            Debug.Log($"Witnessed wreck: hull {alpha}, fire {fire}, boom {boom}, metal {metal}");
+            Require(alpha>.99f && fire && boom && metal ? null : "Incomplete visible loss or missing audio");
+        }
+
         static IEnumerator Destruction(FieldGame field,Camera lens)
         {
             var game=field.Game;
