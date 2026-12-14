@@ -65,7 +65,6 @@ namespace Siltline
             // Audio thread: immutable PCM, no Unity object calls or allocations.
             internal void Mix(float[] data,int channels,int rate)
             {
-                if (!Playing) return;
 #if UNITY_WEBGL && !UNITY_EDITOR
                 if (Sound.Samples==null)
                 {
@@ -99,7 +98,10 @@ namespace Siltline
                     int a=sample*stride,b=a+stride;
                     if (b==pcm.Length) b=Loop?0:a;
                     lowL+=filter*(pcm[a]+(pcm[b]-pcm[a])*blend-lowL);
-                    lowR+=filter*(pcm[a+other]+(pcm[b+other]-pcm[a+other])*blend-lowR);
+                    // A mono source has only one filter history. Apply the
+                    // independent stereo gains below, after interpolation.
+                    if (other==0) lowR=lowL;
+                    else lowR+=filter*(pcm[a+other]+(pcm[b+other]-pcm[a+other])*blend-lowR);
                     left+=(toLeft-left)*smooth;
                     right+=(toRight-right)*smooth;
                     if (channels==1) data[i]+=(left*lowL+right*lowR)*.5f;
@@ -207,6 +209,7 @@ namespace Siltline
             lock (voices)
                 foreach (var v in voices)
                 {
+                    if (!v.Playing) continue;
                     bool first=!v.Started && !v.Loop;
                     v.Mix(data,channels,rate);
                     if (first && v.Started) ++Rendered;

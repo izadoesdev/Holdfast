@@ -1,5 +1,7 @@
 """Serve the unpacked browser release locally; never open a window."""
 import argparse
+import io
+import os
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -9,6 +11,15 @@ class WebFiles(SimpleHTTPRequestHandler):
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map,
                       ".wasm": "application/wasm", ".data": "application/octet-stream",
                       ".js": "application/javascript"}
+
+    def copyfile(self, source, outputfile):
+        # Send the large Unity files directly from disk to the local socket.
+        # Directory listings are in memory. Windows uses the buffered path.
+        if hasattr(os, "sendfile") and isinstance(source, io.BufferedReader):
+            outputfile.flush()
+            self.connection.sendfile(source)
+        else:
+            super().copyfile(source, outputfile)
 
 
 if __name__ == "__main__":

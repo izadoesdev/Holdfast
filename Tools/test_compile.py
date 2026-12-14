@@ -74,7 +74,8 @@ if not Path("no-output").exists():
         self.graph(3, tools='-reference:"missing.dll"')
         self.graph(4, game='-r:"missing.dll"')
         self.graph(5).write_text("-define:PLAYER")
-        game, tools = cli.unity_settings()
+        game, tools, use_reference = cli.unity_settings()
+        self.assertFalse(use_reference)
         defines = ["-define:UNITY_EDITOR", "-define:UNITY_STANDALONE_OSX"]
         self.assertEqual(game, defines+["-define:AGE_2", '-r:"required lib.dll"'])
         self.assertEqual(tools, defines)
@@ -88,7 +89,7 @@ if not Path("no-output").exists():
         self.graph(3, target="STANDALONE_WIN")
         mismatch = self.graph(4).with_name("Assembly-CSharp-Editor.rsp")
         mismatch.write_text(mismatch.read_text().replace("STANDALONE_OSX", "WEBGL"))
-        game, tools = cli.unity_settings()
+        game, tools, _ = cli.unity_settings()
         self.assertIn("-define:AGE_1", game)
         self.assertIn("-define:UNITY_STANDALONE_OSX", tools)
         self.rsp.unlink()
@@ -196,6 +197,40 @@ if name == "tools":
 ''')
         self.compile("player", "editor", "tools", fails=True)
         self.assertFalse(list(cli.LOGS.rglob("*.sha256")))
+
+
+@unittest.skipUnless(os.getenv("SILTLINE_COMPILER_FIXTURE"), "requires Unity's Mac compiler and Bee settings")
+class ReferenceAssemblyTests(unittest.TestCase):
+    def test_real_method_edit_and_breaking_internal_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game, tools = root/"Game.cs", root/"Tools.cs"
+            reference = root/"editor"/"Assembly-CSharp.ref.dll"
+            tools.write_text("class Consumer { int Read() => Game.Value(); }")
+
+            def edit(value, method="Value"):
+                game.write_text('[assembly:System.Runtime.CompilerServices.InternalsVisibleTo("Assembly-CSharp-Editor")]\n'
+                                f'internal class Game {{ internal static int {method}() => {value}; }}')
+
+            edit(1)
+            with patch.object(cli, "assembly_sources", return_value=([game], [tools])):
+                self.assertIn("0 reused", cli.compile_scripts(root))
+                initial = reference.read_bytes()
+                edit(2)
+                self.assertIn("1 reused", cli.compile_scripts(root))
+                self.assertEqual(initial, reference.read_bytes())
+                self.assertIn("3 reused", cli.compile_scripts(root))
+                for damage in (lambda: reference.write_bytes(b"damaged"), reference.unlink):
+                    damage()
+                    self.assertIn("2 reused", cli.compile_scripts(root))
+                    self.assertEqual(initial, reference.read_bytes())
+                edit(3, "Renamed")
+                with patch.object(cli, "say") as report, self.assertRaisesRegex(cli.Failure, "editor-tools"):
+                    cli.compile_scripts(root)
+                self.assertIn("CS0117", str(report.call_args))
+                edit(4)
+                cli.compile_scripts(root)
+                self.assertIn("3 reused", cli.compile_scripts(root))
 
 
 class DiagnosticTests(unittest.TestCase):

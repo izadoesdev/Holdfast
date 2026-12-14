@@ -5,6 +5,7 @@ using System.Collections;
 using System.IO;
 using System.Linq;
 using Unity.Collections;
+using UnityEngine.SceneManagement;
 
 namespace Siltline
 {
@@ -31,9 +32,52 @@ namespace Siltline
             if (type==LogType.Error || type==LogType.Exception || type==LogType.Assert) Application.Quit(1);
         }
 
-        static bool Flag(string name) => Array.IndexOf(Environment.GetCommandLineArgs(),name)>=0;
+        static string current;
+        static bool matched;
+        float? startingPhase;
+        static bool Flag(string name)
+        {
+            if (current==null || !name.StartsWith("-check-",StringComparison.Ordinal))
+                return Array.IndexOf(Environment.GetCommandLineArgs(),name)>=0;
+            if (name!=current) return false;
+            matched=true;
+            return true;
+        }
 
         IEnumerator Start()
+        {
+            var batch=Application.isBatchMode ? Value("-siltline-scenarios") : null;
+            if (batch==null)
+            {
+                yield return RunScenario();
+                yield break;
+            }
+
+            // Only this probe survives the reload. Keep the engine and imported
+            // assets warm, but give each fixture its own camera, HUD and game.
+            var scene=SceneManager.GetActiveScene().buildIndex;
+            foreach (var name in batch.Split(','))
+            {
+                Debug.Log("Siltline scenario begin "+name);
+                if (current!=null)
+                {
+                    var mouse=UnityEngine.InputSystem.Mouse.current;
+                    var keys=UnityEngine.InputSystem.Keyboard.current;
+                    if (mouse!=null) UnityEngine.InputSystem.InputSystem.ResetDevice(mouse,true);
+                    if (keys!=null) UnityEngine.InputSystem.InputSystem.ResetDevice(keys,true);
+                    yield return SceneManager.LoadSceneAsync(scene,LoadSceneMode.Single);
+                    FieldGame.Boot();
+                }
+                current="-check-"+name;
+                matched=name=="smoke";
+                yield return RunScenario();
+                if (!matched) throw new InvalidOperationException("Unknown field scenario "+name);
+                Debug.Log("Siltline scenario passed "+name);
+            }
+            Application.Quit();
+        }
+
+        IEnumerator RunScenario()
         {
             Application.runInBackground=true;
             Time.captureFramerate=60;
@@ -232,7 +276,19 @@ namespace Siltline
             hud.canvas.renderMode=RenderMode.ScreenSpaceCamera;
             hud.canvas.worldCamera=lens;
             hud.canvas.planeDistance=1;
-            for (int i=0;i<25;i++) yield return null;
+            // A reload can resume on either side of Update. Start at the same
+            // simulation instant as a fresh process, including sub-tick motion.
+            if (current!=null && startingPhase.HasValue)
+            {
+                while (field.Phase<startingPhase.Value) yield return null;
+                Require(Mathf.Approximately(field.Phase,startingPhase.Value) ? null :
+                    $"Scene started out of step: {field.Phase} vs {startingPhase.Value}");
+            }
+            else
+            {
+                for (int i=0;i<25;i++) yield return null;
+                startingPhase=field.Phase;
+            }
             if (Flag("-check-snow"))
             {
                 yield return Snow(lens,target);
@@ -331,16 +387,6 @@ namespace Siltline
                 Require(field.Paused && field.Game.Ticks==0 ? null : "Start paused");
                 field.Act(Action.Pause);
                 for (int i=0;i<10;i++) yield return null;
-                var keys=UnityEngine.InputSystem.Keyboard.current ??
-                    UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
-                IEnumerator Escape()
-                {
-                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,
-                        new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape));
-                    yield return null;
-                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
-                    yield return null;
-                }
                 field.Act(Action.Group,0);
                 Require(field.First!=null?null:"Missing test selection");
                 field.Act(Action.Research);
@@ -813,8 +859,9 @@ namespace Siltline
             }
             lens.targetTexture=null;
             target.Release();
+            Destroy(target);
             Debug.Log("Headless check passed");
-            Application.Quit();
+            if (current==null) Application.Quit();
         }
 
         static IEnumerator Sample(string view,int units)
@@ -2218,6 +2265,17 @@ namespace Siltline
             throw new Exception("No open field for replay");
         }
 
+        static IEnumerator Escape()
+        {
+            var keys=UnityEngine.InputSystem.Keyboard.current ??
+                UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,
+                new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape));
+            yield return null;
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            yield return null;
+        }
+
         static IEnumerator TrenchWatch(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
         {
             var game=field.Game;
@@ -2290,6 +2348,9 @@ namespace Siltline
             Require(raised && lowered ? null : $"Lookout head above ground {low:F2} to {high:F2} m");
             yield return Click(mouse,hud.ControlCenter(Action.OccupyTrench));
             Require(field.Mode==Tool.Occupy ? null : "No Occupy tool on squad card");
+            yield return Escape();
+            Require(field.Mode==Tool.Select && field.First==group ? null : "Escape lost squad behind Occupy");
+            yield return Click(mouse,hud.ControlCenter(Action.OccupyTrench));
             int order=group.Issued;
             var turf=center+field.Rig.North*2.8f;
             var grass=(Vector2)lens.WorldToScreenPoint(turf.World(game.Map.Elevation(turf)));
@@ -3076,8 +3137,7 @@ namespace Siltline
                 Require(game.Deploy(role,out _));
             }
             Require(game.Groups.Count==10 ? null : $"{game.Groups.Count} units, wanted 10");
-            // A loose column heading east; the enemy waits beyond its end.
-            var home=game.Map.Layout.home;
+            // Keep the march and its counter-layout samples fixed.
             var goal=new Vector2(150,116);
             for (int i=0;i<game.Groups.Count;i++)
             {
@@ -3192,7 +3252,13 @@ namespace Siltline
 
             // Picking: a click on a counter, Shift-click, a double-click for
             // every unit of that kind, a box around counters, empty ground.
-            Vector2 At(Group g) { Require(hud.CounterScreen(g.Id,out var c) ? null : g.Call+" has no counter"); return c; }
+            Vector2 At(Group g)
+            {
+                Require(hud.CounterScreen(g.Id,out var c) ? null :
+                    $"{g.Call} has no counter at {g.Position}, anchor {field.View.Anchor(g)}, screen {hud.UnitCentre(g.Id)}, "+
+                    $"report {g.ReportedAt}, safe {g.Safe}, archived {g.Archived(game.Ticks)}, span {field.Rig.Span}");
+                return c;
+            }
             var first=game.Groups[3];
             yield return Click(mouse,At(first));
             Require(field.Selection.Count==1 && field.First==first ? null : "a click on a counter did not pick its unit");
@@ -3208,6 +3274,24 @@ namespace Siltline
             foreach (var g in game.Groups) if (g.Role==first.Role && game.CanOrder(g) && hud.CounterShown(g.Id)) ++lines;
             Require(field.Selection.Count==lines && lines>1 ? null : $"double-click picked {field.Selection.Count} of {lines} {first.Role}");
             Debug.Log($"ZOOM picking: click, Shift-click and a double-click for all {lines} {first.Role} units in view");
+            // Fit the whole column for box selection. The leading vehicle can
+            // be well beyond its last reported position on the larger map.
+            Vector2 min=field.View.Anchor(first).Ground(), max=min;
+            foreach (var g in game.Groups)
+            {
+                var at=field.View.Anchor(g).Ground();
+                min=Vector2.Min(min,at);
+                max=Vector2.Max(max,at);
+            }
+            float extent=(max-min).magnitude;
+            while (field.Rig.Span<extent)
+            {
+                float span=field.Rig.Span;
+                field.Rig.Steer(1/60f,new CameraInput{ Wheel=-1, Pointer=centre });
+                Require(field.Rig.Span>span ? null : "Cannot frame the column for picking");
+            }
+            field.Rig.Center((min+max)*.5f);
+            yield return null;
             // Empty ground: the spot in the open field farthest from every counter.
             var open=Vector2.zero;
             float clearest=0;

@@ -77,7 +77,30 @@ namespace Siltline
             new(294,258,8,4),new(347,258,14,4)
         };
 
+        // Batch editors and grouped captures have fixed inputs for the life
+        // of the process. Keep the decoded survey private. Tests legitimately
+        // flatten terrain, remove props and change roads on their own copy.
+        static Vale batchSurvey;
         public static Vale Load(bool winter=false)
+        {
+            bool grouped=Application.isBatchMode && (Application.isEditor || SavedOptions.Flag("-siltline-scenarios"));
+            if (grouped && !winter) return (batchSurvey??=ReadSurvey(false)).CopySurvey();
+            return ReadSurvey(winter);
+        }
+
+        Vale CopySurvey()
+        {
+            var copy=(Vale)MemberwiseClone();
+            copy.props=(Prop[])props.Clone();
+            copy.relays=(Vector2[])relays.Clone();
+            copy.middle=(float[])middle.Clone();
+            copy.halfWidth=(float[])halfWidth.Clone();
+            copy.bridges=(int[])bridges.Clone();
+            copy.levels=(int[])levels.Clone();
+            return copy;
+        }
+
+        static Vale ReadSurvey(bool winter)
         {
             string path=winter ? "Field/Frostmill" : "Field/Vale";
             var map=JsonUtility.FromJson<Vale>(Resources.Load<TextAsset>(path).text);

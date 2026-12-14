@@ -146,7 +146,7 @@ namespace Siltline
 
         // Pressing Play from the original URP template scene also starts the match.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        static void Boot()
+        internal static void Boot()
         {
             if ((SceneManager.GetActiveScene().name == "SampleScene" || SceneManager.GetActiveScene().name == "LowWater") &&
                 !FindAnyObjectByType<FieldGame>())
@@ -467,7 +467,8 @@ namespace Siltline
         {
             int gc = System.GC.CollectionCount(0);
             double now = Time.realtimeSinceStartupAsDouble;
-            float wall = (float)((now-previousUpdate)*1000);
+            // A fresh scene has no previous Update, even in a warm player.
+            float wall = previousUpdate>0 ? (float)((now-previousUpdate)*1000) : 0;
             previousUpdate = now;
             if (Prefs.Stats.Enabled)
             {
@@ -838,7 +839,7 @@ namespace Siltline
                 if (Aiming) { ReleasePointer(); return; }
                 if (House!=null) { House=null; return; }
                 if (hud.DetailsOpen) { hud.Fold(); return; }
-                if (DiggingIn) { Cancel(); return; }
+                if (DiggingIn || Mode==Tool.Occupy) { Cancel(); return; }
                 if (First != null)
                 {
                     HaltInput();
