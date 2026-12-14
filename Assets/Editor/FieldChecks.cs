@@ -563,8 +563,18 @@ namespace Siltline.Editor
             Advance(game,game.Company.DispatchSeconds(Role.Warden));
             Require(game.Groups.Count==carrierIndex+1 && game.Groups[carrierIndex].Role==Role.Warden &&
                 game.Groups[carrierIndex].EnRoute,"researched carrier did not roll out");
-            Advance(game,10);
-            Require(!recruits.ActiveOrder && !game.Groups[carrierIndex].ActiveOrder,"idle recruits");
+            var carrier=game.Groups[carrierIndex];
+            // Include travel from the map edge. Watch actual motion as well
+            // as the final report so a blocked vehicle cannot pass by timing out.
+            var journey=new LoadChecks.Progress("Opening carrier");
+            for (int t=0;t<60*Production.TicksPerSecond && carrier.EnRoute;t++)
+            {
+                game.Tick();
+                journey.Watch(game);
+            }
+            journey.Require();
+            Require(!recruits.ActiveOrder && !carrier.ActiveOrder && (carrier.Position-game.Depot).magnitude<30,
+                $"Recruits did not settle at the FOB: {recruits.Activity}, carrier {carrier.Activity} at {carrier.Position}");
             Require(game.Supplies>=Profile.Roster[(int)Role.Mole].Cost || game.Deploy(Role.Mole,out _)!=null,"no overspending");
             game.Company.Supplies+=2000;
             game.Company.Personnel+=200;

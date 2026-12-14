@@ -82,7 +82,8 @@ namespace Siltline.Editor
             first.Lost=true;
             Advance(period/2-1);
             Require(f.ResearchPoints==0 && f.LabSecondsLeft==1,"Lab count changed income");
-            second.Lost=true;
+            // Defenders can retake the first lab while the backup runs.
+            first.Lost=second.Lost=true;
             first.Capture=second.Capture=1;
             Advance(Production.TicksPerSecond);
             Require(!f.HasLab && f.ResearchPoints==0 && f.LabTicks==period-1,"Lost labs still progressing");
