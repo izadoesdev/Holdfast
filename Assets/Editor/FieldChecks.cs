@@ -255,7 +255,7 @@ namespace Siltline.Editor
                 rival.Personnel=12;
                 Require(game.OrderUnit(rival,Role.Line)==null,"production fixture "+difficulty);
                 var order=rival.Queue[0];
-                Require(order.Left==Skirmish.Duration(Role.Line)*20 && order.Cost==60 && order.Staff==6,
+                Require(order.Left==Skirmish.Duration(Role.Line)*20 && order.Cost==85 && order.Staff==6,
                     "production terms "+difficulty);
                 for (int remaining=order.Left-1;remaining>=0;remaining--)
                 {

@@ -36,9 +36,9 @@ namespace Siltline
     {
         public static int Duration(Role role) => role switch
         {
-            Role.Scout or Role.Medic => 9, Role.Engineer or Role.Line => 12,
-            Role.Guard or Role.Ambulance => 16, Role.Workshop => 20,
-            Role.Sniper => 19, Role.Specialist => 22, Role.Mortar => 20,
+            Role.Medic => 9, Role.Engineer or Role.Scout => 12,
+            Role.Line or Role.Ambulance => 16, Role.Workshop or Role.Mortar => 20,
+            Role.Guard => 21, Role.Sniper => 34, Role.Specialist => 22,
             Role.Warden => 32,
             Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };

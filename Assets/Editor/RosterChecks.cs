@@ -280,7 +280,17 @@ namespace Siltline.Editor
                     "Invalid infantry headcount: "+role);
             }
             var line=Profile.Roster[(int)Role.Line];
-            Require(line.Members==6 && line.Cost==60 && Skirmish.Duration(Role.Line)==12,"Incorrect rifle squad");
+            Require(line.Members==6 && line.Cost==85 && Skirmish.Duration(Role.Line)==16,"Incorrect rifle squad");
+            var pair=Profile.Roster[(int)Role.Sniper];
+            Require(pair.Cost==155 && pair.Speed<Profile.Roster[(int)Role.Guard].Speed &&
+                Skirmish.Duration(Role.Sniper)==34,"Sniper pair lost its cost or mobility tradeoff");
+            var recruits=new Skirmish(Vale.Load());
+            recruits.Prebuild(Works.Barracks);
+            recruits.Company.Personnel=2*DeliverySchedule.Recruits;
+            recruits.Company.Supplies=2*DeliverySchedule.Stores;
+            Require(recruits.Enqueue(Role.Line)==null && recruits.Enqueue(Role.Line)==null &&
+                recruits.Enqueue(Role.Line)!=null && recruits.Company.Supplies<line.Cost,
+                "Two deliveries should fund two rifle squads, not three");
             CheckInfantry(Role.AntiArmor,Works.Barracks,3);
             CheckInfantry(Role.Sniper,Works.Lookout,2);
             CheckInfantry(Role.Specialist,Works.FieldSchool,4);

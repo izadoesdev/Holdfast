@@ -90,7 +90,7 @@ never spend your resources or dispatch troops.
 
 **First rifle squad:** after the first delivery, select the engineers and place
 a barracks (90 supplies, 2 people). Once it's finished, buy a rifle squad on
-the Inf tab (60 supplies, 6 people). The six move under one order. New units
+the Inf tab (85 supplies, 6 people, 16 seconds). The six move under one order. New units
 wait at their producer unless you've set a rally point.
 
 ## Building and recruiting
@@ -101,8 +101,9 @@ staff and unmet requirements. For the full catalogue see `Profile.Roster`,
 
 - FOBs recruit engineers, scouts and medics. Barracks unlock rifle squads,
   machine gunners, AT teams and mortar teams.
-- A **lookout** (105 supplies, 2 people) trains sniper pairs (95 supplies,
-  2 people) and drone teams (100 supplies, 2 people). An idle drone team
+- A **lookout** (105 supplies, 2 people) trains sniper pairs (155 supplies,
+  2 people, 34 seconds) and drone teams (100 supplies, 2 people).
+  Sniper pairs move more slowly than machine gunners. An idle drone team
   automatically scouts nearby ground and reports contacts to the map. Move
   or work orders recall the drone. It launches again when the team is free.
   A watchtower is an observation post, not a training building.
