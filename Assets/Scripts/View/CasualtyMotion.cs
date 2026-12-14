@@ -152,6 +152,7 @@ namespace Siltline
             int step;
             bool live,prone,stored,asleep,transport;
             public bool Observed => stored && !transport;
+            public Vector3 Landing => links[0].parent.TransformPoint(pelvis);
 
             public void Reset()
             {

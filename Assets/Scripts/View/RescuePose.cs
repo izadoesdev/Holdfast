@@ -123,11 +123,19 @@ namespace Siltline
             float last,swing;
             bool supported;
 
+            public Vector3 Marker(Figure f)
+            {
+                if (!supported) return f.DisplayPoint;
+                var foot=f.Shouldered ? start : f.DisplayPoint;
+                return Vector3.Lerp(foot,centre,Mathf.SmoothStep(0,1,f.Transfer)).Ground().World(f.DisplayPoint.y);
+            }
+
             public void Sample(Figure f,bool lift,bool fallen,float phase,float dt)
             {
                 if (lift && !f.Shouldered)
                 {
-                    start=f.DisplayPoint;
+                    start=f.Placed && f.Hit.Fallen && f.Fall.Observed ? f.Fall.Landing :
+                        f.DisplayPoint+Vector3.up*(.165f*f.Stature);
                     supported=false;
                 }
                 bool continuous=f.Placed || supported && phase==last;
@@ -173,7 +181,7 @@ namespace Siltline
                 var floor=hips.position;
                 // The simulation's trailing point can move to the other side
                 // of a turning helper in one tick. Lift from the old landing.
-                if (f.Shouldered && w<1) floor+=start-f.DisplayPoint;
+                if (f.Shouldered && w<1) floor=start;
                 hips.SetPositionAndRotation(Vector3.Lerp(floor,seat,w)+up*(.086f*load),
                     Quaternion.Slerp(hips.rotation,frame*Quaternion.Euler(18,0,0),w));
                 Drape(bones[0],frame,5,0,w);
@@ -187,6 +195,16 @@ namespace Siltline
                 Grip(bones,9,grip+across*(.059f*scale),w);
                 Hang(f.Right,across,rear,swing-.12f,w);
                 Hang(f.Left,across,rear,swing+.14f,w);
+                if (w<1)
+                {
+                    // Midway through the handoff, the arc of a bent limb
+                    // may cut underneath both otherwise grounded endpoints.
+                    var surface=f.Fall.Surface;
+                    Clear(surface,bones[5],bones[6],Palm(bones,5),null,.075f*scale,scale);
+                    Clear(surface,bones[9],bones[10],Palm(bones,9),null,.075f*scale,scale);
+                    Clear(surface,f.Left.hip,f.Left.knee,f.Left.boot.position,f.Left,.11f*scale,scale);
+                    Clear(surface,f.Right.hip,f.Right.knee,f.Right.boot.position,f.Right,.11f*scale,scale);
+                }
                 if (helper!=null)
                 {
                     var arms=helper.Upper.Bones;
@@ -202,6 +220,19 @@ namespace Siltline
 
             static void Drape(Transform bone,Quaternion basis,float pitch,float twist,float w) =>
                 bone.rotation=Quaternion.Slerp(bone.rotation,basis*Quaternion.Euler(pitch,twist,0),w);
+
+            static void Clear(LandingSurface surface,Transform root,Transform joint,Vector3 tip,Leg leg,float pad,float scale)
+            {
+                float low=surface.Floor(joint.position)+pad;
+                float near=1-Mathf.SmoothStep(0,1,(tip.y-surface.Floor(tip)-.21f*scale)/.25f);
+                if (near==0 && joint.position.y>=low) return;
+                var goal=Vector3.Lerp(tip,surface.Inside(tip,pad),near);
+                var turn=leg!=null ? leg.boot.rotation : Quaternion.identity;
+                float floor=leg!=null ? surface.Sole(leg.toe,turn,goal,scale) : surface.Floor(goal)+.06f*scale;
+                goal.y=Mathf.Max(goal.y,floor);
+                if (goal==tip && joint.position.y>=low) return;
+                if (FitChain(root,joint,tip,goal,Vector3.up,low,1) && leg!=null) leg.boot.rotation=turn;
+            }
 
             static void Hang(Leg leg,Vector3 across,Vector3 rear,float trail,float w)
             {
