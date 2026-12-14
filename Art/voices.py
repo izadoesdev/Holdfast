@@ -1,10 +1,8 @@
 """Field radio voices, spoken by a local open-weight speech model.
 
-Every line a squad or the command post can say is rendered here for each of
-the field voices, so the game only stitches a call together: who is called,
-who is calling, then what they have to say. Variants of each line keep a long
-fight from sounding like a loop, and urgent lines are rendered faster and
-sharper so fear survives the radio filter the game puts on them.
+A call sign is spoken in one breath by Command and the unit's own voice.
+A second, urgent field take keeps pace with a distress call. Dialogue
+variants keep a long fight from sounding like a loop.
 
 The model is Kokoro-82M (Apache-2.0), run on this machine through kokoro-onnx;
 its voices are synthetic and none imitates a real person. Nothing is sent
@@ -16,9 +14,8 @@ anywhere. Set up once:
     ~/.cache/siltline-voice/env/bin/python Art/voices.py [--model-dir ~/.cache/siltline-voice]
 
 Writes Assets/Resources/Field/Voices/<Voice>/<line><variant>.ogg (with importer
-metas) and
-Lines.txt, the caption for every clip (`line|variant|text`), which
-SquadVoices.cs reads so a caption is always exactly what was said.
+metas) and Lines.txt, the captions (`line|variant|text`) and call signs
+(`call|field voice|text|unit name`) used by SquadVoices.cs.
 """
 from pathlib import Path
 import argparse
@@ -62,10 +59,9 @@ COMMAND = "am_onyx"
 # Spoken call signs: the player's units and the command post.
 CALLS = {
     "Squad": "Squad", "Scout": "Scout", "Crew": "Crew", "Digger": "Digger", "Medic": "Medic",
-    "Carrier": "Carrier", "Gunners": "Gunners", "AT": "A.T.", "Tank": "Tank", "IFV": "I.F.V.",
-    "AFV": "A.F.V.", "Sniper": "Sniper", "Specialists": "Specialists", "Mortar": "Mortar",
+    "Carrier": "Carrier", "Gunners": "Gunners", "AT": "Ay tee", "Tank": "Tank", "IFV": "Eye eff vee",
+    "AFV": "Ay eff vee", "Sniper": "Sniper", "Specialists": "Specialists", "Mortar": "Mortar",
     "Drone": "Drone", "Freight": "Freight", "Ambulance": "Ambulance", "Workshop": "Workshop",
-    "Command": "Command",
 }
 NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
            "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen"]
@@ -86,7 +82,7 @@ SQUAD = {
     # Contact reports; a bearing and range follow.
     "ContactMen": ["Contact! Enemy infantry.", "Got movement, enemy troops.", "Enemy foot soldiers.", "Contact, infantry."],
     "ContactArmour": ["Enemy vehicle!", "Armour, enemy armour!", "Contact, vehicle!"],
-    "North": ["North."], "NorthEast": ["North east."], "East": ["East."], "SouthEast": ["South east."],
+    "North": ["North."], "NorthEast": ["North east."], "East": ["To the east."], "SouthEast": ["South east."],
     "South": ["South."], "SouthWest": ["South west."], "West": ["West."], "NorthWest": ["North west."],
     "Close": ["Close!", "Right on top of us!"], "Fifty": ["About fifty metres."],
     "Hundred": ["About a hundred metres."], "Far": ["Two hundred plus, out."],
@@ -99,7 +95,7 @@ SQUAD = {
     "NeedHelp": ["We need help now!", "Send anyone you've got!", "We can't hold without help!"],
     "Incoming": ["Incoming!", "Mortars! Get down!", "Rounds coming in!"],
     # Casualties.
-    "ManDown": ["Man down! Man down!", "I've got a casualty here!", "He's hit! He's hit!", "We've got wounded!"],
+    "ManDown": ["Man down! Man down!", "I've got a casualty here!", "I need help here! Someone's hurt!", "We've got wounded!"],
     "Wounded": ["Several wounded, we need medics!", "Multiple wounded, need help with them!", "We've got a lot of hurt here!"],
     "Killed": ["We lost one.", "He's gone. We lost him.", "One of ours is dead."],
     "Losses": ["We're getting torn apart!", "Half of us are down!", "We can't take much more of this!"],
@@ -119,7 +115,7 @@ SQUAD = {
     "Near": ["We're close, hang in there!", "Not far from you, hold on!"],
     "Distant": ["We're a long way off. Hang on.", "Too far out to help, sorry."],
     "Steady": ["Hang in there!", "Keep your heads down!", "Stay with it!"],
-    "MedicHere": ["Medics hear you. Get them into cover.", "Medics copy. Keep pressure on the wound."],
+    "MedicHere": ["We hear you. Get them into cover.", "Copy. Stay with them.", "Hang on, we hear you!", "Got it. Stay on the line."],
     "Gone": ["They're gone! We lost them!", "Did you see that? They're gone!"],
 }
 
@@ -152,6 +148,8 @@ DESPERATE = {"Swarmed", "Surrounded", "Losses", "Burning", "NeedHelp", "ManDown"
 
 
 def speed(line, variant):
+    if line.startswith("Number"):
+        return 1.24
     base = 1.32 if line in DESPERATE else 1.2 if line in URGENT else 1.04
     return base+(variant % 3)*.03
 
@@ -200,20 +198,43 @@ def folder_meta(path, kind="DefaultImporter", extra=""):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-dir", type=Path, default=Path.home()/".cache"/"siltline-voice")
+    parser.add_argument("--changes-only", action="store_true", help="reuse unchanged dialogue clips")
     options = parser.parse_args()
     from kokoro_onnx import Kokoro
     model = Kokoro(str(options.model_dir/"kokoro-v1.0.onnx"), str(options.model_dir/"voices-v1.0.bin"))
+    table = OUT/"Lines.txt"
+    previous = set(table.read_text().splitlines()) if options.changes_only and table.exists() else set()
     written = set()
     captions = []
-    calls = {f"Call{key}": [text] for key, text in CALLS.items()}
-    numbers = {f"Number{n}": [NUMBERS[n].capitalize()] for n in range(1, len(NUMBERS))}
+    # Adjacent squads get different voices. Only Command and the speaker
+    # need these takes. The comma cues the voice to keep speaking.
+    for role, (name, pronunciation) in enumerate(CALLS.items()):
+        for number, word in enumerate(["", *NUMBERS[1:]]):
+            unit = f"{name} {number:02}" if number else name
+            key = "Call"+unit.replace(" ", "")
+            slot = (role+max(0, number-1)) % len(FIELD)
+            caption = (name+" "+word.capitalize()).strip()
+            row = (key, slot, caption, unit)
+            captions.append(row)
+            text = (pronunciation+" "+word).strip()+","
+            for folder, voice, variant, rate in (("Command", COMMAND, 0, 1.16),
+                    (f"Field{slot}", FIELD[slot], 0, 1.16), (f"Field{slot}", FIELD[slot], 1, 1.36)):
+                path = OUT/folder/f"{key}{variant}.ogg"
+                if "|".join(map(str, row)) not in previous or not path.exists():
+                    write(path, render(model, voice, text, rate))
+                written.add(path)
+        print(name, "call signs")
+    # Longer serials start with a connected name and first digit, then
+    # individual digits in the same voice, e.g. "Squad Two" + "Zero".
+    digits = {f"Number{n}": [word.capitalize()] for n, word in enumerate(NUMBERS[:10])}
     for slot, voice in enumerate(FIELD+[COMMAND]):
         folder = OUT/("Command" if voice == COMMAND else f"Field{slot}")
-        lines = {**calls, **numbers, **(CHIEF if voice == COMMAND else SQUAD)}
+        lines = {**digits, **(CHIEF if voice == COMMAND else SQUAD)}
         for line, variants in lines.items():
             for n, text in enumerate(variants):
                 path = folder/f"{line}{n}.ogg"
-                write(path, render(model, voice, text, speed(line, n)))
+                if f"{line}|{n}|{text}" not in previous or not path.exists():
+                    write(path, render(model, voice, text, speed(line, n)))
                 written.add(path)
                 if (line, n, text) not in captions:
                     captions.append((line, n, text))
@@ -227,8 +248,8 @@ def main():
     for folder in OUT.iterdir():
         if folder.is_dir():
             folder_meta(folder, "folderAsset: yes\nDefaultImporter")
-    (OUT/"Lines.txt").write_text("".join(f"{line}|{n}|{text}\n" for line, n, text in captions))
-    folder_meta(OUT/"Lines.txt", "TextScriptImporter")
+    table.write_text("".join("|".join(map(str, row))+"\n" for row in captions))
+    folder_meta(table, "TextScriptImporter")
 
 
 if __name__ == "__main__":

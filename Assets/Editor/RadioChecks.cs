@@ -33,7 +33,7 @@ namespace Siltline.Editor
             }
             var start=Open(new Vector2(40.5f,120.5f));
             var squad=game.StageCheck(1,Role.Line,start,"Squad 01");
-            var second=game.StageCheck(1,Role.Line,Open(start+new Vector2(-30,-8)),"Squad 02");
+            var second=game.StageCheck(1,Role.Line,Open(start+new Vector2(-30,-8)),"Squad 20");
             var medic=game.StageCheck(1,Role.Medic,Open(start+new Vector2(-40,10)),"Medic 01");
             var host=new GameObject("Radio check");
             var voices=new SquadVoices(game,host.transform);
@@ -63,15 +63,19 @@ namespace Siltline.Editor
                 Run(20);
                 var group=game.Groups[squad.Id];
                 Check(game.Move(group,Open(start+new Vector2(0,24))),"move refused");
-                Run(300);
+                Run(200);
+                game.Stop(game.Groups[second.Id]);
+                Run(100);
+                Check(heard.Exists(h => h.speaker=="Command" && h.caption.StartsWith("Squad Two Zero, ")),
+                    "lost a digit of the reinforcement's call sign: "+Transcript(heard));
                 var own=Of(squad);
                 int order=own.FindIndex(c => c.Say==Say.Order), ack=own.FindIndex(c => c.Say==Say.Ack);
                 Check(order>=0 && ack>order && own[ack].Task==Tasking.Move,"move order not sent and answered: "+Describe(own));
                 Check(own.Exists(c => c.Say==Say.InPosition),"no arrival call: "+Describe(own));
-                Check(heard.Exists(h => h.speaker=="Command" && h.caption.StartsWith("Squad One, Command, ")),
-                    "the command post never voiced the order: "+Transcript(heard));
-                Check(heard.Exists(h => h.speaker=="Squad 01" && h.caption.Contains("Squad One")),
-                    "the squad never answered on the net: "+Transcript(heard));
+                Check(heard.Count>=2 && heard[0].speaker=="Command" && heard[0].caption.StartsWith("Squad One, "),
+                    "no addressed order: "+Transcript(heard));
+                Check(heard[1].speaker=="Squad 01" && !heard[1].caption.Contains("Squad One"),
+                    "expected a direct answer without echoing the name: "+Transcript(heard));
 
                 // An enemy squad opens up from 40 m. The squad reports the
                 // fight once and only ever gets more urgent until it is over.
@@ -101,6 +105,8 @@ namespace Siltline.Editor
                 Check(wounded.Exists(c => c.Say is Say.ManDown or Say.Wounded or Say.Losses or Say.Killed),
                     "a wounded man was never called in: "+Describe(wounded));
                 Run(600);
+                Check(heard.Exists(h => h.speaker=="Squad 01" && h.caption.StartsWith("Squad One.")),
+                    "the squad never identified itself again: "+Transcript(heard));
                 Check(voices.Spoken>=6,"the net said too little: "+voices.Spoken);
                 Check(heard.TrueForAll(h => Ascii(h.caption)),"a caption the HUD cannot draw");
                 for (int i=1;i<heard.Count;i++)
@@ -143,6 +149,16 @@ namespace Siltline.Editor
                 }
                 Distress(game.Ticks+1,Say.Surrounded);
                 Distress(game.Ticks+401,Say.Swarmed);
+                var scout=game.StageCheck(1,Role.Scout,Open(start+Vector2.up*30),"Scout 01");
+                bool Confirms(int key,int age)
+                {
+                    scout.Leader.Seen=new Sighting(key,game.Ticks-age,"Scout",start,Vector2.up,Role.Line);
+                    var observer=game.Groups[scout.Id];
+                    observer.People[0]=new PersonReport(scout.Leader,game.Ticks);
+                    return voices.SeesSameContact(game.Groups[third.Id],observer);
+                }
+                Check(!Confirms(999,0) && !Confirms(1,200) && Confirms(1,0),
+                    "unrelated, stale or shared contacts wrongly confirmed");
                 Write(recording);
                 Debug.Log("RADIO transcript: "+Transcript(heard));
                 return $"{net.Serial} calls, {voices.Spoken} lines spoken, {voices.Dropped} dropped as stale or superseded, " +
@@ -176,15 +192,32 @@ namespace Siltline.Editor
             Check(table!=null,"Lines.txt missing");
             var rows=new List<(string line,int variant)>();
             var keys=new HashSet<string>();
+            var signs=new HashSet<string>();
+            var fields=new HashSet<int>();
+            void Verify(string folder,string key)
+            {
+                var clip=Resources.Load<AudioClip>($"Field/Voices/{folder}/{key}");
+                Check(clip!=null && clip.channels==1 && clip.length>.15f && clip.length<6,$"bad clip {folder}/{key}");
+            }
             foreach (var row in table.text.Split('\n'))
             {
                 var cells=row.Split('|');
+                if (cells.Length==4)
+                {
+                    int slot=int.Parse(cells[1]);
+                    fields.Add(slot);
+                    Check(signs.Add(cells[3].Trim()) && Ascii(cells[2]),"invalid call sign: "+row);
+                    Verify("Command",cells[0]+"0");
+                    Verify("Field"+slot,cells[0]+"0");
+                    Verify("Field"+slot,cells[0]+"1");
+                    continue;
+                }
                 if (cells.Length!=3) continue;
                 rows.Add((cells[0],int.Parse(cells[1])));
                 keys.Add(cells[0]);
                 Check(Ascii(cells[2]),"caption the HUD cannot draw: "+cells[2]);
             }
-            var needed=new List<string>{ "CallCommand","Number1","Number12","Copy","CopyUrgent","CopyWounded","CopyContact",
+            var needed=new List<string>{ "Copy","CopyUrgent","CopyWounded","CopyContact",
                 "CopyIncoming","WellDone","Check","Lost","Unable","InPosition","Paused","Home","Back","ContactMen",
                 "ContactArmour","Close","Fifty","Hundred","Far","TakingFire","NeedHelp","Incoming","Engaged","SeeThem",
                 "Near","Distant","Steady","MedicHere","Gone","Hit","Burning","Killed","Quiet","FallBack" };
@@ -197,22 +230,20 @@ namespace Siltline.Editor
                 Say.AmmoLow,Say.AmmoOut,Say.Spent }) needed.Add(say.ToString());
             foreach (var b in new[]{ "North","NorthEast","East","SouthEast","South","SouthWest","West","NorthWest" }) needed.Add(b);
             foreach (var call in new[]{ "Squad","Scout","Crew","Digger","Medic","Carrier","Gunners","AT","Tank","IFV","AFV",
-                "Sniper","Specialists","Mortar","Drone","Freight","Ambulance","Workshop" }) needed.Add("Call"+call);
-            foreach (var key in needed) Check(keys.Contains(key),"no line for "+key);
-            int folders=0;
-            while (Resources.Load<AudioClip>($"Field/Voices/Field{folders}/CallCommand0")!=null) folders++;
-            Check(folders>=6,"too few field voices: "+folders);
-            for (int f=-1;f<folders;f++)
+                "Sniper","Specialists","Mortar","Drone","Freight","Ambulance","Workshop" })
             {
-                string folder=f<0 ? "Command" : "Field"+f;
-                foreach (var (line,variant) in rows)
-                {
-                    bool chief=line.StartsWith("Order") || line.StartsWith("Copy") || line is "WellDone" or "Check" or "Lost";
-                    bool shared=line.StartsWith("Call") || line.StartsWith("Number");
-                    if (!shared && chief!=(f<0)) continue;
-                    var clip=Resources.Load<AudioClip>($"Field/Voices/{folder}/{line}{variant}");
-                    Check(clip!=null && clip.channels==1 && clip.length>.15f && clip.length<6,$"bad clip {folder}/{line}{variant}");
-                }
+                Check(signs.Contains(call),"missing unnumbered call sign for "+call);
+                for (int n=1;n<=16;n++)
+                    Check(signs.Contains($"{call} {n:00}"),$"missing numbered call sign for {call} {n}");
+            }
+            for (int digit=0;digit<10;digit++) needed.Add("Number"+digit);
+            foreach (var key in needed) Check(keys.Contains(key),"no line for "+key);
+            Check(fields.Count>=6,"too few field voices: "+fields.Count);
+            foreach (var (line,variant) in rows)
+            {
+                bool chief=line.StartsWith("Order") || line.StartsWith("Copy") || line is "WellDone" or "Check" or "Lost";
+                if (chief || line.StartsWith("Number")) Verify("Command",line+variant);
+                if (!chief) foreach (int slot in fields) Verify("Field"+slot,line+variant);
             }
         }
 

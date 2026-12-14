@@ -1,22 +1,310 @@
-CallSquad|0|Squad
-CallScout|0|Scout
-CallCrew|0|Crew
-CallDigger|0|Digger
-CallMedic|0|Medic
-CallCarrier|0|Carrier
-CallGunners|0|Gunners
-CallAT|0|A.T.
-CallTank|0|Tank
-CallIFV|0|I.F.V.
-CallAFV|0|A.F.V.
-CallSniper|0|Sniper
-CallSpecialists|0|Specialists
-CallMortar|0|Mortar
-CallDrone|0|Drone
-CallFreight|0|Freight
-CallAmbulance|0|Ambulance
-CallWorkshop|0|Workshop
-CallCommand|0|Command
+CallSquad|0|Squad|Squad
+CallSquad01|0|Squad One|Squad 01
+CallSquad02|1|Squad Two|Squad 02
+CallSquad03|2|Squad Three|Squad 03
+CallSquad04|3|Squad Four|Squad 04
+CallSquad05|4|Squad Five|Squad 05
+CallSquad06|5|Squad Six|Squad 06
+CallSquad07|6|Squad Seven|Squad 07
+CallSquad08|0|Squad Eight|Squad 08
+CallSquad09|1|Squad Nine|Squad 09
+CallSquad10|2|Squad Ten|Squad 10
+CallSquad11|3|Squad Eleven|Squad 11
+CallSquad12|4|Squad Twelve|Squad 12
+CallSquad13|5|Squad Thirteen|Squad 13
+CallSquad14|6|Squad Fourteen|Squad 14
+CallSquad15|0|Squad Fifteen|Squad 15
+CallSquad16|1|Squad Sixteen|Squad 16
+CallScout|1|Scout|Scout
+CallScout01|1|Scout One|Scout 01
+CallScout02|2|Scout Two|Scout 02
+CallScout03|3|Scout Three|Scout 03
+CallScout04|4|Scout Four|Scout 04
+CallScout05|5|Scout Five|Scout 05
+CallScout06|6|Scout Six|Scout 06
+CallScout07|0|Scout Seven|Scout 07
+CallScout08|1|Scout Eight|Scout 08
+CallScout09|2|Scout Nine|Scout 09
+CallScout10|3|Scout Ten|Scout 10
+CallScout11|4|Scout Eleven|Scout 11
+CallScout12|5|Scout Twelve|Scout 12
+CallScout13|6|Scout Thirteen|Scout 13
+CallScout14|0|Scout Fourteen|Scout 14
+CallScout15|1|Scout Fifteen|Scout 15
+CallScout16|2|Scout Sixteen|Scout 16
+CallCrew|2|Crew|Crew
+CallCrew01|2|Crew One|Crew 01
+CallCrew02|3|Crew Two|Crew 02
+CallCrew03|4|Crew Three|Crew 03
+CallCrew04|5|Crew Four|Crew 04
+CallCrew05|6|Crew Five|Crew 05
+CallCrew06|0|Crew Six|Crew 06
+CallCrew07|1|Crew Seven|Crew 07
+CallCrew08|2|Crew Eight|Crew 08
+CallCrew09|3|Crew Nine|Crew 09
+CallCrew10|4|Crew Ten|Crew 10
+CallCrew11|5|Crew Eleven|Crew 11
+CallCrew12|6|Crew Twelve|Crew 12
+CallCrew13|0|Crew Thirteen|Crew 13
+CallCrew14|1|Crew Fourteen|Crew 14
+CallCrew15|2|Crew Fifteen|Crew 15
+CallCrew16|3|Crew Sixteen|Crew 16
+CallDigger|3|Digger|Digger
+CallDigger01|3|Digger One|Digger 01
+CallDigger02|4|Digger Two|Digger 02
+CallDigger03|5|Digger Three|Digger 03
+CallDigger04|6|Digger Four|Digger 04
+CallDigger05|0|Digger Five|Digger 05
+CallDigger06|1|Digger Six|Digger 06
+CallDigger07|2|Digger Seven|Digger 07
+CallDigger08|3|Digger Eight|Digger 08
+CallDigger09|4|Digger Nine|Digger 09
+CallDigger10|5|Digger Ten|Digger 10
+CallDigger11|6|Digger Eleven|Digger 11
+CallDigger12|0|Digger Twelve|Digger 12
+CallDigger13|1|Digger Thirteen|Digger 13
+CallDigger14|2|Digger Fourteen|Digger 14
+CallDigger15|3|Digger Fifteen|Digger 15
+CallDigger16|4|Digger Sixteen|Digger 16
+CallMedic|4|Medic|Medic
+CallMedic01|4|Medic One|Medic 01
+CallMedic02|5|Medic Two|Medic 02
+CallMedic03|6|Medic Three|Medic 03
+CallMedic04|0|Medic Four|Medic 04
+CallMedic05|1|Medic Five|Medic 05
+CallMedic06|2|Medic Six|Medic 06
+CallMedic07|3|Medic Seven|Medic 07
+CallMedic08|4|Medic Eight|Medic 08
+CallMedic09|5|Medic Nine|Medic 09
+CallMedic10|6|Medic Ten|Medic 10
+CallMedic11|0|Medic Eleven|Medic 11
+CallMedic12|1|Medic Twelve|Medic 12
+CallMedic13|2|Medic Thirteen|Medic 13
+CallMedic14|3|Medic Fourteen|Medic 14
+CallMedic15|4|Medic Fifteen|Medic 15
+CallMedic16|5|Medic Sixteen|Medic 16
+CallCarrier|5|Carrier|Carrier
+CallCarrier01|5|Carrier One|Carrier 01
+CallCarrier02|6|Carrier Two|Carrier 02
+CallCarrier03|0|Carrier Three|Carrier 03
+CallCarrier04|1|Carrier Four|Carrier 04
+CallCarrier05|2|Carrier Five|Carrier 05
+CallCarrier06|3|Carrier Six|Carrier 06
+CallCarrier07|4|Carrier Seven|Carrier 07
+CallCarrier08|5|Carrier Eight|Carrier 08
+CallCarrier09|6|Carrier Nine|Carrier 09
+CallCarrier10|0|Carrier Ten|Carrier 10
+CallCarrier11|1|Carrier Eleven|Carrier 11
+CallCarrier12|2|Carrier Twelve|Carrier 12
+CallCarrier13|3|Carrier Thirteen|Carrier 13
+CallCarrier14|4|Carrier Fourteen|Carrier 14
+CallCarrier15|5|Carrier Fifteen|Carrier 15
+CallCarrier16|6|Carrier Sixteen|Carrier 16
+CallGunners|6|Gunners|Gunners
+CallGunners01|6|Gunners One|Gunners 01
+CallGunners02|0|Gunners Two|Gunners 02
+CallGunners03|1|Gunners Three|Gunners 03
+CallGunners04|2|Gunners Four|Gunners 04
+CallGunners05|3|Gunners Five|Gunners 05
+CallGunners06|4|Gunners Six|Gunners 06
+CallGunners07|5|Gunners Seven|Gunners 07
+CallGunners08|6|Gunners Eight|Gunners 08
+CallGunners09|0|Gunners Nine|Gunners 09
+CallGunners10|1|Gunners Ten|Gunners 10
+CallGunners11|2|Gunners Eleven|Gunners 11
+CallGunners12|3|Gunners Twelve|Gunners 12
+CallGunners13|4|Gunners Thirteen|Gunners 13
+CallGunners14|5|Gunners Fourteen|Gunners 14
+CallGunners15|6|Gunners Fifteen|Gunners 15
+CallGunners16|0|Gunners Sixteen|Gunners 16
+CallAT|0|AT|AT
+CallAT01|0|AT One|AT 01
+CallAT02|1|AT Two|AT 02
+CallAT03|2|AT Three|AT 03
+CallAT04|3|AT Four|AT 04
+CallAT05|4|AT Five|AT 05
+CallAT06|5|AT Six|AT 06
+CallAT07|6|AT Seven|AT 07
+CallAT08|0|AT Eight|AT 08
+CallAT09|1|AT Nine|AT 09
+CallAT10|2|AT Ten|AT 10
+CallAT11|3|AT Eleven|AT 11
+CallAT12|4|AT Twelve|AT 12
+CallAT13|5|AT Thirteen|AT 13
+CallAT14|6|AT Fourteen|AT 14
+CallAT15|0|AT Fifteen|AT 15
+CallAT16|1|AT Sixteen|AT 16
+CallTank|1|Tank|Tank
+CallTank01|1|Tank One|Tank 01
+CallTank02|2|Tank Two|Tank 02
+CallTank03|3|Tank Three|Tank 03
+CallTank04|4|Tank Four|Tank 04
+CallTank05|5|Tank Five|Tank 05
+CallTank06|6|Tank Six|Tank 06
+CallTank07|0|Tank Seven|Tank 07
+CallTank08|1|Tank Eight|Tank 08
+CallTank09|2|Tank Nine|Tank 09
+CallTank10|3|Tank Ten|Tank 10
+CallTank11|4|Tank Eleven|Tank 11
+CallTank12|5|Tank Twelve|Tank 12
+CallTank13|6|Tank Thirteen|Tank 13
+CallTank14|0|Tank Fourteen|Tank 14
+CallTank15|1|Tank Fifteen|Tank 15
+CallTank16|2|Tank Sixteen|Tank 16
+CallIFV|2|IFV|IFV
+CallIFV01|2|IFV One|IFV 01
+CallIFV02|3|IFV Two|IFV 02
+CallIFV03|4|IFV Three|IFV 03
+CallIFV04|5|IFV Four|IFV 04
+CallIFV05|6|IFV Five|IFV 05
+CallIFV06|0|IFV Six|IFV 06
+CallIFV07|1|IFV Seven|IFV 07
+CallIFV08|2|IFV Eight|IFV 08
+CallIFV09|3|IFV Nine|IFV 09
+CallIFV10|4|IFV Ten|IFV 10
+CallIFV11|5|IFV Eleven|IFV 11
+CallIFV12|6|IFV Twelve|IFV 12
+CallIFV13|0|IFV Thirteen|IFV 13
+CallIFV14|1|IFV Fourteen|IFV 14
+CallIFV15|2|IFV Fifteen|IFV 15
+CallIFV16|3|IFV Sixteen|IFV 16
+CallAFV|3|AFV|AFV
+CallAFV01|3|AFV One|AFV 01
+CallAFV02|4|AFV Two|AFV 02
+CallAFV03|5|AFV Three|AFV 03
+CallAFV04|6|AFV Four|AFV 04
+CallAFV05|0|AFV Five|AFV 05
+CallAFV06|1|AFV Six|AFV 06
+CallAFV07|2|AFV Seven|AFV 07
+CallAFV08|3|AFV Eight|AFV 08
+CallAFV09|4|AFV Nine|AFV 09
+CallAFV10|5|AFV Ten|AFV 10
+CallAFV11|6|AFV Eleven|AFV 11
+CallAFV12|0|AFV Twelve|AFV 12
+CallAFV13|1|AFV Thirteen|AFV 13
+CallAFV14|2|AFV Fourteen|AFV 14
+CallAFV15|3|AFV Fifteen|AFV 15
+CallAFV16|4|AFV Sixteen|AFV 16
+CallSniper|4|Sniper|Sniper
+CallSniper01|4|Sniper One|Sniper 01
+CallSniper02|5|Sniper Two|Sniper 02
+CallSniper03|6|Sniper Three|Sniper 03
+CallSniper04|0|Sniper Four|Sniper 04
+CallSniper05|1|Sniper Five|Sniper 05
+CallSniper06|2|Sniper Six|Sniper 06
+CallSniper07|3|Sniper Seven|Sniper 07
+CallSniper08|4|Sniper Eight|Sniper 08
+CallSniper09|5|Sniper Nine|Sniper 09
+CallSniper10|6|Sniper Ten|Sniper 10
+CallSniper11|0|Sniper Eleven|Sniper 11
+CallSniper12|1|Sniper Twelve|Sniper 12
+CallSniper13|2|Sniper Thirteen|Sniper 13
+CallSniper14|3|Sniper Fourteen|Sniper 14
+CallSniper15|4|Sniper Fifteen|Sniper 15
+CallSniper16|5|Sniper Sixteen|Sniper 16
+CallSpecialists|5|Specialists|Specialists
+CallSpecialists01|5|Specialists One|Specialists 01
+CallSpecialists02|6|Specialists Two|Specialists 02
+CallSpecialists03|0|Specialists Three|Specialists 03
+CallSpecialists04|1|Specialists Four|Specialists 04
+CallSpecialists05|2|Specialists Five|Specialists 05
+CallSpecialists06|3|Specialists Six|Specialists 06
+CallSpecialists07|4|Specialists Seven|Specialists 07
+CallSpecialists08|5|Specialists Eight|Specialists 08
+CallSpecialists09|6|Specialists Nine|Specialists 09
+CallSpecialists10|0|Specialists Ten|Specialists 10
+CallSpecialists11|1|Specialists Eleven|Specialists 11
+CallSpecialists12|2|Specialists Twelve|Specialists 12
+CallSpecialists13|3|Specialists Thirteen|Specialists 13
+CallSpecialists14|4|Specialists Fourteen|Specialists 14
+CallSpecialists15|5|Specialists Fifteen|Specialists 15
+CallSpecialists16|6|Specialists Sixteen|Specialists 16
+CallMortar|6|Mortar|Mortar
+CallMortar01|6|Mortar One|Mortar 01
+CallMortar02|0|Mortar Two|Mortar 02
+CallMortar03|1|Mortar Three|Mortar 03
+CallMortar04|2|Mortar Four|Mortar 04
+CallMortar05|3|Mortar Five|Mortar 05
+CallMortar06|4|Mortar Six|Mortar 06
+CallMortar07|5|Mortar Seven|Mortar 07
+CallMortar08|6|Mortar Eight|Mortar 08
+CallMortar09|0|Mortar Nine|Mortar 09
+CallMortar10|1|Mortar Ten|Mortar 10
+CallMortar11|2|Mortar Eleven|Mortar 11
+CallMortar12|3|Mortar Twelve|Mortar 12
+CallMortar13|4|Mortar Thirteen|Mortar 13
+CallMortar14|5|Mortar Fourteen|Mortar 14
+CallMortar15|6|Mortar Fifteen|Mortar 15
+CallMortar16|0|Mortar Sixteen|Mortar 16
+CallDrone|0|Drone|Drone
+CallDrone01|0|Drone One|Drone 01
+CallDrone02|1|Drone Two|Drone 02
+CallDrone03|2|Drone Three|Drone 03
+CallDrone04|3|Drone Four|Drone 04
+CallDrone05|4|Drone Five|Drone 05
+CallDrone06|5|Drone Six|Drone 06
+CallDrone07|6|Drone Seven|Drone 07
+CallDrone08|0|Drone Eight|Drone 08
+CallDrone09|1|Drone Nine|Drone 09
+CallDrone10|2|Drone Ten|Drone 10
+CallDrone11|3|Drone Eleven|Drone 11
+CallDrone12|4|Drone Twelve|Drone 12
+CallDrone13|5|Drone Thirteen|Drone 13
+CallDrone14|6|Drone Fourteen|Drone 14
+CallDrone15|0|Drone Fifteen|Drone 15
+CallDrone16|1|Drone Sixteen|Drone 16
+CallFreight|1|Freight|Freight
+CallFreight01|1|Freight One|Freight 01
+CallFreight02|2|Freight Two|Freight 02
+CallFreight03|3|Freight Three|Freight 03
+CallFreight04|4|Freight Four|Freight 04
+CallFreight05|5|Freight Five|Freight 05
+CallFreight06|6|Freight Six|Freight 06
+CallFreight07|0|Freight Seven|Freight 07
+CallFreight08|1|Freight Eight|Freight 08
+CallFreight09|2|Freight Nine|Freight 09
+CallFreight10|3|Freight Ten|Freight 10
+CallFreight11|4|Freight Eleven|Freight 11
+CallFreight12|5|Freight Twelve|Freight 12
+CallFreight13|6|Freight Thirteen|Freight 13
+CallFreight14|0|Freight Fourteen|Freight 14
+CallFreight15|1|Freight Fifteen|Freight 15
+CallFreight16|2|Freight Sixteen|Freight 16
+CallAmbulance|2|Ambulance|Ambulance
+CallAmbulance01|2|Ambulance One|Ambulance 01
+CallAmbulance02|3|Ambulance Two|Ambulance 02
+CallAmbulance03|4|Ambulance Three|Ambulance 03
+CallAmbulance04|5|Ambulance Four|Ambulance 04
+CallAmbulance05|6|Ambulance Five|Ambulance 05
+CallAmbulance06|0|Ambulance Six|Ambulance 06
+CallAmbulance07|1|Ambulance Seven|Ambulance 07
+CallAmbulance08|2|Ambulance Eight|Ambulance 08
+CallAmbulance09|3|Ambulance Nine|Ambulance 09
+CallAmbulance10|4|Ambulance Ten|Ambulance 10
+CallAmbulance11|5|Ambulance Eleven|Ambulance 11
+CallAmbulance12|6|Ambulance Twelve|Ambulance 12
+CallAmbulance13|0|Ambulance Thirteen|Ambulance 13
+CallAmbulance14|1|Ambulance Fourteen|Ambulance 14
+CallAmbulance15|2|Ambulance Fifteen|Ambulance 15
+CallAmbulance16|3|Ambulance Sixteen|Ambulance 16
+CallWorkshop|3|Workshop|Workshop
+CallWorkshop01|3|Workshop One|Workshop 01
+CallWorkshop02|4|Workshop Two|Workshop 02
+CallWorkshop03|5|Workshop Three|Workshop 03
+CallWorkshop04|6|Workshop Four|Workshop 04
+CallWorkshop05|0|Workshop Five|Workshop 05
+CallWorkshop06|1|Workshop Six|Workshop 06
+CallWorkshop07|2|Workshop Seven|Workshop 07
+CallWorkshop08|3|Workshop Eight|Workshop 08
+CallWorkshop09|4|Workshop Nine|Workshop 09
+CallWorkshop10|5|Workshop Ten|Workshop 10
+CallWorkshop11|6|Workshop Eleven|Workshop 11
+CallWorkshop12|0|Workshop Twelve|Workshop 12
+CallWorkshop13|1|Workshop Thirteen|Workshop 13
+CallWorkshop14|2|Workshop Fourteen|Workshop 14
+CallWorkshop15|3|Workshop Fifteen|Workshop 15
+CallWorkshop16|4|Workshop Sixteen|Workshop 16
+Number0|0|Zero
 Number1|0|One
 Number2|0|Two
 Number3|0|Three
@@ -26,13 +314,6 @@ Number6|0|Six
 Number7|0|Seven
 Number8|0|Eight
 Number9|0|Nine
-Number10|0|Ten
-Number11|0|Eleven
-Number12|0|Twelve
-Number13|0|Thirteen
-Number14|0|Fourteen
-Number15|0|Fifteen
-Number16|0|Sixteen
 AckMove|0|Copy, moving.
 AckMove|1|Moving now.
 AckMove|2|On our way.
@@ -72,7 +353,7 @@ ContactArmour|1|Armour, enemy armour!
 ContactArmour|2|Contact, vehicle!
 North|0|North.
 NorthEast|0|North east.
-East|0|East.
+East|0|To the east.
 SouthEast|0|South east.
 South|0|South.
 SouthWest|0|South west.
@@ -108,7 +389,7 @@ Incoming|1|Mortars! Get down!
 Incoming|2|Rounds coming in!
 ManDown|0|Man down! Man down!
 ManDown|1|I've got a casualty here!
-ManDown|2|He's hit! He's hit!
+ManDown|2|I need help here! Someone's hurt!
 ManDown|3|We've got wounded!
 Wounded|0|Several wounded, we need medics!
 Wounded|1|Multiple wounded, need help with them!
@@ -154,8 +435,10 @@ Distant|1|Too far out to help, sorry.
 Steady|0|Hang in there!
 Steady|1|Keep your heads down!
 Steady|2|Stay with it!
-MedicHere|0|Medics hear you. Get them into cover.
-MedicHere|1|Medics copy. Keep pressure on the wound.
+MedicHere|0|We hear you. Get them into cover.
+MedicHere|1|Copy. Stay with them.
+MedicHere|2|Hang on, we hear you!
+MedicHere|3|Got it. Stay on the line.
 Gone|0|They're gone! We lost them!
 Gone|1|Did you see that? They're gone!
 OrderMove|0|move to the marker.
