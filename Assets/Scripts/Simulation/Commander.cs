@@ -1410,6 +1410,7 @@ namespace Siltline
 
         void StartLeg(CommandPost reports)
         {
+            bool fromCheckpoint=plan==Approach.Stop;
             // A new leg starts clean: no pair, and no fight met on the last one.
             support=flank=-1;
             diversion=null;
@@ -1489,6 +1490,11 @@ namespace Siltline
             launched=progressAt=now;
             bestDistance=float.PositiveInfinity;
             arrived=attacking=-1;
+            // Keep the same vehicle through the checkpoints. Reconsider
+            // the assignment once when the column reaches its last stop.
+            if (fromCheckpoint && !checkpoint)
+                foreach (var vehicle in armour)
+                    if (vehicle.Role==Role.Tank) { escort=vehicle.Id; break; }
             ++Attacks;
             Close(ref met,false);
             Close(ref current,false);

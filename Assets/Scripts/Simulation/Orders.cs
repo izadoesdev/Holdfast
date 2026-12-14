@@ -883,7 +883,9 @@ namespace Siltline
             }
             var plan = job.Plan;
             float hw = plan.Width*.5f+1f, hd = plan.Depth*.5f+1f;
-            float t = (i+.5f)/n*4;
+            // Leave the loading bay open when the crew finishes. A builder
+            // parked at the centre of the front wall blocks every roll-out.
+            float t = job.Type==Works.MotorPool ? 1+(i+.5f)/n*3 : (i+.5f)/n*4;
             var local = t < 1 ? new Vector2(Mathf.Lerp(-hw,hw,t),-hd) : t < 2 ? new Vector2(hw,Mathf.Lerp(-hd,hd,t-1)) :
                 t < 3 ? new Vector2(Mathf.Lerp(hw,-hw,t-2),hd) : new Vector2(-hw,Mathf.Lerp(hd,-hd,t-3));
             var world = Footprint.ToWorld(local,job.Start,job.Yaw);

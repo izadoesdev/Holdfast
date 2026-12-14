@@ -2764,7 +2764,7 @@ namespace Siltline
             yield return Tap(UnityEngine.InputSystem.Key.Z);
             yield return Tap(UnityEngine.InputSystem.Key.Digit3);
             Require(field.Mode==Tool.Build && field.Construction==Works.MotorPool?null:"Z 3 failed");
-            var site=game.FindSite(game.Company,Works.MotorPool,game.Depot,field.BuildYaw,16);
+            var site=game.FindSite(game.Company,Works.MotorPool,game.Depot,field.BuildYaw,16,requireApron:true);
             Require(site.HasValue?null:"No place for motor pool");
             rig.Center(site.Value);
             yield return null;
@@ -3909,8 +3909,9 @@ namespace Siltline
         internal void FinishTownCheck()
         {
             // A full-length defense needs relief as well as the first wave.
-            // Stage two squads per post; all capture, combat and scoring stay live.
-            for (int i=1;i<=3;++i)
+            // Relieve the scouts at the contested first post as well as
+            // staffing the next three. Keep capture and scoring live.
+            for (int i=0;i<=3;++i)
             {
                 StageCheck(1,Role.Line,Towns[i].Center,"Post "+i);
                 StageCheck(1,Role.Guard,Towns[i].Center+Vector2.left*6,"Relief "+i);
@@ -3942,10 +3943,10 @@ namespace Siltline
             while (Inbound.Deliveries<2) Tick();
             Vector2 site=home;
             float best=42*42;
-            for (int z=63;z<147;z+=3)
-            for (int x=9;x<84;x+=3)
+            for (int z=-42;z<=42;z+=3)
+            for (int x=-42;x<=42;x+=3)
             {
-                var p=new Vector2(x,z);
+                var p=home+new Vector2(x,z);
                 float d=(p-home).sqrMagnitude;
                 if (d<best && d>20*20 && CheckWork(Works.ForwardBase,p,p)==null) { site=p; best=d; }
             }
