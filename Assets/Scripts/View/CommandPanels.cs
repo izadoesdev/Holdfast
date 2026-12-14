@@ -145,9 +145,12 @@ namespace Siltline
                 bool blocked=job.Left<=0;
                 if (hot)
                 {
-                    string status=blocked?(Game.Count>=Game.Slots?"Need unit slots":"Clear space at exit"):"Click to locate";
+                    string status=blocked ? BlockReason(job) : "Click to locate";
                     hint=Join(source.Name," / ",job.Name,Join(Phrase(" / {0} ordered / ",depth),status));
                 }
+                float progress=blocked ? Mathf.Clamp01(job.RefundIn(Game.Ticks)/(float)Production.RefundSeconds) :
+                    Mathf.Clamp01(1-job.Left/(float)job.DurationTicks);
+                Block(row.x+2,row.yMax-2,(row.width-4)*progress,2,blocked?accent:calm);
                 if (columns==1)
                 {
                     Text(job.Name,row.x+label,row.center.y,12,white,max:110-20*(depth-1));
@@ -161,7 +164,7 @@ namespace Siltline
                         Icon(hover?15:next.Fleet?11:Insignia(next.Role),waiting.x+3,waiting.y+3,14,hover?accent:quiet);
                     }
                 }
-                Text(blocked?"BLOCKED":Phrase("{0}s",job.Seconds),row.xMax-24,row.center.y,10,
+                Text(blocked?BlockClock(job):Phrase("{0}s",job.Seconds),row.xMax-24,row.center.y,10,
                     blocked?accent:amber,Type.Mono,Align.Right,max:columns==1?50:row.width-label-24);
                 var cancel=new Rect(row.xMax-20,row.y,20,20);
                 bool over=Hitbox(cancel,Action.CancelProduction,null,first);
@@ -169,6 +172,20 @@ namespace Siltline
                 Icon(15,cancel.x+3,cancel.y+3,14,over?accent:paper);
             }
             return 118+22*((lanes.Count+columns-1)/columns);
+        }
+
+        string BlockClock(Production job)
+        {
+            int left=job.RefundIn(Game.Ticks);
+            if (left<0) return "BLOCKED";
+            return Phrase(Game.Count>=Game.Slots ? "FULL {0}s" : "EXIT {0}s",left);
+        }
+
+        string BlockReason(Production job)
+        {
+            string reason=Game.Count>=Game.Slots ? "Need another unit slot" : "Clear space at exit";
+            int left=job.RefundIn(Game.Ticks);
+            return left<0 ? reason : Join(reason,Phrase(" / Refund in {0}s if still blocked",left));
         }
 
         string RefundHint(Production job,bool waiting)
@@ -192,11 +209,17 @@ namespace Siltline
             Hitbox(panel,Action.Block);
 
             var head = new Rect(x+1,0,Side-1,56);
-            if (Hitbox(head,Action.LocateBase,"Show active base",Game.DeploymentBase)) Paint(head,raised);
+            var depot=Game.Company.Depot;
+            if (Hitbox(head,Action.LocateBase,null,Game.Sites.IndexOf(depot)))
+            {
+                Paint(head,raised);
+                hint=Join(depot.Name,"  /  ",StockReport(depot),"  /  Click to locate");
+            }
             Icon(10,x+14,15,25,amber);
-            Text(Upper(Game.DepotName),x+48,22,19,white,Type.Heavy,spacing:.9f,max:156);
+            Text(Upper(depot.Name),x+48,22,19,white,Type.Heavy,spacing:.9f,max:156);
             NetworkLabel(Game.NetworkTier,x+48,42,ice);
-            Code(Phrase("{0} AMMO",Game.Company.Depot.Ammo),x+153,42,ice,10);
+            int stores=Game.ReportedStores(depot);
+            Code(stores<0?"-- AMMO":Phrase("{0} AMMO",stores),x+153,42,stores<0?quiet:ice,10);
             int used=Game.Count+Game.Company.Reserved;
             int slots=Game.Slots;
             Code(Pair(used,slots),x+Side-14,22,used>=slots?accent:paper,14,Align.Right);
@@ -209,12 +232,18 @@ namespace Siltline
             Stock(new Rect(x+102,62,82,48),12,"PEOPLE",Number(Game.Personnel),ice,
                 Phrase("Each truck brings {0} people.",DeliverySchedule.Recruits));
             var clock = new Rect(x+188,62,Side-200,48);
-            Hitbox(clock,Action.LocateBase,Phrase("Main FOB / {0}s delivery cycle / Add trucks under SUPPORT",Game.Inbound.Interval),0);
-            Code(Phrase("FLEET {0}/4",Game.Inbound.Fleet),clock.x+4,clock.y+11,quiet,10);
-            Code(Game.Sites[0].Lost?"OFFLINE":Minutes(Game.Inbound.Remaining),clock.x+4,clock.y+31,amber,18);
-            float due = 1-Mathf.Clamp01(Game.Inbound.Remaining/(float)(Game.Inbound.Deliveries==0 ? DeliverySchedule.First : Game.Inbound.Interval));
+            var inbound=Game.Inbound;
+            bool offline=Game.Sites[0].Lost;
+            if (Hitbox(clock,Action.LocateBase,null,0))
+                hint=offline ? "Main FOB lost / Delivery clock stopped" :
+                    Join(Phrase("Fleet {0}/4",inbound.Fleet),Phrase(" / Next delivery in {0}s",inbound.Remaining),
+                        Phrase(" / Then every {0}s",inbound.Interval)," / Add trucks under SUPPORT");
+            string leg=offline || !inbound.Visible ? Phrase("FLEET {0}/4",inbound.Fleet) :
+                inbound.State==Freight.Unloading ? "UNLOADING" : inbound.State==Freight.Homebound ? "RETURNING" : "INBOUND";
+            Code(leg,clock.x+4,clock.y+11,!offline && inbound.Visible?ice:quiet,10);
+            Code(offline?"OFFLINE":Minutes(inbound.Remaining),clock.x+4,clock.y+31,offline?accent:amber,18);
             Block(clock.x+4,clock.yMax-4,clock.width-8,2,Fade(steel,1.6f));
-            Block(clock.x+4,clock.yMax-4,(clock.width-8)*due,2,amber);
+            Block(clock.x+4,clock.yMax-4,(clock.width-8)*inbound.CycleProgress,2,offline?quiet:amber);
             Block(x+12,114,Side-24,1,steel);
 
             // The chart shrinks on short windows to keep every card reachable.
@@ -279,9 +308,20 @@ namespace Siltline
 
             float fy = h-46;
             Block(x+12,fy-6,Side-24,1,steel);
-            ToolIcon(new Rect(x+12,fy,38,34),play.Paused?13:14,Action.Pause,"Pause or resume   Space");
+            var pause=new Rect(x+12,fy,38,34);
+            if (play.Paused)
+            {
+                // Tooltips and placement take over the message line. Leave a
+                // visible resume control even while planning a chain of work.
+                bool over=Hitbox(pause,Action.Pause,"Resume   Space");
+                Paint(pause,over?paper:amber);
+                Icon(13,pause.center.x-7,fy+3,14,ink);
+                Text("PAUSED",pause.center.x,fy+25,9,ink,Type.Heavy,Align.Center,max:34);
+            }
+            else ToolIcon(pause,14,Action.Pause,"Pause   Space");
             var speed = new Rect(x+53,fy,38,34);
-            if (Hitbox(speed,Action.Speed,Phrase("Normal or {0}x speed",play.Prefs.Fast.Value))) Paint(speed,raised);
+            if (Hitbox(speed,Action.Speed,Phrase(play.Paused?"Set resume speed: 1x or {0}x":"Normal or {0}x speed",play.Prefs.Fast.Value)))
+                Paint(speed,raised);
             Code(play.Fast?Phrase("{0}x",play.Prefs.Fast.Value):"1x",speed.center.x,speed.center.y,play.Fast?amber:paper,14,Align.Center);
             ToolIcon(new Rect(x+94,fy,38,34),26,Action.Traffic,"Radio log   L");
             ToolIcon(new Rect(x+135,fy,38,34),31,Action.Menu,"Match menu   /   Settings   Esc   /   Field guide   F1");
@@ -342,17 +382,18 @@ namespace Siltline
             if (!check.valid || check.key!=key)
                 check=(key,fleet?Game.FleetError():Game.RecruitError(role),true);
             string error=check.error;
-            int seconds=fleet?30:Skirmish.Duration(role);
+            int seconds=fleet?Production.ConvoySeconds:Skirmish.Duration(role);
             int price=fleet?Game.FleetPrice:unit.Cost;
             bool complete=fleet && Game.Inbound.Fleet>=4;
             if (over)
             {
                 string purpose=fleet?"Convoy truck / Shortens the next delivery cycle":unit.Description;
                 hint=complete?Phrase("Fleet complete / {0}s deliveries",Game.Inbound.Interval):
+                    first!=null && first.Left<=0?Join(first.Name," / ",BlockReason(first)," / Right-click cancels last"):
                     Join(purpose,"  /  ",n>0?"Right-click cancels last":error??Join(Number(seconds),"s at ",source?.Name));
             }
             string note=complete?Phrase("{0}s CYCLE",Game.Inbound.Interval):first==null?Phrase("{0}s",seconds):waiting?Phrase("{0} waiting",n):
-                first.Left<=0?"BLOCKED":Phrase("{0}s left",first.Seconds);
+                first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds);
             string need=error!=null && error.StartsWith("Build",System.StringComparison.Ordinal) ?
                 source==null ? Upper(Blueprint.Of(trains).Name) : "UNIT SLOTS" : null;
             Card(c,(int)role,fleet?"Convoy truck":unit.Name,complete?"MAX":Number(price),
@@ -454,7 +495,7 @@ namespace Siltline
                 bool active = play.Selection.Contains(g);
                 var row = new Rect(12,12+slot*pitch,228,pitch-3);
                 bool over = Hitbox(row,Action.Group,null,g.Id);
-                if (over) hint = Join(g.Stats.Name,"  /  ",g.Activity,"  /  Click again to locate");
+                if (over) hint = Join(OrderInfo(g),"  /  Click again to locate");
                 var tint = UnitTint(g);
                 Paint(row,active?new Color32(43,66,74,248):over?raised:Fade(ink,.9f));
                 Block(row.x,row.y,active?4:2,row.height,tint);
@@ -471,25 +512,66 @@ namespace Siltline
         // make an old roll call current again.
         int ReportAge(int at) => Mathf.Max(0,(Game.Ticks-at)/20);
         string ReportLabel(int at) => at<0 ? "NO REPORT" :
-            Phrase("REPORT {0}s AGO",ReportAge(at));
+            ReportAge(at)==0 ? "REPORT <1s" : Phrase("REPORT {0}s AGO",ReportAge(at));
+
+        string OrderInfo(Group g)
+        {
+            string state=g.Activity;
+            if (g.Pending)
+            {
+                int wait=ReportAge(g.OrderedAt);
+                state=Join(state,wait==0 ? "  /  Awaiting reply" : Phrase("  /  Awaiting reply for {0}s",wait));
+            }
+            else if (g.Issued>0 && g.Feedback!=null && !g.Feedback.StartsWith("Copy:",System.StringComparison.Ordinal))
+                state=Join(state,"  /  Last reply: ",g.Feedback);
+            string age=ReportLabel(g.ReportedAt);
+            if (g.ReportedAt>=0 && g.ReceivedAt-g.ReportedAt>=20)
+                age=Join(age,Phrase(" ({0}s in transit)",(g.ReceivedAt-g.ReportedAt)/20));
+            return Join(Join(g.Call,"  /  ",g.Stats.Name),"  /  ",state,Join("  /  ",age));
+        }
 
         string PersonName(in PersonReport p) => Join(p.Grade," ",p.Name);
 
-        string Status(in PersonReport p) => p.Condition==Condition.Dead ? p.Recovered?"Returned":"KIA" :
-            p.Duty==Duty.Evacuated ? "Carried" : p.Condition==Condition.Unable ? "Down" :
+        internal static string Status(in PersonReport p) => p.Condition==Condition.Dead ? p.Recovered?"Returned":"KIA" :
+            p.Duty==Duty.Evacuated ? p.Dragging?"Dragged":"Carried" : p.Condition==Condition.Unable ? "Down" :
+            p.Transferring ? "Transfer" : p.HeldUp ? "Held up" :
             p.Duty switch
             {
-                Duty.Carrying => "Carrying", Duty.Assisting => "Helping", Duty.SeekingShelter => "To cover",
+                Duty.Carrying => p.Dragging?"Dragging":"Carrying", Duty.Assisting => p.Approaching?"To aid":"Helping",
+                Duty.SeekingShelter => "To cover",
                 Duty.Working => "Working", Duty.Holding => "At post", Duty.Resting => "Resting",
-                Duty.Moving => p.Running ? "Running" : "Moving", Duty.Recovering => "Recovering",
-                Duty.Returning => "Returning",
-                _ => p.Condition==Condition.Injured ? "Hurt" : p.Sheltered ? "In cover" : "Ready"
+                Duty.Moving => p.Stance==Stance.Prone ? "Crawling" : p.Running ? "Running" :
+                    p.Stance==Stance.Crouch ? "Low move" : p.Condition==Condition.Injured ? "Limping" : "Moving",
+                Duty.Recovering => "Recovery", Duty.Returning => "Returning",
+                _ => p.Condition==Condition.Injured ? "Hurt" : p.Condition==Condition.Exhausted ? "Winded" :
+                    p.Stance==Stance.Prone ? "Prone" : p.Stance==Stance.Crouch ? "Crouched" : p.Sheltered ? "In cover" : "Ready"
             };
 
-        Color32 StatusTint(in PersonReport p) => p.Condition is Condition.Unable or Condition.Dead ? accent :
-            p.Condition==Condition.Injured ? amber :
-            p.Duty==Duty.SeekingShelter || p.Duty==Duty.Carrying || p.Duty==Duty.Assisting ? amber :
-            p.Condition==Condition.Exhausted ? quiet : calm;
+        Color32 StatusTint(in PersonReport p) => p.Recovered ? quiet : p.Condition is Condition.Unable or Condition.Dead ? accent :
+            p.Condition is Condition.Injured or Condition.Exhausted || p.HeldUp ||
+                p.Duty is Duty.SeekingShelter or Duty.Carrying or Duty.Assisting ? amber : calm;
+
+        static readonly string[] temperNames=System.Enum.GetNames(typeof(Disposition));
+
+        string PersonLine(in PersonReport p)
+        {
+            if (p.Condition==Condition.Dead)
+                return p.Recovered ? "KIA  /  Recovered" : p.Duty==Duty.Evacuated ? "KIA  /  Being returned" : "KIA";
+            var activity=Status(p);
+            if (p.Condition==Condition.Unable) return Join(activity,"  /  Unable to move without help");
+            string health=p.Condition==Condition.Exhausted ? "Exhausted" : p.Condition==Condition.Injured ? "Injured" : "Fit";
+            if (p.HeldUp) activity="Waiting for a route";
+            return Join(activity,"  /  ",temperNames[(int)p.Temper],Join("  /  ",health,Phrase("  /  Ammo {0}",p.Ammo)));
+        }
+
+        string Posture(in PersonReport p)
+        {
+            if (p.Condition==Condition.Dead) return null;
+            if (p.Condition==Condition.Unable) return Phrase("Aid {0}%",p.AidPercent);
+            if (p.AidPercent>0) return Phrase("Recovery {0}%",p.AidPercent);
+            string pose=p.Stance==Stance.Prone ? "Prone" : p.Stance==Stance.Crouch ? "Crouched" : "Upright";
+            return p.Building>=0 ? Join(pose," / inside") : p.Sheltered ? Join(pose," / cover") : pose;
+        }
 
         void Selection()
         {
@@ -557,9 +639,6 @@ namespace Siltline
                 Code(Phrase("{0} KIA",g.Dead),end,r.y+45,g.Dead>0?accent:quiet,11,Align.Right);
                 Code(Phrase("{0} HURT",g.Wounded),end-52,r.y+45,g.Wounded>0?accent:quiet,11,Align.Right);
                 end-=116;
-                string report=ReportLabel(g.ReportedAt);
-                Code(report,end,r.y+45,quiet,10,Align.Right);
-                end-=Length(report,10,Type.Mono,.22f)+10;
             }
             if (queued>0)
             {
@@ -567,8 +646,17 @@ namespace Siltline
                 end-=78;
             }
             string activity=g.Activity;
+            if (Hitbox(new Rect(left,r.y+34,cx-left-8,22),Action.Block,null)) hint=OrderInfo(g);
+            string stamp=!g.Pending ? ReportLabel(g.ReportedAt) :
+                ReportAge(g.OrderedAt)==0 ? "AWAITING REPLY" : Phrase("WAITING {0}s",ReportAge(g.OrderedAt));
+            float stampWidth=Length(stamp,10,Type.Mono,.22f)+10;
+            if (end-left-stampWidth>102)
+            {
+                Code(stamp,end,r.y+45,g.Pending?amber:quiet,10,Align.Right);
+                end-=stampWidth;
+            }
             float span=end-left;
-            bool place=g.ActiveOrder && g.Party<0 && !g.EnRoute && g.Place!=null;
+            bool place=g.ActiveOrder && g.Party<0 && !g.EnRoute && g.Place!=null && !(g.Pending && g.Task=="Move");
             float used=place?Mathf.Min(span*.65f,Length(activity,15)):span;
             Text(activity,left,r.y+45,15,g.Pending?amber:g.Wounded>0?accent:ice,max:used);
             if (place) Text(g.Place,left+used+8,r.y+45,14,quiet,max:span-used-8);
@@ -579,7 +667,7 @@ namespace Siltline
             if (g.Stats.Human) Squad(area,g);
             else
             {
-                Text(g.Feedback ?? g.Stats.Description,left,r.y+70,14,quiet,max:area.width);
+                Text(g.Pending ? g.Stats.Description : g.Feedback ?? g.Stats.Description,left,r.y+70,14,quiet,max:area.width);
                 var crew = g.People[0];
                 Code(Upper(crew.Grade),left,r.y+92,quiet,10);
                 Code(Upper(crew.Name),left+36,r.y+92,white,10);
@@ -609,11 +697,19 @@ namespace Siltline
                     else if (p.Condition is Condition.Injured or Condition.Unable) ++hurt;
                     var cell = new Rect(cx,area.y+(teams>1?11:0)+j*rowH,colW,rowH-2);
                     bool hot = Hitbox(cell,Action.Person,null,i);
-                    if (hot) hint = $"{p.Grade} {p.Name}  /  {p.Temper}  /  {Status(p)}  /  {p.Condition}  /  {p.Ammo} ammo  /  {ReportLabel(p.At)}";
+                    if (hot)
+                    {
+                        var pose=Posture(p);
+                        var info=pose==null ? PersonLine(p) : Join(PersonLine(p),"  /  ",pose);
+                        hint=Join(PersonName(p),"  /  ",info,Join("  /  ",ReportLabel(p.At)));
+                    }
                     var tint = StatusTint(p);
                     Paint(cell,hot||play.SelectedPerson==i?raised:slate);
                     Block(cell.x,cell.y,2,cell.height,tint);
-                    Block(cell.x,cell.yMax-2,cell.width*p.Ammo/Person.Pouch,2,p.Ammo<12?amber:ice);
+                    if (p.Condition==Condition.Unable || p.AidPercent>0)
+                        Block(cell.x,cell.yMax-2,cell.width*p.AidPercent*.01f,2,calm);
+                    else if (p.Condition!=Condition.Dead)
+                        Block(cell.x,cell.yMax-2,cell.width*p.Ammo/Person.Pouch,2,p.Ammo<12?amber:ice);
                     Code(Upper(p.Grade),cell.x+6,cell.center.y,quiet,9);
                     Text(p.Name,cell.x+(colW>150?40:36),cell.center.y,12,white,Type.Heavy,max:colW-(colW>150?96:84));
                     Text(Status(p),cell.xMax-4,cell.center.y,11,tint,align:Align.Right,max:52);
@@ -623,9 +719,8 @@ namespace Siltline
                 Code(Phrase("{0} FIT",fit),area.x,area.yMax-4,hurt>0?accent:quiet,10);
         }
 
-        (string status,Disposition temper,Condition condition,int ammo) detailKey;
         (int seen,int heard) sensesKey;
-        string detailLine,sensesLine;
+        string sensesLine;
         void Soldier(Rect r,Group g,int index)
         {
             ref readonly var p = ref g.People[index];
@@ -642,13 +737,7 @@ namespace Siltline
             Text(Upper(p.Name),left+60,r.y+22,20,white,Type.Heavy,spacing:.6f,max:176);
             Text(g.Call,left+250,r.y+23,14,quiet,max:94);
             Text(g.Stats.Name,left+352,r.y+23,14,quiet,max:120);
-            var detail=(Status(p),p.Temper,p.Condition,p.Ammo);
-            if (detailKey!=detail)
-            {
-                detailKey=detail;
-                detailLine=$"{detailKey.status}  /  {p.Temper}  /  {p.Condition}  /  Ammo {p.Ammo}";
-            }
-            Text(detailLine,left,r.y+46,15,StatusTint(p),max:r.xMax-left-130);
+            Text(PersonLine(p),left,r.y+46,15,StatusTint(p),max:r.xMax-left-130);
             Code(ReportLabel(p.At),r.xMax-16,r.y+46,quiet,10,Align.Right);
             // Rank ladder and experience toward the next grade.
             int grade = p.GradeIndex;
@@ -664,12 +753,22 @@ namespace Siltline
             Code(Phrase("{0} XP",p.Experience),left+240,r.y+71,amber,11);
             Block(left,r.y+86,230,3,Fade(steel,1.4f));
             Block(left,r.y+86,230*share,3,amber);
-            Code("FATIGUE",left,r.y+101,quiet,10);
-            Block(left+62,r.y+99,120,4,Fade(steel,1.4f));
-            Block(left+62,r.y+99,120*Mathf.Clamp01(p.Fatigue),4,p.Fatigue>.7f?accent:ice);
-            Code("STRAIN",left+196,r.y+101,quiet,10);
-            Block(left+246,r.y+99,100,4,Fade(steel,1.4f));
-            Block(left+246,r.y+99,100*Mathf.Clamp01(p.Strain),4,p.Strain>.6f?accent:amber);
+            if (p.Condition==Condition.Unable)
+            {
+                Code("AID RECEIVED",left,r.y+101,quiet,10);
+                Block(left+90,r.y+99,256,4,Fade(steel,1.4f));
+                Block(left+90,r.y+99,256*p.AidPercent*.01f,4,calm);
+            }
+            else if (p.Condition!=Condition.Dead)
+            {
+                Code("FATIGUE",left,r.y+101,quiet,10);
+                Block(left+62,r.y+99,120,4,Fade(steel,1.4f));
+                Block(left+62,r.y+99,120*Mathf.Clamp01(p.Fatigue),4,p.Fatigue>.7f?accent:ice);
+                Code("STRAIN",left+196,r.y+101,quiet,10);
+                Block(left+246,r.y+99,100,4,Fade(steel,1.4f));
+                Block(left+246,r.y+99,100*Mathf.Clamp01(p.Strain),4,p.Strain>.6f?accent:amber);
+            }
+            if (r.width>492) Text(Posture(p),r.xMax-14,r.y+101,12,ice,align:Align.Right,max:r.width-488);
             var senses=(p.SawAt/20,p.HeardAt/20);
             if (p.SawAt<0) senses.Item1=-1;
             if (p.HeardAt<0) senses.Item2=-1;
@@ -691,7 +790,7 @@ namespace Siltline
                 var g = play.Selection[i];
                 var cell = new Rect(r.x+12+(i%2)*(cw+6),r.y+58+(i/2)*22,cw,20);
                 bool over = Hitbox(cell,Action.Group,null,g.Id);
-                if (over) hint=Join(g.Stats.Name,"  /  ",g.Activity);
+                if (over) hint=OrderInfo(g);
                 Paint(cell,over?raised:slate);
                 Block(cell.x,cell.y,2,cell.height,UnitTint(g));
                 Code(g.Number,cell.x+12,cell.center.y,UnitTint(g),11,Align.Center);
@@ -763,9 +862,10 @@ namespace Siltline
                 Text(i==0?"YOUR FOBS":"ENEMY FOBS",cell.x+30,cell.y+12,13,paper,Type.Heavy,spacing:.5f);
                 int held = 0;
                 float danger = 0;
-                foreach (var site in f.Sites)
+                for (int j=0;j<f.Sites.Count;j++)
                 {
-                    if (site.Type!=Works.ForwardBase || site.Lost || (i==1 && !site.Seen)) continue;
+                    var site=f.Sites[j];
+                    if (site.Type!=Works.ForwardBase || (i==0 ? site.Lost : !site.Seen || Game.ReportedTaken(j))) continue;
                     ++held;
                     danger = Mathf.Max(danger,site.Capture);
                 }

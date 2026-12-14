@@ -252,7 +252,7 @@ namespace Siltline
             Rig = new FieldCamera(lens, Game.Map);
             Rig.Halt();
             yield return "Preparing the landscape";
-            View = new FieldView(Game, world);
+            View = new FieldView(Game, world) { Foley=ambience.Foley };
             yield return "Surveying the valley";
             foreach (var step in View.Build()) yield return step;
             sounds = new FieldAudio(Game, world);
@@ -688,6 +688,7 @@ namespace Siltline
                 if (MenuMotion) MenuTime+=Mathf.Min(.05f,Time.unscaledDeltaTime);
                 Rig.TitleShot(MenuTime);
             }
+            ambience.Foley.Begin(Rig,Phase,stopped || Muted,Fast);
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
             ambience.Update(Game.Map,Rig,Phase,stopped,Muted);
             Rig.Shake(View.Jolt);

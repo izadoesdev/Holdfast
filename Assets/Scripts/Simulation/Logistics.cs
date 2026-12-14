@@ -16,6 +16,9 @@ namespace Siltline
         public int Truck => (State==Freight.Homebound?Deliveries-1:Deliveries)%Fleet+1;
         public int Deliveries { get; private set; }
         public int Remaining => Mathf.CeilToInt((Due-tick)*Skirmish.Step);
+        // Adding a truck shortens the next cycle. This load keeps its
+        // original due date, including while the main yard is offline.
+        internal float CycleProgress => Mathf.InverseLerp(Deliveries==0 ? 0 : last,Due,tick);
         int Due => due;
         public bool Visible { get; private set; }
         public bool Loaded { get; private set; }
@@ -217,6 +220,18 @@ namespace Siltline
         public Vector2 Depot => Company.Depot.Position;
         public string DepotName => Company.Depot.Name;
         public Vector2 BasePosition(int id) => Company.Sites[Mathf.Clamp(id,0,Company.Sites.Count-1)].Position;
+        // Only the main yard is local. Selecting a different muster point
+        // doesn't turn its most recent stock report into a live count.
+        internal int ReportedStores(Site site) => site==Sites[0] ? site.Ammo : site.Reported;
+
+        // A captured enemy FOB can be retaken out of sight. Keep the map,
+        // objective and field model on the same report until a new one arrives.
+        internal bool ReportedTaken(int index)
+        {
+            var site=Rival.Sites[index];
+            return site.Seen && (site.Type==Works.ForwardBase ? !Headquarters.KnownBases.ContainsKey(index) : site.Lost);
+        }
+
         public bool HasRally => Company.HasRally;
         public Vector2 Rally => Company.Rally;
         Force Of(int side) => side > 0 ? Company : Rival;

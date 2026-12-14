@@ -17,7 +17,7 @@ namespace Siltline
         internal readonly int InjuryTick;
         internal readonly bool HeadImpact;
         internal readonly Vector2 ImpactDirection;
-        internal readonly bool Digging, BuildingWork, Shouldered, BeingDragged;
+        internal readonly bool Digging, BuildingWork, HandWork, Shouldered, BeingDragged;
         internal readonly Vector2? BucketOffset;
         public readonly float Speed, Turn, Effort, Lift;
         public readonly Duty Pose;
@@ -73,6 +73,7 @@ namespace Siltline
             var work=human && Pose==Duty.Working ? actor.Team.Work : null;
             Digging=work?.Type==Works.Trench;
             BuildingWork=work!=null && !Digging;
+            HandWork=work?.Type is Works.Sandbags or Works.Wire;
             Lift = actor.Inside && actor.Building != null ? actor.Building.Floor : 0;
             Building = Indoors ? actor.Building.Id : -1;
             Post = actor.AtPost && actor.Building != null ? actor.Post : -1;
@@ -83,20 +84,21 @@ namespace Siltline
 
         // Scheduled deliveries and forward routes use the same visual driver as
         // a player-owned hauler, without inventing an actor, order or observation.
-        internal Motion(Vector2 position,Vector2 facing,float speed,Freight state,bool loaded,int damageTick=-1)
+        internal Motion(Vector2 position,Vector2 facing,float speed,Freight state,bool loaded,int damageTick=-1,bool idle=false)
         {
             this=default;
             Position=position;
             Facing=facing;
-            Speed=speed;
+            Speed=idle ? 0 : speed;
             Dead=state==Freight.Wrecked;
             Health=Dead ? Condition.Dead : Condition.Fit;
             Wear=Dead ? 1 : 0;
             DamageTick=damageTick;
             InjuryTick=Building=Post=-1;
             Loaded=loaded && !Dead;
-            Transferring=state is Freight.Loading or Freight.Unloading;
-            Pose=Transferring ? Duty.Working :
+            // Loading also represents a truck waiting at a pad for a job.
+            Transferring=!idle && (state is Freight.Loading or Freight.Unloading);
+            Pose=idle ? Duty.Waiting : Transferring ? Duty.Working :
                 state is Freight.Outbound or Freight.Homebound ? Duty.Moving : Duty.Waiting;
         }
     }
@@ -324,6 +326,32 @@ namespace Siltline
             if (group.ReportedAt < 0 || group.Id >= Groups.Count || Groups[group.Id] != group)
                 throw new System.ArgumentException("An active friendly report is required.");
             return new Motion(blue[group.Id].People[index], Mathf.Clamp01(fraction), Ticks);
+        }
+
+        // A pair is a link between two drawable samples, not a property of a
+        // Motion. In particular, a visible casualty cannot identify a hidden
+        // helper, nor can a replacement take over a former occupant's pose.
+        internal bool FriendlyHelper(Group group,int slot,out int team,out int member)
+        {
+            team=member=-1;
+            if (group.ReportedAt<0 || group.Safe || (uint)group.Id>=Groups.Count || Groups[group.Id]!=group) return false;
+            var p=blue[group.Id].People[slot];
+            var helper=p.Helper;
+            if (p.Recovered || group.People[slot].Key!=p.Key || helper==null ||
+                helper.Duty is not (Duty.Assisting or Duty.Carrying)) return false;
+            int id=helper.Team.Id;
+            if ((uint)id>=Groups.Count || blue[id]!=helper.Team || !Groups[id].Ready ||
+                Groups[id].People[helper.Slot].Key!=helper.Key || helper.Team.People[helper.Slot]!=helper) return false;
+            team=id;
+            member=helper.Slot;
+            return true;
+        }
+
+        internal int VisibleHelper(int sample)
+        {
+            if (visibleAt!=Ticks || (uint)sample>=visible.Count) return -1;
+            var helper=visible[sample].Helper;
+            return helper!=null && helper.Duty is Duty.Assisting or Duty.Carrying ? visible.IndexOf(helper) : -1;
         }
 
         void PrepareMotion()

@@ -1,0 +1,219 @@
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class FieldView
+    {
+        internal FieldFoley Foley;
+
+        [System.Flags]
+        internal enum Beat : ushort
+        {
+            None=0, Left=1, Right=2, Knee=4, Brace=8, Pull=16, Press=32,
+            Dig=64, Cast=128, Knock=256, Handle=512, Land=1024
+        }
+
+        struct ActionBeat
+        {
+            public int Frame;
+            public float Depth;
+            public Beat Pending;
+            public bool Soil;
+        }
+
+        // Half-open intervals: pause on the contact frame, wrap a clip or skip
+        // a few frames at high speed without missing or doubling the contact.
+        internal static bool Crossed(float before,float after,float mark) =>
+            after>before && Mathf.FloorToInt(after-mark)>Mathf.FloorToInt(before-mark);
+
+        internal static Beat ContactsIn(string take,float before,float after)
+        {
+            if (GaitSpeed(take)>0 && take!="Crawl")
+            {
+                // Art/rig.py: the heel has rolled down at .23 of stance.
+                var result=Crossed(before,after,.23f*StanceTime(take,false)) ? Beat.Left : Beat.None;
+                if (Crossed(before,after,.5f+.23f*StanceTime(take,true))) result|=Beat.Right;
+                return result;
+            }
+            return take switch
+            {
+                "Dive" when Crossed(before,after,.718f)=>Beat.Brace,
+                "Crawl" when Crossed(before,after,.5f)=>Beat.Pull,
+                "Help" when Crossed(before,after,.35f)=>Beat.Press,
+                "Work" when Crossed(before,after,.48f)=>Beat.Handle,
+                "Build" when Crossed(before,after,.746f)=>Beat.Knock,
+                "Dig" when Crossed(before,after,.316f)=>Beat.Dig,
+                "Dig" when Crossed(before,after,.67f)=>Beat.Cast,
+                "Vault" when Crossed(before,after,.937f)=>Beat.Land,
+                _=>Beat.None
+            };
+        }
+
+        void AdvanceStride(Figure f,Motion pose,float dt)
+        {
+            ref var beat=ref f.Action;
+            bool seen=f.Placed && beat.Frame==Time.frameCount-1 && f.RejoinOffset==Vector2.zero &&
+                f.Opacity>.5f && (pose.Position-f.Point).sqrMagnitude<1.44f;
+            beat.Frame=Time.frameCount;
+            beat.Pending=Beat.None;
+            string take=f.ClipName;
+            if (!seen || take!="Dig" || pose.Pose!=Duty.Working || contactBlend<=0) beat.Soil=false;
+            float from=beat.Depth;
+            beat.Depth=LevelTake(take) ? f.Depth : Depth(take);
+            bool moving=pose.Speed>.1f && GaitSpeed(take)>0;
+            bool work=pose.Pose is Duty.Assisting or Duty.Working && TaskPose(take);
+            bool listen=seen && dt>0 && !f.Hit.Fallen && f.Hit.Contact<=0 &&
+                (moving || contactBlend>0 && (work || LevelTake(take) || take is "Dive" or "Vault"));
+            float before=listen ? f.Clip.normalizedTime : 0;
+            f.Blend.Advance(f,dt);
+            if (!listen || f.Clip.weight<.5f) return;
+            if (LevelTake(take))
+            {
+                // A reversed take is still scrubbed through depth. Release on
+                // the way up is silent; don't invent a second landing.
+                if (from<.564f && beat.Depth>=.564f) beat.Pending=Beat.Brace;
+                else if (from<.315f && beat.Depth>=.315f) beat.Pending=Beat.Knee;
+                return;
+            }
+            float after=f.Clip.normalizedTime;
+            if (after<before-.5f) after+=Mathf.Ceil(before-after);
+            if (moving && take!="Crawl" && f.Flat>.15f) return;
+            beat.Pending=ContactsIn(take,before,after);
+            if (groundBlend>0 || beat.Pending==Beat.None) return;
+            // Beyond the IK range don't resolve the skeleton just for a print.
+            // Still use each named foot's own stance, offset and landing lead.
+            if (f.LastRoom<0)
+            {
+                if ((beat.Pending&Beat.Left)!=0) DistantStep(f,after,false);
+                if ((beat.Pending&Beat.Right)!=0) DistantStep(f,after,true);
+            }
+            beat.Pending=Beat.None;
+        }
+
+        void DistantStep(Figure f,float time,bool right)
+        {
+            float phase=Mathf.Repeat(time+(right ? .5f : 0),1);
+            float lead=(.5f*StanceTime(f.ClipName,right)-phase)*f.Speed*f.Clip.length/Mathf.Max(.01f,f.Pace);
+            float width=f.ClipName=="Drag" ? .141f : .092f;
+            var foot=f.DisplayPoint+f.Feet.Course*lead+f.Bearing*new Vector3(right ? width : -width,0,-.052f)*f.Stature;
+            effects.Bootprint(foot.Ground(),(f.Bearing*Vector3.back).Ground(),f.Stature,null);
+        }
+
+        // Consume once, after animation, steering, support and glove IK. A
+        // remembered figure may retain its pose, never a live contact event.
+        void OnContact(Figure f)
+        {
+            var beat=f.Action.Pending;
+            f.Action.Pending=Beat.None;
+            if (f.Action.Frame!=Time.frameCount || f.Missing>0) return;
+            if ((beat&Beat.Left)!=0) Step(f,f.Left,false);
+            if ((beat&Beat.Right)!=0) Step(f,f.Right,true);
+            if (f.Contact.Detail<=0 || (beat&(Beat.Left|Beat.Right))!=0 || !f.Upper.Valid) return;
+            var bones=f.Upper.Bones;
+            var surface=f.Fall.Surface;
+            var at=Reach.Glove(bones[10],bones[11]);
+            var tone=FoleyTone.Cloth;
+            float volume=.52f;
+            switch (beat)
+            {
+                case Beat.Brace:
+                case Beat.Pull:
+                    at=bones[7].position;
+                    if (at.y-surface.Floor(at)>.18f*f.Stature) return;
+                    volume=f.ClipName=="Dive" ? .94f : .48f;
+                    break;
+                case Beat.Knee:
+                    at=f.Right.knee.position;
+                    if (at.y-surface.Floor(at)>.18f*f.Stature) return;
+                    break;
+                case Beat.Land:
+                    Step(f,f.Left,false);
+                    return;
+                case Beat.Dig:
+                case Beat.Cast:
+                    if (f.LastRoom>=0 || !f.Upper.Spade) return;
+                    at=f.Upper.Spade.position-f.Upper.Spade.up*(.724f*f.Stature);
+                    float floor=surface.Floor(at);
+                    if (beat==Beat.Cast)
+                    {
+                        if (f.Action.Soil && at.y>floor)
+                            effects.Soil(at,floor,f.Bearing,game.Ticks+tickFraction,f.Contact.Detail);
+                        f.Action.Soil=false;
+                        return;
+                    }
+                    f.Action.Soil=Mathf.Abs(at.y-floor)<.18f*f.Stature;
+                    if (!f.Action.Soil) return;
+                    tone=FoleyTone.Spade;
+                    volume=.87f;
+                    break;
+                case Beat.Knock:
+                    if (f.Upper.Mallet) at=f.Upper.Mallet.position+f.Upper.Mallet.up*(.278f*f.Stature);
+                    tone=FoleyTone.Knock;
+                    volume=.79f;
+                    break;
+                case Beat.Handle: volume=.65f; break;
+                case Beat.Press: volume=.37f; break;
+            }
+            Foley?.Offer(tone,at,volume*f.Opacity,f.Phase);
+        }
+
+        internal static FoleyTone Tread(Battlefield map,Vector2 point,bool indoors)
+        {
+            if (indoors || map.Bridge(point) || map.CutWeight(point)>1.09f) return FoleyTone.Boards;
+            if (map.Shore(point)<1.38f) return FoleyTone.Bank;
+            return map.OnRoad(point) ? FoleyTone.Grit : FoleyTone.Turf;
+        }
+
+        void Step(Figure f,Leg leg,bool right)
+        {
+            var surface=f.Contact.Detail>0 ? f.Fall.Surface : null;
+            var ankle=leg.boot.position;
+            var forward=leg.toe ? (leg.toe.position-ankle).Ground().normalized : (f.Bearing*Vector3.back).Ground();
+            if (forward.sqrMagnitude<.5f) return;
+            var foot=ankle.Ground()+forward*(.052f*f.Stature);
+            var map=game.Map;
+            float floor=surface!=null ? surface.Floor(ankle) : f.LastRoom>=0 ? f.DisplayPoint.y : map.Elevation(foot);
+            if (ankle.y-floor>.177f*f.Stature) return;
+            var tone=Tread(map,foot,f.LastRoom>=0);
+            if (tone!=FoleyTone.Boards) effects.Bootprint(foot,forward,f.Stature,surface);
+            if (surface==null) return;
+            float load=f.ClipName switch
+            {
+                "Limp"=>right ? .36f : .84f, "Carry"=>.88f, "Drag"=>.74f,
+                "CrouchWalk"=>.41f, "Vault"=>1, _=>.51f+.4f*Mathf.InverseLerp(1.45f,5,f.Speed)
+            };
+            var at=foot.World(floor);
+            Foley?.Offer(tone,at,load*f.Opacity,f.Phase+(right ? .39f : 0));
+            if (tone!=FoleyTone.Boards && load>.63f)
+                effects.Scuff(at,f.Feet.Course,tone,game.Ticks+tickFraction,(load-.63f)*f.Contact.Detail);
+        }
+    }
+
+    public sealed partial class FieldEffects
+    {
+        internal void Scuff(Vector3 at,Vector3 course,FoleyTone surface,float tick,float force)
+        {
+            if (Particles<=0) return;
+            if (surface==FoleyTone.Grit)
+                Cloud(at+Vector3.up*.035f,-course*.31f+Vector3.up*.26f,tick,.47f,.051f,.37f,2,
+                    new Color(.67f,.57f,.42f,force*.68f));
+            else if (surface==FoleyTone.Bank || force>.19f)
+                Clod(at+Vector3.up*.024f,-course*.53f+Vector3.up*(.43f+force)+Scatter()*.18f,tick,at.y,.014f,
+                    new Color(.28f,.21f,.125f,.62f),.18f);
+        }
+
+        internal void Soil(Vector3 at,float floor,Quaternion bearing,float tick,float detail)
+        {
+            if (Particles<=0 || map.Bridge(at.Ground())) return;
+            var cast=bearing*new Vector3(-.79f,.46f,-.33f);
+            for (int i=0;i<5;i++)
+            {
+                var flight=cast*(.62f+Noise())+Scatter()*.46f;
+                var end=at+flight*Landing(at.y,flight.y,floor,9.8f);
+                float stop=map.Elevation(end.Ground());
+                Clod(at,flight,tick,Mathf.Min(at.y,stop),.013f+Noise()*.023f,
+                    new Color(.32f,.224f,.13f,.86f*detail),.42f);
+            }
+        }
+    }
+}

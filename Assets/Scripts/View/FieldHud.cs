@@ -427,7 +427,7 @@ namespace Siltline
             if (hint == null && play.HoveredWork != null && !play.OverHud)
             {
                 var work=play.HoveredWork;
-                hint=Join(work.Label,"  /  ",work.Progress>0?Percent(work.Progress):"planned",
+                hint=Join(work.Label,"  /  ",WorkLabel(work),
                     "  /  Shift-right-click to queue help  /  Delete cancels");
             }
             if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);

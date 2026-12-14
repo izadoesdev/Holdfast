@@ -7,6 +7,7 @@ namespace Siltline
     {
         enum Sound { Wind, River, Clearing, Song }
         readonly AudioSource wind, river, clearing, song;
+        public readonly FieldFoley Foley;
         float nextSong;
         int phrase;
         int heard;
@@ -26,6 +27,7 @@ namespace Siltline
             river=Source(Sound.River,7);
             clearing=Source(Sound.Clearing,1);
             song=Source(Sound.Song,1);
+            Foley=new FieldFoley(owner);
         }
 
         static AudioClip Synthesize(Sound kind,int seconds)
@@ -81,6 +83,7 @@ namespace Siltline
 
         public void Reset()
         {
+            Foley.Reset();
             heard=0;
             phrase=0;
             nextSong=3;
@@ -141,6 +144,7 @@ namespace Siltline
 
         public void Dispose()
         {
+            Foley.Dispose();
             Object.Destroy(wind.clip);
             Object.Destroy(river.clip);
             Object.Destroy(clearing.clip);

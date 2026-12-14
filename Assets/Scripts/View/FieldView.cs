@@ -38,7 +38,7 @@ namespace Siltline
         readonly List<Figure> gesturing = new List<Figure>(32);
         readonly Dictionary<AnimationClip,Reach> reaches = new Dictionary<AnimationClip,Reach>();
         readonly List<Transform> joints = new List<Transform>(48);
-        float groundBlend;
+        float groundBlend, contactBlend;
         float tickFraction;
         internal void SetDetail(float range,float foliage,int particles)
         {
@@ -243,10 +243,14 @@ namespace Siltline
             public float ReachWeight, Pulse, Flat, Depth;
             public Reaction Hit;
             public FallDynamics Fall;
+            public LiveContact Contact;
+            public ActionBeat Action;
             public Carriage MotionDetail;
             public Individual Person;
             public Footwork Feet;
-            public bool Shouldered;
+            public bool Shouldered, Helping, CarryHidden;
+            public AnimationState Carry;
+            public Evacuation Load;
             public float Transfer;
             public string ClipName;
             public int ActiveIndex=-1, SampleCuts=-1;
@@ -664,6 +668,7 @@ namespace Siltline
         {
             tickFraction=fraction;
             footing.Begin();
+            assistance.Clear();
             foreach (var f in gesturing) f.Upper.Restore();
             gesturing.Clear();
             foreach (var f in grounded)
@@ -673,6 +678,7 @@ namespace Siltline
             }
             grounded.Clear();
             groundBlend=Mathf.Clamp01((PersonSize-camera.orthographicSize)/7);
+            contactBlend=1-Mathf.SmoothStep(0,1,(camera.orthographicSize-9)/7);
             long t=Timings.Now;
             Levels(camera);
             land.Render(camera,inset,phase,game.Ticks+fraction);
@@ -708,7 +714,7 @@ namespace Siltline
                     if (!draw)
                     {
                         f.DisplayPoint=coordinate;
-                        if (inFrame)
+                        if (inFrame && !pose.Shouldered)
                         {
                             // Keep the individual motion in a single instanced draw.
                             // No animation graphs, skinning or hidden transform updates.
@@ -723,6 +729,12 @@ namespace Siltline
                         continue;
                     }
                     Animate(f,g.Role,pose,phase,dt,g.Pending && i==0);
+                    if (NeedsHelp(f,pose))
+                    {
+                        bool paired=game.FriendlyHelper(g,i,out int teamId,out int slot);
+                        if (paired || f.Transfer>0 || f.CarryHidden)
+                            assistance.Add((f,paired ? groups[teamId][slot] : null));
+                    }
                 }
             }
             if (distantCount>0)
@@ -733,6 +745,7 @@ namespace Siltline
             t=Timings.Lap(Timings.Part.Figures,t);
             Contacts(camera,fraction,phase,dt);
             footing.End();
+            MatchRescues();
             t=Timings.Lap(Timings.Part.Contacts,t);
             effects.Render(camera,phase,game,fraction,open,this);
             Timings.Lap(Timings.Part.Effects,t);
@@ -744,6 +757,7 @@ namespace Siltline
         {
             if (f.Shown == on) return;
             f.Shown = on;
+            f.CarryHidden=false;
             foreach (var r in f.Renderers) r.forceRenderingOff = !on;
             if (!on && f.Animation) f.Placed=false;
             if (f.Animation) f.Animation.enabled = on;
@@ -843,18 +857,9 @@ namespace Siltline
             }
             if (human)
             {
-                // Carry already contains a folded passenger. Suppress the
-                // duplicate ground mesh, not the identity or its display point.
-                // Show() restores the renderer flags on a visibility change.
-                // Hand off near the midpoint of the Carry crossfade in both directions.
-                float transfer=pose.Shouldered ? 1 : 0;
-                f.Transfer=f.Placed && fallen ? Mathf.MoveTowards(f.Transfer,transfer,dt/.36f) : transfer;
-                bool shoulder=f.Transfer>=.5f;
-                if (f.Shouldered!=shoulder || (!f.Placed && shoulder))
-                {
-                    f.Shouldered=shoulder;
-                    foreach (var part in f.Renderers) part.forceRenderingOff=f.Shouldered;
-                }
+                f.Helping=!fallen && pose.Pose is Duty.Assisting or Duty.Carrying;
+                if (pose.Shouldered || f.Transfer>0 || f.Shouldered)
+                    f.Load.Sample(f,pose.Shouldered,fallen,phase,dt);
                 var style=BearingStyle.For(role,f.Person);
                 React(f,role,pose,fallen,phase,dt);
                 if (fallen)
@@ -867,7 +872,9 @@ namespace Siltline
                 }
                 else f.Feet.Face(f,pose,forward,style,dt);
                 Walk(f,pose,f.Bearing,phase,dt,signal,point,height,building,window,style,role);
-                AdvanceStride(f,pose,dt,building==null);
+                AdvanceStride(f,pose,dt);
+                if (f.ClipName=="Carry") f.Carry=f.Clip;
+                else if (f.Carry!=null && !f.Carry.enabled) f.Carry=null;
                 if (fallen) f.Flat=f.Hit.Contact;
                 float contact=Mathf.Max(f.Hit.Contact,f.Flat);
                 if (LevelTake(f.ClipName))
@@ -880,17 +887,19 @@ namespace Siltline
                 float attention=reach ? Mathf.InverseLerp(-1.18f,.05f,Vector3.Dot(f.Bearing*Vector3.back,f.ActionFacing.World(0))) : 0;
                 f.ReachWeight=f.Placed ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
                 f.Pulse=Mathf.MoveTowards(f.Pulse,0,dt*5);
+                f.Contact.Sample(f,game.Map,contactBlend);
                 f.MotionDetail.Sample(f,pose,style,phase,dt,groundBlend);
-                if (f.ReachWeight>0 || f.Hit.Active || f.MotionDetail.Detail>0)
+                if (f.ReachWeight>0 || f.Hit.Active || f.MotionDetail.Detail>0 || f.Helping || f.Carry!=null)
                 {
                     if (f.Upper==null) BindUpper(f);
                     if (f.Upper.Valid) gesturing.Add(f);
                 }
-                bool plant=!fallen && (groundBlend>0 || f.Feet.Turning) && !pose.Diving && !pose.Throwing &&
+                bool plant=!fallen && (groundBlend>0 || f.Feet.Turning) && !pose.Diving &&
                     f.ClipName is "Stand" or "Signal" or "Aim" or "Walk" or "Run" or "Sprint" or "CrouchWalk" or
-                        "Limp" or "Scramble" or "Carry" or "Drag" or "Help" or "KneelAim" or "Crouch" or "Build" or "Work" or "Dig";
-                bool changingLevel=groundBlend>0 && (LevelTake(f.ClipName) || f.Flat>0 && f.Flat<1);
-                if (!f.Shouldered && (plant || changingLevel || fallen || f.Hit.Contact>0))
+                        "Limp" or "Scramble" or "Carry" or "Drag" or "Help" or "KneelAim" or "Crouch" or "Build" or "Work" or "Dig" or
+                        "Throw" or "Vault";
+                bool changingLevel=f.Contact.Low || groundBlend>0 && (LevelTake(f.ClipName) || f.Flat>0 && f.Flat<1);
+                if (plant || changingLevel || fallen || f.Hit.Contact>0)
                 {
                     if (f.Left==null) BindLegs(f);
                     if (f.Left.Valid && f.Right.Valid) grounded.Add(f);
@@ -1079,8 +1088,8 @@ namespace Siltline
                 if (f.Missing<FadeEnd && (f.LastRoom<0 || !buildings[f.LastRoom].Data.Collapsed &&
                     (f.LastFloor<=1.2f || buildings[f.LastRoom].Cut<=.5f)))
                 {
-                    if ((f.ReachWeight>0 || f.Hit.Active) && f.Upper!=null && f.Upper.Valid) gesturing.Add(f);
-                    if (f.Hit.Fallen && !f.Shouldered && f.Left!=null && f.Left.Valid && f.Right.Valid)
+                    if ((f.ReachWeight>0 || f.Hit.Active || f.Contact.Detail>0 || f.Carry!=null) && f.Upper!=null && f.Upper.Valid) gesturing.Add(f);
+                    if ((f.Hit.Fallen || f.Contact.Detail>0) && !f.CarryHidden && f.Left!=null && f.Left.Valid && f.Right.Valid)
                         grounded.Add(f);
                     Opacity(f,Mathf.Min(f.Opacity,ContactAlpha(f.Missing)));
                     continue;
@@ -1104,11 +1113,14 @@ namespace Siltline
                 truck.Placed=draw;
             }
 
+            // Dispatch clocks stop while the main yard is lost. Don't play
+            // the last interpolated stride or a transfer every tick on hold.
+            bool offline=game.Sites[0].Lost;
             var arrival=game.Inbound;
             if (arrival.Visible)
             {
-                var p=Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
-                Hauler(inbound,new Motion(p,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded));
+                var p=offline ? arrival.Position : Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
+                Hauler(inbound,new Motion(p,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded,idle:offline));
             }
             else if (inbound.Shown)
             {
@@ -1125,8 +1137,8 @@ namespace Siltline
             foreach (var item in freight)
             {
                 var run = item.Key;
-                var at = Vector2.Lerp(run.Previous,run.Position,fraction);
-                Hauler(item.Value,new Motion(at,run.Facing,run.Speed,run.State,run.Loaded,run.DamageTick));
+                var at=offline ? run.Position : Vector2.Lerp(run.Previous,run.Position,fraction);
+                Hauler(item.Value,new Motion(at,run.Facing,run.Speed,run.State,run.Loaded,run.DamageTick,offline || run.Idle));
             }
             foreach (var work in game.WorksInProgress)
             {
@@ -1158,7 +1170,8 @@ namespace Siltline
             for (int i = 0; i < f.Sites.Count; ++i)
             {
                 var site = f.Sites[i];
-                if (!site.Lost && ruined.Remove(site))
+                bool lost=f.Side>0 ? site.Lost : game.ReportedTaken(i);
+                if (!lost && ruined.Remove(site))
                 {
                     if (bodies[i]) Object.Destroy(bodies[i].gameObject);
                     bodies[i]=null;
@@ -1173,7 +1186,7 @@ namespace Siltline
                     else bodies[i] = Finished(site.Plan.Model,site.Position,site.Yaw,f.Side);
                     if (site.Run != null && f.Side > 0) freight.Add(site.Run,Create("Hauler",1,i+1));
                 }
-                if (!site.Lost || bodies[i] == null || ruined.Contains(site)) continue;
+                if (!lost || bodies[i] == null || ruined.Contains(site)) continue;
                 ruined.Add(site);
                 if (site.Host!=null) bodies[i].gameObject.SetActive(false);
                 else
@@ -1499,17 +1512,22 @@ namespace Siltline
             public readonly Transform[] Bones=new Transform[Names.Length];
             readonly Quaternion[] before=new Quaternion[Names.Length];
             public readonly bool Valid;
+            public readonly Transform Spade, Mallet, Passenger;
             public Reach Tall,Flat;
-            Vector3 position,pelvis;
+            Vector3 position,pelvis,folded;
             Quaternion pelvisTurn;
-            bool shifted;
+            bool shifted,masked;
             int saved;
 
             public UpperBody(List<Transform> joints)
             {
                 foreach (var joint in joints)
                 {
-                    int i=System.Array.IndexOf(Names,joint.name);
+                    string name=joint.name;
+                    if (name=="Spade") Spade=joint;
+                    if (name=="Mallet") Mallet=joint;
+                    if (name=="Passenger") Passenger=joint;
+                    int i=System.Array.IndexOf(Names,name);
                     if (i>=0) Bones[i]=joint;
                 }
                 foreach (var bone in Bones) if (!bone) return;
@@ -1521,8 +1539,17 @@ namespace Siltline
                 if (saved!=0) return;
                 // Ordinary breathing and attention touch only spine through
                 // head. A gesture or a fall owns the whole upper chain.
-                saved=f.ReachWeight>0 || f.Hit.Active || f.MotionDetail.Support>0 || f.MotionDetail.Tow>0 ? Bones.Length : 4;
-                shifted=f.Feet.Shift.sqrMagnitude>0 || f.Hit.Fallen || f.Hit.Contact>0;
+                saved=f.ReachWeight>0 || f.Hit.Active || f.Contact.Low || f.Helping ||
+                    f.MotionDetail.Support>0 || f.MotionDetail.Tow>0 ? Bones.Length : 4;
+                // The imported take includes a generic passenger. Keep its
+                // moving anchor, but never draw a second person, even on fade.
+                masked=f.Carry!=null && Passenger;
+                if (masked)
+                {
+                    folded=Passenger.localScale;
+                    Passenger.localScale=Vector3.one*.0001f;
+                }
+                shifted=f.Feet.Shift.sqrMagnitude>0 || f.Hit.Fallen || f.Hit.Contact>0 || f.Contact.Low;
                 if (shifted)
                 {
                     var hips=Bones[0].parent;
@@ -1601,6 +1628,7 @@ namespace Siltline
                 if (shifted) Bones[0].parent.SetLocalPositionAndRotation(pelvis,pelvisTurn);
                 for (int i=0;i<saved;i++) Bones[i].localRotation=before[i];
                 if (saved==Bones.Length) Bones[Bones.Length-1].localPosition=position;
+                if (masked) Passenger.localScale=folded;
                 saved=0;
             }
         }
@@ -1619,24 +1647,32 @@ namespace Siltline
                 if (f.Body && f.Shown) f.Upper.Apply(f);
             foreach (var f in grounded)
             {
-                if (!f.Body || !f.Shown || !f.Animation.isPlaying) continue;
+                if (!f.Body || !f.Shown || f.CarryHidden || !f.Animation.isPlaying) continue;
                 if ((f.Hit.Fallen || f.Hit.Contact>0) && f.Upper.Valid && f.Fall.Fit(f,game.Map))
                 {
-                    if (groundBlend>0 && !f.Shouldered)
-                        f.Fall.Shade(f,effects,groundBlend*f.Opacity*(f.Hit.Fallen ? 1 : f.Hit.Contact));
+                    if (groundBlend>0 && f.Transfer<.28f)
+                        f.Fall.Shade(f,effects,groundBlend*f.Opacity*(f.Hit.Fallen ? 1 : f.Hit.Contact)*(1-f.Transfer/.28f));
                     continue;
                 }
+                if (f.Contact.Low && f.Upper.Valid) f.Contact.Brace(f);
                 if (f.Flat>0 || LevelTake(f.ClipName) && !f.Feet.Steering && !f.Feet.Pivoting)
                 {
                     f.Left.Support(f,groundBlend);
                     f.Right.Support(f,groundBlend);
-                    continue;
                 }
-                bool terrain=f.LastRoom<0 && f.SampleWeight<.1f;
-                f.Left.Fit(f,game.Map,terrain,groundBlend);
-                f.Right.Fit(f,game.Map,terrain,groundBlend);
+                else
+                {
+                    bool terrain=f.LastRoom<0 && f.SampleWeight<.1f;
+                    f.Left.Fit(f,game.Map,terrain,groundBlend);
+                    if (f.Contact.Knee>.5f && !f.Feet.Steering) f.Right.Support(f,groundBlend);
+                    else f.Right.Fit(f,game.Map,terrain,groundBlend);
+                }
+                if (f.Contact.Detail>0) ShadeSupport(f);
+                if (f.Action.Pending!=Beat.None) OnContact(f);
             }
+            FitRescues();
             effects.DrawContacts();
+            Foley?.Flush();
         }
 
         sealed class Leg
@@ -1698,6 +1734,30 @@ namespace Siltline
                 float roll=toe ? Mathf.Clamp01((Vector3.Dot(ankle-toe.position,up)/scale-.059f)/.067f) : 0;
                 float lift=floor+(.095f+.108f*roll)*scale-Vector3.Dot(ankle,up);
                 float pad=floor+.105f*scale;
+                if (f.Contact.Detail>0)
+                {
+                    // A trailing boot is balanced on its toe. Measure both
+                    // edges, preserving clearance during the leg's recovery.
+                    var ground=f.Fall.Surface;
+                    float weight=f.Contact.Detail;
+                    var pos=knee.position;
+                    var normal=ground.Normal(pos,.13f);
+                    var goal=ground.Inside(ankle,.098f*scale);
+                    var turn=Quaternion.FromToRotation(up,ground.Normal(goal,.14f));
+                    var rotation=Quaternion.RotateTowards(Quaternion.identity,turn,14*weight)*boot.rotation;
+                    float air=Mathf.Max(0,-lift-.004f);
+                    goal.y=ground.Sole(toe,rotation,goal,scale)+air;
+                    goal=ankle+Vector3.ClampMagnitude(goal-ankle,.16f);
+                    var fallback=ankle+up*Mathf.Max(0,lift);
+                    goal=Vector3.Lerp(fallback,goal,weight);
+                    float load=right ? f.Contact.Knee*weight : 0;
+                    pos.y=ground.Floor(pos);
+                    float clearance=Vector3.Dot(pos,normal)+scale*Mathf.Lerp(.105f,.118f,load);
+                    float rest=load*(1-Mathf.SmoothStep(0,1,(Vector3.Dot(knee.position,normal)-clearance)/.056f));
+                    Save();
+                    if (FitChain(hip,knee,ankle,goal,normal,clearance,weight,rest:rest)) boot.rotation=rotation;
+                    return;
+                }
                 if (lift<=0 && Vector3.Dot(knee.position,up)>=pad) return;
                 Solve(ankle,ankle+up*(Mathf.Max(0,lift)*detail),boot.rotation,up,pad,detail);
             }
@@ -1783,9 +1843,22 @@ namespace Siltline
                 var sample=Vector2.Lerp(at,plant,pin);
                 float floor=terrain ? map.Natural(sample) : origin.y;
                 var target=sample.World(floor+sole+Mathf.Max(0,clearance));
+                var ground=f.Fall.Surface;
+                if (f.Contact.Detail>0)
+                {
+                    var inside=ground.Inside(target,.105f*f.Stature);
+                    floor=Mathf.Lerp(floor,ground.Floor(inside),f.Contact.Detail);
+                    target=Vector3.Lerp(target,inside,f.Contact.Detail);
+                    target.y=floor+sole+Mathf.Max(0,clearance);
+                }
                 target=goal+Vector3.ClampMagnitude(target-goal,Mathf.Max(.125f,reach))*contact;
 
-                if (terrain)
+                if (f.Contact.Detail>0)
+                {
+                    var slope=Quaternion.FromToRotation(Vector3.up,ground.Normal(target,.14f));
+                    rotation=Quaternion.RotateTowards(Quaternion.identity,slope,14*contact)*rotation;
+                }
+                else if (terrain)
                 {
                     float dx=floor-map.Natural(sample+Vector2.right*.18f);
                     float dz=floor-map.Natural(sample+Vector2.up*.18f);
@@ -1983,7 +2056,10 @@ namespace Siltline
             bool trench = !pose.Indoors && f.SampleWeight>1.09f;
             bool peeking=trench && pose.Aiming && pose.Stance!=Stance.Prone && !moving && !pose.Low;
             f.Peek=Mathf.MoveTowards(f.Peek,peeking?1:0,dt*(peeking?6:4));
-            if (trench && !f.Hit.Fallen) height = Mathf.Max(height,(f.SamplePoint.Equals(point) ? f.SampleNatural : game.Map.Natural(point))-.98f+.31f*f.Peek);
+            // Rise over the lip by changing stance. Lifting the entire rig
+            // for a look left even the standing boots airborne.
+            if (trench && !f.Hit.Fallen) height=Mathf.Max(height,
+                (f.SamplePoint.Equals(point) ? f.SampleNatural : game.Map.Natural(point))+LandingSurface.Boards);
             if (f.Placed && (point-f.Point).sqrMagnitude<1.44f)
                 height=Mathf.MoveTowards(f.DisplayPoint.y,height,dt*(2.1f+f.Speed*.68f));
             if (moving && !trench && !pose.Indoors && !pose.Diving && !pose.Aiming && f.Flat<.1f && pose.Stance!=Stance.Prone &&

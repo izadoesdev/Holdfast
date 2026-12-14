@@ -109,6 +109,23 @@ namespace Siltline.Editor
             Require(new Motion(truck,1,1).Loaded,"missing cargo mesh");
             truck.Wound(false,2);
             Require(!new Motion(truck,1,2).Loaded && truck.Team.Reserve==0,"lost cargo retained");
+            var parked=new Motion(map.Yard,Vector2.right,0,Freight.Loading,false,idle:true);
+            var loading=new Motion(map.Yard,Vector2.right,0,Freight.Loading,false);
+            Require(parked.Pose==Duty.Waiting && !parked.Transferring && loading.Transferring,
+                "idle truck staged a transfer");
+            var offline=new Motion(map.Yard,Vector2.right,4,Freight.Outbound,true,idle:true);
+            Require(offline.Speed==0 && offline.Pose==Duty.Waiting && offline.Loaded && !offline.Transferring,
+                "Stopped schedule replayed the last leg or discarded cargo");
+            var turned=new SupplyRun(map.Yard);
+            turned.Retarget(map.Yard+Vector2.right,map.Yard);
+            turned.TurnedBack=true;
+            turned.Cargo=24;
+            Require(turned.State==Freight.Homebound && turned.Loaded,"Turned-back truck lost its visible cargo");
+            turned.Cargo=0;
+            Require(!turned.Loaded,"Empty truck kept a returned load");
+            Require(FieldView.VehicleRig.Hinge(0)==0 && FieldView.VehicleRig.Hinge(1)==1 &&
+                FieldView.VehicleRig.Hinge(.46f) is >.2f and <.8f && FieldView.VehicleRig.Hinge(.87f)>1,
+                "service gate lost its swing or its stop");
         }
 
         static void Reports()
@@ -135,6 +152,9 @@ namespace Siltline.Editor
                 Require(carrier.Reserve>0 && pose.Loaded==(role==Role.Hauler) && pose.Transferring &&
                     !new Motion(carrier.Leader,1,game.Ticks+Production.TicksPerSecond).Transferring,
                     $"{role} parked resupply gesture missing or never released");
+                Require(new PersonReport(carrier.Leader,game.Ticks).Transferring &&
+                    !new PersonReport(carrier.Leader,game.Ticks+Production.TicksPerSecond).Transferring,
+                    $"{role} transfer report and visible activity disagree");
             }
         }
 

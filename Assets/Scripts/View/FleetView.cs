@@ -38,6 +38,7 @@ namespace Siltline
             public Vector2 Roll, EndRoll, Run;
             public bool TracksDirty;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover;
+            public bool Latched, FreightChanged;
             public int WreckTick=-1;
             public bool Settled;
             public Color Tint=Color.white;
@@ -180,11 +181,14 @@ namespace Siltline
             {
                 if (!Cab && !Gate && !LeftDoor) return;
                 bool stopped=pose.Speed<.08f && pose.Pose!=Duty.Moving;
-                Stopped=stopped ? Mathf.Min(Stopped+dt,1) : 0;
+                Stopped=stopped ? placed ? Mathf.Min(Stopped+dt,1) : 1 : 0;
                 bool service=pose.Pose==Duty.Working || pose.Transferring && stopped ||
                     Stopped>.7f && role is Role.Ambulance or Role.Workshop;
                 float previous=Work;
-                Work=Mathf.MoveTowards(Work,service && !pose.Dead ? 1 : 0,dt*(stopped || service ? 1.3f : 2.6f));
+                float deployed=service && !pose.Dead ? 1 : 0;
+                Work=!placed && !Cab ? deployed : Mathf.MoveTowards(Work,deployed,dt*(stopped || service ? 1.3f : 2.6f));
+                Latched=placed && dt>0 && !pose.Dead && (Gate || LeftDoor) &&
+                    (previous<.87f && Work>=.87f || previous>.075f && Work<=.075f);
                 float w=Mathf.SmoothStep(0,1,Work);
                 if (Cab)
                 {
@@ -232,23 +236,34 @@ namespace Siltline
                 if (Gate)
                 {
                     float open=role==Role.Workshop ? 90 : role==Role.Hauler ? 104 : 88;
-                    Gate.localRotation=Quaternion.Euler(open*w+59*impact,0,0);
+                    Gate.localRotation=Quaternion.Euler(open*Hinge(Work)+59*impact,0,0);
                 }
                 if (Cargo)
                 {
-                    if (Cargo.gameObject.activeSelf!=pose.Loaded) Cargo.gameObject.SetActive(pose.Loaded);
+                    bool change=Cargo.gameObject.activeSelf!=pose.Loaded;
+                    FreightChanged=change && placed && dt>0 && !pose.Dead;
+                    if (change) Cargo.gameObject.SetActive(pose.Loaded);
                     float target=pose.Loaded && !pose.Transferring ? 1 : 0;
                     Cover=placed && !pose.Dead ? Mathf.MoveTowards(Cover,target,dt*1.72f) : target;
-                    Canopy.localScale=new Vector3(1,1,Mathf.SmoothStep(.075f,1,Cover));
+                    // The leading hoop clears the stack before the fabric
+                    // pulls taut. The crates themselves stay rigid on the bed.
+                    float slack=4*Cover*(1-Cover);
+                    Canopy.localScale=new Vector3(1,1+.032f*slack,Mathf.SmoothStep(.075f,1,Cover));
+                    Canopy.localRotation=Quaternion.Euler(-1.1f*slack,0,0);
                 }
                 if (LeftDoor)
                 {
                     float hand=Mathf.Sign(LeftDoor.localPosition.x);
                     // Hinges sit outside the handles: swing aft, then out.
-                    LeftDoor.localRotation=Quaternion.Euler(0,hand*(112*Mathf.SmoothStep(0,1,Work*1.24f)+57*impact),0);
-                    RightDoor.localRotation=Quaternion.Euler(0,-hand*(103*Mathf.SmoothStep(0,1,(Work-.18f)*1.22f)+23*impact),0);
+                    LeftDoor.localRotation=Quaternion.Euler(0,hand*(112*Hinge(Work*1.24f)+57*impact),0);
+                    RightDoor.localRotation=Quaternion.Euler(0,-hand*(103*Hinge((Work-.18f)*1.22f)+23*impact),0);
                 }
             }
+
+            // Take up the latch, swing, hit the stop, then settle. A reversal
+            // retraces this travel without a one-shot animation to interrupt.
+            internal static float Hinge(float travel) =>
+                Mathf.SmoothStep(0,1,(travel-.036f)/.84f)+.023f*Stroke(travel,.77f,.869f,.87f,1);
         }
 
         void Drive(Figure f,Role role,in Motion pose,float phase,float dt)
@@ -352,6 +367,12 @@ namespace Siltline
             {
                 rig.Tint=tint;
                 Opacity(f,f.Opacity,true);
+            }
+            if (Foley!=null && (rig.Latched || rig.FreightChanged))
+            {
+                var joint=rig.FreightChanged ? rig.Cargo : rig.Gate ? rig.Gate : rig.LeftDoor;
+                Foley.Offer(rig.FreightChanged ? FoleyTone.Freight : FoleyTone.Latch,joint.position,
+                    f.Opacity*(rig.FreightChanged ? 1 : .81f),f.Phase);
             }
             effects.Motor(role,f.DisplayPoint,rotation,pose,f.Phase,age,pose.Transferring ? 1 : rig.Work,rig);
             rig.Settled=pose.Dead && age>=.94f;
