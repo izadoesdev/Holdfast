@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text;
+using System.IO;
 using UnityEngine;
 
 namespace Siltline
@@ -48,6 +49,7 @@ namespace Siltline
         public string Speaker { get; private set; }
         public string Caption { get; private set; }
         public bool Urgent { get; private set; }
+        internal int Recorded { get; private set; }
         internal int Spoken { get; private set; }
         internal int Dropped { get; private set; }
 
@@ -78,6 +80,7 @@ namespace Siltline
         public SquadVoices(Skirmish game,Transform parent)
         {
             this.game = game;
+            performances = Performances.Load();
             var holder = new GameObject("Company net");
             holder.transform.SetParent(parent,false);
             source = holder.AddComponent<AudioSource>();
@@ -482,7 +485,6 @@ namespace Siltline
         // can expire. A direct answer needn't repeat the name just heard.
         int Introduce(Line line)
         {
-            line.Speaker = line.Unit < 0 ? "Command" : game.Headquarters.Units[line.Unit].Call;
             int unit = line.Unit < 0 ? line.NamedUnit : line.Unit;
             var sign = Sign(unit < 0 ? null : game.Headquarters.Units[unit].Call,out string digits);
             bool reply = line.Unit >= 0 && lastUnit == line.Unit && clock-lineEnd < 6;
@@ -512,6 +514,80 @@ namespace Siltline
             return line.Unit < 0 ? -1 : sign.slot;
         }
 
+        // Optional personal recordings stay outside the player and Resources.
+        // Index the pack once. No file access or decoding on the audio thread.
+        readonly Performances performances;
+        sealed class Performances
+        {
+            readonly Dictionary<(string,string),Queue<(string text,int offset,int samples)>> takes = new();
+            readonly byte[] pcm;
+
+            Performances(byte[] data)
+            {
+                pcm = data;
+                using var file = new MemoryStream(data);
+                using var reader = new BinaryReader(file);
+                if (reader.ReadUInt32()!=0x31524c53) throw new InvalidDataException(); // SLR1
+                while (file.Position<file.Length)
+                {
+                    int length = reader.ReadUInt16(), samples = reader.ReadInt32();
+                    if (length>512 || samples<Rate/10 || samples>Rate*6 ||
+                        file.Length-file.Position<length+samples*2) throw new InvalidDataException();
+                    var row = Encoding.ASCII.GetString(reader.ReadBytes(length)).Split('\t');
+                    if (row.Length!=3 || row[2].Length==0) throw new InvalidDataException();
+                    var key = (row[0],row[1]);
+                    if (!takes.TryGetValue(key,out var choices)) takes.Add(key,choices=new());
+                    choices.Enqueue((row[2],(int)file.Position,samples));
+                    file.Position += samples*2;
+                }
+            }
+
+            public static Performances Load()
+            {
+                if (Application.platform==RuntimePlatform.WebGLPlayer) return null;
+                var path = System.Environment.GetEnvironmentVariable("SILTLINE_RADIO_PACK");
+                if (string.IsNullOrEmpty(path))
+                {
+                    if (Application.isBatchMode) return null;
+                    path = Path.Combine(Application.persistentDataPath,"LocalRadio.silt");
+                }
+                if (!File.Exists(path)) return null;
+                try { return new Performances(File.ReadAllBytes(path)); }
+                catch (System.Exception e) when (e is IOException or InvalidDataException or System.UnauthorizedAccessException)
+                {
+                    Debug.LogWarning("Unreadable local radio recordings. Using built-in voices.");
+                    return null;
+                }
+            }
+
+            // All or nothing per transmission, including any direction and range.
+            // A missing take must never change the speaker halfway through.
+            public int Mix(string speaker,Line line,float[] mix,int at,StringBuilder words)
+            {
+                int end = at;
+                foreach (var part in line.Parts)
+                {
+                    if (!takes.TryGetValue((speaker,part.Line),out var choices)) return 0;
+                    end += choices.Peek().samples + Rate/14;
+                    if (end>=mix.Length-Rate) return 0;
+                }
+                words.Clear();
+                foreach (var part in line.Parts)
+                {
+                    var choices = takes[(speaker,part.Line)];
+                    var take = choices.Dequeue();
+                    choices.Enqueue(take);
+                    if (words.Length>0) words.Append(' ');
+                    words.Append(take.text);
+                    for (int i=0,p=take.offset;i<take.samples;i++,p+=2)
+                        mix[at++] = (short)(pcm[p] | pcm[p+1]<<8)/32768f;
+                    at += Rate/14;
+                }
+                line.Caption = words.ToString();
+                return end;
+            }
+        }
+
         // ---- the handset ----
 
         AudioClip Clip(int slot,in Part part)
@@ -526,14 +602,26 @@ namespace Siltline
         void Play(Line line)
         {
             if (line.Parts.Count == 0) return;
-            int slot = Introduce(line);
-            int length = Render(line,slot);
+            line.Speaker = line.Unit < 0 ? "Command" : game.Headquarters.Units[line.Unit].Call;
+            System.Array.Clear(mix,0,mix.Length);
+            int start = (int)(Rate*(line.Unit < 0 ? .04f : .09f));
+            int end = 0;
+            if (performances != null)
+            {
+                string speaker = line.Unit < 0 && line.NamedUnit >= 0
+                    ? "Command@"+game.Headquarters.Units[line.NamedUnit].Call : line.Speaker;
+                end = performances.Mix(speaker,line,mix,start,words);
+            }
+            bool recorded = end > 0;
+            if (!recorded) end = Stitch(line,Introduce(line),start);
+            int length = end > start ? Handset(line,start,end) : 0;
             if (length <= 0) { Debug.LogWarning("Radio missing: "+line.Caption); return; }
             output.SetData(mix,0);
             lastUnit = line.NamedUnit;
             // Keep repeated voices slightly apart, consistently for each unit.
             float pitch = line.Unit < 0 ? 1 : 1 + (line.Unit%3-1)*.035f;
-            source.pitch = line.Urgency >= 2 ? pitch*1.03f : pitch;
+            source.pitch = recorded ? 1 : line.Urgency >= 2 ? pitch*1.03f : pitch;
+            if (recorded) ++Recorded;
             source.Play();
             playingLength = length;
             Speaker = line.Speaker;
@@ -545,13 +633,8 @@ namespace Siltline
             resumeAt = lineEnd + .12f + (float)dice.NextDouble()*.2f;
         }
 
-        // Stitch the clips, then the handset: key click, the speaker's fight,
-        // drive, band limits, hiss and the squelch tail. Returns samples.
-        int Render(Line line,int slot)
+        int Stitch(Line line,int slot,int at)
         {
-            System.Array.Clear(mix,0,mix.Length);
-            bool command = slot < 0;
-            int at = (int)(Rate*(command ? .04f : .09f)), start = at;
             foreach (var part in line.Parts)
             {
                 var clip = Clip(slot,part);
@@ -563,8 +646,13 @@ namespace Siltline
                 for (int i=0;i<n;i++) mix[at+i] += take[i];
                 at += n + (int)(Rate*(call ? (line.Urgency > 0 ? .015f : .045f) : .1f));
             }
-            if (at == start) return 0;
-            int end = at;
+            return at;
+        }
+
+        // Both sources use the same radio, background sounds and peak control.
+        int Handset(Line line,int start,int end)
+        {
+            bool command = line.Unit < 0;
             if (line.Fight && fight.Length > 0)
                 for (float t = (float)dice.NextDouble()*.4f; t*Rate < end; t += .25f+(float)dice.NextDouble()*.7f)
                 {

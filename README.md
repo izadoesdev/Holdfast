@@ -565,6 +565,12 @@ after changing portraits, then **Siltline → Refresh field materials** in Unity
 `Assets/Resources/Field/Sounds`; it needs only NumPy and SciPy.
 `Art/voices.py` renders the synthetic radio voices locally with Kokoro and writes
 the matching caption table. The game plays the bundled clips offline.
+
+Desktop players can load optional recordings from `LocalRadio.silt` in Unity's
+per-user data directory. Keep personal recordings outside the project and
+distributed packages. Missing lines use the built-in voices. Batch checks use
+only the built-in voices unless `SILTLINE_RADIO_PACK` names a file. The radio
+scenario logs the data directory and how many lines used local recordings.
 Run `.art-env/bin/python Art/audition.py` to check the bank and make
 `Builds/GroundSoundscape.wav`. This is a stereo arrangement of original sounds,
 not a gameplay recording: passes and surfaces at 0:00, tracks at 0:05,

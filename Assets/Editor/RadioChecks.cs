@@ -165,7 +165,7 @@ namespace Siltline.Editor
                     "unrelated, stale or shared contacts wrongly confirmed");
                 Write(recording);
                 Debug.Log("RADIO transcript: "+Transcript(heard));
-                return $"{net.Serial} calls, {voices.Spoken} lines spoken, {voices.Dropped} dropped as stale or superseded, " +
+                return $"{net.Serial} calls, {voices.Spoken} lines spoken ({voices.Recorded} local), {voices.Dropped} dropped as stale or superseded, " +
                        $"{recording.Count/22050f:F0} s written";
             }
             finally

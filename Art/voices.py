@@ -1,4 +1,11 @@
-"""Field radio voices, spoken by a local open-weight speech model.
+"""Field radio voices. The default library uses a local open-weight speech model.
+
+For a private performance outside Assets, use --pack takes.tsv --out LocalRadio.silt.
+Each tab-separated row is speaker, phrase key, caption, source audio path relative
+to the table, start seconds, end seconds. Use the in-game speaker ("Squad 01"),
+"Command" or "Command@Squad 01" for an addressed order. Repeated keys rotate.
+Set SILTLINE_RADIO_PACK to the result or put LocalRadio.silt in the game's
+persistentDataPath. Keep third-party recordings outside distributable builds.
 
 A call sign is spoken in one breath by Command and the unit's own voice.
 A second, urgent field take keeps pace with a distress call. Dialogue
@@ -19,6 +26,7 @@ metas) and Lines.txt, the captions (`line|variant|text`) and call signs
 """
 from pathlib import Path
 import argparse
+import struct
 import uuid
 
 import numpy as np
@@ -195,11 +203,41 @@ def folder_meta(path, kind="DefaultImporter", extra=""):
                         "  userData:\n  assetBundleName:\n  assetBundleVariant:\n")
 
 
+def pack(table, target):
+    import soundfile
+    if not target or OUT.parents[2] in target.resolve().parents:
+        raise ValueError("choose --out outside Assets")
+    chunks = [b"SLR1"]
+    current = None
+    for row in table.read_text().splitlines():
+        speaker, key, caption, source, start, end = row.split("\t")
+        if key not in (CHIEF if speaker.startswith("Command") else SQUAD):
+            raise ValueError(f"unknown line for {speaker}: {key}")
+        if source != current:
+            audio, rate = soundfile.read(table.parent/source, always_2d=True)
+            current = source
+        a, b = round(float(start)*rate), round(float(end)*rate)
+        if not 0 <= a < b <= len(audio) or b-a > 6*rate:
+            raise ValueError(f"invalid cut: {source} {start}-{end}")
+        take = trim(audio[a:b].mean(axis=1), rate)
+        pcm = np.rint(np.clip(signal.resample_poly(take, RATE, rate), -1, 1)*32767).astype("<i2")
+        header = f"{speaker}\t{key}\t{caption}".encode("ascii")
+        if not caption or len(header)>512 or len(pcm)<RATE//10:
+            raise ValueError(f"invalid recording: {speaker} {key}")
+        chunks.append(struct.pack("<HI", len(header), len(pcm))+header+pcm.tobytes())
+    target.write_bytes(b"".join(chunks))
+    print(len(chunks)-1, "radio takes written to", target)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-dir", type=Path, default=Path.home()/".cache"/"siltline-voice")
     parser.add_argument("--changes-only", action="store_true", help="reuse unchanged dialogue clips")
+    parser.add_argument("--pack", type=Path, help="import a table of whole spoken lines")
+    parser.add_argument("--out", type=Path, help="private output file for --pack")
     options = parser.parse_args()
+    if options.pack:
+        return pack(options.pack, options.out)
     from kokoro_onnx import Kokoro
     model = Kokoro(str(options.model_dir/"kokoro-v1.0.onnx"), str(options.model_dir/"voices-v1.0.bin"))
     table = OUT/"Lines.txt"

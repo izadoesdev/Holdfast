@@ -2731,7 +2731,9 @@ namespace Siltline
                     reply=true;
                 }
             }
+            int initial=net.Spoken,local=net.Recorded;
             yield return Recording("RadioExchange",30*34,0,lens,target,Observe);
+            Debug.Log($"Radio playback: {net.Spoken-initial} transmissions, {net.Recorded-local} from local recordings. Data directory: {Application.persistentDataPath}");
             lens.targetTexture=target;
             small.Release();
             Destroy(small);
