@@ -289,7 +289,8 @@ small details. The toolbar's sound button mutes everything.
 
 Fighting across town is audible even during a local exchange. There is no
 background battle recording: each report, pass, impact and incoming whistle
-comes from the match. Distant reports use darker takes with longer echoes.
+comes from the match. As you move away or zoom out, each shot blends into
+a matching distant take with a softer attack and longer echoes.
 Unseen events have no directional cue. On desktop and Web the game mixes these
 sounds into one stereo stream, measuring the combined peaks against a
 −6 dBFS ceiling instead of cutting off quieter sounds to make room.
@@ -567,8 +568,10 @@ Use `Art/bake.py --only people,machines` for model families or
 bakes leave `Art/Siltline.blend` unchanged. Baking infantry also updates
 the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
 after changing portraits, then **Siltline → Refresh field materials** in Unity.
-`Art/sounds.py` synthesises the gunfire, grenade, mortar and passing-round sounds into
-`Assets/Resources/Field/Sounds`; it needs only NumPy and SciPy.
+`Art/sounds.py` layers edited recordings in `Art/Field takes.wav` with synthetic
+effects and writes the bank to `Assets/Resources/Field/Sounds` using NumPy and
+SciPy. Keep the recording credits in `Assets/StreamingAssets/Sound credits.txt`
+with the game and any exported sounds.
 `Art/voices.py` renders the synthetic radio voices locally with Kokoro and writes
 the matching caption table. The game plays the bundled clips offline.
 
@@ -577,11 +580,17 @@ per-user data directory. Keep personal recordings outside the project and
 distributed packages. Missing lines use the built-in voices. Batch checks use
 only the built-in voices unless `SILTLINE_RADIO_PACK` names a file. The radio
 scenario logs the data directory and how many lines used local recordings.
-Run `.art-env/bin/python Art/audition.py` to check the bank and make
-`Builds/GroundSoundscape.wav`. This is a stereo arrangement of original sounds,
-not a gameplay recording: passes and surfaces at 0:00, tracks at 0:05,
-tank at 0:07.5, launcher at 0:13.8 and mortars at 0:18.9: a launch close by,
-a far launch, a round coming in and bursting, then one landing far off.
+Run `.art-env/bin/python Art/audition.py` to check the bank and make two
+listening reels in `Builds`. In `Reports.wav`, each six-second pair starts
+close and switches to the distant take after three seconds.
+`GroundSoundscape.wav` is a stereo arrangement with passes and surfaces at
+0:00, tracks at 0:05, tank at 0:07.5, launcher at 0:13.8 and mortars at 0:18.9.
+
+To export the full audio pack, leave `SILTLINE_RADIO_PACK` unset and run
+`python3 Tools/siltline.py check Foley,RadioNet`, then
+`.art-env/bin/python Art/audition.py --pack Library/AlderBuild/Logs/siltline`.
+The export needs FFmpeg and writes `Builds/Siltline-Audio.zip` with the
+effects, bundled voices, captions, credits and four listening reels.
 
 Listening references: [DICE on perspective and the mix](https://www.asoundeffect.com/battlefield-6-game-audio/),
 [impact material families](https://www.gamemasteraudio.com/product/bullet-impact-sounds/)

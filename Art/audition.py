@@ -5,10 +5,19 @@
 An offline arrangement of the WAVs, not a Unity capture. The first few
 seconds isolate the short sounds that are hardest to hear under a volley.
 """
+from pathlib import Path
+import subprocess
+import sys
+from zipfile import ZipFile, ZIP_DEFLATED
+
 import numpy as np
 from scipy.io import wavfile
 
-from sounds import LOOPS, OUT, RATE, times
+from sounds import LOOPS, OUT, RATE, REPORTS, times
+
+ROOT = OUT.parents[3]
+BUILDS = ROOT/"Builds"
+VOICES = OUT.parent/"Voices"
 
 
 def db(amplitude):
@@ -62,6 +71,13 @@ def check():
     for take in range(2):
         name = f"MortarIncoming{take}"
         check_whistle(name, bank[name])
+    for name, (edits, *_) in REPORTS.items():
+        for i in range(len(edits)):
+            near, far = bank[f"{name}{i}"], bank[f"{name}Far{i}"]
+            def arrival(x):
+                return np.std(x[:int(.012*RATE)])/np.std(x[int(.15*RATE):int(.4*RATE)])
+            assert arrival(near) > 1.5*arrival(far), (name, i, "lost the close attack")
+            assert np.argmax(abs(near)) < .025*RATE, (name, i, "late peak")
     for name in sorted(k[:-1] for k in bank if k.endswith("0") and k[:-1]+"Far0" in bank):
         near = [centroid(x) for k, x in bank.items() if k[:-1] == name]
         far = [centroid(x) for k, x in bank.items() if k[:-1] == name+"Far"]
@@ -70,6 +86,26 @@ def check():
     peak = max(np.max(np.abs(x)) for x in bank.values())
     print(f"{len(bank)} mono WAVs, {len(guids)} unique importers, max peak {db(peak):.2f} dBFS")
     return bank
+
+
+def reports(bank):
+    """A/B the source takes. Each six-second slot repeats the same phrase
+    across the valley, with one common level adjustment for the whole reel."""
+    score = [
+        ("Rifle", [0, .77, .92]), ("Machinegun", [0, .15, .30, .45, .60, .75]),
+        ("Marksman", [0]), ("Sniper", [0]), ("Autocannon", [0, .25, .50]),
+        ("Cannon", [0]), ("Launcher", [0]), ("MortarLaunch", [0]),
+    ]
+    mix = np.zeros((RATE*(6*len(score)+1), 2))
+    for i, (name, events) in enumerate(score):
+        for delay, suffix, gain, pan in ((0,"",1,-.18), (3,"Far",.43,.26)):
+            for take, when in enumerate(events):
+                x = bank[f"{name}{suffix}{take}"]
+                start = round(RATE*(.23+6*i+delay+when))
+                mix[start:start+len(x)] += gain*x[:,None]*np.sqrt([1-pan,1+pan])
+    mix *= .68/np.abs(mix).max()
+    BUILDS.mkdir(exist_ok=True)
+    wavfile.write(BUILDS/"Reports.wav", RATE, np.round(mix*32767).astype(np.int16))
 
 
 def montage(bank):
@@ -119,11 +155,94 @@ def montage(bank):
     add(23, "MortarBlastFar1", .1, -.6)
     peak = np.max(np.abs(mix))
     assert peak < .5, peak
-    out = OUT.parents[3]/"Builds"/"GroundSoundscape.wav"
+    out = BUILDS/"GroundSoundscape.wav"
     out.parent.mkdir(exist_ok=True)
     wavfile.write(out, RATE, np.round(mix*32767).astype(np.int16))
     print(f"{out}: {len(mix)/RATE:g} s stereo, peak {db(peak):.2f} dBFS, RMS {db(np.sqrt(np.mean(mix**2))):.2f} dBFS")
 
 
+def roster():
+    """Call sign and a reply in each team's assigned voice, before radio filtering."""
+    replies = {
+        "Squad": "AckMove0", "Scout": "ContactMen1", "Crew": "AckWork0",
+        "Digger": "AckTrench0", "Medic": "MedicHere1", "Carrier": "AckRun1",
+        "Gunners": "AckHold0", "AT": "ContactArmour0", "Tank": "Hit1",
+        "IFV": "InPosition1", "AFV": "AckMove3", "Sniper": "SeeThem2",
+        "Specialists": "AckBuilding1", "Mortar": "AckFire0", "Drone": "Quiet0",
+        "Freight": "Back1", "Ambulance": "Near1", "Workshop": "Home0",
+    }
+    rate = 22050
+    parts = [np.zeros(rate//4)]
+    timestamps = []
+    for row in (VOICES/"Lines.txt").read_text().splitlines():
+        cells = row.split("|")
+        if len(cells)!=4 or not cells[3].endswith(" 01"):
+            continue
+        key, slot, caption, unit = cells
+        response = replies.pop(unit[:-3])
+        timestamps.append(f"{sum(map(len,parts))/rate:05.1f} s   {caption}")
+        for name, gap in ((key+"0",.09), (response,.48)):
+            data = subprocess.check_output(["ffmpeg", "-v", "error", "-i",
+                str(VOICES/("Field"+slot)/(name+".ogg")), "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"])
+            samples = np.frombuffer(data, dtype="<f4")
+            assert len(samples)>rate//10 and np.isfinite(samples).all() and np.std(samples)>.002, name
+            parts.extend((samples,np.zeros(round(gap*rate))))
+    assert not replies, replies
+    x = np.concatenate(parts)
+    wavfile.write(BUILDS/"Troops.wav", rate, np.round(x*(.73*32767/np.abs(x).max())).astype(np.int16))
+    return timestamps
+
+
+def pack(logs):
+    """Bundle only the shipped library and editor-generated sounds. No user recordings."""
+    timesheet = roster()
+    foley = sorted((logs/"Foley").glob("*.wav"))
+    assert foley and (logs/"RadioNet.wav").is_file(), "Run the Foley and RadioNet editor checks first"
+    credits = ROOT/"Assets"/"StreamingAssets"/"Sound credits.txt"
+    archive = BUILDS/"Siltline-Audio.zip"
+    with ZipFile(archive,"w",compression=ZIP_DEFLATED,compresslevel=3) as out:
+        for name in ("Reports", "Troops", "GroundSoundscape"):
+            out.write(BUILDS/(name+".wav"), "Listen/"+name+".wav")
+        out.write(logs/"RadioNet.wav", "Listen/RadioNet.wav")
+        for source in sorted(OUT.glob("*.wav"))+foley:
+            out.write(source,source.parent.name+"/"+source.name)
+        for source in sorted(VOICES.rglob("*.ogg")):
+            out.write(source,source.relative_to(VOICES.parent).as_posix())
+        out.write(VOICES/"Lines.txt","Voices/Lines.txt")
+        out.write(credits,credits.name)
+        out.writestr("Start here.txt", """Siltline audio
+
+Start with the four previews in Listen. Set a comfortable volume before playing.
+Reports plays each family close first, then distant three seconds later.
+00 s   Rifle squad, engineers, specialists, medics and other infantry
+06 s   Machine gunners
+12 s   Scouts
+18 s   Sniper pair
+24 s   Carrier, IFV and AFV
+30 s   Tank
+36 s   Anti-armor team
+42 s   Mortar team
+
+GroundSoundscape combines passing sounds, impacts, vehicles and explosions.
+RadioNet contains exchanges through the in-game radio mix.
+Troops pairs each unit's call sign with an example reply before radio filtering.
+
+"""+ "\n".join(timesheet)+"""
+
+Sounds contains individual WAVs. Far denotes a distant perspective.
+A trailing digit marks a performance. Files without digits are loops.
+Foley contains movement, breathing and work sounds generated by the game.
+Voices contains the synthetic Command and seven field voices with captions.
+See Sound credits.txt for the recording credits.
+""")
+    print(archive)
+
+
 if __name__ == "__main__":
-    montage(check())
+    bank = check()
+    reports(bank)
+    montage(bank)
+    if len(sys.argv)>1:
+        if len(sys.argv)!=3 or sys.argv[1]!="--pack":
+            raise SystemExit("Usage: audition.py [--pack <editor logs directory>]")
+        pack(Path(sys.argv[2]))

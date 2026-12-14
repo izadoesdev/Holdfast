@@ -1,0 +1,15 @@
+Siltline field audio
+
+Gunshot Sounds by Vincent Sevedge (Tabasco), copyright 2009
+https://opengameart.org/content/gunshot-sounds
+Creative Commons Attribution 3.0 Unported
+https://creativecommons.org/licenses/by/3.0/
+
+Selected excerpts were trimmed, converted to mono, resampled, equalised,
+layered with original sound design and given near and distant perspectives.
+The original archive's notice is reproduced below.
+
+Copyright (c) 2009 Vincent Sevedge
+
+Audio and Visual content is covered under the Creative Commons Attribution 3.0 Unported License
+http://creativecommons.org/licenses/by/3.0/

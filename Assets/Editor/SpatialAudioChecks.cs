@@ -46,9 +46,65 @@ namespace Siltline.Editor
             }
         }
 
+        static void Reports()
+        {
+            BattleBus.Sound Load(string name) => BattleBus.Decode(Resources.Load<AudioClip>("Field/Sounds/"+name));
+            // Start after a complete silent block. The next block must
+            // contain the authored attack, even when the onset is delayed.
+            var rifle=Load("Rifle0");
+            var shot=new BattleBus.Voice { Sound=rifle, Gain=1, Playing=true, Delay=559 };
+            var block=new float[512];
+            shot.Mix(block,1,rifle.Rate);
+            Check(!shot.Started && block[511]==0,"early report");
+            shot.Mix(block,1,rifle.Rate);
+            float source=0, rendered=0;
+            for (int i=0;i<rifle.Rate*3/1000;i++)
+            {
+                float x=rifle.Samples[i]*rifle.Trim;
+                source+=x*x;
+                rendered+=block[47+i]*block[47+i];
+            }
+            Check(source>0 && rendered>source*.72f && block[46]==0,"lost the opening crack");
+
+            // The distant recording lasts longer. Both layers must start
+            // together, with one logical voice until the final sample.
+            var near=Load("Autocannon0");
+            var far=Load("AutocannonFar0");
+            float amount=FieldAudio.Perspective(48,12);
+            Check(amount>0 && amount<1 && FieldAudio.Perspective(8,80)>amount,"missing middle distance");
+            BattleBus.Voice Play(BattleBus.Sound sound) => new BattleBus.Voice {
+                Sound=sound, Gain=.23f, Playing=true, Pan=.32f, Delay=171, Pitch=1.07f, Cutoff=5310
+            };
+            var direct=Play(near);
+            var remote=Play(far);
+            var pair=Play(near);
+            pair.Far=far;
+            pair.Perspective=amount;
+            var x1=new float[1024];
+            var x2=new float[1024];
+            var mix=new float[1024];
+            bool tail=false;
+            for (int k=0;k<220 && pair.Playing;k++)
+            {
+                Array.Clear(x1,0,x1.Length); Array.Clear(x2,0,x2.Length); Array.Clear(mix,0,mix.Length);
+                if (direct.Playing) direct.Mix(x1,2,48000);
+                if (remote.Playing) remote.Mix(x2,2,48000);
+                pair.Mix(mix,2,48000);
+                tail|=!direct.Playing && remote.Playing;
+                Check(pair.Playing==(direct.Playing || remote.Playing),"lost the longer tail");
+                for (int i=0;i<mix.Length;i++)
+                    Check(Mathf.Abs(mix[i]-Mathf.Sqrt(1-amount)*x1[i]-Mathf.Sqrt(amount)*x2[i])<.00001f,
+                        "unaligned distance mix");
+            }
+            Check(tail && !pair.Playing,"distance mix did not finish");
+            pair.Reset();
+            Check(pair.Far==null && !pair.Started,"pooled voice retained previous layer");
+        }
+
         public static void Run()
         {
             MonoPan();
+            Reports();
             float previous=FieldAudio.RangeGain(0);
             for (int metres=1;metres<=700;metres++)
             {

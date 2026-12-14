@@ -195,7 +195,7 @@ namespace Siltline
         // One short sample per material, made once with a private noise
         // stream. Separate the initial load, the sole rolling down, and
         // the much softer shift of cloth, gravel or fittings afterwards.
-        static AudioClip Make(FoleyTone tone)
+        internal static AudioClip Make(FoleyTone tone)
         {
             const int rate=22050;
             var data=new float[tone==FoleyTone.Breath ? rate*43/100 : rate/4];

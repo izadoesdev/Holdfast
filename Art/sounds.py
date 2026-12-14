@@ -1,4 +1,4 @@
-"""Field sounds, synthesised: gunfire, grenades, mortars, rounds landing close,
+"""Field sounds, recorded and synthesised: gunfire, grenades, mortars, rounds landing close,
 the machines of the field and the radio.
 
 A shot is a short blast at the muzzle played into the valley: a few echoes off
@@ -17,6 +17,7 @@ Writes 16-bit mono WAVs to Assets/Resources/Field/Sounds. FieldAudio.cs plays
 them; the name before the take number is the sound, `Far` marks the far take,
 and a name without a take number is a loop.
 """
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -88,15 +89,21 @@ def finish(x, peak=.89):
     return x/np.max(np.abs(x))*peak
 
 
-def blast(rng, n, body_tau, top, wash_tau, low):
-    """The report at the muzzle: an instant crack, a bright roar that dies in
-    a few hundredths of a second, a fainter wash of near reflections, and the
-    push of the blast as low noise. No tone anywhere: a tuned thump is a drum."""
+@lru_cache(maxsize=1)
+def recordings():
+    """Fourteen edited half-second transients, in source order. Attribution
+    and the original notice are in StreamingAssets/Sound credits.txt."""
+    rate, pcm = wavfile.read(Path(__file__).with_name("Field takes.wav"))
+    return signal.resample_poly(pcm.reshape(-1, rate//2)/32768., RATE, rate, axis=1)
+
+
+def field_take(index, n, speed, decay):
+    # The recorder compressed the first reflection almost to the level of
+    # the attack. Pull it back, keeping the small irregularities in the air.
+    x = recordings()[index]
     t = times(n)
-    crack = filtered(rng.standard_normal(n), "highpass", 800)*fade(n, .0015)
-    roar = filtered(rng.standard_normal(n), "lowpass", top)*(fade(n, body_tau)+.25*fade(n, wash_tau))
-    push = low*filtered(rng.standard_normal(n), "lowpass", 250, 4)*fade(n, .06)
-    return (crack+roar+push)*np.clip(t/.00015, 0, 1)
+    sample = np.interp(np.arange(n)*speed, np.arange(len(x)), x, right=0)
+    return filtered(sample, "highpass", 68)*(2.1*fade(n, .006)+fade(n, decay))
 
 
 def pressure(n, freq=52, tau=.014):
@@ -116,54 +123,61 @@ def rumble(rng, n, swell=.22, decay=1.1):
     return filtered(filtered(rng.standard_normal(n), "lowpass", 150, 4)*shape*roll, "highpass", 28)
 
 
-def gunshot(seed, far, body_tau, top, wash_tau, low, tail, tail_db, echo_db, drive, clatter=False):
-    rng = np.random.default_rng(seed)
-    jitter = lambda v: v*rng.uniform(.88, 1.12)
-    dry = blast(rng, int(.45*RATE), jitter(body_tau), jitter(top), jitter(wash_tau), low*(.45 if far else 1))
-    if clatter:
-        # Short bass accents leave space between overlapping takes. The
-        # metallic afterbeat should disappear into the distant wash.
-        n = len(dry)
-        dry += 1.45*pressure(n, jitter(102), .018)
-        dry += .85*band(rng, n, 230, 710)*fade(n, .025)
-        if not far:
-            at = int(RATE*jitter(.032))
-            dry[at:] += .53*band(rng, n-at, 1900, 4900)*fade(n-at, .005)
-    if far:
-        # Over a few hundred metres the air takes the top off gently and the
-        # ground the low end: what is left is a crack and its echoes.
-        dry = filtered(filtered(dry, "lowpass", 2600), "highpass", 220)
-        tail_db, echo_db, drive = tail_db+7, echo_db+5, 1.4
-    dry, wet = place(rng, dry, tail, tail*1.05, tail*.62, tail*.34, tail_db-7, echo_db, .06, tail*.5)
-    mix = np.tanh(drive*(dry+wet)/np.max(np.abs(dry+wet)))
-    if far:
-        mix = filtered(mix, "lowpass", 3000)
-    return finish(filtered(mix, "highpass", 120 if far else 65))
+# Different performances of the same gesture at both listening positions.
+#                       source edits         speed,  body,   weight,   tail
+REPORTS = {
+    "Rifle":      ((0, 1, 2, 3, 4, 5),        1.00, .045,  .62, 1.62),
+    "Machinegun": ((11, 12, 13, 4, 0, 2),     1.16, .024,  .53, 1.24),
+    "Marksman":   ((6, 7, 8),                  .94, .058,  .73, 2.12),
+    "Sniper":     ((9, 10, 7),                 .81, .064,  .88, 2.85),
+}
 
 
-def sniper(seed, far):
-    """A brittle double edge, hollow punch and a dark, separated reply."""
-    rng = np.random.default_rng(seed)
-    n = int(.42*RATE)
+def report(name, take, far):
+    edits, speed, decay, weight, length = REPORTS[name]
+    rng = np.random.default_rng(2600+edits[take]*100+take)
+    n = int(.52*RATE)
     t = times(n)
-    edge = band(rng, n, 1500, 10500)*fade(n, .0038)
-    gap = int(RATE*rng.uniform(.009, .017))
-    edge[gap:] -= .63*edge[:-gap].copy()
-    body = band(rng, n, 180, 1900)*fade(n, .036)
-    chest = pressure(n, rng.uniform(74, 94), .032)
-    dry = (edge + .68*body + 1.15*chest)*np.clip(t/.0001, 0, 1)
-    dry = np.tanh(dry*1.45)
+    speed *= rng.uniform(.963, 1.037)
+    body = field_take(edits[take], n, speed, decay)
+    # One fast, asymmetric edge and an irregular lower band. Both die
+    # before the next report so short bursts retain separate attacks.
+    u = np.maximum(0, t-rng.uniform(.00065, .0011))
+    onset = np.clip(u/.000085, 0, 1)
+    edge = (.54*band(rng, n, 1700, 12400)+.52*band(rng, n, 440, 3700))*np.exp(-u/.0023)
+    knock = band(rng, n, 90*speed, 390*speed)*np.exp(-u/(decay*.55))
+    push = (1-u/.0019)*np.exp(-u/.0022)
+    dry = body + onset*(edge+weight*(.5*knock+1.4*push))
+    rapid, single = name=="Machinegun", name=="Sniper"
+    # Short, uneven mechanical sounds stay local, out of the long reverb.
+    action = np.zeros(n)
+    if not far:
+        for delay, gain in ((.017,.12), (.049,.095), (.085,.043)):
+            at = int(delay*RATE*rng.uniform(.82, 1.23)/(1.35 if rapid else 1))
+            m = n-at
+            tick = .7*band(rng, m, 880, 7200)+.43*plate(rng, m, speed)
+            action[at:] += gain*(1.4 if rapid else .74)*tick*fade(m, .0037)
+    if single:
+        at = int(RATE*rng.uniform(.012, .018))
+        dry[at:] += .35*filtered(dry[:-at], "lowpass", 4100)
+    dry = np.tanh(dry*1.48)
     if far:
-        dry = filtered(dry, "bandpass", (105, 2400))
-    dry, wet = place(rng, dry, 2.85, 3.1, 1.65, .63, -22 if far else -29,
-                     -13, .17, .68)
-    # Leave a pocket of silence before the valley answers.
-    wet *= np.clip((times(len(wet))-.105)/.085, 0, 1)
-    for delay, level, cutoff in ((.155, .42, 1800), (.39, .22, 900), (.73, .11, 580)):
-        at = int(RATE*delay*rng.uniform(.88, 1.12))
-        wet[at:] += level*filtered(dry[:-at], "lowpass", cutoff)
-    mix = dry + wet + (1.8 if far else 1.25)*rumble(rng, len(dry), .28, .52)
-    return finish(filtered(mix, "highpass", 48))
+        # Retain a distinct leading edge even when the hills dominate.
+        dry = filtered(dry, "bandpass", (88, 3150 if rapid else 2750))
+    dry, wet = place(rng, dry, length, length*1.08, length*.61, length*.29,
+                     (-29 if far else -38)+(2 if single else -2 if rapid else 0),
+                     -11 if far else -16, .059 if not single else .14, length*.37)
+    if far:
+        # A broad, delayed arrival, with space between the reports. No
+        # close mechanical accent or artificial silence ahead of the sound.
+        at = int(RATE*rng.uniform(.068, .155))
+        wet[at:] += .34*filtered(dry[:-at], "lowpass", 1560)
+        wet += .34*rumble(rng, len(wet), .14, length*.17)
+        mix = filtered(.86*dry+wet, "lowpass", 3250)
+    else:
+        mix = dry+wet
+        mix[:n] += action
+    return finish(filtered(mix, "highpass", 70 if far else 48))
 
 
 def grenade(seed, far):
@@ -267,6 +281,11 @@ def heavy(seed, far, name):
             x += .18*band(rng, n, 360, 2200)*fade(n, .16)
             scatter(rng, x, 87, .92, 540, 4200, .16)
         length = 2.25
+    # The larger reports keep their own weight and duration, with a
+    # recorded first reflection under the designed body.
+    if name in ("Cannon", "Autocannon", "Launcher"):
+        speed = {"Cannon": .48, "Autocannon": .74, "Launcher": .63}[name]
+        x += (2.1 if name=="Launcher" else 3.4)*field_take(6+seed%3, n, speed, .061)
     x *= np.clip(t/.00035, 0, 1)
     if far:
         x = filtered(x, "lowpass", 1600 if name != "Launcher" else 2350)
@@ -303,6 +322,12 @@ def passing(seed, name):
     if name != "Trail":
         at = int(cross*RATE)
         x[at:] += (3 if name == "Snap" else 2)*band(rng, n-at, 850, 8500)*fade(n-at, .0028)
+    if name=="Snap":
+        # Keep the crossing brief. A fluttering whistle on every passing
+        # round previously covered the report, particularly in volleys.
+        x *= .32+.5*np.exp(-np.abs(u)/.008)
+        at = int(cross*RATE)
+        x[at:at+52] += np.linspace(5.2, -4.7, 52)
     dry, wet = place(rng, x, .59, .71, .49, .28, -36, -21, .047, .19, (.09, .16))
     return finish(np.tanh(2*(dry+wet)/np.max(np.abs(x))), .84)
 
@@ -394,6 +419,7 @@ def mortar_launch(seed, far):
             + .7*band(rng, n, 420, 2600)*np.clip((t-.008)/.03, 0, 1)*fade(n, .11))*flutter
     x = 1.45*column+1.2*pop+.5*body+.34*hiss
     x *= np.clip(t/.0028, 0, 1)
+    x += 1.05*field_take(11+seed%3, n, .65, .033)
     length = 2.1
     if far:
         x = filtered(x, "lowpass", 700, 4)
@@ -499,22 +525,6 @@ def radio(seed):
 # wash of near reflections (s), the weight of the blast, the take length (s),
 # how far below the peak the valley's tail and its echoes sit (dB), how hard
 # the report saturates.
-WEAPONS = {
-    "Rifle": dict(body_tau=.035, top=9000, wash_tau=.12, low=.8, tail=1.6, tail_db=-22, echo_db=-14, drive=3),
-    "Marksman": dict(body_tau=.045, top=8000, wash_tau=.16, low=1.1, tail=2.0, tail_db=-20, echo_db=-12, drive=3.5),
-    "Machinegun": dict(body_tau=.018, top=7400, wash_tau=.061, low=1.2, tail=1.5, tail_db=-26, echo_db=-17, drive=3.2, clatter=True),
-}
-
-
-# Three takes of each, picked from 24 rendered per voice: noise is noise, and
-# some draws of it, repeated in a burst, roll like a snare drum instead of fire.
-TAKES = {
-    "Rifle": [6, 21, 1], "RifleFar": [521, 506, 513],
-    "Marksman": [1023, 1000, 1006], "MarksmanFar": [1513, 1506, 1516],
-    "Machinegun": [2013, 2015, 2011], "MachinegunFar": [2500, 2507, 2510],
-}
-
-
 def write(name, x):
     if not np.isfinite(x).all() or not .1 < np.max(np.abs(x)) < 1:
         raise ValueError(f"Invalid level: {name}")
@@ -727,17 +737,15 @@ LOOPS = {
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, voice in WEAPONS.items():
-        for take in range(3):
-            write(f"{name}{take}", gunshot(TAKES[name][take], False, **voice))
-            write(f"{name}Far{take}", gunshot(TAKES[name+"Far"][take], True, **voice))
+    for name, (edits, *_) in REPORTS.items():
+        for take in range(len(edits)):
+            write(f"{name}{take}", report(name, take, False))
+            write(f"{name}Far{take}", report(name, take, True))
     for take in range(3):
-        write(f"Sniper{take}", sniper(11000+take, False))
-        write(f"SniperFar{take}", sniper(11500+take, True))
         for i, name in enumerate(("Cannon", "Autocannon", "Launcher", "Burst", "Crush")):
             seed = 3000+500*i+take
             write(f"{name}{take}", heavy(seed, False, name))
-            write(f"{name}Far{take}", heavy(seed+250, True, name))
+            write(f"{name}Far{take}", heavy(seed if name not in ("Burst", "Crush") else seed+250, True, name))
         for i, name in enumerate(("Snap", "Rush", "Trail")):
             write(f"{name}{take}", passing(7000+i*100+take, name))
         for i, name in enumerate(("Thud", "Chip", "Plate", "Ricochet")):
@@ -749,7 +757,7 @@ def main():
         write(f"MortarLaunch{take}", mortar_launch(10000+take, False))
         write(f"MortarBlast{take}", mortar_blast(11000+take, False))
     for take in range(2):
-        write(f"MortarLaunchFar{take}", mortar_launch(10250+take, True))
+        write(f"MortarLaunchFar{take}", mortar_launch(10000+take, True))
         write(f"MortarIncoming{take}", mortar_incoming(10500+take))
         write(f"MortarBlastFar{take}", mortar_blast(11250+take, True))
     for name, make in LOOPS.items():

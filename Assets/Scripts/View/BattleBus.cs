@@ -52,61 +52,86 @@ namespace Siltline
             internal volatile bool Playing, Started;
             internal bool Loop;
             internal int Delay;
-            internal double Cursor;
-            float left, right, lowL, lowR;
+            // An intermediate perspective shares one onset, pan, pitch and
+            // lifetime. Only the overlap region needs the second PCM stream.
+            internal Sound Far;
+            internal float Perspective;
+            Track direct, distant;
+            internal double Cursor { get => direct.Cursor; set => direct.Cursor=value; }
+            struct Track
+            {
+                public double Cursor;
+                public float Left, Right, LowL, LowR;
+            }
             internal float Seek;
 
             internal void Reset()
             {
                 Playing=Started=false;
-                left=right=lowL=lowR=0;
+                direct=distant=default;
+                Far=null;
+                Perspective=0;
             }
 
             // Audio thread: immutable PCM, no Unity object calls or allocations.
             internal void Mix(float[] data,int channels,int rate)
             {
 #if UNITY_WEBGL && !UNITY_EDITOR
-                if (Sound.Samples==null)
-                {
-                    Sound.Read();
-                    if (Sound.Samples==null) return;
-                }
+                if (Sound.Samples==null) Sound.Read();
+                if (Far!=null && Far.Samples==null) Far.Read();
+                if (Sound.Samples==null || (Far!=null && Far.Samples==null)) return;
 #endif
-                if (!Started) Cursor=Seek*Sound.Rate;
                 int frames=data.Length/channels;
                 if (Delay>=frames) { Delay-=frames; return; }
                 int start=Delay*channels;
                 Delay=0;
+                bool first=!Started;
                 Started=true;
-                var pcm=Sound.Samples;
-                int stride=Sound.Channels, count=pcm.Length/stride;
-                double step=(double)Sound.Rate*Pitch/rate;
-                float pan=Pan,gain=Gain*(Loop?1:Sound.Trim);
-                float toLeft=gain*Mathf.Sqrt(1-pan),toRight=gain*Mathf.Sqrt(1+pan);
+                float pan=Pan, gain=Gain, pitch=Pitch;
+                float left=gain*Mathf.Sqrt(1-pan),right=gain*Mathf.Sqrt(1+pan);
                 float smooth=1f-Mathf.Exp(-1f/(.004f*rate));
                 float filter=1f-Mathf.Exp(-6.283185f*Cutoff/rate);
-                int other=stride>1?1:0;
-                for (int i=start;i<data.Length;i+=channels)
+                bool live=Render(ref direct,Sound,Loop ? 1 : Sound.Trim*Mathf.Sqrt(1-Perspective));
+                if (Far!=null) live|=Render(ref distant,Far,Far.Trim*Mathf.Sqrt(Perspective));
+                if (!live) Playing=false;
+
+                bool Render(ref Track track,Sound source,float weight)
                 {
-                    if (Cursor>=count)
+                    var pcm=source.Samples;
+                    int stride=source.Channels, count=pcm.Length/stride;
+                    double step=(double)source.Rate*pitch/rate;
+                    float toLeft=left*weight,toRight=right*weight;
+                    if (first)
                     {
-                        if (!Loop) { Playing=false; break; }
-                        Cursor%=count;
+                        track.Cursor=Seek*source.Rate;
+                        // One-shots have authored attacks. Only a loop or a
+                        // seek into the middle of a waveform needs a fade-in.
+                        if (!Loop && Seek==0) { track.Left=toLeft; track.Right=toRight; }
                     }
-                    int sample=(int)Cursor;
-                    float blend=(float)(Cursor-sample);
-                    int a=sample*stride,b=a+stride;
-                    if (b==pcm.Length) b=Loop?0:a;
-                    lowL+=filter*(pcm[a]+(pcm[b]-pcm[a])*blend-lowL);
-                    // A mono source has only one filter history. Apply the
-                    // independent stereo gains below, after interpolation.
-                    if (other==0) lowR=lowL;
-                    else lowR+=filter*(pcm[a+other]+(pcm[b+other]-pcm[a+other])*blend-lowR);
-                    left+=(toLeft-left)*smooth;
-                    right+=(toRight-right)*smooth;
-                    if (channels==1) data[i]+=(left*lowL+right*lowR)*.5f;
-                    else { data[i]+=left*lowL; data[i+1]+=right*lowR; }
-                    Cursor+=step;
+                    int other=stride>1?1:0;
+                    for (int i=start;i<data.Length;i+=channels)
+                    {
+                        if (track.Cursor>=count)
+                        {
+                            if (!Loop) return false;
+                            track.Cursor%=count;
+                        }
+                        int sample=(int)track.Cursor;
+                        float blend=(float)(track.Cursor-sample);
+                        int a=sample*stride,b=a+stride;
+                        if (b==pcm.Length) b=Loop?0:a;
+                        track.LowL+=filter*(pcm[a]+(pcm[b]-pcm[a])*blend-track.LowL);
+                        // A mono source has only one filter history. Apply the
+                        // independent stereo gains below, after interpolation.
+                        if (other==0) track.LowR=track.LowL;
+                        else track.LowR+=filter*(pcm[a+other]+(pcm[b+other]-pcm[a+other])*blend-track.LowR);
+                        track.Left+=(toLeft-track.Left)*smooth;
+                        track.Right+=(toRight-track.Right)*smooth;
+                        if (channels==1) data[i]+=(track.Left*track.LowL+track.Right*track.LowR)*.5f;
+                        else { data[i]+=track.Left*track.LowL; data[i+1]+=track.Right*track.LowR; }
+                        track.Cursor+=step;
+                    }
+                    return true;
                 }
             }
         }
@@ -144,13 +169,17 @@ namespace Siltline
             return voice;
         }
 
-        internal void StartVoice(Voice v,AudioClip clip,float delay,float seek,bool loop)
+        internal void StartVoice(Voice v,AudioClip clip,float delay,float seek,bool loop,
+            AudioClip far=null,float perspective=0)
         {
             var sound=Decode(clip);
+            var distant=far ? Decode(far) : null;
             lock (voices)
             {
                 v.Reset();
                 v.Sound=sound;
+                v.Far=distant;
+                v.Perspective=distant!=null ? perspective : 0;
                 v.Loop=loop;
                 v.Seek=seek;
                 v.Delay=Mathf.RoundToInt(delay*rate);

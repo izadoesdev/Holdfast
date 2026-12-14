@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -21,6 +20,7 @@ namespace Siltline.Editor
         {
             Arcs();
             Library();
+            FightTiming();
 
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
@@ -163,7 +163,7 @@ namespace Siltline.Editor
                 }
                 Check(!Confirms(999,0) && !Confirms(1,200) && Confirms(1,0),
                     "unrelated, stale or shared contacts wrongly confirmed");
-                Write(recording);
+                FieldChecks.WriteAudio("RadioNet",recording,22050);
                 Debug.Log("RADIO transcript: "+Transcript(heard));
                 return $"{net.Serial} calls, {voices.Spoken} lines spoken ({voices.Recorded} local), {voices.Dropped} dropped as stale or superseded, " +
                        $"{recording.Count/22050f:F0} s written";
@@ -173,6 +173,33 @@ namespace Siltline.Editor
                 net.Sent-=calls.Add;
                 voices.Dispose();
                 UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        static void FightTiming()
+        {
+            // A 40 ms stereo take with signal only on the right. The first
+            // half alternates at Nyquist, the second holds a constant level.
+            foreach (int rate in new[]{44100,48000})
+            {
+                var clip=AudioClip.Create("Radio timing",rate/25,2,rate,false);
+                try
+                {
+                    var pcm=new float[clip.samples*2];
+                    for (int i=0;i<clip.samples;i++)
+                        pcm[i*2+1]=i>=clip.samples/2 || (i&1)==0 ? .5f : -.5f;
+                    Check(clip.SetData(pcm,0),"radio timing fixture");
+                    var take=new BattleBus.Sound(clip);
+                    var line=new float[900];
+                    SquadVoices.MixFight(take,line,.4f);
+                    for (int i=20;i<441;i++) Check(Mathf.Abs(line[i])<.001f,"high frequencies aliased into radio");
+                    Check(Mathf.Abs(line[461]-.1f)<.001f && Mathf.Abs(line[881]-.1f)<.001f &&
+                        line[882]==0,"background lost a channel or changed duration");
+                    SquadVoices.MixFight(take,new Span<float>(line,0,500),.4f);
+                    Check(Mathf.Abs(line[499]-.2f)<.001f && Mathf.Abs(line[500]-.1f)<.001f,
+                        "background overwrote the voice or crossed the end of the line");
+                }
+                finally { UnityEngine.Object.DestroyImmediate(clip); }
             }
         }
 
@@ -262,17 +289,5 @@ namespace Siltline.Editor
 
         static string Transcript(List<(string speaker,string caption)> lines) =>
             string.Join(" | ",lines.ConvertAll(l => l.speaker+": "+l.caption));
-
-        static void Write(List<float> samples)
-        {
-            var path=Path.Combine(Directory.GetCurrentDirectory(),"Logs","siltline","RadioNet.wav");
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            using var file=new BinaryWriter(File.Create(path));
-            int bytes=samples.Count*2;
-            file.Write(System.Text.Encoding.ASCII.GetBytes("RIFF")); file.Write(36+bytes); file.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
-            file.Write(16); file.Write((short)1); file.Write((short)1); file.Write(22050); file.Write(22050*2);
-            file.Write((short)2); file.Write((short)16); file.Write(System.Text.Encoding.ASCII.GetBytes("data")); file.Write(bytes);
-            foreach (float s in samples) file.Write((short)Mathf.Clamp(Mathf.RoundToInt(s*32767),-32768,32767));
-        }
     }
 }

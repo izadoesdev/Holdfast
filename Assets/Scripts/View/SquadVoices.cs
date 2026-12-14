@@ -34,7 +34,7 @@ namespace Siltline
         readonly Dictionary<string,(string key,int slot,string text)> signs = new();
         readonly Dictionary<string,int> lastVariant = new();
         readonly List<Exchange> queue = new();
-        readonly AudioClip[] fight;
+        readonly BattleBus.Sound[] fight;
         readonly StringBuilder words = new(160);
         int lastUnit = -1;
         readonly System.Random dice = new(7193);
@@ -104,11 +104,11 @@ namespace Siltline
                 }
                 foreach (var pair in grouped) captions.Add(pair.Key,pair.Value.ToArray());
             }
-            var noise = new List<AudioClip>();
+            var noise = new List<BattleBus.Sound>();
             foreach (var name in new[]{ "Rifle0","Rifle1","Machinegun0","Burst0","Burst1" })
             {
                 var clip = Resources.Load<AudioClip>("Field/Sounds/"+name);
-                if (clip != null && clip.loadType == AudioClipLoadType.DecompressOnLoad) noise.Add(clip);
+                if (clip != null && clip.loadType == AudioClipLoadType.DecompressOnLoad) noise.Add(BattleBus.Decode(clip));
             }
             fight = noise.ToArray();
             game.Headquarters.Net.Sent += pending.Add;
@@ -649,6 +649,28 @@ namespace Siltline
             return at;
         }
 
+        // Use the same decoded field take as the battle mix. Low-pass before
+        // reducing the rate so the sharp attack cannot fold back into speech.
+        internal static void MixFight(BattleBus.Sound sound,System.Span<float> line,float gain)
+        {
+            if (sound.Samples==null) sound.Read(); // Web audio may still be loading.
+            if (sound.Samples==null) return;
+            var low = new Biquad(5200,sound.Rate,false);
+            int at = 0, phase = 0;
+            for (int i=0;i<sound.Samples.Length && at<line.Length;)
+            {
+                float mono = 0;
+                for (int c=0;c<sound.Channels;c++) mono += sound.Samples[i++];
+                float sample = low.Run(mono/sound.Channels)*gain;
+                phase += Rate;
+                while (phase>=sound.Rate && at<line.Length)
+                {
+                    line[at++] += sample;
+                    phase -= sound.Rate;
+                }
+            }
+        }
+
         // Both sources use the same radio, background sounds and peak control.
         int Handset(Line line,int start,int end)
         {
@@ -656,12 +678,10 @@ namespace Siltline
             if (line.Fight && fight.Length > 0)
                 for (float t = (float)dice.NextDouble()*.4f; t*Rate < end; t += .25f+(float)dice.NextDouble()*.7f)
                 {
-                    var clip = fight[dice.Next(fight.Length)];
-                    int n = Mathf.Min(clip.samples/clip.channels,take.Length/clip.channels);
-                    if (!clip.GetData(new System.Span<float>(take,0,n*clip.channels),0)) break;
+                    var sound = fight[dice.Next(fight.Length)];
                     float gain = .12f+(float)dice.NextDouble()*.18f;
                     int offset = (int)(t*Rate);
-                    for (int i=0;i<n && offset+i<end;i++) mix[offset+i] += take[i*clip.channels]*gain;
+                    MixFight(sound,new System.Span<float>(mix,offset,end-offset),gain);
                 }
             var g = line.Unit >= 0 ? game.Headquarters.Units[line.Unit] : null;
             float drive = command ? 1.4f : line.Urgency >= 2 ? 4.2f : line.Urgency == 1 ? 2.8f : 1.9f;

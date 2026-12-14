@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEditor;
 using UnityEngine;
 
@@ -207,6 +208,35 @@ namespace Siltline.Editor
         static void StepContact() => StepContactChecks.Run();
         static void MoteContact() => MoteContactChecks.Run();
         static void Smoke() => SmokeChecks.Run();
+        internal static void WriteAudio(string name,IList<float> samples,int rate)
+        {
+            var path=Path.Combine(Directory.GetCurrentDirectory(),"Logs","siltline",name+".wav");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            using var file=new BinaryWriter(File.Create(path));
+            int bytes=samples.Count*2;
+            file.Write(System.Text.Encoding.ASCII.GetBytes("RIFF")); file.Write(36+bytes); file.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
+            file.Write(16); file.Write((short)1); file.Write((short)1); file.Write(rate); file.Write(rate*2);
+            file.Write((short)2); file.Write((short)16); file.Write(System.Text.Encoding.ASCII.GetBytes("data")); file.Write(bytes);
+            foreach (float s in samples) file.Write((short)Mathf.Clamp(Mathf.RoundToInt(s*32767),-32768,32767));
+        }
+
+        // Optional export for the listening pack. Use the same generator as
+        // the contact mixer, without adding a second copy to player resources.
+        static void Foley()
+        {
+            foreach (FoleyTone tone in Enum.GetValues(typeof(FoleyTone)))
+            {
+                var clip=FieldFoley.Make(tone);
+                try
+                {
+                    var samples=new float[clip.samples];
+                    Require(clip.GetData(samples,0) && Array.Exists(samples,x=>Mathf.Abs(x)>.005f),tone+" silent");
+                    WriteAudio(Path.Combine("Foley",tone.ToString()),samples,clip.frequency);
+                }
+                finally { UnityEngine.Object.DestroyImmediate(clip); }
+            }
+        }
+
         static void SpatialAudio() => SpatialAudioChecks.Run();
         static string RadioNet(Vale vale) => RadioChecks.Run(vale);
         static void FieldWear() => FieldWearChecks.Run();

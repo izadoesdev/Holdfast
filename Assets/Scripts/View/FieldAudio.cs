@@ -10,9 +10,9 @@ namespace Siltline
     // near the middle of the screen and zoomed in is loud, the far side of the
     // district a murmur. Sounds are made by Art/sounds.py.
     //
-    // Combat voices share one bus with a -6 dBFS ceiling. Only fire close to the middle of a close view
-    // keeps the crack of the muzzle; further off it is the dull far take,
-    // filtered and late. Sum simultaneous shots, letting the tails ring out.
+    // Each report blends a close take into its distant counterpart as
+    // the camera pulls away. Both share a single delayed event on the
+    // -6 dBFS combat bus, and both tails can finish.
     //
     // Engines and tracks are a bed under all of it. Visible machines each
     // get a set of loops whose pitch and
@@ -81,7 +81,7 @@ namespace Siltline
             public string Sound;
             public bool Distant;
             public int Lane, Explosion;
-            public float Gain, Pan, EndPan, Distance, Ground, Delay, Offset, ListenerGain, CenterPan;
+            public float Gain, Pan, EndPan, Distance, Ground, Delay, Offset, ListenerGain, CenterPan, PathCutoff;
             public Vector2 At;
         }
 
@@ -121,6 +121,9 @@ namespace Siltline
             }
             foreach (var pair in groups)
             {
+                // Unity does not guarantee resource order. Keep each numbered
+                // performance paired with its distant recording.
+                pair.Value.Sort((a,b)=>string.CompareOrdinal(a.name,b.name));
                 bool distant = pair.Key.EndsWith("Far");
                 (distant ? far : takes).Add(distant ? pair.Key.Substring(0,pair.Key.Length-3) : pair.Key,pair.Value.ToArray());
             }
@@ -195,14 +198,20 @@ namespace Siltline
         }
 
         void Hear(FieldCamera rig,Vector2 at,string sound,float strength,int lane = 0,
-            float delay = 0,float approach = 0,float depart = 0)
+            float delay = 0,float approach = 0,float depart = 0,float? elevation=null)
         {
             var (gain,pan,distance,ground) = Place(rig,at);
-            if (Ear is { Silent:false }) gain*=Ear.Trace(at.World(game.Map.Natural(at)+1)).Gain;
+            float cutoff=22000;
+            if (Ear is { Silent:false })
+            {
+                var path=Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+1));
+                gain*=path.Gain;
+                cutoff=path.Cutoff;
+            }
             heard.Add(new Heard
             {
                 Sound = sound, Gain = gain*strength, Distance = distance, Ground = ground, At = at,
-                ListenerGain=gain, CenterPan=pan,
+                ListenerGain=gain, CenterPan=pan, PathCutoff=cutoff,
                 Lane = lane, Delay = delay+TravelDelay(ground), Pan = Mathf.Clamp(pan-approach,-.92f,.92f),
                 EndPan = Mathf.Clamp(pan+depart,-.92f,.92f)
             });
@@ -217,16 +226,20 @@ namespace Siltline
             string report = shot.Sniper && weapon==Weapon.Marksman ? "Sniper" : Report(weapon);
             bool heavy = weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
             Vector2 closest = end;
-            float travel = 0, along = .75f;
+            float travel = 0, along = .75f, separation=1;
             if (shot.Seen)
             {
-                var start = (view != null ? view.LaunchPoint(shot) : shot.Muzzle).Ground();
-                Hear(rig,start,report,Strength(weapon));
+                var source=view != null ? view.LaunchPoint(shot) : shot.Muzzle;
+                var start=source.Ground();
+                Hear(rig,start,report,Strength(weapon),elevation:source.y);
                 var path = end-start;
                 if (path.sqrMagnitude==0) return;
                 along = Mathf.Clamp01(Vector2.Dot(rig.Focus-start,path)/path.sqrMagnitude);
                 if (along==0 && weapon!=Weapon.Launcher) return; // no passing segment behind the source
                 closest = start+along*path;
+                // Right beside the shooter the pass would otherwise mask
+                // the attack at the very same screen position.
+                if (!heavy) separation=Mathf.Lerp(.2f,1,Mathf.Clamp01((closest-start).sqrMagnitude/25));
                 travel = Vector2.Dot(path,rig.Right)/Mathf.Max(13,rig.Span*.56f);
             }
             else Anonymous("Rifle",Strength(Weapon.Rifle),0);
@@ -239,7 +252,7 @@ namespace Siltline
             // Clip each side of the sweep independently: the sound doesn't
             // cross the ear if its visible path ends just short of it.
             Hear(rig,closest,trail ? "Trail" : heavy ? "Rush" : "Snap",
-                near*(trail ? .55f : heavy ? .67f : shot.Sniper ? .87f : .57f),Pass,delay,
+                near*separation*(trail ? .55f : heavy ? .67f : shot.Sniper ? .76f : .46f),Pass,delay,
                 Mathf.Clamp(travel*along,-.63f,.63f),Mathf.Clamp(travel*(1-along),-.87f,.87f));
         }
 
@@ -361,19 +374,41 @@ namespace Siltline
             intensity = Mathf.MoveTowards(intensity,target,dt*(target > intensity ? 1.5f : .25f));
         }
 
+        internal static float Perspective(float ground,float span) =>
+            Mathf.SmoothStep(0,1,Mathf.Max(Mathf.InverseLerp(18,78,ground),Mathf.InverseLerp(32,100,span)));
+
+        static float Tone(float distance,float perspective,float pathCutoff)
+        {
+            float air=Mathf.Min(Muffle(distance),Mathf.Lerp(19500,5200,perspective));
+            return pathCutoff>0 ? Mathf.Min(air,pathCutoff) : air;
+        }
+
+        int Pick(AudioClip[] clips)
+        {
+            int take=(int)(Roll()*clips.Length);
+            if (clips.Length>1 && lastTake.TryGetValue(clips,out int last) && take==last)
+                take=(take+1+(int)(Roll()*(clips.Length-1)))%clips.Length;
+            lastTake[clips]=take;
+            return take;
+        }
+
         void Play(in Heard item,float time,float span)
         {
-            float perspective=item.Distant ? 1 : Mathf.Max(Mathf.InverseLerp(14,54,item.Ground),Mathf.InverseLerp(38,82,span));
-            bool remote=far.TryGetValue(item.Sound,out var clips) && perspective>=.68f;
-            if (!remote && !takes.TryGetValue(item.Sound,out clips))
+            if (!takes.TryGetValue(item.Sound,out var clips))
                 throw new System.InvalidOperationException("No field sound: "+item.Sound);
+            float perspective=item.Distant ? 1 : Perspective(item.Ground,span);
+            int take=Pick(clips);
+            var clip=clips[take];
+            AudioClip layer=null;
+            if (perspective>0 && far.TryGetValue(item.Sound,out var remote))
+            {
+                // Older effects with fewer distant takes rotate independently.
+                var distant=remote[remote.Length==clips.Length ? take : Pick(remote)];
+                if (perspective>=1) clip=distant;
+                else layer=distant;
+            }
             var p=free.Count>0 ? free.Pop() : new Playing { Voice=mixer.Create() };
             var voice=p.Voice;
-            int take = (int)(Roll()*clips.Length);
-            if (clips.Length > 1 && lastTake.TryGetValue(clips,out int last) && take == last)
-                take = (take+1+(int)(Roll()*(clips.Length-1)))%clips.Length;
-            lastTake[clips] = take;
-            var clip = clips[take];
             bool warning=item.Lane==Incoming;
             // Heavy events no longer go through calm, fast-forward and far
             // trims on top of range attenuation. Limit the actual sum instead.
@@ -383,9 +418,9 @@ namespace Siltline
             p.Initial=p.Level=gain;
             voice.Pitch=warning ? 1 : item.Lane==WreckBoom ? .72f+.06f*Roll() : .94f+Roll()*.12f;
             voice.Pan=item.Pan;
-            voice.Cutoff=Mathf.Min(Muffle(item.Distance),Mathf.Lerp(19500,3100,Mathf.Clamp01(perspective*1.4f)));
+            voice.Cutoff=Tone(item.Distance,perspective,item.PathCutoff);
             voice.Gain=p.Initial*CombatVolume;
-            mixer.StartVoice(voice,clip,item.Delay,item.Offset,false);
+            mixer.StartVoice(voice,clip,item.Delay,item.Offset,false,layer,perspective);
             playing.Add(p);
             ++Scheduled;
         }
@@ -421,7 +456,7 @@ namespace Siltline
         {
             if (round.Tick > heardTo && round.Tick <= now)
             {
-                if (round.Launch) Hear(rig,round.Muzzle.Ground(),"MortarLaunch",.78f);
+                if (round.Launch) Hear(rig,round.Muzzle.Ground(),"MortarLaunch",.78f,elevation:round.Muzzle.y);
                 else Anonymous("MortarLaunch",.78f,0);
             }
             int warn = round.Explosion-WarningTicks(speed);
@@ -645,7 +680,10 @@ namespace Siltline
                 voice.Gain=p.Level*CombatVolume;
                 return;
             }
-            var (gain,pan,_,_)=Place(rig,sound.At);
+            var (gain,pan,distance,ground)=Place(rig,sound.At);
+            // Follow the listener during the decay without re-tracing the
+            // scene or changing the recorded performance mid-shot.
+            voice.Cutoff=Tone(distance,Perspective(ground,rig.Span),sound.PathCutoff);
             float target=p.Initial*ListenerScale(gain,sound.ListenerGain,sound.Lane is Incoming or Blast);
             p.Level=Mathf.MoveTowards(p.Level,target,p.Initial*dt*10);
             voice.Gain=p.Level*CombatVolume;
