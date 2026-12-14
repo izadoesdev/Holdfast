@@ -55,6 +55,45 @@ namespace Siltline
             Debug.Log($"WARDROBE {actor.Team.Role}: {count} combinations, meshes {meshes[0].GetEntityId()}/{meshes[1].GetEntityId()}, uniform {uniform.GetEntityId()}");
         }
 
+        sealed class JointTravel
+        {
+            readonly Transform[] tips;
+            readonly Transform chest;
+            float elbow,knee,waist,back,neck,twist;
+            public JointTravel(Transform[] joints)
+            {
+                tips=joints;
+                chest=tips[0].parent.parent;
+            }
+
+            public void Sample()
+            {
+                for (int i=1;i<5;i++)
+                {
+                    var end=tips[i];
+                    var joint=end.parent;
+                    float angle=Vector3.Angle(joint.position-joint.parent.position,end.position-joint.position);
+                    if (i<3) elbow=Mathf.Max(elbow,angle);
+                    else knee=Mathf.Max(knee,angle);
+                }
+                var lumbar=chest.parent.localRotation;
+                waist=Mathf.Max(waist,FieldView.Lumbar.UsageSquared(lumbar));
+                back=Mathf.Max(back,FieldView.Trunk.UsageSquared(lumbar*chest.localRotation));
+                neck=Mathf.Max(neck,FieldView.Cervical.UsageSquared(tips[0].parent.localRotation*tips[0].localRotation));
+                twist=Mathf.Max(twist,2*Mathf.Rad2Deg*Mathf.Atan2(Mathf.Abs(lumbar.y),Mathf.Abs(lumbar.w)));
+            }
+
+            public void Report(string name)
+            {
+                string summary=$"{name} waist/back/neck {Mathf.Sqrt(waist):F3}/{Mathf.Sqrt(back):F3}/{Mathf.Sqrt(neck):F3}, "+
+                    $"lumbar twist {twist:F1}, elbow {elbow:F1}, knee {knee:F1}";
+                Debug.Log("ARC "+summary);
+                Require(waist<=1.002f && back<=1.002f && neck<=1.002f &&
+                    elbow<=FieldView.ElbowFlexion+.05f && knee<=FieldView.KneeFlexion+.05f ?
+                    null : "Joint range exceeded in "+summary);
+            }
+        }
+
         static IEnumerator UnitCheck(FieldGame field,Camera lens,RenderTexture target,Person[] actors,
             Transform[] bodies,System.Action<int> display)
         {
@@ -71,6 +110,7 @@ namespace Siltline
                 return new[]{"Head","HandL","HandR","FootL","FootR"}.Select(n=>bones.Single(t=>t.name==n)).ToArray();
             }).ToArray();
             var previous=joints.Select(row=>row.Select(t=>t.position).ToArray()).ToArray();
+            var arcs=joints.Select(row=>new JointTravel(row)).ToArray();
             var strides=new float[actors.Length];
             var lowering=new int[actors.Length];
             float peak=0;
@@ -98,6 +138,7 @@ namespace Siltline
                 for (int i=0;i<actors.Length;i++)
                 {
                     var row=joints[i];
+                    arcs[i].Sample();
                     var p=actors[i];
                     for (int j=0;j<row.Length;j++)
                     {
@@ -130,6 +171,7 @@ namespace Siltline
                 if (frame==188) Photo(lens,target,label+"Injury",bodies);
             }
             Debug.Log($"{label}: peak joint step {peak:F3} m");
+            for (int i=0;i<actors.Length;i++) arcs[i].Report(actors[i].Team.Role.ToString());
             Require(peak<.38f ? null : $"{label}: abrupt pose change {peak:F3} m");
             if (actors.Length>2 && actors[2].Team.Role==Role.Medic)
             {
@@ -707,6 +749,7 @@ namespace Siltline
             var joints=new[]{"Head","HandL","HandR","FootL","FootR"}
                 .Select(name=>bones.Single(t=>t.name==name)).ToArray();
             var spine=bones.Single(t=>t.name=="Spine");
+            var travel=new JointTravel(joints);
             float ForwardLean() => Vector3.Dot(joints[0].position-spine.position,body.rotation*Vector3.back)/body.localScale.y;
             float relaxed=ForwardLean();
             var previous=joints.Select(t=>t.position-body.position).ToArray();
@@ -760,6 +803,7 @@ namespace Siltline
                 Display((frame%samples+1f)/samples);
                 yield return null;
                 film?.Frame(body.position+Vector3.up*.74f,1.49f);
+                travel.Sample();
                 for (int i=0;i<joints.Length;i++)
                 {
                     var point=joints[i].position;
@@ -822,6 +866,7 @@ namespace Siltline
                     Save(lens,target,"Pose"+shot);
                 }
             }
+            travel.Report("poses");
             Debug.Log($"POSES head {upright:F2}/{low:F2}/{previous[0].y:F2}, intermediate frames down/up {lowering}/{rising}, "+
                 $"stride {stride:F2}, moving action hand projection {alignment:F2}, largest joint step {peak:F3} m ({joint}, frame {worst})");
             Require(upright>1 && low<.65f && Mathf.Abs(previous[0].y-upright)<.22f ? null : "Pose endpoints incorrect");
@@ -852,6 +897,7 @@ namespace Siltline
             IEnumerator Bend(Vector2 along,string name)
             {
                 using var corner=DetailFilm.Open(lens,target,name);
+                var arcs=new JointTravel(joints);
                 var north=field.Rig.North;
                 var sprint=animation["Sprint"];
                 float plantedDrift=0;
@@ -885,6 +931,7 @@ namespace Siltline
                     Display((frame%samples+1f)/samples);
                     yield return null;
                     corner?.Frame(body.position+Vector3.up*.79f,1.82f);
+                    arcs.Sample();
                     var head=joints[0].position-body.position;
                     if (frame>0) headJump=Mathf.Max(headJump,Vector3.Distance(head,headAt));
                     headAt=head;
@@ -943,6 +990,7 @@ namespace Siltline
                         paused.Check(name+(frame==210 ? " sprint paused" : " pivot paused"),.002f,.18f);
                     }
                 }
+                arcs.Report(name);
                 Debug.Log($"{name} {contacts} low boot samples, max ground step {driftMax:F3} at {driftAt}, "+
                     $"swing {footJump:F3} at {jumpAt}, head {headJump:F3}, {sprintSteps} sprint plants, drift {plantedDrift:F3}");
                 Debug.Log($"{name} lead head {headLead:F1}, chest {chestLead:F1}, arms {armSwing:F1}, "+

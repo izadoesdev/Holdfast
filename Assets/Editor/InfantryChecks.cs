@@ -249,6 +249,24 @@ namespace Siltline.Editor
                     Check((hand-wrist.position).sqrMagnitude<1e-7f && (tip-toe.position).sqrMagnitude<1e-7f &&
                         (seat-hips.position).sqrMagnitude<1e-7f,"landing changed with render rate or reuse");
                 }
+
+                // Take the same rig through opposite bend planes. The hip
+                // or shoulder should turn, with no sideways hinge motion.
+                foreach (var end in new[]{wrist,toe.parent})
+                {
+                    var hinge=end.parent;
+                    var root=hinge.parent;
+                    bool leg=end!=wrist;
+                    var goal=root.position+new Vector3(.2f,-.33f,.19f);
+                    var hingeAxis=hinge.localRotation*Vector3.right;
+                    foreach (var pole in new[]{Vector3.right,Vector3.left})
+                    {
+                        Check(FieldView.FitChain(root,hinge,end.position,goal,pole:pole,leg:leg) &&
+                            Vector3.Distance(end.position,goal)<.0001f &&
+                            Vector3.Angle(hingeAxis,hinge.localRotation*Vector3.right)<.2f,
+                            $"off-axis bend or missed contact at {hinge.name}");
+                    }
+                }
             }
             finally { UnityEngine.Object.DestroyImmediate(body); }
         }
@@ -352,6 +370,54 @@ namespace Siltline.Editor
                 Check(stop.Advance(.5f,.15f)==held,"missing follow step or wrong boot");
                 Check(!stop.Active && stop.Advance(.5f,.1f)==FieldView.Beat.None,"brake never handed back to idle");
             }
+        }
+
+        static void Anatomy()
+        {
+            var neck=FieldView.Cervical;
+            var neutral=Quaternion.Euler(-8,14,-7);
+            var free=neutral;
+            Check(!neck.Limit(ref free) && free==neutral,"normal head movement constrained");
+            var head=Quaternion.Euler(-45,57,28);
+            var opposite=new Quaternion(-head.x,-head.y,-head.z,-head.w);
+            Check(neck.UsageSquared(head)>1 && neck.Limit(ref head) && neck.Limit(ref opposite) &&
+                neck.UsageSquared(head)<=1 && Mathf.Abs(Quaternion.Dot(head,opposite))>.99999f,
+                "compound head bend or quaternion sign escaped the neck limit");
+            foreach (int side in new[]{-1,1})
+            {
+                var turn=Quaternion.AngleAxis(38*side,Vector3.up);
+                Check(FieldView.Lumbar.Limit(ref turn) && Quaternion.Angle(Quaternion.identity,turn)<=10.01f &&
+                    turn.y*side>0,"lower back took the whole turn");
+            }
+            // Ask for an unreachable fold, an ordinary grip and a full
+            // extension. Recover the physical bend from the solved triangle.
+            void Fold(float a,float b,bool leg,float limit)
+            {
+                float reach=FieldView.JointReach(a,b,0,leg);
+                float bend=Mathf.Acos((reach*reach-a*a-b*b)/(2*a*b))*Mathf.Rad2Deg;
+                Check(Mathf.Abs(bend-limit)<.01f && Mathf.Abs(FieldView.JointReach(a,b,.16f,leg)-.4f)<.0001f &&
+                    FieldView.JointReach(a,b,4,leg)<a+b,"hinge folded, shortened or stretched a limb");
+            }
+            Fold(.315f,.27f,false,FieldView.ElbowFlexion);
+            Fold(.315f,.342f,false,FieldView.ElbowFlexion);
+            Fold(.43f,.425f,true,FieldView.KneeFlexion);
+
+            var timing=new FieldView.MuscleTiming(.01f);
+            var pair=new FieldView.MusclePair();
+            float pull=pair.Drive(1,timing);
+            var relaxing=pair;
+            float residual=relaxing.Drive(0,timing);
+            float reverse=pair.Drive(-1,timing);
+            Check(pull>0 && pull<1 && residual<pull && residual>pull*(1-pull) &&
+                pair.Tension>0 && reverse<0 && reverse>-pull,"muscle release lost resistance on reversal");
+            var fresh=new FieldView.TurnResponse();
+            var tired=new FieldView.TurnResponse();
+            for (int i=0;i<6;i++)
+            {
+                fresh.Advance(55,28,2,.5f,1f/60);
+                tired.Advance(55,28,2,.5f,1f/60,1);
+            }
+            Check(tired.Twist>0 && tired.Twist<fresh.Twist,"effort did not slow the torso response");
         }
 
         static void UpperTurns()
@@ -594,6 +660,7 @@ namespace Siltline.Editor
             Rhythm();
             Footwork();
             UpperTurns();
+            Anatomy();
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);

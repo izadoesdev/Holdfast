@@ -1994,7 +1994,15 @@ namespace Siltline
         {
             contactScenery.Sync(game.Map);
             foreach (var f in gesturing)
-                if (f.Body && f.Shown) f.Upper.Apply(f);
+            {
+                if (!f.Body || !f.Shown) continue;
+                f.Upper.Apply(f);
+                if (f.Hit.Fallen || f.Hit.Contact>0 || f.Shouldered) continue;
+                // Constrain the complete visible bend after terrain and
+                // gestures, before a hand or a knee takes weight.
+                if (f.Contact.Detail>0) f.Contact.Balance(f,this);
+                LimitPosture(f.Upper.Bones);
+            }
             foreach (var f in grounded)
             {
                 if (!f.Body || !f.Shown || f.CarryHidden || !f.Animation.isPlaying) continue;
@@ -2120,7 +2128,7 @@ namespace Siltline
                     float clearance=Vector3.Dot(pos,normal)+scale*Mathf.Lerp(.105f,.118f,load);
                     float rest=load*(1-Mathf.SmoothStep(0,1,(Vector3.Dot(knee.position,normal)-clearance)/.056f));
                     Save();
-                    if (FitChain(hip,knee,ankle,goal,normal,clearance,weight,rest:rest)) boot.rotation=rotation;
+                    if (FitChain(hip,knee,ankle,goal,normal,clearance,weight,rest:rest,leg:true)) boot.rotation=rotation;
                     return;
                 }
                 if (lift<=0 && Vector3.Dot(knee.position,up)>=pad) return;
@@ -2291,7 +2299,7 @@ namespace Siltline
             void Solve(Vector3 ankle,Vector3 target,Quaternion rotation,Vector3 up,float pad,float contact)
             {
                 Save();
-                if (FitChain(hip,knee,ankle,target,up,pad,contact)) boot.rotation=rotation;
+                if (FitChain(hip,knee,ankle,target,up,pad,contact,leg:true)) boot.rotation=rotation;
             }
         }
 

@@ -739,8 +739,9 @@ namespace Siltline
             public float Gaze, Twist, Bank;
             public Vector2 Arms;
             float eyeSpeed, chestSpeed, armSpeed;
+            MusclePair neck,trunk,shoulders;
 
-            public void Advance(float ahead,float lead,float step,float load,float dt)
+            public void Advance(float ahead,float lead,float step,float load,float dt,float fatigue=0)
             {
                 if (dt<=0) return;
                 if (step==0 && Mathf.Abs(lead)<.01f && Mathf.Abs(ahead)<.01f &&
@@ -749,21 +750,28 @@ namespace Siltline
                     this=default;
                     return;
                 }
+                var timing=new MuscleTiming(dt);
+                float look=neck.Drive(ahead/60,timing);
+                float effort=trunk.Drive(lead/35,timing);
                 // Subtract the turn the feet actually completed. The pelvis
                 // can wait for a foot to land even with a large requested yaw.
-                Gaze=Mathf.SmoothDamp(Gaze-step,Mathf.Clamp(ahead,-60,60),ref eyeSpeed,.126f,500,dt);
+                float response=.112f+.012f*fatigue+.04f*neck.Tension;
+                Gaze=Mathf.SmoothDamp(Gaze-step,60*look,ref eyeSpeed,response,500,dt);
                 float rate=Mathf.Clamp(step/(dt*180),-1,1);
-                float target=lead*(.94f-.21f*load)-rate*(5+2*load);
+                float target=35*effort*(.94f-.21f*load)-rate*(5+2*load);
                 float previous=Twist;
-                Twist=Mathf.SmoothDamp(Twist,target,ref chestSpeed,.112f+.062f*load,270,dt);
+                float resistance=.112f+.062f*load+.03f*fatigue+.055f*trunk.Tension;
+                Twist=Mathf.SmoothDamp(Twist,target,ref chestSpeed,resistance,270,dt);
                 float follow=1-Mathf.Exp(-dt*12);
                 Bank=Mathf.Lerp(Bank,rate*(5.5f-1.5f*load),follow);
                 // The arms give a little under the moving chest, then
                 // recover as it slows. A look alone has no such impulse.
                 float speed=(step+Twist-previous)/dt;
                 float sweep=Mathf.InverseLerp(18,215,Mathf.Abs(speed));
-                Arms.x=Mathf.SmoothDamp(Arms.x,-sweep*(5+3*load),ref armSpeed,.115f+.056f*load,95,dt);
-                Arms.y=Mathf.Lerp(Arms.y,-Mathf.Sign(speed)*sweep*(7+3*load),follow);
+                float drive=shoulders.Drive(Mathf.Sign(speed)*sweep,timing);
+                float recovery=.115f+.056f*load+.026f*fatigue;
+                Arms.x=Mathf.SmoothDamp(Arms.x,-Mathf.Abs(drive)*(5+3*load),ref armSpeed,recovery,95,dt);
+                Arms.y=Mathf.Lerp(Arms.y,-drive*(7+3*load),follow);
             }
         }
 
@@ -847,10 +855,10 @@ namespace Siltline
                 bool busy=carrying || TaskPose(f.ClipName) || LevelTake(f.ClipName) ||
                     f.ClipName is "Throw" or "Signal" or "Vault" or "Dive";
                 if (busy || f.Hit.Active || f.WindowBlend || f.Flat>0 || pose.SmokeSeconds>0)
-                    turn.Advance(0,0,0,load,dt);
+                    turn.Advance(0,0,0,load,dt,Effort);
                 else
                 {
-                    turn.Advance(f.Feet.LookAhead,f.Feet.Lead,f.Feet.TurnStep,load,dt);
+                    turn.Advance(f.Feet.LookAhead,f.Feet.Lead,f.Feet.TurnStep,load,dt,Effort);
                     ArmSwing=turn.Arms*(Detail*(1-f.ReachWeight));
                 }
                 if (!busy && !f.Hit.Active && f.Flat==0)
@@ -1020,20 +1028,21 @@ namespace Siltline
         // Two-link solve shared by boots and gloves. Preserve the animated
         // bend plane or follow a simulated elbow/knee. Swivel around the
         // reach axis to clear the ground, never stretch either bone.
-        static bool FitChain(Transform root,Transform middle,Vector3 tip,Vector3 target,
-            Vector3 up=default,float pad=0,float contact=0,Vector3 pole=default,float rest=0)
+        internal static bool FitChain(Transform root,Transform middle,Vector3 tip,Vector3 target,
+            Vector3 up=default,float pad=0,float contact=0,Vector3 pole=default,float rest=0,bool leg=false)
         {
             var a=root.position;
             var b=middle.position;
             var upper=b-a;
             var lower=tip-b;
-            var axis=(target-a).normalized;
+            var delta=target-a;
+            var axis=delta.normalized;
             var bend=pole.sqrMagnitude>1e-6f ? pole : Vector3.ProjectOnPlane(upper,tip-a);
             bend=Vector3.ProjectOnPlane(bend,axis);
             if (bend.sqrMagnitude<.000001f || axis.sqrMagnitude<.5f) return false;
             float u=upper.magnitude,v=lower.magnitude;
             if (u<.01f || v<.01f) return false;
-            float reach=Mathf.Clamp((target-a).magnitude,Mathf.Abs(u-v)+.001f,u+v-.0001f);
+            float reach=JointReach(u,v,delta.sqrMagnitude,leg);
             float along=(u*u-v*v+reach*reach)/(2*reach);
             float radius=Mathf.Sqrt(Mathf.Max(0,u*u-along*along));
             var centre=axis*along;
@@ -1052,7 +1061,13 @@ namespace Siltline
                 }
             }
             var joint=centre+radial;
-            var swivel=Quaternion.FromToRotation(upper,joint);
+            // Turn the whole limb into the new bend plane. Otherwise the
+            // middle joint takes the sideways rotation as well as the flex.
+            var priorAxis=Vector3.Cross(upper,lower);
+            var hingeAxis=Vector3.Cross(radial,axis);
+            var swivel=priorAxis.sqrMagnitude>1e-8f && hingeAxis.sqrMagnitude>1e-8f ?
+                Quaternion.LookRotation(hingeAxis,joint)*Quaternion.Inverse(Quaternion.LookRotation(priorAxis,upper)) :
+                Quaternion.FromToRotation(upper,joint);
             root.rotation=swivel*root.rotation;
             middle.rotation=Quaternion.FromToRotation(swivel*lower,axis*reach-joint)*middle.rotation;
             return true;
@@ -1080,8 +1095,11 @@ namespace Siltline
                 target=tangent.normalized*Mathf.Sqrt(Mathf.Max(0,length*length-lift*lift))+up*lift;
             }
             if ((target-axis).sqrMagnitude<.00000001f) return;
-            var correction=Quaternion.FromToRotation(axis,target);
-            pivot.rotation=Quaternion.RotateTowards(Quaternion.identity,correction,maxAngle)*pivot.rotation;
+            var correction=Quaternion.RotateTowards(Quaternion.identity,Quaternion.FromToRotation(axis,target),maxAngle);
+            // A shoulder can swing freely. A wrist pull has to bring the
+            // upper arm with it or it bends the elbow sideways.
+            if (tip.parent==pivot) FitChain(pivot.parent,pivot,tip.position,pivot.position+correction*axis);
+            else pivot.rotation=correction*pivot.rotation;
         }
     }
 }

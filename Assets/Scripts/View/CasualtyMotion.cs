@@ -629,11 +629,11 @@ namespace Siltline
                     var arms=f.Upper.Bones;
                     Brace(arms[5],arms[6],arms[7],.058f);
                     Brace(arms[9],arms[10],arms[11],.058f);
-                    Brace(f.Left.hip,f.Left.knee,f.Left.boot,.094f);
-                    Brace(f.Right.hip,f.Right.knee,f.Right.boot,.094f);
+                    Brace(f.Left.hip,f.Left.knee,f.Left.boot,.094f,true);
+                    Brace(f.Right.hip,f.Right.knee,f.Right.boot,.094f,true);
                     return true;
 
-                    void Brace(Transform root,Transform joint,Transform end,float pad)
+                    void Brace(Transform root,Transform joint,Transform end,float pad,bool leg=false)
                     {
                         var tip=end.position;
                         float floor=ground.Support(tip,pad*scale,out _);
@@ -641,7 +641,7 @@ namespace Siltline
                         var goal=tip;
                         goal.y=floor;
                         var rotation=end.rotation;
-                        if (FitChain(root,joint,tip,goal,Vector3.up,ground.Floor(joint.position)+.087f*scale,1))
+                        if (FitChain(root,joint,tip,goal,Vector3.up,ground.Floor(joint.position)+.087f*scale,1,leg:leg))
                             end.rotation=rotation;
                     }
                 }
@@ -954,7 +954,20 @@ namespace Siltline
                     floor.y=ground.Floor(bend);
                     float pad=Vector3.Dot(floor,normal)+radius*scale;
                     float rest=settle*Mathf.Clamp01(1-(Vector3.Dot(bend,normal)-pad)/.07f);
-                    FitChain(root,middle,tip,goal,normal,pad,1,pole,rest);
+                    bool thigh=root==leg.hip;
+                    if (!FitChain(root,middle,tip,goal,normal,pad,1,pole,rest,leg:thigh) || !thigh) return;
+
+                    // Art/people.py mounts the extra pouch on the outer
+                    // thigh. A rolled hip can land on it before the knee.
+                    // Transfer its clearance to the knee by the lever ratio,
+                    // keeping both the hip and the planted heel in place.
+                    const float alongThigh=.23f;
+                    float offset=index==Right && f.Person.Item!=Special.None ? .147f : .083f;
+                    var pocket=a+(root.up*alongThigh+root.right*(side*offset))*scale;
+                    float lift=ground.Support(pocket,.046f*scale,out _)-pocket.y;
+                    if (lift<=0) return;
+                    float support=Vector3.Dot(normal,middle.position)+lift*normal.y*(.43f/alongThigh);
+                    FitChain(root,middle,leg.boot.position,goal,normal,support,1,pole,leg:true);
                 }
             }
         }

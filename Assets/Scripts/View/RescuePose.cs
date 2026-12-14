@@ -231,7 +231,7 @@ namespace Siltline
                 float floor=leg!=null ? surface.Sole(leg.toe,turn,goal,scale) : surface.Floor(goal)+.06f*scale;
                 goal.y=Mathf.Max(goal.y,floor);
                 if (goal==tip && joint.position.y>=low) return;
-                if (FitChain(root,joint,tip,goal,Vector3.up,low,1) && leg!=null) leg.boot.rotation=turn;
+                if (FitChain(root,joint,tip,goal,Vector3.up,low,1,leg:leg!=null) && leg!=null) leg.boot.rotation=turn;
             }
 
             static void Hang(Leg leg,Vector3 across,Vector3 rear,float trail,float w)

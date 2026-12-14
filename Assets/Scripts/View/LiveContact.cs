@@ -69,12 +69,11 @@ namespace Siltline
                 if (Low) Brace(f);
                 else if (stepWeight>0) Climb(f);
                 else if (vault>0) Vault(f,view);
-                else if (f.LastRoom<0 && f.Speed>.12f && f.ReachWeight<1 && Walking(f))
-                    Balance(f,view);
             }
 
-            void Balance(Figure f,FieldView view)
+            public void Balance(Figure f,FieldView view)
             {
+                if (Arms || f.LastRoom>=0 || f.Speed<=.12f || f.ReachWeight>=1 || !Walking(f)) return;
                 // Lean into the high bank, but turn the shoulder away from a
                 // branch. Move the entire grip frame. A fading sighting keeps
                 // its last bend even if the brush has since been cleared.
@@ -147,7 +146,7 @@ namespace Siltline
                 var goal=ankle+Vector3.up*(Mathf.Min(.38f*f.Stature,lift)*weight);
                 float pad=Mathf.Min(rail.Top+.105f*f.Stature,leg.knee.position.y+.12f*f.Stature);
                 leg.Save();
-                if (FitChain(leg.hip,leg.knee,ankle,goal,Vector3.up,pad,weight))
+                if (FitChain(leg.hip,leg.knee,ankle,goal,Vector3.up,pad,weight,leg:true))
                     leg.boot.rotation=angle;
             }
 

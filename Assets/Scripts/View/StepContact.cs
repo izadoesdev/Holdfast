@@ -178,7 +178,7 @@ namespace Siltline
                 float fold=.04f*f.Stature*f.Stature-(target-hip).Ground().sqrMagnitude;
                 if (fold>0) target.y=Mathf.Min(target.y,hip.y-Mathf.Sqrt(fold));
                 leg.Save();
-                if (FitChain(leg.hip,leg.knee,ankle,Vector3.Lerp(goal,target,stepWeight)))
+                if (FitChain(leg.hip,leg.knee,ankle,Vector3.Lerp(goal,target,stepWeight),leg:true))
                     leg.boot.rotation=Quaternion.Slerp(angle,flat,stepWeight);
             }
 
