@@ -28,8 +28,8 @@ with the camera facing FOB Thorn.
 
 Dry Hollow and White Basin are open districts. All five flags stand outside
 buildings. The contours on the chart show where the ground rises and dips.
-Both main FOBs provide research and four extra unit slots from the start
-(11 in total). Deliveries, staffing costs and the research tree stay the same.
+Both main FOBs provide research and two extra unit slots from the start
+(nine in total). Deliveries, staffing costs and the research tree stay the same.
 Losing the main FOB removes those services until you retake it.
 
 Set starting supplies for both sides (100, 200 or 300)
@@ -130,14 +130,15 @@ times stay the same.
   title or during a match to see enemy units and bases live on the field and map.
   This saves locally. Both sides keep their normal sight, targeting and radio reports.
 
-**Start with one FOB, one four-person crew and one digger.** By default you have 100 supplies and no
-unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
+**Start with one FOB, four engineers and one digger.** Town Control also
+starts you with one six-person infantry squad. By default you have 100
+supplies and no unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
 The first truck brings six people, enough for one rifle squad. On Alder Reach and Frostmill,
 staffing a research lab instead leaves four available. Each later truck brings three people. Researching **Volunteers** adds one person per truck.
 New units, building staff and casualty replacements draw from that same pool.
 Each truck also brings 90 supplies and up to 360 ammo. Deliveries never dispatch troops automatically.
 
-**First rifle squad** — After the first delivery, press **R** then **1** on
+**Recruit infantry** — After the first delivery, press **R** then **1** on
 the Infantry tab. The squad costs 85 supplies and 6 people. After 16 seconds the
 six walk in from the edge of the map and gather near your starting FOB.
 
@@ -152,12 +153,12 @@ original base. Extra convoy trucks always come from the main FOB.
 
 Use the model selector on a vehicle card to switch between variants.
 Under **Ground**, the Bradley IFV moves more slowly than the Badger and
-carries 168 stores compared with the Badger's 120. The Marten 6×6 relays
-messages within 46 m, while the faster Swift covers 35 m. Each pair shares
+carries 168 stores compared with the Badger's 120. The Marten relay
+reaches 46 m, while the faster Swift relay covers 35 m. Each pair shares
 the same research, price and crew requirements.
 
-**Support** offers three supply vehicles for the same price. The fast Bowser
-carries 270 stores, the standard supply truck 360 and the slower Highland 480.
+**Support** offers three supply vehicles for the same price. The fast Tanker
+carries 270 stores, the Supply truck 360 and the slower Heavy truck 480.
 Scheduled deliveries keep using the standard truck. The number key on a
 card orders its selected model.
 
@@ -171,6 +172,7 @@ Open Country skips the lab. **Defence** has four lines you can draw on the
 ground. Trenches take only work time. Sandbags, wire and tank traps cost
 supplies per metre. Click a house to fit a medbay, depot, radio station or
 bunkhouse for one person and half the usual supplies, rounded up.
+A research lab and a bunkhouse each add one unit slot before upgrades.
 
 Green marks a valid order. Red shows what is blocking it. For a building,
 look for a second, green outline nearby. Hold **C** to preview that site and
