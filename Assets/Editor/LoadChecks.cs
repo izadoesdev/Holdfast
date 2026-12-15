@@ -286,6 +286,9 @@ namespace Siltline.Editor
             internal int FreightLongest, FreightStill;
             internal string FreightWorst = "none";
             string stoppedFreight;
+            RoadUser stoppedDriver;
+            int stoppedAt;
+            bool stoppedWithBlocker;
             internal int Longest;
             internal string Worst = "none";
 
@@ -300,11 +303,14 @@ namespace Siltline.Editor
                 {
                     tracks.Clear();
                     freight.Clear();
+                    stoppedDriver=null;
                     current=game;
                 }
                 int now = game.Ticks;
-                foreach (var p in game.People)
+                var people=game.People;
+                for (int i=0;i<people.Count;i++)
                 {
+                    var p=people[i];
                     if (p.Team.Stats.Travel != Travel.Wheel) continue;
                     bool underway = p.Mobile && !p.Team.Safe &&
                         (p.Walking ? p.Duty == Duty.Moving || p.Duty == Duty.Returning : p.Stalled);
@@ -323,7 +329,13 @@ namespace Siltline.Editor
                     }
                     if (held == Limit || held == 2*Limit) Debug.Log($"{name}: no progress for {held*Skirmish.Step:F0} s: {p.ReportName} ({p.Team.Role}): {p.Trace(game.Map.Routes)}");
                 }
-                foreach (var side in new[]{ game.Company,game.Rival })
+                WatchFreight(game,game.Company);
+                WatchFreight(game,game.Rival);
+            }
+
+            void WatchFreight(Skirmish game,Force side)
+            {
+                int now=game.Ticks;
                 foreach (var site in side.Sites)
                 {
                     var run = site.Run;
@@ -334,9 +346,21 @@ namespace Siltline.Editor
                         if (driver.Still>FreightStill)
                         {
                             FreightStill=driver.Still;
-                            if (FreightStill>Limit)
+                            // A driver can release the brake on the last tick of a
+                            // long standstill. Keep the cause seen during that stop.
+                            int start=now-driver.Still;
+                            bool blocked=driver.HeldBy!=null || driver.Behind!=null || driver.YieldingTo!=null;
+                            if (FreightStill>Limit && (driver!=stoppedDriver || stoppedAt!=start || !stoppedWithBlocker && blocked))
+                            {
+                                stoppedDriver=driver;
+                                stoppedAt=start;
+                                stoppedWithBlocker=blocked;
+                                string cause=driver.HeldBy!=null ? $"held by {driver.HeldBy.ReportName}" :
+                                    driver.Behind is RoadUser lead ? $"behind {lead.Name} at {lead.At}"+(lead.Behind==driver ? " (waiting on each other)" : "") :
+                                    driver.YieldingTo is RoadUser other ? $"yielding to {other.Name} at {other.At}" : "no blocker recorded";
                                 stoppedFreight=$"{site.Name} {run.State} at {game.Seconds:F1}s, {run.Position} to {run.LegEnd}, "+
-                                    $"next {run.RoadTarget}, held by {driver.HeldBy?.ReportName ?? driver.Behind?.Name ?? driver.YieldingTo?.Name ?? "nobody"}";
+                                    $"next {run.RoadTarget}, {cause}";
+                            }
                         }
                         if (driver.Still==Limit || driver.Still==2*Limit)
                         {
