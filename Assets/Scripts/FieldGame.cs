@@ -6,7 +6,7 @@ using UnityEngine.SceneManagement;
 namespace Siltline
 {
     public enum Tool { Select, Build, Rally, Occupy, AimMission }
-    public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan, Updates }
+    public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan, Updates, WhatsNew }
     public enum Action
     {
         Ground, Block, Map, Group, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
@@ -21,7 +21,7 @@ namespace Siltline
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
         PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
         AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
-        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, Updates, GetUpdate, AutoDownload, ReleasePage
+        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -1063,9 +1063,15 @@ namespace Siltline
                     else if (k.downArrowKey.wasPressedThisFrame) hud.NavigateMenu(1);
                     else if (k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame) hud.NavigateMenu(0);
                 }
+                else if (Menu==Panel.WhatsNew)
+                {
+                    if (k.upArrowKey.wasPressedThisFrame || k.leftArrowKey.wasPressedThisFrame) hud.MoveNews(-1);
+                    else if (k.downArrowKey.wasPressedThisFrame || k.rightArrowKey.wasPressedThisFrame) hud.MoveNews(1);
+                }
                 else if (Menu==Panel.Updates)
                 {
-                    if (k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame) Act(Action.GetUpdate);
+                    if (k.nKey.wasPressedThisFrame) Act(Action.WhatsNew);
+                    else if (k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame) Act(Action.GetUpdate);
                 }
                 else if (Menu is Panel.Main or Panel.Pause)
                 {
@@ -1950,6 +1956,16 @@ namespace Siltline
                 case Action.Menu: Push(Panel.Pause); break;
                 case Action.Options: Push(Panel.Options); break;
                 case Action.Setup: Push(Panel.Setup); break;
+                case Action.WhatsNew:
+                    if (Menu==Panel.Main || (Menu==Panel.Updates && !Installer.Busy))
+                    {
+                        hud.NewsIndex=0;
+                        Push(Panel.WhatsNew);
+                    }
+                    break;
+                case Action.NewsTopic:
+                    if (Menu==Panel.WhatsNew) hud.NewsIndex=id;
+                    break;
                 case Action.Updates:
                     if (Menu==Panel.Main) Push(Panel.Updates);
                     break;

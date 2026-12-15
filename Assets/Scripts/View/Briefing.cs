@@ -53,6 +53,7 @@ namespace Siltline
             if (title) { MenuPage(); return; }
             if (play.Menu==Panel.Lan) { LanLobby(); return; }
             if (play.Menu==Panel.Updates) { UpdatePage(); return; }
+            if (play.Menu==Panel.WhatsNew) { NewsPage(); return; }
             if (setup) { BattleSetup(); return; }
             if (play.Menu==Panel.Report) { AfterAction(); return; }
             if (play.Menu==Panel.Confirm || play.Menu==Panel.Leave)
@@ -173,8 +174,8 @@ namespace Siltline
             }
         }
 
-        static readonly Action[] titleLinks={Action.Setup,Action.Options,Action.Guide,Action.Updates,Action.Quit,Action.Lan};
-        static readonly Action[] browserLinks={Action.Setup,Action.Options,Action.Guide};
+        static readonly Action[] titleLinks={Action.Setup,Action.Options,Action.Guide,Action.WhatsNew,Action.Updates,Action.Quit,Action.Lan};
+        static readonly Action[] browserLinks={Action.Setup,Action.Options,Action.Guide,Action.WhatsNew};
         static readonly Action[] pauseLinks={Action.Back,Action.Options,Action.Guide,Action.Restart,Action.Leave};
         static readonly Action[] lanLinks={Action.Back,Action.Options,Action.Guide,Action.Leave};
         Action[] MenuLinks => play.Menu==Panel.Main
@@ -210,7 +211,7 @@ namespace Siltline
             string label=action switch
             {
                 Action.Setup=>"New battle", Action.Lan=>"LAN co-op", Action.Updates=>"Updates", Action.Back=>play.Paused || play.Lan.Active?"Back to field":"Resume",
-                Action.Options=>"Settings", Action.Guide=>"Field guide", Action.Quit=>"Quit game",
+                Action.Options=>"Settings", Action.Guide=>"Field guide", Action.WhatsNew=>"What's new", Action.Quit=>"Quit game",
                 Action.Restart=>"Restart battle", _=>"Leave battle"
             };
             bool focused=MenuFocus==index;
@@ -265,7 +266,7 @@ namespace Siltline
         {
             bool main=play.Menu==Panel.Main;
             var layout=Game.Map.Layout;
-            float pageHeight=main ? MenuLinks==titleLinks?488:350 : 526;
+            float pageHeight=main ? MenuLinks==titleLinks?542:404 : 526;
             float x=w*.072f,y=(h-pageHeight)*.5f;
             RiverMark(x,y);
             Text(main?Season(layout):Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
@@ -305,6 +306,67 @@ namespace Siltline
             Code(Join(Clock(Game.Ticks),"   /   2027"),left+28,plate.y+113,amber,15);
         }
 
+        static readonly (string topic,int icon,string title,string first,string second,string third)[] news =
+        {
+            ("LAN co-op",27,"Command one company together",
+                "Use the same desktop build on both computers. Choose LAN co-op.",
+                "Pick a local host or enter the address shown on the host's screen.",
+                "Move your own camera. Share orders, supplies and the clock."),
+            ("Field HUD",29,"More room for the field",
+                "Switch directly between tasks from the sidebar.",
+                "Each panel has a name and a close button. Esc closes it too.",
+                "Pause and speed controls stay in reach while you work."),
+            ("Snow",28,"Tracks across the snow",
+                "Look closely at the ground on Frostmill and White Basin.",
+                "Boots kick up powder. Tyres press ridges into the snow.",
+                "Craters have broken edges, with soot following the displaced snow."),
+            ("Balance",31,"Open districts",
+                "On Dry Hollow and White Basin, both sides start with extra unit slots.",
+                "The main FOB also provides research while you hold it.",
+                "If you lose the base, retake it to restore both benefits."),
+            ("Updates",46,"Choose when to restart",
+                "On desktop, open Updates to check for a newer version.",
+                "Automatic downloads are optional. You decide when to install.",
+                "The installer checks the download and backs up your game.")
+        };
+
+        internal int NewsIndex;
+        internal void MoveNews(int step) => NewsIndex=(NewsIndex+step+news.Length)%news.Length;
+
+        void NewsPage()
+        {
+            float width=Mathf.Min(1056,w-144);
+            float x=(w-width)/2,y=(h-474)/2;
+            PanelPlate(new Rect(x-32,y-28,width+64,530),ink);
+            RiverMark(x,y+4);
+            Text("What's new",x+66,y+23,44,white,Type.Heavy);
+            Code("SILTLINE",x+width,y+24,quiet,16,Align.Right);
+            Block(x,y+70,width,1,steel);
+            for (int i=0;i<news.Length;i++)
+            {
+                var box=new Rect(x,y+98+i*59,246,51);
+                bool active=i==NewsIndex;
+                bool hot=Hitbox(box,Action.NewsTopic,id:i);
+                if (active) ActionBand(box,hot);
+                else if (hot) ControlFace(box,true);
+                Icon(news[i].icon,x+15,box.center.y-12,24,active?ink:amber);
+                Text(news[i].topic,x+55,box.center.y,23,active?ink:hot?white:paper,Type.Heavy);
+            }
+
+            var item=news[NewsIndex];
+            float left=x+294,span=width-294;
+            Text(item.title,left,y+122,38,white,Type.Heavy,max:span);
+            for (int i=0;i<3;i++)
+            {
+                float cy=y+196+i*70;
+                Block(left,cy-35,span,1,steel);
+                Text(i==0?item.first:i==1?item.second:item.third,left,cy,23,paper,max:span);
+            }
+            Block(x,y+398,width,1,steel);
+            Button(new Rect(x,y+422,155,52),"Back   [Esc]",Action.Back);
+            Code("ARROW KEYS   /   CHANGE TOPIC",x+width,y+448,quiet,15,Align.Right);
+        }
+
         void UpdatePage()
         {
             var check=play.Updates;
@@ -342,7 +404,8 @@ namespace Siltline
             if (!installer.Busy)
             {
                 Button(new Rect(page.xMax-141,y+220,141,46),installer.Auto?"On":"Off",Action.AutoDownload,installer.Auto);
-                Button(new Rect(x+172,y+343,222,52),"View releases",Action.ReleasePage);
+                Button(new Rect(x+167,y+343,142,52),"What's new [N]",Action.WhatsNew);
+                Button(new Rect(x+321,y+343,129,52),"View releases",Action.ReleasePage);
                 if (state is not (DesktopUpdate.Phase.Disabled or DesktopUpdate.Phase.Checking))
                     Button(new Rect(page.xMax-298,y+343,298,52),ready?"Install and restart":available?"Download":
                         download?"Cancel download":"Check again",Action.GetUpdate,!download);

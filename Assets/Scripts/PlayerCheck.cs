@@ -445,6 +445,26 @@ namespace Siltline
                 var titlePosition=lens.transform.position;
                 for (int i=0;i<30;i++) yield return null;
                 Require((lens.transform.position!=titlePosition)==field.MenuMotion ? null : "Title camera motion");
+                var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                yield return Click(mouse,hud.ControlCenter(Action.WhatsNew));
+                Require(field.Menu==Panel.WhatsNew && hud.NewsIndex==0 ? null : "Missing title notes");
+                Save(lens,target,"WhatsNew");
+                yield return Click(mouse,hud.ControlCenter(Action.NewsTopic,3));
+                Require(hud.NewsIndex==3 ? null : "Cannot select balance notes");
+                yield return PressKey(UnityEngine.InputSystem.Key.DownArrow);
+                Require(hud.NewsIndex==4 ? null : "Cannot advance to update notes");
+                yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
+                Require(hud.NewsIndex==0 ? null : "Notes did not wrap to LAN co-op");
+                yield return Escape();
+                Require(field.Menu==Panel.Main ? null : "Notes lost the title menu");
+                yield return Click(mouse,hud.ControlCenter(Action.Updates));
+                Require(hud.HasPanelControl(Action.WhatsNew,0) ? null : "Missing notes in Updates");
+                yield return PressKey(UnityEngine.InputSystem.Key.N);
+                Require(field.Menu==Panel.WhatsNew ? null : "Updates shortcut did not open notes");
+                yield return Click(mouse,hud.ControlCenter(Action.Back));
+                Require(field.Menu==Panel.Updates && hud.HasPanelControl(Action.ReleasePage,0) ? null : "Notes lost Updates");
+                yield return Escape();
+                Require(field.Menu==Panel.Main ? null : "Updates lost the title after notes");
                 field.Act(Action.Guide);
                 yield return null;
                 Save(lens,target,"FieldGuide");
@@ -453,7 +473,6 @@ namespace Siltline
                 yield return null;
                 Save(lens,target,"Settings");
                 var prefs=field.Prefs;
-                var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
                 for (int page=0;page<prefs.Pages.Length;page++)
                 {
                     yield return Click(mouse,hud.ControlCenter(Action.SettingsPage,page));
