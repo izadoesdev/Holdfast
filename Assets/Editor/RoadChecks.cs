@@ -19,6 +19,7 @@ namespace Siltline.Editor
             WreckPass(null,-45);
             DistrictLane();
             InterruptedPass();
+            BlockedReverse();
             Crossing(new Vector2(185.5f,40.5f),true);
             Crossing(new Vector2(70.5f,40.5f),false);
         }
@@ -464,6 +465,27 @@ namespace Siltline.Editor
             }
             if (!crossed || Vector2.Distance(driver.Position,goal)>.5f)
                 throw new InvalidOperationException($"Vehicle blocked by expired wreck at {driver.Position}");
+        }
+
+        static void BlockedReverse()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            var roads=new Battlefield(layout).Routes;
+            var start=new Vector2(185.5f,40.5f);
+            var driver=new SupplyRun(start).Driver;
+            var other=new SupplyRun(start-Vector2.right*6).Driver;
+            other.Begin(start-Vector2.right*6,Vector2.up,false,start-Vector2.right*6,1);
+            for (int tick=1;tick<=45;tick++)
+            {
+                driver.Begin(start,Vector2.right,true,start-Vector2.right*15,1);
+                driver.Meet(other,roads,tick);
+            }
+            // A building leaves less than a turning radius ahead.
+            roads.Block(start+Vector2.right*WheelSteer.TruckRadius,.8f,Travel.Wheel);
+            var clear=driver.DetourStart(roads,other.At,false,WheelSteer.TruckRadius);
+            if (driver.Behind!=other || clear.x<=start.x || !roads.Cruise(start,clear,Travel.Wheel))
+                throw new InvalidOperationException($"Blocked reverse needs a clear pull-up away from the parked truck, got {clear}");
         }
 
         static void InterruptedPass()

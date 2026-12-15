@@ -842,6 +842,15 @@ namespace Siltline
             DetachSupply(s);
             truck.Supply=s.Supply=new SupplyLine(truck,source,destination,target,
                 PickupFirst(s.Reserve,s.Capacity,s.Position,source,target));
+            // The board is also usable while paused. Show a known wait
+            // immediately, without sending the driver or advancing the clock.
+            var line=s.Supply;
+            if (destination?.Priority==Urgency.Paused)
+                line.Set(SupplyStage.Waiting,destination,reason:"Road paused to ");
+            else if (destination!=null && ReportedStores(destination)>=destination.Goal)
+                line.Set(SupplyStage.Waiting,destination);
+            else if (target!=null && !line.Loading && !NeedsStores(target))
+                line.Set(SupplyStage.Waiting,group:target);
             StopSupplyTravel(s,"Supply wait");
             return null;
         }

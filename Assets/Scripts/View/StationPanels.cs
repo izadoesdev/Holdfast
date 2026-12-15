@@ -123,8 +123,8 @@ namespace Siltline
             if (trip.problem!=null) return trip.problem;
             if (trip.fetching>0 && trip.returning>0)
                 return Join(Phrase("{0} heading out, ",trip.fetching),Phrase("{0} returning",trip.returning));
-            if (trip.carry>0) return Phrase("Bringing back {0} supplies",trip.carry);
-            if (trip.fetching>0) return trip.fetching==1 ? Join("Heading to ",trip.source.Name) :
+            if (trip.carry>0) return Phrase("Runner bringing {0} supplies",trip.carry);
+            if (trip.fetching>0) return trip.fetching==1 ? Join("Runner going to ",trip.source.Name) :
                 Phrase("{0} runners collecting supplies",trip.fetching);
             if (trip.returning>0) return trip.returning==1 ? "Runner returning" : Phrase("{0} runners returning",trip.returning);
             return null;

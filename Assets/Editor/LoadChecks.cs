@@ -189,6 +189,7 @@ namespace Siltline.Editor
             readonly Dictionary<SupplyRun,(Vector2 goal,float best,int since)> freight = new();
             internal int FreightLongest, FreightStill;
             internal string FreightWorst = "none";
+            string stoppedFreight;
             internal int Longest;
             internal string Worst = "none";
 
@@ -225,7 +226,13 @@ namespace Siltline.Editor
                     if (run.Moving && !site.Lost)
                     {
                         var driver=run.Driver;
-                        FreightStill=Math.Max(FreightStill,driver.Still);
+                        if (driver.Still>FreightStill)
+                        {
+                            FreightStill=driver.Still;
+                            if (FreightStill>Limit)
+                                stoppedFreight=$"{site.Name} {run.State} at {game.Seconds:F1}s, {run.Position} to {run.LegEnd}, "+
+                                    $"next {run.RoadTarget}, held by {driver.HeldBy?.ReportName ?? driver.Behind?.Name ?? driver.YieldingTo?.Name ?? "nobody"}";
+                        }
                         if (driver.Still==Limit || driver.Still==2*Limit)
                             Debug.Log($"{name} at {game.Seconds:F1}s: {site.Name} {run.State} at {run.Position} to {run.LegEnd}, next {run.RoadTarget}, "+
                                 $"speed {run.Speed:F2}, heading {run.Facing}, waiting {driver.Waiting}, yielding to {driver.YieldingTo?.Name}, "+
@@ -255,7 +262,7 @@ namespace Siltline.Editor
             internal void Require()
             {
                 LoadChecks.Require(Longest <= Limit,$"{name}: a vehicle made no progress for {Longest*Skirmish.Step:F2} s: {Worst}");
-                LoadChecks.Require(FreightStill <= Limit,$"{name}: a supply truck stopped on its route for {FreightStill*Skirmish.Step:F2} s. Longest trip delay: {FreightWorst}");
+                LoadChecks.Require(FreightStill <= Limit,$"{name}: a supply truck stopped on its route for {FreightStill*Skirmish.Step:F2} s. {stoppedFreight}");
             }
         }
 

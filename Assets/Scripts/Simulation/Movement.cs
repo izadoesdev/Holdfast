@@ -403,10 +403,17 @@ namespace Siltline
         {
             var start=truck!=null ? truck.Position : vehicle.Position;
             var delta=center-start;
-            if (Still<40 || !pedestrian && Behind==null || Vector2.Dot(delta,Facing)<=0 ||
+            if (Still<40 || !pedestrian && Behind==null ||
                 delta.sqrMagnitude>=(pedestrian ? 36 : 100)) return start;
-            var back=start-Facing*radius;
-            return roads.Cruise(start,back,Travel.Wheel) ? back : start;
+            // At a loading pad the obstruction is often behind a reversing
+            // truck. Pull forward to clear it before steering around it.
+            bool backing=Vector2.Dot(delta,Facing)<0;
+            if (backing && (pedestrian || Vector2.Dot(Forward,Facing)>=0)) return start;
+            var escape=Facing*(backing ? radius : -radius);
+            if (roads.Cruise(start,start+escape,Travel.Wheel)) return start+escape;
+            // A narrow yard can still fit a short stroke.
+            var shortStep=start+escape*.5f;
+            return roads.Cruise(start,shortStep,Travel.Wheel) ? shortStep : start;
         }
 
         internal bool AvoidBody(Routes roads,Vector2 at,int tick)

@@ -196,6 +196,7 @@ namespace Siltline.Editor
                 $"Expected a loaded truck and a stocked team 91 m apart, got {gap:F1} m and {stock}/{capacity}");
             int issued=truck.Issued;
             Require(game.SendTruck(null,group,null,out var line)==null && line.Truck==truck,"Could not supply a stocked group");
+            Require(StandingBy(line,group),"The paused dispatch board claimed delivery to a stocked team");
             Advance(game,10);
             Require(StandingBy(line,group) && truck.Issued==issued && driver.Position==park &&
                 !driver.Leader.TravelPending && line.Bay==null && line.Delivered==0,
