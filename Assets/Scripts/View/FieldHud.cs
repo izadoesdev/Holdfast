@@ -58,18 +58,19 @@ namespace Siltline
         // Multiplies the alpha of everything drawn while it is below one, so a
         // whole group of marks can fade in or out together.
         float opacity = 1;
-        readonly Color32 ink = new Color32(15,24,29,250);
-        readonly Color32 paper = new Color32(238,238,225,255);
+        readonly Color32 ground = new Color32(11,18,19,255);
+        readonly Color32 ink = new Color32(17,26,26,249);
+        readonly Color32 paper = new Color32(246,239,218,255);
         readonly Color32 white = new Color32(255,255,249,255);
-        readonly Color32 quiet = new Color32(180,196,200,255);
-        readonly Color32 slate = new Color32(37,50,58,255);
-        readonly Color32 raised = new Color32(54,73,84,255);
-        readonly Color32 steel = new Color32(148,168,177,105);
-        readonly Color32 amber = new Color32(255,190,88,255);
-        readonly Color32 ice = new Color32(133,206,234,255);
-        readonly Color32 accent = new Color32(244,122,93,255);
-        readonly Color32 calm = new Color32(145,216,170,255);
-        readonly Color32 shadow = new Color32(7,13,18,116);
+        readonly Color32 quiet = new Color32(185,201,190,255);
+        readonly Color32 slate = new Color32(39,53,51,255);
+        readonly Color32 raised = new Color32(62,81,75,255);
+        readonly Color32 steel = new Color32(158,181,166,100);
+        readonly Color32 amber = new Color32(250,194,98,255);
+        readonly Color32 ice = new Color32(149,212,235,255);
+        readonly Color32 accent = new Color32(255,134,105,255);
+        readonly Color32 calm = new Color32(156,220,169,255);
+        readonly Color32 shadow = new Color32(4,11,11,132);
 
         public static FieldHud Create(FieldGame game)
         {
@@ -227,6 +228,18 @@ namespace Siltline
         {
             Vector2 side = Vector2.Perpendicular(to-from).normalized*weight*.5f;
             Quad(from+side,to+side,to-side,from-side,tint,default);
+        }
+
+        // Raised controls have a lit edge. A solid face and dark lettering
+        // distinguish the current choice even without its hue.
+        void ControlFace(Rect r,bool hot,bool selected=false)
+        {
+            if (selected) Paint(r,hot?white:amber);
+            else
+            {
+                Shade(r,hot?raised:slate,hot?slate:Fade(slate,.72f),true);
+                Block(r.x,r.y,r.width,1,hot?paper:steel);
+            }
         }
 
         void PanelPlate(Rect r,Color32 tint,bool block = true)
@@ -408,18 +421,21 @@ namespace Siltline
             MeasureScreen();
             if (w<=0 || h<=0) return;
             if (play.Minimal && !play.Modal) { if (play.Aiming) MoveArrow(); return; }
+            rail = collapsed && CanFold && !Keys;
             Inset = play.Modal ? 0 : Side/w;
             mouse = ToHud(play.Pointer);
             hint = null;
             if (play.Menu==Panel.Loading)
             {
-                Block(0,0,w,h,new Color32(9,19,21,255));
+                Shade(new Rect(0,0,w,h),ground,slate);
                 float x=w*.085f,y=h*.5f;
+                RiverMark(x,y-155);
                 Wordmark(x,y-96);
                 Code(Upper(play.LoadingStep),x,y+75,amber,16);
                 float sweep=Mathf.Repeat(Time.unscaledTime*.8f,1);
-                Block(x,y+114,420,3,steel);
-                Block(x+342*(1-Mathf.Cos(sweep*Mathf.PI*2))*.5f,y+114,78,3,amber);
+                float span=LogoScale*523;
+                Block(x,y+114,span,5,steel);
+                Block(x+(span-78)*(1-Mathf.Cos(sweep*Mathf.PI*2))*.5f,y+114,78,5,amber);
                 Hitbox(new Rect(0,0,w,h),Action.Block);
                 return;
             }
@@ -485,7 +501,7 @@ namespace Siltline
             }
             if (ExpandedMap) MeasureChart();
             Sidebar();
-            Map();
+            if (!rail) Map();
             if (ExpandedMap || ResearchOpen)
             {
                 if (ExpandedMap && play.Message!=null)

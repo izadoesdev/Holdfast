@@ -213,7 +213,7 @@ namespace Siltline
             var color=paused?amber:ice;
             var cancel=new Rect(r.xMax-148,r.y,148,r.height);
             bool hot=Hitbox(cancel,Action.CancelResearch,"Refund RP, drop dependent goals, pause the queue and turn off auto");
-            Shade(cancel,hot?raised:slate,slate);
+            ControlFace(cancel,hot);
             Border(cancel,hot?accent:steel);
             Icon(15,cancel.x+9,cancel.center.y-9,18,hot?accent:quiet);
             Text(Phrase("Cancel   +{0} RP",job.Cost),cancel.x+34,cancel.center.y,16,hot?white:paper,Type.Heavy,max:cancel.width-41);
@@ -241,9 +241,9 @@ namespace Siltline
                 bool on=node.Branch==discipline;
                 bool hot=Hitbox(r,Action.ResearchBranch,id:(int)node.Id);
                 var color=on?amber:hot?white:paper;
-                if (hot || on) Shade(r,hot?raised:slate,ink);
-                if (on) Block(r.x,r.y,3,r.height,amber);
-                Block(r.x,r.yMax-1,r.width,1,Fade(steel,.5f));
+                var face=new Rect(r.x,r.y+1,r.width,r.height-2);
+                ControlFace(face,hot);
+                if (on) Block(face.x,face.y,4,face.height,amber);
                 float y=r.center.y;
                 float size=Mathf.Clamp(pitch-7,18,30);
                 Icon(Insignia(node.Subject),r.x+23-size/2,y-size/2,size,color);

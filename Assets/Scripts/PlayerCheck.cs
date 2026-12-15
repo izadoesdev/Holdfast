@@ -497,6 +497,22 @@ namespace Siltline
                 yield return null;
                 CheckOpening(field);
                 Require(field.Paused && field.Game.Ticks==0 ? null : "Start paused");
+                float fullInset=hud.Inset;
+                var mapCenter=hud.ControlCenter(Action.Map);
+                yield return Click(mouse,hud.ControlCenter(Action.ToggleSidebar));
+                Require(hud.Inset>0 && hud.Inset<fullInset && !hud.HasPanelControl(Action.Map,0) &&
+                    !hud.HasPanelControl(Action.Tab,0)?null:"Folded sidebar kept hidden controls");
+                yield return Click(mouse,hud.ControlCenter(Action.Recruit));
+                Require(hud.Keys && hud.Tab==2 && hud.HasPanelControl(Action.Buy,(int)Role.Line) &&
+                    hud.Inset==fullInset?null:"Recruit did not reopen the order grid");
+                yield return Escape();
+                Require(!hud.Keys && hud.Inset<fullInset?null:"Esc did not restore the folded sidebar");
+                yield return Click(mouse,hud.ControlCenter(Action.Chart));
+                Require(hud.ExpandedMap && hud.Inset==fullInset?null:"Folded map was clipped");
+                yield return Escape();
+                yield return Click(mouse,hud.ControlCenter(Action.ToggleSidebar));
+                Require(hud.ControlCenter(Action.Map)==mapCenter && hud.Inset==fullInset &&
+                    field.Paused && field.Game.Ticks==0?null:"Sidebar round trip moved the map or advanced play");
                 field.Act(Action.Pause);
                 for (int i=0;i<10;i++) yield return null;
                 field.Act(Action.Group,0);
@@ -5695,6 +5711,20 @@ namespace Siltline
                     Require(field.MatchSpeed==rate?null:$"Compact speed {rate}x not applied");
                 }
                 Save(lens,small,"CompactHUD");
+                var selected=field.First;
+                CheckButton(Action.ToggleSidebar,0);
+                field.Act(Action.ToggleSidebar);
+                yield return null;
+                CheckButton(Action.ToggleSidebar,0);
+                CheckButton(Action.Pause,0);
+                CheckButton(Action.Speed,1);
+                CheckButton(Action.Speed,3);
+                CheckButton(Action.Posture,-1);
+                CheckButton(Action.Chart,0);
+                Save(lens,small,"CompactRail");
+                field.Act(Action.ToggleSidebar);
+                yield return null;
+                Require(field.First==selected && field.MatchSpeed==2?null:"Folding changed selection or speed");
                 field.Act(Action.Speed,1);
                 int last=game.Groups.Count-1;
                 for (int page=0;page<game.Groups.Count && !hud.HasPanelControl(Action.Group,last);page++)

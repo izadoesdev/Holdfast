@@ -412,8 +412,32 @@ namespace Siltline.Editor
                 "Next delivery missed the fleet upgrade");
         }
 
+        static void OrderTargets()
+        {
+            // Exercise the space left by a full queue, placing a plan,
+            // open country without a lab, and a tall empty sidebar.
+            foreach (var (count,vehicles,room) in new[] { (3,false,90), (4,false,90),
+                (8,false,0), (5,true,0), (4,true,0) })
+            foreach (float height in new[]{208f,266f,423f,662f})
+            {
+                var area=new Rect(12,346,312,height-room);
+                var grid=new FieldHud.OrderGrid(area,count,vehicles);
+                Require(grid.Bottom<=area.yMax+.01f,"Orders cover the queue or placement help");
+                for (int i=0;i<count;i++)
+                {
+                    var slot=grid.Slot(i);
+                    Require(area.Contains(slot.center) && slot.xMin>=area.x && slot.xMax<=area.xMax &&
+                        slot.yMin>=area.y && slot.yMax<=grid.Bottom+.01f && slot.height>=40 &&
+                        slot.width>=(vehicles?250:150),"Order target out of bounds or too small");
+                    for (int j=0;j<i;j++)
+                        Require(!grid.Slot(j).Contains(slot.center),"One order covers another");
+                }
+            }
+        }
+
         public static void Run()
         {
+            OrderTargets();
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
             f.Supplies=1000;

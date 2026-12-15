@@ -67,12 +67,12 @@ namespace Siltline
                 float width=(r.width-10)/Game.Towns.Count;
                 var cell=new Rect(r.x+5+i*width,r.y+48,width-2,40);
                 bool hot=Hitbox(cell,Action.Town,TownHint(town),i);
-                if (hot) Paint(cell,raised);
+                ControlFace(cell,hot);
                 var owner=OwnerTint(town.Owner);
                 var state=town.Contested || town.VacantSeconds>0 ? amber : town.Scoring==0 && town.Claim!=0 ? OwnerTint(town.Claim) : owner;
                 Block(cell.x,cell.y,cell.width,2,owner);
-                Text(town.Name,cell.center.x,cell.y+12,14,owner,Type.Heavy,Align.Center,max:width-5);
-                Text(TownState(town),cell.center.x,cell.y+27,12,state,align:Align.Center,max:width-5);
+                Text(town.Name,cell.center.x,cell.y+12,15,owner,Type.Heavy,Align.Center,max:width-5);
+                Text(TownState(town),cell.center.x,cell.y+28,13,state,align:Align.Center,max:width-5);
                 if (town.Claim!=0)
                 {
                     Block(cell.x+4,cell.yMax-3,cell.width-8,3,steel);

@@ -8,7 +8,19 @@ namespace Siltline
     // left; the selected unit's card at the bottom left. Field labels keep clear of all three.
     public sealed partial class FieldHud
     {
-        public const float Side = 336;
+        // Map and order tools borrow the full panel while open. Returning
+        // to the field restores the player's preferred width.
+        bool collapsed;
+        bool CanFold => !play.Modal && !ExpandedMap && !DetailsOpen && play.Mode==Tool.Select;
+        bool rail;
+        internal void ToggleSidebar() => SetCollapsed(!rail);
+        internal void SetCollapsed(bool fold)
+        {
+            collapsed=fold;
+            if (fold) Keys=false;
+            SetVerticesDirty();
+        }
+        float Side => rail ? 64 : 336;
         // Z and R show a number beside each available order.
         public bool Keys;
         public int Tab;
@@ -55,7 +67,7 @@ namespace Siltline
         readonly List<List<int>> orders = new();
         readonly Dictionary<(Profile,bool),(Production first,int count,bool waiting)> queued = new();
         Rect roster, card, ticker, objectiveBounds;
-        const int RosterPitch=30, PageBar=30;
+        const int RosterPitch=40, PageBar=30;
         int rosterStart, rosterRows;
         Group rosterFocus;
         Skirmish rosterGame;
@@ -238,14 +250,73 @@ namespace Siltline
             Code(Upper(Skirmish.RadioName(tier)),x+30,y,tint,10);
         }
 
+        void SidebarToggle(Rect r)
+        {
+            bool hot=Hitbox(r,Action.ToggleSidebar,rail?"Show command panel":"Collapse command panel");
+            ControlFace(r,hot);
+            var c=r.center;
+            float dx=rail?-1:1;
+            for (int i=-1;i<=1;i+=2)
+            {
+                var tip=c+Vector2.right*(i*4+dx*3);
+                Stroke(tip+new Vector2(-6*dx,-7),tip,2,hot?amber:paper);
+                Stroke(tip,tip+new Vector2(-6*dx,7),2,hot?amber:paper);
+            }
+        }
+
+        void CommandRail(float x)
+        {
+            float y=6;
+            void Link(Action action,string label,int icon,string key,string help,bool active=false)
+            {
+                var r=new Rect(x+5,y,Side-10,56);
+                bool hot=Hitbox(r,action,help);
+                ControlFace(r,hot,active);
+                Icon(icon,r.x+4,y+7,20,active?ink:paper);
+                Text(key,r.xMax-4,y+17,12,active?ink:amber,Type.Mono,Align.Right,max:r.width-29);
+                Text(label,r.center.x,y+41,15,active?ink:white,Type.Heavy,Align.Center,max:r.width-4);
+                y+=61;
+            }
+            Link(Action.Menu,"Menu",31,"Esc","Pause menu   Esc");
+            Link(Action.Chart,"Map",28,"M","Open district map   M");
+            Link(Action.Build,"Build",30,"Z","Show building orders   Z");
+            Link(Action.Recruit,"Recruit",12,"R","Show recruit orders   R");
+            Link(Action.Research,"Research",29,"U","Open research   U");
+            Link(Action.Traffic,"Radio",26,"L","Radio log   L   /   Next alert   N",Dispatches);
+            var stock=new Rect(x+5,y+6,Side-10,104);
+            if (Hitbox(stock,Action.LocateBase,"Supplies and people   /   Locate main base")) Paint(stock,slate);
+            Icon(11,x+22,y+12,20,amber);
+            Text(Number((int)Game.Supplies),stock.center.x,y+43,14,paper,Type.Mono,Align.Center,max:stock.width);
+            Icon(12,x+22,y+60,20,ice);
+            Text(Number(Game.Personnel),stock.center.x,y+91,14,paper,Type.Mono,Align.Center,max:stock.width);
+            if (Pinned!=MapLayer.Field)
+                StationButton(new Rect(x+5,stock.yMax+2,Side-10,32),"Unpin",Action.PinLayer,0,amber,
+                    Pinned==MapLayer.Control?"Remove control overlay":"Remove supply overlay");
+            for (int direction=-1;direction<=1;direction+=2)
+            {
+                int step=play.SpeedStep+direction;
+                bool slower=direction<0;
+                var button=new Rect(x+(slower?5:33),h-155,26,34);
+                if (step<0 || step>FieldGame.MaxSpeed)
+                    Text(slower?"-":"+",button.center.x,button.center.y,17,steel,Type.Heavy,Align.Center);
+                else StationButton(button,slower?"-":"+",Action.Speed,FieldGame.SpeedChoice(step),paper,
+                    slower?"Reduce speed   [":"Increase speed   ]");
+            }
+            y=h-115;
+            Link(Action.Pause,play.Paused?"Resume":"Pause",play.Paused?13:14,
+                play.SpeedStep==0?"0.5x":Phrase("{0}x",play.SpeedStep),"Pause or resume   Space   /   [ ] change speed",play.Paused);
+            SidebarToggle(new Rect(x+5,y,Side-10,44));
+        }
+
         void Sidebar()
         {
             float x = w-Side;
             var panel = new Rect(x,0,Side,h);
-            Paint(panel,new Color32(14,22,27,255));
+            Paint(panel,ground);
             Shade(new Rect(x-12,0,12,h),Fade(ink,0),shadow);
             Block(x,0,1,h,steel);
             Hitbox(panel,Action.Block);
+            if (rail) { CommandRail(x); return; }
 
             if (WatchJob!=null && !Game.WorksInProgress.Contains(WatchJob))
             {
@@ -259,6 +330,11 @@ namespace Siltline
             int used=Game.Count+Game.Company.Reserved;
             CompanyHeader(x,used);
             var playback=new Rect(x+12,h-54,Side-24,44);
+            if (CanFold)
+            {
+                SidebarToggle(new Rect(playback.xMax-36,playback.y,36,playback.height));
+                playback.width-=42;
+            }
             Playback(playback);
             if (ExpandedMap && layer!=MapLayer.Field)
             {
@@ -282,9 +358,9 @@ namespace Siltline
             ResearchButton(new Rect(x+12,y,Side-112,40));
             var radio=new Rect(w-96,y,84,40);
             bool overRadio=Hitbox(radio,Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
-            Paint(radio,Dispatches || overRadio?raised:slate);
+            ControlFace(radio,overRadio,Dispatches);
             KeyCap("L",radio.x+8,y+10,20);
-            Text("Radio",radio.x+34,y+20,17,Dispatches?amber:white,Type.Heavy);
+            Text("Radio",radio.x+34,y+20,17,Dispatches?ink:white,Type.Heavy);
             // Keep the five destinations in place when a locked order opens
             // research. Returning to production never requires a second click.
             y+=48;
@@ -317,10 +393,8 @@ namespace Siltline
         void PanelTab(Rect r,string label,Action action,int id,bool selected,string help=null)
         {
             bool hot=Hitbox(r,action,help,id);
-            if (hot || selected) Paint(r,hot?raised:slate);
-            float line=selected?3:1;
-            Block(r.x,r.yMax-line,r.width,line,selected?amber:steel);
-            Text(label,r.center.x,r.center.y-1,16,selected?amber:hot?white:quiet,Type.Heavy,Align.Center,max:r.width-7);
+            ControlFace(new Rect(r.x+1,r.y,r.width-2,r.height-2),hot,selected);
+            Text(label,r.center.x,r.center.y-1,16,selected?ink:hot?white:paper,Type.Heavy,Align.Center,max:r.width-7);
         }
 
         void CompanyHeader(float x,int used)
@@ -328,7 +402,7 @@ namespace Siltline
             // Menu stays in the same place on every sidebar, including the map.
             var menu=new Rect(x+1,0,56,54);
             bool overMenu=Hitbox(menu,Action.Menu,"Pause menu   Esc");
-            Paint(menu,overMenu?raised:slate);
+            ControlFace(menu,overMenu);
             Text("Menu",menu.center.x,18,17,overMenu?amber:white,Type.Heavy,Align.Center);
             Code("ESC",menu.center.x,39,amber,12,Align.Center);
             var head=new Rect(menu.xMax,0,w-menu.xMax,54);
@@ -403,25 +477,27 @@ namespace Siltline
             var clock=new Rect(r.x,r.y+2*row,r.width,row);
             var inbound=Game.Inbound;
             bool offline=Game.Sites[0].Lost;
-            if (Hitbox(clock,Action.LocateBase,null,0))
+            bool hot=Hitbox(clock,Action.LocateBase,null,0);
+            Shade(clock,hot?raised:slate,ink);
+            if (hot)
                 hint=offline ? "Main FOB lost / Delivery clock stopped" :
                     Join(Phrase("Fleet {0}/4",inbound.Fleet),Phrase(" / Next delivery in {0}s",inbound.Remaining),
                         Phrase(" / Then every {0}s",inbound.Interval)," / Add trucks under Support");
             string leg=offline || !inbound.Visible ? Phrase("Fleet {0}/4",inbound.Fleet) :
                 inbound.State==Freight.Unloading ? "Unloading" : inbound.State==Freight.Homebound ? "Returning" : "Inbound";
-            Text(leg,r.x,clock.center.y-11,15,!offline && inbound.Visible?ice:quiet);
-            Code(offline?"OFFLINE":Minutes(inbound.Remaining),r.x,clock.center.y+8,offline?accent:amber,18);
+            Text(leg,r.x+7,clock.center.y-11,15,!offline && inbound.Visible?ice:quiet,max:r.width-12);
+            Code(offline?"OFFLINE":Minutes(inbound.Remaining),r.x+7,clock.center.y+8,offline?accent:amber,18);
             Block(r.x,r.yMax-3,r.width,3,steel);
             Block(r.x,r.yMax-3,r.width*inbound.CycleProgress,3,offline?quiet:amber);
         }
 
         void Stock(Rect r,int icon,string label,string value,Color32 tint,string help)
         {
-            if (Hitbox(r,Action.Block,help)) Paint(r,raised);
-            Icon(icon,r.x,r.center.y-20,17,tint);
-            Text(label,r.x+22,r.center.y-11,15,quiet);
-            Code(value,r.x,r.center.y+9,white,19);
-            Block(r.x,r.yMax-1,r.width,1,steel);
+            bool hot=Hitbox(r,Action.Block,help);
+            Shade(new Rect(r.x,r.y,r.width,r.height-3),hot?raised:slate,ink);
+            Icon(icon,r.x+6,r.center.y-20,17,tint);
+            Text(label,r.x+28,r.center.y-12,15,quiet,max:r.width-31);
+            Code(value,r.x+7,r.center.y+8,white,20);
         }
 
         void ResearchButton(Rect r)
@@ -466,7 +542,7 @@ namespace Siltline
             bool paused=play.Paused;
             var pause=new Rect(bar.x,bar.y,84,bar.height);
             bool hot=Hitbox(pause,Action.Pause,paused?"Resume   Space":"Pause   Space");
-            Paint(pause,paused ? hot?white:amber : hot?raised:slate);
+            ControlFace(pause,hot,paused);
             var tint=paused?ink:white;
             Icon(paused?13:14,pause.x+7,pause.center.y-10,20,tint);
             Text(paused?"Resume":"Pause",pause.x+30,pause.center.y,17,tint,Type.Heavy,max:pause.width-36);
@@ -498,12 +574,36 @@ namespace Siltline
             }
         }
 
+        // Keep the same column count when the first queue appears so a
+        // second click still lands in the same column. Vehicle rows need
+        // the full width for the model selector.
+        internal readonly struct OrderGrid
+        {
+            readonly Rect area;
+            readonly int columns;
+            readonly float pitch;
+            public readonly float Bottom;
+
+            public OrderGrid(Rect area,int count,bool vehicles)
+            {
+                this.area=area;
+                columns=vehicles?1:2;
+                int rows=(count+columns-1)/columns;
+                pitch=Mathf.Min(area.height/rows,vehicles?96:168);
+                Bottom=area.y+rows*pitch;
+            }
+
+            public Rect Slot(int index) => new Rect(area.x+index%columns*area.width/columns,
+                area.y+(index/columns)*pitch,area.width/columns,pitch);
+        }
+
         void ShowCards(Rect area,bool full)
         {
             bool plans=Cards[0].Command==Action.Blueprint;
             bool placing=plans && play.Mode==Tool.Build;
             float room=plans ? (placing?90:62) : 0;
-            float pitch=Mathf.Min((area.height-room)/Cards.Length,96);
+            area.height-=room;
+            var grid=new OrderGrid(area,Cards.Length,Tab>=3);
             Works? focus=placing?play.Construction:null;
             // Share scans across cards, never across HUD updates (even when paused).
             if (plans)
@@ -513,7 +613,7 @@ namespace Siltline
             }
             for (int i=0;i<Cards.Length;i++)
             {
-                var c = new Rect(area.x,area.y+i*pitch,area.width,pitch);
+                var c=grid.Slot(i);
                 var choice=SelectedCard(i);
                 if (choice.Command==Action.Buy && Profile.Models[Cards[i].Id] is { Length: >1 } models)
                 {
@@ -534,7 +634,7 @@ namespace Siltline
                 else RecruitCard(c,Profile.Orders[choice.Id],i,full,choice.Command==Action.Fleet,over);
             }
             if (!plans) return;
-            float y=area.y+Cards.Length*pitch+3;
+            float y=grid.Bottom+3;
             var (first,second)=focus switch
             {
                 Works.Clinic => ("Treats nearby wounded once out of fire.", "Open a medbay to order medics for evacuation."),
@@ -645,50 +745,51 @@ namespace Siltline
                 complete?0:fleet?3:unit.Personnel,check.result.Missing,over,n>0,index,note,next.HasValue,bust:unit.Human);
         }
 
-        // One order per line. Prices stay aligned even when a shortcut,
-        // a prerequisite or a queue countdown is shown.
         void Card(Rect c,int picture,string name,string cost,int staff,MissingResource missing,bool over,bool active,int index,string note,
             bool locked=false,int annex=-1,bool bust=false,bool ring=false)
         {
-            if (active || over)
-            {
-                Shade(c,over?raised:slate,slate);
-                Block(c.x,c.y,3,c.height,active?amber:ice);
-            }
-            Block(c.x,c.yMax-1,c.width,1,Fade(steel,.55f));
-            float y=c.center.y;
-            bool dense=c.height<40;
-            float art=dense?42:74;
-            float size=Mathf.Min(art*(annex>=0?.64f:1),c.height*(bust?.96f:1.14f));
-            float x=c.x+(art-size)/2;
-            float top=y-size*.5f;
+            bool tile=c.width<200;
+            bool tall=tile && c.height>=92;
+            var face=new Rect(c.x+2,c.y+2,c.width-4,c.height-4);
+            Shade(face,over?raised:active?slate:Fade(slate,.72f),over?slate:ink,true);
+            Block(face.x,face.y,face.width,1,over?white:steel);
+            if (active) Block(face.x,face.y,3,face.height,amber);
+
+            // Large tiles put prices beside the illustration. On a short
+            // screen move them below the caption to keep all orders visible.
+            float art=tile ? tall?83:Mathf.Min(48,face.height-18) : 68;
+            float artHeight=face.height-(tile?tall?41:18:0);
+            float cy=face.y+artHeight/2;
+            float size=Mathf.Min(art*(annex>=0?.64f:1),artHeight*(bust?.96f:1));
+            float x=face.x+3+(art-size)/2;
+            float top=cy-size*.5f;
             float alpha=locked && !over?.58f:1;
             if (annex>=0) Portrait(annex,x+size*.24f,top,size,alpha);
-            if (ring) RingPortrait(new Vector2(x+size*.5f,y),size);
+            if (ring) RingPortrait(new Vector2(x+size*.5f,cy),size);
             else Portrait(picture,annex>=0?x-size*.24f:x,top,size,alpha);
-            if (Keys && index<10) KeyCap(Number((index+1)%10),c.x+1,c.y+2,17);
+            if (Keys && index<10) KeyCap(Number((index+1)%10),face.x+1,face.y+1,17);
 
-            float left=c.x+art+5, price=c.xMax-98;
-            bool detail=!dense && !string.IsNullOrEmpty(note);
-            float shortNote=dense && !locked ? Mathf.Min(103,Length(note,13)) : 0;
-            Text(name,left,detail?y-9:y,dense?15:18,locked&&!over?quiet:white,Type.Heavy,
-                max:price-left-(dense?locked?32:shortNote+12:6));
-            if (detail)
-            {
-                if (locked) { Padlock(left,y+10,ice); left+=18; }
-                Text(note,left,y+10,14,locked?ice:active?amber:quiet,max:price-left-4);
-            }
-            else if (locked) Padlock(price-26,y,ice);
-            else if (dense) Text(note,price-8,y,13,active?amber:quiet,align:Align.Right,max:shortNote);
+            float left=face.x+(tall?9:art+7);
+            float right=face.xMax-(tile?5:102);
+            float mid=tall?face.yMax-22:cy;
+            bool slim=artHeight<36 && !tall;
+            Text(name,left,mid-(slim?7:9),slim?15:18,locked&&!over?quiet:white,Type.Heavy,max:right-left);
+            float line=mid+(slim?7:10);
+            if (locked) { Padlock(left,line,ice); left+=18; }
+            Text(note,left,line,slim?12:14,locked?ice:active?amber:quiet,max:right-left);
 
+            float price=tile ? tall?face.xMax-59:face.x+9 : right+4;
+            float y=tall ? cy-(staff>0?10:0) : tile?face.yMax-9:cy;
             bool cash=missing!=MissingResource.Supplies;
             Icon(11,price,y-8,16,cash?amber:accent);
-            Code(cost,price+20,y,cash?paper:accent,14);
+            Code(cost,price+19,y,cash?paper:accent,14);
             if (staff>0)
             {
                 bool people=missing!=MissingResource.Personnel;
-                Icon(12,price+60,y-8,16,people?ice:accent);
-                Code(Number(staff),price+81,y,people?paper:accent,14);
+                if (tall) y+=21;
+                else price+=tile?78:59;
+                Icon(12,price,y-8,16,people?ice:accent);
+                Code(Number(staff),price+18,y,people?paper:accent,14);
             }
         }
 
@@ -721,9 +822,9 @@ namespace Siltline
         void KeyCap(string label,float x,float y,float size=19)
         {
             var key=new Rect(x,y,size,size);
-            Paint(key,ink);
-            Border(key,steel);
-            Code(label,key.center.x,key.center.y,amber,12,Align.Center);
+            Paint(key,paper);
+            Block(key.x,key.yMax-2,key.width,2,quiet);
+            Code(label,key.center.x,key.center.y-1,ground,12,Align.Center);
         }
 
         // Where the panels will be this frame, before anything is drawn.
@@ -752,8 +853,10 @@ namespace Siltline
                     squadControls |= g.Stats.Human;
                     digControls |= Blueprint.Of(Works.Trench).CanBuild(g.Role);
                 }
-                float ph = (play.Selection.Count>6 ? 166 : 138) + (digControls ? 34 : 0);
-                if (play.Selection.Count==1 && first.Stats.Human && play.SelectedPerson>=0) ph+=20;
+                bool singleSquad=play.Selection.Count==1 && first.Stats.Human;
+                float ph=play.Selection.Count>6 ? 166 : singleSquad ? 160 : 138;
+                if (digControls) ph+=34;
+                if (singleSquad && play.SelectedPerson>=0) ph+=20;
                 if (ShowSupport(first)) ph+=SupportHeight;
                 card = new Rect(0,h-ph-18,Mathf.Min(610,w-Side-36)+20,ph+18);
             }
@@ -844,17 +947,16 @@ namespace Siltline
                 if (over) hint = Join(OrderInfo(g),UnitKey(g) ? Join("  /  Press ",g.Number," to select") : "",
                     "  /  Click again to locate");
                 var tint = UnitTint(g);
-                Paint(row,active?raised:over?slate:Fade(ink,.91f));
+                Shade(row,active||over?raised:slate,active?slate:Fade(ink,.95f));
+                if (active) Block(row.x,row.y,3,row.height,amber);
                 Block(row.x,row.y,228,1,Fade(steel,.65f));
-                UnitBadge(g,new Rect(row.x+6,row.y+5,20,20),active);
-                Icon(Insignia(g.Role),row.x+33,row.center.y-9,18,tint);
+                UnitBadge(g,new Rect(row.x+9,row.center.y-11,22,22),active);
+                Icon(Insignia(g.Role),row.x+38,row.center.y-12,24,tint);
                 string warning=g.Pending || !g.Ready || g.Wounded>0 ? null : StockAlert(g);
                 var activity=warning??Activity(g);
-                float space=row.width-56-8;
-                float statusWidth=activity=="Idle" ? 0 : Mathf.Min(84,Length(activity,13));
-                Text(g.Call,row.x+56,row.center.y,15,white,Type.Heavy,max:space-statusWidth-5);
-                if (activity!="Idle")
-                    Text(activity,row.xMax-8,row.center.y,13,warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,align:Align.Right,max:84);
+                float space=row.width-76;
+                Text(g.Call,row.x+69,row.y+11,16,active?amber:white,Type.Heavy,max:space);
+                Text(activity,row.x+69,row.y+28,14,warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,max:space);
                 y+=RosterPitch;
             }
         }
@@ -956,14 +1058,14 @@ namespace Siltline
             var r = new Rect(12,card.y+6,card.width-20,card.height-18);
             if (g==null) { Opening(r); return; }
             PanelPlate(r,ink);
+            Block(r.x,r.y,106,3,amber);
             if (digControls)
             {
                 var key=new Rect(r.x+8,r.yMax-34,(r.width-67)/8,27);
                 void Order(string label,Action action,string tip,bool selected=false,int id=0)
                 {
                     bool hot=Hitbox(key,action,tip,id);
-                    Paint(key,selected?amber:hot?raised:slate);
-                    if (hot || action!=Action.Posture) Border(key,hot?paper:steel);
+                    ControlFace(key,hot,selected);
                     Text(label,key.center.x,key.center.y,14,selected?ink:white,Type.Heavy,Align.Center,max:key.width-6);
                     key.x+=key.width+5;
                 }
@@ -1157,11 +1259,13 @@ namespace Siltline
             float left = r.x+120;
             UnitBadge(g,new Rect(left,r.y+11,22,22),true);
             string call = Upper(g.Call);
-            Text(call,left+30,r.y+22,19,white,Type.Heavy,spacing:.6f);
-            float nameX=left+38+Length(call,19,Type.Heavy,.6f);
             float cx = r.xMax-85;
             var (stores,capacity)=g.ReportedSupply;
-            if (!NamedByRole(g)) Text(g.Stats.Name,nameX,r.y+23,14,quiet,max:cx-nameX-(capacity>0?142:10));
+            float nameEnd=cx-(capacity>0?146:10);
+            Text(call,left+30,r.y+22,19,white,Type.Heavy,spacing:.6f,max:nameEnd-left-30);
+            float nameX=left+38+Length(call,19,Type.Heavy,.6f);
+            if (!NamedByRole(g) && nameEnd-nameX>=Length(g.Stats.Name,12))
+                Text(g.Stats.Name,nameX,r.y+23,14,quiet,max:nameEnd-nameX);
             if (capacity>0)
             {
                 string alert=StockAlert(g);
@@ -1170,7 +1274,7 @@ namespace Siltline
                 var (label,help)=recipient ? TruckAction(null,g) : ("Routes","Manage field trucks and cargo in Supply");
                 bool over=recipient ? Hitbox(stock,Action.SupplyGroup,help,g.Id) :
                     Hitbox(stock,Action.MapLayer,help,(int)MapLayer.Supply);
-                Paint(stock,over?raised:slate);
+                ControlFace(stock,over);
                 Text(label,stock.x+5,stock.center.y,13,alert==null?paper:amber,max:67);
                 Code(stores<0?"?":Pair(stores,capacity),stock.xMax-4,stock.center.y,alert==null?ice:amber,10,Align.Right);
             }
@@ -1271,8 +1375,8 @@ namespace Siltline
                         Block(cell.x,cell.yMax-2,cell.width*p.Ammo/g.Stats.PersonalStores,2,
                             Group.LowSupply(p.Ammo,g.Stats.PersonalStores)?amber:ice);
                     Code(Upper(p.Grade),cell.x+6,cell.center.y,quiet,9);
-                    Text(p.Name,cell.x+(colW>150?40:36),cell.center.y,12,white,Type.Heavy,max:colW-(colW>150?96:84));
-                    Text(Status(p),cell.xMax-4,cell.center.y,11,tint,align:Align.Right,max:52);
+                    Text(p.Name,cell.x+(colW>150?40:36),cell.center.y,13,white,Type.Heavy,max:colW-(colW>150?96:84));
+                    Text(Status(p),cell.xMax-4,cell.center.y,12,tint,align:Align.Right,max:52);
                 }
             }
             if (teams==1 && area.height>per*rowH+16)
@@ -1387,8 +1491,8 @@ namespace Siltline
         void Several(Rect r)
         {
             Text(Phrase("{0} UNITS SELECTED",play.Selection.Count),r.x+14,r.y+22,18,white,Type.Heavy,spacing:.5f);
-            Text("Right-click for a shared destination  /  Shift-click to adjust",r.x+14,r.y+44,14,quiet,max:r.width-80);
-            float cw = (r.width-72)/2;
+            Text("Right-click for a shared destination  /  Shift-click to adjust",r.x+14,r.y+44,14,quiet,max:r.width-172);
+            float cw = (r.width-30)/2;
             for (int i=0;i<play.Selection.Count && i<8;i++)
             {
                 var g = play.Selection[i];
@@ -1403,9 +1507,8 @@ namespace Siltline
                 string alert=StockAlert(g);
                 Text(alert??Activity(g),cell.xMax-5,cell.center.y,12,alert==null?quiet:amber,align:Align.Right,max:cw-120);
             }
-            float cx = r.xMax-44;
-            ToolIcon(new Rect(cx,r.y+8,36,30),19,Action.Halt,"Hold   X");
-            ToolIcon(new Rect(cx,r.y+42,36,30),18,Action.Frame,"Focus   F");
+            StationButton(new Rect(r.xMax-152,r.y+8,68,34),"Hold   X",Action.Halt,0,paper);
+            StationButton(new Rect(r.xMax-78,r.y+8,70,34),"Focus   F",Action.Frame,0,paper);
         }
 
         bool ShowOpening => play.Prefs.Tips.Enabled && Game.Count<=Game.OpeningCount && Game.Seconds<240 && play.Mode==Tool.Select && !ExpandedMap;
@@ -1462,7 +1565,7 @@ namespace Siltline
                 bool over = Hitbox(cell,i==0?Action.LocateBase:Action.Enemy,i==0?
                     Game.Rules.Mode==BattleMode.Holdout?"Losing Alder ends the battle.":"Lose every FOB and you lose.":
                     Game.Rules.Mode==BattleMode.Breakthrough?"Take Thorn before the deadline.":"Take every enemy FOB to win.",0);
-                if (over) Paint(cell,raised);
+                ControlFace(cell,over);
                 var tint = i==0?unitBlue:accent;
                 Icon(10,cell.x+6,cell.y+4,16,tint);
                 Text(i==0?"YOUR FOBS":"ENEMY FOBS",cell.x+28,cell.y+12,13,paper,Type.Heavy);
@@ -1577,7 +1680,8 @@ namespace Siltline
             {
                 var box=radioBox;
                 PanelPlate(box,ink);
-                Text("Radio log",box.x+16,box.y+21,19,white,Type.Heavy);
+                Icon(26,box.x+13,box.y+10,21,amber);
+                Text("Radio log",box.x+43,box.y+20,21,white,Type.Heavy);
                 StationButton(new Rect(box.xMax-193,box.y+5,98,30),play.Muted?"Unmute all":"Mute all",Action.Sound,0,play.Muted?amber:quiet);
                 StationButton(new Rect(box.xMax-90,box.y+5,80,30),"Close   L",Action.Traffic,0,paper);
                 RadioRows(log,box.x+16,box.y+54,box.width-32,RadioPitch,radioRows,true);

@@ -8,7 +8,7 @@ namespace Siltline
         void StationButton(Rect r,string label,Action action,int id,Color32 color,string help=null)
         {
             bool over=Hitbox(r,action,help,id);
-            Paint(r,over?raised:slate);
+            ControlFace(r,over);
             Text(label,r.center.x,r.center.y,15,over?white:color,Type.Heavy,Align.Center,max:r.width-10);
         }
 

@@ -20,7 +20,7 @@ namespace Siltline
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
         PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
-        AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage
+        AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleSidebar
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -1108,7 +1108,7 @@ namespace Siltline
             bool click = mouse.leftButton.wasPressedThisFrame;
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
             // A sidebar destination replaces the popup on the first click.
-            if (House!=null && click && !order && hit.action is Action.Menu or Action.Chart or Action.MapLayer or
+            if (House!=null && click && !order && hit.action is Action.Menu or Action.ToggleSidebar or Action.Chart or Action.MapLayer or
                 Action.Research or Action.Traffic or Action.Build or Action.Recruit or Action.Tab)
                 House=null;
             if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
@@ -1461,6 +1461,9 @@ namespace Siltline
             if (Aiming && action!=Action.Speed && action!=Action.Pause) ReleasePointer();
             switch (action)
             {
+                case Action.ToggleSidebar:
+                    hud.ToggleSidebar();
+                    break;
                 case Action.Build:
                     Minimal=false;
                     // Z raises the build keys on the Base tab, then Defence, then lowers them.
@@ -1532,6 +1535,7 @@ namespace Siltline
                     break;
                 case Action.Tab:
                     if (Mode!=Tool.Select || hud.DetailsOpen || hud.Keys || hud.Dispatches || hud.ExpandedMap) Cancel();
+                    hud.SetCollapsed(false);
                     hud.Tab = id;
                     break;
                 case Action.Blueprint:

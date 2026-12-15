@@ -8,11 +8,7 @@ namespace Siltline
         {
             bool hot=Hitbox(box,action,id:id);
             if (emphasis) ActionBand(box,hot);
-            else
-            {
-                Paint(box,hot?raised:slate);
-                Border(box,hot?white:steel);
-            }
+            else ControlFace(box,hot);
             Text(text,box.center.x-(emphasis?9:0),box.center.y,20,emphasis?ink:paper,Type.Heavy,Align.Center,
                 max:box.width-(emphasis?50:13));
         }
@@ -36,7 +32,7 @@ namespace Siltline
         // Feather the field into the type, leaving the river visible on the right.
         void Wash(Rect box,byte left,byte right)
         {
-            Shade(box,new Color32(9,19,21,left),new Color32(9,19,21,right));
+            Shade(box,new Color32(11,18,19,left),new Color32(11,18,19,right));
         }
 
         void Modal()
@@ -45,8 +41,8 @@ namespace Siltline
             bool title=play.Menu==Panel.Main || play.Menu==Panel.Pause;
             bool setup=play.Menu==Panel.Setup;
             if (play.Menu==Panel.Main) Morning();
-            float seam=title?w*.34f:setup?w*.55f:w*.67f;
-            byte strength=title?(byte)229:(byte)242;
+            float seam=title?w*.38f:setup?w*.52f:w*.67f;
+            byte strength=title?(byte)213:setup?(byte)152:(byte)235;
             Wash(new Rect(0,0,seam,h),253,strength);
             Wash(new Rect(seam,0,w-seam,h),strength,title?(byte)15:setup?(byte)123:(byte)209);
             if (title) { MenuPage(); return; }
@@ -57,6 +53,7 @@ namespace Siltline
                 bool leave=play.Menu==Panel.Leave;
                 var ask=new Rect(w/2-211,h/2-108,422,216);
                 PanelPlate(ask,ink);
+                Block(ask.x,ask.y,ask.width,4,accent);
                 Text(leave?"Leave the battle?":"Restart the battle?",w/2,h/2-58,30,paper,Type.Heavy,Align.Center);
                 Text("All progress in this battle will be lost.",w/2,h/2-14,19,quiet,align:Align.Center);
                 Button(new Rect(w/2-180,h/2+33,170,44),"Cancel   [Esc]",Action.Back);
@@ -95,9 +92,10 @@ namespace Siltline
 
         // Draw the logotype on a 100-unit grid so the broad strokes and cut
         // corners stay sharp even when the title fills a large display.
+        float LogoScale => Mathf.Min(1.1f,w*.44f/543);
         void Wordmark(float x,float y)
         {
-            float s=Mathf.Min(1.1f,w*.44f/543);
+            float s=LogoScale;
             Vector2 P(float a,float b) => new Vector2(x+a*s,y+b*s);
             void Bar(float a,float b,float width,float height) => Block(x+a*s,y+b*s,width*s,height*s,paper);
             void Band(float a,float b,float c,float d,float top,float bottom) =>
@@ -194,15 +192,21 @@ namespace Siltline
                 Action.Options=>"Settings", Action.Guide=>"Field guide", Action.Quit=>"Quit game",
                 Action.Restart=>"Restart battle", _=>"Leave battle"
             };
-            bool primary=index==0, focused=MenuFocus==index;
-            var box=new Rect(x,y,primary?370:338,primary?66:54);
+            bool focused=MenuFocus==index;
+            var box=new Rect(x,y,392,index==0?62:50);
             bool hot=Hitbox(box,action);
-            if (primary && focused) ActionBand(box,hot);
-            else if (hot || focused) Block(x,box.center.y-17,4,34,amber);
-            var color=primary && focused?ink:hot || focused?amber:paper;
-            Text(label,x+20,box.center.y,primary?30:26,color,Type.Heavy);
-            string key=action==Action.Back?"ESC":focused?"ENTER":action==Action.Guide?"F1":"";
-            Code(key,x+304,box.center.y,primary && focused?ink:quiet,14,Align.Right);
+            if (focused) ActionBand(box,hot);
+            else ControlFace(box,hot);
+            var color=focused?ground:hot?white:paper;
+            int icon=action switch
+            {
+                Action.Setup=>20, Action.Back=>13, Action.Options=>31,
+                Action.Guide=>28, Action.Restart=>23, Action.Leave=>30, _=>15
+            };
+            Icon(icon,x+17,box.center.y-12,24,focused?ground:hot?amber:quiet);
+            Text(label,x+60,box.center.y,index==0?28:23,color,Type.Heavy);
+            string key=focused?"ENTER":action==Action.Back?"ESC":action==Action.Guide?"F1":"";
+            Code(key,x+342,box.center.y,focused?ground:quiet,13,Align.Right);
         }
 
         void RiverMark(float x,float y)
@@ -232,20 +236,33 @@ namespace Siltline
         void MenuPage()
         {
             bool main=play.Menu==Panel.Main;
-            float x=w*.085f,y=h*.5f-260;
+            var layout=Game.Map.Layout;
+            float x=w*.072f,y=(h-526)*.5f;
             RiverMark(x,y);
-            Text(main?Season(Game.Map.Layout):Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
+            Text(main?Season(layout):Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
             if (main) Wordmark(x,y+55);
-            else Text("PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
-            if (!main) Text(Objective(Game.Rules,Game.Map.Layout),x,y+176,22,paper);
-            for (int i=0;i<MenuCount;i++)
+            else
             {
-                if (i==3) Block(x,y+433,338,1,steel);
-                MenuLink(x,y+(i==0?222:307+(i-1)*54+(i>=3?26:0)),i);
+                Text("PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
+                Text(Objective(Game.Rules,layout),x,y+180,22,paper,max:w*.51f);
             }
-            if (!main) Wash(new Rect(w-470,h-118,470,118),0,206);
-            Text(Game.Map.Layout.Name,w-58,h-76,26,white,Type.Heavy,Align.Right);
-            Code(Clock(Game.Ticks)+"   /   2027",w-58,h-45,amber,15,Align.Right);
+            float top=y+(main?200:222);
+            for (int i=0;i<MenuCount;i++)
+                MenuLink(x,top+(i==0?0:72+(i-1)*56+(i>=3?13:0)),i);
+
+            // Use the district survey and known town owners. The inset is
+            // a reference while paused and never takes over map input.
+            var plate=new Rect(w-x-414,h-192,414,148);
+            PanelPlate(plate,ink);
+            var map=new Rect(plate.x+12,plate.y+12,155,124);
+            DistrictChart(map,layout);
+            Border(map,steel);
+            float left=map.xMax+18;
+            Text(layout.Name,left,plate.y+38,27,white,Type.Heavy,max:212);
+            Text(main?MatchRules.Title(Game.Rules.Mode):Season(layout),left,plate.y+68,17,quiet,Type.Heavy,max:212);
+            Block(left,plate.y+88,210,1,steel);
+            Icon(23,left,plate.y+103,20,amber);
+            Code(Join(Clock(Game.Ticks),"   /   2027"),left+28,plate.y+113,amber,15);
         }
 
         void BattleSetup()
@@ -253,10 +270,11 @@ namespace Siltline
             float x=w*.065f,y=h*.5f-300;
             var rules=play.Setup;
             var layout=play.SelectedLayout;
-            RiverMark(x,y);
-            Text(Season(layout),x+65,y+17,18,amber,Type.Heavy,spacing:4);
-            Text("New battle",x,y+70,54,white,Type.Heavy);
-            Text("Game mode",x,y+117,18,quiet,Type.Heavy);
+            PanelPlate(new Rect(x-16,y,578,600),ink);
+            Text("New battle",x,y+45,52,white,Type.Heavy);
+            Code(Season(layout),x+545,y+46,amber,15,Align.Right);
+            Block(x,y+89,546,1,steel);
+            Text("Game mode",x,y+115,19,paper,Type.Heavy);
             var map=new Rect(w-x-424,y+54,424,339);
             PanelPlate(new Rect(map.x-16,y,map.width+32,600),ink);
             DistrictChart(map,layout);
@@ -285,14 +303,15 @@ namespace Siltline
                 var mode=i==0 ? BattleMode.TownControl : (BattleMode)(i-1);
                 Option(new Rect(x+137*i,y+137,133,48),MatchRules.Title(mode),Action.ChangeMode,rules.Mode==mode,(int)mode);
             }
-            Text(Objective(rules,layout),x,y+224,26,white,Type.Heavy,max:546);
+            Shade(new Rect(x,y+200,546,84),slate,ink);
+            Text(Objective(rules,layout),x+13,y+225,25,white,Type.Heavy,max:520);
             Text(rules.Mode switch
             {
                 BattleMode.TownControl => $"Each {(layout.OpenCountry ? "flag" : "town")} scores 1/s. Hold three for {Minutes(rules.TownTarget/3)} to win.",
                 BattleMode.Holdout => "Lose Alder and you lose. Take all enemy FOBs for an early win.",
                 BattleMode.Breakthrough => "You lose if time expires or your last FOB falls.",
                 _ => "You can retake a lost base while you still hold another."
-            },x,y+261,20,quiet,max:546);
+            },x+13,y+259,20,quiet,max:520);
             Block(x,y+300,546,1,steel);
             if (rules.Deadline>0)
                 Choices(x,y+322,"Minutes",Action.Duration,rules.Minutes,"",546,5,10,15,20,30);
@@ -318,14 +337,8 @@ namespace Siltline
         void Option(Rect box,string text,Action action,bool selected,int id)
         {
             bool hot=Hitbox(box,action,id:id);
-            if (selected)
-            {
-                Paint(box,new Color32(70,55,36,255));
-                Block(box.x,box.yMax-3,box.width,3,amber);
-            }
-            else Paint(box,hot?raised:Fade(slate,.9f));
-            if (hot) Border(box,selected?amber:steel);
-            Text(text,box.center.x,box.center.y,20,selected?amber:hot?white:paper,Type.Heavy,Align.Center,max:box.width-10);
+            ControlFace(box,hot,selected);
+            Text(text,box.center.x,box.center.y,20,selected?ground:hot?white:paper,Type.Heavy,Align.Center,max:box.width-10);
         }
 
         void Choices(float x,float y,string label,Action action,int value,string suffix,float span,params int[] options)
@@ -353,9 +366,8 @@ namespace Siltline
                 var item=new Rect(r.x,y+70+i*48,rail,44);
                 bool active=prefs.Page==i;
                 bool hot=Hitbox(item,Action.SettingsPage,id:i);
-                if (active || hot) Paint(item,hot?raised:slate);
-                if (active) Block(item.x,item.y,4,item.height,amber);
-                Text(prefs.Pages[i].name,item.x+16,item.center.y,21,active?amber:hot?white:paper,Type.Heavy);
+                ControlFace(item,hot,active);
+                Text(prefs.Pages[i].name,item.x+16,item.center.y,21,active?ground:hot?white:paper,Type.Heavy,max:rail-28);
             }
 
             bool graphics=prefs.Rows==prefs.Graphics;
@@ -414,7 +426,8 @@ namespace Siltline
                 for (int i=0;i<item.Labels.Length;i++)
                     Option(new Rect(controls+i*width,at,width-6,pitch-5),item.Labels[i],Action.SetPreference,selected==i,row*10+i);
             }
-            Text(help,x,y+480,18,ice,max:r.xMax-x);
+            Shade(new Rect(x,y+460,r.xMax-x,40),slate,ink);
+            Text(help,x+12,y+480,18,paper,max:r.xMax-x-24);
             Block(r.x,y+505,r.width,1,steel);
             Button(new Rect(r.x,y+520,rail,50),"Back    [Esc]",Action.Back,true);
             Button(new Rect(r.xMax-210,y+520,210,50),Join("Reset ",category),Action.Defaults);
@@ -424,7 +437,9 @@ namespace Siltline
         {
             bool win=Game.Winner>0;
             var r=new Rect(w/2-468,h/2-211,936,527);
-            PanelPlate(new Rect(r.x,r.y+132,r.width,308),ink);
+            PanelPlate(new Rect(r.x,r.y-105,r.width,545),ink);
+            Block(r.x,r.y-105,r.width,4,win?calm:accent);
+            Shade(new Rect(r.x+620,r.y+4,286,90),slate,ink,true);
             Code($"{Upper(MatchRules.Title(Game.Rules.Mode))}   /   {Game.Ticks/1200:00}:{Game.Ticks/20%60:00} ELAPSED",r.x+35,r.y-78,amber,16);
             Text(win?"VICTORY":"DEFEAT",r.x+32,r.y-5,96,win?paper:accent,Type.Heavy,spacing:2);
             Text(Game.Result switch
@@ -516,7 +531,8 @@ namespace Siltline
             void Key(float offset,int row,string key,string meaning)
             {
                 float cy=y+335+row*29;
-                Code(key,x+offset,cy,amber,13);
+                Block(x+offset,cy-12,104,24,slate);
+                Code(key,x+offset+6,cy,amber,13);
                 Text(meaning,x+offset+116,cy,17,paper,max:213);
             }
             Column(0,"View and menus");
@@ -543,7 +559,7 @@ namespace Siltline
             Block(x,y+505,r.width,1,steel);
             Button(new Rect(x,y+520,190,50),"Back    [Esc]",Action.Back,true);
             Text("N visits urgent reports. Shift+N returns to your view. Click Show in the radio log to visit a report.",r.xMax,y+533,17,quiet,align:Align.Right);
-            Text("Choose Control or Supply below the map to pin an overlay on the field.",r.xMax,y+557,17,quiet,align:Align.Right);
+            Text("Pin Control or Supply below the map. The chevrons by the speed controls fold the panel.",r.xMax,y+557,17,quiet,align:Align.Right);
         }
     }
 }
