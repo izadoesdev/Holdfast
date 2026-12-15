@@ -13,7 +13,7 @@ namespace Siltline
         static readonly string mortarOuter=$"{Skirmish.MortarMaximum:0} m";
         static readonly string droneView=$"{Skirmish.DroneRadius:0} m";
         static readonly string DroneReach=$"{droneView} radius";
-        const string DistrictReach="Outside red ring   In range";
+        const string DistrictReach="In range outside the red ring";
 
         static bool CoversDistrict(Vector2 center)
         {
@@ -130,7 +130,7 @@ namespace Siltline
             bool mini=map && !ExpandedMap;
             int size=mini ? miniSize : fieldSize;
             string text=mini ? outer : district ? Join(distance,"  /  ",DistrictReach) :
-                Join(kind,distance,arc.HasValue ? null : "  /  Off screen");
+                Join(kind,distance,arc.HasValue ? null : "  /  Edge off screen");
             float half=Length(text,size,Type.Heavy)*.5f+size;
             if (!map) bounds.yMin=roster.yMax;
             for (int i=0;i<3;i++)
