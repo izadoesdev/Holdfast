@@ -177,6 +177,9 @@ namespace Siltline
     {
         internal Vector2 At, Forward, Facing, Target;
         internal bool Moving;
+        internal Role Chassis => vehicle?.Team.Role ?? Role.Hauler;
+        internal bool Wreck => vehicle!=null ? vehicle.Health==Condition.Dead : truck.Wrecked;
+        Battlefield map;
         internal float? TruckLoad => truck!=null ? truck.Payload :
             vehicle.Team.Role==Role.Hauler ? vehicle.Payload : (float?)null;
         internal Vector2? DeliveryBay => vehicle?.Team.Supply is { BaySite:not null } line ? line.Bay : truck?.Bay;
@@ -231,7 +234,7 @@ namespace Siltline
             vehicle=person;
             truck=run;
             Side=person?.Team.Side ?? 0;
-            HalfLength=run!=null || person.Team.Role==Role.Hauler ? 4.2f : 2.9f;
+            HalfLength=Chassis==Role.Hauler ? 4.2f : 2.9f;
         }
 
         internal int Side;
@@ -282,8 +285,15 @@ namespace Siltline
             return Mathf.Abs(x*dy-y*dx)<length*Mathf.Abs(dy)+width*Mathf.Abs(dx);
         }
 
-        internal void Begin(Vector2 at,Vector2 facing,bool moving,Vector2 next,float pace)
+        internal void Begin(Vector2 at,Vector2 facing,bool moving,Vector2 next,float pace,Battlefield battlefield=null)
         {
+            map=battlefield;
+            if (Wreck)
+            {
+                moving=false;
+                next=at;
+                pace=0;
+            }
             if (justPassed!=null && (!moving || (at-justPassed.At).sqrMagnitude>MeetingRange*MeetingRange)) justPassed=null;
             if (obstructedAt>=0 && (at-waitingAt).sqrMagnitude>1)
             {
@@ -500,7 +510,7 @@ namespace Siltline
 
         void Follow(RoadUser other,Vector2 delta,float along,Routes roads,int tick)
         {
-            if (!Moving || along<=0 || along>15) return;
+            if (!Moving || along<=0 || along>(other.Wreck ? MeetingRange : 15)) return;
             var side=Vector2.Perpendicular(Forward);
             float across=Mathf.Abs(Vector2.Dot(delta,side));
             // A parked lorry at an angle projects its overhang into the lane,
@@ -515,11 +525,20 @@ namespace Siltline
             // Assigned haulers are as long as scheduled freight. Measure
             // both bodies, including the overhang of an angled vehicle.
             float reach=other.HalfLength*alignment+HalfWidth*slant;
-            Brake(along,Mathf.Max(6.8f,HalfLength+reach+.5f));
+            float room=HalfLength+reach+.5f;
+            if (other.Wreck)
+            {
+                // Use the full meeting distance to steer around a fixed hull.
+                // Ignore a wreck beyond this bend or the ordered stopping point.
+                if (along>Vector2.Dot(Target-At,Forward)+room) return;
+                if (along>room && map!=null &&
+                    !map.ClearViewAt(At,EyeAt(map),other.At,other.EyeAt(map))) return;
+            }
+            Brake(along,Mathf.Max(6.8f,room));
             if (Pace<.05f) Behind=other;
             // Held ten seconds behind a vehicle that isn't going anywhere: ask
             // it to pull over, as a driver would.
-            if (!other.Moving && Still>=200 && tick>=other.askedAt+100) { other.askedAt=tick; other.vehicle?.MakeWay(Forward,tick); }
+            if (!other.Moving && !other.Wreck && Still>=200 && tick>=other.askedAt+100) { other.askedAt=tick; other.vehicle?.MakeWay(Forward,tick); }
             // Intent to move is not motion. A driver stuck in a queue may
             // be just as much of an obstacle as a parked one, and so is one
             // creeping along at work (a dozer cutting a trench down the road)
@@ -587,31 +606,35 @@ namespace Siltline
             var traffic=Map.Routes.Traffic;
             traffic.Clear();
             foreach (var vehicle in vehicles)
-                if (vehicle.Mobile)
+            {
+                if (!vehicle.Mobile)
                 {
-                    var driver=vehicle.Driver ??= new RoadUser(vehicle,null);
-                    bool parking=vehicle.Aligning;
-                    driver.Begin(vehicle.Position,vehicle.Facing,vehicle.Walking || parking,
-                        parking ? vehicle.Position+vehicle.Facing*(vehicle.Backing ? -driver.HalfLength : driver.HalfLength) : vehicle.RoadTarget,1);
-                    traffic.Add(driver);
+                    if (vehicle.Health!=Condition.Dead || vehicle.Team.Safe || vehicle.Recovered || vehicle.WreckExpired(Ticks)) continue;
+                    // Retire a wreck claimed by new works before indexing it.
+                    if ((terrainChanged || vehicle.DamageTick==Ticks-1) && !Map.Routes.Free(vehicle.Position,Travel.Wheel))
+                    {
+                        vehicle.Scrapped=true;
+                        continue;
+                    }
                 }
+                var driver=vehicle.Driver ??= new RoadUser(vehicle,null);
+                bool parking=vehicle.Aligning;
+                driver.Begin(vehicle.Position,vehicle.Facing,vehicle.Walking || parking,
+                    parking ? vehicle.Position+vehicle.Facing*(vehicle.Backing ? -driver.HalfLength : driver.HalfLength) : vehicle.RoadTarget,1,Map);
+                traffic.Add(driver);
+            }
             foreach (var f in sides)
                 foreach (var site in f.Sites)
-                    if (site.Run is { Wrecked:false } run && !site.Lost)
+                    if (site.Run is { } run && !site.Lost && (!run.Wrecked || Map.Routes.Free(run.Position,Travel.Wheel)))
                     {
                         run.Driver.Side=f.Side;
-                        run.Driver.Begin(run.Position,run.Facing,run.Moving && !f.Sites[0].Lost,run.RoadTarget,1);
+                        run.Driver.Begin(run.Position,run.Facing,run.Moving && !f.Sites[0].Lost,run.RoadTarget,1,Map);
                         traffic.Add(run.Driver);
                     }
             Map.Routes.Walkers.Build(traffic);
             for (int i=0; i<people.Count; ++i)
             {
                 var a = people[i];
-                // Wrecks have no driver. If new works claim their footprint,
-                // retire the visual there instead of teleporting it to a road.
-                if (a.Health==Condition.Dead && a.Team.Stats.Travel==Travel.Wheel &&
-                    (terrainChanged || a.DamageTick==Ticks-1) && !a.WreckExpired(Ticks) &&
-                    !Map.Routes.Free(a.Position,Travel.Wheel)) a.Scrapped=true;
                 // A new footprint can also catch a walker halfway along an
                 // existing path. Resolve penetration before interpolation.
                 if (terrainChanged && (a.Team.Stats.Human || a.Mobile) && !a.Inside && !a.Recovered && !a.Team.Safe &&
@@ -1945,8 +1968,7 @@ namespace Siltline
                 // Held by someone down in the road or a vehicle that doesn't
                 // move: a fresh plan would lead straight back into it.
                 if (mode==Travel.Wheel && Driver?.HeldBy is { } body) PassVehicle(nav,body.Position,Facing,tick,true);
-                // A wreck has no driver in the traffic list. A normal replan
-                // can keep aiming at the very corner pushing this hull back.
+                // Shallow contact can be beside or behind the driver, outside its forward lane.
                 else if (mode==Travel.Wheel && WreckContact!=null && !WreckContact.WreckExpired(tick))
                     PassVehicle(nav,WreckContact.Position,WreckContact.Facing,tick);
                 // A vehicle under way but queued as long holds the road as a
