@@ -133,7 +133,8 @@ namespace Siltline.Editor
             var line=game.SupplyFor(truck);
             void Advance(int ticks) { for (int i=0;i<ticks;i++) game.Tick(); }
             Advance(30);
-            if (truck.AllowsDispatch || carrier.Leader.Walking || carrier.Reserve!=0 || site.Ammo!=0)
+            if (truck.AllowsDispatch || carrier.Leader.Walking || carrier.Reserve!=0 || site.Ammo!=0 ||
+                line.Stage!=SupplyStage.Waiting || line.Why!="No spare stores nearby")
                 throw new InvalidOperationException("Empty pickup produced cargo or made the truck available for dispatch");
 
             game.SetPriority(site,Urgency.Paused);
@@ -145,13 +146,14 @@ namespace Siltline.Editor
             Advance(200);
             if (!line.Blocked || carrier.Reserve!=carrier.Capacity || source.Ammo!=stock-carrier.Capacity || site.Ammo!=0)
                 throw new InvalidOperationException("Blocked supply line lost its cargo");
-            game.PauseSupply(truck,true);
+            game.SetPriority(site,Urgency.Paused);
             game.Map.Routes.Scenery(site.Position,22,Travel.Wheel,true);
             Advance(160);
             if (carrier.Leader.Walking || line!=game.SupplyFor(truck) || carrier.Reserve!=carrier.Capacity ||
-                site.Ammo!=0 || !line.Paused || line.Blocked || truck.AllowsDispatch)
-                throw new InvalidOperationException("Individual pause failed to keep the route and its load");
-            game.PauseSupply(truck,false);
+                site.Ammo!=0 || line.Stage!=SupplyStage.Waiting || line.WaitSite!=site ||
+                line.Why!=$"Road paused to {site.Name}" || truck.AllowsDispatch)
+                throw new InvalidOperationException("Road pause failed to keep the route and its load");
+            game.SetPriority(site,Urgency.Normal);
             for (int t=0;t<1800 && site.Ammo<site.Goal;t++) game.Tick();
             Advance(60);
             if (site.Ammo!=site.Goal || line.Delivered!=site.Goal || carrier.Reserve!=0 ||
@@ -161,8 +163,7 @@ namespace Siltline.Editor
             // The group walks out of range of both depots. The truck has to
             // reload and follow its new position without replacing that order.
             var team=game.StageCheck(1,Role.Scout,center);
-            team.Reserve=0;
-            var group=game.Groups[team.Id];
+            var group=SupplyChecks.EmptyGroup(game,team);
             error=game.AssignSupply(truck,source,target:group);
             if (error!=null) throw new InvalidOperationException(error);
             line=game.SupplyFor(truck);
@@ -170,18 +171,39 @@ namespace Siltline.Editor
                 throw new InvalidOperationException("Rejected order replaced a working supply line");
             var goal=center+Vector2.up*20;
             if (!game.Move(group,goal)) throw new InvalidOperationException("Scout move refused");
+            bool AtHalt() => !team.Leader.TravelPending && Vector2.Distance(team.Position,goal)<3;
+            for (int t=0;t<400 && !AtHalt();t++) game.Tick();
+            if (!AtHalt() || line.Delivered!=0)
+                throw new InvalidOperationException("Scout did not reach the halt ahead of its delivery");
+            // Measure the shared reserve at the halt before members draw from it.
+            team.Isolated=true;
             for (int t=0;t<1200 && team.Reserve<team.Capacity;t++) game.Tick();
+            team.Isolated=false;
             if (line.Delivered!=team.Capacity || team.Reserve!=team.Capacity ||
                 source.Ammo+site.Ammo+carrier.Reserve+team.Reserve!=stock || group.Destination!=goal ||
                 Vector2.Distance(team.Position,carrier.Position)>15)
                 throw new InvalidOperationException($"Supply attachment {line.Status} delivered {line.Delivered}/{team.Capacity}");
             if (!game.Move(truck,center+Vector2.right*25) || game.SupplyFor(truck)!=null)
                 throw new InvalidOperationException("Manual move did not detach the truck");
+            game.Distribute(game.Company);
+            int personal=0;
+            foreach (var member in team.People) personal+=member.Ammo;
+            if (personal==0 || team.Reserve+personal!=line.Delivered)
+                throw new InvalidOperationException("Scouts did not draw their personal stores from the delivery");
+            // Losing a pickup changes the next trip. Losing the destination ends the job.
+            site.Target+=carrier.Capacity;
             if (game.AssignSupply(truck,source,site)!=null) throw new InvalidOperationException("Reassignment failed");
-            game.PauseSupply(truck,true);
+            line=game.SupplyFor(truck);
             source.Lost=true;
+            source.Capture=1;
+            for (int t=0;t<1200 && line.Source==source;t++) game.Tick();
+            if (game.SupplyFor(truck)!=line || line.Source!=game.Sites[0] || line.Delivered==0)
+                throw new InvalidOperationException("Truck lost its load or failed to switch pickup after a depot loss");
+            game.SetPriority(site,Urgency.Paused);
+            site.Lost=true;
+            site.Capture=1;
             Advance(20);
-            if (game.SupplyFor(truck)!=null || truck.Reserved) throw new InvalidOperationException("Lost pickup kept its supply line");
+            if (game.SupplyFor(truck)!=null || truck.Reserved) throw new InvalidOperationException("Lost destination kept its supply line");
         }
 
         enum Encounter { Committed, Approaching, Oncoming, Freight, Parked }
