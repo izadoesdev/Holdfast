@@ -188,7 +188,7 @@ namespace Siltline
         float crossingLimit=float.PositiveInfinity;
         internal RoadUser YieldingTo;
         internal const int MeetingRange=25;
-        internal int PairHead;
+        internal int PairHead, TrafficIndex;
         const int QueuedTicks=60;
         RoadUser failedYield,justPassed;
         Vector2 shoulder, lane, turn;
@@ -1084,10 +1084,12 @@ namespace Siltline
             var next=steps[cursor];
             var delta=next-Position;
             Leg=delta.normalized;
+            InPassage=Delayed;
+            if (InPassage || nav.ClearStrideArea(Position)) return true;
             var side=Vector2.Perpendicular(Leg)*1.65f;
             // Reuse the unit leg for the two-metre probe, stopping at the waypoint.
             var ahead=delta.sqrMagnitude<=4 ? next : Position+Leg*2;
-            InPassage=Delayed || !nav.Free(Position+side,Travel.Foot) || !nav.Free(Position-side,Travel.Foot) ||
+            InPassage=!nav.Free(Position+side,Travel.Foot) || !nav.Free(Position-side,Travel.Foot) ||
                 !nav.Free(ahead+side,Travel.Foot) || !nav.Free(ahead-side,Travel.Foot);
             return true;
         }
@@ -2495,7 +2497,9 @@ namespace Siltline
                 return;
             }
             float braking=ServiceBrake;
-            float limit=!Tracked && Headway<=0 ? 0 : nav.RoadSpeed(steps,cursor,Position,speed,braking,Tracked?1.9f:2.7f,docking && cursor+2==steps.Count);
+            // Headway caps both kinds of driver at zero in a stopped queue.
+            // They can still turn or change gear without checking every bend.
+            float limit=Headway<=0 ? 0 : nav.RoadSpeed(steps,cursor,Position,speed,braking,Tracked?1.9f:2.7f,docking && cursor+2==steps.Count);
             if (!Tracked)
             {
                 var from=Position;

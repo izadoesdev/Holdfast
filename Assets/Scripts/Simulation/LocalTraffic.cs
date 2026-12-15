@@ -50,16 +50,10 @@ namespace Siltline
             for (int i=traffic.Count-1;i>=0;i--)
             {
                 var driver=traffic[i];
+                driver.TrafficIndex=i;
                 // Only larger indices are present yet: save the start of
                 // this driver's row so each pair is visited exactly once.
-                if (driver.YieldingTo!=null && (driver.At-driver.YieldingTo.At).sqrMagnitude>
-                    RoadUser.MeetingRange*RoadUser.MeetingRange)
-                {
-                    // Existing agreements must still time out or release
-                    // beyond the ordinary meeting radius.
-                    driver.PairHead=driver.YieldingTo.PairHead=-1;
-                }
-                else if (driver.PairHead!=-1) driver.PairHead=First(driver.At);
+                driver.PairHead=First(driver.At);
                 Insert(i,driver.At,RoadUser.MeetingRange);
             }
         }
@@ -67,14 +61,22 @@ namespace Siltline
         internal void Meet(Routes roads,int tick)
         {
             var traffic=roads.Traffic;
-            // Losing a supply site can remove its truck between snapshots.
-            // No pair will visit that driver again, even to expire a yield.
-            foreach (var driver in traffic)
-                if (driver.YieldingTo is { } passing && !traffic.Contains(passing))
-                    driver.YieldingTo=null;
             // For tiny convoys there are fewer pairs than grid insertions.
             bool indexed=traffic.Count>=8;
             if (indexed) BuildPairs(traffic);
+            // Losing a supply site can remove its truck between snapshots.
+            // Check its slot in this snapshot before visiting any pairs.
+            foreach (var driver in traffic)
+            {
+                if (driver.YieldingTo is not { } passing) continue;
+                int index=passing.TrafficIndex;
+                if (indexed ? (uint)index>=traffic.Count || traffic[index]!=passing : !traffic.Contains(passing))
+                    driver.YieldingTo=null;
+                else if (indexed && (driver.At-passing.At).sqrMagnitude>RoadUser.MeetingRange*RoadUser.MeetingRange)
+                    // Distant agreements still expire. Only the earlier
+                    // driver's row can contain the pair.
+                    traffic[Mathf.Min(driver.TrafficIndex,index)].PairHead=-1;
+            }
             for (int i=0;i<traffic.Count;i++)
             {
                 var driver=traffic[i];

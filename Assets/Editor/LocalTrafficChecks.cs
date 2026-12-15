@@ -548,6 +548,15 @@ namespace Siltline.Editor
             roads.Trench(wall-Vector2.up*5,wall+Vector2.up*5);
             if (grade>=cruise || Limit(-5)>=grade || Limit(0)>=Limit(-5) || Limit(8)!=cruise)
                 throw new InvalidOperationException("Driver did not anticipate rough ground and recover speed");
+
+            // A blocked point on a cell boundary has two equally close exits.
+            // Displacement prefers the earlier row-major cell (west), while a
+            // reachable order keeps the first ring's exit (east).
+            var blocked=Center-Vector2.right*.5f;
+            roads.Block(blocked,1.2f,Travel.Wheel);
+            if (!roads.Nearest(blocked,Travel.Wheel,out var free) || free!=blocked+Vector2.left*1.5f ||
+                !roads.NearestReachable(end,blocked,Travel.Wheel,out var goal) || goal!=blocked+Vector2.right*1.5f)
+                throw new InvalidOperationException("A tied exit changed sides at a blocked destination");
         }
 
         static void Yard(bool outbound)
