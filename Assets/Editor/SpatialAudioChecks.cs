@@ -75,7 +75,11 @@ namespace Siltline.Editor
                     direct.Mix(expected,2,rate);
                     bus.Mix(actual,2);
                     Check(voice.Started==direct.Started && bus.Rendered==(direct.Started ? 1 : 0),"wrong onset count");
-                    for (int i=0;i<actual.Length;i++) Check(actual[i]==expected[i],"voice commands changed stereo output");
+                    for (int i=0;i<actual.Length;i++)
+                        if (actual[i]!=expected[i])
+                            throw new InvalidOperationException($"Voice command sample {i}: {actual[i]:R} vs {expected[i]:R}, "+
+                                $"cursor {voice.Source.Cursor:R} vs {direct.Cursor:R}, pitch {voice.Pitch:R} vs {direct.Pitch:R}, "+
+                                $"seek {voice.Source.Seek:R} vs {direct.Seek:R}, rate {rate} Hz, length {take.Length:R}");
                 }
                 Compare(); // one block of delay
                 Compare();
@@ -90,6 +94,11 @@ namespace Siltline.Editor
                 voice.Cutoff=direct.Cutoff=980;
                 float cursor=(direct.Seek*rate+frames)/rate;
                 bus.Retime(voice,(take.Clip.length-cursor)/2);
+                // The original synchronous retime also repositions the double
+                // sample cursor from a float time. Leaving it untouched here
+                // would keep the fractional sample from the initial seek.
+                direct.Seek=cursor;
+                direct.Cursor=cursor*rate;
                 direct.Pitch=2;
                 Compare();
                 bus.StopVoice(voice);

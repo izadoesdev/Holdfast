@@ -215,9 +215,9 @@ namespace Siltline
         void DrawOrder(Group g)
         {
             if (g.Safe || g.ReportedAt < 0 || g.Id>=play.View.VisibleGroups) return;
-            for (int i = 0; i < g.People.Length; ++i)
+            for (int i = 0; i < g.Reports.Length; ++i)
             {
-                ref readonly var person=ref g.People[i];
+                ref readonly var person=ref g.Reports[i];
                 if (person.Condition==Condition.Dead || person.Recovered || person.Duty==Duty.Evacuated) continue;
                 bool focus=play.First==g && play.SelectedPerson==i;
                 if (play.SelectedPerson>=0 && !focus) continue;

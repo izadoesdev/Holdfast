@@ -706,7 +706,7 @@ namespace Siltline
             for (int i = 0; i < groups.Count; ++i)
             {
                 var g = groups[i];
-                if (g.ReportedAt < 0 || g.Safe || g.Stats.Human || g.People == null || g.People.Length == 0) continue;
+                if (g.ReportedAt < 0 || g.Safe || g.Stats.Human || g.Reports.IsEmpty) continue;
                 var pose = game.FriendlyMotion(g,0,fraction);
                 if (!pose.Dead && !pose.Recovered) Add(rig,g.Id,g.Role,pose,duck);
             }
