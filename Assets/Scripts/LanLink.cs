@@ -26,7 +26,7 @@ namespace Siltline
     internal sealed class LanLink : IDisposable
     {
         internal const int Port = 47621, MaxPlayers = 4;
-        internal const uint Protocol = 0x534C0004;
+        internal const uint Protocol = 0x534C0005;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

@@ -248,14 +248,10 @@ It leaves teams you sent yourself in place. Giving a requested team another
 order also ends replacements. Sending your own team of the same type
 refunds a queued order. Hold keeps the seats and stops post duties.
 
-**Send runner** sends one person from inside the outpost on one trip.
-They walk to a stocked base or depot within 260 m and bring back up to 12
-supplies. **Send another** sends a second person. Turn **Repeat** on to
-keep one runner collecting supplies as needed. Turning it off lets current
-trips finish. **Recall all** turns off repeat and calls back
-everyone still heading out. Anyone already carrying supplies brings them home.
-Changing road priority updates automatic trucks still loading at their pickup.
-Trucks already on the road finish their trip. Runners can walk a paused route.
+A staffed outpost below its stock goal sends one runner to collect
+supplies from an available base or depot within 260 m. A paused road
+stops new automatic truck trips. Trucks already on the road finish
+their trip. Runners can still walk a paused route.
 
 A **medbay** treats wounded people inside its ring once they are out of fire.
 Treatment pauses during a takeover. Open the medbay to see patient progress
@@ -292,27 +288,19 @@ reserve, using the latest reports. The small bar on each soldier shows their
 own share. The team draws from its reserve every half second when within reach.
 Supplies on a truck stay separate until it parks and transfers them.
 
-**Supply** looks down on the live field. **Destinations** puts unserved shortages
-first. Select a group or site on the map or in the list to see an available
-truck, its proposed pickup and how much the first trip could deliver. Click
-the yellow send button to start a repeating shuttle. Trucks approach a fixed bay
-on the home side where possible, use another bay if blocked and prefer a
-detour around short trenches. Stores change hands only after they park.
+**Supply** opens on the most urgent shortage without a truck. Click
+**Send** to start deliveries. The driver chooses where to load on each
+trip and parks at a delivery bay to transfer stores. If the destination
+is contested, the driver waits farther back. A team can walk back to
+collect stores there. The truck resumes once the area stays quiet.
 
-To choose a specific truck, drag its marker, label or **Trucks** row onto a
-site or group. Release to preview the trip. Change the load point under
-**Pickups**. If no truck is free, you can order one here. Dragging a truck
-already on a run or using **Reroute** leaves its current assignment in place
-until you click **Replace route**. **Cancel** or **Esc** discards the replacement preview and keeps the map open.
-**Pause** keeps cargo and assignment. **Detach** ends the route and frees
-the truck once it stops. **Hold (X)** ends the route and keeps the truck
-out of suggestions. Select a held truck under **Trucks** or drag it on the
-map to preview a new route. Sending the truck releases Hold.
+**Trucks** shows each vehicle's cargo, job and reason for waiting.
+**Detach** ends the job and frees the truck once it stops. **Hold (X)**
+ends the job and keeps the truck out of suggestions. Neither discards
+its cargo. Select a held truck to send it out again.
 
-Amber dashes mark the shuttle. Blue shows its next leg. Green lines show
-automatic roads. A forward base or depot adds an automatic truck that can
-serve other sites too. Pausing a road also suspends field truck drops at
-that site. Stock counts show the latest report. An incoming load appears
+The map highlights the selected trip in blue. Other trucks have yellow
+paths. Green lines show automatic roads. An incoming load appears
 separately until it unloads and the next report arrives. Construction
 supplies and recruits arrive separately at the main FOB.
 
@@ -389,8 +377,7 @@ work once 45 seconds have passed since the order. **Hold** lasts until you
 give that crew another order. Other available crews can still take the plan.
 Crews posted inside a building stay there after work until you reassign them.
 
-**Hold (X)** clears queued work and ends a truck's assigned route. Use **Pause**
-on the supply route to keep it for later. A stationary drone team continues
+**Hold (X)** clears queued work and ends a truck's assigned route. A stationary drone team continues
 its local patrol. The roster shows **Holding** once the team confirms the
 order and settles. Hover the team for its last reply.
 

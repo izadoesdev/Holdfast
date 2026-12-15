@@ -128,7 +128,7 @@ the main FOB provides the lab. [All research branches](README.md#research).
 
 **Units** and **Map** show the latest reports. A gold order is waiting
 for a reply. **Map → Control** shows estimated control of the district.
-### Deliver supplies
+## Supply
 
 Open **Map → Supply**. The first row shows the most urgent request
 without a truck. Choose **Send** to dispatch an available truck. Select
@@ -139,9 +139,15 @@ A truck waits while its team has enough supplies. If the team moves, the
 truck meets it where it stops. When a destination is in a fight, the
 truck waits farther back. Move the team to the truck for supplies or
 wait for the area to clear. If the truck is lost, an available truck can
-take over. Trucks on Hold or under other orders stay put.
+take over. The dispatcher leaves trucks on Hold or under other orders alone.
 
-### Radio chatter
+Each trip picks a loading site automatically. Use **Detach** to free a truck
+or **Hold (X)** to stop it and keep it out of future assignments. Both end
+the route and keep any cargo aboard. Pausing a road stops new automatic
+deliveries. Staffed outposts short of supplies can also send one occupant
+to a nearby base or depot and back.
+
+## Radio chatter
 
 **Settings → Audio → Radio chatter** defaults to **Reduced**. Choose
 **Urgent only** for fewer spoken interruptions or **Full** for more
@@ -239,6 +245,7 @@ cards. **Num** means the numeric keypad.
 | J / C | Selection | Locate a separated member or regroup infantry. |
 | X | Selection | Hold position and clear queued work. |
 | Right-click | Selection | Move, occupy a trench or help at a work site. |
+| Right-click a friendly team or site | One supply truck selected | Assign that truck to keep it supplied. |
 | Right-drag | Open ground | Set the direction on arrival. |
 | Ctrl+Click / Cmd+Click | Field | Give a right-click order if enabled in Controls. |
 | Shift+Right-click | Ground or map | Run to the destination. |
