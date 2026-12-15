@@ -66,11 +66,12 @@ namespace Siltline
         const int Trucks=0,Origins=1,Destinations=2;
         readonly List<SupplyPoint> stops=new(48),fleet=new(12),origins=new(12);
         readonly List<SupplyLine> shuttles=new(12);
+        readonly List<(SupplyPoint stop,Site source,Group driver)> offers=new(12);
         SupplyPoint destination;
         Group truck;
         Site pickup;
-        SupplyLine editing;
-        bool pickedTruck,hasRoadTruck;
+        SupplyLine editing,recent;
+        bool pickedTruck,hasRoadTruck,sending;
         int routeStep,routePage,available,held;
         Group heldTruck;
         string routeNotice;
@@ -131,7 +132,6 @@ namespace Siltline
 
         Color32 PointTint(SupplyPoint p) => p.Stock<0 || p.Paused?quiet:p.Truck?amber:p.Low?accent:p.Site!=null?calm:ice;
         bool IdleTruck(Group g) => Game.AvailableTruck(g,selected:true);
-        string TruckStatus(Group g) => Report(g).State;
 
         // The one next step that clears a truck's wait. The board and the map
         // both offer it; None means the truck is doing its job.
@@ -283,6 +283,8 @@ namespace Siltline
             truck=null;
             pickup=null;
             editing=null;
+            recent=null;
+            sending=false;
             pickedTruck=false;
             routeStep=Destinations;
             routePage=0;
@@ -331,9 +333,11 @@ namespace Siltline
         void InspectTruck(Group g)
         {
             if (!Game.CanHaul(g)) { routeNotice="Truck no longer available"; return; }
+            sending=false;
+            recent=null;
             truck=g;
             editing=null;
-            pickedTruck=IdleTruck(g);
+            pickedTruck=Game.SupplyFor(g)==null;
             if (Game.SupplyFor(truck) is SupplyLine line)
             {
                 destination=FindStop(line.Destination,line.Target);
@@ -346,6 +350,9 @@ namespace Siltline
         void InspectStop(SupplyPoint next,bool keepTruck=false)
         {
             if (!next.Valid) { routeNotice="Destination unavailable"; return; }
+            sending=false;
+            recent=null;
+            routeStep=Destinations;
             destination=next;
             if (!keepTruck && next.Service!=null) { InspectTruck(next.Service.Truck); return; }
             if (!keepTruck) { editing=null; truck=null; pickedTruck=false; }
@@ -359,6 +366,21 @@ namespace Siltline
             if (destination.Valid) truck=Game.SupplyTruck(pickup,destination.Position,destination.Group);
         }
 
+        void AssignTruck(SupplyPoint stop,Site source,Group driver)
+        {
+            var receipt=play.Order(new(Request.Assign,driver){Source=source,Site=stop.Site,Target=stop.Group});
+            routeNotice=receipt.Pending?"Order sent to host":receipt.Error;
+            if (!receipt.Ok) return;
+            truck=driver;
+            destination=stop;
+            pickup=source;
+            editing=recent=null;
+            pickedTruck=tracking=false;
+            sending=true;
+            routeStep=Destinations;
+            routePage=0;
+        }
+
         internal void RouteAction(Action action,int id)
         {
             if (action==Action.SupplyView)
@@ -368,9 +390,20 @@ namespace Siltline
                 if (id==2 && truck!=null) tracking=!tracking;
                 return;
             }
-            if (action is Action.SupplyUnit or Action.SupplySite or Action.SupplyZoom or Action.CancelSupply or Action.EditSupply)
+            if (action is Action.SupplyUnit or Action.SupplySite or Action.SupplyZoom or Action.CancelSupply or Action.EditSupply or Action.PickupSupply)
                 tracking=false;
             routeNotice=null;
+            // Zero addresses the open card. Roster buttons carry the truck
+            // id plus one, including when two trucks serve the same site.
+            if (id>0 && action is Action.PauseSupply or Action.EditSupply or Action.PickupSupply)
+            {
+                var driver=Game.Groups[id-1];
+                if (!Game.CanHaul(driver) || Game.SupplyFor(driver)==null ||
+                    action==Action.PauseSupply && !Game.SupplyFor(driver).Paused)
+                { routeNotice="Truck orders changed"; return; }
+                tracking=false;
+                InspectTruck(driver);
+            }
             var line=Operating;
             switch (action)
             {
@@ -381,6 +414,10 @@ namespace Siltline
                     else SetSupplyZoom(supplyWindow.center,supplyZoom*(id>0?1.6f:.625f));
                     return;
                 case Action.SupplyPage: routePage=Mathf.Max(0,routePage+id); return;
+                case Action.PickupSupply:
+                    routeStep=Origins;
+                    routePage=0;
+                    return;
                 case Action.SupplyStep: routeStep=id; routePage=0; return;
                 case Action.SupplyOrder:
                     if (truckOrder!=null) play.Refund(Game.Company.Queue.IndexOf(truckOrder));
@@ -391,9 +428,11 @@ namespace Siltline
                     return;
                 case Action.CancelSupply:
                     if (BackFromSupply()) return;
-                    play.Order(new(Request.Detach,truck));
-                    truck=null;
-                    pickedTruck=false;
+                    var detach=line??recent;
+                    if (detach==null || Game.SupplyFor(detach.Truck)!=detach) return;
+                    play.Order(new(Request.Detach,detach.Truck));
+                    if (line!=null) { truck=null; pickedTruck=false; }
+                    recent=null;
                     routeNotice="Truck detached. Cargo stays on board.";
                     return;
                 case Action.EditSupply:
@@ -401,16 +440,23 @@ namespace Siltline
                     routeStep=Destinations;
                     routePage=0;
                     return;
+                case Action.SendSupply:
+                    // Use exactly the truck, pickup and destination on the
+                    // button, even if the list has since changed order.
+                    var offer=offers[id];
+                    if (!IdleTruck(offer.driver) || offer.stop.Paused || Game.Serving(offer.stop.Site,offer.stop.Group)!=null)
+                    { routeNotice="Delivery changed. Check the new assignment."; return; }
+                    AssignTruck(offer.stop,offer.source,offer.driver);
+                    return;
                 case Action.QuickSupply:
                     // Selecting a map point only previews a line. Replacing an
                     // old line always takes an explicit second action.
                     if (!DraftReady)
                     { routeNotice="Choose an available truck"; return; }
-                    routeNotice=play.Order(new(Request.Assign,truck){Source=pickup,Site=destination.Site,Target=destination.Group}).Error;
-                    if (routeNotice==null) { editing=null; pickedTruck=false; routeStep=Destinations; routePage=0; }
+                    AssignTruck(destination,pickup,truck);
                     return;
                 case Action.SupplyUnit:
-                    if (Game.Groups[id].Role==Role.Hauler) InspectTruck(Game.Groups[id]);
+                    if (Game.Groups[id].Role==Role.Hauler) { routeStep=Trucks; InspectTruck(Game.Groups[id]); }
                     else InspectStop(FindStop(null,Game.Groups[id]),editing!=null || pickedTruck);
                     break;
                 case Action.SupplySite:
@@ -423,7 +469,7 @@ namespace Siltline
                         pickup=site;
                         routeStep=Destinations;
                         routePage=0;
-                        if (truck==null) SuggestTruck();
+                        if (!pickedTruck && editing==null) SuggestTruck();
                     }
                     else InspectStop(FindStop(site,null),editing!=null || pickedTruck);
                     break;
@@ -435,6 +481,20 @@ namespace Siltline
         void RefreshRoute()
         {
             ReadNetwork();
+            // A LAN guest sees the new line only once the host commits it.
+            if (sending && Game.SupplyFor(truck) is SupplyLine sent && sent.Source==pickup &&
+                sent.Destination==destination.Site && sent.Target==destination.Group)
+            {
+                sending=false;
+                routeNotice=null;
+                var next=FirstNeed();
+                if (next.Valid)
+                {
+                    InspectStop(next);
+                    recent=sent;
+                }
+            }
+            if (recent!=null && Game.SupplyFor(recent.Truck)!=recent) recent=null;
             if (truck!=null && (!Game.CanHaul(truck) || editing!=null && Game.SupplyFor(truck)!=editing))
             {
                 truck=null;

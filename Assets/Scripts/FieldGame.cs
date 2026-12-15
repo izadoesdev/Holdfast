@@ -17,7 +17,7 @@ namespace Siltline
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
         Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
-        MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
+        MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, SendSupply, PickupSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
         PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
         AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
@@ -1759,6 +1759,8 @@ namespace Siltline
                     hud.ShowLayer((MapLayer)id);
                     break;
                 case Action.EditSupply:
+                case Action.SendSupply:
+                case Action.PickupSupply:
                 case Action.SupplyOrder:
                 case Action.SupplyZoom:
                 case Action.SupplyView:
