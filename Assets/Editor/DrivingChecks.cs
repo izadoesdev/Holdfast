@@ -81,6 +81,15 @@ namespace Siltline.Editor
                 if (driver.Velocity.magnitude<old-.01f && driver.Velocity.magnitude>.1f) braking++;
             }
             if (braking<10 || driver.Walking) throw new InvalidOperationException($"Hold: {braking} braking ticks");
+            for (int i=0;i<5;i++) game.Tick();
+            var held=driver.Position;
+            driver.MakeWay(Vector2.right,game.Ticks+1);
+            for (int i=0;i<60;i++) game.Tick();
+            if (!unit.Holding || driver.Walking || driver.Position!=held)
+                throw new InvalidOperationException("Traffic moved a vehicle on Hold");
+            var error=game.Commission(Works.Sandbags,held-Vector2.right*4,held+Vector2.right*4);
+            if (error!=null || driver.Walking) throw new InvalidOperationException("Site displaced Hold "+error);
+            game.Cancel(game.WorksInProgress[0]);
             for (int y=-10; y<=10; ++y)
                 map.Routes.Block(center+Vector2.up*y,.51f,Travel.Wheel);
             if (map.Routes.OpenSegment(start,goal,Travel.Wheel))

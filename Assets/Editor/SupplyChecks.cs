@@ -33,7 +33,8 @@ namespace Siltline.Editor
             RedirectWatch();
             ManualWatch();
             HauledDelivery();
-            HoldRoute();
+            HoldRoute(false);
+            HoldRoute(true);
             Docks();
         }
 
@@ -158,7 +159,7 @@ namespace Siltline.Editor
         // A truck the player assigns stops in the site's bays too. Stopped
         // short of one, it tries another; the stores it hands over are
         // exactly the stores it loses.
-        static void HoldRoute()
+        static void HoldRoute(bool blocked)
         {
             var game=new Skirmish(Vale.Load());
             var home=game.Company.Sites[0];
@@ -169,8 +170,12 @@ namespace Siltline.Editor
             Require(game.AssignSupply(truck,home,target:target)==null,"could not start supply");
             for(int i=0;i<300 && !team.Leader.Walking;i++) game.Tick();
             Require(team.Leader.Walking,"supply truck never left");
+            var driver=team.Leader;
+            if (blocked) RoadChecks.BlockTrip(game,driver);
             game.PauseSupply(truck,true);
-            Advance(game,6);
+            var stopped=driver.Position;
+            Advance(game,blocked?30:6);
+            if (blocked) Require(!driver.Stalled && driver.Position==stopped,"paused route restarted a blocked trip");
             Require(game.SupplyFor(truck) is { Paused:true } && !team.Leader.Walking &&
                 !truck.Pending && !truck.Holding && !team.Holding,"route pause became a permanent hold");
             game.Stop(truck);

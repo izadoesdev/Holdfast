@@ -904,6 +904,13 @@ namespace Siltline
         int jammed;
         // Short indicates unreachable ground; Stalled is a temporary hold.
         internal bool Short, Stalled;
+        // An empty path between retries or during final parking is not arrival.
+        internal bool TravelPending => Walking || Stalled || Aligning;
+        internal bool HeldUp => Stalled && !Walking && Mobile;
+        internal bool CanStepAside(int tick) => Mobile && !TravelPending && Building==null &&
+            (Duty is Duty.Waiting or Duty.Holding) && LastOrder==Team.LastOrder &&
+            !Team.Holding && !Team.InboundOrder && Team.Work==null && Team.Supply==null &&
+            tick>=Team.TransferUntil && !TrenchDuty;
         int stall, tailCursor = -1, stalledAt, retries;
         Duty heldDuty;
         Vector2 progressGoal;
@@ -1739,7 +1746,9 @@ namespace Siltline
                     Duty = Duty.Waiting;
                 }
                 if (Duty == Duty.Working || Inside) face = Vector2.zero;
-                if (wayAt >= 0 && mode == Travel.Wheel && Duty is Duty.Waiting or Duty.Holding)
+                // Traffic was sampled before radio delivery. Recheck permission
+                // here and never carry a request across a new journey.
+                if (wayAt==tick && mode==Travel.Wheel && CanStepAside(tick))
                 {
                     wayAt = -1;
                     // It parks on the shoulder, backing towards the other driver
@@ -2142,7 +2151,6 @@ namespace Siltline
         int wayAt=-1;
         internal void MakeWay(Vector2 lane,int tick)
         {
-            if (Walking || !Mobile || Inside || Building!=null || Team.Work!=null || !(Duty is Duty.Waiting or Duty.Holding)) return;
             wayFor=lane;
             wayAt=tick;
         }
@@ -2221,7 +2229,7 @@ namespace Siltline
         bool Docking => steps.Count!=0 && Team.Supply is { BaySite:not null, Bay:Vector2 bay } && steps[steps.Count-1]==bay;
         WheelSteer wheels;
         internal bool Backing => wheels.Reversing;
-        internal bool Aligning => !Walking && !Tracked && face!=Vector2.zero;
+        internal bool Aligning => Team.Stats.Travel==Travel.Wheel && !Walking && !Tracked && face!=Vector2.zero;
         AxleLayout Axles => AxleLayout.For(Team.Stats);
         float TurnRadius => Tracked ? 4.6f : Axles.Radius;
         internal float Rack => wheels.Rack;

@@ -255,13 +255,14 @@ namespace Siltline
             AtPoint = s.Position;
             Number = s.LastReceived;
             Accepted = s.Accepted;
-            Unable = s.OrderFailed || s.Leader.Stalled;
+            bool heldUp=s.Leader.HeldUp;
+            Unable = s.OrderFailed || heldUp;
             Safe = s.Safe;
             Destination = s.Destination;
             Working = s.Work != null;
             OnMission=s.Mission!=null;
             Paused=Working && s.Work.ResumeAt>tick;
-            Response = s.Response;
+            Response = heldUp && !s.OrderFailed ? "Held up: no way through" : s.Response;
             People = new PersonReport[s.People.Length];
             GarrisonName = null;
             Wounded = Present = Held = Dead = 0;
@@ -279,7 +280,7 @@ namespace Siltline
                 if (s.Party >= 0 && (p.Position-Destination).sqrMagnitude > (AtPoint-Destination).sqrMagnitude)
                     AtPoint = p.Position;
                 if (Sighting.Recent(p.SawAt,p.HeardAt,tick)) Contact = true;
-                if (p.Duty == Duty.Moving || p.Duty == Duty.Returning || p.Duty == Duty.SeekingShelter) Moving = true;
+                if (p.EnRoute) Moving=true;
                 if (p.Building >= 0 && (Garrison < 0 || Garrison == p.Building))
                 {
                     Garrison = p.Building;

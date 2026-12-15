@@ -277,7 +277,7 @@ namespace Siltline
         public readonly bool Sheltered, Recovered, Running, Smoking;
         // Snapshot small, visible distinctions with the roll call. Cards
         // must never poll a person, their helper or a live route for updates.
-        internal readonly bool HeldUp, Approaching, Dragging, Transferring, UnderFire, InTrench;
+        internal readonly bool EnRoute, HeldUp, Approaching, Dragging, Transferring, UnderFire, InTrench;
         // Resting, watching or alert in a trench, as of this roll call.
         internal readonly Vigil Vigil;
         internal readonly byte AidPercent;
@@ -312,11 +312,12 @@ namespace Siltline
             InTrench=p.InTrench;
             Vigil=p.Vigil;
             Recovered=p.Recovered;
-            HeldUp=p.Stalled && !p.Walking && p.Mobile;
+            EnRoute=p.Mobile && (p.TravelPending || Duty is Duty.Moving or Duty.Returning or Duty.SeekingShelter);
+            HeldUp=p.HeldUp;
             Approaching=p.Duty==Duty.Assisting && p.Walking;
             Dragging=p.Duty==Duty.Carrying && p.Dragging || p.Duty==Duty.Evacuated && p.Helper?.Dragging==true;
             CarePartner=p.CarePartner;
-            Transferring=!p.Team.Stats.Human && tick<p.Team.TransferUntil && !p.Walking && p.Health!=Condition.Dead;
+            Transferring=!p.Team.Stats.Human && tick<p.Team.TransferUntil && !p.TravelPending && p.Health!=Condition.Dead;
             AidPercent=p.Health is Condition.Injured or Condition.Unable ?
                 (byte)Mathf.Clamp((int)(p.Aid*100),0,99) : (byte)0;
             Building = p.Inside ? p.Building.Id : -1;
@@ -543,11 +544,10 @@ namespace Siltline
                 if (helping) return "Giving aid";
                 if (approaching) return "Going to help";
                 if (shelter) return "Seeking shelter";
-                if (People[0].HeldUp) return "Held up";
+                if (waiting && (People[0].HeldUp || moving==0)) return "Held up";
                 if (TrenchPosts!=null && !waiting)
                     return trenched==Present ? HoldingTrench : TakingTrench;
                 if (EnRoute) return Label(running*2>moving ? "Running to " : crawling*2>moving ? "Crawling to " : "Moving to ",Place);
-                if (waiting) return "Held up";
                 if (Wounded>0) return "Injured";
                 if (Damaged) return "Damaged";
                 if (resting) return "Resting";

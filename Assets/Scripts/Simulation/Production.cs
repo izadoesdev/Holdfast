@@ -309,7 +309,7 @@ namespace Siltline
                     if (!p.Mobile || p.Inside) continue;
                     float gap=radius+(p.Team.Stats.Human ? .46f : 3.2f);
                     if (Battlefield.DistanceToLine(p.Position,a,b)<gap) return false;
-                    if (p.Team.Side==f.Side && p.Walking && DistanceSquared(p.Goal,b)<gap*gap) return false;
+                    if (p.Team.Side==f.Side && p.TravelPending && DistanceSquared(p.Goal,b)<gap*gap) return false;
                 }
                 return true;
             }
@@ -368,7 +368,7 @@ namespace Siltline
         {
             int reach=12+Of(side).Bonus(role==Role.Workshop ? Tech.ToolCarts : Tech.Transport);
             foreach (var truck in vehicles)
-                if (truck.Team.Side==side && truck.Team.Role==role && truck.Mobile && !truck.Walking &&
+                if (truck.Team.Side==side && truck.Team.Role==role && truck.Mobile && !truck.TravelPending &&
                     (truck.Position-at).sqrMagnitude<=reach*reach) return true;
             return false;
         }
@@ -395,7 +395,7 @@ namespace Siltline
                 }
                 if (s.Wiped || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
                 bool freight=s.Stats.Cargo>0;
-                if (freight ? s.Leader.Walking : !s.Stats.Human) continue;
+                if (freight ? s.Leader.TravelPending : !s.Stats.Human) continue;
                 if (s.Reserve<s.Capacity)
                 {
                     foreach (var depot in f.Sites)
@@ -409,7 +409,7 @@ namespace Siltline
                     if (!freight && s.Reserve<s.Capacity)
                         foreach (var truck in vehicles)
                         {
-                            if (truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Team.Supply!=null || truck.Walking ||
+                            if (truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Team.Supply!=null || truck.TravelPending ||
                                 !truck.Mobile || truck.Team.Reserve==0) continue;
                             int reach=truck.Team.Role==Role.IFV ? f.IfvReach : f.TruckReach;
                             if ((truck.Position-s.Position).sqrMagnitude>reach*reach) continue;

@@ -852,14 +852,13 @@ namespace Siltline
             float margin = job.Line ? job.Plan.Width*.5f+.4f : .9f;
             foreach (var team in Teams(f.Side))
             {
-                if (team.Safe || team.Isolated || team.Work == job) continue;
+                if (team.Safe || team.Isolated) continue;
                 // Everyone takes their own shortest way off, so the leader moves
                 // last: before it walks, nobody follows its path across the site.
                 for (int i = team.People.Length-1; i >= -1; --i)
                 {
                     var p = i >= 0 ? team.People[i] : team.Leader;
-                    if ((i >= 0 && p == team.Leader) || !p.Mobile || p.Building!=null || p.Walking || p.Stalled ||
-                        p.Duty is not (Duty.Waiting or Duty.Holding) || job.Away(p.Position) > margin) continue;
+                    if ((i >= 0 && p == team.Leader) || !p.CanStepAside(Ticks) || job.Away(p.Position)>margin) continue;
                     p.Accept(Map,Aside(job,p.Position,team.Stats.Travel),p.LastOrder);
                 }
             }
@@ -1157,11 +1156,11 @@ namespace Siltline
             float reach = w.Line ? w.Plan.Width*.5f+2.2f : w.Building!=null ? w.Reach+1.35f : 2.8f;
             if (w.ResumeAt>Ticks) return;
             bool digger = s.Role == Role.Mole && w.Type == Works.Trench;
-            if (!digger && w.Away(leader.Position) > reach && !leader.Walking)
+            if (!digger && w.Away(leader.Position) > reach)
             {
                 bool arriving=false;
                 foreach (var member in s.People)
-                    if (member.Mobile && (member.Walking || w.Away(member.Position)<=reach)) { arriving=true; break; }
+                    if (member.Mobile && (member.TravelPending || w.Away(member.Position)<=reach)) { arriving=true; break; }
                 if (!arriving) { EndApproach(s,stuck:true); return; }
             }
             if (w.CountedAt != Ticks)
@@ -1190,7 +1189,7 @@ namespace Siltline
                 if (Parked(s.Side,Role.Workshop,w.Start)) rate*=f.WorkshopRate;
                 foreach (var p in s.People)
                 {
-                    if (rate<=0 || !p.Mobile || p.Walking || p.LastOrder!=s.LastOrder ||
+                    if (rate<=0 || !p.Mobile || p.TravelPending || p.LastOrder!=s.LastOrder ||
                         p.Duty is Duty.Resting or Duty.SeekingShelter or Duty.Assisting or Duty.Carrying or Duty.Evacuated ||
                         p.Inside && (w.Building!=p.Building || !p.AtPost) || w.Away(p.Position)>reach) continue;
                     if (s.Stats.Human && (p.UnderFire(Ticks) || p.Pinned || p.DiveUntil>Ticks || p.Helper!=null))

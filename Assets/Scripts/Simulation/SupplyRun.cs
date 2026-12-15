@@ -601,9 +601,17 @@ namespace Siltline
             {
                 Loading=PickupFirst(s.Reserve,s.Capacity,s.Position,source)
             };
-            if (s.Holding || s.Leader.Walking || s.InboundOrder || s.LastReceived!=truck.Issued)
-                Transmit(s,Intent.SupplyWait,s.Position,"Supply wait");
+            StopSupplyTravel(s,"Supply wait");
             return null;
+        }
+
+        // A parked truck needs no radio round trip. Cancel outstanding travel,
+        // including a retry or an order that has not reached the driver yet.
+        void StopSupplyTravel(Section team,string reason)
+        {
+            if (team.Holding || team.Leader.TravelPending || team.InboundOrder ||
+                team.LastReceived!=Desk(team.Side).Units[team.Id].Issued)
+                Transmit(team,Intent.SupplyWait,team.Position,reason);
         }
 
         void DetachSupply(Section s)
@@ -623,9 +631,7 @@ namespace Siltline
             // Held by order, not stopped short: the same bay is still first choice.
             line.Bay=null;
             Map.Routes.LeaveBay(line);
-            var team=blue[truck.Id];
-            if (pause && (team.Leader.Walking || team.InboundOrder || team.LastReceived!=truck.Issued))
-                Transmit(team,Intent.SupplyWait,team.Position,"Pause supply");
+            if (pause) StopSupplyTravel(blue[truck.Id],"Pause supply");
         }
 
         // Route previews must use the same reserve floor as a real pickup,
@@ -638,10 +644,7 @@ namespace Siltline
             if (SupplyFor(truck)==null) return;
             var team=blue[truck.Id];
             DetachSupply(team);
-            // A parked truck can take another route immediately, even while
-            // paused. A moving truck still needs a real stop over the radio.
-            if (team.Leader.Walking || team.InboundOrder || team.LastReceived!=truck.Issued)
-                Transmit(team,Intent.SupplyWait,team.Position,"End supply");
+            StopSupplyTravel(team,"End supply");
         }
 
         void ReportStock(Force f,Site site,int minimum=2)
@@ -667,7 +670,7 @@ namespace Siltline
             if (site?.Priority==Urgency.Paused || site!=null && site.Ammo>=site.Goal)
             {
                 string status=site.Priority==Urgency.Paused ? "Road paused" : "Site stocked";
-                if (line.Status!=status && s.Leader.Walking) Transmit(s,Intent.SupplyWait,s.Position,"Supply wait");
+                if (line.Status!=status) StopSupplyTravel(s,"Supply wait");
                 line.Status=status;
                 return;
             }
@@ -799,7 +802,7 @@ namespace Siltline
             // A stationary truck can serve a moving group alongside it.
             // A building accepts a delivery only from an actual docking spot.
             const float tolerance=SupplyRun.DockReach;
-            if (!s.Leader.Walking && DistanceSquared(s.Position,at)<=reach*reach)
+            if (!s.Leader.TravelPending && DistanceSquared(s.Position,at)<=reach*reach)
             {
                 if (stop==null) { Map.Routes.LeaveBay(line); return true; }
                 if (line.BayLeg!=leg || !line.Bay.HasValue)

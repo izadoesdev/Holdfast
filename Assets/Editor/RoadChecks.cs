@@ -7,11 +7,71 @@ namespace Siltline.Editor
     {
         public static void Run()
         {
+            ParkedOrders();
             AssignedSupply();
             WreckClearance();
             InterruptedPass();
             Crossing(new Vector2(185.5f,40.5f),true);
             Crossing(new Vector2(70.5f,40.5f),false);
+        }
+
+        // Keep the lane closed until the driver pauses between retries.
+        internal static int BlockTrip(Skirmish game,Person driver)
+        {
+            int tick=game.Ticks;
+            driver.Headway=0;
+            while (!driver.Stalled && tick<game.Ticks+460)
+            {
+                game.Map.Routes.NewTick();
+                driver.Step(game.Map,++tick);
+            }
+            driver.Headway=1;
+            if (!driver.Stalled || driver.Walking) throw new InvalidOperationException("No retry pause");
+            return tick;
+        }
+
+        static void ParkedOrders()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            var game=new Skirmish(layout);
+            var start=new Vector2(185.5f,40.5f);
+            var goal=start+Vector2.right*30;
+            var team=game.StageCheck(1,Role.Hauler,start);
+            var driver=team.Leader;
+            var truck=game.Groups[team.Id];
+            driver.Facing=Vector2.right;
+            if (!game.Move(truck,goal)) throw new InvalidOperationException("Move refused");
+            for (int i=0;i<120 && !driver.Walking;i++) game.Tick();
+            if (!driver.Walking) throw new InvalidOperationException("Truck never departed");
+            int tick=BlockTrip(game,driver);
+            game.Headquarters.Receive(new RollCall(team,tick),tick);
+            game.UpdateCourse(truck);
+            if (!truck.ActiveOrder || truck.Course.Count==0 || game.AvailableTruck(truck))
+                throw new InvalidOperationException("A truck waiting to retry lost its route or became available");
+            var obstruction=truck.Feedback;
+            if (truck.Activity!="Held up" || obstruction==team.Response)
+                throw new InvalidOperationException("Missing temporary obstruction report");
+            team.Reserve=0;
+            var depot=new Site { Type=Works.Depot, Position=driver.Position, Ammo=100 };
+            game.Sites.Add(depot);
+            game.Distribute(game.Company);
+            if (team.Reserve!=0) throw new InvalidOperationException("A blocked truck loaded before parking");
+            driver.MakeWay(Vector2.right,tick+1);
+            for (int i=0;i<360;i++)
+            {
+                game.Map.Routes.NewTick();
+                driver.Step(game.Map,++tick);
+            }
+            game.Headquarters.Receive(new RollCall(team,tick),tick);
+            game.UpdateCourse(truck);
+            if (truck.Feedback==obstruction || truck.Course.Count!=0)
+                throw new InvalidOperationException("Old obstruction or route still reported after arrival");
+            if (driver.Goal!=goal || (driver.Position-goal).sqrMagnitude>1 || !game.AvailableTruck(truck))
+                throw new InvalidOperationException("Traffic diverted a retry or the truck stayed reserved after arrival");
+            driver.MakeWay(Vector2.right,tick+1);
+            driver.Step(game.Map,++tick);
+            if (!driver.Walking) throw new InvalidOperationException("An idle truck could not clear a lane");
         }
 
         static void AssignedSupply()

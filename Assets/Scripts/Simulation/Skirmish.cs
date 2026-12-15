@@ -294,7 +294,7 @@ namespace Siltline
                 return;
             }
             if (!s.Leader.Mobile) return;
-            foreach (var p in s.People) if (p.Mobile && p.Walking) return;
+            foreach (var p in s.People) if (p.Mobile && p.TravelPending) return;
             if (s.ExitPost!=null) HoldPosition(s,s.ExitPost.Host,staffing:Desk(s.Side).Units[s.Id].Staffing);
             else
             {
@@ -315,7 +315,7 @@ namespace Siltline
                 return;
             }
             var f = Of(s.Side);
-            bool digging = s.Role == Role.Mole && s.Work?.Type == Works.Trench && !s.Leader.Walking && s.Work.Done > 0;
+            bool digging = s.Role == Role.Mole && s.Work?.Type == Works.Trench && !s.Leader.TravelPending && s.Work.Done > 0;
             if (s.Work?.Building!=null)
             {
                 var job=s.Work;
@@ -357,6 +357,7 @@ namespace Siltline
                     }
                 }
             }
+            bool wasHeldUp=s.Leader.HeldUp;
             March(s);
             if (s.Stats.Human) s.PaceEscort(Map.Routes,Ticks);
             bool quiet=s.Stats.Human && s.Party<0 && !s.Overwatch && s.Work==null &&
@@ -390,13 +391,8 @@ namespace Siltline
                 s.BreakStep(Ticks,quiet);
                 s.WatchStep(Ticks);
             }
-            if (s.Work != null && s.Leader.Mobile && !s.Leader.Walking) AdvanceWork(s);
-            if (s.Leader.Stalled && !s.Leader.Walking && s.Response != "Held up: no way through")
-            {
-                s.Response = "Held up: no way through";
-                radio.Report(s,Supported(s));
-            }
-            if (s.NextReport <= Ticks) radio.Report(s,Supported(s));
+            if (s.Work != null && s.Leader.Mobile && !s.Leader.TravelPending) AdvanceWork(s);
+            if (s.NextReport<=Ticks || wasHeldUp!=s.Leader.HeldUp) radio.Report(s,Supported(s));
         }
 
         // The front follows recent reports and friendly units in contact, not

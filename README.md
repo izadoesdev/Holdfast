@@ -330,9 +330,14 @@ Shift-right-click a plan to queue it once. Cancelling the first plan
 keeps the next job in line, even while the first order is still on the
 radio. Press **X** to clear the whole queue and hold the crew in place.
 
-Teams passing through a new construction site keep their destination.
+Passing traffic and new construction plans leave units on **Hold** in place.
+If the ground under a unit becomes impassable, it moves to the nearest
+open spot. Teams crossing a planned site keep their destination.
 If work finishes or you cancel it, crews still on the way stop and
 can take their next assignment.
+
+A team waiting to retry a blocked route shows **Held up** and keeps
+its route on the map. Pausing or detaching a truck stops these retries.
 
 ## Controls
 

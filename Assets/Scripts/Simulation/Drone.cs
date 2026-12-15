@@ -17,7 +17,7 @@ namespace Siltline
                 if (Isolated || Safe || Wiped || Work!=null || Garrison!=null || Queue.Count!=0 || !Leader.Mobile)
                     return false;
                 foreach (var p in People)
-                    if (p.Mobile && (p.Walking || p.Stalled || p.Duty!=Duty.Waiting || p.Inside ||
+                    if (p.Mobile && (p.TravelPending || p.Duty!=Duty.Waiting || p.Inside ||
                         p.PostedAt!=null || p.LastOrder!=LastOrder)) return false;
                 return true;
             }
