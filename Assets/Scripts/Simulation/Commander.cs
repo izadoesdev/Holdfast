@@ -538,7 +538,10 @@ namespace Siltline
                     hurt[g.Id]=losses;
                 }
                 if (!review || g.Party>=0 || g.Safe) continue;
-                if (planEconomy && (g.ReportedAt<0 || g.Dead<g.People.Length)) ++roster[(int)g.Role];
+                // Away from the flags a depleted section that can't be refilled no
+                // longer fills its role; at a flag one able person still holds it.
+                if (planEconomy && (g.ReportedAt<0 || g.Dead<g.People.Length && (towns.Count>0 || !lightDuty.Contains(g.Id))))
+                    ++roster[(int)g.Role];
                 if (g.Ready && !g.Busy && g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry &&
                     (g.Role is Role.Hauler or Role.Workshop or Role.Ambulance or Role.Medic ||
                      (g.Role is Role.IFV or Role.AFV) && g.Id!=escort))
@@ -1142,10 +1145,11 @@ namespace Siltline
                 Orders.Add(Direction.Build(Works.Clinic,home+side*16,facing));
             }
             else if (retry && !own.OpenCountry && Rebuild()) { }
-            // Once every flag has its section, dig in at the ones we hold.
-            else if (retry && townMatch && !saveForUnit && !due && crews>0 && TownWorks()) { }
             else if (retry && !needsPost && (full && (!due || Blueprint.Of(next.Type).Slots==0) || !saveForUnit && !due) &&
                 ExpandServices(minutes,full,hasArmour)) { }
+            // Once every flag has its section and new slots are under way,
+            // dig in at the ones we hold.
+            else if (retry && townMatch && !saveForUnit && !due && crews>0 && TownWorks()) { }
             // One new job at a time, so the crews aren't spread thin.
             else if (build && own.Supplies>=budget && own.Personnel>=Blueprint.Of(next.Type).Staff)
             {
@@ -2034,11 +2038,6 @@ namespace Siltline
                     if (!runs.TryGetValue(g.Id,out var run) || !run.Active) armour.Add(g);
                     continue;
                 }
-                if (towns.Count==0 && lightDuty.Contains(g.Id) && TownSection(g.Role))
-                {
-                    if (!Engaged(g,tick)) Defend(g,tick,reports);
-                    continue;
-                }
                 if (g.Role==Role.AntiArmor && hunting) { hunters.Add(g); continue; }
                 if (g.Role==Role.Medic || Cover(g,reports)) continue;
                 if (!g.Stats.Human) continue;
@@ -2052,6 +2051,14 @@ namespace Siltline
             {
                 TownOrders(reports);
                 return;
+            }
+            // Depleted sections take the posts at home; full ones go forward.
+            for (int i=0;i<available.Count;i++)
+            {
+                var g=available[i];
+                if (!lightDuty.Contains(g.Id) || assault.Contains(g.Id)) continue;
+                if (defender!=null && !lightDuty.Contains(defender.Id)) { available[i]=defender; defender=g; }
+                else if (holder!=null && !lightDuty.Contains(holder.Id)) { available[i]=holder; holder=g; }
             }
 
             // A building of its own being overrun counts as a threat even unseen.
@@ -2161,7 +2168,7 @@ namespace Siltline
                 {
                     if (assault.Count==2) break;
                     if (assault.Contains(g.Id) || members+g.Present>MemberLimit) continue;
-                    if (pass==0 && assault.Count>0 && g.Role==available[0].Role) continue;
+                    if (pass==0 && (lightDuty.Contains(g.Id) || assault.Count>0 && g.Role==available[0].Role)) continue;
                     assault.Add(g.Id);
                     members+=g.Present;
                     lastCommitment.Add(g.Id);

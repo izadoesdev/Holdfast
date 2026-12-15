@@ -524,7 +524,7 @@ namespace Siltline.Editor
                 $"{challenge.Seconds:F1}s (company {challenge.CompanyScore}, rival {challenge.RivalScore}, replay {challenge.StateHash():X})";
             bool defended=false;
             var deployed=new HashSet<Role>();
-            int peakLines=0,earlyPosts=0;
+            int peakLines=0,earlyPosts=0,dugIn=-1;
             while (game.Winner==0 && game.Ticks<20*(Town.Standard+120))
             {
                 game.Tick();
@@ -548,11 +548,18 @@ namespace Siltline.Editor
                             if (g.Ready && g.Stats.Human && !g.EnRoute && Vector2.Distance(g.Position,town.Center)<Town.Radius)
                             { ++staffed; break; }
                 defended|=staffed==game.Towns.Count && game.Seconds<=900;
+                // The rival digs a gun pit at a flag it holds and its guard mans it.
+                if (dugIn<0)
+                    foreach (var s in game.Sections(-1))
+                        if (s.Garrison is Structure pit && pit.BuiltBy<0 && pit.Model=="MGNest")
+                            foreach (var town in game.Towns)
+                                if (town.Owner<0 && (pit.Center-town.Center).sqrMagnitude<18*18) dugIn=(int)game.Seconds;
                 Require(game.Resident.Attacks==0 && !game.Company.Sites[0].Lost,"scripted base attack");
             }
             Require(defended && game.Result==Ending.TownsLost && game.RivalScore>=Town.Standard,
                 $"passive battle: defended={defended}, score {game.RivalScore} at {game.Seconds}s");
             Require(game.Seconds>=Town.Standard/5+Town.Seconds,"faster than a five-town sweep");
+            Require(dugIn>=0,"no manned gun pit at a town the rival holds");
             Require(earlyPosts>=game.Towns.Count && peakLines<=game.Towns.Count,
                 $"staffing five flags: {earlyPosts} sections by minute ten, peak rifles={peakLines}");
             Require(deployed.Contains(Role.AntiArmor) && deployed.Contains(Role.Guard) &&
@@ -579,7 +586,7 @@ namespace Siltline.Editor
             player.FinishTownCheck();
             Require(player.Result==Ending.TownsWon,$"company score {player.CompanyScore} vs {player.RivalScore}");
             return summary+$"; deployed {string.Join(", ",deployed)}, peak rifles={peakLines}"+
-                $"; resident staffed every flag and won at {game.Seconds:F0}s; company won at {player.Seconds:F0}s";
+                $"; resident staffed every flag, manned a gun pit at a held town at {dugIn}s and won at {game.Seconds:F0}s; company won at {player.Seconds:F0}s";
         }
     }
 }
