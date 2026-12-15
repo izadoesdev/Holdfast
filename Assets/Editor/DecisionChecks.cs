@@ -85,6 +85,7 @@ namespace Siltline.Editor
             ObjectiveArrival(vale,field,true);
             ObjectiveCosts(vale,field);
             LocalObjectives(vale,field);
+            ContestedCheckpoint();
             ServiceRounds(vale,field);
             ReportedLoads(vale,field);
             ServiceBudget(vale,field);
@@ -672,6 +673,63 @@ namespace Siltline.Editor
             Refresh(2001);
             Require(ai.Orders.Exists(d=>d.Reason=="Contest nearby ground" && d.Point==nearby.Door),
                 "Walked past a nearby player structure");
+        }
+
+        static void ContestedCheckpoint()
+        {
+            const int seed=89,contact=10000;
+            var game=new Skirmish(Vale.Load(District.DryHollow),new MatchRules(BattleMode.Conquest),seed);
+            game.EnableDuel();
+            var own=game.Rival;
+            // Start with enough for the first trip and a guard at home.
+            for (int i=0;i<3;i++)
+            {
+                own.Personnel+=Profile.Roster[(int)Role.Line].Personnel;
+                own.Supplies+=own.UnitCost(Role.Line);
+                string error=game.Deploy(own,Role.Line,out _);
+                Require(error==null,"Could not muster checkpoint groups: "+error);
+            }
+            var ai=game.Resident;
+            var ops=ai.Operations;
+            var desk=game.ResidentDesk;
+            game.Tick();
+            Require(ops.Count>0 && ops[0].Kind==Approach.Stop && desk.KnownBases.ContainsKey(0),
+                "No opening checkpoint toward the known FOB");
+            var blocked=ops[0].Objective;
+            float span=Vector2.Distance(own.Yard,game.Company.Yard), closest=span;
+            int retry=-1,reviews=0,guard=0;
+            while (game.Ticks<8*60*Production.TicksPerSecond && game.Winner==0 && ai.Secured==0)
+            {
+                // Keep the original stop contested through the next decision,
+                // then let the sighting expire. The distant FOB gets no updates.
+                if (retry<0 && game.Ticks%game.Rules.ReviewInterval==0)
+                    desk.Receive(new Sighting(contact,game.Ticks,"Test",blocked,Vector2.right,Role.Line),game.Ticks);
+                game.Tick();
+                if (game.LastCommandTick!=game.Ticks || !ops[0].Failed) continue;
+                if (retry<0)
+                    for (int i=1;i<ops.Count;i++)
+                        if (ops[i].Kind==Approach.Stop) { retry=i; break; }
+                if (retry<0 || ops[retry].End>=0) continue;
+                int home=0;
+                foreach (var s in game.Sections(-1))
+                {
+                    if (s.Wiped || s.Safe || !s.Leader.Mobile || s.Role is not (Role.Line or Role.Guard)) continue;
+                    if (!ai.Committed(s.Id))
+                    {
+                        if (Vector2.Distance(s.Position,own.Yard)<60) ++home;
+                    }
+                    else if (!desk.Contacts.ContainsKey(contact))
+                        closest=Mathf.Min(closest,Vector2.Distance(s.Position,game.Company.Yard));
+                }
+                guard=reviews==0 ? home : Mathf.Min(guard,home);
+                ++reviews;
+            }
+            float shift=retry<0 ? 0 : Vector2.Distance(blocked,ops[retry].Objective);
+            string result=$"Conquest seed {seed} at {game.Seconds:F0}s, retry moved {shift:F0} m, {reviews} reviews, "+
+                $"{ai.Secured} stops, {span-closest:F0} m from home toward FOB after contact faded, minimum home groups {guard}";
+            Debug.Log(result);
+            Require(retry>=0 && shift>30 && !ops[retry].Failed && ops[retry].End>=0 && ai.Secured>0 &&
+                reviews>=2 && guard>0 && closest<span*.8f && desk.KnownBases.ContainsKey(0),result);
         }
 
         static void NormalProgression(Vale vale)

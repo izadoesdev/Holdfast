@@ -205,6 +205,7 @@ namespace Siltline
         internal int Secured => secured;
         internal bool Committed(int id) => assault.Contains(id);
         Works PostType => secured==1 ? Works.Bunker : Works.Outpost;
+        const float PairDiversionReach=60;
         Vector2? diversion;
         int resumeAt, nextDiversion;
         readonly HashSet<int> visitedStructures=new();
@@ -354,6 +355,26 @@ namespace Siltline
             return weight*(16f/600);
         }
 
+        Vector2 NextStop(CommandPost reports)
+        {
+            var stop=stops[secured];
+            if (stopRetries==0) return Uncovered(stop);
+
+            // A contested stop can stay blocked even with a different approach.
+            // Allow room for the terrain search beyond a pair's diversion range.
+            const float shift=PairDiversionReach+20;
+            float offset=stopRetries%2==1 ? shift : -shift;
+            for (int i=0;i<2;++i,offset=-offset)
+            {
+                var point=stop+side*offset;
+                var at=Battlefield.Clamp(point);
+                if (map!=null && !map.Routes.NearestReachable(Frontier,point,Travel.Foot,out at,12)) continue;
+                at=Uncovered(at);
+                if (Exposure(at)<=0 && Recent(reports,at,now)==0) return at;
+            }
+            return Uncovered(stop);
+        }
+
         bool Choose(CommandPost reports)
         {
             float best=float.PositiveInfinity;
@@ -403,11 +424,7 @@ namespace Siltline
             // A distant report offers only the next stop, never the final site,
             // and never one its reports put in the enemy's field of fire.
             // Prefer a direct local visit unless it entails a costly detour.
-            if (needsStop)
-            {
-                if (secured<stops.Length) stops[secured]=Uncovered(stops[secured]);
-                Consider(0,stops[secured],60+Mathf.Min(3,stopRetries)*12);
-            }
+            if (needsStop) Consider(0,NextStop(reports),60+Mathf.Min(3,stopRetries)*12);
             checkpoint=needsStop && objectiveKey==0 && best<float.PositiveInfinity;
             if (checkpoint || objectiveKey!=0) return true;
             if (known) return false;
@@ -1587,7 +1604,7 @@ namespace Siltline
                 // flank; a group alone only closes on what is near. Neither
                 // turns aside for the company's main FOB and whoever is at it:
                 // that is an attack of its own, planned as one.
-                float reach=assault.Count==2 && map!=null ? 60 : 42, nearest=reach*reach;
+                float reach=assault.Count==2 && map!=null ? PairDiversionReach : 42, nearest=reach*reach;
                 bool main=reports.KnownBases.TryGetValue(0,out var headquarters);
                 // Infantry without anti-armour or a tank leave reported armour,
                 // and the ground it was reported to cover, alone.
@@ -1699,13 +1716,10 @@ namespace Siltline
             else
             {
                 approaches.Clear();
-                // A failed stop keeps its place in the sequence but retries
-                // from a different pair of reachable map cells.
-                float shift=stopRetries==0 ? 0 : stopRetries%2==1 ? 14 : -14;
+                var stage=Vector2.MoveTowards(Frontier,objective,Mathf.Min(48,Vector2.Distance(Frontier,objective)*.55f));
                 for (int i=0;i<2;++i)
                 {
-                    var stage=Vector2.MoveTowards(Frontier,objective,Mathf.Min(48,Vector2.Distance(Frontier,objective)*.55f));
-                    var at=stage+side*(shift+(i==0?-5:5));
+                    var at=stage+side*(i==0?-5:5);
                     if (map!=null && map.Routes.NearestReachable(Frontier,at,Travel.Foot,out var open,12)) at=open;
                     approaches.Add(at);
                 }
@@ -2289,6 +2303,8 @@ namespace Siltline
                 if (tick-arrived>=400 && (CheckpointReady() || tick-arrived>=1200) && distance<22 &&
                     Recent(reports,objective,tick)==0)
                 {
+                    // Only a stop actually held becomes the next leg's starting point.
+                    stops[secured]=objective;
                     ++secured;
                     stopRetries=0;
                     if (Choose(reports)) StartLeg(reports);
