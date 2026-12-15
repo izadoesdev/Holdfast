@@ -50,7 +50,7 @@ namespace Siltline
             }
 
             // Unserved shortages first. A paused or blocked route still needs attention.
-            int Rank => Paused || Interrupted || Service?.Paused==true || Service?.Blocked==true ? 1 :
+            int Rank => Paused || Interrupted || Service?.Blocked==true ? 1 :
                 Low && !Covered ? 0 : Low ? 2 : Stock<0 ? 3 : Missing>0 ? 4 : 5;
             public static int Compare(SupplyPoint a,SupplyPoint b)
             {
@@ -113,7 +113,7 @@ namespace Siltline
                 group!=null && group.Stats.Cargo>0?" Shows cargo.":group!=null?" Shows rounds.":null;
             if (site?.Priority==Urgency.Paused) return ("Road paused","Open Supply to resume road deliveries.");
             if (Game.Serving(site,group) is SupplyLine line)
-                return (line.Paused?"Paused":line.Blocked?"Blocked":"Route",
+                return (line.Blocked?"Blocked":"Route",
                     Join(line.Truck.Call," / ",line.Status,Join(". Manage deliveries.",total)));
             var to=site?.Position??group.Position;
             var source=Game.SupplyPickup(site,to,group);
@@ -170,7 +170,7 @@ namespace Siltline
                 if (!Game.CanSupplyTo(site)) continue;
                 int coming=site.RunnerCarry;
                 foreach (var shuttle in shuttles)
-                    if (shuttle.Destination==site && !shuttle.Loading && !shuttle.Paused && !shuttle.Blocked && site.Priority!=Urgency.Paused)
+                    if (shuttle.Destination==site && !shuttle.Loading && !shuttle.Blocked && site.Priority!=Urgency.Paused)
                         coming+=Mathf.Max(0,shuttle.Truck.ReportedSupply.stock);
                 SupplyRun assigned=null;
                 // Automatic trucks can be reassigned away from their home site.
@@ -254,7 +254,7 @@ namespace Siltline
             if (!destination.Valid) return;
             // If the sole field truck is busy, preview the new destination in
             // one step. The original route keeps running until confirmation.
-            if (truck==null && shuttles.Count==1 && !shuttles[0].Paused)
+            if (truck==null && shuttles.Count==1)
             {
                 editing=shuttles[0];
                 truck=editing.Truck;
@@ -319,9 +319,6 @@ namespace Siltline
                 case Action.SupplyOrder:
                     if (truckOrder!=null) play.Refund(Game.Company.Queue.IndexOf(truckOrder));
                     else routeNotice=play.Order(new(Request.Recruit,value:(int)Role.Hauler)).Error;
-                    return;
-                case Action.PauseSupply:
-                    if (line!=null) play.Order(new(Request.PauseRoute,truck,flag:!line.Paused));
                     return;
                 case Action.CancelSupply:
                     if (BackFromSupply()) return;
@@ -497,13 +494,13 @@ namespace Siltline
             bool road=site!=null && site!=Game.Sites[0];
             if (road)
             {
-                string priority=site.Priority==Urgency.High?"High":site.Priority==Urgency.Paused?"Paused":"Normal";
+                string priority=site.Priority==Urgency.Paused?"Paused":"Normal";
                 Hitbox(new Rect(x,y,r.width-130,30),Action.Block,hasRoadTruck?
-                    "Automatic trucks serve sites by priority and demand. Field trucks run your assigned routes.":
+                    "Automatic trucks serve sites by demand. Field trucks run your assigned routes.":
                     "A forward base or depot adds an automatic truck. You can also dispatch a field truck.");
                 Text(RoadSummary(destination),x+4,y+15,14,!hasRoadTruck || destination.Interrupted?amber:quiet,max:r.width-135);
                 StationButton(new Rect(r.xMax-126,y,126,30),Join("Road  /  ",priority),Action.Route,destination.Id,
-                    site.Priority==Urgency.Paused?amber:ice,"Change road priority. Pausing also stops truck drops here.");
+                    site.Priority==Urgency.Paused?amber:ice,"Pause or resume truck deliveries here.");
                 y+=37;
             }
 
@@ -554,10 +551,10 @@ namespace Siltline
             string note=routeNotice;
             if (line!=null)
             {
-                StationButton(new Rect(x,y,104,39),line.Paused?"Resume":"Pause",Action.PauseSupply,0,line.Paused?calm:ice);
-                StationButton(new Rect(x+108,y,96,39),"Reroute",Action.EditSupply,0,paper);
-                StationButton(new Rect(x+208,y,r.width-208,39),"Detach",Action.CancelSupply,0,accent,"Keep the cargo and stop the shuttle");
-                note??=destination.Paused?"Resume the road to allow drops here.":line.Paused?"Cargo stays on board while paused.":
+                float half=(r.width-4)*.5f;
+                StationButton(new Rect(x,y,half,39),"Reroute",Action.EditSupply,0,paper);
+                StationButton(new Rect(x+half+4,y,half,39),"Detach",Action.CancelSupply,0,accent,"Keep the cargo and stop the shuttle");
+                note??=destination.Paused?"Resume the road to allow drops here.":
                     Join(line.Status," / ",Phrase("{0} stores delivered",line.Delivered));
             }
             else if (editing!=null)

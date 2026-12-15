@@ -16,10 +16,10 @@ namespace Siltline
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
         Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
-        CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
+        CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
-        PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
+        NextModel, FindReport, VisitReport, NextAlert, ReturnView,
         AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic
     }
@@ -1768,7 +1768,6 @@ namespace Siltline
                 case Action.SupplyPage:
                 case Action.CancelSupply:
                 case Action.QuickSupply:
-                case Action.PauseSupply:
                     hud.RouteAction(action,id);
                     break;
                 case Action.RadioPage:
@@ -2097,14 +2096,6 @@ namespace Siltline
                     bool enable=!Game.PostRequested(ring,request);
                     Result(Order(new(Request.PostTeam,value:(int)request,flag:enable){Site=ring}).Error,enable ?
                         $"{Profile.Roster[id].Name} requested for {ring.Name}" : $"{Profile.Roster[id].Name} request cancelled at {ring.Name}");
-                    break;
-                case Action.PostRunners:
-                    if (hud.Outpost==null) break;
-                    string runnerError=Order(new(Request.Runner,value:id){Site=hud.Outpost}).Error;
-                    if (id==2) Result(runnerError,hud.Outpost.RepeatRunner ?
-                        "A runner will collect supplies as needed" : "Runners will finish their current trips");
-                    else if (id==0) Result(runnerError,"Runners called back");
-                    else Result(runnerError,$"Runner sent from {hud.Outpost.Name}");
                     break;
                 case Action.NextModel:
                     hud.NextModel(id);

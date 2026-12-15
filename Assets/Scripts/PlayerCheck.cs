@@ -1157,16 +1157,10 @@ namespace Siltline
                 Require(game.PostStatus(post,Role.Line)=="On duty"?null:"Infantry arrival never reported");
                 for (int i=0;i<8;i++) yield return null;
                 Save(lens,target,"OutpostStaffed");
-                yield return Click(mouse,hud.ControlCenter(Action.PostRunners,1));
-                Require(post.Runners.fetching==1 && f.Queue.Count==0 ? null : "Send runner did not assign an occupant");
+                for (int i=0;i<100 && post.Runners.fetching==0;i++) game.Tick();
+                Require(post.Runners.fetching==1 && f.Queue.Count==0 ? null : "Outpost did not send an occupant for supplies");
                 for (int i=0;i<4;i++) yield return null;
                 Save(lens,target,"OutpostRunners");
-                yield return Click(mouse,hud.ControlCenter(Action.PostRunners,0));
-                Require(post.Runners==default ? null : "Recall left a runner heading out");
-                yield return Click(mouse,hud.ControlCenter(Action.PostRunners,2));
-                Require(post.RepeatRunner?null:"Repeat did not enable automatic supply trips");
-                yield return Click(mouse,hud.ControlCenter(Action.PostRunners,2));
-                Require(!post.RepeatRunner?null:"Repeat could not be switched off");
                 int firstStudies=snipers.Cost+ResearchNode.For(Tech.Carriers).Cost;
                 Require(f.CompletedStudies==2 && f.SpentPoints==firstStudies ? null : "Initial studies missing from report totals");
                 Skirmish.StudyForCheck(f,Role.Guard);
@@ -1234,8 +1228,6 @@ namespace Siltline
                 Require(game.SupplyFor(hauler)==null?null:"Inspecting an outpost dispatched a truck");
                 int postId=f.Sites.IndexOf(post);
                 yield return Click(mouse,hud.ControlCenter(Action.Route,postId));
-                Require(post.Priority==Urgency.High?null:"Cannot raise road priority");
-                yield return Click(mouse,hud.ControlCenter(Action.Route,postId));
                 Require(post.Priority==Urgency.Paused && !hud.HasPanelControl(Action.QuickSupply,0)?null:"Paused road still offered dispatch");
                 yield return Click(mouse,hud.ControlCenter(Action.Route,postId));
                 Require(post.Priority==Urgency.Normal?null:"Cannot resume road deliveries");
@@ -1245,10 +1237,10 @@ namespace Siltline
                 yield return null;
                 Save(lens,target,"SupplyMap");
                 var assigned=game.SupplyFor(hauler);
-                yield return Click(mouse,hud.ControlCenter(Action.PauseSupply));
-                Require(assigned.Paused && game.SupplyFor(hauler)==assigned?null:"Pause lost truck assignment");
-                yield return Click(mouse,hud.ControlCenter(Action.PauseSupply));
-                Require(!assigned.Paused?null:"Truck did not resume");
+                yield return Click(mouse,hud.ControlCenter(Action.Route,postId));
+                Require(post.Priority==Urgency.Paused && game.SupplyFor(hauler)==assigned?null:"Road pause lost truck assignment");
+                yield return Click(mouse,hud.ControlCenter(Action.Route,postId));
+                Require(post.Priority==Urgency.Normal && game.SupplyFor(hauler)==assigned?null:"Truck did not resume");
                 yield return Click(mouse,hud.ControlCenter(Action.EditSupply));
                 Require(!hud.HasPanelControl(Action.QuickSupply,0)?null:"Replacing an unchanged route would lose delivery history");
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,sniper.Id));
@@ -1365,9 +1357,6 @@ namespace Siltline
                 yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyStep,0));
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,secondTruck.Id));
-                yield return Click(mouse,hud.ControlCenter(Action.PauseSupply));
-                Require(game.SupplyFor(secondTruck).Paused && !game.SupplyFor(hauler).Paused?
-                    null:"Pause changed the other truck serving the same site");
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"SupplyFleet");
@@ -4231,7 +4220,7 @@ namespace Siltline
                     baseSite=game.Prebuild(Works.ForwardBase);
                     run=baseSite.Run;
                     site=Build(Works.Outpost,new Vector2(50,8));
-                    game.SetPriority(site,name=="Post" ? Urgency.High : Urgency.Paused);
+                    game.SetPriority(name=="Post" ? baseSite : site,Urgency.Paused);
                 }
                 else
                 {
@@ -4318,10 +4307,11 @@ namespace Siltline
                     run.State==Freight.Homebound && (at-run.Home).sqrMagnitude<1)
                 {
                     roads.Block(preferredBase.Value,3,Travel.Wheel);
-                    game.SetPriority(site,Urgency.High);
+                    game.SetPriority(baseSite,Urgency.Paused);
+                    game.SetPriority(site,Urgency.Normal);
                     changed=true;
                 }
-                if (name=="Pause" && frame is 40 or 110) game.PauseSupply(game.Groups[truck.Id],frame==40);
+                if (name=="Pause" && frame is 40 or 110) game.SetPriority(site,frame==40 ? Urgency.Paused : Urgency.Normal);
                 Sample(frame,truck);
                 if (other!=null)
                 {

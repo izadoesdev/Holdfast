@@ -105,26 +105,16 @@ namespace Siltline
             Text("Replacements cost full price.",r.x+4,r.y+11,14,quiet,max:r.width-8);
             Text("Supplies",r.x+4,r.y+36,16,paper,Type.Heavy);
             Text(StockReport(post),r.xMax-4,r.y+36,14,quiet,align:Align.Right,max:r.width-80);
-            string road=post.Priority==Urgency.Normal?"Normal priority":post.Priority==Urgency.High?"High priority":"Road paused";
+            string road=post.Priority==Urgency.Normal?"Pause road":"Resume road";
             float half=(r.width-4)*.5f;
             StationButton(new Rect(r.x,r.y+49,half,30),road,Action.Route,id,post.Priority==Urgency.Paused?amber:paper,
-                Join("Change truck priority from ",post.Parent?.Name??"the supply base",". Runners can still go on foot."));
+                "Pause or resume truck deliveries. Runners can still go on foot.");
             var supply=TruckAction(post,null);
             StationButton(new Rect(r.x+half+4,r.y+49,half,30),supply.label,Action.SupplyPost,id,ice,supply.help);
-            bool recall=post.Runners.fetching>0;
-            float send=recall?r.width-192:half;
-            StationButton(new Rect(r.x,r.y+83,send,30),recall?"Send another":"Send runner",
-                Action.PostRunners,1,ice,Phrase("One person will bring back up to {0} supplies on foot.",Skirmish.RunnerLoad));
-            StationButton(new Rect(r.x+send+4,r.y+83,recall?100:half,30),post.RepeatRunner?"Repeat on":"Repeat off",
-                Action.PostRunners,2,post.RepeatRunner?calm:paper,post.RepeatRunner ?
-                    "Stop sending runners after the current trips." : "Keep one runner collecting supplies when needed.");
             string idle=inside==0?"Send a team here first.":post.RunnerStores>0?
-                Phrase("Runners delivered {0} supplies in total.",post.RunnerStores):post.RepeatRunner?"Ready to collect supplies.":"Each runner makes one trip.";
-            Text(RunnerStatus(post)??idle,r.x+4,r.y+126,14,
+                Phrase("Runners delivered {0} supplies in total.",post.RunnerStores):"Runners collect supplies as needed.";
+            Text(RunnerStatus(post)??idle,r.x+4,r.y+98,14,
                 post.Runners.problem!=null?amber:post.Runners==default?quiet:calm,max:r.width-8);
-            if (recall)
-                StationButton(new Rect(r.xMax-84,r.y+83,84,30),"Recall all",Action.PostRunners,0,paper,
-                    "Turn off repeat and call back everyone heading out. Returning loads will arrive.");
         }
 
         string RunnerStatus(Site post)

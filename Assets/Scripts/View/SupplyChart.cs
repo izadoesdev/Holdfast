@@ -484,7 +484,7 @@ namespace Siltline
             foreach (var route in shuttles)
             {
                 var to=route.Destination?.Position??route.Target.Position;
-                bool paused=route.Paused || route.Destination?.Priority==Urgency.Paused;
+                bool paused=route.Destination?.Priority==Urgency.Paused;
                 RouteSegment(route.Source.Position,to,paused?quiet:route.Truck==truck?amber:Fade(amber,.65f),true,!paused && route.Truck==truck && route.Truck.EnRoute,
                     hasRoadTruck && route.Destination?.Parent==route.Source);
                 if (!paused) SupplyBay(route.Bay,route.Truck==truck?ice:amber);
