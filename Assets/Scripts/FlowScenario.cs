@@ -55,13 +55,17 @@ namespace Siltline
             peaks[phase]=Math.Max(worst,now-last);
             last=now;
             Check(field.Menu==expected,$"expected {expected}, got {field.Menu}");
+            if (expected==Panel.Report) Check(field.Root==Panel.Report,"results still cover a running battle");
             if (expected!=Panel.Field) Check(!field.Live,"field controls active under menu");
             Check(!field.Dragging && field.Rig?.Grabbing!=true && !field.Boxing,"gesture still active");
         }
 
-        void Input(Key key=Key.None,Action click=Action.Ground,int id=0,bool right=false)
+        void Input(Key key=Key.None,Action click=Action.Ground,int id=0,bool right=false,Key modifier=Key.None)
         {
-            InputSystem.QueueStateEvent(keyboard,key==Key.None?new KeyboardState():new KeyboardState(key));
+            var keys=new KeyboardState();
+            if (key!=Key.None) keys.Press(key);
+            if (modifier!=Key.None) keys.Press(modifier);
+            InputSystem.QueueStateEvent(keyboard,keys);
             var state=new MouseState{position=new Vector2(500,350)};
             if (click!=Action.Ground)
             {
@@ -229,11 +233,21 @@ namespace Siltline
                 Frame(Panel.Field);
                 Check(field.Live && field.Rig.Focus!=focus && field.Rig.Steered,"first camera input ignored");
                 if (battle==0) battleMs=last-start;
-                Input(Key.Space);
+                Input(Key.Space,battle==0 ? Action.Pause : Action.Ground);
                 yield return null;
                 Frame(Panel.Field);
-                Check(field.Paused,"pause ignored");
+                Check(field.Paused,"pause ignored or toggled twice");
                 if (battle==2) break;
+                if (battle==0)
+                {
+                    Input(Key.M,modifier:Key.LeftMeta);
+                    yield return null;
+                    Input(Key.Space,modifier:Key.RightCtrl);
+                    yield return null;
+                    Input(Key.Digit1,modifier:Key.RightMeta);
+                    yield return null;
+                    Check(field.Paused && !hud.ExpandedMap && field.First==null,"system chord ran a field shortcut");
+                }
                 Input();
                 yield return null;
                 Frame(Panel.Field);
@@ -243,8 +257,39 @@ namespace Siltline
                 Check(!field.Paused,"resume ignored");
                 if (battle==0)
                 {
-                    phase="outcome";
+                    phase="local menu";
                     var game=field.Game;
+                    var crew=game.StageCheck(1,Role.Mortar,game.Company.Yard);
+                    Input(click:Action.ToggleRoster);
+                    yield return null;
+                    Input();
+                    yield return null;
+                    Frame(Panel.Field);
+                    Input(click:Action.Group,id:crew.Id);
+                    yield return null;
+                    Input();
+                    yield return null;
+                    Frame(Panel.Field);
+                    Input(click:Action.AimMission);
+                    yield return null;
+                    Input();
+                    yield return null;
+                    Frame(Panel.Field);
+                    Input(click:Action.Menu);
+                    yield return null;
+                    Frame(Panel.Pause);
+                    Check(field.Mode==Tool.AimMission,"opening the menu cancelled the tool");
+                    game.Groups[crew.Id].Safe=true;
+                    Input();
+                    yield return null;
+                    Frame(Panel.Pause);
+                    Check(field.Mode==Tool.Select && field.First==null,"stale field tool under the menu");
+                    Input(click:Action.Options);
+                    yield return null;
+                    Frame(Panel.Options);
+
+                    // Advance under nested local menus as the shared LAN clock would.
+                    phase="outcome";
                     game.Rival.Sites[0].Lost=true;
                     game.Rival.Sites[0].Capture=1;
                     for (int i=0;i<20 && game.Winner==0;i++) game.Tick();
@@ -252,8 +297,14 @@ namespace Siltline
                     yield return null;
                     Frame(Panel.Report);
                     Check(game.Winner==1,"missing victory");
+                    Input(Key.Escape);
+                    yield return null;
+                    Frame(Panel.Report);
+                    Input(click:Action.Confirm,right:true);
+                    yield return null;
+                    Frame(Panel.Report);
                     phase="restart";
-                    Input(Key.Enter);
+                    Input(Key.NumpadEnter);
                     yield return null;
                     while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }
                     Frame(Panel.Field);
@@ -343,7 +394,7 @@ namespace Siltline
             Check(field.Marker!=other.Center,"N did not cycle alerts");
             Input();
             yield return null;
-            InputSystem.QueueStateEvent(keyboard,new KeyboardState(Key.LeftShift,Key.N));
+            Input(Key.N,modifier:Key.LeftShift);
             yield return null;
             Input();
             for (int i=0;i<36;i++) yield return null;
@@ -637,7 +688,11 @@ namespace Siltline
             yield return null;
             Check(!hud.ExpandedMap && hud.FieldLayer==MapLayer.Control && hud.ContestedAt(town.Center),"field overlay missed contest");
             PlayerCheck.Save(lens,lens.targetTexture,"ControlField");
-            field.Act(Action.PinLayer);
+            Input();
+            yield return null;
+            Input(click:Action.PinLayer);
+            yield return null;
+            Check(hud.FieldLayer==MapLayer.Field,"control overlay stayed pinned");
             yield return VisitAlerts(town);
             phase="town victory";
             game.FinishTownCheck();

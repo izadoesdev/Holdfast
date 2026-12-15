@@ -26,6 +26,7 @@ namespace Siltline
 
     internal struct BattleOrder
     {
+        internal const string Stale="Order expired / selection changed";
         internal int Side;
         internal Request Kind;
         internal Group Unit, Target;
@@ -62,13 +63,12 @@ namespace Siltline
                     if (group.Side!=side) return new Receipt { Error="Team belongs to another side" };
             var force=game.Of(side);
             var result=new Receipt();
-            const string stale="Order expired / selection changed";
             Assignment work=null;
             if (Kind is Request.Watch or Request.CancelWork or Request.Help)
             {
                 foreach (var item in force.Works)
                     if (item.Ticket==Ticket) { work=item; break; }
-                if (work==null) return new Receipt { Error=stale };
+                if (work==null) return new Receipt { Error=Stale };
             }
 
             bool accepted=true;
@@ -108,7 +108,7 @@ namespace Siltline
                 case Request.Fleet: result.Error=game.OrderUnit(force,Role.Hauler,true); break;
                 case Request.Refund:
                     var queue=force.Queue;
-                    if ((uint)Value>=queue.Count || queue[Value].Ticket!=Ticket) result.Error=stale;
+                    if ((uint)Value>=queue.Count || queue[Value].Ticket!=Ticket) result.Error=Stale;
                     else game.CancelProduction(Value,side);
                     break;
                 case Request.Priority: game.CyclePriority(Value,side); break;
@@ -122,7 +122,7 @@ namespace Siltline
                 case Request.Auto: result.Error=game.SetAutoResearch(Flag,side); break;
                 case Request.Resume: result.Error=game.ResumeStudies(side); break;
                 case Request.CancelStudy:
-                    result.Error=force.ActiveStudy?.Id==(Tech)Value ? game.CancelResearch(side) : stale;
+                    result.Error=force.ActiveStudy?.Id==(Tech)Value ? game.CancelResearch(side) : Stale;
                     break;
                 default: throw new InvalidDataException();
             }
