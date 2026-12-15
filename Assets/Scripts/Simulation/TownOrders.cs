@@ -7,6 +7,7 @@ namespace Siltline
     {
         readonly IReadOnlyList<Town> towns;
         readonly int[] townPosts, townSupport;
+        readonly bool[] townGuarded;
         // Use the first secure town as the next base, with an outpost at its edge.
         static readonly Step[] townProgram =
         {
@@ -55,6 +56,32 @@ namespace Siltline
             return index;
         }
 
+        static bool TownSection(Role role) => role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper;
+        static bool InsideTown(Vector2 at,Town town) => (at-town.Center).sqrMagnitude<=Town.Radius*Town.Radius;
+
+        static bool OnPost(Group g,Town town) => InsideTown(g.Position,town) &&
+            (!g.EnRoute || InsideTown(g.Destination,town));
+
+        // A section waiting for relief still holds the flag. Leave its post
+        // open in the plan until another section actually reports in there.
+        bool AwaitRelief(Group guard,CommandPost reports)
+        {
+            for (int i=0;i<towns.Count;++i)
+            {
+                var town=towns[i];
+                if (town.Owner!=own.Side || !OnPost(guard,town)) continue;
+                foreach (var g in reports.Units)
+                {
+                    if (g==guard || !TownSection(g.Role) || g.Party>=0 || !g.Ready || g.Pending || g.Busy ||
+                        g.Reserved || g.LowAmmo || g.ReportedAt<0 || now-g.ReportedAt>=CommandPost.Expiry ||
+                        recovering.ContainsKey(g.Id)) continue;
+                    if (OnPost(g,town) && (!NeedsRest(g) || g.Id<guard.Id)) return false;
+                }
+                return true;
+            }
+            return false;
+        }
+
         // Count only our reports and orders against the same public flags the
         // player sees. Keep one section on site, including through a neutralization.
         void TownOrders(CommandPost reports)
@@ -62,34 +89,44 @@ namespace Siltline
             System.Array.Clear(townPosts,0,townPosts.Length);
             System.Array.Clear(townSupport,0,townSupport.Length);
             int reported=ReportedTown();
+            bool responding=false;
+            void Post(Group g,int i)
+            {
+                ++townPosts[i];
+                if (i==reported && g.Role==Role.AntiArmor) responding=true;
+            }
             foreach (var g in reports.Units)
             {
-                if (!g.Pending || !g.Ready || g.Party>=0) continue;
+                if (!g.Pending || !g.Ready || g.Party>=0 || recovering.ContainsKey(g.Id)) continue;
                 for (int i=0;i<towns.Count;++i)
                 {
-                    float d=(g.Destination-towns[i].Center).sqrMagnitude;
-                    if (g.Stats.Human && d<Town.Radius*Town.Radius) ++townPosts[i];
-                    if (Profile.Armored(g.Role) && d<30*30) ++townSupport[i];
+                    if (TownSection(g.Role) && InsideTown(g.Destination,towns[i])) Post(g,i);
+                    if (Profile.Armored(g.Role) && (g.Destination-towns[i].Center).sqrMagnitude<30*30) ++townSupport[i];
                 }
             }
-            ReviewSettledTowns(reported);
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
+                bool quiet=town.Owner==own.Side && !town.Contested && town.Claim==0;
                 Group guard=null;
-                float best=Town.Radius*Town.Radius;
+                float best=float.PositiveInfinity;
                 foreach (var g in available)
                 {
-                    if (g.Role==Role.AntiArmor && reported>=0 && reported!=i) continue;
+                    // A house door can be more than ten metres from the flag.
+                    // Finish entering it instead of marching back to the centre.
+                    if (!OnPost(g,town)) continue;
                     float d=(g.Position-town.Center).sqrMagnitude;
-                    if (d>=best || g.EnRoute && (g.Destination-town.Center).sqrMagnitude>100) continue;
+                    if (quiet && lightDuty.Contains(g.Id)) d-=Town.Radius*Town.Radius;
+                    if (g.Role==Role.AntiArmor && reported>=0 && reported!=i) d+=Town.Radius*Town.Radius;
+                    if (d>=best) continue;
                     guard=g;
                     best=d;
                 }
+                townGuarded[i]=quiet && guard!=null;
                 if (guard==null) continue;
                 available.Remove(guard);
-                ++townPosts[i];
-                if (town.Owner==own.Side && !town.Contested && town.Claim==0)
+                Post(guard,i);
+                if (quiet)
                 {
                     if (guard.Garrison>=0) continue;
                     var house=Strongpoint(guard,town.Center,reports,now);
@@ -105,13 +142,14 @@ namespace Siltline
             for (int j=available.Count-1;j>=0;j--)
             {
                 var g=available[j];
-                if (!g.EnRoute || g.Role==Role.AntiArmor && reported>=0) continue;
+                if (!g.EnRoute) continue;
                 for (int i=0;i<towns.Count;i++)
                 {
                     var t=towns[i];
-                    if (g.Destination!=t.Center || townPosts[i]>0 ||
-                        t.Scoring==own.Side && t.VacantSeconds==0) continue;
-                    ++townPosts[i];
+                    if (!InsideTown(g.Destination,t)) continue;
+                    bool response=g.Role==Role.AntiArmor && i==reported && !responding;
+                    if (townGuarded[i] && !response) continue;
+                    Post(g,i);
                     available.RemoveAt(j);
                     break;
                 }
@@ -121,9 +159,11 @@ namespace Siltline
             // a second section sooner. Keep long marches stable across reviews.
             foreach (var g in available)
             {
-                int index=g.Role==Role.AntiArmor && reported>=0 ? reported : TownChoice(g,reports,false,reported);
+                if (!CanTask(g,now,200,false)) continue;
+                int index=g.Role==Role.AntiArmor && reported>=0 && !responding ? reported : TownChoice(g,reports,false,reported);
                 var town=towns[index];
-                ++townPosts[index];
+                Post(g,index);
+                if (InsideTown(g.Position,town) && !g.EnRoute) continue;
                 string reason=town.Owner==own.Side ? "Reinforce town" : town.Owner!=0 ? "Retake town" : "Secure town";
                 Task(g,new Direction(g.Id,town.Center,reason),now,200);
             }
@@ -152,89 +192,7 @@ namespace Siltline
             return 0;
         }
 
-        Group movingGroup;
-        int nextTown, reconsiderAt, progressBy;
-        float townDistance;
-
         internal int ForecastWinner;
-        bool TownStalled()
-        {
-            int held=0, last=0;
-            foreach (var t in towns)
-            {
-                if (t.Contested || t.Claim!=0 || t.VacantSeconds>0 || t.Scoring!=t.Owner) return false;
-                if (t.Owner==own.Side) ++held;
-                last=Mathf.Max(last,t.LastActivity);
-            }
-            // The ordinary allocator can use a spare without leaving a flag empty.
-            if (available.Count>held || ForecastWinner==own.Side) return false;
-            // The side with fewer towns acts first. Allow an extra delivery
-            // window before moving a group already earning points.
-            int wait=3*Town.Grace+held*Town.Seconds;
-            return held>=2 && held<towns.Count && now-last>=wait*Production.TicksPerSecond;
-        }
-
-        // Leave recovery, pending orders and active contests to the normal planner.
-        // Keep a single destination while reports show progress toward it.
-        void ReviewSettledTowns(int reported)
-        {
-            const int patience=Town.Grace*Production.TicksPerSecond;
-            if (movingGroup!=null)
-            {
-                var town=towns[nextTown];
-                float distance=Vector2.Distance(movingGroup.Position,town.Center);
-                if (distance<townDistance-5)
-                {
-                    townDistance=distance;
-                    progressBy=now+patience;
-                }
-                if (distance>Town.Radius && town.Owner!=own.Side && now<progressBy &&
-                    movingGroup.Ready && !movingGroup.Busy)
-                {
-                    if (movingGroup.Pending) return;
-                    if (available.Remove(movingGroup))
-                    {
-                        ++townPosts[nextTown];
-                        Task(movingGroup,new Direction(movingGroup.Id,town.Center,"Secure town"),now,200);
-                        return;
-                    }
-                }
-                movingGroup=null;
-                reconsiderAt=now+patience;
-                return;
-            }
-            if (now<reconsiderAt || available.Count<2 || !TownStalled()) return;
-            foreach (var order in own.Queue)
-                if (!order.Fleet && order.Role==Role.Line) return;
-            Group candidate=null;
-            float best=float.PositiveInfinity;
-            foreach (var g in available)
-            {
-                if (g.EnRoute) return;
-                bool settled=false;
-                foreach (var t in towns)
-                    if (t.Owner==own.Side && (g.Position-t.Center).sqrMagnitude<=Town.Radius*Town.Radius)
-                        settled=true;
-                if (!settled) return;
-                if (!CanTask(g,now,200,false) || g.Role==Role.AntiArmor && reported>=0) continue;
-                for (int i=0;i<towns.Count;i++)
-                {
-                    if (towns[i].Owner==own.Side || townPosts[i]>0) continue;
-                    float cost=Vector2.Distance(g.Position,towns[i].Center)-Preference(i);
-                    if (cost>=best) continue;
-                    candidate=g;
-                    nextTown=i;
-                    best=cost;
-                }
-            }
-            if (candidate==null) return;
-            movingGroup=candidate;
-            townDistance=Vector2.Distance(candidate.Position,towns[nextTown].Center);
-            progressBy=now+patience;
-            available.Remove(candidate);
-            ++townPosts[nextTown];
-            Task(candidate,new Direction(candidate.Id,towns[nextTown].Center,"Secure town"),now,200);
-        }
 
         int TownChoice(Group g,CommandPost reports,bool support,int reported)
         {
@@ -261,8 +219,19 @@ namespace Siltline
                 else
                 {
                     cost-=Preference(i);
-                    cost+=townPosts[i]*350;
-                    if (townPosts[i]>0 && danger) cost-=260;
+                    if (townPosts[i]==0 && ours && !danger) cost-=200;
+                    if (townPosts[i]==1 && ours && !danger && ForecastWinner==own.Side) cost-=100;
+                    // Race for the shared flag with a shorter approach. With
+                    // no head start, take the open flank first.
+                    if (townPosts[i]==0 && town.Owner==0 && !danger)
+                    {
+                        var other=Battlefield.Mirror(home);
+                        if (!InsideTown((home+other)*.5f,town)) cost-=55;
+                        else if ((town.Center-home).sqrMagnitude<(town.Center-other).sqrMagnitude) cost-=110;
+                    }
+                    cost+=townPosts[i]*500;
+                    if (townPosts[i]==1 && danger) cost-=ours ? 410 : 260;
+                    if (townPosts[i]==1 && ours && !danger && lightDuty.Contains(g.Id)) cost-=500;
                     if (townPosts[i]>0 && ours) cost-=LocalPressure(reports,town.Center);
                 }
                 if (cost>=best) continue;
