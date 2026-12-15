@@ -33,6 +33,7 @@ namespace Siltline.Editor
             BlindCorner(true);
             QueuedDriver();
             FreightQueue();
+            BayTraffic();
             ChangingGround();
             TrenchArrival();
             Yard(false);
@@ -520,6 +521,42 @@ namespace Siltline.Editor
             }
             if (Follow(1,8.7f)>0 || Follow(2,12)<=0 || Follow(3,16)<1)
                 throw new InvalidOperationException("Hauler closed on a queued truck or failed to resume");
+        }
+
+        // The near shoulder of the exit lane is the next delivery's bay.
+        // Leave enough room for both cabs through the turn and the return.
+        static void BayTraffic()
+        {
+            var game=OpenRoad();
+            var site=new Site { Name="Forward base",Type=Works.ForwardBase,Position=Center-Vector2.up*10 };
+            var incoming=new SupplyRun(Center+new Vector2(26,10)) { Destination=site,Cargo=Skirmish.Load,Decided=true };
+            incoming.Bays.Add(Center);
+            game.Sites.Add(new Site { Name="Supply depot",Type=Works.Depot,Position=incoming.Home,Run=incoming });
+            bool Approaching() => incoming.Moving && incoming.RouteLeft<24;
+            for (int t=0;t<20*Production.TicksPerSecond && !Approaching();t++) game.Tick();
+            if (incoming.Bay!=Center || !Approaching())
+                throw new InvalidOperationException("Delivery never approached the booked bay");
+
+            var leaving=new SupplyRun(Center+new Vector2(-3,8));
+            leaving.Retarget(leaving.Position+Vector2.right*75,site.Position);
+            site.Run=leaving;
+            game.Sites.Add(site);
+            bool home=false;
+            for (int t=0;t<60*Production.TicksPerSecond;t++)
+            {
+                game.Tick();
+                home|=leaving.AtHome;
+                float Yaw(Vector2 axis) => Mathf.Atan2(axis.x,axis.y)*Mathf.Rad2Deg;
+                if (Footprint.Overlap(incoming.Position,Yaw(incoming.Facing),2.6f,8.4f,
+                    leaving.Position,Yaw(leaving.Facing),2.6f,8.4f,.05f))
+                    throw new InvalidOperationException($"Bay collision at tick {game.Ticks}: {incoming.Position}, {leaving.Position}");
+                if (incoming.Cargo+site.Ammo!=Skirmish.Load)
+                    throw new InvalidOperationException($"Bay transfer left {incoming.Cargo} aboard and {site.Ammo} at the base");
+                if (incoming.TurnedBack || Mathf.Max(incoming.Driver.Still,leaving.Driver.Still)>30*Production.TicksPerSecond) break;
+                if (home && incoming.Deliveries==1 && site.Ammo==Skirmish.Load) return;
+            }
+            throw new InvalidOperationException($"Bay traffic at tick {game.Ticks}: {incoming.State} at {incoming.Position}, "+
+                $"{leaving.State} at {leaving.Position}, returned {home}, turned back {incoming.TurnedBack}, {site.Ammo} delivered");
         }
 
         static void ChangingGround()
