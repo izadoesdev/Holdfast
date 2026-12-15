@@ -451,7 +451,11 @@ The resident commander groups important reports delivered in the same
 simulation tick and reacts that tick. It also reviews the situation every
 five seconds. Only scheduled reviews plan spending and production. The
 commander in Town Control assigns squads to towns, leaves guards and responds
-to challenges using the same public flags and its own reports. In base modes
+to challenges using the same public flags and its own reports. When the flags
+stay quiet, it can request another squad through the regular queue. If everyone
+is still tied to a scoring town, one squad can move on to a new objective.
+The radio log calls out towns reclaimed after going neutral and scoring that
+resumes after a sustained contest. In base modes
 it expands through checkpoints and builds posts. Both sides
 use the same construction, recruitment and delivery rules.
 

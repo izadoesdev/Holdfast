@@ -105,6 +105,9 @@ namespace Siltline
             }
         }
 
+        internal bool Abandoned { get; private set; }
+        internal int LastActivity { get; private set; }
+
         internal Town(Battlefield map,int index)
         {
             var place=District(map.Layout)[index];
@@ -128,9 +131,41 @@ namespace Siltline
             Advance(blue,red);
         }
 
+        int previousHolder, contestAt=-1;
+
+        // Use only public changes. Brief interruptions need no second radio call.
+        internal string Report(int tick,int previous,bool wasContested)
+        {
+            if (Contested || Owner!=previous || Scoring!=Owner) LastActivity=tick;
+            if (Contested)
+            {
+                if (wasContested) return null;
+                contestAt=tick;
+                return Name+" contested";
+            }
+            if (Owner!=previous)
+            {
+                contestAt=-1;
+                if (Owner==0)
+                {
+                    previousHolder=previous;
+                    return Name+(Abandoned ? " left unoccupied" : " neutralized");
+                }
+                if (previousHolder==Owner)
+                    return (Owner>0 ? "Company reclaimed " : "Residents reclaimed ")+Name;
+                return Name+(Owner>0 ? " held by company" : " held by residents");
+            }
+            if (contestAt<0 || Scoring==0) return null;
+            int duration=tick-contestAt;
+            contestAt=-1;
+            if (duration<Town.Seconds*Production.TicksPerSecond/2) return null;
+            return (Owner>0 ? "Company held " : "Residents held ")+Name+" / scoring again";
+        }
+
         internal void Advance(bool blue,bool red)
         {
             previousClaim=Claim;
+            Abandoned=false;
             Contested=blue && red;
             Scoring=0;
             // Only the flag's own side can renew it. A brief challenge pauses
@@ -145,6 +180,7 @@ namespace Siltline
                 Claim-=System.Math.Sign(Claim);
                 if (Owner!=0 && side==0 && ++VacantSeconds>Grace)
                 {
+                    Abandoned=true;
                     Owner=0;
                     Claim=0;
                     VacantSeconds=0;
@@ -177,15 +213,13 @@ namespace Siltline
                 town.Sample(people);
                 if (town.Scoring>0) ++CompanyScore;
                 if (town.Scoring<0) ++RivalScore;
-                // A lone challenger can stop income without ever contesting the
-                // flag. Warn its owner when that starts, while relief is possible.
+                string report=town.Report(Ticks,previous,contested);
+                // A lone challenger interrupts income before a contest begins.
                 bool losing=previous!=0 && unchallenged && town.Claim!=0;
-                if (town.Owner==previous && !losing && (contested || !town.Contested)) continue;
-                string report=town.Name+(losing ? (previous>0 ? " / Company losing control" : " / Residents losing control") :
-                    town.Contested ? " contested" : town.Owner==0 ? " neutralized" :
-                    town.Owner>0 ? " held by company" : " held by residents");
-                Headquarters.LogAt(Ticks,report,town.Contested || previous>0,town.Center);
-                ResidentDesk.LogAt(Ticks,report,town.Contested || previous<0,town.Center);
+                if (losing) report=town.Name+(previous>0 ? " / Company losing control" : " / Residents losing control");
+                if (report==null) continue;
+                Headquarters.LogAt(Ticks,report,town.Contested || previous>0 && (losing || town.Owner==0),town.Center);
+                ResidentDesk.LogAt(Ticks,report,town.Contested || previous<0 && (losing || town.Owner==0),town.Center);
             }
         }
     }

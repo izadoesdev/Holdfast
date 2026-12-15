@@ -198,7 +198,7 @@ namespace Siltline.Editor
                 for (int i=1;i<Town.Seconds;++i) flag.Advance(!blue,blue);
                 Require(flag.Owner==side && flag.Scoring==0 && flag.Income==0 && flag.PhaseLeft==1,"neutralization timing");
                 flag.Advance(!blue,blue);
-                Require(flag.Owner==0 && flag.Claim==0,"skipped neutral phase");
+                Require(flag.Owner==0 && flag.Claim==0 && !flag.Abandoned,"skipped neutral phase");
                 for (int i=0;i<Town.Seconds;i++) flag.Advance(blue,!blue);
                 for (int i=0;i<Town.Grace;i++) flag.Advance(false,false);
                 Require(flag.Owner==side && flag.Scoring==side && flag.Income==0,"early abandonment");
@@ -207,7 +207,9 @@ namespace Siltline.Editor
                 flag.Advance(blue,!blue);
                 Require(flag.VacantSeconds==0 && flag.Scoring==side,"relief did not renew control");
                 for (int i=0;i<=Town.Grace;i++) flag.Advance(false,false);
-                Require(flag.Owner==0 && flag.Scoring==0,"unguarded town kept scoring");
+                Require(flag.Owner==0 && flag.Scoring==0 && flag.Abandoned,"unguarded town kept scoring");
+                flag.Advance(false,false);
+                Require(!flag.Abandoned,"empty town reported a second departure");
             }
             game.Company.Sites[0].Lost=game.Rival.Sites[0].Lost=true;
             Ending Result(int a,int b) => game.Rules.Resolve(100000,game.Company,game.Rival,a,b);
@@ -259,6 +261,92 @@ namespace Siltline.Editor
             Race(1,1,(1,Town.Grace-1),(-1,0)); // expiry breaks the tie
             Race(10,5,(1,Town.Grace-1),(1,Town.Grace-3),(1,0),(-1,0));
             Race(3,2,(1,Town.Grace-2),(-1,Town.Grace)); // all income expires
+        }
+
+        static void SettledTowns(Skirmish game)
+        {
+            var towns=new[]{new Town(game.Map,2),new Town(game.Map,3),new Town(game.Map,4)};
+            var desk=new CommandPost();
+            for (int i=0;i<2;i++)
+            {
+                var home=towns[i+1];
+                for (int j=0;j<=Town.Seconds;j++) home.Advance(false,true);
+                var team=new Section(i,-1,Role.Line,"Town "+i,home.Center,-1,game.Map,i*100);
+                desk.Register(team);
+                desk.Receive(new RollCall(team,1),1);
+            }
+            var ai=new Commander(game.Rival,game.Map.Layout.relays,Array.Empty<Structure>(),towns:towns);
+            int tick=0;
+            void Review(int seconds)
+            {
+                tick+=seconds*Production.TicksPerSecond;
+                foreach (var g in desk.Units) g.ReportedAt=tick;
+                ai.Think(desk,tick,false);
+            }
+            int Moves() => ai.Orders.FindAll(d=>d.Point==towns[0].Center).Count;
+            Review(60);
+            Require(Moves()==0,"left a scoring post during a short pause");
+            Review(150);
+            Require(Moves()==1,"settled board failed to free exactly one group");
+            var moving=desk.Units[ai.Orders.Find(d=>d.Point==towns[0].Center).Group];
+            moving.EnRoute=true;
+            moving.Destination=towns[0].Center;
+            Review(15);
+            Require(!ai.Orders.Exists(d=>d.Group==moving.Id),"repeated or reversed a move already accepted");
+            moving.EnRoute=false;
+            Review(Town.Grace);
+            Require(Moves()==0,"renewed a stalled move without progress");
+
+            var flag=towns[1];
+            string Sample(bool blue,bool red)
+            {
+                int previous=flag.Owner;
+                bool contested=flag.Contested;
+                tick+=Production.TicksPerSecond;
+                flag.Advance(blue,red);
+                return flag.Report(tick,previous,contested);
+            }
+            Require(Sample(true,true)!=null && Sample(false,true)==null,"brief contest produced extra chatter");
+            Sample(true,true);
+            for (int i=1;i<Town.Seconds;++i) Require(Sample(true,true)==null,"duplicate contest call");
+            Require(Sample(false,true)!=null && Sample(false,true)==null,"missing or repeated resolution");
+            for (int i=0;i<Town.Seconds;i++) Sample(true,false);
+            Require(flag.Owner==0,"expected a neutral interval");
+            for (int i=1;i<Town.Seconds;i++) Sample(false,true);
+            Require(Sample(false,true)?.Contains("reclaimed")==true,"missed a returning holder");
+        }
+
+        static void TownTrips(Skirmish game)
+        {
+            foreach (int moving in new[]{0,1})
+            {
+                var near=new Town(game.Map,3);
+                var far=new Town(game.Map,2);
+                var start=Vector2.MoveTowards(near.Center,far.Center,Town.Radius+10);
+                var desk=new CommandPost();
+                for (int i=0;i<2;i++)
+                {
+                    var team=new Section(i,-1,Role.Line,"Town "+i,start,-1,game.Map,i*100);
+                    desk.Register(team);
+                    desk.Receive(new RollCall(team,1),1);
+                }
+                var trip=desk.Units[moving];
+                trip.Destination=near.Center;
+                trip.EnRoute=true;
+                var ai=new Commander(game.Rival,game.Map.Layout.relays,Array.Empty<Structure>(),towns:new[]{near,far});
+                ai.Think(desk,1,false);
+                Require(!ai.Orders.Exists(d=>d.Group==moving) &&
+                    ai.Orders.Exists(d=>d.Group!=moving && d.Point==far.Center),
+                    "report order displaced a group already headed to an open town");
+
+                // A confirmed handover frees the original traveller to reconsider.
+                desk.Units[1-moving].Position=near.Center;
+                for (int i=0;i<=Town.Seconds;i++) near.Advance(false,true);
+                foreach (var g in desk.Units) g.ReportedAt=501;
+                ai.Think(desk,501,false);
+                Require(ai.Orders.Exists(d=>d.Group==moving && d.Point==far.Center),
+                    "kept a duplicate trip after a different group took over the town");
+            }
         }
 
         static void Relief(Skirmish game)
@@ -357,6 +445,8 @@ namespace Siltline.Editor
             var replay=new Skirmish(vale,rules,17);
             string summary=Routes(game)+"; "+Routes(new Skirmish(Vale.Load(true),rules,17));
             Require(game.Towns.Count==5 && game.Rules.Deadline==0,"setup");
+            SettledTowns(game);
+            TownTrips(game);
             for (int i=0;i<20*100;++i) { game.Tick(); replay.Tick(); }
             Require(game.StateHash()==replay.StateHash() && game.RivalScore>0,"opening stalled or diverged");
             ReportResponse(replay);

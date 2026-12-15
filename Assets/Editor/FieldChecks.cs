@@ -228,6 +228,9 @@ namespace Siltline.Editor
         static void Research(Vale vale) => ResearchChecks.Run(vale);
         static string Load() => LoadChecks.Run();
         static string Duel() => DuelChecks.Run();
+        static string JevStock() => DuelChecks.Match(false,false);
+        static string Jev() => DuelChecks.Match(true,false);
+        static string JevReplay() => DuelChecks.Match(true,true);
         // The resident commander's attacks as a player holding FOB Alder meets
         // them (see RivalWatch): warning, waves, variety, adaptation, tanks.
         // The verdict is on a company without an outpost; the rest is logged.
@@ -4374,6 +4377,7 @@ namespace Siltline.Editor
         static string ConquestScenario(Vale vale,int seed,bool checkFlank)
         {
             var game=new Skirmish(vale,new MatchRules(BattleMode.Conquest),seed);
+            var progress=new DuelChecks.BaseProgress();
             string story="";
             int attacks=0, flanks=0, assaults=0;
             float turn=0, swing=float.MaxValue, hold=float.MaxValue;
@@ -4382,6 +4386,7 @@ namespace Siltline.Editor
             for (int t=0;t<20*60*20 && game.Winner==0;t++)
             {
                 game.Tick();
+                if (game.Ticks%20==0) progress.Observe(game.Company,game.Ticks/20);
                 var plan=game.Resident;
                 if (plan.Flanking && (plan.Mark-alder).sqrMagnitude<100)
                 {
@@ -4409,6 +4414,7 @@ namespace Siltline.Editor
                 story+=$" [{g.Call} {g.Task} '{g.Feedback}' {(g.Position-game.Company.Yard).magnitude:F0} m from Alder, {g.Present} up {g.Wounded} hurt, pending {g.Pending} busy {g.Busy}]";
             foreach (var p in game.People) if (p.Team.Side>0) story+=$" ({p.Name} {p.Health} {p.Duty} {(p.Position-game.Company.Yard).magnitude:F0} m)";
             Require(game.Winner==-1,$"a passive company still held FOB Alder ({game.Company.Sites[0].Capture:P0} captured, {flanks} flanks, {assaults} carried in) after {game.Seconds/60:F0} min ({game.Rival.Count} enemy units):"+story);
+            Require(progress.ObservedCapture,"Duel observer missed base progress or ownership change");
             if (!checkFlank && flanks==0)
                 return $"passive company overrun at {game.Seconds/60:F1} min after {attacks} attacks";
             Require(flanks>0 && assaults>0 && turn>=70 && turn<=115 && swing>=35 && hold>=30,

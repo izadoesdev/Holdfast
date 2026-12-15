@@ -72,6 +72,7 @@ namespace Siltline
                     if (Profile.Armored(g.Role) && d<30*30) ++townSupport[i];
                 }
             }
+            ReviewSettledTowns(reported);
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
@@ -98,6 +99,24 @@ namespace Siltline
                 else Task(guard,new Direction(guard.Id,town.Center,"Secure town"),now,200);
             }
 
+            // Account for accepted trips before assigning anyone who is free.
+            // Otherwise a fresh group can take an existing destination just
+            // because its report is earlier in the list.
+            for (int j=available.Count-1;j>=0;j--)
+            {
+                var g=available[j];
+                if (!g.EnRoute || g.Role==Role.AntiArmor && reported>=0) continue;
+                for (int i=0;i<towns.Count;i++)
+                {
+                    var t=towns[i];
+                    if (g.Destination!=t.Center || townPosts[i]>0 ||
+                        t.Scoring==own.Side && t.VacantSeconds==0) continue;
+                    ++townPosts[i];
+                    available.RemoveAt(j);
+                    break;
+                }
+            }
+
             // Prefer a vacant flag to doubling up. A threatened flag can take
             // a second section sooner. Keep long marches stable across reviews.
             foreach (var g in available)
@@ -118,6 +137,102 @@ namespace Siltline
                 if (map!=null && map.Routes.NearestReachable(home,point,Travel.Wheel,out var road,12)) point=road;
                 Task(g,new Direction(g.Id,point,"Support town"),now,500);
             }
+        }
+
+#if UNITY_EDITOR
+        // The editor duel may favour one public flag. Ordinary matches leave this unset.
+        internal int PreferredTown = -1;
+#endif
+
+        float Preference(int index)
+        {
+#if UNITY_EDITOR
+            if (index==PreferredTown) return 140;
+#endif
+            return 0;
+        }
+
+        Group movingGroup;
+        int nextTown, reconsiderAt, progressBy;
+        float townDistance;
+
+        bool TownStalled(bool waitForDelivery)
+        {
+            int held=0, last=0;
+            foreach (var t in towns)
+            {
+                if (t.Contested || t.Claim!=0 || t.VacantSeconds>0 || t.Scoring!=t.Owner) return false;
+                if (t.Owner==own.Side) ++held;
+                last=Mathf.Max(last,t.LastActivity);
+            }
+            // The ordinary allocator can use a spare without leaving a flag empty.
+            if (waitForDelivery && available.Count>held) return false;
+            // The side with fewer towns acts first. Allow an extra delivery
+            // window before moving a group already earning points.
+            int wait=2*Town.Grace+(waitForDelivery ? Town.Grace+held*Town.Seconds : 0);
+            return held>=2 && held<towns.Count && now-last>=wait*Production.TicksPerSecond;
+        }
+
+        // Leave recovery, pending orders and active contests to the normal planner.
+        // Keep a single destination while reports show progress toward it.
+        void ReviewSettledTowns(int reported)
+        {
+            const int patience=Town.Grace*Production.TicksPerSecond;
+            if (movingGroup!=null)
+            {
+                var town=towns[nextTown];
+                float distance=Vector2.Distance(movingGroup.Position,town.Center);
+                if (distance<townDistance-5)
+                {
+                    townDistance=distance;
+                    progressBy=now+patience;
+                }
+                if (distance>Town.Radius && town.Owner!=own.Side && now<progressBy &&
+                    movingGroup.Ready && !movingGroup.Busy)
+                {
+                    if (movingGroup.Pending) return;
+                    if (available.Remove(movingGroup))
+                    {
+                        ++townPosts[nextTown];
+                        Task(movingGroup,new Direction(movingGroup.Id,town.Center,"Secure town"),now,200);
+                        return;
+                    }
+                }
+                movingGroup=null;
+                reconsiderAt=now+patience;
+                return;
+            }
+            if (now<reconsiderAt || available.Count<2 || !TownStalled(true)) return;
+            foreach (var order in own.Queue)
+                if (!order.Fleet && order.Role==Role.Line) return;
+            Group candidate=null;
+            float best=float.PositiveInfinity;
+            foreach (var g in available)
+            {
+                if (g.EnRoute) return;
+                bool settled=false;
+                foreach (var t in towns)
+                    if (t.Owner==own.Side && (g.Position-t.Center).sqrMagnitude<=Town.Radius*Town.Radius)
+                        settled=true;
+                if (!settled) return;
+                if (!CanTask(g,now,200,false) || g.Role==Role.AntiArmor && reported>=0) continue;
+                for (int i=0;i<towns.Count;i++)
+                {
+                    if (towns[i].Owner==own.Side || townPosts[i]>0) continue;
+                    float cost=Vector2.Distance(g.Position,towns[i].Center)-Preference(i);
+                    if (cost>=best) continue;
+                    candidate=g;
+                    nextTown=i;
+                    best=cost;
+                }
+            }
+            if (candidate==null) return;
+            movingGroup=candidate;
+            townDistance=Vector2.Distance(candidate.Position,towns[nextTown].Center);
+            progressBy=now+patience;
+            available.Remove(candidate);
+            ++townPosts[nextTown];
+            Task(candidate,new Direction(candidate.Id,towns[nextTown].Center,"Secure town"),now,200);
         }
 
         int TownChoice(Group g,CommandPost reports,bool support,int reported)
@@ -144,6 +259,7 @@ namespace Siltline
                 }
                 else
                 {
+                    cost-=Preference(i);
                     cost+=townPosts[i]*350;
                     if (townPosts[i]>0 && danger) cost-=260;
                     if (townPosts[i]>0 && ours) cost-=LocalPressure(reports,town.Center);

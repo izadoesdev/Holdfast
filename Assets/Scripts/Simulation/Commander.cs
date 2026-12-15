@@ -820,6 +820,10 @@ namespace Siltline
 
         // Choose a goal before looking at the wallet. Save for its next
         // prerequisite instead of spending every point on a cheap alternative.
+#if UNITY_EDITOR
+        internal Tech? PreferredStudy;
+        internal int PreferredStarts;
+#endif
         void Research(int casualties,int sawArmor)
         {
             if (own.ActiveStudy!=null || own.ResearchPoints<=0 || !own.HasLab) return;
@@ -830,6 +834,18 @@ namespace Siltline
                 if (own.Status(ResearchNode.For(next))==StudyState.Ready) Orders.Add(Direction.Study(next));
                 return true;
             }
+#if UNITY_EDITOR
+            if (PreferredStudy is Tech priority && !own.Learned(priority))
+            {
+                var study=own.NextStudy(priority);
+                if (own.Status(ResearchNode.For(study))==StudyState.Ready)
+                {
+                    Orders.Add(Direction.Study(study));
+                    ++PreferredStarts;
+                    return;
+                }
+            }
+#endif
             bool Unlock(Role role) => !own.CanRecruit(role) && Pursue(ResearchNode.RequiredFor(role).Id);
             if ((sawArmor>0 || towns.Count>0) && Unlock(Role.AntiArmor)) return;
             if (Unlock(Role.Guard)) return;
@@ -1008,6 +1024,9 @@ namespace Siltline
                 Need(Role.Line);
                 Need(Role.AntiArmor);
                 Need(Role.Guard);
+                // When all posts are occupied, fund a spare through the usual
+                // queue before asking a group to leave a scoring town.
+                if (line<2 && TownStalled(false) && Eligible(Role.Line)) service??=Role.Line;
                 // Save the first vehicle crew for a relay rather than tying
                 // up the last slot before its research completes.
                 Need(Role.AFV);
