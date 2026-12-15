@@ -1020,17 +1020,14 @@ namespace Siltline
                 for (int i=0;i<5;i++) yield return null;
                 yield return CheckBranches();
                 foreach (var (tab,vehicles) in new[] {
-                    (4,new[]{Profile.Bowser,Profile.Highland}),
-                    (3,new[]{Profile.Bradley,Profile.Marten}) })
+                    (4,new[]{Role.Hauler,Role.Ambulance,Role.Workshop}),
+                    (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden,Role.Mole}) })
                 {
                     yield return Click(mouse,hud.ControlCenter(Action.Tab,tab));
                     foreach (var vehicle in vehicles)
                     {
-                        yield return Click(mouse,hud.ControlCenter(Action.NextModel,(int)vehicle.Family));
-                        var hit=hud.Hit(hud.ControlCenter(Action.Buy,vehicle.OrderId),out bool label);
-                        Require(!label && hit==(Action.Buy,vehicle.OrderId) && f.Queue.Count==0 ? null : "Covered vehicle order "+vehicle.Name);
-                        if (vehicle==Profile.Models[(int)vehicle.Family][^1])
-                            yield return Click(mouse,hud.ControlCenter(Action.NextModel,(int)vehicle.Family));
+                        var hit=hud.Hit(hud.ControlCenter(Action.Buy,(int)vehicle),out bool label);
+                        Require(!label && hit==(Action.Buy,(int)vehicle) && f.Queue.Count==0 ? null : "Covered vehicle order "+vehicle);
                     }
                     Save(lens,narrow,tab==4?"SupportModels":"GroundModels");
                 }
@@ -3751,6 +3748,11 @@ namespace Siltline
         {
             bool close=Flag("-cinematic");
             if (close) yield return CleanView(field);
+            if (Flag("-blast-replay"))
+            {
+                yield return BlastReplay(field,lens,target);
+                yield break;
+            }
             if (Flag("-hull-hits"))
             {
                 yield return HullHits(field,lens,target);
@@ -4033,6 +4035,68 @@ namespace Siltline
             yield return Armor(field,lens,target,false,true);
         }
 
+        // A ground impact beside the selected actor, through the same flight,
+        // motion and effect queues as a live match. No staged injuries.
+        static IEnumerator BlastReplay(FieldGame field,Camera lens,RenderTexture target)
+        {
+            yield return CleanView(field);
+            var game=field.Game;
+            var right=field.Rig.Right;
+            var north=field.Rig.North;
+            var center=game.OpenField(right);
+            var squad=game.StageCheck(1,Role.Line,center);
+            for (int i=0;i<squad.People.Length;i++)
+            {
+                var p=squad.People[i];
+                p.Previous=p.Position=center+right*(1+i*.9f)+north*(i%2==0 ? 0 : 2);
+                p.Facing=-right;
+            }
+            field.Rig.Frame(center+right*1.8f,12);
+            for (int i=0;i<12;i++) yield return null;
+            Save(lens,target,"BurstBefore");
+            var subject=squad.People[0];
+            var at=subject.Position-right;
+            var point=at.World(game.Map.Elevation(at));
+            var shot=new Shot(point-right.World(0)*26+Vector3.up*2,point,-1,game.Ticks+1,
+                false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
+            game.StageFlight(shot,subject);
+            int age=-1;
+            for (int frame=0;frame<360 && age<64;frame++)
+            {
+                yield return null;
+                yield return posed;
+                int now=game.Ticks-shot.LandingTick;
+                bool visible=field.View.HasPressureFront(shot.LandingTick);
+                if (now<0)
+                {
+                    Require(!visible && subject.Health==Condition.Fit ? null : "Early blast response");
+                    continue;
+                }
+                if (now==age) continue;
+                age=now;
+                if (age==0)
+                {
+                    Require(visible && subject.InjuryTick==shot.LandingTick ? null : "Near miss and impact out of sync");
+                    Save(lens,target,"BurstFlash");
+                }
+                if (age==5)
+                {
+                    foreach (var p in squad.People)
+                        if (p.Mobile && p.DiveUntil>game.Ticks)
+                            Require(p.Stance==Stance.Prone && !p.Ready(game.Ticks) ? null : "Active during knockdown");
+                    Save(lens,target,"BurstWave");
+                }
+                if (age==20)
+                {
+                    Require(visible ? null : "Wave vanished in the first second");
+                    Save(lens,target,"BurstDust");
+                }
+            }
+            Require(age>=64 ? null : "Blast replay did not advance");
+            Require(!field.View.HasPressureFront(shot.LandingTick) ? null : "Pressure front never settled");
+            Save(lens,target,"BurstAfter");
+        }
+
         // Isolate the receiving vehicle from firing flashes. Stage the
         // inbound shots only. Flight, damage, suspension, light and sound all
         // pass through the ordinary player loop.
@@ -4114,8 +4178,7 @@ namespace Siltline
             }
             Require(found ? null : "No open ground for an armour duel");
             bool close=film && Flag("-cinematic");
-            var carrier=close ? Profile.Bradley : Profile.Roster[(int)Role.IFV];
-            var ours=new[]{ game.StageCheck(1,Role.Tank,mid-axis*22+across*4), game.StageCheck(1,carrier,mid-axis*20-across*6),
+            var ours=new[]{ game.StageCheck(1,Role.Tank,mid-axis*22+across*4), game.StageCheck(1,Role.IFV,mid-axis*20-across*6),
                 game.StageCheck(1,Role.AntiArmor,mid+axis*2+across*14) };
             var tank=game.StageCheck(-1,Role.Tank,mid+axis*22-across*4);
             void AddCarrier()
@@ -4131,7 +4194,7 @@ namespace Siltline
             // A second take can stay with one unit throughout the same exchange.
             var subject=close ? Value("-impact-camera") switch
             {
-                "tank" => ours[0], "bradley" => ours[1], "at" => ours[2], _ => null
+                "tank" => ours[0], "ifv" => ours[1], "at" => ours[2], _ => null
             } : null;
             var focus=subject==null ? ours[0].Leader.Position+axis*2-across*3.7f :
                 subject.Leader.Position+axis*2+across*1.4f;
@@ -6286,9 +6349,14 @@ namespace Siltline
             var point=receiver.Position.World(Map.Elevation(receiver.Position)+1.4f);
             var shot=new Shot(point+offset.normalized.World(0)*26,point,-1,Ticks+1,true,true,weapon,
                 Strike.Armor,struckVehicle:receiver.Team.Id);
+            StageFlight(shot,receiver);
+            return shot;
+        }
+
+        internal void StageFlight(in Shot shot,Person receiver)
+        {
             shots.Add(shot);
             travelling.Add((shot,receiver,null,false));
-            return shot;
         }
 
         internal void AudioCheckPair(Vector2 at)

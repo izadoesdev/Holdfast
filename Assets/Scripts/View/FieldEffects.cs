@@ -951,12 +951,19 @@ namespace Siltline
         }
 
         // A blast close to the middle of a close view jolts it.
-        void Shake(Camera camera,Vector3 at,float strength)
+        void Shake(Camera camera,Vector3 at,float strength,float reach=0)
         {
             var v=camera.WorldToViewportPoint(at);
             if (v.z<=0 || v.x<0 || v.x>1 || v.y<0 || v.y>1) return;
             float off=new Vector2((v.x-.5f)*camera.aspect,v.y-.5f).magnitude;
             float falloff=1-Mathf.SmoothStep(0,1,off/.95f);
+            // A shell at the same screen offset is farther from the camera's
+            // focus when zoomed out. Keep the centre kick local to the burst.
+            if (reach>0)
+            {
+                strength=Mathf.Min(1,strength);
+                falloff*=1-Mathf.SmoothStep(0,1,off*2*camera.orthographicSize/reach);
+            }
             Jolt=Mathf.Max(Jolt,Mathf.Min(1,strength*falloff));
         }
 
@@ -998,7 +1005,7 @@ namespace Siltline
             var rounds=view.GrenadePoses;
             for (int i=0; i<rounds.Count; ++i)
                 if (rounds[i].Explosion>before && rounds[i].Explosion<=tick)
-                    Blast(camera,rounds[i].Landing,rounds[i].Explosion,1);
+                    Blast(camera,rounds[i].Landing,rounds[i].Explosion,BlastCharge.Grenade.Scale);
             var shells=game.Shells;
             for (int i=0; i<shells.Count; ++i)
             {
@@ -1029,7 +1036,7 @@ namespace Siltline
         {
             var center=round.Landing;
             float born=round.Explosion;
-            Blast(camera,center,born,1.4f);
+            Blast(camera,center,born,BlastCharge.Mortar.Scale);
             if (!InView(camera,center) || InRiver(center)) return;
             var spot=center.Ground();
             float floor=Mathf.Min(center.y,map.Elevation(spot));
@@ -1444,7 +1451,8 @@ namespace Siltline
         // and on armour a piercing hit that leaves the vehicle smoking.
         void Shell(Camera camera,FieldView field,in Shot shot,Vector3 point,Vector3 along,float born,FieldView.VehicleRig hull,Vector3 face)
         {
-            float size=shot.Weapon==Weapon.Cannon ? .7f : shot.Weapon==Weapon.Launcher ? .5f : .3f;
+            float size=shot.Charge?.Scale ?? (shot.Weapon==Weapon.Cannon ? .7f : shot.Weapon==Weapon.Launcher ? .5f : .3f);
+            float reach=shot.Charge?.PressureRadius ?? 0;
             switch (shot.Strike)
             {
                 case Strike.Armor:
@@ -1455,12 +1463,12 @@ namespace Siltline
                     if (WallMark(field,shot,size,out var at,out var normal))
                     {
                         if (InView(camera,at)) Breach(at,normal,born,size);
-                        Blast(camera,at+normal*.3f,born,size*.8f);
+                        Blast(camera,at+normal*.3f,born,size*.8f,reach);
                     }
-                    else Blast(camera,point,born,size);
+                    else Blast(camera,point,born,size,reach);
                     return;
                 default:
-                    Blast(camera,point,born,size);
+                    Blast(camera,point,born,size,reach);
                     return;
             }
         }
@@ -1470,7 +1478,7 @@ namespace Siltline
         void HullStrike(Camera camera,in Shot shot,FieldView.VehicleRig hull,Vector3 normal,Vector3 along,float born)
         {
             bool burst=shot.Weapon==Weapon.Autocannon, rocket=shot.Weapon==Weapon.Launcher;
-            float size=burst ? .48f : rocket ? 1.12f : 1;
+            float size=shot.Charge?.Scale ?? (burst ? .48f : rocket ? 1.12f : 1);
             var point=shot.Impact;
             var up=Vector3.ProjectOnPlane(Vector3.up,normal).normalized;
             if (up==Vector3.zero) up=Vector3.forward;
@@ -1478,7 +1486,7 @@ namespace Siltline
             var spray=(normal*.77f+Vector3.Reflect(along,normal)*.55f+up*.65f).normalized;
             var lip=point+normal*.12f;
             Shockwave(point,born,size);
-            Shake(camera,point,burst ? .53f : 1.4f);
+            Shake(camera,point,burst ? .53f : 1.4f,shot.Charge?.PressureRadius ?? 0);
             FireBurst(camera,lip,spray*(rocket ? 5 : 3),born,size*(rocket ? 1.26f : .86f));
             if (!burst || camera.orthographicSize<35)
                 Kick(lip,born,burst ? 4 : 11,6*size,.68f*size,Soil(.44f));
@@ -1588,8 +1596,13 @@ namespace Siltline
             }
         }
 
-        readonly List<Wave> waves=new(16);
-        void Shockwave(Vector3 at,float born,float size) => waves.Add(new Wave(at,born,size));
+        readonly List<Wave> waves=new(64);
+        void Shockwave(Vector3 at,float born,float size)
+        {
+            // Like the mote pool, reuse the oldest effect during a pile-up.
+            if (waves.Count==waves.Capacity) waves.RemoveAt(0);
+            waves.Add(new Wave(at,born,size));
+        }
 
         void DrawWaves(float tick,float pixel)
         {
@@ -1620,7 +1633,7 @@ namespace Siltline
                     bool powder=snow!=null && !water && !deck && map.CutWeight(spot)<.1f;
                     var edge=Vector3.Cross(Vector3.up,dir)*span;
                     var rim=water ? new Color(1.32f,1.6f,1.8f) : powder ? new Color(1.43f,1.63f,1.9f) : new Color(1.16f,.94f,.63f);
-                    rim.a=strength*(.08f+.23f*n)*(1-age);
+                    rim.a=strength*(.08f+.23f*n)*(1-age)*Mathf.Max(1,wave.Scale);
                     Puff(p,edge,dir*Mathf.Max(pixel*1.5f,width*.72f),rim);
                     if (deck || n<.13f) continue;
                     float density=strength*(map.OnRoad(spot) ? .34f : .66f)*(.37f+n*.63f);
@@ -1639,10 +1652,8 @@ namespace Siltline
             }
         }
 
-        // A grenade (size 1) or a tank round (smaller): the ring of dust the
-        // blast pushes along the ground, soil thrown high, burning fragments,
-        // smoke that hangs afterwards, a scorch that stays, and a jolt.
-        void Blast(Camera camera,Vector3 center,float born,float size)
+        // Flash, ground ring, debris and smoke share the charge's scale.
+        void Blast(Camera camera,Vector3 center,float born,float size,float reach=0)
         {
             bool water=InRiver(center);
             var spot=center.Ground();
@@ -1660,7 +1671,7 @@ namespace Siltline
             }
             if (!InView(camera,center)) return;
             Shockwave(center,born,size);
-            Shake(camera,center,size*1.38f);
+            Shake(camera,center,size*1.38f,reach);
             if (water)
             {
                 var surface=new Vector3(center.x,.1f,center.z);
@@ -1687,7 +1698,7 @@ namespace Siltline
                         floor,.034f+Noise()*.067f,new Color(.79f,.85f,.94f,1),.28f);
             }
             for (int k=0; k<16*size; ++k)
-                Clod(center+Vector3.up*.2f,Spread()*(1.5f+Noise()*3)+Vector3.up*(4.5f+Noise()*4.5f)*size,born,floor,.03f+Noise()*.045f,
+                Clod(center+Vector3.up*.2f,Spread()*(1.5f+Noise()*3)+Vector3.up*(4.5f+Noise()*4.5f)*size,born,floor,(.03f+Noise()*.045f)*Mathf.Max(1,size),
                     new Color(.16f,.12f,.08f,1),.5f);
             for (int k=0; k<13*size; ++k)
                 Ember(center+Vector3.up*.3f,(Spread()+Vector3.up*(.4f+Noise()*.6f)).normalized*(7+Noise()*9),born,.37f+Noise()*.34f,9.8f,floor,.064f,Fragment);

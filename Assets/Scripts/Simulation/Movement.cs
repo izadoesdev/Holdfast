@@ -1290,9 +1290,19 @@ namespace Siltline
                 var exit = face<2 ? hullAt+hullFacing*along+right*edge : hullAt+hullFacing*edge+right*side;
                 // A pivot can catch a walker in a recess. Probe along the
                 // same face for a way out, rounding one grid corner if needed.
-                for (int i=0;i<=(trapped ? 8 : 0);i++)
+                for (int i=0;i<=(trapped ? 9 : 0);i++)
                 {
-                    var offset=(face<2 ? hullFacing : right)*(((i+1)/2)*(i%2==0 ? .75f : -.75f));
+                    // Anchor alternate exits to the vehicle. Sampling the same
+                    // distance either side of each new foot position can send a
+                    // trapped walker back and forth between two clear corners.
+                    float shift=0;
+                    if (i>0)
+                    {
+                        float tangent=face<2 ? along : side;
+                        float sample=Mathf.Round(tangent/.75f)+(i/2)*(i%2==0 ? 1 : -1);
+                        shift=sample*.75f-tangent;
+                    }
+                    var offset=(face<2 ? hullFacing : right)*shift;
                     var point=exit+offset;
                     float d=(point-(trapped ? Position : candidate)).sqrMagnitude;
                     if (d>=nearest) continue;

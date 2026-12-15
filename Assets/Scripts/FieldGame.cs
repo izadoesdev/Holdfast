@@ -19,7 +19,7 @@ namespace Siltline
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, SendSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
-        NextModel, FindReport, VisitReport, NextAlert, ReturnView,
+        FindReport, VisitReport, NextAlert, ReturnView,
         AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training
@@ -1335,7 +1335,7 @@ namespace Siltline
                     }
                     return;
                 }
-                if (hit.action is Action.Tab or Action.Blueprint or Action.NextModel) return;
+                if (hit.action is Action.Tab or Action.Blueprint) return;
                 bool shift = k != null && k.shiftKey.isPressed;
                 bool fortify = k != null && k.altKey.isPressed;
                 if (fortify && HoveredStructure==null && (hit.action == Action.Map || !OverHud) &&
@@ -2191,9 +2191,6 @@ namespace Siltline
                     bool enable=!Game.PostRequested(ring,request);
                     Result(Order(new(Request.PostTeam,value:(int)request,flag:enable){Site=ring}).Error,enable ?
                         $"{Profile.Roster[id].Name} requested for {ring.Name}" : $"{Profile.Roster[id].Name} request cancelled at {ring.Name}");
-                    break;
-                case Action.NextModel:
-                    hud.NextModel(id);
                     break;
                 case Action.Buy:
                     var model=Profile.Orders[id];

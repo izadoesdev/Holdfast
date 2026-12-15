@@ -114,9 +114,7 @@ PORTRAITS = models+["Bust"+key for key in infantry]+[
     "Cut","Command","Clinic","Frame","Barracks","MotorPool","Watchtower","Bunker",
     "MGNest","Sandbags","Wire","TankTraps","Depot","Relay","Bunkhouse","Stores",
     # Later roles go on the end, so no earlier slot moves.
-    "Mortar","BustMortar","Drone","BustDrone",
-    # Vehicle variants start at slot 44 in Profile.Orders order.
-    "Bradley","Marten","Bowser","Highland"]
+    "Mortar","BustMortar","Drone","BustDrone"]
 assert len(PORTRAITS)<=48, "portrait sheet overlaps icons"
 for i,name in enumerate(PORTRAITS):
     source = FIELD/"Portraits"/(name+".png")

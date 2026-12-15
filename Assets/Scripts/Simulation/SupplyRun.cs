@@ -151,7 +151,8 @@ namespace Siltline
         const float ReturnApproach=60;
         internal bool NeedsNewPad(Routes roads)
         {
-            if (State!=Freight.Homebound || OnPad || Driver.Still<2*retryAfter || Driver.Still%retryAfter!=0 ||
+            if (State!=Freight.Homebound || OnPad || Driver.Waiting || Driver.YieldingTo!=null ||
+                Driver.Still<2*retryAfter || Driver.Still%retryAfter!=0 ||
                 (Position-home).sqrMagnitude>=ReturnApproach*ReturnApproach) return false;
             // A clear pad can still have a blocked entrance. Allow the other
             // driver time to pass before reserving a different pickup lane.
@@ -295,6 +296,19 @@ namespace Siltline
             {
                 progressBay=home;
                 delayed=0;
+                // A new pickup pad can share the same blocked entrance. Plan
+                // around the vehicle that forced the change, with room to
+                // reverse first, instead of driving straight back into its lane.
+                if (Driver.Still>=2*retryAfter && Driver.Behind is { } parked)
+                {
+                    var start=Driver.DetourStart(roads,parked.At,false,WheelSteer.TruckRadius);
+                    if (roads.Around(start,home,parked.At,parked.Facing,Travel.Wheel,route,driver:Driver))
+                    {
+                        if (start!=Position) route.Insert(0,start);
+                        bypassCenter=parked.At;
+                        return true;
+                    }
+                }
                 return roads.YardRoute(Position,home,route);
             }
             // Start with the site's first bay: its rear one, or for a run on
@@ -425,8 +439,11 @@ namespace Siltline
                 // A wreck can also close the final turn, where a bypass
                 // would miss the bay. Try another bay before waiting.
                 bool wreckAhead=Driver.Behind is { Wreck:true };
+                // A parked vehicle can block the turn-in point while the
+                // unloading pad itself stays empty. Try another approach.
+                bool blockedTurn=Docking && cursor+2>=route.Count && Driver.Behind is { Moving:false };
                 if (outbound && State==Freight.Outbound && Driver.Still>=retryAfter && (Position-claimed).sqrMagnitude<30*30 &&
-                    Driver.Still%retryAfter==0 && (wreckAhead ? rebays<2 : map.Routes.BayTaken(claimed,this,Driver) || Docking && LaneClear))
+                    Driver.Still%retryAfter==0 && (wreckAhead ? rebays<2 : blockedTurn || map.Routes.BayTaken(claimed,this,Driver) || Docking && LaneClear))
                 {
                     exhausted=rebays>=2;
                     if (!exhausted) ++rebays;

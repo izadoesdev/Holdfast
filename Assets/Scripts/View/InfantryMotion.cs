@@ -491,6 +491,10 @@ namespace Siltline
                     Course=travel.normalized.World(0);
                 bool leaving=pose.Pose==Duty.SeekingShelter && Drive.Speed>.22f && pose.ActionUntil==0;
                 if (leaving) desired=Course;
+                // Follow the shove while the body is actually sliding. Keep
+                // the planted heading when a wall arrested the motion.
+                if (seen && pose.Diving && Vector2.Dot(travel,pose.ImpactDirection)>.0001f)
+                    desired=pose.ImpactDirection.World(0);
                 if (pose.ActionUntil!=0 && pose.Pose is not (Duty.Carrying or Duty.Assisting) &&
                     f.ActionFacing.sqrMagnitude>.5f)
                 {

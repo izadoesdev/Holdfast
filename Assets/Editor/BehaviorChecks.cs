@@ -28,6 +28,7 @@ namespace Siltline.Editor
             InfantryBursts(flat,start);
             TeamRoles(flat,start);
             FlightTiming(flat,start);
+            BlastRecovery(flat,start);
             Priorities(flat,start);
             OpenGround(flat,start);
             HoldGround(flat,start);
@@ -609,6 +610,39 @@ namespace Siltline.Editor
             game.Tick();
             Check(tank.Injuries==8 && tank.DamageTick==shot.LandingTick,"hit did not resolve on arrival");
             Check(tank.ImpactWeapon==shot.Weapon && tank.ImpactDirection.x>.9f,"missing directional impact cue");
+        }
+
+        static void BlastRecovery(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            game.StageEncounter(0);
+            var squad=game.StageCheck(1,Role.Line,at);
+            var active=squad.People[0];
+            var blocked=squad.People[1];
+            for (int i=0;i<squad.People.Length;i++)
+                squad.People[i].Previous=squad.People[i].Position=at+Vector2.up*(i*4);
+            game.Map.BlockRect(blocked.Position+Vector2.right*1.1f,0,.5f,2);
+            var start=active.Position;
+            var stop=blocked.Position;
+            foreach (var p in new[]{active,blocked})
+            {
+                p.Burst=2;
+                p.FireUntil=game.Ticks+5;
+                p.KnockDown(game.Map,Vector2.right,1.6f,game.Ticks);
+                Check(!p.Ready(game.Ticks) && p.Stance==Stance.Prone && p.Burst==0 &&
+                    p.FireUntil<=game.Ticks && p.NextRound>p.DiveUntil,"unfinished action during knockdown");
+            }
+            Check(active.DiveGoal.x>start.x && blocked.DiveGoal==stop,"impact ignored a wall or blocked clear ground");
+            var until=active.DiveUntil;
+            Check(until>game.Ticks && until<100,"invalid stagger duration");
+            while (game.Ticks+1<until)
+            {
+                game.Tick();
+                Check(!active.Ready(game.Ticks) && blocked.Position==stop,"moved through wall or recovered early");
+            }
+            Check(active.Position.x>start.x && active.Position==active.DiveGoal,"did not move with the impact");
+            for (int i=0;i<40 && !active.Ready(game.Ticks);i++) game.Tick();
+            Check(active.Ready(game.Ticks) && blocked.Ready(game.Ticks),"stuck after knockdown");
         }
 
         static void Priorities(Vale flat,Vector2 at)

@@ -49,6 +49,7 @@ namespace Siltline.Editor
             HoldRoute(true);
             Docks();
             OccupiedPickup();
+            OccupiedApproach();
         }
 
         static void PersonalLoads()
@@ -461,6 +462,32 @@ namespace Siltline.Editor
             Require(parked.Holding && (parked.Position-pad).sqrMagnitude<1 &&
                 run.Home!=pad && run.AtHome && run.Base==run.Home,
                 $"truck did not find a clear loading pad: {run.State} at {run.Position}, pickup {pad} -> {run.Home}, parked {parked.Position}");
+        }
+
+        static void OccupiedApproach()
+        {
+            var game=new Skirmish(Vale.Load());
+            var (fob,post)=Network(game,game.Company,PostRoster.Empty);
+            game.SetPriority(post,Urgency.Paused);
+            var run=fob.Run;
+            for (int t=0;t<60*20 && run.Bay==null;t++) game.Tick();
+            Require(run.Bay.HasValue && run.Road.Count>=3,"No scheduled approach to block");
+            var first=run.Bay.Value;
+            var turn=run.Road[run.Road.Count-2];
+            var parked=game.StageCheck(1,Role.Mole,turn);
+            var excavator=parked.Leader;
+            excavator.Position=excavator.Previous=turn;
+            game.Stop(game.Groups[parked.Id]);
+            bool blocked=false;
+            for (int t=0;t<90*20 && run.State==Freight.Outbound;t++)
+            {
+                game.Tick();
+                if (run.Driver.Behind==excavator.Driver && run.Driver.Still>0) blocked=true;
+                Require(run.Driver.Still<30*20,"Waited out the trip at an occupied turn");
+            }
+            Require(blocked && parked.Holding && (excavator.Position-turn).sqrMagnitude<1 &&
+                run.State==Freight.Unloading && run.Bay.HasValue && run.Bay!=first,
+                $"Blocked turn at {turn}, held {blocked}, first bay {first}, now {run.State} at {run.Position} for {run.Bay}");
         }
 
         static void Docks()

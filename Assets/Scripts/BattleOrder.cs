@@ -104,7 +104,7 @@ namespace Siltline
                 case Request.NextBase: game.CycleBase(side); break;
                 case Request.Rally: accepted=game.SetRally(Point,side); break;
                 case Request.ClearRally: game.ClearRally(side); break;
-                case Request.Recruit: result.Error=game.OrderUnit(force,Profile.Orders[Value],false,Site); break;
+                case Request.Recruit: result.Error=game.OrderUnit(force,(Role)Value,false,Site); break;
                 case Request.Fleet: result.Error=game.OrderUnit(force,Role.Hauler,true); break;
                 case Request.Refund:
                     var queue=force.Queue;
@@ -258,7 +258,7 @@ namespace Siltline
                 case Request.Medic: return Site!=null;
                 case Request.Care: return Unit!=null && Site!=null;
                 case Request.Base: case Request.Priority: return (uint)Value<siteCount;
-                case Request.Recruit: return (uint)Value<Profile.Orders.Length && !Profile.Retired(Profile.Orders[Value].Family);
+                case Request.Recruit: return (uint)Value<Profile.Roster.Length && !Profile.Retired((Role)Value);
                 case Request.Assign: return Unit!=null && Source!=null && (Target!=null ^ Site!=null);
                 case Request.Deliver: return Target!=null ^ Site!=null;
                 case Request.Study: case Request.RemoveStudy: case Request.CancelStudy: return (uint)Value<ResearchNode.Tree.Length;

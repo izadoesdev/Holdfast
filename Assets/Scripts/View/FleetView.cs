@@ -162,12 +162,11 @@ namespace Siltline
                 // Centre of the right lamp lens, mirrored for the left cluster.
                 TailLight=model switch
                 {
-                    "Hauler" or "Bowser" or "Highland"=>new Vector3(.95f,1,4.29f),
-                    "IFV"=>new Vector3(1.115f,1.94f,3.31f),
-                    "Bradley"=>new Vector3(1.069f,1.986f,3.346f),
-                    "Warden"=>new Vector3(1,1.48f,3.98f),
-                    "AFV"=>new Vector3(.805f,1.32f,2.54f),
-                    "Marten"=>new Vector3(.932f,1.445f,2.821f),
+                    "Hauler"=>new Vector3(.95f,1,4.29f),
+                    "Workshop"=>new Vector3(.91f,.98f,2.82f),
+                    "IFV"=>new Vector3(1.115f,1.94f,2.79f),
+                    "Warden"=>new Vector3(.97f,1.319f,2.58f),
+                    "AFV"=>new Vector3(.932f,1.445f,2.821f),
                     "Tank"=>new Vector3(1.27f,1.355f,3.7f),
                     _=>new Vector3(.91f,.98f,2.79f)
                 };
@@ -175,16 +174,12 @@ namespace Siltline
                 // spring rate relative to the empty truck, tread half-width.
                 (PitchGain,RollGain,RideRate,PrintWidth)=model switch
                 {
-                    "Ambulance"=>(1.04f,1.12f,.94f,.177f),
-                    "Workshop"=>(.92f,.97f,.88f,.177f),
-                    "AFV"=>(.86f,.78f,1.14f,.231f),
-                    "Marten"=>(.77f,.72f,1.08f,.222f),
-                    "Bowser"=>(.89f,1.11f,.89f,.2185f),
-                    "Highland"=>(.82f,.94f,.82f,.2185f),
-                    "Warden"=>(.68f,.72f,.96f,.255f),
+                    "Ambulance"=>(1.04f,1.12f,.94f,.1715f),
+                    "Workshop"=>(.92f,.97f,.88f,.1985f),
+                    "AFV"=>(.77f,.72f,1.08f,.222f),
+                    "Warden"=>(.86f,.78f,1.14f,.231f),
                     "Tank"=>(.32f,.28f,.78f,.42f),
                     "IFV"=>(.46f,.41f,.91f,.342f),
-                    "Bradley"=>(.39f,.35f,.86f,.342f),
                     "Mole"=>(.26f,.23f,1.21f,.394f),
                     _=>(1f,1f,1f,.2185f)
                 };
@@ -198,9 +193,9 @@ namespace Siltline
                 }
                 else if (Hubs.Length>0)
                 {
-                    Track=model switch { "Mole"=>1.127f, "IFV" or "Bradley"=>1.255f, _=>1.49f };
+                    Track=model switch { "Mole"=>1.127f, "IFV"=>1.255f, _=>1.49f };
                     Pitch=model=="Mole" ? .231f : .28f;
-                    Radius=model=="Mole" ? .289f : .411f;
+                    Radius=model switch { "Mole"=>.289f, "IFV"=>.525f, _=>.411f };
                     // Each hub mesh spans the hull. The ground under its
                     // two shoes is independent, not a reading down the keel.
                     for (int i=0;i<Hubs.Length;i++)
@@ -871,7 +866,7 @@ namespace Siltline
         internal static void RollTyres(VehicleRig v,float steer,float travel,float lateral,float turn)
         {
             // All steering axes intersect at one turn centre on the line
-            // through the fixed bogie. The two Warden axles need different lock.
+            // through the fixed axle or the centre of the rear bogie.
             float curvature=steer==0 ? 0 : Mathf.Tan(steer*Mathf.Deg2Rad)/(v.RearCentre-v.Front);
             float chord=turn==0 ? 0 : 2*Mathf.Sin(turn*.5f);
             for (int i=0;i<v.Tyres.Length;i++)

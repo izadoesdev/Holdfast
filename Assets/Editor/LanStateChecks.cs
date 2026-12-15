@@ -208,6 +208,12 @@ namespace Siltline.Editor
                 throw new InvalidOperationException("LAN accepted a non-finite destination");
             }
             catch (InvalidDataException) { }
+            try
+            {
+                Transfer(a,b,new BattleOrder(Request.Recruit,value:Profile.Roster.Length));
+                throw new InvalidOperationException("LAN accepted a vehicle order outside the roster");
+            }
+            catch (InvalidDataException) { }
             Require(a.PlanResearch(Tech.Tanks)==null && !Synced(),"missed a research plan");
             Require(b.PlanResearch(Tech.Tanks)==null && Synced(),"matching research did not restore agreement");
 

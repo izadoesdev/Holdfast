@@ -43,7 +43,7 @@ namespace Siltline
                 foreach (var s in Teams(f.Side)) h.Unit(f,s,desk.Units[s.Id]);
             }
             h.Add(people.Count);
-            foreach (var p in people) h.Member(p);
+            foreach (var p in people) h.Member(p,Ticks);
 
             h.Add(stockReports.Count);
             foreach (var report in stockReports)
@@ -244,7 +244,7 @@ namespace Siltline
                 Add(mission.Rounds); Add(mission.Adjusted); Add(mission.Lost); Add(mission.Spotting);
             }
 
-            public void Member(Person p)
+            public void Member(Person p,int tick)
             {
                 Add(p.Key); Add(p.Team.Side); Add(p.Team.Id); Add(p.Slot); Add(p.LastOrder);
                 Add(p.Position); Add(p.Facing); Add(p.Velocity); Add(p.Goal); Add(p.Destination);
@@ -257,6 +257,7 @@ namespace Siltline
                 Add(p.Seen?.Key ?? -1); Add(p.Seen?.At ?? -1); Add(p.Heard?.Key ?? -1); Add(p.Heard?.At ?? -1);
                 Add(p.NextCheck); Add(p.NextBroadcast); Add(p.Sheltered); Add(p.InTrench); Add(p.Ducked); Add(p.Exposed);
                 Add(p.FireUntil); Add(p.ThrowUntil); Add(p.DiveUntil); Add(p.NextThrow); Add(p.NextRound); Add(p.Burst);
+                if (tick<p.DiveUntil) Add(p.DiveGoal);
                 Add(p.Ammo); Add(p.BlastAmmo); Add(p.Grenades); Add((int)p.Kit.Issued); Add(p.Kit.Spent); Add(p.LastSuppression); Add(p.SuppressiveBurst);
                 Add((int)p.Posting); Add((int)p.Errand); Add(p.ErrandStock); Add(p.ErrandAt); Add(p.Carry);
                 if (p.Posting==PostDuty.None && p.Errand==RunnerLeg.None) return;

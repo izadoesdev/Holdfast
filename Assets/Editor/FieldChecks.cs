@@ -639,14 +639,14 @@ namespace Siltline.Editor
                         unit.Model+" has no distinct opposing body or name");
                     Pivot("Debris");
                     Pivot("Breach");
-                    if (Profile.Armored(role)) { Pivot("Turret"); Pivot("Cradle"); Pivot("Emitter"); }
+                    if (Profile.Armored(role)) { Pivot("Turret"); Pivot("Turret_Detail"); Pivot("Cradle"); Pivot("Emitter"); }
                     if (role is Role.Tank or Role.IFV or Role.Mole)
                     {
                         Pivot("Roll0_Detail"); Pivot("BeltL_Detail"); Pivot("BeltR_Detail");
                     }
                     else if (unit.Travel==Travel.Wheel) Pivot("Wheel00");
-                    if (unit==Profile.Marten) { Pivot("Wheel02"); Pivot("Wheel12"); Pivot("Mast"); }
-                    if (unit==Profile.Bradley) Pivot("Gate_Detail");
+                    if (role==Role.AFV) { Pivot("Wheel02"); Pivot("Wheel12"); Pivot("Mast"); }
+                    if (role==Role.IFV) Pivot("Gate_Detail");
                     if (role==Role.Mole)
                     {
                         Pivot("Cab"); Pivot("Boom"); Pivot("Stick"); Pivot("Bucket");

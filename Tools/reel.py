@@ -22,8 +22,7 @@ INFANTRY = [
 ]
 FLEET = [
     ("Warden", "Turn"), ("Tank", "Flash"), ("IFV", "Transfer"), ("AFV", "Flash"),
-    ("Bradley", "Transfer"), ("Marten", "Turn"), ("Mole", "Sweep"),
-    ("Hauler", "Empty"), ("Bowser", "Empty"), ("Highland", "Empty"),
+    ("Mole", "Sweep"), ("Hauler", "Empty"),
     ("Ambulance", "Impact"), ("Workshop", "Impact"),
 ]
 
@@ -84,9 +83,7 @@ CUTS = [
          ("FleetHauler", 45, "Hauler"), ("FleetMole", 0, "Mole")),
     (114, ("FleetMole", 59, "Mole   /   Earthworks")),
     (202, ("FleetTank", 0, "Heavy tank"), ("FleetWarden", 0, "Warden"),
-          ("FleetIFV", 0, "Badger   /   IFV"), ("FleetAFV", 0, "Swift   /   AFV")),
-    (132, ("FleetBradley", 190, "Bradley   /   IFV"), ("FleetMarten", 38, "Marten   /   Relay"),
-          ("FleetBowser", 99, "Bowser   /   Tanker"), ("FleetHighland", 99, "Highland   /   Freight")),
+          ("FleetIFV", 0, "Badger   /   IFV"), ("FleetAFV", 0, "Swift   /   Relay")),
     (141, ("FleetTank", 56, "Heavy tank   /   Recoil and damage")),
     (120, ("Enemy", 0, "")),
 ]

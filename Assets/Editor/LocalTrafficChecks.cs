@@ -23,6 +23,7 @@ namespace Siltline.Editor
             HullPileup();
             CornerSteps();
             PinchedWalker();
+            RecessExit();
             PairedObstructions();
             ParkedApproach();
             Warnings();
@@ -182,6 +183,37 @@ namespace Siltline.Editor
                     if (walker.OutsideHull(goal,nav)!=goal)
                         throw new InvalidOperationException("Clear stride after rounding a corner was blocked");
                 }
+            }
+        }
+
+        static void RecessExit()
+        {
+            // A turn pins a walker in the notch between two blocked cells.
+            // Both ends look open, but changing ends every stride traps them.
+            var game=OpenRoad();
+            var nav=game.Map.Routes;
+            var walker=game.StageCheck(1,Role.Engineer,Center+Vector2.up*20).Leader;
+            var driver=new RoadUser(game.StageCheck(1,Role.Warden,Center).Leader,null);
+            var at=Center+new Vector2(-.386f,.309f);
+            nav.Traffic.Add(driver);
+            for (int x=1;x<=4;x++)
+                for (int y=0;y<3;y++)
+                    if (x+y>1) nav.Block(Center+new Vector2(x,y),.51f,Travel.Foot);
+            foreach (float heading in new[]{.45f,.5f,.55f})
+            {
+                driver.Begin(at,new Vector2(heading,-.866f).normalized,false,at,1);
+                nav.Walkers.Build(nav.Traffic);
+                walker.Position=walker.Previous=Center+new Vector2(1.25f,-.4f);
+                if (!driver.Contains(walker.Position)) throw new InvalidOperationException("Missing recess contact");
+                for (int tick=0;tick<50 && driver.Contains(walker.Position);tick++)
+                {
+                    walker.ShareRoad(game.Map,tick,false);
+                    var step=walker.OutsideHull(walker.Position,nav);
+                    if ((step-walker.Position).sqrMagnitude>.081f*.081f || !nav.OpenSegment(walker.Position,step,Travel.Foot))
+                        throw new InvalidOperationException("Walker jumped through a blocked shoulder");
+                    walker.Position=step;
+                }
+                if (driver.Contains(walker.Position)) throw new InvalidOperationException("Walker oscillating in a recess");
             }
         }
 

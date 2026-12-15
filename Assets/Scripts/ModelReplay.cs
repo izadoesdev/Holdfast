@@ -95,7 +95,7 @@ namespace Siltline
             field.Rig.Center(center);
             var cameraHome=lens.transform.position;
             var models=Profile.Orders.Where(unit=>unit.Human!=fleet).ToArray();
-            Require(models.Length==(fleet ? 12 : 10) ? null : "Update the model replay for the changed roster");
+            Require(models.Length==(fleet ? 8 : 10) ? null : "Update the model replay for the changed roster");
             var axis=field.Rig.Right;
             var facing=(axis-field.Rig.North*.48f).normalized;
             int batch=fleet ? 1 : 3;
