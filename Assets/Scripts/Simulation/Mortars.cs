@@ -141,7 +141,7 @@ namespace Siltline
 
         internal Vector2? MissionPoint(Group g)
         {
-            var s=blue[g.Id];
+            var s=Team(g);
             return s.SendingMission(g) ? s.OrderedPoint : s.Mission?.Target;
         }
 
@@ -155,14 +155,14 @@ namespace Siltline
 
         internal string MissionError(Group g,Vector2 at)
         {
-            if (!CanOrder(g)) return "Unable";
+            if (!Orderable(g)) return "Unable";
             if (g.Role!=Role.Mortar) return "Not a mortar team";
-            if (blue[g.Id].AvailableRounds==0) return "Out of rounds";
+            if (Team(g).AvailableRounds==0) return "Out of rounds";
             at=Battlefield.Clamp(at);
             float range=(at-g.Position).magnitude;
             if (range<MortarMinimum) return tooClose;
             if (range>MortarMaximum) return "Out of range";
-            var s=blue[g.Id];
+            var s=Team(g);
             if (s.Garrison!=null && !InRing(s) || s.Work!=null) return "Leave the building or the work first";
             return null;
         }
@@ -172,7 +172,7 @@ namespace Siltline
         {
             var error=MissionError(g,at);
             if (error!=null) return error;
-            var s=blue[g.Id];
+            var s=Team(g);
             Call(s,Battlefield.Clamp(at),true);
             return null;
         }
@@ -193,7 +193,7 @@ namespace Siltline
             else
             {
                 s.PendingAssignment=at;
-                desk.LogAt(Ticks,$"{record.Call} / Fire mission / {Location(at)}",false);
+                desk.LogAt(Ticks,$"{record.Call} / Fire mission / {Location(at,s.Side)}",false);
             }
             var network=s.Side>0 ? outbound : inland;
             s.NextMortar=Mathf.Max(s.NextMortar,Ticks+1);

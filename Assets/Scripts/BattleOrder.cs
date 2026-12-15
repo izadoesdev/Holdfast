@@ -81,19 +81,19 @@ namespace Siltline
                 case Request.Mission: result.Error=game.FireMission(Unit,Point); break;
                 case Request.Garrison: accepted=game.Garrison(Unit,House); break;
                 case Request.Occupy: accepted=game.OccupyTrench(Teams,Path,Flag); break;
-                case Request.Man: result.Error=game.Man(House); break;
+                case Request.Man: result.Error=game.Man(House,side); break;
                 case Request.Commission:
                     var type=(Works)Value;
-                    if (type==Works.Outpost && game.WatchError(Watch) is string reason)
+                    if (type==Works.Outpost && game.WatchError(force,Watch) is string reason)
                         return new Receipt { Error=reason };
                     int first=force.Works.Count;
                     result.Error=Connect
-                        ? game.PlaceConnected(type,Point,Yaw,Teams,Flag,Path,out result.Linked)
-                        : game.Commission(type,Point,Path,Yaw,Teams,Flag);
+                        ? game.PlaceConnected(type,Point,Yaw,Teams,Flag,Path,out result.Linked,side)
+                        : game.Commission(type,Point,Path,Yaw,Teams,Flag,side);
                     if (result.Ok && type==Works.Outpost) game.SetWatch(force.Works[first],Watch);
                     break;
-                case Request.Convert: result.Error=game.Adapt(House,(Works)Value,Teams,Flag); break;
-                case Request.Fortify: result.Error=game.Fortify(House,Unit,Teams); break;
+                case Request.Convert: result.Error=game.Adapt(House,(Works)Value,Teams,Flag,side); break;
+                case Request.Fortify: result.Error=game.Fortify(House,Unit,Teams,side); break;
                 case Request.Help: accepted=game.Help(work,Teams,Flag); break;
                 case Request.CancelWork: game.Cancel(work); break;
                 case Request.Watch: result.Error=game.SetWatch(work,Watch); break;
@@ -103,29 +103,29 @@ namespace Siltline
                     break;
                 case Request.Medic: result.Error=game.SetMedbayRequest(Site,Flag); break;
                 case Request.Care: result.Error=game.SendToCare(Unit,Site); break;
-                case Request.Base: game.SetBase(Value); break;
-                case Request.NextBase: game.CycleBase(); break;
-                case Request.Rally: accepted=game.SetRally(Point); break;
-                case Request.ClearRally: game.ClearRally(); break;
-                case Request.Recruit: result.Error=game.Enqueue(Profile.Orders[Value],Site); break;
-                case Request.Fleet: result.Error=game.Enqueue(Role.Hauler,true); break;
+                case Request.Base: game.SetBase(Value,side); break;
+                case Request.NextBase: game.CycleBase(side); break;
+                case Request.Rally: accepted=game.SetRally(Point,side); break;
+                case Request.ClearRally: game.ClearRally(side); break;
+                case Request.Recruit: result.Error=game.OrderUnit(force,Profile.Orders[Value],false,Site); break;
+                case Request.Fleet: result.Error=game.OrderUnit(force,Role.Hauler,true); break;
                 case Request.Refund:
                     var queue=force.Queue;
                     if ((uint)Value>=queue.Count || queue[Value].Ticket!=Ticket) result.Error=stale;
-                    else game.CancelProduction(Value);
+                    else game.CancelProduction(Value,side);
                     break;
-                case Request.Priority: game.CyclePriority(Value); break;
+                case Request.Priority: game.CyclePriority(Value,side); break;
                 case Request.Deliver: result.Error=game.SendTruck(Site,Target,Unit,out result.Line); break;
                 case Request.Assign: result.Error=game.AssignSupply(Unit,Source,Site,Target); break;
                 case Request.PauseRoute: game.PauseSupply(Unit,Flag); break;
                 case Request.Detach: game.CancelSupply(Unit); break;
-                case Request.Study: result.Error=game.PlanResearch((Tech)Value); break;
-                case Request.RemoveStudy: result.Error=game.RemoveStudy((Tech)Value); break;
-                case Request.ClearStudies: result.Error=game.ClearStudies(); break;
-                case Request.Auto: result.Error=game.SetAutoResearch(Flag); break;
-                case Request.Resume: result.Error=game.ResumeStudies(); break;
+                case Request.Study: result.Error=game.PlanResearch((Tech)Value,side); break;
+                case Request.RemoveStudy: result.Error=game.RemoveStudy((Tech)Value,side); break;
+                case Request.ClearStudies: result.Error=game.ClearStudies(side); break;
+                case Request.Auto: result.Error=game.SetAutoResearch(Flag,side); break;
+                case Request.Resume: result.Error=game.ResumeStudies(side); break;
                 case Request.CancelStudy:
-                    result.Error=force.ActiveStudy?.Id==(Tech)Value ? game.CancelResearch() : stale;
+                    result.Error=force.ActiveStudy?.Id==(Tech)Value ? game.CancelResearch(side) : stale;
                     break;
                 default: throw new InvalidDataException();
             }

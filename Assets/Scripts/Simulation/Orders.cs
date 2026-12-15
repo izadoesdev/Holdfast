@@ -31,8 +31,12 @@ namespace Siltline
     {
         static readonly List<Section> nobody = new List<Section>();
 
-        public bool CanOrder(Group g) => Winner == 0 && g != null && g.Ready &&
-            g.Party < 0 && g.Id >= 0 && g.Id < Groups.Count && Groups[g.Id] == g;
+        public bool CanOrder(Group g) => g?.Side==Viewer && Orderable(g);
+
+        bool Registered(Group g) => g!=null && PlayerSide(g.Side) &&
+            (uint)g.Id<Desk(g.Side).Units.Count && Desk(g.Side).Units[g.Id]==g;
+
+        bool Orderable(Group g) => Winner==0 && Registered(g) && g.Ready && g.Party<0;
 
         public static string Grid(Vector2 at)
         {
@@ -41,13 +45,15 @@ namespace Siltline
             return $"{(char)('A'+column)}{row+1}";
         }
 
-        public string Location(Vector2 at)
+        public string Location(Vector2 at) => Location(at,Viewer);
+
+        string Location(Vector2 at,int side)
         {
             foreach (var town in towns)
                 if ((town.Center-at).sqrMagnitude<9*9) return town.Name;
             foreach (var f in sides)
                 foreach (var site in f.Sites)
-                    if ((site.Seen || f == Company) && (site.Position-at).sqrMagnitude < 9*9) return site.Name;
+                    if ((site.Seen || f.Side==side) && (site.Position-at).sqrMagnitude < 9*9) return site.Name;
             foreach (var b in Map.Structures)
                 if ((b.Door-at).sqrMagnitude<2.5f || b.Contains(at)) return b.Name;
             return Grid(at);
@@ -62,16 +68,16 @@ namespace Siltline
 
         bool Move(Group g,Vector2 at,bool run,Vector2 arrival,StaffRequest staffing)
         {
-            if (!CanOrder(g)) return false;
+            if (!Orderable(g)) return false;
             at = MoveGoal(at);
             if (!Map.PassableGoal(at,g.Stats.Travel)) return false;
             run &= g.Stats.Human;
-            Transmit(blue[g.Id],Intent.Move,at,run ? "Run" : "Move",run:run,arrival:arrival.normalized,
+            Transmit(Team(g),Intent.Move,at,run ? "Run" : "Move",run:run,arrival:arrival.normalized,
                 staffing:staffing,purpose:run ? MovePurpose.Other : MovePurpose.Direct);
             return true;
         }
 
-        bool CanSuppress(Group g) => CanOrder(g) && blue[g.Id].CanSuppress;
+        bool CanSuppress(Group g) => Orderable(g) && Team(g).CanSuppress;
 
         // No eligible squads means no control. A mixed selection switches on together.
         internal bool? SuppressionOrdered(List<Group> selection)
@@ -80,7 +86,7 @@ namespace Siltline
             foreach (var g in selection)
             {
                 if (!CanSuppress(g)) continue;
-                if (!blue[g.Id].SuppressionOrdered) return false;
+                if (!Team(g).SuppressionOrdered) return false;
                 active=true;
             }
             return active;
@@ -90,25 +96,25 @@ namespace Siltline
         {
             if (SuppressionOrdered(selection) is not bool active) return null;
             foreach (var g in selection)
-                if (CanSuppress(g)) blue[g.Id].SuppressionOrdered=!active;
+                if (CanSuppress(g)) Team(g).SuppressionOrdered=!active;
             return !active;
         }
 
-        internal Stance? Posture(Group g) => blue[g.Id].OrderedStance;
+        internal Stance? Posture(Group g) => Team(g).OrderedStance;
 
         internal bool SetPosture(Group g,Stance? posture)
         {
-            if (!CanOrder(g) || !g.Stats.Human) return false;
-            blue[g.Id].OrderedStance=posture;
+            if (!Orderable(g) || !g.Stats.Human) return false;
+            Team(g).OrderedStance=posture;
             return true;
         }
 
-        internal Assignment CurrentWork(Group g) => g.Pending ? null : blue[g.Id].Work;
+        internal Assignment CurrentWork(Group g) => g.Pending ? null : Team(g).Work;
 
         public void Stop(Group g)
         {
-            if (!CanOrder(g)) return;
-            Transmit(blue[g.Id],Intent.Hold,g.Position,"Hold");
+            if (!Orderable(g)) return;
+            Transmit(Team(g),Intent.Hold,g.Position,"Hold");
         }
 
         public static string RadioName(int tier) => tier == 0 ? "Voice" : tier == 1 ? "Buffered" : "Data link";
@@ -119,7 +125,7 @@ namespace Siltline
             bool post=site is { Type: Works.Outpost, Lost: false } && site.Side==s.Side;
             reason??=post ? "Post at "+site.Name : "Hold "+building.Name;
             Transmit(s,Intent.Garrison,building.Door,reason,building:building,staffing:staffing);
-            if (post && s.Side>0 && staffing==null)
+            if (post && PlayerSide(s.Side) && staffing==null)
                 RefundTraining(RequestFor(CrewOf(building),s.Role));
         }
 
@@ -143,12 +149,12 @@ namespace Siltline
             var previous=record.PendingWork;
             record.PendingWork=job;
             // Taking up posts replaces an unstarted job for the same building.
-            if (building!=null && previous?.Building==building && s.Side>0 && !Claimed(previous,true))
+            if (building!=null && previous?.Building==building && PlayerSide(s.Side) && !Claimed(previous,true))
                 CancelJob(previous);
             int serial=++record.Issued;
             record.ApplyOrder(new OrderDetails
             {
-                Kind=intent, Purpose=purpose, OrderedAt=Ticks, Place=Location(at), Task=text,
+                Kind=intent, Purpose=purpose, OrderedAt=Ticks, Place=Location(at,s.Side), Task=text,
                 TrenchPosts=posts, Building=keepsPost ? s.Accepted.Building : building?.Id
             },mission ? record.Position : at);
             desk.LogAt(Ticks,$"{record.Call} / {text} / {record.Place}",mission,at);
@@ -413,7 +419,7 @@ namespace Siltline
             string error = Deploy(Company,role,out var s);
             if (error != null) return error;
             result = Groups[s.Id];
-            if (HasRally) Move(result,Rally);
+            if (Company.HasRally) Move(result,Company.Rally);
             return null;
         }
 
@@ -458,15 +464,17 @@ namespace Siltline
             s.Work==null && s.Queue.Count==0 && s.Leader.Mobile &&
             (!s.Stats.Human || !s.Leader.UnderFire(Ticks));
 
-        public Group Worker(Works type, Vector2 at, Group selected = null)
+        public Group Worker(Works type, Vector2 at, Group selected = null) => Worker(Own,type,at,selected);
+
+        Group Worker(Force f, Works type, Vector2 at, Group selected)
         {
             var plan = Blueprint.Of(type);
-            if (selected != null && CanOrder(selected) && plan.CanBuild(selected.Role)) return selected;
+            if (selected?.Side==f.Side && Orderable(selected) && plan.CanBuild(selected.Role)) return selected;
             Group nearest = null;
             float best=float.PositiveInfinity;
-            foreach (var g in Groups)
+            foreach (var g in Desk(f.Side).Units)
             {
-                if (!CanOrder(g) || !AvailableBuilder(blue[g.Id],g)) continue;
+                if (!Orderable(g) || !AvailableBuilder(Team(g),g)) continue;
                 float score=WorkerScore(g.Role,type,DistanceSquared(g.Position,at));
                 if (score<best) { best=score; nearest=g; }
             }
@@ -479,10 +487,10 @@ namespace Siltline
             var plan = Blueprint.Of(type);
             int hands = 0;
             foreach (var p in crew.People) if (p.Condition != Condition.Dead && p.Duty != Duty.Evacuated) ++hands;
-            float rate = Company.WorkRate(type,crew.Role)*plan.Rate(crew.Role)*(crew.Role == Role.Mole ? 1 : Mathf.Max(1,hands));
+            float rate = Of(crew.Side).WorkRate(type,crew.Role)*plan.Rate(crew.Role)*(crew.Role == Role.Mole ? 1 : Mathf.Max(1,hands));
             if (rate <= 0) return -1;
-            if (!(crew.Role==Role.Mole && type==Works.Trench) && Parked(Company.Side,Role.Workshop,at))
-                rate*=Company.WorkshopRate;
+            if (!(crew.Role==Role.Mole && type==Works.Trench) && Parked(crew.Side,Role.Workshop,at))
+                rate*=Of(crew.Side).WorkshopRate;
             float total = plan.Line ? plan.Work*Mathf.Max(1,length) : plan.Work;
             // An excavator only levels the first part of a building's ground.
             if (crew.Role == Role.Mole && !plan.Line) total *= .4f;
@@ -491,7 +499,7 @@ namespace Siltline
 
         // Why the company can't start this blueprint at all right now. Work
         // never waits on a free crew: it is planned and picked up when one is.
-        public string BuildError(Works type, Group selected = null) => BuildError(Company,type);
+        public string BuildError(Works type, Group selected = null) => BuildError(Own,type);
 
         internal string BuildError(Force f, Works type) => CheckBuild(f,type).Error;
 
@@ -518,17 +526,17 @@ namespace Siltline
         // A building at a point, or a straight line from a to b.
         public string CheckWork(Works type, Vector2 a, Vector2 b, Group selected = null, float yaw = 0)
         {
-            string error = BuildError(Company,type);
+            string error = BuildError(Own,type);
             if (error != null) return error;
-            return Blueprint.Of(type).Line ? PlanLine(Company,type,new List<Vector2>{ a,b },out _,out _,out _) : Placement(Company,type,a,yaw);
+            return Blueprint.Of(type).Line ? PlanLine(Own,type,new List<Vector2>{ a,b },out _,out _,out _) : Placement(Own,type,a,yaw);
         }
 
         // A dragged line: trenches are checked as they will be dug, zigzag and joined.
         public string CheckPath(Works type, List<Vector2> path)
         {
-            string error = BuildError(Company,type);
+            string error = BuildError(Own,type);
             if (error != null) return error;
-            return PlanLine(Company,type,path,out _,out _,out _);
+            return PlanLine(Own,type,path,out _,out _,out _);
         }
 
         static bool InRect(Vector2 p, Vector2 at, float yaw, float width, float depth, float gap)
@@ -601,11 +609,11 @@ namespace Siltline
                 center=at;
                 name=label;
             }
-            foreach (var site in Company.Sites)
+            foreach (var site in Own.Sites)
                 if (!site.Lost && BaseReach(site)>0) Consider(site.Position,BaseReach(site),site.Name);
             if (!plan.NeedsBase)
-                foreach (var team in Teams(Company.Side))
-                    if (!team.Safe && !team.Wiped) Consider(team.Leader.Position,PresenceReach,Groups[team.Id].Call);
+                foreach (var team in Teams(Viewer))
+                    if (!team.Safe && !team.Wiped) Consider(team.Leader.Position,PresenceReach,OwnGroups[team.Id].Call);
             return (center,reach,name,name==null ? 0 : Mathf.Max(0,Mathf.FloorToInt(best)+1));
         }
 
@@ -635,7 +643,7 @@ namespace Siltline
         public string GroundAt(Works type, Vector2 p)
         {
             var plan = Blueprint.Of(type);
-            var f = Company;
+            var f = Own;
             if (!Battlefield.Inside(p,1)) return "Too close to the edge";
             string error = AreaError(f,plan,p);
             if (error != null) return error;
@@ -718,10 +726,10 @@ namespace Siltline
         float DefaultYaw(Works type, Vector2 at, float fallback)
         {
             var plan = Blueprint.Of(type);
-            var f = Company;
+            var f = Own;
             if (plan.Garrison)
             {
-                var threat = NearestThreat(f,at,150,out var seen) ? seen : Rival.Sites[0].Position;
+                var threat = NearestThreat(f,at,150,out var seen) ? seen : Foe.Sites[0].Position;
                 var toward = threat-at;
                 if (toward.sqrMagnitude > .01f)
                 {
@@ -787,14 +795,14 @@ namespace Siltline
         // Player placement: a building at a point or a line along a dragged path,
         // for the selected builders (after their current job with queue), or for
         // whichever idle crew picks it up.
-        public string Commission(Works type, Vector2 at, List<Vector2> path, float yaw, IList<Group> builders, bool queue)
+        public string Commission(Works type, Vector2 at, List<Vector2> path, float yaw, IList<Group> builders, bool queue, int side=1)
         {
             var crews = new List<Section>();
             var plan = Blueprint.Of(type);
             if (builders != null)
                 foreach (var g in builders)
-                    if (CanOrder(g) && plan.CanBuild(g.Role)) crews.Add(blue[g.Id]);
-            return Commission(Company,type,at,path,yaw,crews,queue).Error;
+                    if (g.Side==side && Orderable(g) && plan.CanBuild(g.Role)) crews.Add(Team(g));
+            return Commission(Of(side),type,at,path,yaw,crews,queue).Error;
         }
 
         internal OrderCheck Commission(Force f, Works type, Vector2 at, List<Vector2> path, float yaw, List<Section> crews, bool queue)
@@ -834,12 +842,12 @@ namespace Siltline
         // Builders join a job already planned: any of them that can build it.
         public bool Help(Assignment job, IList<Group> builders, bool queue)
         {
-            if (!Company.Works.Contains(job)) return false;
+            if (!Of(job.Side).Works.Contains(job)) return false;
             bool sent = false;
             foreach (var g in builders)
             {
-                if (!CanOrder(g) || !job.Plan.CanBuild(g.Role) || (g.Role == Role.Mole && (job.Building!=null || job.Plan.Rate(Role.Mole,job.Progress) <= 0))) continue;
-                Assign(blue[g.Id],job,queue);
+                if (g.Side!=job.Side || !Orderable(g) || !job.Plan.CanBuild(g.Role) || (g.Role == Role.Mole && (job.Building!=null || job.Plan.Rate(Role.Mole,job.Progress) <= 0))) continue;
+                Assign(Team(g),job,queue);
                 sent = true;
             }
             return sent;
@@ -848,18 +856,18 @@ namespace Siltline
         // The planned job under a point, for helping or cancelling it.
         public Assignment WorkAt(Vector2 p)
         {
-            foreach (var job in Company.Works)
+            foreach (var job in Own.Works)
                 if (job.Building!=null ? job.Building.Contains(p,.4f) : job.Away(p) < (job.Line ? 1.4f : .3f)) return job;
             return null;
         }
 
         // Jobs the selected unit will take up after its current one.
-        public int Queued(Group g) => g != null && g.Id < blue.Count && blue[g.Id].Call == g.Call ? blue[g.Id].Queue.Count : 0;
+        public int Queued(Group g) => Registered(g) ? Team(g).Queue.Count : 0;
 
         // How a dragged line will be built: trenches joined and zigzagged.
         public List<Vector2> Route(Works type, List<Vector2> path)
         {
-            PlanLine(Company,type,path,out var route,out _,out _);
+            PlanLine(Own,type,path,out var route,out _,out _);
             return route;
         }
 
@@ -1195,12 +1203,12 @@ namespace Siltline
             var f = Of(job.Side);
             f.Supplies += refund;
             f.Personnel += job.Staff;
-            if (notice && job.Side > 0) Notice?.Invoke($"{job.Plan.Name} cancelled / {refund} supplies, {job.Staff} personnel returned");
+            if (notice) Desk(job.Side).Notice?.Invoke($"{job.Plan.Name} cancelled / {refund} supplies, {job.Staff} personnel returned");
         }
 
         public void Cancel(Assignment job)
         {
-            if (Company.Works.Contains(job)) CancelJob(job);
+            if (Of(job.Side).Works.Contains(job)) CancelJob(job);
         }
 
         void AdvanceWork(Section s)

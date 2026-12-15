@@ -29,7 +29,21 @@ namespace Siltline
             Ending.Held or Ending.ThornTaken or Ending.BasesTaken or Ending.TownsWon => 1,
             _ => -1
         };
-        public event System.Action<string> Notice;
+        // Local presentation only. Orders carry their own seat and simulation
+        // steps always resolve a side from the acting force or section.
+        internal int Viewer=1;
+        internal Force Own => Of(Viewer);
+        internal Force Foe => Of(-Viewer);
+        internal CommandPost OwnDesk => Desk(Viewer);
+        internal IReadOnlyList<Group> OwnGroups => OwnDesk.Units;
+        public event System.Action<string> Notice
+        {
+            add => OwnDesk.Notice+=value;
+            remove => OwnDesk.Notice-=value;
+        }
+
+        bool PlayerSide(int side) => side>0 || Rules.Versus;
+        Section Team(Group g) => Teams(g.Side)[g.Id];
 
         internal readonly CommandPost ResidentDesk = new CommandPost();
         public IReadOnlyList<Dispatch> ResidentLog => Winner == 0 ? null : ResidentDesk.Log;
@@ -122,7 +136,7 @@ namespace Siltline
                 foreach (var person in team.People)
                     person.Accept(Map,person.Position+leg,person.LastOrder);
             }
-            desk.Register(team,side>0 || Rules.Versus ? f.Enlisted : 0);
+            desk.Register(team,PlayerSide(side) ? f.Enlisted : 0);
             desk.Units[team.Id].Radio = team.Radio;
             desk.Receive(new RollCall(team,Ticks),Ticks);
             team.NextReport=Ticks+4+team.Id%13;
@@ -310,7 +324,7 @@ namespace Siltline
             {
                 var rally=s.ExitRally.Value;
                 s.ExitRally=null;
-                Move(Groups[s.Id],rally);
+                Move(Desk(s.Side).Units[s.Id],rally);
             }
         }
 
@@ -318,7 +332,7 @@ namespace Siltline
         {
             if (s.Role==Role.Drone) StepDrone(s,radio);
             if (s.Isolated || s.Safe || s.Wiped) return;
-            if (s.Side<0 && s.Stats.Human && s.Party<0 && (Ticks+s.Id)%5==0 && CheckSurrender(s)) return;
+            if (s.Side<0 && residentActive && s.Stats.Human && s.Party<0 && (Ticks+s.Id)%5==0 && CheckSurrender(s)) return;
             if (s.InboundOrder) FinishArrival(s);
             if (!s.Stats.Human && !s.Leader.Mobile)
             {
@@ -636,6 +650,17 @@ namespace Siltline
             else if (side==1)
             {
                 if (companyAI==null) EnableDuel();
+            }
+            else throw new System.ArgumentOutOfRangeException(nameof(side));
+        }
+
+        internal void Reclaim(int side)
+        {
+            if (side==1) companyAI=null;
+            else if (side==-1 && Rules.Versus)
+            {
+                residentActive=false;
+                reactionDue=-1;
             }
             else throw new System.ArgumentOutOfRangeException(nameof(side));
         }

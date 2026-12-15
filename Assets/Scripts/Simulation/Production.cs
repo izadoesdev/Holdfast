@@ -149,13 +149,13 @@ namespace Siltline
         };
 
         internal static int TruckPrice(Force f) => 150+(f.Inbound.Fleet-1)*75-f.Bonus(Tech.Fleet);
-        public int FleetPrice => TruckPrice(Company);
-        public string FleetError() => CheckRecruit(Company,Role.Hauler,true,null,out _).Error;
-        public string RecruitError(Role role,Site post=null) => CheckRecruit(Company,role,false,post,out _).Error;
+        public int FleetPrice => TruckPrice(Own);
+        public string FleetError() => CheckRecruit(Own,Role.Hauler,true,null,out _).Error;
+        public string RecruitError(Role role,Site post=null) => CheckRecruit(Own,role,false,post,out _).Error;
 
         // Supply quotes the same pickup, price and staff that production will reserve.
         internal string FieldTruckQuote(out (Site source,bool waiting,int cost,int staff) order) =>
-            CheckRecruit(Company,Role.Hauler,false,null,out order).Error;
+            CheckRecruit(Own,Role.Hauler,false,null,out order).Error;
 
         internal OrderCheck CheckRecruit(Force f,Role role,bool fleet,Site post,
             out (Site source,bool waiting,int cost,int staff) order)
@@ -213,7 +213,7 @@ namespace Siltline
             return OrderUnit(f,unit,fleet,post,request);
         }
 
-        string OrderUnit(Force f,Profile unit,bool fleet,Site post,StaffRequest request=null)
+        internal string OrderUnit(Force f,Profile unit,bool fleet,Site post,StaffRequest request=null)
         {
             var role=unit.Family;
             string error=CheckRecruit(f,role,fleet,post,out var order).Error;
@@ -237,23 +237,26 @@ namespace Siltline
             return null;
         }
 
-        public void CancelProduction(int index)
+        public void CancelProduction(int index,int side=1)
         {
-            if (index<0 || index>=Company.Queue.Count || Winner!=0) return;
-            var item=Company.Queue[index];
+            var f=Of(side);
+            if (index<0 || index>=f.Queue.Count || Winner!=0) return;
+            var item=f.Queue[index];
             item.Request?.Cancel();
-            Refund(Company,index);
+            Refund(f,index);
             // Cancelling the last purchase must not buy the same team again
             // on the next network tick, including an original one-off order.
             if (item.Outpost is Site post && PostAssignment(post,item.Role)==null)
                 SetPostRequest(post,item.Role,false);
         }
 
-        // Automatic staffing is purchased by the company. A manual assignment
+        // Automatic staffing is purchased at a friendly FOB. A manual assignment
         // can cover the request even on the last tick before production finishes.
         void RefundTraining(StaffRequest request)
         {
-            if (request?.Training is Production item) Refund(Company,Company.Queue.IndexOf(item));
+            if (request?.Training is not Production item) return;
+            var f=Of(item.Source.Side);
+            Refund(f,f.Queue.IndexOf(item));
         }
 
         void Refund(Force f,int index)
@@ -323,7 +326,7 @@ namespace Siltline
                         item.Request.Assign(unit,Desk(f.Side).Units[unit.Id]);
                         item.Request.Waiting="Leaving FOB";
                     }
-                    else if (item.Outpost==null && f==Company && f.HasRally && f.Depot==item.Source) unit.ExitRally=f.Rally;
+                    else if (item.Outpost==null && f.HasRally && f.Depot==item.Source) unit.ExitRally=f.Rally;
                 }
                 RemoveOrder(f,i);
             }

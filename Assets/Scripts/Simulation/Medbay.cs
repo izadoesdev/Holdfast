@@ -106,20 +106,20 @@ namespace Siltline
                 provider=site;
             }
             if (!float.IsFinite(seconds)) return;
-            if (f==Company && provider?.Type==Works.Clinic && p.Team.Stats.Human) Ward(provider,true).Admit(p,Ticks);
+            if (PlayerSide(f.Side) && provider?.Type==Works.Clinic && p.Team.Stats.Human) Ward(provider,true).Admit(p,Ticks);
             p.ReceiveAid(f.CareRate*Step/seconds);
         }
 
-        bool AvailableMedbay(Site site) => site is { Type:Works.Clinic, Lost:false } && site.Side==Company.Side &&
-            site.Host?.Collapsed!=true && Company.Sites.Contains(site);
+        bool AvailableMedbay(Site site) => site is { Type:Works.Clinic, Lost:false } && PlayerSide(site.Side) &&
+            site.Host?.Collapsed!=true && Of(site.Side).Sites.Contains(site);
 
         public string SendToCare(Group group,Site site) => SendToCare(group,site,null);
 
         string SendToCare(Group group,Site site,StaffRequest staffing)
         {
             if (!AvailableMedbay(site) || site.Capture>0) return "Medbay unavailable";
-            if (!CanOrder(group) || !group.Stats.Human) return "Group unavailable";
-            int reach=Company.CareReach(site);
+            if (!Orderable(group) || group.Side!=site.Side || !group.Stats.Human) return "Group unavailable";
+            int reach=Of(site.Side).CareReach(site);
             if (!Map.Routes.NearestReachable(group.Position,CarePoint(site,group.Position),Travel.Foot,out var at,6) ||
                 DistanceSquared(at,site.Position)>=reach*reach || !Move(group,at,false,default,staffing))
                 return "No clear route to the medbay";
@@ -149,7 +149,7 @@ namespace Siltline
             if (ward.Team is Group group && group.Issued>0)
             {
                 var team=ward.Request.Team;
-                if (CanOrder(group) && (team.AwaitingOrder(group) || team.MembersInTransit || HelpingPatient(team)))
+                if (Orderable(group) && (team.AwaitingOrder(group) || team.MembersInTransit || HelpingPatient(team)))
                     Transmit(team,Intent.Hold,group.Position,"Hold",finishCare:true);
             }
             ward.Request.Cancel();
@@ -186,7 +186,7 @@ namespace Siltline
                 if (request.Training!=null) return;
                 if (site.Capture>0 || Ticks<request.Due) return;
                 request.Due=Ticks+Production.TicksPerSecond;
-                request.Waiting=OrderUnit(Company,Role.Medic,request:request);
+                request.Waiting=OrderUnit(Of(site.Side),Role.Medic,request:request);
                 return;
             }
             if (team.Wiped || team.Safe)
@@ -203,7 +203,7 @@ namespace Siltline
                 request.Waiting=team.Leader.HeldUp ? "Route blocked" : group.Issued==0 ? "Leaving FOB" : "En route";
                 return;
             }
-            int reach=Company.CareReach(site);
+            int reach=Of(site.Side).CareReach(site);
             if (group.Issued>0 && DistanceSquared(team.Position,site.Position)<reach*reach)
             { request.Waiting="On duty"; return; }
             if (Ticks<request.Due || !team.Leader.Mobile) return;

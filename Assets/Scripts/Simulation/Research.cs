@@ -539,47 +539,47 @@ namespace Siltline
             return Company.Study(tech);
         }
 
-        public string PlanResearch(Tech tech) => Winner!=0 ? "Battle over" : Company.PlanStudy(tech);
+        public string PlanResearch(Tech tech,int side=1) => Winner!=0 ? "Battle over" : Of(side).PlanStudy(tech);
 
-        public string RemoveStudy(Tech tech)
+        public string RemoveStudy(Tech tech,int side=1)
         {
             if (Winner!=0) return "Battle over";
-            if ((uint)tech>=ResearchNode.Tree.Length || Company.StudyIndex(ResearchNode.For(tech))<0)
+            if ((uint)tech>=ResearchNode.Tree.Length || Of(side).StudyIndex(ResearchNode.For(tech))<0)
                 return "Study is no longer queued";
-            Company.RemoveStudy(tech);
+            Of(side).RemoveStudy(tech);
             return null;
         }
 
-        public string ClearStudies()
+        public string ClearStudies(int side=1)
         {
             if (Winner!=0) return "Battle over";
-            Company.ClearStudies();
+            Of(side).ClearStudies();
             return null;
         }
 
-        public string SetAutoResearch(bool enabled)
+        public string SetAutoResearch(bool enabled,int side=1)
         {
             if (Winner!=0) return "Battle over";
-            if (enabled && Company.CompletedStudies==ResearchNode.Tree.Length) return "All research completed";
-            Company.SetAutoResearch(enabled);
+            if (enabled && Of(side).CompletedStudies==ResearchNode.Tree.Length) return "All research completed";
+            Of(side).SetAutoResearch(enabled);
             return null;
         }
 
-        public string ResumeStudies()
+        public string ResumeStudies(int side=1)
         {
             if (Winner!=0) return "Battle over";
-            if (!Company.StudyQueuePaused) return "Queue is not paused";
-            Company.ResumeStudies();
+            if (!Of(side).StudyQueuePaused) return "Queue is not paused";
+            Of(side).ResumeStudies();
             return null;
         }
 
-        public string CancelResearch()
+        public string CancelResearch(int side=1)
         {
             if (Winner!=0) return "Battle over";
-            var active=Company.ActiveStudy;
+            var active=Of(side).ActiveStudy;
             if (active==null) return "No research in progress";
-            Company.CancelStudy();
-            Headquarters.LogAt(Ticks,$"{active.Name} cancelled / {active.Cost} RP returned");
+            Of(side).CancelStudy();
+            Desk(side).LogAt(Ticks,$"{active.Name} cancelled / {active.Cost} RP returned");
             return null;
         }
     }

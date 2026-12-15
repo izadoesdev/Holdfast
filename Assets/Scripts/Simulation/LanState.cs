@@ -54,7 +54,8 @@ namespace Siltline
             h.Add(medbays.Count);
             foreach (var ward in medbays)
             {
-                h.Add(Company.Sites.IndexOf(ward.Site)); h.Add(ward.Treating); h.Staff(ward.Request);
+                h.Add(ward.Site.Side); h.Add(Of(ward.Site.Side).Sites.IndexOf(ward.Site));
+                h.Add(ward.Treating); h.Staff(ward.Request);
             }
 
             h.Add(crewCursor); h.Add(Map.Structures.Count);

@@ -240,59 +240,62 @@ namespace Siltline
     public sealed partial class Skirmish
     {
         public readonly Force Company, Rival;
-        public DeliverySchedule Inbound => Company.Inbound;
-        public float Supplies => Company.Supplies;
-        public int Personnel => Company.Personnel;
-        public int Count => Company.Count;
-        public int Slots => Company.Slots;
-        public int Bases => Company.Bases;
-        public int NetworkTier => Company.NetworkTier;
-        public List<Site> Sites => Company.Sites;
-        public List<Assignment> WorksInProgress => Company.Works;
-        public int DeploymentBase => Company.DeploymentBase;
-        public Vector2 Depot => Company.Depot.Position;
-        public string DepotName => Company.Depot.Name;
-        public Vector2 BasePosition(int id) => Company.Sites[Mathf.Clamp(id,0,Company.Sites.Count-1)].Position;
+        public DeliverySchedule Inbound => Own.Inbound;
+        public float Supplies => Own.Supplies;
+        public int Personnel => Own.Personnel;
+        public int Count => Own.Count;
+        public int Slots => Own.Slots;
+        public int Bases => Own.Bases;
+        public int NetworkTier => Own.NetworkTier;
+        public List<Site> Sites => Own.Sites;
+        public List<Assignment> WorksInProgress => Own.Works;
+        public int DeploymentBase => Own.DeploymentBase;
+        public Vector2 Depot => Own.Depot.Position;
+        public string DepotName => Own.Depot.Name;
+        public Vector2 BasePosition(int id) => Own.Sites[Mathf.Clamp(id,0,Own.Sites.Count-1)].Position;
         // Only the main yard is local. Selecting a different muster point
         // doesn't turn its most recent stock report into a live count.
-        internal int ReportedStores(Site site) => site==Sites[0] ? site.Ammo : site.Reported;
+        internal int ReportedStores(Site site) => site==Of(site.Side).Sites[0] ? site.Ammo : site.Reported;
 
         // A captured enemy FOB can be retaken out of sight. Keep the map,
         // objective and field model on the same report until a new one arrives.
         internal bool ReportedTaken(int index)
         {
-            var site=Rival.Sites[index];
-            return site.Seen && (site.Type==Works.ForwardBase ? !Headquarters.KnownBases.ContainsKey(index) : site.Lost);
+            var site=Foe.Sites[index];
+            return site.Seen && (site.Type==Works.ForwardBase ? !OwnDesk.KnownBases.ContainsKey(index) : site.Lost);
         }
 
-        public bool HasRally => Company.HasRally;
-        public Vector2 Rally => Company.Rally;
+        public bool HasRally => Own.HasRally;
+        public Vector2 Rally => Own.Rally;
         internal Force Of(int side) => side > 0 ? Company : Rival;
         internal List<Section> Teams(int side) => side > 0 ? blue : red;
         internal CommandPost Desk(int side) => side > 0 ? Headquarters : ResidentDesk;
 
-        public bool SetRally(Vector2 position)
+        public bool SetRally(Vector2 position,int side=1)
         {
             if (!Map.PassableGoal(position,Travel.Foot)) return false;
-            Company.Rally=Battlefield.Clamp(position);
-            Company.HasRally=true;
+            Of(side).Rally=Battlefield.Clamp(position);
+            Of(side).HasRally=true;
             return true;
         }
 
-        public void ClearRally() => Company.HasRally=false;
+        public void ClearRally(int side=1) => Of(side).HasRally=false;
 
-        public void SetBase(int id)
+        public void SetBase(int id,int side=1)
         {
-            if (!Company.SelectBase(id)) return;
-            Headquarters.LogAt(Ticks,"New units muster at "+DepotName,position:Company.Depot.Position);
+            var force=Of(side);
+            if (!force.SelectBase(id)) return;
+            Desk(side).LogAt(Ticks,"New units muster at "+force.Depot.Name,position:force.Depot.Position);
         }
 
-        public void CycleBase()
+        public void CycleBase(int side=1)
         {
-            for (int step=1;step<=Sites.Count;++step)
+            var force=Of(side);
+            var sites=force.Sites;
+            for (int step=1;step<=sites.Count;++step)
             {
-                int id=(DeploymentBase+step)%Sites.Count;
-                if (Sites[id].Type==Works.ForwardBase && !Sites[id].Lost) { SetBase(id); return; }
+                int id=(force.DeploymentBase+step)%sites.Count;
+                if (sites[id].Type==Works.ForwardBase && !sites[id].Lost) { SetBase(id,side); return; }
             }
         }
 
@@ -328,7 +331,7 @@ namespace Siltline
             return name+" "+(++f.Serials[(int)role]).ToString("00");
         }
 
-        public Site Producer(Works type) => Company.Producer(type);
+        public Site Producer(Works type) => Own.Producer(type);
 
         // Combat can leave a wreck after the traffic snapshot, just before
         // production. Check current hulls on both sides, including lost loads.
@@ -496,7 +499,7 @@ namespace Siltline
                 Map.TrenchHubs.Add(hub);
                 DigPost(hub,w.Yaw);
                 Link(f);
-                Desk(f.Side).LogAt(Ticks,post.Name+(f.Side>0 ? " ready / "+WatchSummary(w.Watch) : " ready"),position:post.Position);
+                Desk(f.Side).LogAt(Ticks,post.Name+(PlayerSide(f.Side) ? " ready / "+WatchSummary(w.Watch) : " ready"),position:post.Position);
                 return;
             }
             if (!w.Conversion)

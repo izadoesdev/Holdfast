@@ -253,7 +253,7 @@ namespace Siltline
             if (!free)
             {
                 float offset=plan.Depth*.5f+TrenchHub.Apron;
-                var cut=NearestTrench(Company,at,Mathf.Max(plan.Width,plan.Depth)*.5f+TrenchHub.Apron+2.5f,out var axis);
+                var cut=NearestTrench(Own,at,Mathf.Max(plan.Width,plan.Depth)*.5f+TrenchHub.Apron+2.5f,out var axis);
                 if (cut.Attached)
                 {
                     var delta=at-cut.Point;
@@ -270,7 +270,7 @@ namespace Siltline
                     {
                         var center=cut.Point+direction*reach;
                         float distance=(center-at).sqrMagnitude;
-                        if (distance>=best || Placement(Company,type,center,rotation)!=null) return;
+                        if (distance>=best || Placement(Own,type,center,rotation)!=null) return;
                         float stepIn=type==Works.Outpost ? reach-PostRadius : TrenchHub.Apron;
                         var sill=cut.Point+direction*stepIn;
                         if (type==Works.Outpost && !ApproachOpen(cut.Point,sill)) return;
@@ -281,7 +281,7 @@ namespace Siltline
                     }
                     if (turn.HasValue)
                     {
-                        var hub=new TrenchHub(plan,at,turn.Value,Company.Side);
+                        var hub=new TrenchHub(plan,at,turn.Value,Viewer);
                         for (int i=0;i<4;i++)
                             Try(-hub.Normal(i),(hub.Port(i)-at).magnitude,turn.Value);
                     }
@@ -537,7 +537,7 @@ namespace Siltline
                     !Map.Routes.Reachable(open,trenchLine[start],Travel.Foot)) return needed;
             }
             reservedLine.Clear();
-            foreach (var g in Groups)
+            foreach (var g in OwnDesk.Units)
             {
                 if (g.Safe || selection.Contains(g)) continue;
                 if (g.TrenchPosts!=null && g.Ready) reservedLine.AddRange(g.TrenchPosts);
@@ -596,7 +596,7 @@ namespace Siltline
         {
             int total=0;
             foreach (var g in selection)
-                if (CanOrder(g) && g.Stats.Human) total+=g.Present;
+                if (Orderable(g) && g.Stats.Human) total+=g.Present;
             return total;
         }
 
@@ -606,11 +606,11 @@ namespace Siltline
             int index=0;
             foreach (var g in selection)
             {
-                if (!CanOrder(g) || !g.Stats.Human) continue;
+                if (!Orderable(g) || !g.Stats.Human) continue;
                 var posts=new Vector2[g.Present];
                 places.CopyTo(index,posts,0,posts.Length);
                 index+=posts.Length;
-                var team=blue[g.Id];
+                var team=Team(g);
                 Transmit(team,Intent.Move,posts[0],"Occupy trench",run:run,posts:posts);
             }
             return true;
@@ -669,7 +669,7 @@ namespace Siltline
         readonly List<Vector2> staffAccess=new(12);
         internal int PreviewAccess(Works type,Vector2 at,float yaw,List<Vector2> route,
             out TrenchEnd from,out TrenchEnd to) =>
-            PreviewAccess(Company,type,at,yaw,route,out from,out to);
+            PreviewAccess(Own,type,at,yaw,route,out from,out to);
 
         int PreviewAccess(Force owner,Works type,Vector2 at,float yaw,List<Vector2> route,
             out TrenchEnd from,out TrenchEnd to)
@@ -726,11 +726,11 @@ namespace Siltline
         }
 
         internal string PlaceConnected(Works type,Vector2 at,float yaw,IList<Group> builders,bool queue,
-            List<Vector2> preview,out bool linked)
+            List<Vector2> preview,out bool linked,int side=1)
         {
-            string error=Commission(type,at,null,yaw,builders,queue);
+            string error=Commission(type,at,null,yaw,builders,queue,side);
             linked=error==null && preview.Count>=2 && type is (Works.Outpost or Works.ForwardBase) &&
-                AddAccess(Company,preview);
+                AddAccess(Of(side),preview);
             return error;
         }
 
