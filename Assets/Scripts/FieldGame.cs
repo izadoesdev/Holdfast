@@ -28,6 +28,8 @@ namespace Siltline
     public sealed class FieldGame : MonoBehaviour
     {
         internal readonly LanSession Lan=new();
+        readonly MatchSharing sharing=new();
+        internal MatchWatch Diagnostics { get; private set; }
         internal DesktopUpdate Updates { get; private set; }
         internal DesktopInstall Installer { get; private set; }
         District soloMap;
@@ -235,6 +237,8 @@ namespace Siltline
             UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds=200_000;
             // Plain lines in Player.log: the slow-frame notes below are read by people.
             Application.SetStackTraceLogType(LogType.Log,StackTraceLogType.None);
+            Diagnostics=new MatchWatch(Lan,Prefs.Diagnostics.Enabled);
+            Diagnostics.MatchClosed+=sharing.Close;
             Debug.Log($"Siltline started: vsync={QualitySettings.vSyncCount}, cap={Application.targetFrameRate}");
             var sun = FindAnyObjectByType<Light>();
             if (!sun) sun = new GameObject("Sun and moon").AddComponent<Light>();
@@ -294,6 +298,7 @@ namespace Siltline
 
         void Load(MatchRules rules,Panel destination,bool train=false)
         {
+            Diagnostics.EndMatch("left");
             SetLive(false);
             AudioListener.pause=true;
             Menu=Panel.Loading;
@@ -305,7 +310,9 @@ namespace Siltline
         // advances the same builder a slice at a time through Update.
         internal void Restart(MatchRules rules)
         {
+            Diagnostics.EndMatch("left");
             foreach (var step in BuildBattle(rules,Panel.Field)) { }
+            Diagnostics.BeginMatch(Game,Voices);
         }
 
         IEnumerable<string> BuildBattle(MatchRules rules,Panel destination,bool train=false)
@@ -386,6 +393,8 @@ namespace Siltline
 
         void ApplyOptions()
         {
+            Diagnostics.SetEnabled(Prefs.Diagnostics.Enabled);
+            sharing.SetEnabled(Diagnostics.Enabled && Prefs.Diagnostics.Value==2);
             AudioListener.volume = Prefs.Mute.Enabled ? 0 : Prefs.Volume.Factor;
             FieldAudio.CombatVolume = Prefs.Combat.Factor;
             FieldAudio.EffectsVolume = Prefs.Effects.Factor;
@@ -435,6 +444,7 @@ namespace Siltline
 
         void BeginBattle()
         {
+            Diagnostics.BeginMatch(Game,Voices);
             Paused=Lan.Active ? Lan.Paused : Prefs.StartPaused.Enabled;
             if (Lan.Active) Notify(!Lan.Versus ? "LAN co-op / Every player commands this company" :
                 Lan.LocalSide>0 ? "LAN versus / You command FOB Alder" : "LAN versus / You command FOB Thorn");
@@ -443,6 +453,7 @@ namespace Siltline
 
         void Push(Panel panel)
         {
+            Diagnostics.Push(panel);
             parents.Push(Menu);
             hud.MenuFocus=0;
             Menu = panel;
@@ -451,6 +462,7 @@ namespace Siltline
 
         void Back()
         {
+            Diagnostics.Back(Menu);
             if (Menu==Panel.Updates) Installer.Abort();
             if (Menu==Panel.Lan)
             {
@@ -474,6 +486,7 @@ namespace Siltline
 
         void EndLan()
         {
+            Diagnostics.EndMatch("left");
             Lan.Dispose();
             district=soloMap;
             Setup=soloRules;
@@ -515,6 +528,10 @@ namespace Siltline
 
         void OnDestroy()
         {
+            // Do not start an HTTP request while Unity is tearing down.
+            sharing.Dispose();
+            Diagnostics?.EndMatch("left");
+            Diagnostics?.Dispose();
             Installer?.Abort();
             Updates?.Dispose();
             Lan.Dispose();
@@ -649,6 +666,7 @@ namespace Siltline
             // A fresh scene has no previous Update, even in a warm player.
             float wall = previousUpdate>0 ? (float)((now-previousUpdate)*1000) : 0;
             previousUpdate = now;
+            Diagnostics.Frame(now,wall,gap,SimulationMs,FieldMs+MarksMs,StepsThisFrame,gc,Voices);
             if (Prefs.Stats.Enabled)
             {
                 sampleCount++;
@@ -797,6 +815,7 @@ namespace Siltline
             bool controls = acceptInput;
             if (!controls || keyboard==null) plainTab=false;
             NoteFrame(!acceptInput);
+            if (keyboard!=null && keyboard.f8Key.wasPressedThisFrame) Diagnostics.Mark();
             steering = false;
             // Discard the window switch interval; bound catch-up even at 4x.
             float dt = arriving || focusTransition ? 0 : Mathf.Min(Time.deltaTime, .05f);
@@ -921,6 +940,7 @@ namespace Siltline
             if (Game.Winner!=0 && (Menu==Panel.Field || Lan.Active && Menu!=Panel.Report))
             {
                 Training.End();
+                Diagnostics.EndMatch(Game.Winner==Game.Viewer?"won":"lost");
                 Cancel();
                 Menu = Panel.Report;
                 SetLive(false);
@@ -1051,6 +1071,7 @@ namespace Siltline
 
         void Result(string error, string success)
         {
+            Diagnostics.Result(error);
             Notify(error ?? success);
             OrderSound(error == null);
         }
@@ -1058,6 +1079,7 @@ namespace Siltline
         internal Receipt Order(BattleOrder order)
         {
             var result=Lan.Active ? Lan.Submit(order) : order.Apply(Game);
+            Diagnostics.Order(order.Kind,result.Error);
             if (result.Pending) sentRequest=true;
             else if (result.Ok && Training.Active) Training.Accepted(in order);
             return result;
