@@ -52,7 +52,7 @@ namespace Siltline.Editor
                 Require(game.AssignSupply(second,home,post)==null,"could not stage loading truck");
                 game.SupplyFor(second).Set(SupplyStage.Loading);
                 Require(game.AssignSupply(last,home,post)==null,"could not assign parked truck");
-                game.PauseSupply(last,true);
+                game.SupplyFor(last).Set(SupplyStage.Waiting,post,null,"Fighting at ");
                 int waiting=0;
                 foreach (var g in game.Groups) if (game.CanHaul(g) && hud.CheckTruck(g).Waiting) waiting++;
                 foreach (var size in sizes)
@@ -68,7 +68,7 @@ namespace Siltline.Editor
                 {
                     Require(game.AssignSupply(g,home,post)==null,"could not stage shared trip");
                     var line=game.SupplyFor(g);
-                    line.Set(SupplyStage.Delivery);
+                    line.Set(SupplyStage.Delivering);
                     line.Loading=false;
                     line.Bay=bay;
                 }
@@ -89,12 +89,12 @@ namespace Siltline.Editor
                         $"parallel trucks merged or reversed at {size}, gap {gap:F2} pixels");
                 }
                 var hold=game.SupplyFor(first);
-                hold.Set(SupplyStage.Holding,post);
+                hold.Set(SupplyStage.Waiting,post,null,"Fighting at ");
                 hold.Bay=Vector2.Lerp(first.Position,bay,.5f);
                 var waitingTrip=hud.PreviewSupply(sizes[1],first);
                 Require(waitingTrip.stop==hold.Bay && waitingTrip.leg.Count==1,"holding truck ignored its waiting point");
-                game.PauseSupply(first,true);
-                Require(hud.PreviewSupply(sizes[1],first).leg.Count==0,"paused truck still showed a driving leg");
+                hold.Bay=null;
+                Require(hud.PreviewSupply(sizes[1],first).leg.Count==0,"waiting truck without a safe point still showed a driving leg");
                 TruckReports(game,hud,post);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
@@ -159,8 +159,8 @@ namespace Siltline.Editor
                 if (report.Waiting && report.Fix==FieldHud.TruckFix.None)
                 {
                     var line=game.SupplyFor(g);
-                    Require(line!=null && (report.Why.Contains(line.Source.Name) ||
-                        report.Why.Contains(line.Destination?.Name??line.Target.Call)),$"unexplained wait for {context}");
+                    var subject=line?.WaitSite?.Name??line?.WaitGroup?.Call;
+                    Require(line!=null && (subject==null || report.Why.Contains(subject)),$"unexplained wait for {context}: {report.Why}");
                 }
                 return report.State;
             }
@@ -173,21 +173,31 @@ namespace Siltline.Editor
             Require(game.Move(g,game.Groups[2].Position) && g.ActiveOrder && game.SupplyFor(g)==null,"move report setup");
             var moving=Check("on orders");
             Require(free!=held && held!=moving && moving!=free,"unassigned truck states indistinguishable");
-            foreach (SupplyStage stage in Enum.GetValues(typeof(SupplyStage)))
+            // Every stage, and every reason the simulation gives for a wait.
+            var cases=new (SupplyStage stage,bool group,bool site,string reason,bool loading)[]
             {
-                bool group=stage is SupplyStage.Following or SupplyStage.Station or SupplyStage.Waiting or SupplyStage.Standby;
-                Require(game.AssignSupply(g,home,group?null:post,group?target:null)==null,"report assignment");
+                (SupplyStage.Loading,false,false,null,true),
+                (SupplyStage.Delivering,false,false,null,false),
+                (SupplyStage.Delivering,true,false,null,false),
+                (SupplyStage.Unloading,false,false,null,false),
+                (SupplyStage.Blocked,false,true,null,false),
+                (SupplyStage.Waiting,false,true,"Fighting at ",false),
+                (SupplyStage.Waiting,true,false,"Contact near ",false),
+                (SupplyStage.Waiting,false,true,null,false),
+                (SupplyStage.Waiting,false,true,"Road paused to ",false),
+                (SupplyStage.Waiting,false,true,"Stores due at ",false),
+                (SupplyStage.Waiting,true,false,"Waiting for ",false),
+                (SupplyStage.Waiting,false,false,null,true),
+            };
+            foreach (SupplyStage stage in Enum.GetValues(typeof(SupplyStage)))
+                Require(Array.Exists(cases,c=>c.stage==stage),$"no report case for {stage}");
+            foreach (var c in cases)
+            {
+                Require(game.AssignSupply(g,home,c.group?null:post,c.group?target:null)==null,"report assignment");
                 var line=game.SupplyFor(g);
-                line.Loading=stage is SupplyStage.Pickup or SupplyStage.Loading or SupplyStage.Empty or SupplyStage.Reserved;
-                var subject=stage switch
-                {
-                    SupplyStage.Empty or SupplyStage.Reserved => home,
-                    SupplyStage.RoadPaused or SupplyStage.Stocked or SupplyStage.Inbound or
-                        SupplyStage.Blocked or SupplyStage.Holding => post,
-                    _ => null
-                };
-                line.Set(stage,subject,group?target:null,game.Groups[2].Call);
-                Check(stage.ToString());
+                line.Loading=c.loading;
+                line.Set(c.stage,c.site?post:null,c.group && (c.reason!=null || c.stage!=SupplyStage.Waiting)?target:null,c.reason);
+                Check($"{c.stage} {c.reason}");
             }
         }
     }
