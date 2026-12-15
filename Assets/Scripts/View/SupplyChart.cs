@@ -17,6 +17,7 @@ namespace Siltline
         struct SupplyMark
         {
             public SupplyPoint Point;
+            public TruckReport Report;
             public Vector2 Anchor;
             public Rect Pin;
             public int Stack,Count,Waiting;
@@ -318,7 +319,10 @@ namespace Siltline
             }
             // Fill the nearer side, alternating for coincident trips. Roads
             // claim space first, then trucks in the roster's stable id order.
+            var normal=Vector2.Perpendicular(along);
+            var step=normal*normal[1-axis];
             float shift=high<=-low?high:low;
+            if (!NetworkBounds.Contains((a+b)*.5f+step*shift)) shift=shift==high?low:high;
             for (int i=first;i<=last;i++)
             {
                 float cross=Across(i);
@@ -327,8 +331,7 @@ namespace Siltline
                 supplyLanes[key]=supplyLanes.TryGetValue(key,out var lane)?
                     (Mathf.Min(lane.low,at),Mathf.Max(lane.high,at)):(at,at);
             }
-            var normal=Vector2.Perpendicular(along);
-            return normal*(shift*normal[1-axis]);
+            return step*shift;
         }
 
         void RouteSegment(Vector2 from,Vector2 to,Color32 tint,bool manual,bool active=false)
@@ -530,7 +533,12 @@ namespace Siltline
                 }
                 Border(area,amber,1.5f);
                 Text("District",frame.x+8,frame.yMax-14,14,paper,Type.Heavy);
-                Code(GridName(supplyWindow.center),frame.xMax-8,frame.yMax-14,amber,13,Align.Right);
+                // Give GridName one key per district square, not a new string
+                // for every sub-metre movement of a tracked truck.
+                var center=supplyWindow.center;
+                float dx=(float)Battlefield.Width/columns.Length,dy=Battlefield.Height/6f;
+                var square=new Vector2((Mathf.Floor(center.x/dx)+.5f)*dx,(Mathf.Floor(center.y/dy)+.5f)*dy);
+                Code(GridName(square),frame.xMax-8,frame.yMax-14,amber,13,Align.Right);
                 Border(frame,hot?amber:steel);
                 reserved.Add(frame);
                 break;
@@ -649,12 +657,14 @@ namespace Siltline
 
         void AddSupplyMark(SupplyPoint point,Rect bounds,SupplyPoint hover)
         {
-            if (!SupplyAnchor(point,bounds,out var at)) return;
+            if (point.Group is { ReportedAt:<0 } || !SupplyAnchor(point,bounds,out var at)) return;
             int index=markCount++;
             if (index==supplyMarks.Length) System.Array.Resize(ref supplyMarks,index*2);
             ref var mark=ref supplyMarks[index];
             mark=new SupplyMark { Point=point, Anchor=at, Stack=index };
-            if (!point.Truck || point.Group.EnRoute) return;
+            if (!point.Truck) return;
+            mark.Report=Report(point.Group);
+            if (point.Group.EnRoute) return;
             // Cluster only parked trucks close enough to share a pin here.
             // Look across cell edges so panning cannot split a parked fleet.
             const int span=50;
@@ -671,7 +681,7 @@ namespace Siltline
             if (mark.Stack==index) parkedTrucks[(x,y)]=index;
             ref var stack=ref supplyMarks[mark.Stack];
             stack.Count++;
-            if (Report(point.Group).Waiting) stack.Waiting++;
+            if (mark.Report.Waiting) stack.Waiting++;
             stack.Open|=point.Group==truck || point.Same(hover);
         }
 
@@ -684,7 +694,16 @@ namespace Siltline
             SupplyPoint hover=default;
             Rect prior=default;
             foreach (var (index,box) in stockLabels)
-                if (Grow(box,4).Contains(mouse)) { hover=supplyMarks[index].Point; prior=box; break; }
+            {
+                if (!Grow(box,4).Contains(mouse)) continue;
+                ref var mark=ref supplyMarks[index];
+                if (!SupplyAnchor(mark.Point,bounds,out var at)) continue;
+                prior=box;
+                prior.position+=at-mark.Anchor;
+                if (!Grow(prior,4).Contains(mouse)) { prior=default; continue; }
+                hover=mark.Point;
+                break;
+            }
             if (!hover.Valid)
                 for (int i=0;i<markCount;i++)
                     if (supplyMarks[i].Pin.Contains(mouse)) { hover=supplyMarks[i].Point; break; }
@@ -740,6 +759,10 @@ namespace Siltline
             }
         }
 
+        string StackSummary(in SupplyMark mark) => Join(Phrase("{0} trucks",mark.Count),Phrase(" · {0} waiting",mark.Waiting));
+        string TruckCaption(TruckReport report) => Join(report.State," · ",CargoText(report));
+        Color32 MarkTint(in SupplyMark mark) => !mark.Point.Truck?PointTint(mark.Point):mark.Report.Waiting?amber:ice;
+
         void DrawSupplyTag(in SupplyMark mark,Rect box,bool hover)
         {
             var stop=mark.Point;
@@ -747,24 +770,23 @@ namespace Siltline
             Paint(box,hot?raised:Fade(ink,.96f));
             if (mark.Grouped)
             {
-                var summary=Join(Phrase("{0} trucks",mark.Count),Phrase(" · {0} waiting",mark.Waiting));
+                var summary=StackSummary(mark);
                 if (hot) hint=summary;
                 Icon(9,box.x+8,box.center.y-10,20,amber);
                 Text(summary,box.x+33,box.center.y,16,paper,Type.Heavy,max:box.width-39);
                 return;
             }
             if (hot) hint=SupplyHint(stop);
-            var report=stop.Truck?Report(stop.Group):default;
-            var tint=stop.Truck?report.Waiting?amber:ice:PointTint(stop);
+            var tint=MarkTint(mark);
             Block(box.x,box.y,3,box.height,Focused(stop)?amber:tint);
             Text(stop.Name,box.x+11,box.y+14,17,white,Type.Heavy,max:box.width-(stop.Truck?36:18));
             if (stop.Truck)
                 for (int i=0;i<6;i++) Block(box.xMax-16+i%2*5,box.y+8+i/2*5,2.5f,2.5f,quiet);
-            string detail=stop.Truck?Join(report.State," · ",report.Cargo<0?"No report":Pair(report.Cargo,report.Capacity)):
+            string detail=stop.Truck?TruckCaption(mark.Report):
                 stop.Inbound>0?Join(StockText(stop),Phrase("   +{0}",stop.Inbound)):StockText(stop);
             Text(detail,box.x+11,box.y+34,15,tint,Type.Heavy,max:box.width-18);
             if (stop.Truck && (stop.Group==truck || hover))
-                Text(report.Why,box.x+11,box.y+54,15,paper,Type.Heavy,max:box.width-18);
+                Text(mark.Report.Why,box.x+11,box.y+54,15,paper,Type.Heavy,max:box.width-18);
             StockBar(new Rect(box.x+11,box.yMax-7,box.width-20,3),stop);
         }
 
@@ -772,15 +794,30 @@ namespace Siltline
         {
             if (supplyWindow.Contains(next)) return;
             var position=TruckPosition(truck);
-            var (a,b)=selectedLeg.Count>0?selectedLeg[^1]:(OnSupplyMap(position),OnSupplyMap(next));
-            var direction=(b-a).normalized;
+            var a=OnSupplyMap(position);
+            var b=OnSupplyMap(next);
+            foreach (var leg in selectedLeg)
+            {
+                if (!bounds.Contains(leg.a) || bounds.Contains(leg.b)) continue;
+                (a,b)=leg;
+                break;
+            }
             if (!ClipSegment(bounds,ref a,ref b)) return;
+            var direction=(b-a).normalized;
             var report=Report(truck);
             var heading=Join(report.State," · ",Phrase("{0} m",Mathf.RoundToInt(Vector2.Distance(position,next))));
             float width=Mathf.Max(168,Mathf.Max(Length(heading,17,Type.Heavy),Length(report.Why,16,Type.Heavy))+54);
             var panel=new Rect(Mathf.Clamp(b.x-width*.5f,bounds.x,bounds.xMax-width),
                 Mathf.Clamp(b.y-31,bounds.y,bounds.yMax-62),width,62);
-            if (!Clear(panel)) return;
+            var edge=panel.position;
+            bool vertical=b.x<=bounds.x+1 || b.x>=bounds.xMax-1;
+            for (int i=0;!SupplyClear(Grow(panel,4));i++)
+            {
+                if (i>=6) return;
+                int step=(1+i/2)*(i%2==0?1:-1);
+                if (vertical) panel.y=Mathf.Clamp(edge.y+step*68,bounds.y,bounds.yMax-panel.height);
+                else panel.x=Mathf.Clamp(edge.x+step*(width+6),bounds.x,bounds.xMax-width);
+            }
             bool hot=Hitbox(panel,Action.SupplyZoom,"View the whole trip",2);
             Paint(panel,hot?raised:ink);
             Border(panel,ice);
@@ -811,11 +848,11 @@ namespace Siltline
             float size=Focused(point)?38:point.Site!=null || point.Truck?33:24;
             bool close=point.Truck && !mark.Grouped && chart.width/supplyWindow.width>=9 &&
                 Grow(NetworkBounds,-29).Contains(at);
-            for (int slot=0;slot<33;slot++)
+            for (int slot=close?-1:0;slot<33;slot++)
             {
-                float width=close && slot==0?56:size;
+                float width=slot<0?56:size;
                 var p=at;
-                if (slot!=0)
+                if (slot>0)
                 {
                     float angle=(slot-1)*Mathf.PI/4;
                     p+=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(55*(1+(slot-1)/8));
@@ -825,10 +862,10 @@ namespace Siltline
                 if (!SupplyClear(Grow(box,7))) continue;
                 mark.Pin=box;
                 reserved.Add(box);
-                if (slot!=0)
+                if (slot>0)
                 {
                     Stroke(at,p,3,ink);
-                    Stroke(at,p,1.4f,PointTint(point));
+                    Stroke(at,p,1.4f,MarkTint(mark));
                 }
                 return;
             }
@@ -841,7 +878,7 @@ namespace Siltline
             bool focus=Focused(point);
             float size=mark.Pin.width;
             bool close=size==56;
-            var tint=point.Truck?Report(point.Group).Waiting?amber:ice:PointTint(point);
+            var tint=MarkTint(mark);
             if (!close && (focus || hot))
             {
                 Dot(p,size+17,Fade(amber,.16f));
@@ -872,7 +909,8 @@ namespace Siltline
                 Block(p.x-12,p.y+13,24,5,ink);
                 StockBar(new Rect(p.x-11,p.y+14,22,3),point);
             }
-            if (Hitbox(Grow(mark.Pin,4),point.Command,null,point.Id)) hint=SupplyHint(point);
+            if (Hitbox(Grow(mark.Pin,4),point.Command,null,point.Id))
+                hint=mark.Grouped?StackSummary(mark):SupplyHint(point);
         }
 
         void SupplyTag(int index,Rect bounds,bool hot,Rect prior)
@@ -882,7 +920,8 @@ namespace Siltline
             var at=mark.Pin.center;
             bool details=point.Truck && !mark.Grouped && (point.Group==truck || hot);
             float width=mark.Grouped?190:point.Truck?158:Mathf.Max(125,Length(point.Name,17,Type.Heavy)+24);
-            if (details) width=Mathf.Max(width,Length(Report(point.Group).Why,15,Type.Heavy)+22);
+            if (point.Truck && !mark.Grouped) width=Mathf.Max(width,Length(TruckCaption(mark.Report),15,Type.Heavy)+22);
+            if (details) width=Mathf.Max(width,Length(mark.Report.Why,15,Type.Heavy)+22);
             float height=mark.Grouped?36:details?74:54;
             float pad=point.Site==null?point.Truck?54:32:Mathf.Clamp(point.Site.Plan.Radius*chart.width/supplyWindow.width+11,32,121);
             var origin=at;
@@ -930,7 +969,7 @@ namespace Siltline
                 var edge=new Vector2(Mathf.Clamp(at.x,box.x,box.xMax),Mathf.Clamp(at.y,box.y,box.yMax));
                 var from=Vector2.MoveTowards(at,edge,mark.Pin.width*.5f);
                 Stroke(from,edge,3,ink);
-                Stroke(from,edge,1.3f,PointTint(point));
+                Stroke(from,edge,1.3f,MarkTint(mark));
                 stockLabels.Add((index,box));
                 reserved.Add(box);
                 return;
