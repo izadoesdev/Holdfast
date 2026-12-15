@@ -1458,8 +1458,12 @@ namespace Siltline
                 yield return Value("-observe-match") is string mode ? ObserveMatch(field,lens,target,mode) : Rival(field);
             else if (Flag("-check-convoy"))
             {
-                yield return Departure(field,lens,target);
-                yield return Convoy(field,lens,target);
+                if (Flag("-wreck-lane")) yield return Detour(field,lens,target);
+                else
+                {
+                    yield return Departure(field,lens,target);
+                    yield return Convoy(field,lens,target);
+                }
             }
             else if (Flag("-check-drone"))
             {
@@ -4097,6 +4101,52 @@ namespace Siltline
             for (int i=0;i<12;i++) yield return null;
             Require(truck.Visible && !truck.OnMap && truck.Speed>0 ? null : "Vehicle vanished at the edge");
             Save(lens,target,map+"Beyond");
+        }
+
+        static IEnumerator Detour(FieldGame field,Camera lens,RenderTexture target)
+        {
+            yield return CleanView(field);
+            var game=field.Game;
+            var rig=field.Rig;
+            var axis=rig.Right;
+            var reach=axis*25;
+            var center=OpenField(game,axis,q =>
+                game.Map.Routes.OpenSegment(q-reach,q+reach,Travel.Wheel) &&
+                game.Map.ClearView(q-reach,2,q+reach,2) && game.Map.ClearPlot(q-rig.North*9,6));
+            var truck=game.StageCheck(1,Role.Hauler,center).Leader;
+            var driver=game.StageCheck(1,Role.Hauler,center-reach).Leader;
+            truck.Facing=driver.Facing=axis;
+            var goal=center+reach;
+            var focus=center-reach*.5f;
+            rig.Frame(focus,23);
+            for (int i=0;i<6;i++) yield return null;
+            Require(driver.Accept(game.Map,goal,1) ? null : "Detour order refused");
+
+            const int frames=30*18;
+            int frame=0;
+            float offset=0;
+            void Observe()
+            {
+                if (++frame==30)
+                {
+                    Require(truck.Mobile && truck.Position==center && driver.Velocity.sqrMagnitude>0
+                        ? null : "Detour needs a stationary truck and a moving follower");
+                    truck.Wound(false,game.Ticks);
+                }
+                var delta=driver.Position-center;
+                // Tighten on the pass, keeping both trucks in frame on approach and exit.
+                focus=Vector2.Lerp(focus,center+delta*.5f,.16f);
+                rig.Frame(focus,15+Mathf.Abs(Vector2.Dot(focus-center,axis))*.64f);
+                if (frame<30) return;
+                Require(!Routes.Overlap(Role.Hauler,driver.Position,driver.Facing,Role.Hauler,truck.Position,truck.Facing)
+                    ? null : $"Detour clipped the wreck at frame {frame}, {driver.Position}");
+                if (Mathf.Abs(Vector2.Dot(delta,axis))<1)
+                    offset=Mathf.Max(offset,Mathf.Abs(Vector2.Dot(delta,rig.North)));
+            }
+            yield return Recording("Detour",frames,1,lens,target,Observe);
+            Debug.Log($"Detour: {frame} frames at 30 fps, offset {offset:F2} m, finish {driver.Position}, goal {goal}");
+            Require(offset>=2.98f && !driver.Walking && (driver.Position-goal).sqrMagnitude<.25f &&
+                truck.Position==center && !truck.Mobile ? null : "Hauler did not clear the wreck and arrive");
         }
 
         static IEnumerator Convoy(FieldGame field,Camera lens,RenderTexture target)
