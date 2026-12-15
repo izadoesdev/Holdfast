@@ -520,7 +520,45 @@ namespace Siltline
             Require(Peak(piece.Ground(),.25f,true)>.5f && field.View.DetachedContact(casualty.Key,out var back) &&
                 (piece-back).sqrMagnitude<.001f ? null : "Lost settled pose or stain after a camera cut");
             CaptureSnow("SnowReturn");
-            Debug.Log("Winter contacts passed: tracks, boots, fall, stain, separated part, pause and return");
+
+            // Exercise the rendered impacts, including a smaller cut and two
+            // overlapping cuts across a tread. Leave the casualty checks intact.
+            void Impact(Vector2 at,Weapon type)
+            {
+                var hit=at.World(game.Map.Elevation(at));
+                game.AudioCheckShot(hit-axis.World(0)*10+Vector3.up,hit,type);
+            }
+            Impact(center,Weapon.Cannon);
+            Impact(center-axis*2.6f,Weapon.Autocannon);
+            Impact(center+axis*2.6f+up*1.4f,Weapon.Cannon);
+            Impact(center+axis*3.5f+up*.9f,Weapon.Cannon);
+            for (int i=0;i<3;i++) game.AdvancePoseClock();
+            phase+=3*Skirmish.Step;
+            field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
+            yield return null;
+            CaptureSnow("SnowBurst");
+            for (int i=0;i<120;i++) game.AdvancePoseClock();
+            phase+=120*Skirmish.Step;
+            foreach (var (span,label) in new[]{(closeSpan,"SnowScars"),(24f,"SnowScarsWide"),
+                (105f,null),(closeSpan,"SnowScarsReturn")})
+            {
+                field.Rig.Frame(center,span);
+                field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
+                yield return null;
+                if (label!=null) CaptureSnow(label);
+            }
+            // A flat circular stamp compresses every point this far out equally.
+            float low=1,high=0;
+            for (int i=0;i<32;i++)
+            {
+                float a=i*Mathf.PI/16;
+                float pressure=snow.Sample(center+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*.78f).x;
+                low=Mathf.Min(low,pressure);
+                high=Mathf.Max(high,pressure);
+            }
+            Require(snow.Sample(center).x>.6f && high-low>.2f && Peak(patient.Position,1,true)>.45f
+                ? null : "Missing or uniform blast relief, or lost stain after zoom");
+            Debug.Log("Winter contacts passed: tracks, boots, fall, stain, blast relief, separated part, pause and return");
         }
 
         static IEnumerator Casualties(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool hillside=false)

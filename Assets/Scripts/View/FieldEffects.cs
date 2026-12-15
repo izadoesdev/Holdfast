@@ -14,6 +14,7 @@ namespace Siltline
         // Dust and smoke drift with the chimney smoke.
         static readonly Vector3 Wind = Landscape.Breeze*.65f;
         static readonly Color Spark = new Color(3,1.9f,.7f,1), Fragment = new Color(3.4f,1.5f,.4f,1);
+        static readonly Color32 Soot=new(20,16,13,200), ScorchCore=new(10,8,7,225);
         readonly Battlefield map;
         readonly Vector3[] imprints = new Vector3[TrackVertices];
         readonly Color32[] trackTint = new Color32[TrackVertices];
@@ -46,7 +47,7 @@ namespace Siltline
         readonly List<int> faces = new List<int>(12288);
         const int PuffCount = 16;
         readonly Vector3[] puffRight = new Vector3[PuffCount], puffUp = new Vector3[PuffCount];
-        readonly Vector3[] rim = new Vector3[8];
+        readonly Vector3[] rim = new Vector3[9];
         (int shape,bool cut)[] wallStates=new (int,bool)[64];
         int cursor, pending, scarCursor, scarPending, nextMote;
         bool swept, started;
@@ -1566,10 +1567,13 @@ namespace Siltline
             bool powder=false;
             if (!water && center.y<floor+.6f)
             {
-                powder=snow?.Stamp(SnowMark.Body,spot,Vector2.up,2.9f*size,2.9f*size)==true;
-                var mid=spot.World(floor+.05f);
-                Mark(mid,Vector3.right,Vector3.forward,1.5f*size,8,new Color32(20,16,13,200),0,true);
-                Mark(mid,Vector3.right,Vector3.forward,.68f*size,6,new Color32(10,8,7,225),0,true);
+                powder=snow!=null && BlastSnow(spot,1.45f*size);
+                if (!powder)
+                {
+                    var mid=spot.World(floor+.05f);
+                    Mark(mid,Vector3.right,Vector3.forward,1.5f*size,8,Soot,0,true);
+                    Mark(mid,Vector3.right,Vector3.forward,.68f*size,6,ScorchCore,0,true);
+                }
             }
             if (!InView(camera,center)) return;
             Shake(camera,center,size*1.38f);
@@ -1606,6 +1610,30 @@ namespace Siltline
             for (int k=0; k<6*size; ++k)
                 Cloud(center+Vector3.up*(.4f+k*.3f)+Spread()*.3f,Vector3.up*(1+Noise()*1.3f)+Spread()*.4f,born,(4+Noise()*1.8f)*(.5f+.5f*size),
                     (.5f+Noise()*.2f)*size,.42f,.75f,new Color(.21f,.18f,.16f,.36f));
+        }
+
+        // The two soot layers share the cut's outline, independent of the
+        // visible particle count. Shift the darker core toward the long side.
+        bool BlastSnow(Vector2 spot,float radius)
+        {
+            float angle=Mathf.Repeat(spot.x*.173f+spot.y*.47f,1)*2*Mathf.PI;
+            var axis=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
+            if (!snow.Stamp(SnowMark.Blast,spot,axis,2*radius,2*radius)) return false;
+            Scorch(spot,angle,radius,rim.Length,Soot);
+            Scorch(spot+axis*(.09f*radius),angle+.41f,radius*.48f,5,ScorchCore);
+            return true;
+
+            void Scorch(Vector2 center,float turn,float scale,int sides,Color32 core)
+            {
+                for (int k=0;k<sides;k++)
+                {
+                    float a=turn+k*2*Mathf.PI/sides;
+                    var ray=new Vector2(Mathf.Cos(a),Mathf.Sin(a));
+                    var p=center+ray*(scale*SnowSurface.BlastReach(spot,axis,ray));
+                    rim[k]=p.World(map.Elevation(p)+.05f);
+                }
+                Fan(center.World(map.Elevation(center)+.05f),sides,core,default);
+            }
         }
 
         // Do not extrapolate past a miss. Reserve room for the entire irregular
@@ -1646,6 +1674,11 @@ namespace Siltline
                 if (ground) p.y=map.Elevation(p.Ground())+.05f;
                 rim[k]=p;
             }
+            Fan(center,sides,core,stamp);
+        }
+
+        void Fan(Vector3 center,int sides,Color32 core,WallStamp stamp)
+        {
             var clear=core;
             clear.a=0;
             for (int k=0; k<sides; ++k)

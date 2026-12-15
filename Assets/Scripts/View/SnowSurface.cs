@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    internal enum SnowMark { Boot, Wheel, Track, Body, Blood }
+    internal enum SnowMark { Boot, Wheel, Track, Body, Blood, Blast }
 
     // One persistent surface per winter match. History is area, not a list of
     // events. Only allocate the strips that have actually felt a contact.
@@ -57,6 +57,47 @@ namespace Siltline
         internal bool Boot(Vector2 point,Vector2 forward,float scale) =>
             Stamp(SnowMark.Boot,point,forward,.158f*scale,.322f*scale,.82f);
 
+        // The soot and the cut follow the same broad lobes. Sampling a unit
+        // direction keeps their proportions as the size of the blast changes.
+        const float MaxBlastReach=1.5f;
+
+        internal static float BlastReach(Vector2 at,Vector2 axis,Vector2 ray)
+        {
+            float along=Vector2.Dot(axis,ray);
+            var p=at*.73f+ray*1.51f;
+            float lobe=Mathf.PerlinNoise(p.x,p.y)-.5f;
+            return Mathf.Clamp(.83f+along*(.29f*along+.13f)+1.13f*lobe,.47f,MaxBlastReach);
+        }
+
+        readonly struct BlastCut
+        {
+            readonly float radius,scatter,lip;
+            public float Extent => MaxBlastReach*radius+scatter+2*lip;
+
+            public BlastCut(float radius)
+            {
+                this.radius=radius;
+                scatter=Mathf.Min(.17f,radius*.21f);
+                lip=.065f+radius*.066f;
+            }
+
+            public int Depth(Vector2 at,Vector2 axis,Vector2 d,float load)
+            {
+                float distance=d.magnitude;
+                float reach=radius*BlastReach(at,axis,d/Mathf.Max(distance,.001f));
+                if (distance>=reach+scatter+2*lip) return 0;
+                // Small breaks in the crust stay the same size in world space.
+                // Only some of the displaced snow settles back along the lip.
+                var p=(at+d)*5.3f;
+                float crust=Mathf.Clamp((Mathf.PerlinNoise(p.x,p.y)-.5f)*3,-1,1);
+                float edge=reach+scatter*crust;
+                float t=distance/edge;
+                float bowl=Mathf.Clamp01((1-t*t)*1.12f);
+                float bank=Mathf.Clamp01(1-Mathf.Abs((distance-edge)/lip-1))*Mathf.Clamp01(crust*2);
+                return Mathf.RoundToInt(load*((9.6f+1.4f*crust)*bowl-4*bank));
+            }
+        }
+
         // 6.25 cm texels, with identical samples on both sides of the seam
         // so filtering and the oblique view into a rut cross patches cleanly.
         internal bool Stamp(SnowMark kind,Vector2 at,Vector2 forward,float width,float length,
@@ -70,6 +111,8 @@ namespace Siltline
             float w=Mathf.Max(.045f,width*.5f), l=Mathf.Max(.045f,length*.5f);
             float rx=Mathf.Abs(side.x)*w+Mathf.Abs(forward.x)*l+.16f;
             float ry=Mathf.Abs(side.y)*w+Mathf.Abs(forward.y)*l+.16f;
+            var blast=kind==SnowMark.Blast ? new BlastCut(w) : default;
+            if (kind==SnowMark.Blast) rx=ry=blast.Extent;
             int x0=Mathf.Max(0,Mathf.FloorToInt((at.x-rx-Margin)/Size));
             int z0=Mathf.Max(0,Mathf.FloorToInt((at.y-ry-Margin)/Size));
             int x1=Mathf.Min(Across-1,(int)((at.x+rx+Margin)/Size));
@@ -95,7 +138,12 @@ namespace Siltline
                         float across=Mathf.Abs(Vector2.Dot(d,side)), along=Vector2.Dot(d,forward);
                         float u=across/w, v=along/l;
                         int depth, stain=0;
-                        if (kind==SnowMark.Blood)
+                        if (kind==SnowMark.Blast)
+                        {
+                            if (d.sqrMagnitude>rx*rx) continue;
+                            depth=blast.Depth(at,forward,d,load);
+                        }
+                        else if (kind==SnowMark.Blood)
                         {
                             // Wet edges wick through the same little channels
                             // as a stain grows. World coordinates prevent a seam
