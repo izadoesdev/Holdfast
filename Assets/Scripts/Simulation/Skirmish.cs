@@ -549,9 +549,10 @@ namespace Siltline
             foreach (var team in blue)
                 foreach (var p in team.People)
                     if (p.Target?.Team==s) p.DropContact(Ticks);
+            int observedAt=Ticks;
             outbound.Send(witness,Supported(witness),()=>
             {
-                Headquarters.ConfirmSurrender(keys,point,Ticks);
+                Headquarters.ConfirmSurrender(keys,point,Ticks,observedAt);
                 foreach (var drone in Drones)
                     if (drone.LastDroneReport is Sighting seen && Headquarters.Surrendered(seen.Key))
                         drone.LastDroneReport=null;

@@ -54,7 +54,7 @@ namespace Siltline
         readonly HashSet<int> surrendered=new();
         internal readonly List<(int key,Vector2 point,int until)> WhiteFlags=new();
         internal bool Surrendered(int key) => surrendered.Contains(key);
-        internal void ConfirmSurrender(List<int> keys,Vector2 point,int now)
+        internal void ConfirmSurrender(List<int> keys,Vector2 point,int now,int observedAt)
         {
             if (Surrendered(keys[0])) return;
             foreach (int key in keys)
@@ -64,7 +64,7 @@ namespace Siltline
             }
             WhiteFlags.Add((keys[0],point,now+8*Production.TicksPerSecond));
             ReviewPending=true;
-            LogAt(now,"Enemy surrendered / "+Skirmish.Grid(point),true);
+            LogAt(now,"Enemy surrendered / "+Skirmish.Grid(point),true,point,observedAt);
         }
         // A second drone can skip a map marker already on its way to this desk.
         internal readonly HashSet<int> PendingDroneReports=new();
@@ -134,7 +134,7 @@ namespace Siltline
             }
             if (report.Entry.Active)
             {
-                if (!g.Entry.Active) Caption(g,now,"Entrance contested",true,60);
+                if (!g.Entry.Active) Caption(g,now,"Entrance contested",true,60,report.AtPoint,report.At);
                 return;
             }
             if (!g.UnderFire && g.EnRoute && !report.Moving && !report.Working && !report.Unable && report.Number == g.Issued &&
@@ -246,7 +246,7 @@ namespace Siltline
                     g.CaptionAt = now;
                 }
             }
-            if (report.Surrendered) LogAt(now,g.Call+" / Surrendered",true);
+            if (report.Surrendered) LogAt(now,g.Call+" / Surrendered",true,report.AtPoint,report.At);
             else if (report.Safe)
             {
                 LogAt(now,$"{g.Call} / All personnel home",false,report.AtPoint,report.At);

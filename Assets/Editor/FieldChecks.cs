@@ -1646,12 +1646,17 @@ namespace Siltline.Editor
                 "surrender left an active participant or caused death");
             town.Sample(sample);
             Require(!town.Contested && town.Claim>0,"surrendered team kept contesting the town");
+            int stoodDown=game.Ticks;
             var old=new Sighting(leader.Key,game.Ticks-1,"Delayed",leader.Position,leader.Facing,Role.Line);
             var report=game.ResidentDesk.Units[red.Id];
             for (int i=0;i<150 && (!report.Surrendered || game.Headquarters.WhiteFlags.Count==0);i++) game.Tick();
             Require(report.Surrendered && !report.Ready && report.Activity=="Surrendered" && report.Dead==0 &&
                 game.ResidentDesk.Fatalities==0,$"unexpected final report {report.Activity}, {report.Dead} dead");
             Require(game.Headquarters.WhiteFlags.Count==1,"no confirmed white flag");
+            var flag=game.Headquarters.WhiteFlags[0];
+            Require(game.Headquarters.Log.Exists(d=>d.Position==flag.point && d.Urgent &&
+                d.At>d.ObservedAt && Math.Abs(d.ObservedAt-stoodDown)<=1),
+                "White flag missing its original location or observation time in the radio log");
             game.Headquarters.Receive(old,game.Ticks);
             Require(!game.Headquarters.Contacts.ContainsKey(leader.Key),"delayed sighting restored a surrendered contact");
             var visible=new List<VisibleEnemy>();
