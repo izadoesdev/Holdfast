@@ -159,69 +159,194 @@ namespace Siltline.Editor
         sealed class Activity
         {
             readonly System.Text.StringBuilder log=new("second,walking,teams,owners,contested,scoring,departures,redirects,turnbacks,vacated\n");
-            readonly int[] owners;
-            readonly List<(int serial,int target,int previous,int since)> trips=new();
+            readonly int[] owners,first,stretch,longest;
+            readonly Side rival,company;
+            int neutral;
+            long total,worst;
             internal int QuietSeconds { get; private set; }
-            internal Activity(int count) => owners=new int[count];
 
-            internal bool Sample(Skirmish game)
+            internal Activity(Skirmish game)
             {
-                int walking=0,teams=0,departures=0,redirects=0,turnbacks=0,vacated=0;
-                foreach (var team in game.Sections(-1))
+                int n=game.Towns.Count;
+                owners=new int[n];
+                first=new int[n];
+                stretch=new int[n];
+                longest=new int[n];
+                rival=new Side(game.Rival,n);
+                company=new Side(game.Company,n);
+            }
+
+            sealed class Side
+            {
+                struct Trip
                 {
-                    if (!team.Stats.Human || team.Party>=0 || team.Wiped || team.Safe) continue;
-                    ++teams;
-                    if (team.Leader.Walking) ++walking;
-                    // Count a reversal only if neither destination was reached
-                    // and no other work interrupted the two town orders.
-                    while (trips.Count<=team.Id) trips.Add((0,-1,-1,0));
-                    var trip=trips[team.Id];
-                    bool Arrived(int index) => index>=0 &&
-                        (team.Position-game.Towns[index].Center).sqrMagnitude<=Town.Radius*Town.Radius;
-                    if (Arrived(trip.target)) trip.target=trip.previous=-1;
-                    var group=game.ResidentDesk.Units[team.Id];
-                    if (group.Issued!=trip.serial)
+                    internal int Serial,Target,Previous,Since,Pressed,Bench;
+                }
+                readonly List<Trip> trips=new(32);
+                readonly List<int> fielded=new(121); // opening and each minute through the two-hour limit
+                readonly int[] standing,free;
+                readonly Force force;
+                double bank;
+                float peak,received;
+                int sections,orders,idle,benched,longest;
+                internal int Walking,Teams,Departures,Redirects,Turnbacks,Lapses;
+
+                internal Side(Force owner,int count)
+                {
+                    force=owner;
+                    received=peak=owner.Supplies;
+                    standing=new int[count];
+                    free=new int[count];
+                    fielded.Add(owner.Count);
+                }
+
+                internal void Observe(Skirmish game,CommandPost desk)
+                {
+                    int now=game.Ticks;
+                    bank+=force.Supplies;
+                    peak=Mathf.Max(peak,force.Supplies);
+                    // Include purchases made on the same tick as either kind of delivery.
+                    foreach (var d in desk.Log)
                     {
-                        trip.serial=group.Issued;
-                        int goal=-1;
-                        if (group.Task is "Secure town" or "Retake town" or "Reinforce town")
-                            for (int i=0;i<owners.Length;i++)
-                                if (group.Destination==game.Towns[i].Center) { goal=i; break; }
-                        if (goal<0 || Arrived(goal)) trip.target=trip.previous=-1;
-                        else if (goal!=trip.target)
+                        if (d.At!=now) break;
+                        int plus=d.Text.IndexOf("  +",StringComparison.Ordinal);
+                        if (plus<0) continue;
+                        int end=d.Text.IndexOf(" supplies",plus+3,StringComparison.Ordinal);
+                        if (end>plus+3 && int.TryParse(d.Text.AsSpan(plus+3,end-plus-3),out int credit)) received+=credit;
+                    }
+                    bool sample=now%20==0,open=false;
+                    if (sample)
+                    {
+                        Walking=Teams=0;
+                        if (now%1200==0) fielded.Add(force.Count);
+                        for (int i=0;i<standing.Length;++i)
                         {
-                            ++departures;
-                            if (trip.target>=0) ++redirects;
-                            if (goal==trip.previous && game.Ticks-trip.since<=Town.Grace*Production.TicksPerSecond)
-                                ++turnbacks;
-                            trip=(group.Issued,goal,trip.target,game.Ticks);
+                            standing[i]=free[i]=0;
+                            var t=game.Towns[i];
+                            open|=t.Owner!=force.Side && !t.Contested;
                         }
                     }
-                    trips[team.Id]=trip;
+                    var teams=game.Sections(force.Side);
+                    for (int j=0;j<teams.Count;++j)
+                    {
+                        var team=teams[j];
+                        if (!team.Stats.Human || team.Party>=0 || team.Wiped || team.Safe) continue;
+                        while (trips.Count<=j) trips.Add(new Trip { Target=-1,Previous=-1,Pressed=-1000 });
+                        var trip=trips[j];
+                        bool fighter=team.Role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper or Role.Scout;
+                        if (fighter)
+                            foreach (var p in team.People)
+                                if (p.Mobile && p.UnderFire(now)) { trip.Pressed=now; break; }
+                        if (!sample) { trips[j]=trip; continue; }
+                        ++Teams;
+                        bool walking=team.Leader.Walking;
+                        if (walking) ++Walking;
+                        var group=desk.Units[j];
+                        bool Arrived(int index) => index>=0 &&
+                            (team.Position-game.Towns[index].Center).sqrMagnitude<=Town.Radius*Town.Radius;
+                        if (fighter)
+                        {
+                            ++sections;
+                            trip.Bench=!walking && group.Task=="Recover and resupply" ? trip.Bench+1 : 0;
+                            if (trip.Bench>0) { ++benched; longest=Mathf.Max(longest,trip.Bench); }
+                            if (open && !walking)
+                            {
+                                int at=0;
+                                while (at<standing.Length && !Arrived(at)) ++at;
+                                if (at<standing.Length) ++standing[at];
+                                if (now-trip.Pressed>5*Production.TicksPerSecond)
+                                {
+                                    if (at==standing.Length) ++idle;
+                                    else ++free[at];
+                                }
+                            }
+                        }
+                        // Count a reversal only if neither destination was reached
+                        // and no other work interrupted the two town orders.
+                        if (Arrived(trip.Target)) trip.Target=trip.Previous=-1;
+                        if (group.Issued!=trip.Serial)
+                        {
+                            trip.Serial=group.Issued;
+                            int goal=-1;
+                            if (group.Task is "Secure town" or "Retake town" or "Reinforce town")
+                                for (int i=0;i<standing.Length;i++)
+                                    if (group.Destination==game.Towns[i].Center) { goal=i; break; }
+                            if (goal>=0 && fighter) ++orders;
+                            if (goal<0 || Arrived(goal)) trip.Target=trip.Previous=-1;
+                            else if (goal!=trip.Target)
+                            {
+                                ++Departures;
+                                if (trip.Target>=0) ++Redirects;
+                                if (goal==trip.Previous && now-trip.Since<=Town.Grace*Production.TicksPerSecond)
+                                    ++Turnbacks;
+                                trip.Previous=trip.Target;
+                                trip.Target=goal;
+                                trip.Since=now;
+                            }
+                        }
+                        trips[j]=trip;
+                    }
+                    if (!open) return;
+                    // A sole sentry is doing useful work, even if not moving.
+                    for (int i=0;i<standing.Length;++i)
+                        if (standing[i]>1) idle+=free[i];
                 }
-                log.Append(game.Ticks/20).Append(',').Append(walking).Append(',').Append(teams).Append(',');
-                bool changed=false;
+
+                internal string Summary(string side,int ticks) =>
+                    $"{side}Lapses={Lapses} {side}IdleEmpty={idle} {side}Benched={benched} {side}LongestBench={longest} "+
+                    $"{side}SectionSeconds={sections} {side}Orders={orders} {side}OrdersPerMin={orders*60.0/Math.Max(1,sections):F3} "+
+                    $"{side}Departures={Departures} {side}Redirects={Redirects} {side}Turnbacks={Turnbacks} "+
+                    $"{side}MeanSupply={bank/ticks:F1} {side}PeakSupply={peak} {side}Spent={received-force.Supplies} "+
+                    $"{side}FieldedByMinute={string.Join(",",fielded)} {side}FieldedEnd={force.Count}";
+            }
+
+            internal bool Observe(Skirmish game,long tickNs)
+            {
+                total+=tickNs;
+                worst=Math.Max(worst,tickNs);
+                int departures=rival.Departures,redirects=rival.Redirects,turnbacks=rival.Turnbacks;
+                rival.Observe(game,game.ResidentDesk);
+                company.Observe(game,game.Headquarters);
+                if (game.Ticks%20!=0) return false;
+                int second=game.Ticks/20,vacated=0;
+                log.Append(second).Append(',').Append(rival.Walking).Append(',').Append(rival.Teams).Append(',');
+                bool changed=false,contested=false;
                 for (int i=0;i<owners.Length;i++)
                 {
-                    int owner=game.Towns[i].Owner;
-                    if (game.Towns[i].Abandoned) ++vacated;
-                    changed|=owners[i]!=owner;
-                    owners[i]=owner;
-                    log.Append(owner+1);
-                }
-                log.Append(',');
-                bool contested=false;
-                foreach (var t in game.Towns)
-                {
+                    var t=game.Towns[i];
+                    if (t.Abandoned)
+                    {
+                        ++vacated;
+                        if (owners[i]<0) ++rival.Lapses; else ++company.Lapses;
+                    }
+                    if (t.Owner!=0 && first[i]==0) first[i]=second;
+                    if (second>180 && t.Owner==0)
+                    {
+                        ++neutral;
+                        longest[i]=Mathf.Max(longest[i],++stretch[i]);
+                    }
+                    else stretch[i]=0;
+                    changed|=owners[i]!=t.Owner;
                     contested|=t.Contested;
-                    log.Append(t.Contested?'1':'0');
+                    owners[i]=t.Owner;
+                    log.Append(t.Owner+1);
                 }
                 QuietSeconds=changed || contested ? 0 : QuietSeconds+1;
                 log.Append(',');
-                foreach (var t in game.Towns) log.Append(t.Scoring+1);
-                log.Append(',').Append(departures).Append(',').Append(redirects).Append(',').Append(turnbacks).Append(',').Append(vacated).AppendLine();
+                for (int i=0;i<owners.Length;i++) log.Append(game.Towns[i].Contested?'1':'0');
+                log.Append(',');
+                for (int i=0;i<owners.Length;i++) log.Append(game.Towns[i].Scoring+1);
+                log.Append(',').Append(rival.Departures-departures).Append(',').Append(rival.Redirects-redirects)
+                    .Append(',').Append(rival.Turnbacks-turnbacks).Append(',').Append(vacated).AppendLine();
                 return changed;
             }
+
+            internal string Summary(Skirmish game) =>
+                $"minutes={game.Ticks/1200.0:F3} rivalScore={game.RivalScore} companyScore={game.CompanyScore} "+
+                $"neutralPct={100.0*neutral/Math.Max(1,(game.Ticks/20-180)*owners.Length):F2} "+
+                $"firstClaim={string.Join(",",first)} longestNeutral={string.Join(",",longest)} "+
+                $"meanTickMs={total*1e-6/game.Ticks:F4} worstTickMs={worst*1e-6:F3} "+
+                rival.Summary("rival",game.Ticks)+" "+company.Summary("company",game.Ticks);
 
             internal void Save(string folder) => File.WriteAllText(Path.Combine(folder,"activity.csv"),log.ToString());
         }
@@ -313,7 +438,7 @@ namespace Siltline.Editor
             var company=new BaseProgress();
             var rival=new BaseProgress();
             game.EnableDuel();
-            var activity=rules.Towns ? new Activity(game.Towns.Count) : null;
+            var activity=rules.Towns ? new Activity(game) : null;
             var simulation=new Stopwatch();
             var decisions=new Stopwatch();
             int rounds=0, expired=0;
@@ -354,9 +479,10 @@ namespace Siltline.Editor
                 simulation.Start();
                 for (int i=0;i<20*180 && game.Winner==0;++i)
                 {
+                    long start=activity==null ? 0 : Timings.Cpu;
                     game.Tick();
+                    bool changed=activity?.Observe(game,Timings.Cpu-start)??false;
                     if (game.Ticks%20!=0) continue;
-                    bool changed=activity?.Sample(game)??false;
                     if (watched!=null && snapshot!=(watched.Owner,watched.Contested,watched.Scoring))
                     {
                         game.Resident.PreferredTown=-1;
@@ -390,6 +516,12 @@ namespace Siltline.Editor
             stats+=$" supplies={supplies} expired={expired}";
             if (mode==BattleMode.Conquest)
                 stats+=" "+company.Summary("company",game.Company)+" "+rival.Summary("rival",game.Rival);
+            if (activity!=null)
+            {
+                string objectives=activity.Summary(game);
+                stats+=" "+objectives;
+                Debug.Log($"OBJECTIVES map={map} difficulty={level} seed={seed} winner={winner} {objectives}");
+            }
             File.WriteAllText(Path.Combine(folder,replay?"replay.txt":"timing.txt"),stats);
             return $"{stats} {result}";
         }
