@@ -8,7 +8,8 @@ namespace Siltline
         internal bool ResearchOpen;
         internal Tech? ResearchFocus;
         internal ResearchNode DisplayedStudy { get; private set; }
-        int studyPage,studySlots=1;
+        const int StudyPageInset=46;
+        int studyAnchor,studySlots=1;
         string discipline;
         static readonly string rewardHelp=$"Enemy losses earn {ResearchNode.PersonPoints} RP per person and {ResearchNode.VehiclePoints} per vehicle.";
 
@@ -20,7 +21,7 @@ namespace Siltline
 
         internal void OpenStudies()
         {
-            studyPage=0;
+            studyAnchor=0;
             var f=Game.Own;
             if ((f.ActiveStudy??f.NextProject) is ResearchNode item) SelectResearch(item,true);
         }
@@ -28,10 +29,21 @@ namespace Siltline
         internal void ShowStudy(ResearchNode item,bool first=false)
         {
             SelectResearch(item,true);
-            studyPage=first ? 0 : Mathf.Max(0,Game.Own.StudyIndex(item))/studySlots;
+            studyAnchor=first ? 0 : Mathf.Max(0,Game.Own.StudyIndex(item));
         }
 
-        internal void PageStudies(int step) => studyPage+=step;
+        internal void PageStudies(int step) => studyAnchor=(studyAnchor/studySlots+step)*studySlots;
+
+        // Adding a path can bring up the arrows and shrink the page. Locate
+        // the chosen study using the new capacity, not the previous frame's.
+        internal (int first,int slots) StudyWindow(float span,int count)
+        {
+            const int cardWidth=202;
+            studySlots=Mathf.Max(1,Mathf.FloorToInt(span/cardWidth));
+            if (count>studySlots) studySlots=Mathf.Max(1,Mathf.FloorToInt((span-2*StudyPageInset)/cardWidth));
+            studyAnchor=Mathf.Clamp(studyAnchor,0,Mathf.Max(0,count-1));
+            return (studyAnchor/studySlots*studySlots,studySlots);
+        }
 
         // Each leaf gets a lane. Its ancestors sit halfway between their
         // outermost children. Compute the geometry once from the catalogue.
@@ -178,37 +190,37 @@ namespace Siltline
                 "Clear waiting studies and turn off auto. Current work continues.");
             float left=row.x+90;
             float span=right-75-left;
-            const int cardWidth=202;
-            studySlots=Mathf.Max(1,Mathf.FloorToInt(span/cardWidth));
-            if (list.Count>studySlots) studySlots=Mathf.Max(1,Mathf.FloorToInt((span-92)/cardWidth));
-            int pages=(list.Count+studySlots-1)/studySlots;
-            studyPage=Mathf.Clamp(studyPage,0,pages-1);
-            if (pages>1)
+            var (first,slots)=StudyWindow(span,list.Count);
+            if (list.Count>slots)
             {
-                if (studyPage>0) StationButton(new Rect(left,row.y,38,row.height),"<",Action.StudyPage,-1,ice,"Previous studies");
-                if (studyPage+1<pages) StationButton(new Rect(left+span-38,row.y,38,row.height),">",Action.StudyPage,1,ice,"Later studies");
-                left+=46;
-                span-=92;
+                if (first>0) StationButton(new Rect(left,row.y,38,row.height),"<",Action.StudyPage,-1,ice,"Previous studies");
+                if (first+slots<list.Count) StationButton(new Rect(left+span-38,row.y,38,row.height),">",Action.StudyPage,1,ice,"Later studies");
+                left+=StudyPageInset;
+                span-=2*StudyPageInset;
             }
-            int first=studyPage*studySlots;
-            float pitch=span/studySlots;
-            for (int i=0;i<studySlots && first+i<list.Count;i++)
+            float pitch=span/slots;
+            for (int i=0;i<slots && first+i<list.Count;i++)
             {
                 var step=list[first+i];
                 var r=new Rect(left+pitch*i,row.y,pitch-6,row.height);
                 var remove=new Rect(r.xMax-34,r.y,34,r.height);
                 bool move=f.CanPrioritize(step);
-                float labelX=r.x+(move ? 65 : 28);
-                var body=Rect.MinMaxRect(move ? labelX-6 : r.x,r.y,remove.x,r.yMax);
+                var priority=new Rect(r.x+2,r.y+2,57,r.height-4);
+                float labelX=move ? priority.xMax+6 : r.x+28;
+                var body=Rect.MinMaxRect(move ? priority.xMax : r.x,r.y,remove.x,r.yMax);
                 bool over=Hitbox(body,Action.ShowStudy,id:(int)step.Id);
                 if (over) hint=Join("Show in tree   /   ",StudyForecast(f,step.Id));
                 bool cut=Hitbox(remove,Action.RemoveStudy,Join("Remove ",step.Name," and goals that require it"),(int)step.Id);
                 Paint(r,over?raised:slate);
                 if (first+i==0) Block(r.x,r.y,3,r.height,ice);
                 if (move)
-                    StationButton(new Rect(r.x+2,r.y+2,57,r.height-4),"Do first",Action.PrioritizeStudy,(int)step.Id,ice,
-                        "Move this study and its prerequisites to the front. Current research continues.");
-                else Code(Number(first+i+1),r.x+14,r.center.y,ice,13,Align.Center);
+                {
+                    bool priorityHot=Hitbox(priority,Action.PrioritizeStudy,
+                        "Move this study and its prerequisites to the front. Current research continues.",(int)step.Id);
+                    ControlFace(priority,priorityHot);
+                    Text("Do first",priority.center.x,r.y+28,15,priorityHot?white:ice,Type.Heavy,Align.Center,max:priority.width-10);
+                }
+                Code(Number(first+i+1),move?priority.center.x:r.x+14,move?r.y+11:r.center.y,ice,14,Align.Center);
                 float room=remove.x-labelX-2;
                 Text(step.Name,labelX,r.y+11,16,white,Type.Heavy,max:room);
                 Text(Join(Phrase("{0} RP  /  ",step.Cost),TownTime(f.StudyPlan(step.Id).Elapsed)),

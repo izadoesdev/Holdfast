@@ -171,6 +171,40 @@ namespace Siltline.Editor
             var game=new Skirmish(vale);
             var f=game.Company;
             var q=f.PlannedStudies;
+            var root=new GameObject("Research queue check",typeof(RectTransform),typeof(CanvasRenderer));
+            root.SetActive(false);
+            try
+            {
+                var field=root.AddComponent<FieldGame>();
+                typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
+                var hud=root.AddComponent<FieldHud>();
+                hud.BindSupplyCheck(field);
+                var goal=ResearchNode.For(Tech.Recall);
+                // At both widths the first path fits. Adding the second path
+                // takes space from the cards for paging arrows.
+                foreach (float span in new[]{609f,859f})
+                {
+                    Require(game.PlanResearch(Tech.IFV)==null,"Could not queue the first research path");
+                    hud.StudyWindow(span,q.Count);
+                    Require(game.PlanResearch(goal.Id)==null,"Could not extend the research queue");
+                    hud.ShowStudy(goal);
+                    var (first,slots)=hud.StudyWindow(span,q.Count);
+                    int index=f.StudyIndex(goal);
+                    Require(first>0 && first<=index && index<first+slots,
+                        $"Selected study {index+1} hidden after adding prerequisites at width {span}");
+                    hud.PageStudies(-1);
+                    Require(hud.StudyWindow(span,q.Count).first+slots==first,"Previous page skipped queued studies");
+                    hud.PageStudies(1);
+                    Require(hud.StudyWindow(span,q.Count).first==first && game.PrioritizeStudy(goal.Id)==null,
+                        "Could not return to the selected study and move it first");
+                    hud.ShowStudy(goal,first:true);
+                    Require(hud.StudyWindow(span,q.Count).first==0 && q[0].Id==f.NextStudy(goal.Id),
+                        $"Priority change hid the first prerequisite at width {span}");
+                    Require(game.ClearStudies()==null,"Could not clear the research queue");
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+
             Require(game.PlanResearch(Tech.Tanks)==null && game.PlanResearch(Tech.MobileRelay)==null &&
                 game.PrioritizeStudy(Tech.MobileRelay)==null && q.Count==6 &&
                 q[0].Id==Tech.Carriers && q[1].Id==Tech.AFV && q[2].Id==Tech.MobileRelay &&
