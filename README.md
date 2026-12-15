@@ -752,8 +752,9 @@ The excavator folds at the elbow and three pairs of hydraulic parts follow the j
 Truck covers roll back as the gates open. The Marten's aerials flex as it
 turns and brakes. The ambulance lowers its rear step as the doors swing open.
 The unit card shows the last **reported** hull condition. Destroyed units
-release their slots and stop blocking traffic. Wrecks remain for up to 75
-seconds; construction can reclaim the ground earlier. A destroyed forward
+release their slots immediately. Wrecks can block roads and delivery bays
+for up to 75 seconds. Drivers look for a detour, and construction can
+reclaim the ground earlier. A destroyed forward
 delivery truck loses its cargo and is replaced after 30 seconds when the
 yard is free. A full load delivered to a forward base earns 32 supplies. Partial loads earn
 proportionally less. Trucks wait at the yard once their bases are stocked and linked.
