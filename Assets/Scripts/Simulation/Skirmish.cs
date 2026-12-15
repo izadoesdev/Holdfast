@@ -677,10 +677,12 @@ namespace Siltline
 
         Commander companyAI;
         internal int CompanyCheckpoints => companyAI?.Secured ?? 0;
+        internal Commander CompanyAI => companyAI;
+        // The company defends Alder in Holdout, in a duel or after a LAN
+        // handover; only Thorn's attacker plays against the clock.
         internal void EnableDuel()
         {
-            companyAI=new Commander(Company,Map.Layout.relays,Map.Structures,Map,towns:towns,
-                holdoutMinutes:Rules.Mode==BattleMode.Holdout ? Rules.Minutes : 0);
+            companyAI=new Commander(Company,Map.Layout.relays,Map.Structures,Map,towns:towns);
         }
 
         Commander Planner(Force force) => force==Company ? companyAI : residentActive ? resident : null;

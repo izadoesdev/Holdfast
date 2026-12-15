@@ -414,7 +414,8 @@ namespace Siltline
             foreach (var pair in reports.KnownBases)
             {
                 // An outlying base is not permission to jump the whole map.
-                if (secured<stops.Length && Vector2.Distance(home,pair.Value)>
+                // Against the clock, one stop for posts and relays is enough.
+                if (secured<(holdoutMinutes>0 ? 1 : stops.Length) && Vector2.Distance(home,pair.Value)>
                     Mathf.Max(110,Vector2.Distance(home,stops[secured])+20))
                 {
                     needsStop=true;

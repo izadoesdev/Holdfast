@@ -98,6 +98,7 @@ namespace Siltline.Editor
             ResearchPriorities(vale,field);
             Reinforcements(vale,field);
             NormalProgression(vale);
+            HoldoutAssault(vale);
             ContestedProgression(vale);
             InterruptedExpansion(vale,3);
             InterruptedExpansion(vale,8);
@@ -810,6 +811,37 @@ namespace Siltline.Editor
                 $"IFV researched={game.Rival.CanRecruit(Role.IFV)}, RP {game.Rival.ResearchPoints}, "+
                 $"{game.Rival.Personnel} people, {game.Rival.Supplies} stores, {game.Rival.Count}/{game.Rival.Slots} units: "+
                 string.Join(", ",game.ResidentDesk.Units.ConvertAll(g=>g.Role.ToString())));
+        }
+
+        // In Holdout Thorn attacks Alder against the clock: after one stop for
+        // its posts it goes for the base instead of crawling through all three.
+        // An absent Alder player's handover AI defends: it keeps the ordinary
+        // stops and never turns the clock on Thorn.
+        static void HoldoutAssault(Vale vale)
+        {
+            var game=new Skirmish(vale,new MatchRules(BattleMode.Holdout));
+            game.Handover(1);
+            var alder=game.Company.Sites[0].Position;
+            var thorn=game.Rival.Sites[0].Position;
+            static bool Assault(in Operation op,Vector2 at) =>
+                op.Kind is not (Approach.Stop or Approach.Contest or Approach.Wait) && Vector2.Distance(op.Objective,at)<1;
+            int attacked=-1;
+            while (game.Winner==0)
+            {
+                game.Tick();
+                foreach (var op in game.CompanyAI.Operations)
+                    Require(!Assault(op,thorn) || game.CompanyCheckpoints>=3,
+                        $"Alder's handover AI left to attack Thorn after {game.CompanyCheckpoints} stops");
+                if (attacked>=0) continue;
+                foreach (var op in game.Resident.Operations)
+                {
+                    if (!Assault(op,alder)) continue;
+                    Require(game.Resident.Secured==1,$"Holdout attack on Alder after {game.Resident.Secured} stops");
+                    attacked=op.Start;
+                }
+            }
+            Require(attacked>=0,$"Holdout rival never attacked Alder: {game.Resident.Secured} stops by {game.Seconds:F0}s ({game.Result})");
+            Debug.Log($"Holdout: Thorn attacked Alder from {attacked*Skirmish.Step:F0}s after one stop; Alder's handover AI held {game.CompanyCheckpoints} stops ({game.Result})");
         }
 
         static void RoutinePosting(Vale vale,Battlefield field)
