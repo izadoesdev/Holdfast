@@ -96,6 +96,41 @@ namespace Siltline
                     Beam(step,i==1 ? Tile.Cream : Tile.Team,Fold(i),Fold(i+1),(.68f-.095f*i)*Mathf.Abs(scale),.035f,off);
             }
 
+            // One static fitting for the preview and completed lab, in hall
+            // coordinates. Seat the glazing over the existing pitched ridge.
+            internal Mesh Study()
+            {
+                ResetParts();
+                Block(0,Tile.Alloy,0,3.04f,0,2.46f,.36f,4.74f);
+                for (int s=-1;s<=1;s+=2)
+                {
+                    Block(0,Tile.Steel,s*1.22f,3.15f,0,.13f,.3f,4.88f);
+                    for (int i=0;i<5;i++)
+                    {
+                        float z=(i-2)*.96f;
+                        Beam(0,Tile.Glass,new(0,3.35f,z),new(s*1.2f,3.06f,z),.4f,.9f);
+                    }
+                    for (int i=0;i<=5;i++)
+                    {
+                        float z=(i-2.5f)*.96f;
+                        Beam(0,Tile.Cream,new(0,3.38f,z),new(s*1.23f,3.08f,z),.49f,.12f);
+                    }
+                }
+                Block(0,Tile.Cream,0,3.42f,0,.18f,.46f,4.98f);
+
+                // A wall-hung drafting board under the relay-side window hood.
+                const float x=2.13f;
+                for (int s=-1;s<=1;s+=2)
+                {
+                    float a=x+s*.55f;
+                    Beam(0,Tile.Steel,new(a,.4f,-2.71f),new(a,.84f,-3.32f),.065f,.075f);
+                }
+                Block(0,Tile.Plank,x,.88f,-3.07f,1.46f,.1f,.68f);
+                Block(0,Tile.Cream,new(x-.12f,.94f,-3.09f),new(.81f,.02f,.46f),Quaternion.Euler(0,-7,0),Clad);
+                Block(0,Tile.Wood,x-.06f,.962f,-3.1f,1,.024f,.05f);
+                return EndDistrict("Lab study");
+            }
+
             // Bay centres, deck heights and roof pitches follow Art/works.py.
             // These are local metres AFTER the FBX import mirrors X. The two
             // buildings at a research lab use their own origins, not the

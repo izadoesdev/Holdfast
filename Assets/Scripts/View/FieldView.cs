@@ -82,7 +82,7 @@ namespace Siltline
         readonly Dictionary<string,Preview> ghosts = new Dictionary<string,Preview>();
         readonly List<Preview> ghostLine = new List<Preview>();
         Preview ghost;
-        Mesh postPreview;
+        Mesh postPreview,labStudy;
         int activePieces;
         int fences;
 
@@ -573,6 +573,36 @@ namespace Siltline
             return model;
         }
 
+        static Blueprint LabHall => Blueprint.Of(Works.Bunkhouse);
+        static Blueprint LabRelay => Blueprint.Of(Works.Relay);
+
+        // Place the two unscaled models against opposite edges. Make applies
+        // the lab's ground scale once, after the whole compound is assembled.
+        internal static Transform Research(Transform parent,System.Func<string,GameObject> prefab,Mesh study,Material paint)
+        {
+            var plan=Blueprint.Of(Works.Research);
+            var lab=new GameObject(plan.Model).transform;
+            lab.SetParent(parent,false);
+            var hall=Add(LabHall,-1);
+            Add(LabRelay,1);
+
+            // The study is a sibling so neither building's shell can reveal it.
+            var fitting=new GameObject(study.name,typeof(MeshFilter),typeof(MeshRenderer));
+            fitting.transform.SetParent(lab,false);
+            fitting.transform.localPosition=hall.localPosition;
+            fitting.GetComponent<MeshFilter>().sharedMesh=study;
+            fitting.GetComponent<MeshRenderer>().sharedMaterial=paint;
+            return lab;
+
+            Transform Add(Blueprint part,int edge)
+            {
+                var child=Object.Instantiate(prefab(part.Model),lab,false).transform;
+                child.name=part.Model;
+                child.localPosition=Vector3.right*(edge*.5f*(plan.Width/plan.Scale-part.Width/part.Scale));
+                return child;
+            }
+        }
+
         Transform Model(string name,int side,out Renderer[] parts)
         {
             // Keep the same compound footprint for placement, construction and completed sites.
@@ -582,22 +612,17 @@ namespace Siltline
                 parts=post.GetComponentsInChildren<Renderer>();
                 return post;
             }
-            if (name == "Research")
+            Transform t;
+            if (name=="Research")
             {
-                var compound = new GameObject(name).transform;
-                compound.SetParent(root,false);
-                var hall = Model("Bunkhouse",side,out _);
-                var mast = Model("Relay",side,out _);
-                hall.SetParent(compound,false);
-                mast.SetParent(compound,false);
-                hall.localPosition = Vector3.left * 3.5f;
-                mast.localPosition = Vector3.right * 5;
-                parts=compound.GetComponentsInChildren<Renderer>();
-                return compound;
+                if (!labStudy) labStudy=kit.Study();
+                t=Research(root,Prefab,labStudy,kit.Paint);
             }
-            var model=Prefab(name);
-            var t = Object.Instantiate(model,root,false).transform;
-            t.name = name;
+            else
+            {
+                t=Object.Instantiate(Prefab(name),root,false).transform;
+                t.name=name;
+            }
             if (name=="Command" && side!=0) CoverCommand(t,(side>0 ? game.Own : game.Foe).Faction);
             parts=t.GetComponentsInChildren<Renderer>();
             foreach (var renderer in parts)
@@ -2072,10 +2097,11 @@ namespace Siltline
                 project.PostArcs=body.childCount;
                 project.Main=kit.Station(body,faction);
             }
-            else if (model == "Research")
+            else if (model=="Research")
             {
-                project.Main=kit.Assemble(body.GetChild(0),parts);
-                project.Annex=kit.Assemble(body.GetChild(1),parts);
+                body.Find(labStudy.name).gameObject.SetActive(false);
+                project.Main=kit.Assemble(body.Find(LabHall.Model),parts,faction:faction);
+                project.Annex=kit.Assemble(body.Find(LabRelay.Model),parts,faction:faction);
             }
             else project.Main=kit.Assemble(body,parts,faction:faction);
             if (work.Side!=game.Viewer)
@@ -2087,7 +2113,7 @@ namespace Siltline
         }
 
         // Work, not elapsed time or the last reported crew count, drives every
-        // course. The two halves of a compound share one grading pass.
+        // course. The hall gets a head start on the relay's separate pad.
         void Advance(Assignment work,Project project)
         {
             float progress=work.Progress;
@@ -3260,6 +3286,7 @@ namespace Siltline
             foreach (var project in construction.Values) project.Clear();
             construction.Clear();
             if (postPreview) Object.Destroy(postPreview);
+            if (labStudy) Object.Destroy(labStudy);
             foreach (var roof in commandRoofs.Values) Object.Destroy(roof);
             footing.Dispose();
             foreach (var piece in casualtyParts.Values) Object.Destroy(piece);
