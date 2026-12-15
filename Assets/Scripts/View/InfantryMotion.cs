@@ -347,6 +347,18 @@ namespace Siltline
         internal static float WeightSide(string gait,float phase) =>
             Mathf.Cos((phase-Midstance(gait))*(2*Mathf.PI));
 
+        // Art/rig.py legs: the front boot is the named left on either rig.
+        // Its stagger rotates with the planted sole, independently of the hips.
+        internal static Vector3 PivotShift(int supportSide,bool front,float supportYaw,float swing,float rate)
+        {
+            float turn=Mathf.SmoothStep(0,1,Mathf.Abs(rate)/180);
+            float transfer=supportSide==0 ? 0 : Stroke(swing,0,.34f,.58f,1);
+            var boot=new Vector3(.157f*supportSide,0,front ? -.139f : .139f);
+            var shift=Quaternion.AngleAxis(supportYaw,Vector3.up)*boot*(transfer*(.26f+.13f*turn));
+            shift.y=-.05f*turn-.018f*transfer;
+            return shift;
+        }
+
         // Art/rig.py step: a low swinging boot can skim the dirt. Pin by
         // phase too, from heel strike through the flat sole to toe-off.
         static float SoleLoad(float t,float stance)
@@ -467,6 +479,7 @@ namespace Siltline
             public Gather Stop;
             public bool Continuous, Frozen;
             float sampled, delta, remaining, redirect, strideWeight;
+            Vector3 pivotShift;
             Vector2 leadTime, flare, soleLoad, recovery;
             float leftYaw, rightYaw, startYaw, endYaw, swing, lift, leftSide, load, launch;
             int freeFoot, pushFoot;
@@ -691,6 +704,7 @@ namespace Siltline
                 strideWeight=launch=0;
                 if (f.Hit.Fallen || f.Hit.Contact>0 || f.Flat>0)
                 {
+                    pivotShift=default;
                     leftYaw=rightYaw=lift=0;
                     freeFoot=pushFoot=0;
                     Stop=default;
@@ -710,6 +724,7 @@ namespace Siltline
                     if (!FreeStride(f.ClipName) || f.Clip.weight>=1) pushFoot=0;
                     else launch=detail*Mathf.Sin(f.Clip.weight*Mathf.PI);
                 }
+                if (dt>0) pivotShift=Vector3.MoveTowards(pivotShift,Vector3.zero,dt*.82f);
                 // Both skinned meshes need the same step direction. Leave the
                 // fine weight shifts and slope contacts to the close rig.
                 // On a bend, aim the next footprint along the path before
@@ -737,6 +752,7 @@ namespace Siltline
                     var sink=Vector3.down*(push.magnitude*(.016f+.007f*load));
                     var bank=Drive.Bend.World(0)*.039f;
                     Shift+=(sink-.024f*push+bank)*(detail*f.Stature*(kneeling ? .26f : 1));
+                    if (!parked) Shift+=pivotShift*(detail*f.Stature);
                     if (Stop.Active || launch>0)
                     {
                         float cross=Stop.Active ? Stop.Transfer : pushFoot*launch;
@@ -747,13 +763,12 @@ namespace Siltline
                 if (f.Placed && parked && !Stop.Active)
                 {
                     if (dt>0) landing|=Pivot(dt,kneeling);
-                    if (!kneeling && freeFoot!=0)
+                    if (!kneeling && detail>0 && (freeFoot!=0 || Rate!=0))
                     {
-                        // Load the planted leg before the other boot leaves
-                        // the ground, then let the pelvis follow it down.
-                        float transfer=Stroke(swing,0,.31f,.55f,1);
-                        Shift+=f.Bearing*new Vector3(-freeFoot*.062f*transfer,-.037f*transfer,-.024f*lift)*
-                            (f.Stature*detail);
+                        int support=-freeFoot;
+                        float yaw=support<0 ? leftYaw : rightYaw;
+                        if (dt>0) pivotShift=f.Bearing*PivotShift(support,support==leftSide,yaw,swing,Rate);
+                        Shift+=pivotShift*(f.Stature*detail);
                     }
                 }
                 else if (Pivoting)

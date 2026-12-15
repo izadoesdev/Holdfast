@@ -55,8 +55,29 @@ namespace Siltline.Editor
                 Mathf.Abs(still.Foot(true).y-still.Foot(false).y)>.2f,"feet not separated on pause");
         }
 
+        static void Pivot()
+        {
+            Check(FieldView.PivotShift(-1,true,0,0,0)==Vector3.zero &&
+                FieldView.PivotShift(1,false,0,1,0)==Vector3.zero,"pivot held weight outside the step");
+            var front=FieldView.PivotShift(-1,true,0,.5f,90);
+            var mirror=FieldView.PivotShift(1,true,0,.5f,90);
+            var rear=FieldView.PivotShift(-1,false,0,.5f,90);
+            Check(front.x<0 && mirror.x>0 && front.z<0 && mirror.z<0 && rear.z>0 && rear.x<0,
+                "hips missed the planted boot on a staggered or mirrored stance");
+            var turned=FieldView.PivotShift(-1,true,90,.5f,90);
+            Check(turned==new Vector3(front.z,front.y,-front.x),"hips lost the planted boot's yaw");
+            var slow=FieldView.PivotShift(-1,true,0,.5f,0);
+            var fast=FieldView.PivotShift(-1,true,0,.5f,-360);
+            Check(slow.y<0 && slow.y>front.y && front.y>fast.y && fast.y>=-.068f &&
+                front==FieldView.PivotShift(-1,true,0,.5f,-90),"pivot compression lost turn speed or exceeded knee travel");
+            var both=FieldView.PivotShift(0,false,30,.5f,180);
+            Check(both.x==0 && both.z==0 && both.y<0 && both.y>=-.05f,"turn pulled off centre with both feet down");
+            Check(FieldView.PivotShift(0,false,0,0,5).magnitude<.001f,"small turn visibly sank the hips");
+        }
+
         public static void Run()
         {
+            Pivot();
             var layout=Vale.Load();
             var rail=new Vale.Prop { model="SplitRail", variety="Paddock", size=1, x=31.98f, z=139.5f, yaw=90 };
             var bush=new Vale.Prop { model="Brush", size=1, x=36, z=140 };
