@@ -64,7 +64,7 @@ namespace Siltline
         internal int WaitKind=-1;
         // Turned back from a road it could not get along; the dispatcher keeps
         // it off that road for a while.
-        internal bool TurnedBack;
+        internal bool TurnedBack, Fighting;
         // The network spreads route planning: at most one truck a tick, and
         // not on the tick the ground changed. Trucks on their own always may.
         internal bool MayPlan = true, Planned;
@@ -387,6 +387,20 @@ namespace Siltline
 
         bool LaneClear => Throttle>0 && !Driver.Waiting && Driver.YieldingTo==null && Driver.Behind==null && Driver.HeldBy==null;
 
+        internal void TurnBack(Routes roads,bool fighting=false)
+        {
+            outbound=false;
+            State=Freight.Homebound;
+            TurnedBack=true;
+            Fighting=fighting;
+            Release(roads);
+            route.Clear();
+            Road.Clear();
+            cursor=0;
+            revision=-1;
+            speed=wait=0;
+        }
+
         public int Tick(Battlefield map)
         {
             if (Wrecked) { Replace(map.Routes); return 0; }
@@ -422,14 +436,7 @@ namespace Siltline
             // and hold up everyone behind.
             if (outbound && State==Freight.Outbound &&
                 (exhausted || Driver.Still>=240 && Driver.HeldBy is { Mobile: false } || Driver.Still>=TurnBackTicks || DeliveryDelayed()))
-            {
-                outbound=false;
-                State=Freight.Homebound;
-                TurnedBack=true;
-                Release(map.Routes);
-                revision=-1;
-                speed=0;
-            }
+                TurnBack(map.Routes);
             // A valid shortcut to a waypoint can still leave no turning
             // room for the rear axle. Refit the return approach from the
             // actual pose if the driver has a clear lane but cannot move.
