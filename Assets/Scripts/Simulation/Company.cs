@@ -820,8 +820,7 @@ namespace Siltline
         internal bool Reporting;
         public float Capture;
         public Blueprint Plan => Blueprint.Of(Type);
-        // Supply network: how urgently trucks serve this site's road from its
-        // parent, the stock it aims to hold, and the parent it draws from.
+        // Supply road, stock goal and parent supplying this site.
         public Urgency Priority;
         public int Target = -1;
         public Site Parent { get; internal set; }
@@ -837,12 +836,11 @@ namespace Siltline
         // Outposts: radio cut until this tick (jammed or the mast hit).
         internal int JamUntil;
         internal int NextReport;
-        // Repeat keeps one trip active when needed. Only loads in hand count toward deliveries.
-        internal bool RepeatRunner;
+        // Only loads in hand count toward deliveries.
         internal (int fetching,int returning,int carry,Site source,string problem) Runners;
         public int RunnerCarry => Runners.carry;
         public int RunnerStores { get; internal set; }
     }
 
-    public enum Urgency { Normal, High, Paused }
+    public enum Urgency { Normal, Paused }
 }

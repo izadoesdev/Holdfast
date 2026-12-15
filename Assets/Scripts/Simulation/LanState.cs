@@ -163,7 +163,7 @@ namespace Siltline
                     Add(site.Lost); Add(site.Capture); Add(site.Seen); Add(site.Reporting); Add(site.Ammo);
                     Add(site.Reported); Add(site.ReportedAt); Add(site.JamUntil); Add(site.NextReport);
                     Add((int)site.Priority); Add(site.Target); SiteRef(f,site.Parent);
-                    Add(site.RepeatRunner); Add(site.RunnerStores);
+                    Add(site.RunnerStores);
                     var run=site.Run;
                     Add(run!=null);
                     if (run==null) continue;
@@ -224,6 +224,8 @@ namespace Siltline
                     if (line==null) return;
                     SiteRef(f,line.Source); SiteRef(f,line.Destination); Add(line.Target?.Id ?? -1);
                     Add((int)line.Stage); Add(line.Delivered); Add(line.Loading); Add(line.RetryAt); Point(line.Bay);
+                    // The wait subject and timer distinguish safety stops from standby.
+                    SiteRef(f,line.WaitSite); Add(line.WaitGroup?.Id ?? -1); Add(line.ClearAt);
                 }
                 if (s.Role!=Role.Mortar) return;
                 Add(s.LaidAt); Add(s.Baseplate); Add(s.Lay); Add(s.NextMortar); Add(s.MissionOrder);
