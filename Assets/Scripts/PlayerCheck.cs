@@ -1402,8 +1402,18 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.CancelSupply));
                 Require(game.SupplyFor(secondTruck)==null && game.SupplyFor(hauler)?.Destination==post?
                     null:"Detaching one truck changed another line");
+                // A truck only follows a team that has reported a need; a
+                // stocked team keeps it standing by. Empty the team and wait
+                // for headquarters to hear about it before tracking.
+                var shooters=game.Sections(1)[sniper.Id];
+                shooters.Reserve=0;
+                foreach (var p in shooters.People) if (p!=null) p.Ammo=0;
+                for (int i=0;i<30*Production.TicksPerSecond && !Group.LowSupply(sniper.ReportedSupply.stock,sniper.ReportedSupply.capacity);i++) game.Tick();
+                Require(Group.LowSupply(sniper.ReportedSupply.stock,sniper.ReportedSupply.capacity)?null:"Emptied team never reported low stores");
                 Require(game.AssignSupply(secondTruck,f.Sites[0],null,sniper));
-                for (int i=0;i<800 && secondTruck.Position.x<56;i++) game.Tick();
+                var setOff=secondTruck.Position;
+                for (int i=0;i<800 && Vector2.Distance(secondTruck.Position,setOff)<8;i++) game.Tick();
+                Require(game.SupplyFor(secondTruck)?.Stage!=SupplyStage.Standby?null:"Truck stood by for a team that reported low stores");
                 yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,secondTruck.Id));
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyView,2));
