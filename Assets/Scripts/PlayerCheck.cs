@@ -414,14 +414,15 @@ namespace Siltline
                 Require(field.Menu==Panel.Main ? null : "Updates did not return to the title");
                 var helper=new DesktopInstall();
                 string folder=helper.Probe(check);
+                string stage=Path.Combine(folder,"stage");
                 double limit=Time.realtimeSinceStartupAsDouble+90;
-                while (!File.Exists(Path.Combine(folder,"ready")) && !File.Exists(Path.Combine(folder,"failed")) &&
+                while (!File.Exists(Path.Combine(stage,"ready")) && !File.Exists(Path.Combine(stage,"failed")) &&
                     Time.realtimeSinceStartupAsDouble<limit) yield return null;
+                bool prepared=File.Exists(Path.Combine(stage,"ready"));
                 helper.Abort();
-                while (!File.Exists(Path.Combine(folder,"finished")) && Time.realtimeSinceStartupAsDouble<limit)
+                while (Directory.Exists(stage) && Time.realtimeSinceStartupAsDouble<limit)
                     yield return null;
-                Require(File.Exists(Path.Combine(folder,"ready")) && File.Exists(Path.Combine(folder,"finished")) &&
-                    !Directory.Exists(Path.Combine(folder,"new")) && !File.Exists(Path.Combine(folder,"apply")) &&
+                Require(prepared && !Directory.Exists(stage) &&
                     Directory.Exists(Path.Combine(folder,"Probe.app","Contents")) ?
                     null : "Installer preparation failed: "+folder);
                 Directory.Delete(folder,true);

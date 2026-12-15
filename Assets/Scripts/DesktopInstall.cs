@@ -55,7 +55,7 @@ namespace Siltline
             }
             catch (Exception)
             {
-                Abort("Could not start the installer. Use a writable game folder or get the ZIP.");
+                Abort("Could not start the installer. Use a writable game folder or get the ZIP.",true);
             }
 #endif
         }
@@ -70,24 +70,29 @@ namespace Siltline
             if (!Busy) return;
             try
             {
-                string failed=Path.Combine(stage,"failed");
-                if (File.Exists(failed)) { Abort(File.ReadAllText(failed).Trim()); return; }
-                if (File.Exists(Path.Combine(stage,"ready")))
+                string failed=Path.Combine(stage,"failed"),ready=Path.Combine(stage,"ready");
+                if (File.Exists(failed)) Abort(File.ReadAllText(failed).Trim());
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+                else if (worker.HasExited) Abort("Windows blocked the installer. Use View releases to get the ZIP.",true);
+#endif
+                else if (Time.realtimeSinceStartupAsDouble>deadline || File.Exists(Path.Combine(stage,"finished")))
+                    Abort("Installer timed out. Your game is unchanged.");
+                else if (File.Exists(ready))
                 {
-                    File.WriteAllText(Path.Combine(stage,"apply"),"");
+                    // Claim the helper's live invitation. If it expires first,
+                    // the rename fails and the current game stays open.
+                    File.Move(ready,Path.Combine(stage,"apply"));
                     stage=null;
                     Application.Quit();
                 }
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-                else if (worker.HasExited) Abort("Windows blocked the installer. Use View releases to get the ZIP.");
-#endif
-                else if (Time.realtimeSinceStartupAsDouble>deadline) Abort("Installer timed out. Your game is unchanged.");
             }
             catch (IOException) { Abort("Could not verify the update. Your game is unchanged."); }
             catch (UnauthorizedAccessException) { Abort("The game folder is read-only."); }
+            // A verified download may have changed or disappeared on disk.
+            if (Error!=null) update.Check();
         }
 
-        internal void Abort(string reason=null)
+        internal void Abort(string reason=null,bool stopped=false)
         {
             Error=reason;
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
@@ -95,7 +100,18 @@ namespace Siltline
             worker=null;
 #endif
             if (!Busy) return;
-            try { File.WriteAllText(Path.Combine(stage,"cancel"),""); }
+            try
+            {
+                File.WriteAllText(Path.Combine(stage,"cancel"),"");
+                // If the helper is still unwinding, it owns cleanup. Never
+                // recursively delete a stage that may contain a backup.
+                if (stopped || File.Exists(Path.Combine(stage,"finished")))
+                {
+                    foreach (var file in new[]{"cancel","failed","ready","finished"})
+                        File.Delete(Path.Combine(stage,file));
+                    Directory.Delete(stage);
+                }
+            }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             stage=null;
@@ -113,11 +129,13 @@ namespace Siltline
         {
             if (!Application.isBatchMode || update.State!=DesktopUpdate.Phase.Ready)
                 throw new InvalidOperationException();
-            stage=Path.Combine(Path.GetTempPath(),"Siltline-"+Guid.NewGuid().ToString("N"));
-            var app=Path.Combine(stage,"Probe.app");
+            string folder=Path.Combine(Path.GetTempPath(),"Siltline-"+Guid.NewGuid().ToString("N"));
+            stage=Path.Combine(folder,"stage");
+            Directory.CreateDirectory(stage);
+            var app=Path.Combine(folder,"Probe.app");
             Directory.CreateDirectory(Path.Combine(app,"Contents"));
             Start(app,update);
-            return stage;
+            return folder;
         }
 
         void Start(string app,DesktopUpdate update)
@@ -140,7 +158,7 @@ namespace Siltline
             var start=new System.Diagnostics.ProcessStartInfo
             {
                 FileName=Path.Combine(system,"WindowsPowerShell","v1.0","powershell.exe"),
-                UseShellExecute=false, CreateNoWindow=true, WorkingDirectory=stage,
+                UseShellExecute=false, CreateNoWindow=true, WorkingDirectory=folder,
                 Arguments="-NoLogo -NoProfile -NonInteractive -File"
             };
             using var self=System.Diagnostics.Process.GetCurrentProcess();

@@ -13,13 +13,31 @@ game=$6
 cd "$stage"
 failed() { printf '%s\n' "$1" > failed; exit 1; }
 prepared=no
+installed=no
 finish() {
-    if [ ! -f ready ] && [ ! -f failed ]; then
+    set +e
+    rm -f ready
+    if [ "$installed" = no ] && [ ! -f cancel ] && [ ! -f failed ]; then
         printf '%s\n' 'Could not prepare this update.' > failed
     fi
     # Only remove the scratch directory this process created, never a backup.
     if [ "$prepared" = yes ] && [ ! -d previous.app ]; then rm -rf ./new; fi
-    touch finished
+    if [ "$installed" = yes ]; then
+        rmdir new 2>/dev/null
+        rm -f apply
+        # Leave manual archives and any newer download alone.
+        case "$archive" in
+            */Updates/Siltline-mac.zip)
+                current=$(shasum -a 256 < "$archive" 2>/dev/null)
+                if [ "${current%% *}" = "$digest" ]; then rm -f "$archive"; fi ;;
+        esac
+    else
+        touch finished
+        if [ -f cancel ]; then
+            rm -f cancel finished failed
+            cd .. && rmdir "$stage" 2>/dev/null
+        fi
+    fi
 }
 trap finish EXIT
 [ -d "$app/Contents" ] && [ ! -L "$app" ] || failed "Move Siltline to a writable folder first."
@@ -36,11 +54,23 @@ codesign --verify --strict --deep -R='identifier "game.siltline.vale"' "$next" |
 touch ready
 # Never replace the application after cancellation, a crash or a hung shutdown.
 i=0
-while [ ! -f apply ] || kill -0 "$game" 2>/dev/null; do
-    [ -d "$stage" ] && [ ! -f cancel ] && [ "$i" -lt 300 ] || exit 1
+while [ ! -f apply ]; do
+    [ -d "$stage" ] && [ ! -f cancel ] || exit 1
+    if [ "$i" -ge 300 ] || ! kill -0 "$game" 2>/dev/null; then
+        rm -f ready
+        [ -f apply ] || failed "Installer timed out. Your game is unchanged."
+        break
+    fi
     i=$((i+1))
     sleep .2
 done
+i=0
+while kill -0 "$game" 2>/dev/null; do
+    [ ! -f cancel ] && [ "$i" -lt 300 ] || exit 1
+    i=$((i+1))
+    sleep .2
+done
+[ ! -f cancel ] || exit 1
 mv "$app" previous.app || failed "Could not move the old game."
 if ! mv "$next" "$app"; then
     mv previous.app "$app"
@@ -51,3 +81,4 @@ if ! open "$app"; then
     mv previous.app "$app"
     failed "Could not start the update. The previous game was restored."
 fi
+installed=yes
