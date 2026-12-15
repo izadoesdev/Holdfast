@@ -10,16 +10,16 @@ Siltline is a hyperrealistic warfare RTS. Keep scale, weight, motion, sight, sou
 
 - `main` is the integration branch. Only the lead thread moves it ("Modern RTS Warfare Game Stack", T3 thread `532ac837-995c-48ea-880d-1167ec8c30e2`). Every other session hands its work over.
 - The shared checkout at `/Users/iza/.t3/scratch/2026-12-12-i-wanna-create-a-rts-ec8c30e2/Siltline` belongs to the lead. It is what T3's Play and Build buttons use. Don't edit, commit, stash or reset there.
-- Start each task in your own T3 worktree, branched from the current `main`.
+- Start each task in your own T3 worktree. Use the lead's integration commit for dependent work.
 
-When splitting work, launch Claude Opus 5.5 leads in the Siltline project. Each Opus lead directs GPT-6.3 Astra subagents at ultra effort for implementation and verification, reviews their results and owns the handoff. Do not launch standalone Astra work threads. The integrator verifies the combined result and settles completed threads. Keep active work open.
+Split feature, polish and optimization passes across Claude Opus 5.5 leads in the Siltline project from the start. Route newly discovered regressions back to the owning team. Each Opus lead directs GPT-6.3 Astra subagents at ultra effort for implementation and verification, reviews their results and owns the handoff. Do not launch standalone Astra work threads. Give one Opus team the combined build, player scenarios, captures and performance checks in its own worktree. The integrator combines changes, reviews the evidence and settles completed threads. Keep active work open.
 
 ## Handing work over
 
 1. Commit finished work on your branch with a message that says what changed for the player. Never leave it uncommitted.
 2. Rebase onto the latest `main` and keep both sides' intent when resolving conflicts.
 3. Ship small changes promptly. Workers do a quick diff review and only the cheapest focused check needed for their change. Send the handoff now; don't independently run full checks, player builds, captures or benchmarks unless assigned. State what was and wasn't tested.
-4. Send the lead thread your branch and commit hash with `t3_thread_send`. The lead combines ready work and runs verification once per batch, sharing one player across scenarios. Rerun only failures and affected checks after fixes. The lead announces the new `main`.
+4. Send the lead thread your branch and commit hash with `t3_thread_send`. The lead hands the combined commit to the verification team, which shares one player across scenarios. Rerun only failures and affected checks after fixes. The lead reports the verified build and its scope.
 
 ## Batch verification
 
