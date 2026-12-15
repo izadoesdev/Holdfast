@@ -20,6 +20,7 @@ namespace Siltline
         readonly FieldEffects effects;
         readonly Footing footing;
         internal int EffectSprites => effects.Sprites;
+        internal void CheckGround() => land.CheckGround();
         internal int FractureMeshes
         {
             get

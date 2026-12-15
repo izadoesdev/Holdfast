@@ -9,8 +9,36 @@ namespace Siltline.Editor
         const float Dt = 1f/60;
         static readonly Vector2 Middle = new Vector2(Battlefield.Width,Battlefield.Height)*.5f;
 
+        static void GroundMesh()
+        {
+            var mesh=new Mesh();
+            try
+            {
+                var data=new Landscape.GroundVertex[(Landscape.Size*2+1)*(Landscape.Size*2+1)];
+                foreach (var fine in new[]{false,true})
+                {
+                    int edges=Landscape.Size*(fine ? 2 : 1);
+                    int side=edges+1;
+                    for (int i=0;i<side*side;i++)
+                    {
+                        data[i].Position=new Vector3(i%side,3,i/side);
+                        data[i].Normal=Vector3.up;
+                        data[i].Mask=new Color32(1,2,3,4);
+                    }
+                    Landscape.UploadGround(mesh,data,fine);
+                    var corner=mesh.vertices[side*side-1];
+                    Require(mesh.GetIndexCount(0)==edges*edges*6 && corner==new Vector3(edges,3,edges) &&
+                        mesh.bounds.size==new Vector3(edges,0,edges) && mesh.normals[0]==Vector3.up && mesh.colors32[0].g==2,
+                        $"Ground upload at {edges}: {mesh.vertexCount} vertices, {mesh.GetIndexCount(0)} indices, " +
+                        $"corner {corner}, normal {mesh.normals[0]}, color {mesh.colors32[0]}, bounds {mesh.bounds}");
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
         public static void Run()
         {
+            GroundMesh();
             var map = new Battlefield(Vale.Load());
             var fog = RenderSettings.fog;
             var color = RenderSettings.fogColor;

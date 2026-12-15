@@ -182,7 +182,7 @@ namespace Siltline
             }
         }
 
-        struct GroundVertex
+        internal struct GroundVertex
         {
             public Vector3 Position, Normal;
             public Color32 Mask;
@@ -621,13 +621,40 @@ namespace Siltline
         {
             patch.Fine=fine;
             int edges=fine ? Edges : Size;
-            int count=(edges+1)*(edges+1);
             Recompute(patch,0,0,edges,edges);
-            var mesh=patch.Mesh;
+            UploadGround(patch.Mesh,vertices,fine);
+        }
+
+        internal static void UploadGround(Mesh mesh,GroundVertex[] vertices,bool fine)
+        {
+            int side=(fine ? Edges : Size)+1;
+            int count=side*side;
             mesh.Clear();
             mesh.SetVertexBufferParams(count,groundLayout);
             mesh.SetVertexBufferData(vertices,0,0,count,0,MeshUpdateFlags.DontRecalculateBounds);
-            mesh.SetTriangles(fine ? fineTriangles : naturalTriangles,0);
+            mesh.SetTriangles(fine ? fineTriangles : naturalTriangles,0,false);
+            // The raw vertex upload leaves zero bounds even with valid indices.
+            // Without explicit bounds Unity culls the entire tile.
+            mesh.RecalculateBounds();
+        }
+
+        internal void CheckGround()
+        {
+            int count=0;
+            foreach (var patch in tiles.Values)
+            {
+                if (!Battlefield.Inside((Vector2)patch.Key*Size)) continue;
+                var mesh=patch.Mesh;
+                int edges=patch.Fine ? Edges : Size;
+                var bounds=mesh.bounds;
+                if (mesh.vertexCount!=(edges+1)*(edges+1) || mesh.subMeshCount!=1 ||
+                    mesh.GetIndexCount(0)!=6*edges*edges ||
+                    Mathf.Abs(bounds.size.x-Size)>.01f || Mathf.Abs(bounds.size.z-Size)>.01f)
+                    throw new System.InvalidOperationException($"Missing ground at {patch.Key}: {mesh.vertexCount} vertices, {mesh.subMeshCount} submeshes, bounds {bounds}");
+                ++count;
+            }
+            if (count!=Battlefield.Width/Size*(Battlefield.Height/Size))
+                throw new System.InvalidOperationException($"Incomplete landscape: {count} ground tiles");
         }
 
         // Heights, colours and normals for lattice points x0..x1, z0..z1.

@@ -602,6 +602,7 @@ namespace Siltline
                 Require(hud.Inset==0 && !hud.HasPanelControl(Action.Map,0) &&
                     !hud.HasPanelControl(Action.Group,0) && !hud.HasPanelControl(Action.Tab,0)
                     ? null : "New battle opened with management controls");
+                field.View.CheckGround();
                 Save(lens,target,"FieldStart");
                 yield return Click(mouse,hud.ControlCenter(Action.Build));
                 Save(lens,target,"BuildPanel");
@@ -723,8 +724,10 @@ namespace Siltline
                 yield return Poses(field,hud,lens,target);
             else if (Flag("-check-terrain"))
             {
+                field.View.CheckGround();
                 TerrainPace(game.Map.Layout);
                 yield return Poses(field,hud,lens,target,trench:true);
+                field.View.CheckGround();
                 yield return Casualties(field,hud,lens,target,hillside:true);
             }
             else if (Flag("-check-casualties"))
