@@ -45,7 +45,6 @@ namespace Siltline
         public override Texture mainTexture => sheet;
         public float Scale { get; private set; } = 1;
         public float Inset { get; private set; }
-        public bool ExpandedMap, Dispatches;
         // The draw sheet is 2048 wide and 4096 tall (Art/hud.py).
         const float SheetWidth = 2048, SheetHeight = 4096;
         float w, h;
@@ -108,7 +107,8 @@ namespace Siltline
 
         public void Fold()
         {
-            Dispatches = ExpandedMap = Keys = ResearchOpen = false;
+            page=Action.Ground;
+            numberedOrders=ResearchOpen=false;
             radioAnchor=0;
             ResearchFocus=null;
             Outpost=Clinic=null;
@@ -421,7 +421,7 @@ namespace Siltline
             MeasureScreen();
             if (w<=0 || h<=0) return;
             if (play.Minimal && !play.Modal) { if (play.Aiming) MoveArrow(); return; }
-            companyHidden = collapsed && CanFold && !Keys;
+            if (!play.Modal) RefreshPanel();
             Inset = play.Modal ? 0 : Side/w;
             mouse = ToHud(play.Pointer);
             hint = null;
@@ -478,29 +478,24 @@ namespace Siltline
                 }
             }
             fieldHits=hits.Count;
-            if (ResearchOpen)
-            {
-                ResearchTree();
-                Objective();
-            }
+            if (ResearchOpen) ResearchTree();
             else if (ExpandedMap)
             {
                 var backdrop=new Rect(0,0,w-Side,h);
                 if (!SupplyOpen) Paint(backdrop,new Color32(11,15,14,161));
                 Hitbox(backdrop,Action.Chart);
+                MeasureChart();
             }
             else
             {
-                Roster();
                 if (Dispatches || play.Prefs.Radio.Enabled) Traffic();
                 Selection();
-                Objective();
                 if (play.Following)
-                    Tag(play.FollowLabel,new Vector2(Mathf.Max(472,(w-Side)*.5f),TrafficTop-17),amber,15);
+                    Tag(play.FollowLabel,new Vector2(ObjectiveCenter,TrafficTop-17),amber,15);
             }
-            if (ExpandedMap) MeasureChart();
-            Sidebar();
-            if (!companyHidden) Map();
+            FieldBar();
+            if (!companyHidden) Sidebar();
+            if (chart.width>0) Map();
             if (ExpandedMap || ResearchOpen)
             {
                 if (ExpandedMap && play.Message!=null)

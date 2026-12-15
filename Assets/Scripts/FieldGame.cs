@@ -574,7 +574,7 @@ namespace Siltline
             BeginNavigation(SelectedPerson);
             beforeReports=origin;
             if (serial==0) { newestAlert=newest.Serial; lastAlert=chosen.Serial; }
-            hud.Dispatches=false;
+            if (hud.Dispatches) hud.Fold();
             Rig.Frame(point);
             Mark(point);
             Notify($"{chosen.Text}  /  {hud.ReportAge(chosen)}  /  Shift+N to return",true);
@@ -827,7 +827,7 @@ namespace Siltline
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
             var before = Menu;
-            var panels=(hud.ResearchOpen,hud.ExpandedMap,hud.Dispatches,hud.Tab,Prefs.Page);
+            var panels=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page);
             if (controls && keyboard!=null) KeyboardOrders(keyboard);
             Settle();
             TrenchNeeded=0;
@@ -840,7 +840,7 @@ namespace Siltline
                 TrenchNeeded=Game.PlanOccupation(Selection,aimTrench ? AimPoint : WorldMouse,TrenchPlaces);
             // A keyboard transition invalidates the hit from the previous panel.
             if (controls && mouse!=null && Menu==before && Modal==wasModal &&
-                panels==(hud.ResearchOpen,hud.ExpandedMap,hud.Dispatches,hud.Tab,Prefs.Page))
+                panels==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page))
                 MouseOrders(mouse, hit, fieldLabel);
             // Recorded before the loading screen returns early, so a long frame
             // while the field is being prepared is caught too.
@@ -1095,8 +1095,9 @@ namespace Siltline
                 // Back out of the active interaction before clearing its selection.
                 if (Mode!=Tool.Select || Dragging || draggingMap) { Cancel(); return; }
                 if (hud.BackFromSupply()) return;
-                if (hud.Dispatches) { hud.Dispatches=false; return; }
-                if (hud.DetailsOpen || hud.Keys || hud.ExpandedMap) { hud.Fold(); return; }
+                if (hud.OpenPanel!=Action.Ground) { hud.Fold(); return; }
+                if (SelectedPerson>=0) { BeginNavigation(); return; }
+                if (hud.UnitDetails) { hud.ToggleUnit(); return; }
                 if (First != null)
                 {
                     HaltInput();
@@ -1233,7 +1234,7 @@ namespace Siltline
             bool click = mouse.leftButton.wasPressedThisFrame;
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
             // A sidebar destination replaces the popup on the first click.
-            if (House!=null && click && !order && hit.action is Action.Menu or Action.ToggleSidebar or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
+            if (House!=null && click && !order && hit.action is Action.Menu or Action.Back or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
                 Action.Research or Action.Traffic or Action.Build or Action.Recruit or Action.Tab)
                 House=null;
             if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
@@ -1324,6 +1325,9 @@ namespace Siltline
                     if (hud.SupplyOpen) hud.StartMapDrag(Pointer);
                     frameMap = Rig.Span > 180;
                 }
+                // The active destination closes on click. Repeated Z and R
+                // presses remain shortcuts for cycling through order categories.
+                else if (hit.action is Action.Build or Action.Recruit && hud.OpenPanel==hit.action) Back();
                 else if (OverHud && !unit) Act(hit.action, hit.value);
                 else if (!Modal)
                 {
@@ -1572,8 +1576,7 @@ namespace Siltline
             if (error != null && !Blueprint.Of(type).Adaptable) { Result(error,null); return; }
             bool keys = hud.Keys;
             Cancel();
-            hud.Keys = keys;
-            hud.ShowBlueprint(type);
+            hud.ShowBlueprint(type,keys);
             Construction = type;
             Watch=PostRoster.Empty;
             Mode = Tool.Build;
@@ -1590,31 +1593,31 @@ namespace Siltline
             if (Aiming && action!=Action.Speed && action!=Action.Pause) ReleasePointer();
             switch (action)
             {
-                case Action.ToggleRoster: hud.ToggleRoster(); break;
-                case Action.ToggleScore: hud.ToggleScore(); break;
                 case Action.ToggleUnit: hud.ToggleUnit(); break;
-                case Action.ToggleSidebar:
-                    hud.ToggleSidebar();
-                    break;
-                case Action.Build:
-                    Minimal=false;
-                    // Z raises the build keys on the Base tab, then Defence, then lowers them.
-                    bool building = hud.Keys && hud.Tab <= 1;
-                    int next = !building ? 0 : hud.Tab == 0 ? 1 : -1;
-                    Cancel();
-                    hud.Keys = next >= 0;
-                    hud.Tab = next >= 0 ? next : hud.Tab;
-                    break;
+                case Action.ToggleRoster:
+                case Action.ToggleScore:
+                case Action.Traffic:
+                case Action.Chart:
                 case Action.Research:
-                    bool open=!hud.ResearchOpen;
+                {
+                    bool close=hud.OpenPanel==action;
                     Cancel();
-                    hud.ResearchOpen=open;
-                    if (open)
-                    {
-                        Minimal=false;
-                        hud.OpenStudies();
-                    }
+                    Minimal=false;
+                    if (!close) hud.ShowPanel(action);
                     break;
+                }
+                case Action.Build:
+                case Action.Recruit:
+                {
+                    // A repeated key steps through this family, then returns to the field.
+                    int first=action==Action.Build ? 0 : 2;
+                    int last=action==Action.Build ? 1 : 4;
+                    int next=hud.Keys && hud.OpenPanel==action ? hud.Tab+1 : first;
+                    Cancel();
+                    Minimal=false;
+                    if (next<=last) hud.ShowOrders(next,true);
+                    break;
+                }
                 case Action.ResearchBranch:
                     hud.SelectResearch(ResearchNode.For((Tech)id));
                     break;
@@ -1666,9 +1669,9 @@ namespace Siltline
                     hud.Outpost=Game.Sites[id];
                     break;
                 case Action.Tab:
-                    if (Mode!=Tool.Select || hud.DetailsOpen || hud.Keys || hud.Dispatches || hud.ExpandedMap) Cancel();
-                    hud.SetCollapsed(false);
-                    hud.Tab = id;
+                    Cancel();
+                    Minimal=false;
+                    hud.ShowOrders(id,false);
                     break;
                 case Action.Blueprint:
                     BeginBuild((Works)id);
@@ -1750,18 +1753,6 @@ namespace Siltline
                 case Action.PauseSupply:
                     hud.RouteAction(action,id);
                     break;
-                case Action.Chart:
-                    bool showChart=!hud.ExpandedMap;
-                    Cancel();
-                    hud.ExpandedMap=showChart;
-                    if (showChart) Minimal=false;
-                    break;
-                case Action.Traffic:
-                    bool showLog=!hud.Dispatches;
-                    Cancel();
-                    hud.Dispatches=showLog;
-                    if (showLog) Minimal=false;
-                    break;
                 case Action.RadioPage:
                     if (hud.Dispatches) hud.PageRadio(id);
                     break;
@@ -1772,7 +1763,7 @@ namespace Siltline
                 case Action.ReturnView:
                     if (beforeReports is not { } origin) break;
                     BeginNavigation(SelectedPerson);
-                    hud.Dispatches=false;
+                    if (hud.Dispatches) hud.Fold();
                     Rig.Glide(origin.focus,origin.span);
                     Pulse=0;
                     Notify("Previous view");
@@ -1788,7 +1779,7 @@ namespace Siltline
                             BeginNavigation();
                             if (frame) Rig.Frame(picked.Position);
                             else Rig.Center(picked.Position);
-                            hud.ExpandedMap=false;
+                            hud.LeaveMap();
                         }
                         Choose(picked, additive);
                         DiggingIn=false;
@@ -1804,7 +1795,7 @@ namespace Siltline
                     if (First != null && id >= 0 && id < First.People.Length)
                     {
                         BeginNavigation(id);
-                        hud.ExpandedMap=false;
+                        hud.LeaveMap();
                         Rig.Look(Game.FriendlyMotion(First,id,1).Position);
                     }
                     break;
@@ -1813,7 +1804,7 @@ namespace Siltline
                     if (First != null && id >= 0 && id < First.People.Length)
                     {
                         BeginNavigation(id);
-                        hud.ExpandedMap=false;
+                        hud.LeaveMap();
                         following = true;
                         var person = First.People[id];
                         FollowLabel = $"Following {person.Grade} {person.Name}   /   Esc or W A S D to stop";
@@ -1827,13 +1818,13 @@ namespace Siltline
                     goto case Action.LocateBase;
                 case Action.LocateBase:
                     BeginNavigation();
-                    hud.ExpandedMap=false;
+                    hud.LeaveMap();
                     Rig.Frame(Game.BasePosition(id));
                     break;
                 case Action.Town:
                 case Action.TownLabel:
                     BeginNavigation();
-                    hud.ExpandedMap=false;
+                    hud.LeaveMap();
                     Rig.Frame(Game.Towns[id].Center);
                     break;
                 case Action.CycleBase: Order(new(Request.NextBase)); break;
@@ -1853,7 +1844,7 @@ namespace Siltline
                     if (First!=null && hud.SupportPoint(First) is Vector2 reportPoint)
                     {
                         BeginNavigation();
-                        hud.ExpandedMap=false;
+                        hud.LeaveMap();
                         Rig.Frame(reportPoint);
                     }
                     break;
@@ -1924,12 +1915,12 @@ namespace Siltline
                     break;
                 case Action.Overview:
                     BeginNavigation();
-                    hud.ExpandedMap=false;
+                    hud.LeaveMap();
                     Rig.Overview();
                     break;
                 case Action.Enemy:
                     BeginNavigation();
-                    hud.ExpandedMap=false;
+                    hud.LeaveMap();
                     Rig.Frame(Game.Rival.Sites[id].Position);
                     break;
                 case Action.Pause:
@@ -2046,15 +2037,6 @@ namespace Siltline
                     Application.Quit();
 #endif
                     break;
-                case Action.Recruit:
-                    Minimal=false;
-                    // R cycles infantry, ground vehicles and support.
-                    bool recruiting = hud.Keys && hud.Tab >= 2;
-                    int page = !recruiting ? 2 : hud.Tab < 4 ? hud.Tab+1 : -1;
-                    Cancel();
-                    hud.Keys = page >= 0;
-                    hud.Tab = page >= 0 ? page : hud.Tab;
-                    break;
                 case Action.CancelProduction:
                     Refund(id);
                     Notify("Order cancelled / resources refunded");
@@ -2154,7 +2136,7 @@ namespace Siltline
                     BeginNavigation();
                     Vector2 center = Vector2.zero;
                     foreach (var g in Selection) center += g.Position;
-                    hud.ExpandedMap=false;
+                    hud.LeaveMap();
                     Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Map.Layout.home);
                     break;
                 case Action.Restart: if (!Lan.Active) Push(Panel.Confirm); break;
