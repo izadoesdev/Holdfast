@@ -82,6 +82,7 @@ namespace Siltline
         bool Docking => outbound && Destination!=null && route.Count!=0 && Bay==route[route.Count-1];
         bool outbound = true, deliveredSinceLoss;
         int cursor, revision = -1;
+        RoadUser blockingWreck;
         float wait = 3;
         internal float HandlingLeft => Mathf.Max(0,wait);
 
@@ -108,6 +109,7 @@ namespace Siltline
         {
             if (Wrecked) return;
             State=Freight.Wrecked;
+            blockingWreck=null;
             DamageTick=tick;
             ReplacementRemaining=ReplacementTicks;
             deliveredSinceLoss=false;
@@ -130,8 +132,10 @@ namespace Siltline
             if (!roads.Nearest(home,Travel.Wheel,out var pad,8)) return;
             foreach (var user in roads.Traffic)
                 if (user!=Driver && (user.At-pad).sqrMagnitude<36) return;
+            var facing=baseCenter.x<pad.x ? Vector2.left : Vector2.right;
+            if (!roads.WreckClear(Driver,pad,facing)) return;
             Position=Previous=home=pad;
-            PreviousFacing=Facing=baseCenter.x<pad.x ? Vector2.left : Vector2.right;
+            PreviousFacing=Facing=facing;
             wheels=default;
             State=Freight.Loading;
             DamageTick=-1;
@@ -388,7 +392,7 @@ namespace Siltline
             if (revision!=map.Routes.RevisionOf(Travel.Wheel) && !map.Routes.Free(Position,Travel.Wheel))
             {
                 speed=0;
-                if (!map.Routes.Nearest(Position,Travel.Wheel,out var free)) return 0;
+                if (!map.Routes.Nearest(Position,Travel.Wheel,out var free) || !map.Routes.WreckClear(Driver,free,Facing)) return 0;
                 Position=free;
                 revision=-1;
             }
@@ -400,9 +404,11 @@ namespace Siltline
             {
                 map.Routes.HoldBay(this,claimed);
                 // A free bay can still have too little room for the turn.
-                // Retry from the current pose on a clear but stalled approach.
+                // A wreck can also close the final turn, where a bypass
+                // would miss the bay. Try another bay before waiting.
+                bool wreckAhead=Driver.Behind is { Wreck:true };
                 if (outbound && State==Freight.Outbound && Driver.Still>=retryAfter && (Position-claimed).sqrMagnitude<30*30 &&
-                    Driver.Still%retryAfter==0 && (map.Routes.BayTaken(claimed,this,Driver) || Docking && LaneClear))
+                    Driver.Still%retryAfter==0 && (wreckAhead ? rebays<2 : map.Routes.BayTaken(claimed,this,Driver) || Docking && LaneClear))
                 {
                     exhausted=rebays>=2;
                     if (!exhausted) ++rebays;
@@ -429,7 +435,13 @@ namespace Siltline
             if (State==Freight.Homebound && !OnPad && Driver.Still>0 && Driver.Still%retryAfter==0 && LaneClear)
                 revision=-1;
             int roadRevision=map.Routes.RevisionOf(Travel.Wheel);
-            if (State == Freight.Blocked && revision == roadRevision) return 0;
+            // Removing a wreck doesn't change the terrain revision. Resume
+            // the same leg when it expires or its replacement takes over.
+            if (State == Freight.Blocked && revision == roadRevision)
+            {
+                if (blockingWreck==null || blockingWreck.Wreck && map.Routes.Traffic.Contains(blockingWreck)) return 0;
+                revision=-1;
+            }
             if (Idle && State==Freight.Loading) return 0;
             if (wait > 0)
             {
@@ -455,12 +467,13 @@ namespace Siltline
                     if (Driver.Waiting || Throttle<=0) speed=0;
                     if (Moving && speed>0)
                     {
-                        Position=wheels.BrakeForRoute(map.Routes,Position,Facing,ref speed,ServiceBrake,out var heading);
+                        Position=wheels.BrakeForRoute(map.Routes,Position,Facing,ref speed,ServiceBrake,out var heading,Driver);
                         Facing=heading;
                     }
                     return 0;
                 }
                 Planned = true;
+                blockingWreck=null;
                 revision = roadRevision;
                 cursor = 0;
                 if (!Plan(map.Routes))
@@ -509,8 +522,22 @@ namespace Siltline
                 var at=Position;
                 var facing=Facing;
                 float target=Mathf.Min(CruiseSpeed*Throttle,nav.RoadSpeed(route,cursor,at,CruiseSpeed,ServiceBrake,2.2f,docking && cursor+2==route.Count));
+                var following=Driver.Behind;
                 var result=wheels.Step(nav,Driver,ref at,ref facing,ref speed,to,final,Driver.YieldingTo!=null,
                     AxleLayout.Truck,target,Throttle,ServiceBrake,out _,bayRoute:docking);
+                if (result==WheelSteer.Result.Held && Driver.Behind is { Wreck:true } wreck)
+                {
+                    // Follow handles the lane ahead. A turning corner can
+                    // also catch a wreck outside that lane.
+                    if (Driver.Still>=4*retryAfter)
+                    {
+                        blockingWreck=wreck;
+                        State=Freight.Blocked;
+                        speed=0;
+                    }
+                    else if (following!=wreck && Driver.Still%40==0 && nav.Spare)
+                        PassVehicle(nav,wreck.At,wreck.Facing);
+                }
                 if (result==WheelSteer.Result.Blocked) revision=-1;
                 if (result!=WheelSteer.Result.Rolled) return 0;
                 Position=at;
