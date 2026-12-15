@@ -305,6 +305,7 @@ namespace Siltline.Editor
         static void ConstructionStages() => ConstructionChecks.Run();
         static void Infantry() => InfantryChecks.Run();
         static void Supply() => SupplyChecks.Run();
+        static void SupplyMap() => SupplyMapChecks.Run();
         static string Crewing() => BuildingChecks.Run();
 
         public static string Verify()
@@ -322,6 +323,7 @@ namespace Siltline.Editor
             Driving();
             Vehicles();
             Supply();
+            SupplyMap();
             Crewing();
             Behavior();
             Encounters();
