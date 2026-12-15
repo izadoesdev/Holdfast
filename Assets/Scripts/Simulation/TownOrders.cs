@@ -82,6 +82,14 @@ namespace Siltline
             return false;
         }
 
+        Structure TownPit(Group guard,Vector2 center,CommandPost reports)
+        {
+            foreach (var b in buildings)
+                if (b.BuiltBy==own.Side && !b.Collapsed && b.CrewWork && (b.Center-center).sqrMagnitude<14*14 &&
+                    !claimed.Contains(b.Id) && !Hostile(b,reports,now) && !Blocked(guard,b,now)) return b;
+            return null;
+        }
+
         // Count only our reports and orders against the same public flags the
         // player sees. Keep one section on site, including through a neutralization.
         void TownOrders(CommandPost reports)
@@ -129,6 +137,13 @@ namespace Siltline
                 if (quiet)
                 {
                     if (guard.Garrison>=0) continue;
+                    // Man our own gun pit at the flag before any house.
+                    var pit=TownPit(guard,town.Center,reports);
+                    if (pit!=null)
+                    {
+                        Task(guard,new Direction(guard.Id,pit.Door,"Man "+pit.Name,pit.Id),now,300);
+                        continue;
+                    }
                     var house=Strongpoint(guard,town.Center,reports,now);
                     if (house!=null && (house.Center-town.Center).sqrMagnitude<12*12)
                         Task(guard,new Direction(guard.Id,house.Door,"Hold town",house.Id),now,300);
