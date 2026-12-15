@@ -198,7 +198,7 @@ namespace Siltline
                 Net?.Answer(g, now, report);
             }
             else if (!first) Chatter(g, report, now);
-            Net?.Observe(g, report, now, first);
+            Net?.Observe(this, g, report, now, first);
             // Once when a unit starts taking casualties; after that its card
             // and counter keep the count while medics and mates see to them.
             if (report.Wounded > 0 && g.Wounded == 0 && !first)

@@ -361,6 +361,13 @@ namespace Siltline
             if (float.TryParse(Value("-combat-volume"),System.Globalization.NumberStyles.Float,number,out float combat)) FieldAudio.CombatVolume=combat;
             if (float.TryParse(Value("-effects-volume"),System.Globalization.NumberStyles.Float,number,out float effects)) FieldAudio.EffectsVolume=effects;
             if (float.TryParse(Value("-voice-volume"),System.Globalization.NumberStyles.Float,number,out float voice)) SquadVoices.Volume=voice;
+            SquadVoices.Chatter=Value("-radio-chatter") switch
+            {
+                "full" => Chatter.Full,
+                "reduced" => Chatter.Reduced,
+                "urgent" => Chatter.Urgent,
+                _ => SquadVoices.Chatter
+            };
             if (Flag("-siltline-bench"))
             {
                 // Real window and swap chain, so the GPU and render thread count.
@@ -516,6 +523,8 @@ namespace Siltline
                             Require(pref.Selected==choice?null:"Choice failed: "+pref.Name);
                             if (pref==prefs.Voices)
                                 Require(Mathf.Approximately(SquadVoices.Volume,pref.Factor)?null:"Radio volume not applied");
+                            if (pref==prefs.Chatter)
+                                Require(SquadVoices.Chatter==(Chatter)pref.Value?null:"Radio chatter not applied");
                             if (pref==prefs.Combat)
                                 Require(Mathf.Approximately(FieldAudio.CombatVolume,pref.Factor)?null:"Combat volume not applied");
                             if (pref==prefs.Effects)

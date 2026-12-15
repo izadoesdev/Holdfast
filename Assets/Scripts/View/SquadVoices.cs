@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // The company net, heard. Each call RadioNet puts out becomes an exchange:
+    // The company net, heard. Each call admitted becomes an exchange:
     // the unit calls the command post, the command post answers for the
     // player, and a nearby squad may cut in with what it can see from where
     // it is. Only one voice is on the net at a time, the worst news goes
@@ -21,6 +21,8 @@ namespace Siltline
     {
         // Player's "Radio voices" level, 0 to 1.
         public static float Volume = 1;
+        public static Chatter Chatter = Chatter.Reduced;
+        internal readonly RadioDiscipline discipline = new();
         const int Rate = 22050;
         const float Longest = 14;
         static readonly string[] Bearings = { "East","NorthEast","North","NorthWest","West","SouthWest","South","SouthEast" };
@@ -63,6 +65,7 @@ namespace Siltline
         internal int Recorded { get; private set; }
         internal int Spoken { get; private set; }
         internal int Dropped { get; private set; }
+        internal int Held => discipline.Held;
 
         struct Part
         {
@@ -130,6 +133,7 @@ namespace Siltline
 
         // Each rendered line as it goes out: speaker, caption, samples, length.
         internal System.Action<string,string,float[],int> Heard;
+        internal (Say say,int unit,bool first) Transmission => (current.Say,current.Unit,next==1);
 
         // Once a drawn frame: take new calls, then keep the net talking.
         public void Update(bool paused) => Update(paused,Time.deltaTime);
@@ -142,6 +146,7 @@ namespace Siltline
             if (!paused) clock += elapsed;
             float now = clock;
             source.volume = .8f*Volume;
+            discipline.Mode = Chatter;
             foreach (var call in pending) Take(call,now);
             pending.Clear();
             if (paused) return;
@@ -164,7 +169,7 @@ namespace Siltline
             {
                 // Worse news cuts in between the lines of a lesser exchange.
                 var urgent = Peek(now);
-                if (urgent != null && urgent.Priority >= current.Priority+2)
+                if (urgent != null && discipline.CutsIn(urgent.Priority,current.Priority))
                 {
                     current = Pick(now);
                     next = 0;
@@ -200,18 +205,20 @@ namespace Siltline
         {
             if (call.Unit < 0 || call.Unit >= game.Headquarters.Units.Count) return;
             if (call.Say is Say.Quiet or Say.Home or Say.Back) conversations.Remove(call.Unit);
-            if (!conversations.TryGetValue(call.Unit,out var recent))
-                conversations.Add(call.Unit,recent=new Conversation());
+            conversations.TryGetValue(call.Unit,out var recent);
             // Report the first casualty and the escalation to multiple wounded.
             // Avoid repeating the same exchange while that conversation is fresh.
-            if ((call.Say is Say.ManDown or Say.Wounded) && now-recent.InjuryAt < ConversationSeconds
+            if ((call.Say is Say.ManDown or Say.Wounded) && recent!=null && now-recent.InjuryAt < ConversationSeconds
                 && (recent.Injury==Say.Wounded || call.Say==Say.ManDown))
             {
                 ++Dropped;
                 return;
             }
+            int priority = Priority(call.Say);
+            if (!discipline.Admit(call.Say,call.Unit,call.At,priority,now)) return;
+            if (recent==null) conversations.Add(call.Unit,recent=new Conversation());
             var g = game.Headquarters.Units[call.Unit];
-            var x = Build(call,g,recent);
+            var x = Build(call,g,recent,priority);
             if (x == null) return;
             // One order per unit waits; the newer order replaces it. One
             // situation per unit waits; the worse of the two stays.
@@ -262,9 +269,9 @@ namespace Siltline
             _ => 1
         };
 
-        Exchange Build(RadioCall call,Group g,Conversation recent)
+        Exchange Build(RadioCall call,Group g,Conversation recent,int priority)
         {
-            var x = new Exchange { Recent = recent, Unit = call.Unit, Say = call.Say, Priority = Priority(call.Say) };
+            var x = new Exchange { Recent = recent, Unit = call.Unit, Say = call.Say, Priority = priority };
             bool fight = g.UnderFire || g.PinnedDown || call.Say is Say.Swarmed or Say.Surrounded or Say.Flanked or Say.Pinned;
             Line Unit(byte urgency,bool shouted = false)
             {
@@ -311,7 +318,7 @@ namespace Siltline
                     var line = Unit(1);
                     Word(line,call.Armour ? "ContactArmour" : "ContactMen");
                     Where(line,call);
-                    Neighbour(x,call,g,true);
+                    if (discipline.Extras(clock)) Neighbour(x,call,g,true);
                     break;
                 }
                 case Say.TakingFire:
@@ -339,7 +346,7 @@ namespace Siltline
                 }
                 case Say.Incoming:
                     Word(Unit(2,shouted:true),"Incoming");
-                    if (Chance(.35f)) Command("CopyIncoming",.3f,1);
+                    if (discipline.Extras(clock) && Chance(.35f)) Command("CopyIncoming",.3f,1);
                     break;
                 case Say.ManDown:
                 case Say.Wounded:
@@ -376,7 +383,7 @@ namespace Siltline
                     break;
                 case Say.Quiet:
                     Word(Unit(0),"Quiet");
-                    Command("WellDone",.45f);
+                    if (discipline.Extras(clock)) Command("WellDone",.45f);
                     break;
                 case Say.Silent:
                 {
@@ -666,6 +673,7 @@ namespace Siltline
             source.pitch = recorded ? 1 : line.Urgency >= 2 ? pitch*1.03f : pitch;
             if (next==1)
             {
+                discipline.Aired(current.Say,current.Unit,clock);
                 var recent = current.Recent;
                 if (line.Direction!=null)
                 {
