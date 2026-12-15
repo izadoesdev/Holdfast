@@ -161,7 +161,8 @@ namespace Siltline
         readonly List<Group> responders=new();
         readonly HashSet<int> assigned=new(), supplied=new();
         int nextService, fieldPatients, fieldShortages, nextExpansion, workSince=-1;
-        bool expandingServices;
+        bool expandingServices, fortifying;
+        int nextFortify;
         int fieldDemandUntil;
         readonly List<Group> available = new List<Group>(), armour = new List<Group>();
         // Where its own sections were last hurt (a kill zone to keep out of),
@@ -476,6 +477,12 @@ namespace Siltline
                 nextExpansion=now+(success?1200:400);
                 return;
             }
+            if (fortifying)
+            {
+                fortifying=false;
+                nextFortify=now+(success?400:1200);
+                return;
+            }
             if (placingPost)
             {
                 placingPost=false;
@@ -504,7 +511,7 @@ namespace Siltline
             ++decision;
             Orders.Clear();
             claimed.Clear();
-            rebuilding=placingPost=expandingServices=false;
+            rebuilding=placingPost=expandingServices=fortifying=false;
             bool review=planEconomy || tick>=nextService;
             if (review)
             {
@@ -969,6 +976,40 @@ namespace Siltline
             return false;
         }
 
+        // A gun pit at a quiet flag we hold, the most exposed first, on the
+        // side facing the other yard, where the flag's guard can man it.
+        // Only public flags and our own reports decide where.
+        bool TownWorks()
+        {
+            if (now<nextFortify || own.Works.Count!=0 || own.Supplies<Blueprint.Of(Works.MGNest).Cost) return false;
+            var enemy=Battlefield.Mirror(home);
+            int choice=-1;
+            float best=float.PositiveInfinity;
+            for (int i=0;i<towns.Count;i++)
+            {
+                var town=towns[i];
+                if (town.Owner!=own.Side || town.Contested || town.Claim!=0 || town.VacantSeconds>0 ||
+                    LocalPressure(desk,town.Center)>0 || ArmourCovers(town.Center) || Fortified(town.Center)) continue;
+                float exposure=(town.Center-enemy).sqrMagnitude;
+                if (exposure>=best) continue;
+                best=exposure;
+                choice=i;
+            }
+            if (choice<0) return false;
+            var center=towns[choice].Center;
+            var toward=(enemy-center).sqrMagnitude>1 ? (enemy-center).normalized : ahead;
+            fortifying=true;
+            Orders.Add(Direction.Build(Works.MGNest,center+toward*7,Mathf.Atan2(-toward.x,-toward.y)*Mathf.Rad2Deg));
+            return true;
+        }
+
+        bool Fortified(Vector2 center)
+        {
+            foreach (var b in buildings)
+                if (b.BuiltBy==own.Side && !b.Collapsed && b.CrewWork && (b.Center-center).sqrMagnitude<18*18) return true;
+            return false;
+        }
+
         // Optional services use surplus after the opening, a new stop, and
         // replacement buildings. Never count a queued building as operational.
         bool ExpandServices(float minutes,bool full,bool hasArmour)
@@ -1101,6 +1142,8 @@ namespace Siltline
                 Orders.Add(Direction.Build(Works.Clinic,home+side*16,facing));
             }
             else if (retry && !own.OpenCountry && Rebuild()) { }
+            // Once every flag has its section, dig in at the ones we hold.
+            else if (retry && townMatch && !saveForUnit && !due && crews>0 && TownWorks()) { }
             else if (retry && !needsPost && (full && (!due || Blueprint.Of(next.Type).Slots==0) || !saveForUnit && !due) &&
                 ExpandServices(minutes,full,hasArmour)) { }
             // One new job at a time, so the crews aren't spread thin.
