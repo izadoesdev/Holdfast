@@ -91,13 +91,34 @@ namespace Siltline
 
     internal sealed partial class Person
     {
-        public int Ammo;
+        public int Ammo, BlastAmmo;
+        internal bool LastBlast;
+        internal bool NeedsVehicleAmmo => !Team.Stats.Human && Ammo<Team.Stats.PersonalStores;
+
+        internal int ReloadVehicle(ref int stores,int amount)
+        {
+            if (!NeedsVehicleAmmo) return 0;
+            int cost=Team.Stats.RoundCost;
+            int taken=Mathf.Min(Mathf.Min(stores,amount)/cost,Team.Stats.PersonalStores-Ammo);
+            if (taken<=0) return 0;
+
+            // Fill the smaller pool first. An odd round goes to Punch on ties.
+            if (MemberRole==Role.Tank)
+                BlastAmmo=Mathf.Clamp((Ammo+taken)/2,BlastAmmo,BlastAmmo+taken);
+            Ammo+=taken;
+            stores-=taken*cost;
+            return taken*cost;
+        }
+
         internal const int Refill=6;
-        // Balance in simulation time. Round the personal load up to one
-        // transfer increment. Mortar teams use a separate mission budget.
+        // Count rounds here. Conversion to stores happens only on refill.
+        // Conventional infantry carry about three minutes at close cadence.
         internal static int StartingStores(Role role)
         {
             if (role==Role.Mortar) return 48;
+            if (role==Role.AntiArmor) return 8;
+            if (role==Role.Tank) return 24;
+            if (Profile.Armored(role)) return 180;
             var (count,pause)=Cadence(role,role==Role.Guard,false);
             float period=pause+(PauseVariation-1)*.5f+(count-1)*BurstInterval;
             const int sustainedSeconds=180;
@@ -395,6 +416,22 @@ namespace Siltline
             to+=amount;
         }
 
+        // Personal vehicle loads and cargo share the sender's transfer budget.
+        // A parked carrier can supply another vehicle, never its own load.
+        static int ReceiveStores(Section s,ref int stores,int budget,bool allowCargo)
+        {
+            int before=stores;
+            if (!s.Stats.Human && s.Leader.NeedsVehicleAmmo)
+            {
+                budget=Mathf.Max(budget,s.Stats.RoundCost);
+                budget-=s.Leader.ReloadVehicle(ref stores,budget);
+            }
+            if ((s.Stats.Human || allowCargo) && s.Reserve<s.Capacity)
+                Transfer(ref stores,ref s.Reserve,s.Capacity,budget);
+            return before-stores;
+        }
+
+
         // Half-second stock transfers. A truck on a line reserves its load
         // for the chosen recipient. Unassigned trucks still serve nearby units.
         internal void Distribute(Force f)
@@ -410,36 +447,46 @@ namespace Siltline
                 }
                 if (s.Wiped || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
                 bool freight=s.Stats.Cargo>0;
-                if (freight ? s.Leader.TravelPending : !s.Stats.Human) continue;
-                if (s.Reserve<s.Capacity)
+                bool vehicle=!s.Stats.Human;
+                if (vehicle && s.Leader.TravelPending) continue;
+                if (s.Reserve<s.Capacity || vehicle && s.Leader.NeedsVehicleAmmo)
                 {
                     foreach (var depot in f.Sites)
                     {
                         if (depot.Lost || !depot.Node || depot.Ammo<=0 ||
                             (depot.Position-s.Position).sqrMagnitude>depotReach*depotReach) continue;
-                        Transfer(ref depot.Ammo,ref s.Reserve,s.Capacity,rate*(freight?FreightRate:18));
-                        if (freight) s.BeginTransfer(Ticks);
+                        if (ReceiveStores(s,ref depot.Ammo,rate*(freight?FreightRate:18),true)==0) continue;
+                        if (vehicle) s.BeginTransfer(Ticks);
                         break;
                     }
-                    if (!freight && s.Reserve<s.Capacity)
+                    if (vehicle ? s.Leader.NeedsVehicleAmmo : s.Reserve<s.Capacity)
                         foreach (var truck in vehicles)
                         {
-                            if (truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Team.Supply!=null || truck.TravelPending ||
+                            if (truck.Team==s || truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Team.Supply!=null || truck.TravelPending ||
                                 !truck.Mobile || truck.Team.Reserve==0) continue;
                             int reach=truck.Team.Role==Role.IFV ? f.IfvReach : f.TruckReach;
                             if ((truck.Position-s.Position).sqrMagnitude>reach*reach) continue;
-                            Transfer(ref truck.Team.Reserve,ref s.Reserve,s.Capacity,rate*(truck.Team.Role==Role.IFV?6:TruckRate));
+                            if (ReceiveStores(s,ref truck.Team.Reserve,rate*(truck.Team.Role==Role.IFV?6:TruckRate),false)==0) continue;
+                            if (vehicle) s.BeginTransfer(Ticks);
                             truck.Team.BeginTransfer(Ticks);
                             break;
                         }
                 }
-                if (freight) continue;
+                if (vehicle) continue;
                 for (int i=0;i<s.People.Length && s.Reserve>0;i++)
                 {
                     var p=s.People[(i+Ticks/10)%s.People.Length];
-                    int limit=s.Stats.Member(p.Slot).PersonalStores;
-                    if (p.Mobile && p.Ammo<=limit-Person.Refill && (p.Position-s.Position).sqrMagnitude<225)
-                        Transfer(ref s.Reserve,ref p.Ammo,limit,Person.Refill);
+                    var member=s.Stats.Member(p.Slot);
+                    int limit=member.PersonalStores;
+                    if (!p.Mobile || p.Ammo>=limit || (p.Position-s.Position).sqrMagnitude>=225) continue;
+                    int cost=member.RoundCost;
+                    if (cost>1)
+                    {
+                        if (s.Reserve<cost) continue;
+                        s.Reserve-=cost;
+                        ++p.Ammo;
+                    }
+                    else Transfer(ref s.Reserve,ref p.Ammo,limit,Person.Refill);
                 }
             }
         }

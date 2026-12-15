@@ -496,7 +496,7 @@ namespace Siltline
                 if (!Free(pad,Travel.Wheel) || InTrench(pad)) continue;
                 bool taken=false;
                 foreach (var p in pads) if ((pad-p).sqrMagnitude<spacing*spacing) { taken=true; break; }
-                if (taken || occupied && BayTaken(pad,replacing,replacing.Driver)) continue;
+                if (taken || occupied && (pad==replacing.Home || BayTaken(pad,replacing,replacing.Driver))) continue;
                 if (!occupied) fallback??=pad;
                 int exits=0;
                 if (Cruise(pad,pad+Vector2.right*exit,Travel.Wheel)) ++exits;
@@ -556,6 +556,11 @@ namespace Siltline
             try
             {
                 if (!Reserve(center,facing,pedestrian)) return false;
+                // Turning away from one casualty can put the other back in
+                // the lane. Keep both clear until the driver makes progress.
+                if (pedestrian && driver?.OtherBody is { Mobile:false, Recovered:false, Inside:false } other &&
+                    other.Duty!=Duty.Evacuated && (other.Position-driver.At).sqrMagnitude<=121 &&
+                    !Reserve(other.Position,facing,true)) return false;
                 // Route around the whole queue, not alternately through each
                 // of two parked neighbours. Ignore the requesting driver.
                 foreach (var user in Traffic)
@@ -741,8 +746,8 @@ namespace Siltline
             // A long drive shares a crowded tick with the walkers. Weight
             // the district guide more there, keeping the normal wall and
             // turn tradeoff for manoeuvres near the destination.
-            bool busy=WalkSlice<FootBudget && guided && work.EstimateAtStart>Width*10/2;
-            int lean=mode==Travel.Wheel ? (busy ? 24 : 21) : 18;
+            bool busy=WalkSlice<FootBudget && guided && work.EstimateAtStart>Width*10/3;
+            int lean=mode==Travel.Wheel ? (busy ? 32 : 21) : 18;
             // A detour round bodies in the road is optional work: it gives up
             // when the tick's share runs out. The tick's first may use all of it,
             // never more: a way round a queue that long is not worth a stall.

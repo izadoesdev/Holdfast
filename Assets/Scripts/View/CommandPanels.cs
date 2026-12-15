@@ -920,11 +920,33 @@ namespace Siltline
 
         static int StockLimit(Group g) => g.ReportedSupply.capacity;
 
+        const string TankPolicy="Auto picks Punch for vehicles and Blast for people. When one runs out, it uses the other.";
+
+        static bool ReportsAmmo(Group g) => g!=null && g.Ready && !g.Pending && g.ReportedAt>=0 &&
+            g.People is { Length:>0 } && g.People[0].At>=0 &&
+            (g.Role==Role.AntiArmor || !g.Stats.Human && g.Stats.PersonalStores>0);
+
+        string AmmoReadout(Group g)
+        {
+            if (!ReportsAmmo(g)) return null;
+            ref readonly var lead=ref g.People[0];
+            if (g.Role==Role.AntiArmor && (lead.Recovered || lead.Condition is Condition.Dead or Condition.Unable))
+                return "Launcher unavailable";
+            if (g.Role==Role.Tank)
+                return Join("Punch ",Number(lead.Ammo-lead.BlastAmmo),"   Blast ",Number(lead.BlastAmmo));
+            return Join(g.Role==Role.AntiArmor?"Launcher ":"Rounds ",Pair(lead.Ammo,g.Stats.Member(0).PersonalStores));
+        }
+
         static string StockAlert(Group g)
         {
-            if (!g.Ready) return null;
+            if (!g.Ready || g.Pending || g.ReportedAt<0) return null;
+            if (ReportsAmmo(g))
+            {
+                if (g.EmptyAmmo) return "Out of ammo";
+                if (g.LowAmmo) return "Low ammo";
+            }
             var (stock,capacity)=g.ReportedSupply;
-            if (capacity==0) return null;
+            if (capacity==0 || stock<0) return null;
             if (stock==0) return g.Stats.Human?"Out of ammo":"Empty";
             return Group.LowSupply(stock,capacity)?"Low stock":null;
         }
@@ -1225,7 +1247,7 @@ namespace Siltline
             else if (g.Role is Role.Sniper or Role.AntiArmor)
             {
                 var issue=SpecialistStatus(g);
-                state=Join(issue ?? g.Stats.Name,
+                state=Join(issue ?? AmmoReadout(g) ?? g.Stats.Name,
                     issue==null ? Phrase("  /  {0} m reach",Mathf.RoundToInt(team.People[0].Range)) : "",
                     report.HasValue ? "  /  Last reported target" : "  /  No reported target");
                 detail=report is Sighting focus ? ReportDetail(focus) : issue!=null ? "Select a team member for details." :
@@ -1310,7 +1332,7 @@ namespace Siltline
             UnitBadge(g,new Rect(left,r.y+11,22,22),true);
             string call = Upper(g.Call);
             float cx = r.xMax-85;
-            var (stores,capacity)=g.ReportedSupply;
+            var (stores,capacity)=VisibleSupply(g);
             float nameEnd=cx-(capacity>0?146:10);
             Text(call,left+30,r.y+22,19,white,Type.Heavy,spacing:.6f,max:nameEnd-left-30);
             float nameX=left+38+Length(call,19,Type.Heavy,.6f);
@@ -1332,8 +1354,9 @@ namespace Siltline
             float end=cx-8;
             if (strength>1)
             {
-                Code(Join("HULL ",Pair(g.Hull,strength)),end,r.y+45,g.Dead>0?accent:g.Damaged?amber:quiet,11,Align.Right);
-                end-=68;
+                string hull=Join("HULL ",Pair(g.Hull,strength));
+                Code(hull,end,r.y+45,g.Dead>0?accent:g.Damaged?amber:quiet,11,Align.Right);
+                end-=Length(hull,11,Type.Mono,.22f)+12;
             }
             if (g.Stats.Human && (g.Dead>0 || g.Wounded>0))
             {
@@ -1385,6 +1408,14 @@ namespace Siltline
                 Code(Upper(crew.Grade),left,r.y+92,quiet,10);
                 Code(Upper(crew.Name),left+36,r.y+92,white,10);
                 Code(g.Dead>0?"LOST":Upper(Status(crew)),left+184,r.y+92,StatusTint(crew),10);
+                if (AmmoReadout(g) is string ammo)
+                {
+                    string extra=g.Role==Role.Tank ? "   /   Auto" :
+                        g.Stats.Cargo>0 ? Join("   /   Cargo ",stores<0?"?":Pair(stores,capacity)) : null;
+                    Text(Join(ammo,extra),left,r.y+115,15,g.EmptyAmmo || g.LowAmmo?amber:ice,Type.Heavy,max:area.width);
+                    if (Hitbox(new Rect(left,r.y+104,area.width,22),Action.Block))
+                        hint=g.Role==Role.Tank ? TankPolicy : UnitStores(g);
+                }
             }
         }
 
@@ -1593,7 +1624,9 @@ namespace Siltline
             Icon(Insignia(g.Role),r.x+12,r.center.y-13,26,UnitTint(g));
             string alert=single && g.Ready && !g.Pending && g.Wounded==0 ? StockAlert(g) : null;
             Text(single?g.Call:Phrase("{0} units",play.Selection.Count),r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-56);
-            Text(single?alert??Activity(g):"Group selected",r.x+48,r.y+35,15,alert!=null?amber:single && g.Wounded>0?accent:quiet,max:name.width-56);
+            string rounds=single && !ShowSupport(g) && g.Wounded==0?AmmoReadout(g):null;
+            if (over && rounds!=null) hint=g.Role==Role.Tank?Join(rounds," / ",TankPolicy):UnitStores(g);
+            Text(single?alert??rounds??Activity(g):"Group selected",r.x+48,r.y+35,15,alert!=null?amber:single && g.Wounded>0?accent:quiet,max:name.width-56);
             if (!single || Game.CanOrder(g))
                 StationButton(new Rect(name.xMax+2,r.y+6,77,38),"Hold   X",Action.Halt,0,paper);
             StationButton(new Rect(r.xMax-88,r.y+6,80,38),"Details",Action.ToggleUnit,0,ice,"Show people, supplies and orders");

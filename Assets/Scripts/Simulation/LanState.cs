@@ -81,7 +81,7 @@ namespace Siltline
             foreach (var flight in travelling)
             {
                 var shot=flight.shot;
-                h.Add(shot.Side); h.Add(shot.LandingTick); h.Add((int)shot.Weapon); h.Add(shot.Hit);
+                h.Add(shot.Side); h.Add(shot.LandingTick); h.Add((int)shot.Weapon); h.Add(shot.Hit); h.Add(shot.BlastRound);
                 h.Add(shot.Muzzle); h.Add(shot.Impact); h.Add(flight.target.Key); h.Add(flight.wall?.Id ?? -1);
             }
             h.Add(live.Count);
@@ -247,7 +247,7 @@ namespace Siltline
                 Add(p.Seen?.Key ?? -1); Add(p.Seen?.At ?? -1); Add(p.Heard?.Key ?? -1); Add(p.Heard?.At ?? -1);
                 Add(p.NextCheck); Add(p.NextBroadcast); Add(p.Sheltered); Add(p.InTrench); Add(p.Ducked); Add(p.Exposed);
                 Add(p.FireUntil); Add(p.ThrowUntil); Add(p.DiveUntil); Add(p.NextThrow); Add(p.NextRound); Add(p.Burst);
-                Add(p.Ammo); Add(p.Grenades); Add((int)p.Kit.Issued); Add(p.Kit.Spent); Add(p.LastSuppression); Add(p.SuppressiveBurst);
+                Add(p.Ammo); Add(p.BlastAmmo); Add(p.Grenades); Add((int)p.Kit.Issued); Add(p.Kit.Spent); Add(p.LastSuppression); Add(p.SuppressiveBurst);
                 Add((int)p.Posting); Add((int)p.Errand); Add(p.ErrandStock); Add(p.ErrandAt); Add(p.Carry);
                 if (p.Posting==PostDuty.None && p.Errand==RunnerLeg.None) return;
                 SiteRef(p.Team.Company,p.PostedAt); SiteRef(p.Team.Company,p.ErrandTo);

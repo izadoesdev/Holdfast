@@ -12,7 +12,7 @@ namespace Siltline
     internal sealed class LanSession : IDisposable
     {
         enum Packet : byte { Hello, Setup, Ready, Start, Loaded, Play, Frame, Ack, Ask, Commit, Clock, Ping }
-        const uint Protocol=0x534C0002;
+        const uint Protocol=0x534C0003;
         static void Identify(BinaryWriter writer)
         {
             writer.Write(Protocol);

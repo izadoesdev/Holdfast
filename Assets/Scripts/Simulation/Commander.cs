@@ -118,6 +118,7 @@ namespace Siltline
         readonly Step[] program;
 
         readonly Force own;
+        readonly int holdoutMinutes;
         readonly IReadOnlyList<Structure> buildings;
         // Public terrain only: heights, buildings, hedges and what blocks the way.
         readonly Battlefield map;
@@ -423,9 +424,10 @@ namespace Siltline
         public int Attacks { get; private set; }
 
         public Commander(Force own, Vector2[] posts, IReadOnlyList<Structure> buildings = null, Battlefield map = null,
-            int seed = 0, IReadOnlyList<Town> towns = null)
+            int seed = 0, IReadOnlyList<Town> towns = null, int holdoutMinutes=0)
         {
             this.own = own;
+            this.holdoutMinutes=holdoutMinutes;
             this.towns=towns ?? System.Array.Empty<Town>();
             program=own.OpenCountry ? openProgram : this.towns.Count==0 ? baseProgram : townProgram;
             townPosts=new int[this.towns.Count];
@@ -526,8 +528,9 @@ namespace Siltline
                     (g.Role is Role.Hauler or Role.Workshop or Role.Ambulance or Role.Medic ||
                      (g.Role is Role.IFV or Role.AFV) && g.Id!=escort))
                     responders.Add(g);
-                if (!RecentTeam(g)) continue;
-                Needs(g,ref casualties,ref shortages);
+                if (g.ReportedAt<0 || tick-g.ReportedAt>=240) continue;
+                if (g.Stats.Human) Needs(g,ref casualties);
+                if (g.Ready && (g.Stats.Human || Profile.Armored(g.Role))) SupplyNeeds(g,ref shortages);
             }
             // Reports append in tick order. Keep the newest 24 within three minutes.
             int drop=Mathf.Max(0,scars.Count-24);
@@ -567,21 +570,22 @@ namespace Siltline
             Army(reports,tick,threat);
         }
 
-        bool RecentTeam(Group g) => g.Stats.Human && g.ReportedAt>=0 && now-g.ReportedAt<240;
+        bool HasStores(Site site,int minimum=1) =>
+            site.Node && (site==own.Sites[0] ? site.Ammo : site.Reported)>=minimum;
 
-        bool Covered(Vector2 point,bool freight)
+        bool Covered(Vector2 point,bool freight,int minimum=1)
         {
             foreach (var site in own.Sites)
             {
                 if (site.Lost || site.Capture>0) continue;
-                if (freight ? site.Ammo<=0 || !site.Node : !site.Plan.ProvidesCare) continue;
+                if (freight ? !HasStores(site,minimum) : !site.Plan.ProvidesCare) continue;
                 float radius=freight?own.ResupplyReach:own.CareReach(site);
                 if ((site.Position-point).sqrMagnitude<radius*radius) return true;
             }
             return false;
         }
 
-        void Needs(Group g,ref int casualties,ref int shortages)
+        void Needs(Group g,ref int casualties)
         {
             // One pickup per team. Prefer living patients, then the oldest
             // roster slot. Already served rooms do not summon an ambulance.
@@ -618,12 +622,18 @@ namespace Siltline
                 }
                 if (!linked) requests.Add(new Request(Service.Relay,g.Position,30,g.Id));
             }
-            bool low=StockLow(g);
+        }
+
+        void SupplyNeeds(Group g,ref int shortages)
+        {
+            // Cargo is for other groups. Only infantry also request a shared reserve.
+            bool low=g.LowAmmo;
+            if (!low && (!g.Stats.Human || g.ReportedReserve*2>=g.Stats.StockLimit(g.People.Length))) return;
+            if (Covered(g.Position,true,g.Stats.RoundCost)) return;
             if (low) ++shortages;
-            // Refill a thinning shared reserve before the whole unit has to return.
-            if ((!low && g.ReportedReserve*2>=g.Stats.StockLimit(g.People.Length)) || Covered(g.Position,true)) return;
             ++fieldShortages;
-            requests.Add(new Request(Service.Freight,g.Position,low?85:55,g.Id));
+            if (!recovering.ContainsKey(g.Id))
+                requests.Add(new Request(Service.Freight,g.Position,g.EmptyAmmo?95:low?85:55,g.Id));
         }
 
         static bool OnDuty(Group g)
@@ -639,8 +649,8 @@ namespace Siltline
             foreach (var g in responders)
             {
                 if (!runs.TryGetValue(g.Id,out var run)) runs[g.Id]=run=new Run();
-                if (!g.AllowsDispatch || g.Role==Role.Medic && (OnDuty(g) || (g.Wounded+g.Dead)*2>=g.People.Length ||
-                    StockLow(g) || recovering.ContainsKey(g.Id)))
+                if (!g.AllowsDispatch || g.LowAmmo || recovering.ContainsKey(g.Id) ||
+                    g.Role==Role.Medic && (OnDuty(g) || (g.Wounded+g.Dead)*2>=g.People.Length))
                 {
                     assigned.Add(g.Id);
                     if (!g.Pending) run.Active=false;
@@ -667,7 +677,7 @@ namespace Siltline
                 float best=float.PositiveInfinity;
                 foreach (var s in own.Sites)
                 {
-                    if (s.Lost || s.Capture>0 || s.Ammo<=0 || !s.Node ||
+                    if (s.Lost || s.Capture>0 || !HasStores(s) ||
                         run.Retry>now && (s.Position-run.FailedAt).sqrMagnitude<20*20) continue;
                     float d=(g.Position-s.Position).sqrMagnitude;
                     if (d<best) { source=s; best=d; }
@@ -752,12 +762,13 @@ namespace Siltline
             if (!g.EnRoute && (g.Position-request.At).sqrMagnitude<=9*9) return;
             if (same && run.Issued>=0 && !g.EnRoute && now-run.Issued<600 &&
                 (g.Destination-request.At).sqrMagnitude<12*12) return;
-            bool park=request.Immobile && g.Role==Role.Ambulance;
+            bool park=request.Immobile && g.Role==Role.Ambulance ||
+                request.Kind==Service.Freight && Profile.Armored(desk.Units[request.Team].Role);
             float gap=(g.Destination-request.At).sqrMagnitude;
             if (same && g.EnRoute && gap<10*10 && (!park || gap>=6*6)) return;
             var goal=request.At;
-            // Keep the patient as the job's progress reference, but park
-            // outside the driver's collision buffer and inside aid range.
+            // Keep the recipient as the progress reference, but park clear
+            // of the patient or vehicle and inside service range.
             if (park)
             {
                 var approach=(g.Position-goal).normalized;
@@ -1160,13 +1171,6 @@ namespace Siltline
             }
         }
 
-        static bool StockLow(Group group)
-        {
-            if (!group.Stats.Human || group.People==null || !group.Ready) return false;
-            var (stock,capacity)=group.ReportedSupply;
-            return Group.LowSupply(stock,capacity);
-        }
-
         static int Strength(Group g)
         {
             int points=0;
@@ -1182,9 +1186,10 @@ namespace Siltline
             foreach (var site in own.Sites)
             {
                 if (site.Lost || site.Capture>0) continue;
-                if (g.Dead>0 && site.Type==Works.ForwardBase) { chosen=site; break; }
+                if (g.Dead>0 && site.Type==Works.ForwardBase && (!stock || HasStores(site,g.Stats.RoundCost)))
+                { chosen=site; break; }
                 bool clinic=site.Type==Works.Clinic;
-                if (stock ? !site.Node || site.Ammo==0 :
+                if (stock ? !HasStores(site,g.Stats.RoundCost) :
                     site.Type!=Works.ForwardBase && !clinic) continue;
                 float score=(site.Position-g.Position).sqrMagnitude*(clinic?.6f:1);
                 if (score<nearest) { nearest=score; chosen=site; }
@@ -1355,22 +1360,23 @@ namespace Siltline
             return true;
         }
 
+        const int CaptureInterval=Site.CaptureSeconds*Production.TicksPerSecond;
+
         Vector2 Breach(Group g,Vector2 from,Vector2 target)
         {
             var approach=(from-target).normalized;
-            // Two groups can reach the same blind side of a solid building.
-            // After a full capture interval leave one in place and let the
-            // other check the remaining sides. Use only the reported site.
+            // The solid centre can leave both groups stuck at the same edge.
+            // Let one stay for the capture and the other check a new side.
+            // If the site is still contested, alternate which group moves.
+            // Only the reported site and our own arrival time are known.
             if (arrived>=0 && objectiveKey!=0 && assault.Count>1 && target==objective)
             {
                 int moving=flank;
                 if (moving<0)
                     foreach (int id in assault) moving=Mathf.Max(id,moving);
-                if (g.Id==moving)
-                {
-                    int turns=Mathf.Min(3,(now-arrived)/(Site.CaptureSeconds*Production.TicksPerSecond));
-                    for (int i=0;i<turns;i++) approach=Vector2.Perpendicular(approach);
-                }
+                int visits=(now-arrived)/CaptureInterval;
+                int turns=(visits+(g.Id==moving ? 1 : 0))/2;
+                for (int i=0;i<turns;i++) approach=Vector2.Perpendicular(approach);
             }
             // The main yard has a solid central footprint. Send each team
             // to reachable ground on the side it was actually assigned.
@@ -1902,13 +1908,16 @@ namespace Siltline
                     assault.Remove(g.Id);
                     continue;
                 }
-                if (Profile.Armored(g.Role))
-                {
-                    if (!runs.TryGetValue(g.Id,out var run) || !run.Active) armour.Add(g);
-                    continue;
-                }
                 if (g.Pending)
                 {
+                    if (Profile.Armored(g.Role))
+                    {
+                        // Keep the same escort slot until the radio replies.
+                        // Support already skips issuing a second order.
+                        if (!g.EmptyAmmo && !recovering.ContainsKey(g.Id) &&
+                            (!runs.TryGetValue(g.Id,out var job) || !job.Active)) armour.Add(g);
+                        continue;
+                    }
                     posted.Add(g.Role);
                     if (g.Purpose==MovePurpose.DefendBase) { ++pendingDefenders; pendingMembers+=g.Present; }
                     continue;
@@ -1917,11 +1926,19 @@ namespace Siltline
                 // availability for the next construction order.
                 if (g.Role is Role.Mole or Role.Engineer or Role.Specialist or Role.Hauler or Role.Workshop or Role.Ambulance) continue;
                 if (g.Role==Role.Medic && OnDuty(g)) continue;
-                bool low=StockLow(g);
-                if (g.Stats.Human && ((g.Wounded+g.Dead)*2 >= g.People.Length || low && !supplied.Contains(g.Id)))
+                bool casualties=g.Stats.Human && (g.Wounded+g.Dead)*2>=g.People.Length;
+                bool low=g.LowAmmo;
+                bool delivery=low && supplied.Contains(g.Id);
+                if (casualties || low && (!delivery || g.EmptyAmmo))
                 {
                     assault.Remove(g.Id);
-                    if ((g.Wounded+g.Dead)*2 < g.People.Length) committed.Remove(g.Id);
+                    if (!casualties) committed.Remove(g.Id);
+                    // Stay at the reported rendezvous while the delivery is active.
+                    if (!casualties && delivery)
+                    {
+                        if (g.EnRoute) Task(g,new Direction(g.Id,g.Position,"Wait for stores"),tick,100,true);
+                        continue;
+                    }
                     var at=RecoveryPoint(g,low);
                     bool returning=recovering.ContainsKey(g.Id);
                     recovering[g.Id]=tick+300;
@@ -1932,6 +1949,11 @@ namespace Siltline
                 {
                     if (tick<until || g.EnRoute && tick<until+900) continue;
                     recovering.Remove(g.Id);
+                }
+                if (Profile.Armored(g.Role))
+                {
+                    if (!runs.TryGetValue(g.Id,out var run) || !run.Active) armour.Add(g);
+                    continue;
                 }
                 if (g.Role==Role.AntiArmor && hunting) { hunters.Add(g); continue; }
                 if (g.Role==Role.Medic || Cover(g,reports)) continue;
@@ -2001,13 +2023,17 @@ namespace Siltline
             if (launched>=0 && assault.Count==0) Finish(true);
             float minutes = tick*Skirmish.Step/60;
             bool canStart=assault.Count==0 && tick>=regroupUntil;
-            bool readyPair=own.OpenCountry || minutes>5 || lost;
+            // In short Holdout games the usual opening can outlast the match.
+            // Keep the usual three minutes for the last trip across the map.
+            float pairAt=holdoutMinutes>0 ? Mathf.Min(5,holdoutMinutes/3f) : 5;
+            float commitAt=holdoutMinutes>0 ? Mathf.Clamp(holdoutMinutes-3,pairAt,12) : 12;
+            bool readyPair=own.OpenCountry || minutes>pairAt || lost;
             if (canStart && holder!=null && !danger.HasValue && readyPair)
             {
                 // Open districts can send the first pair from a quiet base
                 // without waiting for a clinic or mobile support.
                 bool supported=own.OpenCountry || Ready(Works.Clinic) && own.CanRecruit(Role.Warden);
-                if ((supported || minutes>12) && available.Count==0 && defender!=null && reports.KnownBases.Count>0)
+                if ((supported || minutes>commitAt) && available.Count==0 && defender!=null && reports.KnownBases.Count>0)
                 {
                     available.Add(defender);
                     defender=null;

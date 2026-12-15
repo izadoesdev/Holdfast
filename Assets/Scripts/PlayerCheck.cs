@@ -450,11 +450,14 @@ namespace Siltline
                 Require(field.Menu==Panel.WhatsNew && hud.NewsIndex==0 ? null : "Missing title notes");
                 Save(lens,target,"WhatsNew");
                 yield return Click(mouse,hud.ControlCenter(Action.NewsTopic,3));
-                Require(hud.NewsIndex==3 ? null : "Cannot select balance notes");
+                Require(hud.NewsIndex==3 ? null : "Cannot select base notes");
+                Save(lens,target,"WhatsNewBases");
+                yield return Click(mouse,hud.ControlCenter(Action.NewsTopic,6));
+                Require(hud.NewsIndex==6 ? null : "Cannot select snow notes");
                 yield return PressKey(UnityEngine.InputSystem.Key.DownArrow);
-                Require(hud.NewsIndex==4 ? null : "Cannot advance to update notes");
+                Require(hud.NewsIndex==7 ? null : "Cannot advance to update notes");
                 yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
-                Require(hud.NewsIndex==0 ? null : "Notes did not wrap to LAN co-op");
+                Require(hud.NewsIndex==0 ? null : "Notes did not wrap to armor");
                 yield return Escape();
                 Require(field.Menu==Panel.Main ? null : "Notes lost the title menu");
                 yield return Click(mouse,hud.ControlCenter(Action.Updates));
@@ -1575,6 +1578,17 @@ namespace Siltline
                     Require(hud.HasPanelControl(Action.FindReport,0) ? null : "No report control for "+role);
                     Save(lens,target,role+"Support");
                 }
+                var armor=game.StageCheck(1,Role.Tank,origin+new Vector2(0,18));
+                var tankCard=game.Groups[armor.Id];
+                field.Act(Action.Group,armor.Id);
+                field.Act(Action.ToggleUnit);
+                field.Rig.Frame(armor.Position,96);
+                for (int i=0;i<10;i++) yield return null;
+                Require(field.First==tankCard && tankCard.People[0].BlastAmmo>0 &&
+                    tankCard.People[0].Ammo>tankCard.People[0].BlastAmmo &&
+                    hud.HasPanelControl(Action.SupplyGroup,tankCard.Id) ? null : "No reported rounds or tank service control");
+                Save(lens,target,"ArmorLoad");
+                yield return CompactSupport(hud,lens,target,Action.ToggleUnit,"ArmorCompact");
             }
             else if (Flag("-check-mixed"))
                 yield return Mixed(field,lens,target);

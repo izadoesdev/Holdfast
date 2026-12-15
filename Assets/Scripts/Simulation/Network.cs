@@ -65,7 +65,8 @@ namespace Siltline
             ErrandTo=null;
             ErrandProblem=null;
         }
-        internal bool Gunner => Posting==PostDuty.Gunner && AtPost && PostedAt!=null && !PostedAt.Lost || OnGun;
+        internal bool Gunner => MemberRole!=Role.AntiArmor &&
+            (Posting==PostDuty.Gunner && AtPost && PostedAt!=null && !PostedAt.Lost || OnGun);
         internal bool Spotter => Posting==PostDuty.Observer && AtPost && PostedAt!=null && !PostedAt.Lost;
     }
 
@@ -303,7 +304,7 @@ namespace Siltline
                 // Construction closes a pad immediately. Give parked traffic
                 // a chance to clear before moving the loading reservation.
                 bool covered=!Map.Routes.Free(run.Home,Travel.Wheel);
-                if (covered || run.PadOccupied(Map.Routes))
+                if (covered || run.NeedsNewPad(Map.Routes))
                 {
                     var oldPad=run.Home;
                     // Reuse the original pickup area when traffic blocks a pad.
@@ -683,7 +684,7 @@ namespace Siltline
                     p.Posting=PostDuty.Soldier;
                     var order=team.Role is Role.Guard or Role.AntiArmor ? heavy : eyes;
                     foreach (var duty in order)
-                        if (Posted(post,duty)<Capacity(duty)) { p.Posting=duty; break; }
+                        if ((duty!=PostDuty.Gunner || p.MemberRole!=Role.AntiArmor) && Posted(post,duty)<Capacity(duty)) { p.Posting=duty; break; }
                     team.Respond($"Posted at {post.Name}");
                 }
             }

@@ -28,13 +28,20 @@ continues. Leaving or disconnecting ends the session. Retry starts a new session
 Allow Siltline on your local network. Games use TCP port 47621 and discovery
 uses UDP on the same port. Browser play is solo only.
 
+### What's new
+
+Press **N** on the title screen or in **Updates**. Select a topic or use
+the arrow keys to read the changes. **Esc** returns to the screen you came
+from. The notes ship with the game and are available offline.
+
 ### Desktop updates
 
 Mac and Windows builds check for newer public versions at launch. **Updates**
 on the title screen lets you check again, download a verified ZIP, or turn on
 automatic downloads. **Install and restart** verifies the package again, backs
 up the current game and starts the new version. Back cancels preparation.
-Both computers in a LAN game should update before connecting. Copies without
+Both computers in a LAN game need the same build. This update changes how
+the peers track vehicle loads and rejects older LAN sessions. Copies without
 the Updates menu need one manual upgrade from the
 [releases page](https://github.com/izadoesdev/Siltline/releases/latest).
 
@@ -69,6 +76,12 @@ and, for timed modes, choose 5, 10, 15, 20 or 30 minutes. **Deploy** starts the 
 - **Holdout:** Keep FOB Alder until time expires, or take all enemy FOBs early.
   Losing Alder ends the battle even if you hold other bases.
 - **Breakthrough:** Take FOB Thorn by the deadline, regardless of other enemy bases.
+
+Infantry take an unopposed FOB in 20 seconds. With defenders present,
+you need at least twice as many people in the yard. At exactly two to one
+it takes a minute. A larger majority takes less time. Bringing back enough
+defenders reverses progress. The same rules apply when retaking a base.
+Other sites still require uncontested control. Town flags keep their own rules.
 
 In the three base modes, losing all your FOBs is a defeat. Captures resolve before the clock;
 a simultaneous loss of your required base takes priority. The result screen
@@ -345,6 +358,10 @@ the time spent, disables Auto and pauses unrelated queued studies until you
 press **Resume queue**. Extra labs provide backup. Losing your last lab pauses both
 clocks until you retake it or build another. Completed studies last all match.
 
+**AT teams take two studies and 3 RP.** Heavy infantry takes 35 seconds
+and Anti-armor takes 40. With RP banked, both finish in the same 75 seconds
+as Carriers. Auto research now puts Anti-armor third.
+
 **Heavy tanks take five studies and 21 RP.** Follow Carriers (3 RP), Relay vehicles
 (3), Tracked IFVs (4), Heavy haul (4) and Heavy armor (7). With the points banked,
 these take 9 minutes 35 seconds. With lab income alone, starting each study
@@ -523,7 +540,19 @@ team stops outdoors.
 Infantry pause to aim, then continue along their route. A **Run** order
 keeps them moving. Vehicle turrets can track contacts while driving.
 
-An AT team has one launcher, one gunner and one rifleman. In open ground
+Select a vehicle to check the last load its crew reported. A tank starts
+with 12 **Punch** and 12 **Blast** rounds. The crew chooses Punch against
+vehicles and Blast against infantry, switching automatically if either runs
+out. Other armed vehicles start with 180 rounds. An IFV's cargo is separate
+from its own ammunition. The crew reports low and empty loads over the radio.
+
+Park within reach of a stocked base or use **Send truck**. A tank round
+costs six stores and other vehicle rounds cost one each. A tank refills
+the smaller supply first. Its hull can take several light hits even when
+a direct hit from a tank or AT team would finish it.
+
+An AT team has one launcher, one gunner and one rifleman. Its specialist
+starts with eight rounds and draws six stores from the shared reserve per refill. In open ground
 the launcher operator kneels, takes one shot and moves back if there’s room.
 A hold order keeps them in place. A marksman works with a rifleman.
 A heavy squad has two gunners and three riflemen.

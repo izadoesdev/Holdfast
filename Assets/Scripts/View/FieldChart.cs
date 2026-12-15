@@ -724,6 +724,8 @@ namespace Siltline
                 string next=site.Priority==Urgency.Normal ? "raise priority" : site.Priority==Urgency.High ? "pause deliveries" : "resume deliveries";
                 hint=Join(site.Name,"  /  ",StockReport(site),Join("  /  Click to ",next));
             }
+            else if (over && action==Action.Unit && FieldLayer==MapLayer.Supply && StockLimit(Game.Groups[id])>0)
+                hint=UnitStores(Game.Groups[id]);
             else if (over && action==Action.Unit) hint=Join(OrderInfo(Game.Groups[id]),"  /  Double-click: all of this kind on screen");
             else if (over && action==Action.Group) hint=Join(OrderInfo(Game.Groups[id]),"  /  Click twice to focus");
             else if (over && action==Action.Structure) hint=StructureHint(Game.Structures[id]);
@@ -891,7 +893,7 @@ namespace Siltline
                     if (FieldLayer==MapLayer.Supply && g.People is { Length:>0 } && StockLimit(g)>0)
                     {
                         color=StoreTint(g);
-                        detail=Game.SupplyFor(g) is SupplyLine service?Join(service.Status," / ",Pair(g.ReportedSupply.stock,g.ReportedSupply.capacity)):UnitStores(g);
+                        detail=Game.SupplyFor(g) is SupplyLine service?Join(service.Status," / ",UnitStores(g)):UnitStores(g);
                     }
                     float rise=Mathf.Max(16,tracks[g.Id].Rise*h/Mathf.Max(1,play.Rig.Span)+(selected?19:12));
                     Marker(p,g.Call,detail,Insignia(g.Role),color,Action.Unit,g.Id,bounds,GroupKey|g.Id,rise:rise,alpha:closeness);

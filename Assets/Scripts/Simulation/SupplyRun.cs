@@ -140,10 +140,16 @@ namespace Siltline
             Throttle=1;
         }
 
-        internal bool PadOccupied(Routes roads) =>
-            State==Freight.Homebound && !OnPad && Driver.Behind is { Moving:false } &&
-            Driver.Still>=2*retryAfter && Driver.Still%retryAfter==0 &&
-            (Position-home).sqrMagnitude<RoadUser.MeetingRange*RoadUser.MeetingRange && roads.BayTaken(home,this,Driver);
+        const float ReturnApproach=60;
+        internal bool NeedsNewPad(Routes roads)
+        {
+            if (State!=Freight.Homebound || OnPad || Driver.Still<2*retryAfter || Driver.Still%retryAfter!=0 ||
+                (Position-home).sqrMagnitude>=ReturnApproach*ReturnApproach) return false;
+            // A clear pad can still have a blocked entrance. Allow the other
+            // driver time to pass before reserving a different pickup lane.
+            return Driver.Behind is { Moving:false } && roads.BayTaken(home,this,Driver) ||
+                Driver.Still>=3*retryAfter;
+        }
 
         internal void ReplacePad(Vector2 next)
         {
@@ -206,7 +212,7 @@ namespace Siltline
             // and forth around the valley. Before reversing for a long bypass,
             // give a temporary blockage time to clear (MakeWay asks at 10 s).
             // Include the last 15 m of following distance outside the yard.
-            float approach=outbound ? 45 : 60;
+            float approach=outbound ? 45 : ReturnApproach;
             if ((Position-LegEnd).sqrMagnitude<approach*approach)
             {
                 float extra=ExtraDrive();
@@ -616,7 +622,7 @@ namespace Siltline
             CanHaul(truck) && !truck.ActiveOrder && SupplyFor(truck)==null && (selected || truck.AllowsDispatch);
 
         public bool CanSupplyGroup(Group target) => CanOrder(target) && target.Role!=Role.Hauler &&
-            blue[target.Id].Capacity>0 && !blue[target.Id].Wiped && !blue[target.Id].Safe;
+            (blue[target.Id].Capacity>0 || target.Stats.PersonalStores>0) && !blue[target.Id].Wiped && !blue[target.Id].Safe;
 
         public bool CanSupplyFrom(Site site) => CanSupplyTo(site) && site.Type!=Works.Outpost;
 
@@ -624,12 +630,17 @@ namespace Siltline
             !site.Lost && site.Host?.Collapsed!=true && Company.Sites.Contains(site);
 
         // A partly loaded truck already in reach tops up before starting the trip.
-        internal bool PickupFirst(int cargo,int capacity,Vector2 at,Site source) =>
-            cargo<=0 || cargo<capacity && DistanceSquared(at,source.Position)<=Company.ResupplyReach*Company.ResupplyReach;
+        // A truck can transfer single stores to a shared reserve. A vehicle
+        // without freight space can only accept complete rounds.
+        static int MinimumLoad(Group target) => target!=null && !target.Stats.Human && target.Stats.Cargo==0
+            ? target.Stats.RoundCost : 1;
+
+        internal bool PickupFirst(int cargo,int capacity,Vector2 at,Site source,Group target) =>
+            cargo<MinimumLoad(target) || cargo<capacity && DistanceSquared(at,source.Position)<=Company.ResupplyReach*Company.ResupplyReach;
 
         // The field shortcuts and the detailed route planner use the same
         // headquarters reports. Only the driver knows the actual stock.
-        internal Site SupplyPickup(Site destination,Vector2 to)
+        internal Site SupplyPickup(Site destination,Vector2 to,Group target)
         {
             Site closest=null;
             float best=float.PositiveInfinity;
@@ -637,13 +648,13 @@ namespace Siltline
             {
                 if (site==destination || !CanSupplyFrom(site)) continue;
                 float distance=(site.Position-to).magnitude;
-                if (ReportedSurplus(site)==0) distance+=Battlefield.Width+Battlefield.Height;
+                if (ReportedSurplus(site)<MinimumLoad(target)) distance+=Battlefield.Width+Battlefield.Height;
                 if (distance<best) { best=distance; closest=site; }
             }
             return closest;
         }
 
-        internal Group SupplyTruck(Site source,Vector2 to)
+        internal Group SupplyTruck(Site source,Vector2 to,Group target)
         {
             if (source==null) return null;
             Group closest=null;
@@ -653,9 +664,9 @@ namespace Siltline
             {
                 if (!AvailableTruck(g)) continue;
                 var (stock,capacity)=g.ReportedSupply;
-                float distance=PickupFirst(stock,capacity,g.Position,source)?
+                float distance=PickupFirst(stock,capacity,g.Position,source,target)?
                     (g.Position-source.Position).magnitude+leg:(g.Position-to).magnitude;
-                if (stock<=0 && ReportedSurplus(source)==0) distance+=Battlefield.Width+Battlefield.Height;
+                if (stock<MinimumLoad(target) && stock+ReportedSurplus(source)<MinimumLoad(target)) distance+=Battlefield.Width+Battlefield.Height;
                 if (distance<best) { best=distance; closest=g; }
             }
             return closest;
@@ -681,9 +692,9 @@ namespace Siltline
             if (route!=null && route.Destination==site && route.Target==target) return null;
             route=null;
             var to=site?.Position??target.Position;
-            var source=SupplyPickup(site,to);
+            var source=SupplyPickup(site,to,target);
             if (source==null) return "A different FOB or depot is needed for pickup";
-            var truck=selected??SupplyTruck(source,to);
+            var truck=selected??SupplyTruck(source,to,target);
             if (truck==null) return "No free truck. Select a truck to reroute it.";
             string error=AssignSupply(truck,source,site,target);
             if (error==null) route=SupplyFor(truck);
@@ -705,7 +716,7 @@ namespace Siltline
             DetachSupply(s);
             truck.Supply=s.Supply=new SupplyLine(truck,source,destination,target)
             {
-                Loading=PickupFirst(s.Reserve,s.Capacity,s.Position,source)
+                Loading=PickupFirst(s.Reserve,s.Capacity,s.Position,source,target)
             };
             StopSupplyTravel(s,"Supply wait");
             return null;
@@ -787,7 +798,8 @@ namespace Siltline
                 if (want<=0) { line.Stage=SupplyStage.Inbound; return; }
                 int minimum=Floor(Company,source);
                 int available=source.Ammo-minimum;
-                if (available<=0 && s.Reserve==0)
+                // Keep a short remainder aboard until pickup can fund a whole round.
+                if (s.Reserve+Mathf.Max(0,available)<MinimumLoad(line.Target))
                 {
                     line.Stage=source.Ammo==0 ? SupplyStage.Empty : SupplyStage.Reserved;
                     return;
@@ -821,10 +833,17 @@ namespace Siltline
             {
                 int reach=Company.TruckReach;
                 if (!SupplyStop(s,line,null,line.Target.Position,reach,SupplyStage.Following)) return;
-                if (DistanceSquared(s.Position,recipient.Position)>reach*reach || !recipient.Leader.Mobile)
+                bool vehicle=!recipient.Stats.Human;
+                if (DistanceSquared(s.Position,recipient.Position)>reach*reach || !recipient.Leader.Mobile ||
+                    vehicle && recipient.Leader.TravelPending)
                 { line.Stage=SupplyStage.Waiting; return; }
-                if (recipient.Reserve>=recipient.Capacity) { line.Stage=SupplyStage.Station; return; }
-                Transfer(ref s.Reserve,ref recipient.Reserve,recipient.Capacity,rate*TruckRate);
+                if (ReceiveStores(recipient,ref s.Reserve,rate*TruckRate,true)==0)
+                {
+                    line.Loading=vehicle && recipient.Leader.NeedsVehicleAmmo && s.Reserve<recipient.Stats.RoundCost;
+                    line.Stage=line.Loading ? SupplyStage.Pickup : SupplyStage.Station;
+                    return;
+                }
+                if (vehicle) recipient.BeginTransfer(Ticks);
             }
             line.Delivered+=before-s.Reserve;
             s.BeginTransfer(Ticks);

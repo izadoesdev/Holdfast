@@ -76,6 +76,7 @@ namespace Siltline.Editor
             LabClock(vale);
             StudyQueue(vale);
             AutomaticResearch(vale);
+            CounterOpening(vale);
             RivalResearch(vale);
             ArmorPath(vale,false);
             ArmorPath(vale,true);
@@ -189,6 +190,27 @@ namespace Siltline.Editor
             Skirmish.FinishStudyForCheck(f);
             Require(f.Learned(Tech.Sandbags) && f.NextProject==null && !f.AutoResearch,
                 "Stopping automatic research cancelled or replaced a running study");
+        }
+
+        static void CounterOpening(Vale vale)
+        {
+            var manual=new Force(1,vale.home,"Manual",0,openCountry:true);
+            var auto=new Force(-1,Battlefield.Mirror(vale.home),"Auto",0,openCountry:true);
+            manual.CreditLoss(Role.Warden);
+            Require(manual.StudyPlan(Tech.AntiArmor)==manual.StudyPlan(Tech.Carriers) &&
+                manual.PlanStudy(Tech.AntiArmor)==null && manual.ActiveStudy?.Id==Tech.Guards,
+                "Banked counter path fell behind carriers or skipped its prerequisite");
+            auto.SetAutoResearch(true);
+            void CheckUnlock(Force f,int seconds,int spent)
+            {
+                for (int i=1;i<seconds*Production.TicksPerSecond;++i) f.AdvanceResearch();
+                Require(!f.CanRecruit(Role.AntiArmor) && f.AdvanceResearch()?.Id==Tech.AntiArmor &&
+                    f.CanRecruit(Role.AntiArmor) && !f.CanRecruit(Role.Warden) && f.SpentPoints==spent,
+                    $"Counter unlock or spending off schedule at {seconds}s");
+            }
+            CheckUnlock(manual,75,3);
+            // Lab income alone pays for both 1 RP studies before the first 2 RP choice.
+            CheckUnlock(auto,340,4);
         }
 
         static void RivalResearch(Vale vale)

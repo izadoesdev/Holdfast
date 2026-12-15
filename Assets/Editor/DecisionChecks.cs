@@ -84,6 +84,7 @@ namespace Siltline.Editor
             ObjectiveCosts(vale,field);
             LocalObjectives(vale,field);
             ServiceRounds(vale,field);
+            ReportedLoads(vale,field);
             ServiceBudget(vale,field);
             Coverage(vale,field);
             Delivery();
@@ -450,7 +451,7 @@ namespace Siltline.Editor
             ai.Think(reports,201,false);
             Require(Sent(spare,low.Position) && !Sent(truck,low.Position),"Failed delivery was not reassigned");
 
-            var depot=new Site { Type=Works.Depot,Position=home+Vector2.up*48,Side=-1,Ammo=200 };
+            var depot=new Site { Type=Works.Depot,Position=home+Vector2.up*48,Side=-1,Ammo=200,Reported=200,ReportedAt=501 };
             own.Sites.Add(depot);
             truck.Reserve=0;
             truck.Respond("Ready");
@@ -460,6 +461,52 @@ namespace Siltline.Editor
             Require(Sent(truck,depot.Position,20) && !Sent(spare,low.Position) &&
                 !ai.Orders.Exists(d=>d.Group==workshop.Id || d.Group==ambulance.Id || d.Group==medic.Id),
                 "Ignored stocked depot or dispatched to stale work or reports");
+        }
+
+        static void ReportedLoads(Vale vale,Battlefield field)
+        {
+            var home=vale.home;
+            var own=new Force(-1,home,"Test",0);
+            own.Depot.Ammo=200;
+            var desk=new CommandPost();
+            var ai=new Commander(own,vale.relays);
+            var team=Register(desk,field,Role.AntiArmor,home+Vector2.up*80,1);
+            var carrier=Register(desk,field,Role.IFV,home+Vector2.right*90,1);
+            var truck=Register(desk,field,Role.Hauler,home,1);
+            own.Sites.Add(new Site { Type=Works.Depot,Side=-1,Position=carrier.Position,Ammo=200,Reported=0 });
+            // A point with less than one usable refill must not cancel the dispatch.
+            own.Sites.Add(new Site { Type=Works.Depot,Side=-1,Position=team.Position,Ammo=200,Reported=team.Stats.RoundCost-1 });
+            // Full shared stores must not hide an empty lead or an empty carrier.
+            team.People[0].Ammo=carrier.People[0].Ammo=0;
+            desk.Receive(new RollCall(team,2),2);
+            desk.Receive(new RollCall(carrier,2),2);
+            ai.Think(desk,2,false);
+            Require(ai.Orders.Exists(d=>d.Group==truck.Id && (d.Point-team.Position).sqrMagnitude<1) &&
+                !ai.Orders.Exists(d=>d.Group==team.Id) &&
+                ai.Orders.Exists(d=>d.Group==carrier.Id && (d.Point-home).sqrMagnitude<20*20),
+                "Empty lead or carrier mistaken for available cargo support");
+            carrier.People[0].Ammo=carrier.Stats.PersonalStores;
+            ai.Think(desk,302,false);
+            Require(ai.Orders.Exists(d=>d.Group==carrier.Id && d.Reason=="Recover and resupply"),
+                "Unreported refill interrupted recovery");
+            desk.Receive(new RollCall(carrier,303),303);
+            ai.Think(desk,303,false);
+            Require(!ai.Orders.Exists(d=>d.Group==carrier.Id),"Carrier immediately reversed its return");
+            desk.Receive(new RollCall(team,603),603);
+            desk.Receive(new RollCall(carrier,603),603);
+            desk.Receive(new RollCall(truck,603),603);
+            ai.Think(desk,603,false);
+            Require(ai.Orders.Exists(d=>d.Group==carrier.Id && d.Reason.StartsWith("Support ")),
+                "Restocked carrier did not rejoin");
+
+            team.People[0].Ammo=team.Stats.PersonalStores;
+            carrier.People[0].Ammo=0;
+            desk.Receive(new RollCall(team,803),803);
+            desk.Receive(new RollCall(carrier,803),803);
+            desk.Receive(new RollCall(truck,803),803);
+            ai.Think(desk,803,false);
+            Require(ai.Orders.Exists(d=>d.Group==truck.Id && (d.Point-carrier.Position).sqrMagnitude is >=36 and <100) &&
+                !ai.Orders.Exists(d=>d.Group==carrier.Id),"Delivery missed the empty carrier or sent it away");
         }
 
         static void ServiceBudget(Vale vale,Battlefield field)

@@ -21,6 +21,8 @@ namespace Siltline.Editor
         public static void Run()
         {
             FieldTruck();
+            PersonalLoads();
+            PartialPickup();
             Automatic();
             PartialLoad();
             Paused();
@@ -38,6 +40,90 @@ namespace Siltline.Editor
             HoldRoute(true);
             Docks();
             OccupiedPickup();
+        }
+
+        static void PersonalLoads()
+        {
+            var game=new Skirmish(Vale.Load());
+            var side=game.Company;
+            var home=side.Sites[0];
+            var truck=game.Groups[2];
+            var driver=game.Sections(1)[truck.Id];
+            var tank=game.StageCheck(1,Role.Tank,driver.Position);
+            var hull=tank.Leader;
+            int cost=tank.Stats.RoundCost;
+            home.Ammo=0;
+            --hull.Ammo;
+            --hull.BlastAmmo;
+            Require(game.AssignSupply(truck,home,target:game.Groups[tank.Id])==null,"Could not assign a vehicle refill");
+            var line=game.SupplyFor(truck);
+            game.PauseSupply(truck,true);
+            game.Distribute(side);
+            Require(driver.Reserve==driver.Capacity && hull.NeedsVehicleAmmo,"Paused truck supplied a vehicle");
+            game.PauseSupply(truck,false);
+            game.Distribute(side);
+            Require(!hull.NeedsVehicleAmmo && hull.BlastAmmo==tank.Stats.BlastCapacity &&
+                line.Delivered==cost && driver.Reserve==driver.Capacity-cost,"Assigned refill lost stores or missed the last round");
+            game.CancelSupply(truck);
+
+            var carrier=game.StageCheck(1,Role.IFV,driver.Position);
+            --carrier.Leader.Ammo;
+            driver.Reserve=carrier.Stats.RoundCost-1;
+            game.Distribute(side);
+            Require(carrier.Leader.NeedsVehicleAmmo && carrier.Reserve==carrier.Capacity &&
+                driver.Reserve==carrier.Stats.RoundCost-1,"Carrier spent its own cargo or accepted a fractional refill");
+            ++driver.Reserve;
+            game.Distribute(side);
+            Require(!carrier.Leader.NeedsVehicleAmmo && driver.Reserve==0,"Parked truck missed the final refill");
+
+            driver.Reserve=driver.Capacity;
+            var relay=game.StageCheck(1,Role.AFV,home.Position);
+            --relay.Leader.Ammo;
+            home.Ammo=relay.Stats.RoundCost;
+            game.Distribute(side);
+            Require(!relay.Leader.NeedsVehicleAmmo && home.Ammo==0 && driver.Reserve==driver.Capacity,
+                "Depot failed to supply a vehicle with no cargo space");
+
+            var team=game.StageCheck(1,Role.AntiArmor,driver.Position);
+            driver.Reserve=carrier.Reserve=0;
+            var launcher=team.People[0];
+            int full=launcher.Ammo;
+            --launcher.Ammo;
+            team.Reserve=team.Stats.RoundCost-1;
+            game.Distribute(side);
+            Require(launcher.Ammo==full-1 && team.Reserve==team.Stats.RoundCost-1,"Partial reserve paid for a launch");
+            ++team.Reserve;
+            game.Distribute(side);
+            Require(launcher.Ammo==full && team.Reserve==0,"Launcher missed a paid refill");
+            var partner=team.People[1];
+            int normal=partner.Ammo;
+            --partner.Ammo;
+            team.Reserve=1;
+            game.Distribute(side);
+            Require(partner.Ammo==normal && team.Reserve==0,"Partner could not use the last single store");
+        }
+
+        static void PartialPickup()
+        {
+            var game=new Skirmish(Vale.Load());
+            var home=game.Company.Sites[0];
+            var point=game.Prebuild(game.Company,Works.ForwardBase);
+            var truck=game.Groups[2];
+            var driver=game.Sections(1)[truck.Id];
+            var unit=game.StageCheck(1,Role.Tank,point.Position);
+            var target=game.Groups[unit.Id];
+            int cost=unit.Stats.RoundCost;
+            home.Ammo=cost;
+            point.Reported=point.Goal/8+cost-1;
+            driver.Reserve=cost-1;
+            Require(game.SupplyPickup(null,target.Position,target)==home &&
+                game.SupplyPickup(null,target.Position,null)==point,"Pickup confused loose stores with a usable vehicle load");
+            Require(game.PickupFirst(driver.Reserve,driver.Capacity,point.Position+Vector2.up*100,home,target),
+                "Partly loaded truck skipped a necessary pickup");
+            Require(game.SendTruck(null,target,truck,out var line)==null && line.Loading && line.Source==home,
+                "Quick dispatch ignored the minimum load");
+            point.Reported++;
+            Require(game.SupplyPickup(null,target.Position,target)==point,"Newly available pickup was ignored");
         }
 
         static void FieldTruck()

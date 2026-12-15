@@ -19,6 +19,9 @@ namespace Siltline.Editor
             Samples(game.Map);
             WitnessedLoss();
             Turrets();
+            ArmorEngagements();
+            FiniteLoads();
+            LastBurst();
             Reports();
             Traffic(game);
             YardLeg();
@@ -262,10 +265,10 @@ namespace Siltline.Editor
             carrier.ShotFacing=Vector2.left;
             carrier.FireUntil=20;
             pose=new Motion(carrier,1,13);
-            Require(!pose.Dead && pose.DamageTick==12 && Mathf.Approximately(pose.Wear,1f/3) &&
+            Require(!pose.Dead && pose.DamageTick==12 && Mathf.Approximately(pose.Wear,1f/Profile.Durability(carrier.Team.Role)) &&
                 pose.InjuryTick==-1 && pose.ActionFacing==Vector2.left,"first damage or gesture lost");
             Require(new Motion(carrier,1,20).ActionFacing==Vector2.zero,"idle vehicle revealed a heading");
-            carrier.Wound(false,21);
+            carrier.Wound(false,21,damage:Profile.Durability(carrier.Team.Role)-2);
             carrier.Wound(false,22);
             carrier.Wound(false,23);
             pose=new Motion(carrier,1,24);
@@ -297,6 +300,129 @@ namespace Siltline.Editor
             Require(FieldView.VehicleRig.Hinge(0)==0 && FieldView.VehicleRig.Hinge(1)==1 &&
                 FieldView.VehicleRig.Hinge(.46f) is >.2f and <.8f && FieldView.VehicleRig.Hinge(.87f)>1,
                 "service gate lost its swing or its stop");
+        }
+
+        static void FiniteLoads()
+        {
+            var game=new Skirmish(Vale.Load());
+            var at=game.Map.Yard;
+            var foot=game.StageCheck(-1,Role.Line,at+Vector2.right*18).Leader;
+            var hull=game.StageCheck(-1,Role.IFV,at+Vector2.right*32).Leader;
+            foreach (var model in Profile.Orders)
+            {
+                if (!Profile.Armored(model.Family)) continue;
+                var unit=game.StageCheck(1,model,at);
+                var card=game.Groups[unit.Id];
+                var p=unit.Leader;
+                int capacity=model.PersonalStores, cost=model.RoundCost;
+                Require(capacity>0 && p.Ammo==capacity && !card.LowAmmo,model.Name+" missing its first load");
+                p.Target=hull;
+                for (int i=0;i<capacity;i++)
+                {
+                    Require(p.SpendRound() && p.Ammo==capacity-i-1,model.Name+" free or missing round");
+                    Require(p.LastBlast==(i>=capacity-model.BlastCapacity),model.Name+" switched rounds early");
+                }
+                Require(!p.SpendRound() && p.Ammo==0 && !card.EmptyAmmo && unit.Reserve==model.Cargo,
+                    model.Name+" fired on empty, consumed cargo or reported too early");
+                game.Headquarters.Receive(new RollCall(unit,10),10);
+                Require(card.EmptyAmmo && card.LowAmmo,model.Name+" masked an empty magazine");
+                int stock=cost*capacity+cost-1;
+                Require(p.ReloadVehicle(ref stock,cost-1)==0 && p.Ammo==0,model.Name+" accepted partial stores");
+                Require(p.ReloadVehicle(ref stock,stock)==cost*capacity && stock==cost-1 &&
+                    p.Ammo==capacity && p.BlastAmmo==model.BlastCapacity && card.EmptyAmmo,
+                    model.Name+" lost stores or reported before delivery");
+                game.Headquarters.Receive(new RollCall(unit,20),20);
+                Require(!card.LowAmmo && unit.Reserve==model.Cargo,model.Name+" stayed low after refill");
+                if (model.Family!=Role.Tank) continue;
+                p.Target=foot;
+                Require(p.SpendRound() && p.LastBlast,"wrong round for a foot contact");
+                var first=game.StageShot(p,foot);
+                p.Target=hull;
+                Require(p.SpendRound() && !p.LastBlast,"failed to change rounds");
+                var second=game.StageShot(p,hull);
+                Require(first.BlastRound && !second.BlastRound,"target change altered an earlier flight");
+                p.Target=foot;
+                for (int i=1;i<model.BlastCapacity;i++) Require(p.SpendRound() && p.LastBlast,"lost Blast");
+                Require(p.SpendRound() && !p.LastBlast && p.BlastAmmo==0,"no fallback for an empty Blast pool");
+            }
+        }
+
+        // Use the live tick loop. StageShot alone bypasses the spending gate.
+        static void LastBurst()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var game=new Skirmish(flat);
+            game.StageEncounter(0);
+            var at=new Vector2(18.5f,120.5f);
+            var team=game.StageCheck(1,Role.IFV,at);
+            var actor=team.Leader;
+            var target=game.StageCheck(-1,Role.Tank,at+Vector2.right*42);
+            target.Leader.NextRound=int.MaxValue;
+            actor.Ammo=2;
+            int fired=0;
+            void Observe()
+            {
+                for (int i=0;i<240;i++)
+                {
+                    game.Tick();
+                    foreach (var shot in game.Shots)
+                        if (shot.Tick==game.Ticks && shot.Side==1) ++fired;
+                }
+            }
+            Observe();
+            Require(fired==2 && actor.Burst==0 && actor.Ammo==0 && team.Reserve==team.Capacity,
+                $"Short load fired {fired} times or consumed freight");
+            int stores=3*team.Stats.RoundCost;
+            actor.ReloadVehicle(ref stores,stores);
+            Observe();
+            Require(fired==5 && actor.Ammo==0 && stores==0 && team.Reserve==team.Capacity,
+                $"Expected one fresh burst after service, got {fired-2} shots");
+        }
+
+        static void ArmorEngagements()
+        {
+            var game=new Skirmish(Vale.Load());
+            var at=new Vector2(60.5f,120.5f);
+            var tank=game.StageCheck(1,Role.Tank,at).Leader;
+            var launcher=game.StageCheck(1,Role.AntiArmor,at+Vector2.up*12).People[0];
+            var target=game.StageCheck(-1,Role.Tank,at+Vector2.right*40).Leader;
+            var light=game.StageCheck(-1,Role.AFV,target.Position+Vector2.up*12).Leader;
+            var foot=game.StageCheck(-1,Role.Line,target.Position+Vector2.down*12).Leader;
+            float Chance(Person p,Person q,float distance=40) => game.VehicleEngagementChance(p,q,distance);
+            float clear=Chance(tank,target), steady=Chance(launcher,target);
+            Require(launcher.Launcher && steady>.5f && clear>.5f && clear<1 &&
+                Chance(tank,target,tank.Range)<clear && Chance(launcher,target,launcher.Range)<steady,
+                "single shots lost their useful range or distance falloff");
+            Require(clear>Chance(tank,light) && Chance(tank,light)>Chance(tank,foot),"target size ignored");
+            tank.Velocity=Vector2.right*tank.Team.Stats.Speed;
+            launcher.Strain=.5f;
+            Require(Chance(tank,target)<clear && Chance(launcher,target)<steady,"motion or pressure ignored");
+
+            void Hit(Person victim,Weapon weapon,bool blast=false)
+            {
+                var shot=new Shot(at.World(1),victim.Position.World(1),-victim.Team.Side,game.Ticks,true,true,weapon,
+                    Strike.Armor,blastRound:blast);
+                game.Impact(shot,victim,null,false);
+            }
+            float before=Chance(target,tank);
+            Hit(target,Weapon.Cannon,true);
+            Require(target.Injuries==2 && Chance(target,tank)<before,"Blast fallback or hit reaction lost");
+            Hit(target,Weapon.Launcher);
+            Require(target.Mobile && target.Injuries==9,"launcher failed to damage a surviving tank");
+            Hit(target,Weapon.Cannon);
+            Require(target.Mobile && target.Injuries==17,"mixed hits lost their distinct damage");
+            Hit(target,Weapon.Cannon);
+            Require(target.Health==Condition.Dead && target.Injuries==Profile.Durability(Role.Tank),
+                "Punch missed the final loss or counted excess damage");
+            Hit(tank,Weapon.Cannon);
+            Require(tank.Mobile && tank.Injuries==8 && tank.DamageTick==game.Ticks,
+                "opposing Punch failed to damage a fresh tank without destroying it");
+            Hit(light,Weapon.Cannon);
+            Require(light.Mobile && light.Injuries>0,"fresh light armor lost on first hit");
+            Hit(light,Weapon.Autocannon);
+            Require(light.Health==Condition.Dead,"damaged light armor immune to burst fire");
         }
 
         static void Turrets()
@@ -341,10 +467,10 @@ namespace Siltline.Editor
             var group=game.Groups[team.Id];
             team.NextReport=1000;
             team.Leader.Wound(false,game.Ticks);
-            Require(!group.Damaged && group.Hull==3 && team.NextReport==game.Ticks+1,
+            Require(!group.Damaged && group.Hull==Profile.Durability(team.Role) && team.NextReport==game.Ticks+1,
                 "damage skipped radio delay or failed to request a report");
             for (int i=0;i<80 && !group.Damaged;i++) game.Tick();
-            Require(group.Ready && group.Damaged && group.Hull==2 && group.Wounded==0,
+            Require(group.Ready && group.Damaged && group.Hull==Profile.Durability(team.Role)-1 && group.Wounded==0,
                 "vehicle damage missing or counted as a human casualty");
 
             foreach (var role in new[]{Role.Hauler,Role.IFV})

@@ -165,6 +165,7 @@ namespace Siltline
             var member=team.Stats.Member(slot);
             MemberRole=member.Family;
             Ammo=member.PersonalStores;
+            BlastAmmo=member.BlastCapacity;
             Kit=PersonalKit.Issue(MemberRole,key,slot,team.People.Length);
             Temper = (Disposition)((key*3 + Mathf.Max(0,team.Id))%5);
             Experience = slot == 0 ? 38 + key%19 : 4+key*11%25;

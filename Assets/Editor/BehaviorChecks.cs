@@ -21,9 +21,11 @@ namespace Siltline.Editor
             SightBoundary(flat,start);
             SupportRoles(flat,start);
             SupportOrders(flat);
+            SupportSafety(flat);
             SuppressionVolunteers(flat,start);
             SuppressiveFire(flat,start);
             MovingFire(flat,start);
+            InfantryBursts(flat,start);
             TeamRoles(flat,start);
             FlightTiming(flat,start);
             Priorities(flat,start);
@@ -324,6 +326,39 @@ namespace Siltline.Editor
                 "replacement order lost to an earlier reply");
         }
 
+        static void SupportSafety(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            var at=new Vector2(80.5f,50.5f);
+            var point=at+Vector2.up*214;
+            var crew=game.StageCheck(1,Role.Mortar,at);
+            var drone=game.StageCheck(1,Role.Drone,at+Vector2.right*20);
+            void Advance(int ticks) { for (int i=0;i<ticks;i++) game.Tick(); }
+            Advance(Skirmish.LayTicks);
+            var group=game.Groups[drone.Id];
+            Check(group.Scouting,"idle operators did not start scouting");
+            drone.Leader.Strain=1;
+            Advance(1);
+            Check(group.Scouting,"one operator could not keep scouting");
+            foreach (var p in drone.People) p.Strain=1;
+            Advance(1);
+            Check(!group.Scouting,"scouting continued with every operator pinned");
+            foreach (var p in drone.People) p.Strain=0;
+            // Recover from the forced rest, then allow the normal launch animation.
+            int rested=game.Ticks;
+            foreach (var p in drone.People) rested=Mathf.Max(rested,p.RestUntil);
+            Advance(rested-game.Ticks+3*Production.TicksPerSecond+2);
+            Check(group.Scouting,$"recovered operators did not resume scouting: {drone.Leader.Duty}, flight {drone.Flight}");
+
+            var desk=game.Headquarters;
+            int stock=crew.AvailableRounds;
+            desk.Receive(new Sighting(9101,game.Ticks,"Scout",point,Vector2.down,Role.Medic),game.Ticks);
+            desk.Receive(new Sighting(9102,game.Ticks,"Scout",point,Vector2.down,Role.Ambulance),game.Ticks);
+            Advance(150);
+            Check(crew.Mission==null && !crew.PendingAssignment.HasValue && crew.AvailableRounds==stock,
+                "medical reports alone triggered automatic support");
+        }
+
         static void SuppressionVolunteers(Vale flat,Vector2 at)
         {
             var game=new Skirmish(flat);
@@ -405,23 +440,57 @@ namespace Siltline.Editor
 
             var contacts=game.StageCheck(-1,Role.Line,at+Vector2.right*14);
             foreach (var p in contacts.People) p.NextRound=int.MaxValue;
+            // A refill may top up the leader on the last tick.
             int ammo=squad.Leader.Ammo, grenades=squad.Leader.Grenades;
+            bool spent=false;
             bool pinned=false;
             for (int i=0;i<80;i++)
             {
                 game.Tick();
+                spent|=squad.Leader.Ammo<ammo;
                 foreach (var p in contacts.People)
                 {
                     if (p.Pinned && FieldHud.Status(new PersonReport(p,game.Ticks))=="Pinned") pinned=true;
                 }
             }
-            Check(pinned && squad.Leader.Ammo<ammo && squad.Leader.Grenades==grenades,
-                "suppression did not pin a contact using ordinary ammo");
+            Check(pinned && spent && squad.Leader.Grenades==grenades,
+                $"suppression did not pin a contact using ordinary ammo: pinned={pinned}, ammo={squad.Leader.Ammo}/{ammo}, reserve={squad.Reserve}, grenades={squad.Leader.Grenades}/{grenades}");
             Check(game.ToggleSuppression(selection)==false && !squad.SuppressionOrdered && !crew.SuppressionOrdered,
                 "automatic decisions did not resume");
             foreach (var p in squad.People) p.NextRound=int.MaxValue;
             for (int i=0;i<130;i++) game.Tick();
             foreach (var p in contacts.People) Check(!p.Pinned,"contact stayed pinned after fire stopped");
+        }
+
+        static void InfantryBursts(Vale flat,Vector2 at)
+        {
+            const int trials=1024;
+            var game=new Skirmish(flat);
+            var other=new Section(0,-1,Role.Line,"Red",at+Vector2.right*5,-1,game.Map,50);
+            (int touched,int stopped) OpeningBurst(Role role,float gap)
+            {
+                var team=new Section(0,1,role,"Blue",at,-1,game.Map,20);
+                int touched=0, stopped=0;
+                for (int i=0;i<trials;i++)
+                {
+                    var actor=new Person("Blue",team,at,20,0) { Experience=0 };
+                    var subject=new Person("Red",other,at+Vector2.right*gap,51,1);
+                    do game.StageShot(actor,subject);
+                    while (actor.Burst>0 && subject.Mobile);
+                    if (subject.Injuries>0) touched++;
+                    if (!subject.Mobile) stopped++;
+                }
+                return (touched,stopped);
+            }
+
+            var line=OpeningBurst(Role.Line,48);
+            var guard=OpeningBurst(Role.Guard,5);
+            var marksman=OpeningBurst(Role.Sniper,80);
+            Check(line.touched>trials/25 && line.touched<trials/8 &&
+                marksman.touched>trials/5 && marksman.touched<trials/3,
+                $"opening contact hits in {trials} bursts: line {line.touched}, marksman {marksman.touched}");
+            Check(guard.touched>trials*2/3 && guard.stopped>trials/3 && guard.stopped<trials*2/3,
+                $"close gunner bursts in {trials} contacts: {guard.touched} hit, {guard.stopped} stopped");
         }
 
         static void MovingFire(Vale flat,Vector2 at)
@@ -534,7 +603,7 @@ namespace Siltline.Editor
             while (game.Ticks<shot.LandingTick-1) game.Tick();
             Check(tank.Injuries==0,"target reacted before arrival");
             game.Tick();
-            Check(tank.Injuries==1 && tank.DamageTick==shot.LandingTick,"hit did not resolve on arrival");
+            Check(tank.Injuries==8 && tank.DamageTick==shot.LandingTick,"hit did not resolve on arrival");
         }
 
         static void Priorities(Vale flat,Vector2 at)

@@ -10,17 +10,19 @@ namespace Siltline
         internal Sighting? LastDroneReport;
         internal float DroneYaw, PreviousDroneYaw, Bank;
         internal Vector2 DronePoint, PreviousDronePoint;
-        internal bool CanScout
+        internal bool CanScout(int tick)
         {
-            get
+            if (Isolated || Safe || Wiped || Work!=null || Garrison!=null || Queue.Count!=0 || !Leader.Mobile)
+                return false;
+            bool hasOperator=false;
+            foreach (var p in People)
             {
-                if (Isolated || Safe || Wiped || Work!=null || Garrison!=null || Queue.Count!=0 || !Leader.Mobile)
+                if (!p.Mobile) continue;
+                if (p.TravelPending || p.Duty!=Duty.Waiting || p.Inside || p.PostedAt!=null || !p.HasTeamOrder)
                     return false;
-                foreach (var p in People)
-                    if (p.Mobile && (p.TravelPending || p.Duty!=Duty.Waiting || p.Inside ||
-                        p.PostedAt!=null || !p.HasTeamOrder)) return false;
-                return true;
+                if (!p.Pinned && tick>=p.DiveUntil) hasOperator=true;
             }
+            return hasOperator;
         }
     }
 
@@ -49,7 +51,7 @@ namespace Siltline
         void StepDrone(Section s,Radio radio)
         {
             var record=Desk(s.Side).Units[s.Id];
-            bool idle=!s.AwaitingOrder(record) && s.CanScout;
+            bool idle=!s.AwaitingOrder(record) && s.CanScout(Ticks);
             if (!idle && s.Flight==0 && s.PreviousFlight==0) return;
             s.PreviousFlight=s.Flight;
             s.PreviousDronePoint=s.Flight==0 ? s.Position : s.DronePoint;

@@ -286,7 +286,11 @@ namespace Siltline.Editor
             int Moves() => ai.Orders.FindAll(d=>d.Point==towns[0].Center).Count;
             Review(60);
             Require(Moves()==0,"left a scoring post during a short pause");
+            ai.ForecastWinner=Town.Forecast(towns,4500,0,0).winner;
             Review(150);
+            Require(Moves()==0,"abandoned a scoring post while on course to win");
+            ai.ForecastWinner=1;
+            Review(10);
             Require(Moves()==1,"settled board failed to free exactly one group");
             var moving=desk.Units[ai.Orders.Find(d=>d.Point==towns[0].Center).Group];
             moving.EnRoute=true;

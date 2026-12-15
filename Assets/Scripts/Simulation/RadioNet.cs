@@ -207,13 +207,17 @@ namespace Siltline
                 Speak(g,t,now,Say.FallBack,2,600))
             { Remember(t,report); return; }
 
+            if (present>0 && g.Stats.PersonalStores>0)
+            {
+                var (stock,capacity)=g.AmmoIn(report.People);
+                bool low=Group.LowSupply(stock,capacity);
+                bool empty=low && (human && g.Role!=Role.AntiArmor ? stock*20<capacity : stock==0);
+                if (empty && !t.Out && Speak(g,t,now,Say.AmmoOut,1,600)) t.Out=t.Low=true;
+                else if (low && !empty && !t.Low && Speak(g,t,now,Say.AmmoLow,0,1200)) t.Low=true;
+                if (!low) t.Low=t.Out=false;
+            }
             if (human && present>0)
             {
-                var (stock,capacity)=g.SupplyIn(report.People);
-                bool low=Group.LowSupply(stock,capacity), empty=low && stock*20<capacity;
-                if (empty && !t.Out && Speak(g,t,now,Say.AmmoOut,1,600)) t.Out=true;
-                else if (low && !t.Low && Speak(g,t,now,Say.AmmoLow,0,1200)) t.Low=true;
-                if (!low) t.Low=t.Out=false;
                 bool spent=fatigue/present>.78f;
                 if (spent && !t.Spent && Speak(g,t,now,Say.Spent,0,2400)) t.Spent=true;
                 else if (fatigue/present<.5f) t.Spent=false;

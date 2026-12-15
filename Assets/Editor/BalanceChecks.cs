@@ -8,6 +8,31 @@ namespace Siltline.Editor
     {
         const int Trials=10, Seconds=90, Distance=42;
 
+        // A short Holdout can end before the normal opening has finished.
+        // Leave the player idle and observe when the rival first leaves home.
+        internal static string Pacing()
+        {
+            var results=new StringBuilder();
+            var rules=new MatchRules(BattleMode.Holdout,minutes:5);
+            foreach (District district in Enum.GetValues(typeof(District)))
+            {
+                var game=new Skirmish(Vale.Load(district),rules,17);
+                int first=-1;
+                while (game.Winner==0 && game.Ticks<rules.Deadline)
+                {
+                    game.Tick();
+                    if (first<0 && game.Resident.Operations.Count>0) first=game.Ticks;
+                }
+                // Allow the second team to arrive. A launch in the final
+                // two minutes leaves too little time to reach the far yard.
+                if (first<0 || first>rules.Deadline-120*Production.TicksPerSecond)
+                    throw new InvalidOperationException($"{district} first Holdout operation at tick {first} of {rules.Deadline}");
+                string began=$"{first*Skirmish.Step:F1}s";
+                results.Append($" {district} first operation {began}, {game.Resident.Operations.Count} total.");
+            }
+            return results.ToString();
+        }
+
         internal static string Run(Vale vale)
         {
             var flat=Vale.Load(vale.Id);
@@ -73,7 +98,7 @@ namespace Siltline.Editor
                     if (down[i]==int.MaxValue)
                     {
                         unresolved++;
-                        if (Array.TrueForAll(source.People,
+                        if (source.Stats.PersonalStores>0 && Array.TrueForAll(source.People,
                             p=>(role==Role.AntiArmor && !p.Launcher) || p.Ammo==0)) dry++;
                     }
                 }

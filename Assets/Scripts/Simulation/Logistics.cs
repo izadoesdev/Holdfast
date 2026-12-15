@@ -576,8 +576,25 @@ namespace Siltline
             }
         }
 
-        // Any building falls to whoever stands in it unopposed for twenty seconds,
-        // and is taken back the same way. In Town Control the two starting
+        // A large yard can hide a last occupant behind its solid centre.
+        // A two-to-one majority there can make slower progress. At exactly
+        // 2:1 the surplus is one third of those present, so it takes a minute.
+        internal static float AdvanceClaim(Site site,int attackers,int defenders)
+        {
+            int taking=site.Lost ? defenders : attackers;
+            int holding=site.Lost ? attackers : defenders;
+            bool majority=site.Type==Works.ForwardBase && taking>=2*holding;
+            float step=1f/Site.CaptureSeconds;
+            if (taking>0 && (holding==0 || majority))
+                step*=(float)(taking-holding)/(taking+holding);
+            else
+                step*=!site.Lost && holding>0 ? -2 : -1;
+            float next=site.Capture+(site.Lost ? -step : step);
+            // Round off accumulated float error at the last whole second.
+            return next<.000001f ? 0 : next>.999999f ? 1 : next;
+        }
+
+        // The same rule applies on recapture. In Town Control the two starting
         // yards are permanent so neither side can lose its only source of recruits.
         void Bastions()
         {
@@ -597,24 +614,18 @@ namespace Siltline
                         else if (d < (site.Lost ? guard*guard : reach*reach)) ++attackers;
                     }
                     float before = site.Capture;
+                    site.Capture=AdvanceClaim(site,attackers,defenders);
                     if (site.Lost)
                     {
-                        // Retaking counts the capture back down to nothing.
-                        site.Capture = defenders > 0 && attackers == 0 ? site.Capture-1f/Site.CaptureSeconds : Mathf.Min(1,site.Capture+.05f);
                         if (site.Capture > 0) continue;
-                        site.Capture = 0;
                         site.Lost = false;
                         Desk(f.Side).LogAt(Ticks,site.Name+" retaken",true,site.Position);
-                        // A retake is unopposed. The other command post keeps
-                        // its previous report until somebody visits again.
+                        // The other command post needs a fresh observation.
                         continue;
                     }
-                    site.Capture = attackers > 0 && defenders == 0 ? site.Capture+1f/Site.CaptureSeconds :
-                        Mathf.Max(0,site.Capture-(defenders > 0 ? .1f : .05f));
                     if (before == 0 && site.Capture > 0)
                         Desk(f.Side).LogAt(Ticks,site.Name+" is being overrun",true,site.Position);
                     if (site.Capture < 1) continue;
-                    site.Capture = 1;
                     site.Lost = true;
                     if (site.Type==Works.ForwardBase)
                     {

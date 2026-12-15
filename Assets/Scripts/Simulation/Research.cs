@@ -55,7 +55,8 @@ namespace Siltline
         public static readonly ResearchNode[] Tree =
         {
             new("Infantry",Tech.Guards,"Heavy infantry",1,35,null,Role.Guard),
-            new("Infantry",Tech.AntiArmor,"Anti-armor",2,55,Tech.Guards,Role.AntiArmor),
+            // With banked RP the two opening studies match Carriers in cost and time.
+            new("Infantry",Tech.AntiArmor,"Anti-armor",2,40,Tech.Guards,Role.AntiArmor),
             new("Infantry",Tech.Mortars,"Mortars",4,95,Tech.AntiArmor,Role.Mortar),
             new("Infantry",Tech.CrewTraining,"Team drills",3,70,Tech.Mortars,Role.Guard,"+{0} XP for support teams",8),
             new("Infantry",Tech.Muster,"Rapid muster",3,65,Tech.Guards,Role.Line,"−{0}% infantry wait",15),

@@ -96,6 +96,13 @@ namespace Siltline.Editor
                     throw new InvalidOperationException($"LAN peers diverged at tick {a.Ticks}");
             }
             Require(a.Inbound.Deliveries>0 && a.Map.Cuts.Count>0,"scenario missed deliveries or construction");
+            var tank=a.StageCheck(1,Role.Tank,vale.home+Vector2.right*50).Leader;
+            b.StageCheck(1,Role.Tank,vale.home+Vector2.right*50);
+            Require(Synced(),"different starting loads");
+            --tank.BlastAmmo;
+            Require(!Synced(),"missed a different mix with the same total");
+            ++tank.BlastAmmo;
+            Require(Synced(),"restoring the load did not restore agreement");
             uint expected=a.LanFingerprint();
             long before=GC.GetAllocatedBytesForCurrentThread();
             for (int i=0;i<32;i++) Require(a.LanFingerprint()==expected,"sampling changed the world");

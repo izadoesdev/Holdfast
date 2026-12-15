@@ -39,8 +39,7 @@ namespace Siltline
 
     // A call for fire on a point: adjusting rounds one at a time, each spotted
     // and corrected by whoever can see it, until a round lands within 50 m of the
-    // target; then fire for effect. Without an observer, the crew fires for
-    // effect where the data says after two lost rounds.
+    // target; then fire for effect. Only explicit orders continue after two lost rounds.
     internal sealed class FireMission
     {
         public Vector2 Target, Offset;
@@ -231,7 +230,10 @@ namespace Siltline
             {
                 var (index,crew,mission)=inbound[i];
                 var round=shells[index];
-                if (Ticks==round.Explosion-16) Incoming(round);
+                // Match the normal-speed audio cue. Keep the 14-tick dive active through impact.
+                int remaining=round.Explosion-Ticks;
+                if (remaining==Mathf.Min(32,round.Flight-1)) Incoming(round,false);
+                if (remaining==12) Incoming(round,true);
                 if (Ticks<round.Explosion) continue;
                 var at=round.Landing.Ground();
                 var building=StruckBuilding(at);
@@ -326,6 +328,14 @@ namespace Siltline
                 s.NextMortar=Ticks+400;
                 return;
             }
+            // Friendlies can arrive during setup or between rounds.
+            if (!mission.Ordered && (Near(mission.Target,s.Side,DangerClose) || Near(aim,s.Side,DangerClose)))
+            {
+                Radio(s,"Cancelled, friendlies nearby",false);
+                s.Mission=null;
+                s.NextMortar=Ticks+200;
+                return;
+            }
             bearer.Ammo-=RoundCost;
             // Dispersion grows with range: a few metres across the line of fire
             // and about three times that along it.
@@ -398,6 +408,12 @@ namespace Siltline
                     return;
                 }
                 if (++mission.Lost<2) { Radio(s,"Lost, repeat",false); return; }
+                if (!mission.Ordered)
+                {
+                    Radio(s,"Lost, mission cancelled",false);
+                    s.Mission=null;
+                    return;
+                }
                 Effect(s,mission,"Fire for effect, unobserved");
                 return;
             }
@@ -458,6 +474,9 @@ namespace Siltline
             return null;
         }
 
+        static bool AutomaticContact(in Sighting c) =>
+            !Profile.Armored(c.Shape) && c.Shape is not (Role.Medic or Role.Ambulance);
+
         // A mission on what the command post last heard: the freshest knot of
         // the enemy in range, never within danger-close distance of our own.
         bool Target(Section s,out Vector2 point)
@@ -468,12 +487,13 @@ namespace Siltline
             foreach (var c in contacts.Values)
             {
                 int age=Ticks-c.At;
-                if (age>400 || Profile.Armored(c.Shape)) continue;
+                if (age>400 || !AutomaticContact(c)) continue;
                 float range=(c.Position-s.Baseplate).magnitude;
                 if (range<MortarMinimum+5 || range>MortarMaximum-20) continue;
                 float score=1-age/600f;
                 foreach (var other in contacts.Values)
-                    if (other.Key!=c.Key && Ticks-other.At<400 && DistanceSquared(other.Position,c.Position)<15*15) score+=1;
+                    if (other.Key!=c.Key && Ticks-other.At<400 && DistanceSquared(other.Position,c.Position)<15*15 &&
+                        AutomaticContact(other)) score+=1;
                 if (score<=best || Near(c.Position,s.Side,DangerClose)) continue;
                 bool taken=false;
                 foreach (var team in Teams(s.Side))
@@ -490,9 +510,7 @@ namespace Siltline
             return best>0;
         }
 
-        // In the last second the round can be heard coming in. Those close
-        // enough throw themselves flat.
-        void Incoming(in Shell round)
+        void Incoming(in Shell round,bool react)
         {
             var at=round.Landing.Ground();
             foreach (var p in people)
@@ -500,8 +518,8 @@ namespace Siltline
                 if (p.Team.Isolated || !p.Mobile || !p.Team.Stats.Human || p.Inside) continue;
                 float d=DistanceSquared(p.Position,at);
                 if (d>22*22) continue;
-                if (Roll()<.65f) p.Dive(Map,at,Ticks);
-                if (p.Team.Side!=round.Side && d<15*15) Desk(p.Team.Side).Incoming(p.Team,Ticks);
+                if (!react) Desk(p.Team.Side).Incoming(p.Team,Ticks);
+                else if (Roll()<.65f) p.Dive(Map,at,Ticks);
             }
         }
 
@@ -524,6 +542,8 @@ namespace Siltline
                 if (p.Team.Isolated || !p.Mobile) continue;
                 float d2=DistanceSquared(at,p.Position);
                 if (d2>=55*55) continue;
+                // A closed building separates both pressure and damage, including parked vehicles.
+                if ((p.Inside ? p.Building : null)!=building) continue;
                 float d=Mathf.Max(1.2f,Mathf.Sqrt(d2));
                 if (p.Team.Stats.Human)
                 {
@@ -538,12 +558,11 @@ namespace Siltline
                     continue;
                 }
                 float exposure;
-                if (p.Inside) exposure=p.Building==building ? .5f : 0;
-                else if (building!=null) exposure=0;
+                if (p.Inside) exposure=.5f;
                 else if (Map.Sheltered(p.Position)) exposure=d<3 ? .5f : .06f;
                 else exposure=p.Stance==Stance.Prone || p.DiveUntil>Ticks ? .26f : p.Stance==Stance.Crouch ? .66f : 1;
                 if (p.Sheltered && !p.Inside) exposure*=.4f;
-                if (exposure<=0 || (!p.Inside && !Map.ClearView(at,.6f,p.Position,.8f))) continue;
+                if (!p.Inside && !Map.ClearView(at,.6f,p.Position,.8f)) continue;
                 float hit=1-Mathf.Exp(-exposure*81/(d*d));
                 if (Roll()<hit)
                     p.ResolveInjury(Map,Roll()<(d<6 ? .6f : .25f),Roll(),Ticks,(p.Position-at).normalized,false,Of(round.Side),blast:true);

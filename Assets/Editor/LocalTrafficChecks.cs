@@ -23,6 +23,7 @@ namespace Siltline.Editor
             HullPileup();
             CornerSteps();
             PinchedWalker();
+            PairedObstructions();
             ParkedApproach();
             Warnings();
             HoldBesideTraffic();
@@ -182,6 +183,38 @@ namespace Siltline.Editor
                         throw new InvalidOperationException("Clear stride after rounding a corner was blocked");
                 }
             }
+        }
+
+        static void PairedObstructions()
+        {
+            var game=OpenRoad();
+            var nav=game.Map.Routes;
+            var crew=game.StageCheck(1,Role.Engineer,Center+Vector2.up*20).People;
+            var driver=new SupplyRun(Center).Driver;
+            var goal=Center+Vector2.right*25;
+            driver.Begin(Center,Vector2.right,true,goal,1);
+            // A turn away from one casualty brings the second into view.
+            for (int i=0;i<2;i++)
+            {
+                crew[i].Position=Center+new Vector2(8,i==0 ? 3 : -3);
+                crew[i].Wound(true);
+                driver.LaneBlocked(crew[i],i);
+            }
+            var route=new List<Vector2>();
+            if (!nav.Around(Center,goal,crew[1].Position,Vector2.right,Travel.Wheel,route,true,driver) ||
+                route.Count==0 || route[route.Count-1]!=goal)
+                throw new InvalidOperationException("No route past two casualties on an open road");
+            var from=Center;
+            foreach (var to in route)
+            {
+                for (int i=0;i<2;i++)
+                    if (Battlefield.DistanceToLine(crew[i].Position,from,to)<4.4f)
+                        throw new InvalidOperationException("Detour steered back over a casualty");
+                from=to;
+            }
+            driver.Begin(goal,Vector2.right,false,goal,1);
+            if (driver.OtherBody!=null || !nav.OpenSegment(Center,goal,Travel.Wheel))
+                throw new InvalidOperationException("A cleared lane retained a temporary obstruction");
         }
 
         static void PinchedWalker()

@@ -221,6 +221,10 @@ namespace Siltline
                 Headquarters.LogAt(Ticks,report,town.Contested || previous>0 && (losing || town.Owner==0),town.Center);
                 ResidentDesk.LogAt(Ticks,report,town.Contested || previous<0 && (losing || town.Owner==0),town.Center);
             }
+            // Both planners see the same score projection as the player.
+            int winner=Town.Forecast(towns,Rules.TownTarget,CompanyScore,RivalScore).winner;
+            resident.ForecastWinner=winner;
+            if (companyAI!=null) companyAI.ForecastWinner=winner;
         }
     }
 }

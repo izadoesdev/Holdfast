@@ -156,6 +156,7 @@ namespace Siltline
         int nextTown, reconsiderAt, progressBy;
         float townDistance;
 
+        internal int ForecastWinner;
         bool TownStalled(bool waitForDelivery)
         {
             int held=0, last=0;
@@ -166,7 +167,7 @@ namespace Siltline
                 last=Mathf.Max(last,t.LastActivity);
             }
             // The ordinary allocator can use a spare without leaving a flag empty.
-            if (waitForDelivery && available.Count>held) return false;
+            if (waitForDelivery && (available.Count>held || ForecastWinner==own.Side)) return false;
             // The side with fewer towns acts first. Allow an extra delivery
             // window before moving a group already earning points.
             int wait=2*Town.Grace+(waitForDelivery ? Town.Grace+held*Town.Seconds : 0);

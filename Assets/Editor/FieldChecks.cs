@@ -224,6 +224,7 @@ namespace Siltline.Editor
         }
         static string LanState(Vale vale) => LanStateChecks.Run(vale);
         static string Balance(Vale vale) => BalanceChecks.Run(vale);
+        static string Pacing() => BalanceChecks.Pacing();
         static string Towns(Vale vale) => TownChecks.Run(vale);
         static void Response() => ResponseChecks.Run();
         static void Traffic() => RoadChecks.Run();
@@ -431,6 +432,27 @@ namespace Siltline.Editor
 
         static string Modes(Vale vale)
         {
+            var yard=new Site { Type=Works.ForwardBase };
+            var post=new Site { Type=Works.Outpost };
+            for (int s=0;s<Site.CaptureSeconds;s++)
+            {
+                yard.Capture=Skirmish.AdvanceClaim(yard,7,4);
+                post.Capture=Skirmish.AdvanceClaim(post,8,1);
+            }
+            Require(yard.Capture==0 && post.Capture==0,"A small majority took the base or bypassed an outpost defender");
+            for (int s=0;s<3*Site.CaptureSeconds;s++)
+            {
+                Require(yard.Capture<1,"A contested yard fell too early");
+                yard.Capture=Skirmish.AdvanceClaim(yard,8,4);
+            }
+            Require(yard.Capture==1,"Two-to-one control never took the yard");
+            yard.Lost=true;
+            for (int s=0;s<3*Site.CaptureSeconds;s++)
+            {
+                Require(yard.Capture>0,"A contested yard was retaken too early");
+                yard.Capture=Skirmish.AdvanceClaim(yard,4,8);
+            }
+            Require(yard.Capture==0,"The original owner could not retake the yard under the same conditions");
             var conquest=new MatchRules(BattleMode.Conquest);
             var hold=new MatchRules(BattleMode.Holdout,1,200);
             var rush=new MatchRules(BattleMode.Breakthrough,1);
@@ -1188,11 +1210,10 @@ namespace Siltline.Editor
             scout.Step(map,3);
             Require(scout.Position.x<at.x,"pinned scout ignored a withdrawal");
             var carrier=new Section(0,1,Role.Warden,"Carrier",at,-1,map,5).Leader;
+            for (int i=1;i<Profile.Durability(carrier.Team.Role);i++) carrier.Wound(false);
+            Require(carrier.Mobile,"carrier disabled before its last hull point");
             carrier.Wound(false);
-            carrier.Wound(false);
-            Require(carrier.Mobile,"carrier disabled before third hit");
-            carrier.Wound(false);
-            Require(!carrier.Mobile,"carrier survived three hits");
+            Require(!carrier.Mobile,"carrier survived losing its last hull point");
             var wall=at+Vector2.right*5;
             map.Fence(Works.Sandbags,wall-Vector2.up*5,wall+Vector2.up*5);
             var guard=new Section(0,1,Role.Guard,"Test",at,-1,map,0).Leader;

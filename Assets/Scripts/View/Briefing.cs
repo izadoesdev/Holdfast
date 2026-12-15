@@ -306,26 +306,38 @@ namespace Siltline
             Code(Join(Clock(Game.Ticks),"   /   2027"),left+28,plate.y+113,amber,15);
         }
 
-        static readonly (string topic,int icon,string title,string first,string second,string third)[] news =
+        static readonly (string topic,int icon,int picture,string title,string first,string second,string third)[] news =
         {
-            ("LAN co-op",27,"Command one company together",
-                "Use the same desktop build on both computers. Choose LAN co-op.",
-                "Pick a local host or enter the address shown on the host's screen.",
+            ("Armor",Insignia(Role.Tank),Picture(Role.Tank),"Two rounds, one tank",
+                "Tanks carry 12 Punch for vehicles and 12 Blast for infantry.",
+                "Run out of one type and the crew switches to the other.",
+                "Tanks and AT teams hit armor harder than light vehicles do."),
+            ("Supply",Insignia(Role.Hauler),Picture(Role.Hauler),"Keep crews supplied",
+                "Select a vehicle to see its last reported rounds.",
+                "An IFV can carry full cargo and still run out of ammo.",
+                "Park near a stocked base or assign a truck on the Supply map."),
+            ("Squads",Insignia(Role.AntiArmor),Picture(Role.AntiArmor),"Earlier AT research",
+                "Auto research now puts AT teams earlier in the queue.",
+                "Gunner bursts are less decisive at close range.",
+                "Drone patrols pause when every operator is pinned."),
+            ("Bases",Glyph(Works.ForwardBase),Art(Works.ForwardBase).picture,"Contested bases",
+                "Unopposed infantry take a base in 20 seconds.",
+                "Outnumber defenders two to one to take it in a minute.",
+                "More defenders can reverse progress. Town flags are unchanged."),
+            ("LAN co-op",27,Art(Works.Relay).picture,"Share one company",
+                "Use the same desktop build on both computers.",
+                "Choose a local host or enter the address on the host's screen.",
                 "Move your own camera. Share orders, supplies and the clock."),
-            ("Field HUD",29,"More room for the field",
-                "Switch directly between tasks from the sidebar.",
-                "Each panel has a name and a close button. Esc closes it too.",
+            ("Field HUD",29,Picture(Role.Engineer),"More room for the field",
+                "Open Units, Build or Recruit directly from the field.",
+                "Esc closes the open panel and keeps your selection.",
                 "Pause and speed controls stay in reach while you work."),
-            ("Snow",28,"Tracks across the snow",
+            ("Snow",28,Picture(Role.Mole),"Tracks across the snow",
                 "Look closely at the ground on Frostmill and White Basin.",
                 "Boots kick up powder. Tyres press ridges into the snow.",
-                "Craters have broken edges, with soot following the displaced snow."),
-            ("Balance",31,"Open districts",
-                "On Dry Hollow and White Basin, both sides start with extra unit slots.",
-                "The main FOB also provides research while you hold it.",
-                "If you lose the base, retake it to restore both benefits."),
-            ("Updates",46,"Choose when to restart",
-                "On desktop, open Updates to check for a newer version.",
+                "Soot follows the broken edges of the displaced snow."),
+            ("Updates",46,Picture(Role.Workshop),"Choose when to restart",
+                "Open Updates to check for a newer desktop version.",
                 "Automatic downloads are optional. You decide when to install.",
                 "The installer checks the download and backs up your game.")
         };
@@ -342,25 +354,27 @@ namespace Siltline
             Text("What's new",x+66,y+23,44,white,Type.Heavy);
             Code("SILTLINE",x+width,y+24,quiet,16,Align.Right);
             Block(x,y+70,width,1,steel);
+            float pitch=310f/news.Length;
             for (int i=0;i<news.Length;i++)
             {
-                var box=new Rect(x,y+98+i*59,246,51);
+                var box=new Rect(x,y+84+i*pitch,226,pitch-3);
                 bool active=i==NewsIndex;
                 bool hot=Hitbox(box,Action.NewsTopic,id:i);
                 if (active) ActionBand(box,hot);
                 else if (hot) ControlFace(box,true);
                 Icon(news[i].icon,x+15,box.center.y-12,24,active?ink:amber);
-                Text(news[i].topic,x+55,box.center.y,23,active?ink:hot?white:paper,Type.Heavy);
+                Text(news[i].topic,x+51,box.center.y,21,active?ink:hot?white:paper,Type.Heavy);
             }
 
             var item=news[NewsIndex];
-            float left=x+294,span=width-294;
-            Text(item.title,left,y+122,38,white,Type.Heavy,max:span);
+            float left=x+262,span=width-262;
+            Portrait(item.picture,x+width-96,y+71,96);
+            Text(item.title,left,y+121,36,white,Type.Heavy,max:span-101);
             for (int i=0;i<3;i++)
             {
-                float cy=y+196+i*70;
+                float cy=y+206+i*70;
                 Block(left,cy-35,span,1,steel);
-                Text(i==0?item.first:i==1?item.second:item.third,left,cy,23,paper,max:span);
+                Text(i==0?item.first:i==1?item.second:item.third,left,cy,22,paper,max:span);
             }
             Block(x,y+398,width,1,steel);
             Button(new Rect(x,y+422,155,52),"Back   [Esc]",Action.Back);

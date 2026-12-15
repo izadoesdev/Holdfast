@@ -42,6 +42,8 @@ namespace Siltline
         public readonly int Members, Cost, Personnel, Cargo;
         public int StockLimit(int members) => Human ? members*12 : Cargo;
         internal int PersonalStores { get; private set; }
+        internal int RoundCost => Family is Role.Tank or Role.AntiArmor ? 6 : 1;
+        internal int BlastCapacity => Family==Role.Tank ? PersonalStores/2 : 0;
         public readonly float Speed;
         public readonly Travel Travel;
         public bool Human => Travel == Travel.Foot;
@@ -59,7 +61,7 @@ namespace Siltline
         public static bool Armored(Role role) => role is Role.Warden or Role.Tank or Role.IFV or Role.AFV;
         public static int Durability(Role role) => role switch
         {
-            Role.Tank=>5, Role.Warden or Role.IFV=>3, Role.AFV=>2, _=>1
+            Role.Tank=>20, Role.Warden or Role.IFV=>12, Role.AFV=>9, _=>1
         };
         public float Eye => Human ? 1.59f : 2.24f;
 
@@ -130,7 +132,6 @@ namespace Siltline
             {
                 Roster[i].Family=(Role)i;
                 Roster[i].Model=((Role)i).ToString();
-                if (Roster[i].Human) Roster[i].PersonalStores=Person.StartingStores((Role)i);
             }
             Orders=new List<Profile>(Roster) { Bradley,Marten,Bowser,Highland }.ToArray();
             Models=new Profile[Roster.Length][];
@@ -138,8 +139,11 @@ namespace Siltline
                 Models[(int)entry.Family]=System.Array.FindAll(Orders,p=>p.Family==entry.Family);
             for (int i=0;i<Orders.Length;i++)
             {
-                Orders[i].OrderId=i;
-                Orders[i].RivalModel="Rival"+Orders[i].Model;
+                var profile=Orders[i];
+                if (profile.Human || Armored(profile.Family))
+                    profile.PersonalStores=Person.StartingStores(profile.Family);
+                profile.OrderId=i;
+                profile.RivalModel="Rival"+profile.Model;
             }
         }
     }
@@ -289,7 +293,7 @@ namespace Siltline
         public readonly float Fatigue, Strain;
         public float Suppression => Strain;
         public readonly Stance Stance;
-        public readonly int Grenades, Ammo, Reserve;
+        public readonly int Grenades, Ammo, BlastAmmo, Reserve;
         internal readonly PersonalKit Kit;
         public readonly Disposition Temper;
         public readonly int Experience, Injuries, Building;
@@ -342,6 +346,7 @@ namespace Siltline
             Grenades = p.Grenades;
             Kit=p.Kit;
             Ammo = p.Ammo;
+            BlastAmmo = p.BlastAmmo;
             Reserve = p.Team.Reserve;
             Temper = p.Temper;
             Experience = p.Experience;
@@ -441,19 +446,53 @@ namespace Siltline
             return stock;
         }
 
+        // Cargo may be full even when the vehicle itself cannot fire. Only use
+        // the roll call available to the recipient, including for the launcher.
+        internal (int stock,int capacity) AmmoIn(PersonReport[] reports)
+        {
+            if (Stats.Human && Role!=Role.AntiArmor) return SupplyIn(reports);
+            if (reports==null || reports.Length==0 || reports[0].At<0) return (-1,Stats.PersonalStores);
+            ref readonly var lead=ref reports[0];
+            if (lead.Recovered || lead.Condition is Condition.Dead or Condition.Unable) return (-1,0);
+            return (lead.Ammo,Stats.PersonalStores);
+        }
+        internal bool LowAmmo
+        {
+            get
+            {
+                var (stock,capacity)=AmmoIn(People);
+                return LowSupply(stock,capacity);
+            }
+        }
+        internal bool EmptyAmmo
+        {
+            get
+            {
+                var (stock,capacity)=AmmoIn(People);
+                return capacity>0 && stock==0;
+            }
+        }
+
         // The reserve is shared, even though every member reports a copy.
         internal (int stock,int capacity) ReportedSupply => SupplyIn(People);
         internal (int stock,int capacity) SupplyIn(PersonReport[] people)
         {
             int stock=LatestReserve(people);
-            if (!Stats.Human || people==null) return (stock,Stats.Cargo);
+            if (!Stats.Human)
+            {
+                if (Stats.Cargo>0) return (stock,Stats.Cargo);
+                var rounds=AmmoIn(people);
+                return (rounds.stock<0 ? -1 : rounds.stock*Stats.RoundCost,rounds.capacity*Stats.RoundCost);
+            }
+            if (people==null) return (-1,0);
             int capacity=Stats.StockLimit(people.Length);
             for (int i=0;i<people.Length;i++)
             {
                 ref readonly var p=ref people[i];
                 if (stock>=0 && (p.Recovered || p.Condition is Condition.Dead or Condition.Unable)) continue;
-                if (stock>=0) stock+=p.Ammo;
-                capacity+=Stats.Member(i).PersonalStores;
+                var member=Stats.Member(i);
+                if (stock>=0) stock+=p.Ammo*member.RoundCost;
+                capacity+=member.PersonalStores*member.RoundCost;
             }
             return (stock,capacity);
         }

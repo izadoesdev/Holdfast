@@ -194,6 +194,8 @@ namespace Siltline
         // lane ahead, or the road user it is braking behind.
         internal Person HeldBy;
         int obstructedAt=-1;
+        Person laneBody;
+        internal Person OtherBody { get; private set; }
         Vector2 waitingAt;
         // A new path can reset Still without freeing the same trapped axle.
         internal bool LaneBlocked(Person body,int tick)
@@ -207,6 +209,12 @@ namespace Siltline
             {
                 waitingAt=At;
                 obstructedAt=tick;
+                laneBody=OtherBody=null;
+            }
+            if (!body.Mobile && body!=laneBody)
+            {
+                OtherBody=laneBody;
+                laneBody=body;
             }
             return tick-obstructedAt>=20*Production.TicksPerSecond;
         }
@@ -275,7 +283,11 @@ namespace Siltline
         internal void Begin(Vector2 at,Vector2 facing,bool moving,Vector2 next,float pace)
         {
             if (justPassed!=null && (!moving || (at-justPassed.At).sqrMagnitude>MeetingRange*MeetingRange)) justPassed=null;
-            if (obstructedAt>=0 && (at-waitingAt).sqrMagnitude>1) obstructedAt=-1;
+            if (obstructedAt>=0 && (at-waitingAt).sqrMagnitude>1)
+            {
+                obstructedAt=-1;
+                laneBody=OtherBody=null;
+            }
             if (!moving || (at-anchor).sqrMagnitude>1) { anchor=at; Still=0; failedYield=null; }
             else ++Still;
             At=at;
@@ -1722,6 +1734,17 @@ namespace Siltline
             return toward.sqrMagnitude<12*12;
         }
 
+        void Shuffle(Routes nav,Vector2 prior,Vector2 steering)
+        {
+            var step=Vector2.MoveTowards(Vector2.ClampMagnitude(prior,.7f),
+                Vector2.ClampMagnitude(steering*.5f,.7f),5*Skirmish.Step);
+            var shuffle=OutsideHull(Position+step*Skirmish.Step,nav);
+            Velocity=Vector2.zero;
+            if (!nav.OpenSegment(Position,shuffle,Travel.Foot)) return;
+            Velocity=Vector2.ClampMagnitude((shuffle-Position)/Skirmish.Step,.7f);
+            Position=shuffle;
+        }
+
         void TravelStep(Battlefield map,int tick)
         {
             var nav = map.Routes;
@@ -1831,17 +1854,27 @@ namespace Siltline
                 // zero-length step and finds the closest open edge.
                 if (mode==Travel.Foot && Duty!=Duty.Recovering &&
                     (Steering.sqrMagnitude>.0004f || HullGap<25 && hull.Contains(Position)))
-                {
-                    var step=Vector2.MoveTowards(Vector2.ClampMagnitude(prior,.7f),
-                        Vector2.ClampMagnitude(Steering*.5f,.7f),5*Skirmish.Step);
-                    var shuffle=OutsideHull(Position+step*Skirmish.Step,nav);
-                    if (nav.OpenSegment(Position,shuffle,mode))
-                    {
-                        Velocity=Vector2.ClampMagnitude((shuffle-Position)/Skirmish.Step,.7f);
-                        Position=shuffle;
-                    }
-                }
+                    Shuffle(nav,prior,Steering);
                 return;
+            }
+
+            // A file stalled in front of a queued teammate must clear
+            // together. Sidestepping just the first walker lets the next
+            // one fill the gap before the driver can move.
+            if (mode==Travel.Foot && Duty==Duty.Moving && !Team.Holding && Team.Work==null &&
+                HullGap<36 && hull.Moving && hull.Speed<.25f && hull.Side==Team.Side &&
+                hull.HeldBy!=null && (Delayed || Velocity.sqrMagnitude<=.5f))
+            {
+                var offset=Position-hull.At;
+                var axis=hull.TravelAxis;
+                float along=Vector2.Dot(offset,axis), side=Vector2.Dot(offset,Vector2.Perpendicular(axis));
+                if (along>0 && Mathf.Abs(side)<1.55f &&
+                    map.ClearViewAt(Position,map.Elevation(Position)+Team.Stats.Eye,hull.At,hull.EyeAt(map)) &&
+                    ChooseShoulder(map,hull,along,side,false,Mathf.Sign(side),float.NaN))
+                {
+                    Shuffle(nav,Velocity,shoulder*(shoulderError*2.3f));
+                    if (Velocity!=Vector2.zero) return;
+                }
             }
 
             // An agreed stop is not a failed route. Keep the wheel still and
@@ -2232,18 +2265,20 @@ namespace Siltline
             if (nav.Around(approach,steps[steps.Count-(docking ? 2 : 1)],center,axis,Team.Stats.Travel,bypass,pedestrian,Driver))
             {
                 if (docking) bypass.Add(steps[steps.Count-1]);
-                detourFound=true;
-                detourCenter=center;
                 if (approach!=Position) bypass.Insert(0,approach);
                 // A temporary obstruction on a bridge shouldn't send a walker
-                // all the way to the next crossing, then back on the next tick.
-                if (Team.Stats.Human && confined<160)
+                // to the next crossing, or turn a driver back into a file
+                // of teammates who are already stepping aside.
+                if (Team.Stats.Human && confined<160 ||
+                    pedestrian && Driver?.HeldBy is { Mobile:true, Walking:true } walker && walker.Team.Side==Team.Side)
                 {
                     var from=Position;
                     float length=0;
                     foreach (var leg in bypass) { length+=(leg-from).magnitude; from=leg; }
                     if (length>Remaining()+18) return;
                 }
+                detourFound=true;
+                detourCenter=center;
                 steps.Clear();
                 steps.AddRange(bypass);
                 cursor=0;

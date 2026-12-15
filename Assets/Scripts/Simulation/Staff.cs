@@ -316,7 +316,9 @@ namespace Siltline
         {
             if (armour.Count>0) return true;
             foreach (var g in reports.Units)
-                if (g.Role==Role.AntiArmor && g.Ready && g.Party<0 && g.ReportedAt>=0 && now-g.ReportedAt<CommandPost.Expiry) return true;
+                if (g.Role==Role.AntiArmor && g.Ready && g.Party<0 && g.ReportedAt>=0 &&
+                    now-g.ReportedAt<CommandPost.Expiry && !recovering.ContainsKey(g.Id) && g.AmmoIn(g.People).stock>0)
+                    return true;
             return false;
         }
 

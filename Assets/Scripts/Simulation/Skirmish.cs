@@ -64,7 +64,8 @@ namespace Siltline
             WarmNetwork();
             ResidentDesk.BaseReport(0,camp,true,0);
             Headquarters.BaseReport(0,other,true,0);
-            resident = new Commander(Rival,layout.relays,Map.Structures,Map,seed,towns);
+            resident = new Commander(Rival,layout.relays,Map.Structures,Map,seed,towns,
+                rules.Mode==BattleMode.Holdout ? rules.Minutes : 0);
             outbound = new Radio(Headquarters,camp);
             inland = new Radio(ResidentDesk,other);
             foreach (var f in sides)
@@ -630,7 +631,8 @@ namespace Siltline
         internal int CompanyCheckpoints => companyAI?.Secured ?? 0;
         internal void EnableDuel()
         {
-            companyAI=new Commander(Company,Map.Layout.relays,Map.Structures,Map,towns:towns);
+            companyAI=new Commander(Company,Map.Layout.relays,Map.Structures,Map,towns:towns,
+                holdoutMinutes:Rules.Mode==BattleMode.Holdout ? Rules.Minutes : 0);
         }
 
         Commander Planner(Force force) => force==Rival ? resident : companyAI;
@@ -825,7 +827,7 @@ namespace Siltline
                 Real(p.Position.x); Real(p.Position.y); Real(p.Facing.x); Real(p.Facing.y);
                 Mix((int)p.Health); Mix((int)p.Duty); Real(p.Strain); Mix(p.Grenades); Mix(p.LastOrder);
                 Mix((int)p.Kit.Load); Mix((int)p.Kit.Issued); Mix(p.Kit.Spent ? 1 : 0);
-                Mix(p.Ammo); Mix(p.Injuries); Mix(p.Bleeding); Mix(p.Helper?.Key??-1); Mix(p.Recovered?1:0);
+                Mix(p.Ammo); Mix(p.BlastAmmo); Mix(p.Injuries); Mix(p.Bleeding); Mix(p.Helper?.Key??-1); Mix(p.Recovered?1:0);
             }
             foreach (var cloud in Map.Smoke)
             {

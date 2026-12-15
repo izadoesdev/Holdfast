@@ -16,8 +16,40 @@ namespace Siltline.Editor
             if (!ok) throw new InvalidOperationException("Radio net: "+message);
         }
 
+        static void LoadReports(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var desk=game.Headquarters;
+            var calls=new List<RadioCall>();
+            desk.Net.Sent+=calls.Add;
+            foreach (var role in new[]{Role.IFV,Role.AntiArmor,Role.Tank})
+            {
+                var team=game.StageCheck(1,role,game.Map.Yard);
+                var p=team.People[0];
+                void Report(int tick) => desk.Receive(new RollCall(team,tick),tick);
+                int Count(Say say) => calls.FindAll(c=>c.Unit==team.Id && c.Say==say).Count;
+                Report(1);
+                p.Ammo=1;
+                p.BlastAmmo=Math.Min(p.Ammo,team.Stats.BlastCapacity);
+                Report(1300);
+                Report(2600);
+                Check(Count(Say.AmmoLow)==1 && Count(Say.AmmoOut)==0,role+" missed or repeated low report");
+                Check(p.SpendRound() && Count(Say.AmmoOut)==0,role+" predicted an empty load");
+                Report(2900);
+                Report(4200);
+                Check(Count(Say.AmmoOut)==1,role+" missed or repeated empty report");
+                p.Ammo=team.Stats.PersonalStores;
+                p.BlastAmmo=team.Stats.BlastCapacity;
+                Report(4400);
+                p.Ammo=p.BlastAmmo=0;
+                Report(5600);
+                Check(Count(Say.AmmoOut)==2,role+" never reset after a refill");
+            }
+        }
+
         public static string Run(Vale vale)
         {
+            LoadReports(vale);
             Arcs();
             Library();
             FightTiming();

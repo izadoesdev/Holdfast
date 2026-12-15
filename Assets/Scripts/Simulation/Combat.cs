@@ -20,7 +20,7 @@ namespace Siltline
         internal float Flight => FlightTicks*Skirmish.Step;
         public readonly Vector3 Muzzle, Impact;
         public readonly int Side, Tick;
-        public readonly bool Hit, Sniper;
+        public readonly bool Hit, Sniper, BlastRound;
         // Whether any of our people can see who fired. A round from out of
         // sight shows only where it lands and is heard only as it goes by.
         public readonly bool Seen;
@@ -31,11 +31,11 @@ namespace Siltline
         // The scenery index keeps wall effects on the intended facade.
         internal readonly int WallId;
 
-        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int vehicle=-1,bool sniper=false,int wallId=-1)
+        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int vehicle=-1,bool sniper=false,int wallId=-1,bool blastRound=false)
         {
             Muzzle=muzzle; Impact=impact; Side=side; Tick=tick; Hit=hit; Seen=seen; Weapon=weapon; Strike=strike;
             Vehicle=seen ? vehicle : -1;
-            Sniper=sniper;
+            Sniper=sniper; BlastRound=blastRound;
             WallId=wallId;
             float span=Vector3.Distance(muzzle,impact);
             FlightTicks=weapon switch
@@ -213,8 +213,9 @@ namespace Siltline
 
         internal bool SpendRound()
         {
-            if (!Team.Stats.Human) return true;
             if (Ammo<=0) return false;
+            LastBlast=BlastAmmo>0 && (Ammo==BlastAmmo || Target?.Team.Stats.Human==true);
+            if (LastBlast) --BlastAmmo;
             --Ammo;
             return true;
         }
@@ -249,6 +250,7 @@ namespace Siltline
         int nextCover, alarmUntil, readyAt;
         int steadyTicks, pauseUntil, moveUntil, fallBackAt;
         const int KneelTicks=12;
+        internal float GuardFocus => Mathf.Lerp(.26f,.62f,(steadyTicks-6*BurstInterval)/50f);
         bool MovingAway(int tick) => Walking && (Team.RunOrder==LastOrder || Withdrawing(tick));
 
         // Keep the route intact. Walking members take a short turn at rest,
@@ -533,7 +535,7 @@ namespace Siltline
         // Keep the cause while a casualty can still recover. Only a final loss
         // earns points, including a later death while waiting for help.
         Force attacker;
-        public void Wound(bool severe,int tick=-1,Force source=null)
+        public void Wound(bool severe,int tick=-1,Force source=null,int damage=1)
         {
             if (!Mobile) return;
             if (!Team.Stats.Human)
@@ -542,7 +544,8 @@ namespace Siltline
                 // Request a fresh report; normal radio delay still applies.
                 if (tick>=0) Team.NextReport=Mathf.Min(Team.NextReport,tick+1);
             }
-            ++Injuries;
+            if (Team.Stats.Human) ++Injuries;
+            else Injuries=Mathf.Min(Profile.Durability(Team.Role),Injuries+damage);
             if (Injuries<Profile.Durability(Team.Role)) return;
             attacker=source?.Side==-Team.Side && !Team.Isolated && Team.Party<0 ? source : null;
             if (!Team.Stats.Human)
@@ -913,6 +916,34 @@ namespace Siltline
             return at.World(Map.Elevation(at)+height);
         }
 
+        // Single shots have a higher chance than each round in a three-shot burst.
+        // Target size and distance are accounted for before shared cover and evasion.
+        internal float VehicleEngagementChance(Person p,Person enemy,float distance)
+        {
+            bool launcher=p.Launcher;
+            float accuracy=p.Team.Role switch
+            {
+                Role.Tank => .9f,
+                Role.IFV => .36f,
+                Role.AFV => .31f,
+                Role.Warden => .27f,
+                _ => .84f
+            };
+            float size=enemy.Team.Stats.Human ? .55f : enemy.Team.Role switch
+            {
+                Role.Tank => 1,
+                Role.AFV => .78f,
+                _ => .9f
+            };
+            float range=distance/p.Range;
+            float motion=launcher ? p.MovementAccuracy() :
+                1-.35f*Mathf.Clamp01(p.Velocity.magnitude/p.Team.Stats.Speed);
+            // Vehicles don't accumulate suppression. A recent hit briefly disrupts aim.
+            float pressure=!launcher && p.DamageTick>=0 && Ticks-p.DamageTick<40 ? .85f : 1-.6f*p.Strain;
+            float skill=1+Mathf.Min(p.Experience,80)*.002f;
+            return Mathf.Min(.95f,accuracy*size*skill*motion*pressure/(1+.9f*range*range));
+        }
+
         void Shoot(Person p,Person enemy,float distance)
         {
             bool suppressing=p.ShouldSuppress(enemy,Ticks);
@@ -928,29 +959,38 @@ namespace Siltline
             if (p.Burst==0) p.Burst=tank || launcher ? 1 : heavy ? 3 : cadence.burst;
             // Each burst at a distant target is aimed, so it comes more slowly.
             int pause=Person.BurstPause(cadence.pause,distance,Roll());
-            p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : Person.BurstInterval) : tank ? 120+(int)(Roll()*40) : launcher ? 100 : pause);
+            // A refill starts a new burst, even when the old load ended partway through one.
+            p.Burst=Mathf.Min(p.Burst-1,p.Ammo);
+            p.NextRound=Ticks+(p.Burst>0 ? (heavy ? 5 : Person.BurstInterval) : tank ? 120+(int)(Roll()*40) : launcher ? 100 : pause);
             if (launcher) p.Launched(Ticks,enemy.Aperture);
             else p.FireUntil=Ticks+Person.FireGestureTicks;
             p.SuppressiveBurst=suppressing;
             if (suppressing) p.LastSuppression=Ticks;
-            float chance=tank ? .42f : heavy ? .22f : sniper && enemy.Team.Stats.Human ? .52f :
-                scout ? .28f : guard ? .055f : .116f;
-            // Half the hits at `half` metres and a fifth at twice that: beyond close
-            // range fire mostly pins people down rather than hitting them.
-            float half=sniper ? 70 : heavy || scout ? 40 : 26;
-            chance/=1+distance*distance/(half*half);
-            chance*=.88f+Mathf.Min(p.Experience,80)*.005f;
-            float movement=heavy ? 1 : p.MovementAccuracy();
-            chance*=movement*(1-.78f*p.Strain);
-            // At close zoom a clear contact should be decisive, even during
-            // movement. Blend into the existing distant balance before cover.
-            if (!heavy && enemy.Team.Stats.Human && distance<4*Look.Close)
+            float chance;
+            if (heavy || launcher) chance=VehicleEngagementChance(p,enemy,distance);
+            else
             {
-                float ratio=distance/Look.Close;
-                float close=Mathf.SmoothStep(1,0,ratio*.25f)/(1+ratio*ratio);
-                float steady=Mathf.Clamp01(movement);
-                float clear=(guard ? .62f : .82f)*(.66f+.34f*steady)*(1-.62f*p.Strain);
-                chance=Mathf.Lerp(chance,clear,close);
+                bool foot=enemy.Team.Stats.Human;
+                float half=sniper ? (foot?80:70) : scout ? 40 : 26;
+                if (foot && p.MemberRole==Role.Line && !guard)
+                    half+=6*Mathf.Clamp01((p.Range-distance)/(p.Range*.5f));
+                chance=sniper && foot ? .52f : scout ? .28f : guard ? .055f : .116f;
+                chance/=1+distance*distance/(half*half);
+                chance*=.88f+Mathf.Min(p.Experience,80)*.005f;
+                float movement=p.MovementAccuracy();
+                chance*=movement*(1-.78f*p.Strain);
+                // At close zoom a clear contact should be decisive, even during
+                // movement. Blend into the existing distant balance before cover.
+                if (enemy.Team.Stats.Human && distance<4*Look.Close)
+                {
+                    float ratio=distance/Look.Close;
+                    float close=Mathf.SmoothStep(1,0,ratio*.25f)/(1+ratio*ratio);
+                    float steady=Mathf.Clamp01(movement);
+                    // The long opening burst gives a gunner more chances.
+                    // Recover the sustained bonus only after holding the same contact.
+                    float clear=(guard ? p.GuardFocus : .82f)*(.66f+.34f*steady)*(1-.62f*p.Strain);
+                    chance=Mathf.Lerp(chance,clear,close);
+                }
             }
             bool atWindow=enemy.AtPost;
             if (atWindow)
@@ -958,11 +998,11 @@ namespace Siltline
                 float exposure=enemy.Ducked ? .025f : enemy.Building.IsRoof(enemy.Post) ? .2f : enemy.Exposed ? .14f : .085f;
                 chance*=exposure/(1+.7f*enemy.Building.Fortification);
             }
-            else if (Map.Sheltered(enemy.Position,out bool floor))
+            else if (enemy.Team.Stats.Human && Map.Sheltered(enemy.Position,out bool floor))
             {
                 if (floor || Person.Screens(Map,enemy.Position,p.Aperture)) chance*=.13f;
             }
-            else if (enemy.Sheltered && Person.Screens(Map,enemy.Position,p.Aperture)) chance*=.32f;
+            else if (enemy.Team.Stats.Human && enemy.Sheltered && Person.Screens(Map,enemy.Position,p.Aperture)) chance*=.32f;
             if (enemy.Stance==Stance.Prone) chance*=.51f;
             if (enemy.Velocity.sqrMagnitude>.25f || enemy.DiveUntil>Ticks) chance*=.8f;
             // The order trades accuracy for pressure but never grants immunity.
@@ -989,16 +1029,17 @@ namespace Siltline
             var strike=hit ? (Profile.Armored(enemy.Team.Role) ? Strike.Armor : Strike.Person) : atWindow ? Strike.Wall : Strike.Ground;
             int vehicle=heavy ? (p.Team.Side>0 ? p.Team.Id : p.Key) : -1;
             var shot=new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,vehicle,sniper,
-                strike==Strike.Wall ? enemy.Building.Id : -1);
+                strike==Strike.Wall ? enemy.Building.Id : -1,tank && p.LastBlast);
             shots.Add(shot);
             var wall=atWindow ? enemy.Building : null;
             if (heavy || launcher) travelling.Add((shot,enemy,wall,head));
             else Impact(shot,enemy,wall,head,suppressing);
         }
 
-        void Impact(in Shot shot,Person enemy,Structure wall,bool head,bool suppressing=false)
+        internal void Impact(in Shot shot,Person enemy,Structure wall,bool head,bool suppressing=false)
         {
             bool tank=shot.Weapon==Weapon.Cannon, heavy=tank || shot.Weapon==Weapon.Autocannon;
+            bool blast=tank && shot.BlastRound;
             bool guard=shot.Weapon==Weapon.Machinegun, sniper=shot.Sniper;
             var impact=shot.Impact;
             var from=shot.Muzzle.Ground();
@@ -1007,13 +1048,22 @@ namespace Siltline
             // Ordinary wall strikes chip the shell. A direct hit on an
             // occupant does not also take a bite out of the structure.
             if (!suppressing && wall!=null && (heavy || !hit))
-                Damage(wall,tank ? .16f : heavy ? .049f : .0002f,impact.Ground());
+                Damage(wall,blast ? .16f : heavy ? .049f : .0002f,impact.Ground());
             float impactFloor=enemy.FloorHeight;
-            if (hit && !enemy.Team.Isolated) enemy.ResolveInjury(Map,Roll()<(tank ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head,Of(shot.Side),blast:heavy);
-            float pressure=suppressing ? .29f : tank ? .9f : heavy ? .47f : guard ? .21f : .116f;
-            // A tank round bursts: it pins opponents within 7 m and may wound
-            // the enemy within 3 m of where it lands, as well as its target.
-            float reach=tank ? 7 : 4;
+            if (hit && !enemy.Team.Isolated)
+            {
+                if (Profile.Armored(enemy.Team.Role))
+                {
+                    // One impact, one report and one possible loss credit. Every
+                    // armored profile can survive a first hit at full strength.
+                    int damage=tank ? (blast ? 2 : 8) : shot.Weapon==Weapon.Launcher ? 7 : 1;
+                    enemy.Wound(false,Ticks,Of(shot.Side),damage);
+                }
+                else enemy.ResolveInjury(Map,Roll()<(blast ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head,
+                    Of(shot.Side),blast:blast || shot.Weapon==Weapon.Autocannon);
+            }
+            float pressure=suppressing ? .29f : blast ? .9f : heavy ? .47f : guard ? .21f : .116f;
+            float reach=blast ? 7 : 4;
             // A near miss still affects the contact. Count it only once, even
             // when the contact also falls inside the impact area.
             bool direct=sniper || suppressing;
@@ -1032,8 +1082,9 @@ namespace Siltline
                 if (!heavy && (q.Inside && !q.AtPost || Mathf.Abs(q.FloorHeight-impactFloor)>FloorTolerance)) continue;
                 q.Suppress(from,pressure*(1-d/(reach*reach)),Ticks);
                 felt|=q==enemy;
-                if (tank && q!=enemy && d<9 && q.Mobile && q.Team.Stats.Human &&
-                    !Profile.Armored(enemy.Team.Role) && Roll()<.35f*(1-d/9))
+                if (blast && q!=enemy && d<9 && q.Mobile && q.Team.Stats.Human &&
+                    (!q.Inside || q.AtPost && q.Building==wall && Mathf.Abs(q.FloorHeight-impactFloor)<=FloorTolerance) &&
+                    Roll()<.35f*(1-d/9)*(q.Sheltered || q.Inside ? .32f : 1))
                     q.ResolveInjury(Map,Roll()<.15f,Roll(),Ticks,(q.Aperture-impact.Ground()).normalized,false,Of(shot.Side),blast:true);
             }
             // A round that cracks past its target still keeps their head down.
