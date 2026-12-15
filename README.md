@@ -215,9 +215,10 @@ Incapacitated people need someone to carry them.
 
 **Request medic team** trains a squad at the FOB and sends it to the medbay.
 The order waits through shortages and replaces lost teams at normal cost.
-Cancel training for a refund. Cancelling a dispatch stops the whole squad,
-including medics waiting for a blocked route. Giving the squad a direct order
-ends automatic cover. A medbay works without a dedicated squad.
+Cancel training for a refund. Cancelling a dispatch stops the trip, including
+retries on a blocked route. A medic already treating someone finishes care.
+Giving the squad a direct order ends automatic cover. A medbay works without
+a dedicated squad.
 
 ## Map views
 
@@ -333,7 +334,9 @@ radio. Press **X** to clear the whole queue and hold the crew in place.
 
 If a crew can't reach a site, it reports the problem and leaves the plan
 open for another crew. Automatic dispatch waits a minute before sending
-the same crew back. You can reassign or queue that crew sooner.
+the same crew back to that site. Each site has its own timer. You can
+reassign or queue that crew sooner. If an excavator can't follow a trench,
+another crew can finish the remaining stretch.
 
 Passing traffic and new construction plans leave units on **Hold** in place.
 If the ground under a unit becomes impassable, it moves to the nearest
@@ -343,6 +346,7 @@ can take their next assignment.
 
 A team waiting to retry a blocked route shows **Held up** and keeps
 its route on the map. Pausing or detaching a truck stops these retries.
+A truck that has to park short of its destination reports the remaining distance.
 
 ## Controls
 

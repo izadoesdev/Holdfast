@@ -394,9 +394,21 @@ namespace Siltline.Editor
             for (int i=0;i<1200 && (travelling.LastOrder==0 || !travelling.Leader.Walking);i++) game.Tick();
             Require(travelling.LastOrder>0 && travelling.Leader.Walking,"medics never set out");
             RoadChecks.BlockTrip(game,travelling.Leader);
+            var helper=travelling.People[1];
+            for (int i=0;i<25 && !helper.HasTeamOrder;i++) game.Tick();
+            Require(helper.HasTeamOrder && travelling.Leader.Stalled,"member still awaiting dispatch");
+            var casualty=game.StageCheck(1,Role.Line,helper.Position+Vector2.right).Leader;
+            casualty.Wound(false);
+            helper.Assist(game.Map,casualty,tick:game.Ticks);
+            Require(casualty.Helper==helper,"medic failed to start treatment");
             Require(game.SetMedbayRequest(site,false)==null,"could not dismiss blocked medics");
+            Advance(20);
+            Require(inbound.Holding && casualty.Helper==helper && !travelling.Leader.TravelPending,
+                $"dismissed medics: hold {inbound.Holding}, leader {travelling.Leader.Duty}, moving {travelling.Leader.TravelPending}, "+
+                $"helper {helper.Duty}, patient {casualty.Health}, gap {(casualty.Position-helper.Position).magnitude:F2}");
             Advance(600);
-            Require(!bay.Requested && inbound.Holding && Array.TrueForAll(travelling.People,
+            Require(!bay.Requested && inbound.Holding && casualty.Health==Condition.Fit &&
+                (helper.Position-site.Position).magnitude>f.CareReach(site) && Array.TrueForAll(travelling.People,
                 p=>!p.Stalled && !p.Walking && p.LastOrder==travelling.LastOrder),
                 "dismissed medics resumed a blocked trip");
             Require(game.SetMedbayRequest(site,true)==null && bay.Order!=null,"dismissal prevented a fresh request");

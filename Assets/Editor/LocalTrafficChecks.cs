@@ -25,6 +25,7 @@ namespace Siltline.Editor
             PinchedWalker();
             ParkedApproach();
             Warnings();
+            HoldBesideTraffic();
             BlindCorner(false);
             BlindCorner(true);
             QueuedDriver();
@@ -266,6 +267,29 @@ namespace Siltline.Editor
                     (walker.Position-goal).sqrMagnitude>.25f)
                     throw new InvalidOperationException($"Pass {order}: early {early:F2}, peak {peak:F2}, end {walker.Position}");
             }
+        }
+
+        static void HoldBesideTraffic()
+        {
+            var game=OpenRoad();
+            var team=game.StageCheck(1,Role.Line,Center);
+            var person=team.Leader;
+            game.Stop(game.Groups[team.Id]);
+            for (int i=0;i<80 && !team.Holding;i++) game.Tick();
+            if (!team.Holding) throw new InvalidOperationException("Hold never arrived");
+            var at=person.Position;
+            var car=game.StageCheck(1,Role.Hauler,at-new Vector2(6,1)).Leader;
+            car.Velocity=Vector2.right*5;
+            var driver=new RoadUser(car,null);
+            driver.Begin(car.Position,Vector2.right,true,at+Vector2.right*10,1);
+            var nav=game.Map.Routes;
+            nav.Traffic.Clear();
+            nav.Traffic.Add(driver);
+            nav.Walkers.Build(nav.Traffic);
+            person.Steering=Vector2.zero;
+            person.ShareRoad(game.Map,game.Ticks+1,false);
+            person.Step(game.Map,game.Ticks+1);
+            if (person.Position!=at) throw new InvalidOperationException("A passing truck moved a held pedestrian");
         }
 
         // Hold the snapshot fixed while stepping the call clock. One partner

@@ -1252,6 +1252,9 @@ namespace Siltline
                     severalHulls|=HullGap<36;
                     if (near<HullGap) { HullGap=near; hull=driver; }
                 }
+                // A held walker still resolves actual hull overlap, but the
+                // driver must go around instead of requesting a lane change.
+                if (!walking && Team.Holding) continue;
                 // A queue is a parked obstacle to walkers going around it,
                 // but an idle teammate just in front can still give it room.
                 bool parked=driver.Parked;
@@ -1933,6 +1936,12 @@ namespace Siltline
                     Duty = Duty.Waiting;
                     // Arrived short of the spot: an outcome the order reports.
                     Short = true;
+                    if (HasTeamOrder && Team.Leader==this && Team.Reply==OrderReply.Acknowledged &&
+                        Team.Accepted.Kind is Intent.Move or Intent.Supply)
+                    {
+                        Team.Respond($"Stopped {(Goal-Position).magnitude:F0} m short: road blocked",OrderReply.Short);
+                        Team.NextReport=tick;
+                    }
                     return;
                 }
                 // A multi-point turn can take several seconds without

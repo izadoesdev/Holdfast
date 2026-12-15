@@ -495,6 +495,7 @@ namespace Siltline
         }
 
         public bool ActiveOrder => Pending || EnRoute || Busy;
+        internal bool WorkBlocked => Busy && !WorkPaused && Reply==OrderReply.HeldUp;
         // A cancellation can change the activity without advancing the report clock.
         // Cache only the joined text, never the decision about which state to show.
         string prefix, subject, activity;
@@ -522,6 +523,7 @@ namespace Siltline
             }
             if (Party>=0) return "Returning to FOB";
             if (Pending) return Purpose==MovePurpose.Direct ? Label("Sent to ",Place) : Label("Sent: ",Task);
+            if (WorkBlocked) return "Held up";
             if (Busy) return WorkPaused ? "Taking shelter" : EnRoute ? Label("To site ",Place) : Task;
             if (Garrison>=0 && !EnRoute) return Label(Contact ? "Contact at " : "Holding ",GarrisonName);
             if (People[0].Transferring) return "Transferring stores";
@@ -559,7 +561,8 @@ namespace Siltline
                 detail=ActivityDetail.Trench;
                 return trenched==Present ? "Holding trench" : "Taking trench positions";
             }
-            if (EnRoute) return Label(running*2>moving ? "Running to " : crawling*2>moving ? "Crawling to " : "Moving to ",Place);
+            if (EnRoute) return Place==null ? "Moving" :
+                Label(running*2>moving ? "Running to " : crawling*2>moving ? "Crawling to " : "Moving to ",Place);
             if (Wounded>0) return "Injured";
             if (Damaged) return "Damaged";
             if (resting) return "Resting";

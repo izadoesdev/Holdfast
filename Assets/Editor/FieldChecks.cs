@@ -2209,7 +2209,7 @@ namespace Siltline.Editor
             for (int t=0;t<20*40 && game.WorksInProgress.Count>0;t++) game.Tick();
             string diggers="";
             foreach (var w in game.WorksInProgress) diggers+=$" job {w.Progress:P0} {w.Path.Count} points;";
-            foreach (var t in game.Teams(1)) diggers+=$" {t.Role} {t.Work?.Type} '{t.Response}' stuck {t.Stuck?.Type};";
+            foreach (var t in game.Teams(1)) diggers+=$" {t.Role} {t.Work?.Type} '{t.Response}' deferred {t.RetryAt?.Count??0};";
             Require(game.WorksInProgress.Count==0 && game.Map.Cuts.Count>=14,"both diggers completed: "+game.Map.Cuts.Count+diggers);
             // Trenches zigzag: test a point on the dug line itself.
             var mid=(game.Map.Cuts[3].a+game.Map.Cuts[3].b)*.5f;
@@ -2373,9 +2373,9 @@ namespace Siltline.Editor
             var blocked=Plan(46,group);
             var center=(blocked.Start+blocked.End)*.5f;
             game.Map.Routes.Scenery(center,13,Travel.Foot,false);
-            for (int t=0;t<1200 && crew.Stuck!=blocked;t++) game.Tick();
+            for (int t=0;t<1200 && !crew.Deferred(blocked,game.Ticks);t++) game.Tick();
             Advance(game,3);
-            Require(crew.Stuck==blocked && crew.Work==null && !group.Pending,
+            Require(crew.Deferred(blocked,game.Ticks) && crew.Work==null && !group.Pending,
                 $"crew did not release the blocked site: {group.Feedback}, {group.Activity}, {crew.Position} to {center}");
             Require(group.Reply is OrderReply.Short or OrderReply.Unreachable,
                 $"unsuccessful approach still reported success: {group.Feedback}");
@@ -2384,6 +2384,19 @@ namespace Siltline.Editor
             Advance(game,3);
             Require(group.Issued==failed && failures==1 && arrivals==0,
                 $"failed trip retried or misreported: {failures} failures, {arrivals} arrivals");
+            // A second failed site must not erase the first site's retry delay.
+            var other=Plan(74,group);
+            var secondCenter=(other.Start+other.End)*.5f;
+            game.Map.Routes.Scenery(secondCenter,13,Travel.Foot,false);
+            int secondOrder=group.Issued;
+            for (int t=0;t<900 && !crew.Deferred(other,game.Ticks);t++) game.Tick();
+            Require(crew.Deferred(other,game.Ticks),$"second job never blocked: {group.Activity}, {group.Feedback} at {crew.Position}");
+            Advance(game,4);
+            Require(group.Issued==secondOrder && crew.Work==null,
+                $"crew bounced between failed sites: {group.Issued-secondOrder} extra orders, {failures} failures");
+            game.Cancel(other);
+            game.Map.Routes.Scenery(secondCenter,13,Travel.Foot,true);
+            failed=group.Issued;
             var interim=Plan(26,group);
             Require(game.Help(blocked,new[]{group},true) && game.Queued(group)==1,"retry was not queued");
             game.Cancel(interim);
@@ -2392,7 +2405,7 @@ namespace Siltline.Editor
                 "dispatch dropped an explicit retry after the route reopened");
             int beforeCompletion=failures;
             for (int t=0;t<1800 && game.WorksInProgress.Contains(blocked);t++) game.Tick();
-            Require(!game.WorksInProgress.Contains(blocked) && crew.Stuck==null && failures==beforeCompletion,
+            Require(!game.WorksInProgress.Contains(blocked) && crew.RetryAt?.Count==0 && failures==beforeCompletion,
                 $"retry at {center}: {blocked.Progress:P0}, {group.Activity}, {group.Feedback}, {failures} failures");
 
             // A site can become inaccessible after a vehicle has acknowledged.
@@ -2410,8 +2423,44 @@ namespace Siltline.Editor
                 !game.Claimed(trench,true),$"blocked excavator: {digger.Activity}, {digger.Feedback}, {trench.Done} done at {cut}");
             Require(game.Help(trench,new[]{group},false),"alternate crew refused the unused plan");
             for (int t=0;t<1800 && game.WorksInProgress.Contains(trench);t++) game.Tick();
-            Require(!game.WorksInProgress.Contains(trench) && Crew(game,digger).Stuck==null,
+            Require(!game.WorksInProgress.Contains(trench) && Crew(game,digger).RetryAt?.Count==0,
                 "alternate crew never completed the plan or the failed assignment remained");
+            BlockedCut(vale);
+            DelayedCrew(vale);
+        }
+
+        static void DelayedCrew(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            Advance(game,6);
+            var digger=game.Groups[1];
+            var cut=ClearSite(game,Works.Trench,vale.home+Vector2.up*53,Vector2.right*8);
+            Require(game.Commission(Works.Trench,cut,cut+Vector2.right*8,digger)==null,"delayed digger dispatch");
+            Advance(game,2);
+            var team=Crew(game,digger);
+            int tick=RoadChecks.BlockTrip(game,team.Leader);
+            game.Headquarters.Receive(new RollCall(team,tick),tick);
+            Require(digger.Busy && digger.EnRoute && digger.Activity=="Held up",
+                $"delayed crew card: {digger.Activity}, {digger.Feedback}");
+        }
+
+        static void BlockedCut(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            game.Company.Supplies+=500;
+            Advance(game,6);
+            game.Stop(game.Groups[0]);
+            var machine=game.Groups[1];
+            var length=Vector2.right*24;
+            var start=ClearSite(game,Works.Trench,vale.home+Vector2.up*36,length);
+            Require(game.Commission(Works.Trench,start,start+length,machine)==null,"long cut dispatch");
+            var plan=game.WorksInProgress[0];
+            for (int t=0;t<1600 && plan.Metres<1;t++) game.Tick();
+            Require(plan.Metres>=1,"excavator never reached the start of the cut");
+            game.Map.Routes.Scenery(start+Vector2.right*16,10,Travel.Wheel,false);
+            Advance(game,40);
+            Require(plan.Progress<1 && !machine.Busy && machine.Reply==OrderReply.Unreachable &&
+                !game.Claimed(plan,true),$"excavator worked through an obstruction: {plan.Progress:P0} / {machine.Feedback}");
         }
 
         // Anyone can build; jobs wait in a crew's queue; planned work is taken by
@@ -2496,7 +2545,7 @@ namespace Siltline.Editor
             Require(tracked>first.Length-1,"bucket did not follow the trench to its last metre");
             var digger=game.Teams(1)[1];
             string crews="";
-            foreach (var t in game.Teams(1)) crews+=$"{t.Role} {t.Work?.Type} {t.Leader.Duty} '{t.Response}' {(t.Position-straight).magnitude:F0} m stuck {t.Stuck?.Type}; ";
+            foreach (var t in game.Teams(1)) crews+=$"{t.Role} {t.Work?.Type} {t.Leader.Duty} '{t.Response}' {(t.Position-straight).magnitude:F0} m deferred {t.RetryAt?.Count??0}; ";
             Require(!game.WorksInProgress.Contains(first),crews+
                 $"first trench {first.Progress:P0} dug {(game.Groups[1].Position-straight).magnitude:F0} m from the digger: {game.Groups[1].Task} {game.Groups[1].Activity}; "+
                 $"issued {game.Groups[1].Issued} acked {game.Groups[1].Acknowledged} last {digger.LastOrder} channel {digger.FreeChannel-game.Ticks} mobile {digger.Leader.Mobile} work {digger.Work?.Type} at {(digger.Position-straight).magnitude:F0} m radio {digger.Radio} isolated {digger.Isolated}");
@@ -2564,7 +2613,7 @@ namespace Siltline.Editor
             state+=", works";
             foreach (var w in game.Rival.Works) state+=$" {w.Type} {w.Progress:P0} x{w.Workers}";
             state+=", crews";
-            foreach (var t in game.Teams(-1)) state+=$" {t.Role} {t.Work?.Type} '{t.Response}' stuck {t.Stuck?.Type};";
+            foreach (var t in game.Teams(-1)) state+=$" {t.Role} {t.Work?.Type} '{t.Response}' deferred {t.RetryAt?.Count??0};";
             state+=" log:";
             for (int i=Mathf.Max(0,game.ResidentDesk.Log.Count-12);i<game.ResidentDesk.Log.Count;i++) state+=" | "+game.ResidentDesk.Log[i].Text;
             Require(game.Rival.HasLab,"resident force built no research lab: "+state);

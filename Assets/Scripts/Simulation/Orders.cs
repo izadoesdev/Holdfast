@@ -156,7 +156,7 @@ namespace Siltline
 
         void Transmit(Section s, Intent intent, Vector2 at, string text, Assignment job = null, Structure building = null,
             bool run=false, Vector2 arrival=default,Vector2[] posts=null,StaffRequest staffing=null,
-            MovePurpose purpose=MovePurpose.Other)
+            MovePurpose purpose=MovePurpose.Other,bool finishCare=false)
         {
             var network=s.Side>0 ? outbound : inland;
             var record=Desk(s.Side).Units[s.Id];
@@ -174,7 +174,13 @@ namespace Siltline
                 if (prior!=job) Leave(s);
                 s.Work=job;
                 var post=building ?? job?.Building;
-                if (post!=null && s.Stats.Human)
+                if (finishCare)
+                {
+                    // End the dispatch for everyone, retaining the current patient
+                    // and replacing the destination they would resume after care.
+                    EndApproach(s);
+                }
+                else if (post!=null && s.Stats.Human)
                 {
                     if (building!=null && prior?.Building==building && !Claimed(prior,true)) CancelJob(prior);
                     s.Garrison=post;
@@ -1083,7 +1089,7 @@ namespace Siltline
                 {
                     if (s.Role is not (Role.Engineer or Role.Specialist or Role.Mole)) continue;
                     if (!AvailableBuilder(s,desk.Units[s.Id])) continue;
-                    if (claimed && s.Role!=Role.Mole || s.Stuck==job && Ticks-s.StuckAt<1200) continue;
+                    if (claimed && s.Role!=Role.Mole || s.Deferred(job,Ticks)) continue;
                     float d=(s.Position-focus).sqrMagnitude;
                     if (!claimed) d=WorkerScore(s.Role,job.Type,d);
                     if (d < nearest) { nearest = d; best = s; }
@@ -1120,7 +1126,8 @@ namespace Siltline
         // A failed trip or finished job ends the approach for the whole crew now.
         void EndApproach(Section s, bool completed=false, bool stuck=false)
         {
-            if (stuck && s.Work!=null) { s.Stuck=s.Work; s.StuckAt=Ticks; }
+            if (stuck && s.Work!=null)
+                (s.RetryAt??=new())[s.Work]=Ticks+60*Production.TicksPerSecond;
             Leave(s,completed);
             bool posted=false;
             foreach (var member in s.People)
@@ -1146,7 +1153,7 @@ namespace Siltline
             {
                 var record=Desk(job.Side).Units[section.Id];
                 if (record.PendingWork==job) record.PendingWork=null;
-                if (section.Stuck==job) section.Stuck=null;
+                section.RetryAt?.Remove(job);
                 while (section.Queue.Remove(job)) { }
                 if (section.Work != job) continue;
                 EndApproach(section,completed);
@@ -1190,11 +1197,15 @@ namespace Siltline
             if (w.ResumeAt>Ticks) return;
             bool digger = s.Role == Role.Mole && w.Type == Works.Trench;
             float reach = digger ? ExcavatorReach : w.Line ? w.Plan.Width*.5f+2.2f : w.Building!=null ? w.Reach+1.35f : 2.8f;
-            if (w.Away(leader.Position)>reach)
+            // Only a crew on foot can spread out along the whole line.
+            // The machine has to stay within reach of the advancing cut.
+            bool InReach(Person p) => digger ? (p.Position-w.Along(w.Metres)).sqrMagnitude<=reach*reach :
+                w.Away(p.Position)<=reach;
+            if (!InReach(leader))
             {
                 bool arriving=false;
                 foreach (var member in s.People)
-                    if (member.Mobile && (!member.HasTeamOrder || member.TravelPending || w.Away(member.Position)<=reach))
+                    if (member.Mobile && (!member.HasTeamOrder || member.TravelPending || InReach(member)))
                     { arriving=true; break; }
                 if (!arriving)
                 {

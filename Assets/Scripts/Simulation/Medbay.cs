@@ -149,7 +149,8 @@ namespace Siltline
             if (ward.Team is Group group && group.Issued>0)
             {
                 var team=ward.Request.Team;
-                if ((team.AwaitingOrder(group) || team.MembersInTransit) && !HelpingPatient(team)) Stop(group);
+                if (CanOrder(group) && (team.AwaitingOrder(group) || team.MembersInTransit || HelpingPatient(team)))
+                    Transmit(team,Intent.Hold,group.Position,"Hold",finishCare:true);
             }
             ward.Request.Cancel();
             ward.Request=null;

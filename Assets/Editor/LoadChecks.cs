@@ -157,14 +157,14 @@ namespace Siltline.Editor
                 spikes.Sort((a,b) => b.ms.CompareTo(a.ms));
                 for (int i = 0; i < Math.Min(12,spikes.Count); ++i) Debug.Log($"LOAD {name} spike {spikes[i].what}");
                 Debug.Log($"LOAD {name}: {game.People.Count} people, {measured} ticks measured ({collected} with a collection left out), "+
-                    $"{spikes.Count} over {TickMax*.75:F1} ms; {Summary}; longest vehicle stall {Vehicles.Longest*Skirmish.Step:F0} s ({Vehicles.Worst}); "+
-                    $"longest freight stall {Vehicles.FreightLongest*Skirmish.Step:F0} s ({Vehicles.FreightWorst}); "+
+                    $"{spikes.Count} over {TickMax*.75:F1} ms; {Summary}; longest vehicle stall {Vehicles.Longest*Skirmish.Step:F2} s ({Vehicles.Worst}); "+
+                    $"longest freight stall {Vehicles.FreightLongest*Skirmish.Step:F2} s ({Vehicles.FreightWorst}); "+
                     Timings.Report(Part.Tick,Part.Routes));
             }
 
             internal string Summary =>
                 $"worst tick {Worst:F2} ms, tick p99 {Timings.Percentile(Part.Tick,.99):F2} ms, worst 4x frame {WorstFrame:F2} ms, "+
-                $"{(measured == 0 ? 0 : allocated/measured)} bytes allocated per tick (most {worstAllocation}), vehicle stall {Vehicles.Longest*Skirmish.Step:F0} s, freight stall {Vehicles.FreightLongest*Skirmish.Step:F0} s, stationary on route {Vehicles.FreightStill*Skirmish.Step:F1} s";
+                $"{(measured == 0 ? 0 : allocated/measured)} bytes allocated per tick (most {worstAllocation}), vehicle stall {Vehicles.Longest*Skirmish.Step:F2} s, freight stall {Vehicles.FreightLongest*Skirmish.Step:F2} s, stationary on route {Vehicles.FreightStill*Skirmish.Step:F2} s";
 
             internal void Require()
             {
@@ -243,8 +243,8 @@ namespace Siltline.Editor
 
             internal void Require()
             {
-                LoadChecks.Require(Longest <= Limit,$"{name}: a vehicle made no progress for {Longest*Skirmish.Step:F0} s: {Worst}");
-                LoadChecks.Require(FreightStill <= Limit,$"{name}: a supply truck stopped on its route for {FreightStill*Skirmish.Step:F1} s");
+                LoadChecks.Require(Longest <= Limit,$"{name}: a vehicle made no progress for {Longest*Skirmish.Step:F2} s: {Worst}");
+                LoadChecks.Require(FreightStill <= Limit,$"{name}: a supply truck stopped on its route for {FreightStill*Skirmish.Step:F2} s");
             }
         }
 

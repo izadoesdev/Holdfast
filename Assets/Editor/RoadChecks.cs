@@ -8,6 +8,7 @@ namespace Siltline.Editor
         public static void Run()
         {
             ParkedOrders();
+            ShortArrival();
             AssignedSupply();
             WreckClearance();
             InterruptedPass();
@@ -72,6 +73,37 @@ namespace Siltline.Editor
             driver.MakeWay(Vector2.right,tick+1);
             driver.Step(game.Map,++tick);
             if (!driver.Walking) throw new InvalidOperationException("An idle truck could not clear a lane");
+        }
+
+        static void ShortArrival()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            var game=new Skirmish(layout);
+            var start=new Vector2(185.5f,40.5f);
+            var team=game.StageCheck(1,Role.Hauler,start);
+            var truck=game.Groups[team.Id];
+            var driver=team.Leader;
+            driver.Facing=Vector2.right;
+            var goal=start+Vector2.right*6;
+            if (!game.Move(truck,goal)) throw new InvalidOperationException("Short drive refused");
+            for (int i=0;i<120 && !driver.Walking;i++) game.Tick();
+            int tick=game.Ticks;
+            game.Headquarters.Receive(new RollCall(team,++tick),tick);
+            if (!truck.EnRoute || truck.Reply!=OrderReply.Acknowledged)
+                throw new InvalidOperationException("Short drive not acknowledged");
+            var parked=game.StageCheck(1,Role.Hauler,goal+Vector2.right*4).Leader;
+            driver.Driver.Behind=new RoadUser(parked,null) { At=parked.Position, Facing=Vector2.right };
+            driver.Headway=0;
+            for (int i=0;i<100 && driver.Walking;i++)
+            {
+                game.Map.Routes.NewTick();
+                driver.Step(game.Map,++tick);
+            }
+            if (driver.Walking || !driver.Short) throw new InvalidOperationException("Truck failed to stop short of occupied destination");
+            game.Headquarters.Receive(new RollCall(team,++tick),tick);
+            if (truck.Reply!=OrderReply.Short || truck.EnRoute)
+                throw new InvalidOperationException("Truck stopped short but still reported "+truck.Feedback);
         }
 
         static void AssignedSupply()

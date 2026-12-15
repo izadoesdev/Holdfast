@@ -1159,7 +1159,7 @@ namespace Siltline
                 end-=78;
             }
             var job=Game.CurrentWork(g);
-            string activity=job==null ? Activity(g) : Join(job.Label,"  /  ",WorkLabel(job));
+            string activity=job==null || g.WorkBlocked ? Activity(g) : Join(job.Label,"  /  ",WorkLabel(job));
             if (Hitbox(new Rect(left,r.y+34,cx-left-8,22),Action.Block,null)) hint=OrderInfo(g);
             string stamp=!g.Pending ? ReportLabel(g.ReportedAt) :
                 ReportAge(g.OrderedAt)==0 ? "AWAITING REPLY" : Phrase("WAITING {0}s",ReportAge(g.OrderedAt));
