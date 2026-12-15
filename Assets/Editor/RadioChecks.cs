@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -47,6 +48,32 @@ namespace Siltline.Editor
             }
         }
 
+        static Skirmish Flat()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            return new Skirmish(flat);
+        }
+
+        static Vector2 OpenGround(Skirmish game,Vector2 near)
+        {
+            Check(game.Map.Routes.Nearest(near,Travel.Foot,out var open,12),"no open ground near "+near);
+            return open;
+        }
+
+        static Vector2 Start(Skirmish game) => OpenGround(game,new Vector2(40.5f,120.5f));
+
+        static bool ReportsFight(RadioCall call) => call.Say is Say.Contact or Say.TakingFire or
+            Say.Pinned or Say.Flanked or Say.Surrounded or Say.Swarmed;
+
+        static void Tick(Skirmish game,SquadVoices voices)
+        {
+            game.Tick();
+            // Three drawn frames a tick: the net keeps up at 1x.
+            for (int f=0;f<3;f++) voices.Update(false,Skirmish.Step/3);
+        }
+
         public static string Run(Vale vale)
         {
             LoadReports(vale);
@@ -54,16 +81,27 @@ namespace Siltline.Editor
             Library();
             FightTiming();
 
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
-            var game=new Skirmish(flat);
-            Vector2 Open(Vector2 near)
+            var previous=SquadVoices.Chatter;
+            try
             {
-                Check(game.Map.Routes.Nearest(near,Travel.Foot,out var open,12),"no open ground near "+near);
-                return open;
+                SquadVoices.Chatter=Chatter.Reduced;
+                string recording=Exchanges();
+                var full=Busy(Chatter.Full);
+                var reduced=Busy(Chatter.Reduced);
+                var urgent=Busy(Chatter.Urgent);
+                Check(reduced.lines<full.lines,$"no reduction: {full.summary}, {reduced.summary}");
+                Check(full.log.SequenceEqual(reduced.log) && full.log.SequenceEqual(urgent.log),
+                    "radio chatter changed the text log");
+                return $"{recording}. Busy company: {full.summary} / {reduced.summary} / {urgent.summary}";
             }
-            var start=Open(new Vector2(40.5f,120.5f));
+            finally { SquadVoices.Chatter=previous; }
+        }
+
+        static string Exchanges()
+        {
+            var game=Flat();
+            Vector2 Open(Vector2 near) => OpenGround(game,near);
+            var start=Start(game);
             Dispatches(game.Map,start);
             var squad=game.StageCheck(1,Role.Line,start,"Squad 01");
             var second=game.StageCheck(1,Role.Line,Open(start+new Vector2(-30,-8)),"Squad 20");
@@ -87,12 +125,7 @@ namespace Siltline.Editor
             net.Sent+=calls.Add;
             void Run(int ticks)
             {
-                for (int i=0;i<ticks;i++)
-                {
-                    game.Tick();
-                    // Three drawn frames a tick: the net keeps up at 1x.
-                    for (int f=0;f<3;f++) voices.Update(false,Skirmish.Step/3);
-                }
+                for (int i=0;i<ticks;i++) Tick(game,voices);
             }
             List<RadioCall> Of(Section s) => calls.FindAll(c => c.Unit==s.Id);
             bool Addressed((string speaker,string caption) line,Section unit,string spokenName) =>
@@ -133,8 +166,7 @@ namespace Siltline.Editor
                 foreach (var p in enemy.People) p.Facing=Vector2.left;
                 Run(1200);
                 var fight=Of(squad).FindAll(c => c.Serial>calm);
-                Check(fight.Exists(c => c.Say is Say.Contact or Say.TakingFire or Say.Pinned or Say.Flanked or Say.Surrounded or Say.Swarmed),
-                    "never called the fight: "+Describe(fight));
+                Check(fight.Exists(ReportsFight),"never called the fight: "+Describe(fight));
                 var last=new Dictionary<Say,int>();
                 foreach (var c in fight)
                 {
@@ -226,6 +258,127 @@ namespace Siltline.Editor
                 voices.Dispose();
                 UnityEngine.Object.DestroyImmediate(host);
             }
+        }
+
+        // The first minute of the same run is quiet. Let the order and its
+        // answers finish before anyone has reason to report a fight.
+        static void Quiet(List<RadioCall> aired,int lines)
+        {
+            Check(aired.Count(c=>c.Say==Say.Order)==1,"expected one Command order for the selection");
+            Check(aired.Count(c=>c.Say==Say.Ack)==1 && aired.Count(c=>c.Say==Say.InPosition)<=1,
+                "expected one reply and at most one arrival: "+Describe(aired));
+            Check(lines==aired.Count && aired.TrueForAll(c=>c.Say is Say.Order or Say.Ack or Say.InPosition),
+                "unprompted speech in a quiet company: "+Describe(aired));
+        }
+
+        static (int lines,List<Dispatch> log,string summary) Busy(Chatter mode)
+        {
+            var game=Flat();
+            var start=Start(game);
+            var selection=new List<Section>();
+            for (int i=0;i<8;i++)
+            {
+                var at=OpenGround(game,start+new Vector2(-16*(i/4),(i%4-1.5f)*9));
+                selection.Add(game.StageCheck(1,Role.Line,at,$"Squad {i+1:00}"));
+            }
+            selection.Add(game.StageCheck(1,Role.Medic,OpenGround(game,start+Vector2.left*30),"Medic 01"));
+
+            var net=game.Headquarters.Net;
+            var calls=new List<RadioCall>();
+            var aired=new List<RadioCall>();
+            var history=new List<Dispatch>();
+            var host=new GameObject("Company radio check");
+            var voices=new SquadVoices(game,host.transform);
+            var previous=SquadVoices.Chatter;
+            int samples=0;
+            void Advance(int seconds)
+            {
+                for (int i=0;i<seconds*Production.TicksPerSecond;i++)
+                {
+                    Tick(game,voices);
+                    // Save each dispatch before it leaves the rolling log.
+                    var log=game.Headquarters.Log;
+                    if (log.Count==0) continue;
+                    int added=log[0].Serial-history.Count;
+                    Check(added>=0 && added<=log.Count,"lost radio history between ticks");
+                    for (int j=added-1;j>=0;j--) history.Add(log[j]);
+                }
+            }
+            try
+            {
+                SquadVoices.Chatter=mode;
+                net.Sent+=calls.Add;
+                voices.Heard=(speaker,caption,pcm,length)=>
+                {
+                    samples+=length;
+                    var (say,unit,first)=voices.Transmission;
+                    if (mode==Chatter.Urgent)
+                        Check(SquadVoices.Priority(say)>=4 || say==Say.Unable,"routine line in Urgent: "+caption);
+                    // Replies add airtime but only the first line voices the call.
+                    if (!first) return;
+                    var call=calls.FindLast(c=>c.Unit==unit && c.Say==say);
+                    Check(call.Serial>0,"heard a line without a call: "+caption);
+                    if (say==Say.Order) Check(speaker=="Command","order from "+speaker);
+                    aired.Add(call);
+                };
+                Advance(1);
+                // FieldGame.Issue submits one move per selected group on this tick.
+                foreach (var team in selection)
+                {
+                    var move=new BattleOrder(Request.Move,game.Groups[team.Id])
+                        { Point=OpenGround(game,team.Position+Vector2.up*18) };
+                    Check(move.Apply(game).Ok,"move refused for "+team.Call);
+                }
+                Check(calls.Count(c=>c.At==game.Ticks && c.Say==Say.Order)==selection.Count,"incomplete move batch");
+                Advance(59);
+                if (mode==Chatter.Reduced) Quiet(aired,voices.Spoken);
+
+                // As in Exchanges, guarantee a casualty report even if the
+                // encounter is over quickly. Leave time for its reply.
+                selection[0].People[2].Wound(false);
+                Advance(15);
+                int calm=net.Serial;
+                for (int i=-1;i<=1;i++)
+                {
+                    var at=OpenGround(game,start+new Vector2(52,18+i*12));
+                    game.StageCheck(-1,Role.Line,at);
+                }
+                Advance(105);
+                Check(calls.Exists(c=>c.Serial>calm && ReportsFight(c)),mode+" had no contact reports");
+                var urgent=calls.FindAll(c=>SquadVoices.Priority(c.Say)>=4);
+                int voiced=aired.Count(c=>SquadVoices.Priority(c.Say)>=4);
+                Check(urgent.Count>0 && voiced>0,mode+" never heard an urgent call");
+                if (mode!=Chatter.Full)
+                    foreach (var call in urgent)
+                        if (game.Groups[call.Unit].LostAt<0)
+                            Check(aired.Exists(line=>Covers(line,call)),
+                                $"{mode} missed {game.Groups[call.Unit].Call} {call.Say}@{call.At}: "+Describe(aired));
+                int lines=voices.Spoken;
+                string summary=$"{mode} {calls.Count} calls, {lines} lines ({lines*60/game.Seconds:F1}/min), "+
+                    $"{samples/22050f/game.Seconds:P1} airtime, {voices.Held} held, {voiced}/{urgent.Count} urgent voiced";
+                return (lines,history,summary);
+            }
+            finally
+            {
+                SquadVoices.Chatter=previous;
+                net.Sent-=calls.Add;
+                voices.Dispose();
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        // A repeated report can represent the same injury. For competing
+        // reports in the queue, the worse (or newer on a tie) survives.
+        static bool Covers(RadioCall aired,RadioCall call)
+        {
+            if (aired.Unit!=call.Unit) return false;
+            if (aired.Say==call.Say) return true;
+            if (aired.Say==Say.ManDown && call.Say==Say.Wounded) return false;
+            if (aired.Say==Say.Wounded && call.Say==Say.ManDown && aired.At<=call.At)
+                return call.At-aired.At<=30*Production.TicksPerSecond;
+            if (Math.Abs(aired.At-call.At)>12*Production.TicksPerSecond) return false;
+            int difference=SquadVoices.Priority(aired.Say)-SquadVoices.Priority(call.Say);
+            return difference>0 || difference==0 && aired.Serial>call.Serial;
         }
 
         static void Dispatches(Battlefield map,Vector2 start)
