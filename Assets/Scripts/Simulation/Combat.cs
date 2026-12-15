@@ -12,12 +12,13 @@ namespace Siltline
     public enum Strike { Ground, Wall, Person, Armor }
 
     // The core knocks people off their feet. Fragments and pressure travel
-    // farther. HE hits harder locally, while a mortar covers a wider area.
+    // farther. A tank's HE shell is the larger charge: it throws fragments at
+    // least as far as a mortar bomb and hits much harder close in.
     internal sealed class BlastCharge
     {
         internal static readonly BlastCharge Grenade=new(scale:1,core:2,fragments:5,radius:4.5f,reach:8,severity:.87f);
         internal static readonly BlastCharge Mortar=new(scale:1.4f,core:6,fragments:81,radius:40,reach:55,severity:.6f);
-        internal static readonly BlastCharge Tank=new(scale:1.85f,core:7,fragments:12,radius:16,reach:26,severity:.75f,shock:280);
+        internal static readonly BlastCharge Tank=new(scale:1.85f,core:7,fragments:81,radius:40,reach:55,severity:.75f,shock:280);
 
         internal readonly float Scale,Core,Fragments,FragmentRadius,PressureRadius,Severity,Shock;
 
