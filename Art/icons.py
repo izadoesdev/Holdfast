@@ -16,8 +16,8 @@ def line(*points, w=2):
     d.line(xy(points), ink, width=int(w*12), joint="curve")
 
 
-def shape(*points):
-    d.polygon(xy(points), ink)
+def shape(*points, fill=ink):
+    d.polygon(xy(points), fill)
 
 
 def box(x,y,a,b):
@@ -55,6 +55,17 @@ for i in range(32):
     elif i == 6:
         line(2,18,15,18,15,15,4,15,4,18,4,10,9,10,10,14,14,4,18,4,21,12)
         shape(17,11,23,11,22,16,16,16)
+    elif i == 7:
+        # Outpost with a clear entrance below the hut.
+        shape(8.5,2.5,15.5,2.5,19.5,5.5,22,10,22,15,19.5,19,15.5,21.5,14.5,20.5,14.5,19,
+              17.5,17.25,19,14.5,19,10.5,17.5,7.75,14.25,5.5,9.75,5.5,6.5,7.75,5,10.5,5,14.5,
+              6.5,17.25,9.5,19,9.5,20.5,8.5,21.5,4.5,19,2,15,2,10,4.5,5.5)
+        box(9,9.5,15,15.5)
+    elif i == 8:
+        # Bunkhouse bed and pillow.
+        shape(2,5.75,2.75,5,4,5,4.75,5.75,4.75,12.5,19.25,12.5,19.25,12.25,20,11.5,21.25,11.5,
+              22,12.25,22,18.25,21.25,19,20,19,19.25,18.25,19.25,16.5,4.75,16.5,4.75,18.25,4,19,2.75,19,2,18.25)
+        shape(7.75,7.5,11,7.5,13.25,9.75,13.25,10,7.75,10,7.25,9.5,7.25,8)
     elif i == 9:
         box(2,5,14,15)
         shape(16,9,19,9,22,13,22,16,16,16)
@@ -66,9 +77,12 @@ for i in range(32):
         line(12,5,12,1)
         shape(13,1,20,1,18,4,13,4)
     elif i == 11:
-        line(3,7,12,2,21,7,21,17,12,22,3,17,3,7,12,12,21,7)
-        line(12,12,12,22)
-        line(8,5,16,9)
+        # Three solid carton faces leave the seams open at small sizes.
+        shape(11.8,3,12.2,3,19.43,5.811,19.65,6.031,12,9.55,4.35,6.031,4.57,5.811)
+        shape(2,8.523,2.55,7.973,10.35,11.561,10.75,11.961,10.75,20.574,10.35,20.974,
+              10.15,20.974,2.45,16.97,2,16.52)
+        shape(22,8.523,21.45,7.973,13.65,11.561,13.25,11.961,13.25,20.574,13.65,20.974,
+              13.85,20.974,21.55,16.97,22,16.52)
     elif i == 12:
         for x,y,r in [(7,10,3.1),(16,8,3.7)]:
             dot(x,y,r)
@@ -112,6 +126,17 @@ for i in range(32):
         line(12,6,12,12,16,15)
     elif i == 24:
         shape(12,2,22,21,12,16,2,21)
+    elif i == 25:
+        # Research flask. Keep both walls intact beside the liquid level.
+        shape(8.25,2,15.75,2,16.5,2.75,16.5,4.5,16,5,15,5,15,9,21.5,19.5,21.5,20.75,
+              20.25,22,3.75,22,2.5,20.75,2.5,19.5,9,9,9,5,8,5,7.5,4.5,7.5,2.75)
+        shape(8.875,14.25,15.125,14.25,16.75,16.75,7.25,16.75,fill=(0,0,0,0))
 
 folder = Path(__file__).resolve().parents[1] / "Assets" / "Resources" / "Field"
-sheet.resize((1024, 512), Image.Resampling.LANCZOS).save(folder / "Icons.png")
+sheet = sheet.resize((1024, 512), Image.Resampling.LANCZOS)
+# Clear Lanczos fringes from the two-unit margin on the filled site marks.
+d = ImageDraw.Draw(sheet)
+for i in (7,8,11,25):
+    x,y = i%8*128,i//8*128
+    d.rectangle((x,y,x+127,y+127), outline=(0,0,0,0), width=round(2*128/24))
+sheet.save(folder / "Icons.png")

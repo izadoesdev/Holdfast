@@ -147,9 +147,9 @@ namespace Siltline
 
         static (int picture,int icon) Art(Works type) => type switch
         {
-            Works.Trench=>(24,41), Works.ForwardBase=>(25,10), Works.Clinic=>(26,2), Works.Research=>(38,27),
-            Works.Depot=>(36,11), Works.Relay=>(37,27), Works.Bunkhouse=>(38,30),
-            Works.Bunker=>(31,36), Works.Outpost=>(31,10), Works.MGNest=>(32,37), Works.Sandbags=>(33,38),
+            Works.Trench=>(24,41), Works.ForwardBase=>(25,10), Works.Clinic=>(26,2), Works.Research=>(38,25),
+            Works.Depot=>(36,11), Works.Relay=>(37,27), Works.Bunkhouse=>(38,8),
+            Works.Bunker=>(31,36), Works.Outpost=>(31,7), Works.MGNest=>(32,37), Works.Sandbags=>(33,38),
             Works.Wire=>(34,39), Works.TankTraps=>(35,40), _=>(27,3)
         };
         public static int Glyph(Works type) => Art(type).icon;
