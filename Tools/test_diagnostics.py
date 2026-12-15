@@ -84,6 +84,8 @@ class Harness
                 for (int i=1;i<=6;i++) { d.BeginMatch(facts); d.EndMatch("left",60*i); }
                 Check(warnings==1 && d.Enabled && !File.Exists(Path.Combine(folder,"matches.ndjson")),"busy lock");
             }
+            // The other player releases its lock by removing the file.
+            File.Delete(Path.Combine(folder,"matches.lock"));
             d.Flush();
             d.Flush();
             return;
@@ -383,6 +385,18 @@ class DiagnosticsTests(unittest.TestCase):
         _, warnings = self.run_case("blocked")
         self.assertEqual(len(warnings), 1)
         self.assertEqual([r["minutes"] for r in self.history()], [3, 4, 5, 6])
+
+    def test_stale_lock_is_recovered_and_released(self):
+        # A crashed player leaves its lock behind. Unity's runtimes don't enforce
+        # FileShare across processes, so the lock is the file itself.
+        self.folder.mkdir()
+        lock = self.folder/"matches.lock"
+        lock.write_text("")
+        os.utime(lock, (1, 1))
+        _, warnings = self.run_case("writer", 0)
+        self.assertEqual(warnings, [])
+        self.assertEqual([r["minutes"] for r in self.history()], list(range(1, 11)))
+        self.assertFalse(lock.exists())
 
     def test_clear_skips_open_writer(self):
         self.run_case("active")

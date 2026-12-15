@@ -117,6 +117,9 @@ namespace Siltline
 
         const string Day = "yyyy-MM-dd", Stamp = "yyyyMMdd-HHmmss";
         const int HistoryLimit = 200;
+        // Real seconds, compared with file times: a crashed player's lock, and how
+        // recently another player must have written its event file to count as open.
+        const double StaleLock = 30, ActiveFile = 600;
         static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
         static readonly string[] Names = {
             "match_start", "match_end", "match_stall", "unit_stuck", "objective_empty", "objective_regained",
@@ -480,14 +483,42 @@ namespace Siltline
             return (samples[(n-1)/2]+samples[n/2])*.5f;
         }
 
-        // The lock contains no data. Keep its name stable so two players can never
-        // hold locks on different inodes. No waiting for another player mid-frame.
-        FileStream TryLock()
+        // Unity's Mono and IL2CPP enforce FileShare only inside one process, so
+        // another player is kept out by the lock file's existence: CreateNew is
+        // atomic on every platform. A lock left by a crashed player goes stale.
+        // No waiting for another player mid-frame.
+        sealed class HistoryLock : IDisposable
         {
-            string path = Path.Combine(folder,"matches.lock");
-            try { return File.Open(path,FileMode.OpenOrCreate,FileAccess.Write,FileShare.None); }
-            catch (IOException) when (File.Exists(path)) { return null; }
+            readonly string path;
+            FileStream file;
+            HistoryLock(string path, FileStream file) { this.path = path; this.file = file; }
+
+            internal static HistoryLock Take(string folder)
+            {
+                string path = Path.Combine(folder,"matches.lock");
+                for (int attempt=0;attempt<2;attempt++)
+                {
+                    try { return new HistoryLock(path,File.Open(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)); }
+                    catch (IOException)
+                    {
+                        // A lock released since the attempt reads as long stale: retry once.
+                        if (attempt > 0 || (DateTime.UtcNow-File.GetLastWriteTimeUtc(path)).TotalSeconds < StaleLock) return null;
+                        try { File.Delete(path); } catch (IOException) { return null; }
+                    }
+                }
+                return null;
+            }
+
+            public void Dispose()
+            {
+                if (file == null) return;
+                file.Dispose();
+                file = null;
+                try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
         }
+
+        HistoryLock TryLock() => HistoryLock.Take(folder);
 
         void Busy()
         {
@@ -601,8 +632,17 @@ namespace Siltline
                 DateTime.TryParseExact(name.Substring(7,15),Stamp,Invariant,DateTimeStyles.None,out date);
         }
 
-        // An event file is opened exactly once, with CreateNew. Never unlink it
-        // until we have confirmed that the owner has closed its writer.
+        // Another running player may still be writing its newest event file, and
+        // Unity's runtimes cannot tell from here whether it is open. Automatic
+        // retention leaves another player's recent file alone. Clear, asked for by
+        // the player, removes it anyway: on macOS the other writer keeps its
+        // unlinked file and loses only what it writes afterwards.
+        // Event files rotate daily, so an open one is named today or yesterday.
+        bool Active(string path, DateTime named, DateTime now) =>
+            !Path.GetFileName(path).Contains("-"+suffix) && named >= now.Date.AddDays(-1) &&
+            (DateTime.UtcNow-File.GetLastWriteTimeUtc(path)).TotalSeconds < ActiveFile;
+
+        // Windows refuses to delete a file another player holds open.
         static bool TryDelete(string path)
         {
             try
@@ -620,7 +660,7 @@ namespace Siltline
             var paths = new List<string>();
             foreach (string path in Directory.GetFiles(folder,"events-*.ndjson"))
             {
-                if (!EventDate(path,out var date)) continue;
+                if (!EventDate(path,out var date) || !clear && Active(path,date,now)) continue;
                 if (clear || date < now.AddDays(-maxDays)) TryDelete(path);
                 else paths.Add(path);
             }
@@ -724,7 +764,7 @@ namespace Siltline
                     if (e.Warn && (now-lastWarning).TotalSeconds >= 10 && warned.Add((e.Kind,e.A)))
                     {
                         lastWarning = now;
-                        Notify($"Siltline {Names[(int)e.Kind]} at {e.Seconds:F1} s");
+                        Notify($"{Names[(int)e.Kind]} at {e.Seconds:F1} s");
                     }
                 }
                 if (dropped > 0)
