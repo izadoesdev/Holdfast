@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -10,8 +11,46 @@ namespace Siltline.Editor
             if (!ok) throw new InvalidOperationException("Loose debris: "+reason);
         }
 
+        static void SpriteLayers()
+        {
+            var mesh=new Mesh();
+            var smoke=new Mesh();
+            try
+            {
+                var indices=new List<ushort>();
+                var points=new List<FieldEffects.TintVertex>();
+                var glow=new Color(3,.2f,.1f,.75f);
+                // Grow across a buffer boundary, shrink to one quad, clear,
+                // then repopulate on the opposite side of the field.
+                int peak=0;
+                foreach (int count in new[]{0,4,512,516,4,0,0,8})
+                {
+                    points.Clear();
+                    for (int i=0;i<count;i++)
+                        points.Add(new(new Vector3(i%2,(i>>1)%2,count),glow));
+                    FieldEffects.Upload(mesh,points,indices);
+                    peak=Math.Max(peak,count);
+                    Check(mesh.vertexCount>=peak && (peak==0 || mesh.GetIndexCount(0)==count/4*6),
+                        "wrong active draw range or buffer shrank after a burst");
+                    if (count==0) continue;
+                    var tris=mesh.triangles;
+                    Check(tris[^1]==count-1 && mesh.colors[count-1]==glow && mesh.bounds.center==new Vector3(.5f,.5f,count)
+                        && mesh.bounds.size==new Vector3(1,1,0),"stale sprite bounds, tint or topology");
+                }
+                var clouds=new List<FieldEffects.CloudVertex>();
+                foreach (var point in points) clouds.Add(new(point.Position,glow,new Vector4(1,0,4,.25f)));
+                FieldEffects.Upload(smoke,clouds,indices);
+                var uv=new List<Vector4>();
+                smoke.GetUVs(0,uv);
+                Check(smoke.bounds==mesh.bounds && smoke.colors[0]==glow && uv[7]==new Vector4(1,0,4,.25f),
+                    "smoke lost its position, tint, radius or phase");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(mesh); UnityEngine.Object.DestroyImmediate(smoke); }
+        }
+
         public static void Run()
         {
+            SpriteLayers();
             var wave=new FieldEffects.Wave(Vector3.zero,500,1);
             Check(!wave.Sample(499,out _,out _) && wave.Sample(500,out _,out float origin) &&
                 wave.Sample(503,out _,out float first) && wave.Sample(506,out _,out float last) &&

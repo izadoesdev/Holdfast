@@ -296,11 +296,10 @@ namespace Siltline
                     float radius=0,float phase=0)
         {
             if (vertices.Count>=60000) return;
-            vertices.Add(foot-baseEdge); vertices.Add(tip-tipEdge);
-            vertices.Add(tip+tipEdge); vertices.Add(foot+baseEdge);
-            shades.Add(low); shades.Add(high); shades.Add(high); shades.Add(low);
-            tex.Add(new Vector4(0,0,radius,phase)); tex.Add(new Vector4(0,1,radius,phase));
-            tex.Add(new Vector4(1,1,radius,phase)); tex.Add(new Vector4(1,0,radius,phase));
+            vertices.Add(new(foot-baseEdge,low,new(0,0,radius,phase)));
+            vertices.Add(new(tip-tipEdge,high,new(0,1,radius,phase)));
+            vertices.Add(new(tip+tipEdge,high,new(1,1,radius,phase)));
+            vertices.Add(new(foot+baseEdge,low,new(1,0,radius,phase)));
         }
 
         void Damage(in Wake v,Vector3 right,Vector3 up,float zoom,float wind)

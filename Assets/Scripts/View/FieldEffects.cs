@@ -34,17 +34,26 @@ namespace Siltline
         readonly Mesh tracks, scars, clouds, fire, contacts;
         readonly Material dust, smoke;
         readonly Texture3D turbulence;
-        readonly List<Vector3> sparks = new List<Vector3>(8192);
-        readonly List<Color> sparkTint = new List<Color>(8192);
-        readonly List<Vector3> contactPoints=new(8192);
-        readonly List<Color> contactTint=new(8192);
+        internal readonly struct TintVertex
+        {
+            public readonly Vector3 Position;
+            public readonly Color Tint;
+            public TintVertex(Vector3 point,Color tint) { Position=point; Tint=tint; }
+        }
+
+        internal readonly struct CloudVertex
+        {
+            public readonly TintVertex Corner;
+            public readonly Vector4 UV;
+            public CloudVertex(Vector3 point,Color tint,Vector4 uv) { Corner=new(point,tint); UV=uv; }
+        }
+
+        readonly List<TintVertex> sparks=new(8192),contactPoints=new(8192);
         readonly List<(Vector3 origin,bool ruin,Structure house)> vents = new();
         readonly List<(Vector3 origin,int tick,float radius,TumblingPiece[] pieces)> collapses=new(16);
         internal int Sprites => (vertices.Count+sparks.Count)/4;
-        readonly List<Vector3> vertices = new List<Vector3>(8192);
-        readonly List<Vector4> tex = new List<Vector4>(8192);
-        readonly List<Color> shades = new List<Color>(8192);
-        readonly List<int> faces = new List<int>(12288);
+        readonly List<CloudVertex> vertices=new(8192);
+        readonly List<ushort> faces=new(12288);
         const int PuffCount = 16;
         readonly Vector3[] puffRight = new Vector3[PuffCount], puffUp = new Vector3[PuffCount];
         readonly Vector3[] rim = new Vector3[9];
@@ -239,7 +248,7 @@ namespace Siltline
                 scarPending=0;
                 swept=false;
             }
-            vertices.Clear(); shades.Clear(); tex.Clear(); sparks.Clear(); sparkTint.Clear();
+            vertices.Clear(); sparks.Clear();
             var view = camera.transform;
             var right = view.right;
             var up = view.up;
@@ -287,9 +296,9 @@ namespace Siltline
             bool lit=flashes[0].w>0;
             if (lit || litLastFrame) Shader.SetGlobalVectorArray(Flashes,flashes);
             litLastFrame=lit;
-            if (sparks.Count!=0 || fire.vertexCount!=0) Upload(fire,sparks,sparkTint,false);
+            Upload(fire,sparks,faces);
             DrawSmoke(right,up);
-            Upload(clouds,vertices,shades,true);
+            Upload(clouds,vertices,faces);
         }
 
         // Upload the entries written since the last upload, splitting only
@@ -692,10 +701,8 @@ namespace Siltline
                     float spin=a+u*11;
                     var edge=(right*Mathf.Cos(spin)+up*Mathf.Sin(spin))*.054f;
                     var side=(up*Mathf.Cos(spin)-right*Mathf.Sin(spin))*.021f;
-                    sparks.Add(point-edge-side); sparks.Add(point-edge+side);
-                    sparks.Add(point+edge+side); sparks.Add(point+edge-side);
                     var tint=leaves && j%2==0 ? new Color(.38f,.43f,.15f,1-u) : new Color(.69f,.49f,.26f,1-u);
-                    for (int k=0;k<4;k++) sparkTint.Add(tint);
+                    Quad(point-edge-side,point-edge+side,point+edge+side,point+edge-side,tint,tint);
                 }
             }
         }
@@ -734,55 +741,51 @@ namespace Siltline
 
             void Corner(Vector3 u,Vector3 diagonal,Vector3 v)
             {
-                contactPoints.Add(centre); contactPoints.Add(u);
-                contactPoints.Add(Place(c+diagonal*.7071f)); contactPoints.Add(v);
-                contactTint.Add(tint); contactTint.Add(Color.clear);
-                contactTint.Add(Color.clear); contactTint.Add(Color.clear);
+                contactPoints.Add(new(centre,tint)); contactPoints.Add(new(u,Color.clear));
+                contactPoints.Add(new(Place(c+diagonal*.7071f),Color.clear)); contactPoints.Add(new(v,Color.clear));
             }
         }
 
         internal void DrawContacts()
         {
-            if (contactPoints.Count==0 && contacts.vertexCount==0) return;
-            Upload(contacts,contactPoints,contactTint,false);
+            Upload(contacts,contactPoints,faces);
             contactPoints.Clear();
-            contactTint.Clear();
         }
 
-        // The layers use the same quad topology. The vertex count grows in
-        // steps of 128 quads, so the index buffer is rebuilt only when a fight
-        // gets much busier, not every time a mote comes or goes.
-        void Upload(Mesh mesh,List<Vector3> points,List<Color> colors,bool textured)
+        static readonly VertexAttributeDescriptor[] FlatLayout={
+            new(VertexAttribute.Position),new(VertexAttribute.Color,VertexAttributeFormat.Float32,4)};
+        static readonly VertexAttributeDescriptor[] CloudLayout={
+            FlatLayout[0],FlatLayout[1],new(VertexAttribute.TexCoord0,VertexAttributeFormat.Float32,4)};
+
+        // Share quad topology across layers. Keep the large buffers after a burst,
+        // but draw and bound only the live prefix, even on the first quiet frame.
+        internal static void Upload<T>(Mesh mesh,List<T> points,List<ushort> indices) where T:struct
         {
             int count=points.Count;
-            int size=count==0 ? 0 : (count/4+127)/128*128*4;
-            if (size>count)
+            if (count==0)
             {
-                var rest=points[count-1];
-                for (int i=count; i<size; ++i) { points.Add(rest); colors.Add(Color.clear); }
-            }
-            bool resize=mesh.vertexCount!=size;
-            if (resize) mesh.Clear();
-            if (size==0) return;
-            mesh.SetVertices(points,0,size,MeshUpdateFlags.DontRecalculateBounds);
-            mesh.SetColors(colors);
-            if (textured)
-            {
-                while (tex.Count<size) tex.Add(default);
-                mesh.SetUVs(0,tex,0,size);
-            }
-            if (!resize)
-            {
-                mesh.RecalculateBounds();
+                if (mesh.vertexCount!=0 && mesh.GetIndexCount(0)!=0)
+                    mesh.SetSubMesh(0,new SubMeshDescriptor(0,0),MeshUpdateFlags.DontRecalculateBounds);
                 return;
             }
-            int indices=size/4*6;
-            while (faces.Count<indices)
+            if (count>mesh.vertexCount)
             {
-                int k=faces.Count/6*4;
-                faces.Add(k); faces.Add(k+1); faces.Add(k+2); faces.Add(k); faces.Add(k+2); faces.Add(k+3);
+                int size=(count+511)&~511;
+                mesh.SetVertexBufferParams(size,typeof(T)==typeof(CloudVertex) ? CloudLayout : FlatLayout);
+                int length=size/4*6;
+                while (indices.Count<length)
+                {
+                    int k=indices.Count/6*4;
+                    indices.Add((ushort)k); indices.Add((ushort)(k+1)); indices.Add((ushort)(k+2));
+                    indices.Add((ushort)k); indices.Add((ushort)(k+2)); indices.Add((ushort)(k+3));
+                }
+                mesh.SetIndexBufferParams(length,IndexFormat.UInt16);
+                mesh.SetIndexBufferData(indices,0,0,length,MeshUpdateFlags.DontRecalculateBounds);
+                mesh.subMeshCount=1;
             }
-            mesh.SetTriangles(faces,0,indices,0);
+            mesh.SetVertexBufferData(points,0,0,count,0,MeshUpdateFlags.DontRecalculateBounds);
+            mesh.SetSubMesh(0,new SubMeshDescriptor(0,count/4*6));
+            mesh.bounds=mesh.GetSubMesh(0).bounds;
         }
 
         void Puff(Vector3 point,Vector3 u,Vector3 w,Color color)
@@ -920,8 +923,7 @@ namespace Siltline
         void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color ca,Color cb,Color cc,Color cd)
         {
             if (sparks.Count>=60000) return;
-            sparks.Add(a); sparks.Add(b); sparks.Add(c); sparks.Add(d);
-            sparkTint.Add(ca); sparkTint.Add(cb); sparkTint.Add(cc); sparkTint.Add(cd);
+            sparks.Add(new(a,ca)); sparks.Add(new(b,cb)); sparks.Add(new(c,cc)); sparks.Add(new(d,cd));
         }
 
         void Streak(Vector3 tail,Vector3 head,Vector3 toward,float width,Color cold,Color lit)
