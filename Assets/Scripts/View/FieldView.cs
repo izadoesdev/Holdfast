@@ -695,7 +695,7 @@ namespace Siltline
         public int VisibleGroups => groups.Count;
         public static float Radius(Group group) => group.Role switch
         {
-            Role.Tank => 4.5f, Role.IFV => 4.1f,
+            Role.Tank => 4.5f, Role.IFV => 3.6f,
             Role.Mole => 3.9f, Role.Hauler => 4.3f,
             Role.Warden or Role.AFV or Role.Ambulance or Role.Workshop => 3.3f, _ => .67f
         };

@@ -171,6 +171,13 @@ namespace Siltline.Editor
                     {
                         Require(v.Axles.Length==2*v.Hubs.Length && v.LeftBelt && v.RightBelt,
                             $"{role}: disconnected track supports");
+                        if (role is Role.Tank or Role.IFV)
+                        {
+                            // The hub spacing must leave a small gap between tyres.
+                            // A stale roll radius makes them visibly slide on the belt.
+                            float gap=(v.Rear-v.Front)/(v.Hubs.Length-1)-2*v.Radius;
+                            Require(gap>0 && gap<v.Pitch*.5f,asset+" track radius differs from axle spacing");
+                        }
                         FieldView.RollTracks(v,0,.04f);
                         float arc=.04f*v.Track;
                         Require(Mathf.Abs(v.Run.x-(v.Pitch-arc))<.0001f && Mathf.Abs(v.Run.y-arc)<.0001f &&

@@ -77,7 +77,7 @@ def lamps(m, front, rear):
 
 
 def heavy(m):
-    machines.tracks(m,8,1.49,.84)
+    machines.tracks(m)
     m.hull([(.37,2.012,6.093,.26,0,.054),(1.047,2.259,7.081,.32,0,.036),
             (1.235,3.782,7.381,.367,0,-.019),(1.481,3.577,6.239,.401,0,.487),
             (1.596,3.201,5.417,.438,0,.616)],"armor","fleck",{(0,0):"dust",(2,0):"fleck"})
@@ -103,41 +103,18 @@ def heavy(m):
 
 
 def ifv(m):
-    machines.tracks(m,7,1.255,.684)
-    shoulder,nose=2.199,-1.976
-    m.hull([(.377,1.759,5.35,.253,0,.195),(1.198,2.026,6.504,.211,0,-.014),
-            (1.411,3.173,6.518,.19,0,-.061),
-            (shoulder,2.798,3.202-nose,.247,0,(3.202+nose)/2),
-            (2.361,2.467,4.483,.26,0,.909)],"armor","hull",{(2,0):"fleck",(3,0):"panel"})
-    m.pipe((.166,2.338,0),(.166,2.595,0),.784,"trim",n=16)
-    lamps(m,(1.13,1.428,-3.274),(1.115,1.94,3.31))
-    angle=-30.38
-    bars(m,(0,(shoulder+1.411)*.5+.011,(nose-3.32)*.5),.933,1.137,angle)
+    # Round roof lids and a long folded cover on the left shoulder.
+    roll(m,(-.756,2.996,-.288),(-.756,2.996,1.203),.208,"tarp")
+    bars(m,(0,2.841,1.344),2.319,.291)
+    bars(m,(0,1.999,-2.629),1.074,1.071,-54.6)
     for s in machines.SIDES:
-        m.rounded((s*.843,1.516,3.245),(.157,1.767,.357),"armor",.045)
-        m.pipe((s*.771,.746,3.487),(s*.906,.746,3.487),.085,"steel",cap="rim",n=10)
-        m.block((s*.833,.749,3.367),(.132,.21,.255),"armor",.028)
-        for y in (1.112,1.799):
-            m.rounded((s*.358,y,3.292),(.683,.611,.236),"crate",.028)
-            m.block((s*.358,y,3.405),(.107,.586,.024),"web")
-        for y in (1.218,1.569):
-            rail(m.detail,(s*.947,y,3.068),(s*1.304,y,3.068),(0,-.047,.378))
-        for j in range(4):
-            z=-1.012+1.151*j
-            m.rounded((s*1.511,1.786,z),(.332,.547,1.108),"hull",.047,top="panel")
-            m.block((s*1.678,1.811,z),(.026,.208,.994),"team" if j==1 else "rubber")
-            machines.studs(m.detail,(s*1.669,1.621,z-.501),(s*1.669,1.621,z+.501),
-                           5,.023,"steel",(s,0,0))
-        roll(m,(s*1.362,2.227,-1.426),(s*1.362,2.227,2.752),.188,"tarp")
-        m.rounded((s*.929,(shoulder+1.411)*.5+.018,(nose-3.32)*.5),
-                  (.626,.074,.988),"alloy",.022,rotation(angle),top="louver" if s>0 else "panel")
-    m.block((0,1.532,3.241),(1.57,1.622,.142),"rubber",.037)
-    m.rounded((0,2.499,2.191),(2.565,.452,2.01),"fleck",.071,top="panel",cut=.203)
-    bars(m,(0,2.742,2.856),1.741,.367)
-    for s in machines.SIDES:
-        m.pipe((s*.567,2.711,1.987),(s*.567,2.806,1.987),.492,"trim",cap="armor",n=14)
-        m.pipe((s*.567,2.799,1.987),(s*.567,2.844,1.987),.443,"hull",cap="panel",n=14)
-        rail(m.detail,(s*.427,2.835,2.19),(s*.673,2.835,2.19),(0,.087,0))
+        m.pipe((s*.609,2.811,2.049),(s*.609,2.889,2.049),.496,"trim",cap="armor",n=14)
+        m.pipe((s*.609,2.882,2.049),(s*.609,2.951,2.049),.438,"hull",cap="fleck",n=14)
+        rail(m.detail,(s*.465,2.937,2.161),(s*.753,2.937,2.161),(0,.087,0))
+        m.rounded((s*1.648,2.024,-1.342),(.145,.34,1.097),"olive",.051)
+        for z in (-1.689,-.991):
+            m.block((s*1.65,2.024,z),(.168,.362,.087),"web",.018)
+        rail(m.detail,(s*1.571,1.789,-.35),(s*1.571,1.789,2.376),(.112*s,.062,0))
 
 
 def warden(m):
@@ -207,7 +184,10 @@ def dress(m):
     if m.name=="Warden":
         warden(m)
         return m
-    build={"Tank":heavy,"IFV":ifv,"AFV":relay}[m.name]
+    if m.name=="IFV":
+        ifv(m)
+        return m
+    build={"Tank":heavy,"AFV":relay}[m.name]
     body=Model(m.name,m.atlas)
     for part in m.parts:
         if "_Wheel" in part.name:

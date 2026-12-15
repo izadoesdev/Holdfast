@@ -29,10 +29,10 @@ namespace Siltline
                 if (film==null) return;
                 var (height,span)=role switch
                 {
-                    Role.Mole=>(2.1f,4.85f), Role.Tank=>(1.85f,4.46f),
+                    Role.Mole=>(2.1f,4.85f), Role.Tank=>(1.85f,4.76f),
                     Role.Hauler=>(1.89f,4.14f), Role.Warden=>(1.45f,2.91f),
                     Role.AFV=>(2.26f,3.89f), Role.Workshop=>(1.94f,3.55f),
-                    Role.IFV=>(1.9f,3.67f), _=>(1.78f,3.18f)
+                    Role.IFV=>(1.96f,3.51f), _=>(1.78f,3.18f)
                 };
                 var focus=body.position+Vector3.up*height;
                 if (role==Role.Mole) focus-=body.forward*1.78f;

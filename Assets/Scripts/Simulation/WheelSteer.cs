@@ -10,7 +10,8 @@ namespace Siltline
         internal readonly float Rear, Wheelbase, HalfTrack, Radius, MaxRack;
         internal static readonly AxleLayout Truck=new(2.736f,(1.556f+3.019f)*.5f,1.035f);
         static readonly AxleLayout carrier=new(1.7f,1.58f,1.069f);
-        static readonly AxleLayout van=new(1.73f,1.53f,.93f);
+        static readonly AxleLayout van=new(1.505f,1.468f,.924f);
+        static readonly AxleLayout workshop=new(1.99f,1.85f,.987f);
         static readonly AxleLayout relay=new(1.68f,(.48f+1.79f)*.5f,1.052f);
 
         AxleLayout(float front,float rear,float halfTrack)
@@ -29,7 +30,8 @@ namespace Siltline
             Role.Hauler=>Truck,
             Role.Warden=>carrier,
             Role.AFV=>relay,
-            Role.Ambulance or Role.Workshop=>van,
+            Role.Ambulance=>van,
+            Role.Workshop=>workshop,
             _=>default
         };
     }

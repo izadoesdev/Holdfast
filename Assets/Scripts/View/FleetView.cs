@@ -163,7 +163,8 @@ namespace Siltline
                 TailLight=model switch
                 {
                     "Hauler"=>new Vector3(.95f,1,4.29f),
-                    "IFV"=>new Vector3(1.115f,1.94f,3.31f),
+                    "Workshop"=>new Vector3(.91f,.98f,2.82f),
+                    "IFV"=>new Vector3(1.115f,1.94f,2.79f),
                     "Warden"=>new Vector3(.97f,1.319f,2.58f),
                     "AFV"=>new Vector3(.932f,1.445f,2.821f),
                     "Tank"=>new Vector3(1.27f,1.355f,3.7f),
@@ -173,8 +174,8 @@ namespace Siltline
                 // spring rate relative to the empty truck, tread half-width.
                 (PitchGain,RollGain,RideRate,PrintWidth)=model switch
                 {
-                    "Ambulance"=>(1.04f,1.12f,.94f,.177f),
-                    "Workshop"=>(.92f,.97f,.88f,.177f),
+                    "Ambulance"=>(1.04f,1.12f,.94f,.1715f),
+                    "Workshop"=>(.92f,.97f,.88f,.1985f),
                     "AFV"=>(.77f,.72f,1.08f,.222f),
                     "Warden"=>(.86f,.78f,1.14f,.231f),
                     "Tank"=>(.32f,.28f,.78f,.42f),
@@ -194,7 +195,7 @@ namespace Siltline
                 {
                     Track=model switch { "Mole"=>1.127f, "IFV"=>1.255f, _=>1.49f };
                     Pitch=model=="Mole" ? .231f : .28f;
-                    Radius=model=="Mole" ? .289f : .411f;
+                    Radius=model switch { "Mole"=>.289f, "IFV"=>.525f, _=>.411f };
                     // Each hub mesh spans the hull. The ground under its
                     // two shoes is independent, not a reading down the keel.
                     for (int i=0;i<Hubs.Length;i++)
