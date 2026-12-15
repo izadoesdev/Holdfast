@@ -44,12 +44,8 @@ namespace Siltline
             Subject=subject;
             Amount=amount;
             if (benefit==null) Unlock=subject;
-            Benefit=benefit!=null ? (amount==0 ? benefit : string.Format(benefit,amount)) : (subject switch
-            {
-                Role.IFV => "Unlock Badger and Bradley",
-                Role.AFV => "Unlock Swift and Marten",
-                _ => "Unlock "+Profile.Roster[(int)subject].Name
-            });
+            Benefit=benefit==null ? "Unlock "+Profile.Roster[(int)subject].Name :
+                amount==0 ? benefit : string.Format(benefit,amount);
         }
 
         public static readonly ResearchNode[] Tree =

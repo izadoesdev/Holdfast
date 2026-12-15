@@ -19,7 +19,7 @@ namespace Siltline
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
-        PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
+        PostRunners, FindReport, VisitReport, NextAlert, ReturnView,
         AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic
     }
@@ -1279,7 +1279,7 @@ namespace Siltline
                     }
                     return;
                 }
-                if (hit.action is Action.Tab or Action.Blueprint or Action.NextModel) return;
+                if (hit.action is Action.Tab or Action.Blueprint) return;
                 bool shift = k != null && k.shiftKey.isPressed;
                 bool fortify = k != null && k.altKey.isPressed;
                 if (fortify && HoveredStructure==null && (hit.action == Action.Map || !OverHud) &&
@@ -2105,9 +2105,6 @@ namespace Siltline
                         "A runner will collect supplies as needed" : "Runners will finish their current trips");
                     else if (id==0) Result(runnerError,"Runners called back");
                     else Result(runnerError,$"Runner sent from {hud.Outpost.Name}");
-                    break;
-                case Action.NextModel:
-                    hud.NextModel(id);
                     break;
                 case Action.Buy:
                     var model=Profile.Orders[id];

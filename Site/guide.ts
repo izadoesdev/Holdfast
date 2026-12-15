@@ -155,6 +155,8 @@ export const systems = [
     scene: "Footprints alongside parallel vehicle tracks in the snow.",
     notes: [
       ["On foot", "People can vault low barriers when moving through the district."],
+      ["Ground vehicles", "The carrier has four wheels and the relay has six. The tank sits low on its tracks. The taller IFV has a rear ramp, and the excavator has a folding arm."],
+      ["Support vehicles", "Look for a canvas cover on the supply truck, a pulse mark on the ambulance and a crane on the workshop."],
       ["Turning space", "Wheeled vehicles turn in arcs, while tracked excavators can pivot in place."],
       ["Snow", "Movement leaves visible tracks in the snow."],
       ["Changing pace", "Hold <kbd>Shift</kbd> and right-click to run. Vehicles keep their normal pace."],

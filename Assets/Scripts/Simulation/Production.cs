@@ -191,31 +191,11 @@ namespace Siltline
         }
 
         public string Enqueue(Role role,bool fleet=false,Site post=null) => OrderUnit(Company,role,fleet,post);
-        internal string Enqueue(Profile unit,Site post=null) => OrderUnit(Company,unit,false,post);
+        internal string Enqueue(Profile unit,Site post=null) => OrderUnit(Company,unit.Family,false,post);
 
         internal string OrderUnit(Force f,Role role,bool fleet=false,Site post=null,StaffRequest request=null)
         {
             var unit=Profile.Roster[(int)role];
-            // Vary successive rival deliveries without using the match random stream.
-            if (f==Rival && !fleet && !unit.Human)
-            {
-                int serial=f.Serials[(int)role];
-                foreach (var job in f.Queue) if (!job.Fleet && job.Role==role) ++serial;
-                unit=role switch
-                {
-                    Role.IFV when serial%2==0 => Profile.Bradley,
-                    Role.AFV when serial%2!=0 => Profile.Marten,
-                    Role.Hauler when serial%3==1 => Profile.Bowser,
-                    Role.Hauler when serial%3==2 => Profile.Highland,
-                    _ => unit
-                };
-            }
-            return OrderUnit(f,unit,fleet,post,request);
-        }
-
-        string OrderUnit(Force f,Profile unit,bool fleet,Site post,StaffRequest request=null)
-        {
-            var role=unit.Family;
             string error=CheckRecruit(f,role,fleet,post,out var order).Error;
             if (error!=null) return error;
             // Keep the dispatch time, FOB and any destination post the player

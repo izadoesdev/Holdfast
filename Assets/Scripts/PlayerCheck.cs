@@ -992,17 +992,14 @@ namespace Siltline
                 for (int i=0;i<5;i++) yield return null;
                 yield return CheckBranches();
                 foreach (var (tab,vehicles) in new[] {
-                    (4,new[]{Profile.Bowser,Profile.Highland}),
-                    (3,new[]{Profile.Bradley,Profile.Marten}) })
+                    (4,new[]{Role.Hauler,Role.Ambulance,Role.Workshop}),
+                    (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden,Role.Mole}) })
                 {
                     yield return Click(mouse,hud.ControlCenter(Action.Tab,tab));
                     foreach (var vehicle in vehicles)
                     {
-                        yield return Click(mouse,hud.ControlCenter(Action.NextModel,(int)vehicle.Family));
-                        var hit=hud.Hit(hud.ControlCenter(Action.Buy,vehicle.OrderId),out bool label);
-                        Require(!label && hit==(Action.Buy,vehicle.OrderId) && f.Queue.Count==0 ? null : "Covered vehicle order "+vehicle.Name);
-                        if (vehicle==Profile.Models[(int)vehicle.Family][^1])
-                            yield return Click(mouse,hud.ControlCenter(Action.NextModel,(int)vehicle.Family));
+                        var hit=hud.Hit(hud.ControlCenter(Action.Buy,(int)vehicle),out bool label);
+                        Require(!label && hit==(Action.Buy,(int)vehicle) && f.Queue.Count==0 ? null : "Covered vehicle order "+vehicle);
                     }
                     Save(lens,narrow,tab==4?"SupportModels":"GroundModels");
                 }
@@ -3979,8 +3976,7 @@ namespace Siltline
             }
             Require(found ? null : "No open ground for an armour duel");
             bool close=film && Flag("-cinematic");
-            var carrier=close ? Profile.Bradley : Profile.Roster[(int)Role.IFV];
-            var ours=new[]{ game.StageCheck(1,Role.Tank,mid-axis*22+across*4), game.StageCheck(1,carrier,mid-axis*20-across*6),
+            var ours=new[]{ game.StageCheck(1,Role.Tank,mid-axis*22+across*4), game.StageCheck(1,Role.IFV,mid-axis*20-across*6),
                 game.StageCheck(1,Role.AntiArmor,mid+axis*2+across*14) };
             var tank=game.StageCheck(-1,Role.Tank,mid+axis*22-across*4);
             void AddCarrier()
@@ -3996,7 +3992,7 @@ namespace Siltline
             // A second take can stay with one unit throughout the same exchange.
             var subject=close ? Value("-impact-camera") switch
             {
-                "tank" => ours[0], "bradley" => ours[1], "at" => ours[2], _ => null
+                "tank" => ours[0], "ifv" => ours[1], "at" => ours[2], _ => null
             } : null;
             var focus=subject==null ? ours[0].Leader.Position+axis*2-across*3.7f :
                 subject.Leader.Position+axis*2+across*1.4f;

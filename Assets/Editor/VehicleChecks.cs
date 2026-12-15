@@ -34,7 +34,7 @@ namespace Siltline.Editor
         {
             foreach (var model in Profile.Orders)
             {
-                if (model.OrderId<Profile.Roster.Length) continue;
+                if (model.Human) continue;
                 var game=new Skirmish(Vale.Load());
                 var f=game.Company;
                 f.Personnel=40;
@@ -45,12 +45,13 @@ namespace Siltline.Editor
                     Require(game.Enqueue(model)!=null && f.Queue.Count==0,"model skipped research");
                     ResearchChecks.Unlock(game,role);
                 }
-                int start=f.Count;
+                int start=f.Count, cost=f.UnitCost(role), staff=f.Personnel;
+                float cash=f.Supplies;
                 Require(game.Enqueue(role)==null && game.Enqueue(model)==null &&
                     f.Queue[1].Stats==model && f.Queue[1].Waiting && f.Queue[1].Name==model.Name,
-                    model.Model+" did not queue separately from the original");
+                    model.Model+" lost its second order");
                 game.CancelProduction(0);
-                Require(!f.Queue[0].Waiting && f.Supplies==900-model.Cost && f.Personnel==40-model.Personnel,
+                Require(!f.Queue[0].Waiting && f.Supplies==cash-cost && f.Personnel==staff-model.Personnel,
                     model.Model+" lost its place or price after refund");
                 f.Queue[0].Left=1;
                 game.Tick();
@@ -59,12 +60,12 @@ namespace Siltline.Editor
                 Require(unit.Stats==model && unit.Role==role && unit.Reserve==model.Cargo &&
                     unit.Leader.Walking && new VisibleEnemy(unit.Leader,1,game.Ticks).Stats==model,
                     model.Model+" wrong capacity, motion or visual identity");
-                if (model==Profile.Marten)
+                if (role==Role.AFV)
                 {
                     var scout=game.Teams(1)[0];
-                    scout.Leader.Position=unit.Position+Vector2.right*40;
-                    Require(game.MobileRelay(scout),"long-range relay used the short chassis range");
-                    scout.Leader.Position+=Vector2.right*10;
+                    scout.Leader.Position=unit.Position+Vector2.right*(model.RelayRange-1);
+                    Require(game.MobileRelay(scout),"relay failed inside its range");
+                    scout.Leader.Position+=Vector2.right*2;
                     Require(!game.MobileRelay(scout),"relay reached beyond its model's range");
                 }
             }
@@ -127,7 +128,7 @@ namespace Siltline.Editor
             }
         }
 
-        // Use the shipped pivots, including the Warden's second steering axle.
+        // Use the shipped pivots, including the relay's rear bogie.
         // The rig reparents moving parts, so never bind the resource itself.
         static void RunningGear(Battlefield map)
         {
@@ -147,10 +148,11 @@ namespace Siltline.Editor
                     Require(Mathf.Abs(hull.center.x)+hull.extents.x<=half.y+.001f &&
                         Mathf.Abs(hull.center.z)+hull.extents.z<=half.x+.001f,
                         $"{asset}: chassis {hull} extends beyond wreck clearance {half}");
-                    if (role is Role.Mole or Role.Hauler or Role.Ambulance or Role.IFV)
+                    if (role is Role.Mole or Role.Hauler or Role.Ambulance or Role.Workshop or Role.IFV)
                         Deployment(map,model,v,copy.transform,asset);
                     Departures(v,role,asset);
-                    if (model==Profile.Marten)
+                    if (role==Role.Warden) Require(v.Wheels.Length==4,asset+" must have two axles");
+                    if (role==Role.AFV)
                     {
                         var mast=copy.transform.Find(asset+"_Mast");
                         v.Sway=2;
@@ -241,7 +243,7 @@ namespace Siltline.Editor
             var unit=new Section(0,1,model,"Rig",map.Yard,-1,map,0).Leader;
             body.position=map.Yard.World(map.Natural(map.Yard));
             var moving=role switch {
-                Role.Mole=>rig.Stick, Role.Hauler=>body.Find(asset+"_Bow_Detail"), Role.IFV=>rig.Gate,
+                Role.Mole=>rig.Stick, Role.Hauler=>body.Find(asset+"_Bow_Detail"), Role.IFV or Role.Workshop=>rig.Gate,
                 _=>body.Find(asset+"_Step_Detail")
             };
             unit.Team.Reserve=1;
@@ -268,7 +270,7 @@ namespace Siltline.Editor
                 float start=rig.Canopy.localPosition.z;
                 float run=Mathf.Abs(position.z-start);
                 Require(run>3.9f && Mathf.Abs(moving.localPosition.z-start)<run*.08f &&
-                    (model!=Profile.Roster[(int)Role.Hauler] || (position-moving.localPosition).magnitude>4),
+                    (position-moving.localPosition).magnitude>4,
                     model.Model+" roller left over empty bed");
             }
             var held=moving.localRotation;

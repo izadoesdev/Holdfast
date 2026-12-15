@@ -202,16 +202,11 @@ with **Base annex**, and sends teams out from its own perimeter. **G** sets
 a rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
-Use the model selector on a vehicle card to switch between variants.
-Under **Ground**, the Bradley IFV moves more slowly than the Badger and
-carries 168 stores compared with the Badger's 120. The Marten relay
-reaches 46 m, while the faster Swift relay covers 35 m. Each pair shares
-the same research, price and crew requirements.
-
-**Support** offers three supply vehicles for the same price. The fast Tanker
-carries 270 stores, the Supply truck 360 and the slower Heavy truck 480.
-Scheduled deliveries keep using the standard truck. The number key on a
-card orders its selected model.
+Each vehicle card orders one model. Click the card or press its number key.
+**Ground** lists the tank, Badger IFV, Swift relay, carrier and excavator.
+The Badger carries 120 stores and the Swift speeds messages within 35 m.
+**Support** lists the supply truck, ambulance and workshop. A supply truck
+carries 360 stores. Use the separate convoy card for scheduled deliveries.
 
 Orders reserve supplies, people and a unit slot. Right-click a unit row to cancel
 its last matching order. Losing the dispatch FOB or destination outpost refunds
@@ -527,8 +522,8 @@ and fades away by four seconds. The figure gives no updates on hidden movement.
 Look for green woodland fabric, flared helmets and paired orange armbands
 on the rival's infantry. Their vehicles have their own bodies and names.
 Hover an individual enemy report to see which unit was spotted and when.
-The Zarya IFV and the Volna 6×6 fill the same roles as the Bradley and
-Marten. The rival's supply trucks have long bonnets and paired white bars.
+The Veles IFV and Sova relay fill the same roles as the Badger and Swift.
+The rival's supply trucks have long bonnets and paired white bars.
 
 Select a drone team to see its patrol around the team. White dashes show
 the route. The blue circle moves with the drone and blue rings mark contacts
@@ -746,11 +741,15 @@ Those approaching the road wait for passing traffic or take an open shoulder.
 Walkers slide along vehicle sides when a diagonal step would cut through a
 corner. Both groups keep their move orders.
 
-Each side has twelve vehicle models across eight roles. They share a visual
-driver that animates wheels, tracks, turrets, digging arms and service doors.
-The excavator folds at the elbow and three pairs of hydraulic parts follow the joints.
-Truck covers roll back as the gates open. The Marten's aerials flex as it
-turns and brakes. The ambulance lowers its rear step as the doors swing open.
+Each side has eight vehicle models, one per role. The carrier is a short
+four-wheeler with an open ring. The six-wheel relay carries a high aerial
+array that flexes as it turns and brakes. The tank has a broad, low hull.
+The taller IFV lowers its rear ramp to share supplies. The excavator folds
+at the elbow and three pairs of hydraulic parts follow the joints.
+
+The supply truck's canvas rolls back as the gate opens. Look for the pulse
+mark on the ambulance and the crane on the workshop flatbed. The ambulance
+lowers a step as its doors swing open. The workshop folds down a workbench.
 The unit card shows the last **reported** hull condition. Destroyed units
 release their slots immediately. Wrecks can block roads and delivery bays
 for up to 75 seconds. Drivers look for a detour, and construction can
@@ -885,8 +884,8 @@ for 12 s each at 30 frames a second (`Clip000.jpg`..., `Clip.wav`,
 `ffmpeg -framerate 30 -i Clip%03d.jpg -i Clip.wav -pix_fmt yuv420p clip.mp4`.
 Use `-cinematic` in place of `-clip` for the same encounters at 1920 × 1080
 with the HUD hidden. The camera pulls back from each group during the
-exchange. The second scene shows the Bradley in evening light. Add
-`-impact-camera tank`, `-impact-camera bradley` or `-impact-camera at` to
+exchange. The second scene shows the Badger in evening light. Add
+`-impact-camera tank`, `-impact-camera ifv` or `-impact-camera at` to
 hold the second shot on one unit. Both clips record the player mix,
 including any command-line volume settings.
 `-check-convoy` records four tanks driving past at mid zoom (`Convoy.wav`) and

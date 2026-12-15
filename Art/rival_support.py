@@ -1,7 +1,7 @@
 """Field support fleet. Keep axle, load, light and implement pivots on the shared chassis."""
 from mathutils import Vector
 
-from machines import SIDES
+from machines import SIDES, aid_roof
 from mesh import rotation
 from rival_armor import bars
 
@@ -62,31 +62,15 @@ def truck(m):
             (-1.074,1.928,-3.122),(-1.074,2.907,-3.122)],.068,"rubber",9)
     m.lathe((-1.074,2.815,-3.122),(-1.074,3.062,-3.122),
             [(0,.085),(.12,.128),(.66,.128),(.75,.163),(.9,.16),(1,.11)],"trim",12,top="armor")
-    if m.name=="Bowser":
-        # Raised outriggers and long return hoses sit outside the level gauges.
-        for s in SIDES:
-            m.tube([(s*.606,3.079,-.741),(s*.798,3.199,-.683),
-                    (s*.798,3.199,3.127),(s*.606,3.079,3.244)],.054,"armor",8)
-            for z in (-.716,.538,1.926,3.18):
-                d.bar((s*.793,2.799,z),(s*.798,3.198,z),.049,.065,"steel")
-            for z in (-.35,2.861):
-                m.pipe((s*.798,3.199,z-.087),(s*.798,3.199,z+.087),.07,"white",n=8)
-    elif m.name=="Highland":
-        # A pair of full-length channels carrying the expedition tent poles.
-        for s in SIDES:
-            m.pipe((s*1.167,3.278,-.883),(s*1.167,3.278,3.89),.097,"hull",cap="trim",n=10)
-            for z in (-.838,.625,2.018,3.799):
-                m.block((s*1.166,3.213,z),(.202,.369,.083),"alloy",.026)
-    else:
-        # Low expedition roof basket over the short cab.
-        m.rounded((0,3.052,-2.211),(1.871,.06,1.039),"alloy",.029,top="grille")
-        for s in SIDES:
-            m.rounded((s*.437,3.21,-2.211),(.825,.289,.899),"tarp",.064,top="canvasroll")
-            for z in (-2.52,-1.902):
-                m.block((s*.437,3.223,z),(.854,.292,.067),"web",.023)
-                m.block((s*.895,2.963,z),(.064,.182,.074),"steel")
-            d.tube([(s*.918,3.064,-2.664),(s*.918,3.214,-2.593),
-                    (s*.918,3.214,-1.846),(s*.918,3.064,-1.774)],.023,"steel")
+    # Low expedition roof basket over the short cab.
+    m.rounded((0,3.052,-2.211),(1.871,.06,1.039),"alloy",.029,top="grille")
+    for s in SIDES:
+        m.rounded((s*.437,3.21,-2.211),(.825,.289,.899),"tarp",.064,top="canvasroll")
+        for z in (-2.52,-1.902):
+            m.block((s*.437,3.223,z),(.854,.292,.067),"web",.023)
+            m.block((s*.895,2.963,z),(.064,.182,.074),"steel")
+        d.tube([(s*.918,3.064,-2.664),(s*.918,3.214,-2.593),
+                (s*.918,3.214,-1.846),(s*.918,3.064,-1.774)],.023,"steel")
 
 
 def van(m):
@@ -122,9 +106,8 @@ def van(m):
         m.hull([(2.845,2.304,3.163,.132,0,1.128),(3.017,2.192,3.066,.194,0,1.132),
                 (3.131,1.938,2.962,.236,0,1.134),(3.187,1.485,2.83,.224,0,1.134)],
                "cream","cream")
-        m.block((0,3.191,1.119),(1.381,.019,.452),"team")
+        aid_roof(m,3.187)
         for s in SIDES:
-            m.block((0,3.191,1.119+s*.456),(.451,.019,.462),"team")
             m.rounded((s*1.148,2.565,1.121),(.077,.247,2.689),"trim",.026)
             for z in (.213,1.117,2.021):
                 m.rounded((s*1.187,2.567,z),(.043,.185,.789),"glass",.02)
@@ -134,20 +117,19 @@ def van(m):
                 d.tube([(s*1.127,1.327,z),(s*1.181,1.358,z),
                         (s*1.181,2.362,z),(s*1.127,2.401,z)],.021,"steel")
     else:
-        # The mobile shop carries its pipes in an arched ladder rack. Uprights
-        # land outside the folding bench so it can swing to its full travel.
+        # Split the crane's profile with a high cable reel above the cab.
+        # The side trays hold paired cases and leave the fold-down bench clear.
         for s in SIDES:
-            m.rounded((s*1.026,2.163,1.071),(.306,.621,2.735),"armor",.044,
-                      side={(1,2 if s>0 else 6):"panel"})
-            m.block((s*1.185,2.319,1.055),(.029,.142,2.552),"team")
-            for z in (.067,1.144,2.238):
-                m.tube([(s*1.071,2.411,z),(s*1.071,2.792,z),(s*.88,3.02,z),
-                        (s*.63,3.075,z),(0,3.075,z)],.039,"alloy",7)
-                d.block((s*1.19,2.089,z),(.042,.075,.253),"steel",.012)
-            m.block((s*.495,3.123,1.099),(.069,.103,3.101),"steel")
-            m.block((s*.494,3.127,-.408),(.086,.119,.113),"team")
+            m.rounded((s*.871,2.14,.179),(.546,.259,.885),"fleck",.047)
+            for z in (-.091,.441):
+                m.block((s*.871,2.15,z),(.557,.266,.067),"web",.018)
+            m.pipe((s*.541,2.405,-.734),(s*.541,2.713,-.734),.081,"trim",n=8)
+            m.pipe((s*.447,2.725,-.734),(s*.591,2.725,-.734),.341,"alloy",cap="hull",n=12)
+            m.pipe((s*.586,2.725,-.734),(s*.64,2.725,-.734),.123,"steel",cap="team",n=8)
+        m.pipe((-.462,2.725,-.734),(.462,2.725,-.734),.264,"rubber",n=12)
         for i in range(9):
-            m.block((0,3.123,-.295+i*.348),(.949,.044,.061),"alloy")
+            x=-.434+i*.099
+            d.pipe((x,2.725,-.734),(x+.055,2.725,-.734),.283,"steel",n=12)
 
 
 def digger(frame):
@@ -183,7 +165,7 @@ def digger(frame):
 
 
 def dress(m):
-    if m.name in {"Hauler","Bowser","Highland"}:
+    if m.name=="Hauler":
         truck(m)
     elif m.name in {"Ambulance","Workshop"}:
         van(m)

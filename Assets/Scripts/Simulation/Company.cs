@@ -25,19 +25,15 @@ namespace Siltline
         {
             "Warden" => "Zubr carrier",
             "IFV" => "Veles IFV",
-            "Bradley" => "Zarya IFV",
             "AFV" => "Sova relay",
-            "Marten" => "Volna 6×6",
             "Tank" => "Grom heavy tank",
             "Hauler" => "Kedr supply truck",
-            "Bowser" => "Ladoga tanker",
-            "Highland" => "Taiga heavy truck",
             "Ambulance" => "Lipa ambulance",
             "Workshop" => "Kuznya workshop",
             "Mole" => "Krot excavator",
             _ => Name
         };
-        internal int OrderId { get; private set; }
+        internal int OrderId => (int)Family;
         internal readonly int RelayRange;
         public readonly int Members, Cost, Personnel, Cargo;
         public int StockLimit(int members) => Human ? members*12 : Cargo;
@@ -106,43 +102,18 @@ namespace Siltline
             new Profile("Drones", "Surveys the area when idle. Recalls it to move or work.", Travel.Foot,2,100,2.8f)
         };
 
-        // A chassis shares its family's crew, price, research and orders.
-        // Keep existing role IDs stable for hotkeys and scenario scripts.
-        Profile(Role family,string model,string name,string description,float speed,int cargo=0,int relay=0)
-            : this(name,description,Travel.Wheel,1,Roster[(int)family].Cost,speed,Roster[(int)family].Personnel,cargo,relay)
-        {
-            Family=family;
-            Model=model;
-        }
-
-        internal static readonly Profile Bradley=new(Role.IFV,"Bradley","Bradley IFV",
-            "Slower tracked carrier. Park to resupply infantry.",5.9f,168);
-        internal static readonly Profile Marten=new(Role.AFV,"Marten","Marten relay",
-            "Slower six-wheel relay.",7.2f,relay:46);
-        internal static readonly Profile Bowser=new(Role.Hauler,"Bowser","Tanker",
-            "Fast supply tanker. Reload at a stocked FOB.",7.6f,270);
-        internal static readonly Profile Highland=new(Role.Hauler,"Highland","Heavy truck",
-            "Slow heavy truck. Reload at a stocked FOB.",5.8f,480);
-        internal static readonly Profile[] Orders;
-        internal static readonly Profile[][] Models;
+        // The role index is also the recruit order ID on the wire.
+        internal static Profile[] Orders => Roster;
 
         static Profile()
         {
             for (int i=0;i<Roster.Length;i++)
             {
-                Roster[i].Family=(Role)i;
-                Roster[i].Model=((Role)i).ToString();
-            }
-            Orders=new List<Profile>(Roster) { Bradley,Marten,Bowser,Highland }.ToArray();
-            Models=new Profile[Roster.Length][];
-            foreach (var entry in Roster)
-                Models[(int)entry.Family]=System.Array.FindAll(Orders,p=>p.Family==entry.Family);
-            for (int i=0;i<Orders.Length;i++)
-            {
-                var profile=Orders[i];
+                var profile=Roster[i];
+                profile.Family=(Role)i;
+                profile.Model=profile.Family.ToString();
                 if (profile.Human || Armored(profile.Family))
                     profile.PersonalStores=Person.StartingStores(profile.Family);
-                profile.OrderId=i;
                 profile.RivalModel="Rival"+profile.Model;
             }
         }

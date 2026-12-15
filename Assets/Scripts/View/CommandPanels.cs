@@ -66,7 +66,6 @@ namespace Siltline
             public readonly int Id;
             public Choice(Works type) => (Command,Id)=(Action.Blueprint,(int)type);
             public Choice(Role role,Action command=Action.Buy) => (Command,Id)=(command,(int)role);
-            public Choice(Profile model) => (Command,Id)=(Action.Buy,model.OrderId);
         }
         static readonly (string name,float width,string help,Choice[] cards)[] tabs =
         {
@@ -120,25 +119,10 @@ namespace Siltline
             SetVerticesDirty();
         }
 
-        // The shortcut and the row resolve the same current model. Changing
-        // the selection never alters a vehicle already in the queue.
-        readonly int[] variants=new int[Profile.Models.Length];
-        internal void NextModel(int family)
-        {
-            variants[family]=(variants[family]+1)%Profile.Models[family].Length;
-            SetVerticesDirty();
-        }
-
-        Choice SelectedCard(int index)
-        {
-            var row=Cards[index];
-            return row.Command==Action.Buy ? new Choice(Profile.Models[row.Id][variants[row.Id]]) : row;
-        }
-
         public void Press(int i)
         {
             if ((uint)i >= Cards.Length) return;
-            var choice=SelectedCard(i);
+            var choice=Cards[i];
             play.Act(choice.Command,choice.Id);
         }
 
@@ -158,8 +142,7 @@ namespace Siltline
         // The mortar team came after the building portraits filled their rows,
         // so its team portrait and bust sit after them.
         static int Picture(Role role) => role==Role.Drone ? 42 : role==Role.Mortar ? 40 : (int)role;
-        static int Picture(Profile unit) => unit.Human ? Bust(unit.Family) :
-            unit.OrderId<Profile.Roster.Length ? Picture(unit.Family) : 44+unit.OrderId-Profile.Roster.Length;
+        static int Picture(Profile unit) => unit.Human ? Bust(unit.Family) : Picture(unit.Family);
         static int Bust(Role role) => role==Role.Drone ? 43 : role==Role.Mortar ? 41 : 16+InfantryIndex(role);
 
         static (int picture,int icon) Art(Works type) => type switch
@@ -637,17 +620,7 @@ namespace Siltline
             for (int i=0;i<Cards.Length;i++)
             {
                 var c=grid.Slot(i);
-                var choice=SelectedCard(i);
-                if (choice.Command==Action.Buy && Profile.Models[Cards[i].Id] is { Length: >1 } models)
-                {
-                    int family=Cards[i].Id, current=variants[family];
-                    var next=models[(current+1)%models.Length];
-                    float height=Mathf.Min(36,c.height-4);
-                    StationButton(new Rect(c.xMax-48,c.center.y-height*.5f,48,height),
-                        Join(Pair(current+1,models.Length)," >"),Action.NextModel,family,ice,
-                        Join("Switch to ",next.Name,"  /  ",next.Description));
-                    c.width-=50;
-                }
+                var choice=Cards[i];
                 bool over=Hitbox(c,choice.Command,null,choice.Id);
                 if (plans)
                 {

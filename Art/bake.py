@@ -254,7 +254,7 @@ def bake():
                 if obj.type=="MESH":
                     obj.active_material=mat(m.atlas,"_Rival")
         groups.append(group)
-        if m.name in {*people.LIVERY,"Tank","IFV","AFV","Bradley","Marten","Bowser","Highland","Bunkhouse","Ambulance","Workshop","Mole","Warden",
+        if m.name in {*people.LIVERY,"Tank","IFV","AFV","Bunkhouse","Ambulance","Workshop","Mole","Warden",
                       "Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"} and "--skip-portraits" not in sys.argv:
             portrait(scene, group)
         group.hide_render = True
