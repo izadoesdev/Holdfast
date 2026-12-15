@@ -65,6 +65,7 @@ namespace Siltline
         const float Opening = 42, Closest = 4.3f;
         readonly Battlefield map;
         readonly Vector2 home;
+        readonly int side;
         Vector2 goal, lastPointer;
         Vector3 held;
         float spanGoal, bearingGoal, pivot;
@@ -94,6 +95,7 @@ namespace Siltline
         {
             Lens = lens;
             this.map = map;
+            this.side = side > 0 ? 1 : -1;
             home = side > 0 ? map.Layout.home : Battlefield.Mirror(map.Layout.home);
             current = this;
             if (!hooked)
@@ -115,7 +117,7 @@ namespace Siltline
         {
             var forward=Battlefield.Mirror(home)-home;
             Bearing = bearingGoal = Mathf.Atan2(forward.x,forward.y)*Mathf.Rad2Deg;
-            Focus = goal = Battlefield.Clamp(home+new Vector2(9,-.75f));
+            Focus = goal = Battlefield.Clamp(home+side*new Vector2(9,-.75f));
             Span = spanGoal = Opening;
             pivot = GroundHeight(Focus);
         }
