@@ -195,8 +195,17 @@ namespace Siltline.Editor
 
             internal Progress(string name) => this.name = name;
 
+            Skirmish current;
             internal void Watch(Skirmish game)
             {
+                // A long soak can play several matches. Keep their worst
+                // delays, but not the drivers and maps of finished matches.
+                if (current!=game)
+                {
+                    tracks.Clear();
+                    freight.Clear();
+                    current=game;
+                }
                 int now = game.Ticks;
                 foreach (var p in game.People)
                 {
