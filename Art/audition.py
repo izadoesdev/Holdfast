@@ -71,6 +71,15 @@ def check():
     for take in range(2):
         name = f"MortarIncoming{take}"
         check_whistle(name, bank[name])
+    for take in range(3):
+        sweep = bank[f"SniperPass{take}"]
+        assert .06 < np.argmax(abs(sweep))/RATE < .08, (take, "pass missed the crossing")
+        for x in (sweep, bank[f"Sniper{take}"]):
+            attack = np.std(x[:RATE//10])
+            wake = x[round(.11*RATE):round(.41*RATE)]
+            ticks = np.std(filtered(wake, "highpass", 4800).reshape(90, -1), axis=1)
+            assert np.std(wake) > .15*attack, (take, "missing rush of air")
+            assert ticks.max() > 2*ticks.mean() > .08*attack, (take, "missing crackle")
     for name, (edits, *_) in REPORTS.items():
         for i in range(len(edits)):
             near, far = bank[f"{name}{i}"], bank[f"{name}Far{i}"]
@@ -78,19 +87,20 @@ def check():
                 return np.std(x[:int(.012*RATE)])/np.std(x[int(.15*RATE):int(.4*RATE)])
             assert arrival(near) > 1.5*arrival(far), (name, i, "lost the close attack")
             assert np.argmax(abs(near)) < .025*RATE, (name, i, "late peak")
-            if name in ("Rifle", "RifleAK"):
-                # After the direct sound, both ends of the camera blend
-                # should carry reflections from the same performance.
-                start = round(.125*RATE)
-                assert np.corrcoef(near[start:], far[start:])[0, 1] > .25, (name, i, "unrelated echoes")
-                # A camera halfway out should soften the rasp gradually.
-                # A phase mismatch can hollow it out below the distant take.
-                def rasp(x):
-                    edge = filtered(x, "bandpass", (1800, 5500))[round(.03*RATE):round(.12*RATE)]
-                    thump = filtered(x, "lowpass", 380)[:round(.025*RATE)]
-                    return np.std(edge)/np.std(thump)
-                blend = near/np.std(near[:RATE//2]) + far/np.std(far[:RATE//2])
-                assert rasp(near) > rasp(blend) > rasp(far), (name, i, "hollow rifle blend")
+            for x in (near, far):
+                assert np.std(x[-(len(x)//10):]) < .03*np.std(x[:RATE//2]), (name, i, "lingering background")
+            # After the direct sound, both ends of the camera blend
+            # should carry reflections from the same performance.
+            start = round(.125*RATE)
+            assert np.corrcoef(near[start:], far[start:])[0, 1] > .25, (name, i, "unrelated echoes")
+            # A camera halfway out should soften the rasp gradually.
+            # A phase mismatch can hollow it out below the distant take.
+            def rasp(x):
+                edge = filtered(x, "bandpass", (1800, 5500))[round(.03*RATE):round(.12*RATE)]
+                thump = filtered(x, "lowpass", 380)[:round(.025*RATE)]
+                return np.std(edge)/np.std(thump)
+            blend = near/np.std(near[:RATE//2]) + far/np.std(far[:RATE//2])
+            assert rasp(near) > rasp(blend) > rasp(far), (name, i, "hollow report blend")
     for name in sorted(k[:-1] for k in bank if k.endswith("0") and k[:-1]+"Far0" in bank):
         near = [centroid(x) for k, x in bank.items() if k[:-1] == name]
         far = [centroid(x) for k, x in bank.items() if k[:-1] == name+"Far"]
@@ -110,13 +120,31 @@ def reports(bank):
         ("Cannon", [0]), ("Launcher", [0]), ("MortarLaunch", [0]),
         ("RifleAK", [0, .77, .92]),
     ]
-    mix = np.zeros((RATE*(6*len(score)+1), 2))
+    scene = 6*len(score)
+    mix = np.zeros((RATE*(scene+7), 2))
     for i, (name, events) in enumerate(score):
         for delay, suffix, gain, pan in ((0,"",1,-.18), (3,"Far",.43,.26)):
             for take, when in enumerate(events):
                 x = bank[f"{name}{suffix}{take}"]
                 start = round(RATE*(.23+6*i+delay+when))
                 mix[start:start+len(x)] += gain*x[:,None]*np.sqrt([1-pan,1+pan])
+    # Keep the isolated takes above, then audition the three audible layers
+    # together. Use the same half-second level matching as BattleBus.Sound.
+    def layer(name, at, gain, pan):
+        x = bank[name]
+        energy = np.cumsum(np.r_[0, x*x])
+        window = min(len(x), RATE//2)
+        peak = np.max(energy[window:]-energy[:-window])
+        x = x*(.15*gain/np.sqrt(peak/window))
+        start = round(at*RATE)
+        mix[start:start+len(x)] += x[:, None]*np.sqrt(np.stack([1-pan, 1+pan], axis=-1))
+
+    for i, side in enumerate((1, -1)):
+        at = scene+.23+i*3
+        layer(f"Sniper{i}", at, .61, -.5*side)
+        u = np.clip(times(len(bank[f"SniperPass{i}"]))/.19, 0, 1)
+        layer(f"SniperPass{i}", at+.025, .76, side*(-.63+1.5*u*u*(3-2*u)))
+        layer(f"Thud{i}", at+.18, .21, .55*side)
     mix *= .68/np.abs(mix).max()
     BUILDS.mkdir(exist_ok=True)
     wavfile.write(BUILDS/"Reports.wav", RATE, np.round(mix*32767).astype(np.int16))
@@ -237,6 +265,7 @@ Reports plays each family close first, then distant three seconds later.
 36 s   Anti-armor team
 42 s   Mortar team
 48 s   Visible opposing rifles (AK)
+54 s   Sniper with passing air and impact, then mirrored
 
 GroundSoundscape combines passing sounds, impacts, vehicles and explosions.
 RadioNet contains exchanges through the in-game radio mix.

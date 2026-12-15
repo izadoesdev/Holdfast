@@ -1,5 +1,14 @@
 Siltline field audio
 
+Outdoor takes, from The Free Firearm Sound Library by Ben Jaszczak,
+Brian Nelson, Kevin Heras and Matthew Nanney. CC0 1.0 Universal.
+https://github.com/buddingmonkey/FreeFirearmsSFXLibrary/tree/beb2f4041f3d6740fa0aeaf0e71159bd65a78c1b
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Prepared SFX excerpts from G_24P, C_27P, G_33P, M_21P, U_14P, N_26P,
+O_17P, C_34P, S_11P and V_22P were trimmed, downmixed and resampled.
+The game combines those edits with original air, crackle and reflections.
+
 Gunshot Sounds by Vincent Sevedge (Tabasco), copyright 2009
 https://opengameart.org/content/gunshot-sounds
 Creative Commons Attribution 3.0 Unported

@@ -60,7 +60,7 @@ namespace Siltline
         readonly List<BattleBus.Voice> fires=new();
         // Takes of each sound by name, and the far takes of those that have them.
         readonly Dictionary<string,AudioClip[]> takes = new Dictionary<string,AudioClip[]>(), far = new Dictionary<string,AudioClip[]>();
-        readonly Dictionary<AudioClip[],int> lastTake = new Dictionary<AudioClip[],int>(32);
+        readonly Dictionary<AudioClip[],TakeOrder> orders = new(32);
         readonly List<Heard> heard = new List<Heard>(128);
         internal FieldAcoustics Ear;
         readonly Dictionary<int,Bed> machines=new();
@@ -126,7 +126,9 @@ namespace Siltline
                 // performance paired with its distant recording.
                 pair.Value.Sort((a,b)=>string.CompareOrdinal(a.name,b.name));
                 bool distant = pair.Key.EndsWith("Far");
-                (distant ? far : takes).Add(distant ? pair.Key.Substring(0,pair.Key.Length-3) : pair.Key,pair.Value.ToArray());
+                var clips=pair.Value.ToArray();
+                (distant ? far : takes).Add(distant ? pair.Key.Substring(0,pair.Key.Length-3) : pair.Key,clips);
+                if (clips.Length>1) orders.Add(clips,new TakeOrder(clips.Length));
             }
             var holder = new GameObject("Radio");
             holder.transform.SetParent(host.transform,false);
@@ -252,15 +254,18 @@ namespace Siltline
             }
             else Anonymous(report,Strength(Weapon.Rifle),0);
 
-            float width=heavy ? 28 : shot.Sniper ? 21 : 14;
+            // Choose the moving layer from the public cue. An unseen source
+            // still has only the ordinary anonymous snap at its landing.
+            bool sniper=report=="Sniper";
+            float width=heavy ? 28 : sniper ? 21 : 14;
             float near=1/(1+(closest-rig.Focus).sqrMagnitude/(width*width));
             bool trail = weapon == Weapon.Launcher;
-            float onset = trail ? .045f : heavy ? .038f : .023f;
+            float onset = trail ? .045f : heavy ? .038f : sniper ? .065f : .023f;
             float delay = Mathf.Max(0,Mathf.Min(along,.78f)*FieldEffects.Flight(shot)/speed-onset);
             // Clip each side of the sweep independently: the sound doesn't
             // cross the ear if its visible path ends just short of it.
-            Hear(rig,closest,trail ? "Trail" : heavy ? "Rush" : "Snap",
-                near*separation*(trail ? .55f : heavy ? .67f : shot.Sniper ? .76f : .46f),Pass,delay,
+            Hear(rig,closest,trail ? "Trail" : heavy ? "Rush" : sniper ? "SniperPass" : "Snap",
+                near*separation*(trail ? .55f : heavy ? .67f : sniper ? .76f : .46f),Pass,delay,
                 Mathf.Clamp(travel*along,-.63f,.63f),Mathf.Clamp(travel*(1-along),-.87f,.87f));
         }
 
@@ -392,14 +397,33 @@ namespace Siltline
             return pathCutoff>0 ? Mathf.Min(air,pathCutoff) : air;
         }
 
-        int Pick(AudioClip[] clips)
+        // Draw each index once without moving the paired close and far clips.
+        internal sealed class TakeOrder
         {
-            int take=(int)(Roll()*clips.Length);
-            if (clips.Length>1 && lastTake.TryGetValue(clips,out int last) && take==last)
-                take=(take+1+(int)(Roll()*(clips.Length-1)))%clips.Length;
-            lastTake[clips]=take;
-            return take;
+            readonly int[] indices;
+            int remaining;
+
+            internal TakeOrder(int count)
+            {
+                indices=new int[count];
+                remaining=count;
+                for (int i=0;i<count;i++) indices[i]=i;
+            }
+
+            internal int Next(float roll)
+            {
+                // At refill the last draw is in slot zero. Skip it once.
+                int first=remaining==0 && indices.Length>1 ? 1 : 0;
+                if (remaining==0) remaining=indices.Length;
+                int slot=first+(int)(roll*(remaining-first));
+                int take=indices[slot];
+                indices[slot]=indices[--remaining];
+                indices[remaining]=take;
+                return take;
+            }
         }
+
+        int Pick(AudioClip[] clips) => clips.Length==1 ? 0 : orders[clips].Next(Roll());
 
         void Play(in Heard item,float time,float span)
         {
@@ -700,7 +724,7 @@ namespace Siltline
             voice.Gain=p.Level*CombatVolume;
             if (sound.Pan!=sound.EndPan)
             {
-                float duration=sound.Sound=="Snap" ? .077f : sound.Sound=="Ricochet" ? .19f : .119f;
+                float duration=sound.Sound=="Snap" ? .077f : sound.Sound is "SniperPass" or "Ricochet" ? .19f : .119f;
                 float progress=(time-p.Start)*voice.Pitch/duration;
                 pan+=Mathf.SmoothStep(sound.Pan,sound.EndPan,progress)-sound.CenterPan;
             }

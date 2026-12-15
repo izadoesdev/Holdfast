@@ -122,85 +122,104 @@ def rumble(rng, n, swell=.22, decay=1.1):
     return filtered(filtered(rng.standard_normal(n), "lowpass", 150, 4)*shape*roll, "highpass", 28)
 
 
-# Different performances of the same gesture at both listening positions.
-#                       source edits         speed,  body,   weight,   tail
+# Recording indices, playback speed, high shelf, outdoor decay in seconds.
 REPORTS = {
-    # Player (M4) takes also supply the anonymous distant cue.
-    "Rifle":      ((0, 1, 2, 3, 4, 5),        1.00, .045,  .62, 1.62),
-    "RifleAK":    ((11, 6, 12, 8, 13, 7),      .89, .067,  .86, 1.76),
-    "Machinegun": ((11, 12, 13, 4, 0, 2),     1.16, .024,  .53, 1.24),
-    "Marksman":   ((6, 7, 8),                  .94, .058,  .73, 2.12),
-    "Sniper":     ((9, 10, 7),                 .81, .064,  .88, 2.85),
+    "Rifle":      (range(10),     1.04, 1.45, 1.62),
+    "RifleAK":    (range(10, 20),  .95, 1.12, 1.76),
+    "Machinegun": (range(20, 26), 1.01, 1.26, 1.24),
+    "Marksman":   (range(26, 29),  .98, 1.18, 2.12),
+    "Sniper":     (range(29, 32),  .94, 1.52, 2.85),
 }
 
 
-def report(name, take, far):
-    edits, speed, decay, weight, length = REPORTS[name]
-    rng = np.random.default_rng(2600+edits[take]*100+take)
-    n = int(.52*RATE)
+@lru_cache(maxsize=1)
+def outdoor():
+    """One clean attack per performance, followed by eight longer field returns."""
+    rate, pcm = wavfile.read(Path(__file__).with_name("Outdoor takes.wav"))
+    assert rate == RATE
+    size = round(.08*RATE)
+    count = sum(len(edits) for edits, *_ in REPORTS.values())
+    x = pcm/32768.
+    return x[:count*size].reshape(count, size), x[count*size:].reshape(-1, round(1.2*RATE))
+
+
+def air_rip(rng, n, cross, decay):
+    """A broad rush, a ragged upper edge and a scatter of short dry ticks."""
     t = times(n)
-    speed *= rng.uniform(.963, 1.037)
-    body = field_take(edits[take], n, speed, decay)
-    rifle = name in ("Rifle", "RifleAK")
-    if rifle:
-        # Let the rasp open up behind the initial crack. Pull two rough
-        # resonances out of the recording so each take has its own texture.
-        dry = filtered(body, "highpass", 250*speed)
-        centre = rng.uniform(2930, 3220)*speed
-        raw = recordings()[edits[take]]
-        rasp = ring(raw, centre, 130) + .55*ring(raw, centre*1.43, 270)
-        rate = speed*(1+.15*fade(n, .055)+.025*wander(rng, n, 36))
-        rasp = np.interp(np.cumsum(rate), np.arange(len(raw)), rasp, right=0)
-        dry += .055*rasp/np.std(rasp)*np.clip(t/.026, 0, 1)*fade(n, .086)
+    u = t-cross
+    speed = 1-.56*np.tanh(u/.042)+.04*wander(rng, n, 51)
+    air = bend(rng, speed, rng.uniform(820, 1080), 340)
+    air += .68*bend(rng, speed, rng.uniform(2450, 3050), 530)
+    air += .47*band(rng, n, 160, 940)
+    air *= np.clip(1+.37*wander(rng, n, 83), .18, 1.85)
+    air *= np.clip(t/cross, 0, 1)**1.4*np.exp(-np.maximum(0, u)/decay)
+    scatter(rng, air[int(cross*RATE):], 24, decay*3, 2450, 11200, 1.25)
+    return air
+
+
+def report(name, take, far):
+    edits, speed, shelf, length = REPORTS[name]
+    index = edits[take]
+    rng = np.random.default_rng(34700+index)
+    attacks, returns = outdoor()
+    n = round(length*RATE)
+    t = times(n)
+    speed *= rng.uniform(.976, 1.024)
+    source = attacks[index]
+    dry = np.interp(np.arange(n)*speed, np.arange(len(source)), source, right=0)
+    dry = filtered(dry, "highpass", 230 if name=="Rifle" else 165)
+    dry += shelf*filtered(dry, "highpass", 1800)
+    dry /= np.max(np.abs(dry))
+
+    # Keep the original air and uneven outdoor reflections. Change the
+    # balance at distance while retaining exactly the same timing.
+    room = returns[index%len(returns)]
+    onset = rng.uniform(.016, .032)
+    stretch = rng.uniform(.94, 1.08)*1.2/length
+    field = np.interp((t-onset)*stretch*RATE, np.arange(len(room)), room, left=0, right=0)
+    field = filtered(field, "highpass", 105)
+    field *= .028/np.std(field[:RATE//4])
+    # Let the early reflections breathe, then fade the recording bed away
+    # before it can accumulate under the next group of sounds.
+    field *= np.exp(-3.6*np.maximum(0, (t-.25)/(length-.25))**1.35)
+    direct = dry[:round(.09*RATE)].copy()
+    for delay, level in ((.041, .25), (.119, .13), (.28, .058)):
+        at = int(RATE*delay*rng.uniform(.78, 1.26))
+        dry[at:at+len(direct)] += level*filtered(direct, "lowpass", 4700/(1+delay*6))
+
+    # A frayed air tail belongs to the sound at its source. The separate
+    # moving pass is only audible where it crosses the listener.
+    if name == "Sniper":
+        dry += .104*air_rip(rng, n, .032, .123)
+        scatter(rng, dry[round(.085*RATE):], 30, .39, 2600, 12000, .12)
+    elif name == "Machinegun":
+        dry += .098*air_rip(rng, n, .012, .052)
     else:
-        u = np.maximum(0, t-rng.uniform(.00065, .0011))
-        onset = np.clip(u/.000085, 0, 1)
-        edge = (.54*band(rng, n, 1700, 12400)+.52*band(rng, n, 440, 3700))*np.exp(-u/.0023)
-        knock = band(rng, n, 90*speed, 390*speed)*np.exp(-u/(decay*.55))
-        push = (1-u/.0019)*np.exp(-u/.0022)
-        dry = body + onset*(edge+weight*(.5*knock+1.4*push))
-    rapid, single = name=="Machinegun", name=="Sniper"
-    # Short, uneven mechanical sounds stay local, out of the long reverb.
-    action = np.zeros(n)
-    if not far:
-        for delay, gain in ((.017,.12), (.049,.095), (.085,.043)):
-            at = int(delay*RATE*rng.uniform(.82, 1.23)/(1.35 if rapid else 1))
-            m = n-at
-            tick = .7*band(rng, m, 880, 7200)+.43*plate(rng, m, speed)
-            action[at:] += gain*(1.4 if rapid else .74)*tick*fade(m, .0037)
-    if single:
-        at = int(RATE*rng.uniform(.012, .018))
-        dry[at:] += .35*filtered(dry[:-at], "lowpass", 4100)
-    if rifle:
-        # The close-only details above consume random draws. Give both
-        # perspectives the same reflection times for the camera crossfade.
-        rng = np.random.default_rng(12600+edits[take])
-    else:
-        dry = np.tanh(dry*1.48)
-    if far and not rifle:
-        # Retain a distinct leading edge even when the hills dominate.
-        dry = filtered(dry, "bandpass", (88, 3150 if rapid else 2750))
-    dry, wet = place(rng, dry, length, length*1.08, length*.61, length*.29,
-                     (-29 if far else -38)+(2 if single else -2 if rapid else 0),
-                     -11 if far else -16, .059 if not single else .14, length*.37,
-                     window=(.09, .34) if rifle else (.2, .4))
+        scatter(rng, dry, 18, .12, 2100, 10700, .093)
+        dry += .065*band(rng, n, 1700, 6900)*np.clip(t/.012, 0, 1)*fade(n, .064)
     if far:
-        # A broad, delayed arrival, with space between the reports. No
-        # close mechanical accent or artificial silence ahead of the sound.
-        at = int(RATE*rng.uniform(.068, .155))
-        wet[at:] += .34*filtered(dry[:-at], "lowpass", 1560)
-        wet += .34*rumble(rng, len(wet), .14, length*.17)
-        mix = .86*dry+wet
-        if rifle:
-            # Roll off the highs once, without shifting the rasp out of
-            # phase with the close take in the middle of the camera blend.
-            mix = signal.sosfiltfilt(signal.butter(2, 3200, fs=RATE, output="sos"), mix)
-        else:
-            mix = filtered(mix, "lowpass", 3250)
+        mix = dry+3.4*field
+        mix = signal.sosfiltfilt(signal.butter(3, 1650, fs=RATE, output="sos"), mix)
     else:
-        mix = dry+wet
-        mix[:n] += action
-    return finish(filtered(mix, "highpass", 70 if far else 48))
+        mix = dry+field
+    # The bidirectional distance filter can smear a little sound into
+    # the preroll. Start on silence without rounding off the attack.
+    mix[:16] *= np.linspace(0, 1, 16)
+    return finish(mix)
+
+
+def flyby(take, sniper):
+    """The mono source for a moving pass. The mixer controls direction and gain."""
+    rng = np.random.default_rng(35200+take+100*sniper)
+    n = round((.84 if sniper else .59)*RATE)
+    cross = .065 if sniper else .023
+    x = air_rip(rng, n, cross, .115 if sniper else .035)
+    at = round(cross*RATE)
+    attack = outdoor()[0][(29 if sniper else 20)+take]
+    rip = filtered(attack, "highpass", 1350)
+    rip *= (6 if sniper else 9)/np.max(np.abs(rip))
+    x[at:at+len(rip)] += rip
+    return finish(filtered(x, "highpass", 115), .84)
 
 
 def grenade(seed, far):
@@ -329,7 +348,6 @@ def passing(seed, name):
     n = int(.59*RATE)
     t = times(n)
     centre, width, cross, decay = {
-        "Snap": (2350, 165, .023, .037),
         "Rush": (720, 92, .038, .081),
         "Trail": (1390, 240, .045, .115),
     }[name]
@@ -344,13 +362,7 @@ def passing(seed, name):
     x = wake*np.clip(t/cross, 0, 1)**1.55*np.exp(-np.maximum(0, u)/decay)
     if name != "Trail":
         at = int(cross*RATE)
-        x[at:] += (3 if name == "Snap" else 2)*band(rng, n-at, 850, 8500)*fade(n-at, .0028)
-    if name=="Snap":
-        # Keep the crossing brief. A fluttering whistle on every passing
-        # round previously covered the report, particularly in volleys.
-        x *= .32+.5*np.exp(-np.abs(u)/.008)
-        at = int(cross*RATE)
-        x[at:at+52] += np.linspace(5.2, -4.7, 52)
+        x[at:] += 2*band(rng, n-at, 850, 8500)*fade(n-at, .0028)
     dry, wet = place(rng, x, .59, .71, .49, .28, -36, -21, .047, .19, (.09, .16))
     return finish(np.tanh(2*(dry+wet)/np.max(np.abs(x))), .84)
 
@@ -769,7 +781,9 @@ def main():
             seed = 3000+500*i+take
             write(f"{name}{take}", heavy(seed, False, name))
             write(f"{name}Far{take}", heavy(seed if name not in ("Burst", "Crush") else seed+250, True, name))
-        for i, name in enumerate(("Snap", "Rush", "Trail")):
+        write(f"Snap{take}", flyby(take, False))
+        write(f"SniperPass{take}", flyby(take, True))
+        for i, name in enumerate(("Rush", "Trail"), start=1):
             write(f"{name}{take}", passing(7000+i*100+take, name))
         for i, name in enumerate(("Thud", "Chip", "Plate", "Ricochet")):
             write(f"{name}{take}", impact(8000+i*100+take, name))
