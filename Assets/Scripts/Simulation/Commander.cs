@@ -2447,7 +2447,7 @@ namespace Siltline
             escort=primary.Id;
             // Vehicles take the committed groups in turn, nearest to the
             // primary first, so no group gets a second vehicle while another
-            // has none. Spare vehicles share groups on separate destinations.
+            // has none.
             escorted.Clear();
             foreach (var g in reports.Units)
             {
@@ -2463,7 +2463,15 @@ namespace Siltline
             foreach (var vehicle in armour)
             {
                 if (vehicle==primary) continue;
-                var group=escorted[++slot%escorted.Count];
+                ++slot;
+                // When a pair leaves a checkpoint to attack a base, spare
+                // vehicles cover that stop. A larger retry takes the fleet.
+                if (slot>=escorted.Count && objectiveKey>0 && secured>0 && lastCommitment.Count<=2)
+                {
+                    Support(vehicle,Frontier,"Support the line",slot,tick);
+                    continue;
+                }
+                var group=escorted[slot%escorted.Count];
                 Support(vehicle,group.Position,"Support "+group.Call,slot,tick);
             }
         }

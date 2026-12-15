@@ -931,7 +931,8 @@ namespace Siltline.Editor
             var own=MixedForce(vale,field,reports,tick);
             var models=new[]{Role.Tank,Role.IFV,Role.AFV};
             AddVehicles(own,field,reports,tick,models);
-            reports.BaseReport(0,Battlefield.Mirror(vale.home),true,tick);
+            var goal=Battlefield.Mirror(vale.home);
+            reports.BaseReport(0,goal,true,tick);
             var ai=new Commander(own,vale.relays);
             void Review(int elapsed)
             {
@@ -939,7 +940,7 @@ namespace Siltline.Editor
                 foreach (var g in reports.Units) g.ReportedAt=tick;
                 ai.Think(reports,tick,false);
             }
-            void CheckEscorts(int groups)
+            void CheckEscorts(int groups,bool firstPush=false)
             {
                 var targets=reports.Units.FindAll(g=>ai.Committed(g.Id)).ConvertAll(g=>"Support "+g.Call);
                 Require(targets.Count==groups,$"Expected {groups} groups, got {targets.Count}");
@@ -953,26 +954,41 @@ namespace Siltline.Editor
                     var order=orders[0];
                     Require(points.Add(order.Point),"Shared support destination: "+order.Point);
                     int target=targets.IndexOf(order.Reason);
+                    if (firstPush && target<0)
+                    {
+                        var stop=ai.Operations[^2].Objective;
+                        Require((order.Point-goal).sqrMagnitude>=(stop-goal).sqrMagnitude,
+                            $"{vehicle.Call} followed the pair past the last checkpoint: {order.Reason}");
+                        continue;
+                    }
                     Require(target>=0,$"Uncommitted escort for {vehicle.Call}: {order.Reason}");
                     ++escorts[target];
                 }
+                Require(points.Count==models.Length,$"Expected {models.Length} vehicle orders, got {points.Count}");
                 // No group gets a second vehicle while another committed group has none.
-                Require(Mathf.Max(escorts)-Mathf.Min(escorts)<=1,
-                    "Vehicles piled on one group: "+string.Join(", ",targets.ConvertAll(t=>t+" x"+escorts[targets.IndexOf(t)])));
+                int min=Mathf.Min(escorts),max=Mathf.Max(escorts);
+                Require(firstPush ? min==1 && max==1 : max-min<=1,
+                    "Unexpected escort coverage: "+string.Join(", ",targets.ConvertAll(t=>t+" x"+escorts[targets.IndexOf(t)])));
             }
 
             Review(0);
-            CheckEscorts(2);
-            // Report the opening pair through each stop, then stall at the base
-            // so the next attempt can draw on the reserves.
+            // Report the pair at the forward edge of each stop, so following
+            // them is distinguishable from covering the checkpoint itself.
             for (int i=0;i<3;i++)
             {
+                var stop=ai.Operations[^1];
+                Require(stop.Key==0 && stop.Kind==Approach.Stop && stop.Start==tick,$"Expected checkpoint {i+1}");
+                CheckEscorts(2);
                 foreach (var g in reports.Units)
-                    if (ai.Committed(g.Id)) g.Position=ai.Operations[^1].Objective;
+                    if (ai.Committed(g.Id)) g.Position=Vector2.MoveTowards(stop.Objective,goal,12);
                 Review(200);
                 Review(200);
                 Review(1200);
             }
+            var push=ai.Operations[^1];
+            Require(push.Key>0 && push.Start==tick && ai.Secured==3,"Expected the first push on the reported base");
+            CheckEscorts(2,firstPush:true);
+            // Stall at the base so the next attempt can draw on the reserves.
             Review(200);
             Review(1400);
             Review(1800);
