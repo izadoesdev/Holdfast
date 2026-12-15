@@ -92,7 +92,7 @@ namespace Siltline
 
         // Draw the logotype on a 100-unit grid so the broad strokes and cut
         // corners stay sharp even when the title fills a large display.
-        float LogoScale => Mathf.Min(1.1f,w*.44f/543);
+        float LogoScale => Mathf.Min(.85f,w*.35f/543);
         void Wordmark(float x,float y)
         {
             float s=LogoScale;
@@ -196,15 +196,9 @@ namespace Siltline
             var box=new Rect(x,y,392,index==0?62:50);
             bool hot=Hitbox(box,action);
             if (focused) ActionBand(box,hot);
-            else ControlFace(box,hot);
+            else if (hot) Paint(box,slate);
             var color=focused?ground:hot?white:paper;
-            int icon=action switch
-            {
-                Action.Setup=>20, Action.Back=>13, Action.Options=>31,
-                Action.Guide=>28, Action.Restart=>23, Action.Leave=>30, _=>15
-            };
-            Icon(icon,x+17,box.center.y-12,24,focused?ground:hot?amber:quiet);
-            Text(label,x+60,box.center.y,index==0?28:23,color,Type.Heavy);
+            Text(label,x+18,box.center.y,index==0?27:22,color,Type.Heavy);
             string key=focused?"ENTER":action==Action.Back?"ESC":action==Action.Guide?"F1":"";
             Code(key,x+342,box.center.y,focused?ground:quiet,13,Align.Right);
         }
@@ -237,7 +231,7 @@ namespace Siltline
         {
             bool main=play.Menu==Panel.Main;
             var layout=Game.Map.Layout;
-            float x=w*.072f,y=(h-526)*.5f;
+            float x=w*.072f,y=(h-(main?418:526))*.5f;
             RiverMark(x,y);
             Text(main?Season(layout):Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
             if (main) Wordmark(x,y+55);
@@ -246,12 +240,13 @@ namespace Siltline
                 Text("PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
                 Text(Objective(Game.Rules,layout),x,y+180,22,paper,max:w*.51f);
             }
-            float top=y+(main?200:222);
+            float top=y+(main?174:222);
             for (int i=0;i<MenuCount;i++)
                 MenuLink(x,top+(i==0?0:72+(i-1)*56+(i>=3?13:0)),i);
 
             // Use the district survey and known town owners. The inset is
             // a reference while paused and never takes over map input.
+            if (main) return;
             var plate=new Rect(w-x-414,h-192,414,148);
             PanelPlate(plate,ink);
             var map=new Rect(plate.x+12,plate.y+12,155,124);
@@ -259,7 +254,7 @@ namespace Siltline
             Border(map,steel);
             float left=map.xMax+18;
             Text(layout.Name,left,plate.y+38,27,white,Type.Heavy,max:212);
-            Text(main?MatchRules.Title(Game.Rules.Mode):Season(layout),left,plate.y+68,17,quiet,Type.Heavy,max:212);
+            Text(Season(layout),left,plate.y+68,17,quiet,Type.Heavy,max:212);
             Block(left,plate.y+88,210,1,steel);
             Icon(23,left,plate.y+103,20,amber);
             Code(Join(Clock(Game.Ticks),"   /   2027"),left+28,plate.y+113,amber,15);
@@ -559,7 +554,7 @@ namespace Siltline
             Block(x,y+505,r.width,1,steel);
             Button(new Rect(x,y+520,190,50),"Back    [Esc]",Action.Back,true);
             Text("N visits urgent reports. Shift+N returns to your view. Click Show in the radio log to visit a report.",r.xMax,y+533,17,quiet,align:Align.Right);
-            Text("Pin Control or Supply below the map. The chevrons by the speed controls fold the panel.",r.xMax,y+557,17,quiet,align:Align.Right);
+            Text("Company opens build and recruit orders. Units shows the roster. Select a team for Details.",r.xMax,y+557,17,quiet,align:Align.Right);
         }
     }
 }

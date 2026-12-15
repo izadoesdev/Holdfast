@@ -500,12 +500,17 @@ namespace Siltline
                 // Headless play may still have the loading sheet's hit boxes
                 // until the canvas is flushed for the first field frame.
                 Canvas.ForceUpdateCanvases();
+                Require(hud.Inset==0 && !hud.HasPanelControl(Action.Map,0) &&
+                    !hud.HasPanelControl(Action.Group,0) && !hud.HasPanelControl(Action.Tab,0)
+                    ? null : "New battle opened with management controls");
+                Save(lens,target,"FieldStart");
+                yield return Click(mouse,hud.ControlCenter(Action.ToggleSidebar));
                 float fullInset=hud.Inset;
                 var mapCenter=hud.ControlCenter(Action.Map);
                 yield return Click(mouse,hud.ControlCenter(Action.ToggleSidebar));
-                Require(hud.Inset>0 && hud.Inset<fullInset && !hud.HasPanelControl(Action.Map,0) &&
+                Require(fullInset>0 && hud.Inset==0 && !hud.HasPanelControl(Action.Map,0) &&
                     !hud.HasPanelControl(Action.Tab,0)?null:"Folded sidebar kept hidden controls");
-                yield return Click(mouse,hud.ControlCenter(Action.Recruit));
+                yield return PressKey(UnityEngine.InputSystem.Key.R);
                 Require(hud.Keys && hud.Tab==2 && hud.HasPanelControl(Action.Buy,(int)Role.Line) &&
                     hud.Inset==fullInset?null:"Recruit did not reopen the order grid");
                 yield return Escape();
@@ -789,6 +794,7 @@ namespace Siltline
                 var f=game.Company;
                 f.Supplies=1000;
                 f.Personnel=60;
+                yield return Click(mouse,hud.ControlCenter(Action.ToggleSidebar));
                 yield return Click(mouse,hud.ControlCenter(Action.Research));
                 Require(hud.ResearchOpen && hud.HasPanelControl(Action.Blueprint,(int)Works.Research) ? null : "Missing lab action");
                 Save(lens,target,"ResearchStart");
@@ -973,12 +979,14 @@ namespace Siltline
                 Require(game.AvailableTruck(starter) ? null : "No free starting truck");
                 field.Act(Action.Group,0);
                 for (int i=0;i<3;i++) yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.ToggleUnit));
                 Save(lens,target,"SupplyShortcut");
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyGroup,0));
                 var follow=game.SupplyFor(starter);
                 Require(follow?.Target==game.Groups[0] && !hud.ExpandedMap ? null : "Unit shortcut did not start a shuttle");
                 field.Act(Action.Group,starter.Id);
                 for (int i=0;i<3;i++) yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.ToggleRoster));
                 var row=hud.ControlCenter(Action.Group,0);
                 var command=new UnityEngine.InputSystem.LowLevel.MouseState { position=row };
                 UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,command.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
@@ -1470,12 +1478,21 @@ namespace Siltline
                 {
                     var pair=game.StageCheck(1,role,origin+Vector2.right*(role==Role.Sniper?20:45));
                     game.StageCheck(-1,role==Role.Sniper?Role.Guard:Role.Warden,pair.Position+Vector2.right*22);
-                    for (int i=0;i<55;i++) game.Tick();
+                    // Selection and the report link arrive on separate updates.
+                    // Exercise both states without assuming a particular arrival frame.
+                    var unit=game.Groups[pair.Id];
+                    for (int i=0;i<120 && unit.ReportedAt<0;i++) game.Tick();
                     field.Act(Action.Group,pair.Id);
+                    Require(field.First==unit ? null : "Could not select "+role);
                     field.Rig.Frame(pair.Position,role==Role.Sniper?306:186);
-                    for (int i=0;i<5;i++) yield return null;
-                    Require(field.First==game.Groups[pair.Id] && hud.SupportPoint(field.First).HasValue &&
-                        hud.HasPanelControl(Action.FindReport,0) ? null : "No report control for "+role);
+                    for (int i=0;i<300;i++)
+                    {
+                        yield return null;
+                        if (i>=4 && hud.SupportPoint(unit).HasValue) break;
+                    }
+                    Canvas.ForceUpdateCanvases();
+                    Require(hud.SupportPoint(unit).HasValue ? null : "No current report for "+role);
+                    Require(hud.HasPanelControl(Action.FindReport,0) ? null : "No report control for "+role);
                     Save(lens,target,role+"Support");
                 }
             }
@@ -1950,6 +1967,7 @@ namespace Siltline
         {
             var game=field.Game;
             if (!field.Paused) field.Act(Action.Pause);
+            hud.SetCollapsed(false); // Exercise fog changes on the minimap.
             var site=game.Prebuild(game.Rival,Works.ForwardBase);
             Require(site!=null && !site.Seen ? null : "Expected an undiscovered second base");
             int index=game.Rival.Sites.IndexOf(site);
@@ -3313,7 +3331,10 @@ namespace Siltline
                 if (lowered && (film==null || frame>=360)) break;
             }
             Require(raised && lowered ? null : $"Lookout head at authored scale {low:F2} to {high:F2} m above ground");
+            yield return Click(mouse,hud.ControlCenter(Action.ToggleUnit));
+            float inset=hud.Inset;
             yield return Click(mouse,hud.ControlCenter(Action.OccupyTrench));
+            Require(hud.Inset==inset ? null : "Field order moved the camera by opening the company panel");
             Require(field.Mode==Tool.Occupy ? null : "No Occupy tool on squad card");
             yield return Escape();
             Require(field.Mode==Tool.Select && field.First==group ? null : "Escape lost squad behind Occupy");
@@ -5287,6 +5308,9 @@ namespace Siltline
             Need(dead==0,$"{dead} of {steps} deliberate trackpad steps over the field did not zoom");
             Need(tailZoomed<=6+13,$"a momentum tail zoomed on {tailZoomed} of {tailSteps} frames");
             yield return Calm("trackpad stream with a momentum tail");
+            hud.SetCollapsed(false);
+            yield return null;
+            yield return null;
             var panel=new Vector2(lens.pixelWidth-30,lens.pixelHeight*.5f);
             Need(hud.Hit(panel,out _).action!=Action.Ground,"no panel at the sidebar point");
             before=field.Rig.Span;
@@ -5694,6 +5718,22 @@ namespace Siltline
                     var center=hud.ControlCenter(action,id);
                     Require(hud.Hit(center,out _)==(action,id)?null:$"Covered {action} {id}");
                 }
+                CheckButton(Action.ToggleRoster,0);
+                CheckButton(Action.ToggleUnit,0);
+                CheckButton(Action.ToggleScore,0);
+                CheckButton(Action.ToggleSidebar,0);
+                CheckButton(Action.Halt,0);
+                Require(hud.Inset==0 && !hud.HasPanelControl(Action.Group,0) &&
+                    !hud.HasPanelControl(Action.Posture,-1) && !hud.HasPanelControl(Action.Map,0)
+                    ? null : "Hidden unit controls over the field");
+                Save(lens,small,"CompactField");
+                field.Act(Action.ToggleUnit);
+                yield return null;
+                CheckButton(Action.Posture,-1);
+                Require(!hud.HasPanelControl(Action.Group,0) && hud.Inset==0 ? null : "Unit details opened unrelated panels");
+                field.Act(Action.ToggleRoster);
+                field.Act(Action.ToggleSidebar);
+                yield return null;
                 CheckButton(Action.RosterPage,1);
                 CheckButton(Action.Posture,-1);
                 CheckButton(Action.OccupyTrench,0);
@@ -5722,8 +5762,7 @@ namespace Siltline
                 yield return null;
                 CheckButton(Action.ToggleSidebar,0);
                 CheckButton(Action.Pause,0);
-                CheckButton(Action.Speed,1);
-                CheckButton(Action.Speed,3);
+                Require(!hud.HasPanelControl(Action.Speed,1) && hud.Inset==0 ? null : "Speed strip still active");
                 CheckButton(Action.Posture,-1);
                 CheckButton(Action.Chart,0);
                 Save(lens,small,"CompactRail");
@@ -5742,6 +5781,11 @@ namespace Siltline
                 CheckButton(Action.Group,last);
                 Require(!hud.HasPanelControl(Action.Group,0)?null:"Hidden roster entry remained clickable");
                 field.Act(Action.Group,last);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Require(field.First==game.Groups[last]?null:"Last roster item did not select its group");
+                Require(!hud.HasPanelControl(Action.Posture,-1)?null:"Previous selection kept its details");
+                field.Act(Action.ToggleUnit);
                 field.Act(Action.Traffic);
                 yield return null;
                 CheckButton(Action.Posture,-1);

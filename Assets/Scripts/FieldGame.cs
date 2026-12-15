@@ -20,7 +20,7 @@ namespace Siltline
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
         PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
-        AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleSidebar
+        AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleSidebar, ToggleRoster, ToggleScore, ToggleUnit
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -324,6 +324,7 @@ namespace Siltline
             Selection.Clear();
             Picture.Clear();
             hud.PinLayer(MapLayer.Field);
+            hud.ResetPanels();
             hud.Tab = 0;
             parents.Clear();
             hud.MenuFocus=0;
@@ -1108,7 +1109,7 @@ namespace Siltline
             bool click = mouse.leftButton.wasPressedThisFrame;
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
             // A sidebar destination replaces the popup on the first click.
-            if (House!=null && click && !order && hit.action is Action.Menu or Action.ToggleSidebar or Action.Chart or Action.MapLayer or
+            if (House!=null && click && !order && hit.action is Action.Menu or Action.ToggleSidebar or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
                 Action.Research or Action.Traffic or Action.Build or Action.Recruit or Action.Tab)
                 House=null;
             if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
@@ -1461,6 +1462,9 @@ namespace Siltline
             if (Aiming && action!=Action.Speed && action!=Action.Pause) ReleasePointer();
             switch (action)
             {
+                case Action.ToggleRoster: hud.ToggleRoster(); break;
+                case Action.ToggleScore: hud.ToggleScore(); break;
+                case Action.ToggleUnit: hud.ToggleUnit(); break;
                 case Action.ToggleSidebar:
                     hud.ToggleSidebar();
                     break;

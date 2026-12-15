@@ -49,6 +49,7 @@ namespace Siltline
         {
             var r=new Rect(cx-215,10,430,92);
             PanelPlate(r,ink);
+            if (CanFold) Hitbox(r,Action.ToggleScore,"Hide objective details");
             // Both tracks use the victory goal, not the current leader's score.
             float track=r.width*.5f-8;
             float scale=track/Game.Rules.TownTarget;

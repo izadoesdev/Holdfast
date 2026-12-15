@@ -421,7 +421,7 @@ namespace Siltline
             MeasureScreen();
             if (w<=0 || h<=0) return;
             if (play.Minimal && !play.Modal) { if (play.Aiming) MoveArrow(); return; }
-            rail = collapsed && CanFold && !Keys;
+            companyHidden = collapsed && CanFold && !Keys;
             Inset = play.Modal ? 0 : Side/w;
             mouse = ToHud(play.Pointer);
             hint = null;
@@ -492,7 +492,7 @@ namespace Siltline
             }
             else
             {
-                if (play.Prefs.Roster.Enabled) Roster();
+                Roster();
                 if (Dispatches || play.Prefs.Radio.Enabled) Traffic();
                 Selection();
                 Objective();
@@ -501,7 +501,7 @@ namespace Siltline
             }
             if (ExpandedMap) MeasureChart();
             Sidebar();
-            if (!rail) Map();
+            if (!companyHidden) Map();
             if (ExpandedMap || ResearchOpen)
             {
                 if (ExpandedMap && play.Message!=null)
@@ -544,6 +544,9 @@ namespace Siltline
             else if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);
             else if (play.Message != null) Toast(play.Message);
             else if (play.Paused) Toast("Paused   /   Space to resume");
+            else if (companyHidden && play.Prefs.Tips.Enabled && play.First==null && Game.Seconds<12 && !Dispatches)
+                Toast(Game.Rules.Towns ? Game.Map.Layout.OpenCountry ? "Select infantry, then right-click a flag." :
+                    "Select infantry, then right-click a town." : "Select a squad and right-click to move.");
             Performance();
         }
 

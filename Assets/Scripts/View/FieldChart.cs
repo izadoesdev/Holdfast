@@ -573,6 +573,7 @@ namespace Siltline
                 Mathf.Clamp(cy-height/2,bounds.y,bounds.yMax-height),length,height);
         }
 
+        const float BadgeWidth=26;
         void Marker(Vector2 point,string title,string status,int icon,Color32 tint,Action action,int id,
                     Rect bounds,int key,bool onChart=false,float rise=16,float alpha=1)
         {
@@ -582,6 +583,11 @@ namespace Siltline
             float offset=number!=null?22:0;
             // Wide enough for the longer line, so text keeps its size.
             float length=Mathf.Clamp(Mathf.Max(Length(title,14,Type.Heavy)+33,Length(status,14)+16)+offset,tall?111:92,190);
+            // Keep quiet units and sites identifiable without a repeated nameplate.
+            if (CanFold && !onChart && !tall && FieldLayer==MapLayer.Field &&
+                (action==Action.Unit && !play.Selection.Contains(Game.Groups[id]) ||
+                 action is Action.Base or Action.Research or Action.Care or Action.Outpost))
+                length=BadgeWidth;
             float height=tall?39:24;
             slots.TryGetValue(key,out var slot);
             bool fresh=slot.Frame<labelFrame-1 || slot.Drawn.width==0;
@@ -668,7 +674,7 @@ namespace Siltline
             // The destination can be clear while the gliding rectangle is
             // still behind a newly opened panel. Don't draw or register it.
             if (!onChart && (r.Overlaps(roster) || r.Overlaps(card) || r.Overlaps(ticker) ||
-                r.Overlaps(objectiveBounds)))
+                r.Overlaps(objectiveBounds) || r.Overlaps(fieldControls)))
             {
                 slot.Drawn=default;
                 slots[key]=slot;
@@ -722,6 +728,13 @@ namespace Siltline
             else if (over && action==Action.Group) hint=Join(OrderInfo(Game.Groups[id]),"  /  Click twice to focus");
             else if (over && action==Action.Structure) hint=StructureHint(Game.Structures[id]);
             else if (over && action==Action.TownLabel) hint=TownHint(Game.Towns[id]);
+            if (r.width==BadgeWidth)
+            {
+                if (over) hint=hint==null ? title : Join(title,"   /   ",hint);
+                Paint(r,over?raised:Fade(ink,.86f));
+                Icon(icon,r.x+4,r.y+3,18,tint);
+                return;
+            }
             Paint(r,over?raised:ink);
             float offset=number==null?0:22;
             if (number!=null)
@@ -820,7 +833,7 @@ namespace Siltline
         {
             reserved.Clear();
             reserved.Add(roster);
-            reserved.Add(new Rect(w-Side-8,0,Side+8,h));
+            reserved.Add(companyHidden ? fieldControls : new Rect(w-Side-8,0,Side+8,h));
             if (card.width>0) reserved.Add(card);
             reserved.Add(ticker);
             if (Dispatches) reserved.Add(objectiveBounds);

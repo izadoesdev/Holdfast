@@ -157,7 +157,7 @@ namespace Siltline
             Anchor=new("ZoomAnchor","Wheel zoom target","Following a person always keeps them in focus.",0,
                 new[]{0,1},new[]{"Pointer","View center"}),
 
-            Tips=Toggle("OpeningTips","Opening tips","Show the getting-started card before the first recruits arrive."),
+            Tips=Toggle("OpeningTips","Opening tips","Briefly show how to give the first order."),
             Hints=Toggle("HoverHints","Tooltips","Show explanations when hovering over field controls and buildings."),
             Roster=Toggle("UnitRoster","Unit roster","List units at the top left. Number keys still work when hidden."),
             Radio=Toggle("RadioPopup","Radio popups","Show recent reports under the objective. L always opens the full log."),
