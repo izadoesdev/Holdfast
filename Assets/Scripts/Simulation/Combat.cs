@@ -14,7 +14,7 @@ namespace Siltline
     public readonly struct Shot
     {
         // One simulation clock for the travelling effect, sound and impact.
-        internal const int MaxFlight=14;
+        internal const int MaxFlight=14, RetentionTicks=MaxFlight+10;
         internal readonly int FlightTicks;
         internal int LandingTick => Tick+FlightTicks;
         internal float Flight => FlightTicks*Skirmish.Step;
@@ -26,15 +26,19 @@ namespace Siltline
         public readonly bool Seen;
         public readonly Weapon Weapon;
         public readonly Strike Strike;
-        // Index in the friendly roster or visible contacts, never a target ID.
-        internal readonly int Vehicle;
+        // Rendering handles only. Resolve the two ends independently against
+        // our roster or this frame's visible figures, never hidden actors.
+        internal readonly int Shooter, Slot, StruckVehicle;
+        internal int Vehicle => Slot<0 ? Shooter : -1;
         // The scenery index keeps wall effects on the intended facade.
         internal readonly int WallId;
 
-        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int vehicle=-1,bool sniper=false,int wallId=-1,bool blastRound=false)
+        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int shooter=-1,bool sniper=false,int wallId=-1,bool blastRound=false,int struckVehicle=-1,int slot=-1)
         {
+            StruckVehicle=struckVehicle;
             Muzzle=muzzle; Impact=impact; Side=side; Tick=tick; Hit=hit; Seen=seen; Weapon=weapon; Strike=strike;
-            Vehicle=seen ? vehicle : -1;
+            Shooter=shooter;
+            Slot=slot;
             Sniper=sniper; BlastRound=blastRound;
             WallId=wallId;
             float span=Vector3.Distance(muzzle,impact);
@@ -45,6 +49,14 @@ namespace Siltline
                 Weapon.Autocannon => Mathf.Clamp(Mathf.RoundToInt(2+span*.036f),2,5),
                 _ => Mathf.Clamp(Mathf.RoundToInt(1+span*.03f),1,3)
             };
+        }
+
+        // Moving the ends onto the rendered meshes must not change flight time.
+        internal Shot(in Shot source,Vector3 muzzle,Vector3 impact)
+        {
+            this=source;
+            Muzzle=muzzle;
+            Impact=impact;
         }
     }
 
@@ -170,6 +182,7 @@ namespace Siltline
     {
         public Person NextInSector, Target, Witness;
         internal int DamageTick = -1;
+        internal Weapon ImpactWeapon;
         internal int FlinchTick = -1000, StartleTick = -1000;
         // Cosmetic directions sampled on a direct observation or a gesture.
         // Neither the renderer nor a missed observation follows a live actor.
@@ -541,6 +554,8 @@ namespace Siltline
             if (!Team.Stats.Human)
             {
                 DamageTick=tick;
+                ImpactWeapon=default;
+                ImpactDirection=default;
                 // Request a fresh report; normal radio delay still applies.
                 if (tick>=0) Team.NextReport=Mathf.Min(Team.NextReport,tick+1);
             }
@@ -862,7 +877,7 @@ namespace Siltline
         void CombatStep()
         {
             int expired=0;
-            while (expired<shots.Count && Ticks-shots[expired].Tick>Shot.MaxFlight+10) ++expired;
+            while (expired<shots.Count && Ticks-shots[expired].Tick>Shot.RetentionTicks) ++expired;
             if (expired>0) shots.RemoveRange(0,expired);
             // Flights overlap. A later tracer can arrive ahead of a rocket.
             for (int i=travelling.Count-1;i>=0;--i)
@@ -1026,10 +1041,11 @@ namespace Siltline
             var weapon=heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
                 launcher ? Weapon.Launcher :
                 guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
-            var strike=hit ? (Profile.Armored(enemy.Team.Role) ? Strike.Armor : Strike.Person) : atWindow ? Strike.Wall : Strike.Ground;
-            int vehicle=heavy ? (p.Team.Side>0 ? p.Team.Id : p.Key) : -1;
-            var shot=new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,vehicle,sniper,
-                strike==Strike.Wall ? enemy.Building.Id : -1,tank && p.LastBlast);
+            var strike=hit ? (enemy.Team.Stats.Human ? Strike.Person : Strike.Armor) : atWindow ? Strike.Wall : Strike.Ground;
+            int struck=strike==Strike.Armor && (heavy || launcher) ? (enemy.Team.Side>0 ? enemy.Team.Id : enemy.Key) : -1;
+            int shooter=p.Team.Side>0 ? p.Team.Id : p.Key;
+            var shot=new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,shooter,sniper,
+                strike==Strike.Wall ? enemy.Building.Id : -1,tank && p.LastBlast,struck,heavy ? -1 : p.Slot);
             shots.Add(shot);
             var wall=atWindow ? enemy.Building : null;
             if (heavy || launcher) travelling.Add((shot,enemy,wall,head));
@@ -1052,6 +1068,7 @@ namespace Siltline
             float impactFloor=enemy.FloorHeight;
             if (hit && !enemy.Team.Isolated)
             {
+                bool hull=!enemy.Team.Stats.Human && enemy.Mobile;
                 if (Profile.Armored(enemy.Team.Role))
                 {
                     // One impact, one report and one possible loss credit. Every
@@ -1061,6 +1078,11 @@ namespace Siltline
                 }
                 else enemy.ResolveInjury(Map,Roll()<(blast ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head,
                     Of(shot.Side),blast:blast || shot.Weapon==Weapon.Autocannon);
+                if (hull)
+                {
+                    enemy.ImpactDirection=aim;
+                    enemy.ImpactWeapon=shot.Weapon;
+                }
             }
             float pressure=suppressing ? .29f : blast ? .9f : heavy ? .47f : guard ? .21f : .116f;
             float reach=blast ? 7 : 4;

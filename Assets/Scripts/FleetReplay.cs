@@ -145,7 +145,7 @@ namespace Siltline
                     var round=game.Shots.Last();
                     launch=field.View.LaunchPoint(round);
                     Require(round.Vehicle==group.Id && round.Tick==game.Ticks && Drawn(emitter,lens) &&
-                        Vector3.Distance(launch,emitter.parent.TransformPoint(extended))<.002f &&
+                        Vector3.Distance(launch,emitter.position)<.002f &&
                         Vector2.Angle((-emitter.forward).Ground(),p.ShotFacing)<2
                         ? null : $"{role}: shot not aligned with visible tip");
                     Shot("Flash");

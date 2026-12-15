@@ -19,10 +19,12 @@ namespace Siltline
         }
         internal bool MarkForCheck(Shot shot,float size) => effects.WallMark(this,shot,size,out _,out _);
         internal int VisibleWallSectors(int id) => effects.VisibleWallSectors(id);
+        internal bool HasPressureFront(int tick) => effects.HasPressureFront(tick);
     }
 
     public sealed partial class FieldEffects
     {
+        internal bool HasPressureFront(int tick) => waves.Exists(w=>w.Born==tick);
         internal int VisibleWallSectors(int id)
         {
             int count=0;
@@ -3623,6 +3625,11 @@ namespace Siltline
         {
             bool close=Flag("-cinematic");
             if (close) yield return CleanView(field);
+            if (Flag("-hull-hits"))
+            {
+                yield return HullHits(field,lens,target);
+                yield break;
+            }
             var game=field.Game;
             var axis=field.Rig.Right;
             var across=field.Rig.North;
@@ -3898,6 +3905,67 @@ namespace Siltline
             Require(audio.Scheduled-start==17 ? null : "Missing armor loss layers: "+(audio.Scheduled-start));
             FieldAudio.EffectsVolume=1;
             yield return Armor(field,lens,target,false,true);
+        }
+
+        // Isolate the receiving vehicle from firing flashes. Stage the
+        // inbound shots only. Flight, damage, suspension, light and sound all
+        // pass through the ordinary player loop.
+        static IEnumerator HullHits(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var right=field.Rig.Right;
+            var north=field.Rig.North;
+            var center=OpenField(game,right);
+            var tank=game.StageCheck(1,Role.Tank,center).Leader;
+            tank.Facing=(north+right*.46f).normalized;
+            tank.NextRound=int.MaxValue;
+            field.SetPhase(444);
+            field.Rig.Frame(center,10.8f);
+            int frame=0,landings=0;
+            float peak=0;
+            Shot pending=default;
+            FieldView.VehicleRig response=null;
+            Vector2 rest=default;
+            Vector2 Angles() => new Vector2(response.Sway,response.Pitching);
+            void Capture()
+            {
+                if (response!=null)
+                    peak=Mathf.Max(peak,Vector2.Distance(rest,Angles()));
+                if (pending.Hit)
+                {
+                    if (game.Ticks<pending.LandingTick)
+                        Require(tank.DamageTick!=pending.LandingTick && !field.View.HasPressureFront(pending.LandingTick)
+                            ? null : "Early vehicle reaction");
+                    else
+                    {
+                        var rig=field.View.HullContact(pending,pending.Muzzle,out var point,out var face);
+                        Require(rig!=null && rig.ImpactTick==pending.LandingTick && rig.ContactTick==rig.ImpactTick &&
+                            field.View.HasPressureFront(pending.LandingTick) &&
+                            Vector3.Dot(face,pending.Muzzle-point)>0 && Vector3.Distance(point,pending.Impact)>.5f
+                            ? null : "Vehicle hit missed its visible face at "+pending.LandingTick);
+                        landings++;
+                        pending=default;
+                    }
+                }
+                switch (frame++)
+                {
+                    case 22:
+                        pending=game.StageHullHit(tank,Weapon.Cannon,-right-north*.61f);
+                        response=field.View.HullContact(pending,pending.Muzzle,out _,out _);
+                        Require(response!=null ? null : "Missing hull before the first shot");
+                        // The parked tank rests at the slope under its tracks.
+                        rest=Angles();
+                        break;
+                    case 97: case 105: case 113: pending=game.StageHullHit(tank,Weapon.Autocannon,right-north*.39f); break;
+                    case 170: pending=game.StageHullHit(tank,Weapon.Launcher,-right-north*1.4f); break;
+                }
+            }
+            yield return Recording("Hits",252,1,lens,target,Capture);
+            Require(landings==5 && tank.Mobile ? null : "Missing vehicle reactions: "+landings);
+            float residual=Vector2.Distance(rest,Angles());
+            Require(peak>.5f && residual<peak*.1f && !field.View.HasPressureFront(response.ImpactTick) ? null :
+                $"Hull response did not settle, rest {rest}, peak {peak:F2}, residual {residual:F3}");
+            Debug.Log($"HULL {landings} contacts and shockwaves, rest {rest}, peak {peak:F2}°, residual {residual:F3}°");
         }
 
         static IEnumerator Armor(FieldGame field,Camera lens,RenderTexture target,bool film,bool distant=false)
@@ -4492,6 +4560,7 @@ namespace Siltline
             for (int i=0;i<frames;i++)
             {
                 yield return null;
+                if (every>0) yield return posed;
                 each?.Invoke();
                 if (hearing)
                 {
@@ -6002,6 +6071,16 @@ namespace Siltline
 
         internal void AudioCheckShot(Vector3 a,Vector3 b,Weapon sound) =>
             shots.Add(new Shot(a,b,1,Ticks+1,false,true,sound,Strike.Ground));
+
+        internal Shot StageHullHit(Person receiver,Weapon weapon,Vector2 offset)
+        {
+            var point=receiver.Position.World(Map.Elevation(receiver.Position)+1.4f);
+            var shot=new Shot(point+offset.normalized.World(0)*26,point,-1,Ticks+1,true,true,weapon,
+                Strike.Armor,struckVehicle:receiver.Team.Id);
+            shots.Add(shot);
+            travelling.Add((shot,receiver,null,false));
+            return shot;
+        }
 
         internal void AudioCheckPair(Vector2 at)
         {

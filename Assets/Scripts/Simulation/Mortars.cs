@@ -86,6 +86,11 @@ namespace Siltline
         public readonly int Side, Fired;
         public readonly bool Laid;
 
+        // The same authored local socket drives the tube, flight and flash.
+        internal Quaternion Rotation => Quaternion.LookRotation(-Lay.World(0));
+        internal Vector3 Base(Battlefield map) => Position.World(map.Elevation(Position));
+        internal Vector3 Muzzle(Battlefield map) => Base(map)+Rotation*new Vector3(0,.97831f,-.42262f);
+
         internal Emplacement(Vector2 position,Vector2 lay,int side,int fired,bool laid)
         {
             Position=position; Lay=lay; Side=side; Fired=fired; Laid=laid;
@@ -284,9 +289,14 @@ namespace Siltline
             }
             bool laid=Ticks>=s.LaidAt;
             bool shown=s.Side>0 || Visible(gunner);
-            var pose=new Emplacement(s.Baseplate,s.Lay,s.Side,gunner.FireUntil,laid);
-            AllEmplacements.Add(pose);
-            if (shown) emplacements.Add(pose);
+            Emplacement Pose() => new Emplacement(s.Baseplate,s.Lay,s.Side,gunner.FireUntil,laid);
+            void RefreshPose()
+            {
+                AllEmplacements[^1]=Pose();
+                if (shown) emplacements[^1]=AllEmplacements[^1];
+            }
+            AllEmplacements.Add(Pose());
+            if (shown) emplacements.Add(AllEmplacements[^1]);
             if (!laid || Ticks<s.NextMortar) return;
             if (s.Mission==null)
             {
@@ -314,6 +324,7 @@ namespace Siltline
                 // Past the bipod's few degrees of traverse the crew shifts the
                 // legs and re-lays the sight.
                 s.Lay=bearing;
+                RefreshPose();
                 s.NextMortar=Ticks+30+(int)(swing*1.5f);
                 Stations(s);
                 return;
@@ -345,13 +356,13 @@ namespace Siltline
             int flight=Mathf.Max(20,Mathf.RoundToInt(seconds/Step));
             var building=StruckBuilding(landing);
             float roof=building!=null ? building.Floor+3 : 0;
-            // The muzzle of MortarTube.fbx: the 1 m tube at 65 degrees over the baseplate.
-            var muzzle=s.Baseplate.World(Map.Elevation(s.Baseplate)+.98f)+bearing.World(0)*.42f;
+            gunner.FireUntil=Ticks+Person.FireGestureTicks;
+            RefreshPose();
+            var muzzle=AllEmplacements[^1].Muzzle(Map);
             var round=new Shell(muzzle,landing.World(Map.Elevation(landing)+roof),s.Side,Ticks,flight,
                 shown,false,!mission.Effect,++nextAudioId);
             shells.Add(round);
             inbound.Add((shells.Count-1,s,mission));
-            gunner.FireUntil=Ticks+Person.FireGestureTicks;
             gunner.ShotFacing=bearing;
             if (!mission.Effect)
             {

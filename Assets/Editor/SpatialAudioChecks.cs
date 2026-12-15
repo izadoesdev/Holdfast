@@ -142,6 +142,58 @@ namespace Siltline.Editor
             Check(pair.Far==null && !pair.Started,"pooled voice retained previous layer");
         }
 
+        static void HullContact()
+        {
+            var cues=new System.Collections.Generic.List<FieldAudio.Heard>(2);
+            var point=new Vector2(23,7);
+            var at=new FieldAudio.Heard { At=point, Pan=.4f, ListenerGain=.8f, Delay=.03f };
+            void Land(Weapon weapon,bool seen,bool hit,float span=12)
+            {
+                cues.Clear();
+                var shot=new Shot(Vector3.zero,point.World(1),-1,20,hit,seen,weapon,hit ? Strike.Armor : Strike.Ground);
+                FieldAudio.HeavyLanding(shot,at,span,cues);
+            }
+
+            foreach (var weapon in new[]{Weapon.Cannon,Weapon.Autocannon,Weapon.Launcher})
+            {
+                Land(weapon,true,false);
+                Check(cues.Count==1 && cues[0].Sound=="Burst","miss sounded like a vehicle hit");
+                Land(weapon,true,true);
+                Check(cues.Count==2 && cues[0].Sound=="Plate" && cues[1].Sound=="Crush","missing hull layers");
+                var ring=cues[0];
+                var body=cues[1];
+                Check(ring.Delay==at.Delay && body.Delay>ring.Delay && body.Delay-ring.Delay<Skirmish.Step &&
+                      ring.At==point && body.At==point && ring.Pan==at.Pan && body.Pan==at.Pan,"detached hull impact");
+                // Exercise the real cuts and the PCM onset, including the
+                // propagation gap and the metal attack before the body.
+                const int rate=48000;
+                var block=new float[rate/10];
+                foreach (var cue in cues)
+                {
+                    var voice=new BattleBus.Voice {
+                        Sound=BattleBus.Decode(Resources.Load<AudioClip>("Field/Sounds/"+cue.Sound+"0")),
+                        Gain=cue.Gain, Delay=Mathf.RoundToInt(cue.Delay*rate), Pitch=1+cue.PitchShift, Playing=true
+                    };
+                    voice.Mix(block,1,rate);
+                }
+                int start=Mathf.RoundToInt(ring.Delay*rate), low=Mathf.RoundToInt(body.Delay*rate);
+                float Power(int from,int to)
+                {
+                    float sum=0;
+                    for (int i=from;i<to;i++) sum+=block[i]*block[i];
+                    return sum/(to-from);
+                }
+                Check(Power(0,start)==0 && Power(start,low)>.01f && Power(low,block.Length)>.01f,"silent or premature hull impact");
+                Land(weapon,true,true,150);
+                Check(cues[0].Gain>0 && cues[0].Gain<ring.Gain && cues[1].Gain==body.Gain,"distant hull detail");
+                Land(weapon,false,true);
+                var hidden=cues[1];
+                Land(Weapon.Cannon,false,true);
+                Check(cues[1].Gain==hidden.Gain && cues[1].PitchShift==hidden.PitchShift &&
+                      cues[1].Delay==hidden.Delay,"unseen source identified by hull impact");
+            }
+        }
+
         // Drive an impulse through the live voice and return path. Use
         // uneven, short blocks so the wall image crosses several callbacks.
         static void Returns(FieldAcoustics.Path wall,int rate)
@@ -192,6 +244,7 @@ namespace Siltline.Editor
         {
             MonoPan();
             Reports();
+            HullContact();
             float previous=FieldAudio.RangeGain(0);
             for (int metres=1;metres<=700;metres++)
             {

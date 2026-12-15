@@ -12,6 +12,12 @@ namespace Siltline.Editor
 
         public static void Run()
         {
+            var wave=new FieldEffects.Wave(Vector3.zero,500,1);
+            Check(!wave.Sample(499,out _,out _) && wave.Sample(500,out _,out float origin) &&
+                wave.Sample(503,out _,out float first) && wave.Sample(506,out _,out float last) &&
+                wave.Sample(506,out _,out float paused) && paused==last && last>first &&
+                last-first<first-origin && !wave.Sample(510,out _,out _),
+                "shock front must begin at impact, slow, pause and disperse");
             var near=Vector2.right;
             Check(Landscape.Deflection(near,.13f,5).x>0 && Landscape.Deflection(near*4,.13f,5)==Vector2.zero &&
                 Landscape.Deflection(near,.44f,5).x<0 && Landscape.Deflection(near,.7f,5)==Vector2.zero,

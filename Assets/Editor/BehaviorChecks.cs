@@ -600,10 +600,15 @@ namespace Siltline.Editor
             Shot shot=default;
             for (int i=0;i<64 && !shot.Hit;i++) shot=game.StageShot(source,tank);
             Check(shot.Hit && shot.LandingTick>game.Ticks+2,"missing in-flight hit");
+            var posed=new Shot(shot,shot.Muzzle+Vector3.right*4,shot.Impact-Vector3.right*4);
+            Check(shot.Vehicle==source.Team.Id && shot.StruckVehicle==tank.Key &&
+                posed.LandingTick==shot.LandingTick && posed.BlastRound==shot.BlastRound,
+                "mesh correction changed the flight or lost the struck vehicle");
             while (game.Ticks<shot.LandingTick-1) game.Tick();
             Check(tank.Injuries==0,"target reacted before arrival");
             game.Tick();
             Check(tank.Injuries==8 && tank.DamageTick==shot.LandingTick,"hit did not resolve on arrival");
+            Check(tank.ImpactWeapon==shot.Weapon && tank.ImpactDirection.x>.9f,"missing directional impact cue");
         }
 
         static void Priorities(Vale flat,Vector2 at)

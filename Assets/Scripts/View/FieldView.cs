@@ -34,6 +34,7 @@ namespace Siltline
         // Wrecks burning now, for the crackle of their fires.
         public IReadOnlyList<Vector3> Burning => effects.Burning;
         FieldPosePass posePass;
+        FieldGame pendingFrame;
         readonly List<Figure> grounded = new List<Figure>(32);
         readonly List<Figure> gesturing = new List<Figure>(32);
         readonly Dictionary<AnimationClip,Reach> reaches = new Dictionary<AnimationClip,Reach>();
@@ -303,6 +304,10 @@ namespace Siltline
             public Quaternion Bearing = Quaternion.identity;
             public Renderer[] Renderers;
             public bool Shown = true;
+            public Role ModelRole;
+            public Vector3 OverviewMuzzle;
+            public (int Stamp,Vector3 Point)[] Departures;
+            public int OverviewFrame=-1;
             // An enemy figure that is dead or down: no ring, and a body fades.
             public bool Down;
             public float Phase, Speed, LastPrint;
@@ -622,7 +627,7 @@ namespace Siltline
         {
             string model=side<0 && !unit.Human ? unit.RivalModel : unit.Model;
             var body = Make(model,side,out var parts);
-            var f = new Figure { Body = body, Phase = MotionPhase(key),
+            var f = new Figure { Body = body, ModelRole=unit.Family, Phase = MotionPhase(key),
                 Animation = body.GetComponentInChildren<Animation>(), Renderers = parts };
             if (f.Animation)
             {
@@ -641,6 +646,7 @@ namespace Siltline
                 f.Animation.cullingType = AnimationCullingType.AlwaysAnimate;
                 f.Animation.Stop();
                 f.Blend=new PoseBlend();
+                if (unit.Family==Role.Drone) EquipOperator(f);
                 Outfit(f,key,kit);
             }
             else
@@ -866,6 +872,9 @@ namespace Siltline
             }
         }
 
+        // A scenario can add a structure between Update and LateUpdate.
+        // Only refresh marks on walls whose models have been placed.
+        internal int WallCount => buildings.Count;
         internal (int shape,bool cut) WallState(int id)
         {
             var b=buildings[id];
@@ -1108,7 +1117,7 @@ namespace Siltline
             else ++b.Downstairs;
         }
 
-        public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open,float inset=0)
+        public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open,float inset=0,FieldGame owner=null)
         {
             tickFraction=fraction;
             footing.Begin();
@@ -1185,6 +1194,7 @@ namespace Siltline
                             }
                             distantPoses[slot]=Matrix4x4.TRS(coordinate,
                                 Quaternion.LookRotation(-pose.DisplayFacing.World(0)),new Vector3(f.Person.Width,stature,1.13f)*f.Stature);
+                            MarkDistantMuzzle(f,distantPoses[slot]);
                         }
                         f.Placed=false;
                         continue;
@@ -1210,9 +1220,18 @@ namespace Siltline
             footing.End();
             MatchRescues();
             Mortars(fraction);
-            t=Timings.Lap(Timings.Part.Contacts,t);
+            Timings.Lap(Timings.Part.Contacts,t);
+            // In the player the Animation component still has to sample the
+            // bones. Standalone display probes have no such late pass.
+            pendingFrame=owner;
+            if (owner==null) RenderEffects(camera,phase,fraction,open);
+        }
+
+        internal void RenderEffects(Camera camera,float phase,float fraction,HashSet<int> open)
+        {
+            long start=Timings.Now;
             effects.Render(camera,phase,game,fraction,open,this);
-            Timings.Lap(Timings.Part.Effects,t);
+            Timings.Lap(Timings.Part.Effects,start);
         }
 
         // Each laid mortar where its crew set it down, pointed along its lay:
@@ -1231,9 +1250,8 @@ namespace Siltline
                 var tube=pool[index];
                 if (!tube.gameObject.activeSelf) tube.gameObject.SetActive(true);
                 float since=game.Ticks+fraction-(e.Fired-Person.FireGestureTicks);
-                float kick=since>=0 && since<3 ? .035f*(1-since/3) : 0;
-                tube.SetPositionAndRotation(e.Position.World(game.Map.Natural(e.Position)-kick),
-                    Quaternion.LookRotation(-e.Lay.World(0)));
+                float kick=since>=0 && since<3 ? .035f*Mathf.Sin(since*Mathf.PI/3) : 0;
+                tube.SetPositionAndRotation(e.Base(game.Map)-Vector3.up*kick,e.Rotation);
             }
             for (int i=ours;i<tubes[0].Count;i++) if (tubes[0][i].gameObject.activeSelf) tubes[0][i].gameObject.SetActive(false);
             for (int i=theirs;i<tubes[1].Count;i++) if (tubes[1][i].gameObject.activeSelf) tubes[1][i].gameObject.SetActive(false);
@@ -1439,6 +1457,101 @@ namespace Siltline
             into.Clear();
             foreach (var f in activeContacts)
                 if (f.Shown && f.Placed && !f.Down) into.Add((f.DisplayPoint,f.Opacity));
+        }
+
+        // The rig is authoritative for presentation only. Never follow a
+        // missing contact, even while its last known figure is fading out.
+        internal Vector3 LaunchPoint(in Shot shot) => LaunchPoint(shot,ShotRig(shot),out _);
+
+        // Freeze departure for flight and sound. The short-lived light still
+        // belongs to the moving model, even while the first round is in flight.
+        internal Vector3 LaunchPoint(in Shot shot,VehicleRig rig,out Vector3 tip)
+        {
+            tip=shot.Muzzle;
+            if (rig!=null)
+            {
+                tip=rig.Muzzle;
+                return rig.LaunchAt(shot.Tick);
+            }
+            int id=shot.Shooter,slot=shot.Slot;
+            if (id<0 || slot<0 || !shot.Seen && !RevealEnemies) return tip;
+            Figure f;
+            if (shot.Side>0)
+            {
+                if (id>=groups.Count || slot>=groups[id].Length) return tip;
+                f=groups[id][slot];
+            }
+            else if (!sightings.TryGetValue(id,out f) || f.SeenAt!=Time.frameCount) return tip;
+            if (f==null || shot.Tick<0) return tip;
+            var samples=f.Departures ??= new (int,Vector3)[Shot.RetentionTicks+1];
+            ref var saved=ref samples[shot.Tick%samples.Length];
+            if (!FiringPoint(f,out tip)) tip=saved.Stamp==shot.Tick+1 ? saved.Point : shot.Muzzle;
+            if (saved.Stamp!=shot.Tick+1) saved=(shot.Tick+1,tip);
+            return saved.Point;
+        }
+
+        bool FiringPoint(Figure f,out Vector3 point)
+        {
+            if (f.LastRoom>=0 && f.LastPost>=0)
+            {
+                var room=buildings[f.LastRoom];
+                // Fixed works use the same local sockets as Art/works.py.
+                // TransformPoint applies both placement yaw and footprint scale.
+                if (room.Data.Model=="MGNest")
+                {
+                    point=room.Body.TransformPoint(0,1.295f,1.85f);
+                    return true;
+                }
+                if (room.Data.Model=="Bunker" && f.LastPost<3)
+                {
+                    point=room.Body.TransformPoint((1-f.LastPost)*1.05f,.78f,1.84f);
+                    return true;
+                }
+            }
+            return InfantryMuzzle(f,out point);
+        }
+
+        internal VehicleRig HullContact(in Shot shot,Vector3 from,out Vector3 at,out Vector3 normal)
+        {
+            at=shot.Impact;
+            normal=default;
+            int id=shot.StruckVehicle;
+            if (id<0) return null;
+            Figure f;
+            if (shot.Side<0)
+            {
+                if (id>=groups.Count || groups[id].Length==0) return null;
+                f=groups[id][0];
+            }
+            else if (!sightings.TryGetValue(id,out f) || f.SeenAt!=Time.frameCount) return null;
+            if (!f.Shown || f.Vehicle==null) return null;
+            var body=f.Body;
+            var hull=f.Vehicle.Hull;
+            // The stationary mesh can include aerials well above the deck.
+            var local=HullFace(hull,body.InverseTransformPoint(from),out normal);
+            local.y=Mathf.Min(local.y,f.Vehicle.TailLight.y);
+            normal=body.TransformDirection(normal);
+            at=body.TransformPoint(local)+normal*.035f;
+            return f.Vehicle;
+        }
+
+        // Intersect the approach with the fixed chassis in model space. Use
+        // the deck height even on a slope or with the suspension compressed.
+        internal static Vector3 HullFace(Bounds hull,Vector3 from,out Vector3 normal)
+        {
+            var d=from-hull.center;
+            float x=d.x/Mathf.Max(.01f,hull.extents.x);
+            float z=d.z/Mathf.Max(.01f,hull.extents.z);
+            float distance=Mathf.Max(Mathf.Abs(x),Mathf.Abs(z));
+            if (distance<.001f)
+            {
+                normal=Vector3.up;
+                return hull.center+normal*hull.extents.y;
+            }
+            normal=Mathf.Abs(x)>Mathf.Abs(z) ? Vector3.right*Mathf.Sign(x) : Vector3.forward*Mathf.Sign(z);
+            d/=distance;
+            d.y=Mathf.Clamp(d.y,-.15f*hull.extents.y,.38f*hull.extents.y);
+            return hull.center+d;
         }
 
         internal float DisplayedAlpha(int key,out Vector3 point)
@@ -2414,6 +2527,9 @@ namespace Siltline
             // garment only once that last pose has been applied.
             DrawLosses();
             land.Snow?.Flush();
+            var owner=pendingFrame;
+            pendingFrame=null;
+            if (owner && owner.View==this) owner.FinishFrame();
             effects.DrawContacts();
             Foley?.Flush();
         }

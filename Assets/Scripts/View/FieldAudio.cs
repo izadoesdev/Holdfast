@@ -76,12 +76,12 @@ namespace Siltline
         // How hard the fighting is around the middle of the view, 0 to 1.
         public float Intensity => intensity;
 
-        struct Heard
+        internal struct Heard
         {
             public string Sound;
             public bool Distant;
             public int Lane, Explosion;
-            public float Gain, Pan, EndPan, Distance, Ground, Delay, Offset, ListenerGain, CenterPan;
+            public float Gain, Pan, EndPan, Distance, Ground, Delay, Offset, ListenerGain, CenterPan, PitchShift;
             public FieldAcoustics.Path Path;
             public Vector2 At;
         }
@@ -212,19 +212,29 @@ namespace Siltline
             Ear is { Silent:false } ? Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+1),Reflects(lane))
                 : new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
 
-        void Hear(FieldCamera rig,Vector2 at,string sound,float strength,int lane = 0,
-            float delay = 0,float approach = 0,float depart = 0,float? elevation=null)
+        Heard Locate(FieldCamera rig,Vector2 at,int lane,float? elevation)
         {
             var (gain,pan,distance,ground) = Place(rig,at);
             var path=Trace(at,lane,elevation);
             gain*=path.Gain;
-            heard.Add(new Heard
+            return new Heard
             {
-                Sound = sound, Gain = gain*strength, Distance = distance, Ground = ground, At = at,
+                Distance = distance, Ground = ground, At = at,
                 ListenerGain=gain, CenterPan=pan, Path=path,
-                Lane = lane, Delay = delay+TravelDelay(ground), Pan = Mathf.Clamp(pan-approach,-.92f,.92f),
-                EndPan = Mathf.Clamp(pan+depart,-.92f,.92f)
-            });
+                Lane=lane, Delay=TravelDelay(ground), Pan=pan, EndPan=pan
+            };
+        }
+
+        void Hear(FieldCamera rig,Vector2 at,string sound,float strength,int lane = 0,
+            float delay = 0,float approach = 0,float depart = 0,float? elevation=null)
+        {
+            var cue=Locate(rig,at,lane,elevation);
+            cue.Sound=sound;
+            cue.Gain=cue.ListenerGain*strength;
+            cue.Delay+=delay;
+            cue.Pan=Mathf.Clamp(cue.Pan-approach,-.92f,.92f);
+            cue.EndPan=Mathf.Clamp(cue.EndPan+depart,-.92f,.92f);
+            heard.Add(cue);
         }
 
         // Project the ear onto the visible segment. A shot fired from outside
@@ -232,7 +242,7 @@ namespace Siltline
         void Fired(FieldCamera rig,in Shot shot,float speed)
         {
             var end = shot.Impact.Ground();
-            var weapon = shot.Weapon;
+            var weapon = shot.Seen ? shot.Weapon : Weapon.Rifle;
             string report = Report(shot);
             bool heavy = weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
             Vector2 closest = end;
@@ -269,6 +279,35 @@ namespace Siltline
                 Mathf.Clamp(travel*along,-.63f,.63f),Mathf.Clamp(travel*(1-along),-.87f,.87f));
         }
 
+        // The strike belongs to the hull, independent of muzzle volume. A
+        // short metallic attack leads the lower, slower body of the impact.
+        // Only a visible source gets the lighter, quicker repeating cue.
+        internal static void HeavyLanding(in Shot shot,Heard cue,float span,List<Heard> output)
+        {
+            if (shot.Hit && shot.Strike==Strike.Armor)
+            {
+                // Share one position, occlusion trace and propagation delay.
+                // Only the body feeds the room return.
+                bool rapid=shot.Seen && shot.Weapon==Weapon.Autocannon;
+                float detail=Mathf.Lerp(1,.3f,Perspective(cue.Ground,span));
+                cue.PitchShift=rapid ? .09f : -.14f;
+                cue.Sound="Plate";
+                cue.Lane=Landing;
+                cue.Gain=cue.ListenerGain*(rapid ? .69f : .86f)*detail;
+                output.Add(cue);
+                cue.Sound="Crush";
+                cue.Delay+=rapid ? .005f : .011f;
+                cue.Gain=cue.ListenerGain*(rapid ? 1.35f : 1.8f);
+            }
+            else
+            {
+                cue.Sound="Burst";
+                cue.Gain=cue.ListenerGain*Strength(shot.Weapon);
+            }
+            cue.Lane=Heavy;
+            output.Add(cue);
+        }
+
         void Landed(FieldCamera rig,in Shot shot)
         {
             var end = shot.Impact.Ground();
@@ -276,8 +315,10 @@ namespace Siltline
             bool heavy = shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
             if (heavy)
             {
-                float size = Strength(shot.Weapon);
-                Hear(rig,end,armor ? "Crush" : "Burst",size,Heavy);
+                var contact=shot.Impact;
+                if (armor && view!=null)
+                    view.HullContact(shot,view.LaunchPoint(shot),out contact,out _);
+                HeavyLanding(shot,Locate(rig,contact.Ground(),Heavy,armor ? contact.y : null),rig.Span,heard);
                 if (!wall) return;
             }
 
@@ -449,7 +490,7 @@ namespace Siltline
             p.Cue=item;
             p.Start=time+item.Delay;
             p.Initial=p.Level=gain;
-            voice.Pitch=warning ? 1 : item.Lane==WreckBoom ? .72f+.06f*Roll() : .94f+Roll()*.12f;
+            voice.Pitch=warning ? 1 : item.Lane==WreckBoom ? .72f+.06f*Roll() : .94f+item.PitchShift+Roll()*.12f;
             voice.Pan=item.Pan;
             voice.Cutoff=Tone(item.Distance,perspective,item.Path.Cutoff);
             voice.Gain=p.Initial*CombatVolume;

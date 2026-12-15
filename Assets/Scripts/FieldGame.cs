@@ -952,11 +952,8 @@ namespace Siltline
             AudioListener.pause=stopped;
             ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast);
             if (hud.SupplyOpen) hud.PrepareSupplyShot(remainder/Skirmish.Step);
-            View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
-            Rig.Shake(View.Jolt);
-            long audioStart=Timings.Now;
-            sounds.Listen(Rig,MatchSpeed,remainder/Skirmish.Step,View.Burning);
-            long speechStart=Timings.Lap(Timings.Part.FieldAudio,audioStart);
+            View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset,this);
+            long speechStart=Timings.Now;
             Voices.Update(stopped);
             Timings.Lap(Timings.Part.Speech,speechStart);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,PreviewRoute,BuildYaw,Invalid == null);
@@ -965,13 +962,28 @@ namespace Siltline
                 if (AimHeading==Vector2.zero) View.ClearArrivals();
                 else View.ShowArrivals(this);
             }
-            FieldMs = Elapsed(ref started);
+            earlyFieldMs=Elapsed(ref started);
             marks.Render();
-            MarksMs = Elapsed(ref started);
-            Timings.Add(Timings.Part.Display,FieldMs);
+            MarksMs=Elapsed(ref started);
             Timings.Add(Timings.Part.Marks,MarksMs);
-            Timings.Add(Timings.Part.View,FieldMs+MarksMs);
             hud.SetVerticesDirty();
+        }
+
+        double earlyFieldMs;
+        // Resolve both visual and audible departures from the final pose.
+        // Count both parts of the view without charging time between callbacks.
+        internal void FinishFrame()
+        {
+            long started=Timings.Cpu;
+            float fraction=remainder/Skirmish.Step;
+            View.RenderEffects(Rig.Lens,Phase,fraction,OpenRoofs);
+            Rig.Shake(View.Jolt);
+            long audioStart=Timings.Now;
+            sounds.Listen(Rig,MatchSpeed,fraction,View.Burning);
+            Timings.Lap(Timings.Part.FieldAudio,audioStart);
+            FieldMs=earlyFieldMs+Elapsed(ref started);
+            Timings.Add(Timings.Part.Display,FieldMs);
+            Timings.Add(Timings.Part.View,FieldMs+MarksMs);
         }
 
         // Aim for 12 fps while away. Unity retires temporary render jobs

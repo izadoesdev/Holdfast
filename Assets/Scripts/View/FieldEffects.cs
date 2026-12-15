@@ -230,7 +230,7 @@ namespace Siltline
                 last=time;
                 pending=0;
             }
-            RefreshWalls(field,game.Structures.Count);
+            RefreshWalls(field,field.WallCount);
             if (swept || scarPending>0 && time-scarLast > .081f)
             {
                 if (swept) Rewrite(scars,scarAt,scarTint,0,ScarCount,ScarCount);
@@ -279,6 +279,7 @@ namespace Siltline
             if (clearing) Clearing(camera,tick,time,right,up);
             if (collapses.Count!=0) Rubble(camera,tick);
             if (fleet.Count!=0) Fleet(camera,time,right,up);
+            if (waves.Count>0) DrawWaves(tick,pixel);
             if (tick<=quietAfter) Motes(tick,toward,right,up,pixel);
             if (map.Smoke.Count!=0) GroundSmoke(camera,game,tick,pixel,field.RevealEnemies);
             if (pixel<.045f) field.SmokeBreaks(this,toward,pixel);
@@ -980,15 +981,19 @@ namespace Siltline
                 bool land=lands>before && lands<=tick;
                 if (!fire && !land) continue;
                 var rig=view.ShotRig(shot);
-                if (rig!=null)
-                    shot=new Shot(rig.Launch,shot.Impact,shot.Side,shot.Tick,shot.Hit,shot.Seen,shot.Weapon,shot.Strike,shot.Vehicle,shot.Sniper,shot.WallId);
+                var from=view.LaunchPoint(shot,rig,out _);
+                FieldView.VehicleRig hull=null;
+                var normal=Vector3.zero;
+                var contact=shot.Impact;
+                if (shot.StruckVehicle>=0) hull=view.HullContact(shot,from,out contact,out normal);
+                if (rig!=null || hull!=null || from!=shot.Muzzle) shot=new Shot(shot,from,contact);
                 if (fire)
                 {
-                    Fired(camera,shot);
+                    Fired(camera,shot,rig);
                     if (rig!=null && rig.Track>0 && InView(camera,rig.Turret.position))
                         SettleDust(rig,shot.Tick,shot.Weapon==Weapon.Cannon);
                 }
-                if (land) Landed(camera,view,shot,lands);
+                if (land) Landed(camera,view,shot,lands,hull,normal);
             }
             var rounds=view.GrenadePoses;
             for (int i=0; i<rounds.Count; ++i)
@@ -1010,7 +1015,7 @@ namespace Siltline
             if (!InView(camera,round.Muzzle)) return;
             var along=(round.At(round.Tick+1)-round.Muzzle).normalized;
             float born=round.Tick;
-            Cloud(round.Muzzle+along*.15f,Vector3.zero,born,.06f,.16f,5,0,new Color(3.2f,2,.8f,.85f));
+            Cloud(round.Muzzle,Vector3.zero,born,.06f,.16f,5,0,new Color(3.2f,2,.8f,.85f));
             Cloud(round.Muzzle+along*.4f,along*2.6f+Vector3.up*.2f,born,2.4f+Noise(),.16f,.8f,2.3f,new Color(.74f,.73f,.7f,.42f));
             Cloud(round.Muzzle+along*.2f,along*.6f,born,1.6f,.1f,.5f,2,new Color(.66f,.64f,.6f,.3f));
             Kick(round.Muzzle,born,7,1.4f,.2f,Soil(.32f));
@@ -1250,12 +1255,12 @@ namespace Siltline
             Ember(at,off*(45+Noise()*25),born,.12f+Noise()*.06f,0,float.MinValue,.05f,Tracer(side));
         }
 
-        void Fired(Camera camera,in Shot shot)
+        void Fired(Camera camera,in Shot shot,FieldView.VehicleRig rig)
         {
             bool rocket=shot.Weapon==Weapon.Launcher;
             if (!InView(camera,shot.Muzzle) && !(rocket && InView(camera,shot.Impact))) return;
             var along=shot.Impact-shot.Muzzle;
-            along=along.sqrMagnitude>.01f ? along.normalized : Vector3.forward;
+            along=rig!=null ? rig.Bore : along.sqrMagnitude>.01f ? along.normalized : Vector3.forward;
             float born=shot.Tick;
             switch (shot.Weapon)
             {
@@ -1381,14 +1386,14 @@ namespace Siltline
             }
         }
 
-        void Landed(Camera camera,FieldView field,in Shot shot,float born)
+        void Landed(Camera camera,FieldView field,in Shot shot,float born,FieldView.VehicleRig hull,Vector3 face)
         {
             var point=shot.Impact;
             var along=point-shot.Muzzle;
             along=along.sqrMagnitude>.01f ? along.normalized : Vector3.forward;
             if (shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher)
             {
-                Shell(camera,field,shot,point,along,born);
+                Shell(camera,field,shot,point,along,born,hull,face);
                 return;
             }
             bool shown=InView(camera,point);
@@ -1437,23 +1442,14 @@ namespace Siltline
 
         // A heavy round: high explosive on the ground, on people and on walls,
         // and on armour a piercing hit that leaves the vehicle smoking.
-        void Shell(Camera camera,FieldView field,in Shot shot,Vector3 point,Vector3 along,float born)
+        void Shell(Camera camera,FieldView field,in Shot shot,Vector3 point,Vector3 along,float born,FieldView.VehicleRig hull,Vector3 face)
         {
             float size=shot.Weapon==Weapon.Cannon ? .7f : shot.Weapon==Weapon.Launcher ? .5f : .3f;
             switch (shot.Strike)
             {
                 case Strike.Armor:
-                    if (shot.Weapon==Weapon.Launcher) Blast(camera,point,born,.83f);
-                    if (InView(camera,point))
-                    {
-                        if (shot.Weapon!=Weapon.Launcher)
-                        {
-                            Shake(camera,point,size*1.32f);
-                            FireBurst(camera,point-along*.27f,-along*2,born,size*1.5f);
-                        }
-                        Pierce(point,along,born,size,shot.Side);
-                    }
-                    Holed(point,born,size);
+                    if (hull==null || !InView(camera,point)) return;
+                    HullStrike(camera,shot,hull,face,along,born);
                     return;
                 case Strike.Wall:
                     if (WallMark(field,shot,size,out var at,out var normal))
@@ -1469,28 +1465,40 @@ namespace Siltline
             }
         }
 
-        // Armour-piercing on armour: a spray of sparks and a white-hot spall
-        // flash. The glowing hit mark and the smoke go with the vehicle (Holed).
-        void Pierce(Vector3 point,Vector3 along,float born,float size,int side)
+        // The impulse starts at the incoming face. Loose fragments keep
+        // their world trajectories while hot metal moves with the hull.
+        void HullStrike(Camera camera,in Shot shot,FieldView.VehicleRig hull,Vector3 normal,Vector3 along,float born)
         {
+            bool burst=shot.Weapon==Weapon.Autocannon, rocket=shot.Weapon==Weapon.Launcher;
+            float size=burst ? .48f : rocket ? 1.12f : 1;
+            var point=shot.Impact;
+            var up=Vector3.ProjectOnPlane(Vector3.up,normal).normalized;
+            if (up==Vector3.zero) up=Vector3.forward;
+            var tangent=Vector3.Cross(up,normal);
+            var spray=(normal*.77f+Vector3.Reflect(along,normal)*.55f+up*.65f).normalized;
+            var lip=point+normal*.12f;
+            Shockwave(point,born,size);
+            Shake(camera,point,burst ? .53f : 1.4f);
+            FireBurst(camera,lip,spray*(rocket ? 5 : 3),born,size*(rocket ? 1.26f : .86f));
+            if (!burst || camera.orthographicSize<35)
+                Kick(lip,born,burst ? 4 : 11,6*size,.68f*size,Soil(.44f));
             float floor=map.Elevation(point.Ground());
-            int count=5+(int)(18*size);
-            for (int k=0; k<count; ++k)
-                Ember(point,(-along*.35f+Vector3.up*.45f+Scatter()*.9f).normalized*(7+Noise()*10),born,.27f+Noise()*.36f,9.8f,floor,.06f,Spark);
-            Cloud(point-along*.2f,Vector3.zero,born,.1f,.12f+.2f*size,3+8*size,0,new Color(4,3.4f,2.4f,1));
-            Cloud(point,Vector3.up*.4f-along*.3f,born,1.3f,.1f+.12f*size,.55f,1.8f,new Color(.24f,.22f,.2f,.5f));
-            if (Noise()<.3f) Ricochet(point,along,(-along+Vector3.up).normalized,born,side);
-        }
-
-        // Where a heavy round holes a vehicle the metal glows and cools for a
-        // couple of seconds; the vehicle's own wear smoke (FleetEffects) follows.
-        void Holed(Vector3 point,float born,float size)
-        {
-            for (int j=0; j<3; ++j)
+            int count=burst ? 10 : 24;
+            for (int k=0;k<count;k++)
             {
-                ref var m=ref Add(Kind.Chip,point+Scatter()*.12f,Vector3.zero,born,1.6f+Noise()*.6f,.05f+.03f*size,new Color(3,1.3f,.3f,1));
-                m.Land=0;
+                var d=spray+tangent*((Noise()-.5f)*2.65f)+up*(Noise()*1.7f-.8f);
+                var velocity=d.normalized*((8+Noise()*14)*(.52f+.48f*size));
+                Ember(lip,velocity,born,.21f+Noise()*.39f,15,floor,.055f, k%3==0 ? Fragment : Spark);
+                if (k%5==0 && camera.orthographicSize<35)
+                    Clod(lip,velocity*.48f,born,floor,(.045f+Noise()*.08f)*size,new Color(.22f,.19f,.16f,1));
             }
+            // Smoke rolls up past the roof. A short burst should still leave
+            // the next contact visible through the previous one.
+            Cloud(lip,up*2.8f+normal*2,born,.42f+size,.36f*size,.95f*size,1.85f,new Color(.18f,.16f,.15f,.67f));
+            hull.ContactTick=shot.LandingTick;
+            hull.ContactMark=hull.Body.InverseTransformPoint(point);
+            hull.ContactFace=hull.Body.InverseTransformDirection(normal);
+            hull.ContactSize=size;
         }
 
         // A heavy round into a wall: a bigger hole, a breach puff and chunks of
@@ -1556,6 +1564,78 @@ namespace Siltline
                     new Color(.2f,.15f,.1f,1));
         }
 
+        // A pressure front travels ahead of the slow smoke, with a bright
+        // leading edge and a broken, rising wake. Its clock is the battle's.
+        internal readonly struct Wave
+        {
+            public readonly Vector3 Center;
+            public readonly float Born,Scale,Seed;
+
+            internal Wave(Vector3 at,float born,float scale)
+            {
+                Center=at; Born=born; Scale=scale;
+                Seed=Mathf.Repeat(at.x*.16f+at.z*.31f+born*.047f,1);
+            }
+
+            internal bool Sample(float tick,out float age,out float radius)
+            {
+                age=(tick-Born)*Skirmish.Step/(.17f+.32f*Scale);
+                radius=Scale*(.54f+8.3f*age*(2-age));
+                return age>=0 && age<1;
+            }
+        }
+
+        readonly List<Wave> waves=new(16);
+        void Shockwave(Vector3 at,float born,float size) => waves.Add(new Wave(at,born,size));
+
+        void DrawWaves(float tick,float pixel)
+        {
+            for (int index=waves.Count-1;index>=0;index--)
+            {
+                var wave=waves[index];
+                if (!wave.Sample(tick,out float age,out float radius))
+                {
+                    waves.RemoveAt(index);
+                    continue;
+                }
+                float strength=Mathf.Min(1,age*17)*(1-age*age);
+                float width=wave.Scale*(.26f+.93f*age);
+                int count=pixel>.08f || wave.Scale<.55f ? 20 : 32;
+                float span=(radius+.15f)*(Mathf.PI*2.15f/count);
+                for (int i=0;i<count;i++)
+                {
+                    float n=Variation(wave.Seed,i);
+                    float a=wave.Seed*6.28f+i*(2*Mathf.PI/count);
+                    var dir=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
+                    float ripple=.027f*Mathf.Sin(5*a)+.02f*Mathf.Cos(3*a)+.025f*n;
+                    var p=wave.Center+dir*(radius*(1+ripple))+Wind*(.24f*age*age);
+                    var spot=p.Ground();
+                    if (spot.x<0 || spot.y<0 || spot.x>Battlefield.Width || spot.y>Battlefield.Height) continue;
+                    p.y=map.Elevation(spot);
+                    bool water=InRiver(p), deck=!water && map.Bridge(spot);
+                    p.y=(water ? 0 : p.y)+.13f;
+                    bool powder=snow!=null && !water && !deck && map.CutWeight(spot)<.1f;
+                    var edge=Vector3.Cross(Vector3.up,dir)*span;
+                    var rim=water ? new Color(1.32f,1.6f,1.8f) : powder ? new Color(1.43f,1.63f,1.9f) : new Color(1.16f,.94f,.63f);
+                    rim.a=strength*(.08f+.23f*n);
+                    Puff(p,edge,dir*Mathf.Max(pixel*1.5f,width*.72f),rim);
+                    if (deck || n<.13f) continue;
+                    float density=strength*(map.OnRoad(spot) ? .34f : .66f)*(.37f+n*.63f);
+                    var wake=water ? new Color(.56f,.81f,.94f,density) :
+                        powder ? new Color(.68f,.79f,.94f,density) : Soil(density);
+                    var rise=Vector3.up*(width*(.5f+1.13f*n));
+                    Puff(p-dir*width+rise*.44f,edge*(1+n*.42f),dir*width*1.8f-rise,wake);
+                    // Tufts of material lift behind the fast edge, losing speed
+                    // as the front crosses different patches of ground.
+                    if (n>.42f)
+                    {
+                        var foot=p-dir*(width*(1+2*Variation(wave.Seed,i+31)));
+                        Vapour(foot,edge*.92f,foot+rise*1.8f+dir*width,edge*.55f,wake,Color.clear);
+                    }
+                }
+            }
+        }
+
         // A grenade (size 1) or a tank round (smaller): the ring of dust the
         // blast pushes along the ground, soil thrown high, burning fragments,
         // smoke that hangs afterwards, a scorch that stays, and a jolt.
@@ -1576,6 +1656,7 @@ namespace Siltline
                 }
             }
             if (!InView(camera,center)) return;
+            Shockwave(center,born,size);
             Shake(camera,center,size*1.38f);
             if (water)
             {
@@ -1804,12 +1885,6 @@ namespace Siltline
                         if (age>m.Land) c.a*=1-(age-m.Land)/Mathf.Max(.01f,m.Life-m.Land);
                         var u=puffRight[m.Turn]*s;
                         var w=puffUp[m.Turn]*(s*.7f);
-                        if (m.Fall==0)
-                        {
-                            // The hot seam on a vehicle stays emissive.
-                            Quad(p-u,p+w,p+u,p-w,c,c);
-                            break;
-                        }
                         if (age>=m.Land)
                         {
                             // At rest the chip lies along the slope and stays
@@ -1866,17 +1941,31 @@ namespace Siltline
                 float age=(tick-shot.Tick)*Skirmish.Step;
                 if (age<0 || age>shot.Flight+.45f) continue;
                 float flight=shot.Flight;
+                var rig=view.ShotRig(shot);
+                Vector3 from=view.LaunchPoint(shot,rig,out var liveTip),to=shot.Impact;
+                FieldView.VehicleRig hull=null;
+                var normal=Vector3.zero;
+                if (shot.StruckVehicle>=0) hull=view.HullContact(shot,from,out to,out normal);
                 // A visible impact can light its surroundings even when the
                 // source isn't known. Never light the hidden source itself.
                 if (age>=flight && age<flight+.21f && shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher)
                 {
                     float after=1-(age-flight)/.21f;
-                    float energy=shot.Weapon==Weapon.Autocannon ? 19 : 76;
-                    Illuminate(camera,shot.Impact+Vector3.up*.45f,energy*after*after);
+                    bool light=shot.Weapon==Weapon.Autocannon;
+                    if (hull!=null)
+                    {
+                        // Keep the first few frames sharp, even on low particles.
+                        var face=to+normal*.23f;
+                        float radius=(light ? .58f : 1.23f)*Mathf.Sqrt(scale);
+                        float heat=after*after;
+                        Puff(face,right*radius*1.9f,up*radius,new Color(5,1.35f,.29f,heat));
+                        Puff(face,right*radius*.74f,up*radius*.84f,new Color(5,4,2.8f,after));
+                        Illuminate(camera,face+normal*.65f+Vector3.up*.6f,(light ? 49 : 145)*heat);
+                    }
+                    else if (shot.StruckVehicle<0)
+                        Illuminate(camera,to+Vector3.up*.45f,(light ? 19 : 76)*after*after);
                 }
                 if (!shot.Seen && !view.RevealEnemies) continue;
-                var rig=view.ShotRig(shot);
-                Vector3 from=rig?.Launch ?? shot.Muzzle,to=shot.Impact;
                 float length=Vector3.Distance(from,to);
                 var along=(to-from)/Mathf.Max(.01f,length);
                 bool marksman=shot.Weapon==Weapon.Marksman, cannon=shot.Weapon==Weapon.Cannon, gun=shot.Weapon==Weapon.Machinegun,
@@ -1888,8 +1977,9 @@ namespace Siltline
                     float t=age/flight;
                     if (rocket)
                     {
-                        var tip=RocketPoint(shot,t);
-                        var axis=(tip-RocketPoint(shot,Mathf.Max(0,t-.025f))).normalized;
+                        var path=new Shot(shot,from,to);
+                        var tip=RocketPoint(path,t);
+                        var axis=(tip-RocketPoint(path,Mathf.Max(0,t-.025f))).normalized;
                         if (t>0) Rocket(tip,axis,toward,right,up,stroke,scale,Vector3.Distance(from,tip));
                     }
                     else
@@ -1921,15 +2011,12 @@ namespace Siltline
                 if (age<flash)
                 {
                     float fade=1-age/flash;
-                    if (rig!=null && (shot.Side>0 || view.InSight.Contains(shot.Vehicle)))
-                    {
-                        from=rig.Emitter.position;
-                        along=-rig.Emitter.forward;
-                    }
+                    from=liveTip;
+                    if (rig!=null) along=rig.Bore;
                     float power=cannon ? 115 : auto ? 43 : rocket ? 13 : gun || marksman ? 7 : 5.5f;
                     Illuminate(camera,from+along*(cannon ? .7f : .18f),power*fade*fade);
                     if (cannon || auto) Plume(from,along,right,up,fade,(cannon ? 1.08f : .54f)*Mathf.Sqrt(scale),shot.Tick);
-                    else if (rocket) Muzzle(from-along*1.6f,-along,toward,right,up,fade,1.15f,shot.Tick);
+                    else if (rocket) Muzzle(from,along,toward,right,up,fade,1.15f,shot.Tick);
                     else Muzzle(from,along,toward,right,up,fade,scale*(gun ? 1.15f : 1),shot.Tick);
                 }
             }

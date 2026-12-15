@@ -75,9 +75,11 @@ namespace Siltline
             readonly Transform step, bow, mast;
             Vector2 mastTilt,mastRate;
             readonly Vector3 bowTravel;
-            public readonly Vector3 Extended, TailLight;
-            public Vector3 Launch;
-            public int LaunchTick=-1;
+            public readonly Vector3 TailLight;
+            readonly Vector3 extended, tip;
+            readonly (int Tick,Vector3 Point)[] launches;
+            public Vector3 Muzzle => Emitter.TransformPoint(tip);
+            public Vector3 Bore => -Emitter.forward;
             public float Elevation;
             public readonly Transform LeftBelt, RightBelt, Debris, Breach;
             public readonly Transform[] Wheels, Hubs;
@@ -94,6 +96,11 @@ namespace Siltline
             public readonly float Radius, Track, Pitch, Front, Rear;
             // Half the hull's width and length on the ground, for its contact shadow.
             public readonly Vector2 Half;
+            public readonly Bounds Hull;
+            public readonly Transform Body;
+            public int ContactTick=-1;
+            public Vector3 ContactMark, ContactFace;
+            public float ContactSize;
             public float Steering, Suspension, Sway, Pitching, Speed;
             public bool Backing;
             public float ForwardSpeed => Backing ? -Speed : Speed;
@@ -110,13 +117,14 @@ namespace Siltline
             public bool Latched, FreightChanged;
             public FreightLift Lift;
             public FieldEffects.TumblingPiece[] Fragments;
-            public int WreckTick=-1;
+            public int WreckTick=-1, ImpactTick=-1;
             public bool DiscoveredWreck;
             public bool Settled;
             public Color Tint=Color.white;
 
             public VehicleRig(Transform body,string model,string asset)
             {
+                Body=body;
                 var wheels=new List<Transform>();
                 var hubs=new List<Transform>();
                 foreach (Transform child in body)
@@ -126,14 +134,28 @@ namespace Siltline
                     else if (name.Contains("_Roll")) hubs.Add(child);
                 }
                 var extent=new Bounds(Vector3.zero,Vector3.zero);
+                var hull=default(Bounds);
+                bool found=false;
                 foreach (var filter in body.GetComponentsInChildren<MeshFilter>(true))
                 {
-                    if (!filter.sharedMesh || filter.name.Contains("_Debris") || filter.name.Contains("_Breach")) continue;
+                    var part=filter.name;
+                    if (!filter.sharedMesh || part.Contains("_Debris") || part.Contains("_Breach")) continue;
+                    // Only the fixed chassis has the asset's exact name. A
+                    // turret, boom or open door must never enlarge its hit face.
+                    bool chassis=part==asset;
                     var b=filter.sharedMesh.bounds;
                     for (int c=0;c<8;c++)
-                        extent.Encapsulate(body.InverseTransformPoint(filter.transform.TransformPoint(
-                            b.center+Vector3.Scale(b.extents,new Vector3((c&1)==0 ? -1 : 1,(c&2)==0 ? -1 : 1,(c&4)==0 ? -1 : 1)))));
+                    {
+                        var corner=body.InverseTransformPoint(filter.transform.TransformPoint(
+                            b.center+Vector3.Scale(b.extents,new Vector3((c&1)==0 ? -1 : 1,(c&2)==0 ? -1 : 1,(c&4)==0 ? -1 : 1))));
+                        extent.Encapsulate(corner);
+                        if (!chassis) continue;
+                        if (!found) hull.center=corner;
+                        hull.Encapsulate(corner);
+                        found=true;
+                    }
                 }
+                Hull=found ? hull : extent;
                 Half=new Vector2(Mathf.Clamp(extent.extents.x,.6f,3),Mathf.Clamp(extent.extents.z,.9f,6));
                 Wheels=wheels.ToArray();
                 Hubs=hubs.ToArray();
@@ -219,7 +241,13 @@ namespace Siltline
                 {
                     Cradle=Part("Cradle",Turret);
                     Emitter=Part("Emitter",Cradle);
-                    Extended=Emitter.localPosition;
+                    extended=Emitter.localPosition;
+                    // Both detail levels use the same sliding mesh. Its front
+                    // face is local -Z, even on off-centre turret mounts.
+                    var shaft=Emitter.GetComponent<MeshFilter>().sharedMesh.bounds;
+                    tip=new Vector3(shaft.center.x,shaft.center.y,shaft.min.z);
+                    launches=new (int,Vector3)[Shot.RetentionTicks+1];
+                    System.Array.Fill(launches,(-1,Vector3.zero));
                 }
                 Cab=Part("Cab");
                 Boom=Part("Boom",Cab);
@@ -251,6 +279,24 @@ namespace Siltline
                 Breach=Part("Breach",Cab);
                 Debris.gameObject.SetActive(false);
                 Breach.gameObject.SetActive(false);
+            }
+
+            // One departure per tick per rig. A burst can start its next
+            // stroke while an earlier round is still being drawn.
+            internal bool HasLaunch(int tick) =>
+                launches!=null && tick>=0 && launches[tick%launches.Length].Tick==tick;
+            internal Vector3 LaunchAt(int tick) => launches[tick%launches.Length].Point;
+
+            internal void Recoil(int tick,float stroke)
+            {
+                Emitter.localPosition=extended+Vector3.forward*stroke;
+                // Only the flash follows the moving end after this frame.
+                RememberLaunch(tick);
+            }
+
+            internal void RememberLaunch(int tick)
+            {
+                if (tick>=0 && launches!=null && !HasLaunch(tick)) launches[tick%launches.Length]=(tick,Muzzle);
             }
 
             // Attach these points to the imported moving pieces, not the hull.
@@ -479,9 +525,12 @@ namespace Siltline
             }
             float impact=pose.Dead ? Mathf.SmoothStep(0,1,age/.34f) : 0;
             float sign=f.Phase>.5f ? 1 : -1;
-            float shock=eventTick>=0 && age<.46f ? Mathf.Sin(age*29)*(1-age/.46f)*(1-age/.46f) : 0;
+            // A wreck or area effect may have no incoming direction. Only those
+            // events use the generic shake. Direct hits load the springs below.
+            float shock=eventTick>=0 && age<.46f && pose.ImpactDirection==Vector2.zero ?
+                Mathf.Sin(age*29)*(1-age/.46f)*(1-age/.46f) : 0;
             float height=f.GroundHeight+.026f;
-            bool rolling=GroundRide(f,pose,heading,last,dt,ref height);
+            bool rolling=GroundRide(f,pose,heading,last,dt,age,ref height);
             // The suspension loads quickly, then rebounds once before settling.
             float recoil=0;
             if (pose.Firing && !pose.Dead && Profile.Armored(role))
@@ -561,22 +610,16 @@ namespace Siltline
             v.Turret.localRotation=Quaternion.Euler(0,v.Yaw,0);
             v.Cradle.localRotation=Quaternion.Euler(v.Elevation,0,0);
             float stroke=0;
+            int tick=-1;
             if (pose.Firing)
             {
-                int tick=pose.ActionUntil-Person.FireGestureTicks;
+                tick=pose.ActionUntil-Person.FireGestureTicks;
                 float elapsed=(game.Ticks-tick+tickFraction)*Skirmish.Step;
-                if (tick!=v.LaunchTick)
-                {
-                    // Freeze the departure in world space. Only the flash rides
-                    // the moving tip; the tracer never follows a turning hull.
-                    v.LaunchTick=tick;
-                    v.Launch=v.Cradle.TransformPoint(v.Extended);
-                }
                 float t=Mathf.Clamp01(elapsed/(heavyTurret ? .56f : .24f));
                 float travel=heavyTurret ? .49f : role==Role.IFV ? .26f : .145f;
                 stroke=travel*Mathf.SmoothStep(0,1,t/.09f)*(1-Mathf.SmoothStep(0,1,(t-.09f)/.91f));
             }
-            v.Emitter.localPosition=v.Extended+Vector3.forward*stroke;
+            v.Recoil(tick,stroke);
         }
 
         internal VehicleRig ShotRig(in Shot shot)
@@ -588,11 +631,14 @@ namespace Siltline
                 if (shot.Vehicle>=groups.Count) return null;
                 f=groups[shot.Vehicle][0];
             }
-            else if (!sightings.TryGetValue(shot.Vehicle,out f)) return null;
-            return f.Vehicle?.LaunchTick==shot.Tick ? f.Vehicle : null;
+            else if (!sightings.TryGetValue(shot.Vehicle,out f) || f.SeenAt!=Time.frameCount) return null;
+            var rig=f.Vehicle;
+            // At high speed several rounds can cross in a single frame.
+            // The pose only carries the last one. Give the others the same
+            // visible departure unless we already have their earlier sample.
+            if (f.Shown && game.Ticks-shot.Tick<Person.FireGestureTicks) rig?.RememberLaunch(shot.Tick);
+            return rig?.HasLaunch(shot.Tick)==true ? rig : null;
         }
-
-        internal Vector3 LaunchPoint(in Shot shot) => ShotRig(shot)?.Launch ?? shot.Muzzle;
 
         // Fit the support plane through the tyre or track patches, relative to the
         // normal at the vehicle centre. Each axle encounters a rut at its own
@@ -658,7 +704,17 @@ namespace Siltline
             }
         }
 
-        bool GroundRide(Figure f,in Motion pose,Quaternion heading,Quaternion previous,float dt,ref float height)
+        // Closed-form spring for both road motion and hits. Impulses can be
+        // sampled partway through a frame without advancing the road twice.
+        static void Spring(ref Vector3 error,ref Vector3 velocity,float step)
+        {
+            float decay=Mathf.Exp(-6*step), c=decay*Mathf.Cos(10*step), s=decay*Mathf.Sin(10*step)*.1f;
+            var previous=error;
+            error=previous*(c+6*s)+velocity*s;
+            velocity=velocity*(c-6*s)-previous*(136*s);
+        }
+
+        bool GroundRide(Figure f,in Motion pose,Quaternion heading,Quaternion previous,float dt,float age,ref float height)
         {
             var v=f.Vehicle;
             bool tracked=v.Hubs.Length>0;
@@ -742,18 +798,54 @@ namespace Siltline
             if (!pose.Dead) target+=v.Bed*groundBlend;
             var ride=new Vector3(v.Pitching,v.Sway,v.Heave);
             var error=ride-target;
+            // Freight lowers the natural frequency and settles more slowly.
+            float rate=v.RideRate*(1-.24f*v.Load);
             if (!f.Placed)
             {
                 ride=target;
             }
             else if (dt>0 && error.sqrMagnitude+v.RideVelocity.sqrMagnitude>1e-6f)
             {
-                // Freight lowers the natural frequency and settles more slowly.
-                float step=dt*v.RideRate*(1-.24f*v.Load);
-                float decay=Mathf.Exp(-6*step), c=decay*Mathf.Cos(10*step), s=decay*Mathf.Sin(10*step)*.1f;
-                ride=target+error*(c+6*s)+v.RideVelocity*s;
-                v.RideVelocity=v.RideVelocity*(c-6*s)-error*(136*s);
+                Spring(ref error,ref v.RideVelocity,dt*rate);
+                ride=target+error;
                 changing=true;
+            }
+            // Add once at contact. Reacquiring an old contact must not replay
+            // a hit. Successive hits add to the motion already in the springs.
+            if (pose.DamageTick!=v.ImpactTick && pose.DamageTick>=0 && age<=dt+.001f &&
+                pose.ImpactDirection!=Vector2.zero && !v.DiscoveredWreck)
+            {
+                // Push the upper hull along the incoming direction. The longer
+                // wheelbase resists pitch more than the track resists roll.
+                var local=Quaternion.Inverse(heading)*pose.ImpactDirection.World(0);
+                float strength=pose.ImpactWeapon switch
+                {
+                    Weapon.Cannon => 1,
+                    Weapon.Launcher => .9f,
+                    Weapon.Autocannon => .54f,
+                    _ => .32f
+                };
+                var impulse=new Vector3(82*local.z,-140*local.x,-1.5f)*strength;
+                var shift=Vector3.zero;
+                Spring(ref shift,ref impulse,age*rate);
+                ride+=shift;
+                v.RideVelocity+=impulse;
+                changing=true;
+            }
+            v.ImpactTick=pose.DamageTick;
+            if (dt>0 && age<1 && pose.ImpactDirection!=Vector2.zero)
+            {
+                // Limit travel at the most compressed corner. A second hit
+                // can reinforce the first without rolling the hull off its gear.
+                var travelAtAxle=ride-target;
+                float stroke=Mathf.Abs(travelAtAxle.z)+Mathf.Deg2Rad*(
+                    Mathf.Abs(travelAtAxle.x)*Mathf.Max(v.Rear,-v.Front)+Mathf.Abs(travelAtAxle.y)*v.Track);
+                const float stop=.30f;
+                if (stroke>stop)
+                {
+                    ride=target+travelAtAxle*(stop/stroke);
+                    v.RideVelocity*=stop/stroke;
+                }
             }
             v.Pitching=ride.x;
             v.Sway=ride.y;

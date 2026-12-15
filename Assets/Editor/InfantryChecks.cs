@@ -29,6 +29,101 @@ namespace Siltline.Editor
             Check(count==looks.Length,"wardrobe combinations unreachable");
         }
 
+        // Measure the imported, posed end face. Include the rival mesh swap
+        // and both levels without requiring CPU-readable models in the player.
+        static void PropSockets()
+        {
+            foreach (var model in Profile.Roster)
+            {
+                if (!model.Human) continue;
+                var body=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+model.Model));
+                var baked=new Mesh();
+                try
+                {
+                    var rig=body.GetComponentInChildren<Animation>();
+                    var prop=Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name=="Prop");
+                    var rival=FieldView.RivalUniform(model);
+                    var skins=body.GetComponentsInChildren<SkinnedMeshRenderer>();
+                    FieldView.OperatorKit equipment=null;
+                    if (model.Family==Role.Drone)
+                    {
+                        var renderers=body.GetComponentsInChildren<Renderer>();
+                        equipment=new FieldView.OperatorKit(ref renderers,Resources.Load<GameObject>("Field/Models/Line"));
+                        Check(!equipment.Armed && renderers[^1]==equipment.Held,"operator starts with controller");
+                    }
+                    body.transform.SetPositionAndRotation(new Vector3(-3,1,12),Quaternion.Euler(9,73,-4));
+                    foreach (var skin in skins)
+                    foreach (var mesh in new[]{skin.sharedMesh,skin.name.EndsWith("_LOD1") ? rival.far : rival.near})
+                    {
+                        skin.sharedMesh=mesh;
+                        var clip=rig.GetClip(model.Family==Role.AntiArmor ? "KneelAim" : "Aim");
+                        clip.SampleAnimation(rig.gameObject,.13f);
+                        // Separate the end face from other carried geometry.
+                        // Keep the model at unit scale for BakeMesh, which
+                        // bakes inherited scale into the child renderer.
+                        prop.position-=prop.forward*2;
+                        if (equipment!=null)
+                        {
+                            equipment.Present(true);
+                            Check(equipment.Armed && !Controller(),"controller stayed visible while aiming");
+                        }
+                        var held=equipment?.Held ?? skin;
+                        held.BakeMesh(baked);
+                        var local=prop.worldToLocalMatrix*held.transform.localToWorldMatrix;
+                        var cap=new Bounds();
+                        float front=0;
+                        int count=0;
+                        foreach (var point in baked.vertices)
+                        {
+                            var p=local.MultiplyPoint3x4(point);
+                            if (Mathf.Abs(p.x)>.11f || Mathf.Abs(p.y)>.16f || p.z>front+.0001f) continue;
+                            if (p.z<front-.0001f) { front=p.z; count=0; }
+                            // UV seams can duplicate one corner more than another.
+                            if (++count==1) cap=new Bounds(p,Vector3.zero);
+                            else cap.Encapsulate(p);
+                        }
+                        var expected=prop.TransformPoint(cap.center);
+                        var tip=FieldView.PropTip(equipment!=null ? Role.Line : model.Family,prop);
+                        Check(count>=4 && Vector3.Distance(tip,expected)<.001f,
+                            $"{mesh.name} shot origin {tip:F4}, posed face {expected:F4} ({count} corners, local {cap.center:F4}, target {prop.InverseTransformPoint(tip):F4})");
+                        if (equipment!=null)
+                        {
+                            equipment.Present(false);
+                            Check(!equipment.Armed && Controller(),"controller failed to return after aiming");
+                        }
+
+                        bool Controller()
+                        {
+                            skin.BakeMesh(baked);
+                            var transform=prop.worldToLocalMatrix*skin.transform.localToWorldMatrix;
+                            foreach (var v in baked.vertices)
+                                if (transform.MultiplyPoint3x4(v).z<-.2f) return true;
+                            return false;
+                        }
+                    }
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(baked);
+                    UnityEngine.Object.DestroyImmediate(body);
+                }
+            }
+            var parts=Resources.Load<GameObject>("Field/Models/DistantPerson").GetComponentsInChildren<MeshFilter>();
+            var silhouette=Array.Find(parts,p=>!p.name.EndsWith("_Pack")).sharedMesh;
+            using var data=UnityEditor.MeshUtility.AcquireReadOnlyMeshData(silhouette);
+            using var points=new Unity.Collections.NativeArray<Vector3>(silhouette.vertexCount,Unity.Collections.Allocator.Temp);
+            data[0].GetVertices(points);
+            var face=new Bounds();
+            int corners=0;
+            foreach (var point in points)
+                if (point.z<-.6f)
+                {
+                    if (++corners==1) face=new Bounds(point,Vector3.zero);
+                    else face.Encapsulate(point);
+                }
+            Check(corners>=4 && Vector3.Distance(face.center,FieldView.DistantTip)<.001f,$"overview prop tip {face.center:F4}");
+        }
+
         static void Kit(Vale flat,Vector2 at)
         {
             int[] loads=new int[4];
@@ -690,6 +785,7 @@ namespace Siltline.Editor
         public static void Run()
         {
             Individuals();
+            PropSockets();
             Rhythm();
             Footwork();
             UpperTurns();

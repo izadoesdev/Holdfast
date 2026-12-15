@@ -142,6 +142,7 @@ namespace Siltline.Editor
                     var v=new FieldView.VehicleRig(copy.transform,model.Model,asset);
                     if (role is Role.Mole or Role.Hauler or Role.Ambulance or Role.IFV)
                         Deployment(map,model,v,copy.transform,asset);
+                    Departures(v,role,asset);
                     if (model==Profile.Marten)
                     {
                         var mast=copy.transform.Find(asset+"_Mast");
@@ -188,6 +189,41 @@ namespace Siltline.Editor
                 }
                 finally { UnityEngine.Object.DestroyImmediate(copy); }
             }
+        }
+
+        static void Departures(FieldView.VehicleRig rig,Role role,string asset)
+        {
+            Require(!rig.HasLaunch(0),asset+" appeared to fire at spawn");
+            if (!Profile.Armored(role))
+            {
+                Require(!rig.Emitter,asset+" unexpected moving barrel");
+                return;
+            }
+            Require(rig.Emitter && rig.Cradle && rig.Turret && rig.Emitter.parent==rig.Cradle &&
+                rig.Cradle.parent==rig.Turret,asset+" missing turret linkage");
+            rig.Body.SetPositionAndRotation(new Vector3(124,7,116),Quaternion.Euler(9,44,-6));
+            rig.Turret.localRotation=Quaternion.Euler(0,-73,0);
+            rig.Cradle.localRotation=Quaternion.Euler(7,0,0);
+            // The mesh generator places the emitter pivot on the open end.
+            var tip=rig.Emitter.position;
+            var bore=(tip-rig.Cradle.position).normalized;
+            rig.Recoil(0,.12f);
+            var from=rig.Emitter.position;
+            Require((from-tip+bore*.12f).magnitude<.001f && Vector3.Dot(rig.Bore,bore)>.9999f &&
+                rig.HasLaunch(0) && (rig.LaunchAt(0)-from).magnitude<.001f,asset+" round missed the sliding tip");
+
+            // A moving flash, the tracer already away and a second round must
+            // keep their own positions through a turn and recoil recovery.
+            rig.Body.position+=Vector3.right;
+            rig.Turret.localRotation=Quaternion.Euler(0,15,0);
+            rig.Recoil(0,.03f);
+            Require((rig.Muzzle-rig.Emitter.position).magnitude<.001f && (rig.Muzzle-from).magnitude>.5f &&
+                (rig.LaunchAt(0)-from).magnitude<.001f,asset+" departure followed the moving muzzle");
+            rig.Recoil(5,0);
+            Require(rig.HasLaunch(0) && (rig.LaunchAt(0)-from).magnitude<.001f && rig.HasLaunch(5) &&
+                rig.LaunchAt(5)==rig.Muzzle,asset+" burst overwrote the previous departure");
+            rig.Recoil(Shot.RetentionTicks+1,.05f);
+            Require(!rig.HasLaunch(0) && rig.HasLaunch(5),asset+" stale departure after slot reuse");
         }
 
         // Exercise the imported hierarchy through work, a pause, and stowing

@@ -11,6 +11,114 @@ namespace Siltline
             (unchecked((uint)key*step+origin)>>8)*(1f/16777216);
         static float MotionPhase(int key) => SampleKey(key,0x6a09e667u,0x3e353f7du);
 
+        // End-face centres on the FBX Prop bone, shared by both skin levels
+        // and both uniforms. The bone follows the glove, not the root facing.
+        // InfantryChecks compares these sockets against posed mesh vertices.
+        internal static Vector3 PropTip(Role model,Transform prop)
+        {
+            var socket=model switch
+            {
+                Role.Line       => new Vector3(0,.074f,-.658f),
+                Role.Scout      => new Vector3(0,.074f,-.518f),
+                Role.Engineer   => new Vector3(0,.074f,-.566f),
+                Role.Guard      => new Vector3(0,.074f,-.734f),
+                Role.Medic      => new Vector3(0,.065f,-.4525f),
+                Role.AntiArmor  => new Vector3(0,.074f,-.710f),
+                Role.Sniper     => new Vector3(0,.074f,-.842f),
+                Role.Specialist => new Vector3(0,.074f,-.595f),
+                Role.Mortar     => new Vector3(0,.074f,-.616f),
+                _ => default
+            };
+            return prop.TransformPoint(socket);
+        }
+
+        // At overview scale the instanced model carries one fixed, diagonal
+        // prop. Its pose already includes the wearer's height and stance.
+        internal static readonly Vector3 DistantTip=new(.269f,1.003f,-.703f);
+        static void MarkDistantMuzzle(Figure f,in Matrix4x4 pose)
+        {
+            f.OverviewMuzzle=pose.MultiplyPoint3x4(DistantTip);
+            f.OverviewFrame=Time.frameCount;
+        }
+
+        bool InfantryMuzzle(Figure f,out Vector3 muzzle)
+        {
+            muzzle=default;
+            if (f==null || !f.Animation || f.CarryHidden) return false;
+            if (!f.Shown)
+            {
+                if (f.OverviewFrame!=Time.frameCount) return false;
+                muzzle=f.OverviewMuzzle;
+                return true;
+            }
+            if (!f.Placed) return false;
+            var prop=f.Upper?.Bones[^1];
+            if (!prop)
+            {
+                // The very first shot can precede binding the close gesture
+                // rig. Read the current pose without resampling its animation.
+                f.Body.GetComponentsInChildren(true,joints);
+                foreach (var joint in joints)
+                    if (joint.name=="Prop") { prop=joint; break; }
+                joints.Clear();
+            }
+            if (!prop || prop.localScale.sqrMagnitude<1e-6f) return false;
+            if (f.ModelRole==Role.Drone && !f.MotionDetail.Operator.Armed) return false;
+            muzzle=PropTip(f.ModelRole==Role.Drone ? Role.Line : f.ModelRole,prop);
+            return true;
+        }
+
+        void EquipOperator(Figure f) =>
+            f.MotionDetail.Operator=new OperatorKit(ref f.Renderers,Prefab(Profile.Roster[(int)Role.Line].Model));
+
+        // The controller and the Line prop each have a rigid, disjoint set
+        // of triangles on the same joint. Keep the operator's own skins and
+        // animate only the compact Line prop on that joint during defence.
+        internal sealed class OperatorKit
+        {
+            readonly Transform screen;
+            internal readonly SkinnedMeshRenderer Held;
+            internal bool Armed => Held.enabled;
+
+            internal OperatorKit(ref Renderer[] parts,GameObject line)
+            {
+                var source=System.Array.Find(line.GetComponentsInChildren<SkinnedMeshRenderer>(true),
+                    skin=>skin.name.EndsWith("_LOD1"));
+                var original=(SkinnedMeshRenderer)parts[0];
+                var prop=System.Array.Find(original.bones,joint=>joint.name=="Prop");
+                screen=new GameObject("Controller").transform;
+                screen.SetParent(prop,false);
+                foreach (var part in parts)
+                {
+                    var skin=(SkinnedMeshRenderer)part;
+                    var joints=skin.bones;
+                    joints[System.Array.IndexOf(joints,prop)]=screen;
+                    skin.bones=joints;
+                }
+                Held=new GameObject("Operator kit").AddComponent<SkinnedMeshRenderer>();
+                Held.transform.SetParent(original.transform,false);
+                Held.enabled=false;
+                Held.sharedMesh=source.sharedMesh;
+                Held.sharedMaterial=original.sharedMaterial;
+                Held.rootBone=original.rootBone;
+                Held.localBounds=original.localBounds;
+                // All non-prop vertices fold into the hidden controller.
+                // No second animation graph or player-readable meshes.
+                var bones=source.bones;
+                for (int i=0;i<bones.Length;i++) bones[i]=bones[i].name=="Prop" ? prop : screen;
+                Held.bones=bones;
+                System.Array.Resize(ref parts,parts.Length+1);
+                parts[^1]=Held;
+            }
+
+            internal void Present(bool armed)
+            {
+                if (armed==Armed) return;
+                screen.localScale=Vector3.one*(armed ? .0001f : 1);
+                Held.enabled=armed;
+            }
+        }
+
         internal readonly struct Individual
         {
             public readonly int Key, Face, Dress, Pack;
@@ -120,7 +228,8 @@ namespace Siltline
             f.Feet=default;
             f.Contact=default;
             f.Action=default;
-            f.MotionDetail=default;
+            f.MotionDetail.Operator?.Present(false);
+            f.MotionDetail=new Carriage { Operator=f.MotionDetail.Operator };
             f.Load=default;
             f.Helping=f.Shouldered=false;
             f.Carry=null;
@@ -784,6 +893,7 @@ namespace Siltline
 
         struct Carriage
         {
+            public OperatorKit Operator;
             public float Effort, Attention, BreathPhase, Aid, Tow, Detail, AimYaw, AimBreath, AimRoll, Support;
             public Vector3 Torso, Look;
             Vector3 shoulders, elbowShift;
@@ -797,6 +907,7 @@ namespace Siltline
 
             public void Sample(Figure f,Motion pose,BearingStyle style,float phase,float dt,float detail)
             {
+                Operator?.Present(!f.Hit.Fallen && !f.Helping && (pose.Aiming || f.ReachWeight>0));
                 // A relative yaw prevents a refreshed action from taking the
                 // hands straight across the chest in one frame at the ±180 seam.
                 float twist=Mathf.Lerp(48,24,f.Flat);

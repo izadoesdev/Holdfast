@@ -305,23 +305,26 @@ namespace Siltline
 
         void Damage(in Wake v,Vector3 right,Vector3 up,float zoom,float wind)
         {
-            // The recess mesh is hidden until death. Lay soot and a cooling
-            // seam on its roof pivot so they turn and pitch with the vehicle.
-            var breach=v.Rig.Breach;
-            var source=breach.position;
-            float scale=Breakup(v.Role).scale*(.35f+.67f*v.Wear);
+            // Damage smoke follows the engine. The cooling scar and the
+            // initial flash stay on the plate that actually took the hit.
+            var rig=v.Rig;
+            var breach=rig.Breach;
+            bool direct=rig.ContactTick>=0 && rig.ContactTick==rig.ImpactTick;
+            var source=direct ? rig.Body.TransformPoint(rig.ContactMark) : breach.position;
+            float wear=Breakup(v.Role).scale*(.35f+.67f*v.Wear);
+            float scale=direct ? rig.ContactSize : wear;
             float heat=Mathf.Clamp01(1-v.Age/1.35f);
             if (zoom<42)
             {
-                var across=breach.right*scale;
-                var along=breach.forward*scale;
+                var across=direct ? rig.Body.TransformDirection(Vector3.Cross(Vector3.up,rig.ContactFace))*scale : breach.right*scale;
+                var along=direct ? rig.Body.up*scale : breach.forward*scale;
                 Puff(source,across*.93f,along*.68f,new Color(.023f,.017f,.012f,.84f));
                 var lip=Color.Lerp(new Color(.055f,.035f,.021f,.86f),new Color(3.4f,.72f,.11f,1),heat*heat);
                 Quad(source-across*.53f,source+along*.12f,source+across*.4f-along*.09f,
                     source-along*.16f,lip,lip);
             }
-            v.Rig.Exhaust.Record(source,v.Rig.LastPhase,v.Rig.SampleStep);
-            Plume(source,v,scale,wind,Detail(zoom),v.Wear);
+            rig.Exhaust.Record(breach.position,rig.LastPhase,rig.SampleStep);
+            Plume(breach.position,v,wear,wind,Detail(zoom),v.Wear);
             if (v.Age<.45f) Rupture(source,right,up,v.Age,v.Seed,scale,zoom);
         }
 
@@ -342,13 +345,15 @@ namespace Siltline
                 Impact(ground,right,up,v,material,scale,detail,water,wind);
                 if (!water && zoom<42) ScatterScrap(source,ground,v,material,scale,detail);
             }
+            bool first=v.PreviousAge<0 && age<.25f;
+            if (first && v.Rig.ContactTick!=v.Rig.WreckTick)
+                Shockwave(v.Rig.Debris.position,v.Rig.WreckTick,scale);
             if (water) return;
 
             // Impulses cross a clock edge once; they never track the burning
             // hull. Use the same max-combined, render-only kick as other blasts.
             float delay=.38f+v.Seed*.24f;
             float vent=age-delay;
-            bool first=v.PreviousAge<0 && age<.25f;
             // Use identical tick precision on both sides of the crossing,
             // including a paused frame late in a long game.
             bool second=material==Scrap.Plate && v.PreviousAge<delay &&
@@ -468,22 +473,6 @@ namespace Siltline
                 float a=v.Seed*9+i*2.4f+.57f*n;
                 var across=side*Mathf.Cos(a);
                 var along=aft*Mathf.Sin(a);
-                // A thin, broken skirt of swept dirt outruns the slower dust.
-                // Keep it on the terrain, with gaps instead of a drawn ring.
-                if (!water && !deck && detail>=8 && v.Age<.48f)
-                {
-                    float front=v.Age/.48f;
-                    var dir=across+along;
-                    var edge=ground+dir*(scale*(1.28f+front*(2-front)*(4.68f+n)));
-                    edge.y=map.Elevation(edge.Ground())+.085f;
-                    if (!InRiver(edge) && !map.Bridge(edge.Ground()))
-                    {
-                        var tangent=Vector3.Cross(Vector3.up,dir);
-                        var spray=dust;
-                        spray.a*=Mathf.Clamp01(front*9)*(1-front);
-                        Puff(edge,tangent*(scale*(.95f+front)),dir*(scale*(.26f+.82f*front)),spray);
-                    }
-                }
                 float u=Mathf.Clamp01((t-.12f*n)/(1-.12f*n));
                 if (u<=0) continue;
                 float travel=1-(1-u)*(1-u)*(1-u);

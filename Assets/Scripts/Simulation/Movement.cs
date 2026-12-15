@@ -21,6 +21,7 @@ namespace Siltline
         internal readonly bool HeadImpact;
         public readonly LostLimb LimbLoss;
         internal readonly Vector2 ImpactDirection;
+        internal readonly Weapon ImpactWeapon;
         internal readonly bool Digging, BuildingWork, HandWork, Shouldered, BeingDragged;
         internal readonly Vector2? BucketOffset;
         public readonly float Speed, Turn, Effort, Lift;
@@ -61,6 +62,7 @@ namespace Siltline
             HeadImpact = actor.HeadImpact;
             LimbLoss = actor.LimbLoss;
             ImpactDirection = actor.ImpactDirection;
+            ImpactWeapon = actor.ImpactWeapon;
             Stance = actor.Stance;
             SmokeSeconds=actor.OnBreak(tick)
                 ? (tick-actor.Team.SmokeStart+fraction)*Skirmish.Step : 0;
