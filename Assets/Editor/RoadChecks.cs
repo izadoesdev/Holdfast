@@ -11,6 +11,9 @@ namespace Siltline.Editor
             ShortArrival();
             AssignedSupply();
             WreckClearance();
+            WreckPass(Role.IFV);
+            WreckPass(Role.Hauler);
+            WreckPass(null); // Scheduled delivery
             InterruptedPass();
             Crossing(new Vector2(185.5f,40.5f),true);
             Crossing(new Vector2(70.5f,40.5f),false);
@@ -326,6 +329,57 @@ namespace Siltline.Editor
             return "";
         }
 
+        static void WreckPass(Role? role)
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            layout.home=new Vector2(35,130);
+            var game=new Skirmish(layout);
+            var at=new Vector2(185.5f,40.5f);
+            var goal=at+Vector2.right*30;
+            Person driver=null;
+            SupplyRun run=null;
+            if (role.HasValue)
+            {
+                driver=game.StageCheck(1,role.Value,at-Vector2.right*30).Leader;
+                if (!driver.Accept(game.Map,goal,1)) throw new InvalidOperationException($"{role} lane refused");
+            }
+            else
+            {
+                var site=goal+Vector2.right*9.5f;
+                run=new SupplyRun(game.Map,site,at+new Vector2(-33,12));
+                game.Sites.Add(new Site { Name="Wreck lane",Type=Works.ForwardBase,Position=site,Run=run });
+            }
+
+            // The route is already in use when the truck is lost.
+            string name=role?.ToString() ?? "Delivery";
+            Vector2 Position() => run?.Position ?? driver.Position;
+            while (game.Ticks<300 && Position().x<at.x-21) game.Tick();
+            if (Position().x<at.x-21 || Mathf.Abs(Position().y-at.y)>1 || (run?.Speed ?? driver.Velocity.magnitude)<2)
+                throw new InvalidOperationException($"{name} failed wreck approach at {Position()}");
+            var wreck=game.StageCheck(1,Role.Hauler,at).Leader;
+            wreck.Wound(false,game.Ticks);
+
+            // Mesh dimensions in metres. Check the corners through the turn,
+            // including the rear of the truck as it rejoins the lane.
+            float width=role==Role.IFV ? 3.48f : 2.98f;
+            float length=role==Role.IFV ? 7.14f : 8.54f;
+            for (int t=0;t<30*20;t++)
+            {
+                var before=Position();
+                game.Tick();
+                var pos=Position();
+                var facing=run?.Facing ?? driver.Facing;
+                float yaw=Mathf.Atan2(facing.x,facing.y)*Mathf.Rad2Deg;
+                if (wreck.WreckExpired(game.Ticks) || wreck.Position!=at || wreck.Facing!=Vector2.right)
+                    throw new InvalidOperationException($"{name} lost its stationary wreck at tick {game.Ticks}");
+                if ((pos-before).sqrMagnitude>1 || Footprint.Overlap(pos,yaw,width,length,at,90,2.98f,8.54f,0))
+                    throw new InvalidOperationException($"{name} crossed wreck at tick {game.Ticks}: {before} -> {pos}, facing {facing}");
+                if (run!=null ? run.Deliveries==1 : !driver.Walking && (pos-goal).sqrMagnitude<.25f) return;
+            }
+            throw new InvalidOperationException($"{name} failed to finish beyond wreck at {Position()}");
+        }
+
         static void WreckClearance()
         {
             var layout=Vale.Load();
@@ -349,8 +403,13 @@ namespace Siltline.Editor
             if (driver.Position!=stopped) throw new InvalidOperationException("Expired wreck still displaced a vehicle");
             var goal=at+Vector2.right*12;
             if (!driver.Accept(game.Map,goal,1)) throw new InvalidOperationException("Open lane refused");
-            for (int t=0;t<300 && driver.Walking;t++) game.Tick();
-            if (Vector2.Distance(driver.Position,goal)>.5f)
+            bool crossed=false;
+            for (int t=0;t<300 && driver.Walking;t++)
+            {
+                game.Tick();
+                crossed|=(driver.Position-at).sqrMagnitude<1;
+            }
+            if (!crossed || Vector2.Distance(driver.Position,goal)>.5f)
                 throw new InvalidOperationException($"Vehicle blocked by expired wreck at {driver.Position}");
         }
 
