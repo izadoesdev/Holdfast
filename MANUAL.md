@@ -245,7 +245,7 @@ cards. **Num** means the numeric keypad.
 | J / C | Selection | Locate a separated member or regroup infantry. |
 | X | Selection | Hold position and clear queued work. |
 | Right-click | Selection | Move, occupy a trench or help at a work site. |
-| Right-click a friendly team or site | One supply truck selected | Assign that truck to keep it supplied. |
+| Right-click | One supply truck selected | Choose a friendly team or site to keep it supplied. |
 | Right-drag | Open ground | Set the direction on arrival. |
 | Ctrl+Click / Cmd+Click | Field | Give a right-click order if enabled in Controls. |
 | Shift+Right-click | Ground or map | Run to the destination. |
