@@ -168,6 +168,9 @@ truck waits farther back. Move the team to the truck for supplies or
 wait for the area to clear. If the truck is lost, an available truck can
 take over. The dispatcher leaves trucks on Hold or under other orders alone.
 
+Two trucks can share a narrow entrance. A truck leaving the site may back
+up to give an arriving truck room to turn. Its route stays active.
+
 Each trip picks a loading site automatically. Use **Detach** to free a truck
 or **Hold (X)** to stop it and keep it out of future assignments. Both end
 the route and keep any cargo aboard. Pausing a road stops new automatic

@@ -472,7 +472,10 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.NewsTopic,6));
                 Require(hud.NewsIndex==6 ? null : "Cannot select snow notes");
                 yield return PressKey(UnityEngine.InputSystem.Key.DownArrow);
-                Require(hud.NewsIndex==7 ? null : "Cannot advance to update notes");
+                Require(hud.NewsIndex==7 ? null : "Cannot advance to research notes");
+                Save(lens,target,"WhatsNewResearch");
+                yield return PressKey(UnityEngine.InputSystem.Key.DownArrow);
+                Require(hud.NewsIndex==8 ? null : "Cannot advance to update notes");
                 yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
                 Require(hud.NewsIndex==0 ? null : "Notes did not wrap to armor");
                 yield return Escape();
