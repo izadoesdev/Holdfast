@@ -190,13 +190,13 @@ namespace Siltline
             // Seed the search with a confirmed contact. Only a better choice
             // or a nearer vehicle then needs another visibility check.
             var current=observer.Target;
-            if (current!=null && current.Mobile && !current.Team.Isolated && (local || look.Sees(Map,current)))
+            if (current!=null && current.Mobile && !current.Team.Isolated)
             {
                 float d=DistanceSquared(look.Eye,current.Aperture);
                 if (local && d<=Look.CloseSquared) return;
                 float score=observer.TargetScore(current,d,Ticks);
                 if (local) bestTarget=score;
-                else if (score<float.MaxValue)
+                else if (score<float.MaxValue && look.Sees(Map,current))
                 {
                     target=current;
                     bestTarget=score;
@@ -240,13 +240,9 @@ namespace Siltline
                 bool nearerArmor=human && d<nearestArmor && Profile.Armored(p.Team.Role);
                 bool nearerReport=!local && target==null && d<nearestReport;
                 if (!nearerArmor && !nearerReport && d>rangeSquared) continue;
-                // A witnessed shot is not a live sighting. Confirm the firer
-                // before ranking it, keeping cheap rejection for other contacts.
-                bool threat=!human && p.Threatens(observer,Ticks);
-                if (threat && !look.Sees(Map,p)) continue;
                 float score=d>rangeSquared ? float.MaxValue : observer.TargetScore(p,d,Ticks);
                 if (score>=bestTarget && !nearerReport && !nearerArmor) continue;
-                if (!threat && !look.Sees(Map,p)) continue;
+                if (!look.Sees(Map,p)) continue;
                 if (nearerArmor)
                 {
                     armor=p;

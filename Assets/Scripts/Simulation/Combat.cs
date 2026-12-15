@@ -187,6 +187,7 @@ namespace Siltline
         internal int PendingArmorDamage;
         internal bool LethalHitPending => PendingArmorDamage>0 && Injuries+PendingArmorDamage>=Profile.Durability(Team.Role);
         internal int ThreatenedKey=-1, ThreatUntil;
+        internal const int ThreatMemory=180;
         internal Weapon ImpactWeapon;
         internal int FlinchTick = -1000, StartleTick = -1000;
         // Cosmetic directions sampled on a direct observation or a gesture.
@@ -423,7 +424,9 @@ namespace Siltline
             if (Target!=shooter && (!shooter.Threatens(this,tick) || Target?.Threatens(this,tick)!=true))
                 NextCheck=Mathf.Min(NextCheck,tick+1);
             shooter.ThreatenedKey=Key;
-            shooter.ThreatUntil=tick+2*ContactMemory;
+            // Outlast the slowest reload (a tank's 160 ticks plus flight) so a
+            // steady attacker stays the answer between its rounds.
+            shooter.ThreatUntil=tick+ThreatMemory;
         }
 
         bool CanEngage(Person enemy,float distanceSquared,int tick)
@@ -446,7 +449,7 @@ namespace Siltline
                 // Distance and contact persistence break ties within a preferred class.
                 var role=p.Team.Role;
                 bool armor=Profile.Armored(role);
-                int rank=p.Threatens(this,tick) ? -1 : Team.Role switch
+                int rank=Team.Role switch
                 {
                     Role.Tank => role==Role.Tank ? 0 : armor ? 1 : p.Launcher ? 2 : 3,
                     Role.IFV => p.Launcher ? 0 : armor ? 1 : 2,
@@ -455,6 +458,10 @@ namespace Siltline
                 };
                 if (p.Team.Party>=0) rank=5;
                 else if (role==Role.Medic || !armor && !p.Team.Stats.Human) rank=4;
+                // A visible attacker joins the preferred class, never above it:
+                // a tank keeps its duel with a tank over a pestering IFV unless
+                // the IFV is the nearer of the two.
+                else if (p.Threatens(this,tick)) rank=0;
                 return rank*(Range*Range+1)+distance;
             }
             if (Launcher) return distance;
