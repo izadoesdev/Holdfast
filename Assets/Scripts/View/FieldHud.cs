@@ -540,7 +540,7 @@ namespace Siltline
             else if (play.Message!=null && play.PriorityMessage) Toast(play.Message);
             else if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);
             else if (play.Message != null) Toast(play.Message);
-            else if (play.Paused) Toast(play.Lan.Active?"Paused for both players   /   Space to resume":"Paused   /   Space to resume");
+            else if (play.Paused) Toast(play.Lan.Active?"Paused for everyone   /   Space to resume":"Paused   /   Space to resume");
             else if (play.Lan.Behind) Toast("Waiting for the other player");
             else if (companyHidden && play.Prefs.Tips.Enabled && play.First==null && Game.Seconds<12 && !Dispatches)
                 Toast(Game.Rules.Towns ? Game.Map.Layout.OpenCountry ? "Select infantry, then right-click a flag." :

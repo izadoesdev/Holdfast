@@ -330,10 +330,10 @@ namespace Siltline
                 "Tanks carry 12 Punch for vehicles and 12 Blast for infantry.",
                 "Run out of one type and the crew switches to the other.",
                 "Tanks and AT teams hit armor harder than light vehicles do."),
-            ("Supply",Insignia(Role.Hauler),Picture(Role.Hauler),"Keep crews supplied",
-                "Select a vehicle to see its last reported rounds.",
-                "An IFV can carry full cargo and still run out of ammo.",
-                "Park near a stocked base or assign a truck on the Supply map."),
+            ("Supply",Insignia(Role.Hauler),Picture(Role.Hauler),"Send a truck",
+                "Open Map, then Supply. Select Send beside a shortage.",
+                "Trucks choose where to load and wait clear of fighting.",
+                "Select a truck to see its route or why it stopped."),
             ("Squads",Insignia(Role.AntiArmor),Picture(Role.AntiArmor),"Earlier AT research",
                 "Auto research now puts AT teams earlier in the queue.",
                 "Gunner bursts are less decisive at close range.",
@@ -342,14 +342,14 @@ namespace Siltline
                 "Unopposed infantry take a base in 20 seconds.",
                 "Outnumber defenders two to one to take it in a minute.",
                 "More defenders can reverse progress. Town flags are unchanged."),
-            ("LAN co-op",27,Art(Works.Relay).picture,"Share one company",
-                "Use the same desktop build on both computers.",
-                "Choose a local host or enter the address on the host's screen.",
-                "Move your own camera. Share orders, supplies and the clock."),
-            ("Field HUD",29,Picture(Role.Engineer),"More room for the field",
-                "Open Units, Build or Recruit directly from the field.",
-                "Esc closes the open panel and keeps your selection.",
-                "Pause and speed controls stay in reach while you work."),
+            ("LAN",27,Art(Works.Relay).picture,"Co-op or versus",
+                "Up to four players can join on the same desktop build.",
+                "The host picks the district, rules and teams.",
+                "Lost the connection? Join again using the host's address."),
+            ("Training",29,Picture(Role.Engineer),"Learn in a battle",
+                "Choose Learn to play for eight steps in a solo match.",
+                "Press F1 to look up controls or return to training.",
+                "Use Audio settings to hear only urgent radio calls."),
             ("Snow",28,Picture(Role.Mole),"Tracks across the snow",
                 "Look closely at the ground on Frostmill and White Basin.",
                 "Boots kick up powder. Tyres press ridges into the snow.",
@@ -612,7 +612,7 @@ namespace Siltline
             Block(x+366,y+118,1,265,steel);
             Text("Host a game",x,y+134,27,white,Type.Heavy);
             Text("Choose the district and rules.",x,y+174,20,paper);
-            Text("Share your address with a friend.",x,y+201,20,paper);
+            Text("Share this address with the other players.",x,y+201,20,paper);
             Code("YOUR ADDRESS",x,y+255,quiet,14);
             Text(lan.LocalAddress,x,y+286,25,amber,Type.Mono,max:336);
             Button(new Rect(x,y+329,336,54),lanChoice==0?"Set up game    [Enter]":"Set up game",Action.LanHost,lanChoice==0);

@@ -410,7 +410,7 @@ namespace Siltline
         {
             bool paused=play.Paused;
             var pause=new Rect(bar.x,bar.y,90,bar.height);
-            bool hot=Hitbox(pause,Action.Pause,play.Lan.Active?"Space pauses or resumes for both players":paused?"Resume   Space":"Pause   Space");
+            bool hot=Hitbox(pause,Action.Pause,play.Lan.Active?"Space pauses or resumes for everyone":paused?"Resume   Space":"Pause   Space");
             Paint(pause,paused?amber:hot?raised:slate);
             var tint=paused?ink:white;
             Icon(paused?13:14,pause.x+6,pause.center.y-9,18,tint);
