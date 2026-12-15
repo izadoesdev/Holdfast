@@ -494,6 +494,7 @@ namespace Siltline
                     Tag(play.FollowLabel,new Vector2(ObjectiveCenter,TrafficTop-17),amber,15);
             }
             FieldBar();
+            TrainingCard();
             if (!companyHidden) Sidebar();
             if (chart.width>0) Map();
             if (ExpandedMap || ResearchOpen)
