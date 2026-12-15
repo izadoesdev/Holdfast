@@ -950,7 +950,7 @@ namespace Siltline
 
         // The scans already contain fine shading. Fade their extra surface
         // tilt as a pixel grows from a grain of gravel to several centimetres.
-        internal static float PowderRelief(float size,int pixelHeight)
+        internal static float PowderRelief(float size,float pixelHeight)
         {
             float pixel=2*size/Mathf.Max(1,pixelHeight);
             return Mathf.SmoothStep(.55f,0,Mathf.InverseLerp(.008f,.075f,pixel));
@@ -1017,7 +1017,11 @@ namespace Siltline
             UpdateVisibility(camera,inset,size,detail);
             if (Snow!=null)
             {
-                turf.SetFloat(PowderWeight,PowderRelief(size,camera.pixelHeight));
+                // The ground is drawn at the pipeline's render scale, so each
+                // drawn pixel covers more ground than a screen pixel.
+                var pipeline=UniversalRenderPipeline.asset;
+                float scale=pipeline?pipeline.renderScale:1;
+                turf.SetFloat(PowderWeight,PowderRelief(size,camera.pixelHeight*scale));
                 Snow.View(planes,size);
             }
             if (falls.Count!=0) CollectFalls(detail,tick);

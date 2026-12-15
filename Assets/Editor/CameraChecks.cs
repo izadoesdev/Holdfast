@@ -41,7 +41,8 @@ namespace Siltline.Editor
             float previous=Landscape.PowderRelief(3,900);
             float field=Landscape.PowderRelief(21,900);
             Require(previous>field && field>0 && field<Landscape.PowderRelief(21,1800) &&
-                Mathf.Approximately(field,Landscape.PowderRelief(42,1800)),
+                Mathf.Approximately(field,Landscape.PowderRelief(42,1800)) &&
+                Landscape.PowderRelief(21,900*.6f)<field,
                 "Snow grain should soften as each pixel covers more ground");
             for (float size=3.25f;size<=52;size+=.25f)
             {
