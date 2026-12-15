@@ -626,6 +626,13 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.Back));
                 field.Act(Action.Pause);
                 for (int i=0;i<10;i++) yield return null;
+                var fieldTruck=field.Game.OwnGroups.First(g=>g.Role==Role.Hauler);
+                field.Act(Action.Group,fieldTruck.Id);
+                field.Act(Action.ToggleUnit);
+                yield return null;
+                Require(field.First==fieldTruck && hud.UnitDetails ? null : "Could not inspect Frontier truck");
+                Save(lens,target,"FrontierTruck");
+                field.Act(Action.ToggleUnit);
                 field.Act(Action.Group,0);
                 Require(field.First!=null?null:"Missing test selection");
                 field.Act(Action.Research);
