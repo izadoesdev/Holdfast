@@ -631,11 +631,11 @@ namespace Siltline
             if (group.ReportedAt<0 || group.Safe || group.Side!=Viewer || !Registered(group)) return false;
             var p=Team(group).People[slot];
             var helper=p.Helper;
-            if (p.Recovered || group.People[slot].Key!=p.Key || helper==null ||
+            if (p.Recovered || group.Reports[slot].Key!=p.Key || helper==null ||
                 helper.Duty is not (Duty.Assisting or Duty.Carrying)) return false;
             int id=helper.Team.Id;
             if ((uint)id>=OwnGroups.Count || Teams(Viewer)[id]!=helper.Team || !OwnGroups[id].Ready ||
-                OwnGroups[id].People[helper.Slot].Key!=helper.Key || helper.Team.People[helper.Slot]!=helper) return false;
+                OwnGroups[id].Reports[helper.Slot].Key!=helper.Key || helper.Team.People[helper.Slot]!=helper) return false;
             team=id;
             member=helper.Slot;
             return true;
