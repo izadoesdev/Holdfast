@@ -13,6 +13,17 @@ import siltline as tool
 
 
 class PlayGuardTests(unittest.TestCase):
+    def test_lan_reservation_includes_every_peer_only_when_exclusive(self):
+        peers = {str(k): ("10", f"player -batchmode -check-lan -lan-seat {k}") for k in range(4)}
+        other = {"4": ("11", "player -batchmode -check-lan -lan-host"),
+                 "5": ("10", "player -batchmode -check-load")}
+        table = {**peers, **other}
+        self.assertEqual(tool.waiting_runs(list(table), table, 3), ["4", "5"])
+        self.assertEqual(tool.waiting_runs(["5", *peers], table, 3), ["2", "3"])
+        self.assertEqual(tool.waiting_runs(list(peers), table, 4), [])
+        orphaned = {pid: ("1", cmd) for pid, (_, cmd) in peers.items()}
+        self.assertEqual(tool.waiting_runs(list(peers), orphaned, 3), ["3"])
+
     def test_focus_notification_wakes_but_never_releases_a_foreground_game(self):
         # Use a real pipe. Send one event while still playing, then switch
         # focus during the next subscription, before an event is delivered.

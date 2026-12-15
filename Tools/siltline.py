@@ -266,6 +266,24 @@ def unity_slot(count=1):
         time.sleep(.25)
 
 
+def waiting_runs(runs, table, slots):
+    """Keep a LAN check together when it reserved the entire pool."""
+    waiting = runs[slots:]
+    if not waiting:
+        return waiting
+    parent = table[runs[0]][0]
+
+    def peer(pid):
+        owner, command = table[pid]
+        return owner == parent and "-check-lan" in command.split()
+
+    # unity_slot grants an oversized lobby all slots exclusively. One slow
+    # seat would hold up every peer, including those already using the slots.
+    if parent not in ("0", "1") and all(peer(pid) for pid in runs[:slots]):
+        return [pid for pid in waiting if not peer(pid)]
+    return waiting
+
+
 def guard():
     """Keep Unity work from starving the game and each other.
 
@@ -324,7 +342,7 @@ def guard():
             # Integration runs (SILTLINE_PRIORITY=1) take a slot first: a
             # budget measured on the efficiency cores is not a measurement.
             runs.sort(key=lambda pid: ("-siltline-priority" not in table[pid][1], -ages.get(pid, 0)))
-            waiting = runs[slots:]
+            waiting = waiting_runs(runs, table, slots)
             held = work if game else tree(waiting, table)
             moved = apply("-b", held-demoted)
             back = apply("-B", tree(demoted, table)-held)
