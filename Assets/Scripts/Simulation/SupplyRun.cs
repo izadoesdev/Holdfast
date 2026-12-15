@@ -686,7 +686,8 @@ namespace Siltline
             if (!CanSupplyFrom(source) || (site!=null ? !CanSupplyTo(site) : recipient.Wiped || recipient.Safe))
             {
                 CancelSupply(line.Truck);
-                Headquarters.LogAt(Ticks,$"{s.Call} / Supply line lost",true);
+                Headquarters.LogAt(Ticks,$"{s.Call} / Supply line lost",true,
+                    line.Truck.ReportedAt>=0 ? line.Truck.Position : null,line.Truck.ReportedAt>=0 ? line.Truck.ReportedAt : Ticks);
                 return;
             }
             // Let the current radio order arrive before issuing the next leg.

@@ -542,7 +542,8 @@ namespace Siltline
             Key(720,5,"U","Research");
             Block(x,y+505,r.width,1,steel);
             Button(new Rect(x,y+520,190,50),"Back    [Esc]",Action.Back,true);
-            Text("Choose Control or Supply below the map to pin an overlay on the field.",r.xMax,y+545,17,quiet,align:Align.Right);
+            Text("N visits urgent reports. Shift+N returns to your view. Click Show in the radio log to visit a report.",r.xMax,y+533,17,quiet,align:Align.Right);
+            Text("Choose Control or Supply below the map to pin an overlay on the field.",r.xMax,y+557,17,quiet,align:Align.Right);
         }
     }
 }

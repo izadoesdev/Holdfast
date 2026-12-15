@@ -128,7 +128,7 @@ namespace Siltline
                 Kind=intent, Purpose=purpose, OrderedAt=Ticks, Place=Location(at), Task=text,
                 TrenchPosts=posts, Building=keepsPost ? s.Accepted.Building : building?.Id
             },mission ? record.Position : at);
-            desk.LogAt(Ticks,$"{record.Call} / {text} / {record.Place}",mission);
+            desk.LogAt(Ticks,$"{record.Call} / {text} / {record.Place}",mission,at);
             desk.Net?.Order(record,Ticks,task);
             return serial;
         }

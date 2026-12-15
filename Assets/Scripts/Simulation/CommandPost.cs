@@ -6,13 +6,22 @@ namespace Siltline
 {
     public readonly struct Dispatch
     {
-        public readonly int At;
+        // At is receipt time. Keep the reported fix even if its source moves
+        // and identify the line independently of its index in the rolling log.
+        public readonly int Serial, At, ObservedAt;
+        public readonly Vector2? Position;
         public readonly string Text;
         public readonly bool Urgent;
 
         public Dispatch(int tick, string text, bool urgent)
+            : this(tick,text,urgent,0,null,tick) {}
+
+        internal Dispatch(int tick,string text,bool urgent,int serial,Vector2? position,int observedAt)
         {
+            Serial = serial;
             At = tick;
+            ObservedAt = observedAt;
+            Position = position;
             Text = text;
             Urgent = urgent;
         }
@@ -45,27 +54,31 @@ namespace Siltline
         readonly List<int> expired = new List<int>();
         // When a sighting was last put on the radio log. One every fifteen
         // seconds is news; one from every soldier who sees the same fight is not.
-        int lastSighting = int.MinValue;
+        int lastSighting = -1;
+        int dispatchSerial;
 
-        internal void LogAt(int tick, string text, bool urgent = false)
+        internal void LogAt(int tick,string text,bool urgent=false,Vector2? position=null,int? observedAt=null)
         {
-            Log.Insert(0, new Dispatch(tick, text, urgent));
+            Log.Insert(0,new Dispatch(tick,text,urgent,++dispatchSerial,position,observedAt ?? tick));
             if (Log.Count > 24) Log.RemoveAt(24);
         }
 
         // A line from a unit, unless it spoke less than `gap` ticks ago.
-        bool Caption(Group g, int now, string text, bool urgent, int gap)
+        bool Caption(Group g,int now,string text,bool urgent,int gap,Vector2? position,int observedAt)
         {
             if (now - g.CaptionAt < gap) return false;
             g.CaptionAt = now;
-            LogAt(now, $"{g.Call} / {text}", urgent);
+            LogAt(now,$"{g.Call} / {text}",urgent,position,observedAt);
             return true;
         }
 
         // Mortar rounds heard coming in close: one call per bombardment.
         internal void Incoming(Section s, int now)
         {
-            if (Caption(Units[s.Id], now, "Incoming", true, 200)) Net?.Incoming(Units[s.Id], now);
+            var g=Units[s.Id];
+            bool known=g.ReportedAt>=0;
+            if (Caption(g,now,"Incoming",true,200,known ? g.Position : null,known ? g.ReportedAt : now))
+                Net?.Incoming(g,now);
         }
 
         // What a unit calls in by itself, through its own reports and so with
@@ -90,19 +103,21 @@ namespace Siltline
             // Preserve the report of incoming fire, not just the residual strain.
             if (incoming || worst>=.08f) g.LastFireReport=now;
             else if (!g.RecentFire(now)) g.UnderFire=g.PinnedDown=false;
-            if (!g.PinnedDown && present > 0 && pinned*2 >= present && Caption(g, now, "Pinned down", true, 160))
+            if (!g.PinnedDown && present > 0 && pinned*2 >= present &&
+                Caption(g,now,"Pinned down",true,160,report.AtPoint,report.At))
             {
                 g.PinnedDown = g.UnderFire = true;
                 return;
             }
-            if (!g.UnderFire && (incoming || worst >= .3f) && Caption(g, now, "Taking fire", true, 160))
+            if (!g.UnderFire && (incoming || worst >= .3f) &&
+                Caption(g,now,"Taking fire",true,160,report.AtPoint,report.At))
             {
                 g.UnderFire = true;
                 return;
             }
             if (!g.UnderFire && g.EnRoute && !report.Moving && !report.Working && !report.Unable && report.Number == g.Issued &&
                 (report.AtPoint - report.Destination).sqrMagnitude < 64 &&
-                Caption(g, now, "In position", false, 60))
+                Caption(g,now,"In position",false,60,report.AtPoint,report.At))
                 Net?.Arrived(g, now);
         }
 
@@ -118,10 +133,10 @@ namespace Siltline
             // Freshness itself affects which contact the commander prioritises.
             ReviewPending=true;
             Contacts[report.Key] = report;
-            if (now-lastSighting >= 300)
+            if (lastSighting<0 || now-lastSighting >= 300)
             {
-                string type = Profile.Roster[(int)report.Shape].Human ? "Movement" : "Vehicle";
-                LogAt(now, $"{report.Source} / {type}, {Age(now-report.At)} ago", true);
+                string type = report.Stats.Human ? "Movement" : "Vehicle";
+                LogAt(now,$"{report.Source} / {type}",true,report.Position,report.At);
                 lastSighting = now;
             }
         }
@@ -133,8 +148,6 @@ namespace Siltline
                 if (now - pair.Value.At >= Expiry) expired.Add(pair.Key);
             foreach (int key in expired) Contacts.Remove(key);
         }
-
-        public static string Age(int ticks) => Mathf.Max(1, Mathf.RoundToInt(ticks * Skirmish.Step))+"s";
 
         internal void Receive(RollCall report, int now)
         {
@@ -156,7 +169,7 @@ namespace Siltline
                 report.Reply is OrderReply.Short or OrderReply.Unreachable;
             if (report.Number==g.Issued && (report.Number>g.Acknowledged || failedLater))
             {
-                Caption(g, now, report.Response ?? "Copy", false, 0);
+                Caption(g,now,report.Response ?? "Copy",false,0,report.AtPoint,report.At);
                 Net?.Answer(g, now, report);
             }
             else if (!first) Chatter(g, report, now);
@@ -164,7 +177,7 @@ namespace Siltline
             // Once when a unit starts taking casualties; after that its card
             // and counter keep the count while medics and mates see to them.
             if (report.Wounded > 0 && g.Wounded == 0 && !first)
-                Caption(g, now, $"{report.Wounded} need assistance", true, 0);
+                Caption(g,now,$"{report.Wounded} need assistance",true,0,report.AtPoint,report.At);
             // Only friendly numbered formations have individual cards. A
             // newer section packet may repeat an older member observation.
             if (g.Number!=null && g.Stats.Human)
@@ -190,7 +203,7 @@ namespace Siltline
                     {
                         ReviewPending=true;
                         int strength=Profile.Durability(g.Role);
-                        LogAt(now,$"{g.Call} / hull {strength-member.Injuries}/{strength}",true);
+                        LogAt(now,$"{g.Call} / hull {strength-member.Injuries}/{strength}",true,report.AtPoint,report.At);
                     }
                     if (member.Condition==Condition.Dead && (g.Stats.Human
                         ? g.RecordDeath(member) : prior.Condition!=Condition.Dead))
@@ -202,18 +215,20 @@ namespace Siltline
                 }
                 if (deaths > 0)
                 {
-                    LogAt(now, !g.Stats.Human ? g.Call+" destroyed" : deaths == 1 ? $"{g.Call} / {killed} killed" : $"{g.Call} / {deaths} killed", true);
+                    string loss=!g.Stats.Human ? g.Call+" destroyed" :
+                        deaths==1 ? $"{g.Call} / {killed} killed" : $"{g.Call} / {deaths} killed";
+                    LogAt(now,loss,true,report.AtPoint,report.At);
                     g.CaptionAt = now;
                 }
             }
             if (report.Safe)
             {
-                LogAt(now, $"{g.Call} / All personnel home");
+                LogAt(now,$"{g.Call} / All personnel home",false,report.AtPoint,report.At);
                 Net?.Home(g, now);
             }
             if (first && g.Party >= 0)
             {
-                LogAt(now, $"{g.Call} / Contact restored", true);
+                LogAt(now,$"{g.Call} / Contact restored",true,report.AtPoint,report.At);
                 Net?.Restored(g, now);
             }
             g.People = report.People;

@@ -325,7 +325,7 @@ namespace Siltline
                         run.TurnedBack=false;
                         run.Avoid=run.Destination;
                         run.AvoidUntil=Ticks+1200;
-                        if (run.Destination!=null) desk.LogAt(Ticks,$"Road to {run.Destination.Name} blocked / truck turned back",true);
+                        if (run.Destination!=null) desk.LogAt(Ticks,$"Road to {run.Destination.Name} blocked / truck turned back",true,run.Position);
                     }
                     run.Destination=null;
                     run.Decided=false;
@@ -357,13 +357,13 @@ namespace Siltline
                         // The driver's word reaches headquarters by radio.
                         ReportStock(f,target);
                         if (shipment>0 || cargo>0)
-                            desk.LogAt(Ticks,target.Name+(shipment>0?$"  +{shipment} supplies":"")+$"  +{cargo} stores");
+                            desk.LogAt(Ticks,target.Name+(shipment>0?$"  +{shipment} supplies":"")+$"  +{cargo} stores",false,target.Position);
                     }
                     run.Reason=target!=null ? $"Returning from {target.Name}" : "Returning";
                     run.Destination=null;
                 }
                 if (run.State==Freight.Blocked && old!=Freight.Blocked)
-                    desk.LogAt(Ticks,(run.Destination?.Name ?? site.Name)+" road interrupted",true);
+                    desk.LogAt(Ticks,(run.Destination?.Name ?? site.Name)+" road interrupted",true,run.Position);
             }
             for (int k=stockReports.Count-1;k>=0;--k)
             {
@@ -796,7 +796,7 @@ namespace Siltline
             Heard(post,p.ErrandStock,p.ErrandAt);
             if (!haul)
             {
-                desk.LogAt(Ticks,$"Runner from {post.Name} / stores {p.ErrandStock}, {CommandPost.Age(Ticks-p.ErrandAt)} old");
+                desk.LogAt(Ticks,$"Runner from {post.Name} / stores {p.ErrandStock}",false,post.Position,p.ErrandAt);
                 ReturnRunner(p);
                 return;
             }

@@ -595,7 +595,7 @@ namespace Siltline
                     {
                         for (int i=0;i<b.Holders.Length;i++)
                             if (b.Holders[i] is Person holder && !b.Available(i)) holder.LosePost(Map,Ticks);
-                        if (b.Side!=0) Desk(b.Side).LogAt(Ticks,$"{b.Name} damaged / {b.Capacity} spaces left",true);
+                        if (b.Side!=0) Desk(b.Side).LogAt(Ticks,$"{b.Name} damaged / {b.Capacity} spaces left",true,b.Center);
                     }
                     b.LastStage=b.Stage;
                     b.Census();
@@ -616,7 +616,7 @@ namespace Siltline
             if (b.Service!=null)
             {
                 b.Service.Lost=true;
-                Desk(b.Service.Side).LogAt(Ticks,b.Service.Name+" destroyed",true);
+                Desk(b.Service.Side).LogAt(Ticks,b.Service.Name+" destroyed",true,b.Center);
             }
             foreach (var force in sides)
                 for (int i=force.Works.Count-1;i>=0;--i)

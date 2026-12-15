@@ -281,7 +281,7 @@ namespace Siltline
             }
             ResearchButton(new Rect(x+12,y,Side-112,40));
             var radio=new Rect(w-96,y,84,40);
-            bool overRadio=Hitbox(radio,Action.Traffic,"Radio log   L");
+            bool overRadio=Hitbox(radio,Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
             Paint(radio,Dispatches || overRadio?raised:slate);
             KeyCap("L",radio.x+8,y+10,20);
             Text("Radio",radio.x+34,y+20,17,Dispatches?amber:white,Type.Heavy);
@@ -724,8 +724,7 @@ namespace Siltline
         bool squadControls, digControls;
         // Keep the follow caption below the town progress bars and above incoming messages.
         float FollowSpace => play.Following ? 32 : 0;
-        float TrafficTop => (Game.Rules.Towns?92:74)+FollowSpace;
-        float TrafficPitch => Mathf.Min(27,((card.width>0?card.y:h)-TrafficTop-96)/10);
+        float TrafficTop => (Game.Rules.Towns?110:74)+FollowSpace;
         void Measure()
         {
             rosterUnits.Clear();
@@ -768,7 +767,8 @@ namespace Siltline
                 new Rect(0,0,252,18+visible*RosterPitch+(count>rows?PageBar:0)) : default;
             float cx = Mathf.Max(472,(w-Side)*.5f);
             objectiveBounds=new Rect(cx-220,0,440,TrafficTop);
-            ticker = Dispatches ? new Rect(w-Side-410,0,410,TrafficTop+55+Mathf.Clamp(Game.Headquarters.Log.Count,1,10)*TrafficPitch) :
+            if (Dispatches) MeasureRadio(bottom);
+            ticker = Dispatches ? new Rect(radioBox.x-6,0,radioBox.width+18,radioBox.yMax) :
                 new Rect(cx-220,0,440,TrafficTop+(play.Prefs.Radio.Enabled?(play.Voices?.Caption!=null?70:32):0));
         }
 
@@ -1450,23 +1450,85 @@ namespace Siltline
             }
         }
 
-        // Both the live and final logs read newest first. Combine only exact
-        // repeats from the same tick, keeping the original reports untouched.
-        void RadioRows(IReadOnlyList<Dispatch> log,float x,float y,float width,float pitch,int rows)
+        const int RadioPitch=28;
+        Rect radioBox;
+        int radioAnchor,radioFirst,radioRows;
+        readonly List<(Dispatch item,int count)> reports=new();
+
+        // The first page follows new arrivals. Keep an older page on the
+        // same reports as the net continues to receive traffic.
+        internal void PageRadio(int direction)
         {
-            if (log.Count==0) Text("No reports yet",x,y,15,quiet);
-            for (int i=0;i<log.Count && rows>0;rows--)
+            int first=radioFirst+direction*radioRows;
+            if (first>=reports.Count) return;
+            radioAnchor=first<=0 ? 0 : reports[first].item.Serial;
+            SetVerticesDirty();
+        }
+
+        void MeasureRadio(float bottom)
+        {
+            CollectReports(Game.Headquarters.Log);
+            radioFirst=0;
+            if (radioAnchor!=0)
+            {
+                while (radioFirst<reports.Count && reports[radioFirst].item.Serial>radioAnchor) ++radioFirst;
+                if (radioFirst==reports.Count) { radioFirst=0; radioAnchor=0; }
+            }
+            radioRows=Mathf.Clamp(Mathf.FloorToInt((bottom-TrafficTop-84)/RadioPitch),1,10);
+            int drawn=Mathf.Clamp(reports.Count-radioFirst,1,radioRows);
+            radioBox=new Rect(w-Side-528,TrafficTop,516,84+drawn*RadioPitch);
+        }
+
+        // Live and final logs group only identical observations. Keep the
+        // newest serial clickable when a duplicate arrives in the same tick.
+        void CollectReports(IReadOnlyList<Dispatch> log)
+        {
+            reports.Clear();
+            for (int i=0;i<log.Count;)
             {
                 var item=log[i++];
                 int count=1;
-                while (i<log.Count && log[i].At==item.At && log[i].Text==item.Text && log[i].Urgent==item.Urgent)
+                while (i<log.Count && log[i].At==item.At && log[i].Text==item.Text && log[i].Urgent==item.Urgent &&
+                       log[i].Position==item.Position && log[i].ObservedAt==item.ObservedAt)
                 {
-                    i++;
-                    count++;
+                    ++i;
+                    ++count;
                 }
-                Code(Clock(item.At),x,y,quiet,12);
-                Text(item.Text,x+76,y,16,item.Urgent?amber:paper,max:width-76-(count>1?38:0));
-                if (count>1) Code(Phrase("x{0}",count),x+width,y,ice,12,Align.Right);
+                reports.Add((item,count));
+            }
+        }
+
+        internal string ReportAge(Dispatch item)
+        {
+            int seconds=Mathf.Max(0,Game.Ticks-item.ObservedAt)/20;
+            return seconds==0 ? "Now" : seconds<60 ? Phrase("{0}s ago",seconds) : Phrase("{0}m ago",seconds/60);
+        }
+
+        void RadioRows(IReadOnlyList<Dispatch> log,float x,float y,float width,float pitch,int rows,bool live=false)
+        {
+            if (!live) CollectReports(log);
+            if (log.Count==0) Text("No reports yet",x,y,15,quiet);
+            for (int i=live?radioFirst:0;i<reports.Count && rows>0;++i,--rows)
+            {
+                var (item,count)=reports[i];
+                var row=new Rect(x-5,y-pitch*.5f,width+10,pitch);
+                bool locate=live && item.Position.HasValue;
+                if (live)
+                {
+                    bool hot=locate && Hitbox(row,Action.VisitReport,null,item.Serial);
+                    if (hot)
+                    {
+                        Paint(row,raised);
+                        hint=Join(item.Text,"   /   ",ReportAge(item),"   /   Show reported location");
+                    }
+                    else if (i%2==0) Paint(row,Fade(slate,.45f));
+                    if (item.Urgent) Block(row.x,y-8,3,16,amber);
+                    if (locate) Text("Show",x+width-3,y,14,hot?white:ice,Type.Heavy,Align.Right);
+                }
+                float right=width-(locate ? 48 : 0);
+                Code(live?ReportAge(item):Clock(item.At),x+3,y,quiet,12);
+                Text(item.Text,x+76,y,16,item.Urgent?amber:paper,max:right-76-(count>1?38:0));
+                if (count>1) Code(Phrase("x{0}",count),x+right,y,ice,12,Align.Right);
                 y+=pitch;
             }
         }
@@ -1477,14 +1539,26 @@ namespace Siltline
             var log = Game.Headquarters.Log;
             if (Dispatches)
             {
-                int count = Mathf.Min(10,log.Count);
-                float pitch=TrafficPitch;
-                var box = new Rect(w-Side-404,TrafficTop,392,55+Mathf.Max(1,count)*pitch);
+                var box=radioBox;
                 PanelPlate(box,ink);
                 Text("Radio log",box.x+16,box.y+21,19,white,Type.Heavy);
                 StationButton(new Rect(box.xMax-193,box.y+5,98,30),play.Muted?"Unmute all":"Mute all",Action.Sound,0,play.Muted?amber:quiet);
                 StationButton(new Rect(box.xMax-90,box.y+5,80,30),"Close   L",Action.Traffic,0,paper);
-                RadioRows(log,box.x+16,box.y+50,box.width-32,pitch,10);
+                RadioRows(log,box.x+16,box.y+54,box.width-32,RadioPitch,radioRows,true);
+                float bottom=box.yMax-36;
+                bool alert=false;
+                foreach (var row in reports)
+                    if (row.item.Urgent && row.item.Position.HasValue) { alert=true; break; }
+                if (alert) StationButton(new Rect(box.x+10,bottom,114,29),"Next alert   N",Action.NextAlert,0,amber,
+                    "Visit the latest urgent report. Press N again for earlier alerts.");
+                else Text("No alerts",box.x+16,bottom+14,14,quiet);
+                if (play.CanReturn) StationButton(new Rect(box.x+130,bottom,128,29),"Return   Shift+N",Action.ReturnView,0,ice,
+                    "Go back to your previous view and zoom");
+                if (radioFirst>0) StationButton(new Rect(box.xMax-234,bottom,74,29),"Newer",Action.RadioPage,-1,paper);
+                string range=reports.Count==0?"":Join(Number(radioFirst+1),"-",Pair(Mathf.Min(radioFirst+radioRows,reports.Count),reports.Count));
+                Code(range,box.xMax-122,bottom+14,quiet,12,Align.Center);
+                if (radioFirst+radioRows<reports.Count)
+                    StationButton(new Rect(box.xMax-84,bottom,74,29),"Older",Action.RadioPage,1,paper);
                 return;
             }
             float y = TrafficTop;
@@ -1497,7 +1571,7 @@ namespace Siltline
                 float wide = Mathf.Max(Length(spokenFirst,15),two?Length(spokenSecond,15):0);
                 float size = Mathf.Min(ticker.width,Mathf.Max(wide,Length(net.Speaker,10,Type.Mono)+40)+48);
                 var r = new Rect(ticker.center.x-size*.5f,y,size,two?66:48);
-                Hitbox(r,Action.Traffic,"Open radio log   L");
+                Hitbox(r,Action.Traffic,"Open radio log   L   /   Next alert   N");
                 Paint(r,Fade(ink,.92f));
                 Icon(27,r.x+8,r.y+6,16,net.Urgent?amber:ice);
                 Code(Upper(net.Speaker),r.x+30,r.y+14,net.Urgent?amber:ice,10);
@@ -1512,7 +1586,9 @@ namespace Siltline
                 float k = Mathf.Clamp01((112-Game.Ticks+item.At)/20f);
                 float size = Mathf.Min(ticker.width,Length(item.Text,15)+48);
                 var r = new Rect(ticker.center.x-size*.5f,y,size,28);
-                Hitbox(r,Action.Traffic,"Open radio log   L");
+                if (item.Position.HasValue && play.CanVisit)
+                    Hitbox(r,Action.VisitReport,Join("Show reported location   /   ",ReportAge(item),"   /   Radio log   L"),item.Serial);
+                else Hitbox(r,Action.Traffic,"Open radio log   L");
                 Paint(r,Fade(ink,k*.92f));
                 Icon(27,r.x+8,r.y+6,16,Fade(item.Urgent?amber:ice,k));
                 Text(item.Text,r.x+30,r.y+14,15,Fade(paper,k),max:size-38);

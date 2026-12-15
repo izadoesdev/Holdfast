@@ -19,7 +19,7 @@ namespace Siltline
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
-        PostRunners, NextModel, FindReport
+        PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView, RadioPage
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -52,6 +52,7 @@ namespace Siltline
         public bool Muted => tones.mute;
         public bool Modal => Menu != Panel.Field || Game.Winner != 0;
         public string Message { get; private set; }
+        internal bool PriorityMessage { get; private set; }
         public string Invalid { get; private set; }
         public float Phase { get; private set; }
         public Vector2 WorldMouse { get; private set; }
@@ -60,6 +61,11 @@ namespace Siltline
         public Vector2 DigFrom { get; private set; }
         public Vector2 Marker { get; private set; }
         public float Pulse { get; private set; }
+        (Vector2 focus,float span)? beforeReports;
+        int lastAlert, newestAlert;
+        internal bool CanReturn => beforeReports.HasValue;
+        internal bool CanVisit => !Modal && Mode==Tool.Select && !Dragging && !draggingMap && !Aiming &&
+            !Rig.Grabbing && House==null && !hud.DetailsOpen && !hud.ExpandedMap;
         public bool Dragging { get; private set; }
         internal bool Aiming { get; private set; }
         internal Vector2 AimPoint { get; private set; }
@@ -115,6 +121,7 @@ namespace Siltline
         internal bool ShowTrench => TrenchNeeded>0 && AimHeading==Vector2.zero && (Mode==Tool.Occupy || Pulse<=0);
         internal Vector2 MissionPoint => hud.OverChart(Pointer) ? hud.ToMap(Pointer) : WorldMouse;
         public Group First => Selection.Count > 0 ? Selection[0] : null;
+        internal bool VehiclesOnly => First!=null && !Selection.Exists(g=>g.Stats.Human);
         // Milliseconds spent in parts of the last frame, read by the player benchmark.
         internal double SimulationMs, FieldMs, MarksMs;
         internal int StepsThisFrame;
@@ -303,6 +310,7 @@ namespace Siltline
             ambience.Reset(Game.Map);
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map);
+            EndVisits();
             Rig.Halt();
             yield return "Preparing the landscape";
             View = new FieldView(Game, world) { Foley=ambience.Foley };
@@ -450,12 +458,52 @@ namespace Siltline
 
         void BeginNavigation(int person = -1)
         {
+            EndVisits();
             if (hud.ResearchOpen) hud.Fold();
             ReleasePointer();
             lastClicked=null;
             Rig.CancelNavigation();
             following = false;
             SelectedPerson = person;
+        }
+
+        void EndVisits()
+        {
+            beforeReports=null;
+            newestAlert=lastAlert=0;
+        }
+
+        // The log can gain a line between drawing a row and clicking it.
+        // Resolve by serial, never by list position or a unit's live transform.
+        void VisitReport(int serial)
+        {
+            Dispatch newest=default, chosen=default;
+            foreach (var item in Game.Headquarters.Log)
+            {
+                if (!item.Position.HasValue) continue;
+                if (item.Serial==serial) { chosen=item; break; }
+                if (!item.Urgent) continue;
+                if (newest.Serial==0) newest=item;
+                if (serial==0 && (newestAlert!=newest.Serial || item.Serial<lastAlert))
+                {
+                    chosen=item;
+                    break;
+                }
+            }
+            if (serial==0 && chosen.Serial==0) chosen=newest;
+            if (chosen.Position is not Vector2 point)
+            {
+                Notify(serial==0 ? "No alerts with a location yet" : "That report has left the log");
+                return;
+            }
+            var origin=beforeReports ?? (Rig.Focus,Rig.Span);
+            BeginNavigation(SelectedPerson);
+            beforeReports=origin;
+            if (serial==0) { newestAlert=newest.Serial; lastAlert=chosen.Serial; }
+            hud.Dispatches=false;
+            Rig.Frame(point);
+            Mark(point);
+            Notify($"{chosen.Text}  /  {hud.ReportAge(chosen)}  /  Shift+N to return",true);
         }
 
         // Focus and pause messages only mark a transition. Whether the window has
@@ -854,9 +902,12 @@ namespace Siltline
                 Picture[report.Key] = report;
         }
 
-        void Notify(string text)
+        void Notify(string text) => Notify(text,false);
+
+        void Notify(string text,bool priority)
         {
             Message = text;
+            PriorityMessage=priority;
             toastTime = Prefs.Notices.Value;
         }
 
@@ -940,6 +991,11 @@ namespace Siltline
             if (k.spaceKey.wasPressedThisFrame) Act(Action.Pause);
             if (!k.ctrlKey.isPressed && !k.leftMetaKey.isPressed && !k.rightMetaKey.isPressed)
             {
+                if (k.nKey.wasPressedThisFrame && !k.altKey.isPressed && CanVisit)
+                {
+                    Act(k.shiftKey.isPressed ? Action.ReturnView : Action.NextAlert);
+                    return;
+                }
                 if (k.periodKey.wasPressedThisFrame) Act(Action.Speed);
                 else if (!k.altKey.isPressed && !k.shiftKey.isPressed)
                 {
@@ -1063,7 +1119,7 @@ namespace Siltline
                 if (fortify && HoveredStructure==null && (hit.action == Action.Map || !OverHud) &&
                     FireMission(hit.action == Action.Map ? hud.ToMap(Pointer) : WorldMouse)) return;
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
-                else if (hit.action is Action.Town or Action.TownLabel) Issue(Game.Towns[hit.value].Center,shift);
+                else if (hit.action is Action.Town or Action.TownLabel) Issue(Game.Towns[hit.value].Center,shift,flag:true);
                 else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[hit.value].Position,shift);
                 else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.Groups[hit.value].Position,shift);
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value),shift);
@@ -1371,6 +1427,7 @@ namespace Siltline
 
         internal void Act(Action action, int id = 0)
         {
+            if (action is Action.VisitReport or Action.NextAlert or Action.ReturnView && !CanVisit) return;
             if (Aiming && action!=Action.Speed && action!=Action.Pause) ReleasePointer();
             switch (action)
             {
@@ -1506,6 +1563,21 @@ namespace Siltline
                     Cancel();
                     hud.Dispatches=showLog;
                     if (showLog) Minimal=false;
+                    break;
+                case Action.RadioPage:
+                    if (hud.Dispatches) hud.PageRadio(id);
+                    break;
+                case Action.VisitReport:
+                case Action.NextAlert:
+                    VisitReport(action==Action.NextAlert ? 0 : id);
+                    break;
+                case Action.ReturnView:
+                    if (beforeReports is not { } origin) break;
+                    BeginNavigation(SelectedPerson);
+                    hud.Dispatches=false;
+                    Rig.Glide(origin.focus,origin.span);
+                    Pulse=0;
+                    Notify("Previous view");
                     break;
                 case Action.Group:
                     var picked = Game.Groups[id];
@@ -2142,7 +2214,7 @@ namespace Siltline
             return Battlefield.Clamp(destination)+offset*spacing;
         }
 
-        public void Issue(Vector2 destination,bool run=false,Vector2 arrival=default)
+        public void Issue(Vector2 destination,bool run=false,Vector2 arrival=default,bool flag=false)
         {
             if (First == null) { Notify("Select a group first"); return; }
             destination = Battlefield.Clamp(destination);
@@ -2155,8 +2227,13 @@ namespace Siltline
             }
             if (sent > 0) Mark(destination);
             if (sent < Selection.Count) Notify(sent == 0 ? "No valid ground here / choose a bank or bridge" : "Some units cannot reach this point");
-            else Notify((sent==1?First.Call:sent+" units")+" to "+Game.Location(destination)+
-                (runners==0 ? "" : runners==sent ? "  /  Run" : "  /  Infantry run"));
+            else
+            {
+                bool needsFoot=flag && VehiclesOnly;
+                string detail=needsFoot ? "  /  Only infantry can hold flags" :
+                    runners==0 ? "" : runners==sent ? "  /  Run" : "  /  Infantry run";
+                Notify((sent==1?First.Call:sent+" units")+" to "+Game.Location(destination)+detail,needsFoot);
+            }
             OrderSound(sent > 0);
         }
     }

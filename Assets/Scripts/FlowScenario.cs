@@ -258,6 +258,65 @@ namespace Siltline
             Application.Quit();
         }
 
+        IEnumerator VisitAlerts(Town town)
+        {
+            phase="radio navigation";
+            var game=field.Game;
+            var desk=game.Headquarters;
+            var unit=field.First;
+            int order=unit.Issued;
+            var rig=field.Rig;
+            Input(Key.Space);
+            yield return null;
+            Check(field.Paused,"clock running");
+            int tick=game.Ticks;
+            rig.Frame(game.Towns[2].Center,78);
+            var origin=rig.Focus;
+            Input(Key.L);
+            yield return null;
+            Input();
+            yield return null;
+            Frame(Panel.Field);
+            var contest=desk.Log.Find(d=>d.Urgent && d.Position==town.Center);
+            Check(contest.Serial>0 && hud.Dispatches,"missing contested town report");
+            PlayerCheck.Save(rig.Lens,rig.Lens.targetTexture,"RadioLocations");
+
+            // A fresh arrival between hit testing and input must not redirect the click.
+            Input(click:Action.VisitReport,id:contest.Serial);
+            var other=game.Towns[1];
+            desk.LogAt(tick,other.Name+" contested",true,other.Center);
+            yield return null;
+            Input();
+            for (int i=0;i<32;i++) yield return null;
+            Frame(Panel.Field);
+            Check(!hud.Dispatches && field.CanReturn && Vector2.Distance(rig.Focus,town.Center)<1,
+                "radio row moved to the wrong location");
+            PlayerCheck.Save(rig.Lens,rig.Lens.targetTexture,"RadioVisit");
+            desk.LogAt(tick,"Radio test",true);
+            Input(Key.N);
+            yield return null;
+            Check(field.Marker==other.Center,"N did not skip unlocated traffic");
+            Input();
+            yield return null;
+            Input(Key.N);
+            yield return null;
+            Check(field.Marker!=other.Center,"N did not cycle alerts");
+            Input();
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard,new KeyboardState(Key.LeftShift,Key.N));
+            yield return null;
+            Input();
+            for (int i=0;i<36;i++) yield return null;
+            Check(!field.CanReturn && Vector2.Distance(rig.Focus,origin)<1 && Mathf.Abs(rig.Span-78)<.1f,
+                "return lost the original view");
+            Check(game.Ticks==tick && field.Paused && field.First==unit && unit.Issued==order,
+                "checking an alert changed time, selection or orders");
+            Input(Key.Space);
+            yield return null;
+            Input();
+            yield return null;
+        }
+
         IEnumerator TownBattle()
         {
             phase="new battle";
@@ -375,6 +434,9 @@ namespace Siltline
             yield return null;
             Frame(Panel.Field);
             Check(field.DiggingIn,"dig card ignored");
+            Input(Key.N);
+            yield return null;
+            Check(field.DiggingIn && !field.CanReturn,"alert interrupted the trench tool");
             Input(Key.Escape);
             yield return null;
             Frame(Panel.Field);
@@ -446,11 +508,36 @@ namespace Siltline
             phase="control";
             // Fast-forward only the sim between frames. The first flag must be
             // reached on foot via the order above, not awarded by the fixture.
+            while (town.Claim<=0 && game.Ticks<2400) game.Tick();
+            Check(town.Claim>0 && town.Income==0,"missing capture phase");
+            Input();
+            yield return null;
+            Frame(Panel.Field);
+            PlayerCheck.Save(lens,lens.targetTexture,"TownClaim");
             while (game.CompanyScore==0 && game.Ticks<2400) game.Tick();
             Check(town.Owner==1 && game.CompanyScore>0,"infantry never scored");
             Input();
             yield return null;
             Frame(Panel.Field);
+            var wide=lens.targetTexture;
+            PlayerCheck.Save(lens,wide,"TownPace");
+            var narrow=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+            try
+            {
+                lens.targetTexture=narrow;
+                for (int i=0;i<4;i++) yield return null;
+                Frame(Panel.Field);
+                for (int i=0;i<game.Towns.Count;i++)
+                    Check(hud.Hit(hud.ControlCenter(Action.Town,i),out _)==(Action.Town,i),"compact flag covered "+i);
+                PlayerCheck.Save(lens,narrow,"TownPaceCompact");
+            }
+            finally
+            {
+                lens.targetTexture=wide;
+                narrow.Release();
+                Destroy(narrow);
+            }
+            yield return null;
             game.StageTownContest();
             Check(town.Contested && town.Scoring==0,"contest did not interrupt income");
             yield return null;
@@ -470,10 +557,12 @@ namespace Siltline
             Check(!hud.ExpandedMap && hud.FieldLayer==MapLayer.Control && hud.ContestedAt(town.Center),"field overlay missed contest");
             PlayerCheck.Save(lens,lens.targetTexture,"ControlField");
             field.Act(Action.PinLayer);
+            yield return VisitAlerts(town);
             phase="town victory";
             game.FinishTownCheck();
             yield return null;
             Frame(Panel.Report);
+            Check(!hud.HasPanelControl(Action.NextAlert,0),"live controls on the results log");
             Check(game.Result==Ending.TownsWon && game.CompanyScore>=game.Rules.TownTarget,"missing point victory");
             phase="town rematch";
             Input(Key.Enter);
@@ -491,6 +580,11 @@ namespace Siltline
             Input();
             yield return null;
             if (!field.Paused) { Input(Key.Space); yield return null; }
+            Input(Key.N);
+            yield return null;
+            Check(!field.CanReturn && field.Message.Contains("No alerts"),"rematch retained radio locations");
+            Input();
+            yield return null;
             Input(click:Action.Group,id:infantryId);
             yield return null;
             Input();
@@ -599,6 +693,20 @@ namespace Siltline
                 if (n==2)
                     Check((vehicle.Destination-expected).magnitude<.1f,"order did not match preview");
             }
+
+            phase="vehicle flag order";
+            var digger=game.Groups[1];
+            int issued=digger.Issued;
+            Input(click:Action.Group,id:digger.Id);
+            yield return null;
+            Input();
+            yield return null;
+            Input(click:Action.Town,right:true);
+            yield return null;
+            Frame(Panel.Field);
+            Check(digger.Issued>issued && digger.Pending && digger.Destination==game.Towns[0].Center &&
+                field.PriorityMessage && field.Message.Contains("infantry"),"vehicle flag order or guidance missing");
+            PlayerCheck.Save(lens,lens.targetTexture,"TownVehicle");
         }
     }
 }

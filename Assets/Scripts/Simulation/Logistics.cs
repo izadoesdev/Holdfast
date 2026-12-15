@@ -279,7 +279,7 @@ namespace Siltline
         public void SetBase(int id)
         {
             if (!Company.SelectBase(id)) return;
-            Headquarters.LogAt(Ticks,"New units muster at "+DepotName);
+            Headquarters.LogAt(Ticks,"New units muster at "+DepotName,position:Company.Depot.Position);
         }
 
         public void CycleBase()
@@ -464,7 +464,7 @@ namespace Siltline
                 Map.TrenchHubs.Add(hub);
                 DigPost(hub,w.Yaw);
                 Link(f);
-                Desk(f.Side).LogAt(Ticks,post.Name+(f.Side>0 ? " ready / "+WatchSummary(w.Watch) : " ready"));
+                Desk(f.Side).LogAt(Ticks,post.Name+(f.Side>0 ? " ready / "+WatchSummary(w.Watch) : " ready"),position:post.Position);
                 return;
             }
             if (!w.Conversion)
@@ -488,7 +488,7 @@ namespace Siltline
             if (!w.Conversion) Map.TrenchHubs.Add(new TrenchHub(plan,w.Start,w.Yaw,f.Side,site));
             Link(f);
             if (w.Type == Works.ForwardBase) Establish(f,site);
-            else Desk(f.Side).LogAt(Ticks,site.Name+" ready");
+            else Desk(f.Side).LogAt(Ticks,site.Name+" ready",position:site.Position);
         }
 
         // Anyone left on ground that has just been built over or dug out steps
@@ -519,7 +519,7 @@ namespace Siltline
                 member.Radio = f.NetworkTier;
                 Desk(f.Side).Units[member.Id].Radio = f.NetworkTier;
             }
-            Desk(f.Side).LogAt(Ticks,site.Name+" online. Radios: "+RadioName(f.NetworkTier));
+            Desk(f.Side).LogAt(Ticks,site.Name+" online. Radios: "+RadioName(f.NetworkTier),position:site.Position);
         }
 
         // Forward routes participate in world events. The edge delivery clock
@@ -538,7 +538,7 @@ namespace Siltline
                 int cargo=run.Cargo;
                 run.Lose(Ticks);
                 string loss=cargo>0 ? $"truck and {cargo} ammo lost" : "truck lost";
-                Desk(f.Side).LogAt(Ticks,$"{site.Name} / {loss} / replacement in {SupplyRun.ReplacementTicks/20}s",true);
+                Desk(f.Side).LogAt(Ticks,$"{site.Name} / {loss} / replacement in {SupplyRun.ReplacementTicks/20}s",true,run.Position);
             }
         }
 
@@ -553,7 +553,8 @@ namespace Siltline
                 f.Supplies+=f.DeliveryStores;
                 f.Personnel+=recruits;
                 f.Sites[0].Ammo=Mathf.Min(2400+f.Bonus(Tech.Warehouse),f.Sites[0].Ammo+360+f.Bonus(Tech.Pallets));
-                desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{f.DeliveryStores} supplies  +{recruits} personnel  /  ammo stocked");
+                desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{f.DeliveryStores} supplies  +{recruits} personnel  /  ammo stocked",
+                    position:f.Sites[0].Position);
             }
             SupplyTrucks(f);
             Produce(f);
@@ -592,7 +593,7 @@ namespace Siltline
                         if (site.Capture > 0) continue;
                         site.Capture = 0;
                         site.Lost = false;
-                        Desk(f.Side).LogAt(Ticks,site.Name+" retaken",true);
+                        Desk(f.Side).LogAt(Ticks,site.Name+" retaken",true,site.Position);
                         // A retake is unopposed. The other command post keeps
                         // its previous report until somebody visits again.
                         continue;
@@ -600,7 +601,7 @@ namespace Siltline
                     site.Capture = attackers > 0 && defenders == 0 ? site.Capture+1f/Site.CaptureSeconds :
                         Mathf.Max(0,site.Capture-(defenders > 0 ? .1f : .05f));
                     if (before == 0 && site.Capture > 0)
-                        Desk(f.Side).LogAt(Ticks,site.Name+" is being overrun",true);
+                        Desk(f.Side).LogAt(Ticks,site.Name+" is being overrun",true,site.Position);
                     if (site.Capture < 1) continue;
                     site.Capture = 1;
                     site.Lost = true;
@@ -613,8 +614,8 @@ namespace Siltline
                     // Settle reservations before a last-FOB loss can end the match.
                     for (int i=f.Queue.Count-1;i>=0;--i)
                         if (f.Queue[i].Source==site || f.Queue[i].Outpost==site) Refund(f,i);
-                    Desk(f.Side).LogAt(Ticks,site.Name+" lost",true);
-                    Desk(-f.Side).LogAt(Ticks,site.Name+" taken",true);
+                    Desk(f.Side).LogAt(Ticks,site.Name+" lost",true,site.Position);
+                    Desk(-f.Side).LogAt(Ticks,site.Name+" taken",true,site.Position);
                 }
         }
     }

@@ -199,7 +199,8 @@ namespace Siltline
             f.Reserved+=item.Slots;
             f.Queue.Add(item);
             if (request!=null) request.Training=item;
-            Desk(f.Side).LogAt(Ticks,$"{item.Name} queued at {item.Source.Name}"+(post!=null ? " for "+post.Name : ""));
+            Desk(f.Side).LogAt(Ticks,$"{item.Name} queued at {item.Source.Name}"+(post!=null ? " for "+post.Name : ""),
+                position:item.Source.Position);
             return null;
         }
 
@@ -268,7 +269,7 @@ namespace Siltline
                         if (item.BlockedSince<0)
                         {
                             item.BlockedSince=Ticks;
-                            Desk(f.Side).LogAt(Ticks,$"{item.Source.Name} blocked / refund in {Production.RefundSeconds}s",true);
+                            Desk(f.Side).LogAt(Ticks,$"{item.Source.Name} blocked / refund in {Production.RefundSeconds}s",true,item.Source.Position);
                         }
                         else if (Ticks-item.BlockedSince>=Production.RefundSeconds*Production.TicksPerSecond)
                         {
@@ -361,7 +362,8 @@ namespace Siltline
         {
             var s=Add(f.Side,order?.Stats ?? Profile.Roster[(int)role],NextCall(f,role),entry,order:order,leg:leg);
             Desk(f.Side).Units[s.Id].Place=s.Accepted.Place=source;
-            Desk(f.Side).LogAt(Ticks,order?.Main==true ? $"{s.Call} inbound to {source}" : $"{s.Call} ready at {source}");
+            Desk(f.Side).LogAt(Ticks,order?.Main==true ? $"{s.Call} inbound to {source}" : $"{s.Call} ready at {source}",
+                position:order?.Source.Position ?? entry);
             return s;
         }
 

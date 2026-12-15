@@ -32,6 +32,7 @@ namespace Siltline.Editor
                 return open;
             }
             var start=Open(new Vector2(40.5f,120.5f));
+            Dispatches(game.Map,start);
             var squad=game.StageCheck(1,Role.Line,start,"Squad 01");
             var second=game.StageCheck(1,Role.Line,Open(start+new Vector2(-30,-8)),"Squad 20");
             var medic=game.StageCheck(1,Role.Medic,Open(start+new Vector2(-40,10)),"Medic 01");
@@ -184,6 +185,65 @@ namespace Siltline.Editor
                 voices.Dispose();
                 UnityEngine.Object.DestroyImmediate(host);
             }
+        }
+
+        static void Dispatches(Battlefield map,Vector2 start)
+        {
+            var desk=new CommandPost();
+            var team=new Section(0,1,Role.Hauler,"Truck 01",start,-1,map,1);
+            desk.Register(team);
+            desk.Incoming(team,0);
+            Check(desk.Log.Count==1 && !desk.Log[0].Position.HasValue,"unreported unit revealed its position");
+
+            var radio=new Radio(desk,start);
+            radio.Advance(200);
+            var sent=team.Position;
+            int arrives=200+Radio.Delay(team,start,false);
+            radio.Report(team,false);
+            team.Leader.Position+=Vector2.right*8;
+            radio.Advance(arrives-1);
+            Check(desk.Units[0].ReportedAt<0,"roll call arrived early");
+            radio.Advance(arrives);
+            desk.Incoming(team,arrives);
+            var earlier=desk.Log[0];
+            Check(earlier.Position==sent && earlier.ObservedAt==200 && earlier.At==arrives,
+                "incoming warning used a live position or lost the radio delay");
+
+            team.Leader.Strain=.5f;
+            var update=new RollCall(team,400);
+            team.Leader.Position+=Vector2.up*12;
+            desk.Receive(update,410);
+            Check(desk.Log[0].Position==update.AtPoint && desk.Log[0].ObservedAt==400 && desk.Log[0].At==410 &&
+                desk.Log[1].Serial==earlier.Serial && desk.Log[1].Position==sent,
+                "roll call used an old fix or moved a previous dispatch");
+
+            var reports=new CommandPost();
+            var first=new Sighting(1,3,"Observer",start,Vector2.up,Role.Line);
+            reports.Receive(first,8);
+            Check(reports.Log.Count==1 && reports.Log[0].Serial>0 && reports.Log[0].Position==start &&
+                reports.Log[0].ObservedAt==3 && reports.Log[0].At==8,"missing first sighting or its original fix");
+            int serial=reports.Log[0].Serial;
+            var later=new Sighting(1,305,"Observer",start+Vector2.right,Vector2.up,Role.Line);
+            reports.Receive(later,307);
+            reports.Receive(first,308);
+            reports.Receive(later,308);
+            Check(reports.Log.Count==1 && reports.Contacts[1].Position==later.Position,
+                "cooldown hid a fresh contact or a stale packet announced it");
+            reports.Receive(new Sighting(1,306,"Observer",later.Position,Vector2.up,Role.Line),308);
+            Check(reports.Log.Count==2 && reports.Log[0].Serial>serial && reports.Log[1].Position==start,
+                "sighting cooldown failed at its boundary or the old location changed");
+            reports.Receive(new Sighting(2,0,"Observer",start,Vector2.up,Role.Line),CommandPost.Expiry);
+            Check(reports.Log.Count==2 && !reports.Contacts.ContainsKey(2),"expired sighting reached the log");
+            int last=reports.Log[0].Serial;
+            for (int i=0;i<24;i++)
+            {
+                reports.LogAt(800,"Update");
+                var item=reports.Log[0];
+                Check(item.Serial>last && !item.Position.HasValue && item.ObservedAt==800,
+                    "a same-tick dispatch reused an identity or inherited a position");
+                last=item.Serial;
+            }
+            Check(!reports.Log.Exists(item=>item.Serial==serial),"the first dispatch survived log eviction");
         }
 
         static void FightTiming()

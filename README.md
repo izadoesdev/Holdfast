@@ -85,6 +85,13 @@ the **M** map to look at it. Select a squad and right-click the name to send
 it there. The circle on the ground shows the 20 m boundary. Blue is yours,
 red is the rival's and white is neutral.
 
+The forecast above the flags shows who would win and how soon if the
+current scoring rates hold. It accounts for empty flags expiring. It
+updates as control changes and makes no assumptions about incoming units.
+Each flag counts down the current step, including neutralizing a rival
+flag before capturing it. An unopposed takeover of one of your flags
+raises an alert as soon as you stop earning points there.
+
 - One mobile person on foot inside the circle is enough, including inside a
   house. Vehicles, incapacitated people and evacuees don't count. More people
   don't speed up capture.
@@ -378,6 +385,7 @@ A truck that has to park short of its destination reports the remaining distance
 | F / I | Frame the selection / follow the next person |
 | Home / O / backtick | Frame your main FOB / FOB Thorn / the district |
 | M / L | Command map / radio log |
+| N / Shift+N | Visit urgent reports, newest first / return to the original view and zoom |
 | F1 / F2 / Esc | Field guide / toggle HUD / cancel, go back or open the pause menu |
 
 ## Platform releases
@@ -409,6 +417,16 @@ The roster and command map show the last reports received. A gold order is
 awaiting acknowledgement. Enemy markers stay where the sighting was made,
 age into question marks and disappear. Click a name on a unit card to see
 what that person has observed or heard from others.
+
+Open **L** and choose **Show** beside a report to visit the recorded
+location. **Older** and **Newer** browse the last 24 dispatches. The age
+on a delayed sighting counts from the observation. Moving units may
+have left the area by the time you look.
+
+Press **N** repeatedly to cycle through urgent reports with locations.
+A new alert takes priority on the next press. **Shift+N** returns to
+the view and zoom you had before the first jump. These controls work
+while paused and keep your selection and orders intact.
 
 The resident commander groups important reports delivered in the same
 simulation tick and reacts that tick. It also reviews the situation every

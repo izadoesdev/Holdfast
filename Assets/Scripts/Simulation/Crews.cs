@@ -213,7 +213,7 @@ namespace Siltline
             if (c.Watch!=null && (state==Crewing.Off || c.Watch.Count>0 && Ticks<c.Watch[0].Due)) return;
             if (c.NotifiedAt >= 0 && Ticks - c.NotifiedAt < 1200) return;
             c.NotifiedAt = Ticks;
-            Desk(b.BuiltBy).LogAt(Ticks,$"{b.Service?.Name ?? b.Name} / {reason}",true);
+            Desk(b.BuiltBy).LogAt(Ticks,$"{b.Service?.Name ?? b.Name} / {reason}",true,b.Center);
         }
     }
 }

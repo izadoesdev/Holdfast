@@ -108,6 +108,7 @@ namespace Siltline
         public void Fold()
         {
             Dispatches = ExpandedMap = Keys = ResearchOpen = false;
+            radioAnchor=0;
             ResearchFocus=null;
             Outpost=Clinic=null;
             WatchJob=null;
@@ -523,6 +524,7 @@ namespace Siltline
                 Placement();
                 if (hint!=null && play.Prefs.Hints.Enabled) Tooltip(hint);
             }
+            else if (play.Message!=null && play.PriorityMessage) Toast(play.Message);
             else if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);
             else if (play.Message != null) Toast(play.Message);
             else if (play.Paused) Toast("Paused   /   Space to resume");

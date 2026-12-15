@@ -649,7 +649,7 @@ namespace Siltline
                 site.Reporting=false;
                 site.Seen=true;
                 if (site.Type==Works.ForwardBase) desk.BaseReport(index,location,occupied,at);
-                desk.LogAt(Ticks,"Enemy "+site.Plan.Name.ToLowerInvariant()+" seen at "+Grid(location),true);
+                desk.LogAt(Ticks,"Enemy "+site.Plan.Name.ToLowerInvariant()+" seen at "+Grid(location),true,location,at);
             });
         }
 

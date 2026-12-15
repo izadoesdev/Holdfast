@@ -177,6 +177,10 @@ namespace Siltline.Editor
             p.Team.Isolated=false;
             flag.Sample(sample);
             Require(flag.Claim==1 && !flag.Contested,"one person beside a vehicle");
+            flag.Advance(true,false);
+            Require(!flag.Receding && flag.PhaseLeft==Town.Seconds-2,"capture countdown");
+            flag.Advance(false,false);
+            Require(flag.Receding && flag.PhaseLeft==1 && flag.Income==0,"abandoned claim still advancing");
             flag.Advance(false,false);
             Require(flag.Claim==0,"abandoned claim");
             foreach (bool blue in new[]{true,false})
@@ -184,20 +188,20 @@ namespace Siltline.Editor
                 int side=blue?1:-1;
                 for (int i=1;i<Town.Seconds;++i) flag.Advance(blue,!blue);
                 flag.Advance(true,true);
-                Require(flag.Contested && flag.Owner==0 && flag.Claim==side*(Town.Seconds-1),"contest did not freeze");
+                Require(flag.Contested && flag.Owner==0 && flag.Claim==side*(Town.Seconds-1) && flag.PhaseLeft==1,"contest did not freeze");
                 flag.Advance(blue,!blue);
-                Require(flag.Owner==side && flag.Scoring==0,"capture boundary");
+                Require(flag.Owner==side && flag.Scoring==0 && flag.Income==side,"capture boundary");
                 flag.Advance(false,false);
                 Require(flag.Scoring==side,"empty owned flag");
                 flag.Advance(true,true);
-                Require(flag.Scoring==0 && flag.Owner==side,"contested income");
+                Require(flag.Scoring==0 && flag.Owner==side && flag.Income==0,"contested income");
                 for (int i=1;i<Town.Seconds;++i) flag.Advance(!blue,blue);
-                Require(flag.Owner==side && flag.Scoring==0,"neutralization timing");
+                Require(flag.Owner==side && flag.Scoring==0 && flag.Income==0 && flag.PhaseLeft==1,"neutralization timing");
                 flag.Advance(!blue,blue);
                 Require(flag.Owner==0 && flag.Claim==0,"skipped neutral phase");
                 for (int i=0;i<Town.Seconds;i++) flag.Advance(blue,!blue);
                 for (int i=0;i<Town.Grace;i++) flag.Advance(false,false);
-                Require(flag.Owner==side && flag.Scoring==side,"early abandonment");
+                Require(flag.Owner==side && flag.Scoring==side && flag.Income==0,"early abandonment");
                 flag.Advance(!blue,blue);
                 Require(flag.VacantSeconds==Town.Grace && flag.Scoring==0,"challenger renewed an empty flag");
                 flag.Advance(blue,!blue);
@@ -210,6 +214,51 @@ namespace Siltline.Editor
             Require(Result(0,0)==Ending.None && Result(Town.Standard,Town.Standard)==Ending.None &&
                 Result(Town.Standard+1,Town.Standard)==Ending.TownsWon && Result(Town.Standard,Town.Standard+1)==Ending.TownsLost,
                 "HQ shortcut or side-biased tiebreak");
+        }
+
+        // Compare the HUD forecast to actual payments and match resolution.
+        // Each flag is either held continuously or already empty for N seconds.
+        static void Forecast(Battlefield map)
+        {
+            var rules=new MatchRules(BattleMode.TownControl,townTarget:Town.Long);
+            void Race(int blueLeft,int redLeft,params (int side,int empty)[] posts)
+            {
+                int blue=rules.TownTarget-blueLeft,red=rules.TownTarget-redLeft;
+                var flags=new Town[posts.Length];
+                for (int i=0;i<flags.Length;i++)
+                {
+                    var flag=flags[i]=new Town(map,i);
+                    var (side,empty)=posts[i];
+                    for (int k=0;k<Town.Seconds;k++) flag.Advance(side>0,side<0);
+                    for (int k=0;k<empty;k++) flag.Advance(false,false);
+                }
+                var pace=Town.Forecast(flags,rules.TownTarget,blue,red);
+                for (int t=1;t<=rules.TownTarget+Town.Grace;t++)
+                {
+                    int a=blue,b=red;
+                    for (int i=0;i<flags.Length;i++)
+                    {
+                        var (side,empty)=posts[i];
+                        flags[i].Advance(empty==0 && side>0,empty==0 && side<0);
+                        if (flags[i].Scoring>0) blue++;
+                        if (flags[i].Scoring<0) red++;
+                    }
+                    if (t==1) Require(blue-a==pace.blue && red-b==pace.red,"wrong next payout");
+                    var outcome=rules.Resolve(t*20,null,null,blue,red);
+                    if (outcome==Ending.None) continue;
+                    Require(pace.seconds==t && pace.winner==(outcome==Ending.TownsWon ? 1 : -1),
+                        $"projected {pace} but got {outcome} after {t}s");
+                    return;
+                }
+                Require(pace.winner==0,$"invented winner {pace}");
+            }
+            Race(Town.Long,Town.Long,(1,0));
+            Race(2,1,(1,0),(1,0),(-1,0)); // equal at goal, lead a second later
+            Race(1,1,(1,0),(-1,0),(-1,0)); // same second, rival overshoots
+            Race(1,1,(1,0),(-1,0)); // stays tied
+            Race(1,1,(1,Town.Grace-1),(-1,0)); // expiry breaks the tie
+            Race(10,5,(1,Town.Grace-1),(1,Town.Grace-3),(1,0),(-1,0));
+            Race(3,2,(1,Town.Grace-2),(-1,Town.Grace)); // all income expires
         }
 
         static void Relief(Skirmish game)
@@ -312,6 +361,15 @@ namespace Siltline.Editor
             Require(game.StateHash()==replay.StateHash() && game.RivalScore>0,"opening stalled or diverged");
             ReportResponse(replay);
             Flags(replay);
+            Forecast(game.Map);
+            var loss=new Skirmish(vale,rules,17);
+            var held=loss.Towns[0];
+            for (int t=0;t<Town.Seconds;t++) held.Advance(true,false);
+            loss.StageCheck(-1,Role.Line,held.Center);
+            for (int t=0;t<60;t++) loss.Tick();
+            var alerts=loss.Headquarters.Log.FindAll(d=>d.Urgent && d.Position==held.Center);
+            Require(held.Owner==1 && held.Claim==-3 && held.Income==0 && alerts.Count==1 && alerts[0].At==20,
+                "unopposed flag loss must alert its owner once on the first missed point");
             Relief(replay);
             var challenge=LoneCarrier(vale);
             Require(challenge.StateHash()==LoneCarrier(vale).StateHash(),"lone IFV replay diverged");

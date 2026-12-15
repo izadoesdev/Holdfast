@@ -55,6 +55,55 @@ namespace Siltline
         public float Progress => Mathf.Abs(Claim)/(float)Seconds;
         public int Scoring { get; private set; }
         public int VacantSeconds { get; private set; }
+        int previousClaim;
+        internal bool Receding => Mathf.Abs(Claim)<Mathf.Abs(previousClaim);
+        internal int PhaseLeft => Receding ? Mathf.Abs(Claim) : Seconds-Mathf.Abs(Claim);
+
+        // Scoring is the last point paid. The next point includes a newly
+        // captured flag, and excludes the last second before an empty flag lapses.
+        internal int Income => VacantSeconds>=Grace ? 0 : Scoring!=0 ? Scoring :
+            !Contested && Claim==0 ? Owner : 0;
+
+        // Project only public income. Recalculate at each empty flag's expiry
+        // rather than assuming it will keep paying or predicting troop arrivals.
+        internal static (int blue,int red,int winner,int seconds) Forecast(
+            IReadOnlyList<Town> flags,int goal,int company,int rival)
+        {
+            int Until(int score,int rate) => rate==0 ? int.MaxValue : Mathf.Max(1,(goal-score+rate-1)/rate);
+            int blue=0,red=0,elapsed=0;
+            while (true)
+            {
+                int a=0,b=0,span=int.MaxValue;
+                for (int i=0;i<flags.Count;i++)
+                {
+                    var flag=flags[i];
+                    int side=flag.Income;
+                    if (side==0) continue;
+                    if (flag.VacantSeconds>0)
+                    {
+                        int left=Grace-flag.VacantSeconds-elapsed;
+                        if (left<=0) continue;
+                        span=Mathf.Min(span,left);
+                    }
+                    if (side>0) ++a; else ++b;
+                }
+                if (elapsed==0) { blue=a; red=b; }
+                if (a+b==0) return (blue,red,0,0);
+                int finish=Mathf.Min(Until(company,a),Until(rival,b));
+                if (finish<=span)
+                {
+                    // Both sides collect for the whole second. At a tie the
+                    // first lead wins, possibly after an empty flag expires.
+                    int lead=company+a*finish-(rival+b*finish);
+                    if (lead!=0) return (blue,red,System.Math.Sign(lead),elapsed+finish);
+                    if (a!=b && finish<span) return (blue,red,System.Math.Sign(a-b),elapsed+finish+1);
+                    if (span==int.MaxValue) return (blue,red,0,elapsed+finish);
+                }
+                company+=a*span;
+                rival+=b*span;
+                elapsed+=span;
+            }
+        }
 
         internal Town(Battlefield map,int index)
         {
@@ -81,6 +130,7 @@ namespace Siltline
 
         internal void Advance(bool blue,bool red)
         {
+            previousClaim=Claim;
             Contested=blue && red;
             Scoring=0;
             // Only the flag's own side can renew it. A brief challenge pauses
@@ -123,15 +173,19 @@ namespace Siltline
             foreach (var town in towns)
             {
                 int previous=town.Owner;
-                bool contested=town.Contested;
+                bool contested=town.Contested, unchallenged=town.Claim==0;
                 town.Sample(people);
                 if (town.Scoring>0) ++CompanyScore;
                 if (town.Scoring<0) ++RivalScore;
-                if (town.Owner==previous && (contested || !town.Contested)) continue;
-                string report=town.Name+(town.Contested ? " contested" : town.Owner==0 ? " neutralized" :
+                // A lone challenger can stop income without ever contesting the
+                // flag. Warn its owner when that starts, while relief is possible.
+                bool losing=previous!=0 && unchallenged && town.Claim!=0;
+                if (town.Owner==previous && !losing && (contested || !town.Contested)) continue;
+                string report=town.Name+(losing ? (previous>0 ? " / Company losing control" : " / Residents losing control") :
+                    town.Contested ? " contested" : town.Owner==0 ? " neutralized" :
                     town.Owner>0 ? " held by company" : " held by residents");
-                Headquarters.LogAt(Ticks,report,town.Contested || previous>0);
-                ResidentDesk.LogAt(Ticks,report,town.Contested || previous<0);
+                Headquarters.LogAt(Ticks,report,town.Contested || previous>0,town.Center);
+                ResidentDesk.LogAt(Ticks,report,town.Contested || previous<0,town.Center);
             }
         }
     }

@@ -5634,6 +5634,21 @@ namespace Siltline
                 yield return null;
                 CheckButton(Action.Posture,-1);
                 Save(lens,small,"CompactDispatches");
+                CheckButton(Action.RadioPage,1);
+                field.Act(Action.RadioPage,1);
+                yield return null;
+                CheckButton(Action.RadioPage,-1);
+                var log=game.Headquarters.Log;
+                for (int page=1;page<log.Count && hud.HasPanelControl(Action.RadioPage,1);++page)
+                {
+                    field.Act(Action.RadioPage,1);
+                    yield return null;
+                    Canvas.ForceUpdateCanvases();
+                }
+                var oldest=log[log.Count-1];
+                Require(oldest.Position==null || hud.HasPanelControl(Action.VisitReport,oldest.Serial)
+                    ? null : "Oldest report cannot be reached");
+                Save(lens,small,"CompactRadioHistory");
                 field.Act(Action.Chart);
                 yield return null;
                 Save(lens,small,"CompactChart");
