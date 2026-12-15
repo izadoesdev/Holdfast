@@ -6,6 +6,8 @@ between your company at FOB Alder and the resident force at FOB Thorn. Choose th
 
 ## Play
 
+Start with **Learn to play** on the title screen or open the [player manual](MANUAL.md).
+
 On the development Mac, Play opens `Builds/Local/Siltline.app`.
 To play from source, open the project in Unity **6000.7.0f1**, load
 `Assets/Scenes/LowWater.unity` and press Play. The scene generates the field
@@ -23,14 +25,14 @@ open panels are independent. Orders, resources, research, pause and speed are sh
    does not appear, type or paste the IPv4 address on the host screen and choose **Join**.
 3. The host selects **Start battle** when both players are connected.
 
-Space pauses or resumes for both players. Esc opens your own menu while the game
-continues. Leaving or disconnecting ends the session. Retry starts a new session.
+Space pauses or resumes for both players. **Menu** opens your own menu without
+changing the clock. Leaving or disconnecting ends the session. Retry starts a new session.
 Allow Siltline on your local network. Games use TCP port 47621 and discovery
 uses UDP on the same port. Browser play is solo only.
 
 ### What's new
 
-Press **N** on the title screen or in **Updates**. Select a topic or use
+Choose **What's new** on the title screen or press **N** in **Updates**. Select a topic or use
 the arrow keys to read the changes. **Esc** returns to the screen you came
 from. The notes ship with the game and are available offline.
 
@@ -98,9 +100,11 @@ leaving a battle requires confirmation.
 Use the six buttons at top right to open **Units**, **Build**, **Recruit**,
 **Map**, **Research** or **Radio**. The highlighted button shows which panel is
 open. Select it again, use **Close**, or press Esc to return to the field.
-Press **Z** to cycle building tabs or **R** to cycle recruitment tabs and see
-the number shortcuts. Choose a tab to leave research or cancel placement. The unit card has **Hold**, **Focus**
-and **Follow** buttons. Select a name to inspect a person and **Unit** to return.
+Press **Z** to cycle building tabs or **R** to cycle recruitment tabs.
+Use the numbers shown on the cards. While placing a building, **R** turns it
+90 degrees. Press **Esc** to cancel placement before opening Recruit.
+Open **Details** on a unit card to find **Focus** and **Follow**.
+Select a name to inspect a person and **Unit** to return.
 
 **Space** or the **Pause** button stops the clock for orders. Choose **0.5×,
 1×, 2×, 3× or 4×** beside the clock, or press **[** to slow down
@@ -112,7 +116,7 @@ locally. Reset only affects the named category. The last deployed setup is remem
 
 **Settings → Effects → Lighting** defaults to **Day cycle**. A match opens at
 07:00. Daylight lasts eight minutes and night lasts four at normal speed.
-The time beside the base name follows pause and match speed. Visibility and
+The local time beside the objective follows pause and match speed. Visibility and
 combat rules stay the same. Choose **Moonlight**, **Afternoon**, **Overcast**
 or **Golden hour** for a fixed look.
 
@@ -124,8 +128,8 @@ to reach and capture them. The point goal is saved separately from time limits.
 
 Both sides start with an extra six-person infantry squad. Each district has five flags,
 including a central flag about the same walk from either base.
-Click a town on the score strip or
-the **M** map to look at it. Select a squad and right-click the name to send
+Open **Towns** or **Flags** beside the score, or press **M** for the map.
+Click a name to look at it. Select a squad and right-click the name to send
 it there. The circle on the ground shows the 20 m boundary. Blue is yours,
 red is the rival's and white is neutral.
 
@@ -218,10 +222,10 @@ its last matching order. Losing the dispatch FOB or destination outpost refunds
 unfinished orders. If an exit is blocked or housing runs out, the FOB tries
 again for 30 seconds before refunding the order.
 
-**Base** offers a forward base, an outpost, a research lab and a medbay.
-Open Country skips the lab. **Defence** has four lines you can draw on the
-ground. Trenches take only work time. Sandbags, wire and tank traps cost
-supplies per metre. Click a house to fit a medbay, depot, radio station or
+**Base** offers a forward base, an outpost and a medbay. On Alder Reach
+and Frostmill it also offers a research lab. **Defence** has four lines
+you can draw on the ground. Trenches take only work time. Sandbags, wire
+and tank traps cost supplies per metre. Click a house to fit a medbay, depot, radio station or
 bunkhouse for one person and half the usual supplies, rounded up.
 A research lab and a bunkhouse each add one unit slot before upgrades.
 
@@ -346,7 +350,7 @@ Frostmill, choose **Build research lab** inside a base area. It costs
 vehicle destroyed earns **3 RP**, even before you have a lab. A working lab
 earns **1 RP every 75 seconds** while you play, including during research.
 
-The rival starts with zero RP and the same six basic unit types available.
+The rival starts with zero RP and the same five basic unit types available.
 It has to earn its own points, hold a lab and finish every prerequisite.
 The post-match report shows each side’s completed studies and RP earned
 and spent. The rival’s progress stays hidden during the match.
@@ -423,37 +427,7 @@ A truck that has to park short of its destination reports the remaining distance
 
 ## Controls
 
-| Input | Action |
-|---|---|
-| Click / Shift-click / drag | Select, toggle a unit or box-select |
-| Double-click a unit | Select visible units of the same role |
-| 1–9 / Tab | Select a roster row / all available units |
-| Right-click or Cmd/Ctrl-click | Move or help at a work site |
-| Right-click a team or outpost with one supply truck selected | Assign that truck to keep the destination stocked |
-| Right-click a dug trench, or choose Occupy and click one | Preview one ring per person. Selected infantry take cover together if there is room. Vehicles keep their orders. Shift to run. Auto stance shares a rotating watch across squads in connected trenches. Check the squad card for who is resting, watching or alert. Move elsewhere to leave. |
-| Right-drag on ground | Press at the destination, drag to turn the vehicle previews and facing arrow, then release to send. Groups line up across the chosen heading. Esc cancels. |
-| Shift + right-click or Shift + Cmd/Ctrl-click on ground or map | Run to this destination. Fit infantry accelerate and tire faster; vehicles keep their normal pace. A plain move restores normal pace. |
-| Click or right-click a house with infantry selected | Reinforce to occupy it, fortify or repair for 35 supplies, or join existing work |
-| Option/Alt + right-click | Send selected infantry straight to fortification work on a house, or order selected mortar teams to fire on a ground point |
-| Dig in on the unit card | Click for a short trench, or drag to choose the line. Shift queues it. |
-| Stand / Crouch / Prone / Auto | Keep the chosen stance through moves or restore independent stances. Aid, shelter, work, cramped spaces and forced reactions can override it temporarily. |
-| C / J | Regroup selected squads / locate the most distant member |
-| X | Hold until reassigned. Clear queued work and end supply routes. Planned jobs remain. |
-| Z / R | Cycle Base and Defence / Infantry, Ground and Support. Press the displayed row number (1–9, then 0). |
-| U | Open research. Pick a goal to queue its path, or enable Auto. Esc or U closes the tree. |
-| T / B / H | Draw a trench / place a forward base / place a medbay |
-| Hold C while placing a blocked building | Snap to the suggested green site. Click to place it. |
-| Hold Q/E, R or drag while placing a building | Rotate smoothly, turn 90° or face the drag direction. Hold V for exact placement without trench fitting or added access. The outline shows the rotated footprint and any free access trench. |
-| Shift while placing / Shift-right-click a site | Queue and keep placing / queue help |
-| Delete or Backspace | Cancel work under the cursor and refund the unused portion |
-| G | Set or clear a rally point |
-| WASD, arrows, middle drag or Option-drag | Pan |
-| Wheel or +/− / Q/E | Zoom / rotate. The first steps out show more ground ahead of the focus. At district scale the view recenters. |
-| F / I | Frame the selection / follow the next person |
-| Home / O / backtick | Frame your main FOB / FOB Thorn / the district |
-| M / L | Command map / radio log |
-| N / Shift+N | Visit urgent reports, newest first / return to the original view and zoom |
-| F1 / F2 / Esc | Field guide / toggle HUD / cancel, go back or open the pause menu |
+See the [player manual for all controls](MANUAL.md#controls), or press **F1** and choose **Controls**.
 
 ## Platform releases
 
@@ -495,9 +469,9 @@ A new alert takes priority on the next press. **Shift+N** returns to
 the view and zoom you had before the first jump. These controls work
 while paused and keep your selection and orders intact.
 
-The resident commander groups important reports delivered in the same
-simulation tick and reacts that tick. It also reviews the situation every
-five seconds. Only scheduled reviews plan spending and production. The
+The resident commander groups important reports and reacts after the
+[difficulty setting's delay](#difficulty-and-settings). It plans spending
+and production every five seconds on all difficulties. The
 commander in Town Control assigns squads to towns, leaves guards and responds
 to challenges using the same public flags and its own reports. When the flags
 stay quiet, it can request another squad through the regular queue. If everyone

@@ -21,7 +21,8 @@ namespace Siltline
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
         PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
         AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
-        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic
+        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
+        GuidePage, Training
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -41,6 +42,9 @@ namespace Siltline
         public Tool Mode { get; private set; }
         public Panel Menu { get; private set; }
         readonly Stack<Panel> parents = new Stack<Panel>();
+        internal bool AtTitle => Menu==Panel.Main || parents.Contains(Panel.Main);
+        internal int GuidePage { get; private set; }
+        internal Training Training { get; private set; }
         public MatchRules Setup { get; private set; }
         internal Preferences Prefs { get; private set; }
         public bool MenuMotion => Prefs.Motion.Enabled;
@@ -244,9 +248,9 @@ namespace Siltline
             confirm = Tone(598, 908, .14f);
             fail = Tone(278, 165, .18f);
             Lan.Feedback+=Notify;
+            Training=new Training(this);
             hud = FieldHud.Create(this);
-            var legacy=SavedOptions.Read("SnowMap",0)==1 ? District.Frostmill : District.Alder;
-            SelectDistrict(SavedOptions.Read("District",(int)legacy));
+            ReadDistrict();
             // Direct-to-field fixtures predate the menu and exercise base conquest.
             bool fixture=SavedOptions.Check && !SavedOptions.Flag("-check-menus") &&
                 !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-towns") && !SavedOptions.Flag("-check-snow") &&
@@ -282,12 +286,18 @@ namespace Siltline
             return clip;
         }
 
-        void Load(MatchRules rules,Panel destination)
+        void ReadDistrict()
+        {
+            var legacy=SavedOptions.Read("SnowMap",0)==1 ? District.Frostmill : District.Alder;
+            SelectDistrict(SavedOptions.Read("District",(int)legacy));
+        }
+
+        void Load(MatchRules rules,Panel destination,bool train=false)
         {
             SetLive(false);
             AudioListener.pause=true;
             Menu=Panel.Loading;
-            loading=BuildBattle(rules,destination).GetEnumerator();
+            loading=BuildBattle(rules,destination,train).GetEnumerator();
             hud.SetVerticesDirty();
         }
 
@@ -298,8 +308,9 @@ namespace Siltline
             foreach (var step in BuildBattle(rules,Panel.Field)) { }
         }
 
-        IEnumerable<string> BuildBattle(MatchRules rules,Panel destination)
+        IEnumerable<string> BuildBattle(MatchRules rules,Panel destination,bool train=false)
         {
+            Training.End();
             yield return Preparing;
             if (world)
             {
@@ -362,6 +373,7 @@ namespace Siltline
             Path.Clear();
             OpenRoofs.Clear();
             Message = Invalid = null;
+            if (train) Training.Start();
         }
 
         internal void SetPhase(float seconds)
@@ -578,6 +590,7 @@ namespace Siltline
             if (hud.Dispatches) hud.Fold();
             Rig.Frame(point);
             Mark(point);
+            Training.VisitedReport();
             Notify($"{chosen.Text}  /  {hud.ReportAge(chosen)}  /  Shift+N to return",true);
         }
 
@@ -893,8 +906,10 @@ namespace Siltline
                 ++StepsThisFrame;
             }
             Lan.Publish();
+            Training.Update();
             if (Game.Winner!=0 && (Menu==Panel.Field || Lan.Active && Menu!=Panel.Report))
             {
+                Training.End();
                 Cancel();
                 Menu = Panel.Report;
                 SetLive(false);
@@ -942,7 +957,7 @@ namespace Siltline
                 if (g.Garrison >= 0) OpenRoofs.Add(g.Garrison);
                 if (g.Target >= 0 && g.ActiveOrder) OpenRoofs.Add(g.Target);
             }
-            if (Menu==Panel.Main || parents.Contains(Panel.Main))
+            if (AtTitle)
             {
                 if (MenuMotion) MenuTime+=Mathf.Min(.05f,Time.unscaledDeltaTime);
                 Rig.TitleShot(MenuTime);
@@ -1033,6 +1048,7 @@ namespace Siltline
         {
             var result=Lan.Active ? Lan.Submit(order) : order.Apply(Game);
             if (result.Pending) sentRequest=true;
+            else if (result.Ok && Training.Active) Training.Accepted(order);
             return result;
         }
 
@@ -1069,6 +1085,12 @@ namespace Siltline
             if (Modal)
             {
                 if (k.escapeKey.wasPressedThisFrame || (Menu == Panel.Guide && k.f1Key.wasPressedThisFrame)) Back();
+                else if (Menu==Panel.Guide)
+                {
+                    if (k.leftArrowKey.wasPressedThisFrame) Act(Action.GuidePage,(GuidePage+2)%3);
+                    else if (k.rightArrowKey.wasPressedThisFrame || k.tabKey.wasPressedThisFrame)
+                        Act(Action.GuidePage,(GuidePage+1)%3);
+                }
                 else if (Menu==Panel.Lan)
                 {
                     Lan.Edit(k);
@@ -1606,8 +1628,29 @@ namespace Siltline
                 "Click to place the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Q and E turn it  /  Shift queues it");
         }
 
+        void Train(int id)
+        {
+            if (!Training.Available) { Notify(Training.SoloOnly); return; }
+            if (id==2) { Training.Skip(); return; }
+            if (id==3) { Training.End(); return; }
+            if (id is not (0 or 1) || Menu is not (Panel.Main or Panel.Guide or Panel.Field)) return;
+            if (id==1) Training.Clear();
+            if (Training.Current==Training.Count) return;
+            if (AtTitle)
+            {
+                ReadDistrict();
+                Load(new MatchRules(BattleMode.TownControl,rival:Difficulty.Easy),Panel.Field,train:true);
+                return;
+            }
+            parents.Clear();
+            Cancel();
+            Minimal=false;
+            Training.Start();
+        }
+
         internal void Act(Action action, int id = 0)
         {
+            if (action==Action.Training) { Train(id); return; }
             if (action is Action.VisitReport or Action.NextAlert or Action.ReturnView && !CanVisit) return;
             if (Aiming && action!=Action.Speed && action!=Action.Pause) ReleasePointer();
             switch (action)
@@ -1968,6 +2011,7 @@ namespace Siltline
                     if (!Lan.Guest) MatchSpeed=speed;
                     break;
                 case Action.Guide: Push(Panel.Guide); break;
+                case Action.GuidePage: if ((uint)id<3) GuidePage=id; break;
                 case Action.Menu: Push(Panel.Pause); break;
                 case Action.Options: Push(Panel.Options); break;
                 case Action.Setup: Push(Panel.Setup); break;
