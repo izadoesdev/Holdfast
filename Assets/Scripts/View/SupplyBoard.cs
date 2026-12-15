@@ -128,6 +128,55 @@ namespace Siltline
         bool IdleTruck(Group g) => Game.AvailableTruck(g,selected:true);
         static string TruckStatus(Group g) => g.Holding?"Holding":g.ActiveOrder?"On orders":"Available";
 
+        // The one next step that clears a truck's wait. The board and the map
+        // both offer it; None means the truck is doing its job.
+        internal enum TruckFix : byte { None, Send, Resume, ResumeRoad, Pickup, Reassign }
+
+        // What a field truck is doing, in the player's words: a short state,
+        // the reason naming the place or group involved, and its cargo.
+        // Every view of a truck reads this, so one stage never reads two ways.
+        internal readonly struct TruckReport
+        {
+            public readonly string State, Why;
+            public readonly int Cargo, Capacity;
+            public readonly bool Waiting;
+            public readonly TruckFix Fix;
+            public TruckReport(string state,string why,int cargo,int capacity,bool waiting,TruckFix fix)
+            {
+                State=state; Why=why; Cargo=cargo; Capacity=capacity; Waiting=waiting; Fix=fix;
+            }
+        }
+
+        TruckReport Report(Group g)
+        {
+            var (cargo,capacity)=g.ReportedSupply;
+            var line=Game.SupplyFor(g);
+            if (line==null)
+                return g.Holding?new("Held","On Hold until you send it",cargo,capacity,true,TruckFix.Send):
+                    g.ActiveOrder?new("On orders","Driving on your move order",cargo,capacity,false,TruckFix.Send):
+                    new("Free","Ready for a delivery",cargo,capacity,true,TruckFix.Send);
+            string to=line.Destination?.Name??line.Target.Call, from=line.Source?.Name;
+            return line.Stage switch
+            {
+                SupplyStage.Paused => new("Paused","You paused it. Cargo stays aboard",cargo,capacity,true,TruckFix.Resume),
+                SupplyStage.Resuming => new("Resuming",Join("Back on the run to ",to),cargo,capacity,false,TruckFix.None),
+                SupplyStage.RoadPaused => new("Waiting",Join("You paused the road to ",to),cargo,capacity,true,TruckFix.ResumeRoad),
+                SupplyStage.Stocked => new("Waiting",Join(to," is full"),cargo,capacity,true,TruckFix.Reassign),
+                SupplyStage.Inbound => new("Waiting",Join("Stores already on the way cover ",to),cargo,capacity,true,TruckFix.Reassign),
+                SupplyStage.Empty => new("Waiting",Join(from," has no stores to load"),cargo,capacity,true,TruckFix.Pickup),
+                SupplyStage.Reserved => new("Waiting",Join(from," has only its own reserve"),cargo,capacity,true,TruckFix.Pickup),
+                SupplyStage.Pickup => new("Driving",Join("To ",from," to load"),cargo,capacity,false,TruckFix.None),
+                SupplyStage.Loading => new("Loading",Join("At ",from),cargo,capacity,false,TruckFix.None),
+                SupplyStage.Delivery => new("Driving",Join("To ",to),cargo,capacity,false,TruckFix.None),
+                SupplyStage.Following => new("Following",Join("Catching up with ",to),cargo,capacity,false,TruckFix.None),
+                SupplyStage.Waiting => new("Waiting",Join(to," is out of reach"),cargo,capacity,true,TruckFix.None),
+                SupplyStage.Station => new("On station",Join("Refilling ",to),cargo,capacity,false,TruckFix.None),
+                SupplyStage.Unloading => new("Unloading",Join("At ",to),cargo,capacity,false,TruckFix.None),
+                SupplyStage.Blocked => new("Stopped",Join("No clear road to ",line.Loading?from:to,". Retrying"),cargo,capacity,true,TruckFix.Reassign),
+                _ => new("Starting",Join("Heading for ",from??to),cargo,capacity,false,TruckFix.None)
+            };
+        }
+
         void ReadNetwork()
         {
             stops.Clear();
