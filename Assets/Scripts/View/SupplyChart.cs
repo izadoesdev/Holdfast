@@ -411,7 +411,7 @@ namespace Siltline
             // Only the selected trip gets a quiet reference between terminals.
             // It has no arrows: the truck's current leg owns the direction.
             if (truck!=null && pickup!=null && destination.Valid &&
-                (preview || Operating is { Stage:not SupplyStage.Holding }))
+                (preview || Operating is { Stage:not SupplyStage.Waiting }))
             {
                 var a=OnSupplyMap(pickup.Position);
                 var b=OnSupplyMap(destination.Position);
@@ -449,14 +449,10 @@ namespace Siltline
                 }
                 if (!draft)
                 {
-                    // A hold can send a truck to a waiting point. Never extend
+                    // A wait can send a truck to a safe point. Never extend
                     // that leg past its bay, even before an order arrives.
-                    if (line.Stage==SupplyStage.Holding)
-                    {
-                        if (!line.Bay.HasValue) continue;
-                    }
-                    else if (Report(g).Waiting || line.Stage is SupplyStage.Loading or SupplyStage.Station
-                        or SupplyStage.Unloading or SupplyStage.Standby) continue;
+                    if (line.Stage==SupplyStage.Waiting ? !line.Bay.HasValue :
+                        line.Stage is SupplyStage.Loading or SupplyStage.Unloading or SupplyStage.Blocked) continue;
                 }
                 bool loading=draft?Game.PickupFirst(vehicle.Stock,vehicle.Goal,g.Position,pickup,destination.Group):line.Loading;
                 var site=draft?(loading?pickup:destination.Site):line.BaySite;
@@ -526,7 +522,7 @@ namespace Siltline
                 if (destination.Valid)
                 {
                     var end=Point(destination.Position);
-                    if (pickup!=null && truck!=null && Operating?.Stage!=SupplyStage.Holding)
+                    if (pickup!=null && truck!=null && Operating?.Stage!=SupplyStage.Waiting)
                         Stroke(Point(pickup.Position),end,1.4f,Fade(ice,.32f));
                     if (truck!=null)
                     {

@@ -111,7 +111,7 @@ namespace Siltline
             if (FieldLayer==MapLayer.Supply)
                 foreach (var group in Units)
                     if (Game.SupplyFor(group) is SupplyLine line)
-                        RouteStroke(line.Source.Position,line.Destination?.Position??line.Target.Position,line.Paused?quiet:amber);
+                        RouteStroke(line.Source.Position,line.Destination?.Position??line.Target.Position,line.Destination?.Priority==Urgency.Paused?quiet:amber);
             if (play.Mode==Tool.Build) ConstructionAreas();
             if (ExpandedMap)
             {
@@ -711,7 +711,7 @@ namespace Siltline
             {
                 var post=Game.Sites[id];
                 hint=Join(title," / ",StockReport(post),RunnerStatus(post) is string info ?
-                    Join(" / ",info) : " / Request teams or send a runner");
+                    Join(" / ",info) : " / Request teams");
             }
             else if (over && action==Action.PlanWatch) hint="Change the teams requested for this outpost";
             else if (over && action==Action.Care) hint=CareInfo(Game.Sites[id]);
@@ -721,7 +721,7 @@ namespace Siltline
             else if (over && action==Action.Route)
             {
                 var site=Game.Sites[id];
-                string next=site.Priority==Urgency.Normal ? "raise priority" : site.Priority==Urgency.High ? "pause deliveries" : "resume deliveries";
+                string next=site.Priority==Urgency.Paused ? "resume deliveries" : "pause deliveries";
                 hint=Join(site.Name,"  /  ",StockReport(site),Join("  /  Click to ",next));
             }
             else if (over && action==Action.Unit && FieldLayer==MapLayer.Supply && StockLimit(Game.OwnGroups[id])>0)
@@ -930,7 +930,7 @@ namespace Siltline
                     if (status==null && i==0 && FieldLayer==MapLayer.Supply) status=StockReport(site);
                     if (status==null && node)
                         status=Join(site.Reported<0?"Awaiting report":Pair(site.Reported,site.Goal),site.Reported<0?null:" stores",
-                            site.Priority==Urgency.Paused?" / paused":site.Priority==Urgency.High?" / high":null,
+                            site.Priority==Urgency.Paused?" / paused":null,
                             Game.RadioCut(site)?" / radio cut":null);
                     var tint=site.Lost||site.Capture>0?accent:type==Works.Clinic?calm:
                         node && (site.Priority==Urgency.Paused || site.Reported<0)?quiet:node && site.Reported*4<site.Goal?amber:ice;

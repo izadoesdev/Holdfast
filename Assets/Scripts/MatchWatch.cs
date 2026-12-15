@@ -215,7 +215,7 @@ namespace Siltline
             if (game==null || !Enabled) return;
             Progress();
             if (error==null) return;
-            bool truck=kind is Request.Fleet or Request.Priority or Request.Deliver or Request.Assign or Request.PauseRoute or Request.Detach;
+            bool truck=kind is Request.Fleet or Request.Priority or Request.Deliver or Request.Assign or Request.Detach;
             // A failed LAN submission can return the connection status as its receipt.
             ushort code=lan.Stage==LanStage.Failed ? (ushort)0 : FieldDiagnostics.Code(error);
             Record(truck ? DiagKind.TruckOrderFailed : DiagKind.OrderFailed,(int)kind,code:code);

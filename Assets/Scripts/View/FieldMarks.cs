@@ -281,7 +281,7 @@ namespace Siltline
                         Ring(g.Position,game.Own.TruckReach,stroke,blue,3);
                     continue;
                 }
-                var tint=line.Paused || line.Destination?.Priority==Urgency.Paused?Color.gray:yellow;
+                var tint=line.Destination?.Priority==Urgency.Paused?Color.gray:yellow;
                 Dashes(line.Source.Position,line.Target?.Position??line.Destination.Position,stroke*3,tint);
                 if (line.Bay is Vector2 bay) Ring(bay,2,stroke*2,tint);
                 if (g.ActiveOrder) Path(g.Course,stroke*2,tint,false);

@@ -67,7 +67,6 @@ namespace Siltline.Editor
             Reject(new(Request.Hold,blue) { Side=-1 });
             Reject(new(Request.Hold,red));
             Reject(new(Request.Hold,blue) { Side=2 });
-            Reject(new(Request.Runner) { Side=-1, Site=a.Company.Sites[0] });
             Reject(new(Request.Assign,truck) { Side=-1, Target=red, Source=a.Company.Sites[0] });
             Reject(new(Request.Assign,truck) { Side=-1, Target=blue, Source=home });
             Reject(new(Request.Suppress) { Side=-1, Teams=new(){red,blue} });
