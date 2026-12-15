@@ -114,7 +114,7 @@ namespace Siltline
                 ++present;
                 incoming |= p.UnderFire;
                 worst = Mathf.Max(worst, p.Strain);
-                if (p.Strain >= .7f) ++pinned;
+                if (p.Pinned) ++pinned;
             }
             // A member can reach shelter and lose strain between radio samples.
             // Preserve the report of incoming fire, not just the residual strain.
@@ -437,7 +437,7 @@ namespace Siltline
             }
             var packet = new RollCall(s,now);
             Send(s,supported,() => desk.Receive(packet,now));
-            s.NextReport = now + 16 - s.Radio*2;
+            s.NextReport = now + s.ReportInterval;
         }
 
         public void Share(Person observer, Sighting sighting, bool supported)

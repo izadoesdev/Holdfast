@@ -144,7 +144,7 @@ namespace Siltline
                 incoming|=p.UnderFire;
                 worst=Mathf.Max(worst,p.Strain);
                 fatigue+=p.Fatigue;
-                if (p.Strain>=.7f) ++pinned;
+                if (p.Pinned) ++pinned;
                 if (p.Duty==Duty.SeekingShelter) ++shelter;
                 Threat(p.Direct,report.At);
                 Threat(p.Shared,report.At);

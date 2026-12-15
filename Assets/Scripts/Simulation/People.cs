@@ -1073,6 +1073,7 @@ namespace Siltline
         // serial used by members, routes and the active assignment.
         internal int LastReceived;
         public int LastOrder, Radio, NextReport, FreeChannel;
+        internal int ReportInterval => 16-Radio*2;
         // Which half of the section covers and when to hand over.
         internal int Bound, NextBound;
         internal bool Overwatch, Wiped;

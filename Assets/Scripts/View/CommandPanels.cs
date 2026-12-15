@@ -1003,7 +1003,7 @@ namespace Siltline
         internal static string Status(in PersonReport p) => p.Condition==Condition.Dead ? p.Recovered?"Returned":"KIA" :
             p.Duty==Duty.Evacuated ? p.Dragging?"Dragged":"Carried" : p.Condition==Condition.Unable ? "Down" :
             p.Transferring ? "Transfer" : p.HeldUp ? "Held up" :
-            p.Smoking ? "On break" :
+            p.Pinned ? "Pinned" : p.Suppressing ? "Suppressing" : p.Smoking ? "On break" :
             p.Entry.Active && p.Building<0 ? "At door" :
             p.IndoorPosition!=null && p.Duty is Duty.Moving or Duty.Holding ? p.IndoorPosition :
             p.Duty switch
@@ -1019,7 +1019,7 @@ namespace Siltline
             };
 
         Color32 StatusTint(in PersonReport p) => p.Recovered ? quiet : p.Condition is Condition.Unable or Condition.Dead ? accent :
-            p.Condition is Condition.Injured or Condition.Exhausted || p.HeldUp || p.Entry.Active ||
+            p.Condition is Condition.Injured or Condition.Exhausted || p.HeldUp || p.Pinned || p.Entry.Active ||
                 p.Duty is Duty.SeekingShelter or Duty.Carrying or Duty.Assisting ? amber : calm;
 
         static readonly string[] temperNames=System.Enum.GetNames(typeof(Disposition));
@@ -1074,7 +1074,9 @@ namespace Siltline
             Block(r.x,r.y,106,3,amber);
             if (digControls)
             {
-                var key=new Rect(r.x+8,r.yMax-34,(r.width-67)/8,27);
+                var suppression=Game.SuppressionOrdered(play.Selection);
+                float width=suppression.HasValue ? (r.width-72)/9 : (r.width-67)/8;
+                var key=new Rect(r.x+8,r.yMax-34,width,27);
                 void Order(string label,Action action,string tip,bool selected=false,int id=0)
                 {
                     bool hot=Hitbox(key,action,tip,id);
@@ -1097,11 +1099,19 @@ namespace Siltline
                         stance=current;
                     }
                     key.x+=8;
+                    if (suppression.HasValue) key.width-=3;
                     Order("Auto",Action.Posture,"Let each person choose their stance",!mixed && stance==null,-1);
                     Order("Stand",Action.Posture,"Stay upright when free to move",!mixed && stance==Stance.Stand,(int)Stance.Stand);
                     Order("Crouch",Action.Posture,"Stay crouched and move slowly",!mixed && stance==Stance.Crouch,(int)Stance.Crouch);
                     Order("Prone",Action.Posture,"Lie down and crawl where space allows",!mixed && stance==Stance.Prone,(int)Stance.Prone);
                     key.x+=8;
+                    if (suppression is bool active)
+                    {
+                        key.width=width+12;
+                        Order("Suppress",Action.Suppress,active ? "Return to automatic suppression" :
+                            "Squads decide automatically. Click to have everyone suppress at reduced accuracy.",active);
+                        key.width=width;
+                    }
                     Order("Regroup",Action.Regroup,"Regroup selected squads   C");
                     Order("Locate",Action.LocateStray,"Find the farthest member   J");
                 }
@@ -1378,6 +1388,7 @@ namespace Siltline
                         var pose=Posture(p);
                         var info=pose==null ? PersonLine(p) : Join(PersonLine(p),"  /  ",pose);
                         hint=Join(PersonName(p),"  /  ",info,Join("  /  ",KitLine(p),"  /  ",ReportLabel(p.At)));
+                        if (p.LastSuppression>=0) hint=Join(hint,"  /  Last suppressive fire ",Clock(p.LastSuppression));
                     }
                     var tint = StatusTint(p);
                     Paint(cell,hot||play.SelectedPerson==i?raised:slate);
@@ -1465,6 +1476,13 @@ namespace Siltline
                 sensesLine=$"SEEN {(p.SawAt<0?"--":Clock(p.SawAt))}    HEARD {(p.HeardAt<0?"--":Clock(p.HeardAt))}";
             }
             Code(sensesLine,left,r.yMax-14,quiet,10);
+            if (p.LastSuppression>=0)
+            {
+                float x=left+Length(sensesLine,10,Type.Mono,.22f)+12;
+                float end=r.xMax-(r.width>512 && g.Service!=null ? 156 : 14);
+                string last=Join("SUPPRESS ",Clock(p.LastSuppression));
+                if (x+Length(last,10,Type.Mono,.22f)<=end) Code(last,x,r.yMax-14,ice,10);
+            }
             if (g.Service!=null && g.Service[index].Key==p.Key) Record(r,g.Service[index]);
         }
 

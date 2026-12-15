@@ -20,7 +20,7 @@ namespace Siltline
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
         PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
-        AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleSidebar, ToggleRoster, ToggleScore, ToggleUnit
+        AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleSidebar, ToggleRoster, ToggleScore, ToggleUnit, Suppress
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -1743,6 +1743,11 @@ namespace Siltline
                     BeginBuild(Works.Trench);
                     DiggingIn=Mode==Tool.Build && Construction==Works.Trench;
                     if (DiggingIn) Notify("Click to dig in or drag a trench");
+                    break;
+                case Action.Suppress:
+                    if (Mode!=Tool.Select) Cancel();
+                    if (Game.ToggleSuppression(Selection) is bool suppressing)
+                        Notify(suppressing ? "Suppressive fire ordered" : "Squads decide when to suppress");
                     break;
                 case Action.Posture:
                     if (Mode!=Tool.Select) Cancel();

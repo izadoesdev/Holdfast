@@ -6,6 +6,8 @@ namespace Siltline
     internal sealed partial class Section
     {
         internal Force Company;
+        internal bool CanSuppress => Party<0 && Role is Role.Line or Role.Guard;
+        internal bool SuppressionOrdered;
         internal int Bonus(Tech tech) => Company?.Bonus(tech) ?? 0;
     }
 
@@ -794,6 +796,7 @@ namespace Siltline
                     if (s.Holding) Mix(-1);
                     if (s.Surrendered) Mix(-2);
                     if (s.BreakingSince>=0) Mix(s.BreakingSince);
+                    if (s.SuppressionOrdered) Mix(-3);
                     if (s.Role!=Role.Mortar) continue;
                     Mix(s.LaidAt); Mix(s.NextMortar);
                     if (s.PendingAssignment is Vector2 job) { Real(job.x); Real(job.y); }

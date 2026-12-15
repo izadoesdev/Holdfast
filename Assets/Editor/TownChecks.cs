@@ -290,7 +290,7 @@ namespace Siltline.Editor
             Require(Moves()==1,"settled board failed to free exactly one group");
             var moving=desk.Units[ai.Orders.Find(d=>d.Point==towns[0].Center).Group];
             moving.EnRoute=true;
-            moving.Destination=towns[0].Center;
+            moving.ApplyOrder(new OrderDetails { Kind=Intent.Move },towns[0].Center);
             Review(15);
             Require(!ai.Orders.Exists(d=>d.Group==moving.Id),"repeated or reversed a move already accepted");
             moving.EnRoute=false;
@@ -331,7 +331,7 @@ namespace Siltline.Editor
                     desk.Receive(new RollCall(team,1),1);
                 }
                 var trip=desk.Units[moving];
-                trip.Destination=near.Center;
+                trip.ApplyOrder(new OrderDetails { Kind=Intent.Move },near.Center);
                 trip.EnRoute=true;
                 var ai=new Commander(game.Rival,game.Map.Layout.relays,Array.Empty<Structure>(),towns:new[]{near,far});
                 ai.Think(desk,1,false);

@@ -220,7 +220,7 @@ namespace Siltline
         }
 
         public bool Dragging;
-        public bool Pinned => Strain>=.7f;
+        public bool Pinned => Strain>=.7f && Mobile;
         public Vector2 Aperture => AtPost ? Building.Window(Post) : Position;
         internal float FloorHeight => Inside ? Building.Floor+Lift : 0;
         // How far a person picks out someone standing in the open by day; vehicle
@@ -315,8 +315,52 @@ namespace Siltline
 
         internal bool ArmorAlert(int tick) => tick<armorUntil &&
             (armorAt-Position).sqrMagnitude<=ArmorRadius*ArmorRadius;
+        bool UnderPressure => Mobile && Strain>=.25f;
         // Shot at, suppressed or alarmed by a sighting just now.
-        internal bool UnderFire(int tick) => (Mobile && Strain >= .25f) || tick < alarmUntil;
+        internal bool UnderFire(int tick) => UnderPressure || tick<alarmUntil;
+
+        internal int LastSuppression=-1;
+        internal bool SuppressiveBurst;
+        internal bool Suppressing(int tick) => SuppressiveBurst && tick<FireUntil && Mobile;
+
+        // RestThreshold already accounts for temperament, experience, fatigue and injury.
+        // Give someone else a turn while the previous volunteer recovers.
+        float Willingness(int tick)
+        {
+            float recent=LastSuppression<0 ? 0 : Mathf.Clamp01(1-(tick-LastSuppression)*Skirmish.Step/5);
+            return RestThreshold-Strain-.25f*recent;
+        }
+
+        bool CanVolunteer(int pressured) => Health!=Condition.Exhausted && Strain<RestThreshold &&
+            (Covering || pressured>(UnderPressure ? 1 : 0));
+
+        internal bool ShouldSuppress(Person contact,int tick)
+        {
+            if (Team.SuppressionOrdered) return true;
+            if (!Team.CanSuppress || Pinned || !contact.Team.Stats.Human) return false;
+            if (Burst>0) return Suppressing(tick);
+
+            int pressured=0;
+            foreach (var member in Team.People)
+            {
+                if (member.Suppressing(tick)) return false;
+                if (member.UnderPressure) ++pressured;
+            }
+            if (!CanVolunteer(pressured)) return false;
+
+            // Compare only people who could take this turn. Waiting on an unavailable
+            // volunteer would leave a gap when the squad is short handed.
+            float score=Willingness(tick);
+            foreach (var other in Team.People)
+            {
+                if (other==this || other.Burst>0 || !other.CanShoot || other.Ducked ||
+                    !other.Ready(tick) || other.Ammo==0 || !other.Target.Mobile || !other.Target.Team.Stats.Human ||
+                    !other.CanVolunteer(pressured)) continue;
+                float alternative=other.Willingness(tick);
+                if (alternative>score || alternative==score && other.LastSuppression<LastSuppression) return false;
+            }
+            return true;
+        }
 
         // Glances are staggered. Pressure shortens each look, pinning stops
         // it entirely. A distant contact keeps a calm lookout at the opening.
@@ -340,7 +384,7 @@ namespace Siltline
             (Duty==Duty.Moving && tick<alarmUntil && Vector2.Dot(Goal-Position,danger-Position)<0));
 
         internal bool CanThrow(int tick,float distanceSquared) =>
-            Grenades>0 && !Pinned && tick>=NextThrow && tick>=Team.NextAreaEvent &&
+            !Team.SuppressionOrdered && Grenades>0 && !Pinned && tick>=NextThrow && tick>=Team.NextAreaEvent &&
             distanceSquared>=8*8 && distanceSquared<=24*24;
 
         internal bool NeedsGrenade(Person enemy) => Profile.Armored(enemy.Team.Role) &&
@@ -351,6 +395,7 @@ namespace Siltline
             float range=Range;
             if (range==0 || distanceSquared>range*range) return false;
             if (Launcher) return Profile.Armored(enemy.Team.Role);
+            if (Team.SuppressionOrdered) return enemy.Team.Stats.Human;
             if (NeedsGrenade(enemy)) return CanThrow(tick,distanceSquared);
             // Scouts watch and report at long range until drawn into a fight.
             return Team.Role!=Role.Scout || distanceSquared<=45*45 || Strain>=.1f || enemy==Target;
@@ -848,7 +893,7 @@ namespace Siltline
                 var enemy=p.Target;
                 float d=(p.Aperture-enemy.Aperture).sqrMagnitude;
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
-                if (p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
+                if (p.CanThrow(Ticks,d) && !p.ShouldSuppress(enemy,Ticks) && TryThrow(p,enemy)) continue;
                 if (p.NeedsGrenade(enemy))
                 { p.DropContact(Ticks); continue; }
                 if (!p.SpendRound()) { p.NextRound=Ticks+10; continue; }
@@ -870,6 +915,7 @@ namespace Siltline
 
         void Shoot(Person p,Person enemy,float distance)
         {
+            bool suppressing=p.ShouldSuppress(enemy,Ticks);
             bool heavy=Profile.Armored(p.Team.Role);
             // A tank's main gun fires one heavy round at a time, then reloads.
             bool tank=p.Team.Role==Role.Tank;
@@ -885,6 +931,8 @@ namespace Siltline
             p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : Person.BurstInterval) : tank ? 120+(int)(Roll()*40) : launcher ? 100 : pause);
             if (launcher) p.Launched(Ticks,enemy.Aperture);
             else p.FireUntil=Ticks+Person.FireGestureTicks;
+            p.SuppressiveBurst=suppressing;
+            if (suppressing) p.LastSuppression=Ticks;
             float chance=tank ? .42f : heavy ? .22f : sniper && enemy.Team.Stats.Human ? .52f :
                 scout ? .28f : guard ? .055f : .116f;
             // Half the hits at `half` metres and a fifth at twice that: beyond close
@@ -917,7 +965,8 @@ namespace Siltline
             else if (enemy.Sheltered && Person.Screens(Map,enemy.Position,p.Aperture)) chance*=.32f;
             if (enemy.Stance==Stance.Prone) chance*=.51f;
             if (enemy.Velocity.sqrMagnitude>.25f || enemy.DiveUntil>Ticks) chance*=.8f;
-            bool hit=Roll()<chance;
+            // The order trades accuracy for pressure but never grants immunity.
+            bool hit=Roll()<chance*(suppressing ? .2f : 1);
             var origin=p.ContactPoint(enemy.Aperture);
             var end=enemy.ContactPoint(origin);
             var aim=(end-origin).normalized;
@@ -944,10 +993,10 @@ namespace Siltline
             shots.Add(shot);
             var wall=atWindow ? enemy.Building : null;
             if (heavy || launcher) travelling.Add((shot,enemy,wall,head));
-            else Impact(shot,enemy,wall,head);
+            else Impact(shot,enemy,wall,head,suppressing);
         }
 
-        void Impact(in Shot shot,Person enemy,Structure wall,bool head)
+        void Impact(in Shot shot,Person enemy,Structure wall,bool head,bool suppressing=false)
         {
             bool tank=shot.Weapon==Weapon.Cannon, heavy=tank || shot.Weapon==Weapon.Autocannon;
             bool guard=shot.Weapon==Weapon.Machinegun, sniper=shot.Sniper;
@@ -957,24 +1006,25 @@ namespace Siltline
             bool hit=shot.Hit;
             // Ordinary wall strikes chip the shell. A direct hit on an
             // occupant does not also take a bite out of the structure.
-            if (wall!=null && (heavy || !hit))
+            if (!suppressing && wall!=null && (heavy || !hit))
                 Damage(wall,tank ? .16f : heavy ? .049f : .0002f,impact.Ground());
             float impactFloor=enemy.FloorHeight;
             if (hit && !enemy.Team.Isolated) enemy.ResolveInjury(Map,Roll()<(tank ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head,Of(shot.Side),blast:heavy);
-            float pressure=tank ? .9f : heavy ? .47f : guard ? .21f : .116f;
+            float pressure=suppressing ? .29f : tank ? .9f : heavy ? .47f : guard ? .21f : .116f;
             // A tank round bursts: it pins opponents within 7 m and may wound
             // the enemy within 3 m of where it lands, as well as its target.
             float reach=tank ? 7 : 4;
-            bool felt=false;
-            // A pair can pin one exposed soldier, not the entire section.
-            // Suppress still discounts cover and prone stance.
-            if (sniper) enemy.Suppress(from,hit ? .8f : .46f,Ticks);
+            // A near miss still affects the contact. Count it only once, even
+            // when the contact also falls inside the impact area.
+            bool direct=sniper || suppressing;
+            bool felt=direct;
+            if (direct) enemy.Suppress(from,suppressing ? .42f : hit ? .8f : .46f,Ticks);
             var area=Nearby(impact.Ground(),reach);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
             for (var q=sectors[y*Columns+x];q!=null;q=q.NextInSector)
             {
-                if (q.Team.Side==shot.Side || (sniper && q==enemy)) continue;
+                if (q.Team.Side==shot.Side || (direct && q==enemy)) continue;
                 float d=DistanceSquared(q.Aperture,impact.Ground());
                 if (d>=reach*reach) continue;
                 // The sector grid is flat. A wall strike in one room should
@@ -987,7 +1037,7 @@ namespace Siltline
                     q.ResolveInjury(Map,Roll()<.15f,Roll(),Ticks,(q.Aperture-impact.Ground()).normalized,false,Of(shot.Side),blast:true);
             }
             // A round that cracks past its target still keeps their head down.
-            if (!sniper && !felt && !hit) enemy.Suppress(from,pressure*.5f,Ticks);
+            if (!felt && !hit) enemy.Suppress(from,pressure*.5f,Ticks);
         }
 
         bool TryThrow(Person p,Person enemy)

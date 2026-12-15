@@ -304,14 +304,15 @@ namespace Siltline
         }
         public string Grade => Profile.Grades[GradeIndex].name;
         public readonly int At;
+        internal readonly int LastSuppression;
         public readonly Sighting? Direct, Shared;
         internal readonly bool Focused;
         public int SawAt => Direct?.At ?? -1;
         public int HeardAt => Shared?.At ?? -1;
-        public readonly bool Sheltered, Recovered, Running, Smoking;
+        public readonly bool Sheltered, Recovered, Running, Smoking, Pinned;
         // Snapshot small, visible distinctions with the roll call. Cards
         // must never poll a person, their helper or a live route for updates.
-        internal readonly bool EnRoute, HeldUp, Approaching, Dragging, Transferring, UnderFire, InTrench;
+        internal readonly bool EnRoute, HeldUp, Approaching, Dragging, Transferring, UnderFire, Suppressing, InTrench;
         // Resting, watching or alert in a trench, as of this roll call.
         internal readonly Vigil Vigil;
         internal readonly byte AidPercent;
@@ -332,7 +333,11 @@ namespace Siltline
             Condition = p.Health;
             Fatigue = p.Fatigue;
             Strain = p.Strain;
+            Pinned = p.Pinned;
             UnderFire = p.UnderFire(tick) && Strain>0;
+            // Include brief actions between radio samples without prolonging the animation.
+            LastSuppression=p.LastSuppression;
+            Suppressing=p.Mobile && LastSuppression>=0 && tick-LastSuppression<=p.Team.ReportInterval;
             Stance = p.Stance;
             Grenades = p.Grenades;
             Kit=p.Kit;

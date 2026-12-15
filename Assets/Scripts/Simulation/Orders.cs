@@ -71,6 +71,29 @@ namespace Siltline
             return true;
         }
 
+        bool CanSuppress(Group g) => CanOrder(g) && blue[g.Id].CanSuppress;
+
+        // No eligible squads means no control. A mixed selection switches on together.
+        internal bool? SuppressionOrdered(List<Group> selection)
+        {
+            bool? active=null;
+            foreach (var g in selection)
+            {
+                if (!CanSuppress(g)) continue;
+                if (!blue[g.Id].SuppressionOrdered) return false;
+                active=true;
+            }
+            return active;
+        }
+
+        internal bool? ToggleSuppression(List<Group> selection)
+        {
+            if (SuppressionOrdered(selection) is not bool active) return null;
+            foreach (var g in selection)
+                if (CanSuppress(g)) blue[g.Id].SuppressionOrdered=!active;
+            return !active;
+        }
+
         internal Stance? Posture(Group g) => blue[g.Id].OrderedStance;
 
         internal bool SetPosture(Group g,Stance? posture)

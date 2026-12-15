@@ -21,6 +21,8 @@ namespace Siltline.Editor
             SightBoundary(flat,start);
             SupportRoles(flat,start);
             SupportOrders(flat);
+            SuppressionVolunteers(flat,start);
+            SuppressiveFire(flat,start);
             MovingFire(flat,start);
             TeamRoles(flat,start);
             FlightTiming(flat,start);
@@ -72,6 +74,9 @@ namespace Siltline.Editor
                 return hits;
             }
             int adjacent=Hits(.5f), near=Hits(5), moving=Hits(5,true), medium=Hits(30), distant=Hits(65);
+            line.SuppressionOrdered=true;
+            int suppressed=Hits(5);
+            Check(suppressed>0 && suppressed<near/2,"suppression should reduce hits without guaranteeing immunity");
             Check(adjacent>near && near>trials/2 && near<trials*9/10 && near>moving && moving>trials/3 &&
                 moving>medium && medium>distant && distant>0 && reversed==0,$"pose draws {adjacent}, {near}, {moving}, {medium}, {distant}, reversed {reversed}");
             return $"line hits of {trials} adjacent {adjacent}, near {near}, moving {moving}, 30 {medium}, 65 {distant}, reversed {reversed}";
@@ -319,6 +324,106 @@ namespace Siltline.Editor
                 "replacement order lost to an earlier reply");
         }
 
+        static void SuppressionVolunteers(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var members=game.StageCheck(1,Role.Line,at).People;
+            var contact=game.StageCheck(-1,Role.Line,at+Vector2.right*18).Leader;
+            var steady=Array.Find(members,p=>p.Temper==Disposition.Steady);
+            var resolute=Array.Find(members,p=>p.Temper==Disposition.Resolute);
+            var pressured=Array.Find(members,p=>p!=steady && p!=resolute);
+            pressured.Suppress(contact.Position,1,0);
+            steady.Experience=resolute.Experience;
+            steady.Acquire(contact,0);
+            resolute.Acquire(contact,0);
+            Check(!steady.ShouldSuppress(contact,50) && resolute.ShouldSuppress(contact,50),
+                "equally ready volunteers ignored composure");
+            resolute.LastSuppression=0;
+            Check(steady.ShouldSuppress(contact,50) && !resolute.ShouldSuppress(contact,50),
+                "recent volunteer never handed over");
+            resolute.Fatigue=1;
+            resolute.Health=Condition.Exhausted;
+            Check(steady.ShouldSuppress(contact,160) && !resolute.ShouldSuppress(contact,160),
+                "exhausted volunteer blocked a handover");
+            pressured.Wound(true,161);
+            Check(!pressured.Pinned && !new PersonReport(pressured,161).Pinned,
+                "incapacitated member still counted as pinned");
+        }
+
+        static void SuppressiveFire(Vale flat,Vector2 at)
+        {
+            void Automatic(int side,Role role)
+            {
+                var match=new Skirmish(flat);
+                var team=match.StageCheck(side,role,at);
+                var contact=match.StageCheck(-side,Role.Line,at+Vector2.right*side*18);
+                foreach (var p in contact.People) p.NextRound=int.MaxValue;
+                team.Leader.Suppress(contact.Position,1,match.Ticks);
+                bool automatic=false, normal=false, resumed=false, reported=false;
+                for (int t=0;t<160;t++)
+                {
+                    match.Tick();
+                    if (side>0)
+                        foreach (var report in match.Groups[team.Id].People)
+                            reported|=report.LastSuppression>=0 && report.LastSuppression<=report.At && !report.Suppressing;
+                    int supporting=0;
+                    foreach (var p in team.People)
+                    {
+                        if (p.Suppressing(match.Ticks))
+                        {
+                            ++supporting;
+                            automatic|=FieldHud.Status(new PersonReport(p,match.Ticks))=="Suppressing";
+                        }
+                        else if (p.FireUntil==match.Ticks+Person.FireGestureTicks)
+                        {
+                            if (team.Leader.Strain>0) normal=true;
+                            else resumed=true;
+                        }
+                    }
+                    Check(supporting<=1 && !team.SuppressionOrdered,"automatic response took over the squad");
+                    // Let a burst already in progress finish as strain subsides.
+                    if (team.Leader.Strain==0) Check(supporting==0,"automatic suppression continued after recovery");
+                }
+                if (side>0) Check(reported,"completed suppression missing from the delayed roll call");
+                Check(automatic && normal && resumed,"missing automatic suppression, ordinary fire or recovery for "+role);
+            }
+            Automatic(1,Role.Line);
+            Automatic(-1,Role.Guard);
+
+            var game=new Skirmish(flat);
+            var squad=game.StageCheck(1,Role.Line,at);
+            var crew=game.StageCheck(1,Role.Guard,at+Vector2.up*120);
+            var medic=game.StageCheck(1,Role.Medic,at+Vector2.up*130);
+            var selection=new System.Collections.Generic.List<Group> { game.Groups[medic.Id] };
+            Check(game.ToggleSuppression(selection)==null,"medics offered suppressive fire");
+            selection.Add(game.Groups[squad.Id]);
+            Check(game.SuppressionOrdered(selection)==false && game.ToggleSuppression(selection)==true,
+                "squad did not switch from automatic decisions");
+            selection.Add(game.Groups[crew.Id]);
+            Check(game.ToggleSuppression(selection)==true && squad.SuppressionOrdered && crew.SuppressionOrdered && !medic.SuppressionOrdered,
+                "mixed selection toggled the wrong teams");
+
+            var contacts=game.StageCheck(-1,Role.Line,at+Vector2.right*14);
+            foreach (var p in contacts.People) p.NextRound=int.MaxValue;
+            int ammo=squad.Leader.Ammo, grenades=squad.Leader.Grenades;
+            bool pinned=false;
+            for (int i=0;i<80;i++)
+            {
+                game.Tick();
+                foreach (var p in contacts.People)
+                {
+                    if (p.Pinned && FieldHud.Status(new PersonReport(p,game.Ticks))=="Pinned") pinned=true;
+                }
+            }
+            Check(pinned && squad.Leader.Ammo<ammo && squad.Leader.Grenades==grenades,
+                "suppression did not pin a contact using ordinary ammo");
+            Check(game.ToggleSuppression(selection)==false && !squad.SuppressionOrdered && !crew.SuppressionOrdered,
+                "automatic decisions did not resume");
+            foreach (var p in squad.People) p.NextRound=int.MaxValue;
+            for (int i=0;i<130;i++) game.Tick();
+            foreach (var p in contacts.People) Check(!p.Pinned,"contact stayed pinned after fire stopped");
+        }
+
         static void MovingFire(Vale flat,Vector2 at)
         {
             var game=new Skirmish(flat);
@@ -378,8 +483,8 @@ namespace Siltline.Editor
                 }
                 withdrew|=launches>0 && launcher.Duty==Duty.SeekingShelter && pose.Speed>.2f;
             }
-            Check(launches==1 && withdrew && squad.People[1].Ammo==Person.Pouch &&
-                squad.People[2].Ammo==Person.Pouch,$"AT launches {launches}, withdrew {withdrew}");
+            Check(launches==1 && withdrew && squad.People[1].Ammo==squad.Stats.Member(1).PersonalStores &&
+                squad.People[2].Ammo==squad.Stats.Member(2).PersonalStores,$"AT launches {launches}, withdrew {withdrew}");
 
             launcher.Wound(true,game.Ticks);
             Check(squad.Leader!=launcher && squad.Leader.TargetScore(target,42*42,game.Ticks)==float.MaxValue,
@@ -400,7 +505,7 @@ namespace Siltline.Editor
                         rifle|=shot.Weapon==Weapon.Rifle;
                     }
             }
-            Check(gun && rifle && squad.People[0].Ammo==Person.Pouch,"AT escorts did not cover the launcher");
+            Check(gun && rifle && squad.People[0].Ammo==squad.Stats.Member(0).PersonalStores,"AT escorts did not cover the launcher");
         }
 
         static void FlightTiming(Vale flat,Vector2 at)

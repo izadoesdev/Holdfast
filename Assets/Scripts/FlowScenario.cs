@@ -428,6 +428,16 @@ namespace Siltline
             yield return null;
             Frame(Panel.Field);
             Check(game.Posture(squad)==Stance.Prone && game.Posture(game.Groups[1])==null,"mixed stance");
+            for (int i=0;i<2;i++)
+            {
+                Input();
+                yield return null;
+                Input(click:Action.Suppress);
+                yield return null;
+                Frame(Panel.Field);
+                Check(game.SuppressionOrdered(field.Selection)==(i==0) && game.Posture(squad)==Stance.Prone,
+                    "suppressive fire toggle or stance changed");
+            }
             Input();
             yield return null;
             Input(click:Action.DigIn);
