@@ -297,6 +297,7 @@ namespace Siltline.Editor
 
         static void SpatialAudio() => SpatialAudioChecks.Run();
         static string RadioNet(Vale vale) => RadioChecks.Run(vale);
+        static string Diagnostics(Vale vale) => DiagnosticsChecks.Run(vale);
         static void FieldWear() => FieldWearChecks.Run();
         static void ConstructionStages() => ConstructionChecks.Run();
         static void Infantry() => InfantryChecks.Run();
