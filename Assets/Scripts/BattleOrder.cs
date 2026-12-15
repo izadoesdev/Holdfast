@@ -9,9 +9,9 @@ namespace Siltline
     internal enum Request : byte
     {
         Move, Hold, Posture, Suppress, Mission, Garrison, Occupy, Man,
-        Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam, Runner,
+        Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam,
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
-        Priority, Deliver, Assign, PauseRoute, Detach, Study, RemoveStudy, ClearStudies,
+        Priority, Deliver, Assign, Detach, Study, RemoveStudy, ClearStudies,
         Auto, Resume, CancelStudy
     }
 
@@ -98,9 +98,6 @@ namespace Siltline
                 case Request.CancelWork: game.Cancel(work); break;
                 case Request.Watch: result.Error=game.SetWatch(work,Watch); break;
                 case Request.PostTeam: result.Error=game.SetPostRequest(Site,(Role)Value,Flag); break;
-                case Request.Runner:
-                    result.Error=Value==2 ? game.ToggleRunner(Site) : Value==0 ? game.RecallRunners(Site) : game.SendRunner(Site);
-                    break;
                 case Request.Medic: result.Error=game.SetMedbayRequest(Site,Flag); break;
                 case Request.Care: result.Error=game.SendToCare(Unit,Site); break;
                 case Request.Base: game.SetBase(Value,side); break;
@@ -117,7 +114,6 @@ namespace Siltline
                 case Request.Priority: game.CyclePriority(Value,side); break;
                 case Request.Deliver: result.Error=game.SendTruck(Site,Target,Unit,out result.Line); break;
                 case Request.Assign: result.Error=game.AssignSupply(Unit,Source,Site,Target); break;
-                case Request.PauseRoute: game.PauseSupply(Unit,Flag); break;
                 case Request.Detach: game.CancelSupply(Unit); break;
                 case Request.Study: result.Error=game.PlanResearch((Tech)Value,side); break;
                 case Request.RemoveStudy: result.Error=game.RemoveStudy((Tech)Value,side); break;
@@ -247,7 +243,7 @@ namespace Siltline
             switch (Kind)
             {
                 case Request.Move: case Request.Hold: case Request.Mission:
-                case Request.Detach: case Request.PauseRoute: return Unit!=null;
+                case Request.Detach: return Unit!=null;
                 case Request.Posture: return Unit!=null && Value>=-1 && Value<=(int)Stance.Prone;
                 case Request.Garrison: case Request.Fortify: return House!=null && Unit!=null;
                 case Request.Man: return House!=null;
@@ -259,7 +255,6 @@ namespace Siltline
                     return plan.Placeable && (Connect ? !plan.Line && Path?.Count>=2 :
                         plan.Line ? Path?.Count>=2 : Path==null);
                 case Request.PostTeam: return Site!=null && System.Array.IndexOf(Skirmish.WatchRoles,(Role)Value)>=0;
-                case Request.Runner: return Site!=null && (uint)Value<=2;
                 case Request.Medic: return Site!=null;
                 case Request.Care: return Unit!=null && Site!=null;
                 case Request.Base: case Request.Priority: return (uint)Value<siteCount;
