@@ -286,7 +286,7 @@ namespace Siltline
             FieldLink(new Rect(x+58,bar.y,90,bar.height),"Company",Action.ToggleSidebar,
                 "Build   Z    /    Recruit   R    /    Research   U    /    Supplies and speed");
             var pause=new Rect(x+148,bar.y,64,bar.height);
-            bool hot=Hitbox(pause,Action.Pause,play.Paused?"Resume   Space":"Pause   Space    /    [ ] change speed");
+            bool hot=Hitbox(pause,Action.Pause,play.Lan.Active?"Space pauses or resumes for both players":play.Paused?"Resume   Space":"Pause   Space    /    [ ] change speed");
             if (hot) Paint(pause,raised);
             Block(pause.x,pause.y+8,1,pause.height-16,steel);
             var tint=play.Paused?amber:paper;
@@ -382,7 +382,7 @@ namespace Siltline
         {
             var menu=new Rect(x+1,0,56,54);
             if (CanFold) FieldLink(menu,"Close",Action.ToggleSidebar,"Close company panel");
-            else FieldLink(menu,"Menu",Action.Menu,"Pause menu   Esc");
+            else FieldLink(menu,"Menu",Action.Menu,play.Lan.Active?"Local menu   Esc":"Pause menu   Esc");
             var head=new Rect(menu.xMax,0,w-menu.xMax,54);
             var depot=Game.Company.Depot;
             bool hot=Hitbox(head,Action.LocateBase,null,Game.Sites.IndexOf(depot));
@@ -519,7 +519,7 @@ namespace Siltline
         {
             bool paused=play.Paused;
             var pause=new Rect(bar.x,bar.y,84,bar.height);
-            bool hot=Hitbox(pause,Action.Pause,paused?"Resume   Space":"Pause   Space");
+            bool hot=Hitbox(pause,Action.Pause,play.Lan.Active?"Space pauses or resumes for both players":paused?"Resume   Space":"Pause   Space");
             ControlFace(pause,hot,paused);
             var tint=paused?ink:white;
             Icon(paused?13:14,pause.x+7,pause.center.y-10,20,tint);
@@ -913,7 +913,7 @@ namespace Siltline
             {
                 var menu=new Rect(x,12,60,34);
                 Paint(menu,Fade(ink,.92f));
-                FieldLink(menu,"Menu",Action.Menu,"Pause menu   Esc");
+                FieldLink(menu,"Menu",Action.Menu,play.Lan.Active?"Local menu   Esc":"Pause menu   Esc");
                 x+=menu.width;
             }
             if (enabled)

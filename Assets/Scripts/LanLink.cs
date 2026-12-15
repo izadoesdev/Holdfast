@@ -145,10 +145,10 @@ namespace Siltline
                 udp.EnableBroadcast = !host;
                 udp.Bind(new IPEndPoint(IPAddress.Any, host ? port : 0));
             }
-            catch (SocketException e)
+            catch (SocketException)
             {
-                if (host) StopDiscovery();
-                else Fail(e.Message);
+                // If broadcast or UDP is restricted, direct TCP joins still work.
+                StopDiscovery();
             }
         }
 
@@ -261,7 +261,13 @@ namespace Siltline
                     return;
                 }
                 if (error != SocketError.Success) throw new SocketException((int)error);
-                if (n == 0) { Fail("The other player disconnected."); return; }
+                if (n == 0)
+                {
+                    // A FIN can follow the final score in the same read loop.
+                    // Let the consumer drain complete frames before reporting it.
+                    if (incoming.Count == 0) Fail("The other player disconnected.");
+                    return;
+                }
                 readDeadline = now + 15;
                 read += n;
                 if (read < buffer.Length) continue;

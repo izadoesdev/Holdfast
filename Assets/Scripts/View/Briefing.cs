@@ -345,7 +345,7 @@ namespace Siltline
             string heading=lan.Stage switch
             {
                 LanStage.Waiting => "Waiting for a guest",
-                LanStage.Connecting => "Connecting to host",
+                LanStage.Connecting => lan.Hosting?"Checking guest connection":"Connecting to host",
                 LanStage.Ready => lan.Hosting?"Both players connected":"Waiting for the host to start",
                 _ => "Loading battle"
             };

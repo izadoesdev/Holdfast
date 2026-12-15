@@ -657,6 +657,7 @@ namespace Siltline
     // already been turned into a zigzag joined to any trench they touch.
     public sealed class Assignment
     {
+        internal int Ticket;
         public Works Type;
         public PostRoster Watch { get; internal set; } = PostRoster.Empty;
         public int Side = 1;

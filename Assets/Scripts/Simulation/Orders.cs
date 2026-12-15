@@ -827,7 +827,7 @@ namespace Siltline
             job.Staff = job.Plan.Staff;
             f.Supplies -= job.Paid;
             f.Personnel -= job.Staff;
-            f.Works.Add(job);
+            f.AddWork(job);
             Clear(f,job);
         }
 

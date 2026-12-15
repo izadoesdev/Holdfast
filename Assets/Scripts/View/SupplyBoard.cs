@@ -282,15 +282,15 @@ namespace Siltline
                 case Action.SupplyPage: routePage=Mathf.Max(0,routePage+id); return;
                 case Action.SupplyStep: routeStep=id; routePage=0; return;
                 case Action.SupplyOrder:
-                    if (truckOrder!=null) Game.CancelProduction(Game.Company.Queue.IndexOf(truckOrder));
-                    else routeNotice=Game.Enqueue(Role.Hauler);
+                    if (truckOrder!=null) play.Refund(Game.Company.Queue.IndexOf(truckOrder));
+                    else routeNotice=play.Order(new(Request.Recruit,value:(int)Role.Hauler)).Error;
                     return;
                 case Action.PauseSupply:
-                    if (line!=null) Game.PauseSupply(truck,!line.Paused);
+                    if (line!=null) play.Order(new(Request.PauseRoute,truck,flag:!line.Paused));
                     return;
                 case Action.CancelSupply:
                     if (BackFromSupply()) return;
-                    Game.CancelSupply(truck);
+                    play.Order(new(Request.Detach,truck));
                     truck=null;
                     pickedTruck=false;
                     routeNotice="Truck detached. Cargo stays on board.";
@@ -305,7 +305,7 @@ namespace Siltline
                     // old line always takes an explicit second action.
                     if (!DraftReady)
                     { routeNotice="Choose an available truck"; return; }
-                    routeNotice=Game.AssignSupply(truck,pickup,destination.Site,destination.Group);
+                    routeNotice=play.Order(new(Request.Assign,truck){Source=pickup,Site=destination.Site,Target=destination.Group}).Error;
                     if (routeNotice==null) { editing=null; pickedTruck=false; routeStep=Destinations; routePage=0; }
                     return;
                 case Action.SupplyUnit:

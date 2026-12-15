@@ -346,7 +346,7 @@ namespace Siltline
                 Application.Quit();
                 yield break;
             }
-            if (Flag("-check-menus") || Flag("-check-snow"))
+            if (Flag("-check-menus") || Flag("-check-snow") || Flag("-check-lan"))
             {
                 Require(field.Menu==Panel.Main && field.Game.Ticks==0 ? null : "Expected a frozen main menu");
                 field.Act(Action.Setup);
@@ -396,6 +396,13 @@ namespace Siltline
             {
                 for (int i=0;i<25;i++) yield return null;
                 startingPhase=field.Phase;
+            }
+            if (Flag("-check-lan"))
+            {
+                yield return CheckLan(field,hud,lens,target,Flag("-lan-host"));
+                Debug.Log("Headless check passed: LAN");
+                Application.Quit();
+                yield break;
             }
             if (Flag("-check-snow"))
             {

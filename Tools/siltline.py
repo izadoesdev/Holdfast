@@ -59,14 +59,14 @@ STAMP = re.compile(r"^\S+Z\|0x[0-9a-f]+\|")
 # code lacks a scenario's flag is refused rather than run, since today's player
 # ignores an unknown -check-* flag and would report the plain smoke test passed.
 SCENARIOS = {name: ["-batchmode", "-siltline-smoke", f"-check-{name}"] for name in (
-    "adapt", "base", "buildings", "camera", "casualties", "closeup", "contacts", "convoy", "daylight", "depot", "docks", "enemy",
+    "lan", "adapt", "base", "buildings", "camera", "casualties", "closeup", "contacts", "convoy", "daylight", "depot", "docks", "enemy",
     "engineers", "fire", "destruction", "flank", "fleet", "houses", "load", "mixed", "drone", "mortar", "motion", "overview", "placement", "poses",
     "service", "session", "snow", "soak", "squad", "trench", "terrain", "units", "zoom", "menus", "flow", "towns", "rival", "wreck", "distant", "radio", "research")}
 SCENARIOS["smoke"] = ["-batchmode", "-siltline-smoke"]
 # Windowed: they need a real swap chain, so they open a window.
 WINDOWED = {"bench": ["-siltline-bench"], "hitch": ["-siltline-hitch"]}
 # Fresh process state is part of startup, persistence, input and timing checks.
-ISOLATED = {"daylight", "flow", "towns", "menus", "snow", "session", "load", "soak", "overview", "distant", "radio", "mortar", *WINDOWED}
+ISOLATED = {"lan", "daylight", "flow", "towns", "menus", "snow", "session", "load", "soak", "overview", "distant", "radio", "mortar", *WINDOWED}
 BATCH_FLAG = "-siltline-scenarios"
 SCENARIO_LINES = re.compile(r"passed|FAILED|Exception|BENCH|Bench complete|hitch", re.I)
 
@@ -1241,7 +1241,15 @@ def cmd_scenario(options):
                                         SCENARIO_LINES)
                 return code == 0 and ("Headless check passed" in text or name in WINDOWED)
 
-            if name == "flow":
+            if name == "lan":
+                # Both native players must be alive together. Discovery and the
+                # match use real sockets, never a file-based test transport.
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    guest = pool.submit(launch, LOGS/"scenario-lan-guest.log", ["-lan-guest"])
+                    host_ok = launch(log, ["-lan-host"])
+                    ok = guest.result() and host_ok
+            elif name == "flow":
                 with tempfile.TemporaryDirectory() as folder:
                     os.environ["SILTLINE_FLOW_DIR"] = folder
                     try:

@@ -42,6 +42,7 @@ namespace Siltline
 
     public sealed class Production
     {
+        internal int Ticket;
         internal const int QueueLimit=4, TicksPerSecond=(int)(1f/Skirmish.Step), RefundSeconds=30, ConvoySeconds=30;
         internal Profile Stats=Profile.Roster[0];
         public Role Role { get => Stats.Family; set => Stats=Profile.Roster[(int)value]; }
@@ -207,6 +208,7 @@ namespace Siltline
             f.Supplies-=item.Cost;
             f.Personnel-=item.Staff;
             f.Reserved+=item.Slots;
+            item.Ticket=++f.LastTicket;
             f.Queue.Add(item);
             if (request!=null) request.Training=item;
             Desk(f.Side).LogAt(Ticks,$"{item.Name} queued at {item.Source.Name}"+(post!=null ? " for "+post.Name : ""),

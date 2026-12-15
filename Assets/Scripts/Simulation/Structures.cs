@@ -795,7 +795,7 @@ namespace Siltline
             var job = new Assignment { Type = Works.Fortify, Side = 1, Start = b.Center, End = b.Center, Paid = Structure.Price,
                 Reach = b.Radius+1.3f, Building = b };
             Company.Supplies -= job.Paid;
-            Company.Works.Add(job);
+            Company.AddWork(job);
             var crew=blue[Worker(Works.Fortify,b.Door,selected).Id];
             Assign(crew,job,false);
             if (helpers!=null)
@@ -828,7 +828,7 @@ namespace Siltline
                 Yaw=house.Yaw, Reach=house.Radius+1.3f, Paid=Blueprint.Of(type).ConversionCost, Staff=1 };
             Company.Supplies-=job.Paid;
             Company.Personnel-=job.Staff;
-            Company.Works.Add(job);
+            Company.AddWork(job);
             if (selection==null || !Help(job,selection,queue)) Dispatch(Company,true);
             Headquarters.LogAt(Ticks,job.Label+" / "+house.Name);
             return null;

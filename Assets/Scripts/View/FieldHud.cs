@@ -441,14 +441,13 @@ namespace Siltline
             }
             if (play.Away && !play.Modal)
             {
-                // The battle waits while another app has focus: say so, so a
-                // paused field never reads as a hang. A menu already says it.
+                // A local loss of focus never stops the shared LAN clock.
                 Inset = 0;
                 Paint(new Rect(0,0,w,h),new Color32(5,10,15,150));
                 var card=new Rect(w/2-211,h/2-70,422,140);
                 PanelPlate(card,ink);
                 Block(card.x,card.y,card.width,3,amber);
-                Text("Paused",w/2,h/2-22,30,paper,Type.Heavy,Align.Center);
+                Text(play.Lan.Active && !play.Paused?"LAN battle in progress":"Paused",w/2,h/2-22,30,paper,Type.Heavy,Align.Center);
                 Text("Click the window to return",w/2,h/2+22,19,quiet,align:Align.Center);
                 Performance();
                 return;
@@ -543,7 +542,8 @@ namespace Siltline
             else if (play.Message!=null && play.PriorityMessage) Toast(play.Message);
             else if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);
             else if (play.Message != null) Toast(play.Message);
-            else if (play.Paused) Toast("Paused   /   Space to resume");
+            else if (play.Paused) Toast(play.Lan.Active?"Paused for both players   /   Space to resume":"Paused   /   Space to resume");
+            else if (play.Lan.Behind) Toast("Waiting for the other player");
             else if (companyHidden && play.Prefs.Tips.Enabled && play.First==null && Game.Seconds<12 && !Dispatches)
                 Toast(Game.Rules.Towns ? Game.Map.Layout.OpenCountry ? "Select infantry, then right-click a flag." :
                     "Select infantry, then right-click a town." : "Select a squad and right-click to move.");

@@ -218,6 +218,7 @@ namespace Siltline.Editor
                     Require(field.GetValue(next)!=field.GetValue(changed),"Shared survey array "+field.Name);
             return $"First load {first:F2} ms, repeat {repeat:F2} ms per load";
         }
+        static string LanState(Vale vale) => LanStateChecks.Run(vale);
         static string Towns(Vale vale) => TownChecks.Run(vale);
         static void Response() => ResponseChecks.Run();
         static void Traffic() => RoadChecks.Run();
@@ -324,6 +325,7 @@ namespace Siltline.Editor
             ConstructionStages();
             Vale vale=Vale.Load();
             SurveyIsolation();
+            LanState(vale);
             Research(vale);
             Endurance(vale);
             Logistics(vale);

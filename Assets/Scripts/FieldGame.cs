@@ -6,7 +6,7 @@ using UnityEngine.SceneManagement;
 namespace Siltline
 {
     public enum Tool { Select, Build, Rally, Occupy, AimMission }
-    public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading }
+    public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan }
     public enum Action
     {
         Ground, Block, Map, Group, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
@@ -20,11 +20,17 @@ namespace Siltline
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
         PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
-        AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleSidebar, ToggleRoster, ToggleScore, ToggleUnit, Suppress
+        AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleSidebar, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
+        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry
     }
 
     public sealed class FieldGame : MonoBehaviour
     {
+        internal readonly LanSession Lan=new();
+        District soloMap;
+        MatchRules soloRules;
+        bool sentRequest;
+
         public Skirmish Game { get; private set; }
         public FieldView View { get; private set; }
         public FieldCamera Rig { get; private set; }
@@ -228,12 +234,14 @@ namespace Siltline
             select = Tone(550, 760, .075f);
             confirm = Tone(598, 908, .14f);
             fail = Tone(278, 165, .18f);
+            Lan.Feedback+=Notify;
             hud = FieldHud.Create(this);
             var legacy=SavedOptions.Read("SnowMap",0)==1 ? District.Frostmill : District.Alder;
             SelectDistrict(SavedOptions.Read("District",(int)legacy));
             // Direct-to-field fixtures predate the menu and exercise base conquest.
             bool fixture=SavedOptions.Check && !SavedOptions.Flag("-check-menus") &&
-                !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-towns") && !SavedOptions.Flag("-check-snow");
+                !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-towns") && !SavedOptions.Flag("-check-snow") &&
+                !SavedOptions.Flag("-check-lan");
             int mode=fixture ? (int)BattleMode.Conquest : SavedOptions.Read("BattleMode",(int)BattleMode.TownControl);
             Setup = new MatchRules((BattleMode)Mathf.Clamp(mode,0,(int)BattleMode.TownControl),
                 Mathf.Clamp(SavedOptions.Read("BattleMinutes",15),5,30),
@@ -307,7 +315,7 @@ namespace Siltline
             }
             var selected=SelectedLayout;
             // A new chance for the rival's choices each battle; checks play a fixed one.
-            Game = new Skirmish(selected,rules,Application.isBatchMode ? 0 : System.Environment.TickCount);
+            Game = new Skirmish(selected,rules,Lan.NeedsBuild ? Lan.Seed : Application.isBatchMode ? 0 : System.Environment.TickCount);
             ambience.Reset(Game.Map);
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map);
@@ -402,7 +410,8 @@ namespace Siltline
 
         void BeginBattle()
         {
-            Paused=Prefs.StartPaused.Enabled;
+            Paused=Lan.Active ? Lan.Paused : Prefs.StartPaused.Enabled;
+            if (Lan.Active) Notify("LAN co-op / You both command this company");
             tones.PlayOneShot(confirm,Prefs.Results.Factor);
         }
 
@@ -416,12 +425,63 @@ namespace Siltline
 
         void Back()
         {
+            if (Menu==Panel.Lan)
+            {
+                EndLan();
+                return;
+            }
+            if (Menu==Panel.Setup && Lan.Hosting)
+            {
+                Lan.Browse();
+                hud.MenuFocus=0;
+            }
             if (Menu == Panel.Field) Cancel();
             else if (parents.Count > 0) Menu = parents.Pop();
         }
 
+        void EndLan()
+        {
+            Lan.Dispose();
+            district=soloMap;
+            Setup=soloRules;
+            Load(Setup,Panel.Main);
+        }
+
+        void UpdateLan()
+        {
+            var stage=Lan.Stage;
+            Lan.Poll();
+            if (Lan.NeedsBuild)
+            {
+                district=Lan.Map;
+                Setup=Lan.Rules;
+                Load(Setup,Panel.Lan);
+                return;
+            }
+            if (Lan.Stage==LanStage.Failed && Menu!=Panel.Lan)
+            {
+                SetLive(false);
+                parents.Clear();
+                hud.MenuFocus=0;
+                Menu=Panel.Lan;
+            }
+            if (Lan.Active)
+            {
+                if (Menu==Panel.Lan)
+                {
+                    parents.Clear();
+                    Menu=Panel.Field;
+                    BeginBattle();
+                }
+                Paused=Lan.Paused;
+                MatchSpeed=Lan.Speed;
+            }
+            else if (stage!=Lan.Stage) hud.MenuFocus=0;
+        }
+
         void OnDestroy()
         {
+            Lan.Dispose();
             Voices?.Dispose();
             ambience?.Dispose();
             loading?.Dispose();
@@ -647,7 +707,15 @@ namespace Siltline
                 if (loading.MoveNext()) return;
                 loading.Dispose();
                 loading=null;
-                if (Menu==Panel.Field) BeginBattle();
+                if (Lan.NeedsBuild) Lan.Loaded(Game);
+                else if (Menu==Panel.Field) BeginBattle();
+            }
+            sentRequest=false;
+            int beforeNetwork=Game.Ticks;
+            if (Lan.Stage!=LanStage.Idle)
+            {
+                UpdateLan();
+                if (loading!=null) return;
             }
             Pace();
             video.UpdateScale();
@@ -657,7 +725,7 @@ namespace Siltline
             if (focused != hadFocus)
             {
                 hadFocus = focused;
-                if (!focused && !Modal && Prefs.FocusPause.Enabled) Paused=true;
+                if (!focused && !Modal && !Lan.Active && Prefs.FocusPause.Enabled) Paused=true;
                 focusTransition = true;
                 Debug.Log($"Siltline focus: {(focused ? "back" : "lost")} at {Time.realtimeSinceStartup:F1} s");
             }
@@ -786,19 +854,32 @@ namespace Siltline
             Builder = Mode==Tool.Build && !OverHud ?
                 BestBuilder(Plan) ?? Game.Worker(Construction,PreviewRoute?[0] ?? BuildPoint) : null;
 
-            bool stopped = !focused || Paused || Modal;
-            float elapsed = stopped ? 0 : dt * MatchSpeed;
-            SetPhase(Phase+elapsed);
-            remainder += elapsed;
-            long started = Timings.Cpu;
-            StepsThisFrame = 0;
-            while (remainder >= Skirmish.Step && Game.Winner == 0)
+            // A local menu never freezes the other commander. The guest
+            // consumes only clock frames committed by the host.
+            bool stopped=Paused || (Lan.Active ? Lan.Behind || Game.Winner!=0 : !focused || Modal);
+            bool receiving=Lan.Active && Lan.Guest;
+            float elapsed=stopped ? 0 : dt*MatchSpeed;
+            long started=Timings.Cpu;
+            StepsThisFrame=0;
+            if (receiving)
+            {
+                StepsThisFrame=Game.Ticks-beforeNetwork;
+                remainder=Mathf.Clamp(remainder+elapsed-StepsThisFrame*Skirmish.Step,0,Skirmish.Step);
+                SetPhase(Game.Seconds+remainder);
+            }
+            else
+            {
+                SetPhase(Phase+elapsed);
+                remainder+=elapsed;
+            }
+            while (!receiving && remainder >= Skirmish.Step && Game.Winner == 0)
             {
                 Game.Tick();
                 remainder -= Skirmish.Step;
                 ++StepsThisFrame;
             }
-            if (Game.Winner != 0 && Menu == Panel.Field)
+            Lan.Publish();
+            if (Game.Winner!=0 && (Menu==Panel.Field || Lan.Active && Menu!=Panel.Report))
             {
                 Cancel();
                 Menu = Panel.Report;
@@ -911,7 +992,7 @@ namespace Siltline
 
         void Notify(string text,bool priority)
         {
-            Message = text;
+            Message=sentRequest && !priority ? "Order sent to host" : text;
             PriorityMessage=priority;
             toastTime = Prefs.Notices.Value;
         }
@@ -922,12 +1003,29 @@ namespace Siltline
             OrderSound(error == null);
         }
 
+        internal Receipt Order(BattleOrder order)
+        {
+            var result=Lan.Active ? Lan.Submit(order) : order.Apply(Game);
+            if (result.Pending) sentRequest=true;
+            return result;
+        }
+
+        internal void Refund(int index)
+        {
+            if ((uint)index>=Game.Company.Queue.Count) return;
+            var item=Game.Company.Queue[index];
+            Order(new BattleOrder(Request.Refund,value:index) { Ticket=item.Ticket });
+        }
+
         void OrderSupply(Site site,Group group,Group selected=null)
         {
             bool manage=selected==null && Game.Serving(site,group)!=null;
             if (!manage)
             {
-                string error=Game.SendTruck(site,group,selected,out var route);
+                var receipt=Order(new(Request.Deliver,selected){Site=site,Target=group});
+                if (receipt.Pending) { Notify("Order sent to host"); return; }
+                var route=receipt.Line;
+                string error=receipt.Error;
                 if (error==null)
                 {
                     Result(null,$"{route.Truck.Call} / {route.Status} / {route.Source.Name} to {site?.Name??group.Call}");
@@ -945,6 +1043,13 @@ namespace Siltline
             if (Modal)
             {
                 if (k.escapeKey.wasPressedThisFrame || (Menu == Panel.Guide && k.f1Key.wasPressedThisFrame)) Back();
+                else if (Menu==Panel.Lan)
+                {
+                    Lan.Edit(k);
+                    if (k.upArrowKey.wasPressedThisFrame) hud.NavigateMenu(-1);
+                    else if (k.downArrowKey.wasPressedThisFrame) hud.NavigateMenu(1);
+                    else if (k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame) hud.NavigateMenu(0);
+                }
                 else if (Menu is Panel.Main or Panel.Pause)
                 {
                     if (k.f1Key.wasPressedThisFrame) Act(Action.Guide);
@@ -960,7 +1065,7 @@ namespace Siltline
                 else if (k.enterKey.wasPressedThisFrame)
                 {
                     if (Menu == Panel.Setup) Act(Action.Deploy);
-                    else if (Menu == Panel.Report) Act(Action.Confirm);
+                    else if (Menu == Panel.Report) Act(Lan.Active ? Action.Main : Action.Confirm);
                 }
                 return;
             }
@@ -1062,7 +1167,7 @@ namespace Siltline
                 if (turn!=0) held=BuildYaw+turn*75*Mathf.Min(Time.unscaledDeltaTime,.05f);
             }
             if ((k.deleteKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame) && HoveredWork != null)
-                Game.Cancel(HoveredWork);
+                Order(new(Request.CancelWork){Ticket=HoveredWork.Ticket});
             if (k.homeKey.wasPressedThisFrame) Act(Action.LocateBase);
             if (k.backquoteKey.wasPressedThisFrame) Act(Action.Overview);
             if (k.mKey.wasPressedThisFrame) Act(Action.Chart);
@@ -1163,7 +1268,7 @@ namespace Siltline
                 else if (HoveredWork != null && First != null)
                 {
                     // Builders join a planned job; with Shift after what they are doing.
-                    bool sent = Game.Help(HoveredWork,Selection,shift);
+                    bool sent = Order(new(Request.Help,flag:shift){Ticket=HoveredWork.Ticket,Teams=Selection}).Ok;
                     Result(sent ? null : "Nobody selected can build that",$"Helping build the {HoveredWork.Plan.Name.ToLowerInvariant()}");
                     if (sent) Mark(HoveredWork.Focus);
                 }
@@ -1258,14 +1363,16 @@ namespace Siltline
             else if (Mode==Tool.Occupy) TakeTrench(k!=null && k.shiftKey.isPressed);
             else if (Mode == Tool.Rally)
             {
-                if (!Game.SetRally(WorldMouse))
+                var rally=Order(new(Request.Rally){Point=WorldMouse});
+                if (!rally.Ok)
                 {
                     Result("Choose land for the rally point",null);
                     return;
                 }
-                Mark(Game.Rally);
+                var rallyPoint=rally.Pending ? WorldMouse : Game.Rally;
+                Mark(rallyPoint);
                 Cancel();
-                Result(null, "New units will rally at "+Game.Location(Game.Rally)+"  /  G to clear");
+                Result(null, "New units will rally at "+Game.Location(rallyPoint)+"  /  G to clear");
             }
             else
             {
@@ -1296,21 +1403,23 @@ namespace Siltline
                 }
                 if (Conversion!=null)
                 {
-                    string problem=Game.Adapt(Conversion,Construction,Selection,shift);
+                    string problem=Order(new(Request.Convert,value:(int)Construction,flag:shift){House=Conversion,Teams=Selection}).Error;
                     Result(problem,$"{Conversion.Name} / {Plan.Service} planned");
                     if (problem==null && !shift) Cancel();
                     return;
                 }
-                bool linked=false;
                 bool ring=Construction==Works.Outpost;
-                if (ring && Game.WatchError(Watch) is string issue) { Result(issue,null); return; }
-                int firstJob=Game.WorksInProgress.Count;
                 if (!Plan.Line) PreviewSite();
-                string error=AccessLength>0 && !Plan.Line
-                    ? Game.PlaceConnected(Construction,at,BuildYaw,Selection,shift,AccessRoute,out linked)
-                    : Game.Commission(Construction,at,path,BuildYaw,Selection,shift);
-                if (error==null && ring) Game.SetWatch(Game.WorksInProgress[firstJob],Watch);
-                if (error==null && Plan.Line)
+                bool connect=AccessLength>0 && !Plan.Line;
+                var receipt=Order(new(Request.Commission,value:(int)Construction,flag:shift)
+                {
+                    Teams=Selection,Point=at,Yaw=BuildYaw,Connect=connect,
+                    Path=connect ? AccessRoute : path,Watch=Watch
+                });
+                string error=receipt.Error;
+                bool linked=receipt.Linked;
+                if (receipt.Pending && Linking && shift && Plan.Line) trenchStart=path[path.Count-1];
+                if (error==null && Plan.Line && !receipt.Pending)
                 {
                     var jobs=Game.WorksInProgress;
                     var placed=jobs[jobs.Count-1];
@@ -1499,7 +1608,7 @@ namespace Siltline
                         hud.ShowStudy(study);
                         break;
                     }
-                    string error=Game.PlanResearch(study.Id);
+                    string error=Order(new(Request.Study,value:(int)study.Id)).Error;
                     if (error==null) hud.ShowStudy(study);
                     Result(error,(force.ActiveStudy==study ? "Started " : "Queued ")+study.Name);
                     break;
@@ -1512,25 +1621,25 @@ namespace Siltline
                     break;
                 case Action.RemoveStudy:
                 {
-                    string error=Game.RemoveStudy((Tech)id);
+                    string error=Order(new(Request.RemoveStudy,value:id)).Error;
                     Result(error,Game.Company.StudyQueuePaused ? "Removed / queue paused" : "Removed from queue");
                     break;
                 }
                 case Action.ClearStudies:
-                    Result(Game.ClearStudies(),"Queue cleared / auto off");
+                    Result(Order(new(Request.ClearStudies)).Error,"Queue cleared / auto off");
                     break;
                 case Action.AutoResearch:
                 {
                     bool autoStudy=!Game.Company.AutoResearch;
-                    Result(Game.SetAutoResearch(autoStudy),autoStudy ? "Auto on / your queue goes first" : "Auto off");
+                    Result(Order(new(Request.Auto,flag:autoStudy)).Error,autoStudy ? "Auto on / your queue goes first" : "Auto off");
                     break;
                 }
                 case Action.ResumeStudies:
-                    Result(Game.ResumeStudies(),"Research queue resumed");
+                    Result(Order(new(Request.Resume)).Error,"Research queue resumed");
                     break;
                 case Action.CancelResearch:
                     if (Game.Company.ActiveStudy!=hud.DisplayedStudy) break;
-                    Result(Game.CancelResearch(),"Points refunded / auto off");
+                    Result(Order(new(Request.CancelStudy,value:(int)(Game.Company.ActiveStudy?.Id ?? default))).Error,"Points refunded / auto off");
                     break;
                 case Action.Outpost:
                     if (id<0 || id>=Game.Sites.Count || Game.Sites[id].Type!=Works.Outpost || Game.Sites[id].Lost) break;
@@ -1566,7 +1675,7 @@ namespace Siltline
                     if (hud.Clinic is Site bay)
                     {
                         bool order=!Game.Medbay(bay).Requested;
-                        Result(Game.SetMedbayRequest(bay,order),order?"Medic cover requested":"Medic cover ended");
+                        Result(Order(new(Request.Medic,flag:order){Site=bay}).Error,order?"Medic cover requested":"Medic cover ended");
                     }
                     break;
                 case Action.CarePage:
@@ -1574,7 +1683,7 @@ namespace Siltline
                     break;
                 case Action.SendToCare:
                     if (hud.Clinic is Site hospital)
-                        Result(Game.SendToCare(Game.Groups[id],hospital),Game.Groups[id].Call+" ordered to "+hospital.Name);
+                        Result(Order(new(Request.Care,Game.Groups[id]){Site=hospital}).Error,Game.Groups[id].Call+" ordered to "+hospital.Name);
                     break;
                 case Action.LocateTeam:
                     var team=Game.Groups[id];
@@ -1694,7 +1803,7 @@ namespace Siltline
                     break;
                 case Action.Base:
                     if (hud.DetailsOpen) hud.Fold();
-                    Game.SetBase(id);
+                    Order(new(Request.Base,value:id));
                     Notify("Muster at "+Game.DepotName);
                     goto case Action.LocateBase;
                 case Action.LocateBase:
@@ -1708,13 +1817,13 @@ namespace Siltline
                     hud.ExpandedMap=false;
                     Rig.Frame(Game.Towns[id].Center);
                     break;
-                case Action.CycleBase: Game.CycleBase(); break;
+                case Action.CycleBase: Order(new(Request.NextBase)); break;
                 case Action.Man:
                     if (id>=0 && id<Game.Structures.Count)
-                        Result(Game.Man(Game.Structures[id]),"Crew ordered to "+Game.Structures[id].Name);
+                        Result(Order(new(Request.Man){House=Game.Structures[id]}).Error,"Crew ordered to "+Game.Structures[id].Name);
                     break;
                 case Action.Route:
-                    Game.CyclePriority(id);
+                    Order(new(Request.Priority,value:id));
                     if (id>0 && id<Game.Sites.Count)
                         Notify($"Supply road to {Game.Sites[id].Name}: {Game.Sites[id].Priority.ToString().ToLowerInvariant()}");
                     break;
@@ -1746,14 +1855,14 @@ namespace Siltline
                     break;
                 case Action.Suppress:
                     if (Mode!=Tool.Select) Cancel();
-                    if (Game.ToggleSuppression(Selection) is bool suppressing)
+                    if (Order(new(Request.Suppress){Teams=Selection}).Suppressing is bool suppressing)
                         Notify(suppressing ? "Suppressive fire ordered" : "Squads decide when to suppress");
                     break;
                 case Action.Posture:
                     if (Mode!=Tool.Select) Cancel();
                     Stance? posture=id<0 ? null : (Stance)id;
                     int changed=0;
-                    foreach (var g in Selection) if (Game.SetPosture(g,posture)) ++changed;
+                    foreach (var g in Selection) if (Order(new(Request.Posture,g,id)).Ok) ++changed;
                     Result(changed==0 ? "Select infantry first" : null,
                         $"{changed} {(changed==1?"squad":"squads")}  /  {(posture?.ToString() ?? "Automatic stance")}");
                     break;
@@ -1762,7 +1871,7 @@ namespace Siltline
                     break;
                 case Action.Adapt:
                     if (House==null) break;
-                    string issue=Game.Adapt(House,(Works)id,Selection,false);
+                    string issue=Order(new(Request.Convert,value:id){House=House,Teams=Selection}).Error;
                     Result(issue,$"{House.Name} / {Blueprint.Of((Works)id).Service} planned");
                     if (issue==null) House=null;
                     break;
@@ -1775,7 +1884,7 @@ namespace Siltline
                     if (action==Action.HelpWork)
                     {
                         var work=HouseWork(house);
-                        bool joined=work!=null && Game.Help(work,Selection,false);
+                        bool joined=work!=null && Order(new(Request.Help){Ticket=work.Ticket,Teams=Selection}).Ok;
                         if (joined) Mark(work.Focus);
                         Result(joined?null:"No work available to join","Helping at "+house.Name);
                     }
@@ -1805,7 +1914,8 @@ namespace Siltline
                     Rig.Frame(Game.Rival.Sites[id].Position);
                     break;
                 case Action.Pause:
-                    Paused=!Paused;
+                    if (Lan.Active) Lan.Clock(!Lan.Paused,Lan.Speed);
+                    if (!Lan.Guest) Paused=!Paused;
                     break;
                 case Action.Sound: ChangePreference(Prefs.Mute,Muted?0:1); break;
                 case Action.SettingsPage: Prefs.Page=id; break;
@@ -1822,12 +1932,34 @@ namespace Siltline
                 case Action.Speed:
                     // Zero is the saved fast-forward shortcut; explicit HUD
                     // choices are local to this match, including while paused.
-                    MatchSpeed=id==HalfSpeed ? .5f : id==0 ? (MatchSpeed==1 ? Prefs.Fast.Value : 1) : Mathf.Clamp(id,1,MaxSpeed);
+                    float speed=id==HalfSpeed ? .5f : id==0 ? (MatchSpeed==1 ? Prefs.Fast.Value : 1) : Mathf.Clamp(id,1,MaxSpeed);
+                    if (Lan.Active) Lan.Clock(Lan.Paused,speed);
+                    if (!Lan.Guest) MatchSpeed=speed;
                     break;
                 case Action.Guide: Push(Panel.Guide); break;
                 case Action.Menu: Push(Panel.Pause); break;
                 case Action.Options: Push(Panel.Options); break;
                 case Action.Setup: Push(Panel.Setup); break;
+                case Action.Lan:
+                    if (Menu!=Panel.Main || !LanLink.Supported) break;
+                    soloMap=district;
+                    soloRules=Setup;
+                    Lan.Browse();
+                    Push(Panel.Lan);
+                    break;
+                case Action.LanRetry:
+                    Lan.Browse();
+                    hud.MenuFocus=0;
+                    break;
+                case Action.LanHost:
+                    Lan.ConfigureHost();
+                    Push(Panel.Setup);
+                    break;
+                case Action.LanJoin: Lan.Join(Lan.Address); break;
+                case Action.LanChoose:
+                    if ((uint)id<Lan.Found.Length) Lan.Join(Lan.Found[id]);
+                    break;
+                case Action.LanStart: Lan.Start(Prefs.StartPaused.Enabled); break;
                 case Action.Rival:
                     Prefs.Rival.Choose(id);
                     SavedOptions.Save();
@@ -1839,6 +1971,13 @@ namespace Siltline
                 case Action.Stock: Setup = new MatchRules(Setup.Mode,Setup.Minutes,id,Setup.Rival,Setup.TownTarget); break;
                 case Action.District: SelectDistrict(id); break;
                 case Action.Deploy:
+                    if (Lan.Hosting)
+                    {
+                        Menu=parents.Pop();
+                        hud.MenuFocus=0;
+                        Lan.Host(district,Setup);
+                        break;
+                    }
                     SavedOptions.Write("District",(int)district);
                     SavedOptions.Write("BattleMode",(int)Setup.Mode);
                     SavedOptions.Write("BattleMinutes",Setup.Minutes);
@@ -1856,7 +1995,8 @@ namespace Siltline
                     break;
                 case Action.Leave: Push(Panel.Leave); break;
                 case Action.Main:
-                    Load(Setup,Panel.Main);
+                    if (Lan.Stage!=LanStage.Idle) EndLan();
+                    else Load(Setup,Panel.Main);
                     break;
                 case Action.Quit:
 #if UNITY_EDITOR
@@ -1875,11 +2015,11 @@ namespace Siltline
                     hud.Tab = page >= 0 ? page : hud.Tab;
                     break;
                 case Action.CancelProduction:
-                    Game.CancelProduction(id);
+                    Refund(id);
                     Notify("Order cancelled / resources refunded");
                     break;
                 case Action.Fleet:
-                    Result(Game.Enqueue(Role.Hauler,true),$"Convoy truck ordered / {Game.Company.ConvoySeconds}s at {Game.Sites[0].Name}");
+                    Result(Order(new(Request.Fleet)).Error,$"Convoy truck ordered / {Game.Company.ConvoySeconds}s at {Game.Sites[0].Name}");
                     break;
                 case Action.WatchPreset:
                 case Action.PostTeam:
@@ -1891,7 +2031,7 @@ namespace Siltline
                         var current=hud.WatchJob?.Watch ?? Watch;
                         var chosen=action==Action.WatchPreset ? PostRoster.Empty :
                             current.With(request,!current.Has(request));
-                        string watchError=hud.WatchJob==null ? Game.WatchError(chosen) : Game.SetWatch(hud.WatchJob,chosen);
+                        string watchError=hud.WatchJob==null ? Game.WatchError(chosen) : Order(new(Request.Watch){Ticket=hud.WatchJob.Ticket,Watch=chosen}).Error;
                         if (watchError==null && hud.WatchJob==null) Watch=chosen;
                         Result(watchError,Skirmish.WatchSummary(chosen));
                         break;
@@ -1904,15 +2044,16 @@ namespace Siltline
                         break;
                     }
                     bool enable=!Game.PostRequested(ring,request);
-                    Result(Game.SetPostRequest(ring,request,enable),enable ?
+                    Result(Order(new(Request.PostTeam,value:(int)request,flag:enable){Site=ring}).Error,enable ?
                         $"{Profile.Roster[id].Name} requested for {ring.Name}" : $"{Profile.Roster[id].Name} request cancelled at {ring.Name}");
                     break;
                 case Action.PostRunners:
                     if (hud.Outpost==null) break;
-                    if (id==2) Result(Game.ToggleRunner(hud.Outpost),hud.Outpost.RepeatRunner ?
+                    string runnerError=Order(new(Request.Runner,value:id){Site=hud.Outpost}).Error;
+                    if (id==2) Result(runnerError,hud.Outpost.RepeatRunner ?
                         "A runner will collect supplies as needed" : "Runners will finish their current trips");
-                    else if (id==0) Result(Game.RecallRunners(hud.Outpost),"Runners called back");
-                    else Result(Game.SendRunner(hud.Outpost),$"Runner sent from {hud.Outpost.Name}");
+                    else if (id==0) Result(runnerError,"Runners called back");
+                    else Result(runnerError,$"Runner sent from {hud.Outpost.Name}");
                     break;
                 case Action.NextModel:
                     hud.NextModel(id);
@@ -1929,7 +2070,7 @@ namespace Siltline
                     }
                     var post=hud.Outpost;
                     string route=post!=null ? $"{post.Parent?.Name} to {post.Name}" : Game.DepotName;
-                    Result(Game.Enqueue(model,post),$"{model.Name} / {route} / {Game.Company.DispatchSeconds(role)}s");
+                    Result(Order(new(Request.Recruit,value:model.OrderId){Site=post}).Error,$"{model.Name} / {route} / {Game.Company.DispatchSeconds(role)}s");
                     break;
                 case Action.Trench: BeginBuild(Works.Trench); break;
                 case Action.ForwardBase: BeginBuild(Works.ForwardBase); break;
@@ -1937,7 +2078,7 @@ namespace Siltline
                 case Action.Rally:
                     if (Game.HasRally)
                     {
-                        Game.ClearRally();
+                        Order(new(Request.ClearRally));
                         Cancel();
                         Result(null,"Rally cleared. New units will wait at "+Game.DepotName);
                     }
@@ -1949,7 +2090,7 @@ namespace Siltline
                     {
                         if (!Game.CanOrder(squad) || !squad.Stats.Human || squad.Busy ||
                             squad.Posted) continue;
-                        if (SquadCenter(squad,out var at) && Game.Move(squad,at)) ++sent;
+                        if (SquadCenter(squad,out var at) && Order(new(Request.Move,squad){Point=at}).Ok) ++sent;
                     }
                     Result(sent==0 ? "Select infantry outside buildings and trenches" : null,
                         sent==1 ? "Squad regrouping" : $"{sent} squads regrouping");
@@ -1958,7 +2099,7 @@ namespace Siltline
                     LocateStray();
                     break;
                 case Action.Halt:
-                    foreach (var g in Selection) Game.Stop(g);
+                    foreach (var g in Selection) Order(new(Request.Hold,g));
                     Cancel();
                     break;
                 case Action.All:
@@ -1975,8 +2116,9 @@ namespace Siltline
                     hud.ExpandedMap=false;
                     Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Map.Layout.home);
                     break;
-                case Action.Restart: Push(Panel.Confirm); break;
+                case Action.Restart: if (!Lan.Active) Push(Panel.Confirm); break;
                 case Action.Confirm:
+                    if (Lan.Active) { EndLan(); break; }
                     district=Game.Map.Layout.Id;
                     Load(Game.Rules,Panel.Field);
                     break;
@@ -2211,7 +2353,7 @@ namespace Siltline
                     $"Only {TrenchPlaces.Count} of {TrenchNeeded} places free / Extend the trench or select fewer troops",null);
                 return;
             }
-            if (!Game.OccupyTrench(Selection,TrenchPlaces,run)) return;
+            if (!Order(new(Request.Occupy,flag:run){Teams=Selection,Path=TrenchPlaces}).Ok) return;
             if (Mode==Tool.Occupy) Cancel();
             Mark(TrenchPlaces[0]);
             Result(null,$"Occupy trench  /  {TrenchNeeded} infantry"+(run ? "  /  Run" : ""));
@@ -2224,7 +2366,7 @@ namespace Siltline
             {
                 var crew = SelectedBuilder;
                 if (crew == null) { Notify("Select available infantry to fortify "+b.Name); return; }
-                string error = Game.Fortify(b,crew,Selection);
+                string error = Order(new(Request.Fortify,crew){House=b,Teams=Selection}).Error;
                 if (error == null) Mark(b.Door);
                 Result(error,$"{crew.Call} fortifying {b.Name}  /  {Structure.Price} supplies");
                 return;
@@ -2235,7 +2377,7 @@ namespace Siltline
             foreach (var g in Selection)
             {
                 if (!Game.CanOrder(g) || (infantryOnly && !g.Stats.Human)) continue;
-                if (g.Stats.Human ? Game.Garrison(g,b) : Game.Move(g,b.Door))
+                if (g.Stats.Human ? Order(new(Request.Garrison,g){House=b}).Ok : Order(new(Request.Move,g){Point=b.Door}).Ok)
                 {
                     ++holding;
                     unit ??= g.Call;
@@ -2258,7 +2400,7 @@ namespace Siltline
             {
                 if (g.Role!=Role.Mortar) continue;
                 ++mortars;
-                string refused=Game.FireMission(g,at);
+                string refused=Order(new(Request.Mission,g){Point=at}).Error;
                 if (refused!=null) { error=refused; continue; }
                 ++sent;
                 unit??=g.Call;
@@ -2296,7 +2438,7 @@ namespace Siltline
             int sent = 0, runners = 0;
             for (int i = 0; i < Selection.Count; ++i)
             {
-                if (!Game.Move(Selection[i],MoveSlot(i,destination,arrival),run,arrival)) continue;
+                if (!Order(new(Request.Move,Selection[i],flag:run){Point=MoveSlot(i,destination,arrival),Heading=arrival}).Ok) continue;
                 ++sent;
                 if (run && Selection[i].Stats.Human) ++runners;
             }

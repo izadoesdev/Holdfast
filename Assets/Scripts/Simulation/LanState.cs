@@ -126,7 +126,7 @@ namespace Siltline
 
             public void Economy(Force f)
             {
-                Add(f.Side); Add(f.Supplies); Add(f.Personnel); Add(f.Reserved); Add(f.Count); Add(f.Built);
+                Add(f.Side); Add(f.LastTicket); Add(f.Supplies); Add(f.Personnel); Add(f.Reserved); Add(f.Count); Add(f.Built);
                 foreach (int serial in f.Serials) Add(serial);
                 Add(f.DeploymentBase); Add(f.HasRally);
                 if (f.HasRally) Add(f.Rally);
@@ -141,14 +141,14 @@ namespace Siltline
                 Add(f.Queue.Count);
                 foreach (var job in f.Queue)
                 {
-                    Add(job.Stats.OrderId); Add(job.Left); Add(job.Cost); Add(job.Staff); Add(job.Fleet);
+                    Add(job.Ticket); Add(job.Stats.OrderId); Add(job.Left); Add(job.Cost); Add(job.Staff); Add(job.Fleet);
                     Add(job.Waiting); Add(job.BlockedSince); Add(job.Gate); Add(job.Request!=null);
                     SiteRef(f,job.Source); SiteRef(f,job.Outpost);
                 }
                 Add(f.Works.Count);
                 foreach (var w in f.Works)
                 {
-                    Add((int)w.Type); Add(w.Start); Add(w.End); Add(w.Yaw); Add(w.Building?.Id ?? -1);
+                    Add(w.Ticket); Add((int)w.Type); Add(w.Start); Add(w.End); Add(w.Yaw); Add(w.Building?.Id ?? -1);
                     Add(w.Paid); Add(w.Staff); Add(w.Workers); Add(w.Done); Add(w.Dug); Add(w.Laid); Add(w.ResumeAt);
                     Add(w.Path.Count);
                     foreach (var point in w.Path) Add(point);

@@ -1,6 +1,6 @@
 # Siltline — Low Water
 
-An original single-player RTS set in the Alder valley and surrounding uplands in 2027.
+An original solo and two-player co-op RTS set in the Alder valley and surrounding uplands in 2027.
 [VISION.md](VISION.md) describes the wider game. Each battle is a live skirmish
 between your company at FOB Alder and the resident force at FOB Thorn. Choose the objective before deploying.
 
@@ -10,6 +10,25 @@ On the development Mac, Play opens `Builds/Local/Siltline.app`.
 To play from source, open the project in Unity **6000.7.0f1**, load
 `Assets/Scenes/LowWater.unity` and press Play. The scene generates the field
 at runtime. The imported art is included; you don't need Blender to play.
+
+### LAN co-op
+
+Use the same desktop build on two computers on a trusted local network.
+Both players command one company against the AI. Your camera, selection and
+open panels are independent. Orders, resources, research, pause and speed are shared.
+
+1. On the first computer choose **LAN co-op → Set up game**. Choose a district
+   and rules, then select **Host game**.
+2. On the second computer open **LAN co-op** and select the host. If the game
+   does not appear, type or paste the IPv4 address on the host screen and choose **Join**.
+3. The host selects **Start battle** when both players are connected.
+
+Space pauses or resumes for both players. Esc opens your own menu while the game
+continues. Leaving or disconnecting ends the session. Retry starts a new session.
+Allow Siltline on your local network. Games use TCP port 47621 and discovery
+uses UDP on the same port. Browser play is solo only.
+
+### Solo play
 
 Choose **New battle** to pick a 640 × 512 metre district. Both starting bases
 have a 60 metre building radius. Leave the short supply road to the nearest

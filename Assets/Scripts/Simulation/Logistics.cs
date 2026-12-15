@@ -128,6 +128,14 @@ namespace Siltline
         public readonly bool OpenCountry;
         public readonly DeliverySchedule Inbound;
         public readonly List<Site> Sites = new List<Site>();
+        // A delayed cancellation must never consume the next item in the same slot.
+        internal int LastTicket;
+        internal void AddWork(Assignment job)
+        {
+            job.Ticket=++LastTicket;
+            Works.Add(job);
+        }
+
         public readonly List<Assignment> Works = new List<Assignment>();
         public readonly List<Production> Queue = new List<Production>();
         public float Supplies = 100;
