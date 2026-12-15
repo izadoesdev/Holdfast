@@ -445,7 +445,7 @@ def debris(m, width, depth):
         part.bar((x,.09,z-.95),(x+side*.38,.27,z-.38),.085,.104,"steel")
 
 
-def wheels(m, stations, track, radius, width, compact=False):
+def wheels(m, stations, track, radius, width, compact=False, dished=False):
     segments = 16 if compact else 24
     # The relay has a single full-width lug instead of paired chevrons.
     lugs = (0,) if compact else SIDES
@@ -475,8 +475,13 @@ def wheels(m, stations, track, radius, width, compact=False):
                     p.block((x+width*.226*side,radius+radius*.95*cos(a),z+radius*.95*sin(a)),
                             (width*(.94 if compact else .47),radius*.09,radius*3.48/segments),"tire",
                             rot=rotation(turn) @ rotation(0,side*24,-side*3))
+            if dished:
+                # Deep pressed dish with a projecting centre cap on the resident fleet.
+                p.lathe((x+s*width*.478,radius,z),(x+s*width*.637,radius,z),
+                        [(0,radius*.51),(.49,radius*.456),(.61,radius*.312),
+                         (.88,radius*.287),(1,radius*.219)],"armor",segments,top="rim")
             for u,v in circle(6 if compact else 8):
-                q = (x+s*width*.485,radius+u*radius*.3,z+v*radius*.3)
+                q = (x+s*width*(.58 if dished else .485),radius+u*radius*.3,z+v*radius*.3)
                 p.pipe(q,(q[0]+s*.03,q[1],q[2]),radius*.035,"steel",n=6)
             m.pipe((0,radius,z),(x,radius,z),.145,"coal",n=8)
 
@@ -525,7 +530,7 @@ def grab(m, x, y, z, width, depth):
     m.block((x,y,z-depth/2),(width,.038,.04),"steel")
 
 
-def slide(model, base, tip, width, color):
+def slide(model, base, tip, width, color, collar=False):
     """The moving mesh's origin is its visible end, including at distant LOD.
     Its parent supplies the pitch pivot; Unity derives travel from the pair."""
     cradle = model.joint("Cradle", base)
@@ -537,12 +542,14 @@ def slide(model, base, tip, width, color):
     shaft.pipe(a,at(.95),width,color,width*.78,n=12)
     shaft.pipe(at(.32),at(.48),width*1.09,"armor",width,n=12)
     shaft.pipe(at(.89),b,width*.99,"alloy",width*.94,"night",12)
+    if collar:
+        shaft.lathe(at(.37),at(.59),[(0,width),(.089,width*1.42),(.871,width*1.42),(1,width)],"armor",14)
     for t in (.22,.48,.91):
         shaft.pipe(at(t),at(t+.018),width*1.14,"trim",n=12)
     return cradle
 
 
-def warden(rival):
+def warden():
     """Short patrol car with an open ring above a shallow, glazed crew well."""
     m = FieldModel("Warden")
     d = m.detail
@@ -611,8 +618,7 @@ def warden(rival):
     m.rounded((0,1.238,2.502),(1.582,1.058,.114),"panel",.038)
     m.rounded((0,1.844,1.945),(1.414,.085,.862),"alloy",.023,rotation(26),top="louver")
     m.block((0,2.121,1.117),(1.503,.034,.419),"team",.012)
-    if not rival:
-        patrol_kit(m)
+    patrol_kit(m)
     # Return down the inside of the rim to a recessed dark floor. Only the
     # rim and its two cheek plates turn, leaving the well open from above.
     x,z=.268,-.122
@@ -704,12 +710,7 @@ def hauler():
     m.bar((0,1.966,-4.081),(0,2.813,-3.806),.075,.071,"trim")
     lights(m,.956,1.334,-4.081)
     m.block((0,1.249,1.495),(2.486,.23,5.429),"dust",.04,top="plank")
-    gate = m.joint("Gate",(0,1.365,4.171))
-    gate.block((0,1.675,4.171),(2.453,.602,.103),"panel",.04)
-    gate.block((0,1.739,4.23),(1.15,.159,.025),"hazard")
-    for s in SIDES:
-        gate.block((s*.87,1.86,4.246),(.24,.055,.064),"alloy")
-        gate.pipe((s*.76,1.36,4.223),(s*1.07,1.36,4.223),.047,"steel",n=8)
+    truck_gate(m)
     m.block((0,1.003,4.089),(2.414,.19,.207),"trim",.028)
     for s in SIDES:
         for z in (-3.702,-2.016,-1.688):
@@ -732,6 +733,15 @@ def hauler():
     canvas_bed(m)
     cab_detail(m)
     return m
+
+
+def truck_gate(m):
+    gate = m.joint("Gate",(0,1.365,4.171))
+    gate.block((0,1.675,4.171),(2.453,.602,.103),"panel",.04)
+    gate.block((0,1.739,4.23),(1.15,.159,.025),"hazard")
+    for s in SIDES:
+        gate.block((s*.87,1.86,4.246),(.24,.055,.064),"alloy")
+        gate.pipe((s*.76,1.36,4.223),(s*1.07,1.36,4.223),.047,"steel",n=8)
 
 
 def canvas_bed(m):
@@ -776,6 +786,10 @@ def canvas_bed(m):
     for x in (-1.025,-.51,.51,1.025):
         bow.pipe((x-.035,2.904,4.123),(x+.035,2.904,4.123),.117,"web",n=14)
         bow.block((x,2.952,4.22),(.074,.056,.042),"alloy")
+    freight(m)
+
+
+def freight(m):
     load = m.joint("Freight",(0,1.364,1.494))
     for x in (-.56,.56):
         for z in (-.467,.814,2.095,3.376):
@@ -783,6 +797,7 @@ def canvas_bed(m):
             load.block((x,2.006,z),(1.052,.964,1.145),"crate",.034,top="cargo")
             for offset in (-.337,.337):
                 load.block((x+offset,2.015,z),(.065,.995,1.167),"web")
+    return load
 
 
 def cab_detail(m):
@@ -841,33 +856,7 @@ def running_gear(m, pivots, edge, segments, pitch, height):
             belt.block(((edge+.045)*s,height,z),(.054,.055,.09),"alloy")
 
 
-def mole():
-    frame = FieldModel("Mole")
-    frame.block((0,.626,0),(2.279,.653,3.495),"alloy",.18)
-    for s in SIDES:
-        x = s*1.127
-        frame.block((x,.588,0),(.537,.982,3.654),"coal",.053)
-        for j in range(7):
-            z = (j-3)*.602
-            r = .472 if j in (0,6) else .289
-            y = .58 if j in (0,6) else .38
-            frame.pipe((s*.816,y,z),(s*1.463,y,z),r,"tire",cap="alloy",n=14)
-            frame.pipe((s*1.46,y,z),(s*1.488,y,z),r*.786,"dust",cap="hub",n=14)
-        for j in range(16):
-            for y in (.073,1.087):
-                frame.block((x,y,(j-7.5)*.231),(.788,.146,.211),"tire")
-                frame.block((x,y+(.074 if y>1 else -.054),(j-7.5)*.231),(.776,.038,.055),"alloy")
-        for end in SIDES:
-            for a in range(-75,76,25):
-                frame.block((x,.58+.499*sin(radians(a)),end*(1.832+.499*cos(radians(a)))),
-                            (.783,.204,.129),"tire",rot=rotation(-a*end))
-    running_gear(frame, [(.58 if j in (0,6) else .38, (j-3)*.602, .235) for j in range(7)],
-                 1.509,16,.231,.104)
-    # The turntable clears the upper shoes on both track runs.
-    frame.pipe((0,.921,0),(0,1.223,0),.708,"alloy",n=18)
-    frame.pipe((0,1.204,0),(0,1.339,0),1.067,"trim",cap="alloy",n=22)
-    frame.detail.pipe((0,1.243,0),(0,1.287,0),1.089,"steel",n=32)
-    m = frame.joint("Cab",(0,1.313,0))
+def digger_cab(frame,m):
     m.block((0,1.487,.27),(2.91,.337,3.97),"armor",.206,top="panel")
     m.hull([(1.591,2.896,2.096,.291,0,1.285),(2.278,2.906,2.114,.374,0,1.285),
             (2.462,2.755,1.986,.329,0,1.238)],"hull","armor")
@@ -904,13 +893,6 @@ def mole():
     m.pipe((1.385,2.82,-1.375),(1.385,2.82,-.158),.026,"alloy",n=6)
     d = frame.joint("Cab_Detail",m.pivot)
     for s in SIDES:
-        x = s*1.127
-        for j in range(16):
-            for y in (.0,1.16):
-                frame.detail.block((x,y,(j-7.5)*.231),(.8,.05,.03),"coal")
-        for j in range(12):
-            a = j*pi/6
-            frame.detail.block((s*1.49,.58+.5*sin(a),-1.832+.5*cos(a)),(.04,.09,.09),"alloy",rot=rotation(-a*180/pi))
         d.tube([(s*1.47,2.0,1.8),(s*1.5,2.6,1.75),(s*1.5,2.6,.6),(s*1.47,2.0,.55)],.025,"hazard",6)
         # Mount the lifting eyes on the rear deck, not at cab-window height.
         d.rounded((s*.55,2.513,1.6),(.21,.036,.24),"trim",.01)
@@ -933,11 +915,50 @@ def mole():
             ((0,.143),(.08,.165),(.83,.165),(.89,.126),(1,.124)),"alloy",n=12)
     d.tube([(1.099,2.94,.499),(1.099,3.02,.499),(1.099,3.083,.553),
             (1.099,3.105,.699)],.091,"coal",10)
+    return d
 
+
+def mole(cabin=digger_cab,straight=False):
+    frame = FieldModel("Mole")
+    frame.block((0,.626,0),(2.279,.653,3.495),"alloy",.18)
+    for s in SIDES:
+        x = s*1.127
+        frame.block((x,.588,0),(.537,.982,3.654),"coal",.053)
+        for j in range(7):
+            z = (j-3)*.602
+            r = .472 if j in (0,6) else .289
+            y = .58 if j in (0,6) else .38
+            frame.pipe((s*.816,y,z),(s*1.463,y,z),r,"tire",cap="alloy",n=14)
+            frame.pipe((s*1.46,y,z),(s*1.488,y,z),r*.786,"dust",cap="hub",n=14)
+        for j in range(16):
+            for y in (.073,1.087):
+                frame.block((x,y,(j-7.5)*.231),(.788,.146,.211),"tire")
+                frame.block((x,y+(.074 if y>1 else -.054),(j-7.5)*.231),(.776,.038,.055),"alloy")
+        for end in SIDES:
+            for a in range(-75,76,25):
+                frame.block((x,.58+.499*sin(radians(a)),end*(1.832+.499*cos(radians(a)))),
+                            (.783,.204,.129),"tire",rot=rotation(-a*end))
+    running_gear(frame, [(.58 if j in (0,6) else .38, (j-3)*.602, .235) for j in range(7)],
+                 1.509,16,.231,.104)
+    # The turntable clears the upper shoes on both track runs.
+    frame.pipe((0,.921,0),(0,1.223,0),.708,"alloy",n=18)
+    frame.pipe((0,1.204,0),(0,1.339,0),1.067,"trim",cap="alloy",n=22)
+    frame.detail.pipe((0,1.243,0),(0,1.287,0),1.089,"steel",n=32)
+    m = frame.joint("Cab",(0,1.313,0))
+    d=cabin(frame,m)
+    for s in SIDES:
+        x = s*1.127
+        for j in range(16):
+            for y in (.0,1.16):
+                frame.detail.block((x,y,(j-7.5)*.231),(.8,.05,.03),"coal")
+        for j in range(12):
+            a = j*pi/6
+            frame.detail.block((s*1.49,.58+.5*sin(a),-1.832+.5*cos(a)),(.04,.09,.09),"alloy",rot=rotation(-a*180/pi))
+    offset_x=-.427 if straight else .381
     # The heel, knuckle and wrist are independent pivots. The arm and
     # dipper carry the pin centres used by the two-link solver in FleetView.
     def point(y,z):
-        return Vector((.381,y,z))
+        return Vector((offset_x,y,z))
 
     def across(x):
         return Vector((x,0,0))
@@ -955,6 +976,11 @@ def mole():
     stations = ((pivot.y,pivot.z,.45,.4),(2.465,-1.56,.78,.472),(3.718,-2.55,.91,.478),
                 (4.005,-2.929,.805,.472),(4.025,-3.28,.704,.46),
                 (3.978,-3.755,.632,.446),(3.925,-4.2,.542,.418),(tip.y,tip.z,.36,.336))
+    if straight:
+        # Use the same wrist travel with a straight spine and a broad heel.
+        stations=[(pivot.y+(tip.y-pivot.y)*i/7,pivot.z+(tip.z-pivot.z)*i/7,h,w)
+                  for i,(h,w) in enumerate(((.696,.464),(.771,.493),(.761,.486),(.713,.464),
+                                             (.656,.456),(.581,.425),(.479,.387),(.391,.344)))]
     arm.hull([(-z,w,h,.04,0,y) for y,z,h,w in stations],"hull",rot=rotation(-90),origin=point(0,0),
              side={(j,k):tile for j,tile in ((4,"hazard"),(5,"team")) for k in (2,6)})
     down = wrist-tip
@@ -967,6 +993,9 @@ def mole():
         end = across(width+.024)
         part.pipe(p-end,p+end,r*.61,"alloy",cap="steel",n=10)
 
+    hose=[(y+.5*h+.031,z) for y,z,h,w in stations] if straight else (
+        (2.092,-1.158),(2.301,-1.074),(3.025,-1.593),(4.242,-2.54),
+        (4.475,-2.932),(4.45,-3.244),(4.284,-4.217),(4.133,-4.82),(4.01,-4.946))
     pin(m,pivot,.307,.235)
     pin(arm,tip,.294,.218)
     pin(stick,wrist,.356,.134)
@@ -980,8 +1009,7 @@ def mole():
                 a = p+across(s*(width-.004))+Vector((0,u*r*.731,v*r*.731))
                 part.pipe(a,a+across(s*.02),.018,"trim",n=6)
         offset = across(s*.162)
-        upper.tube([point(y,z)+offset for y,z in ((2.092,-1.158),(2.301,-1.074),(3.025,-1.593),(4.242,-2.54),
-                    (4.475,-2.932),(4.45,-3.244),(4.284,-4.217),(4.133,-4.82),(4.01,-4.946))],.028,"trim")
+        upper.tube([point(y,z)+offset for y,z in hose],.028,"trim")
         for index in (2,4,6):
             y,z,h,w = stations[index]
             upper.rounded(point(y+h*.5+.037,z)+offset,(.101,.084,.075),"steel",.014)
@@ -1010,8 +1038,8 @@ def mole():
                 part.pipe(p-across(.096),p+across(.096),.063,"steel",n=8)
 
     lift = point(1.767,-1.672)
-    shoulder = point(3.762,-3.347)
-    saddle = point(4.642,-2.9)
+    shoulder = point(3.033 if straight else 3.762,-3.347)
+    saddle = point(3.518 if straight else 4.642,-2.9)
     horn = point(4.51,-5.13)
     clevis = point(3.635,-6.057)
     ear = point(1.261,-7.211)
@@ -1024,7 +1052,7 @@ def mole():
         d.bar(a,a+Vector((0,-.181,.092)),.162,.19,"armor",.027)
         # Fixed ears on each link support the free ends of the cylinders.
         v = across(s*.124)
-        upper.bar(saddle+v,point(4.28,-2.92)+v,.085,.31,"armor",.015)
+        upper.bar(saddle+v,point(3.019 if straight else 4.28,-2.92)+v,.085,.31,"armor",.015)
         lower.bar(tip+v,horn+v,.085,.238,"hull",.016)
         lower.bar(clevis+v,tip+down*.16+v,.085,.249,"armor",.016)
         lower.bar(clevis+v,tip+down*.33+v,.072,.119,"hull",.014)
@@ -1040,15 +1068,15 @@ def mole():
         bucket.bar(point(*a),point(*b),1.214,.122,"alloy")
     for s in SIDES:
         outline = (*profile, (.675,-6.231),(1.215,-6.653))
-        bucket.sweep([[(x,y,z) for y,z in outline] for x in (.381+s*.598-.049,.381+s*.598+.049)],
+        bucket.sweep([[(x,y,z) for y,z in outline] for x in (offset_x+s*.598-.049,offset_x+s*.598+.049)],
                      "dust","alloy")
-        bucket.rounded((.381+s*.622,.42,-6.117),(.067,.25,.31),"steel",.02,rotation(-12))
+        bucket.rounded((offset_x+s*.622,.42,-6.117),(.067,.25,.31),"steel",.02,rotation(-12))
         offset = across(s*.45)
         for a,b in zip(profile[1:4],profile[2:5]):
             bucket.bar(point(*a)+offset,point(*b)+offset,.095,.171,"steel",.014)
-    bucket.rounded((.381,.303,-6.013),(1.31,.158,.149),"steel",.024)
+    bucket.rounded((offset_x,.303,-6.013),(1.31,.158,.149),"steel",.024)
     for i in range(5):
-        x = .381+(i-2)*.273
+        x = offset_x+(i-2)*.273
         bucket.hull([(-.05,.147,.126,.022,0,0),(.084,.136,.116,.02,0,0),(.239,.063,.043,.012,0,0)],
                     "steel","silver",rot=rotation(105),origin=(x,.315,-6.023))
     return frame
@@ -1150,8 +1178,14 @@ def ambulance():
     treatment_bay(m)
     for s in SIDES:
         d.block((s*1.135,1.235,1.116),(.036,.059,3.119),"alloy")
+    patient_doors(m)
+    return m
+
+
+def patient_doors(m,beacon_y=3.017):
+    d=m.detail
     for s,side in zip(SIDES,"LR"):
-        m.rounded((s*.619,3.017,-1.352),(.522,.177,.334),"team",.043)
+        m.rounded((s*.619,beacon_y,-1.352),(.522,.177,.334),"team",.043)
         door = m.joint("Door"+side,(s*.969,1.894,2.84))
         door.rounded((s*.485,1.915,2.84),(.962,1.794,.095),"cream",.027)
         door.rounded((s*.468,2.305,2.903),(.653,.497,.052),"visor",.025)
@@ -1165,7 +1199,6 @@ def ambulance():
             door.block((s*.947,y,2.891),(.122,.183,.062),"alloy")
             door.pipe((s*.969,y-.111,2.84),(s*.969,y+.111,2.84),.041,"steel",n=8)
             d.block((s*.99,y,2.748),(.159,.092,.161),"alloy")
-    return m
 
 
 def crane(m):
@@ -1280,13 +1313,17 @@ def workshop():
     return m
 
 
-def tracks(m):
-    # Keep one shoe pitch for both belts. The IFV has four shoes between
-    # axle centres, the tank three. Only the tank covers the wheel faces.
+def tracks(m,rival=False):
+    # Keep the belt pitch fixed. Space the axles independently of the shoe
+    # joints so the six-wheel frames can have different lengths.
     short=m.name=="IFV"
-    count,spacing,gauge,width,radius=(5,4,1.255,.684,.525) if short else (8,3,1.49,.84,.411)
+    gauge,width=(1.255,.684) if short else (1.49,.84)
+    if rival:
+        count,segments,radius=(6,15,.377) if short else (6,18,.469)
+    else:
+        count,segments,radius=(5,16,.525) if short else (8,21,.411)
     pitch=.28
-    segments=(count-1)*spacing
+    spacing=segments/(count-1)
     end=segments*pitch*.5
     rise=radius-.411
     center=.59+rise
@@ -1312,6 +1349,12 @@ def tracks(m):
             for a in range(-75,76,30):
                 p=(x,center+arc*sin(radians(a)),sign*(end+arc*cos(radians(a))))
                 m.block(p,(width,arc*.51,.12),"tire",rot=rotation(-sign*a))
+        if rival:
+            # Open upper run with separate mud flaps at the ends.
+            for sign in SIDES:
+                m.block((x,top+.106,sign*(end+.149)),(width+.086,.081,.712),"dust",.039)
+                m.block((x,top-.117,sign*(end+.542)),(width+.043,.48,.061),"rubber",rot=rotation(-sign*13))
+            continue
         m.rounded((x,top+.12,0),(width+.09,.18,2*(end+arc+.1)),"dust",.042,top="hull")
         if short:
             continue
@@ -1377,18 +1420,17 @@ def tank():
     return m
 
 
-def ifv_body(m,rival):
+def ifv_body(m):
     # A high, short wedge. The front deck is split between a low driver's
     # canopy and a broad dark grille, clear of the offset rotating roof pod.
     m.hull([(.42,1.773,4.94,.2,0,.11),(1.34,1.988,5.693,.206,0,-.074),
             (1.492,3.068,5.666,.211,0,-.098),(2.491,2.907,4.901,.248,0,.229),
             (2.586,2.749,4.682,.234,0,.292)],"armor","hull",{(2,0):"hull"})
     lights(m,1.147,1.491,-2.913)
-    if not rival:
-        m.block((0,1.997,-2.592),(.956,.048,1.138),"team",rot=rotation(-54.6))
+    m.block((0,1.997,-2.592),(.956,.048,1.138),"team",rot=rotation(-54.6))
     m.rounded((.64,2.592,-1.281),(1.21,.134,1.428),"alloy",.044,top="grille")
     for i in range(5):
-        m.block((.642,2.672,-1.837+i*.277),(1.111,.059,.074),"steel" if rival else "armor")
+        m.block((.642,2.672,-1.837+i*.277),(1.111,.059,.074),"armor")
     m.hull([(2.43,1.211,1.522,.131,-.698,-1.566),(2.751,1.13,1.119,.174,-.698,-1.487),
             (2.918,.982,.852,.164,-.698,-1.428)],"glass","armor",{(0,0):"armor"})
     m.rounded((-.698,2.935,-1.395),(1.075,.088,.993),"hull",.027,cut=.151)
@@ -1416,14 +1458,13 @@ def ifv_body(m,rival):
         for z in (.712,1.614):
             m.detail.pipe((s*1.351,2.765,z),(s*1.381,2.94,z),.024,"steel",n=6)
         cage(m.detail,s*1.147,1.491,-2.967,.443,.212)
-    if not rival:
-        m.rounded((-.744,2.891,.416),(.925,.211,1.478),"olive",.048,top="tarp")
-        for z in (-.034,.892):
-            m.block((-.744,2.905,z),(.948,.218,.09),"web",.027)
-        for s in SIDES:
-            m.rounded((s*.619,2.854,1.997),(1.201,.118,1.074),"armor",.031,top="panel")
-            m.block((s*.619,2.925,2.066),(1.164,.041,.514),"team")
-            grab(m.detail,s*.674,2.947,1.661,.362,.142)
+    m.rounded((-.744,2.891,.416),(.925,.211,1.478),"olive",.048,top="tarp")
+    for z in (-.034,.892):
+        m.block((-.744,2.905,z),(.948,.218,.09),"web",.027)
+    for s in SIDES:
+        m.rounded((s*.619,2.854,1.997),(1.201,.118,1.074),"armor",.031,top="panel")
+        m.block((s*.619,2.925,2.066),(1.164,.041,.514),"team")
+        grab(m.detail,s*.674,2.947,1.661,.362,.142)
 
 
 def ramp(m):
@@ -1464,10 +1505,10 @@ def ramp(m):
         trim.block((0,.914+i*.204,2.919),(1.335,.057,.013),"alloy")
 
 
-def ifv(rival):
+def ifv():
     m=FieldModel("IFV")
     tracks(m)
-    ifv_body(m,rival)
+    ifv_body(m)
     x,z=.563,.444
     m.pipe((x,2.796,z),(x,2.961,z),.636,"trim",cap="steel",n=16)
     t=m.joint("Turret",(x,2.935,z))
@@ -1539,7 +1580,7 @@ def relay_body(m):
     m.rounded((.19,2.553,1.991),(1.353,.132,.824),"armor",.024,top="louver")
 
 
-def aerials(m,rival):
+def aerials(m):
     # The sprung foot follows body roll. Set the mast aft of the pod's sweep.
     m.block((-.778,2.516,1.992),(.35,.143,.372),"armor",.024)
     mast=m.joint("Mast",(-.778,2.563,1.992))
@@ -1552,35 +1593,22 @@ def aerials(m,rival):
     swivel=rotation(0,35)
     def offset(x,y):
         return Vector((-.778,y,2.435))+swivel @ Vector((x,0,0))
-    if rival:
-        # Broad twin blades and an offset whip, against the company's ladder array.
-        mast.block(offset(.441,4.056),(1.498,.145,.184),"trim",.031,swivel)
-        for x in (-.254,1.138):
-            mast.rounded(offset(x,4.014),(.368,1.514,.243),"cream",.041,swivel,top="white")
-            mast.block(offset(x,4.264),(.381,.369,.252),"team",rot=swivel)
-        mast.pipe((-.778,4.541,2.435),(-.832,5.169,2.534),.034,"coal",.018,n=6)
-        # A second plane keeps the fork visible even looking along the crossbar.
-        mast.block(offset(.427,4.058),(.125,.123,1.093),"alloy",.018,swivel)
+    mast.bar(offset(0,3.263),offset(.649,4.198),.081,.094,"armor")
+    mast.block(offset(.649,4.24),(.159,1.295,.144),"trim",rot=swivel)
+    for y,length in ((3.819,2.259),(4.163,1.902),(4.526,1.613),(4.846,1.368)):
+        mast.block(offset(.649,y),(length,.126,.157),"cream",rot=swivel)
+        mast.block(offset(.649,y-.064),(.149,.103,length*.761),"trim",rot=swivel)
         for s in SIDES:
-            foot=offset(.427,4.058)+swivel @ Vector((0,0,s*.502))
-            mast.pipe(foot,foot+Vector((0,.471,0)),.078,"hull",.062,cap="white",n=8)
-    else:
-        mast.bar(offset(0,3.263),offset(.649,4.198),.081,.094,"armor")
-        mast.block(offset(.649,4.24),(.159,1.295,.144),"trim",rot=swivel)
-        for y,length in ((3.819,2.259),(4.163,1.902),(4.526,1.613),(4.846,1.368)):
-            mast.block(offset(.649,y),(length,.126,.157),"cream",rot=swivel)
-            mast.block(offset(.649,y-.064),(.149,.103,length*.761),"trim",rot=swivel)
-            for s in SIDES:
-                mast.block(offset(.649+s*(length*.5-.114),y),(.236,.154,.173),"team",rot=swivel)
+            mast.block(offset(.649+s*(length*.5-.114),y),(.236,.154,.173),"team",rot=swivel)
     mast.pipe((-.778,4.538,2.435),(-.778,4.667,2.435),.079,"amber",n=8)
 
 
-def afv(rival):
+def afv():
     m=FieldModel("AFV")
     # More axles on a short wheelbase. Use a lighter tread on these small tyres.
     wheels(m,(-1.68,.48,1.79),1.052,.567,.444,compact=True)
     relay_body(m)
-    aerials(m,rival)
+    aerials(m)
     # The low communications pod turns independently of the mast.
     m.pipe((0,2.491,.371),(0,2.65,.371),.591,"trim",cap="armor",n=14)
     t = m.joint("Turret",(0,2.65,.371))
@@ -1596,27 +1624,34 @@ def afv(rival):
 
 
 def models(rival=False):
+    # Each chassis owns its debris footprint and the patch on its roof.
     if rival:
-        import rival_armor, rival_support
-    # Footprint for scattered fragments; roof position and size of the torn panel.
-    for model,w,d,at,r in (
-            (warden(rival),1.31,2.55,            (.16,2.121,1.125), .51),
-            (mole(),1.48,2.24,              (.38,2.48,1.25), .68),
-            (hauler(),1.25,4.16,            (.29,2.89,-2.56), .66),
-            (tank(),1.91,3.65,              (.48,1.785,2.48), .89),
-            (ifv(rival),1.57,2.81,          (.39,2.934,2.03), .74),
-            (afv(rival),1.32,2.79,          (.35,2.599,1.89), .49),
-            (ambulance(),1.15,2.52,         (.22,2.898,.67), .73),
-            (workshop(),1.15,2.73,          (.08,2.646,-1.128), .55)):
+        import rival_armor as armor
+        import rival_support as support
+        fleet=(
+            (armor.warden,1.36,3.04,  (-.11,2.051,1.73), .46),
+            (support.digger,1.48,2.24,(-.47,2.913,1.47), .67),
+            (support.truck,1.25,4.16, (.29,2.91,-2.17), .62),
+            (armor.heavy,1.91,3.19,   (.31,1.542,1.98), .74),
+            (armor.ifv,1.57,2.94,     (.42,1.906,1.68), .57),
+            (armor.relay,1.32,2.78,   (.27,3.076,.42), .55),
+            (support.ambulance,1.15,2.73,(.22,3.19,.67), .73),
+            (support.workshop,1.15,2.73,(.16,2.953,.32), .55))
+    else:
+        fleet=(
+            (warden,1.31,2.55,    (.16,2.121,1.125), .51),
+            (mole,1.48,2.24,      (.38,2.48,1.25), .68),
+            (hauler,1.25,4.16,    (.29,2.89,-2.56), .66),
+            (tank,1.91,3.65,      (.48,1.785,2.48), .89),
+            (ifv,1.57,2.81,       (.39,2.934,2.03), .74),
+            (afv,1.32,2.79,       (.35,2.599,1.89), .49),
+            (ambulance,1.15,2.52, (.22,2.898,.67), .73),
+            (workshop,1.15,2.73,  (.08,2.646,-1.128), .55))
+    for build,w,d,at,r in fleet:
+        model=build()
         if rival:
-            family = rival_armor if model.name in {"Tank","Warden","IFV","AFV"} else rival_support
-            model = family.dress(model)
-            # Keep damage patches on the new deck, roof or set-back cab.
-            at={"Tank":(.48,1.67,2.48), "Hauler":(.29,2.89,-2.17),
-                "IFV":(.39,2.95,2.03), "Ambulance":(.22,3.19,.67),
-                "AFV":(.35,2.506,1.44)}.get(model.name,at)
             for part in model.parts:
-                part.name = "Rival"+part.name
+                part.name="Rival"+part.name
         debris(model,w,d)
         breach(model,at,r)
         yield model

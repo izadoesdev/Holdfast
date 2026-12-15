@@ -160,13 +160,16 @@ namespace Siltline
                 Wheels=wheels.ToArray();
                 Hubs=hubs.ToArray();
                 // Centre of the right lamp lens, mirrored for the left cluster.
+                bool rival=asset!=model;
                 TailLight=model switch
                 {
                     "Hauler"=>new Vector3(.95f,1,4.29f),
                     "Workshop"=>new Vector3(.91f,.98f,2.82f),
+                    "IFV" when rival=>new Vector3(1.191f,1.327f,2.903f),
                     "IFV"=>new Vector3(1.115f,1.94f,2.79f),
                     "Warden"=>new Vector3(.97f,1.319f,2.58f),
                     "AFV"=>new Vector3(.932f,1.445f,2.821f),
+                    "Tank" when rival=>new Vector3(1.376f,1.145f,2.952f),
                     "Tank"=>new Vector3(1.27f,1.355f,3.7f),
                     _=>new Vector3(.91f,.98f,2.79f)
                 };
@@ -195,7 +198,12 @@ namespace Siltline
                 {
                     Track=model switch { "Mole"=>1.127f, "IFV"=>1.255f, _=>1.49f };
                     Pitch=model=="Mole" ? .231f : .28f;
-                    Radius=model switch { "Mole"=>.289f, "IFV"=>.525f, _=>.411f };
+                    Radius=model switch
+                    {
+                        "Tank"=>rival ? .469f : .411f,
+                        "IFV"=>rival ? .377f : .525f,
+                        _=>.289f
+                    };
                     // Each hub mesh spans the hull. The ground under its
                     // two shoes is independent, not a reading down the keel.
                     for (int i=0;i<Hubs.Length;i++)
@@ -294,8 +302,8 @@ namespace Siltline
                 if (tick>=0 && launches!=null && !HasLaunch(tick)) launches[tick%launches.Length]=(tick,Muzzle);
             }
 
-            // Attach these points to the imported moving pieces, not the hull.
-            public Vector3 CabLight => Cab.TransformPoint(new Vector3(1.19f,2.34f,.016f));
+            // Each excavator carries its beacon on the side opposite the boom.
+            public Vector3 CabLight => Cab.TransformPoint(new Vector3(-Mathf.Sign(Boom.localPosition.x)*1.19f,2.34f,.016f));
             public Vector3 BucketEdge => Bucket.TransformPoint(new Vector3(0,-.94f,.82f));
 
             // A cylinder spans two adjacent links. Each half stays pinned to
@@ -422,10 +430,12 @@ namespace Siltline
                     reachRam.Align();
                     curlRam.Align();
                 }
+                const float stepDown=.27f;
                 if (Gate)
                 {
                     float open=role==Role.Workshop || Lift!=null ? 90 : role==Role.Hauler ? 104 : 88;
-                    Gate.localRotation=Quaternion.Euler(open*Hinge(Work)+59*impact,0,0);
+                    float travel=role==Role.IFV && LeftDoor ? Work/stepDown : Work;
+                    Gate.localRotation=Quaternion.Euler(open*Hinge(travel)+59*impact,0,0);
                 }
                 if (Cargo)
                 {
@@ -449,10 +459,21 @@ namespace Siltline
                 if (LeftDoor)
                 {
                     float hand=Mathf.Sign(LeftDoor.localPosition.x);
-                    // Hinges sit outside the handles: swing aft, then out.
-                    LeftDoor.localRotation=Quaternion.Euler(0,hand*(112*Hinge(Work*1.24f)+57*impact),0);
-                    RightDoor.localRotation=Quaternion.Euler(0,-hand*(103*Hinge((Work-.18f)*1.22f)+23*impact),0);
-                    step.localRotation=Quaternion.Euler(-90*Hinge((Work-.32f)*1.48f),0,0);
+                    if (role==Role.Workshop)
+                    {
+                        // The two side covers hinge down to form workbenches.
+                        float opening=hand*(90*Hinge(Work)+32*impact);
+                        LeftDoor.localRotation=Quaternion.Euler(0,0,-opening);
+                        RightDoor.localRotation=Quaternion.Euler(0,0,opening);
+                    }
+                    else
+                    {
+                        // The IFV's low tailboard clears the twin doors first.
+                        float swing=Gate ? Mathf.InverseLerp(stepDown,1,Work) : Work;
+                        LeftDoor.localRotation=Quaternion.Euler(0,hand*(112*Hinge(swing*1.24f)+57*impact),0);
+                        RightDoor.localRotation=Quaternion.Euler(0,-hand*(103*Hinge((swing-.18f)*1.22f)+23*impact),0);
+                        if (step) step.localRotation=Quaternion.Euler(-90*Hinge((Work-.32f)*1.48f),0,0);
+                    }
                 }
             }
 
