@@ -247,6 +247,27 @@ namespace Siltline
 
     // These value records cross the boundary between the world and a command post.
     // They deliberately contain no references to a physical actor or detachment.
+    // Relative to the reporting side. No identities or counts across the door.
+    internal readonly struct EntryReport
+    {
+        internal readonly int Building, At, Progress;
+        internal readonly bool Active, Joined;
+
+        internal EntryReport(int building,int tick,bool joined,int progress)
+        {
+            Active=true;
+            Building=building;
+            At=tick;
+            Joined=joined;
+            Progress=progress;
+        }
+
+        internal string Status => !Joined ? "Entrance contested" : Progress switch
+        {
+            >0 => "Winning at door", <0 => "Losing at door", _ => "Door contested"
+        };
+    }
+
     public readonly struct PersonReport
     {
         public readonly int Key;
@@ -284,6 +305,8 @@ namespace Siltline
         internal readonly Vigil Vigil;
         internal readonly byte AidPercent;
         internal readonly string CarePartner;
+        internal readonly string IndoorPosition;
+        internal readonly EntryReport Entry;
 
         internal PersonReport(Person p, int tick)
         {
@@ -323,6 +346,8 @@ namespace Siltline
             AidPercent=p.Health is Condition.Injured or Condition.Unable ?
                 (byte)Mathf.Clamp((int)(p.Aid*100),0,99) : (byte)0;
             Building = p.Inside ? p.Building.Id : -1;
+            IndoorPosition=p.IndoorPosition;
+            Entry=p.Building?.ReportFor(p,tick) ?? default;
         }
     }
 
@@ -496,6 +521,7 @@ namespace Siltline
         // The building this unit was last ordered to hold, until another order.
         public int Target => details.Building ?? -1;
         public int Held { get; internal set; }
+        internal EntryReport Entry { get; set; }
         public string GarrisonName { get; internal set; }
         public string Feedback { get; internal set; }
         public readonly List<Vector2> Course = new List<Vector2>();
@@ -542,6 +568,7 @@ namespace Siltline
             }
             if (Party>=0) return "Returning to FOB";
             if (Pending) return Purpose==MovePurpose.Direct ? Label("Sent to ",Place) : Label("Sent: ",Task);
+            if (Entry.Active) return Entry.Status;
             if (WorkBlocked) return "Held up";
             if (Busy) return WorkPaused ? "Taking shelter" : EnRoute ? Label("To site ",Place) : Task;
             if (Garrison>=0 && !EnRoute) return Label(Contact ? "Contact at " : "Holding ",GarrisonName);

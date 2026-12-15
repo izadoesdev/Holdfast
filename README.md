@@ -599,6 +599,23 @@ bar shows a pinned group and a cross marks an injury or vehicle damage. A
 short bar below the icon shows missing people. The amber dot means an order
 is waiting for a reply. Hover to read a name and activity.
 
+### Contested entrances
+
+Select infantry, click an ordinary building and choose **Reinforce**.
+The first person through the door claims the building. If the other side
+arrives, one occupant walks back through the rooms to meet them. An amber
+**!** marks the contest. Zoom in to see the balance above the doorway.
+The white mark moves toward blue when your side gains ground and toward
+red when it loses ground. The percentage shows how close one person is
+to giving way. A building changes hands only after the last occupant leaves.
+
+Fatigue, injuries, strain and teammates who have arrived can turn a contest.
+An even match favours the occupant. Press **X** to stop trying to enter.
+The team card reports each person's floor, stairs or doorway as news arrives.
+The marker and card share that radio delay.
+
+### Individual soldiers
+
 Select a squad and press **I** to follow an individual. **J** finds the
 member farthest from the group; **C** regroups around its main body. The
 eight infantry roles have distinct kit, near and far models, and animations

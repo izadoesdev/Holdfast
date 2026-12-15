@@ -495,11 +495,127 @@ namespace Siltline
 
         internal int Level(int post) => Storey(post)<Upstairs ? 0 : IsRoof(post) ? 2 : 1;
 
+        // A reservation chooses a window. Only physical arrival can exclude the
+        // other side from an ordinary building. Works keep their staffing rules.
+        List<Person> arrivals;
+        Person guard;
+        float balance;
+        internal bool Contested => arrivals is { Count:>0 };
+
+        internal bool Opposed(Person p)
+        {
+            if (!CanAdapt || Service!=null || Collapsed || !p.SeekingEntry) return false;
+            foreach (var holder in Holders)
+                if (holder!=null) return holder.Team.Side!=p.Team.Side;
+            return false;
+        }
+
+        internal bool WaitForEntry(Person p)
+        {
+            // Census is from the previous tick. Someone else may have just
+            // crossed the threshold, including in this very movement pass.
+            foreach (var holder in Holders)
+                if (holder is { Inside:true })
+                {
+                    arrivals??=new();
+                    if (!arrivals.Contains(p)) arrivals.Add(p);
+                    return true;
+                }
+            foreach (var holder in Holders) holder?.YieldReservation();
+            return false;
+        }
+
+        internal EntryReport ReportFor(Person p,int tick)
+        {
+            if (!Contested || !p.Mobile || !(p.Inside || arrivals.Contains(p))) return default;
+            int sign=p.Inside ? -1 : 1;
+            return new EntryReport(Id,tick,guard is { AtDoorway:true },sign*Mathf.RoundToInt(balance*100));
+        }
+
+        void EndMeeting()
+        {
+            if (guard is { Meeting:true }) guard.Return();
+            guard=null;
+            balance=0;
+        }
+
+        // One encounter per door, advanced once after both sides have moved.
+        // The window stays reserved on the walk down and on the way back.
+        internal void ResolveEntry(Battlefield map,int tick)
+        {
+            if (!Contested) return;
+            for (int i=arrivals.Count-1;i>=0;--i)
+            {
+                var p=arrivals[i];
+                if (p.Building!=this || p.Inside || !Opposed(p) || !p.WaitingAtDoor(map))
+                    arrivals.RemoveAt(i);
+            }
+            if (!Contested || guard!=null && (!guard.Mobile || !guard.Meeting))
+                EndMeeting();
+            if (!Contested) return;
+            if (guard==null)
+            {
+                // Respond along the shortest actual hall, not through a wall
+                // or straight down from the roof.
+                float best=float.MaxValue;
+                bool mobile=false;
+                foreach (var holder in Holders)
+                {
+                    if (holder is not { Mobile:true, Inside:true }) continue;
+                    mobile=true;
+                    if (!holder.AtPost) continue;
+                    float length=0;
+                    var way=ways[holder.Post];
+                    for (int k=1;k<way.Length;k++) length+=Vector3.Distance(way[k-1],way[k]);
+                    if (length>=best) continue;
+                    best=length;
+                    guard=holder;
+                }
+                if (guard!=null) guard.MeetAtDoor();
+                else if (!mobile)
+                {
+                    // A casualty cannot hold the door indefinitely. Use the
+                    // existing accessible recovery point, preserving health.
+                    foreach (var holder in Holders)
+                        if (holder is { Inside:true }) holder.Eject(map,tick);
+                    arrivals.Clear();
+                    Census();
+                }
+                return;
+            }
+            if (!guard.AtDoorway) return;
+
+            // Equal readiness favours the occupant. Late arrivals and losses
+            // can reverse progress, but only one person yields each time.
+            float edge=arrivals[0].Readiness-guard.Readiness;
+            float support=0, backup=0;
+            for (int i=1;i<arrivals.Count;i++) support+=arrivals[i].Readiness;
+            foreach (var holder in Holders)
+                if (holder is { AtPost:true, Mobile:true })
+                    backup+=holder.Readiness/(1+Level(holder.Post));
+            edge+=.28f*(Mathf.Min(3,support)-Mathf.Min(3,backup))-.10f;
+            float rate=Mathf.Clamp(.15f+Mathf.Abs(edge)*.65f,.15f,.55f);
+            balance+=Mathf.Sign(edge)*rate*Skirmish.Step;
+            if (Mathf.Abs(balance)<1) return;
+            if (balance>0)
+            {
+                guard.GiveGround(map,tick);
+                EndMeeting();
+            }
+            else
+            {
+                arrivals[0].GiveGround(map,tick);
+                arrivals.RemoveAt(0);
+                balance=0;
+                if (!Contested) EndMeeting();
+            }
+        }
+
         // Only one person changes windows at a time. When a report comes in,
         // check the view from a spare window before leaving the current side.
         internal int Round(Person p,Battlefield map,int tick,Vector2? report)
         {
-            if (tick<nextRelief || (!report.HasValue && tick<nextRound) || Service!=null || Collapsed) return -1;
+            if (Contested || tick<nextRelief || (!report.HasValue && tick<nextRound) || Service!=null || Collapsed) return -1;
             System.Span<int> watching=stackalloc int[4];
             watching.Clear();
             for (int i=0;i<Holders.Length;i++)
@@ -599,6 +715,7 @@ namespace Siltline
                     }
                     b.LastStage=b.Stage;
                     b.Census();
+                    b.ResolveEntry(Map,Ticks);
                 }
             }
         }
@@ -631,6 +748,7 @@ namespace Siltline
             }
             System.Array.Clear(b.Holders,0,b.Holders.Length);
             b.Census();
+            b.ResolveEntry(Map,Ticks);
             Map.Rubble(b);
             foreach (var team in blue) Abandoned(team,b);
             foreach (var team in red) Abandoned(team,b);
@@ -742,15 +860,64 @@ namespace Siltline
         int reached = -1;
         int relief=-1, nextWatch, nextResponse;
         internal int Relief => relief;
-        internal bool CrossingDoor => Inside && (exiting ? hall.Count<=2 : relief<0 && reached<0);
+        internal bool CrossingDoor => Inside && (exiting ? hall.Count<=2 : AtDoorway || relief<0 && reached<0);
+        internal string IndoorPosition => !Inside ? null : exiting ? "Leaving" : AtDoorway ? "At door" :
+            reached<0 ? "Entering" : hall.Count>0 && rise[0]!=Lift ? "Stairs" :
+            Lift>=Structure.RoofLevel ? "Roof" : Lift>=Structure.Upstairs ? "Upstairs" :
+            Lift>0 ? "Gallery" : "Ground";
         // Height of the floor under someone inside above the ground floor: up a flight of
         // stairs or on the upper floor of a farmhouse or mill.
         public float Lift { get; private set; }
-        public bool AtPost => Inside && hall.Count == 0 && !exiting && Post >= 0;
+        public bool AtPost => Inside && hall.Count == 0 && !exiting && !Meeting && Post >= 0;
+        internal bool Meeting { get; private set; }
+        internal bool AtDoorway => Meeting && hall.Count==0;
+        internal bool SeekingEntry => Mobile && HasTeamOrder && Team.Accepted.Kind==Intent.Garrison &&
+            Team.Garrison==Building && Team.Work==null;
+        internal float Readiness => Pinned ? 0 : Mathf.Clamp01(1-.45f*Fatigue-.5f*Strain-
+            (Health==Condition.Injured ? .25f : 0));
+        bool AtDoor(Battlefield map) => (Position-Building.Door).sqrMagnitude<=DoorReachSquared &&
+            map.Routes.OpenSegment(Position,Building.Door,Travel.Foot);
+        internal bool WaitingAtDoor(Battlefield map) => !TravelPending && !Pinned && patient==null &&
+            Duty is not (Duty.Resting or Duty.SeekingShelter) && AtDoor(map);
         Structure after;
         bool exiting, displaced;
         int retry;
         const float DoorReachSquared=2.6f;
+
+        internal void YieldReservation()
+        {
+            Building.Release(this,Post);
+            Post=-1;
+            retry=0;
+        }
+
+        internal void MeetAtDoor()
+        {
+            Meeting=true;
+            Duty=Duty.Moving;
+            Retrace(0);
+        }
+
+        internal void GiveGround(Battlefield map,int tick)
+        {
+            var house=Building;
+            if (Inside) LeaveRoom(map);
+            else
+            {
+                var away=Outside(map,tick);
+                StopApproach();
+                Goal=away;
+                Route(map,away,Duty.Moving);
+            }
+            if (Team.Garrison!=house || Team.Work!=null || !HasTeamOrder) return;
+            foreach (var mate in Team.People)
+                if (mate!=this && mate.Mobile && (!mate.HasTeamOrder || mate.Building==house && !mate.exiting)) return;
+            Team.Garrison=null;
+            Team.Accepted.Building=null;
+            Team.Destination=Team.Position;
+            Team.Respond("Lost entry to "+house.Name,OrderReply.Refused);
+            Team.NextReport=tick;
+        }
 
         // A lost reservation and a lost room have different consequences.
         // Someone still outside can keep the same route to another window.
@@ -770,7 +937,7 @@ namespace Siltline
             Goal = building.Door;
             if (Inside)
             {
-                if (Building == building) Return();
+                if (Building == building) StayInside();
                 else { after = building; Exit(); }
                 return true;
             }
@@ -782,12 +949,13 @@ namespace Siltline
 
         bool ApproachPost(Battlefield map,int tick)
         {
-            Goal=Post<0 ? Outside(map,tick) : Building.Door;
+            bool approach=Post>=0 || Building.Opposed(this);
+            Goal=approach ? Building.Door : Outside(map,tick);
             if (patient != null || Duty == Duty.SeekingShelter || Duty == Duty.Resting) return true;
             // A blocked door can snap to a free cell too far away to enter.
             // Reject it once instead of repeatedly walking to that same cell.
             var entry=Goal;
-            bool reachable=Post<0 || map.Routes.NearestReachable(Position,Goal,Travel.Foot,out entry,2) &&
+            bool reachable=!approach || map.Routes.NearestReachable(Position,Goal,Travel.Foot,out entry,2) &&
                 (entry-Goal).sqrMagnitude<=DoorReachSquared && map.Routes.OpenSegment(entry,Goal,Travel.Foot);
             if (reachable && Route(map,entry,Duty.Moving) && !Short) return true;
             LeaveRoom(map);
@@ -803,7 +971,7 @@ namespace Siltline
                 Abandon();
                 return false;
             }
-            if ((at-Position).sqrMagnitude < .01f) Return();
+            if ((at-Position).sqrMagnitude < .01f) StayInside();
             else { after = null; Exit(); }
             return true;
         }
@@ -830,6 +998,7 @@ namespace Siltline
         // Back the way they came in, down the stairs and out through the door.
         void Exit(bool forced=false)
         {
+            Meeting=false;
             relief=-1;
             exiting = true;
             displaced=forced;
@@ -845,7 +1014,14 @@ namespace Siltline
             Duty = Duty.Moving;
         }
 
-        void Return()
+        // Reaffirming this building or holding in place cannot rewind an
+        // encounter. Structural damage can still invalidate the room.
+        void StayInside()
+        {
+            if (!Meeting || !Building.Available(Post)) Return();
+        }
+
+        internal void Return()
         {
             after = null;
             if (!Building.Available(Post))
@@ -859,7 +1035,8 @@ namespace Siltline
             exiting = displaced = false;
             // During a round the first step back is the last waypoint we
             // visited. Replay it without counting that waypoint twice.
-            if (relief>=0) --reached;
+            if (relief>=0 || Meeting && hall.Count>0) --reached;
+            Meeting=false;
             Way(reached+1);
             relief=-1;
         }
@@ -917,10 +1094,15 @@ namespace Siltline
         // is free, otherwise wait in cover nearby and try again.
         void Approach(Battlefield map, int tick)
         {
-            bool atDoor = (Position-Building.Door).sqrMagnitude <= DoorReachSquared &&
-                map.Routes.OpenSegment(Position,Building.Door,Travel.Foot);
+            bool atDoor=AtDoor(map);
             if (tick<retry && (Post<0 || !atDoor)) return;
             retry = tick+20+Key%7;
+            if (Post<0 && Building.Opposed(this))
+            {
+                if (!atDoor) { ApproachPost(map,tick); return; }
+                if (tick<Building.DoorFreeAt) { retry=Building.DoorFreeAt; return; }
+                if (Building.WaitForEntry(this)) return;
+            }
             if (Post < 0) Post = Building.Reserve(this,map);
             if (Post < 0)
             {
@@ -955,13 +1137,18 @@ namespace Siltline
             while (junction+1<reached && junction+1<Building.Steps(other)-1 &&
                 Building.Step(Post,junction+1)==Building.Step(other,junction+1) &&
                 Building.Rise(Post,junction+1)==Building.Rise(other,junction+1)) ++junction;
+            Retrace(junction);
+            // Remain on holding duty: a round isn't a new march order.
+            relief=other;
+        }
+
+        void Retrace(int junction)
+        {
             for (int k=reached-1;k>=junction;k--)
             {
                 hall.Add(Building.Step(Post,k));
                 rise.Add(Building.Rise(Post,k));
             }
-            // Remain on holding duty: a round isn't a new march order.
-            relief=other;
         }
 
         void Watch(Battlefield map,int tick)
@@ -1002,21 +1189,24 @@ namespace Siltline
             {
                 var next = hall[0];
                 var delta = next-Position;
+                float vertical=rise[0]-Lift;
+                float distance=Mathf.Sqrt(delta.sqrMagnitude+vertical*vertical);
                 float stride = Team.Stats.Speed*.62f*Skirmish.Step;
-                if (delta.sqrMagnitude > stride*stride)
+                if (distance > stride)
                 {
-                    Lift += (rise[0]-Lift)*stride/delta.magnitude;
-                    TurnOnFoot(delta);
-                    Velocity = delta.normalized*Team.Stats.Speed*.62f;
+                    Lift+=vertical*stride/distance;
+                    if (delta.sqrMagnitude>.0001f) TurnOnFoot(delta);
+                    Velocity=delta*(stride/distance/Skirmish.Step);
                     Position += Velocity*Skirmish.Step;
                     return;
                 }
+                Velocity=delta/Skirmish.Step;
                 Position = next;
                 Lift = rise[0];
                 hall.RemoveAt(0);
                 rise.RemoveAt(0);
                 // An exit includes the current waypoint and ends at the door.
-                reached = exiting ? hall.Count-1 : relief>=0 ? reached-1 : reached+1;
+                reached = exiting ? hall.Count-1 : relief>=0 || Meeting ? reached-1 : reached+1;
                 if (hall.Count > 0) return;
                 if (relief>=0)
                 {
@@ -1039,6 +1229,12 @@ namespace Siltline
                 }
             }
             Velocity = Vector2.zero;
+            if (Meeting)
+            {
+                Duty=Duty.Holding;
+                TurnOnFoot(Building.Door-Position);
+                return;
+            }
             if (Duty != Duty.Resting && Duty != Duty.Recovering) Duty = Duty.Holding;
             if (Building.CanAdapt && Duty==Duty.Holding) Watch(map,tick);
             else TurnOnFoot(Building.Facing(Post));
@@ -1065,7 +1261,7 @@ namespace Siltline
 
         void FinishExit(Battlefield map,int tick,bool forced)
         {
-            Inside=exiting=displaced=Ducked=Exposed=false;
+            Inside=exiting=displaced=Ducked=Exposed=Meeting=false;
             relief=reached=-1;
             Lift=0;
             steps.Clear();

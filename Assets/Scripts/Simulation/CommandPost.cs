@@ -115,6 +115,11 @@ namespace Siltline
                 g.UnderFire = true;
                 return;
             }
+            if (report.Entry.Active)
+            {
+                if (!g.Entry.Active) Caption(g,now,"Entrance contested",true,60);
+                return;
+            }
             if (!g.UnderFire && g.EnRoute && !report.Moving && !report.Working && !report.Unable && report.Number == g.Issued &&
                 (report.AtPoint - report.Destination).sqrMagnitude < 64 &&
                 Caption(g,now,"In position",false,60,report.AtPoint,report.At))
@@ -161,12 +166,13 @@ namespace Siltline
             ReviewPending = ReviewPending || first || report.Safe || report.At-g.ReportedAt>=240 ||
                 report.Number!=g.Acknowledged || report.AtPoint!=g.Position || report.Contact!=g.Contact ||
                 report.Working!=g.Busy || report.Paused!=g.WorkPaused || report.Reply!=g.Reply ||
-                report.Garrison!=g.Garrison || report.Held!=g.Held ||
+                report.Garrison!=g.Garrison || report.Held!=g.Held || report.Entry.Active!=g.Entry.Active ||
                 report.Number>=g.Issued && report.Destination!=g.Destination;
             // A crew can discover a blocked approach after acknowledging the order.
             // Announce the change once, never for a superseded trip.
             bool failedLater=report.Number>0 && report.Reply!=g.Reply &&
-                report.Reply is OrderReply.Short or OrderReply.Unreachable;
+                (report.Reply is OrderReply.Short or OrderReply.Unreachable ||
+                 report.Reply==OrderReply.Refused && g.Entry.Active);
             if (report.Number==g.Issued && (report.Number>g.Acknowledged || failedLater))
             {
                 Caption(g,now,report.Response ?? "Copy",false,0,report.AtPoint,report.At);
@@ -251,6 +257,7 @@ namespace Siltline
             g.Reply=report.Reply;
             g.Garrison = report.Garrison;
             g.Held = report.Held;
+            g.Entry=report.Entry;
             g.GarrisonName = report.GarrisonName;
             if (!g.Pending) g.ApplyOrder(report.Accepted,report.Destination);
         }
@@ -260,6 +267,7 @@ namespace Siltline
     {
         public readonly int Id, Number, At, Wounded, Present, Garrison, Held, Dead;
         public readonly OrderDetails Accepted;
+        internal readonly EntryReport Entry;
         public readonly OrderReply Reply;
         public bool Unable => Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short or OrderReply.HeldUp;
         public readonly bool Safe, Contact, Moving, Working, Paused, OnMission;
@@ -288,12 +296,15 @@ namespace Siltline
             Wounded = Present = Held = Dead = 0;
             Contact = Moving = false;
             Garrison = -1;
+            Entry=default;
             for (int i = 0; i < People.Length; ++i)
             {
                 var member = s.People[i];
                 if (GarrisonName==null && member.Inside) GarrisonName=member.Building.Name;
                 var p = member == s.Leader || s.Safe || s.Wiped ? new PersonReport(member,tick) : s.LocalReports[i];
                 People[i] = p;
+                if (p.Entry.Active && p.Entry.Building==s.Garrison?.Id && (!Entry.Active || p.Entry.At>Entry.At))
+                    Entry=p.Entry;
                 if (p.Condition==Condition.Dead) ++Dead;
                 else if (p.Condition != Condition.Unable) ++Present;
                 if (p.Condition == Condition.Injured || p.Condition == Condition.Unable) ++Wounded;

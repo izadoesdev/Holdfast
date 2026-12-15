@@ -155,7 +155,7 @@ namespace Siltline
                 var p=MapPoint(b.Center);
                 float size=ExpandedMap?7:4.5f;
                 Paint(new Rect(p.x-size*.5f-1,p.y-size*.5f-1,size+2,size+2),ink);
-                Paint(new Rect(p.x-size*.5f,p.y-size*.5f,size,size),known.side>0?unitBlue:known.side<0?accent:Fade(paper,.6f));
+                Paint(new Rect(p.x-size*.5f,p.y-size*.5f,size,size),known.entry.Active?amber:known.side>0?unitBlue:known.side<0?accent:Fade(paper,.6f));
             }
             var depot=Game.Company.Depot;
             for(int i=0;i<Game.Sites.Count;++i)
@@ -977,9 +977,10 @@ namespace Siltline
                     // A work of ours that isn't working says why on its label.
                     var crew=b.BuiltBy>0 ? Game.CrewStatus(b) : null;
                     if (!focus && crew==null && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
-                    if (!Roof(b,out var top)) continue;
                     var known=Known(b);
-                    Marker(top,b.Service?.Name ?? b.Name,crew ?? StructureStatus(b,known),30,crew!=null?amber:known.side>0?unitBlue:known.side<0?accent:quiet,
+                    if (known.entry.Active) DoorMeter(b,known.entry,bounds,near);
+                    if (!Roof(b,out var top)) continue;
+                    Marker(top,b.Service?.Name ?? b.Name,crew ?? StructureStatus(b,known),30,crew!=null||known.entry.Active?amber:known.side>0?unitBlue:known.side<0?accent:quiet,
                         crew!=null && Game.NeedsCrew(b)?Action.Man:Action.Structure,b.Id,bounds,
                         StructureKey|b.Id,alpha:near);
                 }
@@ -1055,7 +1056,7 @@ namespace Siltline
 
         // The map, badges and close labels use the same reports. Rebuild
         // once per draw: inspecting a person can change Picture mid-tick.
-        (int side,int held,int age)[] garrisons=new (int,int,int)[64];
+        (int side,int held,int age,EntryReport entry)[] garrisons=new (int,int,int,EntryReport)[64];
         void ReadGarrisons()
         {
             if (Buildings.Count>garrisons.Length)
@@ -1063,7 +1064,11 @@ namespace Siltline
             System.Array.Clear(garrisons,0,Buildings.Count);
             foreach (var g in Units)
             {
-                if (g.Garrison<0 || g.Garrison>=Buildings.Count || g.Safe || g.ReportedAt<0 || g.Held<=0) continue;
+                if (g.Safe || g.ReportedAt<0) continue;
+                var entry=g.Entry;
+                if (g.Ready && entry.Active && entry.Building<Buildings.Count && entry.At>=garrisons[entry.Building].entry.At)
+                    garrisons[entry.Building].entry=entry;
+                if (g.Garrison<0 || g.Garrison>=Buildings.Count || g.Held<=0) continue;
                 ref var report=ref garrisons[g.Garrison];
                 report.side=1;
                 report.held+=g.Held;
@@ -1088,11 +1093,11 @@ namespace Siltline
                 {
                     int age=Game.Ticks-c.At;
                     if (report.side<0 && age>=report.age) continue;
-                    if (b.Contains(c.Position,.5f)) report=(-1,0,age);
+                    if (b.Contains(c.Position,.5f)) report=(-1,0,age,report.entry);
                 }
             }
         }
-        bool Occupied(Structure b) => garrisons[b.Id].side!=0;
+        bool Occupied(Structure b) => garrisons[b.Id].side!=0 || garrisons[b.Id].entry.Active;
 
         // Read by the player checks: where a unit's close-up label was drawn.
         // The point where the label meets its leader line, in screen pixels.
@@ -1109,11 +1114,12 @@ namespace Siltline
             Project(b.Center.World(Game.Map.Natural(b.Center)+b.Height),out top);
 
         // With fog on, only roll calls and sightings establish occupancy.
-        (int side,int held,int age) Known(Structure b) => garrisons[b.Id];
+        (int side,int held,int age,EntryReport entry) Known(Structure b) => garrisons[b.Id];
 
         readonly Dictionary<int,((int,int,int,int,int,int) key,string text)> structureLines=new();
-        string StructureStatus(Structure b,(int side,int held,int age) known)
+        string StructureStatus(Structure b,(int side,int held,int age,EntryReport entry) known)
         {
+            if (known.entry.Active) return EntryLine(known.entry);
             // A blank on the radio map is not evidence of an empty building.
             // Keep the age of the actual observation, even on the first second.
             int seconds=known.age/20;
@@ -1129,12 +1135,30 @@ namespace Siltline
             return text;
         }
 
+        // Anchor the balance to the opening even when the roof is off screen.
+        // Keep the people underneath visible and leave their hit tests alone.
+        void DoorMeter(Structure b,EntryReport entry,Rect bounds,float alpha)
+        {
+            if (!Project(b.Doorway.World(Game.Map.Natural(b.Center)+b.Floor+b.DoorHeight),out var p)) return;
+            var bar=new Rect(p.x-27,p.y-12,54,10);
+            if (!bounds.Contains(bar.min) || !bounds.Contains(bar.max) || !Clear(bar)) return;
+            reserved.Add(bar);
+            Paint(bar,Fade(ink,alpha));
+            Block(p.x-24,bar.y+3,23,4,Fade(accent,alpha));
+            Block(p.x+1,bar.y+3,23,4,Fade(unitBlue,alpha));
+            float x=p.x+.23f*entry.Progress;
+            Block(x-2,bar.y,4,10,Fade(ink,alpha));
+            Block(x-1,bar.y+1,2,8,Fade(entry.Joined?white:amber,alpha));
+            if (bar.Contains(mouse)) hint=StructureHint(b);
+        }
+
         // A compact chart mark for the distant view: holder colour, people
         // inside, one pip per level of fortification and a bar for damage.
         void Badge(Vector2 p,Structure b,int side,int held)
         {
-            var tint=side>0?unitBlue:side<0?accent:quiet;
-            float width=side==0?22:36;
+            var entry=Known(b).entry;
+            var tint=entry.Active?amber:side>0?unitBlue:side<0?accent:quiet;
+            float width=side==0 && !entry.Active?22:36;
             var r=new Rect(p.x-width*.5f,p.y-10,width,19);
             if (!Clear(r)) { Dot(p,8,ink); Dot(p,5,tint); return; }
             reserved.Add(r);
@@ -1143,7 +1167,9 @@ namespace Siltline
             Paint(r,over?raised:Fade(ink,side==0?.72f:1));
             Block(r.x,r.y,2,r.height,tint);
             Icon(30,r.x+4,r.y+2,14,tint);
-            if (side!=0) Code(held>0?Number(held):"!",r.x+27,r.y+9,white,11,Align.Center);
+            if (entry.Active || side!=0) Code(entry.Active || held==0?"!":Number(held),r.x+27,r.y+9,white,11,Align.Center);
+            if (entry.Active && entry.Progress!=0)
+                Block(r.x+2,r.y,(r.width-2)*Mathf.Abs(entry.Progress)*.01f,2,entry.Progress>0?unitBlue:accent);
             for (int i=0;i<b.Fortification;i++) Block(r.x+4+i*7,r.yMax-4,5,2,amber);
             if (b.Damaged) Block(r.x+2,r.yMax-1,(r.width-2)*b.Integrity,1,accent);
         }

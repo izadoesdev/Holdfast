@@ -1253,6 +1253,7 @@ namespace Siltline.Editor
             DistrictModels(vale);
             WindowWatch(vale);
             CloseWatch();
+            DoorContest();
             TerraceWatch();
             // Both ends are open, but the segment clips the far corner beyond
             // the circular scenery obstacle. Check the swept path, not just stops.
@@ -1595,6 +1596,148 @@ namespace Siltline.Editor
             Require(inside && outside,$"close window encounter: inside {inside}, outside {outside}");
         }
 
+        static void DoorContest()
+        {
+            var flat=Vale.Load();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            flat.props=new[]{new Vale.Prop {model="Farm",x=210,z=211,size=1,radius=3.6f}};
+            var map=new Battlefield(flat);
+            var house=map.Structures.Find(b=>b.Model=="Farm");
+            Section Team(int side,int key)
+            {
+                var s=new Section(0,side,Role.Line,"Door",house.Door,-1,map,key);
+                s.Accepted=new OrderDetails { Kind=Intent.Garrison,Building=house.Id };
+                s.Garrison=house;
+                s.LastOrder=s.LastReceived=1;
+                foreach (var p in s.People) p.LastOrder=1;
+                return s;
+            }
+            int tick=0;
+            var visitors=Team(1,10);
+            var residents=Team(-1,30);
+            var visitor=visitors.Leader;
+            var guard=residents.Leader;
+            var desk=new CommandPost();
+            desk.Register(visitors);
+            var record=desk.Units[0];
+            void Arrive(Person p)
+            {
+                p.Position=p.Previous=house.Door;
+                Require(p.Hold(map,house,p.Team.LastOrder),"door order rejected");
+            }
+            void Step()
+            {
+                ++tick;
+                foreach (var s in map.Residents)
+                    foreach (var p in s.People)
+                        if (p.Building!=null) p.Step(map,tick);
+                house.Census();
+                house.ResolveEntry(map,tick);
+            }
+            // A distant reservation must not own the house. Leave the visitor
+            // off the movement clock until the nearer team has crossed.
+            visitor.Position=visitor.Previous=house.Door+(house.Door-house.Center).normalized*35;
+            Require(visitor.Hold(map,house,1) && visitor.Post>=0,"remote reservation");
+            Arrive(guard);
+            for (int i=0;i<300 && !guard.AtPost;i++) guard.Step(map,++tick);
+            house.Census();
+            Require(guard.AtPost && house.Side==-1 && visitor.Post<0 && !house.Contested,"remote reservation excluded arrival");
+            int window=guard.Post;
+            Arrive(visitor);
+            for (int i=0;i<100 && !guard.Meeting;i++) Step();
+            Require(guard.Meeting && !guard.AtPost && !visitor.Inside && !record.Entry.Active,"entry bypassed door or radio");
+            Step();
+            // Interrupt the descent, then reissue. No lost window or progress
+            // from the first approach, even halfway between junctions.
+            visitors.Accepted.Kind=Intent.Hold;
+            visitors.Garrison=null;
+            visitor.Accept(map,visitor.Position,++visitors.LastOrder);
+            for (int i=0;i<300 && !guard.AtPost;i++) Step();
+            Require(!house.Contested && guard.AtPost && guard.Post==window && guard.Position==house.Post(window) &&
+                visitor.Building==null,"interrupted challenge lost a post or kept running");
+            visitors.Accepted.Kind=Intent.Garrison;
+            visitors.Garrison=house;
+            visitors.LastReceived=++visitors.LastOrder;
+            foreach (var p in visitors.People) p.LastOrder=visitors.LastOrder;
+            Arrive(visitor);
+            for (int i=0;i<400 && !guard.AtDoorway;i++) Step();
+            Require(guard.AtDoorway && guard.Position==house.Doorway && guard.Lift==0 && !guard.AtPost,"door skipped the indoor route");
+            Require(FieldHud.Status(new PersonReport(guard,tick))=="At door" &&
+                !new Look(visitor,tick,true).Sees(map,guard),"door lost its report or exposed a hidden occupant");
+            for (int i=0;i<25;i++) Step();
+            var packet=new RollCall(visitors,tick);
+            var other=new RollCall(residents,tick);
+            Require(packet.Entry.Active && packet.Entry.Progress<0 && packet.Entry.Progress==-other.Entry.Progress &&
+                packet.Held==0 && other.Held==1 && !record.Entry.Active,"door balance or early report");
+            guard.Hold(map,house,guard.LastOrder);
+            Step();
+            Require(guard.AtDoorway && new PersonReport(guard,tick).Entry.Progress>=other.Entry.Progress,
+                "repeated building order reset progress");
+            Arrive(visitors.People[1]);
+            Arrive(visitors.People[2]);
+            for (int i=0;i<100 && new PersonReport(visitor,tick).Entry.Progress<=0;i++) Step();
+            desk.Receive(packet,tick);
+            Require(record.Entry.Progress<0 && record.Activity==packet.Entry.Status && desk.Contacts.Count==0,
+                "late report disclosed current progress or unseen occupants");
+            desk.Receive(new RollCall(visitors,tick),tick);
+            Require(record.Entry.Progress>0 && house.Side==-1 && !visitor.Inside,"arrivals did not reverse the encounter");
+            for (int i=0;i<450 && !visitor.AtPost;i++)
+            {
+                Step();
+                Require(!guard.Inside || !visitor.Inside,"two sides shared a window");
+            }
+            Require(visitor.AtPost && house.Side==1 && guard.Building==null && residents.Garrison==null &&
+                !house.Contested && guard.Mobile,"handover lost a person or retained an assignment");
+
+            // Reverse sides. One visitor against the settled group must be
+            // turned away once, with no free retries after losing the order.
+            residents.Garrison=house;
+            residents.Accepted.Building=house.Id;
+            Arrive(guard);
+            for (int i=0;i<600 && guard.Building!=null;i++) Step();
+            Require(guard.Building==null && residents.Garrison==null && residents.Reply==OrderReply.Refused &&
+                house.Side==1 && !house.Contested && guard.Mobile,"defence never resolved or silently restarted");
+            residents.Garrison=house;
+            residents.Accepted.Building=house.Id;
+            Arrive(guard);
+            for (int i=0;i<300 && !house.Contested;i++) Step();
+            Require(house.Contested,"fresh entry order could not retry");
+            foreach (var p in visitors.People)
+                if (p.Inside) p.Wound(true,tick);
+            for (int i=0;i<350 && !guard.AtPost;i++) Step();
+            Require(guard.AtPost && house.Side==-1 && !house.Contested && !visitor.Inside &&
+                visitor.Health==Condition.Unable && map.Routes.Free(visitor.Position,Travel.Foot),
+                "incapacitated occupants blocked entry or were lost");
+
+            // Exercise actual order delivery, crowd movement and the round trip
+            // to the command post, then stop a live challenge via the player API.
+            var game=new Skirmish(flat);
+            house=game.Map.Structures.Find(b=>b.Model=="Farm");
+            var home=game.StageCheck(-1,Role.Line,house.Door);
+            foreach (var p in home.People)
+            {
+                p.Position=p.Previous=house.Door;
+                Require(p.Hold(game.Map,house,1),"resident entry");
+            }
+            for (int i=0;i<240;i++) game.Tick();
+            var guests=game.StageCheck(1,Role.Line,house.Door);
+            var group=game.Groups[guests.Id];
+            Require(game.Garrison(group,house),"occupied building order refused");
+            for (int i=0;i<300 && !group.Entry.Active;i++) game.Tick();
+            Require(group.Entry.Active && group.Held==0 && group.Target==house.Id,"no radio challenge from player order");
+            game.Stop(group);
+            for (int i=0;i<180;i++) game.Tick();
+            Require(group.Holding && !group.Entry.Active && !house.Contested && house.Side==-1 &&
+                Array.TrueForAll(guests.People,p=>p.Building==null),"Hold left an active door challenge");
+            Require(game.Garrison(group,house),"could not reissue entry after Hold");
+            for (int i=0;i<300 && !group.Entry.Active;i++) game.Tick();
+            Require(group.Entry.Active,"reissued entry did not reach the door");
+            house.Integrity=0;
+            for (int i=0;i<120;i++) game.Tick();
+            Require(!house.Contested && house.Inside==0 && !group.Entry.Active && group.Target<0 &&
+                Array.TrueForAll(home.People,p=>!p.Meeting && p.Building==null),"collapsed door kept its contest");
+        }
+
         static void TerraceWatch()
         {
             var flat=Vale.Load();
@@ -1624,10 +1767,15 @@ namespace Siltline.Editor
             while (++tick<350 && !p.AtPost)
             {
                 var lift=p.Lift;
+                var start=p.Position;
                 p.Step(map,tick);
+                if (p.Inside) Require((p.Position-start).sqrMagnitude+Mathf.Pow(p.Lift-lift,2)<=
+                    Mathf.Pow(p.Team.Stats.Speed*.62f*Skirmish.Step+.0001f,2),"stair movement exceeded one stride");
                 Require(Mathf.Abs(p.Lift-lift)<.2f,"jump between floors");
                 Entrance();
                 climbed|=p.Lift>Structure.Upstairs && p.Lift<Structure.RoofLevel;
+                if (p.Lift>Structure.Upstairs && p.Lift<Structure.RoofLevel)
+                    Require(FieldHud.Status(new PersonReport(p,tick))=="Stairs","reported the roof before reaching it");
                 if (p.CrossingDoor && !house.Contains(p.Position))
                     Require(new Look(visitor,tick,true).Sees(map,p),"lost a visitor still outside the door");
                 else if (p.Inside && !p.AtPost)

@@ -892,6 +892,8 @@ namespace Siltline
             p.Duty==Duty.Evacuated ? p.Dragging?"Dragged":"Carried" : p.Condition==Condition.Unable ? "Down" :
             p.Transferring ? "Transfer" : p.HeldUp ? "Held up" :
             p.Smoking ? "On break" :
+            p.Entry.Active && p.Building<0 ? "At door" :
+            p.IndoorPosition!=null && p.Duty is Duty.Moving or Duty.Holding ? p.IndoorPosition :
             p.Duty switch
             {
                 Duty.Carrying => p.Dragging?"Dragging":"Carrying", Duty.Assisting => p.Approaching?"To aid":"Helping",
@@ -905,7 +907,7 @@ namespace Siltline
             };
 
         Color32 StatusTint(in PersonReport p) => p.Recovered ? quiet : p.Condition is Condition.Unable or Condition.Dead ? accent :
-            p.Condition is Condition.Injured or Condition.Exhausted || p.HeldUp ||
+            p.Condition is Condition.Injured or Condition.Exhausted || p.HeldUp || p.Entry.Active ||
                 p.Duty is Duty.SeekingShelter or Duty.Carrying or Duty.Assisting ? amber : calm;
 
         static readonly string[] temperNames=System.Enum.GetNames(typeof(Disposition));
@@ -1004,9 +1006,13 @@ namespace Siltline
         bool ShowSupport(Group g) => play.Selection.Count==1 && play.SelectedPerson<0 &&
             Game.CanOrder(g) && g.Role is Role.Drone or Role.Mortar or Role.Sniper or Role.AntiArmor;
 
+        string EntryLine(EntryReport entry) => entry.Progress==0 ? entry.Status :
+            Join(entry.Status,Phrase(" / {0}%",Mathf.Abs(entry.Progress)));
+
         string Activity(Group g)
         {
             var label=g.DescribeActivity(out var detail);
+            if (g.Entry.Active && !g.Pending && g.Ready) return EntryLine(g.Entry);
             if (detail==Group.ActivityDetail.Trench)
             {
                 int inside=0,watch=0,alert=0;
