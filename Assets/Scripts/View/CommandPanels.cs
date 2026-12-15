@@ -373,10 +373,10 @@ namespace Siltline
                 Join(Phrase("{0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
                     Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)));
             var study=f.ActiveStudy??f.NextProject;
-            string status=f.StudyQueuePaused ? "Queue paused" : !f.HasLab ? "No lab" :
-                f.ActiveStudy!=null ? Minutes(f.StudySecondsLeft) :
-                study!=null && study.Cost>f.ResearchPoints ? Phrase("Need {0} RP",study.Cost-f.ResearchPoints) :
-                f.AutoResearch ? "Auto research on" : "Choose studies in Research   U";
+            string status=StudyWait(f);
+            if (f.ActiveStudy!=null)
+                status=status==null ? Minutes(f.StudySecondsLeft) : Join(status,"   /   ",Minutes(f.StudySecondsLeft));
+            else status??=f.AutoResearch ? "Auto research on" : "Choose studies in Research   U";
             Stock(273,101,"Research",Phrase("{0} RP",f.ResearchPoints),-1,paper,
                 study==null?status:Join(study.Name,"   /   ",status));
             int earned=f.EarnedPoints;
@@ -736,7 +736,7 @@ namespace Siltline
             {
                 var step=ResearchNode.For(next.Value);
                 int at=f.StudyIndex(step);
-                note=f.ActiveStudy?.Id==next ? Join(!f.HasLab || play.Paused?"Paused ":"Studying ",Minutes(f.StudySecondsLeft))
+                note=f.ActiveStudy?.Id==next ? Join(StudyWait(f)??"Studying"," ",Minutes(f.StudySecondsLeft))
                     : at>=0 ? Phrase("Queued {0}",at+1) : step.Name;
                 if (over) hint=Join(error,"  /  Click to view research");
             }

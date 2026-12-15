@@ -117,9 +117,9 @@ namespace Siltline.Editor
             Require(f.ResearchPoints==1 && f.EarnedPoints==1 && f.LabTicks==0,"Lab failed to resume");
         }
 
-        static void StudyQueue(Vale vale)
+        static void StudyQueue(FieldGame field,FieldHud hud)
         {
-            var game=new Skirmish(vale);
+            var game=field.Game;
             var f=game.Company;
             var queue=f.PlannedStudies;
             ulong empty=game.StateHash();
@@ -148,7 +148,15 @@ namespace Siltline.Editor
             Require(f.ActiveStudy?.Id==Tech.Snipers && queue.Count==2 && f.SpentPoints==3 &&
                 game.PlanResearch(Tech.Sandbags)==null && game.PlanResearch(Tech.Drones)!=null,
                 "Queue failed to start, allow additions or reject duplicates");
+            Require(hud.StudyWait(f)==null,"Running research reported a delay");
+            field.Act(Action.Pause);
+            string paused=hud.StudyWait(f);
             lab.Lost=true;
+            string offline=hud.StudyWait(f);
+            field.Act(Action.Pause);
+            Require(!string.IsNullOrEmpty(paused) && !string.IsNullOrEmpty(offline) &&
+                paused!=offline && hud.StudyWait(f)==offline,
+                "Research did not distinguish a paused game from a lost lab after resuming");
             int time=f.StudyTicksLeft, income=f.LabTicks;
             f.AdvanceResearch();
             Require(f.StudyTicksLeft==time && f.LabTicks==income && queue.Count==3 &&
@@ -166,7 +174,7 @@ namespace Siltline.Editor
                 "Learned project queued again or player plan leaked to the rival");
         }
 
-        static void ChangePriority(Vale vale)
+        static void StudyQueue(Vale vale)
         {
             var game=new Skirmish(vale);
             var f=game.Company;
@@ -176,7 +184,8 @@ namespace Siltline.Editor
             try
             {
                 var field=root.AddComponent<FieldGame>();
-                typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
+                var bind=typeof(FieldGame).GetProperty(nameof(FieldGame.Game));
+                bind.SetValue(field,game);
                 var hud=root.AddComponent<FieldHud>();
                 hud.BindSupplyCheck(field);
                 var goal=ResearchNode.For(Tech.Recall);
@@ -202,9 +211,18 @@ namespace Siltline.Editor
                         $"Priority change hid the first prerequisite at width {span}");
                     Require(game.ClearStudies()==null,"Could not clear the research queue");
                 }
+                // The queue states below expect a fresh battle.
+                bind.SetValue(field,new Skirmish(vale));
+                StudyQueue(field,hud);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
 
+        static void ChangePriority(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var f=game.Company;
+            var q=f.PlannedStudies;
             Require(game.PlanResearch(Tech.Tanks)==null && game.PlanResearch(Tech.MobileRelay)==null &&
                 game.PrioritizeStudy(Tech.MobileRelay)==null && q.Count==6 &&
                 q[0].Id==Tech.Carriers && q[1].Id==Tech.AFV && q[2].Id==Tech.MobileRelay &&

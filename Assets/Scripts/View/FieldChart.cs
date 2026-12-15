@@ -1330,7 +1330,9 @@ namespace Siltline
                 float price=card.width>0?card.y-26:h-40;
                 y=Mathf.Min(y,price-34);
             }
-            Tag(text,new Vector2(mouse.x,y),paper,15,true);
+            if (ResearchOpen && hoveredStudy is Rect study)
+                Tag(text,new Vector2(mouse.x,study.center.y<h*.5f ? study.yMax+20 : study.yMin-20),paper,15);
+            else Tag(text,new Vector2(mouse.x,y),paper,15,true);
         }
 
         // Messages sit centred over the field, above the unit card.
