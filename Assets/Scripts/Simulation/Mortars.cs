@@ -524,7 +524,10 @@ namespace Siltline
         void Incoming(in Shell round,bool react)
         {
             var at=round.Landing.Ground();
-            foreach (var p in people)
+            var area=Nearby(at,22);
+            for (int y=area.yMin;y<area.yMax;y++)
+            for (int x=area.xMin;x<area.xMax;x++)
+            for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
             {
                 if (p.Team.Isolated || !p.Mobile || !p.Team.Stats.Human || p.Inside) continue;
                 float d=DistanceSquared(p.Position,at);
@@ -541,43 +544,12 @@ namespace Siltline
             Burst(new Shell(landing,landing,side,Ticks,0,false,true,false),StruckBuilding(at));
         }
 
-        // Fragments fall off with the square of distance; lying flat or in a
-        // trench takes most of them away, walls take them all.
         void Burst(in Shell round,Structure building)
         {
             var at=round.Landing.Ground();
             if (building!=null) Damage(building,.24f,at);
             else DamageFreight(at);
-            foreach (var p in people)
-            {
-                if (p.Team.Isolated || !p.Mobile) continue;
-                float d2=DistanceSquared(at,p.Position);
-                if (d2>=55*55) continue;
-                // A closed building separates both pressure and damage, including parked vehicles.
-                if ((p.Inside ? p.Building : null)!=building) continue;
-                float d=Mathf.Max(1.2f,Mathf.Sqrt(d2));
-                if (p.Team.Stats.Human)
-                {
-                    p.Suppress(at,1.5f*(1-d/55),Ticks);
-                    if (d<25) p.Team.Spacing=Mathf.Min(1,p.Team.Spacing+.25f);
-                }
-                if (d>40) continue;
-                if (!p.Team.Stats.Human)
-                {
-                    bool armored=Profile.Armored(p.Team.Role);
-                    if (d<(armored ? 2.5f : 8) && Roll()<(armored ? .18f : .7f)*(1-d/(armored ? 2.5f : 8))) p.Wound(false,Ticks,Of(round.Side));
-                    continue;
-                }
-                float exposure;
-                if (p.Inside) exposure=.5f;
-                else if (Map.Sheltered(p.Position)) exposure=d<3 ? .5f : .06f;
-                else exposure=p.Stance==Stance.Prone || p.DiveUntil>Ticks ? .26f : p.Stance==Stance.Crouch ? .66f : 1;
-                if (p.Sheltered && !p.Inside) exposure*=.4f;
-                if (!p.Inside && !Map.ClearView(at,.6f,p.Position,.8f)) continue;
-                float hit=1-Mathf.Exp(-exposure*81/(d*d));
-                if (Roll()<hit)
-                    p.ResolveInjury(Map,Roll()<(d<6 ? .6f : .25f),Roll(),Ticks,(p.Position-at).normalized,false,Of(round.Side),blast:true);
-            }
+            Explode(BlastCharge.Mortar,at,round.Side,building);
         }
     }
 }

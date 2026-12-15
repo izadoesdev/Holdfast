@@ -45,12 +45,13 @@ namespace Siltline.Editor
         {
             var flat=Flat(vale);
             var report=new StringBuilder($"Balance {Trials} trials/row, gap={Distance}, {Seconds}s + flight, p50/p90 ticks (NA=unreached)");
-            foreach (var role in new[]{Role.Tank,Role.AntiArmor,Role.IFV,Role.Line})
+            foreach (var (role,opponent) in new[]{
+                (Role.Tank,Role.Tank),(Role.AntiArmor,Role.Tank),(Role.IFV,Role.Tank),
+                (Role.Line,Role.Line),(Role.Tank,Role.Line)})
             foreach (int side in new[]{1,-1})
             {
-                var opponent=role==Role.Line ? Role.Line : Role.Tank;
                 string label=$"{role} side={side} vs {opponent}";
-                int shots=0,hits=0,dry=0,unresolved=0;
+                int shots=0,hits=0,dry=0,unresolved=0,bursts=0,harmless=0;
                 var first=new int[Trials];
                 var down=new int[Trials];
                 for (int i=0;i<Trials;i++)
@@ -80,6 +81,13 @@ namespace Siltline.Editor
                             Fault("unexpected grenade or target withdrawal");
                         foreach (var shot in game.Shots)
                         {
+                            // Hit records direct contact at launch. Count the
+                            // effect of HE, including misses, on its landing tick.
+                            if (opponent==Role.Line && shot.BlastRound && shot.LandingTick==game.Ticks)
+                            {
+                                ++bursts;
+                                if (!Array.Exists(target.People,p=>p.InjuryTick==game.Ticks)) ++harmless;
+                            }
                             if (shot.Tick!=game.Ticks) continue;
                             if (shot.Side!=side || !Near(source,shot.Muzzle) || !Near(target,shot.Impact))
                                 Fault("unrelated shot or return fire");
@@ -108,6 +116,7 @@ namespace Siltline.Editor
                     }
                 }
                 report.Append($" | {label} shots={shots} hits={hits} first={Times(first)} down={Times(down)} unresolved={unresolved} dry={dry}");
+                if (bursts>0) report.Append($" HE without injury={harmless}/{bursts}");
             }
             return report.ToString();
         }
