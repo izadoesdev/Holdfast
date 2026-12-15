@@ -632,8 +632,11 @@ namespace Siltline
             if (Covered(g.Position,true,g.Stats.RoundCost)) return;
             if (low) ++shortages;
             ++fieldShortages;
-            if (!recovering.ContainsKey(g.Id))
-                requests.Add(new Request(Service.Freight,g.Position,g.EmptyAmmo?95:low?85:55,g.Id));
+            if (recovering.ContainsKey(g.Id)) return;
+            // Before a driver is chosen, use the yard's wheel network.
+            var at=Skirmish.Contested(desk,g,now) ?
+                Skirmish.Standoff(own,desk,map,now,g.Position,home,home) : g.Position;
+            requests.Add(new Request(Service.Freight,at,g.EmptyAmmo?95:low?85:55,g.Id));
         }
 
         static bool OnDuty(Group g)
@@ -750,6 +753,12 @@ namespace Siltline
 
         void Serve(Group g,Run run,Request request)
         {
+            bool standoff=request.Kind==Service.Freight && request.At!=desk.Units[request.Team].Position;
+            if (standoff && map!=null && !map.Routes.Reachable(g.Position,request.At,Travel.Wheel))
+            {
+                var at=Skirmish.Standoff(own,desk,map,now,desk.Units[request.Team].Position,g.Position,home);
+                request=new Request(Service.Freight,at,request.Priority,request.Team);
+            }
             bool same=run.Matches(request);
             if (!same)
             {
@@ -763,7 +772,7 @@ namespace Siltline
             if (same && run.Issued>=0 && !g.EnRoute && now-run.Issued<600 &&
                 (g.Destination-request.At).sqrMagnitude<12*12) return;
             bool park=request.Immobile && g.Role==Role.Ambulance ||
-                request.Kind==Service.Freight && Profile.Armored(desk.Units[request.Team].Role);
+                request.Kind==Service.Freight && !standoff && Profile.Armored(desk.Units[request.Team].Role);
             float gap=(g.Destination-request.At).sqrMagnitude;
             if (same && g.EnRoute && gap<10*10 && (!park || gap>=6*6)) return;
             var goal=request.At;
