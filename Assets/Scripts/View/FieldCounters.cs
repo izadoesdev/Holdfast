@@ -58,7 +58,8 @@ namespace Siltline
             public int Count, Age, First;
             public bool InSight;
         }
-        int[] contactKeys = new int[256];
+        int[] contactKeys = new int[256], contactOrder = new int[256];
+        int contactCount;
         EnemyCluster[] enemies = new EnemyCluster[256];
         // Letters drawn on counters and the unit under the pointer, for the player checks.
         int counterGlyphs;
@@ -267,6 +268,8 @@ namespace Siltline
             // Otherwise two rows can overlap for a notch before joining.
             float clusterHeight=CounterHeight+(clusterGrace>0 ? 2*CounterPad : 0);
             float halo=CounterPad*(clusterGrace>0 ? 1 : wideness);
+            const float previousMargin=10;
+            float maxReach=clusterWidth+3+(halo+previousMargin+(clusterGrace>0 ? CounterPad : 0));
             for (int k = 0; k < shownCount; ++k) parent[shown[k]] = shown[k];
             for (int a = 0; a < shownCount; ++a)
             for (int b = a+1; b < shownCount; ++b)
@@ -314,12 +317,15 @@ namespace Siltline
                         int j = shown[b];
                         if (parent[i]==parent[j]) continue;
                         ref var q = ref tracks[j];
+                        // Rule out distant columns before walking either tree.
+                        float dx=Mathf.Abs(r.x-(q.Target.x+q.Anchor.x));
+                        if (dx>=maxReach) continue;
                         // When a grid grows, check the pick area at both edges
                         // before committing to a layout that will immediately move.
                         bool settling=clusterGrace<=0 && (p.Hold>0 || q.Hold>0);
-                        float margin=(settling ? 0 : halo)+(p.Previous>=0 && p.Previous==q.Previous ? 10 : 0);
+                        float margin=(settling ? 0 : halo)+(p.Previous>=0 && p.Previous==q.Previous ? previousMargin : 0);
                         if (clusterGrace>0 && (sums[Root(i)].Size>1 || sums[Root(j)].Size>1)) margin+=CounterPad;
-                        if (Mathf.Abs(r.x-(q.Target.x+q.Anchor.x)) < clusterWidth+3+margin &&
+                        if (dx < clusterWidth+3+margin &&
                             Mathf.Abs(r.y-(q.Target.y+q.Anchor.y)) < clusterHeight+5+margin)
                             merged |= Join(i,j);
                     }
@@ -492,6 +498,30 @@ namespace Siltline
             return new Vector2(Mathf.Sin(angle),-Mathf.Cos(angle))*11.2f;
         }
 
+        // The picture is rebuilt each frame. Reuse the sorted keys only
+        // while the entire input sequence matches, never the reports.
+        void SortContacts(int n)
+        {
+            if (n>contactKeys.Length)
+            {
+                int capacity=Mathf.NextPowerOfTwo(n);
+                contactKeys=new int[capacity];
+                contactOrder=new int[capacity];
+                enemies=new EnemyCluster[capacity];
+            }
+            int i=0;
+            bool changed=n!=contactCount;
+            foreach (int key in play.Picture.Keys)
+            {
+                if (contactOrder[i]!=key) changed=true;
+                contactOrder[i++]=key;
+            }
+            if (!changed) return;
+            contactCount=n;
+            System.Array.Copy(contactOrder,contactKeys,n);
+            System.Array.Sort(contactKeys,0,n);
+        }
+
         // Enemy reports as round red counters: the shape that was seen and a
         // ring that empties as the report ages, without words. Reports that overlap merge,
         // in a fixed order so the merged counter does not wander.
@@ -501,14 +531,7 @@ namespace Siltline
             if (wideness <= 0) return;
             int drawn = glyphs;
             int n=play.Picture.Count;
-            if (n>contactKeys.Length)
-            {
-                int capacity=Mathf.NextPowerOfTwo(n);
-                contactKeys=new int[capacity];
-                enemies=new EnemyCluster[capacity];
-            }
-            play.Picture.Keys.CopyTo(contactKeys,0);
-            System.Array.Sort(contactKeys,0,n);
+            SortContacts(n);
             int clusters = 0;
             for (int i = 0; i < n; ++i)
             {

@@ -80,7 +80,7 @@ namespace Siltline
         IAsyncResult connecting;
         double connectDeadline, nextQuery, readDeadline, writeDeadline;
         int port;
-        bool closed;
+        bool closed, fromGuest;
         readonly Dictionary<string, (LanOffer game, double at)> seen = new();
         readonly byte[] datagram = new byte[64];
         readonly Queue<byte[]> incoming = new();
@@ -88,7 +88,7 @@ namespace Siltline
         readonly byte[] sendBuffer = new byte[HeaderSize + MaxControlPacket];
         readonly byte[] header = new byte[HeaderSize];
         readonly ArraySegment<byte>[] segment = new ArraySegment<byte>[1];
-        byte[] body;
+        byte[] body, spare;
         int read, written, incomingBytes, outgoingBytes;
 
         // Only talk to addresses on an attached IPv4 subnet or this machine.
@@ -233,7 +233,7 @@ namespace Siltline
             try
             {
                 if (!listener.Poll(0, SelectMode.SelectRead)) return null;
-                guest = new LanLink { peer = listener.Accept() };
+                guest = new LanLink { peer = listener.Accept(), fromGuest = true };
                 if (guest.peer.RemoteEndPoint is IPEndPoint remote && Local(remote.Address))
                 {
                     guest.Ready();
@@ -271,8 +271,9 @@ namespace Siltline
             outgoingBytes += packet.Length;
             if (outgoing.Count == 1)
             {
-                writeDeadline = Now + 15;
-                try { Flush(Now); }
+                double now = Now;
+                writeDeadline = now + 15;
+                try { Flush(now); }
                 catch (SocketException e) { return SocketFailure(e); }
             }
             return Connected;
@@ -339,7 +340,12 @@ namespace Siltline
                         Fail("Too much incoming LAN data.");
                         return;
                     }
-                    body = new byte[size];
+                    if (spare?.Length == size)
+                    {
+                        body = spare;
+                        spare = null;
+                    }
+                    else body = new byte[size];
                 }
                 else
                 {
@@ -355,6 +361,9 @@ namespace Siltline
             packet = incoming.Count == 0 ? null : incoming.Dequeue();
             if (packet == null) return false;
             incomingBytes -= packet.Length;
+            // The host consumes guest packets before the next Poll. Guests can
+            // retain host packets until their simulation reaches the packet tick.
+            if (fromGuest && packet.Length <= MaxControlPacket) spare = packet;
             return true;
         }
 
@@ -456,7 +465,7 @@ namespace Siltline
             peer?.Dispose();
             connecting = null;
             segment[0] = default;
-            body = null;
+            body = spare = null;
             outgoing.Clear();
             Found = Array.Empty<string>();
         }

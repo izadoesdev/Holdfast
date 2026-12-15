@@ -42,6 +42,8 @@ namespace Siltline
         readonly System.Random dice = new(7193);
         readonly List<RadioCall> pending = new();
         int playingLength = -1;
+        int mixUsed;
+        float appliedVolume = -1;
         Exchange current;
         (Line line,int start,int end,bool recorded) prepared;
         int next;
@@ -147,7 +149,11 @@ namespace Siltline
             // follows the mixer when rendering a recording faster than real time.
             if (!paused) clock += elapsed;
             float now = clock;
-            source.volume = .8f*Volume;
+            if (Volume!=appliedVolume)
+            {
+                source.volume = .8f*Volume;
+                appliedVolume = Volume;
+            }
             discipline.Mode = Chatter;
             foreach (var call in pending) Take(call,now);
             pending.Clear();
@@ -640,7 +646,10 @@ namespace Siltline
         {
             long started = Timings.Now;
             line.Speaker = line.Unit < 0 ? "Command" : game.OwnDesk.Units[line.Unit].Call;
-            System.Array.Clear(mix,0,mix.Length);
+            // A finished line leaves silence beyond its filtered tail. Keep
+            // the full clear for interrupted reads and optional recordings.
+            System.Array.Clear(mix,0,mixUsed);
+            mixUsed = mix.Length;
             int start = (int)(Rate*(line.Unit < 0 ? .04f : .09f));
             int end = 0;
             if (performances != null)
@@ -668,6 +677,7 @@ namespace Siltline
             prepared = default;
             int length = end > start ? Handset(line,start,end) : 0;
             if (length <= 0) { Debug.LogWarning("Radio missing: "+line.Caption); return; }
+            if (!recorded) mixUsed = length;
             long started = Timings.Now;
             output.SetData(mix,0);
             lastUnit = line.NamedUnit;

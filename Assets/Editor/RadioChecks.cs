@@ -110,6 +110,7 @@ namespace Siltline.Editor
             var voices=new SquadVoices(game,host.transform);
             var heard=new List<(string speaker,string caption)>();
             var recording=new List<float>();
+            int previousLength=0;
             voices.Heard=(speaker,caption,samples,length) =>
             {
                 heard.Add((speaker,caption));
@@ -118,6 +119,9 @@ namespace Siltline.Editor
                     if (!(Mathf.Abs(samples[i])<1)) throw new InvalidOperationException("Invalid radio sample: "+caption);
                     recording.Add(samples[i]);
                 }
+                for (int i=length;i<previousLength;i++)
+                    if (samples[i]!=0) throw new InvalidOperationException("Previous transmission bled past "+caption);
+                previousLength=length;
                 for (int i=0;i<4000;i++) recording.Add(0);
             };
             var net=game.Headquarters.Net;

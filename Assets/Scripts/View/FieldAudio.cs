@@ -42,8 +42,15 @@ namespace Siltline
             public BattleBus.Voice Voice;
             public Heard Cue;
             public float Start, Initial, Level, Target, Pan;
+
+            public void Aim(float gain,float pan)
+            {
+                Target=Initial*ListenerScale(gain,Cue.ListenerGain,Cue.Lane is Incoming or Blast);
+                Pan=pan;
+            }
         }
         (Vector2 focus,float span,float bearing) lastListener;
+        Vector2 listenerRight;
         readonly List<Playing> playing=new();
         readonly Stack<Playing> free=new();
         readonly Dictionary<int,Heard> warnings=new();
@@ -178,13 +185,13 @@ namespace Siltline
         // Gain, side and distance of a sound at `at`. The ear sits above the
         // middle of the view, higher the further out the view is, and zoomed far
         // out the battle drops to a murmur under the map.
-        static (float gain,float pan,float distance,float ground) Place(FieldCamera rig,Vector2 at)
+        (float gain,float pan,float distance,float ground) Place(FieldCamera rig,Vector2 at)
         {
             var offset = at-rig.Focus;
             float ground = offset.magnitude, height = rig.Span*.9f;
             float distance = Mathf.Sqrt(ground*ground+height*height);
             float gain = RangeGain(distance);
-            float pan = Mathf.Clamp(Vector2.Dot(offset,rig.Right)/Mathf.Max(18,rig.Span*.75f),-1,1)*.7f;
+            float pan = Mathf.Clamp(Vector2.Dot(offset,listenerRight)/Mathf.Max(18,rig.Span*.75f),-1,1)*.7f;
             return (gain,pan,distance,ground);
         }
 
@@ -260,7 +267,7 @@ namespace Siltline
                 // Right beside the shooter the pass would otherwise mask
                 // the attack at the very same screen position.
                 if (!heavy) separation=Mathf.Lerp(.2f,1,Mathf.Clamp01((closest-start).sqrMagnitude/25));
-                travel = Vector2.Dot(path,rig.Right)/Mathf.Max(13,rig.Span*.56f);
+                travel = Vector2.Dot(path,listenerRight)/Mathf.Max(13,rig.Span*.56f);
             }
             else Anonymous(report,Strength(Weapon.Rifle),0);
 
@@ -339,6 +346,7 @@ namespace Siltline
             mixer.Suspended=AudioListener.pause;
             mixer.MuteReturns=CombatVolume<=0 || AudioListener.volume<=0;
             if (AudioListener.pause) return;
+            listenerRight=rig.Right;
             float time = (float)(AudioSettings.dspTime-epoch);
             float dt = Mathf.Clamp(time-lastTime,0,.1f);
             lastTime = time;
@@ -376,15 +384,22 @@ namespace Siltline
                 if (lands>landedTo && lands<=tick) Landed(rig,shot);
             }
             landedTo=tick;
-            foreach (var round in game.Grenades)
+            // Both public lists are viewer-filtered. Index them to avoid
+            // boxing their enumerators on every frame.
+            var grenades=game.Grenades;
+            for (int i=0;i<grenades.Count;++i)
+            {
+                var round=grenades[i];
                 if (round.Explosion > heardTo && round.Explosion <= now) Hear(rig,round.Landing.Ground(),"Grenade",1,Grenade);
+            }
             for (;bursts<game.UnseenBursts;bursts++) Anonymous("Grenade",1,Grenade);
             for (;losses<game.UnseenLosses;losses++)
             {
                 Anonymous("MortarBlast",1.85f,WreckBoom);
                 Anonymous("Crush",.95f,WreckMetal,.046f);
             }
-            foreach (var round in game.Shells) Mortar(rig,round,now,speed,fraction);
+            var shells=game.Shells;
+            for (int i=0;i<shells.Count;++i) Mortar(rig,shells[i],now,speed,fraction);
             lastSpeed=speed;
             Collapses(rig);
             if (now>heardTo) VehicleLosses(rig,now);
@@ -404,7 +419,7 @@ namespace Siltline
             bool moved=!lastListener.Equals(listener);
             lastListener=listener;
             for (int i=0;i<playing.Count;i++)
-                FollowListener(rig,playing[i],time,dt,moved || i>=continuing);
+                FollowListener(rig,playing[i],time,dt,moved && i<continuing);
             UpdateMachines(time,dt);
         }
 
@@ -495,6 +510,9 @@ namespace Siltline
             p.Cue=item;
             p.Start=time+item.Delay;
             p.Initial=p.Level=gain;
+            // This frame already placed the cue. ListenerGain can include
+            // occlusion, so keep the same unoccluded numerator as a later move.
+            if (!item.Distant) p.Aim(RangeGain(item.Distance),item.CenterPan);
             voice.Pitch=warning ? 1 : item.Lane==WreckBoom ? .72f+.06f*Roll() : .94f+item.PitchShift+Roll()*.12f;
             voice.Pan=item.Pan;
             voice.Cutoff=Tone(item.Distance,perspective,item.Path.Cutoff);
@@ -525,7 +543,7 @@ namespace Siltline
         {
             foreach (var p in playing)
             {
-                var cue=p.Cue;
+                ref readonly var cue=ref p.Cue;
                 if (cue.Lane!=Incoming || cue.Explosion<=game.Ticks) continue;
                 float remaining=cue.Delay+(cue.Explosion-tick)*Skirmish.Step/speed-Mathf.Max(0,p.Start-time);
                 if (remaining>0) mixer.Retime(p.Voice,remaining);
@@ -608,7 +626,7 @@ namespace Siltline
         // A building coming down is heard like a blast.
         void Collapses(FieldCamera rig)
         {
-            var all = game.Structures;
+            var all = game.Map.Structures;
             if (fallen.Length < all.Count) System.Array.Resize(ref fallen,all.Count+16);
             for (int i = 0; i < all.Count; ++i)
             {
@@ -626,7 +644,7 @@ namespace Siltline
         {
             foreach (var bed in beds) bed.Target=0;
             float duck=quiet=Mathf.Lerp(1,.82f,Mathf.Max(intensity,duckPass)*CombatVolume);
-            var groups = game.OwnGroups;
+            var groups = game.OwnDesk.Units;
             for (int i = 0; i < groups.Count; ++i)
             {
                 var g = groups[i];
@@ -635,8 +653,11 @@ namespace Siltline
                 if (!pose.Dead && !pose.Recovered) Add(rig,g.Id,g.Role,pose,duck);
             }
             for (int i = 0; i < seen.Count; ++i)
-                if (!Profile.Roster[(int)seen[i].Role].Human && !seen[i].Motion.Dead)
-                    Add(rig,-1-seen[i].Key,seen[i].Role,seen[i].Motion,duck);
+            {
+                var enemy=seen[i];
+                if (!Profile.Roster[(int)enemy.Role].Human && !enemy.Motion.Dead)
+                    Add(rig,-1-enemy.Key,enemy.Role,enemy.Motion,duck);
+            }
 
             // The visible delivery and our depot trucks aren't roster groups.
             // Use the same interpolated movement and offline hold as FieldView.
@@ -761,14 +782,13 @@ namespace Siltline
                 voice.Gain=p.Level*CombatVolume;
                 return;
             }
-            // The cue stays at its original point. Only a new cue or a camera
-            // move changes its targets. Fades and stereo sweeps run every frame.
+            // Only a camera move changes the targets set in Play.
+            // Fades and stereo sweeps run every frame.
             if (place)
             {
                 var (gain,center,distance,ground)=Place(rig,sound.At);
                 voice.Cutoff=Tone(distance,Perspective(ground,rig.Span),sound.Path.Cutoff);
-                p.Target=p.Initial*ListenerScale(gain,sound.ListenerGain,sound.Lane is Incoming or Blast);
-                p.Pan=center;
+                p.Aim(gain,center);
             }
             p.Level=Mathf.MoveTowards(p.Level,p.Target,p.Initial*dt*10);
             voice.Gain=p.Level*CombatVolume;
