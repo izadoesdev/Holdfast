@@ -350,10 +350,6 @@ namespace Siltline
             int paused=game.Ticks;
             int shortcut=field.Prefs.Fast.Value;
             Check(field.MatchSpeed==1,"match did not start at 1x");
-            Input(click:Action.ToggleSidebar);
-            yield return null;
-            Input();
-            yield return null;
             Input(click:Action.Speed,id:FieldGame.HalfSpeed);
             yield return null;
             Input();
@@ -469,6 +465,10 @@ namespace Siltline
             Check(!field.DiggingIn && field.Selection.Count==2 && game.Posture(squad)==Stance.Prone,"Esc lost orders");
             Input();
             yield return null;
+            Input(click:Action.ToggleRoster);
+            yield return null;
+            Input();
+            yield return null;
             Input(click:Action.Group,id:infantryId);
             yield return null;
             Frame(Panel.Field);
@@ -515,6 +515,10 @@ namespace Siltline
             yield return null;
             Frame(Panel.Field);
             Check(field.House==null && game.Supplies==supplies && !squad.Pending,"right-click confirmed house order");
+            Input();
+            yield return null;
+            Input(click:Action.ToggleScore);
+            yield return null;
             Input();
             yield return null;
             Input(click:Action.Town,right:true);
@@ -576,6 +580,10 @@ namespace Siltline
             yield return null;
             Frame(Panel.Field);
             PlayerCheck.Save(lens,lens.targetTexture,"TownContest");
+            Input(Key.M);
+            yield return null;
+            Input();
+            yield return null;
             Input(click:Action.MapLayer,id:(int)MapLayer.Control);
             yield return null;
             Input();

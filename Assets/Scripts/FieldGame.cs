@@ -20,7 +20,7 @@ namespace Siltline
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
         PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
-        AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleSidebar, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
+        AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, Updates, GetUpdate, AutoDownload, ReleasePage
     }
 
@@ -218,7 +218,7 @@ namespace Siltline
             QualitySettings.vSyncCount = 1;
 #endif
             Prefs = new Preferences();
-            #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
             Updates=Application.isBatchMode && SavedOptions.Flag("-check-updates")
                 ? new DesktopUpdate(PlayerCheck.Value("-update-archive")) : new DesktopUpdate();
 #else
@@ -1963,7 +1963,7 @@ namespace Siltline
                     {
                         case DesktopUpdate.Phase.Ready: Installer.Begin(Updates); break;
                         case DesktopUpdate.Phase.Available: Updates.Download(); break;
-                        case DesktopUpdate.Phase.Downloading: Updates.Cancel(); break;
+                        case DesktopUpdate.Phase.Downloading: Installer.CancelDownload(Updates); break;
                         case DesktopUpdate.Phase.Current:
                         case DesktopUpdate.Phase.Failed: Updates.Check(); break;
                     }

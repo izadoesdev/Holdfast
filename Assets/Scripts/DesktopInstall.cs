@@ -27,6 +27,12 @@ namespace Siltline
             SavedOptions.Save();
         }
 
+        internal void CancelDownload(DesktopUpdate update)
+        {
+            started=true; // An explicit cancel pauses automatic downloads until the next launch.
+            update.Cancel();
+        }
+
         internal void Begin(DesktopUpdate update)
         {
             if (Busy || update.State!=DesktopUpdate.Phase.Ready || Application.isBatchMode || Application.isEditor) return;

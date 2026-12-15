@@ -11,6 +11,8 @@ try {
         throw 'File verification failed. Download again.'
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if (Test-Path -LiteralPath $next) { throw 'Staging folder already in use.' }
+    $preparing = $true
     [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $next)
     foreach ($file in @('Siltline.exe','Siltline_Data/Managed/Assembly-CSharp.dll','MonoBleedingEdge','UnityPlayer.dll')) {
         if (!(Test-Path -LiteralPath (Join-Path $next $file))) { throw 'Incomplete Windows release.' }
@@ -29,6 +31,7 @@ try {
         if ((Test-Path -LiteralPath (Join-Path $Stage 'cancel')) -or [DateTime]::UtcNow -ge $end) { exit 1 }
         Start-Sleep -Milliseconds 200
     }
+    $preparing = $false
     # People sometimes extract the ZIP into Downloads. Move only game entries.
     foreach ($item in $items) {
         $dest = Join-Path $Root $item.Name
@@ -42,4 +45,8 @@ try {
     foreach ($dest in $installed) { Move-Item -LiteralPath $dest -Destination $next }
     if (Test-Path -LiteralPath $backup) { Get-ChildItem -LiteralPath $backup | Move-Item -Destination $Root }
     exit 1
+} finally {
+    if ($preparing -and (Test-Path -LiteralPath $next)) {
+        Remove-Item -LiteralPath $next -Recurse -Force
+    }
 }

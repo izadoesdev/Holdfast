@@ -317,7 +317,7 @@ namespace Siltline
             float x=page.x,y=page.y;
             PanelPlate(new Rect(x-32,y-28,page.width+64,page.height+56),ink);
             Text("Updates",x,y+23,43,white,Type.Heavy);
-            Code("INSTALLED   v"+Application.version,page.xMax,y+24,quiet,16,Align.Right);
+            Code("INSTALLED   v"+check.Installed,page.xMax,y+24,quiet,16,Align.Right);
             Block(x,y+69,page.width,1,steel);
             string status=installer.Busy ? "Preparing the new game" : state switch
             {

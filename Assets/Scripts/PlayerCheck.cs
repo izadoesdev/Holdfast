@@ -416,7 +416,11 @@ namespace Siltline
                 while (!File.Exists(Path.Combine(folder,"ready")) && !File.Exists(Path.Combine(folder,"failed")) &&
                     Time.realtimeSinceStartupAsDouble<limit) yield return null;
                 helper.Abort();
-                Require(File.Exists(Path.Combine(folder,"ready")) && !File.Exists(Path.Combine(folder,"apply")) ?
+                while (!File.Exists(Path.Combine(folder,"finished")) && Time.realtimeSinceStartupAsDouble<limit)
+                    yield return null;
+                Require(File.Exists(Path.Combine(folder,"ready")) && File.Exists(Path.Combine(folder,"finished")) &&
+                    !Directory.Exists(Path.Combine(folder,"new")) && !File.Exists(Path.Combine(folder,"apply")) &&
+                    Directory.Exists(Path.Combine(folder,"Probe.app","Contents")) ?
                     null : "Installer preparation failed: "+folder);
                 Directory.Delete(folder,true);
                 Debug.Log($"Headless check passed: verified public v{check.Version}, {check.Size} bytes, staged and cancelled");
@@ -537,25 +541,27 @@ namespace Siltline
                     !hud.HasPanelControl(Action.Group,0) && !hud.HasPanelControl(Action.Tab,0)
                     ? null : "New battle opened with management controls");
                 Save(lens,target,"FieldStart");
-                yield return Click(mouse,hud.ControlCenter(Action.ToggleSidebar));
+                yield return Click(mouse,hud.ControlCenter(Action.Build));
+                Save(lens,target,"BuildPanel");
                 float fullInset=hud.Inset;
                 var mapCenter=hud.ControlCenter(Action.Map);
-                yield return Click(mouse,hud.ControlCenter(Action.ToggleSidebar));
+                yield return Click(mouse,hud.ControlCenter(Action.Back));
                 Require(fullInset>0 && hud.Inset==0 && !hud.HasPanelControl(Action.Map,0) &&
-                    !hud.HasPanelControl(Action.Tab,0)?null:"Folded sidebar kept hidden controls");
+                    !hud.HasPanelControl(Action.Tab,0)?null:"Closed panel kept hidden controls");
                 yield return PressKey(UnityEngine.InputSystem.Key.R);
                 Require(hud.Keys && hud.Tab==2 && hud.HasPanelControl(Action.Buy,(int)Role.Line) &&
                     hud.Inset==fullInset?null:"Recruit did not reopen the order grid");
                 yield return Escape();
-                Require(!hud.Keys && hud.Inset<fullInset?null:"Esc did not restore the folded sidebar");
+                Require(!hud.Keys && hud.Inset<fullInset?null:"Esc did not return to field");
                 yield return Click(mouse,hud.ControlCenter(Action.Chart));
-                Require(hud.ExpandedMap && hud.Inset==fullInset?null:"Folded map was clipped");
+                Require(hud.ExpandedMap && hud.Inset==fullInset?null:"Map was clipped");
                 yield return Escape();
-                yield return Click(mouse,hud.ControlCenter(Action.ToggleSidebar));
+                yield return Click(mouse,hud.ControlCenter(Action.Build));
                 Canvas.ForceUpdateCanvases();
                 Require(hud.Inset==fullInset && hud.HasPanelControl(Action.Map,0) &&
                     hud.ControlCenter(Action.Map)==mapCenter &&
-                    field.Paused && field.Game.Ticks==0?null:"Sidebar round trip moved the map or advanced play");
+                    field.Paused && field.Game.Ticks==0?null:"Drawer round trip moved the map or advanced play");
+                yield return Click(mouse,hud.ControlCenter(Action.Back));
                 field.Act(Action.Pause);
                 for (int i=0;i<10;i++) yield return null;
                 field.Act(Action.Group,0);
@@ -827,7 +833,6 @@ namespace Siltline
                 var f=game.Company;
                 f.Supplies=1000;
                 f.Personnel=60;
-                yield return Click(mouse,hud.ControlCenter(Action.ToggleSidebar));
                 yield return Click(mouse,hud.ControlCenter(Action.Research));
                 Require(hud.ResearchOpen && hud.HasPanelControl(Action.Blueprint,(int)Works.Research) ? null : "Missing lab action");
                 Save(lens,target,"ResearchStart");
@@ -1034,6 +1039,7 @@ namespace Siltline
                 // The truck card and the map tab both open Supply. Wait for
                 // the previous selection's card to leave the HUD hit list.
                 for (int i=0;i<3;i++) yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.Chart));
                 yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Supply));
                 Require(hud.SupplyOpen ? null : "Supply tab did not open the overhead map");
                 Point(mouse,new Vector2(8,24));
@@ -1068,6 +1074,7 @@ namespace Siltline
                 Save(lens,target,"SupplyYard");
                 field.Act(Action.Chart);
                 yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.Recruit));
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Sniper));
                 yield return Click(mouse,hud.ControlCenter(Action.Tab,4));
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Hauler));
@@ -5794,7 +5801,7 @@ namespace Siltline
                 CheckButton(Action.ToggleRoster,0);
                 CheckButton(Action.ToggleUnit,0);
                 CheckButton(Action.ToggleScore,0);
-                CheckButton(Action.ToggleSidebar,0);
+                CheckButton(Action.Build,0);
                 CheckButton(Action.Halt,0);
                 Require(hud.Inset==0 && !hud.HasPanelControl(Action.Group,0) &&
                     !hud.HasPanelControl(Action.Posture,-1) && !hud.HasPanelControl(Action.Map,0)
@@ -5805,7 +5812,6 @@ namespace Siltline
                 CheckButton(Action.Posture,-1);
                 Require(!hud.HasPanelControl(Action.Group,0) && hud.Inset==0 ? null : "Unit details opened unrelated panels");
                 field.Act(Action.ToggleRoster);
-                field.Act(Action.ToggleSidebar);
                 yield return null;
                 CheckButton(Action.RosterPage,1);
                 CheckButton(Action.Posture,-1);
@@ -5813,7 +5819,6 @@ namespace Siltline
                 CheckButton(Action.Pause,0);
                 CheckButton(Action.Traffic,0);
                 CheckButton(Action.Menu,0);
-                CheckButton(Action.Enemy,0);
                 CheckButton(Action.Speed,FieldGame.HalfSpeed);
                 var slow=hud.Hit(hud.ControlCenter(Action.Speed,FieldGame.HalfSpeed),out _);
                 field.Act(slow.action,slow.value);
@@ -5830,18 +5835,24 @@ namespace Siltline
                 }
                 Save(lens,small,"CompactHUD");
                 var selected=field.First;
-                CheckButton(Action.ToggleSidebar,0);
-                field.Act(Action.ToggleSidebar);
+                CheckButton(Action.Build,0);
+                field.Act(Action.Build);
                 yield return null;
-                CheckButton(Action.ToggleSidebar,0);
+                CheckButton(Action.Back,0);
                 CheckButton(Action.Pause,0);
-                Require(!hud.HasPanelControl(Action.Speed,1) && hud.Inset==0 ? null : "Speed strip still active");
+                CheckButton(Action.Speed,1);
+                Require(hud.Inset>0 && !hud.HasPanelControl(Action.RosterPage,1) && hud.HasPanelControl(Action.Tab,0)
+                    ? null : "Build and roster open together");
                 CheckButton(Action.Posture,-1);
                 CheckButton(Action.Chart,0);
+                CheckButton(Action.Enemy,0);
                 Save(lens,small,"CompactRail");
-                field.Act(Action.ToggleSidebar);
+                field.Act(Action.Back);
                 yield return null;
-                Require(field.First==selected && field.MatchSpeed==2?null:"Folding changed selection or speed");
+                CheckButton(Action.Speed,1);
+                Require(hud.Inset==0 && field.First==selected && field.MatchSpeed==2?null:"Close changed selection or speed");
+                field.Act(Action.ToggleRoster);
+                yield return null;
                 field.Act(Action.Speed,1);
                 int last=game.Groups.Count-1;
                 for (int page=0;page<game.Groups.Count && !hud.HasPanelControl(Action.Group,last);page++)
@@ -5884,6 +5895,9 @@ namespace Siltline
                 Require(hud.ExpandedMap && !hud.Dispatches && !hud.HasPanelControl(Action.Posture,-1) &&
                     !hud.HasPanelControl(Action.RosterPage,-1)?null:"Chart retained underlying controls");
                 field.Act(Action.Chart);
+                yield return null;
+                Require(hud.Inset==0 ? null : "Map returned to a stale panel");
+                field.Act(Action.ToggleRoster);
                 yield return null;
                 CheckButton(Action.Group,last);
                 CheckButton(Action.RosterPage,-1);

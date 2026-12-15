@@ -75,20 +75,22 @@ a simultaneous loss of your required base takes priority. The result screen
 shows why the battle ended, losses and both radio logs. Rematch repeats the setup.
 
 **Esc** opens the pause menu. If a tool, panel or selection is active, Esc
-cancels it first. **Menu** at the top of the sidebar opens the pause menu
+cancels it first. **Menu** at the top right opens the pause menu
 directly. Choose **Settings** or **Field guide**, then press Esc to return
 to the menu. Esc again returns to the field and keeps any manual pause.
 Use the up and down arrows to move through the main menu, pause menu or
 settings categories. Enter opens the selected menu item. Restarting or
 leaving a battle requires confirmation.
 
-The sidebar groups orders under **Build** and **Recruit**. Click a heading
-to cycle through its tabs and show number shortcuts. Choose a tab directly
-to leave research or cancel placement. The unit card has **Hold**, **Focus**
+Use the six buttons at top right to open **Units**, **Build**, **Recruit**,
+**Map**, **Research** or **Radio**. The highlighted button shows which panel is
+open. Select it again, use **Close**, or press Esc to return to the field.
+Press **Z** to cycle building tabs or **R** to cycle recruitment tabs and see
+the number shortcuts. Choose a tab to leave research or cancel placement. The unit card has **Hold**, **Focus**
 and **Follow** buttons. Select a name to inspect a person and **Unit** to return.
 
 **Space** or the **Pause** button stops the clock for orders. Choose **0.5×,
-1×, 2×, 3× or 4×** at the bottom of the sidebar, or press **[** to slow down
+1×, 2×, 3× or 4×** beside the clock, or press **[** to slow down
 and **]** to speed up. While paused, the underline marks the speed you'll
 resume at. Period returns to 1× or, from 1×, uses the saved fast
 speed. New matches start at 1×. Open **Settings** from the title or pause menu.

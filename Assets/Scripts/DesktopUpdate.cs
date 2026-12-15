@@ -16,6 +16,7 @@ namespace Siltline
         internal enum Phase { Disabled, Checking, Current, Available, Downloading, Ready, Failed }
         internal Phase State { get; private set; }
         internal string Error { get; private set; }
+        internal string Installed => installed ?? Application.version;
         internal string Version => offer?.Version;
         internal long Size => offer?.size ?? 0;
         internal float Progress => State==Phase.Ready ? 1 : active?.Progress ?? 0;
