@@ -86,6 +86,7 @@ namespace Siltline.Editor
             ObjectiveCosts(vale,field);
             LocalObjectives(vale,field);
             ContestedCheckpoint();
+            RetryWithReserves();
             ServiceRounds(vale,field);
             ReportedLoads(vale,field);
             ServiceBudget(vale,field);
@@ -739,6 +740,37 @@ namespace Siltline.Editor
             Debug.Log(result);
             Require(retry>=0 && shift>30 && !ops[retry].Failed && ops[retry].End>=0 && ai.Secured>0 &&
                 reviews>=2 && guard>0 && closest<span*.8f && desk.KnownBases.ContainsKey(0),result);
+        }
+
+        static void RetryWithReserves()
+        {
+            var game=new Skirmish(Vale.Load(District.DryHollow),
+                new MatchRules(BattleMode.Conquest,rival:Difficulty.Easy),89);
+            game.EnableDuel();
+            var ai=game.Resident;
+            var ops=ai.Operations;
+            while (game.Ticks<60*60*Production.TicksPerSecond && game.Winner==0)
+            {
+                game.Tick();
+                if (ops.Count==0) continue;
+                var op=ops[^1];
+                if (op.Start!=game.Ticks || op.Groups<=2) continue;
+                bool previous=false;
+                for (int i=0;i<ops.Count-1;i++)
+                    if (ops[i].Key==op.Key && ops[i].Failed) previous=true;
+                int members=0,home=0;
+                foreach (var g in game.ResidentDesk.Units)
+                {
+                    if (ai.Committed(g.Id)) members+=g.Present;
+                    else if (g.Ready && (g.Role is Role.Line or Role.Guard) &&
+                        Vector2.Distance(g.Position,game.Rival.Yard)<60) ++home;
+                }
+                Require(op.Key>0 && previous && ai.Secured==3 && op.Groups<=4 && members<=24 && home>0,
+                    $"Unsafe retry at {op.Start} with {members} members, {home} guards, previous failure {previous}");
+                Debug.Log($"Conquest retry at {op.Start} with {op.Groups} groups, {members} members and {home} guards");
+                return;
+            }
+            throw new InvalidOperationException("Reserves never joined a retry at a known base");
         }
 
         static void NormalProgression(Vale vale)

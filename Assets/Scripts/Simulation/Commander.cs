@@ -2185,11 +2185,19 @@ namespace Siltline
                 int members=0;
                 available.Sort(compareGroups);
                 lastCommitment.Clear();
-                // Prefer two different roles, then allow a second rifle squad.
-                for (int pass=0;pass<2 && assault.Count<2;++pass)
+                // After a failed visit to this base, let spare groups join the
+                // retry only once the route is secured and home has a guard.
+                // Keep the same personnel budget and the usual opening pair.
+                int limit=2;
+                if (objectiveKey>0 && secured==stops.Length && defender!=null && !danger.HasValue)
+                    foreach (var failure in failures)
+                        if (failure.key==objectiveKey) { limit=4; break; }
+
+                // Prefer a mix of roles before taking a second rifle squad.
+                for (int pass=0;pass<2 && assault.Count<limit;++pass)
                 foreach (var g in available)
                 {
-                    if (assault.Count==2) break;
+                    if (assault.Count==limit) break;
                     if (assault.Contains(g.Id) || members+g.Present>MemberLimit) continue;
                     if (pass==0 && (lightDuty.Contains(g.Id) || assault.Count>0 && g.Role==available[0].Role)) continue;
                     assault.Add(g.Id);
