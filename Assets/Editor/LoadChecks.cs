@@ -154,6 +154,9 @@ namespace Siltline.Editor
             internal double Worst, WorstFrame;
             int frameTicks, measured, collected;
             double frame;
+#if UNITY_EDITOR
+            (int tick, double total, Skirmish.StepSample sample) peakWalk;
+#endif
             string worstWhat = "none";
 
             // The editor compiles each method the first time it runs, which can
@@ -213,6 +216,10 @@ namespace Siltline.Editor
                 if (game.Ticks <= Warm) return;
                 if (!valid) { ++collected; frameTicks = 0; frame = 0; return; }
                 ++measured;
+#if UNITY_EDITOR
+                double walking = Timings.Last(Part.Walking);
+                if (walking>peakWalk.total) peakWalk=(game.Ticks,walking,game.WalkingSample);
+#endif
                 allocated += bytes;
                 worstAllocation = Math.Max(worstAllocation,bytes);
                 frame += cpu;
@@ -224,12 +231,25 @@ namespace Siltline.Editor
                 }
                 if (cpu <= TickMax*.75) { Worst = Math.Max(Worst,cpu); return; }
                 string what = $"tick {game.Ticks} {cpu:F2} ms: {Heaviest()}; {routes.Searches-searches} route searches over {routes.Expanded-cells} cells, largest {routes.Largest}";
+#if UNITY_EDITOR
+                // Format only after the measured tick and only for spikes.
+                // Walking includes drivers, medics and other non-travel duties.
+                if (walking>0) what += ", "+game.WalkingSample;
+#endif
                 spikes.Add((cpu,what));
                 if (cpu > Worst) { Worst = cpu; worstWhat = what; }
             }
 
             internal void Report(Skirmish game)
             {
+#if UNITY_EDITOR
+                if (peakWalk.total>0)
+                {
+                    double single=peakWalk.sample.Milliseconds;
+                    LoadChecks.Require(single>0 && single<=peakWalk.total,"invalid movement timing breakdown");
+                    Debug.Log($"LOAD {name} peak walking {peakWalk.total:F3} ms at tick {peakWalk.tick}, {peakWalk.sample}");
+                }
+#endif
                 spikes.Sort((a,b) => b.ms.CompareTo(a.ms));
                 for (int i = 0; i < Math.Min(12,spikes.Count); ++i) Debug.Log($"LOAD {name} spike {spikes[i].what}");
                 Debug.Log($"LOAD {name}: {game.People.Count} people, {measured} ticks measured ({collected} with a collection left out), "+

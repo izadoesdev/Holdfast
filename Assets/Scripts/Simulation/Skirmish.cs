@@ -412,7 +412,12 @@ namespace Siltline
                 {
                     long t0 = Timings.Now;
                     person.Step(Map,Ticks);
-                    Timings.Lap(Timings.Part.Walking,t0);
+                    long end = Timings.Lap(Timings.Part.Walking,t0);
+#if UNITY_EDITOR
+                    // Reuse the measured interval. Another clock call per member
+                    // would itself affect the load check.
+                    if (t0!=0) WalkingSample.Record(person,end-t0);
+#endif
                 }
                 if (quiet && !person.QuietAt(Ticks)) quiet=false;
             }
@@ -882,9 +887,40 @@ namespace Siltline
             return h;
         }
 
+#if UNITY_EDITOR
+        internal struct StepSample
+        {
+            int count;
+            long slowest;
+            string name;
+            Role role;
+            Duty duty;
+            Vector2 at;
+
+            internal double Milliseconds => slowest*1e-6;
+            internal void Record(Person p,long ns)
+            {
+                ++count;
+                if (ns<=slowest) return;
+                slowest=ns;
+                name=p.ReportName;
+                role=p.Team.Role;
+                duty=p.Duty;
+                at=p.Position;
+            }
+
+            public override string ToString() =>
+                $"slowest of {count} steps {Milliseconds:F3} ms ({name}, {role}, {duty} at {at})";
+        }
+        internal StepSample WalkingSample;
+#endif
+
         public void Tick()
         {
             if (Winner != 0) return;
+#if UNITY_EDITOR
+            WalkingSample=default;
+#endif
             ++Ticks;
             Timings.Clock = Ticks;
             long start = Timings.Start(), t = start;
