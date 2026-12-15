@@ -1018,7 +1018,7 @@ namespace Siltline.Editor
                 Review(1200);
             }
             var push=ai.Operations[^1];
-            Require(push.Key>0 && push.Start==tick && ai.Secured==3,"Expected the first push on the reported base");
+            Require(push.Key>0 && push.Kind==Approach.Advance && push.Start==tick && ai.Secured==3,"Expected a direct advance as the first push on the reported base");
             CheckEscorts(2,firstPush:true);
             // Stall at the base so the next attempt can draw on the reserves.
             Review(200);
