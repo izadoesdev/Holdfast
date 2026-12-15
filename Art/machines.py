@@ -1083,56 +1083,63 @@ def mole(cabin=digger_cab,straight=False):
 
 
 def treatment_bay(m):
-    # The rear doors reveal a recessed, furnished compartment. Keep the
-    # loading sill above the axle and the open doors outside the rails.
+    # Both bodies meet the same insulated floor and rear opening. The cab
+    # and the roof over this compartment belong to each chassis.
     d = m.detail
     m.block((0,1.958,.316),(2.27,1.62,1.492),"cream",.045)
+    m.block((0,1.208,1.849),(1.96,.032,1.626),"trim",top="steel")
+    m.block((0,1.113,2.715),(2.117,.222,.106),"alloy",.019,top="silver")
+    m.block((0,.985,2.61),(2.196,.422,.174),"alloy",.034)
+    m.block((0,.826,2.713),(1.461,.098,.428),"steel",.023,top="hazard")
     for s in SIDES:
-        m.block((s*1.05,1.96,1.874),(.17,1.63,1.632),"cream",.028)
-        m.block((s*1.139,1.914,1.121),(.038,1.081,2.522),"team",.014)
-        m.block((s*1.164,1.914,1.121),(2.373,.948,.022),"cream",rot=rotation(0,-s*90),front="aid")
-        for z in (-.331,2.573):
-            d.block((s*1.141,2.73,z),(.052,.086,.19),"amber" if z<0 else "red")
-        d.block((s*.945,2.765,1.111),(.425,.11,3.163),"alloy",.029)
-        for z in (.17,2.031):
-            d.block((s*.873,2.889,z),(.131,.078,.571),"steel",.032,top="vent")
-        d.tube([(s*1.056,1.3,2.67),(s*1.056,1.336,2.761),
-                (s*1.056,2.296,2.761),(s*1.056,2.348,2.67)],.022,"steel",7)
-        d.block((s*.76,2.741,2.689),(.39,.099,.078),"trim")
-        d.block((s*.76,2.71,2.723),(.34,.065,.047),"lamp")
-    m.block((0,2.815,1.13),(2.29,.147,3.151),"cream",.052)
-    aid_roof(m,2.889)
-    m.block((0,1.177,1.866),(1.96,.094,1.68),"trim",top="pad")
-    m.block((0,1.95,1.088),(1.93,1.55,.062),"trim")
-    # Cabinets, tie-down rails and a padded stretcher on its carriage.
-    d.block((-.711,1.921,1.823),(.489,1.42,1.342),"alloy",.026)
+        m.block((s*1.05,1.983,1.9),(.17,1.584,1.684),"cream",.028)
+        m.block((s*1.139,1.914,1.121),(.038,1.186,2.09),"team",.014)
+        m.block((s*1.164,1.914,1.121),(1.957,1.053,.022),"cream",rot=rotation(0,-s*90),front="aid")
+    patient_doors(m)
+
+    # Keep the empty cot and cabinet silhouettes when the fittings drop out.
+    m.block((-.711,1.921,1.823),(.489,1.42,1.342),"silver",.026)
     for i in range(4):
         y=1.403+i*.337
-        d.rounded((-.719,y,2.512),(.438,.302,.061),"cream",.012)
-        d.block((-.719,y+.053,2.551),(.244,.041,.039),"trim")
+        d.block((-.711,y,2.512),(.438,.061,.302),"cream",.018,rotation(90))
+        d.block((-.711,y+.053,2.551),(.244,.055,.039),"trim")
+    d.tube([(.976,1.348,2.56),(.824,1.39,2.56),(.824,2.355,2.56),
+            (.976,2.397,2.56)],.033,"amber",8)
+
+    bed=.119
+    m.rounded((bed,1.565,1.91),(.768,.151,1.51),"tarp",.061)
+    m.rounded((bed,1.653,1.918),(.756,.093,1.495),"white",.036)
+    d.rounded((bed,1.755,1.427),(.598,.14,.438),"cream",.055,rotation(8))
+    for z in (1.726,2.398):
+        d.block((bed,1.615,z),(.786,.106,.193),"web",.037,rotation(90))
+        d.block((bed+.149,1.717,z),(.105,.031,.116),"silver")
+    # Continuous side rails return across the foot, just inside the doors.
+    left,right=bed-.389,bed+.389
+    d.tube([(left,1.525,1.144),(left,1.525,2.609),(left+.046,1.604,2.697),
+            (right-.046,1.604,2.697),(right,1.525,2.609),(right,1.525,1.144)],.036,"silver",8)
     for s in SIDES:
-        x=.237+s*.378
-        d.pipe((x,1.502,1.122),(x,1.502,2.687),.037,"silver",n=8)
+        x=bed+s*.356
         for z in (1.406,2.39):
-            d.bar((x,1.247,z),(x,1.514,3.796-z),.053,.047,"steel")
-            d.pipe((x-.035,1.288,z),(x+.035,1.288,z),.071,"tire",cap="steel",n=9)
-    d.rounded((.237,1.565,1.883),(.768,.151,1.51),"tarp",.061)
-    d.rounded((.237,1.697,1.392),(.598,.14,.438),"cream",.055)
-    for z in (1.697,2.353):
-        d.rounded((.237,1.587,z),(.778,.128,.084),"web",.013)
-        d.block((.386,1.658,z),(.098,.028,.09),"steel")
+            m.bar((x,1.245,z),(x,1.514,3.796-z),.053,.047,"steel")
+            d.pipe((x-.035,1.295,z),(x+.035,1.295,z),.071,"tire",cap="steel",n=8)
+
     step=m.joint("Step_Detail",(0,.703,2.853))
     step.pipe((-.637,.703,2.853),(.637,.703,2.853),.052,"steel",n=10)
+    # Tuck the tread just aft of the chassis. Its offset from the pivot
+    # lowers the deployed step as the stowed rear face (+Z) turns up.
+    tread_z=2.668
     for s in SIDES:
-        d.block((s*.564,.764,2.859),(.092,.164,.093),"trim")
-        step.block((s*.564,.526,2.853),(.063,.339,.048),"steel")
-    step.rounded((0,.397,2.853),(1.214,.241,.061),"alloy",.017,side={(1,0):"vent"})
-    step.block((0,.274,2.853),(1.18,.036,.065),"hazard")
+        d.block((s*.564,.79,2.853),(.092,.066,.093),"trim")
+        step.bar((s*.564,.703,2.853),(s*.564,.532,tread_z),.063,.048,"steel")
+    step.rounded((0,.472,tread_z),(1.214,.298,.061),"silver",.017,side={(1,4):"vent"})
+    for y in (.438,.526):
+        step.block((0,y,tread_z+.033),(1.068,.018,.013),"steel")
+    step.block((0,.33,tread_z),(1.214,.058,.074),"amber")
 
 
 def aid_roof(m,height):
-    m.block((0,height+.012,1.12),(1.448,.031,2.313),"team",.023)
-    m.block((0,height+.034,1.12),(2.147,.018,1.307),"cream",rot=rotation(0,90),top="aid")
+    m.block((0,height+.012,1.12),(1.562,.031,1.947),"team",.023)
+    m.block((0,height+.034,1.12),(1.421,.018,1.806),"cream",top="aid")
 
 
 def ambulance():
@@ -1143,7 +1150,7 @@ def ambulance():
     wheels(m,(-1.505,1.468),.924,.462,.343)
     m.block((0,.652,.172),(1.221,.412,4.902),"coal",.084)
     fender(m,1.124,-2.334,-.43,-1.505,.493,1.381,.622,"cream")
-    fender(m,1.124,-.43,2.69,1.468,.493,1.222,.622,"cream")
+    fender(m,1.124,-.43,2.576,1.468,.493,1.2,.622,"cream")
     m.hull([(1.312,2.246,1.958,.097,0,-1.361),(1.489,2.246,1.956,.111,0,-1.36),
             (2.398,2.183,1.719,.162,0,-1.242),(2.686,2.261,1.596,.183,0,-1.18),
             (2.886,2.271,1.271,.168,0,-1.018)],"cream","cream",
@@ -1152,13 +1159,15 @@ def ambulance():
     m.rounded((0,.794,-2.344),(2.264,.234,.201),"alloy",.039,cut=.079)
     m.block((0,1.419,-2.348),(2.031,.108,.039),"team")
     m.rounded((0,2.897,-1.352),(1.809,.129,.357),"alloy",.046)
-    m.block((0,.826,2.713),(1.461,.098,.428),"steel",.023,top="hazard")
+    m.block((0,2.815,1.13),(2.29,.147,3.151),"cream",.052)
+    aid_roof(m,2.889)
     lights(m,.864,1.166,-2.352)
     d.bar((0,1.483,-2.355),(0,2.413,-2.11),.047,.059,"trim")
     for j in range(4):
         d.block((0,1.041+j*.074,-2.381),(1.136,.019,.022),"steel")
     for s in SIDES:
         # Broad rear pillars and a continuous stripe join the short cab to the box.
+        m.rounded((s*.619,3.017,-1.352),(.522,.177,.334),"team",.043)
         m.block((s*1.062,1.955,-.677),(.146,1.584,.516),"cream",.034)
         m.bar((s*1.037,1.487,-2.296),(s*.972,2.414,-2.069),.092,.082,"cream",.016)
         m.block((s*1.128,1.417,-1.313),(.045,.119,1.789),"team")
@@ -1172,33 +1181,45 @@ def ambulance():
         d.bar((s*.321,1.617,-2.336),(s*.858,1.812,-2.285),.024,.031,"trim")
         d.rounded((s*1.143,.962,.224),(.043,.561,.816),"cream",.016)
         d.block((s*1.168,1.163,.217),(.041,.048,.237),"trim")
+        d.block((s*1.135,1.235,1.116),(.036,.059,3.119),"alloy")
+        d.block((s*.945,2.765,1.111),(.425,.11,3.163),"alloy",.029)
+        for z in (-.331,2.573):
+            d.block((s*1.141,2.73,z),(.052,.086,.19),"amber" if z<0 else "red")
+        for z in (.17,2.031):
+            d.block((s*.873,2.889,z),(.131,.078,.571),"steel",.032,top="vent")
         for z in (-1.505,1.468):
             d.block((s*.927,.362,z+.639),(.361,.391,.039),"rubber")
             d.block((s*1.135,1.097,z-.594),(.043,.043,.14),"amber" if z<0 else "red")
     treatment_bay(m)
-    for s in SIDES:
-        d.block((s*1.135,1.235,1.116),(.036,.059,3.119),"alloy")
-    patient_doors(m)
     return m
 
 
-def patient_doors(m,beacon_y=3.017):
+def patient_doors(m):
     d=m.detail
+    # Recessed stops overlap the door skins, leaving room for the hinge
+    # straps to turn past the jambs even on the extra travel of a wreck.
+    m.block((0,2.787,2.72),(2.223,.115,.094),"cream",.023)
+    m.block((0,2.755,2.756),(1.877,.058,.042),"rubber")
+    d.block((0,2.683,2.683),(.965,.137,.104),"trim")
+    d.block((0,2.667,2.742),(.893,.075,.027),"lamp")
     for s,side in zip(SIDES,"LR"):
-        m.rounded((s*.619,beacon_y,-1.352),(.522,.177,.334),"team",.043)
+        m.block((s*1.018,1.94,2.713),(.204,1.68,.105),"cream",.016)
+        m.block((s*.934,1.954,2.756),(.075,1.551,.042),"rubber")
         door = m.joint("Door"+side,(s*.969,1.894,2.84))
-        door.rounded((s*.485,1.915,2.84),(.962,1.794,.095),"cream",.027)
-        door.rounded((s*.468,2.305,2.903),(.653,.497,.052),"visor",.025)
-        door.rounded((s*.468,2.305,2.782),(.653,.497,.038),"visor",.019)
-        door.block((s*.468,1.681,2.783),(.749,.36,.048),"pad",.012)
-        door.tube([(s*.224,1.982,2.805),(s*.224,1.982,2.736),
-                   (s*.617,1.982,2.736),(s*.617,1.982,2.805)],.019,"steel",6)
-        door.block((s*.487,1.663,2.908),(.944,.161,.049),"team")
-        door.block((s*.142,1.836,2.948),(.064,.233,.051),"steel")
+        door.rounded((s*.485,1.94,2.84),(.962,1.744,.095),"cream",.027)
+        door.rounded((s*.478,2.323,2.84),(.716,.522,.157),"rubber",.037,
+                     side={(1,0):"visor",(1,4):"glass"})
+        door.block((s*.483,1.663,2.84),(.924,.168,.119),"team")
+        door.block((s*.471,1.326,2.79),(.765,.349,.031),"steel",.014)
+        door.tube([(s*.214,1.906,2.805),(s*.248,1.906,2.722),
+                   (s*.683,1.906,2.722),(s*.717,1.906,2.805)],.027,"silver",7)
+        door.block((s*.142,1.892,2.892),(.137,.256,.032),"trim",.012)
+        door.tube([(s*.142,1.789,2.898),(s*.142,1.814,2.946),
+                   (s*.142,1.97,2.946),(s*.142,1.995,2.898)],.0275,"silver",7)
         for y in (1.239,2.62):
-            door.block((s*.947,y,2.891),(.122,.183,.062),"alloy")
-            door.pipe((s*.969,y-.111,2.84),(s*.969,y+.111,2.84),.041,"steel",n=8)
-            d.block((s*.99,y,2.748),(.159,.092,.161),"alloy")
+            door.block((s*.88,y,2.886),(.171,.127,.034),"alloy")
+            door.pipe((s*.969,y-.111,2.84),(s*.969,y+.111,2.84),.048,"steel",n=8)
+            m.block((s*1.01,y+.093,2.762),(.107,.052,.056),"alloy")
 
 
 def crane(m):
