@@ -46,6 +46,7 @@ namespace Siltline.Editor
                     Canopy(rig,field.Layout);
                     if (field.Layout.HasRiver) River(field);
                 }
+                Impact(Rig());
                 Motion(Rig());
                 Response(Rig());
                 Commands(Rig());
@@ -187,6 +188,26 @@ namespace Siltline.Editor
         static void Require(bool ok,string message)
         {
             if (!ok) throw new InvalidOperationException("Camera: "+message);
+        }
+
+        static void Impact(FieldCamera rig)
+        {
+            rig.Frame(Middle,22);
+            var before=rig.Lens.transform.position;
+            var focus=rig.Focus;
+            rig.Shake(1);
+            var peak=rig.RenderOffset.magnitude;
+            Require(peak>.01f*rig.Span && peak<.02f*rig.Span,"Missing or excessive close impact");
+            for (int i=0;i<30;i++)
+            {
+                rig.Settle(Dt);
+                Require(rig.Lens.transform.position==before && rig.Focus==focus &&
+                    rig.RenderOffset.magnitude<=.02f*rig.Span,"Impact moved the command camera");
+            }
+            Require(rig.RenderOffset==Vector3.zero,"Camera failed to settle");
+            rig.Frame(Middle,80);
+            rig.Shake(1);
+            Require(rig.RenderOffset==Vector3.zero,"Overview shook");
         }
 
         static void RunFrames(FieldCamera rig,int frames,CameraInput input = default)

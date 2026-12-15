@@ -1286,7 +1286,10 @@ namespace Siltline
                 for (float reach=FireReach;reach>=FireReach-14;reach-=14)
                 {
                     if (!Ground(target+Turn(back,angle)*reach,start,out var at)) continue;
-                    float score=(map.AtEdge(at) ? 12 : 0)-Danger(at)*25-Recent(reports,at,now)*20-Mathf.Abs(angle)*.08f;
+                    // Use the same remembered map sectors as the other plans.
+                    // Otherwise retries can pick the last failed route again.
+                    float score=(map.AtEdge(at) ? 12 : 0)-Danger(at)*25-Recent(reports,at,now)*20-
+                        Mathf.Abs(angle)*.08f+25*Record(target,Approach.Flank,Sector(target,at));
                     // The sight line only filters: skip it for a post that can't win.
                     if (score<=best) continue;
                     // Planning on the starting terrain: a sample every two metres.

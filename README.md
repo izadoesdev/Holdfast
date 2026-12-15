@@ -187,22 +187,24 @@ to place the building alone. Press **T** and click two points or drag to
 extend a trench.
 
 An **outpost** has twelve seats in a trench ring. It starts empty.
-Choose **Infantry** to request one squad or select teams individually. Click the construction
-site to edit the roster. Construction and staffing are priced separately.
-Five seconds after completion the supply FOB starts queuing requested teams
-as people, supplies and unit slots become available.
+Right-click the finished outpost with a team selected to send it there.
+To order new teams, choose **Add** before or during construction, or
+**Request** once the outpost opens. Each team costs one unit slot. The base
+starts queuing planned teams five seconds after construction and charges
+for each as it enters the queue.
 
-Click the finished ring to see dispatch and arrival estimates, locate teams,
-change road priority or add a supply truck. A locked role opens its research
-branch. The FOB replaces lost teams at normal cost. Turning a role off refunds
-its pending purchase and recalls its automatic team. You can still send an
-existing team by right-click. Redirecting an automatic team also cancels
-its replacement request.
+The base replaces requested teams at full cost. **Cancel** refunds a queued
+order. **Stop** ends replacements and recalls the team the base sent.
+It leaves teams you sent yourself in place. Giving a requested team another
+order also ends replacements. Sending your own team of the same type
+refunds a queued order. Hold keeps the seats and stops post duties.
 
-The seat strip counts people inside separately from reserved places. Use
-**Supply runners** **+** and **−** to assign people already posted here.
+**Send runner** sends one person from inside the outpost on one trip.
 They walk to a stocked base or depot within 260 m and bring back up to 12
-stores each. A runner finishes the current trip when you reduce the count.
+supplies. **Send another** sends a second person. Turn **Repeat** on to
+keep one runner collecting supplies as needed. Turning it off lets current
+trips finish. **Recall all** turns off repeat and calls back
+everyone still heading out. Anyone already carrying supplies brings them home.
 Changing road priority updates automatic trucks still loading at their pickup.
 Trucks already on the road finish their trip. Runners can walk a paused route.
 
@@ -241,7 +243,10 @@ site or group. Release to preview the trip. Change the load point under
 **Pickups**. If no truck is free, you can order one here. Dragging a truck
 already on a run or using **Reroute** leaves its current assignment in place
 until you click **Replace route**. **Cancel** or **Esc** discards the replacement preview and keeps the map open.
-**Pause** keeps cargo and assignment. **Detach** or a direct order ends it.
+**Pause** keeps cargo and assignment. **Detach** ends the route and frees
+the truck once it stops. **Hold (X)** ends the route and keeps the truck
+out of suggestions. Select a held truck under **Trucks** or drag it on the
+map to preview a new route. **Dispatch** releases Hold.
 
 Amber dashes mark the shuttle. Blue shows its next leg. Green lines show
 automatic roads. A forward base or depot adds an automatic truck that can
@@ -306,8 +311,24 @@ at a FOB and allow time for dispatch and travel.
 
 Idle engineers handle both field defences and base buildings. Excavators take trenches
 or help level sites. Dispatch checks queued work first and revisits availability
-once a second while work remains. A redirected crew can resume automatic work
-when idle more than 45 seconds after its last order. A posted garrison stays put.
+once a second while work remains. After a move, an idle crew can take automatic
+work once 45 seconds have passed since the order. **Hold** lasts until you
+give that crew another order. Other available crews can still take the plan.
+A posted garrison stays put.
+
+**Hold (X)** clears queued work and ends a truck's assigned route. Use **Pause**
+on the supply route to keep it for later. A stationary drone team continues
+its local patrol. The roster shows **Holding** once the team confirms the
+order and settles. Hover the team for its last reply.
+
+New orders travel by radio. A team keeps doing its current job until the
+replacement arrives. An older order still in transit cannot start after
+you replace it. If a replacement falls through before the team accepts it,
+the map shows the previous order and route again.
+
+Shift-right-click a plan to queue it once. Cancelling the first plan
+keeps the next job in line, even while the first order is still on the
+radio. Press **X** to clear the whole queue and hold the crew in place.
 
 ## Controls
 
@@ -325,7 +346,7 @@ when idle more than 45 seconds after its last order. A posted garrison stays put
 | Dig in on the unit card | Click for a short trench, or drag to choose the line. Shift queues it. |
 | Stand / Crouch / Prone / Auto | Keep the chosen stance through moves or restore independent stances. Aid, shelter, work, cramped spaces and forced reactions can override it temporarily. |
 | C / J | Regroup selected squads / locate the most distant member |
-| X | Halt and clear queued work; planned jobs remain |
+| X | Hold until reassigned. Clear queued work and end supply routes. Planned jobs remain. |
 | Z / R | Cycle Base and Defence / Infantry, Ground and Support. Press the displayed row number (1–9, then 0). |
 | U | Open research and choose a branch. A locked recruit highlights its next study. Esc or U closes the tree. |
 | T / B / H | Draw a trench / place a forward base / place a medbay |
@@ -706,8 +727,10 @@ for 12 s each at 30 frames a second (`Clip000.jpg`..., `Clip.wav`,
 `ffmpeg -framerate 30 -i Clip%03d.jpg -i Clip.wav -pix_fmt yuv420p clip.mp4`.
 Use `-cinematic` in place of `-clip` for the same encounters at 1920 × 1080
 with the HUD hidden. The camera pulls back from each group during the
-exchange. The second scene uses the game's evening light. Both clips record
-the player mix, including any command-line volume settings.
+exchange. The second scene shows the Bradley in evening light. Add
+`-impact-camera tank`, `-impact-camera bradley` or `-impact-camera at` to
+hold the second shot on one unit. Both clips record the player mix,
+including any command-line volume settings.
 `-check-convoy` records four tanks driving past at mid zoom (`Convoy.wav`) and
 `-check-depot` a busy base with trucks and a digging excavator (`Depot.wav`).
 `-check-radio` records an order and a casualty exchange in `RadioExchange.wav`

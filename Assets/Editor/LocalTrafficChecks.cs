@@ -22,6 +22,8 @@ namespace Siltline.Editor
             Pairs();
             HullPileup();
             CornerSteps();
+            PinchedWalker();
+            ParkedApproach();
             Warnings();
             BlindCorner(false);
             BlindCorner(true);
@@ -64,7 +66,7 @@ namespace Siltline.Editor
                             ++candidates;
                             link=grid.Next(link);
                         }
-                        else if ((traffic[j].At-p).sqrMagnitude<(traffic[j].Parked ? 81 : RoadGrid.Range*RoadGrid.Range))
+                        else if ((traffic[j].At-p).sqrMagnitude<(traffic[j].Parked ? RoadGrid.ParkedRange*RoadGrid.ParkedRange : RoadGrid.Range*RoadGrid.Range))
                             throw new InvalidOperationException($"Missed road user {j} at {p}");
                     }
                     if (link!=0) throw new InvalidOperationException("Duplicate, stale or out-of-order road user");
@@ -178,6 +180,91 @@ namespace Siltline.Editor
                     if (walker.OutsideHull(goal,nav)!=goal)
                         throw new InvalidOperationException("Clear stride after rounding a corner was blocked");
                 }
+            }
+        }
+
+        static void PinchedWalker()
+        {
+            var game=OpenRoad();
+            var nav=game.Map.Routes;
+            var walker=game.StageCheck(1,Role.Engineer,Center+Vector2.up*20).Leader;
+            walker.Position=walker.Previous=Center;
+            var a=new SupplyRun(Center).Driver;
+            var b=new SupplyRun(Center).Driver;
+            float gap=RoadUser.HalfWidth-.09f;
+            var first=Center-Vector2.up*gap;
+            var second=Center+Vector2.right*gap;
+            a.Begin(first,Vector2.right,true,first+Vector2.right,1);
+            b.Begin(second,Vector2.up,true,second+Vector2.up,1);
+            nav.Traffic.Add(a);
+            nav.Traffic.Add(b);
+            nav.Walkers.Build(nav.Traffic);
+            walker.ShareRoad(game.Map,1,false);
+            if (!a.Contains(Center) || !b.Contains(Center)) throw new InvalidOperationException("Missing pinch");
+            for (int i=0;i<3;i++)
+            {
+                var exit=walker.OutsideHull(walker.Position,nav);
+                if ((exit-walker.Position).sqrMagnitude>.081f*.081f || !nav.OpenSegment(walker.Position,exit,Travel.Foot))
+                    throw new InvalidOperationException("Walker jumped between two turning corners");
+                walker.Position=exit;
+            }
+            if (a.Contains(walker.Position) || b.Contains(walker.Position))
+                throw new InvalidOperationException("Walker caught between two turning corners");
+
+            // A reversing driver briefly looks away. Only leaving the
+            // blocked area should reset the wait for the same obstruction.
+            int wait=20*Production.TicksPerSecond;
+            if (a.LaneBlocked(walker,0) || a.LaneBlocked(null,wait-1) || !a.LaneBlocked(walker,wait))
+                throw new InvalidOperationException("Changing direction restarted the lane wait");
+            a.Begin(first+Vector2.right*2,Vector2.right,true,first,1);
+            a.Begin(first,Vector2.right,true,first+Vector2.right,1);
+            if (a.LaneBlocked(walker,wait+2))
+                throw new InvalidOperationException("A later visit inherited the lane wait");
+        }
+
+        // Walk past a truck parked across the route. On the way back a
+        // second truck occupies the left shoulder. On the last pass the
+        // first truck pulls away as the walker starts to give it room.
+        static void ParkedApproach()
+        {
+            var game=OpenRoad();
+            var truck=game.StageCheck(1,Role.Hauler,Center).Leader;
+            var walker=game.StageCheck(1,Role.Sniper,Center+Vector2.up*25).Leader;
+            truck.Facing=Vector2.up;
+            walker.Position=walker.Previous=Center-Vector2.right*18;
+            Walk(1,Vector2.right);
+            truck.Facing=Vector2.right;
+            var neighbour=game.StageCheck(1,Role.Hauler,Center-Vector2.up*3.3f).Leader;
+            Walk(2,Vector2.left);
+            neighbour.Position=neighbour.Previous=Center+Vector2.up*32;
+            Walk(3,Vector2.right);
+
+            void Walk(int order,Vector2 direction)
+            {
+                var goal=Center+direction*18;
+                walker.Facing=direction;
+                if (!walker.Accept(game.Map,goal,order)) throw new InvalidOperationException("Approach refused");
+                float early=0,peak=0;
+                bool departing=false;
+                for (int tick=0;tick<500 && walker.Walking;tick++)
+                {
+                    if (order==3 && !departing && early>.3f)
+                    {
+                        departing=truck.Accept(game.Map,goal+Vector2.right*19,1);
+                        if (!departing) throw new InvalidOperationException("Truck departure refused");
+                    }
+                    game.Tick();
+                    var offset=walker.Position-Center;
+                    float drift=offset.y;
+                    if (Vector2.Dot(offset,direction)<-10) early=Mathf.Max(early,drift);
+                    peak=Mathf.Max(peak,drift);
+                    if (drift<-.05f || Vector2.Dot(walker.Position-walker.Previous,direction)<-.001f ||
+                        truck.Driver.BlocksStep(walker.Previous,walker.Position,.25f))
+                        throw new InvalidOperationException($"Walker reversed or clipped truck on pass {order} at {offset}");
+                }
+                if (early<.15f || order==3 && (!departing || peak>1) || walker.Walking || walker.Goal!=goal ||
+                    (walker.Position-goal).sqrMagnitude>.25f)
+                    throw new InvalidOperationException($"Pass {order}: early {early:F2}, peak {peak:F2}, end {walker.Position}");
             }
         }
 

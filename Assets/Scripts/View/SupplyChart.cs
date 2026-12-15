@@ -531,7 +531,7 @@ namespace Siltline
                 Text(stop.Name,box.x+11,box.y+14,17,white,Type.Heavy,max:box.width-(stop.Truck?36:18));
                 if (stop.Truck)
                     for (int i=0;i<6;i++) Block(box.xMax-16+i%2*5,box.y+8+i/2*5,2.5f,2.5f,quiet);
-                string detail=stop.Truck?stop.Service?.Status??(stop.Group.ActiveOrder?"On orders":"Ready"):
+                string detail=stop.Truck?stop.Service?.Status??TruckStatus(stop.Group):
                     stop.Inbound>0?Join(StockText(stop),Phrase("   +{0}",stop.Inbound)):StockText(stop);
                 if (stop.Truck) detail=Join(detail,"   ",StockText(stop));
                 Text(detail,box.x+11,box.y+34,15,tint,Type.Heavy,max:box.width-18);

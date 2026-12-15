@@ -6,7 +6,9 @@ namespace Siltline
     // Reverse insertion keeps the original tie order, even on tile boundaries.
     internal sealed class RoadGrid
     {
-        internal const int Range=24;
+        // Include the next parked vehicle beside the one we first notice,
+        // so its occupied shoulder isn't mistaken for an open lane.
+        internal const int Range=24, Approach=14, ParkedRange=Approach+2;
         const int Columns=Battlefield.Width/Range+1;
         readonly int[] heads=new int[Columns*(Battlefield.Height/Range+1)];
         (int index,int next)[] links=new (int,int)[512];
@@ -38,7 +40,7 @@ namespace Siltline
         {
             Reset(traffic.Count,9);
             for (int i=traffic.Count-1;i>=0;i--)
-                Insert(i,traffic[i].At,traffic[i].Parked ? 9 : Range);
+                Insert(i,traffic[i].At,traffic[i].Parked ? ParkedRange : Range);
         }
 
         internal void BuildPairs(List<RoadUser> traffic)

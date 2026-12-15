@@ -9,7 +9,7 @@ namespace Siltline
     public enum Stance { Stand, Crouch, Prone }
     public enum Duty { Waiting, Moving, SeekingShelter, Resting, Assisting, Working, Returning, Recovering, Carrying, Evacuated, Holding }
     public enum Disposition { Careful, Steady, Resolute, Impulsive, Kind }
-    public enum Intent { Move, Wait, Work, Garrison }
+    public enum Intent { Move, Hold, Work, Garrison, Mission, Supply, SupplyWait }
 
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public sealed class Profile
@@ -354,6 +354,17 @@ namespace Siltline
         }
     }
 
+    // The requested and accepted orders can differ while a message travels.
+    // Copy their map details together so a refusal restores the entire assignment.
+    internal struct OrderDetails
+    {
+        public Intent? Kind;
+        public int OrderedAt;
+        public string Task, Place;
+        public Vector2[] TrenchPosts;
+        public int? Building;
+    }
+
     // The unit on the command map is the last received roll call, not the simulation object.
     public sealed class Group
     {
@@ -384,12 +395,12 @@ namespace Siltline
         }
         internal ServiceRecord[] Service;
         public Vector2 Position { get; internal set; }
-        public Vector2 Destination { get; internal set; }
+        public Vector2 Destination { get; private set; }
         public int ReportedAt { get; internal set; }
         public int ReceivedAt { get; internal set; }
         public int Acknowledged { get; internal set; }
         public int Issued { get; internal set; }
-        public int OrderedAt { get; internal set; }
+        public int OrderedAt { get => details.OrderedAt; internal set => details.OrderedAt=value; }
         public int Radio { get; internal set; }
         public int Wounded { get; internal set; }
         // Dead counts current vacancies. Fallen retains each identity across musters.
@@ -432,20 +443,47 @@ namespace Siltline
         internal DroneState FlightState;
         internal bool Scouting => FlightState==DroneState.Scouting;
         internal bool OnMission { get; set; }
+        // While pending this is the request. A reply confirms the actual order,
+        // including a refusal that leaves the previous one in effect.
+        OrderDetails details;
+        internal OrderDetails Details => details;
+        internal Intent? Order => details.Kind;
+        internal Assignment PendingWork;
+        internal StaffRequest Staffing;
         public bool Pending => Issued > Acknowledged;
-        public string Task { get; internal set; }
-        internal Vector2[] TrenchPosts;
+        internal bool Holding => !Pending && Order==Intent.Hold;
+        internal bool AllowsDispatch => !Pending && !Holding && Staffing==null;
+
+        // The same rule drives both the placement preview and automatic assignment.
+        // The dispatcher knows a job finished before the crew's next roll call.
+        internal bool AvailableForWork(int now) => AllowsDispatch &&
+            (Order is null or Intent.Work || !Posted && !ActiveOrder && now-OrderedAt>45*Production.TicksPerSecond);
+        public string Task { get => details.Task; internal set => details.Task=value; }
+        public string Place { get => details.Place; internal set => details.Place=value; }
+        internal Vector2[] TrenchPosts => details.TrenchPosts;
         internal bool Posted => Garrison>=0 || Target>=0 || TrenchPosts!=null;
         // The building this unit last reported holding, and how many are inside.
         public int Garrison { get; internal set; } = -1;
         // The building this unit was last ordered to hold, until another order.
-        public int Target { get; internal set; } = -1;
+        public int Target => details.Building ?? -1;
         public int Held { get; internal set; }
         public string GarrisonName { get; internal set; }
         public string Feedback { get; internal set; }
         public readonly List<Vector2> Course = new List<Vector2>();
         internal int CourseRevision = -1;
-        public string Place { get; internal set; }
+        internal void ClearCourse()
+        {
+            Course.Clear();
+            CourseRevision=-1;
+        }
+
+        internal void ApplyOrder(OrderDetails order,Vector2 destination)
+        {
+            if (Pending || Destination!=destination) ClearCourse();
+            details=order;
+            Destination=destination;
+        }
+
         public bool ActiveOrder => Pending || EnRoute || Busy;
         // A cancellation can change the activity without advancing the report clock.
         // Cache only the joined text, never the decision about which state to show.
@@ -456,6 +494,8 @@ namespace Siltline
                 (prefix,subject,activity)=(verb,target,verb+target);
             return activity;
         }
+
+        internal const string HoldingTrench="Holding trench", TakingTrench="Taking trench positions";
 
         public string Activity
         {
@@ -505,7 +545,7 @@ namespace Siltline
                 if (shelter) return "Seeking shelter";
                 if (People[0].HeldUp) return "Held up";
                 if (TrenchPosts!=null && !waiting)
-                    return trenched==Present ? "Holding trench" : "Taking trench positions";
+                    return trenched==Present ? HoldingTrench : TakingTrench;
                 if (EnRoute) return Label(running*2>moving ? "Running to " : crawling*2>moving ? "Crawling to " : "Moving to ",Place);
                 if (waiting) return "Held up";
                 if (Wounded>0) return "Injured";
@@ -515,7 +555,7 @@ namespace Siltline
                 return FlightState switch
                 {
                     DroneState.Launching => "Launching", DroneState.Recalling => "Recalling",
-                    DroneState.Scouting => "Scouting", _ => "Idle"
+                    DroneState.Scouting => Holding ? "Holding / Scouting" : "Scouting", _ => Holding ? "Holding" : "Idle"
                 };
             }
         }
@@ -550,10 +590,9 @@ namespace Siltline
         public Structure Building;
         public bool Conversion => Building!=null && Plan.Adaptable;
         public string Label => Conversion ? Plan.ConversionLabel : Plan.Name;
-        internal Section ClaimedBy;
         // The side of a trench line its excavator works from: +1 left, -1 right, 0 not chosen yet.
         internal int Flank;
-        internal int ClaimedAt, CountedAt = -1;
+        internal int CountedAt = -1;
         internal int WorkingAt(int tick) => CountedAt==tick && ResumeAt<=tick ? Workers : 0;
         public Blueprint Plan => Blueprint.Of(Type);
         public bool Line => Plan.Line;
@@ -679,20 +718,11 @@ namespace Siltline
         // Outposts: radio cut until this tick (jammed or the mast hit).
         internal int JamUntil;
         internal int NextReport;
-        // Outposts: supply runners the player asked for, how many of the people
-        // posted here are carrying, how many are out, the stores in their hands,
-        // the stores they have brought in so far and where they draw from.
-        public int Runners { get; internal set; }
-        public int RunnersPosted { get; internal set; }
-        public int RunnersOut { get; internal set; }
-        public int RunnerCarry { get; internal set; }
+        // Repeat keeps one trip active when needed. Only loads in hand count toward deliveries.
+        internal bool RepeatRunner;
+        internal (int fetching,int returning,int carry,Site source,string problem) Runners;
+        public int RunnerCarry => Runners.carry;
         public int RunnerStores { get; internal set; }
-        public Site RunnerSource { get; internal set; }
-        internal RunnerState RunnerWait;
-        internal int RunnerHold;
-        internal Site RunnerAbout;
-        internal string RunnerNote;
-        internal (RunnerState wait,Site about,int away,int carry,int posted) RunnerKey;
     }
 
     public enum Urgency { Normal, High, Paused }

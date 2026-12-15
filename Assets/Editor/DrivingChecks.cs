@@ -38,7 +38,17 @@ namespace Siltline.Editor
                 throw new InvalidOperationException("Could not select reverse while held at an obstruction");
             motor.Step(map.Routes,null,ref at,ref facing,ref speed,reverse,true,false,AxleLayout.Truck,3,1,3.2f,out _);
             if (at.x>=center.x || speed<=0) throw new InvalidOperationException("Did not back into the cleared lane");
+            // Selecting forward starts a minimum stroke. A new obstruction
+            // before it rolls must still let the next bypass start behind us.
+            var stopped=at;
+            speed=0;
+            motor.Step(map.Routes,null,ref at,ref facing,ref speed,goal,true,false,AxleLayout.Truck,0,0,3.2f,out _);
+            if (motor.Reversing || at!=stopped) throw new InvalidOperationException("Did not select forward at rest");
+            motor.Step(map.Routes,null,ref at,ref facing,ref speed,reverse,true,false,AxleLayout.Truck,0,0,3.2f,out _);
+            if (!motor.Reversing || at!=stopped) throw new InvalidOperationException("Obsolete turn trapped a blocked driver");
             FreightTurn(map,start,goal);
+            ReverseBay(map,center,Vector2.right);
+            ReverseBay(map,center,Vector2.left);
             var courier=new DeliverySchedule(layout.home);
             float prior=0, fastest=0;
             for (int i=0;i<450;i++)
@@ -114,6 +124,32 @@ namespace Siltline.Editor
             }
             if (!rolled || driver.Walking || (driver.Position-goal).sqrMagnitude>.16f)
                 throw new InvalidOperationException($"{model.Model} missed tight turn at {driver.Position}");
+        }
+
+        // An unobstructed approach should need a single change of direction.
+        // Measure actual travel and cab swing rather than the requested gear.
+        static void ReverseBay(Battlefield map,Vector2 bay,Vector2 inbound)
+        {
+            var site=new Site { Type=Works.ForwardBase,Position=bay+inbound*10 };
+            var truck=new SupplyRun(map,site.Position,bay-inbound*45+Vector2.up*12) { Destination=site };
+            truck.Bays.Add(bay);
+            bool reversed=false;
+            float swing=0;
+            for (int tick=0;tick<900 && truck.State!=Freight.Unloading;tick++)
+            {
+                map.Routes.NewTick();
+                var from=truck.Position;
+                var facing=truck.Facing;
+                truck.Driver.Begin(from,facing,truck.Moving,truck.RoadTarget,1);
+                truck.Tick(map);
+                float travel=Vector2.Dot(truck.Position-from,facing);
+                if (reversed && travel>.001f) throw new InvalidOperationException($"Extra forward correction on an open bay at {from} facing {facing} tick {tick}");
+                reversed|=travel<-.001f;
+                if (reversed && (from-bay).sqrMagnitude<9) swing+=Mathf.Abs(Vector2.SignedAngle(facing,truck.Facing));
+            }
+            if (!reversed || truck.State!=Freight.Unloading || (truck.Position-bay).sqrMagnitude>.01f ||
+                Vector2.Angle(truck.Facing,-inbound)>6 || swing>5)
+                throw new InvalidOperationException($"Reverse arrival {truck.Position} facing {truck.Facing} with {swing:F1}° cab swing");
         }
 
         static void FreightTurn(Battlefield map,Vector2 start,Vector2 goal)

@@ -95,13 +95,11 @@ namespace Siltline
         internal void Incoming(Group g,int now) => Speak(g,Of(g.Id),now,Say.Incoming,1,200);
 
         // A unit's answer to the latest order.
-        internal void Answer(Group g,int now,string response)
+        internal void Answer(Group g,int now,in RollCall report)
         {
             var t=Of(g.Id);
-            bool refused = response!=null && (response.StartsWith("Unable") || response.StartsWith("Cannot") ||
-                response.StartsWith("Stopping") || response.StartsWith("Held up"));
-            if (refused) Speak(g,t,now,Say.Unable,0,0,answer:true);
-            else if (response!=null && response.StartsWith("Work paused")) Speak(g,t,now,Say.Paused,0,0,answer:true);
+            if (report.Unable) Speak(g,t,now,Say.Unable,0,0,answer:true);
+            else if (report.Paused) Speak(g,t,now,Say.Paused,0,0,answer:true);
             else Speak(g,t,now,Say.Ack,0,0,task:t.Order,answer:true);
         }
 

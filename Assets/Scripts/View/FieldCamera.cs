@@ -83,6 +83,7 @@ namespace Siltline
         // labels and the HUD's layout all keep the steady view.
         float shake, shakeClock;
         Vector3 tremor;
+        internal Vector3 RenderOffset => tremor;
         bool shaken, surveying;
         static FieldCamera current;
         static bool hooked;
@@ -289,19 +290,27 @@ namespace Siltline
             Apply();
         }
 
-        public void Shake(float strength) => shake = Mathf.Max(shake,Mathf.Clamp01(strength));
+        public void Shake(float strength)
+        {
+            // One impulse per frame. A burst cannot add up to a runaway pan.
+            if (strength<=shake || Wide) return;
+            shake=Mathf.Min(1,strength);
+            shakeClock=0;
+            Settle(0);
+        }
 
-        // Once a frame, after the view is placed: the jolt dies away in about
-        // a third of a second, most of it in the first tenth.
+        // A sharp lift and a softer rebound. The render hook removes the
+        // offset before any order, label or cursor projection is evaluated.
         public void Settle(float dt)
         {
-            if (shake <= 0) { tremor = Vector3.zero; return; }
-            shake = Mathf.Max(0,shake-Mathf.Min(dt,.1f)*2.8f);
-            shakeClock += dt;
-            var lens = Lens.transform;
-            float reach = shake*shake*Span*.0085f;
-            tremor = (lens.right*(Mathf.PerlinNoise(shakeClock*23,.37f)-.5f)+
-                      lens.up*(Mathf.PerlinNoise(.71f,shakeClock*23)-.5f))*(2*reach);
+            if (Wide) shake=0;
+            if (shake<=0) { tremor=Vector3.zero; return; }
+            shakeClock+=dt;
+            shake=Mathf.Max(0,shake-2.3f*dt);
+            var lens=Lens.transform;
+            float reach=shake*(.42f+.58f*shake)*Span*.016f*(1-Wideness);
+            float t=shakeClock;
+            tremor=(lens.up*Mathf.Cos(42*t)+lens.right*(.43f*Mathf.Sin(63*t+.7f)))*reach;
         }
 
         static void Jolted(ScriptableRenderContext context,Camera camera)

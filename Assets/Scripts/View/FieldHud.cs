@@ -487,6 +487,11 @@ namespace Siltline
             Map();
             if (ExpandedMap || ResearchOpen)
             {
+                if (ExpandedMap && play.Message!=null)
+                {
+                    float bottom=SupplyOpen ? MapSpace.yMax : h;
+                    Tag(play.Message,new Vector2((w-Side)*.5f,bottom-22),paper,16);
+                }
                 if (hint!=null && play.Prefs.Hints.Enabled) Tooltip(hint);
                 Performance();
                 return;

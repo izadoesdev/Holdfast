@@ -337,9 +337,15 @@ namespace Siltline.Editor
             float closest=float.MaxValue;
             string moment="";
             bool pulledOver=false;
-            for (int t=0;t<900 && (east.Deliveries==0 || west.Deliveries==0);t++)
+            // Both trucks must clear the passage within the original 45 s.
+            // Keep checking their bodies through the turn, reverse and unload.
+            bool AtBay(SupplyRun run) => run.Deliveries>0 || run.Bay is Vector2 bay &&
+                (run.State==Freight.Unloading || run.RoadTarget==bay && Vector2.Distance(run.Position,bay)<18);
+            for (int t=0;t<65*20 && (east.Deliveries==0 || west.Deliveries==0);t++)
             {
                 game.Tick();
+                if (t==45*20-1 && (!AtBay(east) || !AtBay(west)))
+                    throw new InvalidOperationException($"Passage still occupied: {east.Position}, {west.Position}");
                 float d=Vector2.Distance(east.Position,west.Position);
                 if (d<closest)
                 {

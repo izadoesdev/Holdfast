@@ -51,7 +51,7 @@ namespace Siltline
         Group truck;
         Site pickup;
         SupplyLine editing;
-        bool pickedTruck,hasRoadTruck;
+        bool pickedTruck,hasRoadTruck,hasHeldTruck;
         int routeStep,routePage,available;
         string routeNotice;
         Production truckOrder;
@@ -59,7 +59,7 @@ namespace Siltline
         SupplyLine Operating => editing==null?Game.SupplyFor(truck):null;
         bool ChangedTrip => editing==null || editing.Source!=pickup || editing.Destination!=destination.Site || editing.Target!=destination.Group;
         bool DraftReady => ChangedTrip && destination.Valid && !destination.Paused && pickup!=null &&
-            (editing!=null?Game.SupplyFor(truck)==editing:IdleTruck(truck));
+            (editing!=null?Game.SupplyFor(truck)==editing:Game.AvailableTruck(truck,pickedTruck));
 
         string UnitStores(Group g)
         {
@@ -74,7 +74,8 @@ namespace Siltline
         }
 
         Color32 PointTint(SupplyPoint p) => p.Stock<0 || p.Paused?quiet:p.Truck?amber:p.Low?accent:p.Site!=null?calm:ice;
-        bool IdleTruck(Group g) => Game.CanHaul(g) && !g.ActiveOrder && Game.SupplyFor(g)==null;
+        bool IdleTruck(Group g) => Game.AvailableTruck(g,selected:true);
+        static string TruckStatus(Group g) => g.Holding?"Holding":g.ActiveOrder?"On orders":"Available";
 
         void ReadNetwork()
         {
@@ -83,6 +84,7 @@ namespace Siltline
             origins.Clear();
             shuttles.Clear();
             available=0;
+            hasHeldTruck=false;
             hasRoadTruck=false;
             foreach (var site in Game.Sites)
                 if (!site.Lost && site.Run is { Wrecked:false }) { hasRoadTruck=true; break; }
@@ -94,7 +96,8 @@ namespace Siltline
                 if (!Game.CanHaul(g)) continue;
                 var route=Game.SupplyFor(g);
                 if (route!=null) shuttles.Add(route);
-                else if (!g.ActiveOrder) available++;
+                else if (Game.AvailableTruck(g)) available++;
+                else if (g.Holding && IdleTruck(g)) hasHeldTruck=true;
                 fleet.Add(new SupplyPoint(null,g,g.Id,g.ReportedReserve,g.Stats.Cargo,0,route));
             }
             SupplyLine Serving(Site site,Group group,out int count)
@@ -238,7 +241,7 @@ namespace Siltline
             float best=float.PositiveInfinity;
             foreach (var vehicle in fleet)
             {
-                if (!IdleTruck(vehicle.Group)) continue;
+                if (!Game.AvailableTruck(vehicle.Group)) continue;
                 float distance=Game.PickupFirst(vehicle.Stock,vehicle.Goal,vehicle.Position,pickup)?
                     (vehicle.Position-pickup.Position).magnitude+(pickup.Position-destination.Position).magnitude:
                     (vehicle.Position-destination.Position).magnitude;
@@ -347,9 +350,9 @@ namespace Siltline
         {
             if (p.Truck)
                 return p.Service!=null?Join(p.Service.Destination?.Name??p.Service.Target.Call,"  /  ",p.Service.Status):
-                    p.Group.ActiveOrder?"On orders":"Available";
-            if (p.Site is { Runners:>0 } post && (p.Paused || post.RunnersOut>0))
-                return Join(p.Paused?"Road paused / ":"Runners / ",Game.RunnerStatus(post));
+                    TruckStatus(p.Group);
+            if (p.Site!=null && RunnerStatus(p.Site) is string trip)
+                return p.Paused?Join("Road paused / ",trip):trip;
             if (p.Paused) return p.Inbound>0?Phrase("Road paused  /  {0} inbound",p.Inbound):"Road paused";
             if (!detail && p.Assigned>1) return Phrase("{0} trucks assigned",p.Assigned);
             if (p.Service!=null) return Join(p.Service.Truck.Call,"  /  ",p.Service.Status);
@@ -521,11 +524,11 @@ namespace Siltline
                     string error=Game.FieldTruckQuote(out var order);
                     string cost=order.source==null?"Order truck":Join(Phrase("Order truck   /   {0} supplies",order.cost),Phrase("   {0} people",order.staff));
                     StationButton(command,cost,Action.SupplyOrder,0,error==null?amber:quiet,error??Join("Train a supply truck at ",order.source.Name));
-                    note??=error??(fleet.Count>0?"All trucks busy. Select one to see its orders.":
+                    note??=hasHeldTruck?"Select a held truck in Trucks to reassign it.":error??(fleet.Count>0?"All trucks busy. Select one to see its orders.":
                         destination.Group!=null && destination.Missing==0?"Fully stocked. A truck can follow this group.":"Order a field truck to run a shuttle.");
                 }
             }
-            else if (truck==null || !IdleTruck(truck))
+            else if (!Game.AvailableTruck(truck,pickedTruck))
             {
                 StationButton(command,"Choose a free truck",Action.SupplyStep,Trucks,ice);
                 note??="Trucks on other orders stay on their current job.";
@@ -544,7 +547,7 @@ namespace Siltline
             else
             {
                 DispatchButton(command,Join("Dispatch  ",truck.Call));
-                note??=destination.Service!=null?"Another truck is already assigned here.":
+                note??=truck.Holding?"Dispatch ends this truck’s Hold.":destination.Service!=null?"Another truck is already assigned here.":
                     destination.Inbound>0?destination.Missing>0?Phrase("Still needs {0} after the delivery.",destination.Missing):
                         "The incoming load covers this shortage.":
                     Game.ReportedSurplus(pickup)==0 && truck.ReportedReserve<=0?"No surplus reported. The truck may wait.":

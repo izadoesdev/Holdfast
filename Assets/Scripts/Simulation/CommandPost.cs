@@ -155,7 +155,7 @@ namespace Siltline
             if (report.Number > g.Acknowledged && report.Number == g.Issued)
             {
                 Caption(g, now, report.Response ?? "Copy", false, 0);
-                Net?.Answer(g, now, report.Response);
+                Net?.Answer(g, now, report);
             }
             else if (!first) Chatter(g, report, now);
             Net?.Observe(g, report, now, first);
@@ -234,13 +234,15 @@ namespace Siltline
             g.Garrison = report.Garrison;
             g.Held = report.Held;
             g.GarrisonName = report.GarrisonName;
-            if (!g.Pending) g.Destination = report.Destination;
+            if (!g.Pending) g.ApplyOrder(report.Accepted,report.Destination);
         }
     }
 
     internal readonly struct RollCall
     {
         public readonly int Id, Number, At, Wounded, Present, Garrison, Held, Dead;
+        public readonly OrderDetails Accepted;
+        public readonly bool Unable;
         public readonly bool Safe, Contact, Moving, Working, Paused, OnMission;
         public readonly Vector2 AtPoint, Destination;
         public readonly string Response, GarrisonName;
@@ -251,7 +253,9 @@ namespace Siltline
             At = tick;
             Id = s.Id;
             AtPoint = s.Position;
-            Number = s.LastOrder;
+            Number = s.LastReceived;
+            Accepted = s.Accepted;
+            Unable = s.OrderFailed || s.Leader.Stalled;
             Safe = s.Safe;
             Destination = s.Destination;
             Working = s.Work != null;

@@ -24,123 +24,120 @@ namespace Siltline
             var post=Outpost;
             bool plan=post==null;
             var watch=WatchJob?.Watch ?? play.Watch;
+            int inside=plan?0:Known(post.Host).held;
             int capacity=plan?PostRoster.Capacity:post.Host.Capacity;
             int free=plan?capacity-watch.Seats:Game.PostVacancies(Game.Company,post);
-            StationHeader(r,post?.Name ?? (PlanningWatch?"Outpost plan":"Building outpost"),
-                Join(Pair(free,capacity)," seats free"),free==0?amber:ice);
-            int inside=plan?0:Known(post.Host).held;
-            int reserved=Mathf.Max(0,capacity-free-inside);
-            float seat=r.width/capacity;
-            for (int i=0;i<capacity;i++)
-                Block(r.x+i*seat,r.y+37,seat-2,5,i<inside?calm:i<capacity-free?ice:steel);
-
-            float bar=r.y+49;
+            string seats=free==1 ? "1 seat free" : Phrase("{0} seats free",free);
+            StationHeader(r,post?.Name ?? (PlanningWatch?"Outpost plan":"Building outpost"),seats,free==0?amber:ice);
             if (plan)
             {
-                StationButton(new Rect(r.x,bar,74,31),"Clear",Action.WatchPreset,0,quiet,"Leave the ring empty");
-                StationButton(new Rect(r.x+78,bar,78,31),"Infantry",Action.WatchPreset,1,paper,"Request one infantry squad when the ring opens");
+                StationButton(new Rect(r.x,r.y+40,104,31),"Clear teams",Action.WatchPreset,0,paper);
                 if (PlanningWatch)
-                    StationButton(new Rect(r.x+160,bar,r.width-160,31),"Find open ground",Action.FindGround,0,ice);
+                    StationButton(new Rect(r.x+108,r.y+40,r.width-108,31),"Find open ground",Action.FindGround,0,ice);
                 else
                 {
-                    Text(WorkLabel(WatchJob),r.xMax-5,bar+14,14,ice,Type.Heavy,Align.Right,max:r.width-167);
-                    Block(r.x+161,bar+28,(r.width-162)*WatchJob.Progress,3,calm);
+                    Text(WorkLabel(WatchJob),r.xMax-4,r.y+54,14,ice,Type.Heavy,Align.Right,max:r.width-116);
+                    Block(r.x+110,r.y+68,(r.width-110)*WatchJob.Progress,3,calm);
                 }
             }
             else
             {
-                int id=Game.Sites.IndexOf(post);
-                string priority=post.Priority==Urgency.Normal?"Normal":post.Priority==Urgency.High?"High":"Paused";
-                StationButton(new Rect(r.x,bar,143,31),Join("Road  /  ",priority),Action.Route,id,
-                    post.Priority==Urgency.Paused?amber:paper,"Change automatic road priority");
-                StationButton(new Rect(r.x+147,bar,r.width-147,31),"Add supply truck",Action.SupplyPost,id,ice,
-                    "Preview a shuttle from a stocked pickup site");
+                int reserved=capacity-free-inside;
+                Text("Teams",r.x+4,r.y+50,16,paper,Type.Heavy);
+                Text(Join(Phrase("{0} inside",inside),reserved>0?Phrase(", {0} reserved",reserved):null),
+                    r.xMax-4,r.y+50,14,quiet,align:Align.Right);
             }
-            string occupancy=plan?"Request on completion":Join(Phrase("{0} inside",inside),reserved>0?Phrase(" / {0} reserved",reserved):null);
-            Text(occupancy,r.x+4,r.y+98,16,paper,Type.Heavy,max:r.width-79);
-            Text("Per team",r.xMax-6,r.y+98,14,quiet,align:Align.Right);
+
             var roles=Skirmish.WatchRoles;
-            // An outpost in service keeps a strip under the teams for its runners.
-            float pitch=Mathf.Min(76,(r.height-(plan?161:203))/roles.Length);
+            float top=plan?80:64;
+            float footer=plan?54:138;
+            float pitch=Mathf.Min(60,(r.height-top-footer)/roles.Length);
             for (int i=0;i<roles.Length;i++)
+                PostTeamRow(new Rect(r.x,r.y+top+i*pitch,r.width,pitch),roles[i],post,watch);
+
+            float end=r.y+top+roles.Length*pitch;
+            if (plan)
             {
-                var row=new Rect(r.x,r.y+114+i*pitch,r.width,pitch);
-                var role=roles[i];
-                var unit=Profile.Roster[(int)role];
-                bool on=plan?watch.Has(role):Game.PostRequested(post,role);
-                bool locked=!Game.Company.CanRecruit(role);
-                string name=unit.Name;
-                string state=locked?Join("Study  /  ",ResearchNode.RequiredFor(role).Name):
-                    plan?Phrase("{0} seats",unit.Members):Game.PostStatus(post,role);
-                var team=plan?null:Game.PostGroup(post,role);
-                int eta=plan || state==null?-1:Game.PostEta(post,role);
-                if (eta>0) state=Join(state,team==null?"  /  ":"  /  ~",Minutes(eta));
-                else if (eta==0) state=Join(team.Call,"  /  On duty");
-                var toggle=row;
-                if (team!=null) toggle.width-=86;
-                bool over=Hitbox(toggle,Action.PostTeam,null,(int)role);
-                if (over)
-                    hint=locked?Join(plan?"Research required  /  ":"Open research  /  ",ResearchNode.RequiredFor(role).Name):
-                        on?plan?"Remove from the plan":"Stop replacements and recall the automatic team":
-                        Join("Request ",name,Phrase("  /  {0} seats",unit.Members),"  /  One unit slot");
-                if (over || on) Paint(row,over?raised:slate);
-                float y=row.center.y;
-                if (locked) Padlock(row.x+5,y,quiet);
-                else
-                {
-                    Dot(new Vector2(row.x+11,y),16,on?calm:quiet,true);
-                    if (on) Dot(new Vector2(row.x+11,y),8,calm);
-                }
-                bool compact=pitch<34;
-                float size=Mathf.Min(46,pitch-1);
-                Portrait(Bust(role),r.x+22,y-size/2,size,locked?.55f:1);
-                float x=r.x+26+size;
-                float width=r.xMax-x-92;
-                float statusX=compact && state!=null ? x+width*.46f : x;
-                Text(name,x,compact || state==null?y:y-7,15,locked?quiet:paper,Type.Heavy,
-                    max:statusX==x?width:statusX-x-4);
-                if (state!=null)
-                {
-                    if (compact && over) hint=Join(state,"  /  ",hint);
-                    Text(state,statusX,compact?y:y+7,13,locked?ice:eta==0 || plan && on?calm:plan?quiet:amber,
-                        max:r.xMax-statusX-92);
-                }
-                if (team!=null)
-                    StationButton(new Rect(r.xMax-84,row.y+2,84,pitch-4),"Locate",Action.LocateTeam,team.Id,ice,team.Call);
-                else
-                {
-                    Icon(11,r.xMax-86,y-8,16,amber);
-                    Code(Number(Game.Company.UnitCost(role)),r.xMax-67,y,paper,13);
-                    Icon(12,r.xMax-37,y-8,16,ice);
-                    Code(Number(unit.Personnel),r.xMax-18,y,paper,13);
-                }
-                Block(row.x,row.yMax-1,row.width,1,steel);
+                string bill=watch.Slots==0 ? "No teams requested" :
+                    Join(Phrase("{0} supplies, ",watch.Cost(Game.Company)),Phrase("{0} people, ",watch.Personnel),
+                        watch.Slots==1?"1 slot":Phrase("{0} slots",watch.Slots));
+                Text(bill,r.x+4,end+15,15,paper,Type.Heavy,max:r.width-8);
+                Text(watch.Slots==0?"Send your own teams when the outpost opens.":"You pay when each team enters the queue.",
+                    r.x+4,end+35,14,quiet,max:r.width-8);
+                return;
             }
-            float end=r.y+114+roles.Length*pitch;
-            if (!plan)
+            PostSupplies(new Rect(r.x,end,r.width,footer),post,inside);
+        }
+
+        void PostTeamRow(Rect row,Role role,Site post,PostRoster watch)
+        {
+            var unit=Profile.Roster[(int)role];
+            bool plan=post==null;
+            bool requested=plan?watch.Has(role):Game.PostRequested(post,role);
+            bool locked=!Game.Company.CanRecruit(role);
+            var team=plan?null:Game.PostGroup(post,role);
+            string cost=Join(Phrase("{0} supplies, ",Game.Company.UnitCost(role)),Phrase("{0} people",unit.Personnel));
+            string state=locked?ResearchNode.RequiredFor(role).Name:plan?null:Game.PostStatus(post,role);
+            if (!plan && !locked && state!=null)
             {
-                // People already posted here carry stores on foot from the
-                // nearest stocked site. The count is the player's; nobody is bought.
-                string runners=Game.RunnerStatus(post);
-                bool trouble=post.RunnersOut==0 && post.Runners>0 &&
-                    post.RunnerKey.wait is not (RunnerState.Ready or RunnerState.Full or RunnerState.Inbound);
-                Text("Supply runners",r.x+4,end+13,16,paper,Type.Heavy);
-                Text(Pair(post.RunnersPosted,post.Runners),r.x+126,end+13,14,post.RunnersPosted<post.Runners?amber:ice,Type.Heavy);
-                Text(runners ?? "Assign posted people to carry stores",r.x+4,end+31,13,
-                    runners==null?quiet:trouble?amber:calm,max:r.width-84);
-                if (post.Runners>0)
-                    StationButton(new Rect(r.xMax-74,end+5,35,31),"-",Action.PostRunners,post.Runners-1,paper,
-                        "Remove a runner  /  A trip under way is finished first");
-                StationButton(new Rect(r.xMax-35,end+5,35,31),"+",Action.PostRunners,post.Runners+1,ice,
-                    Phrase("Add a runner from the teams posted here  /  {0} stores a trip",Skirmish.RunnerLoad));
-                Block(r.x,end+41,r.width,1,steel);
-                end+=42;
+                int eta=Game.PostEta(post,role);
+                if (eta>0) state=Join(state,"  ",Minutes(eta));
+                else if (eta==0) state=team.Call;
             }
-            string bill=Join(Phrase("{0} supplies",watch.Cost(Game.Company)),Phrase("   /   {0} people",watch.Personnel),
-                watch.Slots==1?"   /   1 slot":Phrase("   /   {0} slots",watch.Slots));
-            Text(plan?bill:Join(post.Parent?.Name??"No supply FOB","   /   ",StockReport(post)),r.x+4,end+15,15,ice,Type.Heavy,max:r.width-8);
-            Text(plan?"Teams are charged when queued after construction.":"Lost teams are replaced at the listed cost.",
-                r.x+4,end+35,14,quiet,max:r.width-8);
+            string label=locked?(plan?"Locked":"Research"):plan?(requested?"Remove":"Add"):
+                requested?(team==null?"Cancel":"Stop"):"Request";
+            string help=locked?Join("Requires ",state):requested?
+                (plan?"Remove this team from the plan":"Cancel replacements and recall any team sent by this request."):
+                Join(cost," and 1 unit slot. Replacements cost the same.");
+            float y=row.center.y, height=Mathf.Min(32,row.height-4);
+            Text(unit.Name,row.x+4,y,15,locked?quiet:paper,Type.Heavy,max:84);
+            Text(state??cost,row.x+88,y,14,requested?calm:quiet,max:team==null?132:86);
+            if (team!=null)
+                StationButton(new Rect(row.xMax-134,y-height/2,46,height),"Find",Action.LocateTeam,team.Id,ice,team.Call);
+            StationButton(new Rect(row.xMax-84,y-height/2,84,height),label,Action.PostTeam,(int)role,
+                locked?quiet:requested?paper:ice,help);
+            Block(row.x,row.yMax-1,row.width,1,steel);
+        }
+
+        void PostSupplies(Rect r,Site post,int inside)
+        {
+            int id=Game.Sites.IndexOf(post);
+            Text("Replacements cost full price.",r.x+4,r.y+11,14,quiet,max:r.width-8);
+            Text("Supplies",r.x+4,r.y+36,16,paper,Type.Heavy);
+            Text(StockReport(post),r.xMax-4,r.y+36,14,quiet,align:Align.Right,max:r.width-80);
+            string road=post.Priority==Urgency.Normal?"Normal priority":post.Priority==Urgency.High?"High priority":"Road paused";
+            float half=(r.width-4)*.5f;
+            StationButton(new Rect(r.x,r.y+49,half,30),road,Action.Route,id,post.Priority==Urgency.Paused?amber:paper,
+                Join("Change truck priority from ",post.Parent?.Name??"the supply base",". Runners can still go on foot."));
+            StationButton(new Rect(r.x+half+4,r.y+49,half,30),"Plan truck",Action.SupplyPost,id,paper,
+                "Choose a truck and preview its route.");
+            bool recall=post.Runners.fetching>0;
+            float send=recall?r.width-192:half;
+            StationButton(new Rect(r.x,r.y+83,send,30),recall?"Send another":"Send runner",
+                Action.PostRunners,1,ice,Phrase("One person will bring back up to {0} supplies on foot.",Skirmish.RunnerLoad));
+            StationButton(new Rect(r.x+send+4,r.y+83,recall?100:half,30),post.RepeatRunner?"Repeat on":"Repeat off",
+                Action.PostRunners,2,post.RepeatRunner?calm:paper,post.RepeatRunner ?
+                    "Stop sending runners after the current trips." : "Keep one runner collecting supplies when needed.");
+            string idle=inside==0?"Send a team here first.":post.RunnerStores>0?
+                Phrase("Runners delivered {0} supplies in total.",post.RunnerStores):post.RepeatRunner?"Ready to collect supplies.":"Each runner makes one trip.";
+            Text(RunnerStatus(post)??idle,r.x+4,r.y+126,14,
+                post.Runners.problem!=null?amber:post.Runners==default?quiet:calm,max:r.width-8);
+            if (recall)
+                StationButton(new Rect(r.xMax-84,r.y+83,84,30),"Recall all",Action.PostRunners,0,paper,
+                    "Turn off repeat and call back everyone heading out. Returning loads will arrive.");
+        }
+
+        string RunnerStatus(Site post)
+        {
+            var trip=post.Runners;
+            if (trip.problem!=null) return trip.problem;
+            if (trip.fetching>0 && trip.returning>0)
+                return Join(Phrase("{0} heading out, ",trip.fetching),Phrase("{0} returning",trip.returning));
+            if (trip.carry>0) return Phrase("Bringing back {0} supplies",trip.carry);
+            if (trip.fetching>0) return trip.fetching==1 ? Join("Heading to ",trip.source.Name) :
+                Phrase("{0} runners collecting supplies",trip.fetching);
+            if (trip.returning>0) return trip.returning==1 ? "Runner returning" : Phrase("{0} runners returning",trip.returning);
+            return null;
         }
 
         internal int CarePage;

@@ -379,9 +379,13 @@ namespace Siltline.Editor
             Require(bay.Order!=null && f.Queue.Count==1,"Lost medics did not trigger one replacement");
             Advance(bay.Order.Left);
             Require(bay.Team!=null && bay.Team.Id!=team.Id,"Replacement never left the FOB");
-            game.Stop(bay.Team);
+            var replacement=bay.Team;
+            game.Stop(replacement);
+            Require(!bay.Requested && bay.Team==null && replacement.Staffing==null,
+                "manual order did not immediately release staffing");
             Advance(40);
-            Require(!bay.Requested && bay.Team==null && f.Queue.Count==0,"Manual order did not release medics");
+            Require(replacement.Holding && !bay.Requested && bay.Team==null && f.Queue.Count==0,
+                "automatic medbay dispatch or rally replaced Hold");
             Require(game.SetMedbayRequest(site,true)==null && bay.Order!=null,"Medbay could not reopen its request");
             var away=game.StageCheck(1,Role.Scout,at+Vector2.right*32);
             Advance(12);

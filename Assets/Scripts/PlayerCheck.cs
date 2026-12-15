@@ -507,6 +507,13 @@ namespace Siltline
                 Require(!hud.ResearchOpen && field.First!=null && field.Menu==Panel.Field ? null : "Escape lost selection behind research");
                 yield return Escape();
                 Require(field.First==null && field.Menu==Panel.Field?null:"Escape should deselect");
+                field.Act(Action.Chart);
+                field.Issue(field.Game.Company.Yard);
+                yield return null;
+                Require(hud.ExpandedMap && field.Message=="Select a group first"?null:"Rejected map order lost its notice");
+                Save(lens,target,"MapNotice");
+                yield return Escape();
+                Require(!hud.ExpandedMap && field.Menu==Panel.Field?null:"Escape did not close the map");
                 yield return Escape();
                 Require(field.Menu==Panel.Pause?null:"Escape should open the pause menu");
                 int tick=field.Game.Ticks;
@@ -524,6 +531,19 @@ namespace Siltline
                 field.Act(Action.Pause);
                 yield return Click(mouse,hud.ControlCenter(Action.Recruit));
                 Require(hud.Keys && hud.Tab==2?null:"Recruit heading did not show numbered orders");
+                var company=field.Game.Company;
+                float before=company.Supplies;
+                int queued=company.Queue.Count;
+                yield return PressKey(UnityEngine.InputSystem.Key.F2);
+                Require(field.Minimal && !hud.Keys?null:"Numbered orders stayed active without a sidebar");
+                yield return PressKey(UnityEngine.InputSystem.Key.Digit1);
+                Require(field.First!=null && company.Supplies==before && company.Queue.Count==queued?
+                    null:"A hidden order intercepted roster selection");
+                yield return PressKey(UnityEngine.InputSystem.Key.R);
+                Require(!field.Minimal && hud.Keys && hud.Tab==2?null:"Recruit keys opened off screen");
+                yield return PressKey(UnityEngine.InputSystem.Key.F2);
+                yield return PressKey(UnityEngine.InputSystem.Key.Z);
+                Require(!field.Minimal && hud.Keys && hud.Tab==0?null:"Build keys opened off screen");
                 field.Act(Action.Blueprint,(int)Works.Trench);
                 yield return null;
                 Require(field.Mode==Tool.Build && hud.Tab==1?null:"Shortcut did not open the matching build tab");
@@ -804,6 +824,9 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.CancelResearch));
                 Require(f.ActiveStudy==null && !f.CanRecruit(Role.Sniper) && f.ResearchPoints==beforeCancel+snipers.Cost
                     ? null : "Study cancellation failed to restore points");
+                Point(mouse,new Vector2(10,50));
+                yield return null;
+                Save(lens,target,"ResearchRefund");
                 lab.Lost=false;
                 yield return null;
 
@@ -997,12 +1020,15 @@ namespace Siltline
                 for (int i=0;i<8;i++) yield return null;
                 Save(lens,target,"OutpostStaffed");
                 yield return Click(mouse,hud.ControlCenter(Action.PostRunners,1));
-                for (int t=0;t<60 && post.RunnersPosted==0;t++) game.Tick();
-                Require(post.Runners==1 && post.RunnersPosted==1 && f.Queue.Count==0 ? null : "Runner control did not assign an occupant");
+                Require(post.Runners.fetching==1 && f.Queue.Count==0 ? null : "Send runner did not assign an occupant");
                 for (int i=0;i<4;i++) yield return null;
                 Save(lens,target,"OutpostRunners");
                 yield return Click(mouse,hud.ControlCenter(Action.PostRunners,0));
-                Require(post.Runners==0 ? null : "Runner control did not release the assignment");
+                Require(post.Runners==default ? null : "Recall left a runner heading out");
+                yield return Click(mouse,hud.ControlCenter(Action.PostRunners,2));
+                Require(post.RepeatRunner?null:"Repeat did not enable automatic supply trips");
+                yield return Click(mouse,hud.ControlCenter(Action.PostRunners,2));
+                Require(!post.RepeatRunner?null:"Repeat could not be switched off");
                 int firstStudies=snipers.Cost+ResearchNode.For(Tech.Carriers).Cost;
                 Require(f.CompletedStudies==2 && f.SpentPoints==firstStudies ? null : "Initial studies missing from report totals");
                 Skirmish.StudyForCheck(f,Role.Guard);
@@ -2984,6 +3010,7 @@ namespace Siltline
             yield return null;
             var wall=RivalWatch.TankWall(vale,seeds);
             Debug.Log($"RIVAL hold {hold}; tank wall {wall}");
+            Debug.Log("RIVAL per seed:"+hold.Detail);
             Require(RivalWatch.Verdict(hold,wall));
         }
 
@@ -3113,12 +3140,14 @@ namespace Siltline
             throw new Exception("No open field for replay");
         }
 
-        static IEnumerator Escape()
+        static IEnumerator Escape() => PressKey(UnityEngine.InputSystem.Key.Escape);
+
+        static IEnumerator PressKey(UnityEngine.InputSystem.Key key)
         {
             var keys=UnityEngine.InputSystem.Keyboard.current ??
                 UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,
-                new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape));
+                new UnityEngine.InputSystem.LowLevel.KeyboardState(key));
             yield return null;
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
             yield return null;
@@ -3697,16 +3726,23 @@ namespace Siltline
                 found=true;
             }
             Require(found ? null : "No open ground for an armour duel");
-            var ours=new[]{ game.StageCheck(1,Role.Tank,mid-axis*22+across*4), game.StageCheck(1,Role.IFV,mid-axis*20-across*6),
+            bool close=film && Flag("-cinematic");
+            var carrier=close ? Profile.Bradley : Profile.Roster[(int)Role.IFV];
+            var ours=new[]{ game.StageCheck(1,Role.Tank,mid-axis*22+across*4), game.StageCheck(1,carrier,mid-axis*20-across*6),
                 game.StageCheck(1,Role.AntiArmor,mid+axis*2+across*14) };
             var theirs=new[]{ game.StageCheck(-1,Role.Tank,mid+axis*22-across*4), game.StageCheck(-1,Role.IFV,mid+axis*20+across*6) };
             foreach (var s in ours) foreach (var p in s.People) p.Facing=axis;
             foreach (var s in theirs) foreach (var p in s.People) p.Facing=-axis;
             game.Tick();
             foreach (var s in ours) game.Stop(game.Groups[s.Id]);
-            bool close=film && Flag("-cinematic");
-            var focus=ours[0].Leader.Position+axis*2-across*3.7f;
-            const float portrait=16;
+            // A second take can stay with one unit throughout the same exchange.
+            var subject=close ? Value("-impact-camera") switch
+            {
+                "tank" => ours[0], "bradley" => ours[1], "at" => ours[2], _ => null
+            } : null;
+            var focus=subject==null ? ours[0].Leader.Position+axis*2-across*3.7f :
+                subject.Leader.Position+axis*2+across*1.4f;
+            float portrait=subject==null ? 16 : subject==ours[2] ? 8 : 10;
             if (close)
             {
                 field.SetPhase(444);
@@ -3723,7 +3759,7 @@ namespace Siltline
             int frame=0;
             void Count()
             {
-                if (close) PullBack(field.Rig,frame++-82,focus,mid,portrait,35);
+                if (close && subject==null) PullBack(field.Rig,frame++-82,focus,mid,portrait,35);
                 foreach (var shot in game.Shots)
                 {
                     if (shot.Tick<=counted) continue;
@@ -3926,7 +3962,7 @@ namespace Siltline
             Directory.CreateDirectory(folder);
             using var log=new StreamWriter(Path.Combine(folder,"Dock"+name+".tsv"));
             using var film=DetailFilm.Open(lens,target,"Dock"+name);
-            log.WriteLine("frame\ttick\ttruck\tx\ty\tstate\tcargo\tstock\tbayX\tbayY\tgoalX\tgoalY\tpreferredX\tpreferredY\ttrench\tdistance\tparkX\tparkY\tsource\tdelivered\tbaseStock\tdestination\thomeX\thomeY\tchanged");
+            log.WriteLine("frame\ttick\ttruck\tx\ty\tstate\tcargo\tstock\tbayX\tbayY\tgoalX\tgoalY\tpreferredX\tpreferredY\ttrench\tdistance\tparkX\tparkY\tsource\tdelivered\tbaseStock\tdestination\thomeX\thomeY\tchanged\tfaceX\tfaceY\tbacking");
             bool changed=false;
             Vector2 Position() => truck?.Position ?? run.Position;
             void Sample(int frame,Section team)
@@ -3936,9 +3972,11 @@ namespace Siltline
                 var bay=team!=null ? line?.Bay : run.Bay;
                 var state=team==null ? run.State.ToString() : line?.Status ?? "Move";
                 var cargo=team?.Reserve ?? run.Cargo;
+                var face=team?.Leader.Facing ?? run.Facing;
+                bool backing=team?.Leader.Backing ?? run.Backing;
                 var stock=site?.Ammo ?? 0;
                 var distance=Vector2.Distance(pos,goal);
-                log.WriteLine(FormattableString.Invariant($"{frame}\t{game.Ticks}\t{team?.Call ?? "Auto"}\t{pos.x:F3}\t{pos.y:F3}\t{state}\t{cargo}\t{stock}\t{bay?.x:F3}\t{bay?.y:F3}\t{goal.x:F3}\t{goal.y:F3}\t{preferred.x:F3}\t{preferred.y:F3}\t{roads.InTrench(pos)}\t{distance:F3}\t{parked?.Position.x:F3}\t{parked?.Position.y:F3}\t{run?.Source?.Name ?? yard.Name}\t{line?.Delivered ?? run?.Deliveries ?? 0}\t{baseSite?.Ammo}\t{run?.Destination?.Name ?? line?.Destination?.Name}\t{run?.Home.x:F3}\t{run?.Home.y:F3}\t{changed}"));
+                log.WriteLine(FormattableString.Invariant($"{frame}\t{game.Ticks}\t{team?.Call ?? "Auto"}\t{pos.x:F3}\t{pos.y:F3}\t{state}\t{cargo}\t{stock}\t{bay?.x:F3}\t{bay?.y:F3}\t{goal.x:F3}\t{goal.y:F3}\t{preferred.x:F3}\t{preferred.y:F3}\t{roads.InTrench(pos)}\t{distance:F3}\t{parked?.Position.x:F3}\t{parked?.Position.y:F3}\t{run?.Source?.Name ?? yard.Name}\t{line?.Delivered ?? run?.Deliveries ?? 0}\t{baseSite?.Ammo}\t{run?.Destination?.Name ?? line?.Destination?.Name}\t{run?.Home.x:F3}\t{run?.Home.y:F3}\t{changed}\t{face.x:F4}\t{face.y:F4}\t{backing}"));
             }
             field.Act(Action.Speed,2);
             field.Act(Action.Pause);
@@ -3964,8 +4002,16 @@ namespace Siltline
                 }
                 if (name=="Pause" && frame is 40 or 110) game.PauseSupply(game.Groups[truck.Id],frame==40);
                 Sample(frame,truck);
-                if (other!=null) Sample(frame,other);
-                field.Rig.Frame(Vector2.MoveTowards(at,goal,Mathf.Min(6,Vector2.Distance(at,goal)*.5f)),14);
+                if (other!=null)
+                {
+                    Sample(frame,other);
+                    // A successful stock transfer can hide a collision halfway through the turn.
+                    float Yaw(Section s) => Mathf.Atan2(s.Leader.Facing.x,s.Leader.Facing.y)*Mathf.Rad2Deg;
+                    if (Footprint.Overlap(at,Yaw(truck),2.6f,8.4f,other.Position,Yaw(other),2.6f,8.4f,.05f))
+                        throw new InvalidOperationException($"Trucks overlapped while docking at tick {game.Ticks}");
+                }
+                if (other!=null) field.Rig.Frame(Vector2.MoveTowards((at+other.Position)*.5f,goal,2.5f),22);
+                else field.Rig.Frame(Vector2.MoveTowards(at,goal,Mathf.Min(6,Vector2.Distance(at,goal)*.5f)),14);
                 film?.Write();
                 if (frame%100==0) log.Flush();
                 if (!arrived)
@@ -4819,7 +4865,7 @@ namespace Siltline
                 FieldGame.FocusOverride=false;
                 for (int i=0;i<frames;i++) yield return null;
                 Need(!field.Live,"controls stayed on without focus");
-                Need(field.Away && UnityEngine.Rendering.OnDemandRendering.renderFrameInterval>1,
+                Need(field.Away && UnityEngine.Rendering.OnDemandRendering.renderFrameInterval is >1 and <=4,
                     $"behind another app the window drew every {UnityEngine.Rendering.OnDemandRendering.renderFrameInterval} frames");
                 FieldGame.FocusOverride=true;
                 yield return null;

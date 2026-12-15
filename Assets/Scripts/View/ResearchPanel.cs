@@ -120,7 +120,7 @@ namespace Siltline
             Icon(paused?14:13,page.x,y-8,16,paused?amber:ice);
             Text(paused?"Paused":"Battle in progress",page.x+23,y,16,paused?amber:paper,Type.Heavy);
             string feedback=play.Message;
-            if (next is Tech upcoming && force.ActiveStudy?.Id!=upcoming)
+            if (feedback==null && next is Tech upcoming && force.ActiveStudy?.Id!=upcoming)
                 feedback=upcoming==ResearchFocus ? Join("Next study   ",ResearchNode.For(upcoming).Name) :
                     Join(ResearchNode.For(ResearchFocus.Value).Name,"   /   Next study   ",ResearchNode.For(upcoming).Name);
             Text(feedback ?? (paused?"Space to resume":"Space to pause"),page.xMax,y,16,

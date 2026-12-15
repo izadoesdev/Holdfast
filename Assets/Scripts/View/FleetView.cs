@@ -480,15 +480,19 @@ namespace Siltline
             float shock=eventTick>=0 && age<.46f ? Mathf.Sin(age*29)*(1-age/.46f)*(1-age/.46f) : 0;
             float height=f.GroundHeight+.026f;
             bool rolling=GroundRide(f,pose,heading,last,dt,ref height);
-            // A gun's recoil rocks the hull back for a moment after each
-            // round: a tank's main gun about two degrees, lighter guns less.
+            // The suspension loads quickly, then rebounds once before settling.
             float recoil=0;
             if (pose.Firing && !pose.Dead && Profile.Armored(role))
             {
                 float since=(game.Ticks+tickFraction-(pose.ActionUntil-Person.FireGestureTicks))*Skirmish.Step;
-                if (since>=0 && since<.9f)
-                    recoil=role==Role.Tank ? 3*Mathf.Exp(-since*5)*Mathf.Cos(since*11)*Mathf.Clamp01(since*25)
-                        : .6f*Mathf.Exp(-since*7)*Mathf.Cos(since*15)*Mathf.Clamp01(since*25);
+                if (since>=0)
+                {
+                    bool heavy=role==Role.Tank;
+                    float t=since/(heavy ? .55f : .31f);
+                    float weight=heavy ? 5.1f : role==Role.IFV ? 2.35f : .85f;
+                    recoil=weight*Mathf.SmoothStep(0,1,t*10)*Mathf.Cos(t*7.4f)*
+                        Mathf.Exp(-t*3.1f)*(1-Mathf.SmoothStep(0,1,(t-.68f)/.32f));
+                }
             }
             // A broadside rocks the suspension sideways, not along the road.
             var kick=recoil==0 ? Vector3.zero : Quaternion.Inverse(heading)*pose.ActionFacing.World(0)*recoil;
@@ -564,9 +568,9 @@ namespace Siltline
                     v.LaunchTick=tick;
                     v.Launch=v.Cradle.TransformPoint(v.Extended);
                 }
-                float t=Mathf.Clamp01(elapsed/(heavyTurret ? .53f : .21f));
-                stroke=(heavyTurret ? .43f : .145f)*Mathf.SmoothStep(0,1,t/.13f)*
-                    (1-Mathf.SmoothStep(0,1,(t-.13f)/.87f));
+                float t=Mathf.Clamp01(elapsed/(heavyTurret ? .56f : .24f));
+                float travel=heavyTurret ? .49f : role==Role.IFV ? .26f : .145f;
+                stroke=travel*Mathf.SmoothStep(0,1,t/.09f)*(1-Mathf.SmoothStep(0,1,(t-.09f)/.91f));
             }
             v.Emitter.localPosition=v.Extended+Vector3.forward*stroke;
         }

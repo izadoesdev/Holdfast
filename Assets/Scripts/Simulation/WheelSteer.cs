@@ -138,9 +138,20 @@ namespace Siltline
         }
 
         internal Result Step(Routes nav,RoadUser driver,ref Vector2 at,ref Vector2 facing,ref float speed,
-            Vector2 next,bool final,bool yielding,in AxleLayout axles,float cruise,float pace,float brake,out float yaw)
+            Vector2 next,bool final,bool yielding,in AxleLayout axles,float cruise,float pace,float brake,out float yaw,bool dock=false)
         {
             yaw=0;
+            if (!dock || bay!=next) docking=Dock.None;
+            if (dock && docking==Dock.In && speed==0 && Rack!=0)
+            {
+                Rack=Mathf.MoveTowards(Rack,0,RackRate*Skirmish.Step);
+                return Result.Held;
+            }
+            if (dock && !yielding && docking!=Dock.In)
+            {
+                if (pace<=0) { speed=0; return Result.Held; }
+                return LineUp(nav,driver,ref at,ref facing,ref speed,next,axles,pace,brake,out yaw);
+            }
             if (parking) this=default;
             float radius=axles.Radius;
             var to=next-at;
@@ -152,7 +163,15 @@ namespace Siltline
             float along=Vector2.Dot(facing,to);
             float room=to.sqrMagnitude+2*axles.Rear*along-2*radius*lateral;
             bool reverse=Reversing, tail=backingToGoal;
-            if (rolled>=stroke)
+            // A bypass can start behind a stopped vehicle. Its old minimum
+            // stroke is no longer possible with someone blocking that end.
+            bool blockedEnd=pace<=0 && speed<.05f && !dock && (Reversing ? along>0 : along<0);
+            if (blockedEnd)
+            {
+                reverse=!Reversing;
+                tail=reverse && abs>=160;
+            }
+            else if (rolled>=stroke)
             {
                 if (!Reversing)
                 {
@@ -194,6 +213,9 @@ namespace Siltline
             float lockAngle;
             if (reverse!=Reversing) lockAngle=0;
             else if (!approach) lockAngle=-Mathf.Sign(bend)*axles.MaxRack;
+            // With the bay just behind the bogie, chasing tiny offsets on
+            // full lock kicks the cab out. Unwind, then trim the last metre.
+            else if (dock && backingToGoal && distance>axles.Rear && distance<3*axles.Rear) lockAngle=0;
             else if (backingToGoal && distance>2*axles.Rear)
                 lockAngle=Mathf.Atan2(2*axles.Wheelbase*Vector2.Dot(to,Vector2.Perpendicular(facing)),
                     to.sqrMagnitude+2*axles.Rear*along)*Mathf.Rad2Deg;
@@ -228,6 +250,179 @@ namespace Siltline
             facing=heading;
             yaw=turn;
             rolled+=travel;
+            return Result.Rolled;
+        }
+
+        enum Dock { None, Out, Across, Straighten, In }
+        Dock docking;
+        internal bool LiningUp => docking is Dock.Out or Dock.Across or Dock.Straighten;
+        internal static float StopSpeed(Vector2 position,Vector2 target,float brake) =>
+            Mathf.Max(.16f,Mathf.Sqrt(2*brake*.86f*Mathf.Max(0,(target-position).magnitude-.08f)));
+        Vector2 bay;
+        float hand,outer,inner;
+
+        // A rolling pull-up and a reverse bend meet at the gear change.
+        // Their rear-axle circles touch there, two radii apart. The second
+        // centre lies one radius off the straight line out of the bay.
+        internal bool PullUp(Routes nav,RoadUser driver,Vector2 at,Vector2 facing,float speed,Vector2 approach,Vector2 goal,float brake)
+        {
+            if (Reversing || driver.YieldingTo!=null || driver.Pace<1 || speed<1 || speed>5.5f ||
+                (approach-at).sqrMagnitude>25 || (goal-at).sqrMagnitude<9*9) return false;
+            var axis=(approach-goal).normalized;
+            if (Vector2.Dot(facing,axis)>.15f) return false;
+            // Keep the compact turn when a neighbour needs the turning lane.
+            foreach (var other in nav.Traffic)
+                if (other!=driver && (other.At-at).sqrMagnitude<14*14) return false;
+
+            var axles=AxleLayout.Truck;
+            float side=Mathf.Sign(Vector2.SignedAngle(facing,axis));
+            float radius=axles.Radius;
+            var normal=Vector2.Perpendicular(axis)*side;
+            // Roll a copy through the steering transition. At this distance
+            // a small error in the first bend becomes a visible cab swing
+            // as the rear reaches the bay.
+            var preview=this;
+            var start=at;
+            float lead=0;
+            while (Mathf.Abs(preview.Rack-side*axles.MaxRack)>.01f)
+            {
+                speed=Mathf.MoveTowards(speed,3,(speed<3 ? Acceleration : brake)*Skirmish.Step);
+                float step=speed*Skirmish.Step;
+                start=preview.Roll(axles,start,facing,step,side*axles.MaxRack,out facing,out _);
+                lead+=step;
+            }
+            var first=start-facing*axles.Rear+Vector2.Perpendicular(facing)*(radius*side);
+            var offset=first-goal+normal*radius;
+            float cross=Vector2.Dot(offset,normal);
+            float square=4*radius*radius-cross*cross;
+            if (square<=0) return false;
+            float run=Vector2.Dot(offset,axis)-Mathf.Sqrt(square);
+            if (run<1.5f || run>9) return false;
+            var second=goal+axis*run-normal*radius;
+            var tangent=Vector2.Perpendicular(second-first)*(side/(2*radius));
+            float pull=side*Vector2.SignedAngle(facing,tangent);
+            float back=side*Vector2.SignedAngle(tangent,axis);
+            if (pull<25 || back<10 || pull>135 || back>120) return false;
+            var shift=(first+second)*.5f+tangent*axles.Rear;
+            var straight=goal+axis*(run+axles.Rear);
+            var mid=(facing+tangent).normalized;
+            var outMid=first-Vector2.Perpendicular(mid)*(side*radius)+mid*axles.Rear;
+            mid=(tangent+axis).normalized;
+            var inMid=second+Vector2.Perpendicular(mid)*(side*radius)+mid*axles.Rear;
+            if (!nav.Cruise(at,outMid,Travel.Wheel,true) || !nav.Cruise(outMid,shift,Travel.Wheel,true) ||
+                !nav.Cruise(shift,inMid,Travel.Wheel,true) || !nav.Cruise(inMid,straight,Travel.Wheel,true) ||
+                !nav.Cruise(straight,goal,Travel.Wheel,true)) return false;
+
+            bay=goal;
+            hand=side;
+            float length=Mathf.Sqrt(radius*radius+axles.Rear*axles.Rear)*Mathf.Deg2Rad;
+            docking=Dock.Across;
+            outer=back*length;
+            Shift(false,pull*length+lead);
+            return true;
+        }
+
+        // A rolling approach enters on the forward stroke. In a tight yard
+        // the truck instead comes to rest and lines up in the space available.
+        Result LineUp(Routes nav,RoadUser driver,ref Vector2 at,ref Vector2 facing,ref float speed,
+            Vector2 goal,in AxleLayout axles,float pace,float brake,out float yaw)
+        {
+            yaw=0;
+            if (docking==Dock.None)
+            {
+                bay=goal;
+                var rear=at-facing*axles.Rear;
+                float angle=Vector2.SignedAngle(facing,rear-goal)*Mathf.Deg2Rad;
+                // For a near half-turn either hand works. Swing the cab
+                // away from a neighbouring bay or a truck on the shoulder.
+                bool leadForward=false;
+                if (Mathf.Abs(angle)>Mathf.PI*.75f)
+                {
+                    float nearest=4*axles.Radius*axles.Radius;
+                    var across=Vector2.Perpendicular((goal-at).normalized);
+                    float neighbour=0;
+                    foreach (var other in nav.Traffic)
+                    {
+                        var offset=other.At-at;
+                        float side=Vector2.Dot(across,offset);
+                        if (other==driver || offset.sqrMagnitude>=nearest || Mathf.Abs(side)<RoadUser.HalfWidth ||
+                            Vector2.Dot(offset,goal-at)>(goal-at).sqrMagnitude*.5f) continue;
+                        nearest=offset.sqrMagnitude;
+                        neighbour=side;
+                    }
+                    leadForward=neighbour!=0;
+                    if (angle*neighbour>0) angle-=Mathf.Sign(angle)*2*Mathf.PI;
+                }
+                hand=Mathf.Sign(angle);
+                float radius=Mathf.Sqrt(axles.Radius*axles.Radius+axles.Rear*axles.Rear);
+                if (Mathf.Abs(angle)<Mathf.Deg2Rad)
+                {
+                    docking=Dock.In;
+                    Shift(true);
+                    backingToGoal=true;
+                    speed=0;
+                    return Result.Held;
+                }
+                if (Mathf.Abs(angle)<Mathf.PI/3)
+                {
+                    // Already facing out: pull forward only until the bay
+                    // lies on the tangent behind the rear axle.
+                    var normal=Vector2.Perpendicular(facing)*hand;
+                    var offset=rear+normal*axles.Radius-goal;
+                    float correction=Mathf.Acos(Mathf.Min(1,axles.Radius/offset.magnitude))-
+                        Vector2.Angle(offset,normal)*Mathf.Deg2Rad;
+                    docking=Dock.Straighten;
+                    Shift(false,Mathf.Abs(correction)*radius);
+                }
+                else
+                {
+                    // Opposing chords cancel, returning the rear axle
+                    // to the same spot facing down the receiving lane.
+                    inner=2*Mathf.Asin(.5f*Mathf.Sin(Mathf.Abs(angle)*.5f))*radius;
+                    outer=(Mathf.Abs(angle)*radius-inner)*.5f;
+                    docking=Dock.Out;
+                    Shift(!leadForward,outer);
+                }
+                speed=0;
+            }
+            float left=stroke-rolled;
+            float target=hand*(Reversing ? -axles.MaxRack : axles.MaxRack);
+            bool blending=docking==Dock.Straighten && Reversing;
+            float limit=blending ? 2.4f*pace : Mathf.Min(3*pace,Mathf.Sqrt(2*brake*left));
+            // A body may still report its last fraction of travel on the
+            // shift tick. Don't start the next stroke with opposite lock.
+            if (rolled==0 && Mathf.Abs(target-Rack)>RackRate*Skirmish.Step && speed<1)
+            {
+                speed=0;
+                Rack=Mathf.MoveTowards(Rack,target,RackRate*Skirmish.Step);
+                return Result.Held;
+            }
+            float next=Mathf.MoveTowards(speed,limit,(speed<limit ? Acceleration : brake)*Skirmish.Step);
+            speed=driver.CheckSpeed(speed,next,brake);
+            float travel=blending ? speed*Skirmish.Step : Mathf.Min(speed*Skirmish.Step,left);
+            var candidate=Roll(axles,at,facing,travel,target,out var heading,out float turn);
+            if (!nav.OpenSegment(at,candidate,Travel.Wheel))
+            {
+                speed=0;
+                docking=Dock.None;
+                return Result.Blocked;
+            }
+            at=candidate;
+            facing=heading;
+            yaw=turn;
+            rolled+=travel;
+            // Unwind the rack while rolling onto the straight.
+            if (rolled+(blending ? .5f*speed*axles.MaxRack/RackRate : 0)>=stroke)
+            {
+                if (!blending) speed=0;
+                docking++;
+                if (docking==Dock.In)
+                {
+                    Shift(true);
+                    backingToGoal=true;
+                }
+                else Shift(!Reversing,docking==Dock.Across ? inner : outer);
+            }
             return Result.Rolled;
         }
 

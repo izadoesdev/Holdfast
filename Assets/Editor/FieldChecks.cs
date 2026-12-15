@@ -856,7 +856,17 @@ namespace Siltline.Editor
             Require(game.Groups[1].Issued==0,"unselected digger dispatched");
             game.UpdateCourse(group);
             Require(group.Course.Count>0 && group.Place=="B5","destination or planned route missing");
-            Advance(game,55);
+            var end=group.Course[group.Course.Count-1];
+            var site=ClearSite(game,Works.Sandbags,vale.home+Vector2.up*30,Vector2.right*8);
+            Require(game.Commission(Works.Sandbags,site,site+Vector2.right*8,group)==null,"temporary replacement");
+            game.UpdateCourse(group);
+            Require(group.Course.Count>0 && group.Course[group.Course.Count-1]!=end,"replacement route missing");
+            game.Cancel(group.PendingWork);
+            Advance(game,5);
+            game.UpdateCourse(group);
+            Require(!group.Pending && group.Place=="B5" && group.Course.Count>0 && group.Course[group.Course.Count-1]==end,
+                "map kept the cancelled route while the crew continued the original move");
+            Advance(game,50);
             Require(group.Position.x>86,"crew failed to cross bridge");
             Require(!game.SetRally(new Vector2(vale.middle[83],83)) && !game.HasRally,"rally in open water");
             game.SetRally(new Vector2(55,114));
@@ -1927,6 +1937,15 @@ namespace Siltline.Editor
             }
             Require(most==12 && nearAt>=0 && farAt>nearAt,$"alarm reached {most} of 12, near {nearAt}, far {farAt}");
             Require(roused==0 && changes>=8 && jumps<=6,$"line rose or settled together: {changes} changes, largest {jumps}, {roused} left");
+            // A brief call has ended by the time the far end animates.
+            var sent=game.Ticks;
+            a.Leader.LookFacing=Vector2.left;
+            Require(!far.Heed(a.Leader,sent+1,sent),"distant alert skipped the delay");
+            a.Leader.LookFacing=Vector2.right;
+            Require(far.Heed(null,0,sent+110) && Vector2.Dot(far.Outlook,Vector2.left)>.99f,
+                "delayed animation lost the original direction");
+            far.LeaveTrench(sent+110);
+            Require(!far.Heed(null,0,sent+111),"re-entering a trench replayed an old alert");
             a.Leader.Strain=.95f;
             for (int i=0;i<24;i++)
             {
@@ -1967,7 +1986,19 @@ namespace Siltline.Editor
             Require(game.OccupyTrench(selected,places,true) && selected[1].Issued==prior,"mixed occupation moved a vehicle");
             Advance(1000);
             Check(crew);
-            Require(!crew.Standby && unit.Activity=="Holding trench","builder lost its station");
+            Require(!unit.AvailableForWork(game.Ticks) && unit.Activity=="Holding trench","builder lost its station");
+            var posts=unit.TrenchPosts;
+            int orderedAt=unit.OrderedAt;
+            string task=unit.Task, place=unit.Place;
+            var span=Vector2.right*8;
+            var site=ClearSite(game,Works.Sandbags,vale.home+Vector2.up*30,span);
+            Require(game.Commission(Works.Sandbags,site,site+span,unit)==null && unit.PendingWork!=null,
+                "could not send a replacement job");
+            game.Cancel(unit.PendingWork);
+            Advance(120);
+            Require(!unit.Pending && unit.TrenchPosts==posts && unit.Activity=="Holding trench" &&
+                unit.OrderedAt==orderedAt && unit.Task==task && unit.Place==place && !unit.AvailableForWork(game.Ticks),
+                "cancelled replacement lost the original station or changed its dispatch clock");
             return "12 distinct positions, short and linked cuts, watch, recovery, departure and rotated Dig in";
         }
 
@@ -2216,7 +2247,18 @@ namespace Siltline.Editor
             foreach(var g in game.Groups) Require(g.Radio==1,"company service");
             Require(game.Commission(Works.Clinic,site,site)!=null,"duplicate site");
             var truck=game.Sites[game.Sites.Count-1].Run;
-            Advance(game,25);
+            // A builder can finish in the recess alongside the bay. Check
+            // the whole manoeuvre, including the reversing tail of the truck.
+            for (int t=0;t<25*20;++t)
+            {
+                game.Tick();
+                foreach (var worker in Crew(game,game.Groups[0]).People)
+                {
+                    var delta=worker.Position-truck.Position;
+                    Require(!truck.Driver.Contains(Vector2.Dot(delta,truck.Facing),
+                        Vector2.Dot(delta,Vector2.Perpendicular(truck.Facing))),"delivery overlapped a builder");
+                }
+            }
             Require(truck.Deliveries>0 && truck.Linked,$"base shipment at {site}: {truck.State} at {truck.Position}, speed {truck.Speed:F2}, road {string.Join(" / ",truck.Road)}");
             game.SetBase(1);
             Require(game.Deploy(Role.Medic,out var recruits)==null && recruits.Radio==1 && !recruits.ActiveOrder,"forward muster");
@@ -2249,13 +2291,63 @@ namespace Siltline.Editor
                 !game.Map.Routes.Free(first.Along(1),Travel.Foot) &&
                 game.Map.Routes.Free(first.Along(7),Travel.Foot),"cancelled wall did not match the completed span");
             game.Tick();
-            Require(queued.ClaimedBy==crew && game.Queued(group)==0,"cancel did not dispatch queued work first");
+            Require(group.PendingWork==queued && game.Queued(group)==0,"cancel did not dispatch queued work first");
             for (int i=0;i<1800 && game.WorksInProgress.Contains(queued);i++) game.Tick();
-            Require(!game.WorksInProgress.Contains(queued) && open.ClaimedBy==crew,"completion did not dispatch open work");
+            Require(!game.WorksInProgress.Contains(queued) && group.PendingWork==open,"completion did not dispatch open work");
             game.Stop(group);
             int issued=group.Issued;
-            Advance(game,8);
-            Require(group.Issued==issued && crew.Work==null,"dispatch overrode a manual hold");
+            Require(!game.Claimed(open,true),"a superseded offer still reserved the plan");
+            Advance(game,120);
+            Require(group.Issued==issued && !group.Pending && crew.Work==null &&
+                game.WorksInProgress.Contains(open),"dispatch overrode a manual hold");
+            Require(game.Worker(open.Type,open.Start)!=group,"preview offered a held builder");
+            var withdrawn=Plan(40,group);
+            bool refused=false, confirmed=false;
+            game.Headquarters.Net.Sent+=call=>
+            {
+                if (call.Unit!=group.Id) return;
+                refused|=call.Say==Say.Unable;
+                confirmed|=call.Say==Say.Ack;
+            };
+            game.Cancel(withdrawn);
+            Advance(game,6);
+            Require(group.Holding && crew.Holding && crew.Work==null,
+                "a job cancelled before delivery released the crew");
+            Require(refused && !confirmed,"radio confirmed a job cancelled before delivery");
+            var superseded=Plan(40,group);
+            Require(game.Help(open,new[]{group},true) && game.Queued(group)==1,"could not queue behind a pending job");
+            game.Cancel(superseded);
+            for(int t=0;t<180 && (crew.Work!=open || group.Pending);t++) game.Tick();
+            Require(crew.Work==open && game.Queued(group)==0 && confirmed && !group.Pending,
+                "cancelled first job stranded explicit follow-up behind Hold");
+            var followUp=Plan(40,group,true);
+            Require(crew.Work==open && game.Queued(group)==1,"could not queue work after resuming");
+            int active=group.Issued;
+            Require(game.Help(followUp,new[]{group},true) && game.Help(open,new[]{group},true) &&
+                group.Issued==active && game.Queued(group)==1,"repeat queue clicks changed the active job or its queue");
+            game.Stop(group);
+            Advance(game,50);
+            Require(group.Holding && crew.Work==null && game.Queued(group)==0 &&
+                game.WorksInProgress.Contains(open) && game.WorksInProgress.Contains(followUp),
+                "Hold should release active and queued work without cancelling either plan");
+            game.Cancel(followUp);
+            var pending=Plan(40,group);
+            Require(game.Help(open,new[]{group},true) && game.Queued(group)==1,"second queue setup");
+            game.Cancel(pending);
+            game.Stop(group);
+            Advance(game,6);
+            Require(group.Holding && crew.Work==null && game.Queued(group)==0 && !game.Claimed(open,true),
+                "late cancellation revived work after a newer Hold");
+            Require(game.Help(open,new[]{group},false),"crew refused to resume the interrupted plan");
+            for(int i=0;i<1800 && game.WorksInProgress.Contains(open);i++) game.Tick();
+            Require(!game.WorksInProgress.Contains(open),"reassigned crew did not complete the plan");
+
+            // A move retains the ordinary grace period, even with no plans on the board.
+            Require(game.Move(group,crew.Position),"could not release the builder");
+            Advance(game,30);
+            Require(game.Worker(open.Type,open.Start)!=group,"move lost its dispatch grace period");
+            Advance(game,20);
+            Require(game.Worker(open.Type,open.Start)==group,"move permanently locked out dispatch");
         }
 
         // Anyone can build; jobs wait in a crew's queue; planned work is taken by
@@ -3024,6 +3116,8 @@ namespace Siltline.Editor
             }
             Require(game.Map.Routes.Searches-searches<30,"people kept walking to the rubble");
             Require(squad.Feedback!=null && squad.Feedback.Contains("collapsed"),"collapse not reported: "+squad.Feedback);
+            foreach (var section in sections)
+                Require(!section.Posted,"a collapsed building kept the crew reserved");
             return "collapse with overflow";
         }
 
@@ -3292,8 +3386,36 @@ namespace Siltline.Editor
             return $"local +{local-start}, headquarters +{received-start} ticks; recovery delivered";
         }
 
+        static void SupersededOrders(Vale vale)
+        {
+            foreach (var model in Profile.Orders)
+            {
+                var role=model.Family;
+                if (Profile.Retired(role)) continue;
+                var game=new Skirmish(vale);
+                var team=game.StageCheck(1,model,vale.home+Vector2.right*25);
+                var unit=game.Groups[team.Id];
+                Require(game.Map.Routes.Nearest(team.Position+Vector2.right*24,team.Stats.Travel,out var goal,12) &&
+                    game.Move(unit,goal),"move setup "+role);
+                game.Stop(unit);
+                for (int i=0;i<180;i++)
+                {
+                    game.Tick();
+                    Require(team.LastOrder==0 || team.LastOrder==unit.Issued,"superseded move started "+role);
+                }
+                Require(unit.Holding && team.Holding && team.LastOrder==unit.Issued &&
+                    Array.TrueForAll(team.People,p=>!p.Mobile || p.LastOrder==team.LastOrder),"hold never reached "+role);
+                if (role==Role.Drone) Require(unit.Scouting,"holding stopped the local patrol");
+                Require(game.Move(unit,goal),"could not replace hold "+role);
+                Advance(game,5);
+                Require(!unit.Pending && !unit.Holding && !team.Holding && team.LastOrder==unit.Issued &&
+                    (team.Leader.Walking || (team.Position-goal).sqrMagnitude<4),"move did not release "+model.Name);
+            }
+        }
+
         static void UnitOrders(Vale vale)
         {
+            SupersededOrders(vale);
             var halt=new Skirmish(vale);
             var walkers=halt.StageCheck(1,Role.Line,vale.home+Vector2.right*25);
             var moving=halt.Groups[walkers.Id];
@@ -3307,6 +3429,12 @@ namespace Siltline.Editor
             Require(!moving.Pending && walkers.Garrison==null && moving.Target<0 &&
                 Array.TrueForAll(walkers.People,p=>p.Building==null && !p.Walking),
                 "halt on approach kept the old assignment");
+            var removed=halt.Structures[1];
+            Require(halt.Garrison(moving,removed),"replacement building order refused");
+            removed.Integrity=0;
+            Advance(halt,5);
+            Require(moving.Holding && walkers.Holding && moving.Target<0 && walkers.Garrison==null &&
+                moving.Feedback.Contains("collapsed"),"lost building released Hold before the order could start");
             var sentries=halt.StageCheck(1,Role.Scout,destination.Door);
             var held=halt.Groups[sentries.Id];
             Require(halt.Garrison(held,destination),"second building order refused");

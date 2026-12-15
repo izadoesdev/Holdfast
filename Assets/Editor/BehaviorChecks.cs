@@ -298,18 +298,22 @@ namespace Siltline.Editor
             Check(!group.Pending && game.MissionPoint(group)==null,"late reply revived a cancelled job");
             game.Headquarters.Receive(new Sighting(9002,game.Ticks,"Test",point+Vector2.right*60,Vector2.down,Role.Line),game.Ticks);
             Advance(160);
-            Check(spare.AutoPaused && spare.Mission==null && !spare.PendingAssignment.HasValue,
+            Check(spare.Holding && spare.Mission==null && !spare.PendingAssignment.HasValue,
                 "automatic assignment bypassed hold");
+            int held=spare.LastOrder;
             Check(game.FireMission(group,point)==null,"held team refused a new assignment");
             foreach (var p in spare.People) p.Ammo=0;
             Advance(160);
-            Check(!group.Pending && game.MissionPoint(group)==null,"resources lost in transit left a pending job");
+            Check(group.Holding && spare.Holding && game.MissionPoint(group)==null &&
+                group.Acknowledged==group.Issued && spare.LastOrder==held &&
+                Array.TrueForAll(spare.People,p=>!p.Mobile || p.HoldingStation),
+                "failed replacement lost the previous hold");
             spare.Leader.Ammo=Person.Pouch;
             var replacement=point+Vector2.right*40;
             Check(game.FireMission(group,point)==null && game.FireMission(group,replacement)==null,
                 "could not replace pending order");
             Advance(160);
-            Check(!group.Pending && !spare.AutoPaused && spare.Mission?.Target==replacement,
+            Check(!group.Pending && !spare.Holding && spare.Mission?.Target==replacement,
                 "replacement order lost to an earlier reply");
         }
 

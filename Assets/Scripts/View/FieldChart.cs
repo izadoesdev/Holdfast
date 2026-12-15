@@ -379,7 +379,7 @@ namespace Siltline
             if (job.ResumeAt>Game.Ticks) return Join("Sheltering / ",progress);
             if (workers>0) return Join(progress,Phrase(" / {0} working",workers));
             return job.Progress>0 ? Join("Waiting / ",progress) :
-                job.ClaimedBy!=null ? "Crew on the way" : "Waiting for builders";
+                Game.Claimed(job,helpers:true,queued:false) ? "Crew on the way" : "Waiting for builders";
         }
 
         // A bright cab gives the heading; a hollow bed marks an empty return.
@@ -697,8 +697,8 @@ namespace Siltline
             else if (over && action==Action.Outpost)
             {
                 var post=Game.Sites[id];
-                hint=Join(title," / ",StockReport(post),Game.RunnerStatus(post) is string info ?
-                    Join(" / Runners ",info) : " / Assign teams and supply runners");
+                hint=Join(title," / ",StockReport(post),RunnerStatus(post) is string info ?
+                    Join(" / ",info) : " / Request teams or send a runner");
             }
             else if (over && action==Action.PlanWatch) hint="Change the teams requested for this outpost";
             else if (over && action==Action.Care) hint=CareInfo(Game.Sites[id]);
@@ -980,7 +980,7 @@ namespace Siltline
                     if (!Roof(b,out var top)) continue;
                     var known=Known(b);
                     Marker(top,b.Service?.Name ?? b.Name,crew ?? StructureStatus(b,known),30,crew!=null?amber:known.side>0?unitBlue:known.side<0?accent:quiet,
-                        crew!=null && crew.StartsWith("Unmanned")?Action.Man:Action.Structure,b.Id,bounds,
+                        crew!=null && Game.NeedsCrew(b)?Action.Man:Action.Structure,b.Id,bounds,
                         StructureKey|b.Id,alpha:near);
                 }
             foreach(var job in Game.WorksInProgress)

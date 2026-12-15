@@ -1,14 +1,52 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline
 {
+    // A standing request owns one purchase or the team it produced. A
+    // manually assigned team can cover the same site without being recalled.
+    internal sealed class StaffRequest
+    {
+        readonly List<StaffRequest> watch;
+        internal readonly Role Role;
+        internal int Due;
+        internal string Waiting;
+        internal Production Training;
+        internal Section Team { get; private set; }
+        internal Group Assigned { get; private set; }
+        internal bool Cancelled { get; private set; }
+
+        internal StaffRequest(Role role,int due,List<StaffRequest> watch=null)
+        {
+            Role=role;
+            Due=due;
+            this.watch=watch;
+        }
+
+        internal void Assign(Section team,Group group)
+        {
+            if (Assigned!=null) Assigned.Staffing=null;
+            Team=team;
+            Assigned=group;
+            if (group!=null) group.Staffing=this;
+        }
+
+        internal void Cancel()
+        {
+            if (Cancelled) return;
+            Cancelled=true;
+            watch?.Remove(this);
+            Assign(null,null);
+        }
+    }
+
     public sealed class Production
     {
         internal const int QueueLimit=4, TicksPerSecond=(int)(1f/Skirmish.Step), RefundSeconds=30, ConvoySeconds=30;
         internal Profile Stats=Profile.Roster[0];
         public Role Role { get => Stats.Family; set => Stats=Profile.Roster[(int)value]; }
         public Site Source, Outpost;
-        internal Skirmish.PostRequest Request;
+        internal StaffRequest Request;
         public int Left, Cost, Staff;
         internal int BlockedSince=-1;
         public bool Fleet, Waiting;
@@ -122,7 +160,7 @@ namespace Siltline
         public string Enqueue(Role role,bool fleet=false,Site post=null) => OrderUnit(Company,role,fleet,post);
         internal string Enqueue(Profile unit,Site post=null) => OrderUnit(Company,unit,false,post);
 
-        internal string OrderUnit(Force f,Role role,bool fleet=false,Site post=null,PostRequest request=null)
+        internal string OrderUnit(Force f,Role role,bool fleet=false,Site post=null,StaffRequest request=null)
         {
             var unit=Profile.Roster[(int)role];
             // Vary successive rival deliveries without using the match random stream.
@@ -142,7 +180,7 @@ namespace Siltline
             return OrderUnit(f,unit,fleet,post,request);
         }
 
-        string OrderUnit(Force f,Profile unit,bool fleet,Site post,PostRequest request=null)
+        string OrderUnit(Force f,Profile unit,bool fleet,Site post,StaffRequest request=null)
         {
             var role=unit.Family;
             string error=OrderError(f,role,fleet,post,out var order);
@@ -159,6 +197,7 @@ namespace Siltline
             f.Personnel-=item.Staff;
             f.Reserved+=item.Slots;
             f.Queue.Add(item);
+            if (request!=null) request.Training=item;
             Desk(f.Side).LogAt(Ticks,$"{item.Name} queued at {item.Source.Name}"+(post!=null ? " for "+post.Name : ""));
             return null;
         }
@@ -167,12 +206,19 @@ namespace Siltline
         {
             if (index<0 || index>=Company.Queue.Count || Winner!=0) return;
             var item=Company.Queue[index];
-            if (item.Request!=null) item.Request.Cancelled=true;
+            item.Request?.Cancel();
             Refund(Company,index);
             // Cancelling the last purchase must not buy the same team again
             // on the next network tick, including an original one-off order.
             if (item.Outpost is Site post && PostAssignment(post,item.Role)==null)
                 SetPostRequest(post,item.Role,false);
+        }
+
+        // Automatic staffing is purchased by the company. A manual assignment
+        // can cover the request even on the last tick before production finishes.
+        void RefundTraining(StaffRequest request)
+        {
+            if (request?.Training is Production item) Refund(Company,Company.Queue.IndexOf(item));
         }
 
         void Refund(Force f,int index)
@@ -188,6 +234,7 @@ namespace Siltline
         {
             var item=f.Queue[index];
             f.Reserved-=item.Slots;
+            if (item.Request!=null) item.Request.Training=null;
             f.Queue.RemoveAt(index);
             if (item.Waiting) return;
             for (int i=index;i<f.Queue.Count;i++)
@@ -238,10 +285,10 @@ namespace Siltline
                     unit.ExitPost=item.Outpost;
                     if (item.Request!=null)
                     {
-                        item.Request.Team=unit;
-                        item.Request.Serial=0;
+                        item.Request.Assign(unit,Desk(f.Side).Units[unit.Id]);
+                        item.Request.Waiting="Leaving FOB";
                     }
-                    if (item.Outpost==null && f==Company && f.HasRally && f.Depot==item.Source) unit.ExitRally=f.Rally;
+                    else if (item.Outpost==null && f==Company && f.HasRally && f.Depot==item.Source) unit.ExitRally=f.Rally;
                 }
                 RemoveOrder(f,i);
             }
@@ -312,7 +359,7 @@ namespace Siltline
         Section Muster(Force f,Role role,Vector2 entry,string source,Production order=null,Vector2 leg=default)
         {
             var s=Add(f.Side,order?.Stats ?? Profile.Roster[(int)role],NextCall(f,role),entry,order:order,leg:leg);
-            Desk(f.Side).Units[s.Id].Place=source;
+            Desk(f.Side).Units[s.Id].Place=s.Accepted.Place=source;
             Desk(f.Side).LogAt(Ticks,order?.Main==true ? $"{s.Call} inbound to {source}" : $"{s.Call} ready at {source}");
             return s;
         }

@@ -448,7 +448,7 @@ namespace Siltline.Editor
             var depot=new Site { Type=Works.Depot,Position=home+Vector2.up*48,Side=-1,Ammo=200 };
             own.Sites.Add(depot);
             truck.Reserve=0;
-            truck.LastOrder=record.Acknowledged;
+            truck.LastReceived=truck.LastOrder=record.Acknowledged;
             reports.Receive(new RollCall(truck,501),501);
             own.Works.Clear();
             ai.Think(reports,501,false);

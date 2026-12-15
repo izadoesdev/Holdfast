@@ -6,18 +6,16 @@ namespace Siltline
     public sealed class MedbayReport
     {
         internal readonly Site Site;
-        internal Skirmish.PostRequest Request;
-        internal Production Training;
-        internal Group Assigned;
+        internal StaffRequest Request;
         readonly List<Person> patients=new();
 
         internal MedbayReport(Site site) { Site=site; }
 
-        public bool Requested => Request is { Cancelled:false } && (Assigned==null || Assigned.Issued==Request.Serial);
-        public Production Order => Requested ? Training : null;
-        public Group Team => Requested ? Assigned : null;
+        public bool Requested => Request is { Cancelled:false };
+        public Production Order => Requested ? Request.Training : null;
+        public Group Team => Requested ? Request.Assigned : null;
         public string Status => Site?.Capture>0 ? "Care paused" : !Requested ? "No team ordered" :
-            Training!=null ? Training.BlockedSince>=0 ? "FOB exit blocked" : Training.Waiting ? "Queued" : "Training" :
+            Order!=null ? Order.BlockedSince>=0 ? "FOB exit blocked" : Order.Waiting ? "Queued" : "Training" :
             Request.Waiting ?? "Requested";
         public int Treating => patients.Count;
         public int Recovered { get; private set; }
@@ -115,13 +113,15 @@ namespace Siltline
         bool AvailableMedbay(Site site) => site is { Type:Works.Clinic, Lost:false } && site.Side==Company.Side &&
             site.Host?.Collapsed!=true && Company.Sites.Contains(site);
 
-        public string SendToCare(Group group,Site site)
+        public string SendToCare(Group group,Site site) => SendToCare(group,site,null);
+
+        string SendToCare(Group group,Site site,StaffRequest staffing)
         {
             if (!AvailableMedbay(site) || site.Capture>0) return "Medbay unavailable";
             if (!CanOrder(group) || !group.Stats.Human) return "Group unavailable";
             int reach=Company.CareReach(site);
             if (!Map.Routes.NearestReachable(group.Position,CarePoint(site,group.Position),Travel.Foot,out var at,6) ||
-                DistanceSquared(at,site.Position)>=reach*reach || !Move(group,at))
+                DistanceSquared(at,site.Position)>=reach*reach || !Move(group,at,false,default,staffing))
                 return "No clear route to the medbay";
             return null;
         }
@@ -134,9 +134,7 @@ namespace Siltline
             if (ward==null || ward.Requested==on) return null;
             if (on)
             {
-                ward.Request=new PostRequest(Role.Medic,Ticks);
-                ward.Assigned=null;
-                ward.Training=null;
+                ward.Request=new StaffRequest(Role.Medic,Ticks);
                 StaffMedbay(ward);
             }
             else ReleaseMedbay(ward);
@@ -145,18 +143,16 @@ namespace Siltline
 
         void ReleaseMedbay(MedbayReport ward)
         {
-            int index=ward.Training==null ? -1 : Company.Queue.IndexOf(ward.Training);
-            if (index>=0) Refund(Company,index);
+            RefundTraining(ward.Request);
             // Cancel a dispatch still travelling to a lost or released bay.
             // Leave active care and any later player order alone.
-            if (ward.Team is Group group && ward.Request.Serial>0)
+            if (ward.Team is Group group && group.Issued>0)
             {
                 var team=ward.Request.Team;
-                if ((team.LastOrder!=ward.Request.Serial || team.Leader.Walking) && !HelpingPatient(team)) Stop(group);
+                if ((team.LastReceived!=group.Issued || team.Leader.Walking) && !HelpingPatient(team)) Stop(group);
             }
+            ward.Request.Cancel();
             ward.Request=null;
-            ward.Training=null;
-            ward.Assigned=null;
         }
 
         static bool HelpingPatient(Section team)
@@ -186,43 +182,31 @@ namespace Siltline
             var team=request.Team;
             if (team==null)
             {
-                if (ward.Training!=null && Company.Queue.Contains(ward.Training)) return;
-                ward.Training=null;
+                if (request.Training!=null) return;
                 if (site.Capture>0 || Ticks<request.Due) return;
                 request.Due=Ticks+Production.TicksPerSecond;
                 request.Waiting=OrderUnit(Company,Role.Medic,request:request);
-                if (request.Waiting==null) ward.Training=Company.Queue[Company.Queue.Count-1];
                 return;
             }
             if (team.Wiped || team.Safe)
             {
-                ward.Assigned=null;
-                request.Team=null;
+                request.Assign(null,null);
                 request.Waiting="Replacement requested";
                 return;
             }
-            if (ward.Assigned==null)
-            {
-                // Production has just created this team. Finish the regular
-                // gate exit before sending it to the bay instead of the rally.
-                ward.Assigned=Groups[team.Id];
-                ward.Training=null;
-                team.ExitRally=null;
-                request.Waiting="Leaving FOB";
-            }
-            if (site.Capture>0 || team.LastOrder!=request.Serial) return;
+            var group=request.Assigned;
+            if (site.Capture>0 || team.LastReceived!=group.Issued) return;
             if (HelpingPatient(team)) { request.Waiting="Helping wounded"; return; }
             foreach (var member in team.People)
                 if (member.Mobile && member.Walking)
-                { request.Waiting=request.Serial==0 ? "Leaving FOB" : "En route"; return; }
+                { request.Waiting=group.Issued==0 ? "Leaving FOB" : "En route"; return; }
             int reach=Company.CareReach(site);
-            if (request.Serial>0 && DistanceSquared(team.Position,site.Position)<reach*reach)
+            if (group.Issued>0 && DistanceSquared(team.Position,site.Position)<reach*reach)
             { request.Waiting="On duty"; return; }
             if (Ticks<request.Due || !team.Leader.Mobile) return;
             request.Due=Ticks+5*Production.TicksPerSecond;
-            if (SendToCare(ward.Assigned,site)!=null)
+            if (SendToCare(group,site,request)!=null)
             { request.Waiting="Route blocked"; return; }
-            request.Serial=ward.Assigned.Issued;
             request.Waiting="En route";
         }
     }

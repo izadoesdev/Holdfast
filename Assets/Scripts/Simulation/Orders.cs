@@ -33,15 +33,16 @@ namespace Siltline
             new Vector2(Mathf.Clamp(at.x,1.5f,Battlefield.Width-1.5f),Mathf.Clamp(at.y,1.5f,Battlefield.Height-1.5f));
 
         // A point off the map means its edge; open water is refused.
-        public bool Move(Group g, Vector2 at, bool run=false, Vector2 arrival=default)
+        public bool Move(Group g, Vector2 at, bool run=false, Vector2 arrival=default) =>
+            Move(g,at,run,arrival,null);
+
+        bool Move(Group g,Vector2 at,bool run,Vector2 arrival,StaffRequest staffing)
         {
             if (!CanOrder(g)) return false;
             at = MoveGoal(at);
             if (!Map.PassableGoal(at,g.Stats.Travel)) return false;
-            blue[g.Id].Standby = false;
-            blue[g.Id].Queue.Clear();
             run &= g.Stats.Human;
-            Transmit(blue[g.Id],Intent.Move,at,run ? "Run" : "Move",run:run,arrival:arrival.normalized);
+            Transmit(blue[g.Id],Intent.Move,at,run ? "Run" : "Move",run:run,arrival:arrival.normalized,staffing:staffing);
             return true;
         }
 
@@ -59,87 +60,95 @@ namespace Siltline
         public void Stop(Group g)
         {
             if (!CanOrder(g)) return;
-            blue[g.Id].Standby = false;
-            blue[g.Id].Queue.Clear();
-            Transmit(blue[g.Id],Intent.Wait,g.Position,"Hold");
+            Transmit(blue[g.Id],Intent.Hold,g.Position,"Hold");
         }
 
         public static string RadioName(int tier) => tier == 0 ? "Voice" : tier == 1 ? "Buffered" : "Data link";
 
-        void HoldPosition(Section s,Structure building,string reason=null)
+        void HoldPosition(Section s,Structure building,string reason=null,StaffRequest staffing=null)
         {
-            s.Standby=false;
-            s.Queue.Clear();
             var site=building.Service;
             bool post=site is { Type: Works.Outpost, Lost: false } && site.Side==s.Side;
             reason??=post ? "Post at "+site.Name : "Hold "+building.Name;
-            Transmit(s,Intent.Garrison,building.Door,reason,building:building);
-            if (post) Post(s,building,Desk(s.Side).Units[s.Id].Issued);
+            Transmit(s,Intent.Garrison,building.Door,reason,building:building,staffing:staffing);
+            if (post && s.Side>0 && staffing==null)
+                RefundTraining(RequestFor(CrewOf(building),s.Role));
+        }
+
+        // Headquarters owns replacement, reservations and numbering. A queued
+        // job only becomes an order when dispatched, so it keeps its successors.
+        int IssueOrder(Section s,Intent intent,Vector2 at,string text,Tasking task,
+            Assignment job=null,Structure building=null,Vector2[] posts=null,StaffRequest staffing=null)
+        {
+            var desk=Desk(s.Side);
+            var record=desk.Units[s.Id];
+            // A change of assignment releases the standing purchase immediately.
+            // A task performed at the current post keeps that assignment.
+            bool mission=intent==Intent.Mission;
+            bool keepsPost=mission && s.Garrison!=null && s.Accepted.Building==s.Garrison.Id;
+            if (!keepsPost && record.Staffing!=staffing) record.Staffing?.Cancel();
+            if (intent is not (Intent.Supply or Intent.SupplyWait)) DetachSupply(s);
+            if (intent!=Intent.Work) s.Queue.Clear();
+            s.ExitPost=null;
+            s.ExitRally=null;
+            var previous=record.PendingWork;
+            record.PendingWork=job;
+            // Taking up posts replaces an unstarted job for the same building.
+            if (building!=null && previous?.Building==building && s.Side>0 && !Claimed(previous,true))
+                CancelJob(previous);
+            int serial=++record.Issued;
+            record.ApplyOrder(new OrderDetails
+            {
+                Kind=intent, OrderedAt=Ticks, Place=Location(at), Task=text,
+                TrenchPosts=posts, Building=keepsPost ? s.Accepted.Building : building?.Id
+            },mission ? record.Position : at);
+            desk.LogAt(Ticks,$"{record.Call} / {text} / {record.Place}",mission);
+            desk.Net?.Order(record,Ticks,task);
+            return serial;
+        }
+
+        // Keep the current activity until delivery. An older message that has
+        // not yet started cannot take over once its replacement was sent.
+        bool ReceiveOrder(Section s,Group record,int serial,Radio network,bool possible=true,Structure building=null)
+        {
+            if (serial!=record.Issued || serial<=s.LastReceived) return false;
+            s.LastReceived=serial;
+            bool cancelled=record.Order==Intent.Work && record.PendingWork==null;
+            record.PendingWork=null;
+            if (cancelled || building?.Collapsed==true || !possible || !s.Leader.Mobile)
+            {
+                s.FailOrder(cancelled ? "Job cancelled" :
+                    building?.Collapsed==true ? building.Name+" collapsed" : "Unable to proceed");
+                network.Report(s,Supported(s));
+                return false;
+            }
+            s.LastOrder=serial;
+            s.OrderFailed=false;
+            s.Accepted=record.Details;
+            s.Mission=null;
+            return true;
         }
 
         void Transmit(Section s, Intent intent, Vector2 at, string text, Assignment job = null, Structure building = null,
-            bool run=false, Vector2 arrival=default,Vector2[] posts=null,bool supplyOrder=false)
+            bool run=false, Vector2 arrival=default,Vector2[] posts=null,StaffRequest staffing=null)
         {
-            if (!supplyOrder) DetachSupply(s);
-            // A direct order releases any standing destination immediately,
-            // including the seat reserved by a reinforcement on the way in.
-            s.ExitPost=null;
-            s.ExitRally=null;
-            bool friendly = s.Side > 0;
-            var network = friendly ? outbound : inland;
-            var post = friendly ? Headquarters : ResidentDesk;
-            Group record = post.Units[s.Id];
-            int serial = ++record.Issued;
-            record.OrderedAt = Ticks;
-            record.Destination = at;
-            record.Course.Clear();
-            record.CourseRevision=-1;
-            record.Place = Location(at);
-            record.Task = text;
-            record.TrenchPosts=posts;
-            record.Target = intent == Intent.Garrison ? building.Id : -1;
-            if (job != null)
+            var network=s.Side>0 ? outbound : inland;
+            var record=Desk(s.Side).Units[s.Id];
+            var task=posts!=null ? Tasking.Trench : intent switch
             {
-                job.ClaimedBy = s;
-                job.ClaimedAt = Ticks;
-            }
-            post.LogAt(Ticks,$"{record.Call} / {text} / {record.Place}");
-            post.Net?.Order(record,Ticks,posts!=null ? Tasking.Trench : intent switch
-            {
-                Intent.Garrison => Tasking.Building, Intent.Work => Tasking.Work, Intent.Wait => Tasking.Hold,
-                _ => run ? Tasking.Run : Tasking.Move
-            });
+                Intent.Garrison => Tasking.Building, Intent.Work => Tasking.Work,
+                Intent.Hold or Intent.SupplyWait => Tasking.Hold, _ => run ? Tasking.Run : Tasking.Move
+            };
+            int serial=IssueOrder(s,intent,at,text,task,job,building,posts,staffing);
             network.Send(s,Supported(s),() =>
             {
-                if (serial <= s.LastOrder || !s.Leader.Mobile)
-                {
-                    if (serial > s.LastOrder)
-                    {
-                        s.LastOrder = serial;
-                        if (intent==Intent.Garrison && serial==record.Issued) record.Target=-1;
-                        s.Response = "Unable to proceed";
-                        network.Report(s,Supported(s));
-                    }
-                    return;
-                }
-                s.LastOrder = serial;
-                if (s.Role==Role.Mortar)
-                {
-                    s.Mission=null;
-                    s.AutoPaused=intent==Intent.Wait;
-                }
+                if (!ReceiveOrder(s,record,serial,network,building:building)) return;
                 s.Response = "Copy: "+text.ToLowerInvariant();
                 if (intent == Intent.Garrison)
                 {
                     var prior=s.Work;
                     Leave(s);
-                    // A direct hold supersedes this crew's work. Don't let the
-                    // dispatcher immediately send them back out of the house.
-                    s.Standby=false;
-                    if (prior?.Building==building)
-                    {
-                        if (!Claimed(Of(s.Side),prior,true)) CancelJob(prior);
-                    }
+                    if (prior?.Building==building && !Claimed(prior,true)) CancelJob(prior);
                     s.Garrison = building;
                     s.Destination = building.Door;
                     for (int i = 0; i < s.People.Length; ++i)
@@ -148,34 +157,23 @@ namespace Siltline
                         if (person != s.Leader) network.Local(person,i,serial,() => person.Hold(Map,building,serial));
                         else if (!person.Hold(Map,building,serial))
                         {
-                            s.Response = building.Collapsed ? building.Name+" collapsed" : "Cannot reach "+building.Name;
+                            s.FailOrder("Cannot reach "+building.Name);
                             s.Garrison = null;
-                            if (serial==record.Issued) record.Target=-1;
+                            s.Accepted.Building=null;
                             break;
                         }
                     }
                 }
                 else
                 {
-                    if (job?.Building!=null && friendly && serial<record.Issued && record.Target>=0)
-                    {
-                        if (Of(s.Side).Works.Contains(job)) CancelJob(job);
-                        return;
-                    }
-                    // A job finished or cancelled while the order was on its way:
-                    // the crew stays where it is and says so.
-                    if (job != null && !Of(s.Side).Works.Contains(job))
-                    {
-                        job = null;
-                        intent = Intent.Wait;
-                        s.Response = "Job cancelled";
-                    }
+                    bool halt=intent is Intent.Hold or Intent.SupplyWait;
+                    bool move=intent is Intent.Move or Intent.Supply;
                     if (s.Work != job) Leave(s);
                     s.Work = job;
-                    if (intent == Intent.Move && posts==null) at = Alongside(s,at);
-                    s.Destination = intent == Intent.Wait ? s.Leader.BrakePoint(Map.Routes) : at;
+                    if (move && posts==null) at = Alongside(s,at);
+                    s.Destination = halt ? s.Leader.BrakePoint(Map.Routes) : at;
                     s.Garrison=job?.Building;
-                    if (intent==Intent.Wait)
+                    if (halt)
                     {
                         // Halt wherever the order arrives. Only a real, usable
                         // post keeps the section assigned to a building.
@@ -187,8 +185,8 @@ namespace Siltline
                     Vector2 heading = arrival!=Vector2.zero ? arrival : at-s.Position;
                     s.ArrivalOrder=arrival!=Vector2.zero ? serial : -1;
                     s.Heading = arrival!=Vector2.zero ? arrival :
-                        intent == Intent.Move && heading.sqrMagnitude > 1 ? heading.normalized : Vector2.zero;
-                    if (intent==Intent.Move && s.Stats.Human && s.Party<0)
+                        move && heading.sqrMagnitude > 1 ? heading.normalized : Vector2.zero;
+                    if (move && s.Stats.Human && s.Party<0)
                     {
                         s.MarchOrder=serial;
                         s.RunOrder=run ? serial : -1;
@@ -216,7 +214,7 @@ namespace Siltline
                                 if (s.Work!=buildingJob || !person.Mobile) return;
                                 if (!person.Hold(Map,buildingJob.Building,serial) && person==s.Leader)
                                 {
-                                    s.Response="Cannot reach "+buildingJob.Building.Name;
+                                    s.FailOrder("Cannot reach "+buildingJob.Building.Name);
                                     s.Garrison=null;
                                     Leave(s,stuck:true);
                                 }
@@ -225,28 +223,28 @@ namespace Siltline
                             else network.Local(person,i,serial,Join);
                             continue;
                         }
-                        Vector2 point = intent == Intent.Wait ? (person==s.Leader?s.Destination:person.Position) :
+                        Vector2 point = halt ? (person==s.Leader?s.Destination:person.Position) :
                             s.MarchOrder==serial ? person.MarchGoal : at+s.Slot(i,heading,serial);
                         if (job != null) point = WorkSpot(job,s,i);
                         if (person == s.Leader)
                         {
-                            if (!person.Accept(Map,job == null && intent != Intent.Wait ? at : point,serial))
+                            if (!person.Accept(Map,job == null && !halt ? at : point,serial))
                             {
-                                s.Response = "Cannot reach destination";
+                                s.FailOrder("Cannot reach destination");
                                 Leave(s,stuck:true);
                                 break;
                             }
                             if (person.Short)
                             {
                                 float gap = (person.Destination-at).magnitude;
-                                s.Response = $"Stopping {gap:F0} m short: no way through";
+                                s.FailOrder($"Stopping {gap:F0} m short: no way through");
                                 if (job != null) { Leave(s,stuck:true); job = null; }
                             }
                         }
                         else network.Local(person,i,serial,() =>
                         {
                             if (intent!=Intent.Work || job!=null && s.Work==job)
-                                person.Accept(Map,intent==Intent.Wait && s.Stats.Human ? person.Position : point,serial);
+                                person.Accept(Map,halt && s.Stats.Human ? person.Position : point,serial);
                         });
                     }
                 }
@@ -319,10 +317,9 @@ namespace Siltline
         // Recompute on an order or terrain edit, not for every rendered label.
         public void UpdateCourse(Group record)
         {
-            if (!record.ActiveOrder || record.Party>=0 || record.Task=="Hold")
+            if (!record.ActiveOrder || record.Party>=0 || record.Order is Intent.Hold or Intent.SupplyWait)
             {
-                record.Course.Clear();
-                record.CourseRevision=-1;
+                record.ClearCourse();
                 return;
             }
             if (record.CourseRevision!=Map.Routes.Revision)
@@ -428,9 +425,9 @@ namespace Siltline
             float best=float.PositiveInfinity;
             foreach (var g in Groups)
             {
-                if (!CanOrder(g) || g.Busy || g.Pending) continue;
+                if (!CanOrder(g) || !g.AvailableForWork(Ticks)) continue;
                 var s=blue[g.Id];
-                if (s.InboundOrder || s.Queue.Count>0 || !s.Standby && (g.Posted || g.ActiveOrder || Ticks-g.OrderedAt<=900)) continue;
+                if (s.InboundOrder || s.Queue.Count>0 || s.Work!=null) continue;
                 float score=WorkerScore(g.Role,type,DistanceSquared(g.Position,at));
                 if (score<best) { best=score; nearest=g; }
             }
@@ -1000,7 +997,12 @@ namespace Siltline
 
         void Assign(Section s, Assignment job, bool queue)
         {
-            if (queue && s.Work != job && Engaged(Of(s.Side),s)) s.Queue.Add(job);
+            var record=Desk(s.Side).Units[s.Id];
+            var active=record.PendingWork ?? s.Work;
+            if (queue && record.Order==Intent.Work && active!=null)
+            {
+                if (active!=job && !s.Queue.Contains(job)) s.Queue.Add(job);
+            }
             else
             {
                 s.Queue.Clear();
@@ -1012,19 +1014,21 @@ namespace Siltline
         {
             string task = job.Conversion ? job.Label : job.Type == Works.Trench ? "Dig trench" : job.Type == Works.Fortify ? "Fortify "+job.Building.Name :
                 "Build "+job.Plan.Name.ToLowerInvariant();
-            s.Standby = true;
             Transmit(s,Intent.Work,job.Line ? job.Focus : job.Start,task,job);
         }
 
         // Whether someone who can finish the job has it. An excavator levelling a
         // building's ground helps, but doesn't keep the builders away.
-        bool Claimed(Force f, Assignment job, bool helpers = false)
+        internal bool Claimed(Assignment job,bool helpers=false,bool queued=true)
         {
-            bool Counts(Section s) => (helpers || job.Type == Works.Trench || s.Role != Role.Mole) && !s.Wiped && s.Leader.Mobile;
-            foreach (var s in Teams(f.Side))
-                if ((s.Work == job || s.Queue.Contains(job)) && Counts(s)) return true;
-            return job.ClaimedBy != null && Counts(job.ClaimedBy) && Ticks-job.ClaimedAt < 300 &&
-                Desk(job.Side).Units[job.ClaimedBy.Id].Pending;
+            var units=Desk(job.Side).Units;
+            foreach (var s in Teams(job.Side))
+            {
+                if (!helpers && job.Type!=Works.Trench && s.Role==Role.Mole) continue;
+                if (s.Work!=job && units[s.Id].PendingWork!=job && !(queued && s.Queue.Contains(job))) continue;
+                if (!s.Wiped && s.Leader.Mobile) return true;
+            }
+            return false;
         }
 
         // A release invalidates the last roster size. Batch releases until the
@@ -1034,8 +1038,7 @@ namespace Siltline
 
         // Free builders take their queued jobs, then anything nobody has taken:
         // excavators take trenches, engineers and specialists share other jobs. Other groups build only
-        // when given the job. A crew the player sent elsewhere waits to be asked,
-        // unless it has stood idle for 45 s since.
+        // when given the job. Only a new explicit order releases a hold.
         void Dispatch(Force f, bool now = false)
         {
             if (f.Works.Count == 0) return;
@@ -1046,14 +1049,12 @@ namespace Siltline
             roster = teams.Count;
             var desk = Desk(f.Side);
             bool Available(Section s) => s.Work == null && !s.Safe && !s.Isolated && s.Leader.Mobile &&
-                !s.InboundOrder && !desk.Units[s.Id].Pending;
+                !s.InboundOrder;
             foreach (var s in teams)
             {
-                if (!Available(s)) continue;
-                var record = desk.Units[s.Id];
-                if ((s.Garrison!=null || record.TrenchPosts!=null) && s.Queue.Count==0 && !s.Standby) continue;
-                if (!s.Standby && !record.ActiveOrder && Ticks-record.OrderedAt > 900) s.Standby = true;
-                if (s.Queue.Count == 0) continue;
+                // Hold clears the queue on issue. Any remaining jobs were
+                // explicitly queued later, even if the first one was cancelled.
+                if (s.Queue.Count==0 || !Available(s) || desk.Units[s.Id].Pending) continue;
                 var next = s.Queue[0];
                 s.Queue.RemoveAt(0);
                 if (s.Stuck != next) Send(s,next);
@@ -1063,7 +1064,7 @@ namespace Siltline
                 // Unclaimed work goes to the nearest idle crew, or excavator for a
                 // trench; a building already in hand gets an idle excavator to level it.
                 bool level = !job.Line && job.Building==null && job.Plan.Rate(Role.Mole,job.Progress) > 0;
-                bool claimed = Claimed(f,job);
+                bool claimed = Claimed(job);
                 if (claimed && (!level || job.Progress > .3f || Mole(f,job))) continue;
                 Section best = null;
                 float nearest = float.MaxValue;
@@ -1071,7 +1072,7 @@ namespace Siltline
                 foreach (var s in teams)
                 {
                     if (s.Role is not (Role.Engineer or Role.Specialist or Role.Mole)) continue;
-                    if (!s.Standby || s.Queue.Count > 0 || !Available(s)) continue;
+                    if (s.Queue.Count>0 || !Available(s) || !desk.Units[s.Id].AvailableForWork(Ticks)) continue;
                     if (s.Stats.Human && s.Leader.UnderFire(Ticks)) continue;
                     if (claimed && s.Role!=Role.Mole || s.Stuck==job && Ticks-s.StuckAt<1200) continue;
                     float d=(s.Position-focus).sqrMagnitude;
@@ -1082,20 +1083,10 @@ namespace Siltline
             }
         }
 
-        // Working, or sent to a job by an order still on the radio.
-        bool Engaged(Force f, Section s)
-        {
-            if (s.Work != null) return true;
-            if (!Desk(f.Side).Units[s.Id].Pending) return false;
-            foreach (var job in f.Works)
-                if (job.ClaimedBy == s && Ticks-job.ClaimedAt < 300) return true;
-            return false;
-        }
-
         bool Mole(Force f, Assignment job)
         {
             foreach (var s in Teams(f.Side))
-                if (s.Role == Role.Mole && (s.Work == job || (job.ClaimedBy == s && Desk(f.Side).Units[s.Id].Pending))) return true;
+                if (s.Role==Role.Mole && (s.Work==job || Desk(f.Side).Units[s.Id].PendingWork==job)) return true;
             return false;
         }
 
@@ -1106,7 +1097,6 @@ namespace Siltline
             if (s.Work == null) return;
             if (stuck) { s.Stuck = s.Work; s.StuckAt = Ticks; }
             DispatchedRoster(s.Side) = -1;
-            if (s.Work.ClaimedBy == s) s.Work.ClaimedBy = null;
             s.Work = null;
             foreach (var p in s.People)
             {
@@ -1128,6 +1118,8 @@ namespace Siltline
             DispatchedRoster(job.Side) = -1;
             foreach (var section in Teams(job.Side))
             {
+                var record=Desk(job.Side).Units[section.Id];
+                if (record.PendingWork==job) record.PendingWork=null;
                 while (section.Queue.Remove(job)) { }
                 if (section.Work != job) continue;
                 Leave(section,completed);

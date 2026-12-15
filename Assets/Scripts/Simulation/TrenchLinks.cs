@@ -98,8 +98,8 @@ namespace Siltline
         internal int TrenchRun { get; private set; } = -1;
         internal int WatchSection;
         internal bool Watched;
-        Vector2 surveyedAt=new(float.NaN,0), openFace;
-        int openGround, openMask, watchUntil, relievedAt, standToAt, standDownAt;
+        Vector2 surveyedAt=new(float.NaN,0), openFace, alertFace;
+        int surveyRevision, openGround, openMask, watchUntil, relievedAt, standToAt, standDownAt;
 
         const int WatchRange=40, Handover=16;
         static readonly Vector2[] compass=
@@ -109,7 +109,7 @@ namespace Siltline
         };
 
         // Neighbours settling in can nudge someone without changing the view.
-        internal bool Surveyed => (Position-surveyedAt).sqrMagnitude<1;
+        internal bool Surveyed(int revision) => surveyRevision==revision && (Position-surveyedAt).sqrMagnitude<1;
         internal float WatchReach => 34-2*openGround;
         internal bool SharesOutlook(Person other) =>
             openMask==0 || other.openMask==0 || (other.openMask&openMask)!=0;
@@ -124,6 +124,7 @@ namespace Siltline
         internal void Survey(Battlefield map,int run)
         {
             surveyedAt=Position;
+            surveyRevision=map.Routes.Revision;
             TrenchRun=run;
             openMask=openGround=0;
             var open=Vector2.zero;
@@ -164,9 +165,8 @@ namespace Siltline
         internal float WatchScore(int tick) => openGround*30-Fatigue*120+Key%7+
             (Vigil==Vigil.Watching ? 0 : Mathf.Min(tick-relievedAt,1800)*.25f);
 
-        internal void TakeWatch(Battlefield map,int tick)
+        internal void TakeWatch(int tick)
         {
-            if (Vigil!=Vigil.Watching) Survey(map,TrenchRun);
             Outlook=openFace;
             watchUntil=tick+300+Key*37%120;
             SetVigil(Vigil.Watching,tick);
@@ -176,15 +176,21 @@ namespace Siltline
         // second. Whoever raised it is already up. Each settles in their own time.
         internal bool Heed(Person source,int until,int tick)
         {
-            if (source==null) return tick>=standToAt && tick<standDownAt;
-            if (tick>=standDownAt)
-                standToAt=tick+Mathf.Min(100,Mathf.RoundToInt((source.Position-Position).magnitude*2.5f))+Key*3%5;
-            if (RousedUntil(tick)>tick) standToAt=Mathf.Min(standToAt,tick);
-            standDownAt=Mathf.Max(standDownAt,until+120+Key*37%60);
-            if (tick<standToAt) return false;
-            // A bearing only. Their own contact still leads their own aim.
-            var toward=tick<source.alarmUntil ? source.danger-Position : source.LookFacing;
-            if (toward.sqrMagnitude>.01f) Outlook=toward.normalized;
+            if (source!=null)
+            {
+                if (tick>=standDownAt)
+                {
+                    standToAt=tick+Mathf.Min(100,Mathf.RoundToInt((source.Position-Position).magnitude*2.5f))+Key*3%5;
+                    alertFace=openFace;
+                }
+                if (RousedUntil(tick)>tick) standToAt=Mathf.Min(standToAt,tick);
+                standDownAt=Mathf.Max(standDownAt,until+120+Key*37%60);
+                // A brief call can end before this person's animation starts.
+                var toward=tick<source.alarmUntil ? source.danger-Position : source.LookFacing;
+                if (toward.sqrMagnitude>.01f) alertFace=toward.normalized;
+            }
+            if (tick<standToAt || tick>=standDownAt) return false;
+            Outlook=alertFace;
             return true;
         }
 
@@ -201,6 +207,7 @@ namespace Siltline
             if (Vigil==Vigil.None) return;
             SetVigil(Vigil.None,tick);
             TrenchRun=-1;
+            standToAt=standDownAt=0;
             surveyedAt=new Vector2(float.NaN,0);
         }
     }
@@ -417,7 +424,7 @@ namespace Siltline
                     surveys=indexedCuts<Map.Cuts.Count ? 0 : SurveysPerWatch;
                 }
                 // Spread the first look around over a few steps.
-                if (!p.Surveyed && surveys>0)
+                if (surveys>0 && !p.Surveyed(Map.Routes.Revision))
                 {
                     --surveys;
                     p.Survey(Map,RunAt(p.Position));
@@ -479,7 +486,7 @@ namespace Siltline
                     next=p;
                 }
                 if (next==null) break;
-                next.TakeWatch(Map,Ticks);
+                next.TakeWatch(Ticks);
                 Cover(from,to,next);
             }
             // The relief is up before the old watch gets down.
@@ -604,8 +611,6 @@ namespace Siltline
                 places.CopyTo(index,posts,0,posts.Length);
                 index+=posts.Length;
                 var team=blue[g.Id];
-                team.Standby=false;
-                team.Queue.Clear();
                 Transmit(team,Intent.Move,posts[0],"Occupy trench",run:run,posts:posts);
             }
             return true;

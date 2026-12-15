@@ -262,6 +262,13 @@ namespace Siltline
                 }
                 return FootRoute(map,point,next);
             }
+            if (Team.Supply is { BaySite:Site site, Bay:Vector2 bay } && bay==point)
+            {
+                // A failed approach must let the dispatcher retry another bay.
+                steps.Clear();
+                Duty=next;
+                return SupplyRun.BayRoute(map.Routes,Position,site,bay,steps);
+            }
             if (!map.Routes.Plan(Position,point,mode,steps))
             {
                 if (next==Duty.SeekingShelter)
@@ -1001,6 +1008,9 @@ namespace Siltline
         public Vector2 Heading;
         public int ArrivalOrder=-1;
         internal int MarchOrder=-1, RunOrder=-1, TrenchOrder=-1;
+        // Refusing a replacement acknowledges receipt without changing the
+        // serial used by members, routes and the active assignment.
+        internal int LastReceived;
         public int LastOrder, Radio, NextReport, FreeChannel;
         // Which half of the section covers and when to hand over.
         internal int Bound, NextBound;
@@ -1008,15 +1018,24 @@ namespace Siltline
         internal MarchGround PreferredGround;
         internal int NextGroundCheck, CautiousUntil;
         public Assignment Work;
-        // Jobs to take up after this one; whether idle builders pick up planned work by themselves.
+        // Explicit work to take up after the current assignment.
         public readonly List<Assignment> Queue = new List<Assignment>();
         // The last job this unit could not reach, so it isn't sent straight back.
         internal Assignment Stuck;
         internal int StuckAt;
-        public bool Standby = true;
+        // The order that has actually reached the team. Each member still
+        // learns about it through the local message for LastOrder.
+        internal OrderDetails Accepted;
+        internal bool Holding => Accepted.Kind==Intent.Hold;
         public Structure Garrison;
         public bool Safe, Isolated;
         public string Response;
+        internal bool OrderFailed;
+        internal void FailOrder(string reason)
+        {
+            OrderFailed=true;
+            Response=reason;
+        }
         public Vector2 Position => Leader.Position;
 
         // One continuing animation assignment, shared by both camera views.

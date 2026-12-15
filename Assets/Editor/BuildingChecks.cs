@@ -24,6 +24,7 @@ namespace Siltline.Editor
                 report.Add(Manned(type));
             report.Add(GunFires());
             report.Add(Remanned());
+            StaffingOrders();
             report.Add(Nobody());
             report.Add(Services());
             return string.Join("; ",report);
@@ -289,6 +290,30 @@ namespace Siltline.Editor
         {
             foreach (var p in s.People) if (p.Inside && p.Building==b) return true;
             return false;
+        }
+
+        static void StaffingOrders()
+        {
+            var (game,work,first)=Fixture(Works.Bunker);
+            var second=game.StageCheck(1,Role.Line,work.Door+new Vector2(12,-8));
+            var a=game.Groups[first.Id];
+            var b=game.Groups[second.Id];
+            int Assigned()
+            {
+                int count=0;
+                foreach (var group in game.Groups) if (group.Target==work.Id) ++count;
+                return count;
+            }
+            Require(game.Garrison(a,work),"manual building assignment");
+            game.Tick();
+            Require(Assigned()==1 && b.Issued==0,"auto staffing duplicated an incoming manual team");
+            game.Man(work);
+            Require(Assigned()==1,"repeat staffing drew a second crew");
+            game.Stop(a);
+            Require(Until(game,5,()=>b.Target==work.Id)>=0 && Assigned()==1,
+                "a superseded assignment kept the building reserved");
+            Require(Until(game,45,()=>Holds(work,second))>=0 && a.Holding,
+                "staffing reused a held team or failed to send its replacement");
         }
 
         // Nobody free: the label says so and headquarters hears it once.

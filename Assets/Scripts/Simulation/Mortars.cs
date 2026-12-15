@@ -63,7 +63,6 @@ namespace Siltline
         internal FireMission Mission;
         internal Vector2 OrderedPoint;
         internal int MissionOrder=-1;
-        internal bool AutoPaused;
         // Reserve an automatic job while its radio message is still in flight.
         internal Vector2? PendingAssignment;
         internal bool SendingMission(Group g) => g.Pending && g.Issued==MissionOrder;
@@ -170,8 +169,6 @@ namespace Siltline
             var error=MissionError(g,at);
             if (error!=null) return error;
             var s=blue[g.Id];
-            s.Standby=false;
-            s.Queue.Clear();
             Call(s,Battlefield.Clamp(at),true);
             return null;
         }
@@ -183,48 +180,33 @@ namespace Siltline
         {
             var desk=Desk(s.Side);
             var record=desk.Units[s.Id];
-            int serial=ordered ? ++record.Issued : s.LastOrder;
-            string place=Location(at);
+            int serial=s.LastReceived;
             if (ordered)
             {
                 s.OrderedPoint=at;
-                s.MissionOrder=serial;
-                record.OrderedAt=Ticks;
-                record.Destination=record.Position;
-                record.Course.Clear();
-                record.CourseRevision=-1;
-                record.TrenchPosts=null;
-                record.Task="Fire mission";
-                record.Place=place;
-                desk.Net?.Order(record,Ticks,Tasking.Fire);
+                serial=s.MissionOrder=IssueOrder(s,Intent.Mission,at,"Fire mission",Tasking.Fire);
             }
-            else s.PendingAssignment=at;
-            desk.LogAt(Ticks,$"{record.Call} / Fire mission / {place}",ordered);
+            else
+            {
+                s.PendingAssignment=at;
+                desk.LogAt(Ticks,$"{record.Call} / Fire mission / {Location(at)}",false);
+            }
             var network=s.Side>0 ? outbound : inland;
             s.NextMortar=Mathf.Max(s.NextMortar,Ticks+1);
             network.Send(s,Supported(s),() =>
             {
-                if (!ordered) s.PendingAssignment=null;
-                if (record.Issued!=serial) return;
-                if (ordered ? serial<=s.LastOrder : serial!=s.LastOrder || s.Mission!=null || s.AutoPaused) return;
-                if (!s.Leader.Mobile || s.AvailableRounds==0)
+                if (!ordered)
                 {
-                    if (ordered)
-                    {
-                        s.LastOrder=serial;
-                        s.Response="Unable to proceed";
-                        network.Report(s,Supported(s));
-                    }
-                    return;
+                    s.PendingAssignment=null;
+                    if (record.Issued!=serial || s.LastReceived!=serial || s.Holding || s.Mission!=null ||
+                        !s.Leader.Mobile || s.AvailableRounds==0) return;
                 }
-                if (ordered)
+                else
                 {
-                    s.AutoPaused=false;
-                    s.LastOrder=serial;
+                    if (!ReceiveOrder(s,record,serial,network,s.AvailableRounds>0)) return;
                     s.Destination=s.Leader.Position;
                     s.Heading=Vector2.zero;
-                    if (InRing(s)) Post(s,s.Garrison,serial);
-                    else foreach (var p in s.People)
+                    if (!InRing(s)) foreach (var p in s.People)
                         if (p.Mobile) p.Accept(Map,p.Position,serial);
                 }
                 float range=(at-s.Baseplate).magnitude;
@@ -306,8 +288,8 @@ namespace Siltline
             if (!laid || Ticks<s.NextMortar) return;
             if (s.Mission==null)
             {
-                if (s.AutoPaused || s.PendingAssignment.HasValue || s.AvailableRounds==0 ||
-                    Desk(s.Side).Units[s.Id].Issued!=s.LastOrder) return;
+                if (s.Holding || s.PendingAssignment.HasValue || s.AvailableRounds==0 ||
+                    Desk(s.Side).Units[s.Id].Issued!=s.LastReceived) return;
                 s.NextMortar=Ticks+40+s.Id%7;
                 if (Target(s,out var point)) Call(s,point,false);
                 return;

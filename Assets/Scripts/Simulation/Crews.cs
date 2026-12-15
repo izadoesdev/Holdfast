@@ -20,13 +20,13 @@ namespace Siltline
         sealed class Crew
         {
             public Section Team;
-            public int Serial, SentAt, NotifiedAt=-1;
+            public int NotifiedAt=-1;
             public bool Auto = true, Lost;
             public Crewing State = Crewing.Manned;
             public string Reason;
             public Section Who;
             public int Need;
-            public List<PostRequest> Watch;
+            public List<StaffRequest> Watch;
         }
 
         readonly Dictionary<Structure,Crew> crews = new();
@@ -40,7 +40,7 @@ namespace Siltline
             if (crews.TryGetValue(b,out var c)) return c;
             crews.Add(b,c = new Crew());
             if (b.Service is { Type: Works.Outpost, Side: 1 })
-                c.Watch = new List<PostRequest>();
+                c.Watch = new List<StaffRequest>();
             return c;
         }
 
@@ -58,10 +58,15 @@ namespace Siltline
         public string Man(Structure b)
         {
             if (b == null || !Crewed(b) || b.Collapsed || b.BuiltBy <= 0) return "Nothing to man";
+            if (b.Inside>0 && b.Side==b.BuiltBy) return "Already staffed";
+            if (IncomingCrew(b)!=null) return "A crew is already on the way";
             var c = CrewOf(b);
             if (Staff(b,c,float.PositiveInfinity)) return null;
             return c.Reason;
         }
+
+        internal bool NeedsCrew(Structure b) => crews.TryGetValue(b,out var crew) &&
+            crew.State==Crewing.Unmanned && crew.Watch==null;
 
         // Label text: null when the work is manned and stocked.
         public string CrewStatus(Structure b)
@@ -91,18 +96,18 @@ namespace Siltline
         void Review(Structure b,Crew c)
         {
             var team = c.Team;
-            if (team != null && (team.Wiped || team.LastOrder > c.Serial || Gone(team)))
+            if (team!=null && (team.Wiped || Gone(team)))
             {
-                c.Lost = team.Wiped || Gone(team);
+                c.Lost = true;
                 c.Team = null;
             }
             if (b.Inside > 0 && b.Side == b.BuiltBy) { Set(b,c,Crewing.Manned,null); c.Lost = false; return; }
-            if (c.Team != null && Ticks - c.SentAt < 1800)
+            c.Team=IncomingCrew(b);
+            if (c.Team!=null)
             {
                 Set(b,c,Crewing.OnTheWay,c.Team);
                 return;
             }
-            c.Team = null;
             if (b.Service is { Type: Works.Outpost } post &&
                 PostVacancies(Of(post.Side),post)<b.Capacity)
             {
@@ -116,6 +121,20 @@ namespace Siltline
             }
             if (!c.Auto) { Set(b,c,Crewing.Off,null); return; }
             Staff(b,c,CrewReach);
+        }
+
+        // A manual destination reserves the same place as automatic staffing.
+        // The reservation lasts until a different order, refusal or loss.
+        Section IncomingCrew(Structure building)
+        {
+            int side=building.BuiltBy;
+            foreach (var group in Desk(side).Units)
+            {
+                if (group.Target!=building.Id || !group.Ready) continue;
+                var team=Teams(side)[group.Id];
+                if (!team.Wiped && !Gone(team)) return team;
+            }
+            return null;
         }
 
         static bool Gone(Section team)
@@ -134,14 +153,14 @@ namespace Siltline
             {
                 // Only units headquarters believes are free: reported, fit,
                 // on foot, without an order in hand or a building to hold.
-                if (!g.Ready || g.ReportedAt < 0 || g.ActiveOrder || g.Party >= 0 || !g.Stats.Human ||
-                    g.Posted || g.Task == "Hold" || g.Role is Role.Medic or Role.Mole) continue;
+                if (!g.Ready || g.ReportedAt < 0 || !g.AllowsDispatch || g.EnRoute || g.Busy || g.Party >= 0 || !g.Stats.Human ||
+                    g.Posted || g.Role is Role.Medic or Role.Mole) continue;
                 // A planned halt can outlast the recent-order grace period.
                 // Don't let automatic staffing divert a group between waypoints.
                 if (float.IsFinite(reach) && (g.OrderedAt > 0 && Ticks - g.OrderedAt < 1200 ||
                     Planner(side<0 ? Rival : Company)?.Committed(g.Id)==true)) continue;
                 var s = Teams(side)[g.Id];
-                if (s.Wiped || s.InboundOrder || s.Work != null || s.Queue.Count > 0 || Assigned(s)) continue;
+                if (s.Wiped || s.InboundOrder || s.Work != null || s.Queue.Count > 0) continue;
                 float d = Vector2.Distance(g.Position,b.Door);
                 // Builders only on an explicit order, so construction carries on.
                 if (g.Role is Role.Engineer or Role.Specialist)
@@ -160,16 +179,8 @@ namespace Siltline
             }
             HoldPosition(best,b,side<0 && b.Service==null ? "Man "+b.Name : null);
             c.Team = best;
-            c.Serial = desk.Units[best.Id].Issued;
-            c.SentAt = Ticks;
             Set(b,c,Crewing.OnTheWay,best);
             return true;
-        }
-
-        bool Assigned(Section s)
-        {
-            foreach (var c in crews.Values) if (c.Team == s) return true;
-            return false;
         }
 
         // One radio notice when a work stops working or can't be manned, never a stream.

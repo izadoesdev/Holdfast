@@ -280,7 +280,7 @@ namespace Siltline
             public UpperBody Upper;
             public int ActionUntil;
             public Vector2 ActionFacing;
-            public float ReachWeight, Pulse, Flat, Depth;
+            public float ReachWeight, Pulse, Kick, Flat, Depth;
             public float SmokeSeconds, SmokePull, SmokeWeight;
             public Reaction Hit;
             public FallDynamics Fall;
@@ -369,7 +369,7 @@ namespace Siltline
             yield return "Mustering the company";
             // The first zoom out can reveal several different squads in one
             // frame. Resolve shared meshes during loading. Individual rigs
-            // are still created only when a contact enters the camera.
+            // are prepared only for contacts the player has seen.
             clock.Restart();
             foreach (var profile in Profile.Roster)
             {
@@ -1336,6 +1336,7 @@ namespace Siltline
                 {
                     f.ActionUntil=pose.ActionUntil;
                     f.Pulse=1;
+                    f.Kick=role==Role.AntiArmor && pose.Firing ? 7.5f : 3;
                 }
                 if (pose.ActionFacing.sqrMagnitude>.5f) f.ActionFacing=pose.ActionFacing;
                 else if (f.ReachWeight<=0 || !f.Placed) f.ActionFacing=forward;
@@ -1565,6 +1566,10 @@ namespace Siltline
             if (!RevealEnemies)
                 foreach (var wreck in game.WitnessedWrecks)
                     if (!InSight.Contains(wreck.Key)) visible.Add(wreck);
+            // Prepare a reported contact between camera moves. This spreads
+            // the first overview's model setup across frames. Anyone actually
+            // in view always gets their rig immediately.
+            bool prepared=false;
             foreach (var enemy in visible)
             {
                 if (enemy.Motion.Building>=0)
@@ -1577,8 +1582,12 @@ namespace Siltline
                 sightings.TryGetValue(enemy.Key,out var f);
                 var coordinate=f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
                 bool draw=InFrame(camera,coordinate,enemy.Role) && !CutAway(enemy.Motion);
-                if (draw && f==null)
+                if (f==null && (draw || !prepared && !enemy.Motion.Dead))
+                {
                     sightings.Add(enemy.Key,f=Create(enemy.Stats,-1,enemy.Key,enemy.Motion.Kit));
+                    if (!draw) Show(f,false);
+                    prepared=true;
+                }
                 ContactWear(f,enemy);
                 if (f!=null && f.Vehicle==null) ObserveWound(f,enemy.Motion,draw);
                 if (!draw)
@@ -2219,7 +2228,7 @@ namespace Siltline
                 {
                     float w=Mathf.SmoothStep(0,1,f.ReachWeight);
                     var direction=f.Body.rotation*Quaternion.Euler(0,f.MotionDetail.AimYaw,0);
-                    direction*=Quaternion.Euler(f.MotionDetail.AimBreath+3*Mathf.Sin(f.Pulse*Mathf.PI),0,f.MotionDetail.AimRoll);
+                    direction*=Quaternion.Euler(f.MotionDetail.AimBreath+f.Kick*Mathf.Sin(f.Pulse*Mathf.PI),0,f.MotionDetail.AimRoll);
                     for (int i=0;i<Bones.Length;i++)
                     {
                         var target=Quaternion.Slerp(Tall.Rotations[i],Flat.Rotations[i],f.Flat);

@@ -126,7 +126,9 @@ def rumble(rng, n, swell=.22, decay=1.1):
 # Different performances of the same gesture at both listening positions.
 #                       source edits         speed,  body,   weight,   tail
 REPORTS = {
+    # Keep the original player (M4) bank and its anonymous distant cue.
     "Rifle":      ((0, 1, 2, 3, 4, 5),        1.00, .045,  .62, 1.62),
+    "RifleAK":    ((11, 6, 12, 8, 13, 7),      .89, .067,  .86, 1.76),
     "Machinegun": ((11, 12, 13, 4, 0, 2),     1.16, .024,  .53, 1.24),
     "Marksman":   ((6, 7, 8),                  .94, .058,  .73, 2.12),
     "Sniper":     ((9, 10, 7),                 .81, .064,  .88, 2.85),
@@ -161,6 +163,13 @@ def report(name, take, far):
         at = int(RATE*rng.uniform(.012, .018))
         dry[at:] += .35*filtered(dry[:-at], "lowpass", 4100)
     dry = np.tanh(dry*1.48)
+    if name == "RifleAK":
+        # A darker, hollow double accent in both perspectives. Bake it
+        # into the performance so it survives the mixer's pitch variation.
+        accent = filtered(dry, "bandpass", (290, 1480))
+        at = int(RATE*rng.uniform(.009, .014))
+        dry = .74*dry+.5*accent
+        dry[at:] += .42*accent[:-at]
     if far:
         # Retain a distinct leading edge even when the hills dominate.
         dry = filtered(dry, "bandpass", (88, 3150 if rapid else 2750))

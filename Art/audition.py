@@ -95,6 +95,7 @@ def reports(bank):
         ("Rifle", [0, .77, .92]), ("Machinegun", [0, .15, .30, .45, .60, .75]),
         ("Marksman", [0]), ("Sniper", [0]), ("Autocannon", [0, .25, .50]),
         ("Cannon", [0]), ("Launcher", [0]), ("MortarLaunch", [0]),
+        ("RifleAK", [0, .77, .92]),
     ]
     mix = np.zeros((RATE*(6*len(score)+1), 2))
     for i, (name, events) in enumerate(score):
@@ -214,7 +215,7 @@ def pack(logs):
 
 Start with the four previews in Listen. Set a comfortable volume before playing.
 Reports plays each family close first, then distant three seconds later.
-00 s   Rifle squad, engineers, specialists, medics and other infantry
+00 s   Friendly rifles (M4)
 06 s   Machine gunners
 12 s   Scouts
 18 s   Sniper pair
@@ -222,6 +223,7 @@ Reports plays each family close first, then distant three seconds later.
 30 s   Tank
 36 s   Anti-armor team
 42 s   Mortar team
+48 s   Visible opposing rifles (AK)
 
 GroundSoundscape combines passing sounds, impacts, vehicles and explosions.
 RadioNet contains exchanges through the in-game radio mix.

@@ -613,8 +613,7 @@ namespace Siltline
             }
             if (focusTransition) ResetSessionInput();
             // Behind another app the window keeps drawing (runInBackground), so
-            // it never looks hung, at about 12 frames a second; the battle stays
-            // paused under a "Paused" card. Only rendering is throttled: vsync
+            // it never looks hung. Only rendering is throttled: vsync
             // and the frame cap stay as MacFramePacing set them, since switching
             // those costs a hitch. The first focused frame draws at full rate.
             Away = !focused;
@@ -826,12 +825,13 @@ namespace Siltline
             hud.SetVerticesDirty();
         }
 
-        // Updates per drawn frame for about 12 drawn frames a second at the loop's rate.
+        // Aim for 12 fps while away. Unity retires temporary render jobs
+        // on a drawn frame and their allocations may live for four updates.
         static int BackgroundInterval()
         {
             double rate = QualitySettings.vSyncCount > 0 ? Screen.currentResolution.refreshRateRatio.value/QualitySettings.vSyncCount :
                 Application.targetFrameRate > 0 ? Application.targetFrameRate : 120;
-            return Mathf.Max(1,Mathf.RoundToInt((float)(rate/12)));
+            return Mathf.Clamp(Mathf.RoundToInt((float)(rate/12)),1,4);
         }
 
         internal static double Elapsed(ref long since)
@@ -913,6 +913,13 @@ namespace Siltline
             }
             if (k.f1Key.wasPressedThisFrame) { Act(Action.Guide); return; }
             if (Modal) return;
+            if (k.f2Key.wasPressedThisFrame)
+            {
+                ReleasePointer();
+                Minimal=!Minimal;
+                if (Minimal) hud.Fold();
+                return;
+            }
             if (k.rKey.wasPressedThisFrame)
             {
                 if (Mode==Tool.Build && !Plan.Line) held=BuildYaw+90;
@@ -980,12 +987,6 @@ namespace Siltline
             if (k.uKey.wasPressedThisFrame) Act(Action.Research);
             if (k.zKey.wasPressedThisFrame) Act(Action.Build);
             if (k.lKey.wasPressedThisFrame) Act(Action.Traffic);
-            if (k.f2Key.wasPressedThisFrame)
-            {
-                ReleasePointer();
-                if (hud.ResearchOpen) hud.Fold();
-                Minimal=!Minimal;
-            }
             if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,(SelectedPerson+1)%First.People.Length);
         }
 
@@ -1371,6 +1372,7 @@ namespace Siltline
             switch (action)
             {
                 case Action.Build:
+                    Minimal=false;
                     // Z raises the build keys on the Base tab, then Defence, then lowers them.
                     bool building = hud.Keys && hud.Tab <= 1;
                     int next = !building ? 0 : hud.Tab == 0 ? 1 : -1;
@@ -1714,6 +1716,7 @@ namespace Siltline
 #endif
                     break;
                 case Action.Recruit:
+                    Minimal=false;
                     // R cycles infantry, ground vehicles and support.
                     bool recruiting = hud.Keys && hud.Tab >= 2;
                     int page = !recruiting ? 2 : hud.Tab < 4 ? hud.Tab+1 : -1;
@@ -1736,7 +1739,7 @@ namespace Siltline
                     {
                         if (hud.WatchJob==null && (Mode!=Tool.Build || Construction!=Works.Outpost)) break;
                         var current=hud.WatchJob?.Watch ?? Watch;
-                        var chosen=action==Action.WatchPreset ? (id==0 ? PostRoster.Empty : PostRoster.Infantry) :
+                        var chosen=action==Action.WatchPreset ? PostRoster.Empty :
                             current.With(request,!current.Has(request));
                         string watchError=hud.WatchJob==null ? Game.WatchError(chosen) : Game.SetWatch(hud.WatchJob,chosen);
                         if (watchError==null && hud.WatchJob==null) Watch=chosen;
@@ -1751,12 +1754,15 @@ namespace Siltline
                         break;
                     }
                     bool enable=!Game.PostRequested(ring,request);
-                    Result(Game.SetPostRequest(ring,request,enable),$"{ring.Name} / {Profile.Roster[id].Name} automatic staffing {(enable?"on":"off")}");
+                    Result(Game.SetPostRequest(ring,request,enable),enable ?
+                        $"{Profile.Roster[id].Name} requested for {ring.Name}" : $"{Profile.Roster[id].Name} request cancelled at {ring.Name}");
                     break;
                 case Action.PostRunners:
                     if (hud.Outpost==null) break;
-                    Result(Game.SetRunners(hud.Outpost,id),id==0 ? $"{hud.Outpost.Name} / no supply runners" :
-                        $"{hud.Outpost.Name} / {id} supply runner{(id==1?"":"s")}");
+                    if (id==2) Result(Game.ToggleRunner(hud.Outpost),hud.Outpost.RepeatRunner ?
+                        "A runner will collect supplies as needed" : "Runners will finish their current trips");
+                    else if (id==0) Result(Game.RecallRunners(hud.Outpost),"Runners called back");
+                    else Result(Game.SendRunner(hud.Outpost),$"Runner sent from {hud.Outpost.Name}");
                     break;
                 case Action.NextModel:
                     hud.NextModel(id);

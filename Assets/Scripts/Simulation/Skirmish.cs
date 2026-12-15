@@ -295,7 +295,7 @@ namespace Siltline
             }
             if (!s.Leader.Mobile) return;
             foreach (var p in s.People) if (p.Mobile && p.Walking) return;
-            if (s.ExitPost!=null) HoldPosition(s,s.ExitPost.Host);
+            if (s.ExitPost!=null) HoldPosition(s,s.ExitPost.Host,staffing:Desk(s.Side).Units[s.Id].Staffing);
             else
             {
                 var rally=s.ExitRally.Value;
@@ -586,7 +586,6 @@ namespace Siltline
                             HoldPosition(teams[d.Group],Map.Structures[d.Building],d.Reason);
                         else
                         {
-                            teams[d.Group].Standby=false;
                             Transmit(teams[d.Group],Intent.Move,d.Point,d.Reason);
                         }
                         break;
@@ -705,9 +704,9 @@ namespace Siltline
                 foreach (var s in Teams(f.Side))
                 {
                     Mix(s.Stats.OrderId); Mix(s.Reserve); Real(s.Spacing); Mix(s.NextAreaEvent);
+                    if (s.Holding) Mix(-1);
                     if (s.Role!=Role.Mortar) continue;
                     Mix(s.LaidAt); Mix(s.NextMortar);
-                    if (s.AutoPaused) Mix(-1);
                     if (s.PendingAssignment is Vector2 job) { Real(job.x); Real(job.y); }
                     if (s.Mission!=null) { Real(s.Mission.Offset.x); Real(s.Mission.Offset.y); Mix(s.Mission.Rounds); }
                 }

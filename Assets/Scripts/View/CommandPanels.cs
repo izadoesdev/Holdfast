@@ -846,8 +846,12 @@ namespace Siltline
                 int wait=ReportAge(g.OrderedAt);
                 state=Join(state,wait==0 ? "  /  Awaiting reply" : Phrase("  /  Awaiting reply for {0}s",wait));
             }
-            else if (g.Issued>0 && g.Feedback!=null && !g.Feedback.StartsWith("Copy:",System.StringComparison.Ordinal))
-                state=Join(state,"  /  Last reply: ",g.Feedback);
+            else
+            {
+                if (g.Holding) state=Join(state,"  /  Hold until reassigned");
+                if (g.Issued>0 && g.Feedback!=null && !g.Feedback.StartsWith("Copy:",System.StringComparison.Ordinal))
+                    state=Join(state,"  /  Last reply: ",g.Feedback);
+            }
             string age=ReportLabel(g.ReportedAt);
             if (g.ReportedAt>=0 && g.ReceivedAt-g.ReportedAt>=20)
                 age=Join(age,Phrase(" ({0}s in transit)",(g.ReceivedAt-g.ReportedAt)/20));
@@ -975,7 +979,7 @@ namespace Siltline
         string Activity(Group g)
         {
             var label=g.Activity;
-            if (!g.Pending && g.TrenchPosts!=null && g.Ready && g.People!=null)
+            if (label is Group.HoldingTrench or Group.TakingTrench)
             {
                 int inside=0,watch=0,alert=0;
                 for (int i=0;i<g.People.Length;i++)
@@ -996,7 +1000,6 @@ namespace Siltline
             if (team.LaidAt<0 || label!="Idle" && !g.EnRoute) return label;
             if (Game.Ticks<team.LaidAt) return "Setting up";
             if (team.Mission!=null) return team.Mission.Ordered ? "Fire mission" : "Auto fire";
-            if (team.AutoPaused) return "Holding";
             return team.AvailableRounds>0 ? "Ready" : "Out of rounds";
         }
 
@@ -1058,7 +1061,7 @@ namespace Siltline
                     team.LaidAt>Game.Ticks ? Phrase("Setting up  /  {0}s",SecondsUntil(team.LaidAt)) :
                     mission?.Spotting>=0 ? Phrase("Waiting for impact  /  {0}s",SecondsUntil(mission.Spotting)) :
                     rounds==0 ? "Out of rounds" :
-                    team.AutoPaused ? "Automatic orders paused" :
+                    g.Holding ? "Automatic orders paused" :
                     mission?.Effect==true ? Phrase("Firing  /  {0} left in mission",mission.Rounds) :
                     mission!=null ? "Aiming" :
                     team.NextMortar>Game.Ticks ? Phrase("Ready  /  Next report check in {0}s",SecondsUntil(team.NextMortar)) :
@@ -1068,7 +1071,7 @@ namespace Siltline
                     Join(sending || mission.Ordered ? "Your target  " : "Auto target  ",GridName(at),
                         Phrase("  /  {0} m",Mathf.RoundToInt(Vector2.Distance(at,g.Position))),"  /  X to hold") :
                     rounds==0 ? "Resupply at a depot or supply truck." :
-                    team.AutoPaused ? "Move or pick a target to resume." :
+                    g.Holding ? "Move or pick a target to resume." :
                     "Red dashes mark the inner limit. Gold marks the outer limit.";
                 action=Action.AimMission;
                 label=picking ? "Cancel" : "Pick target";
@@ -1177,7 +1180,8 @@ namespace Siltline
             Text(activity,left,r.y+45,15,g.Pending?amber:g.Wounded>0?accent:ice,max:used);
             if (place) Text(g.Place,left+used+8,r.y+45,14,quiet,max:span-used-8);
             if (Game.CanOrder(g)) StationButton(new Rect(cx,r.y+8,77,34),"Hold   X",Action.Halt,0,paper,
-                g.Role==Role.Mortar?"Hold and pause automatic orders   X":"Hold   X");
+                Game.SupplyFor(g)!=null ? "Stop and end the supply route   X" :
+                g.Role==Role.Drone ? "Hold here and patrol when stationary   X" : "Hold until reassigned   X");
             StationButton(new Rect(cx,r.y+47,77,34),"Focus   F",Action.Frame,0,paper);
             StationButton(new Rect(cx,r.y+86,77,34),"Follow   I",Action.Inspect,0,paper,"Follow a person   I");
             var area = new Rect(left,r.y+58,cx-left-10,r.yMax-r.y-64);

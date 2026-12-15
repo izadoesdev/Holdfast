@@ -49,9 +49,22 @@ namespace Siltline.Editor
         static void Reports()
         {
             BattleBus.Sound Load(string name) => BattleBus.Decode(Resources.Load<AudioClip>("Field/Sounds/"+name));
+            string Rifle(int side,bool seen) => FieldAudio.Report(new Shot(Vector3.zero,Vector3.right,
+                side,20,false,seen,Weapon.Rifle,Strike.Ground));
+            string friendly=Rifle(1,true), opposing=Rifle(-1,true);
+            Check(friendly!=opposing && Rifle(-1,false)==Rifle(1,false) && Rifle(-1,false)=="Rifle",
+                "visible rifles need separate voices and hidden shots need the anonymous cue");
+            foreach (string bank in new[]{friendly,opposing})
+            for (int take=0;take<6;take++)
+            {
+                var close=Load(bank+take);
+                var distant=Load(bank+"Far"+take);
+                Check(close.Clip!=distant.Clip && close.Rate==distant.Rate && close.Samples.Length==distant.Samples.Length,
+                    $"unmatched rifle perspectives for {bank} take {take}");
+            }
             // Start after a complete silent block. The next block must
             // contain the authored attack, even when the onset is delayed.
-            var rifle=Load("Rifle0");
+            var rifle=Load(friendly+"0");
             var shot=new BattleBus.Voice { Sound=rifle, Gain=1, Playing=true, Delay=559 };
             var block=new float[512];
             shot.Mix(block,1,rifle.Rate);

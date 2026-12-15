@@ -78,7 +78,7 @@ namespace Siltline
         // Wrecks burning now, for the crackle of their fires (FleetEffects.Wreck).
         public readonly List<Vector3> Burning = new List<Vector3>(6);
 
-        enum Kind : byte { Puff, Chip, Spark, Drop }
+        enum Kind : byte { Puff, Chip, Spark, Drop, Flame }
 
         // Born is a game tick, so the field's effects pause and speed up with
         // the battle; the rest are seconds, metres and metres per second.
@@ -950,9 +950,10 @@ namespace Siltline
         void Shake(Camera camera,Vector3 at,float strength)
         {
             var v=camera.WorldToViewportPoint(at);
+            if (v.z<=0 || v.x<0 || v.x>1 || v.y<0 || v.y>1) return;
             float off=new Vector2((v.x-.5f)*camera.aspect,v.y-.5f).magnitude;
-            float zoom=Mathf.InverseLerp(100,38,2*camera.orthographicSize);
-            Jolt=Mathf.Max(Jolt,strength*Mathf.Clamp01(1-off/.95f)*zoom);
+            float falloff=1-Mathf.SmoothStep(0,1,off/.95f);
+            Jolt=Mathf.Max(Jolt,Mathf.Min(1,strength*falloff));
         }
 
         static float Speed(Weapon weapon) => weapon switch
@@ -1278,17 +1279,24 @@ namespace Siltline
                             Ember(shot.Muzzle,jet*2.7f,born,.08f+.11f*Noise(),9,shot.Muzzle.y-1,.022f,new Color(3,1.38f,.27f,.85f));
                         }
                     }
-                    Kick(shot.Muzzle,born,12,4.5f,.4f,Soil(.5f));
-                    Shake(camera,shot.Muzzle,.7f);
+                    FireBurst(camera,shot.Muzzle+along*.88f,along*5,born,.91f);
+                    Kick(shot.Muzzle,born,12,7.5f,.57f,Soil(.65f));
+                    Shake(camera,shot.Muzzle,1);
                     return;
                 case Weapon.Autocannon:
                     Cloud(shot.Muzzle+along*.6f,along*2+Vector3.up*.35f,born,1.8f,.12f,.5f,2.3f,new Color(.7f,.69f,.66f,.28f));
-                    Kick(shot.Muzzle,born,4,1.8f,.18f,Soil(.3f));
-                    Shake(camera,shot.Muzzle,.12f);
+                    FireBurst(camera,shot.Muzzle+along*.58f,along*3,born,.43f);
+                    Kick(shot.Muzzle,born,5,3.2f,.26f,Soil(.42f));
+                    Shake(camera,shot.Muzzle,.42f);
                     return;
                 case Weapon.Launcher:
                     Launch(shot,along,born);
-                    Shake(camera,shot.Muzzle,.15f);
+                    if (InView(camera,shot.Muzzle))
+                    {
+                        FireBurst(camera,shot.Muzzle-along*.45f,-along*3,born,.62f);
+                        Kick(shot.Muzzle,born,7,4,.31f,Soil(.52f));
+                        Shake(camera,shot.Muzzle,.7f);
+                    }
                     return;
                 default:
                 {
@@ -1303,6 +1311,26 @@ namespace Siltline
                             new Color(.72f,.72f,.69f,.3f));
                     return;
                 }
+            }
+        }
+
+        // Reuse the existing smoke pool. A wide view needs only the core.
+        void FireBurst(Camera camera,Vector3 center,Vector3 drift,float born,float size)
+        {
+            Cloud(center,drift,born,.21f,.58f*size,7*size,4,new Color(5,1.6f,.49f,1));
+            if (camera.orthographicSize>34) return;
+            float turn=Noise()*6.2832f;
+            int lobes=size<.6f ? 3 : 7;
+            for (int i=0;i<lobes;i++)
+            {
+                float angle=turn+2.4f*i;
+                var outward=new Vector3(Mathf.Cos(angle),.35f+Noise(),Mathf.Sin(angle));
+                if (i==0) outward=Vector3.up;
+                var velocity=drift+outward*(size*(2+Noise()*4));
+                ref var m=ref Add(Kind.Flame,center+outward*(size*.17f),velocity,born+Noise()*.9f,
+                    1.6f+size+Noise()*.8f,(.61f+.53f*Noise())*size,new Color(.13f,.112f,.101f,.76f));
+                m.Drag=3.6f;
+                m.Grow=.19f+size*(.24f+Noise()*.29f);
             }
         }
 
@@ -1335,7 +1363,7 @@ namespace Siltline
             {
                 float d=k*length/(puffs+1);
                 Cloud(tube+along*d+Scatter()*.05f,Vector3.up*.12f+Scatter()*.22f,born+d/length*flight/Skirmish.Step,
-                    1.25f+Noise()*.97f,.17f+Noise()*.14f,.39f,1.2f,new Color(.8f,.79f,.76f,.32f));
+                    1.55f+Noise(),.23f+Noise()*.17f,.46f,1.2f,new Color(.8f,.79f,.76f,.48f));
             }
         }
 
@@ -1401,9 +1429,16 @@ namespace Siltline
             switch (shot.Strike)
             {
                 case Strike.Armor:
-                    if (shot.Weapon==Weapon.Launcher) Blast(camera,point,born,.4f);
-                    else Shake(camera,point,size*.6f);
-                    if (InView(camera,point)) Pierce(point,along,born,size,shot.Side);
+                    if (shot.Weapon==Weapon.Launcher) Blast(camera,point,born,.83f);
+                    if (InView(camera,point))
+                    {
+                        if (shot.Weapon!=Weapon.Launcher)
+                        {
+                            Shake(camera,point,size*1.32f);
+                            FireBurst(camera,point-along*.27f,-along*2,born,size*1.5f);
+                        }
+                        Pierce(point,along,born,size,shot.Side);
+                    }
                     Holed(point,born,size);
                     return;
                 case Strike.Wall:
@@ -1425,9 +1460,9 @@ namespace Siltline
         void Pierce(Vector3 point,Vector3 along,float born,float size,int side)
         {
             float floor=map.Elevation(point.Ground());
-            int count=4+(int)(12*size);
+            int count=5+(int)(18*size);
             for (int k=0; k<count; ++k)
-                Ember(point,(-along*.35f+Vector3.up*.45f+Scatter()*.9f).normalized*(4+Noise()*7),born,.22f+Noise()*.3f,9.8f,floor,.04f,Spark);
+                Ember(point,(-along*.35f+Vector3.up*.45f+Scatter()*.9f).normalized*(7+Noise()*10),born,.27f+Noise()*.36f,9.8f,floor,.06f,Spark);
             Cloud(point-along*.2f,Vector3.zero,born,.1f,.12f+.2f*size,3+8*size,0,new Color(4,3.4f,2.4f,1));
             Cloud(point,Vector3.up*.4f-along*.3f,born,1.3f,.1f+.12f*size,.55f,1.8f,new Color(.24f,.22f,.2f,.5f));
             if (Noise()<.3f) Ricochet(point,along,(-along+Vector3.up).normalized,born,side);
@@ -1524,13 +1559,7 @@ namespace Siltline
                 Mark(mid,Vector3.right,Vector3.forward,.68f*size,6,new Color32(10,8,7,225),0,true);
             }
             if (!InView(camera,center)) return;
-            Shake(camera,center,size);
-            if (size<1)
-            {
-                Cloud(center+Vector3.up*.3f,Vector3.zero,born,.12f,.5f,9,0,new Color(3.5f,2.2f,.8f,.9f));
-                // The fireball, lingering a moment longer than the flash.
-                Cloud(center+Vector3.up*.4f,Vector3.up*1.2f,born,.35f,.2f+.3f*size,1+4*size,1.5f,new Color(3,1.3f,.35f,.85f));
-            }
+            Shake(camera,center,size*1.38f);
             if (water)
             {
                 var surface=new Vector3(center.x,.1f,center.z);
@@ -1541,6 +1570,7 @@ namespace Siltline
                     Clod(surface,Spread()*(1.2f+Noise()*2)+Vector3.up*(3+Noise()*4)*size,born,.03f,.035f,new Color(.85f,.94f,1,.9f),.05f);
                 return;
             }
+            FireBurst(camera,center+Vector3.up*.43f,Vector3.up*1.4f,born,size*1.49f);
             var ground=spot.World(floor+.15f);
             float turn=Noise()*6.2832f;
             int ring=(int)(14*size);
@@ -1548,7 +1578,7 @@ namespace Siltline
             {
                 float a=turn+k*6.2832f/ring;
                 var away=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
-                Cloud(ground+away*.5f,away*(6+Noise()*2.5f)*size+Vector3.up*.2f,born,1.2f+Noise()*.5f,
+                Cloud(ground+away*.5f,away*(9+Noise()*4)*size+Vector3.up*.2f,born,1.2f+Noise()*.5f,
                     .45f*size,1.5f*size,3.4f,powder ? new Color(.81f,.89f,.95f,.83f) : Soil(.6f));
                 if (powder)
                     Clod(ground+away*.63f,away*(2+Noise()*4)*size+Vector3.up*(2+Noise()*4),born,
@@ -1557,11 +1587,11 @@ namespace Siltline
             for (int k=0; k<16*size; ++k)
                 Clod(center+Vector3.up*.2f,Spread()*(1.5f+Noise()*3)+Vector3.up*(4.5f+Noise()*4.5f)*size,born,floor,.03f+Noise()*.045f,
                     new Color(.16f,.12f,.08f,1),.5f);
-            for (int k=0; k<7*size; ++k)
-                Ember(center+Vector3.up*.3f,(Spread()+Vector3.up*(.4f+Noise()*.6f)).normalized*(6+Noise()*6),born,.3f+Noise()*.25f,9.8f,floor,.05f,Fragment);
+            for (int k=0; k<13*size; ++k)
+                Ember(center+Vector3.up*.3f,(Spread()+Vector3.up*(.4f+Noise()*.6f)).normalized*(7+Noise()*9),born,.37f+Noise()*.34f,9.8f,floor,.064f,Fragment);
             for (int k=0; k<6*size; ++k)
                 Cloud(center+Vector3.up*(.4f+k*.3f)+Spread()*.3f,Vector3.up*(1+Noise()*1.3f)+Spread()*.4f,born,(4+Noise()*1.8f)*(.5f+.5f*size),
-                    (.5f+Noise()*.2f)*size,.42f,.75f,new Color(.25f,.23f,.21f,.42f));
+                    (.5f+Noise()*.2f)*size,.42f,.75f,new Color(.21f,.18f,.16f,.36f));
         }
 
         // Do not extrapolate past a miss. Reserve room for the entire irregular
@@ -1657,7 +1687,7 @@ namespace Siltline
             var p=m.At+m.Velocity*travel;
             // Drag eases the initial velocity toward the wind. A new parcel
             // leaves at its source velocity instead of acquiring wind twice.
-            if (m.Kind==Kind.Puff) p+=Wind*(t-travel);
+            if (m.Kind is Kind.Puff or Kind.Flame) p+=Wind*(t-travel);
             return p;
         }
 
@@ -1684,6 +1714,26 @@ namespace Siltline
                 var c=m.Tint;
                 switch (m.Kind)
                 {
+                    case Kind.Flame:
+                    {
+                        // Each lobe rolls out of the flash, cools at the rim,
+                        // then lifts as a dark, wind-driven parcel of smoke.
+                        float radius=m.Size*(.28f+.9f*(1-Mathf.Exp(-age*9))+.44f*age);
+                        float heat=1-Mathf.SmoothStep(0,1,age/m.Grow);
+                        p.y+=age*.72f;
+                        if (heat>0)
+                        {
+                            float r=radius*(.65f+.52f*heat);
+                            var axis=puffRight[m.Turn]*r;
+                            var rise=puffUp[m.Turn]*(r*1.25f);
+                            var heart=new Color(4.6f,.13f+.62f*heat*heat,.04f,heat);
+                            var edge=new Color(1.86f,.07f,.006f,.84f*heat);
+                            Vapour(p-rise,axis,p+rise,axis,heart,edge);
+                        }
+                        c.a*=(1-heat)*(1-k)*(1-k);
+                        if (c.a>.012f) Volume(p,radius,c,c,m.Turn,age);
+                        break;
+                    }
                     case Kind.Puff:
                     {
                         float size=(m.Size+m.Grow*age)*scale;
@@ -1768,10 +1818,10 @@ namespace Siltline
                 float flight=Flight(shot);
                 // A visible impact can light its surroundings even when the
                 // source isn't known. Never light the hidden source itself.
-                if (age>=flight && age<flight+.14f && shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher)
+                if (age>=flight && age<flight+.21f && shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher)
                 {
-                    float after=1-(age-flight)/.14f;
-                    float energy=shot.Weapon==Weapon.Autocannon ? 8 : 36;
+                    float after=1-(age-flight)/.21f;
+                    float energy=shot.Weapon==Weapon.Autocannon ? 19 : 76;
                     Illuminate(camera,shot.Impact+Vector3.up*.45f,energy*after*after);
                 }
                 if (!shot.Seen && !view.RevealEnemies) continue;
@@ -1823,7 +1873,7 @@ namespace Siltline
                     var trail=new Color(1.3f,1.25f,1.15f,.14f*fade);
                     Streak(from,end,toward,stroke*.5f,new Color(trail.r,trail.g,trail.b,0),trail);
                 }
-                float flash=gun ? .065f : cannon ? .155f : auto ? .09f : rocket ? .1f : .076f;
+                float flash=gun ? .065f : cannon ? .19f : auto ? .115f : rocket ? .15f : .076f;
                 if (age<flash)
                 {
                     float fade=1-age/flash;
@@ -1832,10 +1882,10 @@ namespace Siltline
                         from=rig.Emitter.position;
                         along=-rig.Emitter.forward;
                     }
-                    float power=cannon ? 78 : auto ? 23 : rocket ? 14 : gun || marksman ? 7 : 5.5f;
+                    float power=cannon ? 115 : auto ? 43 : rocket ? 38 : gun || marksman ? 7 : 5.5f;
                     Illuminate(camera,from+along*(cannon ? .7f : .18f),power*fade*fade);
-                    if (cannon || auto) Plume(from,along,right,up,fade,(cannon ? .81f : .34f)*Mathf.Sqrt(scale),shot.Tick);
-                    else Muzzle(from,along,toward,right,up,fade,scale*(rocket ? 1.6f : gun ? 1.15f : 1),shot.Tick);
+                    if (cannon || auto) Plume(from,along,right,up,fade,(cannon ? 1.08f : .54f)*Mathf.Sqrt(scale),shot.Tick);
+                    else Muzzle(from,along,toward,right,up,fade,scale*(rocket ? 2.2f : gun ? 1.15f : 1),shot.Tick);
                 }
             }
             var grenades=view.GrenadePoses;
@@ -1941,14 +1991,14 @@ namespace Siltline
             bool water=InRiver(center);
             if (water) center.y=0;
             center+=Vector3.up*.38f;
-            float flash=Mathf.Clamp01(1-age/.17f);
+            float flash=Mathf.Clamp01(1-age/.23f);
             float fade=Mathf.Clamp01(1-age/(water ? .72f : 1.55f));
             if (fade<=0) return;
             right.Normalize();
             up.Normalize();
             var cloud=water ? new Color(.72f,.86f,.91f,.56f) : new Color(.26f,.21f,.16f,.51f);
-            var tint=Color.Lerp(cloud,new Color(2.2f,.91f,.22f,.8f),flash);
-            tint.a*=fade*fade;
+            var tint=Color.Lerp(cloud,new Color(3.4f,.63f,.12f,.8f),flash);
+            tint.a*=fade*fade*(water ? 1 : Mathf.Lerp(.32f,1,age*2));
             for (int j=0;j<Particles*5/6;j++)
             {
                 float a=j*2.4f+round.Tick;
@@ -1968,7 +2018,7 @@ namespace Siltline
             if (flash>0)
             {
                 Puff(center+up*.37f,right*1.54f,up*1.54f,new Color(5,2.46f,.82f,flash));
-                Illuminate(camera,center,40*flash*flash);
+                Illuminate(camera,center,82*flash*flash);
             }
         }
 

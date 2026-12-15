@@ -284,6 +284,7 @@ namespace Siltline
                 float turn=Vector2.Angle(op.Axis-op.Objective,next.Axis-next.Objective);
                 if (next.Kind!=op.Kind || (next.Objective-op.Objective).sqrMagnitude>=30*30 || turn>=30 ||
                     next.Groups!=op.Groups || next.Armour!=op.Armour || next.AntiArmor!=op.AntiArmor) ++tally.Changed;
+                else tally.Detail+=$" repeated {op.Kind} at {op.Objective}, {op.Axis} to {next.Axis}, {op.End} to {next.Start}, {op.Left}/{op.Committed} left;";
             }
         }
 

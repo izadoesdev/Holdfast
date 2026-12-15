@@ -606,6 +606,13 @@ namespace Siltline
         void Collapse(Structure b)
         {
             b.Rubble=true;
+            if (crews.TryGetValue(b,out var crew) && crew.Watch!=null)
+                for (int i=crew.Watch.Count-1;i>=0;--i)
+                {
+                    var request=crew.Watch[i];
+                    RefundTraining(request);
+                    request.Cancel();
+                }
             if (b.Service!=null)
             {
                 b.Service.Lost=true;
@@ -633,7 +640,8 @@ namespace Siltline
         {
             if (team.Garrison != b) return;
             team.Garrison = null;
-            team.Response = b.Name+" collapsed";
+            team.Accepted.Building=null;
+            team.FailOrder(b.Name+" collapsed");
         }
 
         public bool Garrison(Group g, Structure b)
