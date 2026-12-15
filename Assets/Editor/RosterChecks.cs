@@ -258,6 +258,57 @@ namespace Siltline.Editor
                 moved |= team.Leader.Walking;
             }
             Require(moved && group.Scouting,"Team failed to move and resume scouting");
+
+            var first=CheckDroneRange();
+            var second=CheckDroneRange();
+            Require(first.Key==second.Key && first.Position.Equals(second.Position) && first.At==second.At,
+                "Identical drone sweeps reported different contacts");
+        }
+
+        static Sighting CheckDroneRange()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var game=new Skirmish(flat);
+            var team=game.StageCheck(1,Role.Drone,new Vector2(320,200));
+            for (int i=0;i<80;i++) game.Tick();
+            game.AdvancePoseClock(); // Refresh the spatial index without moving the drone.
+            var point=team.DronePoint;
+            float reach=Skirmish.DroneRadius-.5f;
+            Require(reach>96,"Drone edge still inside the old scouting radius");
+            var people=game.StageCheck(-1,Role.Medic,point).People;
+            var edge=people[0];
+            var outside=people[1];
+            var hidden=people[2];
+            edge.Position=point+Vector2.up*reach;
+            outside.Position=point+Vector2.up*(Skirmish.DroneRadius+.5f);
+            hidden.Position=point+Vector2.left*reach;
+            foreach (var p in people)
+                Require(game.Map.Routes.Free(p.Position,Travel.Foot),"Drone range fixture needs open ground");
+
+            // A new cloud has no drift or spread. Sample the same point as the contact.
+            bool FogSees(Person p) => game.VisibleSmoke(new SmokeCloud(
+                p.Position.World(game.Map.Elevation(p.Position)+p.Team.Stats.Eye),game.Ticks,-1,game.Ticks));
+            Require(game.DroneSees(team,edge) && !game.DroneSees(team,outside),"Wrong drone sight radius");
+            Require(FogSees(edge) && !FogSees(outside),"Smoke visibility missed the drone boundary");
+            Require(game.DroneSees(team,hidden) && FogSees(hidden),"Blocked contact was never in view");
+            game.Map.BlockSite(hidden.Position+Vector2.right*8,3);
+            Require(!game.DroneSees(team,hidden) && !FogSees(hidden),"Drone saw through cover at range");
+
+            var desk=game.Headquarters;
+            var radio=new Radio(desk,team.Position);
+            radio.Advance(game.Ticks);
+            game.Sweep(team,radio);
+            game.Sweep(team,radio);
+            radio.Advance(game.Ticks+1);
+            Require(radio.Backlog==1 && desk.PendingDroneReports.Count==1 && desk.PendingDroneReports.Contains(edge.Key),
+                "Sweep should report only the open contact inside the edge");
+            Require(desk.Contacts.Count==0 && !team.LastDroneReport.HasValue,"Long-range report skipped the radio");
+            radio.Advance(game.Ticks+100);
+            Require(desk.Contacts.TryGetValue(edge.Key,out var report) && desk.Contacts.Count==1 &&
+                report.Position==edge.Position && report.At==game.Ticks,"Wrong long-range report delivered");
+            return report;
         }
 
         static void CheckActivity()
