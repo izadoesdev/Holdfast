@@ -14,6 +14,10 @@ Siltline is a hyperrealistic warfare RTS. Keep scale, weight, motion, sight, sou
 
 Split feature, polish and optimization passes across Claude Opus 5.5 leads in the Siltline project from the start. Route newly discovered regressions back to the owning team. Each Opus lead directs GPT-6.3 Astra subagents at ultra effort for implementation and verification, reviews their results and owns the handoff. Do not launch standalone Astra work threads. Give independent experiments, including new art tools, their own Siltline thread. The thread owns the trial through visual review. Keep account setup and API keys with its lead. Give one Opus team the combined build, player scenarios, captures and performance checks in its own worktree. The integrator combines changes, reviews the evidence and settles completed threads. Keep active work open.
 
+Use OpenAI Codex exclusively for Astra, including council seats. In T3 use `providerInstanceId: "codex"`, `model: "gpt-6.3-astra"`, `options: { reasoningEffort: "ultra" }`. Never route Astra via Grok Build or Cursor. The Opus 5.5 lead coordinates the team and checks evidence. GPT-6.3 Astra leads the design and decides the visual, interaction and technical direction after independent review.
+
+Find the root cause before patching a symptom. Trace consumers back to the owning rule, asset generator or shared state. Keep one implementation of the rule, simplify its callers and check both the failure and the recovery.
+
 While teams work, keep moving on independent fixes, profiling, review and integration. Send new evidence to the owner immediately and start checks on each viable combined revision. Never block on a thread while useful work is available.
 
 ## Handing work over
