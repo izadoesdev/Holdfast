@@ -174,8 +174,8 @@ namespace Siltline
             }
         }
 
-        static readonly Action[] titleLinks={Action.Setup,Action.Options,Action.Guide,Action.WhatsNew,Action.Updates,Action.Quit,Action.Lan};
-        static readonly Action[] browserLinks={Action.Setup,Action.Options,Action.Guide,Action.WhatsNew};
+        static readonly Action[] titleLinks={Action.Setup,Action.Training,Action.Options,Action.Guide,Action.WhatsNew,Action.Updates,Action.Quit,Action.Lan};
+        static readonly Action[] browserLinks={Action.Setup,Action.Training,Action.Options,Action.Guide,Action.WhatsNew};
         static readonly Action[] pauseLinks={Action.Back,Action.Options,Action.Guide,Action.Restart,Action.Leave};
         static readonly Action[] lanLinks={Action.Back,Action.Options,Action.Guide,Action.Leave};
         Action[] MenuLinks => play.Menu==Panel.Main
@@ -188,13 +188,16 @@ namespace Siltline
         }
         internal int MenuFocus;
 
+        int MenuLinkId(Action action) => action==Action.Training && play.Training.Completed==play.Training.Count ? 1 : 0;
+
         internal void NavigateMenu(int step)
         {
             if (play.Menu==Panel.Lan) { NavigateLan(step); return; }
             var links=MenuLinks;
             if (step==0)
             {
-                play.Act(links[MenuFocus]);
+                var action=links[MenuFocus];
+                play.Act(action,MenuLinkId(action));
                 MenuFocus=0;
             }
             else if (links==titleLinks && MenuFocus==links.Length-1) MenuFocus=step>0 ? 1 : links.Length-2;
@@ -208,22 +211,31 @@ namespace Siltline
         void MenuLink(float x,float y,int index)
         {
             var action=MenuLinks[index];
+            int id=MenuLinkId(action);
+            var training=play.Training;
             string label=action switch
             {
                 Action.Setup=>"New battle", Action.Lan=>"LAN", Action.Updates=>"Updates", Action.Back=>play.Paused || play.Lan.Active?"Back to field":"Resume",
+                Action.Training=>id==1?"Replay training":training.Completed>0?"Resume training":"Learn to play",
                 Action.Options=>"Settings", Action.Guide=>"Field guide", Action.WhatsNew=>"What's new", Action.Quit=>"Quit game",
                 Action.Restart=>"Restart battle", _=>"Leave battle"
             };
             bool focused=MenuFocus==index;
             bool playMode=MenuLinks==titleLinks && (index==0 || action==Action.Lan);
             var box=new Rect(x,y,playMode ? 226 : 392,playMode || index==0?62:50);
-            bool hot=Hitbox(box,action);
+            bool hot=Hitbox(box,action,id:id);
             if (focused) ActionBand(box,hot);
             else if (playMode || hot) ControlFace(box,hot);
             var color=focused?ground:hot?white:paper;
             Text(label,x+16,box.center.y,playMode?24:index==0?27:22,color,Type.Heavy);
             string key=focused?"ENTER":action==Action.Back?"ESC":action==Action.Guide?"F1":"";
-            if (action==Action.Updates)
+            if (action==Action.Training)
+            {
+                bool fresh=training.Completed==0;
+                key=fresh?"NEW":Join(Number(training.Completed)," / ",Number(training.Count));
+                Code(key,box.xMax-52,box.center.y,focused?ground:fresh?amber:quiet,15,Align.Right);
+            }
+            else if (action==Action.Updates)
             {
                 var state=play.Updates.State;
                 key=state switch
@@ -266,7 +278,10 @@ namespace Siltline
         {
             bool main=play.Menu==Panel.Main;
             var layout=Game.Map.Layout;
-            float pageHeight=main ? MenuLinks==titleLinks?542:404 : 526;
+            // LAN shares the first row with New battle.
+            const float firstRow=174,firstPitch=82,pitch=54,divider=14;
+            int rowsBelow=MenuCount-(MenuLinks==titleLinks?2:1);
+            float pageHeight=main ? firstRow+firstPitch+rowsBelow*pitch+(MenuLinks==titleLinks?divider:0) : 526;
             float x=w*.072f,y=(h-pageHeight)*.5f;
             RiverMark(x,y);
             Text(main?Season(layout):Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
@@ -277,17 +292,17 @@ namespace Siltline
                 string notice=play.Paused?"Paused for every player.":"The battle continues while this menu is open.";
                 Text(play.Lan.Active?notice:Objective(Game.Rules,layout),x,y+180,22,paper,max:w*.51f);
             }
-            float top=y+(main?174:222);
+            float top=y+(main?firstRow:222);
             for (int i=0;i<MenuCount;i++)
             {
-                if (MenuLinks[i]==Action.Lan) { MenuLink(x+236,y+174,i); continue; }
+                if (MenuLinks[i]==Action.Lan) { MenuLink(x+236,y+firstRow,i); continue; }
                 if (MenuLinks[i]==Action.Quit || MenuLinks[i]==Action.Leave)
                 {
                     Block(x,top+2,392,1,steel);
-                    top+=14;
+                    top+=divider;
                 }
                 MenuLink(x,top,i);
-                top+=i==0?82:54;
+                top+=i==0?firstPitch:pitch;
             }
 
             // Use the district survey and known town owners. The inset is
@@ -909,63 +924,186 @@ namespace Siltline
             _ => "You held FOB Thorn until time ran out."
         };
 
+        // Three columns, read top to bottom. Keep each input beside the context in which it works.
+        static readonly (string group,(string keys,string action)[] rows)[] controls =
+        {
+            ("Camera",new[] {
+                ("WASD / Arrows","Pan the view"),
+                ("Shift","Pan faster with keys"),
+                ("Middle-drag","Drag the ground to pan"),
+                ("Alt+Drag","Pan with the left button"),
+                ("Wheel / = / -","Zoom in or out"),
+                ("Num+ / Num-","Zoom with the keypad"),
+                ("Q / E","Rotate the view"),
+                ("Home / O","FOB Alder / FOB Thorn"),
+                ("Backtick","Show the whole district"),
+            }),
+            ("Map and radio",new[] {
+                ("M","Map / choose Supply for stores"),
+                ("L","Open or close Radio"),
+                ("N","Visit the next urgent report"),
+                ("Shift+N","Return to your previous view"),
+            }),
+            ("Battle clock",new[] {
+                ("Space","Pause or resume for all players"),
+                ("[ / ]","Slow down / speed up"),
+                (".","1x / saved fast speed"),
+            }),
+
+            ("Select units",new[] {
+                ("Click / Drag","Select one / draw a box"),
+                ("Shift+Click","Toggle a unit"),
+                ("Shift+Drag","Add units in a box"),
+                ("Double-click","Same role in view"),
+                ("1-9","Select unit if no card numbers"),
+                ("Tab","Select all available units"),
+                ("F / I","Focus / follow next person"),
+                ("J / C","Find stray / regroup infantry"),
+            }),
+            ("Give orders",new[] {
+                ("Right-click","Move, enter trench or help"),
+                ("Right-drag","Set arrival direction"),
+                ("Ctrl+Click","Right-click if enabled"),
+                ("Cmd+Click","Order on Mac if enabled"),
+                ("Shift+Right-click","Run or queue help"),
+                ("Alt+Right-click","Fortify / fire mission"),
+                ("X","Hold / clear work queue"),
+                ("G","Set or clear rally point"),
+            }),
+            ("Houses and work sites",new[] {
+                ("V","View the other floor"),
+                ("Delete / Backspace","Cancel job at pointer"),
+            }),
+
+            ("Build, recruit and research",new[] {
+                ("Z","Build / cycle Base and Defence"),
+                ("R","Recruit / cycle tabs then close"),
+                ("1-9 / 0","Choose a card by its number"),
+                ("Right-click","Cancel matching recruit order"),
+                ("T","Trench with two clicks or a drag"),
+                ("B / H","Forward base / medbay"),
+                ("U","Open or close Research"),
+            }),
+            ("During placement",new[] {
+                ("Q / E / Drag","Turn a building"),
+                ("R","Turn a building 90 degrees"),
+                ("C","Hold for suggested site"),
+                ("V","Hold to place alone"),
+                ("Shift","Queue and keep placing"),
+            }),
+            ("Menus",new[] {
+                ("Esc","Cancel, go back or open Menu"),
+                ("F1 / F2","Field guide / toggle HUD"),
+                ("Arrows / Tab","Navigate / next guide page"),
+                ("Enter","Select, deploy or rematch solo"),
+                ("Num Enter","Confirm in LAN or Updates"),
+                ("N","What's new in Updates"),
+            }),
+        };
+
+        void GuideControls(Rect box)
+        {
+            const int columns=3,groups=3;
+            const float gap=28,keySize=13,heading=28,sectionGap=10;
+            float width=(box.width-(columns-1)*gap)/columns;
+            for (int col=0;col<columns;col++)
+            {
+                float x=box.x+col*(width+gap),top=box.y;
+                if (col>0) Block(x-gap/2,top,1,box.height,steel);
+                int first=col*groups,count=0;
+                for (int i=first;i<first+groups;i++) count+=controls[i].rows.Length;
+                float pitch=(box.height-groups*heading-(groups-1)*sectionGap)/count;
+                for (int i=first;i<first+groups;i++)
+                {
+                    var (group,rows)=controls[i];
+                    Text(group,x,top+11,20,ice,Type.Heavy,max:width);
+                    top+=heading;
+                    float keyWidth=72;
+                    foreach (var row in rows)
+                        keyWidth=Mathf.Max(keyWidth,Length(row.keys,keySize,Type.Mono,.22f)+12);
+                    foreach (var (keys,action) in rows)
+                    {
+                        float cy=top+pitch/2;
+                        Block(x,top+1,keyWidth,pitch-2,slate);
+                        Code(keys,x+6,cy,amber,keySize);
+                        Text(action,x+keyWidth+10,cy,17,paper,max:width-keyWidth-10);
+                        top+=pitch;
+                    }
+                    top+=sectionGap;
+                }
+            }
+        }
+
+        void GuideEssentials(Rect box)
+        {
+            var layout=Game.Map.Layout;
+            var rules=Game.Rules;
+            float x=box.x,y=box.y;
+            const float width=400;
+            Text(layout.Name,x,y+16,29,white,Type.Heavy,max:215);
+            Text(MatchRules.Title(rules.Mode),x+width,y+17,22,ice,Type.Heavy,Align.Right,max:175);
+            var map=new Rect(x,y+47,width,width*.8f);
+            DistrictChart(map,layout);
+            Border(map,steel);
+            Dot(new Vector2(x+6,map.yMax+19),12,unitBlue);
+            Text("FOB Alder",x+22,map.yMax+19,17,paper,Type.Heavy);
+            Dot(new Vector2(x+width-98,map.yMax+19),12,accent);
+            Text("FOB Thorn",x+width,map.yMax+19,17,paper,Type.Heavy,Align.Right);
+            Text(Objective(rules,layout),x,y+427,22,white,Type.Heavy,max:width);
+            Text(rules.Towns ? Phrase("Hold a neutral flag with infantry for {0}s to capture it.",Town.Seconds) :
+                Phrase("Infantry take an undefended base in {0} seconds.",Site.CaptureSeconds),x,y+456,18,paper,max:width);
+            Text(rules.Mode switch
+            {
+                BattleMode.TownControl => "Each flag earns 1 point/s. Contested flags stop scoring.",
+                BattleMode.Holdout => "Lose Alder and you lose. Take all bases to win early.",
+                BattleMode.Breakthrough => "Keep a base of your own until you take Thorn.",
+                _ => "You can retake a lost base while you still hold another."
+            },x,y+481,18,paper,max:width);
+
+            float left=x+width+46,span=box.xMax-left;
+            Block(left-23,y,1,box.height,steel);
+            float top=y;
+            void Tip(string title,string detail,string extra=null)
+            {
+                if (top>y) Block(left,top-5,span,1,steel);
+                Text(title,left,top+10,20,ice,Type.Heavy,max:span);
+                Text(detail,left,top+34,18,paper,max:span);
+                if (extra!=null) Text(extra,left,top+56,18,paper,max:span);
+                top+=extra==null?56:78;
+            }
+            Tip("Look around","Pan with WASD, scroll to zoom and turn with Q or E. Home and O show the bases.");
+            Tip("Select units","Click a unit or drag a box around several. Shift-click to add or remove a unit.");
+            Tip("Move",rules.Towns ? "Right-click ground or a flag name on the map. Only infantry can claim flags." :
+                "Right-click ground or an enemy base on the map. Send infantry to capture a base.");
+            Tip("Build, recruit and research","Z opens Build. R opens Recruit. Click a card or press its number. U opens Research.",
+                Game.Company.HasLab ? "Choose a study or turn on Auto. Your lab handles one study at a time." :
+                layout.OpenCountry ? "Queue a study now. Retake your main FOB to restart research." :
+                "Queue a study now. Build a research lab in a base area to start work.");
+            Tip("Pause and speed",play.Lan.Active ? "Space pauses or resumes for all players. [ and ] change the shared speed." :
+                "Space pauses or resumes. Give orders while paused. [ and ] change speed.");
+            Tip("Map and radio","M opens Map. L opens Radio. N visits urgent reports. Shift+N brings you back.");
+            Tip("Menus and help",play.Lan.Active ? "Esc cancels or opens your menu. F1 opens this guide. Neither stops the clock." :
+                "Esc cancels, clears selection or opens Menu. F1 opens and closes this guide.");
+            Tip("LAN for up to 4 players on desktop",
+                "Players on one side play co-op against the AI. Players on opposing sides play versus.",
+                "Each side sees only what its own troops report. Training is solo only.");
+        }
+
         void Guide(Rect r)
         {
             float x=r.x,y=r.y;
-            var layout=Game.Map.Layout;
-            Text("Field guide",x,y+23,40,white,Type.Heavy);
-            Text(layout.Name,r.xMax,y+25,21,quiet,Type.Heavy,Align.Right);
-            Block(x,y+55,r.width,1,steel);
-            DistrictChart(new Rect(x,y+75,225,180),layout);
-            float left=x+251;
-            Text(Objective(Game.Rules,layout),left,y+94,26,white,Type.Heavy);
-            Text(Game.Rules.Towns?
-                $"Capture in {Town.Seconds}s within {Town.Radius} m. Each flag earns one point per second until contested.":
-                "An undefended base changes hands after 20 seconds of enemy occupation.",left,y+129,18,paper);
-            Text(Game.Rules.Towns?$"Clearing a held flag takes {Town.Seconds}s. Empty flags turn neutral after {Town.Grace}s.":
-                "Add convoy trucks under Support to shorten delivery intervals.",left,y+155,18,paper);
-            Text("Base management",left,y+197,20,ice,Type.Heavy);
-            Text("Choose Send truck on a team or outpost. Freight 01 will keep it supplied.",left,y+225,17,paper);
-            Text(layout.OpenCountry?"Your FOB has a lab. Press U to queue studies or turn on Auto.":
-                "Build a lab for research. Press U to queue studies or turn on Auto.",left,y+249,17,paper);
-            Block(x,y+275,r.width,1,steel);
-            void Column(float offset,string title)
-            {
-                Text(title,x+offset,y+302,20,ice,Type.Heavy);
-                if (offset>0) Block(x+offset-17,y+294,1,194,steel);
-            }
-            void Key(float offset,int row,string key,string meaning)
-            {
-                float cy=y+335+row*29;
-                Block(x+offset,cy-12,104,24,slate);
-                Code(key,x+offset+6,cy,amber,13);
-                Text(meaning,x+offset+116,cy,17,paper,max:213);
-            }
-            Column(0,"View and menus");
-            Key(0,0,"WASD / Wheel","Pan / zoom");
-            Key(0,1,"Q / E","Rotate the view");
-            Key(0,2,"M / L","Map / radio log");
-            Key(0,3,"Space",play.Lan.Active?"Pause or resume for both":"Pause or resume");
-            Key(0,4,"F1 / F2","Guide / toggle HUD");
-            Key(0,5,"Esc",play.Lan.Active?"Local menu, clock unchanged":"Cancel, go back or open menu");
-            Column(360,"Units");
-            Key(360,0,"1-9 / Tab","Select unit / all available");
-            Key(360,1,"Right-click","Move or occupy a trench");
-            Key(360,2,"Right-drag","Set arrival direction");
-            Key(360,3,"I / F","Inspect / focus");
-            Key(360,4,"X / C","Hold / regroup");
-            Key(360,5,"R","Cycle recruit tabs");
-            Column(720,"Construction and research");
-            Key(720,0,"Z / ZZ","Base / defence");
-            Key(720,1,"1-9 / 0","Choose a numbered order");
-            Key(720,2,"T","Start a trench");
-            Key(720,3,"C / V","Find space / place alone");
-            Key(720,4,"R / Delete","Turn 90 degrees / cancel work");
-            Key(720,5,"U","Research queue");
-            Block(x,y+505,r.width,1,steel);
-            Button(new Rect(x,y+520,190,50),"Back    [Esc]",Action.Back,true);
-            Text("N visits urgent reports. Shift+N returns to your view. Click Show in the radio log to visit a report.",r.xMax,y+533,17,quiet,align:Align.Right);
-            Text("Open one panel at a time. Esc returns to the field and keeps your selection.",r.xMax,y+557,17,quiet,align:Align.Right);
+            int page=play.GuidePage;
+            Text("Field guide",x,y+23,40,white,Type.Heavy,max:190);
+            Option(new Rect(x+210,y,158,46),"Essentials",Action.GuidePage,page==0,0);
+            Option(new Rect(x+374,y,158,46),"Controls",Action.GuidePage,page==1,1);
+            Option(new Rect(x+538,y,158,46),"Training",Action.GuidePage,page==2,2);
+            Code("Left / Right or Tab",x+792,y+23,quiet,14,Align.Center);
+            Button(new Rect(r.xMax-166,y,166,46),"Back    [Esc]",Action.Back,true);
+            Block(x,y+61,r.width,1,steel);
+            var box=new Rect(x,y+77,r.width,r.height-77);
+            if (page==2) TrainingPage(box);
+            else if (page==1) GuideControls(box);
+            else GuideEssentials(box);
         }
     }
 }
