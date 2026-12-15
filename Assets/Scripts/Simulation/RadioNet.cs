@@ -110,7 +110,7 @@ namespace Siltline
 
         // Read a roll call the moment the command post receives it. `g` still
         // holds the previous report.
-        internal void Observe(Group g,RollCall report,int now,bool first)
+        internal void Observe(CommandPost desk,Group g,RollCall report,int now,bool first)
         {
             var t=Of(g.Id);
             if (first || report.People==null || report.People.Length==0)
@@ -207,25 +207,32 @@ namespace Siltline
                 Speak(g,t,now,Say.FallBack,2,600))
             { Remember(t,report); return; }
 
+            // These calls have no other entry in the command post's log.
+            bool Announce(Say say,byte urgency,int cooldown,string text)
+            {
+                if (!Speak(g,t,now,say,urgency,cooldown)) return false;
+                desk.LogAt(now,$"{g.Call} / {text}",urgency>0,report.AtPoint,report.At);
+                return true;
+            }
             if (present>0 && g.Stats.PersonalStores>0)
             {
                 var (stock,capacity)=g.AmmoIn(report.People);
                 bool low=Group.LowSupply(stock,capacity);
                 bool empty=low && (human && g.Role!=Role.AntiArmor ? stock*20<capacity : stock==0);
-                if (empty && !t.Out && Speak(g,t,now,Say.AmmoOut,1,600)) t.Out=t.Low=true;
-                else if (low && !empty && !t.Low && Speak(g,t,now,Say.AmmoLow,0,1200)) t.Low=true;
+                if (empty && !t.Out && Announce(Say.AmmoOut,1,600,stock==0 ? "Out of ammo" : "Nearly out of ammo")) t.Out=t.Low=true;
+                else if (low && !empty && !t.Low && Announce(Say.AmmoLow,0,1200,"Low ammo")) t.Low=true;
                 if (!low) t.Low=t.Out=false;
             }
             if (human && present>0)
             {
                 bool spent=fatigue/present>.78f;
-                if (spent && !t.Spent && Speak(g,t,now,Say.Spent,0,2400)) t.Spent=true;
+                if (spent && !t.Spent && Announce(Say.Spent,0,2400,"Exhausted")) t.Spent=true;
                 else if (fatigue/present<.5f) t.Spent=false;
             }
             // A fight is over when nothing has been seen or fired for twelve seconds.
             if (t.Fight>=0 && !fighting && now-t.LastThreat>=240 && now-t.Said[(int)Say.TakingFire]>=240)
             {
-                if (now-t.Fight>=200) Speak(g,t,now,Say.Quiet,0,600);
+                if (now-t.Fight>=200) Announce(Say.Quiet,0,600,"All quiet");
                 t.Fight=-1;
                 t.Worst=0;
             }

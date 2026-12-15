@@ -376,6 +376,7 @@ namespace Siltline
             FieldAudio.CombatVolume = Prefs.Combat.Factor;
             FieldAudio.EffectsVolume = Prefs.Effects.Factor;
             SquadVoices.Volume = Prefs.Voices.Factor;
+            SquadVoices.Chatter = (Chatter)Prefs.Chatter.Value;
             tones.mute = Prefs.Mute.Enabled;
             Rig.PanSpeed = Prefs.Pan.Factor;
             Rig.ZoomSpeed = Prefs.Zoom.Factor;
