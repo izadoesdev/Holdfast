@@ -2465,9 +2465,9 @@ namespace Siltline
             {
                 if (vehicle==primary) continue;
                 ++slot;
-                // When a pair leaves a checkpoint to attack a base, spare
-                // vehicles cover that stop. A larger retry takes the fleet.
-                if (slot>=escorted.Count && objectiveKey>0 && secured>0 && lastCommitment.Count<=2)
+                // When a pair leaves the last checkpoint to attack a base,
+                // spare vehicles cover that stop. A larger retry takes the fleet.
+                if (slot>=escorted.Count && objectiveKey>0 && secured==stops.Length && lastCommitment.Count<=2)
                 {
                     Support(vehicle,Frontier,"Support the line",slot,tick);
                     continue;
