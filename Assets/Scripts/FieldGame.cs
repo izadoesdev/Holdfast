@@ -326,8 +326,10 @@ namespace Siltline
             // A new chance for the rival's choices each battle; checks play a fixed one.
             Game = new Skirmish(selected,rules,Lan.NeedsBuild ? Lan.Seed : Application.isBatchMode ? 0 : System.Environment.TickCount);
             ambience.Reset(Game.Map);
+            // Each LAN player sees and commands from their own side.
+            if (Lan.NeedsBuild) Game.Viewer=Lan.LocalSide;
             Game.Notice += Notify;
-            Rig = new FieldCamera(lens, Game.Map);
+            Rig = new FieldCamera(lens, Game.Map, Game.Viewer);
             EndVisits();
             Rig.Halt();
             yield return "Preparing the landscape";
@@ -382,7 +384,8 @@ namespace Siltline
             Rig.TurnSpeed = Prefs.Turn.Factor;
             Rig.ShiftBoost = Prefs.Boost.Factor;
             Rig.ReverseWheel = Prefs.Invert.Enabled;
-            View.RevealEnemies=!Prefs.FogOfWar.Enabled;
+            // Versus never shows a player what the other side's troops see.
+            View.RevealEnemies=!Prefs.FogOfWar.Enabled && !Game.Rules.Versus;
             View.SetDetail(Prefs.Scenery.Factor,Prefs.Foliage.Factor,Prefs.Particles.Value);
         }
 
@@ -906,7 +909,7 @@ namespace Siltline
                 Menu = Panel.Report;
                 SetLive(false);
                 remainder = 0;
-                tones.PlayOneShot(Game.Winner > 0 ? confirm : fail,Prefs.Results.Factor);
+                tones.PlayOneShot(Game.Winner==Game.Viewer ? confirm : fail,Prefs.Results.Factor);
             }
             SimulationMs = Elapsed(ref started);
             Timings.Add(Timings.Part.Simulation,SimulationMs);
@@ -1397,10 +1400,10 @@ namespace Siltline
                 else if (pressedUnit >= 0) Click(Game.Groups[pressedUnit], shift);
                 else if (!shift && HoveredWork?.Type==Works.Outpost)
                     Act(Action.PlanWatch,Game.WorksInProgress.IndexOf(HoveredWork));
-                else if (!shift && HoveredStructure?.Service is { Type: Works.Clinic, Side: 1, Lost: false } clinic &&
+                else if (!shift && HoveredStructure?.Service is { Type: Works.Clinic, Lost: false } clinic && clinic.Side==Game.Viewer &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
                     Act(Action.Care,Game.Sites.IndexOf(clinic));
-                else if (!shift && HoveredStructure?.Service is { Type: Works.Outpost, Side: 1, Lost: false } post &&
+                else if (!shift && HoveredStructure?.Service is { Type: Works.Outpost, Lost: false } post && post.Side==Game.Viewer &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
                     Act(Action.Outpost,Game.Sites.IndexOf(post));
                 else if (!shift && !Minimal && HoveredStructure!=null && (SelectedBuilder!=null || HoveredStructure.CanAdapt && HoveredStructure.Service==null) &&
@@ -2189,7 +2192,7 @@ namespace Siltline
                     Vector2 center = Vector2.zero;
                     foreach (var g in Selection) center += g.Position;
                     hud.LeaveMap();
-                    Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Map.Layout.home);
+                    Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Own.Sites[0].Position);
                     break;
                 case Action.Restart: if (!Lan.Active) Push(Panel.Confirm); break;
                 case Action.Confirm:

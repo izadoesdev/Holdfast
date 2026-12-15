@@ -816,14 +816,14 @@ namespace Siltline
 
         void AfterAction()
         {
-            bool win=Game.Winner>0;
+            bool win=Game.Winner==Game.Viewer;
             var r=new Rect(w/2-468,h/2-211,936,527);
             PanelPlate(new Rect(r.x,r.y-105,r.width,545),ink);
             Block(r.x,r.y-105,r.width,4,win?calm:accent);
             Shade(new Rect(r.x+620,r.y+4,286,90),slate,ink,true);
             Code($"{Upper(MatchRules.Title(Game.Rules.Mode))}   /   {Game.Ticks/1200:00}:{Game.Ticks/20%60:00} ELAPSED",r.x+35,r.y-78,amber,16);
             Text(win?"VICTORY":"DEFEAT",r.x+32,r.y-5,96,win?paper:accent,Type.Heavy,spacing:2);
-            Text(Game.Result switch
+            Text(Game.Viewer<0 ? ThornEnding : Game.Result switch
             {
                 Ending.TownsWon => $"Your company won the race to {Game.Rules.TownTarget} points.",
                 Ending.TownsLost => $"The rival won the race to {Game.Rules.TownTarget} points.",
@@ -844,8 +844,9 @@ namespace Siltline
                 }
             for (int i=0; i<2; i++)
             {
-                int held=(i==0?Game.Company:Game.Rival).Bases;
-                var desk=i==0?Game.Headquarters:Game.ResidentDesk;
+                int side=i==0?Game.Viewer:-Game.Viewer;
+                int held=Game.Of(side).Bases;
+                var desk=Game.Desk(side);
                 int wounded=0,lost=0,recovered=0;
                 foreach (var group in desk.Units)
                 {
@@ -854,14 +855,14 @@ namespace Siltline
                     // A new recruit may be occupying a fallen person's slot.
                     for (int j=0;j<group.Fallen.Count;j++) if (group.Fallen[j].Recovered) ++recovered;
                 }
-                Text(i==0?"You":"Rival",r.x+645,r.y+28+i*40,21,paper);
+                Text(i==0?"You":Game.Rules.Versus?"Opponent":"Rival",r.x+645,r.y+28+i*40,21,paper);
                 if (Game.Rules.Towns)
-                    Code(Phrase("{0} PTS",i==0?Game.CompanyScore:Game.RivalScore),r.xMax-30,r.y+28+i*40,i==0?unitBlue:accent,16,Align.Right);
+                    Code(Phrase("{0} PTS",side>0?Game.CompanyScore:Game.RivalScore),r.xMax-30,r.y+28+i*40,i==0?unitBlue:accent,16,Align.Right);
                 else Code(Phrase(held==1?"{0} FOB LEFT":"{0} FOBS LEFT",held),r.xMax-30,r.y+28+i*40,held>0?calm:accent,15,Align.Right);
                 float right=r.x+34+451*i+410;
                 Code(Phrase("{0} HURT",wounded),right-80,r.y+166,wounded>0?amber:quiet,12,Align.Right);
                 Code(Phrase("{0} KIA",desk.Fatalities),right,r.y+166,desk.Fatalities>0?accent:quiet,12,Align.Right);
-                int loads=(i==0?Game.Company:Game.Rival).Inbound.Deliveries;
+                int loads=Game.Of(side).Inbound.Deliveries;
                 Code(Phrase(loads==1?"{0} FOB DELIVERY":"{0} FOB DELIVERIES",loads),right-410,r.y+416,ice,11);
                 Code(Phrase(lost==1?"{0} VEHICLE LOST":"{0} VEHICLES LOST",lost),right-205,r.y+416,lost>0?amber:quiet,11,Align.Center);
                 Code(Phrase("{0} KIA RECOVERED",recovered),right,r.y+416,quiet,11,Align.Right);
@@ -872,12 +873,13 @@ namespace Siltline
             for (int side=0;side<2;++side)
             {
                 float x=r.x+34+451*side;
-                Code(side==0?"YOUR RADIO LOG":"RIVAL RADIO LOG",x,r.y+166,side==0?ice:accent,14);
-                var force=side==0 ? Game.Company : Game.Rival;
+                Code(side==0?"YOUR RADIO LOG":Game.Rules.Versus?"OPPONENT RADIO LOG":"RIVAL RADIO LOG",x,r.y+166,side==0?ice:accent,14);
+                var force=Game.Of(side==0 ? Game.Viewer : -Game.Viewer);
                 string research=Join(Phrase(force.CompletedStudies==1 ? "{0} study" : "{0} studies",force.CompletedStudies),
                     Phrase("   /   {0} RP spent",force.SpentPoints),Phrase("   /   {0} RP earned",force.EarnedPoints));
                 Text(research,x,r.y+191,16,paper,max:410);
-                var log = side==0 ? Game.Headquarters.Log : Game.ResidentLog;
+                // The report opens only once the battle is decided, so both logs are public.
+                var log = Game.Desk(side==0 ? Game.Viewer : -Game.Viewer).Log;
                 RadioRows(log,x,r.y+218,410,27,7);
             }
             if (play.Lan.Active)
@@ -888,6 +890,19 @@ namespace Siltline
             Button(new Rect(r.center.x-230,r.yMax-76,214,46),"Main menu",Action.Main);
             Button(new Rect(r.center.x+16,r.yMax-76,214,46),"Rematch    [Enter]",Action.Confirm,true);
         }
+
+        // Endings are named from FOB Alder's side; a LAN player on Thorn reads them from theirs.
+        string ThornEnding => Game.Result switch
+        {
+            Ending.TownsWon => $"FOB Alder's company won the race to {Game.Rules.TownTarget} points.",
+            Ending.TownsLost => $"Your force won the race to {Game.Rules.TownTarget} points.",
+            Ending.BasesTaken => "Your last FOB has fallen.",
+            Ending.BasesLost => "All enemy FOBs have fallen.",
+            Ending.AlderLost => "You took FOB Alder before the deadline.",
+            Ending.ThornTaken => "FOB Thorn fell before the deadline.",
+            Ending.Held => "FOB Alder held until the deadline.",
+            _ => "You held FOB Thorn until time ran out."
+        };
 
         void Guide(Rect r)
         {

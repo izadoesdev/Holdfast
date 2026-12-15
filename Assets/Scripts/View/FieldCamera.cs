@@ -64,6 +64,7 @@ namespace Siltline
 
         const float Opening = 42, Closest = 4.3f;
         readonly Battlefield map;
+        readonly Vector2 home;
         Vector2 goal, lastPointer;
         Vector3 held;
         float spanGoal, bearingGoal, pivot;
@@ -88,10 +89,12 @@ namespace Siltline
         static FieldCamera current;
         static bool hooked;
 
-        public FieldCamera(Camera lens, Battlefield map)
+        // A LAN player on FOB Thorn opens over Thorn, looking toward Alder.
+        public FieldCamera(Camera lens, Battlefield map, int side = 1)
         {
             Lens = lens;
             this.map = map;
+            home = side > 0 ? map.Layout.home : Battlefield.Mirror(map.Layout.home);
             current = this;
             if (!hooked)
             {
@@ -110,7 +113,6 @@ namespace Siltline
 
         void SetOpening()
         {
-            var home=map.Layout.home;
             var forward=Battlefield.Mirror(home)-home;
             Bearing = bearingGoal = Mathf.Atan2(forward.x,forward.y)*Mathf.Rad2Deg;
             Focus = goal = Battlefield.Clamp(home+new Vector2(9,-.75f));
