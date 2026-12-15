@@ -237,18 +237,23 @@ def unity_slots():
 
 
 @contextmanager
-def unity_slot():
-    """Queue before allocating another Unity instance. The OS releases the
-    shared lock automatically even if the launcher crashes."""
+def unity_slot(count=1):
+    """Reserve a whole LAN session together. Never hold partial groups while
+    waiting. A session larger than the pool uses all slots exclusively."""
     GUARD_DIR.mkdir(parents=True, exist_ok=True)
     slots = unity_slots()
     waiting = False
     while True:
-        for i in range(slots):
-            with (GUARD_DIR/f"slot-{i}").open("a") as slot:
+        needed = min(slots, count)
+        with ExitStack() as locks:
+            for i in range(slots):
+                slot = locks.enter_context((GUARD_DIR/f"slot-{i}").open("a"))
                 try:
                     fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
+                    continue
+                needed -= 1
+                if needed:
                     continue
                 if waiting:
                     wait_until_not_playing()
@@ -256,7 +261,7 @@ def unity_slot():
                 yield
                 return
         if not waiting:
-            say(f"Waiting for one of {slots} Unity slots before starting another process")
+            say(f"Waiting for {min(slots, count)} of {slots} Unity slots")
             waiting = True
         time.sleep(.25)
 
@@ -518,8 +523,12 @@ def diagnose(log_text):
     return None
 
 
-@unity_slot()
-def run_logged(command, log, timeout, show, done=None, grace=60, progress=None, watch=None):
+def run_logged(*args, reserved=False, **kwargs):
+    with nullcontext() if reserved else unity_slot():
+        return _run_logged(*args, **kwargs)
+
+
+def _run_logged(command, log, timeout, show, done=None, grace=60, progress=None, watch=None):
     """Run a command at nice 12, following its log, and return (exit code, log text).
 
     Prints the log lines `show` matches while it runs. Once a line matches
@@ -1238,7 +1247,7 @@ def cmd_scenario(options):
         try:
             def launch(path, extra):
                 code, text = run_logged([player]+args+["-logFile", str(path)]+options.extra+extra+PRIORITY, path, options.timeout,
-                                        SCENARIO_LINES)
+                                        SCENARIO_LINES, reserved=name=="lan")
                 return code == 0 and ("Headless check passed" in text or name in WINDOWED)
 
             if name == "updates":
@@ -1258,7 +1267,7 @@ def cmd_scenario(options):
                     players = int(options.extra[i])
                 elif "-lan-versus" in options.extra:
                     raise Failure("the versus check requires -lan-players 3 or 4")
-                with ThreadPoolExecutor(max_workers=players-1) as pool:
+                with unity_slot(players), ThreadPoolExecutor(max_workers=players-1) as pool:
                     guests = {}
                     for seat in range(1, players):
                         path = LOGS/("scenario-lan-guest.log" if seat == 1 else f"scenario-lan-guest{seat}.log")

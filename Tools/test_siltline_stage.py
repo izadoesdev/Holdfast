@@ -202,13 +202,15 @@ class StageTests(unittest.TestCase):
         joined = Barrier(4, timeout=5)
         paths = set()
 
-        def launch(command, path, *args):
+        def launch(command, path, *args, reserved=False):
+            self.assertTrue(reserved)
             seat = command[command.index("-lan-seat")+1] if "-lan-guest" in command else "host"
             paths.add((seat, path))
             joined.wait()
             return (1, "") if seat == "2" else (0, "Headless check passed")
 
         with patch.object(tool, "LOGS", self.root), patch.object(tool, "executable", return_value="player"), \
+             patch.object(tool, "GUARD_DIR", self.root), patch.dict(os.environ, SILTLINE_UNITY_SLOTS="3"), \
              patch.object(tool, "scenario_support", return_value=([], True)), patch.object(tool,"run_logged",side_effect=launch):
             command = ["scenario", "lan", "--", "-lan-players"]
             self.assertEqual(tool.main(command+["4"]), 1)
