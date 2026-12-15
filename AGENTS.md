@@ -14,6 +14,8 @@ Siltline is a hyperrealistic warfare RTS. Keep scale, weight, motion, sight, sou
 
 Split feature, polish and optimization passes across Claude Opus 5.5 leads in the Siltline project from the start. Route newly discovered regressions back to the owning team. Each Opus lead directs GPT-6.3 Astra subagents at ultra effort for implementation and verification, reviews their results and owns the handoff. Do not launch standalone Astra work threads. Give one Opus team the combined build, player scenarios, captures and performance checks in its own worktree. The integrator combines changes, reviews the evidence and settles completed threads. Keep active work open.
 
+While teams work, keep moving on independent fixes, profiling, review and integration. Send new evidence to the owner immediately and start checks on each viable combined revision. Never block on a thread while useful work is available.
+
 ## Handing work over
 
 1. Commit finished work on your branch with a message that says what changed for the player. Never leave it uncommitted.
