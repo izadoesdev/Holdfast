@@ -123,7 +123,9 @@ namespace Siltline.Editor
 
             // The editor compiles each method the first time it runs, which can
             // take milliseconds in whatever tick first takes a rare path; the
-            // player has every method compiled ahead. Compile them all first.
+            // player has every method compiled ahead. Unity Mono's PrepareMethod
+            // is a no-op. Resolving a managed entry point compiles it without
+            // invoking it. Generic instantiations still need the scripted warm-up.
             static bool compiled;
 
             static void Compile()
@@ -137,10 +139,10 @@ namespace Siltline.Editor
                     if (type.ContainsGenericParameters) continue;
                     foreach (var method in type.GetMethods(all))
                         if (!method.IsAbstract && !method.ContainsGenericParameters && method.GetMethodBody() != null)
-                            try { System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(method.MethodHandle); } catch (Exception) { }
+                            method.MethodHandle.GetFunctionPointer();
                     foreach (var constructor in type.GetConstructors(all))
                         if (constructor.GetMethodBody() != null)
-                            try { System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(constructor.MethodHandle); } catch (Exception) { }
+                            constructor.MethodHandle.GetFunctionPointer();
                 }
             }
 
