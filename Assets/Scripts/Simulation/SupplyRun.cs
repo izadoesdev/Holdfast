@@ -33,6 +33,7 @@ namespace Siltline
         // Retarget can set Homebound before this truck gets its planning slot.
         public bool Moving => (State == Freight.Outbound || State == Freight.Homebound) && cursor < route.Count;
         internal readonly RoadUser Driver;
+        internal bool Crosses(RoadUser wreck) => Moving && wreck.AcrossLane(Position,route,cursor,Person.NormalSight);
         internal Vector2 RoadTarget => Moving && cursor < route.Count ? route[cursor] : Position;
         // For the progress watchdog: where this leg ends and how far is left.
         internal Vector2 LegEnd => route.Count > 0 ? route[route.Count-1] : Position;

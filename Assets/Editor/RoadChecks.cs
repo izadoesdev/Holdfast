@@ -14,6 +14,9 @@ namespace Siltline.Editor
             WreckPass(Role.IFV);
             WreckPass(Role.Hauler);
             WreckPass(null); // Scheduled delivery
+            WreckPass(Role.Hauler,90);
+            WreckPass(Role.IFV,45);
+            WreckPass(null,-45);
             InterruptedPass();
             Crossing(new Vector2(185.5f,40.5f),true);
             Crossing(new Vector2(70.5f,40.5f),false);
@@ -329,7 +332,7 @@ namespace Siltline.Editor
             return "";
         }
 
-        static void WreckPass(Role? role)
+        static void WreckPass(Role? role,int angle=0)
         {
             var layout=Vale.Load();
             layout.props=Array.Empty<Vale.Prop>();
@@ -358,6 +361,8 @@ namespace Siltline.Editor
             if (Position().x<at.x-21 || Mathf.Abs(Position().y-at.y)>1 || (run?.Speed ?? driver.Velocity.magnitude)<2)
                 throw new InvalidOperationException($"{name} failed wreck approach at {Position()}");
             var wreck=game.StageCheck(1,Role.Hauler,at).Leader;
+            var axis=new Vector2(Mathf.Cos(angle*Mathf.Deg2Rad),Mathf.Sin(angle*Mathf.Deg2Rad));
+            wreck.Facing=axis;
             wreck.Wound(false,game.Ticks);
 
             // Mesh dimensions in metres. Check the corners through the turn,
@@ -371,9 +376,9 @@ namespace Siltline.Editor
                 var pos=Position();
                 var facing=run?.Facing ?? driver.Facing;
                 float yaw=Mathf.Atan2(facing.x,facing.y)*Mathf.Rad2Deg;
-                if (wreck.WreckExpired(game.Ticks) || wreck.Position!=at || wreck.Facing!=Vector2.right)
+                if (wreck.WreckExpired(game.Ticks) || wreck.Position!=at || wreck.Facing!=axis)
                     throw new InvalidOperationException($"{name} lost its stationary wreck at tick {game.Ticks}");
-                if ((pos-before).sqrMagnitude>1 || Footprint.Overlap(pos,yaw,width,length,at,90,2.98f,8.54f,0))
+                if ((pos-before).sqrMagnitude>1 || Footprint.Overlap(pos,yaw,width,length,at,90-angle,2.98f,8.54f,0))
                     throw new InvalidOperationException($"{name} crossed wreck at tick {game.Ticks}: {before} -> {pos}, facing {facing}");
                 if (run!=null ? run.Deliveries==1 : !driver.Walking && (pos-goal).sqrMagnitude<.25f) return;
             }

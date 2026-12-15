@@ -12,6 +12,8 @@ Siltline is a hyperrealistic warfare RTS. Keep scale, weight, motion, sight, sou
 - The shared checkout at `/Users/iza/.t3/scratch/2026-12-12-i-wanna-create-a-rts-ec8c30e2/Siltline` belongs to the lead. It is what T3's Play and Build buttons use. Don't edit, commit, stash or reset there.
 - Start each task in your own T3 worktree, branched from the current `main`.
 
+When splitting work, use GPT-6.3 Astra threads in the Siltline project. The lead follows up on the handoffs, verifies the combined result and settles completed threads. Keep active work open.
+
 ## Handing work over
 
 1. Commit finished work on your branch with a message that says what changed for the player. Never leave it uncommitted.

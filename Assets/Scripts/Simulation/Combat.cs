@@ -239,8 +239,9 @@ namespace Siltline
         internal float FloorHeight => Inside ? Building.Floor+Lift : 0;
         // How far a person picks out someone standing in the open by day; vehicle
         // optics see further.
+        internal const float NormalSight=130;
         public float Sight => Profile.Armored(Team.Role) ? 145 :
-            Team.Role is Role.Scout or Role.Sniper ? 170 : 130;
+            Team.Role is Role.Scout or Role.Sniper ? 170 : NormalSight;
         // The longest shot each will take. Hits fall off steeply with distance
         // (see Shoot), so fire beyond close range mostly keeps heads down.
         internal const float AntiArmorRange=75;

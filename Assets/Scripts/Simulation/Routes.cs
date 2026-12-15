@@ -192,7 +192,8 @@ namespace Siltline
                 if (claims[i].truck!=truck && (claims[i].bay-bay).sqrMagnitude<7*7) return true;
             }
             foreach (var user in Traffic)
-                if (user!=driver && !user.Moving && (user.At-bay).sqrMagnitude<7*7) return true;
+                if (user!=driver && !user.Moving &&
+                    (user.At-bay).sqrMagnitude<(user.Wreck ? 9*9 : 7*7)) return true;
             return false;
         }
 
@@ -537,7 +538,67 @@ namespace Siltline
             return false;
         }
 
+        // Half length and width of the fixed chassis, rounded out across
+        // the two skins and variants. Moving parts do not reserve the lane.
+        internal static Vector2 WreckSize(Role role) => role switch
+        {
+            Role.Hauler => new Vector2(4.27f,1.49f),
+            Role.Tank => new Vector2(4.13f,2.05f),
+            Role.Warden => new Vector2(3.97f,1.67f),
+            Role.IFV => new Vector2(3.57f,1.74f),
+            Role.AFV => new Vector2(3.11f,1.33f),
+            Role.Mole => new Vector2(2.40f,1.53f),
+            _ => new Vector2(2.93f,1.21f)
+        };
+
+        // Signed separation along the best of the four hull axes. A
+        // negative gap also tells an already trapped driver which way is out.
+        static float Gap(Vector2 a,Vector2 along,Vector2 b,Vector2 axis,Vector2 delta)
+        {
+            float c=Mathf.Abs(Vector2.Dot(along,axis)), s=Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(along),axis));
+            float Axes(Vector2 forward,Vector2 size,Vector2 other) => Mathf.Max(
+                Mathf.Abs(Vector2.Dot(delta,forward))-size.x-other.x*c-other.y*s,
+                Mathf.Abs(Vector2.Dot(delta,Vector2.Perpendicular(forward)))-size.y-other.x*s-other.y*c);
+            return Mathf.Max(Axes(along,a,b),Axes(axis,b,a));
+        }
+
+        internal static bool Overlap(Role a,Vector2 at,Vector2 heading,Role b,Vector2 center,Vector2 direction) =>
+            (at-center).sqrMagnitude<=100 && Gap(WreckSize(a),heading,WreckSize(b),direction,at-center)<=0;
+
+        internal readonly List<RoadUser> Wrecks=new();
         internal readonly List<RoadUser> Traffic=new();
+
+        internal bool WreckClear(RoadUser driver,Vector2 at,Vector2 facing)
+        {
+            foreach (var wreck in Wrecks)
+                if (driver!=wreck && Overlap(driver.Chassis,at,facing,wreck.Chassis,wreck.At,wreck.Facing)) return false;
+            return true;
+        }
+
+        // Check movement as well as the planner. This catches reversing,
+        // tight pivoting and a loss that happens after a road was chosen.
+        internal bool WreckStep(RoadUser driver,Vector2 from,Vector2 facing,Vector2 to,Vector2 heading)
+        {
+            if (Wrecks.Count==0 || driver==null) return true;
+            foreach (var wreck in Wrecks)
+            {
+                if (driver==wreck || (to-wreck.At).sqrMagnitude>100) continue;
+                var a=WreckSize(driver.Chassis);
+                var b=WreckSize(wreck.Chassis);
+                float start=Gap(a,facing,b,wreck.Facing,from-wreck.At);
+                float finish=Gap(a,heading,b,wreck.Facing,to-wreck.At);
+                // With deep, parallel overlap the shortest way out can
+                // stay sideways for several forward steps. Allow separation
+                // along that plateau, never a closer or deeper contact.
+                if (start<.08f && (finish>start || start<0 && finish==start &&
+                    (to-wreck.At).sqrMagnitude>(from-wreck.At).sqrMagnitude)) continue;
+                if (finish>.08f && Gap(a,(facing+heading).normalized,b,wreck.Facing,
+                    (from+to)*.5f-wreck.At)>.04f) continue;
+                driver.Behind=wreck;
+                return false;
+            }
+            return true;
+        }
         internal readonly RoadGrid Walkers=new();
 
         // A parked body is a temporary obstacle for one search, not a
@@ -555,7 +616,11 @@ namespace Siltline
             bool touched=false;
             try
             {
-                if (!Reserve(center,facing,pedestrian)) return false;
+                RoadUser obstacle=null;
+                if (!pedestrian)
+                    foreach (var wreck in Wrecks)
+                        if (wreck.At==center) { obstacle=wreck; break; }
+                if (!Reserve(center,facing,pedestrian,obstacle)) return false;
                 // Turning away from one casualty can put the other back in
                 // the lane. Keep both clear until the driver makes progress.
                 if (pedestrian && driver?.OtherBody is { Mobile:false, Recovered:false, Inside:false } other &&
@@ -567,7 +632,7 @@ namespace Siltline
                 {
                     if (user==driver || user.At==start || user.At==center || (user.At-start).sqrMagnitude>32*32 ||
                         (user.Moving && user.Still<60)) continue;
-                    if (!Reserve(user.At,user.Facing,false)) return false;
+                    if (!Reserve(user.At,user.Facing,false,user.Wreck ? user : null)) return false;
                 }
                 // The pieces see the bodies too, so a way they close fails at
                 // once and a way round them is steered like any other route.
@@ -598,9 +663,14 @@ namespace Siltline
                 temporary.Clear();
             }
 
-            bool Reserve(Vector2 at,Vector2 axis,bool person)
+            bool Reserve(Vector2 at,Vector2 axis,bool person,RoadUser wreck=null)
             {
                 float margin=mode==Travel.Wheel ? 4.65f : .55f;
+                // On a straight approach the wheels can run alongside a
+                // hull. The full overhang is only needed at either end.
+                float flank=wreck!=null && mode==Travel.Wheel && driver!=null
+                    ? WreckSize(driver.Chassis).y+1 : margin;
+                var half=wreck!=null ? WreckSize(wreck.Chassis) : new Vector2(3,1.5f);
                 var away=start-at;
                 var side=Vector2.Perpendicular(axis);
                 float gap=away.sqrMagnitude;
@@ -615,8 +685,8 @@ namespace Siltline
                     // A truck can pivot on a bend. Reserve its half-diagonal
                     // plus half a grid cell around a person who can't step away.
                     if (person ? d.sqrMagnitude>5.2f*5.2f :
-                        Mathf.Abs(Vector2.Dot(d,axis))>3+margin ||
-                        Mathf.Abs(Vector2.Dot(d,side))>1.5f+margin) continue;
+                        Mathf.Abs(Vector2.Dot(d,axis))>half.x+margin ||
+                        Mathf.Abs(Vector2.Dot(d,side))>half.y+flank) continue;
                     // When already inside the buffer leave a way to back out.
                     if (Vector2.Dot(d,away)>=gap) continue;
                     if (cell==last) return false;

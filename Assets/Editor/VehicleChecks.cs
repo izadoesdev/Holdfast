@@ -140,6 +140,13 @@ namespace Siltline.Editor
                 try
                 {
                     var v=new FieldView.VehicleRig(copy.transform,model.Model,asset);
+                    // The simulation envelope must contain the actual fixed mesh,
+                    // including an off-centre origin on either side's model.
+                    var half=Routes.WreckSize(role);
+                    var hull=v.Hull;
+                    Require(Mathf.Abs(hull.center.x)+hull.extents.x<=half.y+.001f &&
+                        Mathf.Abs(hull.center.z)+hull.extents.z<=half.x+.001f,
+                        $"{asset}: chassis {hull} extends beyond wreck clearance {half}");
                     if (role is Role.Mole or Role.Hauler or Role.Ambulance or Role.IFV)
                         Deployment(map,model,v,copy.transform,asset);
                     Departures(v,role,asset);

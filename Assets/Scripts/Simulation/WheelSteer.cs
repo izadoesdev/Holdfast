@@ -97,6 +97,8 @@ namespace Siltline
         internal bool CanSkip(Routes nav,Vector2 at,Vector2 facing,Vector2 bend,Vector2 next)
         {
             const float lead=.75f;
+            foreach (var wreck in nav.Wrecks)
+                if (wreck.BlocksStep(at,next,RoadUser.HalfWidth)) return false;
             return nav.OpenSegment(at,next,Travel.Wheel,avoidTrench:true) &&
                 ((at-bend).sqrMagnitude<lead*lead ||
                  nav.OpenSegment(at+facing*(Reversing ? -lead : lead),next,Travel.Wheel,avoidTrench:true));
@@ -141,11 +143,11 @@ namespace Siltline
 
         // A road change can take a tick or two to plan around. Brake on
         // the current heading, checking the ground swept on each tick.
-        internal Vector2 BrakeForRoute(Routes nav,Vector2 at,Vector2 facing,ref float speed,float brake,out Vector2 heading)
+        internal Vector2 BrakeForRoute(Routes nav,Vector2 at,Vector2 facing,ref float speed,float brake,out Vector2 heading,RoadUser driver)
         {
             speed=Mathf.Max(0,speed-brake*Skirmish.Step);
             var candidate=Roll(AxleLayout.Truck,at,facing,speed*Skirmish.Step,0,out heading,out _);
-            if (nav.OpenSegment(at,candidate,Travel.Wheel)) return candidate;
+            if (nav.OpenSegment(at,candidate,Travel.Wheel) && nav.WreckStep(driver,at,facing,candidate,heading)) return candidate;
             speed=0;
             heading=facing;
             return at;
@@ -282,6 +284,16 @@ namespace Siltline
                 return Result.Held;
             }
             var candidate=Roll(axles,at,facing,travel,lockAngle,out var heading,out var turn);
+            if (!nav.WreckStep(driver,at,facing,candidate,heading))
+            {
+                // The cab can be clear on the planned centre line while
+                // its tail swings into a wreck. Make room on the free end
+                // before trying that arc again, just as at a solid wall.
+                speed=0;
+                ++blocks;
+                Shift(!Reversing,Mathf.Max(1.8f,correction));
+                return Result.Held;
+            }
             bool clear=nav.OpenSegment(at,candidate,Travel.Wheel) && ClearLeg(nav,candidate,next);
             if (!clear)
             {
@@ -480,6 +492,12 @@ namespace Siltline
             speed=driver.CheckSpeed(speed,next,brake);
             float travel=blending ? speed*Skirmish.Step : Mathf.Min(speed*Skirmish.Step,left);
             var candidate=Roll(axles,at,facing,travel,target,out var heading,out float turn);
+            if (!nav.WreckStep(driver,at,facing,candidate,heading))
+            {
+                speed=0;
+                docking=Dock.None;
+                return Result.Held;
+            }
             if (!nav.OpenSegment(at,candidate,Travel.Wheel))
             {
                 speed=0;
@@ -506,7 +524,7 @@ namespace Siltline
         }
 
         // An explicit arrival bearing can require several short strokes.
-        internal bool Park(Routes nav,ref Vector2 at,ref Vector2 facing,ref float speed,Vector2 face,
+        internal bool Park(Routes nav,RoadUser driver,ref Vector2 at,ref Vector2 facing,ref float speed,Vector2 face,
             in AxleLayout axles,float brake,out float yaw)
         {
             yaw=0;
@@ -533,7 +551,7 @@ namespace Siltline
             speed=RoadUser.ChangeSpeed(speed,limit,Acceleration,brake);
             float travel=Mathf.Min(speed*Skirmish.Step,left);
             var candidate=Roll(axles,at,facing,travel,target,out var heading,out var turn);
-            if (!nav.OpenSegment(at,candidate,Travel.Wheel))
+            if (!nav.OpenSegment(at,candidate,Travel.Wheel) || !nav.WreckStep(driver,at,facing,candidate,heading))
             {
                 speed=0;
                 ++blocks;

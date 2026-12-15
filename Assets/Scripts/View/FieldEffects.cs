@@ -1579,8 +1579,11 @@ namespace Siltline
 
             internal bool Sample(float tick,out float age,out float radius)
             {
-                age=(tick-Born)*Skirmish.Step/(.17f+.32f*Scale);
-                radius=Scale*(.54f+8.3f*age*(2-age));
+                // The front lifts quickly. Suspended dust and mist take
+                // longer to disperse, even after the flash has gone out.
+                age=(tick-Born)*Skirmish.Step/(.51f+1.11f*Scale);
+                float tail=1-age;
+                radius=Scale*(.54f+9.1f*(1-tail*tail*tail*tail));
                 return age>=0 && age<1;
             }
         }
@@ -1598,8 +1601,8 @@ namespace Siltline
                     waves.RemoveAt(index);
                     continue;
                 }
-                float strength=Mathf.Min(1,age*17)*(1-age*age);
-                float width=wave.Scale*(.26f+.93f*age);
+                float strength=Mathf.Min(1,age*39)*(1-age*age)*(1-.46f*age);
+                float width=wave.Scale*(.25f+1.64f*age);
                 int count=pixel>.08f || wave.Scale<.55f ? 20 : 32;
                 float span=(radius+.15f)*(Mathf.PI*2.15f/count);
                 for (int i=0;i<count;i++)
@@ -1617,7 +1620,7 @@ namespace Siltline
                     bool powder=snow!=null && !water && !deck && map.CutWeight(spot)<.1f;
                     var edge=Vector3.Cross(Vector3.up,dir)*span;
                     var rim=water ? new Color(1.32f,1.6f,1.8f) : powder ? new Color(1.43f,1.63f,1.9f) : new Color(1.16f,.94f,.63f);
-                    rim.a=strength*(.08f+.23f*n);
+                    rim.a=strength*(.08f+.23f*n)*(1-age);
                     Puff(p,edge,dir*Mathf.Max(pixel*1.5f,width*.72f),rim);
                     if (deck || n<.13f) continue;
                     float density=strength*(map.OnRoad(spot) ? .34f : .66f)*(.37f+n*.63f);
