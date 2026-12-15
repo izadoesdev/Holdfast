@@ -52,14 +52,14 @@ namespace Siltline
                 return true;
             }
             if (!f.Placed) return false;
-            var prop=f.Upper?.Bones[^1];
+            var prop=f.Upper?.Bones[^1] ?? f.Prop;
             if (!prop)
             {
                 // The very first shot can precede binding the close gesture
                 // rig. Read the current pose without resampling its animation.
                 f.Body.GetComponentsInChildren(true,joints);
                 foreach (var joint in joints)
-                    if (joint.name=="Prop") { prop=joint; break; }
+                    if (joint.name=="Prop") { f.Prop=prop=joint; break; }
                 joints.Clear();
             }
             if (!prop || prop.localScale.sqrMagnitude<1e-6f) return false;
@@ -121,6 +121,7 @@ namespace Siltline
 
         internal readonly struct Individual
         {
+            const int Faces=12, Cuts=6, Packs=6;
             public readonly int Key, Face, Dress, Pack;
             public readonly FieldLoad Load;
             public readonly Special Item;
@@ -128,18 +129,18 @@ namespace Siltline
 
             // 12 bins, .618 cycles per person. Even the closest pair in
             // any six consecutive identities is >1/12 of a cycle apart.
-            public static int Head(int key) => (int)(12*SampleKey(key,0x9e3779b9u,0x3ac9565fu));
+            public static int Head(int key) => (int)(Faces*SampleKey(key,0x9e3779b9u,0x3ac9565fu));
 
             public Individual(int key,PersonalKit kit=default)
             {
                 Key=key;
                 Face=Head(key);
-                Dress=(int)(6*SampleKey(key,0x2e39dc85u,0x10d39199u));
+                Dress=(int)(Cuts*SampleKey(key,0x2e39dc85u,0x10d39199u));
                 Load=kit.Load;
                 Item=kit.Carried;
                 // Load1 folds the whole pack, including its stowage. Pack3
                 // and Pack5 add cross straps which need the vest underneath.
-                int bag=(int)(6*SampleKey(key,0xbb67ae85u,0x82d98319u));
+                int bag=(int)(Packs*SampleKey(key,0xbb67ae85u,0x82d98319u));
                 Pack=Load==FieldLoad.NoPack || Load==FieldLoad.NoVest && bag is 3 or 5 ? 0 : bag;
                 Height=.939f+.122f*SampleKey(key,0x5e63152fu,0x76a5de43u);
                 // Keep mannerisms independent of appearance. Recruits with
@@ -166,28 +167,48 @@ namespace Siltline
                 return (right ? .5f : 0)+(right ? .69f : .22f)*StanceTime(take,right)+.046f*phase;
             }
 
+            // Indices belong to each imported mesh, including the two LODs.
+            // Keep only the lookup shared. Weights stay on each renderer.
+            sealed class Channels
+            {
+                public readonly int[] Face,Dress,Pack,Load,Item;
+
+                public Channels(Mesh mesh)
+                {
+                    int[] Indices(string kind,int count)
+                    {
+                        var indices=new int[count];
+                        indices[0]=-1; // The role's default is the basis shape.
+                        for (int i=1;i<count;i++) indices[i]=Shape(mesh,kind+i);
+                        return indices;
+                    }
+                    Face=Indices("Face",Faces);
+                    Dress=Indices("Dress",Cuts);
+                    Pack=Indices("Pack",Packs);
+                    Load=Indices("Load",(int)FieldLoad.NoVest+1);
+                    Item=Indices("Special",(int)Special.Rope+1);
+                }
+            }
+
+            static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Mesh,Channels> channels=new();
+            static Channels For(Mesh mesh) => channels.GetValue(mesh,m=>new Channels(m));
+            internal static void Prepare(Mesh mesh) => For(mesh);
+
             public void Wear(SkinnedMeshRenderer skin,Individual previous)
             {
-                // Art/wardrobe.py: the role's default is the basis shape.
-                // A spent consumable only switches its own channel.
-                Change(skin,"Face",previous.Face,Face);
-                Change(skin,"Dress",previous.Dress,Dress);
-                Change(skin,"Pack",previous.Pack,Pack);
-                Change(skin,"Load",(int)previous.Load,(int)Load);
-                Change(skin,"Special",(int)previous.Item,(int)Item);
+                var c=For(skin.sharedMesh);
+                Change(skin,c.Face,previous.Face,Face);
+                Change(skin,c.Dress,previous.Dress,Dress);
+                Change(skin,c.Pack,previous.Pack,Pack);
+                Change(skin,c.Load,(int)previous.Load,(int)Load);
+                Change(skin,c.Item,(int)previous.Item,(int)Item);
             }
 
-            static void Change(SkinnedMeshRenderer skin,string kind,int old,int next)
+            static void Change(SkinnedMeshRenderer skin,int[] indices,int old,int next)
             {
                 if (old==next) return;
-                if (old!=0) Set(skin,kind+old,0);
-                if (next!=0) Set(skin,kind+next,100);
-            }
-
-            static void Set(SkinnedMeshRenderer skin,string name,float weight)
-            {
-                int index=Shape(skin.sharedMesh,name);
-                if (index>=0) skin.SetBlendShapeWeight(index,weight);
+                if (indices[old]>=0) skin.SetBlendShapeWeight(indices[old],0);
+                if (indices[next]>=0) skin.SetBlendShapeWeight(indices[next],100);
             }
 
             internal static int Shape(Mesh mesh,string name)

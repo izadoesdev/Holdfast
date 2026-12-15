@@ -172,10 +172,17 @@ namespace Siltline.Editor
             Check(game.Map.Smoke.Count==0 && carrier.Kit.Spent,"spent smoke came back");
 
             var outfit=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/Line"));
+            var neighbour=UnityEngine.Object.Instantiate(outfit);
             try
             {
+                var others=neighbour.GetComponentsInChildren<SkinnedMeshRenderer>(true);
                 foreach (var skin in outfit.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 {
+                    var mesh=skin.sharedMesh;
+                    FieldView.Individual.Prepare(mesh);
+                    var other=Array.Find(others,s=>s.sharedMesh==mesh);
+                    Check(other,skin.name+" missing matching uniform");
+                    new FieldView.Individual(1_000_003,new PersonalKit(FieldLoad.NoVest,Special.Smoke)).Wear(other,default);
                     var previous=default(FieldView.Individual);
                     foreach (var kind in new[]{FieldLoad.NoPack,FieldLoad.NoVest,FieldLoad.NoBelt,FieldLoad.Full})
                     {
@@ -193,9 +200,17 @@ namespace Siltline.Editor
                             "using smoke did not clear the pocket independently");
                         previous=used;
                     }
+                    Check(skin.sharedMesh==mesh && other.sharedMesh==mesh &&
+                        other.GetBlendShapeWeight(FieldView.Individual.Shape(mesh,"Special1"))==100 &&
+                        other.GetBlendShapeWeight(FieldView.Individual.Shape(mesh,"Load3"))==100,
+                        skin.name+" changing kit altered a squadmate's uniform");
                 }
             }
-            finally { UnityEngine.Object.DestroyImmediate(outfit); }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(neighbour);
+                UnityEngine.Object.DestroyImmediate(outfit);
+            }
 
             var terrain=new Battlefield(flat);
             var unit=new Section(0,1,Role.Line,"Field",at,-1,terrain,0);

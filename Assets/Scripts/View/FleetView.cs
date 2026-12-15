@@ -66,6 +66,69 @@ namespace Siltline
             return Quaternion.FromToRotation(Vector3.up,new Vector3(x,2,z).normalized);
         }
 
+        readonly Dictionary<string,VehicleLayout> chassis=new();
+
+        VehicleLayout Chassis(string asset)
+        {
+            if (!chassis.TryGetValue(asset,out var layout))
+                chassis.Add(asset,layout=new VehicleLayout(Prefab(asset).transform,asset));
+            return layout;
+        }
+
+        // Measure the untouched prefab once. The two factions can have
+        // different hulls and running gear even when the role is the same.
+        internal sealed class VehicleLayout
+        {
+            public readonly Bounds Hull;
+            public readonly Vector2 Half;
+            public readonly Vector3 Tip;
+            public readonly int[] Wheels,Hubs;
+
+            public VehicleLayout(Transform body,string asset)
+            {
+                var wheels=new List<int>();
+                var hubs=new List<int>();
+                for (int i=0;i<body.childCount;i++)
+                {
+                    string name=body.GetChild(i).name;
+                    if (name.Contains("_Wheel")) wheels.Add(i);
+                    else if (name.Contains("_Roll")) hubs.Add(i);
+                }
+                Wheels=wheels.ToArray();
+                Hubs=hubs.ToArray();
+                var extent=new Bounds(Vector3.zero,Vector3.zero);
+                var hull=default(Bounds);
+                bool found=false;
+                string emitter=asset+"_Emitter";
+                foreach (var filter in body.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    var part=filter.name;
+                    var mesh=filter.sharedMesh;
+                    if (!mesh || part.Contains("_Debris") || part.Contains("_Breach")) continue;
+                    // Only the fixed chassis has the asset's exact name. A
+                    // turret, boom or open door must never enlarge its hit face.
+                    bool chassis=part==asset;
+                    var b=mesh.bounds;
+                    // Both detail levels use the same sliding mesh. Its front
+                    // face is local -Z, even on off-centre turret mounts.
+                    if (part==emitter) Tip=new Vector3(b.center.x,b.center.y,b.min.z);
+                    var joint=filter.transform;
+                    for (int c=0;c<8;c++)
+                    {
+                        var corner=body.InverseTransformPoint(joint.TransformPoint(
+                            b.center+Vector3.Scale(b.extents,new Vector3((c&1)==0 ? -1 : 1,(c&2)==0 ? -1 : 1,(c&4)==0 ? -1 : 1))));
+                        extent.Encapsulate(corner);
+                        if (!chassis) continue;
+                        if (!found) hull.center=corner;
+                        hull.Encapsulate(corner);
+                        found=true;
+                    }
+                }
+                Hull=found ? hull : extent;
+                Half=new Vector2(Mathf.Clamp(extent.extents.x,.6f,3),Mathf.Clamp(extent.extents.z,.9f,6));
+            }
+        }
+
         // All pivots are authored in vehicle space. Link the moving subtrees
         // once, before the model is moved, scaled or given its unit name.
         internal sealed class VehicleRig
@@ -122,43 +185,23 @@ namespace Siltline
             public bool Settled;
             public Color Tint=Color.white;
 
-            public VehicleRig(Transform body,string model,string asset)
+            public VehicleRig(Transform body,string model,string asset,VehicleLayout layout=null)
             {
                 Body=body;
-                var wheels=new List<Transform>();
-                var hubs=new List<Transform>();
-                foreach (Transform child in body)
+                layout??=new VehicleLayout(body,asset);
+                Hull=layout.Hull;
+                Half=layout.Half;
+                tip=layout.Tip;
+                // Resolve sibling indices on the clone before reparenting.
+                Transform[] Bind(int[] indices)
                 {
-                    string name=child.name;
-                    if (name.Contains("_Wheel")) wheels.Add(child);
-                    else if (name.Contains("_Roll")) hubs.Add(child);
+                    if (indices.Length==0) return System.Array.Empty<Transform>();
+                    var parts=new Transform[indices.Length];
+                    for (int i=0;i<indices.Length;i++) parts[i]=body.GetChild(indices[i]);
+                    return parts;
                 }
-                var extent=new Bounds(Vector3.zero,Vector3.zero);
-                var hull=default(Bounds);
-                bool found=false;
-                foreach (var filter in body.GetComponentsInChildren<MeshFilter>(true))
-                {
-                    var part=filter.name;
-                    if (!filter.sharedMesh || part.Contains("_Debris") || part.Contains("_Breach")) continue;
-                    // Only the fixed chassis has the asset's exact name. A
-                    // turret, boom or open door must never enlarge its hit face.
-                    bool chassis=part==asset;
-                    var b=filter.sharedMesh.bounds;
-                    for (int c=0;c<8;c++)
-                    {
-                        var corner=body.InverseTransformPoint(filter.transform.TransformPoint(
-                            b.center+Vector3.Scale(b.extents,new Vector3((c&1)==0 ? -1 : 1,(c&2)==0 ? -1 : 1,(c&4)==0 ? -1 : 1))));
-                        extent.Encapsulate(corner);
-                        if (!chassis) continue;
-                        if (!found) hull.center=corner;
-                        hull.Encapsulate(corner);
-                        found=true;
-                    }
-                }
-                Hull=found ? hull : extent;
-                Half=new Vector2(Mathf.Clamp(extent.extents.x,.6f,3),Mathf.Clamp(extent.extents.z,.9f,6));
-                Wheels=wheels.ToArray();
-                Hubs=hubs.ToArray();
+                Wheels=Bind(layout.Wheels);
+                Hubs=Bind(layout.Hubs);
                 // Centre of the right lamp lens, mirrored for the left cluster.
                 bool rival=asset!=model;
                 TailLight=model switch
@@ -245,10 +288,6 @@ namespace Siltline
                     Cradle=Part("Cradle",Turret);
                     Emitter=Part("Emitter",Cradle);
                     extended=Emitter.localPosition;
-                    // Both detail levels use the same sliding mesh. Its front
-                    // face is local -Z, even on off-centre turret mounts.
-                    var shaft=Emitter.GetComponent<MeshFilter>().sharedMesh.bounds;
-                    tip=new Vector3(shaft.center.x,shaft.center.y,shaft.min.z);
                     launches=new (int,Vector3)[Shot.RetentionTicks+1];
                     System.Array.Fill(launches,(-1,Vector3.zero));
                 }

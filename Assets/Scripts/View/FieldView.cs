@@ -280,6 +280,7 @@ namespace Siltline
             public AnimationState Clip, Low, High, Lift;
             public PoseBlend Blend;
             public UpperBody Upper;
+            public Transform Prop;
             public int ActionUntil;
             public Vector2 ActionFacing;
             public float ReachWeight, Pulse, Kick, Flat, Depth;
@@ -374,15 +375,26 @@ namespace Siltline
             }
             contactScenery.Sync(game.Map);
             yield return "Mustering the company";
-            // The first zoom out can reveal several different squads in one
-            // frame. Resolve shared meshes during loading. Individual rigs
-            // are prepared only for contacts the player has seen.
+            // A single frame can introduce the whole roster. Retired roles
+            // still appear in replays. Load both factions' assets here, but
+            // leave individual rigs and animation state with their figures.
             clock.Restart();
             foreach (var profile in Profile.Roster)
             {
-                if (!profile.Human || Profile.Retired(profile.Family)) continue;
-                Prefab(profile.Model);
-                rivalUniforms[profile]=RivalUniform(profile);
+                if (profile.Human)
+                {
+                    foreach (var skin in Prefab(profile.Model).GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                        Individual.Prepare(skin.sharedMesh);
+                    var outfit=RivalUniform(profile);
+                    rivalUniforms[profile]=outfit;
+                    Individual.Prepare(outfit.near);
+                    Individual.Prepare(outfit.far);
+                }
+                else
+                {
+                    Chassis(profile.Model);
+                    Chassis(profile.RivalModel);
+                }
                 if (clock.ElapsedMilliseconds<9) continue;
                 yield return "Mustering the company";
                 clock.Restart();
@@ -646,7 +658,7 @@ namespace Siltline
             string model=unit.ModelFor(faction);
             var body = Make(model,side,out var parts);
             var f = new Figure { Body = body, ModelRole=unit.Family, Phase = MotionPhase(key),
-                Animation = body.GetComponentInChildren<Animation>(), Renderers = parts };
+                Animation = unit.Human ? body.GetComponentInChildren<Animation>() : null, Renderers = parts };
             if (f.Animation)
             {
                 if (unit.RivalUniformFor(faction))
@@ -669,7 +681,7 @@ namespace Siltline
             }
             else
             {
-                f.Vehicle = new VehicleRig(body,unit.Model,model);
+                f.Vehicle = new VehicleRig(body,unit.Model,model,Chassis(model));
                 f.Panels = Panels(model,f);
             }
             return f;
