@@ -138,6 +138,7 @@ namespace Siltline.Editor
             Rect stack=default;
             int vehicles=0;
             bool sawHome=false,sawDetail=false;
+            Rect detail=default;
             foreach (var label in hud.SupplyCheckLabels())
             {
                 void Occupy(Rect r)
@@ -161,11 +162,14 @@ namespace Siltline.Editor
                 {
                     Require(label.trucks==1,"parked trucks did not expand");
                     if (label.group==focus || label.tag.Contains(pointer))
-                        sawDetail=label.tag.height>60 && label.tag.width*hud.Scale>120;
+                    {
+                        detail=label.tag;
+                        sawDetail=detail.height>60 && detail.width*hud.Scale>120;
+                    }
                 }
             }
             Require(sawHome && vehicles==(grouped?1:count),$"missing site or truck tags at {size}: {vehicles} vehicles");
-            Require(focus==null && pointer==default || sawDetail,"focused truck has no room for its reason");
+            Require(focus==null && pointer==default || sawDetail,$"focused truck has no room for its reason at {size}, {focus?.Call}, pointer {pointer}, tag {detail}, scale {hud.Scale}");
             return stack;
         }
 

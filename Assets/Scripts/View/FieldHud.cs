@@ -138,7 +138,9 @@ namespace Siltline
         {
             var uv = Rect.PointToNormalized(chart,ToHud(point));
             var at=new Vector2(uv.x*Battlefield.Width,(1-uv.y)*Battlefield.Height);
-            return SupplyOpen ? supplyWindow.min+new Vector2(uv.x*supplyWindow.width,(1-uv.y)*supplyWindow.height) : at;
+            if (!SupplyOpen) return at;
+            var p=supplyWindow.min+new Vector2(uv.x*supplyWindow.width,(1-uv.y)*supplyWindow.height);
+            return new Vector2(Mathf.Clamp(p.x,0,Battlefield.Width),Mathf.Clamp(p.y,0,Battlefield.Height));
         }
 
         // Panels win over the field. Among field marks under the pointer the

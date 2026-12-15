@@ -501,7 +501,7 @@ namespace Siltline
             Code(lan.Hosting?"HOST":lan.Guest?Join("GUEST   /   SEAT ",Number(lan.LocalSeat+1)):
                 Join("UP TO ",Number(LanSession.MaxPlayers)," PLAYERS"),r.xMax,y+24,amber,16,Align.Right);
             Text(browse || failed?"Play together against the AI, or put players on both sides. Each player has their own camera.":
-                Join(lan.Summary,lan.Versus?"   /   Versus":"   /   Co-op against the AI"),x,y+69,21,paper,max:r.width);
+                lan.Versus ? lan.Summary : Join(lan.Summary,"   /   Co-op against the AI"),x,y+69,21,paper,max:r.width);
             Block(x,y+97,r.width,1,steel);
             Block(x,r.yMax-66,r.width,1,steel);
             Button(new Rect(x,r.yMax-48,154,48),"Back   [Esc]",Action.Back);
@@ -1079,7 +1079,7 @@ namespace Siltline
             Tip("Move",rules.Towns ? "Right-click ground or a flag name on the map. Only infantry can claim flags." :
                 "Right-click ground or an enemy base on the map. Send infantry to capture a base.");
             Tip("Build, recruit and research","Z opens Build. R opens Recruit. Click a card or press its number. U opens Research.",
-                Game.Company.HasLab ? "Choose a study or turn on Auto. Your lab handles one study at a time." :
+                Game.Own.HasLab ? "Choose a study or turn on Auto. Your lab handles one study at a time." :
                 layout.OpenCountry ? "Queue a study now. Retake your main FOB to restart research." :
                 "Queue a study now. Build a research lab in a base area to start work.");
             Tip("Pause and speed",play.Lan.Active ? "Space pauses or resumes for all players. [ and ] change the shared speed." :

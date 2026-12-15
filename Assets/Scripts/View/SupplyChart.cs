@@ -40,8 +40,12 @@ namespace Siltline
             supplyZoom=Mathf.Clamp(zoom,1,19);
             float scale=DistrictScale*supplyZoom;
             var size=Vector2.Min(new Vector2(Battlefield.Width,Battlefield.Height),MapSpace.size/scale);
-            supplyWindow=new Rect(Mathf.Clamp(center.x-size.x*.5f,0,Battlefield.Width-size.x),
-                Mathf.Clamp(center.y-size.y*.5f,0,Battlefield.Height-size.y),size.x,size.y);
+            // A truck leaving the edge of the district must stay under the
+            // tracking reticle. Only manual panning stops at the map boundary.
+            var origin=center-size*.5f;
+            if (!tracking)
+                origin=Vector2.Max(Vector2.zero,Vector2.Min(origin,new Vector2(Battlefield.Width,Battlefield.Height)-size));
+            supplyWindow=new Rect(origin,size);
         }
 
         void MeasureSupply()
@@ -515,6 +519,8 @@ namespace Siltline
                 float scale=width/Battlefield.Width;
                 var area=new Rect(inset.x+supplyWindow.x*scale,inset.yMax-supplyWindow.yMax*scale,
                     supplyWindow.width*scale,supplyWindow.height*scale);
+                area.min=Vector2.Max(area.min,inset.min);
+                area.max=Vector2.Min(area.max,inset.max);
                 Paint(area,Fade(amber,.15f));
                 Vector2 Point(Vector2 p) => new(inset.x+p.x*scale,inset.yMax-p.y*scale);
                 if (destination.Valid)
@@ -723,7 +729,7 @@ namespace Siltline
             {
                 ref var mark=ref supplyMarks[i];
                 if (i!=mark.Stack && supplyMarks[mark.Stack].Grouped) continue;
-                PlaceSupplyPin(ref mark,bounds);
+                PlaceSupplyPin(ref mark,bounds,prior);
                 if (mark.Pin.Contains(mouse)) { hover=mark.Point; prior=default; }
             }
             if (tracking && truck!=null && selectedStop is Vector2 next) NextStopGuide(bounds,next);
@@ -841,7 +847,7 @@ namespace Siltline
             return Join(point.Name,"  /  ",stock,Join("  /  ",ServiceText(point)));
         }
 
-        void PlaceSupplyPin(ref SupplyMark mark,Rect bounds)
+        void PlaceSupplyPin(ref SupplyMark mark,Rect bounds,Rect hoveredTag)
         {
             var point=mark.Point;
             var at=mark.Anchor;
@@ -859,6 +865,9 @@ namespace Siltline
                     if (!bounds.Contains(p)) continue;
                 }
                 var box=new Rect(p.x-width*.5f,p.y-width*.5f,width,width);
+                // Opening a stack creates more pins. Keep the expanded
+                // label under the pointer instead of parking a pin on it.
+                if (slot>0 && hoveredTag.width>0 && Grow(box,7).Overlaps(hoveredTag)) continue;
                 if (!SupplyClear(Grow(box,7))) continue;
                 mark.Pin=box;
                 reserved.Add(box);
@@ -932,12 +941,13 @@ namespace Siltline
             }
             // Try a shared stack beside a parking area, then a wider fan near
             // the map edge. Leave the selected course clear whenever possible.
-            int start=hot && prior.width>0?-4:0;
+            int start=hot && prior.width>0?-5:0;
             int end=point.Truck || point.Site!=null || hot || Focused(point)?72:24;
             for (int i=start;i<end;i++)
             {
                 var box=new Rect(0,0,width,height);
-                if (i<0)
+                if (i==-5) box.center=prior.center;
+                else if (i<0)
                 {
                     box.x=i%2==0?prior.x:prior.xMax-width;
                     box.y=i< -2?prior.y:prior.yMax-height;
