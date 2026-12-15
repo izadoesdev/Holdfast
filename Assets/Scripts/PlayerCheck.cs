@@ -961,6 +961,8 @@ namespace Siltline
                 Require(f.AutoResearch && f.ActiveStudy==snipers && !f.Learned(Tech.Guards) &&
                     f.PlannedStudies.Count==2 && f.PlannedStudies[1].Id==Tech.Guards
                     ? null : "Auto changed manual research priority");
+                Point(mouse,new Vector2(10,50));
+                yield return null;
                 Save(lens,target,"ResearchQueue");
                 int paidTicks=f.StudyTicksLeft;
                 yield return Click(mouse,hud.ControlCenter(Action.PrioritizeStudy,(int)Tech.Guards));
@@ -968,6 +970,8 @@ namespace Siltline
                     f.AutoResearch && f.ActiveStudy==snipers && f.StudyTicksLeft==paidTicks &&
                     !hud.HasPanelControl(Action.PrioritizeStudy,(int)Tech.Guards)
                     ? null : "Moving a study changed paid work or lost the waiting plan");
+                Point(mouse,new Vector2(10,50));
+                yield return null;
                 Save(lens,target,"ResearchPriority");
                 yield return Click(mouse,hud.ControlCenter(Action.Research));
                 Require(!hud.ResearchOpen && f.ActiveStudy==snipers && !hud.HasPanelControl(Action.CancelResearch,0)
