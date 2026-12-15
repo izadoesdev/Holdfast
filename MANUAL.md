@@ -135,6 +135,11 @@ queue it with its prerequisites. **Auto** picks studies when your queue
 is empty. One study runs at a time. It needs research points (RP) and a
 working lab. Unlocking a unit makes it available in **Recruit**.
 
+Choose **Do first** to move a waiting study and its prerequisites to the
+front. Your current study continues and a paused queue stays paused.
+The queue estimates when each study will finish using lab income and
+earlier work. Earning extra RP can shorten the wait.
+
 On Alder Reach and Frostmill, build a **Research lab** in a base area.
 It takes 90 supplies and two people. On Dry Hollow and White Basin,
 the main FOB provides the lab. [All research branches](README.md#research).

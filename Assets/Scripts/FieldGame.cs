@@ -20,7 +20,7 @@ namespace Siltline
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, SendSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
         FindReport, VisitReport, NextAlert, ReturnView,
-        AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
+        AutoResearch, PrioritizeStudy, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction
     }
@@ -1761,6 +1761,13 @@ namespace Siltline
                 case Action.StudyPage:
                     hud.PageStudies(id);
                     break;
+                case Action.PrioritizeStudy:
+                {
+                    var receipt=Order(new(Request.PrioritizeStudy,value:id));
+                    if (receipt.Ok) hud.ShowStudy(ResearchNode.For((Tech)id),first:true);
+                    Result(receipt.Error,Game.Own.StudyQueuePaused ? "Priority changed / queue paused" : "Research priority changed");
+                    break;
+                }
                 case Action.RemoveStudy:
                 {
                     string error=Order(new(Request.RemoveStudy,value:id)).Error;

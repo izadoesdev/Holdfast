@@ -12,7 +12,7 @@ namespace Siltline
         Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam,
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
         Priority, Deliver, Assign, Detach, Study, RemoveStudy, ClearStudies,
-        Auto, Resume, CancelStudy
+        Auto, Resume, CancelStudy, PrioritizeStudy
     }
 
     internal struct Receipt
@@ -116,6 +116,7 @@ namespace Siltline
                 case Request.Assign: result.Error=game.AssignSupply(Unit,Source,Site,Target); break;
                 case Request.Detach: game.CancelSupply(Unit); break;
                 case Request.Study: result.Error=game.PlanResearch((Tech)Value,side); break;
+                case Request.PrioritizeStudy: result.Error=game.PrioritizeStudy((Tech)Value,side); break;
                 case Request.RemoveStudy: result.Error=game.RemoveStudy((Tech)Value,side); break;
                 case Request.ClearStudies: result.Error=game.ClearStudies(side); break;
                 case Request.Auto: result.Error=game.SetAutoResearch(Flag,side); break;
@@ -261,7 +262,8 @@ namespace Siltline
                 case Request.Recruit: return (uint)Value<Profile.Roster.Length && !Profile.Retired((Role)Value);
                 case Request.Assign: return Unit!=null && Source!=null && (Target!=null ^ Site!=null);
                 case Request.Deliver: return Target!=null ^ Site!=null;
-                case Request.Study: case Request.RemoveStudy: case Request.CancelStudy: return (uint)Value<ResearchNode.Tree.Length;
+                case Request.Study: case Request.RemoveStudy: case Request.CancelStudy:
+                case Request.PrioritizeStudy: return (uint)Value<ResearchNode.Tree.Length;
                 default: return Kind<=Request.CancelStudy;
             }
         }

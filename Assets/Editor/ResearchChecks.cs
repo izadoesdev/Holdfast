@@ -75,6 +75,7 @@ namespace Siltline.Editor
 
             LabClock(vale);
             StudyQueue(vale);
+            ChangePriority(vale);
             AutomaticResearch(vale);
             CounterOpening(vale);
             RivalResearch(vale);
@@ -163,6 +164,42 @@ namespace Siltline.Editor
             Require(f.CanRecruit(Role.Guard) && !f.CanRecruit(Role.Drone) &&
                 game.PlanResearch(Tech.Guards)!=null && !game.Rival.AutoResearch && game.Rival.PlannedStudies.Count==0,
                 "Learned project queued again or player plan leaked to the rival");
+        }
+
+        static void ChangePriority(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var f=game.Company;
+            var q=f.PlannedStudies;
+            Require(game.PlanResearch(Tech.Tanks)==null && game.PlanResearch(Tech.MobileRelay)==null &&
+                game.PrioritizeStudy(Tech.MobileRelay)==null && q.Count==6 &&
+                q[0].Id==Tech.Carriers && q[1].Id==Tech.AFV && q[2].Id==Tech.MobileRelay &&
+                q[5].Id==Tech.Tanks && f.StudyPlan(Tech.MobileRelay).Cost==9,
+                "Priority duplicated shared research or skipped a prerequisite");
+            ulong planned=game.StateHash();
+            Require(game.PrioritizeStudy(Tech.MobileRelay)!=null && game.PrioritizeStudy(Tech.AFV)!=null &&
+                game.PrioritizeStudy((Tech)999)!=null && game.PrioritizeStudy(Tech.Snipers)!=null &&
+                game.StateHash()==planned,"Invalid priority changed the plan");
+            Require(game.PlanResearch(Tech.Drones)==null && game.PrioritizeStudy(Tech.Snipers)==null &&
+                game.RemoveStudy(Tech.Drones)==null && q[0].Id==Tech.Snipers &&
+                f.ResearchGoals.Count==3 && game.PrioritizeStudy(Tech.Drones)!=null,
+                "Removed goal also removed a separately requested prerequisite");
+            Require(game.Prebuild(Works.Research)!=null && game.PlanResearch(Tech.Guards)==null,
+                "Priority fixture missing lab or guard");
+            f.CreditLoss(Role.Line);
+            game.Tick();
+            Require(f.ActiveStudy==null && game.PrioritizeStudy(Tech.Guards)==null &&
+                f.ActiveStudy?.Id==Tech.Guards && f.ResearchPoints==0 && q[0].Id==Tech.Snipers,
+                "Affordable first choice did not start, or changed unrelated work");
+            game.Tick();
+            int ticks=f.StudyTicksLeft;
+            Require(game.SetAutoResearch(true)==null && game.PrioritizeStudy(Tech.Tanks)==null &&
+                f.AutoResearch && f.ActiveStudy?.Id==Tech.Guards && f.StudyTicksLeft==ticks &&
+                f.ResearchPoints==0 && q[0].Id==Tech.Carriers && q[4].Id==Tech.Tanks,
+                "Changing priority interrupted paid work or auto research");
+            Require(game.CancelResearch()==null && game.PrioritizeStudy(Tech.Snipers)==null &&
+                q[0].Id==Tech.Snipers && f.StudyQueuePaused && !f.AutoResearch &&
+                f.ActiveStudy==null && f.ResearchPoints==1,"Priority spent a refund while paused");
         }
 
         static void AutomaticResearch(Vale vale)

@@ -105,6 +105,14 @@ namespace Siltline.Editor
             Send(new(Request.Suppress) { Side=-1, Teams=new(){red} });
             Send(new(Request.Rally) { Side=-1, Point=goal });
             Send(new(Request.Study,value:(int)Tech.Tanks) { Side=-1 });
+            Send(new(Request.Study,value:(int)Tech.Guards) { Side=-1 });
+            var first=new BattleOrder(Request.PrioritizeStudy,value:(int)Tech.Guards) { Side=-1 };
+            Send(first);
+            Require(a.Rival.NextProject?.Id==Tech.Guards && a.Company.NextProject==null,"research priority crossed sides");
+            Send(first,false);
+            Reject(new(Request.PrioritizeStudy,value:-1) { Side=-1 });
+            Send(new(Request.RemoveStudy,value:(int)Tech.Guards) { Side=-1 });
+            Send(first,false);
             Send(new(Request.Auto,flag:true) { Side=-1 });
             Send(new(Request.Assign,truck) { Side=-1, Target=red, Source=home });
             Require(red.Issued>0 && a.Posture(red)==Stance.Crouch && a.Posture(blue)==null &&

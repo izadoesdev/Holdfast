@@ -25,10 +25,10 @@ namespace Siltline
             if ((f.ActiveStudy??f.NextProject) is ResearchNode item) SelectResearch(item,true);
         }
 
-        internal void ShowStudy(ResearchNode item)
+        internal void ShowStudy(ResearchNode item,bool first=false)
         {
             SelectResearch(item,true);
-            studyPage=Mathf.Max(0,Game.Own.StudyIndex(item))/studySlots;
+            studyPage=first ? 0 : Mathf.Max(0,Game.Own.StudyIndex(item))/studySlots;
         }
 
         internal void PageStudies(int step) => studyPage+=step;
@@ -165,18 +165,22 @@ namespace Siltline
             Block(box.x+10,box.y+49,box.width-20,1,steel);
             var row=new Rect(job.x,box.y+54,box.width-20,39);
             var list=f.PlannedStudies;
-            Text("Queue",row.x+2,row.center.y,17,white,Type.Heavy);
-            Code(Number(list.Count),row.x+61,row.center.y,ice,14);
+            float titleY=list.Count==0 ? row.center.y : row.y+10;
+            Text("Queue",row.x+2,titleY,17,white,Type.Heavy);
+            Code(Number(list.Count),row.x+61,titleY,ice,14);
             if (list.Count==0)
             {
                 Text("Pick any study. Its prerequisites will be added first.",row.x+95,row.center.y,16,paper);
                 return;
             }
+            Text(f.StudyQueuePaused || !f.HasLab ? "On resume" : "Est. finish",row.x+2,row.y+28,14,quiet,max:82);
             StationButton(new Rect(right-67,row.y,67,row.height),"Clear",Action.ClearStudies,0,paper,
                 "Clear waiting studies and turn off auto. Current work continues.");
             float left=row.x+90;
             float span=right-75-left;
-            studySlots=Mathf.Max(1,Mathf.FloorToInt((span-92)/172));
+            const int cardWidth=202;
+            studySlots=Mathf.Max(1,Mathf.FloorToInt(span/cardWidth));
+            if (list.Count>studySlots) studySlots=Mathf.Max(1,Mathf.FloorToInt((span-92)/cardWidth));
             int pages=(list.Count+studySlots-1)/studySlots;
             studyPage=Mathf.Clamp(studyPage,0,pages-1);
             if (pages>1)
@@ -193,14 +197,22 @@ namespace Siltline
                 var step=list[first+i];
                 var r=new Rect(left+pitch*i,row.y,pitch-6,row.height);
                 var remove=new Rect(r.xMax-34,r.y,34,r.height);
-                bool over=Hitbox(new Rect(r.x,r.y,r.width-remove.width,r.height),Action.ShowStudy,
-                    Join(step.Branch,"   /   ",step.BenefitFor(Game.Own.Faction),"   /   Show in tree"),(int)step.Id);
+                bool move=f.CanPrioritize(step);
+                float labelX=r.x+(move ? 65 : 28);
+                var body=Rect.MinMaxRect(move ? labelX-6 : r.x,r.y,remove.x,r.yMax);
+                bool over=Hitbox(body,Action.ShowStudy,id:(int)step.Id);
+                if (over) hint=Join("Show in tree   /   ",StudyForecast(f,step.Id));
                 bool cut=Hitbox(remove,Action.RemoveStudy,Join("Remove ",step.Name," and goals that require it"),(int)step.Id);
                 Paint(r,over?raised:slate);
                 if (first+i==0) Block(r.x,r.y,3,r.height,ice);
-                Code(Number(first+i+1),r.x+14,r.center.y,ice,13,Align.Center);
-                Text(step.Name,r.x+28,r.y+11,16,white,Type.Heavy,max:r.width-64);
-                Text(Join(Phrase("{0} RP  /  ",step.Cost),Minutes(step.Seconds)),r.x+28,r.y+29,14,paper);
+                if (move)
+                    StationButton(new Rect(r.x+2,r.y+2,57,r.height-4),"Do first",Action.PrioritizeStudy,(int)step.Id,ice,
+                        "Move this study and its prerequisites to the front. Current research continues.");
+                else Code(Number(first+i+1),r.x+14,r.center.y,ice,13,Align.Center);
+                float room=remove.x-labelX-2;
+                Text(step.Name,labelX,r.y+11,16,white,Type.Heavy,max:room);
+                Text(Join(Phrase("{0} RP  /  ",step.Cost),TownTime(f.StudyPlan(step.Id).Elapsed)),
+                    labelX,r.y+29,14,paper,max:room);
                 if (cut) Paint(remove,raised);
                 Icon(15,remove.center.x-8,remove.center.y-8,16,cut?accent:paper);
             }

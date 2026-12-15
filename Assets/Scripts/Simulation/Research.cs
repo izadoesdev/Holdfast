@@ -481,13 +481,41 @@ namespace Siltline
             return true;
         }
 
+        internal bool CanPrioritize(ResearchNode item)
+        {
+            int index=StudyIndex(item);
+            for (int i=0;i<index;i++)
+                if (!Needs(item,studies[i].Id)) return true;
+            return false;
+        }
+
+        void RebuildStudies()
+        {
+            studies.Clear();
+            foreach (var goal in goals) AppendPath(goal);
+        }
+
+        internal string PrioritizeStudy(Tech tech)
+        {
+            if ((uint)tech>=ResearchNode.Tree.Length) return "Unknown research";
+            var item=ResearchNode.For(tech);
+            if (StudyIndex(item)<0) return "Study is no longer queued";
+            if (!CanPrioritize(item)) return "Already first after prerequisites";
+            // Choosing a prerequisite explicitly keeps it even if the player
+            // later removes the original goal. Shared steps still run once.
+            goals.Remove(item);
+            goals.Insert(0,item);
+            RebuildStudies();
+            StartNextStudy();
+            return null;
+        }
+
         internal void RemoveStudy(Tech tech)
         {
             var head=NextProject;
             for (int i=goals.Count-1;i>=0;i--)
                 if (Needs(goals[i],tech)) goals.RemoveAt(i);
-            studies.Clear();
-            foreach (var goal in goals) AppendPath(goal);
+            RebuildStudies();
             // Removing the front of an idle queue must not spend its savings.
             if (ActiveStudy==null && head!=NextProject)
             {
@@ -540,6 +568,9 @@ namespace Siltline
         }
 
         public string PlanResearch(Tech tech,int side=1) => Winner!=0 ? "Battle over" : Of(side).PlanStudy(tech);
+
+        public string PrioritizeStudy(Tech tech,int side=1) =>
+            Winner!=0 ? "Battle over" : Of(side).PrioritizeStudy(tech);
 
         public string RemoveStudy(Tech tech,int side=1)
         {
