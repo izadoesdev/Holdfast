@@ -21,6 +21,13 @@ namespace Siltline.Editor
 
             Drive(map,Role.Warden,start,goal,false);
             Drive(map,Role.IFV,start,goal,false);
+            var empty=Drive(map,Role.Hauler,start,goal,false,0);
+            var half=Drive(map,Role.Hauler,start,goal,false,.5f);
+            var full=Drive(map,Role.Hauler,start,goal,false,1);
+            if (!(empty.launch>half.launch && half.launch>full.launch &&
+                  empty.stop<half.stop && half.stop<full.stop &&
+                  Mathf.Abs(empty.peak-full.peak)<.05f && Mathf.Abs(half.peak-full.peak)<.05f))
+                throw new InvalidOperationException($"Truck acceleration, braking distance and peak speed: empty {empty}, half {half}, full {full}");
             Drive(map,Role.Hauler,center,center-Vector2.right*6,false);
             foreach (var model in Profile.Orders)
                 if (model.Travel==Travel.Wheel && AxleLayout.For(model).Wheelbase>0)
@@ -90,12 +97,14 @@ namespace Siltline.Editor
             var error=game.Commission(Works.Sandbags,held-Vector2.right*4,held+Vector2.right*4);
             if (error!=null || driver.Walking) throw new InvalidOperationException("Site displaced Hold "+error);
             game.Cancel(game.WorksInProgress[0]);
+            Redirect(map,start,goal);
             for (int y=-10; y<=10; ++y)
                 map.Routes.Block(center+Vector2.up*y,.51f,Travel.Wheel);
             if (map.Routes.OpenSegment(start,goal,Travel.Wheel))
                 throw new InvalidOperationException("Driving fixture failed to block the direct lane");
             Drive(map,Role.Warden,start,goal,true);
             Drive(map,Role.IFV,start,goal,true);
+            Replan(map,start-Vector2.up*24,goal-Vector2.up*24);
         }
 
         // Measure the wheel contact paths from the poses, independently of
@@ -207,28 +216,86 @@ namespace Siltline.Editor
                 throw new InvalidOperationException("Incomplete round trip on the delivery spur");
         }
 
-        static void Drive(Battlefield map,Role role,Vector2 start,Vector2 goal,bool detour)
+        static void Redirect(Battlefield map,Vector2 start,Vector2 goal)
+        {
+            var driver=new Section(0,1,Role.IFV,"Driver",start,-1,map,4).Leader;
+            driver.Facing=Vector2.right;
+            driver.Accept(map,goal,1);
+            bool redirected=false;
+            for (int tick=1;tick<=600 && driver.Walking;tick++)
+            {
+                map.Routes.NewTick();
+                float speed=driver.Velocity.magnitude;
+                if (!redirected && speed>4)
+                {
+                    driver.Accept(map,start,2);
+                    redirected=true;
+                }
+                var from=driver.Previous=driver.Position;
+                driver.Step(map,tick);
+                if (speed-Vector2.Distance(from,driver.Position)/Skirmish.Step>.13f)
+                    throw new InvalidOperationException($"Instant stop on redirect at {from} from {speed:F2}");
+            }
+            if (!redirected || driver.Walking || (driver.Position-start).sqrMagnitude>.01f)
+                throw new InvalidOperationException("Vehicle failed to turn back after braking");
+        }
+
+        static void Replan(Battlefield map,Vector2 start,Vector2 bay)
+        {
+            var site=new Site { Type=Works.ForwardBase,Position=bay+Vector2.right*10 };
+            var truck=new SupplyRun(map,site.Position,start+new Vector2(-3,12)) { Destination=site };
+            truck.Bays.Add(bay);
+            truck.Bays.Add(bay+Vector2.up*7);
+            int closed=0;
+            for (int tick=1;tick<=900 && truck.State!=Freight.Unloading;tick++)
+            {
+                map.Routes.NewTick();
+                float speed=truck.Speed;
+                if (closed==0 && speed>6)
+                {
+                    if (truck.Bay!=bay) throw new InvalidOperationException("Unexpected starting bay");
+                    map.Routes.Block(bay,3,Travel.Wheel);
+                    closed=tick;
+                }
+                truck.MayPlan=closed==0 || tick>closed+1;
+                truck.Driver.Begin(truck.Position,truck.Facing,truck.Moving,truck.RoadTarget,1);
+                truck.Tick(map);
+                if (closed!=0 && tick<=closed+2 && Mathf.Abs(speed-truck.Speed)>.17f)
+                    throw new InvalidOperationException($"Speed jumped during replan from {speed:F2} to {truck.Speed:F2}");
+            }
+            if (closed==0 || truck.Bay!=truck.Bays[1] || truck.State!=Freight.Unloading)
+                throw new InvalidOperationException($"Truck missed the replacement bay at {truck.Position}");
+        }
+
+        static (float launch,float stop,float peak) Drive(Battlefield map,Role role,Vector2 start,Vector2 goal,bool detour,float load=1)
         {
             map.Routes.NewTick();
             var vehicle = new Section(0,1,role,"Driver",start,-1,map,4).Leader;
             vehicle.Facing = Vector2.right;
+            vehicle.Driver=new RoadUser(vehicle,null);
+            vehicle.Team.Reserve=Mathf.RoundToInt(vehicle.Team.Capacity*load);
             if (!vehicle.Accept(map,goal,1))
                 throw new InvalidOperationException($"{role} refused driving route, detour={detour}");
 
             // Measure displacement, not the driver's requested velocity. An idle
             // tick or the final snap onto the goal must not count as braking.
-            float first = 0, peak = 0, maxAngle = 0;
+            float first = 0, peak = 0, maxAngle = 0, biggestGain = 0;
             int accelerating = 0, braking = 0;
-            float previousSpeed = 0;
+            float previousSpeed = 0, launch=0, stop=0;
             for (int tick=1; tick<=900 && vehicle.Walking; ++tick)
             {
                 map.Routes.NewTick();
                 var from = vehicle.Previous = vehicle.Position;
                 var heading = vehicle.Facing;
+                vehicle.Driver.Begin(from,heading,true,vehicle.RoadTarget,1);
                 vehicle.Step(map,tick);
                 var at = vehicle.Position;
                 float speed = Vector2.Distance(from,at)/Skirmish.Step;
                 float turn = Vector2.Angle(heading,vehicle.Facing);
+                // Include the last tick. A sudden stop inside the arrival
+                // tolerance used to pass the count of braking ticks below.
+                if (Mathf.Abs(previousSpeed-speed)>.17f)
+                    throw new InvalidOperationException($"{role} changed from {previousSpeed:F2} to {speed:F2} m/s in a tick");
                 if (turn>4.01f || role==Role.Warden && turn>speed*Skirmish.Step*13+.05f ||
                     speed>vehicle.Team.Stats.Speed*1.3f ||
                     !map.Routes.OpenSegment(from,at,Travel.Wheel))
@@ -236,20 +303,26 @@ namespace Siltline.Editor
 
                 maxAngle = Mathf.Max(maxAngle,Vector2.Angle(Vector2.right,vehicle.Facing));
                 if (first==0 && speed>0) first = speed;
+                biggestGain=Mathf.Max(biggestGain,speed-previousSpeed);
                 if (speed>previousSpeed+.01f && at.x<start.x+15) ++accelerating;
                 peak = Mathf.Max(peak,speed);
                 float remaining = Vector2.Distance(at,goal);
+                if (tick==2*Production.TicksPerSecond) launch=speed;
+                if (stop==0 && speed<previousSpeed-.01f) stop=remaining;
                 if (remaining<12 && remaining>.4f && speed>0 && speed<previousSpeed-.01f && speed<peak*.85f)
                     ++braking;
                 previousSpeed = speed;
             }
             if (vehicle.Walking || Vector2.Distance(vehicle.Position,goal)>.5f)
                 throw new InvalidOperationException($"{role} stopped short or timed out at {vehicle.Position}, goal {goal}");
+            if (previousSpeed>.17f)
+                throw new InvalidOperationException($"{role} arrived at {previousSpeed:F2} m/s");
             if (detour ? maxAngle<12 : maxAngle>2)
                 throw new InvalidOperationException($"{role} detour={detour}: maximum heading change {maxAngle:F2}°");
-            if (!detour && (peak<(role==Role.Hauler ? 2 : 3) || first>peak*.5f || accelerating<5 || braking<3))
+            if (!detour && (peak<(role==Role.Hauler ? 2 : 3) || first>biggestGain*.75f || accelerating<5 || braking<3))
                 throw new InvalidOperationException($"{role}: first {first:F2}, peak {peak:F2} m/s, accelerated {accelerating} ticks, braked {braking} ticks");
-            if (!detour) Debug.Log($"DRIVE {role}: first {first:F2}, peak {peak:F2} m/s; acceleration {accelerating} ticks, braking {braking} ticks");
+            if (!detour) Debug.Log($"DRIVE {role} load {load:F1}: first {first:F2}, peak {peak:F2} m/s, after 2 s {launch:F2} m/s, brake at {stop:F2} m");
+            return (launch,stop,peak);
         }
     }
 }

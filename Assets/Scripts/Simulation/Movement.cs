@@ -9,7 +9,7 @@ namespace Siltline
     {
         public readonly Vector2 Position, Facing;
         internal readonly Vector2 DisplayFacing;
-        internal readonly float WatchSeconds, Rack;
+        internal readonly float WatchSeconds, Rack, Payload;
         internal readonly Vector2 ActionFacing;
         internal readonly Vector2 TurretFacing;
         internal readonly int ActionUntil;
@@ -65,7 +65,8 @@ namespace Siltline
             SmokeSeconds=actor.OnBreak(tick)
                 ? (tick-actor.Team.SmokeStart+fraction)*Skirmish.Step : 0;
             Dead = Health == Condition.Dead;
-            Loaded = actor.Team.Role == Role.Hauler && actor.Team.Reserve > 0 && !Dead;
+            Payload=Dead ? 0 : actor.Payload;
+            Loaded=Payload>0;
             Transferring=tick<actor.Team.TransferUntil && !Dead && !actor.Walking;
             bool human=actor.Team.Stats.Human;
             DamageTick = human ? -1 : actor.DamageTick;
@@ -140,7 +141,7 @@ namespace Siltline
 
         // Scheduled deliveries and forward routes use the same visual driver as
         // a player-owned hauler, without inventing an actor, order or observation.
-        internal Motion(Vector2 position,Vector2 facing,float speed,Freight state,bool loaded,int damageTick=-1,bool idle=false,float rack=0)
+        internal Motion(Vector2 position,Vector2 facing,float speed,Freight state,bool loaded,int damageTick=-1,bool idle=false,float rack=0,float payload=1)
         {
             this=default;
             Position=position;
@@ -153,6 +154,7 @@ namespace Siltline
             DamageTick=damageTick;
             InjuryTick=Building=Post=-1;
             Loaded=loaded && !Dead;
+            Payload=Dead ? 0 : payload;
             // Loading also represents a truck waiting at a pad for a job.
             Transferring=!idle && (state is Freight.Loading or Freight.Unloading);
             Pose=idle ? Duty.Waiting : Transferring ? Duty.Working :
@@ -166,6 +168,8 @@ namespace Siltline
     {
         internal Vector2 At, Forward, Facing, Target;
         internal bool Moving;
+        internal float? TruckLoad => truck!=null ? truck.Payload :
+            vehicle.Team.Role==Role.Hauler ? vehicle.Payload : (float?)null;
         internal Vector2? DeliveryBay => vehicle?.Team.Supply is { BaySite:not null } line ? line.Bay : truck?.Bay;
         internal Vector2 TravelAxis => Moving && (vehicle?.Backing ?? truck.Backing) ? -Facing : Facing;
         internal float Pace, Speed;
@@ -301,6 +305,18 @@ namespace Siltline
         {
             float limit=(along-5.5f)/(seconds+.45f);
             crossingLimit=Mathf.Min(crossingLimit,Mathf.Max(1.2f,limit));
+        }
+
+        // Ease the clutch in from rest and release the throttle as the
+        // requested speed approaches. Brakes retain their full authority.
+        internal static float ChangeSpeed(float speed,float limit,float drive,float brake)
+        {
+            if (speed>=limit) return Mathf.Max(limit,speed-brake*Skirmish.Step);
+            // Available power limits acceleration once up to road speed.
+            if (speed>5) drive*=5/speed;
+            float thrust=drive*Mathf.SmoothStep(.4f,1,speed);
+            float rate=Mathf.Min(thrust,.1f+3*(limit-speed));
+            return Mathf.Min(limit,speed+rate*Skirmish.Step);
         }
 
         // The forecast alone must never demand an emergency stop. Apply
@@ -2243,12 +2259,13 @@ namespace Siltline
         float TurnRadius => Tracked ? 4.6f : Axles.Radius;
         internal float Rack => wheels.Rack;
         bool Tracked => Team.Role is Role.Mole or Role.Tank or Role.IFV;
-        float ServiceBrake => Tracked?2.35f:3.25f;
+        internal float Payload => Team.Role==Role.Hauler ? Mathf.Clamp01((float)Team.Reserve/Team.Capacity) : 0;
+        float ServiceBrake => Tracked ? 2.35f : Team.Role==Role.Hauler ? WheelSteer.TruckBrake(Payload) : 3.25f;
 
         internal Vector2 BrakePoint(Routes nav)
         {
             if (Team.Stats.Travel!=Travel.Wheel || !Walking || Velocity.sqrMagnitude<.16f) return Position;
-            float distance=Mathf.Min(Remaining(),Velocity.sqrMagnitude/(2*ServiceBrake*.86f)+.08f);
+            float distance=Mathf.Min(Remaining(),Routes.StoppingDistance(Velocity.magnitude,ServiceBrake));
             for (;distance>.1f;distance-=.25f)
             {
                 var end=Position+Facing*(Backing ? -distance : distance);
@@ -2280,19 +2297,18 @@ namespace Siltline
                 distance=(next-Position).magnitude;
                 final=true;
             }
-            if ((distance<.045f || (final && distance<.105f)) && nav.OpenSegment(Position,next,Travel.Wheel))
+            if (distance<.045f && nav.OpenSegment(Position,next,Travel.Wheel))
             {
                 ++cursor;
                 if (final) Velocity=Vector2.zero;
                 return;
             }
             float braking=ServiceBrake;
-            float limit=nav.RoadSpeed(steps,cursor,Position,speed,braking*.86f,Tracked?1.9f:2.7f);
+            float limit=nav.RoadSpeed(steps,cursor,Position,speed,braking,Tracked?1.9f:2.7f,docking && cursor+2==steps.Count);
             if (!Tracked)
             {
                 var from=Position;
                 float rateScale=Mathf.Lerp(56,26,current/8);
-                if (docking && cursor+2==steps.Count) limit=Mathf.Min(limit,WheelSteer.StopSpeed(Position,next,braking));
                 var result=wheels.Step(nav,Driver,ref Position,ref Facing,ref current,next,final,Driver?.YieldingTo!=null,
                     Axles,Mathf.Min(limit,speed*Headway),Headway,braking,out float yaw,bayRoute:docking);
                 // Rolling through a three-point turn moves away from the bay
@@ -2317,14 +2333,15 @@ namespace Siltline
             float steeringLimit=speed*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,56,Mathf.Abs(bend))));
             limit=Mathf.Min(limit,Mathf.Min(steeringLimit,speed*Headway));
             float decel=Headway<.6f?8.5f:braking;
-            float nextSpeed=Mathf.MoveTowards(current,limit,(current<limit?1.55f:decel)*Skirmish.Step);
+            float nextSpeed=RoadUser.ChangeSpeed(current,limit,1.55f,decel);
             current=Driver!=null ? Driver.CheckSpeed(current,nextSpeed,braking) : nextSpeed;
             float rate = Mathf.Lerp(48,23,current/6);
-            float turn = Mathf.Clamp(bend,-rate*Skirmish.Step,rate*Skirmish.Step);
+            // Brake along the current track before pivoting for a new order.
+            float turn = Mathf.Abs(bend)>60 && current>.3f ? 0 : Mathf.Clamp(bend,-rate*Skirmish.Step,rate*Skirmish.Step);
             Facing = Rotate(Facing,turn);
             Turn = Mathf.Lerp(Turn,Mathf.Clamp(turn/(rate*Skirmish.Step),-1,1),.3f);
             float travel=Mathf.Min(distance,current*Skirmish.Step);
-            if (Mathf.Abs(bend-turn)>60 || Headway==0) travel=0;
+            if (Headway==0) travel=0;
             var candidate = Position+Facing*travel;
             if (!nav.OpenSegment(Position,candidate,Travel.Wheel) || !nav.OpenSegment(candidate,next,Travel.Wheel))
             {

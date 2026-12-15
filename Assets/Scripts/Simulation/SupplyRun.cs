@@ -20,6 +20,7 @@ namespace Siltline
         public Vector2 Facing { get; private set; } = Vector2.right;
         public int Deliveries { get; private set; }
         public int Cargo;
+        internal float Payload => Mathf.Clamp01((float)Cargo/Skirmish.Load);
         float speed;
         WheelSteer wheels;
         internal bool Backing => wheels.Reversing;
@@ -246,7 +247,7 @@ namespace Siltline
             for (int i=cursor;i<route.Count;i++) Road.Add(route[i]);
         }
 
-        const float ApproachDistance=8;
+        internal const float ApproachDistance=8;
 
         // Approach along the normal of the receiving face. Keep the actual
         // bay as the last waypoint so traffic, orders and the HUD agree.
@@ -351,6 +352,7 @@ namespace Siltline
         }
 
         const float CruiseSpeed=6.77f;
+        float ServiceBrake => WheelSteer.TruckBrake(Payload);
         const int TurnBackTicks=30*Production.TicksPerSecond;
         const int retryAfter=5*Production.TicksPerSecond;
         float bestRemaining;
@@ -442,19 +444,28 @@ namespace Siltline
                 revision = roadRevision;
             if (revision != roadRevision)
             {
-                if (!MayPlan) return 0;
+                if (!MayPlan)
+                {
+                    if (Driver.Waiting || Throttle<=0) speed=0;
+                    if (Moving && speed>0)
+                    {
+                        Position=wheels.BrakeForRoute(map.Routes,Position,Facing,ref speed,ServiceBrake,out var heading);
+                        Facing=heading;
+                    }
+                    return 0;
+                }
                 Planned = true;
                 revision = roadRevision;
                 cursor = 0;
                 if (!Plan(map.Routes))
                 {
+                    speed=0;
                     State = Freight.Blocked;
                     return 0;
                 }
                 State = outbound ? Freight.Outbound : Freight.Homebound;
                 UpdateRoad();
-                speed=0;
-                return 0;
+                if (speed==0) return 0;
             }
             // A tight final turn may leave the rear axle oscillating on the
             // pad. Stop there once stationary, just as for a traffic hold.
@@ -482,7 +493,7 @@ namespace Siltline
                 to=route[++cursor];
                 final=cursor==route.Count-1;
             }
-            if (docking && cursor+2==route.Count && wheels.PullUp(nav,Driver,Position,Facing,speed,to,route[cursor+1],3.2f))
+            if (docking && cursor+2==route.Count && wheels.PullUp(nav,Driver,Position,Facing,speed,to,route[cursor+1],ServiceBrake))
             {
                 to=route[++cursor];
                 final=true;
@@ -491,10 +502,9 @@ namespace Siltline
             {
                 var at=Position;
                 var facing=Facing;
-                float target=Mathf.Min(CruiseSpeed*Throttle,nav.RoadSpeed(route,cursor,at,CruiseSpeed,3.2f*.86f,2.2f));
-                if (docking && cursor+2==route.Count) target=Mathf.Min(target,WheelSteer.StopSpeed(at,to,3.2f));
+                float target=Mathf.Min(CruiseSpeed*Throttle,nav.RoadSpeed(route,cursor,at,CruiseSpeed,ServiceBrake,2.2f,docking && cursor+2==route.Count));
                 var result=wheels.Step(nav,Driver,ref at,ref facing,ref speed,to,final,Driver.YieldingTo!=null,
-                    AxleLayout.Truck,target,Throttle,3.2f,out _,bayRoute:docking);
+                    AxleLayout.Truck,target,Throttle,ServiceBrake,out _,bayRoute:docking);
                 if (result==WheelSteer.Result.Blocked) revision=-1;
                 if (result!=WheelSteer.Result.Rolled) return 0;
                 Position=at;

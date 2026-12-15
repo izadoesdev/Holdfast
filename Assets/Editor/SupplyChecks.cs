@@ -356,7 +356,21 @@ namespace Siltline.Editor
             Require(fob.Run.Linked && fob.Run.Idle && FreightIncome()==0,
                 "Opening an empty supply road must establish the link without earning supplies");
             fob.Target=Skirmish.Load/2;
-            Advance(game,90);
+            var stop=new FieldView.FreightStop();
+            int landings=0;
+            bool received=false;
+            for (int i=0;i<90*Production.TicksPerSecond;i++)
+            {
+                game.Tick();
+                var before=stop.Pose;
+                bool transferring=stop.Handling;
+                stop.Sample(game,fob.Run,0);
+                if (!stop.Handling && !stop.Received) continue;
+                Require(stop.Pose.Single && stop.Pose.BackAcross==0,"half load created an extra skid");
+                if (transferring && FieldView.FreightPose.Landed(before.FrontAcross,stop.Pose.FrontAcross)) ++landings;
+                received|=stop.Received && stop.Pose.Weight==0;
+            }
+            Require(landings==2 && received,$"single skid landed {landings} times, received {received}");
             Require(fob.Ammo==fob.Target && fob.Run.Idle && FreightIncome()==SupplyRun.Shipment/2,
                 $"Half load earned {FreightIncome()} supplies, stock {fob.Ammo}, truck {fob.Run.Reason}");
 

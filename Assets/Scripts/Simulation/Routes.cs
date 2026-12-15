@@ -851,11 +851,26 @@ namespace Siltline
             path.AddRange(curves);
         }
 
+        // Reserve some braking for the last few metres. The extra distance
+        // grows linearly with speed, so deceleration eases off near rest.
+        const float Feather=.45f, Service=.86f;
+        internal static float StoppingDistance(float speed,float brake) =>
+            speed*(speed+2*Feather)/(2*brake*Service)+.025f;
+
+        internal static float StopSpeed(float distance,float brake,float limit)
+        {
+            float stop=Mathf.Max(.1f,Mathf.Sqrt(Feather*Feather+2*brake*Service*Mathf.Max(0,distance))-Feather);
+            // Blend from cruise into braking without exceeding either speed.
+            const float band=.6f;
+            float overlap=limit<band ? 0 : Mathf.Max(0,band-Mathf.Abs(limit-stop));
+            return Mathf.Min(limit,stop)-overlap*overlap/(4*band);
+        }
+
         // Brake for the most restrictive upcoming corner, including a stop
         // at the destination. The route is in metres; speeds are metres/sec.
-        internal float RoadSpeed(List<Vector2> path,int cursor,Vector2 at,float cruise,float brake,float lateral)
+        internal float RoadSpeed(List<Vector2> path,int cursor,Vector2 at,float cruise,float brake,float lateral,bool stopHere=false)
         {
-            float limit2=cruise*cruise, distance=0, horizon=limit2/(2*brake)+2;
+            float limit2=cruise*cruise, distance=0, horizon=StoppingDistance(cruise,brake)+2;
             // Look ahead one vehicle length. Apply the same braking curve
             // as for corners, so the front axle reaches rough ground slowly.
             var leg=path[cursor]-at;
@@ -867,28 +882,26 @@ namespace Siltline
                 int ground=blocked[Cell(at+step*i)];
                 if ((ground&(Ditch|Slope))==0) continue;
                 float cap=(ground&Ditch)!=0 ? 2.4f : cruise*.78f;
-                limit2=Mathf.Min(limit2,cap*cap+2*brake*Mathf.Max(0,spacing*i-2));
+                limit2=Mathf.Min(limit2,cap*cap+2*brake*Service*Mathf.Max(0,spacing*i-2));
                 if ((ground&Ditch)!=0) break;
             }
             for (int i=cursor;i<path.Count && i<cursor+18;i++)
             {
                 distance+=length;
                 if (distance>horizon) break;
-                float exit2=0;
-                if (i+1<path.Count)
-                {
-                    var next=path[i+1]-path[i];
-                    float nextLength=next.magnitude;
-                    float turn=((length>1e-5f ? leg/length : Vector2.zero)-
-                        (nextLength>1e-5f ? next/nextLength : Vector2.zero)).magnitude;
-                    float span=i==cursor && i>0 ? (path[i]-path[i-1]).magnitude : length;
-                    float radius=Mathf.Min(5,(span+nextLength)*.5f)/Mathf.Max(.01f,turn);
-                    exit2=turn>1.05f ? .45f*.45f : lateral*radius;
-                    leg=next;
-                    length=nextLength;
-                }
+                if (stopHere || i+1==path.Count)
+                    return StopSpeed(distance-.025f,brake,Mathf.Sqrt(limit2));
+                var next=path[i+1]-path[i];
+                float nextLength=next.magnitude;
+                float turn=((length>1e-5f ? leg/length : Vector2.zero)-
+                    (nextLength>1e-5f ? next/nextLength : Vector2.zero)).magnitude;
+                float span=i==cursor && i>0 ? (path[i]-path[i-1]).magnitude : length;
+                float radius=Mathf.Min(5,(span+nextLength)*.5f)/Mathf.Max(.01f,turn);
+                float exit2=turn>1.05f ? .45f*.45f : lateral*radius;
+                leg=next;
+                length=nextLength;
                 float room=Mathf.Max(0,distance-.08f);
-                limit2=Mathf.Min(limit2,exit2+2*brake*room);
+                limit2=Mathf.Min(limit2,exit2+2*brake*Service*room);
             }
             return Mathf.Max(.16f,Mathf.Sqrt(limit2));
         }

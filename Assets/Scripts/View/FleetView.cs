@@ -95,6 +95,8 @@ namespace Siltline
             // Half the hull's width and length on the ground, for its contact shadow.
             public readonly Vector2 Half;
             public float Steering, Suspension, Sway, Pitching, Speed;
+            public bool Backing;
+            public float ForwardSpeed => Backing ? -Speed : Speed;
             public float Brake, YawRate, Load, Heave, LastPhase, Spill, DigCycle;
             public Vector3 RideVelocity, Bed;
             public readonly FieldEffects.TyrePuff[] Dust;
@@ -659,11 +661,12 @@ namespace Siltline
             var v=f.Vehicle;
             bool tracked=v.Hubs.Length>0;
             float speed=pose.Dead ? 0 : pose.Speed;
-            float load=v.Lift is { Active:true } ? v.Lift.Stop.Pose.Weight : pose.Loaded ? 1 : 0;
+            float load=pose.Payload*(v.Lift?.Stop.Handling==true ? v.Lift.Stop.Pose.Weight : pose.Loaded ? 1 : 0);
             if (!f.Placed)
             {
                 v.Exhaust.Clear();
                 v.Speed=speed;
+                v.Backing=false;
                 v.Load=load;
                 v.Steering=v.Brake=v.Pitching=v.Sway=v.YawRate=f.LastPrint=0;
                 v.RideVelocity=v.Bed=Vector3.zero;
@@ -681,6 +684,9 @@ namespace Siltline
                 Mathf.Atan2(-Vector3.Dot(previous*Vector3.right,forward),Vector3.Dot(previous*Vector3.back,forward)) : 0;
             var mid=turn==0 ? forward.Ground() : (forward+previous*Vector3.back).Ground().normalized;
             float travel=Vector2.Dot(offset,mid);
+            // Keep the direction while settling to rest. The brake lamps
+            // follow loss of speed in either gear, the springs follow force.
+            if (travel!=0) v.Backing=travel<0;
             bool rolling=travel!=0 || turn!=0;
             if (rolling)
             {
@@ -728,7 +734,7 @@ namespace Siltline
 
             // A damped spring in pitch, roll and heave. The closed form gives
             // the same settling time at 4x, without frame-dependent integration.
-            var target=new Vector3(push*2.5f*v.PitchGain,Mathf.Clamp(-v.YawRate*v.Speed*1.25f,-4,4)*v.RollGain,0);
+            var target=new Vector3((v.Backing ? -push : push)*2.5f*v.PitchGain,Mathf.Clamp(-v.YawRate*v.ForwardSpeed*1.25f,-4,4)*v.RollGain,0);
             target*=1+.13f*v.Load;
             target+=new Vector3(.39f,0,-.047f)*v.Load;
             if (!pose.Dead) target+=v.Bed*groundBlend;

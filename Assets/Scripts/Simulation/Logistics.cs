@@ -67,16 +67,18 @@ namespace Siltline
         public bool Reserved(Vector2 p,float pad) =>
             Battlefield.DistanceToLine(p,gate,bay)<pad+2.25f;
 
-        // Integrate a trapezoidal speed curve, normalized to exactly one leg.
+        // Integrate smoothstep on the two ramps. Each still covers half
+        // the cruise distance in that time, preserving the delivery schedule.
         static float TravelProgress(int elapsed)
         {
             const float ramp=TravelTicks*.25f;
             const float area=TravelTicks-ramp;
             if (elapsed>=TravelTicks) return 1;
-            if (elapsed<ramp) return elapsed*elapsed/(2*ramp*area);
-            int remaining=TravelTicks-elapsed;
-            if (remaining<ramp) return 1-remaining*remaining/(2*ramp*area);
-            return (elapsed-ramp*.5f)/area;
+            int edge=Mathf.Min(elapsed,TravelTicks-elapsed);
+            if (edge>=ramp) return (elapsed-ramp*.5f)/area;
+            float t=edge/ramp;
+            float covered=ramp*t*t*t*(1-.5f*t)/area;
+            return elapsed<ramp ? covered : 1-covered;
         }
 
         public bool Advance()

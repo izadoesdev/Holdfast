@@ -148,8 +148,8 @@ namespace Siltline
             var aft=v.Frame*Vector3.forward;
             for (int s=-1;s<=1;s+=2)
             {
-                float speed=rig.Speed+s*rig.YawRate*rig.Track;
-                var along=tracked && speed<0 ? -aft : aft;
+                float speed=rig.ForwardSpeed+s*rig.YawRate*rig.Track;
+                var along=speed<0 ? -aft : aft;
                 var edge=v.Point+side*(s*rig.Track);
                 for (int i=0;i<count;i++)
                 {
@@ -161,7 +161,7 @@ namespace Siltline
                     float age=Mathf.Repeat(clock+(i*.41f+s*.17f)*life,life);
                     if (age<rig.SampleStep && strength>0)
                     {
-                        var contact=edge+along*((front ? rig.Front : rig.Rear)+age*Mathf.Abs(speed));
+                        var contact=edge+aft*(front ? rig.Front : rig.Rear)+along*(age*Mathf.Abs(speed));
                         var at=contact.Ground();
                         bool road=map.OnRoad(at);
                         if (map.Bridge(at) || front && road) continue;

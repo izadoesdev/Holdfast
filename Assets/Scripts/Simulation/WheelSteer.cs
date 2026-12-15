@@ -40,6 +40,12 @@ namespace Siltline
     internal struct WheelSteer
     {
         const float Acceleration=2.25f, CornerAcceleration=2.6f;
+        // More freight slows the launch and extends the planned stop.
+        // The emergency brake and the speed governor are independent.
+        static float Thrust(RoadUser driver) => driver?.TruckLoad is float load
+            ? 2.55f/(1+.35f*load) : Acceleration;
+
+        internal static float TruckBrake(float load) => 3.25f/(1+.12f*load);
         internal const float RackRate=117;
         internal float Rack { get; private set; }
         internal static float TruckRadius => AxleLayout.Truck.Radius;
@@ -133,6 +139,18 @@ namespace Siltline
             return at+(facing+heading).normalized*chord+(heading-facing)*axles.Rear;
         }
 
+        // A road change can take a tick or two to plan around. Brake on
+        // the current heading, checking the ground swept on each tick.
+        internal Vector2 BrakeForRoute(Routes nav,Vector2 at,Vector2 facing,ref float speed,float brake,out Vector2 heading)
+        {
+            speed=Mathf.Max(0,speed-brake*Skirmish.Step);
+            var candidate=Roll(AxleLayout.Truck,at,facing,speed*Skirmish.Step,0,out heading,out _);
+            if (nav.OpenSegment(at,candidate,Travel.Wheel)) return candidate;
+            speed=0;
+            heading=facing;
+            return at;
+        }
+
         // A short reverse straight onto a bay, or back out along a narrow
         // approach. In open ground take the wide turn on a long return leg.
         static bool BackIn(Routes nav,Vector2 at,Vector2 facing,float bend,float distance,float radius,bool yielding)
@@ -213,27 +231,31 @@ namespace Siltline
                 // A straight pull-back down a clear lane has room to
                 // build speed. Keep tight manoeuvres at parking pace.
                 limit=(backingToGoal && (!final || yielding) ? Mathf.Lerp(2.4f,3.6f,Mathf.InverseLerp(radius*.5f,radius,distance)) : 2.4f)*pace;
-                if (backingToGoal) limit=Mathf.Min(limit,Mathf.Sqrt(2*brake*.86f*Mathf.Max(0,distance-.025f)));
+                if (backingToGoal) limit=Routes.StopSpeed(distance-.025f,brake,limit);
             }
             // Look one braking distance around a tight corner. Brake
             // along the bend before the next section of road goes blind.
-            if (correction>0 && !reverse && !Reversing && distance>radius)
+            // A reverse correction at the destination can run out of
+            // room too. Leave passing manoeuvres to the traffic controller.
+            bool backingClear=final && reverse && !approach && rolled>0 && !yielding;
+            if (backingClear || correction>0 && !reverse && !Reversing && distance>radius)
             {
-                float look=.45f+speed*speed/(2*brake)+speed*Skirmish.Step;
-                var ahead=Arc(axles,at,facing,look,Mathf.Sign(bend)/radius,out _,out _);
+                float look=(backingClear ? .12f : .45f)+speed*speed/(2*brake)+speed*Skirmish.Step;
+                if (backingClear) look=-look;
+                var ahead=Arc(axles,at,facing,look,Mathf.Sign(bend*look)/radius,out _,out _);
                 if (!nav.OpenSegment(at,ahead,Travel.Wheel) || !nav.OpenSegment(ahead,next,Travel.Wheel))
                 {
                     limit=0;
                     if (speed<.05f)
                     {
                         speed=0;
-                        Shift(true,correction);
+                        Shift(!backingClear,backingClear ? 1.8f : correction);
                         return Result.Held;
                     }
                 }
             }
             if (reverse!=Reversing) limit=0;
-            float nextSpeed=Mathf.MoveTowards(speed,limit,(speed<limit ? Acceleration : pace<.6f ? 8.5f : reverse!=Reversing ? 2*brake : brake)*Skirmish.Step);
+            float nextSpeed=RoadUser.ChangeSpeed(speed,limit,Thrust(driver),pace<.6f ? 8.5f : reverse!=Reversing ? 2*brake : brake);
             speed=driver!=null ? driver.CheckSpeed(speed,nextSpeed,brake) : nextSpeed;
             float travel=speed*Skirmish.Step;
             if (approach) travel=Mathf.Min(travel,distance);
@@ -285,8 +307,6 @@ namespace Siltline
         enum Dock { None, Out, Across, Straighten, In }
         Dock docking;
         internal bool LiningUp => docking is Dock.Out or Dock.Across or Dock.Straighten;
-        internal static float StopSpeed(Vector2 position,Vector2 target,float brake) =>
-            Mathf.Max(.16f,Mathf.Sqrt(2*brake*.86f*Mathf.Max(0,(target-position).magnitude-.08f)));
         Vector2 bay;
         float hand,outer,inner;
 
@@ -302,7 +322,8 @@ namespace Siltline
             // and straighten without an extra stop before changing gear.
             float alignment=Vector2.Dot(facing,axis);
             bool facingOut=alignment>.15f;
-            if (facingOut ? alignment<.65f || (approach-at).sqrMagnitude>2 : (goal-at).sqrMagnitude<9*9) return false;
+            if (facingOut ? alignment<.65f || (approach-at).sqrMagnitude>2 :
+                (goal-at).sqrMagnitude<SupplyRun.ApproachDistance*SupplyRun.ApproachDistance) return false;
             // Two drivers approaching parallel bays can turn away from each
             // other. Leave the compact manoeuvre for occupied or crossing lanes.
             var across=Vector2.Perpendicular(axis);
@@ -329,7 +350,7 @@ namespace Siltline
             float lead=0;
             while (Mathf.Abs(preview.Rack-side*axles.MaxRack)>.01f)
             {
-                speed=Mathf.MoveTowards(speed,3,(speed<3 ? Acceleration : brake)*Skirmish.Step);
+                speed=RoadUser.ChangeSpeed(speed,3,Thrust(driver),brake);
                 float step=speed*Skirmish.Step;
                 start=preview.Roll(axles,start,facing,step,side*axles.MaxRack,out facing,out _);
                 lead+=step;
@@ -446,7 +467,7 @@ namespace Siltline
             float left=stroke-rolled;
             float target=hand*(Reversing ? -axles.MaxRack : axles.MaxRack);
             bool blending=docking==Dock.Straighten && Reversing;
-            float limit=blending ? 2.4f*pace : Mathf.Min(3*pace,Mathf.Sqrt(2*brake*left));
+            float limit=blending ? 2.4f*pace : Routes.StopSpeed(left,brake,3*pace);
             // A body may still report its last fraction of travel on the
             // shift tick. Don't start the next stroke with opposite lock.
             if (rolled==0 && Mathf.Abs(target-Rack)>RackRate*Skirmish.Step && speed<1)
@@ -455,7 +476,7 @@ namespace Siltline
                 Rack=Mathf.MoveTowards(Rack,target,RackRate*Skirmish.Step);
                 return Result.Held;
             }
-            float next=Mathf.MoveTowards(speed,limit,(speed<limit ? Acceleration : brake)*Skirmish.Step);
+            float next=RoadUser.ChangeSpeed(speed,limit,Thrust(driver),brake);
             speed=driver.CheckSpeed(speed,next,brake);
             float travel=blending ? speed*Skirmish.Step : Mathf.Min(speed*Skirmish.Step,left);
             var candidate=Roll(axles,at,facing,travel,target,out var heading,out float turn);
@@ -506,10 +527,10 @@ namespace Siltline
                 stroke=radius*abs*Mathf.Deg2Rad/(2*Mathf.Ceil(abs/90));
             }
             float left=Mathf.Min(stroke-rolled,abs*Mathf.Deg2Rad*radius);
-            float limit=Mathf.Min(1.9f,Mathf.Sqrt(2*brake*Mathf.Max(0,left)));
+            float limit=Routes.StopSpeed(left,brake,1.9f);
             float target=Mathf.Sign(aim)*(Reversing ? -axles.MaxRack : axles.MaxRack);
             if (Mathf.Abs(target-Rack)>RackRate*Skirmish.Step) limit=0;
-            speed=Mathf.MoveTowards(speed,limit,(speed<limit ? Acceleration : brake)*Skirmish.Step);
+            speed=RoadUser.ChangeSpeed(speed,limit,Acceleration,brake);
             float travel=Mathf.Min(speed*Skirmish.Step,left);
             var candidate=Roll(axles,at,facing,travel,target,out var heading,out var turn);
             if (!nav.OpenSegment(at,candidate,Travel.Wheel))
