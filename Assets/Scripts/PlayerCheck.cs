@@ -4412,7 +4412,7 @@ namespace Siltline
                 var line=team?.Supply;
                 var pos=team?.Position ?? run.Position;
                 var bay=team!=null ? line?.Bay : run.Bay;
-                var state=team==null ? run.State.ToString() : line?.Status ?? "Move";
+                var state=team==null ? run.State.ToString() : line?.Status ?? (ordered ? "Detached" : "Move");
                 var cargo=team?.Reserve ?? run.Cargo;
                 var face=team?.Leader.Facing ?? run.Facing;
                 bool backing=team?.Leader.Backing ?? run.Backing;
@@ -4457,8 +4457,14 @@ namespace Siltline
                     changed=true;
                 }
                 // Stopping a route is a detach; sending it again resumes the trip.
-                if (name=="Pause" && frame==40) game.CancelSupply(game.Groups[truck.Id]);
-                if (name=="Pause" && frame==110) Require(game.AssignSupply(game.Groups[truck.Id],yard,site));
+                if (name=="Pause")
+                {
+                    if (frame==40) game.CancelSupply(game.Groups[truck.Id]);
+                    if (frame>=40 && frame<110)
+                        Require(truck.Supply==null && truck.Reserve==truck.Capacity && site.Ammo==0
+                            ? null : $"Detached truck kept a route or transferred cargo at frame {frame}");
+                    if (frame==110) Require(game.AssignSupply(game.Groups[truck.Id],yard,site));
+                }
                 Sample(frame,truck);
                 if (other!=null)
                 {
@@ -4475,7 +4481,7 @@ namespace Siltline
                 if (!arrived)
                 {
                     arrived=drive ? (at-goal).magnitude<1 :
-                        ordered ? truck.Supply.Delivered>0 && (other==null || other.Supply.Delivered>0) :
+                        ordered ? truck.Supply?.Delivered>0 && (other==null || other.Supply?.Delivered>0) :
                         site.Ammo>0 && run.AtHome;
                     if (arrived) finish=Mathf.Min(finish,frame+(ordered ? 60 : 20));
                 }

@@ -128,6 +128,7 @@ the main FOB provides the lab. [All research branches](README.md#research).
 
 **Units** and **Map** show the latest reports. A gold order is waiting
 for a reply. **Map → Control** shows estimated control of the district.
+
 ## Supply
 
 Open **Map → Supply**. The first row shows the most urgent request
