@@ -441,10 +441,23 @@ namespace Siltline
             // through look oncoming again while we are still rejoining.
             if (justPassed==other || failedYield==other && tick<yieldUntil) return false;
             if (!roads.PullOver(At,Forward,out turn,out shoulder)) return false;
+            var rejoin=turn;
+            // Keep the other driver's delivery bay clear.
+            if (other.DeliveryBay is Vector2 bay &&
+                Routes.Overlap(Chassis,shoulder,Vector2.Perpendicular(Forward),other.Chassis,bay,other.Forward))
+            {
+                // A driver already turning into the bay can clear our lane
+                // under normal following rules. On the approach, back down
+                // the lane far enough for both overhangs and the turn.
+                if (other.Target==bay) return false;
+                float room=HalfLength+other.HalfLength+WheelSteer.TruckRadius;
+                shoulder=turn-Forward*(room+Vector2.Dot(turn-bay,Forward));
+                if (!roads.OpenSegment(At,shoulder,Travel.Wheel,true) || roads.BayTaken(shoulder,null)) return false;
+                turn=At;
+            }
             // Back past the opening so the cab can roll forward onto the
             // shoulder in one sweep. Rejoin at the mouth of the opening.
-            var rejoin=turn;
-            if (truck!=null || vehicle.Team.Role==Role.Hauler)
+            else if (truck!=null || vehicle.Team.Role==Role.Hauler)
             {
                 var approach=turn-Forward*WheelSteer.TruckRadius;
                 if (roads.OpenSegment(turn,approach,Travel.Wheel,true) &&
