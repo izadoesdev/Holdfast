@@ -441,6 +441,14 @@ namespace Siltline
             // through look oncoming again while we are still rejoining.
             if (justPassed==other || failedYield==other && tick<yieldUntil) return false;
             if (!roads.PullOver(At,Forward,out turn,out shoulder)) return false;
+            // If waiting here would block the passing driver's booked bay,
+            // try the opposite shoulder before asking that driver to yield.
+            if (other.DeliveryBay is Vector2 bay &&
+                Routes.Overlap(Chassis,shoulder,Vector2.Perpendicular(Forward),other.Chassis,bay,other.Forward))
+            {
+                shoulder=turn+(turn-shoulder);
+                if (!roads.OpenSegment(turn,shoulder,Travel.Wheel) || roads.BayTaken(shoulder,null)) return false;
+            }
             // Back past the opening so the cab can roll forward onto the
             // shoulder in one sweep. Rejoin at the mouth of the opening.
             var rejoin=turn;
