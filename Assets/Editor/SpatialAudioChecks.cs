@@ -54,8 +54,26 @@ namespace Siltline.Editor
             string friendly=Rifle(1,true), opposing=Rifle(-1,true);
             Check(friendly!=opposing && Rifle(-1,false)==Rifle(1,false) && Rifle(-1,false)=="Rifle",
                 "visible rifles need separate voices and hidden shots need the anonymous cue");
+            const int rifleTakes=10;
+            foreach (int count in new[]{1,2,3,rifleTakes})
+            {
+                var order=new FieldAudio.TakeOrder(count);
+                int last=-1;
+                for (int cycle=0;cycle<5;cycle++)
+                {
+                    var used=new bool[count];
+                    for (int i=0;i<count;i++)
+                    {
+                        float roll=cycle==0 ? 0 : cycle==1 ? .999999f : (i*7+cycle)%13/13f;
+                        int take=order.Next(roll);
+                        Check(!used[take] && (count==1 || last!=take),"repeated take in the shuffle or across its boundary");
+                        used[take]=true;
+                        last=take;
+                    }
+                }
+            }
             foreach (string bank in new[]{friendly,opposing})
-            for (int take=0;take<6;take++)
+            for (int take=0;take<rifleTakes;take++)
             {
                 var close=Load(bank+take);
                 var distant=Load(bank+"Far"+take);
