@@ -158,28 +158,33 @@ namespace Siltline
             var line=Game.SupplyFor(g);
             if (line==null)
                 return !IdleTruck(g)?new("On orders","Finishing another order",cargo,capacity,false,TruckFix.None):
-                    g.Holding?new("Held","On hold until you send it",cargo,capacity,true,TruckFix.Send):
+                    g.Holding?new("Held","Sending ends hold",cargo,capacity,true,TruckFix.Send):
                     new("Free","Ready for a delivery",cargo,capacity,true,TruckFix.Send);
-            string to=line.Destination?.Name??line.Target.Call, from=line.Source?.Name;
+            string to=line.Recipient, from=line.Source?.Name;
+            TruckReport Describe(string state,string fallback,bool waiting=false,TruckFix fix=TruckFix.None) =>
+                new(state,line.Why??fallback,cargo,capacity,waiting,fix);
             return line.Stage switch
             {
-                SupplyStage.Paused => new("Paused",line.Destination is Site site && Game.ReportedStores(site)>=site.Goal ?
-                    Join("You paused it. ",to," is full"):"You paused it. Cargo stays aboard",cargo,capacity,true,TruckFix.Resume),
-                SupplyStage.Resuming => new("Resuming",Join("Back on the run to ",to),cargo,capacity,false,TruckFix.None),
-                SupplyStage.RoadPaused => new("Waiting",Join("You paused the road to ",to),cargo,capacity,true,TruckFix.ResumeRoad),
-                SupplyStage.Stocked => new("Waiting",Join(to," is full"),cargo,capacity,true,TruckFix.Reassign),
-                SupplyStage.Inbound => new("Waiting",Join("Stores already on the way cover ",to),cargo,capacity,true,TruckFix.Reassign),
-                SupplyStage.Empty => new("Waiting",Join(from," has no stores to load"),cargo,capacity,true,TruckFix.Pickup),
-                SupplyStage.Reserved => new("Waiting",Join(from," has only its own reserve"),cargo,capacity,true,TruckFix.Pickup),
-                SupplyStage.Pickup => new("Driving",Join("To ",from," to load"),cargo,capacity,false,TruckFix.None),
-                SupplyStage.Loading => new("Loading",Join("At ",from),cargo,capacity,false,TruckFix.None),
-                SupplyStage.Delivery => new("Driving",Join("To ",to),cargo,capacity,false,TruckFix.None),
-                SupplyStage.Following => new("Following",Join("Catching up with ",to),cargo,capacity,false,TruckFix.None),
-                SupplyStage.Waiting => new("Waiting",Join(to," is out of reach"),cargo,capacity,true,TruckFix.None),
-                SupplyStage.Station => new("On station",Join("Refilling ",to),cargo,capacity,false,TruckFix.None),
-                SupplyStage.Unloading => new("Unloading",Join("At ",to),cargo,capacity,false,TruckFix.None),
-                SupplyStage.Blocked => new("Stopped",Join("No clear road to ",line.Loading?from:to,". Retrying"),cargo,capacity,true,TruckFix.Reassign),
-                _ => new("Starting",Join("Heading for ",line.Loading?from:to),cargo,capacity,false,TruckFix.None)
+                SupplyStage.Paused => Describe(line.Status,line.Destination is Site site && Game.ReportedStores(site)>=site.Goal ?
+                    Join("You paused it. ",to," is full"):"You paused it. Cargo stays aboard",true,TruckFix.Resume),
+                SupplyStage.Resuming => Describe(line.Status,Join("Back on the run to ",to)),
+                SupplyStage.RoadPaused => Describe("Waiting",Join("Road paused to ",to),true,TruckFix.ResumeRoad),
+                SupplyStage.Stocked => Describe("Waiting",Join(to," is full"),true,TruckFix.Reassign),
+                SupplyStage.Inbound => Describe("Waiting",Join("Stores already on the way cover ",to),true,TruckFix.Reassign),
+                SupplyStage.Empty => Describe("Waiting",Join(from," has no stores to load"),true,TruckFix.Pickup),
+                SupplyStage.Reserved => Describe("Waiting",Join(from," has only its own reserve"),true,TruckFix.Pickup),
+                SupplyStage.Pickup => Describe("Driving",Join("To ",from," to load")),
+                SupplyStage.Loading => Describe(line.Status,Join("At ",from)),
+                SupplyStage.Delivery => Describe("Driving",Join("To ",to)),
+                SupplyStage.Following => Describe(line.Status,Join("Catching up with ",to)),
+                SupplyStage.Waiting => Describe("Waiting",Join(to," is out of reach"),true),
+                SupplyStage.Station => Describe(line.Status,Join("Refilling ",to)),
+                SupplyStage.Unloading => Describe(line.Status,Join("At ",to)),
+                SupplyStage.Blocked => Describe("Stopped",Join("No clear road to ",line.Loading?from:to,". Retrying"),true,TruckFix.Reassign),
+                SupplyStage.Holding => Describe(line.Status,"Waiting for the area to clear",true),
+                SupplyStage.Handoff => Describe(line.Status,Join("Taking over deliveries to ",to)),
+                SupplyStage.Standby => Describe(line.Status,Join(to," is stocked"),true,TruckFix.Reassign),
+                _ => Describe("Starting",Join("Heading for ",line.Loading?from:to))
             };
         }
 
@@ -225,7 +230,8 @@ namespace Siltline
                 if (!Game.CanSupplyTo(site)) continue;
                 int coming=site.RunnerCarry;
                 foreach (var shuttle in shuttles)
-                    if (shuttle.Destination==site && !shuttle.Loading && !shuttle.Paused && !shuttle.Blocked && site.Priority!=Urgency.Paused)
+                    if (shuttle.Destination==site && !shuttle.Loading && !shuttle.Paused && !shuttle.Blocked &&
+                        shuttle.Stage!=SupplyStage.Holding && site.Priority!=Urgency.Paused)
                         coming+=Mathf.Max(0,shuttle.Truck.ReportedSupply.stock);
                 SupplyRun assigned=null;
                 // Automatic trucks can be reassigned away from their home site.
@@ -520,6 +526,12 @@ namespace Siltline
                 destination=FindStop(destination.Site,destination.Group);
                 if (!destination.Valid) { ResetSupply(); routeNotice="Destination no longer available"; }
             }
+            // Stay with a delivery when another truck takes it over.
+            if (truck==null && destination.Service!=null)
+            {
+                InspectTruck(destination.Service.Truck);
+                routeNotice=null;
+            }
             if (truck==null) SuggestTruck();
             if (truck==null) tracking=false;
         }
@@ -637,7 +649,7 @@ namespace Siltline
             if (driver!=null)
             {
                 if (!IdleTruck(driver)) { detail=Report(driver).Why; return new("Choose truck",Action.SupplyStep,Trucks); }
-                if (driver.Holding) detail=Join(Report(driver).State," · Send ends hold");
+                if (driver.Holding) detail=Report(driver).Why;
                 else if (selected) detail=TruckSummary(driver);
                 if (selected && driver==truck) return new(Join("Send ",driver.Call),Action.QuickSupply);
                 return SendChoice(stop,source,driver,false);
@@ -665,10 +677,8 @@ namespace Siltline
 
         string CargoText(TruckReport report) => report.Cargo<0?"No cargo report":Pair(report.Cargo,report.Capacity);
 
-        static string DeliveryName(SupplyLine line) => line.Destination?.Name??line.Target.Call;
-
         string TruckTrip(SupplyLine line,TruckReport report) =>
-            line==null?report.State:Join(report.State," · ",DeliveryName(line));
+            line==null?report.State:Join(report.State," · ",line.Recipient);
 
         void TruckOrderRow(Rect r)
         {
@@ -771,7 +781,7 @@ namespace Siltline
                 if (recent!=null && !roster)
                 {
                     float size=width*.24f;
-                    Text(Join(recent.Truck.Call," sent to ",DeliveryName(recent)),x+5,y+bar*.5f,14,calm,Type.Heavy,max:width-size-12);
+                    Text(Join(recent.Truck.Call," sent to ",recent.Recipient),x+5,y+bar*.5f,14,calm,Type.Heavy,max:width-size-12);
                     StationButton(new Rect(r.xMax-size,y,size,bar),"Detach",Action.CancelSupply,0,quiet,"Stop the delivery you just started");
                     y+=bar+4;
                 }
@@ -831,7 +841,7 @@ namespace Siltline
             if (editing!=null)
             {
                 detail=Join(truck.Call," · ",report.State," · Preview");
-                note=Join("Still serving ",DeliveryName(editing));
+                note=Join("Still serving ",editing.Recipient);
             }
             else if (line!=null)
             {
