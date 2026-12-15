@@ -86,6 +86,7 @@ namespace Siltline
                 Include(destination.Position);
                 if (truck!=null) Include(truck.Position);
                 if (pickup!=null) Include(pickup.Position);
+                if (Operating?.Bay is Vector2 bay) Include(bay);
             }
             else
             {
@@ -402,7 +403,8 @@ namespace Siltline
             bool preview=DraftReady && !draggingTruck;
             // Only the selected trip gets a quiet reference between terminals.
             // It has no arrows: the truck's current leg owns the direction.
-            if (truck!=null && pickup!=null && destination.Valid && (preview || Operating!=null))
+            if (truck!=null && pickup!=null && destination.Valid &&
+                (preview || Operating is { Stage:not SupplyStage.Holding }))
             {
                 var a=OnSupplyMap(pickup.Position);
                 var b=OnSupplyMap(destination.Position);
@@ -438,12 +440,22 @@ namespace Siltline
                     }
                     continue;
                 }
-                if (!draft && (Report(g).Waiting || line.Stage is SupplyStage.Loading or SupplyStage.Station or SupplyStage.Unloading))
-                    continue;
+                if (!draft)
+                {
+                    // A hold can send a truck to a waiting point. Never extend
+                    // that leg past its bay, even before an order arrives.
+                    if (line.Stage==SupplyStage.Holding)
+                    {
+                        if (!line.Bay.HasValue) continue;
+                    }
+                    else if (Report(g).Waiting || line.Stage is SupplyStage.Loading or SupplyStage.Station
+                        or SupplyStage.Unloading or SupplyStage.Standby) continue;
+                }
                 bool loading=draft?Game.PickupFirst(vehicle.Stock,vehicle.Goal,g.Position,pickup,destination.Group):line.Loading;
                 var site=draft?(loading?pickup:destination.Site):line.BaySite;
                 var bay=draft?null:line.Bay;
-                if (!bay.HasValue && site!=null && Game.DropPoint(site,out var proposed)) bay=proposed;
+                // Until a bay is reported, aim at the known stop. Probing for
+                // a free bay would consult live traffic and expire leases.
                 var stop=bay??site?.Position??(draft?destination.Position:line.Target.Position);
                 if (selected) selectedStop=stop;
                 TruckCourse(start,stop,!draft && g.ActiveOrder?g.Course:null,color,true,selected);
@@ -505,7 +517,8 @@ namespace Siltline
                 if (destination.Valid)
                 {
                     var end=Point(destination.Position);
-                    if (pickup!=null) Stroke(Point(pickup.Position),end,1.6f,amber);
+                    if (pickup!=null && truck!=null && Operating?.Stage!=SupplyStage.Holding)
+                        Stroke(Point(pickup.Position),end,1.4f,Fade(ice,.32f));
                     if (truck!=null)
                     {
                         var vehicle=Point(TruckPosition(truck));
@@ -805,7 +818,7 @@ namespace Siltline
                 if (slot!=0)
                 {
                     float angle=(slot-1)*Mathf.PI/4;
-                    p+=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(48*(1+(slot-1)/8));
+                    p+=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(55*(1+(slot-1)/8));
                     if (!bounds.Contains(p)) continue;
                 }
                 var box=new Rect(p.x-width*.5f,p.y-width*.5f,width,width);

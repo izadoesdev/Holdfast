@@ -79,6 +79,8 @@ namespace Siltline.Editor
                 foreach (var size in sizes) CheckTags(hud,size,home,3);
                 Park();
                 var last=Park();
+                Require(game.AssignSupply(second,home,post)==null,"could not stage loading truck");
+                game.SupplyFor(second).Set(SupplyStage.Loading);
                 Require(game.AssignSupply(last,home,post)==null,"could not assign parked truck");
                 game.PauseSupply(last,true);
                 int waiting=0;
@@ -96,7 +98,7 @@ namespace Siltline.Editor
                 {
                     Require(game.AssignSupply(g,home,post)==null,"could not stage shared trip");
                     var line=game.SupplyFor(g);
-                    line.Stage=SupplyStage.Delivery;
+                    line.Set(SupplyStage.Delivery);
                     line.Loading=false;
                     line.Bay=bay;
                 }
@@ -116,6 +118,13 @@ namespace Siltline.Editor
                     Require(gap+.01f>=FieldHud.RouteGap*hud.Scale && Vector2.Dot(direction,two.b-two.a)>0,
                         $"parallel trucks merged or reversed at {size}, gap {gap:F2} pixels");
                 }
+                var hold=game.SupplyFor(first);
+                hold.Set(SupplyStage.Holding,post);
+                hold.Bay=Vector2.Lerp(first.Position,bay,.5f);
+                var waitingTrip=hud.PreviewSupply(sizes[1],first);
+                Require(waitingTrip.stop==hold.Bay && waitingTrip.leg.Count==1,"holding truck ignored its waiting point");
+                game.PauseSupply(first,true);
+                Require(hud.PreviewSupply(sizes[1],first).leg.Count==0,"paused truck still showed a driving leg");
                 TruckReports(game,hud,post);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
@@ -192,11 +201,18 @@ namespace Siltline.Editor
             Require(free!=held && held!=moving && moving!=free,"unassigned truck states indistinguishable");
             foreach (SupplyStage stage in Enum.GetValues(typeof(SupplyStage)))
             {
-                bool group=stage is SupplyStage.Following or SupplyStage.Station or SupplyStage.Waiting;
+                bool group=stage is SupplyStage.Following or SupplyStage.Station or SupplyStage.Waiting or SupplyStage.Standby;
                 Require(game.AssignSupply(g,home,group?null:post,group?target:null)==null,"report assignment");
                 var line=game.SupplyFor(g);
-                line.Stage=stage;
                 line.Loading=stage is SupplyStage.Pickup or SupplyStage.Loading or SupplyStage.Empty or SupplyStage.Reserved;
+                var subject=stage switch
+                {
+                    SupplyStage.Empty or SupplyStage.Reserved => home,
+                    SupplyStage.RoadPaused or SupplyStage.Stocked or SupplyStage.Inbound or
+                        SupplyStage.Blocked or SupplyStage.Holding => post,
+                    _ => null
+                };
+                line.Set(stage,subject,group?target:null,game.Groups[2].Call);
                 Check(stage.ToString());
             }
         }
