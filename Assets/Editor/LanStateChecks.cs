@@ -76,6 +76,28 @@ namespace Siltline.Editor
             Require(!new BattleOrder(Request.Hold,blue) { Side=-1 }.Apply(a).Ok && Synced(),
                 "local cross-side order was applied");
 
+            var engineer=a.OwnGroups[0];
+            var plot=a.FindSite(a.Rival,Works.Outpost,a.Rival.Yard,180,16);
+            Require(plot.HasValue,"missing outpost plot");
+            var build=new BattleOrder(Request.Commission,value:(int)Works.Outpost)
+                { Side=-1, Point=plot.Value, Yaw=180, Teams=new(){engineer} };
+            Send(build);
+            int job=a.Rival.Works[0].Ticket;
+            var watch=new BattleOrder(Request.Watch)
+                { Side=-1, Ticket=job, Watch=default(PostRoster).With(Role.Line,true) };
+            var help=new BattleOrder(Request.Help) { Side=-1, Ticket=job, Teams=new(){engineer} };
+            var cancel=new BattleOrder(Request.CancelWork) { Side=-1, Ticket=job };
+            Send(watch);
+            Send(help);
+            Send(cancel);
+            Send(build);
+            Send(watch,false);
+            Send(help,false);
+            Send(cancel,false);
+            Require(a.Company.Works.Count==0 && a.Rival.Works.Count==1 && a.Rival.Works[0].Watch.Slots==0,
+                "late construction order changed the replacement or the other force");
+            Send(new(Request.CancelWork) { Side=-1, Ticket=a.Rival.Works[0].Ticket });
+
             Send(new(Request.Move,blue) { Side=0, Point=goal });
             Require(blue.Issued>0 && red.Issued==0,"solo default moved both squads");
             Send(new(Request.Move,red) { Side=-1, Point=goal });
