@@ -840,7 +840,7 @@ namespace Siltline
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
             var before = Menu;
-            var panels=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page);
+            var panels=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage);
             if (controls && keyboard!=null) KeyboardOrders(keyboard);
             Settle();
             TrenchNeeded=0;
@@ -853,7 +853,7 @@ namespace Siltline
                 TrenchNeeded=Game.PlanOccupation(Selection,aimTrench ? AimPoint : WorldMouse,TrenchPlaces);
             // A keyboard transition invalidates the hit from the previous panel.
             if (controls && mouse!=null && Menu==before && Modal==wasModal &&
-                panels==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page))
+                panels==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage))
                 MouseOrders(mouse, hit, fieldLabel);
             // Recorded before the loading screen returns early, so a long frame
             // while the field is being prepared is caught too.
@@ -1047,7 +1047,7 @@ namespace Siltline
         {
             var result=Lan.Active ? Lan.Submit(order) : order.Apply(Game);
             if (result.Pending) sentRequest=true;
-            else if (result.Ok && Training.Active) Training.Accepted(order);
+            else if (result.Ok && Training.Active) Training.Accepted(in order);
             return result;
         }
 
