@@ -451,7 +451,9 @@ namespace Siltline.Editor
             Require(game.Towns.Count==5 && game.Rules.Deadline==0,"setup");
             SettledTowns(game);
             TownTrips(game);
-            for (int i=0;i<20*100;++i) { game.Tick(); replay.Tick(); }
+            while (game.Seconds<DeliverySchedule.First+DeliverySchedule.Period) { game.Tick(); replay.Tick(); }
+            Require(game.Rival.Serials[(int)Role.Line]==2,"first truck failed to put a second squad in the field");
+            while (game.Seconds<100) { game.Tick(); replay.Tick(); }
             Require(game.StateHash()==replay.StateHash() && game.RivalScore>0,"opening stalled or diverged");
             ReportResponse(replay);
             Flags(replay);
@@ -471,22 +473,24 @@ namespace Siltline.Editor
                 $"{challenge.Seconds:F1}s (company {challenge.CompanyScore}, rival {challenge.RivalScore}, replay {challenge.StateHash():X})";
             bool defended=false;
             var deployed=new HashSet<Role>();
-            int peakLines=0;
+            int peakLines=0,earlyPosts=0;
             while (game.Winner==0 && game.Ticks<20*(Town.Standard+120))
             {
                 game.Tick();
                 if (game.Ticks%100!=0) continue;
                 int staffed=0;
-                int lines=0;
+                int lines=0,posts=0;
                 foreach (var s in game.Sections(-1))
                 {
                     if (s.Wiped || s.Safe || !s.Leader.Mobile) continue;
                     if (s.Role==Role.Line) ++lines;
+                    if (s.Role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper) ++posts;
                     foreach (var town in game.Towns)
                         if (Vector2.Distance(s.Position,town.Center)<(s.Stats.Human?Town.Radius:40))
                             deployed.Add(s.Role);
                 }
                 peakLines=Mathf.Max(peakLines,lines);
+                if (game.Seconds<=600) earlyPosts=Mathf.Max(earlyPosts,posts);
                 foreach (var town in game.Towns)
                     if (town.Owner<0)
                         foreach (var g in game.ResidentDesk.Units)
@@ -498,7 +502,9 @@ namespace Siltline.Editor
             Require(defended && game.Result==Ending.TownsLost && game.RivalScore>=Town.Standard,
                 $"passive battle: defended={defended}, score {game.RivalScore} at {game.Seconds}s");
             Require(game.Seconds>=Town.Standard/5+Town.Seconds,"faster than a five-town sweep");
-            Require(peakLines<=2 && deployed.Contains(Role.AntiArmor) && deployed.Contains(Role.Guard) &&
+            Require(earlyPosts>=game.Towns.Count && peakLines<=game.Towns.Count,
+                $"staffing five flags: {earlyPosts} sections by minute ten, peak rifles={peakLines}");
+            Require(deployed.Contains(Role.AntiArmor) && deployed.Contains(Role.Guard) &&
                 deployed.Contains(Role.AFV) && (deployed.Contains(Role.IFV) || deployed.Contains(Role.Tank)),
                 $"town deployments: {string.Join(", ",deployed)}, peak rifles={peakLines}, {game.Seconds:F0}s, {game.Rival.Count}/{game.Rival.Slots} units, "+
                 $"{game.Rival.Personnel} people, {game.Rival.Supplies} stores, IFV researched={game.Rival.CanRecruit(Role.IFV)}");

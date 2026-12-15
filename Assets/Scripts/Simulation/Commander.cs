@@ -128,6 +128,7 @@ namespace Siltline
         readonly HashSet<int> claimed = new HashSet<int>();
         readonly HashSet<int> assault = new HashSet<int>();
         readonly Dictionary<int,int> recovering=new();
+        readonly HashSet<int> lightDuty=new();
         enum Service { Freight, Reload, Aid, Recovery, Workshop, Relay, Standby }
         readonly struct Request
         {
@@ -519,7 +520,13 @@ namespace Siltline
                 {
                     int losses=g.Wounded+g.Dead;
                     hurt.TryGetValue(g.Id,out int before);
-                    if (losses>before) scars.Add((g.Position,tick));
+                    if (losses>before)
+                    {
+                        scars.Add((g.Position,tick));
+                        lightDuty.Remove(g.Id);
+                    }
+                    if (losses<before && recovering.ContainsKey(g.Id)) recovering[g.Id]=tick+300;
+                    if (losses*2<g.People.Length) lightDuty.Remove(g.Id);
                     hurt[g.Id]=losses;
                 }
                 if (!review || g.Party>=0 || g.Safe) continue;
@@ -653,7 +660,7 @@ namespace Siltline
             {
                 if (!runs.TryGetValue(g.Id,out var run)) runs[g.Id]=run=new Run();
                 if (!g.AllowsDispatch || g.LowAmmo || recovering.ContainsKey(g.Id) ||
-                    g.Role==Role.Medic && (OnDuty(g) || (g.Wounded+g.Dead)*2>=g.People.Length))
+                    g.Role==Role.Medic && (OnDuty(g) || NeedsRest(g)))
                 {
                     assigned.Add(g.Id);
                     if (!g.Pending) run.Active=false;
@@ -1037,6 +1044,7 @@ namespace Siltline
                 service=role;
             }
             bool townMatch=towns.Count>0;
+            int posts=line+guard+atTeams+roster[(int)Role.Sniper];
             if (canOrder && crews>0 && sawArmor>0) Need(Role.AntiArmor);
             if (townMatch && canOrder && crews>0)
             {
@@ -1044,9 +1052,9 @@ namespace Siltline
                 Need(Role.Line);
                 Need(Role.AntiArmor);
                 Need(Role.Guard);
-                // When all posts are occupied, fund a spare through the usual
-                // queue before asking a group to leave a scoring town.
-                if (line<2 && TownStalled(false) && Eligible(Role.Line)) service??=Role.Line;
+                // One section per flag and one relief. Save the people from
+                // successive trucks too: a single later load can't staff a squad.
+                if (posts<=towns.Count) service??=Role.Line;
                 // Save the first vehicle crew for a relay rather than tying
                 // up the last slot before its research completes.
                 Need(Role.AFV);
@@ -1084,7 +1092,9 @@ namespace Siltline
             bool due=NextBuild(minutes,out var next,out var at);
             // Make room for reinforcements and research before the next
             // optional purchase. A report-driven response keeps its budget.
-            bool build=due && room && !needsPost && (!saveForUnit || next.Type==Works.Research && line>=1 ||
+            // In Town Control the first truck can send a second squad straight
+            // out. Staff the lab from the next delivery.
+            bool build=due && room && !needsPost && (!saveForUnit || next.Type==Works.Research && line>=(townMatch?2:1) ||
                 next.Type==Works.ForwardBase && sawArmor==0 && crews>0);
             int budget=build ? Mathf.Max(Skirmish.Price(next.Type,next.Span*1.3f),Mathf.CeilToInt(next.Supplies)) : 0;
             if (needsPost && tick>=buildRetry && room && own.Supplies>=Blueprint.Of(PostType).Cost)
@@ -1158,18 +1168,14 @@ namespace Siltline
                 Offer(vehicle.Value,119);
                 if (!recruit.HasValue && !own.Sites[0].Lost) return;
             }
-            if (townMatch)
+            if (!townMatch)
             {
-                // Specialists occupy a real post too. Only fill vacancies
-                // with extra rifles once the mixed roster has been funded.
-                int posts=line+guard+atTeams+roster[(int)Role.Sniper];
-                if (posts<towns.Count && line<2) Offer(Role.Line,105);
+                if (line<2) Offer(Role.Line,112);
+                else if (guard==0) Offer(Role.Guard,110);
             }
-            else if (line<2) Offer(Role.Line,112);
-            else if (guard==0) Offer(Role.Guard,110);
             if (saveForUnit && !recruit.HasValue) return;
             if (shortages>0 && roster[(int)Role.Hauler]==0) Offer(Role.Hauler,100);
-            if (guard==1 && minutes>=8) Offer(Role.Guard,78);
+            if (guard==1 && minutes>=8 && (!townMatch || posts<=towns.Count)) Offer(Role.Guard,78);
             if (line>=2 && medic==0 && (casualties>0 || hasArmour)) Offer(Role.Medic,68+Mathf.Min(30,casualties*4));
             // A second crew needs a backlog. A timer alone used to consume a scarce slot.
             if (!own.OpenCountry && crews<2 && backlogWork && minutes>5) Offer(Role.Engineer,46);
@@ -1186,6 +1192,24 @@ namespace Siltline
             foreach (var p in g.People)
                 points+=p.Condition switch { Condition.Fit=>2,Condition.Injured or Condition.Exhausted=>1,_=>0 };
             return points;
+        }
+
+        bool NeedsRest(Group g) => g.Stats.Human && (g.Wounded+g.Dead)*2>=g.People.Length &&
+            !lightDuty.Contains(g.Id);
+
+        // An uncollected loss has no replacement on the way. The medic still
+        // gets the pickup from Needs, even after the survivors return to duty.
+        bool AwaitingCare(Group g)
+        {
+            foreach (var p in g.People)
+            {
+                if (p.Duty==Duty.Evacuated || p.CarePartner!=null) return true;
+                if (p.Condition is Condition.Unable or Condition.Injured && Covered(p.Position,false)) return true;
+                if (!p.Recovered || own.Personnel==0) continue;
+                int share=Mathf.CeilToInt((float)g.Stats.Cost/g.Stats.Members);
+                if (own.Supplies>=Mathf.RoundToInt(share*(100-own.Bonus(Tech.Cadre))/100f)) return true;
+            }
+            return false;
         }
 
         Vector2 RecoveryPoint(Group g,bool stock)
@@ -1935,8 +1959,17 @@ namespace Siltline
                 // availability for the next construction order.
                 if (g.Role is Role.Mole or Role.Engineer or Role.Specialist or Role.Hauler or Role.Workshop or Role.Ambulance) continue;
                 if (g.Role==Role.Medic && OnDuty(g)) continue;
-                bool casualties=g.Stats.Human && (g.Wounded+g.Dead)*2>=g.People.Length;
+                bool casualties=NeedsRest(g);
                 bool low=g.LowAmmo;
+                // Give each replacement a muster and a roll call. Only a change
+                // in strength buys more time at the yard.
+                if (casualties && !low && recovering.TryGetValue(g.Id,out int due) && Covered(g.Position,false))
+                {
+                    if (tick<due && AwaitingCare(g)) continue;
+                    recovering.Remove(g.Id);
+                    lightDuty.Add(g.Id);
+                    casualties=false;
+                }
                 bool delivery=low && supplied.Contains(g.Id);
                 if (casualties || low && (!delivery || g.EmptyAmmo))
                 {
@@ -1962,6 +1995,11 @@ namespace Siltline
                 if (Profile.Armored(g.Role))
                 {
                     if (!runs.TryGetValue(g.Id,out var run) || !run.Active) armour.Add(g);
+                    continue;
+                }
+                if (towns.Count==0 && lightDuty.Contains(g.Id) && g.Role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper)
+                {
+                    if (!Engaged(g,tick)) Defend(g,tick,reports);
                     continue;
                 }
                 if (g.Role==Role.AntiArmor && hunting) { hunters.Add(g); continue; }
