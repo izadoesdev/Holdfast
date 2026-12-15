@@ -46,6 +46,7 @@ namespace Siltline
         }
         internal string Error { get; private set; }
         internal bool Connected { get; private set; }
+        internal bool RemoteClosed { get; private set; }
         internal string[] Found { get; private set; } = Array.Empty<string>();
 
 #if UNITY_WEBGL
@@ -193,7 +194,11 @@ namespace Siltline
             try
             {
                 double now = Now;
-                if (udp != null) Discover(now);
+                if (udp != null)
+                {
+                    try { Discover(now); }
+                    catch (SocketException) { StopDiscovery(); }
+                }
                 if (connecting != null)
                 {
                     if (!connecting.IsCompleted)
@@ -209,17 +214,24 @@ namespace Siltline
                 Flush(now);
                 if (Connected) Read(now);
             }
-            catch (SocketException e) { Fail(e.Message); }
+            catch (SocketException e) { SocketFailure(e); }
+        }
+
+        bool SocketFailure(SocketException e)
+        {
+            RemoteClosed = e.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.Shutdown;
+            return Fail(e.Message);
         }
 
         internal LanLink Accept()
         {
-            if (closed || listener == null || !listener.Poll(0, SelectMode.SelectRead)) return null;
+            if (closed || listener == null) return null;
             LanLink guest = null;
             try
             {
+                if (!listener.Poll(0, SelectMode.SelectRead)) return null;
                 guest = new LanLink { peer = listener.Accept() };
-                if (Local(((IPEndPoint)guest.peer.RemoteEndPoint).Address))
+                if (guest.peer.RemoteEndPoint is IPEndPoint remote && Local(remote.Address))
                 {
                     guest.Ready();
                     return guest;
@@ -256,7 +268,7 @@ namespace Siltline
             {
                 writeDeadline = Now + 15;
                 try { Flush(Now); }
-                catch (SocketException e) { return Fail(e.Message); }
+                catch (SocketException e) { return SocketFailure(e); }
             }
             return Connected;
         }
@@ -277,7 +289,7 @@ namespace Siltline
                     return;
                 }
                 if (error != SocketError.Success) throw new SocketException((int)error);
-                if (n == 0) { Fail("The other player disconnected."); return; }
+                if (n == 0) { RemoteClosed = true; Fail("The other player disconnected."); return; }
                 writeDeadline = now + 15;
                 BytesSent += n;
                 written += n;
@@ -304,6 +316,7 @@ namespace Siltline
                 {
                     // A FIN can follow the final score in the same read loop.
                     // Let the consumer drain complete frames before reporting it.
+                    RemoteClosed = true;
                     if (incoming.Count == 0) Fail("The other player disconnected.");
                     return;
                 }
