@@ -188,6 +188,8 @@ namespace Siltline
         static readonly Works[] rebuildOrder={Works.Research,Works.ForwardBase,Works.Clinic};
         readonly System.Comparison<Group> compareGroups;
         int escort=-1;
+        readonly List<Group> unescorted=new(4);
+        readonly Dictionary<int,Group> escortTargets=new(4);
         const int MemberLimit=24;
         readonly Dictionary<int,int> avoidBuildings=new();
         // Site indices are stable. Positive keys are reported bases, negative
@@ -1680,6 +1682,7 @@ namespace Siltline
         void StartLeg(CommandPost reports)
         {
             bool fromCheckpoint=plan==Approach.Stop;
+            escortTargets.Clear();
             // A new leg starts clean: no pair, and no fight met on the last one.
             support=flank=-1;
             diversion=null;
@@ -2215,19 +2218,7 @@ namespace Siltline
                 for (int i=0;i<armour.Count;i++)
                 {
                     var vehicle=armour[i];
-                    Group closest=null;
-                    float distanceSquared=float.PositiveInfinity;
-                    foreach (var group in reports.Units)
-                    {
-                        if (!group.Ready || group.Party>=0 || !group.Stats.Human ||
-                            group.Role is Role.Medic or Role.Engineer || group.ReportedAt<0 ||
-                            tick-group.ReportedAt>=CommandPost.Expiry || recovering.ContainsKey(group.Id)) continue;
-                        float d=(vehicle.Position-group.Position).sqrMagnitude;
-                        if (d>=distanceSquared) continue;
-                        closest=group;
-                        distanceSquared=d;
-                    }
-                    Support(vehicle,closest?.Position ?? Frontier,"Support the line",i,tick);
+                    SupportLine(vehicle,reports,i,tick);
                 }
                 return;
             }
@@ -2432,6 +2423,33 @@ namespace Siltline
             Task(vehicle,new Direction(vehicle.Id,at,reason),tick,refresh?100:200,refresh);
         }
 
+        void SupportLine(Group vehicle,CommandPost reports,int slot,int tick)
+        {
+            var anchor=Frontier;
+            // Spare vehicles cover the nearest secured stop. Before the first
+            // stop, or between attacks, stay with a nearby team on the line.
+            if (assault.Count>0 && secured>0)
+            {
+                for (int i=0;i<secured-1;++i)
+                    if ((vehicle.Position-stops[i]).sqrMagnitude<(vehicle.Position-anchor).sqrMagnitude) anchor=stops[i];
+            }
+            else
+            {
+                float distanceSquared=float.PositiveInfinity;
+                foreach (var group in reports.Units)
+                {
+                    if (!group.Ready || group.Party>=0 || !group.Stats.Human || assault.Contains(group.Id) ||
+                        group.Role is Role.Medic or Role.Engineer || group.ReportedAt<0 ||
+                        tick-group.ReportedAt>=CommandPost.Expiry || recovering.ContainsKey(group.Id)) continue;
+                    float d=(vehicle.Position-group.Position).sqrMagnitude;
+                    if (d>=distanceSquared) continue;
+                    anchor=group.Position;
+                    distanceSquared=d;
+                }
+            }
+            Support(vehicle,anchor,"Support the line",slot,tick);
+        }
+
         void Escort(CommandPost reports, int tick)
         {
             Accompany(reports,tick);
@@ -2444,25 +2462,36 @@ namespace Siltline
             }
             primary??=armour[Mathf.Max(0,Attacks-1)%armour.Count];
             escort=primary.Id;
-            // Keep the original assignment stable. Additional vehicles share
-            // the moving groups, with separate destinations even for one group.
-            Group lead=null,other=null;
+            unescorted.Clear();
             foreach (var g in reports.Units)
-            {
-                if (!assault.Contains(g.Id)) continue;
-                if (lead==null || (g.Position-primary.Position).sqrMagnitude<(lead.Position-primary.Position).sqrMagnitude)
-                { other=lead; lead=g; }
-                else other=g;
-            }
-            if (lead==null) return;
-            Support(primary,lead.Position,"Support "+lead.Call,0,tick);
+                if (assault.Contains(g.Id)) unescorted.Add(g);
+            if (unescorted.Count==0) return;
+
             int slot=0;
+            Assign(primary,slot);
             foreach (var vehicle in armour)
+                if (vehicle!=primary) Assign(vehicle,++slot);
+
+            void Assign(Group vehicle,int lane)
             {
-                if (vehicle==primary) continue;
-                ++slot;
-                var group=slot%2==1 && other!=null ? other : lead;
-                Support(vehicle,group.Position,"Support "+group.Call,slot,tick);
+                if (unescorted.Count==0)
+                {
+                    escortTargets.Remove(vehicle.Id);
+                    SupportLine(vehicle,reports,lane,tick);
+                    return;
+                }
+                // Keep pairs through the leg even when their paths cross.
+                // Reports are in group ID order, so the first wins a tie.
+                if (!escortTargets.TryGetValue(vehicle.Id,out var group) || !unescorted.Contains(group))
+                {
+                    group=unescorted[0];
+                    foreach (var candidate in unescorted)
+                        if ((candidate.Position-vehicle.Position).sqrMagnitude<(group.Position-vehicle.Position).sqrMagnitude)
+                            group=candidate;
+                    escortTargets[vehicle.Id]=group;
+                }
+                unescorted.Remove(group);
+                Support(vehicle,group.Position,"Support "+group.Call,lane,tick);
             }
         }
 
