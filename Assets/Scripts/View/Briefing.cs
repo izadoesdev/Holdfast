@@ -751,6 +751,11 @@ namespace Siltline
                 for (int i=0;i<item.Labels.Length;i++)
                     Option(new Rect(controls+i*width,at,width-6,pitch-5),item.Labels[i],Action.SetPreference,selected==i,row*10+i);
             }
+            if (System.Array.IndexOf(prefs.Rows,prefs.Diagnostics)>=0)
+            {
+                Text("Local keeps logs on this device for 14 days.",x,y+400,18,paper,max:r.xMax-x);
+                Text("Share also sends match totals to Databuddy. No player IDs or log files.",x,y+426,18,paper,max:r.xMax-x);
+            }
             Shade(new Rect(x,y+460,r.xMax-x,40),slate,ink);
             Text(help,x+12,y+480,18,paper,max:r.xMax-x-24);
             Block(r.x,y+505,r.width,1,steel);

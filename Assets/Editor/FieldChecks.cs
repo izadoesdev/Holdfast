@@ -223,6 +223,8 @@ namespace Siltline.Editor
             return $"First load {first:F2} ms, repeat {repeat:F2} ms per load";
         }
         static string LanState(Vale vale) => LanStateChecks.Run(vale);
+        static string Databuddy() => MatchSharing.Verify(false);
+        static string DatabuddyLive() => MatchSharing.Verify(true);
         static string Balance(Vale vale) => BalanceChecks.Run(vale);
         static string Targeting(Vale vale) => BalanceChecks.Targeting(vale);
         static string Pacing() => BalanceChecks.Pacing();
@@ -333,6 +335,7 @@ namespace Siltline.Editor
             Vale vale=Vale.Load();
             SurveyIsolation();
             LanState(vale);
+            Databuddy();
             Research(vale);
             Endurance(vale);
             Logistics(vale);
