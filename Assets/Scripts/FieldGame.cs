@@ -901,6 +901,7 @@ namespace Siltline
         {
             if (!message.HasValue || Game.Ticks-message.Value.At >= CommandPost.Expiry) return;
             var report = message.Value;
+            if (Game.Headquarters.Surrendered(report.Key)) return;
             if (!Picture.TryGetValue(report.Key,out var old) || old.At <= report.At)
                 Picture[report.Key] = report;
         }

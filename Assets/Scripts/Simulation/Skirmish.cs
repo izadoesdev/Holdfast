@@ -312,6 +312,7 @@ namespace Siltline
         {
             if (s.Role==Role.Drone) StepDrone(s,radio);
             if (s.Isolated || s.Safe || s.Wiped) return;
+            if (s.Side<0 && s.Stats.Human && s.Party<0 && (Ticks+s.Id)%5==0 && CheckSurrender(s)) return;
             if (s.InboundOrder) FinishArrival(s);
             if (!s.Stats.Human && !s.Leader.Mobile)
             {
@@ -478,15 +479,94 @@ namespace Siltline
             }
         }
 
+        // A section decides together. A separated member, an active rescue
+        // or someone still on the stairs prevents a group surrender.
+        Section SurrenderWitness(Section s)
+        {
+            int mobile=0, shaken=0;
+            var leader=s.Leader;
+            if (!leader.Mobile) return null;
+            foreach (var p in s.People)
+            {
+                if (p.Health==Condition.Dead) continue;
+                if (p.Inside || p.InCare || DistanceSquared(p.Position,leader.Position)>12*12) return null;
+                if (!p.Mobile) continue;
+                ++mobile;
+                if (p.Shaken) ++shaken;
+            }
+            bool depleted=mobile*2<=s.People.Length;
+            if (Ticks<s.EntryLostUntil)
+            {
+                if (!depleted && shaken*2<mobile) return null;
+            }
+            else if (!depleted || shaken<mobile || !leader.UnderFire(Ticks)) return null;
+
+            // A radio contact or the player's camera cannot accept a surrender.
+            var area=Nearby(leader.Position,16);
+            for (int y=area.yMin;y<area.yMax;y++)
+            for (int x=area.xMin;x<area.xMax;x++)
+            for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
+            {
+                if (p.Team.Side<0 || !p.Team.Stats.Human || !p.Mobile ||
+                    p.Inside && (!p.WatchingPost || p.Ducked) || DistanceSquared(p.Position,leader.Position)>16*16) continue;
+                if (new Look(p,Ticks,true).Sees(Map,leader)) return p.Team;
+            }
+            return null;
+        }
+
+        bool CheckSurrender(Section s)
+        {
+            var witness=SurrenderWitness(s);
+            if (witness==null) { s.BreakingSince=-1; return false; }
+            if (s.BreakingSince<0) s.BreakingSince=Ticks;
+            if (Ticks-s.BreakingSince<(Ticks<s.EntryLostUntil ? 1 : 2)*Production.TicksPerSecond) return false;
+            Surrender(s,witness);
+            return true;
+        }
+
+        // Only allocate the final radio message once the decision is final.
+        void Surrender(Section s,Section witness)
+        {
+            var point=s.Position;
+            var keys=new List<int>(s.People.Length);
+            foreach (var p in s.People)
+            {
+                if (p.Health!=Condition.Dead) keys.Add(p.Key);
+                p.StandDown(Ticks);
+            }
+            s.Safe=s.Surrendered=true;
+            s.BreakingSince=-1;
+            s.Garrison=null;
+            s.Mission=null;
+            s.ExitPost=null;
+            s.ExitRally=null;
+            s.Accepted=default;
+            s.Destination=point;
+            var record=ResidentDesk.Units[s.Id];
+            record.PendingWork=null;
+            s.LastReceived=record.Issued;
+            Retire(s,inland);
+            foreach (var team in blue)
+                foreach (var p in team.People)
+                    if (p.Target?.Team==s) p.DropContact(Ticks);
+            outbound.Send(witness,Supported(witness),()=>
+            {
+                Headquarters.ConfirmSurrender(keys,point,Ticks);
+                foreach (var drone in Drones)
+                    if (drone.LastDroneReport is Sighting seen && Headquarters.Surrendered(seen.Key))
+                        drone.LastDroneReport=null;
+            });
+        }
+
         // Vehicles can retire on the next step. A foot section has to be
         // checked as a whole: an incapacitated person can still be rescued.
         void Retire(Section s,Radio radio)
         {
-            s.Wiped=true;
+            s.Wiped=!s.Surrendered;
             --Of(s.Side).Count;
             Leave(s);
             s.Queue.Clear();
-            s.Respond(s.Stats.Human ? "No survivors" : "Destroyed");
+            s.Respond(s.Surrendered ? "Surrendered" : s.Stats.Human ? "No survivors" : "Destroyed");
             radio.Report(s,Supported(s));
         }
 
@@ -582,6 +662,7 @@ namespace Siltline
                         planner.PurchaseResult(Role.Hauler,OrderUnit(force,Role.Hauler,true),Ticks);
                         break;
                     default:
+                        if (teams[d.Group].Safe) break;
                         if (d.Kind==Directive.Garrison)
                             HoldPosition(teams[d.Group],Map.Structures[d.Building],d.Reason);
                         else
@@ -710,6 +791,8 @@ namespace Siltline
                 {
                     Mix(s.Stats.OrderId); Mix(s.Reserve); Real(s.Spacing); Mix(s.NextAreaEvent);
                     if (s.Holding) Mix(-1);
+                    if (s.Surrendered) Mix(-2);
+                    if (s.BreakingSince>=0) Mix(s.BreakingSince);
                     if (s.Role!=Role.Mortar) continue;
                     Mix(s.LaidAt); Mix(s.NextMortar);
                     if (s.PendingAssignment is Vector2 job) { Real(job.x); Real(job.y); }

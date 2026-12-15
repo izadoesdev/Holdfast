@@ -49,6 +49,23 @@ namespace Siltline
         public int Fatalities { get; private set; }
         public readonly List<Dispatch> Log = new List<Dispatch>();
         public readonly Dictionary<int, Sighting> Contacts = new Dictionary<int, Sighting>();
+        // Person keys are never reused. Old radio packets cannot turn a
+        // confirmed surrender back into a hostile map contact.
+        readonly HashSet<int> surrendered=new();
+        internal readonly List<(int key,Vector2 point,int until)> WhiteFlags=new();
+        internal bool Surrendered(int key) => surrendered.Contains(key);
+        internal void ConfirmSurrender(List<int> keys,Vector2 point,int now)
+        {
+            if (Surrendered(keys[0])) return;
+            foreach (int key in keys)
+            {
+                surrendered.Add(key);
+                Contacts.Remove(key);
+            }
+            WhiteFlags.Add((keys[0],point,now+8*Production.TicksPerSecond));
+            ReviewPending=true;
+            LogAt(now,"Enemy surrendered / "+Skirmish.Grid(point),true);
+        }
         // A second drone can skip a map marker already on its way to this desk.
         internal readonly HashSet<int> PendingDroneReports=new();
         readonly List<int> expired = new List<int>();
@@ -133,7 +150,7 @@ namespace Siltline
 
         internal void Receive(Sighting report, int now)
         {
-            if (now - report.At >= Expiry) return;
+            if (now - report.At >= Expiry || Surrendered(report.Key)) return;
             if (Contacts.TryGetValue(report.Key, out var old) && old.At >= report.At) return;
             // Freshness itself affects which contact the commander prioritises.
             ReviewPending=true;
@@ -148,6 +165,8 @@ namespace Siltline
 
         internal void Expire(int now)
         {
+            for (int i=WhiteFlags.Count-1;i>=0;i--)
+                if (WhiteFlags[i].until<=now) WhiteFlags.RemoveAt(i);
             expired.Clear();
             foreach (var pair in Contacts)
                 if (now - pair.Value.At >= Expiry) expired.Add(pair.Key);
@@ -227,7 +246,8 @@ namespace Siltline
                     g.CaptionAt = now;
                 }
             }
-            if (report.Safe)
+            if (report.Surrendered) LogAt(now,g.Call+" / Surrendered",true);
+            else if (report.Safe)
             {
                 LogAt(now,$"{g.Call} / All personnel home",false,report.AtPoint,report.At);
                 Net?.Home(g, now);
@@ -251,6 +271,7 @@ namespace Siltline
             g.OnMission=report.OnMission;
             g.Acknowledged = report.Number;
             g.Safe = report.Safe;
+            g.Surrendered=report.Surrendered;
             g.Busy = report.Working;
             g.WorkPaused=report.Paused;
             g.Feedback = report.Response;
@@ -270,7 +291,7 @@ namespace Siltline
         internal readonly EntryReport Entry;
         public readonly OrderReply Reply;
         public bool Unable => Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short or OrderReply.HeldUp;
-        public readonly bool Safe, Contact, Moving, Working, Paused, OnMission;
+        public readonly bool Safe, Surrendered, Contact, Moving, Working, Paused, OnMission;
         public readonly Vector2 AtPoint, Destination;
         public readonly string Response, GarrisonName;
         public readonly PersonReport[] People;
@@ -286,6 +307,7 @@ namespace Siltline
             Reply=s.Leader.HeldUp && (s.Reply is OrderReply.Update or OrderReply.Acknowledged)
                 ? OrderReply.HeldUp : s.Reply;
             Safe = s.Safe;
+            Surrendered=s.Surrendered;
             Destination = s.Destination;
             Working = s.Work != null;
             OnMission=s.Mission!=null;
@@ -425,6 +447,7 @@ namespace Siltline
             int localDelay = spotter ? 1 : 4 + Mathf.RoundToInt(observer.Fatigue*10) + (2-s.Radio)*4;
             messages.Add(new Message(now + localDelay, () =>
             {
+                if (s.Safe || desk.Surrendered(sighting.Key)) return;
                 foreach (var p in s.People)
                 {
                     if (p == observer || !p.Mobile) continue;
@@ -446,7 +469,7 @@ namespace Siltline
             messages.Add(new Message(now+1+response/(p.Team.Radio+1), () =>
             {
                 // The team can finish or abandon the trip before this member hears it.
-                if (p.Team.LastOrder==serial && p.LastOrder<serial && !p.Team.Wiped) order();
+                if (p.Team.LastOrder==serial && p.LastOrder<serial && !p.Team.Wiped && !p.Team.Safe) order();
             }));
         }
     }

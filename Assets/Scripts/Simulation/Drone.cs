@@ -109,6 +109,7 @@ namespace Siltline
             radio.Send(s,Supported(s),()=>
             {
                 desk.PendingDroneReports.Remove(report.Key);
+                if (s.Safe || desk.Surrendered(report.Key)) return;
                 desk.Receive(report,Ticks);
                 if (!s.LastDroneReport.HasValue || report.At>s.LastDroneReport.Value.At)
                     s.LastDroneReport=report;

@@ -150,6 +150,8 @@ namespace Siltline
         }) + .0015f*Mathf.Min(Experience,60);
 
         float RestThreshold => Composure - .12f*Fatigue - (Health == Condition.Injured ? .14f : 0);
+        internal bool Shaken => Strain>=RestThreshold || Health is Condition.Injured or Condition.Exhausted;
+        internal bool InCare => patient!=null || Helper!=null || Duty==Duty.Evacuated;
 
         public Person(string name, Section team, Vector2 at, int key, int slot)
         {
@@ -241,16 +243,23 @@ namespace Siltline
             StopApproach();
         }
 
-        void StopApproach()
+        internal void StandDown(int tick)
+        {
+            StopApproach(retiring:true);
+            DropContact(tick);
+            Seen=Heard=null;
+        }
+
+        void StopApproach(bool retiring=false)
         {
             Abandon();
             Goal=Position;
-            if (patient!=null || !Mobile || Duty is Duty.Resting or Duty.SeekingShelter) return;
+            if (!retiring && (patient!=null || !Mobile || Duty is Duty.Resting or Duty.SeekingShelter)) return;
             steps.Clear();
             pendingFoot=startingOrder=Short=Stalled=false;
             destination=Position;
             Velocity=Vector2.zero;
-            Duty=Duty.Waiting;
+            if (Mobile) Duty=Duty.Waiting;
         }
 
         bool Route(Battlefield map, Vector2 point, Duty next, bool replanning=false,List<Vector2> refugePath=null)
@@ -1075,6 +1084,8 @@ namespace Siltline
 
         public Structure Garrison;
         public bool Safe, Isolated;
+        internal bool Surrendered;
+        internal int EntryLostUntil, BreakingSince=-1;
         public string Response { get; private set; }
         internal OrderReply Reply { get; private set; }
         internal void Respond(string message,OrderReply reply=OrderReply.Update)

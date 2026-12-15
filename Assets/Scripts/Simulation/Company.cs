@@ -486,6 +486,7 @@ namespace Siltline
         internal bool RecentFire(int now) => now-LastFireReport<160;
         internal bool UnderFire, PinnedDown;
         public bool Ready => Present > 0 && !Safe;
+        internal bool Surrendered { get; set; }
         // Last received damage report, not the live actor behind a delayed link.
         internal int Hull => Stats.Human || People==null || Dead>0 ? 0 :
             Mathf.Max(0,Profile.Durability(Role)-People[0].Injuries);
@@ -557,6 +558,7 @@ namespace Siltline
         internal string DescribeActivity(out ActivityDetail detail)
         {
             detail=ActivityDetail.Other;
+            if (Surrendered) return "Surrendered";
             if (Safe) return "Home";
             if (ReportedAt<0 || People==null) return "Awaiting report";
             if (Dead==People.Length) return Stats.Human?"No survivors":"Destroyed";

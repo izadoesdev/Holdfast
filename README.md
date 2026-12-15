@@ -614,6 +614,17 @@ An even match favours the occupant. Press **X** to stop trying to enter.
 The team card reports each person's floor, stairs or doorway as news arrives.
 The marker and card share that radio delay.
 
+### Surrender
+
+Enemy infantry can surrender as a group after losing an entrance or when
+a depleted team stays under pressure. The survivors must be together,
+outside and close enough for your infantry to witness the surrender.
+Someone still inside, separated or receiving help can delay the decision.
+
+The group immediately stops fighting and contesting ground. Once your team
+reports it, a white flag marks the spot for eight seconds and the radio log
+records the surrender. Survivors leave play without counting as deaths.
+
 ### Individual soldiers
 
 Select a squad and press **I** to follow an individual. **J** finds the

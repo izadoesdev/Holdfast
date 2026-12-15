@@ -915,6 +915,7 @@ namespace Siltline
             Team.Garrison=null;
             Team.Accepted.Building=null;
             Team.Destination=Team.Position;
+            Team.EntryLostUntil=tick+8*Production.TicksPerSecond;
             Team.Respond("Lost entry to "+house.Name,OrderReply.Refused);
             Team.NextReport=tick;
         }

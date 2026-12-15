@@ -313,6 +313,7 @@ namespace Siltline.Editor
             Encounters();
             Infantry();
             StepContact();
+            Surrender();
             MoteContact();
             Smoke();
             SpatialAudio();
@@ -1594,6 +1595,88 @@ namespace Siltline.Editor
                 }
             }
             Require(inside && outside,$"close window encounter: inside {inside}, outside {outside}");
+        }
+
+        static void Surrender()
+        {
+            var flat=Vale.Load();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            flat.props=new[]{new Vale.Prop {model="Farm",x=210,z=211,size=1,radius=3.6f}};
+            var game=new Skirmish(flat);
+            var town=new Town(game.Map,0);
+            Section Place(int side,Vector2 at)
+            {
+                var team=game.StageCheck(side,Role.Line,at);
+                // Isolate the decision and radio round trip from fresh injuries.
+                foreach (var p in team.People) p.NextRound=int.MaxValue;
+                return team;
+            }
+            var red=Place(-1,town.Center);
+            var leader=red.Leader;
+            foreach (var p in red.People)
+            {
+                p.Wound(p.Slot>=3,game.Ticks);
+                p.Strain=1;
+            }
+            Advance(game,3);
+            Require(!red.Surrendered && red.BreakingSince<0,"surrender without a witness");
+            var blue=Place(1,leader.Position-Vector2.right*8);
+            var sample=new List<Person>{blue.Leader,leader};
+            town.Sample(sample);
+            Require(town.Contested,"surrender fixture outside town");
+            foreach (var p in red.People) p.Strain=1;
+            for (int i=0;i<15 && red.BreakingSince<0;i++) game.Tick();
+            Require(red.BreakingSince>=0 && !red.Safe,"no hesitation before surrender");
+            var far=red.People[1];
+            far.Position=far.Previous=leader.Position+Vector2.up*30;
+            for (int i=0;i<6;i++) game.Tick();
+            Require(red.BreakingSince<0 && !red.Safe,"distant teammate surrendered remotely");
+            far.Position=far.Previous=leader.Position+Vector2.up*2;
+            foreach (var p in red.People) p.Strain=1;
+            int before=0;
+            for (int i=0;i<90 && !red.Safe;i++)
+            {
+                before=game.Rival.Count;
+                game.Tick();
+            }
+            Require(red.Surrendered && red.Safe && !red.Wiped && game.Rival.Count==before-1 &&
+                game.Headquarters.WhiteFlags.Count==0,"surrender skipped radio delay or counted a wipe");
+            Require(Array.TrueForAll(red.People,p=>!p.Mobile && !p.TravelPending && p.Target==null &&
+                p.Health!=Condition.Dead) && Array.TrueForAll(blue.People,p=>p.Target?.Team!=red),
+                "surrender left an active participant or caused death");
+            town.Sample(sample);
+            Require(!town.Contested && town.Claim>0,"surrendered team kept contesting the town");
+            var old=new Sighting(leader.Key,game.Ticks-1,"Delayed",leader.Position,leader.Facing,Role.Line);
+            var report=game.ResidentDesk.Units[red.Id];
+            for (int i=0;i<150 && (!report.Surrendered || game.Headquarters.WhiteFlags.Count==0);i++) game.Tick();
+            Require(report.Surrendered && !report.Ready && report.Activity=="Surrendered" && report.Dead==0 &&
+                game.ResidentDesk.Fatalities==0,$"unexpected final report {report.Activity}, {report.Dead} dead");
+            Require(game.Headquarters.WhiteFlags.Count==1,"no confirmed white flag");
+            game.Headquarters.Receive(old,game.Ticks);
+            Require(!game.Headquarters.Contacts.ContainsKey(leader.Key),"delayed sighting restored a surrendered contact");
+            var visible=new List<VisibleEnemy>();
+            game.VisibleEnemies(1,visible);
+            Require(!visible.Exists(v=>v.Key==leader.Key),"surrendered person still visible as a rival");
+            Advance(game,9);
+            Require(game.Headquarters.WhiteFlags.Count==0 && game.Headquarters.Surrendered(leader.Key),
+                "expiring the marker reset surrender");
+
+            // A lost entry also affects a battered but still mobile squad.
+            game=new Skirmish(flat);
+            var house=game.Map.Structures.Find(b=>b.Model=="Farm");
+            var away=(house.Door-house.Center).normalized;
+            var guests=Place(-1,house.Door+away*2);
+            var hosts=Place(1,house.Door+away*8);
+            foreach (var p in hosts.People) p.Facing=-away;
+            foreach (var p in guests.People) p.Wound(false,game.Ticks);
+            Advance(game,2);
+            Require(!guests.Surrendered && !hosts.Surrendered,"ordinary contact triggered surrender");
+            guests.Garrison=house;
+            foreach (var p in guests.People) Require(p.Hold(game.Map,house,guests.LastOrder),"entry refused");
+            foreach (var p in guests.People) p.GiveGround(game.Map,game.Ticks);
+            Advance(game,3);
+            Require(guests.Surrendered && guests.Garrison==null && !hosts.Surrendered &&
+                Array.TrueForAll(house.Holders,p=>p==null || p.Team!=guests),"lost entry left hostile reservations");
         }
 
         static void DoorContest()

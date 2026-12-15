@@ -224,6 +224,13 @@ namespace Siltline
                 var p=MapPoint(Game.Rally);
                 Icon(20,p.x-1,p.y-14,15,amber);
             }
+            foreach (var flag in Game.Headquarters.WhiteFlags)
+            {
+                var at=MapPoint(flag.point);
+                Dot(at,18,ink);
+                Icon(20,at.x-7,at.y-7,14,white);
+                if ((at-mouse).sqrMagnitude<81) hint="Enemy surrendered";
+            }
             foreach(var g in Units)
             {
                 if(g.Safe || g.ReportedAt<0 || g.Archived(Game.Ticks)) continue;
@@ -969,6 +976,10 @@ namespace Siltline
             }
             if(Game.HasRally && Project(Game.Rally.World(Game.Map.Elevation(Game.Rally)),out var rally))
                 Marker(rally,"Rally point","G to clear",20,amber,Action.Block,0,bounds,RallyKey);
+            foreach (var flag in Game.Headquarters.WhiteFlags)
+                if (Project(flag.point.World(Game.Map.Elevation(flag.point)+1.8f),out var at))
+                    Marker(at,"Enemy surrendered",null,20,white,Action.Block,0,bounds,~flag.key,
+                        alpha:Mathf.Clamp01((flag.until-Game.Ticks)*Skirmish.Step));
             if (near>.01f)
                 foreach(var b in Buildings)
                 {

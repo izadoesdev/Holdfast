@@ -1633,7 +1633,8 @@ namespace Siltline
                 var f=activeContacts[i];
                 if (f.SeenAt==Time.frameCount) continue;
                 // Changing the setting must also remove hidden models while paused.
-                if (changed || RevealEnemies || f.Vehicle is { WreckTick: >=0 }) { HideContact(f); continue; }
+                if (changed || RevealEnemies || f.Vehicle is { WreckTick: >=0 } ||
+                    f.Vehicle==null && game.Headquarters.Surrendered(f.Person.Key)) { HideContact(f); continue; }
                 f.SmokeSeconds=f.SmokeWeight=0;
                 f.Missing+=elapsed;
                 if (f.Missing<FadeEnd && (f.LastRoom<0 || !buildings[f.LastRoom].Data.Collapsed &&
