@@ -81,39 +81,33 @@ namespace Siltline
             return elapsed<ramp ? covered : 1-covered;
         }
 
-        public bool Advance()
+        public bool Advance() => Advance(null);
+
+        internal bool Advance(Skirmish game)
         {
-            ++tick;
-            int left=Due-tick;
             Previous=Position;
+            int left=Due-(tick+1), since=tick+1-last;
             bool unload=left==0;
+            bool leaving=unload || Deliveries>0 && since<=TravelTicks;
+            bool visible=leaving || left<=TravelTicks+UnloadTicks;
+            var next=leaving ? Vector2.Lerp(bay,terminus,TravelProgress(unload ? 0 : since)) :
+                visible ? Vector2.Lerp(terminus,bay,TravelProgress(TravelTicks+UnloadTicks-left)) : terminus;
+            // Hold the schedule as well as the cab. No credit while blocked,
+            // and no jump ahead to catch up when the spur opens again.
+            if (visible && game!=null && game.WreckInWay(Role.Hauler,next,next,approach)) return false;
+
+            ++tick;
             if (unload)
             {
                 ++Deliveries;
                 last=tick;
                 due+=Interval*20;
             }
-            int since=tick-last;
-            Loaded=left>0;
-            if (Deliveries>0 && since<=TravelTicks)
-            {
-                State=Freight.Homebound;
-                Position=Vector2.Lerp(bay,terminus,TravelProgress(since));
-                Visible=true;
-                Loaded=false;
-            }
-            else if (left<=TravelTicks+UnloadTicks)
-            {
-                State=left>UnloadTicks ? Freight.Outbound : Freight.Unloading;
-                Position=Vector2.Lerp(terminus,bay,TravelProgress(TravelTicks+UnloadTicks-left));
-                Visible=true;
-            }
-            else
-            {
-                State=Freight.Loading;
-                Visible=false;
-                Previous=Position=terminus;
-            }
+            Position=next;
+            Visible=visible;
+            Loaded=!leaving && left>0;
+            State=leaving ? Freight.Homebound : !visible ? Freight.Loading :
+                left>UnloadTicks ? Freight.Outbound : Freight.Unloading;
             return unload;
         }
     }
@@ -336,6 +330,32 @@ namespace Siltline
 
         public Site Producer(Works type) => Company.Producer(type);
 
+        // Combat can leave a wreck after the traffic snapshot, just before
+        // production. Check current hulls on both sides, including lost loads.
+        internal bool WreckInWay(Role role,Vector2 from,Vector2 to,Vector2 facing,float radius=0)
+        {
+            bool Blocks(Role chassis,Vector2 at,Vector2 axis)
+            {
+                if (radius==0 && from==to) return Routes.Overlap(role,from,facing,chassis,at,axis);
+                // Sweep the whole exit leg, including both overhangs. Foot
+                // sections and unaligned muster plots reserve their usual pad.
+                var leg=to-from;
+                var size=radius>0 ? Vector2.one*radius : Routes.WreckSize(role);
+                var wreck=Routes.WreckSize(chassis);
+                float yaw=Vector2.SignedAngle(leg==Vector2.zero ? facing : leg,Vector2.right);
+                return Footprint.Overlap((from+to)*.5f,yaw,leg.magnitude+2*size.x,2*size.y,
+                    at,Vector2.SignedAngle(axis,Vector2.right),2*wreck.x,2*wreck.y,0);
+            }
+            foreach (var p in vehicles)
+                if (p.Health==Condition.Dead && !p.Team.Safe && !p.Recovered && !p.WreckExpired(Ticks) &&
+                    Blocks(p.Team.Role,p.Position,p.Facing)) return true;
+            foreach (var side in sides)
+                foreach (var site in side.Sites)
+                    if (!site.Lost && site.Run is { Wrecked:true } run && Map.Routes.Free(run.Position,Travel.Wheel) &&
+                        Blocks(Role.Hauler,run.Position,run.Facing)) return true;
+            return false;
+        }
+
         internal bool FindBay(Force f,Role role,out Vector2 at)
         {
             var profile=Profile.Roster[(int)role];
@@ -355,7 +375,8 @@ namespace Siltline
                         if ((at-p.Position).sqrMagnitude<room*room) { available=false; break; }
                     if (!available) break;
                 }
-                if (available && !Underfoot(f,at,radius)) return true;
+                if (available && !Underfoot(f,at,radius) &&
+                    !WreckInWay(role,at,at,Vector2.right,profile.Human ? radius : Routes.WreckSize(role).magnitude)) return true;
             }
             at=origin;
             return false;
@@ -559,7 +580,7 @@ namespace Siltline
             if (f.AdvanceResearch() is ResearchNode completed)
                 desk.LogAt(Ticks,"Research complete / "+completed.Name);
             int recruits=f.NextRecruits;
-            if (!f.Sites[0].Lost && f.Inbound.Advance())
+            if (!f.Sites[0].Lost && f.Inbound.Advance(this))
             {
                 f.Supplies+=f.DeliveryStores;
                 f.Personnel+=recruits;

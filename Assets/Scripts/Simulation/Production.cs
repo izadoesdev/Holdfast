@@ -335,9 +335,10 @@ namespace Siltline
         {
             var stats=item.Stats;
             float radius=stats.Human ? .49f : 3.2f;
-            bool Clear(Vector2 a,Vector2 b)
+            bool Clear(Vector2 a,Vector2 b,bool gate=false)
             {
                 if (f.Inbound.Reserved(b,radius) || Underfoot(f,b,radius)) return false;
+                if (WreckInWay(item.Role,a,gate ? a+item.Front*3 : b,item.Front,stats.Human ? radius : 0)) return false;
                 if (f.Inbound.Visible && Battlefield.DistanceToLine(f.Inbound.Position,a,b)<radius+3) return false;
                 foreach (var p in people)
                 {
@@ -358,7 +359,7 @@ namespace Siltline
                 for (int j=0;j<stats.Members && open;j++)
                 {
                     var a=item.Start(j);
-                    open=Map.Routes.OpenSegment(a,a+front*3,stats.Travel) && Clear(a,a);
+                    open=Map.Routes.OpenSegment(a,a+front*3,stats.Travel) && Clear(a,a,true);
                 }
                 if (!open) continue;
                 // At home, navigate around scenery to a free gathering point

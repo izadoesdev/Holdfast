@@ -539,13 +539,45 @@ namespace Siltline.Editor
             vehicle.Position=vehicle.Previous=at;
             Require(!game.FindBay(game.Company,Role.Hauler,out var occupied) || occupied!=at,"spawned through driver");
             vehicle.Wound(false,game.Ticks);
-            Require(game.FindBay(game.Company,Role.Hauler,out var free) && free==at,"wreck reserved a spawn bay");
+            Require(!game.FindBay(game.Company,Role.Hauler,out var alternate) || alternate!=at,"spawned through a fresh wreck");
+            game.Tick();
+            Require(team.Wiped && game.Company.Count==count-1 && traffic.Contains(vehicle.Driver) &&
+                vehicle.Driver.Wreck && !vehicle.Driver.Moving && vehicle.Position==at,"wreck moved, held its slot or vanished from traffic");
             game.Map.Routes.Block(at,1,Travel.Wheel);
             game.Tick();
-            Require(team.Wiped && game.Company.Count==count-1 && !traffic.Contains(vehicle.Driver) &&
-                vehicle.Position==at,"wreck moved, held its slot or blocked traffic");
-            Require(vehicle.Scrapped && new Motion(vehicle,1,game.Ticks).Recovered,
-                "new works left a wreck inside their footprint");
+            Require(vehicle.Scrapped && !traffic.Contains(vehicle.Driver) && vehicle.Position==at &&
+                new Motion(vehicle,1,game.Ticks).Recovered,"new works left a wreck inside their footprint");
+
+            game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            Require(game.FindBay(f,Role.Hauler,out var bay),"no clear muster plot");
+            void WreckAt(Vector2 point)
+            {
+                var hull=game.StageCheck(1,Role.Hauler,point).Leader;
+                hull.Position=hull.Previous=point;
+                hull.Wound(false,game.Ticks);
+            }
+            var recruit=new Production { Source=f.Sites[0], Role=Role.Hauler, MainApproach=f.Inbound.Approach };
+            Require(game.TryExit(f,recruit,out _),"no clear recruit exit");
+            var gate=recruit.Start(0);
+            WreckAt(bay);
+            WreckAt(gate);
+            var spur=new DeliverySchedule(f.Yard);
+            int due=DeliverySchedule.First*Production.TicksPerSecond;
+            for (int i=0;i<due;i++) spur.Advance();
+            WreckAt(spur.Position);
+            var incoming=new DeliverySchedule(f.Yard);
+            for (int i=0;i<due;i++) incoming.Advance(game);
+            Require(incoming.Deliveries==0 && incoming.Speed==0 && incoming.Position!=spur.Position,
+                "incoming freight drove through a wreck or credited the load");
+            while (game.Ticks<Person.WreckTicks-1) game.AdvancePoseClock();
+            Require(!game.FindBay(f,Role.Hauler,out var other) || other!=bay,"wreck released the bay early");
+            Require(!game.TryExit(f,recruit,out _) || recruit.Start(0)!=gate,"recruits spawned through a wreck");
+            game.AdvancePoseClock();
+            Require(game.FindBay(f,Role.Hauler,out var reopened) && reopened==bay,"expired wreck kept the bay");
+            Require(game.TryExit(f,recruit,out _) && recruit.Start(0)==gate,"expired wreck kept the recruit gate");
+            for (int i=0;i<due && incoming.Deliveries==0;i++) incoming.Advance(game);
+            Require(incoming.Deliveries==1 && incoming.Position==spur.Position,"freight failed to resume after expiry");
         }
 
         static void UnloadingBay()
@@ -672,7 +704,8 @@ namespace Siltline.Editor
             stop.Sample(game,run,.5f);
             Require(!stop.Handling && !stop.Received,"destroyed load reached the lift");
             Require(run.Wrecked && run.DamageTick==tick && run.Cargo==0 && !run.Loaded && !run.Moving &&
-                !run.Linked && run.Speed==0 && !game.Map.Routes.Traffic.Contains(run.Driver),"loss not inert");
+                !run.Linked && run.Speed==0 && game.Map.Routes.Traffic.Contains(run.Driver) && run.Driver.Wreck &&
+                !run.Driver.Moving,"lost truck missing from traffic or still moving");
             for (int i=1;i<SupplyRun.ReplacementTicks-1;i++) game.Tick();
             Require(run.Wrecked && run.ReplacementRemaining==1 && run.Deliveries==0 && site.Ammo==0 &&
                 game.Inbound.Deliveries>0,"early recovery, phantom delivery or stopped edge schedule");
@@ -682,7 +715,7 @@ namespace Siltline.Editor
             int stores=game.Sites[0].Ammo;
             game.Tick();
             Require(game.Sites[0].Ammo==stores-120 && run.Cargo==120 &&
-                game.Map.Routes.Traffic.Contains(run.Driver),"replacement cargo or traffic registration");
+                game.Map.Routes.Traffic.Contains(run.Driver) && !run.Driver.Wreck,"replacement cargo or traffic registration");
             Until(Freight.Homebound);
             Require(unload && stop.Received && run.Deliveries==1 && run.Linked && site.Ammo==120 && run.Cargo==0,
                 "missing partial unload or incorrect delivery credit");
