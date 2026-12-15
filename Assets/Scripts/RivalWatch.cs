@@ -15,7 +15,7 @@ namespace Siltline
         // A group's first shot at the company after a minute without one is
         // an arrival; it was seen coming if the player's map or eyes had any
         // of its people since it was last out of sight for a minute.
-        const int Quiet=1200, Window=200;
+        const int Quiet=1200, Window=200, MaxWave=2;
         readonly Skirmish game;
         readonly Dictionary<int,Person> byKey=new();
         readonly List<int> lastFire=new(), detected=new(), lastSeen=new();
@@ -23,7 +23,7 @@ namespace Siltline
         int known;
         // Arrivals: tick, resident section, seconds of warning, and whether
         // the shot was at the company's main position (within 45 m of Alder).
-        internal readonly List<(int tick,int section,float warning,bool main)> Arrivals=new();
+        readonly List<(int tick,int section,float warning,bool main,string call,string task,Vector2 at)> Arrivals=new();
         // What each arriving group had been ordered to do, for the debrief.
         internal readonly Dictionary<string,int> Tasks=new();
 
@@ -45,8 +45,8 @@ namespace Siltline
                     if (now-lastFire[s.Id]>Quiet)
                     {
                         float warning=detected[s.Id]>=0 ? (now-detected[s.Id])*Skirmish.Step : 0;
-                        Arrivals.Add((now,s.Id,warning,(p.Target.Position-game.Company.Sites[0].Position).sqrMagnitude<45*45));
                         string task=(game.ResidentDesk.Units[s.Id].Task ?? "none")+(warning<15 ? " (sudden)" : "");
+                        Arrivals.Add((now,s.Id,warning,(p.Target.Position-game.Company.Sites[0].Position).sqrMagnitude<45*45,s.Call,task,s.Position));
                         Tasks.TryGetValue(task,out int n);
                         Tasks[task]=n+1;
                     }
@@ -93,15 +93,16 @@ namespace Siltline
         }
 
         // The most groups arriving within any ten seconds.
-        internal int Wave()
+        int Wave(out int start)
         {
+            start=0;
             int most=0;
             var seen=new HashSet<int>();
             for (int i=0;i<Arrivals.Count;i++)
             {
                 seen.Clear();
                 for (int j=i;j<Arrivals.Count && Arrivals[j].tick-Arrivals[i].tick<Window;j++) seen.Add(Arrivals[j].section);
-                most=Mathf.Max(most,seen.Count);
+                if (seen.Count>most) { most=seen.Count; start=i; }
             }
             return most;
         }
@@ -220,7 +221,7 @@ namespace Siltline
         {
             var problems=new List<string>();
             if (hold.Arrivals==0) problems.Add("no attack reached the company");
-            if (hold.Wave>2) problems.Add($"{hold.Wave} groups opened fire within 10 s");
+            if (hold.Wave>MaxWave) problems.Add($"{hold.Wave} groups opened fire within 10 s");
             int planned=0, most=0, kinds=0;
             foreach (var kind in new[]{Approach.Advance,Approach.Flank,Approach.Feint,Approach.Probe})
             {
@@ -322,8 +323,19 @@ namespace Siltline
                     if (a.warning<15) ++tally.Sudden;
                 }
                 tally.Arrivals+=watch.Arrivals.Count;
-                int wave=watch.Wave();
+                int wave=watch.Wave(out int start);
                 tally.Wave=Mathf.Max(tally.Wave,wave);
+                // Preserve the original assignment. At debrief the group may
+                // already have new orders, or have left the field altogether.
+                if (wave>MaxWave)
+                {
+                    int end=watch.Arrivals[start].tick+Window;
+                    for (int i=start;i<watch.Arrivals.Count && watch.Arrivals[i].tick<end;i++)
+                    {
+                        var a=watch.Arrivals[i];
+                        tally.Detail+=$" [tick {a.tick} {a.call} at {a.at}, {a.task}]";
+                    }
+                }
                 int failures=tally.Failures, changed=tally.Changed;
                 Score(game.Resident,tally);
                 foreach (var pair in watch.Tasks) tally.Detail+=$" [{pair.Key} {pair.Value}]";
