@@ -207,31 +207,42 @@ namespace Siltline
         int Shortfall(Force f,Site site,SupplyRun run) =>
             site.Goal-Mathf.Max(site.Ammo,Known(f,site))-Pending(f,site,run);
 
+        Site FightingAt(CommandPost desk,Site target,Site from) => Contested(desk,target,Ticks) ? target :
+            from!=null && Contested(desk,from,Ticks) ? from : null;
+
         // A parked, empty truck picks its next road. Returns the reason it waits.
         void Choose(Force f,SupplyRun run)
         {
-            Site best=null, own=null;
+            var desk=Desk(f.Side);
+            Site best=null, opening=null;
             float top=0;
             // Why it waits, as a kind and a site: the text is made only when it changes.
             int wait=0;
             Site about=null;
-            foreach (var s in f.Sites) if (s.Run==run) { own=s; break; }
             foreach (var n in f.Sites)
             {
                 if (!n.Node || n.Lost || n.Parent==null || n==run.Avoid && Ticks<run.AvoidUntil) continue;
                 int need=Shortfall(f,n,run);
-                if (need<30) continue;
-                if (n.Priority==Urgency.Paused) { if (best==null) { wait=1; about=n; } continue; }
+                bool first=n.Run==run && !run.Linked && n.Type==Works.ForwardBase;
+                if (need<30 && !first) continue;
+                if (n.Priority==Urgency.Paused) { if (best==null && wait!=3) { wait=1; about=n; } continue; }
                 var from=n.Parent;
+                if (FightingAt(desk,n,from) is Site unsafeSite)
+                {
+                    if (best==null) { wait=3; about=unsafeSite; }
+                    continue;
+                }
+                if (first) opening=n;
+                if (need<30) continue;
                 int available=(from==f.Sites[0] ? from.Ammo : Known(f,from))-Floor(f,from);
-                if (available<30) { if (best==null) { wait=2; about=from; } continue; }
+                if (available<30) { if (best==null && wait!=3) { wait=2; about=from; } continue; }
                 float distance=Vector2.Distance(run.Position,from.Position)+Vector2.Distance(from.Position,n.Position);
                 // The emptier a site is against its target, the sooner it is served:
                 // a near, half-full FOB must not starve an empty outpost.
                 float shortfall=Mathf.Clamp01(need/(float)Mathf.Max(1,n.Goal));
                 float score=Mathf.Min(need,f.RoadLoad)*(.25f+3*shortfall*shortfall)*(n.Priority==Urgency.High ? 3 : 1)/(60+distance);
                 // A FOB's own truck favours its own road.
-                if (n==own) score*=1.5f;
+                if (n.Run==run) score*=1.5f;
                 // A site headquarters believes empty comes first.
                 if (Known(f,n)<=0) score*=2;
                 if (score<=top) continue;
@@ -240,10 +251,8 @@ namespace Siltline
             }
             // One trip opens the link even if another truck stocked the base.
             // Once linked, wait at the yard until there is cargo to move.
-            bool linking=best==null && !run.Linked && own!=null && own.Type==Works.ForwardBase &&
-                !own.Lost && own.Parent!=null && own.Priority!=Urgency.Paused &&
-                (own!=run.Avoid || Ticks>=run.AvoidUntil);
-            if (linking) best=own;
+            bool linking=best==null && opening!=null;
+            if (linking) best=opening;
             if (best==null && (run.Home-run.Base).sqrMagnitude>.01f)
             {
                 // Nothing to carry: wait in the main yard, never on a forward
@@ -261,7 +270,8 @@ namespace Siltline
                     run.WaitKind=wait;
                     run.WaitAbout=about;
                     run.Reason=wait==1 ? $"Waiting: road to {about.Name} paused" :
-                        wait==2 ? $"Waiting: no stores at {about.Name}" : "Waiting: all sites stocked";
+                        wait==2 ? $"Waiting: no stores at {about.Name}" :
+                        wait==3 ? $"Waiting: fighting at {about.Name}" : "Waiting: all sites stocked";
                 }
                 run.Destination=null;
                 return;
@@ -318,6 +328,19 @@ namespace Siltline
                     run.ReplacePad(replacement);
                 }
                 var old=run.State;
+                bool review=(Ticks+i)%10==0;
+                // The road can close during the loading clock. Release the
+                // reservation here, before the driver leaves the pickup.
+                if (review && run.Decided && run.AtHome && run.Destination!=null &&
+                    FightingAt(desk,run.Destination,run.Source)!=null) run.Decided=false;
+                // An empty trip to a forward pickup has no cargo to return.
+                if (review && old==Freight.Homebound && !run.TurnedBack && run.Source!=null &&
+                    run.Destination!=null && run.Home!=run.Base && Contested(desk,run.Source,Ticks))
+                {
+                    run.Reason=$"Turned back: fighting at {run.Source.Name}";
+                    run.Source=run.Destination=null;
+                    run.ReplacePad(run.Base);
+                }
                 if (run.AtHome && (run.TurnedBack || run.Cargo>0 && !run.Decided))
                 {
                     // Back at the pickup with the load it could not deliver.
@@ -330,21 +353,34 @@ namespace Siltline
                     if (run.TurnedBack)
                     {
                         run.TurnedBack=false;
-                        run.Avoid=run.Destination;
-                        run.AvoidUntil=Ticks+1200;
-                        if (run.Destination!=null) desk.LogAt(Ticks,$"Road to {run.Destination.Name} blocked / truck turned back",true,run.Position);
+                        if (!run.Fighting)
+                        {
+                            run.Avoid=run.Destination;
+                            run.AvoidUntil=Ticks+1200;
+                            if (run.Destination!=null) desk.LogAt(Ticks,$"Road to {run.Destination.Name} blocked / truck turned back",true,run.Position);
+                        }
+                        run.Fighting=false;
                     }
                     run.Destination=null;
                     run.Decided=false;
                     old=run.State;
                 }
                 if (old==Freight.Loading && run.Cargo==0 && !run.Decided && run.AtHome &&
-                    (!run.Idle || (Ticks+i)%10==0)) Choose(f,run);
+                    (!run.Idle || review)) Choose(f,run);
                 run.MayPlan=!settle && !planned;
                 run.Planned=false;
                 int shipment=run.Tick(Map);
                 planned|=run.Planned;
                 if (run.State!=Freight.Loading) run.Decided=false;
+                // Recheck at the bay as well, before the first unloading tick.
+                if ((review || old!=run.State) && !run.TurnedBack && run.Destination is Site to &&
+                    (run.State==Freight.Outbound || run.State==Freight.Blocked && run.Loaded ||
+                     run.State==Freight.Unloading && old!=Freight.Unloading) && Contested(desk,to,Ticks))
+                {
+                    run.TurnBack(Map.Routes,fighting:true);
+                    run.Reason=$"Turned back: fighting at {to.Name}";
+                    desk.LogAt(Ticks,$"Road to {to.Name}: fighting reported / truck turned back",true,run.Position);
+                }
                 if (old==Freight.Wrecked && !run.Wrecked)
                     desk.LogAt(Ticks,site.Name+" / replacement truck loading");
                 if (shipment>0)
