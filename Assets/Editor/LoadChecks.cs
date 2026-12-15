@@ -20,13 +20,12 @@ namespace Siltline.Editor
         {
             var vale = Vale.Load();
             ReportSnapshots(vale);
-            // The editor compiles generic code the first time any path runs it,
-            // which an IL2CPP player does ahead. The first five seconds of each
-            // battle are left out for that, but on the 480 m map the commanders'
-            // first decisions come later: play the same battle once unmeasured.
+            // Mono first compiles the trench index dictionaries about 90 seconds
+            // into this battle. Exercise them and the commanders on a separate
+            // map before measuring the same four minutes from a fresh start.
             var warm = new Skirmish(vale);
             warm.StageWorst(12);
-            for (int i = 0; i < 60*20; ++i) warm.Tick();
+            for (int i = 0; i < 2*60*Production.TicksPerSecond; ++i) warm.Tick();
             var game = new Skirmish(vale);
             game.StageWorst(12);
             return Measure(game,Minutes*60*20,"worst case");
@@ -139,6 +138,8 @@ namespace Siltline.Editor
         // the first five seconds of each battle (the editor compiles each method
         // on first use, which an IL2CPP player never does) and any tick in which
         // the editor's garbage collector ran (its heap is the whole editor's).
+        // The compiled methods stay warm for the lifetime of the assembly.
+        [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
         internal sealed class Budget : IDisposable
         {
             internal const double TickMax = 2, FrameMax = 6, TickP99 = 1;

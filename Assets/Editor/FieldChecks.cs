@@ -6,6 +6,8 @@ using UnityEngine;
 
 namespace Siltline.Editor
 {
+    // Soak warm-up belongs to the loaded assembly, even across Play sessions.
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class FieldChecks
     {
         [MenuItem("Siltline/Test FOB Alder")]
