@@ -478,7 +478,8 @@ Look for green woodland fabric, flared helmets and paired orange armbands
 on the rival's infantry. Their vehicles have their own bodies and names.
 Hover an individual enemy report to see which unit was spotted and when.
 The Veles IFV and Sova relay fill the same roles as the Badger and Swift.
-The rival's supply trucks have long bonnets and paired white bars.
+Look for the Sova's round dish and the Veles's low bow and twin rear doors.
+The rival's supply trucks carry exposed crates behind slatted sides.
 
 Select a drone team to see its patrol around the team. White dashes show
 the route. The blue circle moves with the drone and blue rings mark contacts
@@ -696,15 +697,23 @@ Those approaching the road wait for passing traffic or take an open shoulder.
 Walkers slide along vehicle sides when a diagonal step would cut through a
 corner. Both groups keep their move orders.
 
-Each side has eight vehicle models, one per role. The carrier is a short
-four-wheeler with an open ring. The six-wheel relay carries a high aerial
-array that flexes as it turns and brakes. The tank has a broad, low hull.
-The taller IFV lowers its rear ramp to share supplies. The excavator folds
-at the elbow and three pairs of hydraulic parts follow the joints.
+Each side has eight vehicle models, one per role. Your four-wheel carrier
+has an open ring. The rival carrier has a long bonnet and a spare wheel
+on its side. Your six-wheel relay carries a high aerial array that flexes
+as it turns and brakes. Your tank has broad skirts over its tracks. The
+rival tank has a rounded turret and six exposed wheels on each side.
 
-The supply truck's canvas rolls back as the gate opens. Look for the pulse
-mark on the ambulance and the crane on the workshop flatbed. The ambulance
-lowers a step as its doors swing open. The workshop folds down a workbench.
+Your IFV lowers a rear ramp to share supplies. The rival IFV lowers a
+step and opens two doors. Excavators fold at the elbow and three pairs of
+hydraulic parts follow the joints. The rival excavator has a straight
+boom and the cab sits on the opposite side.
+
+Your supply truck rolls back its canvas. The rival truck retracts a
+cargo net. Both ambulances carry a pulse mark and lower a step for
+loading. Your workshop has a crane and a fold-down workbench on its open
+flatbed. The rival workshop has a short roof crane and its side panels
+fold into benches.
+
 The unit card shows the last **reported** hull condition. Destroyed units
 release their slots immediately. Wrecks can block roads and delivery bays
 for up to 75 seconds. Drivers look for a detour, and construction can

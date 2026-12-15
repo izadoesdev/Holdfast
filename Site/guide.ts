@@ -155,8 +155,8 @@ export const systems = [
     scene: "Footprints alongside parallel vehicle tracks in the snow.",
     notes: [
       ["On foot", "People can vault low barriers when moving through the district."],
-      ["Ground vehicles", "The carrier has four wheels and the relay has six. The tank sits low on its tracks. The taller IFV has a rear ramp, and the excavator has a folding arm."],
-      ["Support vehicles", "Look for a canvas cover on the supply truck, a pulse mark on the ambulance and a crane on the workshop."],
+      ["Ground vehicles", "The carrier has four wheels and the relay has six. Your tank has side skirts and your IFV has a rear ramp. The rival tank has exposed wheels and its IFV has two rear doors."],
+      ["Support vehicles", "Your supply truck has a canvas cover. Rival trucks carry exposed crates. Both fleets use a pulse mark on ambulances and a crane on workshops."],
       ["Turning space", "Wheeled vehicles turn in arcs, while tracked excavators can pivot in place."],
       ["Snow", "Movement leaves visible tracks in the snow."],
       ["Changing pace", "Hold <kbd>Shift</kbd> and right-click to run. Vehicles keep their normal pace."],

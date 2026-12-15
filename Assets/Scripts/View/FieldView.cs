@@ -657,7 +657,7 @@ namespace Siltline
             return f;
         }
 
-        void SyncGroups()
+        internal void SyncGroups(int livery=1)
         {
             while (groups.Count < game.OwnGroups.Count)
             {
@@ -668,7 +668,7 @@ namespace Siltline
                 for (int i=0; i<figures.Length; ++i)
                 {
                     int key=g.Stats.Human && g.People!=null ? g.People[i].Key : g.Id*13+i;
-                    Figure f = figures[i] = Create(g.Stats.Member(i),g.Party < 0 ? 1 : 0,key,g.People?[i].Kit??default);
+                    Figure f = figures[i] = Create(g.Stats.Member(i),g.Party < 0 ? livery : 0,key,g.People?[i].Kit??default);
                     f.Body.name = $"{g.Call} {i+1}";
                     Show(f,false);
                 }

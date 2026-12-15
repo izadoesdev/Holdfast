@@ -94,6 +94,7 @@ namespace Siltline
             field.Rig.Inset=0;
             field.Rig.Center(center);
             var cameraHome=lens.transform.position;
+            bool rival=fleet && Flag("-rival-fleet");
             var models=Profile.Orders.Where(unit=>unit.Human!=fleet).ToArray();
             Require(models.Length==(fleet ? 8 : 10) ? null : "Update the model replay for the changed roster");
             var axis=field.Rig.Right;
@@ -137,6 +138,9 @@ namespace Siltline
                     if (role==Role.Hauler) team.Reserve=team.Stats.Cargo;
                     p.Duty=Duty.Waiting;
                 }
+                // Use the opposing artwork with the same poses, motion and
+                // sight lines so both fleets face identical animation checks.
+                if (rival) field.View.SyncGroups(-1);
                 for (int i=0;i<3;i++)
                 {
                     Display(i,null);
@@ -146,7 +150,7 @@ namespace Siltline
                 {
                     var role=models[first+i].Model;
                     var instance=GameObject.Find($"Photo{role} 1");
-                    var asset=Resources.Load<GameObject>("Field/Models/"+role);
+                    var asset=Resources.Load<GameObject>("Field/Models/"+(rival ? models[first+i].RivalModel : role));
                     Require(instance && asset ? null : $"{role}: missing model or staged instance");
                     var body=bodies[i]=instance.transform;
                     Mesh MainMesh(GameObject model) => fleet
@@ -162,7 +166,7 @@ namespace Siltline
                             ? null : $"{role}: invalid material on {part.name}");
                     Debug.Log($"MODEL {role}: {mesh.name}, {mesh.vertexCount} vertices");
                 }
-                if (fleet) yield return VehicleCheck(field,lens,target,actors[0],bodies[0],Display);
+                if (fleet) yield return VehicleCheck(field,lens,target,actors[0],bodies[0],rival,Display);
                 else yield return UnitCheck(field,lens,target,actors,bodies,i=>Display(i,null));
                 foreach (var p in actors) p.Previous=p.Position=center+axis*24;
             }

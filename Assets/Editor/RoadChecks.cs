@@ -11,6 +11,7 @@ namespace Siltline.Editor
             ShortArrival();
             AssignedSupply();
             WreckClearance();
+            WreckPivot();
             WreckPass(Role.IFV);
             WreckPass(Role.Hauler);
             WreckPass(null); // Scheduled delivery
@@ -354,6 +355,36 @@ namespace Siltline.Editor
             if (!coordinated || clearance<.25f || stops!=0 || backsteps!=0 || done==0 || arrived==0)
                 return report+"\n";
             return "";
+        }
+
+        static void WreckPivot()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            var game=new Skirmish(layout);
+            var at=new Vector2(185.5f,40.5f);
+            var driver=game.StageCheck(1,Role.IFV,at).Leader;
+            driver.Facing=Vector2.right;
+            var goal=at-Vector2.right*18;
+            if (!driver.Accept(game.Map,goal,1)) throw new InvalidOperationException("Pivot route refused");
+            // Enough clearance to stand, but not to swing the front corner.
+            float gap=Routes.WreckSize(Role.IFV).x+Routes.WreckSize(Role.Hauler).y+.1f;
+            var wreck=game.StageCheck(1,Role.Hauler,at+Vector2.right*gap).Leader;
+            wreck.Facing=Vector2.up;
+            wreck.Wound(false,game.Ticks);
+            bool backed=false;
+            for (int t=0;t<20*20;t++)
+            {
+                var start=driver.Position;
+                game.Tick();
+                var shift=driver.Position-start;
+                backed|=Vector2.Dot(shift,driver.Facing)<-.005f;
+                if (shift.sqrMagnitude>.25f || Routes.Overlap(Role.IFV,driver.Position,driver.Facing,
+                    Role.Hauler,wreck.Position,wreck.Facing))
+                    throw new InvalidOperationException("Pivot jumped or clipped the wreck");
+                if (backed && !driver.Walking && (driver.Position-goal).sqrMagnitude<.25f) return;
+            }
+            throw new InvalidOperationException($"Blocked pivot at {driver.Position}, reversed {backed}");
         }
 
         static void WreckPass(Role? role,int angle=0)

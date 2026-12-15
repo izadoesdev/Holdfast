@@ -2,15 +2,16 @@
 from mathutils import Vector
 
 import machines
-from mesh import Model, rotation
+from machines import FieldModel, SIDES, grab, roof_hatch, slide, studs, tracks, wheels
+from mesh import circle, rotation
 
 
 def bars(m, center, width, length, tilt=0, bank=0):
     """Two interrupted ivory bars on a vermilion field, visible from above."""
     plane=rotation(tilt,0,bank)
     m.block(center,(width,.038,length),"team",.024,plane)
-    for s in machines.SIDES:
-        for end in machines.SIDES:
+    for s in SIDES:
+        for end in SIDES:
             offset=plane @ Vector((s*width*.184,.022,end*length*.246))
             m.block(Vector(center)+offset,(width*.119,.015,length*.359),"white",rot=plane)
 
@@ -30,45 +31,11 @@ def roll(m, a, b, radius, tile="canvasroll"):
         m.detail.block(a.lerp(b,t+.032)+Vector((0,radius+.008,0)),(.088,.028,.078),"steel",.01)
 
 
-def luggage(shelf,detail):
-    """A wide, stepped luggage rack with a folded tent and a strapped locker."""
-    x,y,z=0,2.198,1.881
-    width=1.448
-    shelf.rounded((x,y,z),(2*width,.109,.753),"alloy",.028,top="grille",cut=.112)
-    for s in machines.SIDES:
-        # The two struts carry the rack up from the roof's canted rear face.
-        shelf.bar((x+s*.51,y+.117,z-.463),(x+s*width*.8,y,z+.257),.104,.108,"steel")
-        rail(detail,(x+s*width*.94,y+.018,z-.266),(x+s*width*.94,y+.018,z+.263),(0,.379,0))
-    case=x+width*.446
-    shelf.rounded((case,y+.269,z),(width*.824,.443,.622),"armor",.056,top="trim")
-    shelf.rounded((case,y+.49,z),(width*.85,.086,.648),"panel",.027,top="fleck")
-    for s in machines.SIDES:
-        at=case+s*width*.286
-        shelf.block((at,y+.301,z),(width*.056,.498,.664),"web",.016)
-        detail.block((at,y+.344,z+.341),(.09,.118,.023),"steel",.01)
-    rail(detail,(case-.125,y+.53,z),(case+.125,y+.53,z),(0,.067,0))
-    # Cinched canvas, with the exposed folded end set clear of the rail.
-    start=x-width*.866
-    end=x+.006
-    h=y+.347
-    shelf.lathe((start,h,z),(end,h,z),[(0,.257),(.054,.301),(.25,.288),
-                (.51,.323),(.81,.291),(.95,.309),(1,.24)],"canvasroll",14,top="bag")
-    for f in (.222,.785):
-        a=start+(end-start)*f
-        shelf.pipe((a-.038,h,z),(a+.038,h,z),.306,"web",n=14)
-        detail.block((a,h+.302,z),(.113,.037,.151),"alloy",.01)
-    shelf.block((x,y+.203,z+.381),(width*1.893,.218,.052),"hull",.023)
-    shelf.block((x,y+.202,z+.412),(.397,.182,.018),"serial")
-    for s in machines.SIDES:
-        shelf.bar((x+width*.79*s,y,z+.31),(x+width*.79*s,y+.317,z+.402),.053,.055,"steel")
-    bars(shelf,(case,y+.548,z-.152),.459,.227)
-
-
 def lamps(m, front, rear):
     # Keep the tail lenses under the existing brake and service effects.
     x,y,z=front
     machines.lights(m,x,y,z)
-    for s in machines.SIDES:
+    for s in SIDES:
         machines.cage(m.detail,s*x,y,z-.051,.412,.207)
         u,h,w=rear
         m.rounded((s*u,h,w-.147),(.356,.197,.175),"trim",.022)
@@ -76,130 +43,275 @@ def lamps(m, front, rear):
         m.detail.pipe((s*(u+.116),h,w-.083),(s*(u+.116),h,w-.039),.04,"amber",n=8)
 
 
-def heavy(m):
-    machines.tracks(m)
-    m.hull([(.37,2.012,6.093,.26,0,.054),(1.047,2.259,7.081,.32,0,.036),
-            (1.235,3.782,7.381,.367,0,-.019),(1.481,3.577,6.239,.401,0,.487),
-            (1.596,3.201,5.417,.438,0,.616)],"armor","fleck",{(0,0):"dust",(2,0):"fleck"})
-    m.pipe((0,1.563,-.18),(0,1.86,-.18),1.459,"trim",1.386,"armor",20)
-    lamps(m,(1.176,1.267,-3.617),(1.27,1.355,3.7))
-    bars(m,(0,1.367,-3.177),1.406,.836,-12.86)
-    for s in machines.SIDES:
-        # The outboard tool lockers are continuous fore and aft of the ring.
-        for z,length in ((-2.387,1.262),(-.52,2.379),(1.97,2.478)):
-            m.rounded((s*1.699,1.531,z),(.563,.222,length),"hull",.048,top="panel")
-            rail(m.detail,(s*1.831,1.627,z-length*.415),(s*1.831,1.627,z+length*.415),(0,.095,0))
-            for end in machines.SIDES:
-                m.detail.block((s*1.982,1.533,z+end*length*.317),(.024,.116,.106),"steel",.011)
-        m.rounded((s*.773,1.615,2.397),(1.462,.093,1.607),"alloy",.039,top="louver")
-        for z in (1.889,2.405,2.929):
-            m.block((s*.772,1.674,z),(1.409,.056,.052),"armor")
-        # Twin round-ended travelling drums hang in saddles beyond the deck.
-        m.block((s*.619,1.245,3.589),(1.064,.522,.278),"armor",.053)
-        roll(m,(s*.077,1.277,3.806),(s*1.148,1.277,3.806),.31,"hull")
-        m.detail.pipe((s*1.143,1.277,3.806),(s*1.174,1.277,3.806),.072,"rim",cap="steel")
-        rail(m.detail,(s*.547,1.004,-3.387),(s*.818,1.004,-3.387),(0,-.049,-.277))
-    m.block((0,1.057,-3.486),(.592,.198,.092),"serial",.024)
-
-
-def ifv(m):
-    # Round roof lids and a long folded cover on the left shoulder.
-    roll(m,(-.756,2.996,-.288),(-.756,2.996,1.203),.208,"tarp")
-    bars(m,(0,2.841,1.344),2.319,.291)
-    bars(m,(0,1.999,-2.629),1.074,1.071,-54.6)
-    for s in machines.SIDES:
-        m.pipe((s*.609,2.811,2.049),(s*.609,2.889,2.049),.496,"trim",cap="armor",n=14)
-        m.pipe((s*.609,2.882,2.049),(s*.609,2.951,2.049),.438,"hull",cap="fleck",n=14)
-        rail(m.detail,(s*.465,2.937,2.161),(s*.753,2.937,2.161),(0,.087,0))
-        m.rounded((s*1.648,2.024,-1.342),(.145,.34,1.097),"olive",.051)
-        for z in (-1.689,-.991):
-            m.block((s*1.65,2.024,z),(.168,.362,.087),"web",.018)
-        rail(m.detail,(s*1.571,1.789,-.35),(s*1.571,1.789,2.376),(.112*s,.062,0))
-
-
-def warden(m):
-    # The short wheelbase and open ring are shared. The rival car has a
-    # raised grille guard, round shoulder rolls and a full-size rear spare.
-    bars(m,(0,1.565,-1.936),1.246,.798,-10.6)
-    bars(m,(0,2.149,1.117),1.495,.468)
-    m.tube([(-1.08,.91,-2.669),(-1.08,1.581,-2.692),(-.931,1.679,-2.693),
-            (.931,1.679,-2.693),(1.08,1.581,-2.692),(1.08,.91,-2.669)],.059,"alloy",8)
-    for s in machines.SIDES:
-        m.bar((s*.625,.951,-2.717),(s*.625,1.682,-2.704),.075,.081,"armor")
-        m.rounded((s*1.104,1.471,-1.811),(.405,.175,1.194),"hull",.051,cut=.107)
-        roll(m,(s*.925,2.044,.67),(s*.925,2.044,1.908),.172,"olive")
-        rail(m.detail,(s*1.217,.731,-.683),(s*1.217,.731,.557),(s*.165,.033,0))
-    m.lathe((0,1.342,2.501),(0,1.342,2.967),
-            [(0,.429),(.147,.557),(.802,.557),(.958,.479),(1,.333),(.886,.314)],"rubber",18,top="hub")
-    m.pipe((0,1.342,2.894),(0,1.342,2.995),.201,"hull",cap="steel",n=10)
-
-
-def relay(m):
-    nose,tail,ledge=-2.728,2.718,1.238
-    m.hull([(.466,1.31,tail-nose-.798,.236,0,.079),(ledge,1.473,tail-nose-.204,.272,0,.013),
-            (ledge+.072,2.449,tail-nose,.204,0,(tail+nose)/2),
-            (1.669,2.226,tail-nose-.609,.229,0,.187)],"armor","fleck",{(0,0):"dust"})
-    lamps(m,(.854,1.417,-2.714),
-          (.932,1.445,2.821))
-    m.rounded((0,1.35,nose+.062),(1.051,.466,.276),"trim",.028,side={(1,0):"louver"})
-    m.rounded((0,1.136,nose-.005),(2.137,.161,.242),"alloy",.029,cut=.071)
-    m.block((0,1.139,nose-.13),(.498,.114,.024),"serial")
-    # A cab-over van with an enclosed ribbed radio shelter aft of the cab.
-    m.hull([(1.599,2.192,1.912,.242,0,-1.282),(2.42,1.969,1.469,.259,0,-1.163)],
-           "glass","hull",{(0,i):"armor" for i in (1,3,4,5,7)})
-    m.rounded((0,2.441,-1.147),(2.071,.111,1.614),"hull",.025,cut=.229)
-    m.bar((0,1.649,-2.226),(0,2.439,-1.894),.079,.073,"armor")
-    m.rounded((0,2.028,1.126),(2.209,.94,3.048),"armor",.068,top="hull",cut=.157)
-    for z in (-.298,1.075,2.521):
-        m.block((0,2.451,z),(2.222,.123,.075),"hull",.026)
-    bars(m,(0,2.504,-1.294),1.289,.731)
-    m.block((-.778,2.516,1.992),(.35,.143,.372),"armor",.024)
-    roll(m,(-.528,2.59,2.594),(.82,2.59,2.594),.119)
-    for x in (-.669,.669):
-        m.detail.bar((x,1.69,-2.223),(x*.262,1.771,-2.177),.032,.041,"trim")
-    m.pipe((0,2.479,.371),(0,2.65,.371),.591,"trim",cap="armor",n=14)
-    for s in machines.SIDES:
-        y=ledge+.071
-        m.rounded((s*1.111,y,0),(.395,.107,tail-nose-.489),"hull",.036)
-        machines.studs(m.detail,(s*1.302,y,nose+.382),(s*1.302,y,tail-.382),10,.022,"steel",(s,0,0))
-        mirror=-1.694
-        m.detail.tube([(s*.926,1.774,mirror),(s*1.325,1.869,mirror),
-                       (s*1.325,2.171,mirror),(s*.862,2.227,mirror+.26)],.024,"alloy")
-        m.detail.rounded((s*1.325,2.031,mirror),(.174,.273,.099),"trim",.023,side={(1,4):"glass"})
-        z=-.596
-        m.block((s*.872,.973,z),(.456,.664,.673),"armor",.051)
-        m.block((s*1.057,.687,z),(.524,.113,.757),"steel",.031,top="vent")
-        m.rounded((s*1.108,2.041,1.084),(.123,.595,2.417),"fleck",.041)
+def heavy():
+    """Short wedge with exposed belts and a cast, forward-set oval crown."""
+    m=FieldModel("Tank")
+    tracks(m,rival=True)
+    m.hull([(.334,2.166,4.76,.342,0,.019),(.938,2.179,6.046,.324,0,-.257),
+            (1.281,2.642,5.716,.326,0,-.093),(1.459,2.836,4.799,.292,0,.277)],
+           "armor","fleck",{(1,0):"hull",(2,0):"hull"})
+    m.pipe((0,1.416,-.584),(0,1.561,-.584),1.232,"alloy",cap="armor",n=24)
+    m.rounded((0,1.489,1.899),(2.411,.087,1.354),"alloy",.029,top="louver")
+    bars(m,(0,1.379,-2.529),1.714,.659,-12.12)
+    lamps(m,(1.205,1.296,-2.829),(1.376,1.145,2.952))
+    for s in SIDES:
+        m.block((s*1.081,1.178,2.676),(.834,.446,.401),"armor",.059)
+        roll(m,(s*.053,1.375,3.013),(s*1.216,1.375,3.013),.345,"hull")
+        for x in (.273,.931):
+            m.block((s*x,.999,2.918),(.119,.134,.621),"alloy")
+            m.detail.block((s*x,1.693,3.016),(.093,.109,.149),"steel",.02)
         for j in range(5):
-            m.block((s*1.169,2.037,.138+j*.481),(.068,.568,.049),"steel")
-        bars(m,(s*1.214,2.033,1.101),.414,1.661,bank=-s*90)
-        rail(m.detail,(s*1.034,1.681,-1.62),(s*1.034,1.681,-.667),(s*.166,.055,0))
-        m.rounded((s*.415,1.896,tail-.247),(.782,1.135,.497),"panel",.046)
-        rail(m.detail,(s*.208,1.692,tail-.026),(s*.208,2.179,tail-.026),(0,0,.119))
-    m.rounded((0,1.543,tail-.06),(1.982,.457,.181),"armor",.041)
+            m.block((s*.585,1.561,1.401+j*.243),(1.043,.064,.061),"armor")
+        # Short saddlebags stop before the exposed outer edges of the belts.
+        for z in (-1.761,1.698):
+            m.rounded((s*1.472,1.427,z),(.619,.272,1.042),"armor",.063,top="panel")
+            for dz in (-.287,.287):
+                m.block((s*1.482,1.463,z+dz),(.623,.222,.079),"web",.028)
+        m.detail.tube([(s*1.293,1.42,-2.314),(s*1.523,1.381,-2.553),
+                       (s*1.601,1.302,-2.892),(s*1.36,1.23,-3.031)],.033,"steel")
+        studs(m.detail,(s*.984,1.419,-2.108),(s*.984,1.297,-2.829),6,.041,"steel",(0,1,0))
+        rail(m.detail,(s*1.147,1.503,1.361),(s*1.147,1.503,2.449),(s*.079,.118,0))
+        # Recessed grille bays with a tied-down roll and lashing eyes.
+        roll(m,(s*.382,1.616,2.561),(s*1.037,1.616,2.561),.122,"tarp")
+        for z in (-1.94,1.61):
+            rail(m.detail,(s*1.609,1.55,z-.162),(s*1.609,1.55,z+.162),(0,.082,0))
+    # Elliptical rings close down to a flat cap. Keep the faint mould seam
+    # and the roof fittings on the rotating part at every zoom level.
+    t=m.joint("Turret",(0,1.53,-.584))
+    d=m.joint("Turret_Detail",t.pivot)
+    rings=[(1.513,1.247,1.116,-.593),(1.593,1.486,1.253,-.594),
+           (1.71,1.556,1.302,-.581),(1.838,1.515,1.269,-.546),
+           (2.034,1.344,1.145,-.471),(2.192,1.034,.867,-.424),(2.244,.866,.743,-.406)]
+    t.sweep([[Vector((x*w,y,z+u*length)) for x,u in circle(28)] for y,w,length,z in rings],
+            "hull","fleck",wrap=True)
+    t.smooth.extend(range(1,1+28*(len(rings)-1)))
+    d.tube([(1.559*x,1.718,-.581+1.304*z) for x,z in circle(28)+[(1,0)]],.02,"armor",6)
+    roof_hatch(t,-.368,2.239,-.436,.419)
+    t.pipe((.421,2.218,-.421),(.421,2.307,-.421),.289,"armor",cap="panel",n=16)
+    t.block((.436,2.343,-.518),(.308,.089,.111),"trim",.019,front="glass")
+    for s in SIDES:
+        rail(d,(s*1.299,1.914,-1.064),(s*1.203,1.866,.152),(s*.282,.129,0))
+        for i in range(3):
+            y,z=1.907,.149-i*.402
+            d.block((s*1.424,y,z),(.064,.101,.119),"alloy",.018)
+        t.rounded((s*.682,1.769,.611),(1.023,.382,.476),"tarp",.136,rotation(0,s*18))
+        for x in (.441,.927):
+            t.block((s*x,1.784,.607-(x-.68)*.331),(.092,.379,.482),"web",.037,rotation(0,s*18))
+    t.pipe((.825,2.064,-.073),(.896,2.814,.088),.025,"trim",.011,n=6)
+    t.lathe((0,1.855,-1.554),(0,1.855,-2.145),[(0,.436),(.45,.402),(.77,.32),(1,.244)],"armor",16)
+    slide(m,(0,1.855,-1.99),(0,1.855,-5.172),.135,"hull",collar=True)
+    return m
 
 
-def dress(m):
-    """Keep the rig, including all door, mast and wheel pivots."""
-    if m.name=="Warden":
-        warden(m)
-        return m
-    if m.name=="IFV":
-        ifv(m)
-        return m
-    build={"Tank":heavy,"AFV":relay}[m.name]
-    body=Model(m.name,m.atlas)
-    for part in m.parts:
-        if "_Wheel" in part.name:
-            _,y,z=part.pivot
-            body.pipe((0,y,z),part.pivot,.145,"coal",n=8)
-    build(body)
-    if m.name=="Tank":
-        luggage(next(p for p in m.parts if p.name=="Tank_Turret"),
-                next(p for p in m.parts if p.name=="Tank_Turret_Detail"))
-    # The stock track generator also produces moving meshes. Keep only its
-    # static skin here: the moving meshes already belong to the original rig.
-    for target,source in ((m,body),(m.detail,body.detail)):
-        target.verts,target.faces=source.verts,source.faces
-        target.smooth,target.uvs=source.smooth,source.uvs
+def ifv():
+    """Shallow boat bow, low hatch deck and two independently hinged doors."""
+    m=FieldModel("IFV")
+    tracks(m,rival=True)
+    m.hull([(.261,1.475,4.383,.213,0,.252),(.819,1.866,5.627,.294,0,-.132),
+            (1.179,3.074,6.373,.537,0,-.274),(1.502,2.898,5.241,.322,0,.168),
+            (1.788,2.378,4.201,.183,0,.561)],"armor","hull",
+           {(1,0):"dust",(2,0):"hull",(2,1):"hull",(2,7):"hull"})
+    m.block((0,1.365,-2.979),(1.954,.069,.803),"hull",.057,rotation(-17.5),top="panel")
+    bars(m,(0,1.586,-2.362),.712,.986,-17.5)
+    m.rounded((.771,1.581,-2.317),(.559,.101,.937),"trim",.034,rotation(-17.5),top="vent")
+    lamps(m,(1.193,1.287,-2.995),(1.191,1.327,2.903))
+    for s in SIDES:
+        m.block((s*.826,1.232,-3.187),(.098,.101,.61),"alloy",rot=rotation(-17.5))
+        rail(m.detail,(s*.732,1.234,-3.361),(s*.977,1.241,-3.237),(0,.067,-.119))
+        # Continuous folded rail and sealed round windows along the shoulder.
+        m.rounded((s*1.451,1.342,.226),(.235,.171,4.941),"hull",.04)
+        for j in range(4):
+            z=.094+j*.711
+            m.pipe((s*1.267,1.611,z),(s*1.408,1.674,z),.112,"alloy",cap="visor",n=12)
+        rail(m.detail,(s*1.249,1.646,-.053),(s*1.249,1.646,2.287),(s*.184,.137,0))
+        studs(m.detail,(s*1.56,1.313,-2.054),(s*1.56,1.313,2.479),14,.028,"steel",(s,0,0))
+        m.rounded((s*.648,1.809,1.344),(1.131,.096,2.316),"armor",.035)
+        for j in range(3):
+            z=.609+j*.735
+            m.rounded((s*.641,1.883,z),(1.027,.101,.664),"panel",.031,cut=.118)
+            m.block((s*.642,1.943,z+.223),(.794,.026,.096),"team")
+            grab(m.detail,s*.626,1.985,z-.106,.304,.124)
+        m.block((s*1.064,1.091,2.736),(.443,.517,.235),"armor",.063)
+        m.detail.block((s*1.077,1.113,2.868),(.262,.083,.049),"steel")
+    # The transfer step drops first. Both doors and their handles move about
+    # vertical hinges, leaving a dark recess behind them.
+    m.block((0,1.049,2.807),(1.769,1.223,.342),"trim",.046)
+    for s,side in zip(SIDES,"LR"):
+        door=m.joint("Door"+side,(s*.839,1.141,3.037))
+        door.rounded((s*.427,1.17,3.043),(.832,1.096,.165),"hull",.071)
+        door.rounded((s*.44,1.182,3.144),(.648,.84,.117),"armor",.044)
+        door.block((s*.44,1.426,3.211),(.376,.139,.032),"glass",.015)
+        door.block((s*.174,1.058,3.214),(.071,.227,.041),"steel")
+        for y in (.786,1.563):
+            door.pipe((s*.838,y-.082,3.033),(s*.838,y+.082,3.033),.052,"steel",n=9)
+        for y in (.821,1.353):
+            m.rounded((s*.391,y,2.979),(.712,.473,.064),"crate",.023)
+            m.block((s*.391,y,3.008),(.104,.46,.031),"web")
+    gate=m.joint("Gate",(0,.455,3.142))
+    gate.rounded((0,.607,3.142),(1.71,.311,.093),"alloy",.039)
+    gate.block((0,.661,3.203),(1.527,.069,.042),"hazard")
+    d=m.joint("Gate_Detail",gate.pivot)
+    for x in (-.631,0,.631):
+        d.pipe((x-.13,.455,3.142),(x+.13,.455,3.142),.057,"steel",n=8)
+    # A narrow round cupola sits ahead of the row of roof hatches.
+    m.pipe((-.193,1.741,-.791),(-.193,1.858,-.791),.737,"trim",n=20)
+    t=m.joint("Turret",(-.193,1.843,-.791))
+    t.lathe((-.193,1.825,-.791),(-.193,2.408,-.791),
+            [(0,.692),(.133,.774),(.283,.775),(.927,.529),(1,.487)],"hull",20,top="fleck")
+    roof_hatch(t,-.194,2.394,-.734,.319)
+    t.block((.372,2.231,-.969),(.216,.301,.311),"armor",.028,front="glass")
+    slide(m,(-.193,2.071,-1.368),(-.193,2.071,-4.392),.072,"alloy")
+    d=m.joint("Turret_Detail",t.pivot)
+    rail(d,(-.579,2.216,-.321),(.182,2.216,-.321),(0,.041,.293))
+    for s in SIDES:
+        d.pipe((-.193+s*.544,2.192,-.67),(-.193+s*.562,2.443,-.678),.041,"trim",n=8)
+    return m
+
+
+def arch(m,x,z,radius,width,base):
+    """A rolled wing over a free-standing wheel, with an outboard lip."""
+    arc=circle(24)[:13]
+    # Sweep a rectangular section round the wheel instead of overlapping bars.
+    first=len(m.faces)
+    m.sweep([[Vector((x+dx*width,base+v*(radius+dr),z+u*(radius+dr)))
+              for dx,dr in ((-.5,-.051),(.5,-.051),(.5,.051),(-.5,.051))]
+             for u,v in arc],"armor",wrap=True)
+    m.smooth.extend(first+1+4*i+2 for i in range(len(arc)-1))
+    side=x+(.5 if x>0 else -.5)*width
+    m.detail.tube([(side,base+v*radius,z+u*radius) for u,v in arc],.036,"steel",7)
+    m.block((x,base-.11,z+radius),(width,.282,.075),"rubber")
+
+
+def warden():
+    """A narrow scout with a long radiator bonnet and swept front wings."""
+    m=FieldModel("Warden")
+    d=m.detail
+    wheels(m,(-1.7,1.58),1.069,.646,.462,dished=True)
+    m.hull([(.548,1.421,4.956,.206,0,-.121),(.927,1.701,5.735,.182,0,-.354),
+            (1.356,1.662,5.204,.211,0,-.251)],"armor","hull")
+    # Narrow bonnet and standing grille ahead of the cab.
+    m.hull([(.894,1.501,2.871,.132,0,-1.826),(1.319,1.366,2.831,.164,0,-1.846),
+            (1.753,1.359,2.172,.167,0,-1.493)],"hull","panel",{(1,0):"grille"})
+    m.rounded((0,1.122,-3.226),(1.159,.561,.163),"alloy",.038,rotation(-11),side={(1,0):"grille"})
+    m.rounded((0,.829,-3.267),(2.146,.183,.261),"steel",.057)
+    for i in range(-5,6):
+        d.block((i*.088,1.143,-3.319),(.026,.374,.027),"steel",rot=rotation(-11))
+    bars(m,(0,1.761,-1.623),.961,.862)
+    m.rounded((0,1.776,-.879),(1.121,.047,.396),"trim",.021,top="louver")
+    # The enclosed driving compartment starts behind the front axle.
+    m.hull([(1.134,1.754,3.414,.196,0,.793),(1.563,2.218,3.078,.211,0,.869),
+            (2.048,1.684,2.217,.213,0,.912)],"hull","panel",
+           {(1,i):"glass" for i in (0,2,6)})
+    m.rounded((0,2.069,.913),(1.822,.087,2.267),"armor",.031,cut=.239)
+    m.bar((0,1.551,-.688),(0,2.069,-.204),.077,.071,"armor")
+    m.rounded((0,1.48,2.39),(1.597,.641,.233),"armor",.061,rotation(23))
+    m.block((0,1.322,2.552),(.527,.132,.046),"serial")
+    for s in SIDES:
+        for z in (-1.7,1.58):
+            arch(m,s*1.027,z,.853,.674,.648)
+            m.bar((s*.69,.978,z-.584),(s*1.269,1.284,z-.559),.081,.094,"alloy")
+        m.rounded((s*1.06,.711,-.083),(.591,.129,1.507),"steel",.042,top="vent")
+        m.rounded((s*.698,1.452,-1.522),(.086,.303,1.556),"alloy",.031,
+                  side={(1,2 if s>0 else 6):"louver"})
+        for i in range(6):
+            d.block((s*.744,1.448,-2.054+.22*i),(.052,.261,.049),"hull",rot=rotation(-16))
+        m.bar((s*1.095,1.554,1.354),(s*.834,2.062,1.266),.117,.118,"hull")
+        m.bar((s*1.057,1.555,.36),(s*.793,2.053,.422),.062,.074,"armor")
+        d.tube([(s*.935,1.731,-.408),(s*1.116,1.832,-.619),(s*1.167,2.046,-.629),
+                (s*.85,2.051,-.153)],.029,"steel",7)
+        d.rounded((s*1.163,1.973,-.625),(.145,.204,.072),"trim",.031,side={(1,4):"glass"})
+        d.bar((s*.222,1.674,-.561),(s*.657,1.951,-.304),.026,.031,"trim")
+        machines.jerrycan(d,(s*.824,1.8,2.184),90)
+        m.rounded((s*.879,1.113,-2.727),(.414,.362,.241),"hull",.066)
+        m.pipe((s*.879,1.129,-2.801),(s*.879,1.129,-2.908),.158,"steel",cap="lamp",n=14)
+        machines.cage(d,s*.879,1.129,-2.902,.314,.316)
+        m.rounded((s*.969,1.322,2.506),(.247,.161,.134),"trim",.022,side={(1,4):"red"})
+        rail(d,(s*.848,1.72,2.191),(s*.521,1.72,2.191),(0,.041,.162))
+        studs(d,(s*.849,1.266,-.824),(s*.849,1.266,.712),8,.028,"steel",(s,0,0))
+    # Full-height outside spare and a pair of cases on the opposite board.
+    m.lathe((-1.022,1.225,-.086),(-1.479,1.225,-.086),
+            [(0,.469),(.185,.599),(.762,.599),(.927,.559),(1,.369),(.847,.317)],"tire",24,top="hub")
+    m.pipe((-1.396,1.225,-.086),(-1.533,1.225,-.086),.179,"armor",cap="steel",n=14)
+    for u,v in circle(6):
+        y,z=1.225+u*.246,-.086+v*.246
+        d.pipe((-1.402,y,z),(-1.481,y,z),.033,"alloy",cap="steel",n=6)
+    rail(d,(-1.051,1.003,.65),(-1.051,1.421,.65),(-.117,0,0))
+    for u,v in circle(20):
+        d.bar((-1.12,1.225+.601*u,-.086+.601*v),(-1.346,1.225+.601*u,-.086+.601*v),
+              .051,.044,"rubber")
+    for z in (-.423,.225):
+        m.rounded((1.118,1.037,z),(.455,.59,.544),"olive",.044)
+        m.block((1.119,1.04,z),(.478,.618,.091),"web",.039)
+    roll(m,(-.666,1.929,1.955),(.666,1.929,1.955),.173)
+    m.pipe((0,2.089,.915),(0,2.211,.915),.674,"trim",n=16)
+    t=m.joint("Turret",(0,2.188,.915))
+    t.hull([(2.176,1.573,1.503,.409,0,.915),(2.391,1.49,1.489,.366,0,.952),
+            (2.763,1.048,1.108,.266,0,1.038)],"armor","hull",
+           {(1,2):"team",(1,6):"team",(1,0):"panel"})
+    roof_hatch(t,0,2.759,1.119,.354)
+    t.rounded((0,2.481,.247),(.529,.368,.306),"hull",.045)
+    slide(m,(0,2.484,.236),(0,2.484,-1.69),.071,"alloy")
+    trim=m.joint("Turret_Detail",t.pivot)
+    for s in SIDES:
+        rail(trim,(s*.664,2.436,.722),(s*.659,2.436,1.306),(s*.143,.052,0))
+        trim.block((s*.477,2.584,.617),(.242,.099,.095),"visor",rot=rotation(0,-s*43))
+    t.pipe((.412,2.622,1.419),(.487,3.482,1.676),.023,"trim",.008,n=6)
+    return m
+
+
+def relay():
+    """Square radio shelter, reels and a tilted reflector on a sprung mast."""
+    m=FieldModel("AFV")
+    wheels(m,(-1.68,.48,1.79),1.052,.567,.444,compact=True,dished=True)
+    m.block((0,.847,.039),(1.641,.554,5.166),"coal",.079)
+    m.rounded((0,1.294,.018),(2.467,.247,5.609),"armor",.07,cut=.163)
+    m.hull([(1.348,2.324,2.157,.138,0,-1.739),(1.783,2.331,2.157,.138,0,-1.739),
+            (2.487,2.171,1.661,.163,0,-1.498)],"hull","armor",
+           {(1,i):"glass" for i in (0,2,6)})
+    m.rounded((0,2.508,-1.517),(2.284,.119,1.799),"hull",.039)
+    m.bar((0,1.784,-2.832),(0,2.481,-2.349),.064,.068,"armor")
+    m.block((0,1.478,-2.844),(1.184,.457,.079),"grille")
+    m.rounded((0,.989,-2.773),(2.449,.196,.292),"alloy",.045)
+    lamps(m,(.908,1.531,-2.821),(.932,1.445,2.821))
+    m.rounded((0,2.207,1.027),(2.428,1.69,3.092),"armor",.083,top="panel")
+    m.rounded((0,3.039,1.027),(2.501,.117,3.181),"hull",.043)
+    for s in SIDES:
+        m.block((s*1.206,1.311,.026),(.209,.124,5.187),"dust",.04)
+        for z in (-.338,1.046,2.402):
+            m.block((s*1.224,2.205,z),(.091,1.514,.118),"hull",.018)
+        m.rounded((s*1.226,2.251,.323),(.121,1.211,1.166),"panel",.029)
+        bars(m,(s*1.292,2.34,.323),.54,.912,bank=-s*90)
+        # Reels sit on the tail wall so they remain visible behind the cab.
+        for z in (2.588,2.879):
+            m.pipe((s*.587,2.209,z),(s*.587,2.209,z+.079),.497,"armor",cap="panel",n=16)
+        m.pipe((s*.587,2.209,2.654),(s*.587,2.209,2.893),.411,"rubber",n=16)
+        m.pipe((s*.587,2.209,2.947),(s*.587,2.209,3.053),.159,"steel",cap="trim",n=10)
+        m.block((s*1.218,2.437,1.732),(.059,.536,.969),"louver")
+        for y in (2.284,2.44,2.596):
+            m.block((s*1.257,y,1.734),(.074,.051,.953),"steel")
+        rail(m.detail,(s*1.133,3.068,-.271),(s*1.133,3.068,2.452),(0,.152,0))
+        m.rounded((s*.996,.843,-.582),(.446,.621,.774),"armor",.064)
+    m.pipe((-.298,2.531,-1.65),(-.298,2.609,-1.65),.47,"trim",n=12)
+    t=m.joint("Turret",(-.298,2.581,-1.65))
+    t.lathe((-.298,2.597,-1.65),(-.298,3.042,-1.65),[(0,.428),(.276,.511),(1,.349)],"hull",12)
+    slide(m,(-.298,2.844,-1.948),(-.298,2.844,-2.963),.059,"alloy")
+    d=m.joint("Turret_Detail",t.pivot)
+    d.pipe((-.298,3.039,-1.65),(-.298,3.094,-1.65),.251,"trim",cap="glass",n=12)
+    m.pipe((0,3.058,1.435),(0,3.232,1.435),.461,"alloy",cap="hull",n=12)
+    mast=m.joint("Mast",(0,3.197,1.435))
+    mast.pipe(mast.pivot,(0,3.862,1.435),.128,"steel",n=10)
+    origin=Vector((0,3.879,1.435))
+    axis=Vector((-.147,1,-.695)).normalized()
+    # Return the rim to the centre to give the folded dish a visible back.
+    mast.lathe(origin-axis*.112,origin+axis*.478,
+               [(0,.143),(.112,.464),(.461,.929),(.85,1.25),(.975,1.263),
+                (1,1.201),(.697,1.012),(.383,.657),(.236,.183)],"cream",24,top="rim")
+    side=axis.cross(Vector((0,0,1))).normalized()
+    up=axis.cross(side)
+    rim=[origin+axis*.461+1.233*(u*side+v*up) for u,v in circle(24)]
+    mast.tube(rim+[rim[0]],.039,"alloy",6)
+    for pt in rim[::8]:
+        mast.pipe(pt,origin+axis*.849,.024,"steel",n=6)
+    mast.pipe(origin,origin+axis*.92,.037,"alloy",n=8)
+    mast.pipe(origin+axis*.756,origin+axis*.969,.133,"team",n=10)
     return m

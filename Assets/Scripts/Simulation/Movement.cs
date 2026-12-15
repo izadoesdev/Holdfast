@@ -2340,7 +2340,8 @@ namespace Siltline
         // Where the driver is heading: past a waypoint less than a metre off,
         // which says nothing about the way on.
         internal bool Crosses(RoadUser wreck) => Walking && wreck.AcrossLane(Position,steps,cursor,Sight);
-        internal Vector2 RoadTarget => Walking ? RoadUser.LaneTarget(Position,steps,cursor) : Position;
+        internal Vector2 RoadTarget => !Walking ? Position : reversePoint==steps[cursor] ? steps[cursor] :
+            RoadUser.LaneTarget(Position,steps,cursor);
         internal void PullOver(Vector2 turn,Vector2 shoulder,Vector2 rejoin)
         {
             steps.Insert(cursor,rejoin);
@@ -2406,7 +2407,8 @@ namespace Siltline
 
         bool Docking => steps.Count!=0 && Team.Supply is { BaySite:not null, Bay:Vector2 bay } && steps[steps.Count-1]==bay;
         WheelSteer wheels;
-        internal bool Backing => wheels.Reversing;
+        Vector2? reversePoint;
+        internal bool Backing => wheels.Reversing || reversePoint.HasValue && Walking && steps[cursor]==reversePoint;
         internal bool Aligning => Team.Stats.Travel==Travel.Wheel && !Walking && !Tracked && face!=Vector2.zero;
         AxleLayout Axles => AxleLayout.For(Team.Stats);
         float TurnRadius => Tracked ? 4.6f : Axles.Radius;
@@ -2432,6 +2434,35 @@ namespace Siltline
         {
             var nav = map.Routes;
             float current = Velocity.magnitude;
+            // The traffic snapshot has now checked the rear lane. Back
+            // straight off a blocked pivot before turning onto the detour.
+            if (reversePoint.HasValue)
+            {
+                if (next==reversePoint && Vector2.Dot(next-Position,Facing)<0)
+                {
+                    float remaining=Vector2.Dot(Position-next,Facing);
+                    float limitBack=Routes.StopSpeed(remaining,ServiceBrake,1.8f*Headway);
+                    float reverseSpeed=RoadUser.ChangeSpeed(current,limitBack,1.55f,ServiceBrake);
+                    float reverse=Headway>0 ? Mathf.Min(remaining,reverseSpeed*Skirmish.Step) : 0;
+                    var back=Position-Facing*reverse;
+                    if (nav.OpenSegment(Position,back,Travel.Wheel) && nav.WreckStep(Driver,Position,Facing,back,Facing))
+                    {
+                        Velocity=(back-Position)/Skirmish.Step;
+                        Position=back;
+                        Turn*=.79f;
+                        if (remaining-reverse<.04f) { ++cursor; reversePoint=null; Velocity=Vector2.zero; }
+                        return;
+                    }
+                }
+                if (next==reversePoint)
+                {
+                    ++cursor;
+                    reversePoint=null;
+                    Velocity=Vector2.zero;
+                    return;
+                }
+                reversePoint=null;
+            }
             // A wheeled driver needs room for the turning circle. Look
             // through clear samples, never through an agreed pull-over.
             float lookAhead=Tracked ? .75f : TurnRadius;
@@ -2499,7 +2530,22 @@ namespace Siltline
             if (!nav.WreckStep(Driver,Position,Facing,candidate,heading))
             {
                 Velocity=Vector2.zero;
-                PassVehicle(nav,Driver.Behind.At,Driver.Behind.Facing,tick);
+                var wreck=Driver.Behind;
+                PassVehicle(nav,wreck.At,wreck.Facing,tick);
+                // A close wreck can catch the outer corner even on an
+                // otherwise clear path. Do not pivot through it or move
+                // backwards until the next traffic pass sees the new leg.
+                if (current<.05f && Mathf.Abs(bend)>90 && Vector2.Dot(wreck.At-Position,Facing)>0 &&
+                    Walking && !Backing)
+                {
+                    var clear=Position-Facing*Driver.HalfLength;
+                    if (nav.Cruise(Position,clear,Travel.Wheel) && nav.WreckClear(Driver,clear,Facing))
+                    {
+                        reversePoint=clear;
+                        steps.Insert(cursor,clear);
+                        tailCursor=-1;
+                    }
+                }
                 return;
             }
             Facing=heading;

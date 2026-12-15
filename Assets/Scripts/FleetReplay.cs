@@ -15,12 +15,12 @@ namespace Siltline
     public sealed partial class PlayerCheck
     {
         static IEnumerator VehicleCheck(FieldGame field,Camera lens,RenderTexture target,Person p,
-            Transform body,System.Action<int,System.Action> render)
+            Transform body,bool rival,System.Action<int,System.Action> render)
         {
             void display(int frame) => render(frame,null);
             var game=field.Game;
             var role=p.Team.Role;
-            var model=p.Team.Stats.Model;
+            var model=rival ? p.Team.Stats.RivalModel : p.Team.Stats.Model;
             var group=game.Groups[p.Team.Id];
             bool armored=Profile.Armored(role);
             using var film=DetailFilm.Open(lens,target,"Fleet"+model);
@@ -44,6 +44,7 @@ namespace Siltline
             var doors=role switch
             {
                 Role.Ambulance=>new[]{Part("DoorL"),Part("DoorR"),Part("Step_Detail")},
+                Role.Workshop when rival=>new[]{Part("Gate"),Part("DoorL"),Part("DoorR")},
                 Role.Workshop=>new[]{Part("Gate")},
                 _=>Array.Empty<Transform>()
             };
@@ -181,7 +182,7 @@ namespace Siltline
             {
                 // The simulation checks cover the stock change and deployment.
                 // Here replay the resulting pulse, including its release.
-                var panels=new[]{Part("Gate")};
+                var panels=rival ? new[]{Part("Gate"),Part("DoorL"),Part("DoorR")} : new[]{Part("Gate")};
                 p.Team.BeginTransfer(game.Ticks+1);
                 int frames=(p.Team.TransferUntil-game.Ticks-1)*3;
                 for (int frame=0;frame<frames+54;frame++)
@@ -194,7 +195,8 @@ namespace Siltline
                     {
                         var panel=panels[i];
                         float open=Quaternion.Angle(panel.localRotation,Quaternion.identity)/88;
-                        bool correct=frame==21 ? open>.2f && open<.8f : frame==52 ? open>.98f : open<.01f;
+                        bool correct=frame==52 ? open>.98f : frame!=21 ? open<.01f :
+                            !rival ? open>.2f && open<.8f : i==0 ? open>.98f : open<.8f;
                         Require(correct && Drawn(panel,lens) ? null :
                             $"{panel.name} transfer at frame {frame}: {open:P0} open");
                     }

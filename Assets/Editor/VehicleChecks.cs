@@ -148,6 +148,8 @@ namespace Siltline.Editor
                     Require(Mathf.Abs(hull.center.x)+hull.extents.x<=half.y+.001f &&
                         Mathf.Abs(hull.center.z)+hull.extents.z<=half.x+.001f,
                         $"{asset}: chassis {hull} extends beyond wreck clearance {half}");
+                    if (asset==model.RivalModel && role is (Role.IFV or Role.Workshop))
+                        Require(v.LeftDoor && v.RightDoor,asset+" missing paired hinges");
                     if (role is Role.Mole or Role.Hauler or Role.Ambulance or Role.Workshop or Role.IFV)
                         Deployment(map,model,v,copy.transform,asset);
                     Departures(v,role,asset);
@@ -270,10 +272,22 @@ namespace Siltline.Editor
                 if (rig.Boom) Require(rig.Boom.localScale==boomScale,"excavator boom changed length");
             }
             Require(swing>5,$"{moving.name} never moved");
+            if (rig.LeftDoor)
+            {
+                // Workshop panels must open out to either side. Rear doors
+                // rotate around upright hinges and clear the centre instead.
+                var axis=role==Role.Workshop ? Vector3.up : Vector3.right;
+                var left=rig.LeftDoor.localRotation*axis;
+                var right=rig.RightDoor.localRotation*axis;
+                Require(Vector3.Dot(left,right)<-.65f && (role==Role.Workshop
+                    ? left.x*rig.LeftDoor.localPosition.x>0 && right.x*rig.RightDoor.localPosition.x>0
+                    : left.z*rig.LeftDoor.localPosition.x<0 && right.z*rig.RightDoor.localPosition.x<0),
+                    asset+" panels failed to open away from one another");
+            }
             if (rig.Canopy)
             {
-                // The canvas truck's roller is above its pivot even fully
-                // stowed. Compare travel down the length of the bed.
+                // Both the canvas and the cargo net retract along the bed.
+                // Their rollers sit at different heights above the deck.
                 float start=rig.Canopy.localPosition.z;
                 float run=Mathf.Abs(position.z-start);
                 Require(run>3.9f && Mathf.Abs(moving.localPosition.z-start)<run*.08f &&
@@ -286,6 +300,9 @@ namespace Siltline.Editor
             unit.Duty=Duty.Moving;
             unit.Team.Reserve=1;
             for (int i=0;i<60;++i) rig.Deploy(role,new Motion(unit,1,2),1f/30,0,true,map);
+            if (rig.LeftDoor)
+                Require(Quaternion.Angle(Quaternion.identity,rig.LeftDoor.localRotation)<.1f &&
+                    Quaternion.Angle(Quaternion.identity,rig.RightDoor.localRotation)<.1f,asset+" doors failed to latch");
             Require(Quaternion.Angle(home,moving.localRotation)<.1f && (position-moving.localPosition).magnitude<.001f,
                 $"{moving.name} failed to stow");
         }

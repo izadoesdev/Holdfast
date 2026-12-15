@@ -273,6 +273,7 @@ namespace Siltline
             if (pendingFoot && pendingOrder==LastOrder && footDuty==next && point==destination && Walking)
                 return true;
             resumeAfterAid=false;
+            reversePoint=null;
             cursor = 0;
             laneTick=0;
             tailCursor = -1;
