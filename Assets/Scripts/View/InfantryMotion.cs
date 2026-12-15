@@ -44,14 +44,14 @@ namespace Siltline
         bool InfantryMuzzle(Figure f,out Vector3 muzzle)
         {
             muzzle=default;
-            if (f==null || !f.Animation || f.CarryHidden) return false;
+            if (f==null || f.CarryHidden) return false;
             if (!f.Shown)
             {
                 if (f.OverviewFrame!=Time.frameCount) return false;
                 muzzle=f.OverviewMuzzle;
                 return true;
             }
-            if (!f.Placed) return false;
+            if (!f.Animation || !f.Placed) return false;
             var prop=f.Upper?.Bones[^1] ?? f.Prop;
             if (!prop)
             {
@@ -223,29 +223,33 @@ namespace Siltline
             }
         }
 
+        static void FitUniform(Figure f,Individual previous)
+        {
+            foreach (var renderer in f.Renderers)
+                if (renderer is SkinnedMeshRenderer skin) f.Person.Wear(skin,previous);
+            if (previous.Height!=f.Stature) f.Body.localScale=Vector3.one*f.Stature;
+        }
+
         static void Dress(Figure f,int key,PersonalKit kit)
         {
-            var person=new Individual(key,kit);
-            foreach (var renderer in f.Renderers)
-                if (renderer is SkinnedMeshRenderer skin) person.Wear(skin,f.Person);
-            f.Person=person;
+            var previous=f.Person;
+            f.Person=new Individual(key,kit);
+            f.Stature=f.Person.Height;
+            if (f.Renderers!=null) FitUniform(f,previous);
         }
 
         static void Outfit(Figure f,int key,PersonalKit kit)
         {
             Dress(f,key,kit);
             f.Phase=MotionPhase(key);
-            f.Stature=f.Person.Height;
             f.Prints=default;
-            f.Body.localScale=Vector3.one*f.Stature;
             // Never carry the previous occupant's fall, task or gesture into
             // a new roll call. Ordinary culling never comes through here.
             f.Placed=f.WindowBlend=f.Striding=false;
             f.ClipName=f.PendingPose=null;
             f.Hit=default;
             f.Wound=default;
-            f.Fall ??= new FallDynamics();
-            f.Fall.Reset();
+            f.Fall?.Reset();
             f.Feet=default;
             f.Contact=default;
             f.Action=default;

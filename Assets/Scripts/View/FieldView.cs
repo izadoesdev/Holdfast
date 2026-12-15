@@ -314,7 +314,7 @@ namespace Siltline
             public float GroundHeight;
             public Quaternion Bearing = Quaternion.identity;
             public Renderer[] Renderers;
-            public bool Shown = true;
+            public bool Shown;
             public Role ModelRole;
             public Vector3 OverviewMuzzle;
             public (int Stamp,Vector3 Point)[] Departures;
@@ -661,13 +661,29 @@ namespace Siltline
             return (near,far);
         }
 
+        static Figure Register(Profile unit,int key,PersonalKit kit)
+        {
+            var f=new Figure { ModelRole=unit.Family, Phase=MotionPhase(key) };
+            if (unit.Human) Dress(f,key,kit);
+            return f;
+        }
+
         Figure Create(Profile unit,int side,int key,PersonalKit kit=default)
+        {
+            var f=Register(unit,key,kit);
+            BindModel(f,unit,side);
+            return f;
+        }
+
+        void BindModel(Figure f,Profile unit,int side)
         {
             var faction=(side>0 ? game.Own : game.Foe).Faction;
             string model=unit.ModelFor(faction);
-            var body = Make(model,side,out var parts);
-            var f = new Figure { Body = body, ModelRole=unit.Family, Phase = MotionPhase(key),
-                Animation = unit.Human ? body.GetComponentInChildren<Animation>() : null, Renderers = parts };
+            var body=Make(model,side,out var parts);
+            f.Body=body;
+            f.Renderers=parts;
+            f.Shown=true;
+            if (unit.Human) f.Animation=body.GetComponentInChildren<Animation>();
             if (f.Animation)
             {
                 if (unit.RivalUniformFor(faction))
@@ -685,18 +701,24 @@ namespace Siltline
                 f.Animation.cullingType = AnimationCullingType.AlwaysAnimate;
                 f.Animation.Stop();
                 f.Blend=new PoseBlend();
+                f.Fall=new FallDynamics();
                 if (unit.Family==Role.Drone) EquipOperator(f);
-                Outfit(f,key,kit);
+                FitUniform(f,default);
             }
             else
             {
                 f.Vehicle = new VehicleRig(body,unit.Model,model,Chassis(model));
                 f.Panels = Panels(model,f);
             }
-            return f;
         }
 
-        internal void SyncGroups(int livery=1)
+        void BindMember(Figure f,Group group,int slot,int livery)
+        {
+            BindModel(f,group.Stats.Member(slot),group.Party<0 ? livery : 0);
+            f.Body.name=$"{group.Call} {slot+1}";
+        }
+
+        internal void SyncGroups(int livery=1,bool displaying=false)
         {
             while (groups.Count < game.OwnGroups.Count)
             {
@@ -707,9 +729,12 @@ namespace Siltline
                 for (int i=0; i<figures.Length; ++i)
                 {
                     int key=g.Stats.Human && g.HasReports ? g.Reports[i].Key : g.Id*13+i;
-                    Figure f = figures[i] = Create(g.Stats.Member(i),g.Party < 0 ? livery : 0,key,g.HasReports ? g.Reports[i].Kit : default);
-                    f.Body.name = $"{g.Call} {i+1}";
-                    Show(f,false);
+                    var f=figures[i]=Register(g.Stats.Member(i),key,g.HasReports ? g.Reports[i].Kit : default);
+                    // The loading pass and explicit replay liveries build up front.
+                    // Vehicles need their axle spacing even offscreen for snow and wear.
+                    if (displaying && g.Stats.Human) continue;
+                    BindMember(f,g,i,livery);
+                    if (!displaying) Show(f,false);
                 }
             }
             // Reserve on roster growth, not during the first overview frame.
@@ -1180,11 +1205,12 @@ namespace Siltline
             land.Render(camera,inset,phase,game.Ticks+fraction,game.Viewer);
             t=Timings.Lap(Timings.Part.Ground,t);
             Buildings(camera,Time.deltaTime,open);
-            SyncGroups();
+            SyncGroups(displaying:true);
             Sites(camera,fraction,dt,phase);
             if (lampsChanged) PaintLamps();
             t=Timings.Lap(Timings.Part.Buildings,t);
             bool overview=camera.orthographicSize>=45;
+            bool prepared=false;
             int distantCount=0,packed=0;
             for (int id = 0; id < groups.Count; ++id)
             {
@@ -1209,6 +1235,13 @@ namespace Siltline
                     Vector3 coordinate=Sample(f,pose.Position);
                     bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);
                     bool draw=inFrame && !(overview && g.Stats.Human);
+                    // As with contacts, prepare at most one unseen rig per pass.
+                    // Anyone in view gets their full rig before this frame's pose.
+                    if (f.Renderers==null && (draw || !prepared))
+                    {
+                        BindMember(f,g,i,1);
+                        prepared=true;
+                    }
                     ObserveSnow(f,pose,draw,dt);
                     if (g.Stats.Human && (pose.InjuryTick>=0 || f.Wound.Active)) ObserveWound(f,pose,draw);
                     Show(f,draw);
