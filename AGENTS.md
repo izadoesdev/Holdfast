@@ -12,7 +12,7 @@ Siltline is a hyperrealistic warfare RTS. Keep scale, weight, motion, sight, sou
 - The shared checkout at `/Users/iza/.t3/scratch/2026-12-12-i-wanna-create-a-rts-ec8c30e2/Siltline` belongs to the lead. It is what T3's Play and Build buttons use. Don't edit, commit, stash or reset there.
 - Start each task in your own T3 worktree, branched from the current `main`.
 
-When splitting work, use GPT-6.3 Astra threads in the Siltline project. The lead follows up on the handoffs, verifies the combined result and settles completed threads. Keep active work open.
+When splitting work, launch Claude Opus 5.5 leads in the Siltline project. Each Opus lead directs GPT-6.3 Astra subagents at ultra effort for implementation and verification, reviews their results and owns the handoff. Do not launch standalone Astra work threads. The integrator verifies the combined result and settles completed threads. Keep active work open.
 
 ## Handing work over
 
