@@ -27,7 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4;
         internal const int MaxControlPacket = 512;
-        internal const uint Protocol = 0x534C0008;
+        // Lockstep peers must agree on role ranges even when the order format is unchanged.
+        internal const uint Protocol = 0x534C0009;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

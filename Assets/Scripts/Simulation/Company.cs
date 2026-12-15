@@ -105,7 +105,7 @@ namespace Siltline
             new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
             new Profile("Mortars", $"Halts to fire on enemies reported {Skirmish.MortarMinimum:0} to {Skirmish.MortarMaximum:0} m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,120,2.3f),
-            new Profile("Drones", "Surveys the area when idle. Recalls it to move or work.", Travel.Foot,2,100,2.8f)
+            new Profile("Drones", $"Scouts a {Skirmish.DroneRadius:0} m radius while idle. Recalls the drone to move or work.", Travel.Foot,2,100,2.8f)
         };
 
         // The role index is also the recruit order ID on the wire.
