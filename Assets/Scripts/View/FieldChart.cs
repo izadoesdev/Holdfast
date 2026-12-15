@@ -1006,7 +1006,7 @@ namespace Siltline
                     var known=Known(b);
                     if (known.entry.Active) DoorMeter(b,known.entry,bounds,near);
                     if (!Roof(b,out var top)) continue;
-                    Marker(top,b.Service is Site site && (site.Side==Game.Viewer || site.Seen) ? site.Name : b.Name,crew ?? StructureStatus(b,known),30,crew!=null||known.entry.Active?amber:known.side>0?unitBlue:known.side<0?accent:quiet,
+                    Marker(top,b.Service is Site site && (!Game.Rules.Versus || site.Side==Game.Viewer || site.Seen) ? site.Name : b.Name,crew ?? StructureStatus(b,known),30,crew!=null||known.entry.Active?amber:known.side>0?unitBlue:known.side<0?accent:quiet,
                         crew!=null && Game.NeedsCrew(b)?Action.Man:Action.Structure,b.Id,bounds,
                         StructureKey|b.Id,alpha:near);
                 }

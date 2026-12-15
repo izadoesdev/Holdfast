@@ -151,7 +151,7 @@ namespace Siltline
                 var f=i==0?Game.Company:Game.Rival;
                 var p=i==0 ? layout.home : Battlefield.Mirror(layout.home);
                 var center=new Vector2(box.x+box.width*p.x/Battlefield.Width,box.yMax-box.height*p.y/Battlefield.Height);
-                var color=f.Side>0?unitBlue:accent;
+                var color=(setup ? f.Side>0 : f.Side==Game.Viewer)?unitBlue:accent;
                 if (setup && !towns && (play.Setup.Mode==BattleMode.Conquest || (play.Setup.Mode==BattleMode.Holdout)==(i==0)))
                 {
                     float pulse=Mathf.Repeat(play.MenuTime*.55f,1);

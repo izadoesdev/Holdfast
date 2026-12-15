@@ -188,7 +188,18 @@ namespace Siltline
             return point;
         }
 
+        static bool ReadFlag(BinaryReader r) => r.ReadByte() switch
+        {
+            0 => false, 1 => true, _ => throw new InvalidDataException()
+        };
+
         internal static BattleOrder Read(BinaryReader r,Skirmish game)
+        {
+            try { return ReadOrder(r,game); }
+            catch (EndOfStreamException e) { throw new InvalidDataException("Incomplete battle order",e); }
+        }
+
+        static BattleOrder ReadOrder(BinaryReader r,Skirmish game)
         {
             int side=r.ReadInt32();
             if (side!=1 && (side!=-1 || !game.Rules.Versus)) throw new InvalidDataException();
@@ -200,7 +211,7 @@ namespace Siltline
                 Unit=At(groups,r.ReadInt32(),side), Target=At(groups,r.ReadInt32(),side),
                 Site=At(sites,r.ReadInt32(),side), Source=At(sites,r.ReadInt32(),side),
                 House=At(game.Structures,r.ReadInt32()), Value=r.ReadInt32(), Ticket=r.ReadInt32(),
-                Point=ReadPoint(r), Heading=ReadPoint(r), Yaw=r.ReadSingle(), Flag=r.ReadBoolean(), Connect=r.ReadBoolean()
+                Point=ReadPoint(r), Heading=ReadPoint(r), Yaw=r.ReadSingle(), Flag=ReadFlag(r), Connect=ReadFlag(r)
             };
             int watch=r.ReadInt32();
             foreach (var role in Skirmish.WatchRoles)

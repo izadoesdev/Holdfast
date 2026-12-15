@@ -593,7 +593,7 @@ namespace Siltline
         void VisitReport(int serial)
         {
             Dispatch newest=default, chosen=default;
-            foreach (var item in Game.Headquarters.Log)
+            foreach (var item in Game.OwnDesk.Log)
             {
                 if (!item.Position.HasValue) continue;
                 if (item.Serial==serial) { chosen=item; break; }
@@ -719,12 +719,12 @@ namespace Siltline
                 {
                     lastNote = now;
                     int people = 0;
-                    foreach (var g in Game.Groups) people += g.People.Length;
+                    foreach (var g in Game.OwnGroups) people += g.People.Length;
                     Debug.Log($"Slow frame {Time.frameCount}: {wall:F0} ms ({cpu:F0} ms main-thread CPU) at {Game.Seconds:F0} s" +
                         (steering ? " (steering)" : "") +
                         $"; last frame sim {SimulationMs:F1} ms ({StepsThisFrame} ticks), field {FieldMs:F1}, marks {MarksMs:F1}, " +
                         $"hud {hud.BuildMs:F1}, gpu {gpu:F1}, collections {gc-collections}; span {Rig.Span:F0} m" +
-                        $"{(Following ? ", following" : "")}, {MatchSpeed}x, {Game.Groups.Count} units, {people} people, focused {Application.isFocused}");
+                        $"{(Following ? ", following" : "")}, {MatchSpeed}x, {Game.OwnGroups.Count} units, {people} people, focused {Application.isFocused}");
                 }
                 if (focusedMs >= 30000)
                 {
@@ -856,7 +856,7 @@ namespace Siltline
             WorldMouse = Rig.Intersect(Pointer);
             bool selecting = !wasModal && Mode == Tool.Select;
             Hovered = !selecting ? null :
-                fieldLabel && hit.action == Action.Unit ? Game.Groups[hit.value] : OverHud ? null : Pick(Pointer);
+                fieldLabel && hit.action == Action.Unit ? Game.OwnGroups[hit.value] : OverHud ? null : Pick(Pointer);
             Conversion=Mode==Tool.Build && Plan.Adaptable && !OverHud && !wasModal ? StructureUnder(Dragging?DragStart:Pointer) : null;
             if (Conversion!=null && !Conversion.CanAdapt) Conversion=null;
             HoveredWork = selecting && !OverHud ? Game.WorkAt(WorldMouse) : null;
@@ -901,7 +901,7 @@ namespace Siltline
             else if (Dragging || (Linking || DiggingIn) && !OverHud)
             {
                 var path=Dragging || Linking ? Drawn() : DigPath(WorldMouse,Rig.Right);
-                var problem=Game.PlanLine(Game.Company,Construction,path,out var route,out From,out To,trenchPreview);
+                var problem=Game.PlanLine(Game.Own,Construction,path,out var route,out From,out To,trenchPreview);
                 PreviewRoute=route;
                 PreviewLength=Mathf.CeilToInt(Assignment.PathLength(PreviewRoute));
                 Invalid=Linking && PreviewLength==0 ? null : Game.BuildError(Construction) ?? problem;
@@ -964,7 +964,7 @@ namespace Siltline
             {
                 if (following) BeginNavigation();
                 if (!View.RevealEnemies)
-                    foreach (var pair in Game.Headquarters.Contacts) Picture.Add(pair.Key,pair.Value);
+                    foreach (var pair in Game.OwnDesk.Contacts) Picture.Add(pair.Key,pair.Value);
             }
             else
             {
@@ -1055,7 +1055,7 @@ namespace Siltline
         {
             if (!message.HasValue || Game.Ticks-message.Value.At >= CommandPost.Expiry) return;
             var report = message.Value;
-            if (Game.Headquarters.Surrendered(report.Key)) return;
+            if (Game.OwnDesk.Surrendered(report.Key)) return;
             if (!Picture.TryGetValue(report.Key,out var old) || old.At <= report.At)
                 Picture[report.Key] = report;
         }
@@ -1087,8 +1087,8 @@ namespace Siltline
 
         internal void Refund(int index)
         {
-            if ((uint)index>=Game.Company.Queue.Count) return;
-            var item=Game.Company.Queue[index];
+            if ((uint)index>=Game.Own.Queue.Count) return;
+            var item=Game.Own.Queue[index];
             Order(new BattleOrder(Request.Refund,value:index) { Ticket=item.Ticket });
         }
 
@@ -1326,9 +1326,9 @@ namespace Siltline
                 if (Modal || Mode != Tool.Select || Dragging || draggingMap) { Cancel(); return; }
                 if (hit.action==Action.Buy || hit.action==Action.Fleet)
                 {
-                    for (int i=Game.Company.Queue.Count-1;i>=0;i--)
+                    for (int i=Game.Own.Queue.Count-1;i>=0;i--)
                     {
-                        var item=Game.Company.Queue[i];
+                        var item=Game.Own.Queue[i];
                         if (item.Outpost!=hud.Outpost || item.Fleet!=(hit.action==Action.Fleet) || !item.Fleet && item.Stats.OrderId!=hit.value) continue;
                         Act(Action.CancelProduction,i);
                         break;
@@ -1342,7 +1342,7 @@ namespace Siltline
                     FireMission(hit.action == Action.Map ? hud.ToMap(Pointer) : WorldMouse)) return;
                 if (!shift && !fortify && Selection.Count==1 && Game.CanHaul(First) && !hud.SupplyOpen)
                 {
-                    var group=hit.action is Action.Group or Action.Unit ? Game.Groups[hit.value] : Hovered;
+                    var group=hit.action is Action.Group or Action.Unit ? Game.OwnGroups[hit.value] : Hovered;
                     var site=hit.action is Action.Base or Action.Outpost or Action.Route ?
                         Game.Sites[hit.value] : HoveredStructure?.Service;
                     if (Game.CanSupplyGroup(group)) { OrderSupply(null,group,First); return; }
@@ -1350,8 +1350,8 @@ namespace Siltline
                 }
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
                 else if (hit.action is Action.Town or Action.TownLabel) Issue(Game.Towns[hit.value].Center,shift,flag:true);
-                else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[hit.value].Position,shift);
-                else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.Groups[hit.value].Position,shift);
+                else if (hit.action == Action.Enemy) Issue(Game.Foe.Sites[hit.value].Position,shift);
+                else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.OwnGroups[hit.value].Position,shift);
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value),shift);
                 else if (hit.action == Action.Outpost) Occupy(Game.Sites[hit.value].Host,fortify);
                 else if (HoveredStructure != null && (fortify || !shift || HoveredWork == null || First == null))
@@ -1387,9 +1387,9 @@ namespace Siltline
                     return;
                 }
                 bool unit = fieldLabel && hit.action == Action.Unit;
-                if (hud.SupplyOpen && hit.action==Action.SupplyUnit && Game.Groups[hit.value].Role==Role.Hauler)
+                if (hud.SupplyOpen && hit.action==Action.SupplyUnit && Game.OwnGroups[hit.value].Role==Role.Hauler)
                 {
-                    hud.StartTruckDrag(Game.Groups[hit.value]);
+                    hud.StartTruckDrag(Game.OwnGroups[hit.value]);
                     return;
                 }
                 if (hit.action == Action.Map && !Modal)
@@ -1442,7 +1442,7 @@ namespace Siltline
             {
                 bool shift = k != null && k.shiftKey.isPressed;
                 if (box) SelectBox(shift);
-                else if (pressedUnit >= 0) Click(Game.Groups[pressedUnit], shift);
+                else if (pressedUnit >= 0) Click(Game.OwnGroups[pressedUnit], shift);
                 else if (!shift && HoveredWork?.Type==Works.Outpost)
                     Act(Action.PlanWatch,Game.WorksInProgress.IndexOf(HoveredWork));
                 else if (!shift && HoveredStructure?.Service is { Type: Works.Clinic, Lost: false } clinic && clinic.Side==Game.Viewer &&
@@ -1590,13 +1590,13 @@ namespace Siltline
                 searchIndex=0;
                 searchTick=Game.Ticks;
             }
-            if (NearbyPlot is Vector2 last && Game.Placement(Game.Company,Construction,last,BuildYaw)!=null) NearbyPlot=null;
+            if (NearbyPlot is Vector2 last && Game.Placement(Game.Own,Construction,last,BuildYaw)!=null) NearbyPlot=null;
             for (int i=0;i<6 && searchIndex<96 && NearbyPlot==null;i++)
             {
                 float angle=searchIndex*2.39996f;
                 float distance=1+searchIndex++*.25f;
                 var point=searchCenter+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*distance;
-                if (Game.Placement(Game.Company,Construction,point,BuildYaw)==null) NearbyPlot=point;
+                if (Game.Placement(Game.Own,Construction,point,BuildYaw)==null) NearbyPlot=point;
             }
         }
 
@@ -1719,7 +1719,7 @@ namespace Siltline
                 case Action.Study:
                 {
                     var study=ResearchNode.For((Tech)id);
-                    var force=Game.Company;
+                    var force=Game.Own;
                     if (force.StudyIndex(study)>=0)
                     {
                         hud.ShowStudy(study);
@@ -1739,7 +1739,7 @@ namespace Siltline
                 case Action.RemoveStudy:
                 {
                     string error=Order(new(Request.RemoveStudy,value:id)).Error;
-                    Result(error,Game.Company.StudyQueuePaused ? "Removed / queue paused" : "Removed from queue");
+                    Result(error,Game.Own.StudyQueuePaused ? "Removed / queue paused" : "Removed from queue");
                     break;
                 }
                 case Action.ClearStudies:
@@ -1747,7 +1747,7 @@ namespace Siltline
                     break;
                 case Action.AutoResearch:
                 {
-                    bool autoStudy=!Game.Company.AutoResearch;
+                    bool autoStudy=!Game.Own.AutoResearch;
                     Result(Order(new(Request.Auto,flag:autoStudy)).Error,autoStudy ? "Auto on / your queue goes first" : "Auto off");
                     break;
                 }
@@ -1755,8 +1755,8 @@ namespace Siltline
                     Result(Order(new(Request.Resume)).Error,"Research queue resumed");
                     break;
                 case Action.CancelResearch:
-                    if (Game.Company.ActiveStudy!=hud.DisplayedStudy) break;
-                    Result(Order(new(Request.CancelStudy,value:(int)(Game.Company.ActiveStudy?.Id ?? default))).Error,"Points refunded / auto off");
+                    if (Game.Own.ActiveStudy!=hud.DisplayedStudy) break;
+                    Result(Order(new(Request.CancelStudy,value:(int)(Game.Own.ActiveStudy?.Id ?? default))).Error,"Points refunded / auto off");
                     break;
                 case Action.Outpost:
                     if (id<0 || id>=Game.Sites.Count || Game.Sites[id].Type!=Works.Outpost || Game.Sites[id].Lost) break;
@@ -1800,17 +1800,17 @@ namespace Siltline
                     break;
                 case Action.SendToCare:
                     if (hud.Clinic is Site hospital)
-                        Result(Order(new(Request.Care,Game.Groups[id]){Site=hospital}).Error,Game.Groups[id].Call+" ordered to "+hospital.Name);
+                        Result(Order(new(Request.Care,Game.OwnGroups[id]){Site=hospital}).Error,Game.OwnGroups[id].Call+" ordered to "+hospital.Name);
                     break;
                 case Action.LocateTeam:
-                    var team=Game.Groups[id];
+                    var team=Game.OwnGroups[id];
                     if (team.ReportedAt<0 || team.LostAt>=0 || team.Safe) break;
                     BeginNavigation();
                     Rig.Frame(team.Position);
                     Mark(team.Position);
                     break;
                 case Action.SupplyGroup:
-                    OrderSupply(null,Game.Groups[id]);
+                    OrderSupply(null,Game.OwnGroups[id]);
                     break;
                 case Action.SupplyPost:
                     OrderSupply(Game.Sites[id],null);
@@ -1821,8 +1821,8 @@ namespace Siltline
                 case Action.FindGround:
                     if (Mode!=Tool.Build) break;
                     var near=Game.NearestArea(Plan,Rig.Focus);
-                    var ground=Game.FindSite(Game.Company,Construction,near.center,BuildYaw)
-                        ?? Game.FindSite(Game.Company,Construction,Game.Company.Depot.Position,BuildYaw);
+                    var ground=Game.FindSite(Game.Own,Construction,near.center,BuildYaw)
+                        ?? Game.FindSite(Game.Own,Construction,Game.Own.Depot.Position,BuildYaw);
                     if (ground.HasValue)
                     {
                         Rig.Inspect(ground.Value,false);
@@ -1866,7 +1866,7 @@ namespace Siltline
                     Notify("Previous view");
                     break;
                 case Action.Group:
-                    var picked = Game.Groups[id];
+                    var picked = Game.OwnGroups[id];
                     if (picked.ReportedAt >= 0 && !picked.Safe)
                     {
                         bool additive = Keyboard.current != null && Keyboard.current.shiftKey.isPressed;
@@ -1884,7 +1884,7 @@ namespace Siltline
                     }
                     break;
                 case Action.Unit:
-                    Click(Game.Groups[id], Keyboard.current != null && Keyboard.current.shiftKey.isPressed);
+                    Click(Game.OwnGroups[id], Keyboard.current != null && Keyboard.current.shiftKey.isPressed);
                     break;
                 case Action.Person:
                     // A name on the card: that person's own picture of the field, and
@@ -2018,7 +2018,7 @@ namespace Siltline
                 case Action.Enemy:
                     BeginNavigation();
                     hud.LeaveMap();
-                    Rig.Frame(Game.Rival.Sites[id].Position);
+                    Rig.Frame(Game.Foe.Sites[id].Position);
                     break;
                 case Action.Pause:
                     if (Lan.Active) Lan.Clock(!Lan.Paused,Lan.Speed);
@@ -2166,7 +2166,7 @@ namespace Siltline
                     Notify("Order cancelled / resources refunded");
                     break;
                 case Action.Fleet:
-                    Result(Order(new(Request.Fleet)).Error,$"Convoy truck ordered / {Game.Company.ConvoySeconds}s at {Game.Sites[0].Name}");
+                    Result(Order(new(Request.Fleet)).Error,$"Convoy truck ordered / {Game.Own.ConvoySeconds}s at {Game.Sites[0].Name}");
                     break;
                 case Action.WatchPreset:
                 case Action.PostTeam:
@@ -2184,7 +2184,7 @@ namespace Siltline
                         break;
                     }
                     if (Profile.Retired(request)) break;
-                    if (!Game.Company.CanRecruit(request))
+                    if (!Game.Own.CanRecruit(request))
                     {
                         Act(Action.Research);
                         hud.SelectResearch(ResearchNode.RequiredFor(request),true);
@@ -2209,7 +2209,7 @@ namespace Siltline
                     var model=Profile.Orders[id];
                     var role=model.Family;
                     if (Profile.Retired(role)) break;
-                    if (!Game.Company.CanRecruit(role))
+                    if (!Game.Own.CanRecruit(role))
                     {
                         if (!hud.ResearchOpen) Act(Action.Research);
                         hud.SelectResearch(ResearchNode.RequiredFor(role),true);
@@ -2217,7 +2217,7 @@ namespace Siltline
                     }
                     var post=hud.Outpost;
                     string route=post!=null ? $"{post.Parent?.Name} to {post.Name}" : Game.DepotName;
-                    Result(Order(new(Request.Recruit,value:model.OrderId){Site=post}).Error,$"{model.Name} / {route} / {Game.Company.DispatchSeconds(role)}s");
+                    Result(Order(new(Request.Recruit,value:model.OrderId){Site=post}).Error,$"{model.Name} / {route} / {Game.Own.DispatchSeconds(role)}s");
                     break;
                 case Action.Trench: BeginBuild(Works.Trench); break;
                 case Action.ForwardBase: BeginBuild(Works.ForwardBase); break;
@@ -2253,7 +2253,7 @@ namespace Siltline
                     Cancel();
                     Selection.Clear();
                     SelectedPerson = -1;
-                    foreach (var g in Game.Groups)
+                    foreach (var g in Game.OwnGroups)
                         if (Game.CanOrder(g) && !g.Busy) Selection.Add(g);
                     break;
                 case Action.Frame:
@@ -2302,7 +2302,7 @@ namespace Siltline
             Group found=null;
             int member=-1;
             float farthest=0;
-            foreach (var squad in Selection.Count==0 ? Game.Groups : Selection)
+            foreach (var squad in Selection.Count==0 ? Game.OwnGroups : Selection)
             {
                 if (!Game.CanOrder(squad) || !squad.Stats.Human || !SquadCenter(squad,out var center)) continue;
                 for (int i=0;i<squad.People.Length;i++)
@@ -2325,7 +2325,7 @@ namespace Siltline
         {
             Cancel();
             string key=(slot+1).ToString();
-            foreach (var g in Game.Groups)
+            foreach (var g in Game.OwnGroups)
             {
                 if (g.Party>=0 || g.Archived(Game.Ticks) || g.Number!=key) continue;
                 Act(Action.Group,g.Id);
@@ -2365,7 +2365,7 @@ namespace Siltline
             float right = Rig.Lens.pixelWidth*(1-hud.Inset);
             for (int i = 0; i < View.VisibleGroups; ++i)
             {
-                var g = Game.Groups[i];
+                var g = Game.OwnGroups[i];
                 if (g == picked || g.Role != picked.Role || !Game.CanOrder(g)) continue;
                 var p = Rig.Lens.WorldToScreenPoint(View.Anchor(g));
                 if (p.z > 0 && p.x >= 0 && p.x <= right && p.y >= 0 && p.y <= Rig.Lens.pixelHeight) Selection.Add(g);
@@ -2381,7 +2381,7 @@ namespace Siltline
             Group nearest = null;
             for (int i = 0; i < View.VisibleGroups; ++i)
             {
-                var g = Game.Groups[i];
+                var g = Game.OwnGroups[i];
                 if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) continue;
                 float size = g.Stats.Human ? 1.46f : FieldView.Radius(g)*.92f;
                 float reach = Mathf.Max(minimum, height * size / Rig.Span);
@@ -2407,7 +2407,7 @@ namespace Siltline
                 Mathf.Max(Pointer.x, DragStart.x), Mathf.Max(Pointer.y, DragStart.y));
             for (int i = 0; i < View.VisibleGroups; ++i)
             {
-                var g = Game.Groups[i];
+                var g = Game.OwnGroups[i];
                 if (!Game.CanOrder(g) || Selection.Contains(g)) continue;
                 if (hud.CounterOverlaps(g.Id,rect))
                 {
@@ -2453,7 +2453,7 @@ namespace Siltline
         bool SelectGarrison(Structure b, bool additive)
         {
             bool any = false;
-            foreach (var g in Game.Groups)
+            foreach (var g in Game.OwnGroups)
             {
                 if (g.Garrison != b.Id || !Game.CanOrder(g)) continue;
                 if (!any && !additive) Selection.Clear();
