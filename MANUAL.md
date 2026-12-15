@@ -1,0 +1,240 @@
+# Siltline player manual
+
+You command the blue company at **FOB Alder**. The red company starts at
+**FOB Thorn**. Click the objective at the top of the screen to see what
+counts toward a win. Press **F1** for the Field guide or jump to the
+[controls](#controls).
+
+## Starting out
+
+**Install** — Unzip the [latest release](https://github.com/izadoesdev/Siltline/releases/latest) for your computer and open Siltline. Keep the Windows game files together. For browser play, follow the [web instructions](Tools/Web-README.md).
+
+**Updates** — On Mac and Windows, open **Updates**, choose **Download**, then **Install and restart** when ready.
+
+On the title screen, choose **Learn to play** for a guided solo battle.
+Choose **New battle** to pick the district, mode, supplies and difficulty
+yourself. **Deploy** starts the match. **LAN co-op** is for two desktop
+players. **What's new** opens the release notes.
+
+## Your first battle
+
+Training starts a Town Control battle on Easy from the title screen.
+Press **Space** to pause while you look around or give orders. Press it
+again so teams can move and deliveries can arrive.
+
+1. **Look around.** Pan with **WASD** and zoom with the wheel. Press **Home** if you lose sight of FOB Alder.
+2. **Select a unit.** Click a blue unit on the field or choose one in **Units**. Its name appears on the unit card.
+3. **Move your selection.** Right-click open ground nearby. Watch for the order marker and the unit's reply.
+4. **Recruit a squad.** Wait for the first delivery, about 15 seconds into play. Press **R** for **Recruit → Infantry**, then **1** for the six-person squad. Look for it in the queue.
+5. **Start construction.** Press **T** and drag a short line across clear ground near the base. Release when the preview is green. A trench costs work time alone.
+6. **Plan research.** Press **U**, pick a branch and click a study. You can queue it before you have a lab. **Auto** also counts.
+7. **Read the radio log.** Press **L**. Choose **Show** to visit a report with a location, or press **L** again to close the log.
+8. **Take a flag.** Select infantry, open **Map** with **M** and right-click a neutral flag's name. Let the clock run. The flag turns blue once your side holds it alone for 20 seconds.
+
+Finish the checklist and keep playing for the win. **F1 → Training** shows
+your progress. You can skip a step, end guidance or start it in an existing
+solo battle. In a base mode the final step is to take an enemy base.
+**Resume training** on the title screen starts a fresh battle at your next
+step. **Replay training** starts the checklist over.
+
+## Objectives and modes
+
+Open **Towns**, **Flags** or **Bases** beside the score. Click a flag name
+to look there. Right-click it with a unit selected to send the unit there.
+
+- **Town Control** — Each of the five flags you hold earns one point per second. Reach the chosen goal with a lead. A tie plays on.
+- **Conquest** — Take every enemy FOB while keeping at least one of yours. There is no time limit.
+- **Holdout** — Keep FOB Alder until time runs out. Taking all enemy FOBs wins early. Losing Alder ends the match.
+- **Breakthrough** — Take FOB Thorn before the deadline. Keep at least one FOB of your own.
+
+One person able to move on foot can claim a neutral flag. A rival flag
+takes 20 seconds to clear first. Both sides in the circle stop capture and
+scoring. An empty flag goes neutral after 45 seconds. The two main bases
+stay open throughout Town Control. In the other modes, infantry take an
+empty enemy base in 20 seconds. Defenders can slow or reverse capture.
+
+**Alder Reach** has a river and orchards. **Frostmill** has reservoirs
+and rail yards. **Dry Hollow** and **White Basin** are open districts
+with few buildings. See [districts and base rules](README.md#solo-play)
+and [flag scoring](README.md#town-control).
+
+## Camera
+
+Pan with the keys or drag with the middle mouse button. Scroll over the
+field to zoom. **Q** and **E** turn the view unless you're placing a
+building. **Backtick** shows the whole district. Click or drag on the
+small map to move the view.
+
+Press **F** to center on your selection. Open **Details** on the unit
+card and click a name to inspect that person. Press **I** to follow a
+person and again to follow the next. Pan to stop following.
+
+## Selecting and moving
+
+Click a unit or drag a box around several. **Shift** lets you change the
+selection. Double-click a unit on the field to select its visible peers.
+Click empty ground to clear the selection.
+
+Right-click the ground or map to move. To choose the direction on arrival,
+hold the right button at the destination on the field, drag in the desired
+direction and release. Press **Esc** before releasing to cancel.
+**Shift** makes infantry run on that move. A normal move restores walking.
+
+Right-click a finished trench to occupy it if there's room. To enter an
+ordinary house, select infantry, click the house and choose **Reinforce**.
+Press **X** to hold position and clear queued work. A new order releases
+the unit. [More about units](README.md#watching-the-units).
+
+## Building and digging
+
+Press **Z** for **Build → Base**. Press it again for **Defence**.
+Choose a card and point at the field. Green means you can place the order.
+If the preview is red, read the reason. **Find open ground** moves the
+camera to a possible site. Click to commit.
+
+Press **T** and click both ends of a trench, or draw it by dragging.
+**Dig in** on the unit card also lets you click once for a short trench.
+Selected builders take the job. With none selected, an available crew
+can pick up a plan. Right-click a job with a crew selected to help.
+Hold **Shift** to queue work behind the current job.
+
+To cancel a plan, leave placement with **Esc**, point at the unfinished
+job and press **Delete** or **Backspace**. [How crews take work](README.md#automatic-construction).
+
+## Recruiting
+
+Open **Recruit**. Choose **Infantry**, **Ground** or **Support**, then
+click a card. Each order reserves supplies, people and a unit slot at
+once. The first delivery brings six people. A new Infantry squad needs
+all six and 85 supplies. Allow 16 seconds for dispatch, then travel time.
+
+Right-click a recruit card to cancel the last matching order. Press **G**
+and click land to set a rally point for arrivals. Press **G** again to
+clear it. [Buildings and queues](README.md#building-and-recruiting).
+
+## Research
+
+A locked recruit opens its branch in **Research**. Choose a study to
+queue it with its prerequisites. **Auto** picks studies when your queue
+is empty. One study runs at a time. It needs research points (RP) and a
+working lab. Unlocking a unit makes it available in **Recruit**.
+
+On Alder Reach and Frostmill, build a **Research lab** in a base area.
+It takes 90 supplies and two people. On Dry Hollow and White Basin,
+the main FOB provides the lab. [All research branches](README.md#research).
+
+## Reports and the radio log
+
+**Units** and **Map** show the latest reports. A gold order is waiting
+for a reply. **Map → Control** shows estimated control of the district.
+Open **Map → Supply** to check supplies.
+
+Open **Radio** with **L**. **Older** and **Newer** browse the log.
+**Show** takes you to the recorded location. From the field, **N** visits
+urgent reports, newest first. **Shift+N** takes you back to your previous
+view and zoom. Your selection stays in place.
+[More about reports](README.md#reports-and-decisions).
+
+## Sight and fire
+
+Units observe and fire on their own. The map can lag behind events.
+An enemy marker shows the last reported position. It can turn into a
+question mark and disappear. A red frame on a unit means contact.
+Open **Details** to read the latest report. **Auto** on a squad's stance
+controls lets people choose a stance again.
+
+## Settings
+
+Open **Settings** on the title screen or through **Menu** in battle.
+Hover over a row for help. Changes save locally. Reset affects the current
+category.
+
+- **Interface** adjusts battle HUD size, tooltips, radio popups and the unit roster.
+- **Camera** changes movement speed, zoom direction and zoom target. **Controls** adjusts double-click timing, box selection and Ctrl or Cmd click.
+- **Gameplay** sets the starting pause, focus behavior, fast speed and fog of war.
+- **Audio** adjusts voices, effects and order sounds separately. **Video**, **Graphics** and **Effects** control display, detail and lighting.
+
+See [difficulty and settings](README.md#difficulty-and-settings) for every category.
+
+## LAN co-op
+
+Use the same desktop build on two computers on the same local network.
+One player chooses **LAN co-op → Set up game**, picks the rules and selects
+**Host game**. The other opens **LAN co-op**, then selects the host or
+enters its address and chooses **Join**. The host selects **Start battle**.
+
+You share orders, resources, research, speed and pause. Your camera,
+selection and panels are separate. Opening a menu or the guide leaves
+the clock alone. Close it and press **Space** to pause for both players.
+Leaving ends the session for both. [Network details](README.md#lan-co-op).
+
+## Controls
+
+Click and drag use the left button unless marked otherwise. On Mac, Alt
+means Option and Cmd means Command. Use the top number row for units and
+cards. **Num** means the numeric keypad.
+
+| Input | Where | Action |
+|---|---|---|
+| WASD / Arrows | Camera | Pan the view. |
+| Shift | Camera | Hold while panning with keys to move faster. |
+| Middle-drag / Alt+Drag | Camera | Drag the ground to pan. |
+| Wheel / = / - | Camera | Zoom with the wheel, trackpad or keyboard. |
+| Num+ / Num- | Camera | Zoom in or out. |
+| Q / E | Camera | Rotate the view. |
+| Home / O | Camera | Look at FOB Alder or FOB Thorn. |
+| Backtick | Camera | Show the whole district, north up. |
+| Click / Drag | Map | Center the view or move it across the map. |
+| Click / Drag | Field | Select one unit or draw a selection box. |
+| Shift+Click / Shift+Drag | Field | Toggle a unit or add a box of units. |
+| Double-click | Field | Select visible units of the same role. |
+| 1-9 | Field | Select the unit with that number when order cards have no numbers. |
+| Tab | Field | Select all available units. |
+| F / I | Selection | Focus the selection or follow the next person. |
+| J / C | Selection | Locate a separated member or regroup infantry. |
+| X | Selection | Hold position and clear queued work. |
+| Right-click | Selection | Move, occupy a trench or help at a work site. |
+| Right-drag | Open ground | Set the direction on arrival. |
+| Ctrl+Click / Cmd+Click | Field | Give a right-click order if enabled in Controls. |
+| Shift+Right-click | Ground or map | Run to the destination. |
+| Shift+Right-click | Work site | Queue help after the current job. |
+| Alt+Right-click | Selection | Fortify a house or give a fire mission to selected mortar teams on open ground. |
+| V | House | Switch floors in a two-storey building under the pointer or occupied by the selection. |
+| G | Field | Set a rally point with a click, or clear the current point. |
+| Z | Build | Open Base, advance to Defence, then close. |
+| R | Recruit | Open Infantry, advance to Ground, then Support, then close. |
+| 1-9 / 0 | Build or Recruit | Choose a card by its displayed number. Use 0 only if a card shows 0. |
+| Right-click | Recruit card | Cancel the last matching order. |
+| B / H | Build | Place a forward base or medbay. |
+| T | Build | Start a trench. Click two points or drag. |
+| Q / E / Drag | Placing a building | Hold a key to rotate or drag to set the direction. |
+| R | Placing a building | Turn 90 degrees. |
+| C | Placing a building | Hold to use the suggested green site. |
+| V | Placing a building | Hold to place without trench connections. |
+| Shift | Placing work | Queue the job and keep placing. |
+| Delete / Backspace | Field | Cancel unfinished work under the pointer. |
+| U | Field | Open or close Research. |
+| M / L | Field | Open or close Map or Radio. |
+| N / Shift+N | Field | Visit the next urgent report or return to the original view. |
+| Space | Field | Pause or resume for everyone. |
+| [ / ] | Field | Step down or up through 0.5×, 1×, 2×, 3× and 4×. |
+| . | Field | Return to 1× or switch from 1× to the saved fast speed. |
+| Esc | Field | Cancel the current action, close panels, clear selection, then open Menu. |
+| F1 / F2 | Field | Open the Field guide or hide and restore the HUD. |
+| F1 | Title or pause menu | Open the Field guide. Press again in the guide to go back. |
+| Arrows / Tab | Field guide | Left or Right changes page. Tab advances. |
+| Arrows | Menus | Up or Down selects an item or settings category. Left or Right switches solo and LAN on the desktop title screen. Any arrow changes the topic in What's new. |
+| Enter | Menus | Open the selected item, deploy, or start a solo rematch from the result screen. |
+| Enter / Num Enter | LAN or Updates | Confirm the current lobby choice or use the main update action. |
+| N | Updates | Open What's new. |
+| Esc / Right-click | Menus | Go back. |
+
+## Troubleshooting
+
+- **The field is still.** Close the guide or menu. Check the pause indicator and press **Space** to resume. Changing speed alone keeps the game paused.
+- **A number picks the wrong thing.** Close Build or Recruit with **Esc** before choosing a unit. To order a card, open the panel with **Z** or **R** and look for numbers.
+- **R turns a building.** Press **Esc** to leave placement, then **R** to recruit.
+- **A squad won't arrive.** Check free people, supplies, unit slots and the dispatch queue. Let the clock run and keep the entrance clear.
+- **Research is waiting.** Check the lab and RP total. After a cancellation, select **Resume queue** if shown.
+- **The interface disappeared.** Press **F2**. If only **Units** is missing, turn on **Settings → Interface → Unit roster**.
+- **The host is missing.** Check both versions and local network access. Enter the address shown on the host's screen and choose **Join**.
