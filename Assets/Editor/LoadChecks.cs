@@ -284,9 +284,15 @@ namespace Siltline.Editor
                                     $"next {run.RoadTarget}, held by {driver.HeldBy?.ReportName ?? driver.Behind?.Name ?? driver.YieldingTo?.Name ?? "nobody"}";
                         }
                         if (driver.Still==Limit || driver.Still==2*Limit)
+                        {
+                            foreach (var near in game.Map.Routes.Traffic)
+                                if (near!=driver && ((near.At-run.Position).sqrMagnitude<RoadUser.MeetingRange*RoadUser.MeetingRange || near==driver.YieldingTo))
+                                    Debug.Log($"{name} nearby {near.Name} at {near.At}, heading {near.Facing} to {near.Target}, moving {near.Moving}, still {near.Still}, pace {near.Pace}, " +
+                                        $"behind {near.Behind?.At}, yielding to {near.YieldingTo?.At}, waits {near.Waiting}, bay {near.DeliveryBay}, wreck {near.Wreck}");
                             Debug.Log($"{name} at {game.Seconds:F1}s: {site.Name} {run.State} at {run.Position} to {run.LegEnd}, next {run.RoadTarget}, "+
-                                $"speed {run.Speed:F2}, heading {run.Facing}, waiting {driver.Waiting}, yielding to {driver.YieldingTo?.Name}, "+
-                                $"held by {driver.HeldBy?.ReportName} at {driver.HeldBy?.Position}, behind {driver.Behind?.Name} at {driver.Behind?.At}");
+                                $"speed {run.Speed:F2}, heading {run.Facing}, waiting {driver.Waiting}, yielding to {driver.YieldingTo?.Name} at {driver.YieldingTo?.At}, "+
+                                $"held by {driver.HeldBy?.ReportName} at {driver.HeldBy?.Position}, behind {driver.Behind?.Name} at {driver.Behind?.At}, pace {driver.Pace}");
+                        }
                     }
                     float left = run.RouteLeft;
                     // The dispatcher suspends freight while headquarters is lost.

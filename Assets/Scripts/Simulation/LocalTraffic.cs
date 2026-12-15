@@ -67,6 +67,11 @@ namespace Siltline
         internal void Meet(Routes roads,int tick)
         {
             var traffic=roads.Traffic;
+            // Losing a supply site can remove its truck between snapshots.
+            // No pair will visit that driver again, even to expire a yield.
+            foreach (var driver in traffic)
+                if (driver.YieldingTo is { } passing && !traffic.Contains(passing))
+                    driver.YieldingTo=null;
             // For tiny convoys there are fewer pairs than grid insertions.
             bool indexed=traffic.Count>=8;
             if (indexed) BuildPairs(traffic);

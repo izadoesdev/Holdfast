@@ -20,6 +20,7 @@ namespace Siltline.Editor
         {
             Index();
             Pairs();
+            DepartedDriver();
             HullPileup();
             CornerSteps();
             PinchedWalker();
@@ -79,6 +80,34 @@ namespace Siltline.Editor
             }
             if (candidates>total/10) throw new InvalidOperationException("Road lookup no longer local");
             Debug.Log($"Traffic index: {candidates} candidates for {total} possible pairs");
+        }
+
+        static void DepartedDriver()
+        {
+            var roads=new Routes();
+            var grid=new RoadGrid();
+            var waiting=new SupplyRun(Center).Driver;
+            var gone=new SupplyRun(Center+Vector2.right*9).Driver;
+            gone.Begin(Center+Vector2.right*9,Vector2.left,true,Center,1);
+            roads.Traffic.Add(waiting);
+            // A scheduled truck has disappeared without becoming a wreck.
+            // Both direct and indexed meetings must release its former lane.
+            for (int i=0;i<2;i++)
+            {
+                waiting.Begin(Center,Vector2.right,true,Center+Vector2.right*16,1);
+                waiting.YieldingTo=gone;
+                grid.Meet(roads,i+1);
+                if (waiting.YieldingTo!=null || waiting.Waiting || waiting.Pace!=1)
+                    throw new InvalidOperationException("Still yielding to a truck removed with its site");
+                if (i==0)
+                    for (int n=0;n<7;n++)
+                    {
+                        var at=Center+Vector2.up*(50+n*35);
+                        var parked=new SupplyRun(at).Driver;
+                        parked.Begin(at,Vector2.right,false,at,1);
+                        roads.Traffic.Add(parked);
+                    }
+            }
         }
 
         static void Pairs()
