@@ -3124,7 +3124,8 @@ namespace Siltline
             var start=game.RollCallCounts;
             var frames=new System.Collections.Generic.List<double>(4000);
             var clock=System.Diagnostics.Stopwatch.StartNew();
-            double last=0;
+            double last=0, captureMs=0;
+            const int captureFrame=1800;
             for (int frame=0;frame<3600 && game.Winner==0;frame++)
             {
                 if (frame%300==0)
@@ -3140,8 +3141,18 @@ namespace Siltline
                 double now=clock.Elapsed.TotalMilliseconds;
                 frames.Add(now-last);
                 last=now;
-                if (frame==1800) Save(lens,target,"Load");
+                if (frame==captureFrame)
+                {
+                    // Save forces a second render and a synchronous pixel readback.
+                    // Its wall time appears in the next sample. Report it without
+                    // dropping the sample or changing any performance threshold.
+                    double before=clock.Elapsed.TotalMilliseconds;
+                    Save(lens,target,"Load");
+                    captureMs=clock.Elapsed.TotalMilliseconds-before;
+                }
             }
+            if (frames.Count>captureFrame+1)
+                Debug.Log($"LOAD screenshot took {captureMs:F2} ms of the {frames[captureFrame+1]:F2} ms interval including capture");
             frames.Sort();
             int n=frames.Count;
             Debug.Log($"LOAD {n} frames to {game.Seconds:F0} s, {game.People.Count} people: frame p50 {frames[n/2]:F2} p99 {frames[n*99/100]:F2} max {frames[n-1]:F1} ms");
