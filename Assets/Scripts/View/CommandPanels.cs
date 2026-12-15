@@ -1051,6 +1051,10 @@ namespace Siltline
             if (g.ReportedAt>=0 && g.ReceivedAt-g.ReportedAt>=20)
                 age=Join(age,Phrase(" ({0}s in transit)",(g.ReceivedAt-g.ReportedAt)/20));
             string title=RoleLabel(g) is string name ? Join(g.Call,"  /  ",name) : g.Call;
+            if (g.Role==Role.Mortar) title=Join(title,"  /  ",missionReach);
+            else if (g.Role==Role.Drone) title=Join(title,"  /  ",DroneReach);
+            else if (g.Role==Role.Sniper && SpecialistStatus(g)==null)
+                title=Join(title,"  /  ",Metres(Game.Sections(Game.Viewer)[g.Id].People[0].Range));
             return Join(title,"  /  ",state,Join("  /  ",age));
         }
 
@@ -1240,7 +1244,7 @@ namespace Siltline
                 if (g.Scouting)
                     state=Join("Orbiting ",GridName(g.Position),"  /  ",droneContacts.Count==0 ? "Nothing in view" :
                         Phrase("{0} in view",droneContacts.Count));
-                if (g.Scouting && report.HasValue) state=Join(state,"  /  Dashes show patrol");
+                state=Join(state,"  /  ",DroneReach);
                 detail=report is Sighting seen ? ReportDetail(seen) :
                     g.Scouting ? "Dashes show the patrol. Blue rings mark current contacts." :
                     "Patrols around the team when it stops outdoors.";
@@ -1248,20 +1252,21 @@ namespace Siltline
                 bool stop=!airborne && g.EnRoute && !g.Busy && !g.Posted;
                 label=airborne ? "Find drone" : stop ? "Stop here" : "Find team";
                 action=airborne ? Action.FindDrone : stop ? Action.Halt : Action.Frame;
-                tip=airborne ? "Center the camera on the drone. The blue circle on the map shows its scouting area." :
-                    stop ? "Halt the team here to start scouting" : "Center the camera on the team";
+                tip=airborne ? Join("Center on the drone. The blue circle shows its ",DroneReach,". Dashes show patrol.") :
+                    Join(stop ? "Halt the team here to start scouting" : "Center on the team","  /  ",DroneReach);
             }
             else if (g.Role is Role.Sniper or Role.AntiArmor)
             {
                 var issue=SpecialistStatus(g);
                 state=Join(issue ?? AmmoReadout(g) ?? g.Stats.NameFor(Game.Own.Faction),
-                    issue==null ? Phrase("  /  {0} m reach",Mathf.RoundToInt(team.People[0].Range)) : "",
+                    issue==null ? Join("  /  ",Metres(team.People[0].Range)," reach") : "",
                     report.HasValue ? "  /  Last reported target" : "  /  No reported target");
                 detail=report is Sighting focus ? ReportDetail(focus) : issue!=null ? "Select a team member for details." :
                     g.Role==Role.Sniper ? "One marksman and one rifleman." : "The launcher targets armor. The others cover the team.";
                 action=locate ? Action.FindReport : issue==null ? Action.MapLayer : Action.Frame;
                 label=locate ? "Find report" : issue==null ? "Show range" : "Find team";
                 tip=locate ? "Go to the last reported target position" : issue==null ? "Show range on the map" : "Center on the team";
+                if (g.Role==Role.Sniper && issue==null) tip=Join(tip,"  /  ",Metres(team.People[0].Range));
             }
             else
             {
@@ -1287,10 +1292,11 @@ namespace Siltline
                         Phrase("  /  {0} m",Mathf.RoundToInt(Vector2.Distance(at,g.Position))),"  /  X to hold") :
                     rounds==0 ? "Resupply at a depot or supply truck." :
                     g.Holding ? "Move or pick a target to resume." :
+                    CoversDistrict(g.Position) ? "All ground outside the red ring is in range." :
                     "Red dashes mark the inner limit. Gold marks the outer limit.";
                 action=Action.AimMission;
                 label=picking ? "Cancel" : "Pick target";
-                tip=picking ? "Cancel targeting   Esc" : "Click ground or map to stop here and assign a target. Shortcut  Alt + right-click.";
+                tip=picking ? "Cancel targeting   Esc" : Join("Click the field or map to stop here and pick a target  /  ",missionReach,"  /  Alt + right-click");
             }
             Paint(r,slate);
             var key=new Rect(r.xMax-116,r.y+5,110,r.height-10);
@@ -1303,8 +1309,8 @@ namespace Siltline
                 key.x-=100;
                 key.width=94;
                 bool target=g.Role==Role.Mortar;
-                bool over=Hitbox(key,locate ? Action.FindReport : Action.MapLayer,
-                    !locate ? "Open the field map" : target ? "Center on this order" : "Center on the latest drone report");
+                string help=!locate ? "Open the field map" : target ? "Center on this order" : "Center on the latest drone report";
+                bool over=Hitbox(key,locate ? Action.FindReport : Action.MapLayer,Join(help,"  /  ",target ? missionReach : DroneReach));
                 Paint(key,over?white:ice);
                 string link=target ? (locate?"Find target":"Show range") : (locate?"Find report":"Patrol map");
                 Text(link,key.center.x,key.center.y,15,ink,Type.Heavy,Align.Center);
@@ -1403,7 +1409,7 @@ namespace Siltline
             if (place) Text(g.Place,left+used+8,r.y+45,14,quiet,max:span-used-8);
             if (Game.CanOrder(g)) StationButton(new Rect(cx,r.y+8,77,34),"Hold   X",Action.Halt,0,paper,
                 Game.SupplyFor(g)!=null ? "Stop and end the supply route   X" :
-                g.Role==Role.Drone ? "Hold here and patrol when stationary   X" : "Hold until reassigned   X");
+                g.Role==Role.Drone ? Join("Hold here and patrol when stationary   X  /  ",DroneReach) : "Hold until reassigned   X");
             StationButton(new Rect(cx,r.y+47,77,34),"Focus   F",Action.Frame,0,paper);
             StationButton(new Rect(cx,r.y+86,77,34),"Follow   I",Action.Inspect,0,paper,"Follow a person   I");
             var area = new Rect(left,r.y+58,cx-left-10,r.yMax-r.y-64);

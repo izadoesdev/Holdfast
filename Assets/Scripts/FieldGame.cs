@@ -1979,7 +1979,7 @@ namespace Siltline
                     if (First!=null && First.Role==Role.Drone && Game.DronePose(First,1,out var drone))
                     {
                         BeginNavigation();
-                        Rig.Glide(drone.Ground(),Skirmish.DroneRadius*2);
+                        Rig.Glide(drone.Ground(),hud.SupportSpan(Skirmish.DroneRadius));
                     }
                     break;
                 case Action.OccupyTrench:

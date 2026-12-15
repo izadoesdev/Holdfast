@@ -8,7 +8,26 @@ namespace Siltline
     public sealed partial class FieldHud
     {
         readonly List<(int key,Vector2 position)> droneContacts=new(16);
+        string Metres(float distance) => Phrase("{0} m",Mathf.RoundToInt(distance));
         static readonly string missionReach=$"{Skirmish.MortarMinimum:0}–{Skirmish.MortarMaximum:0} m";
+        static readonly string mortarOuter=$"{Skirmish.MortarMaximum:0} m";
+        static readonly string droneView=$"{Skirmish.DroneRadius:0} m";
+        static readonly string DroneReach=$"{droneView} radius";
+        const string DistrictReach="Outside red ring   In range";
+
+        static bool CoversDistrict(Vector2 center)
+        {
+            var corner=new Vector2(Mathf.Max(center.x,Battlefield.Width-center.x),Mathf.Max(center.y,Battlefield.Height-center.y));
+            return corner.sqrMagnitude<=Skirmish.MortarMaximum*Skirmish.MortarMaximum;
+        }
+
+        // Glide clamps the span. Fit the circle on both axes around the field's centre.
+        internal float SupportSpan(float radius)
+        {
+            if (h<=0) return radius*2;
+            float height=h-2*Mathf.Max(card.height,roster.height);
+            return radius*2*h/Mathf.Max(1,Mathf.Min(w-Side,height));
+        }
 
         // Reported focus is a snapshot. Never follow a hidden opponent's current position.
         Sighting? SupportReport(Group g)
@@ -72,15 +91,12 @@ namespace Siltline
             Stroke(a,b,width,tint);
         }
 
-        void SupportRing(Rect bounds,bool map,Vector2 center,float radius,Color32 tint,bool dashed=false)
+        Vector2? SupportRing(Rect bounds,bool map,Vector2 center,float radius,Color32 tint,bool dashed=false)
         {
-            if (radius>Battlefield.Height)
-            {
-                var corner=new Vector2(Mathf.Max(center.x,Battlefield.Width-center.x),Mathf.Max(center.y,Battlefield.Height-center.y));
-                if (corner.sqrMagnitude<radius*radius) return;
-            }
             var previous=center+Vector2.right*radius;
             var a=SupportScreen(previous,map);
+            Vector2? arc=null;
+            var anchor=new Vector2(bounds.xMax,bounds.center.y);
             int count=radius>Battlefield.Height ? 144 : 72;
             for(int i=1;i<=count;i++)
             {
@@ -92,10 +108,42 @@ namespace Siltline
                 {
                     var from=Battlefield.Inside(previous) ? a : SupportScreen(u,map);
                     var to=Battlefield.Inside(point) ? b : SupportScreen(v,map);
-                    if (SpanIn(bounds,from,to,out var first,out var last)) Trace(first,last,tint,map?1.6f:2);
+                    if (SpanIn(bounds,from,to,out var first,out var last))
+                    {
+                        Trace(first,last,tint,map?1.6f:2);
+                        var mid=(first+last)*.5f;
+                        if (!arc.HasValue || (mid-anchor).sqrMagnitude<(arc.Value-anchor).sqrMagnitude)
+                            arc=mid;
+                    }
                 }
                 previous=point;
                 a=b;
+            }
+            return arc;
+        }
+
+        // One distance per selection. Keep it on the arc, or at the edge if the arc leaves the view.
+        // The minimap is too small for the full interval; it shows only the outer distance.
+        void RangeCaption(Rect bounds,bool map,Vector2? arc,string kind,string distance,string outer,Color32 tint,bool district=false)
+        {
+            const int miniSize=12,fieldSize=16;
+            bool mini=map && !ExpandedMap;
+            int size=mini ? miniSize : fieldSize;
+            string text=mini ? outer : district ? Join(distance,"  /  ",DistrictReach) :
+                Join(kind,distance,arc.HasValue ? null : "  /  Off screen");
+            float half=Length(text,size,Type.Heavy)*.5f+size;
+            if (!map) bounds.yMin=roster.yMax;
+            for (int i=0;i<3;i++)
+            {
+                if (i==0 && (!arc.HasValue || mini)) continue;
+                var p=i==0 ? arc.Value : map ? new Vector2(bounds.center.x,i==1 ? bounds.yMax-size : bounds.y+size*3) :
+                    new Vector2(bounds.x+half,bounds.y+i*size*2);
+                var box=new Rect(p.x-half,p.y-size,half*2,size*2);
+                if (box.xMin<bounds.x || box.xMax>bounds.xMax || box.yMin<bounds.y || box.yMax>bounds.yMax ||
+                    !Clear(box) || !map && (box.Overlaps(card) || box.Overlaps(ticker))) continue;
+                reserved.Add(box);
+                Tag(text,p,tint,size,false,bounds);
+                return;
             }
         }
 
@@ -121,10 +169,12 @@ namespace Siltline
             var team=Game.Sections(Game.Viewer)[g.Id];
             string issue=mortar || drone ? null : SpecialistStatus(g);
             string title=mortar ? Join("Mortars  /  ",missionReach) :
-                drone ? g.Scouting ? Phrase("Drone  /  {0} in view",droneContacts.Count) : Activity(g) :
-                issue ?? Join(g.Stats.Name,Phrase("  /  {0} m",Mathf.RoundToInt(team.People[0].Range)));
-            string first=mortar ? "Red dashes   Too close" : drone ? "White dashes   Patrol" : "Blue dashes   Range";
-            string second=mortar ? "Gold line   Target" : drone ? "Blue rings   In view" : "White ring   Last report";
+                drone ? Join("Drone  /  ",DroneReach,g.Scouting ? Phrase("  /  {0} in view",droneContacts.Count) : null) :
+                issue ?? Join(g.Stats.Name,"  /  ",Metres(team.People[0].Range));
+            string first=mortar ? "Red dashes   Too close" : !drone ? "Blue dashes   Range" :
+                g.Scouting ? "White dashes   Patrol" : Activity(g);
+            string second=mortar ? CoversDistrict(g.Position) ? DistrictReach : "Gold line   Target" :
+                drone ? "Blue rings   In view" : "White ring   Last report";
             float step=Mathf.Min(23,slot.height/4);
             void Line(string text,float row,Color32 tint) =>
                 Text(text,slot.center.x,slot.center.y+row*step,15,tint,Type.Heavy,Align.Center,max:slot.width-8);
@@ -140,7 +190,11 @@ namespace Siltline
             var ground=SupportScreen(aircraft.Ground(),map);
             var air=ground;
             if (!map) Project(aircraft,out air);
-            if (g.Scouting) SupportRing(bounds,map,aircraft.Ground(),Skirmish.DroneRadius,ice);
+            if (g.Scouting)
+            {
+                var arc=SupportRing(bounds,map,aircraft.Ground(),Skirmish.DroneRadius,ice);
+                RangeCaption(bounds,map,arc,"View ",droneView,droneView,ice);
+            }
             if (g.FlightState!=DroneState.Recalling)
             {
                 var from=SupportScreen(Game.PatrolPoint(team),map);
@@ -205,7 +259,9 @@ namespace Siltline
             else if (g.Role==Role.Mortar)
             {
                 SupportRing(bounds,map,g.Position,Skirmish.MortarMinimum,accent,true);
-                SupportRing(bounds,map,g.Position,Skirmish.MortarMaximum,amber);
+                bool district=CoversDistrict(g.Position);
+                var arc=district ? null : SupportRing(bounds,map,g.Position,Skirmish.MortarMaximum,amber);
+                RangeCaption(bounds,map,arc,"Range ",missionReach,mortarOuter,amber,district);
                 if (play.Mode==Tool.AimMission)
                 {
                     if (!play.OverHud || chart.Contains(mouse))
@@ -222,7 +278,16 @@ namespace Siltline
                     }
                 }
             }
-            else if (SpecialistStatus(g)==null) SupportRing(bounds,map,g.Reports[0].Position,team.People[0].Range,ice,true);
+            else if (SpecialistStatus(g)==null)
+            {
+                float reach=team.People[0].Range;
+                var arc=SupportRing(bounds,map,g.Reports[0].Position,reach,ice,true);
+                if (g.Role==Role.Sniper)
+                {
+                    string distance=Metres(reach);
+                    RangeCaption(bounds,map,arc,"Range ",distance,distance,ice);
+                }
+            }
 
             bool mission=g.Role==Role.Mortar;
             var report=SupportReport(g);
