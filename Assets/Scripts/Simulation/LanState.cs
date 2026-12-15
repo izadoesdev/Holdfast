@@ -1,0 +1,257 @@
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class Commander
+    {
+        // Read the decision stream without drawing the next number.
+        internal uint DecisionState => luck;
+    }
+
+    public sealed partial class Skirmish
+    {
+        // Compare at the same completed tick. StateHash uses exact float bits for local replays.
+        // Keep the wire value independent of frame sampling, captions and route caches.
+        internal uint LanFingerprint()
+        {
+            var h=LanHash.Start;
+            h.Add(Ticks); h.Add((int)Result); h.Add((int)Map.Layout.Id);
+            h.Add((int)Rules.Mode); h.Add((int)Rules.Rival); h.Add(Rules.Minutes);
+            h.Add(Rules.Supplies); h.Add(Rules.TownTarget);
+            h.Add(seed); h.Add(resident.DecisionState); h.Add((int)resident.Chosen);
+            h.Add(resident.Phase); h.Add(resident.Secured); h.Add(resident.Mark);
+            h.Add(LastCommandTick); h.Add(reactionDue); h.Add(replacementKey);
+            h.Add(outbound.Backlog); h.Add(inland.Backlog);
+            h.Add(CompanyScore); h.Add(RivalScore); h.Add(towns.Length);
+            foreach (var town in towns)
+            {
+                h.Add(town.Owner); h.Add(town.Claim); h.Add(town.Contested);
+                h.Add(town.Scoring); h.Add(town.VacantSeconds); h.Add(town.Abandoned);
+            }
+
+            foreach (var f in sides)
+            {
+                h.Economy(f);
+                var desk=Desk(f.Side);
+                h.Reports(desk);
+                foreach (var s in Teams(f.Side)) h.Unit(f,s,desk.Units[s.Id]);
+            }
+            h.Add(people.Count);
+            foreach (var p in people) h.Member(p);
+
+            h.Add(stockReports.Count);
+            foreach (var report in stockReports)
+            {
+                h.Add(report.site.Side); h.Add(Of(report.site.Side).Sites.IndexOf(report.site));
+                h.Add(report.stock); h.Add(report.at); h.Add(report.due);
+            }
+            h.Add(medbays.Count);
+            foreach (var ward in medbays)
+            {
+                h.Add(Company.Sites.IndexOf(ward.Site)); h.Add(ward.Treating); h.Staff(ward.Request);
+            }
+
+            h.Add(crewCursor); h.Add(Map.Structures.Count);
+            foreach (var b in Map.Structures)
+            {
+                h.Add(b.Id); h.Add(b.BuiltBy); h.Add(b.Side); h.Add(b.Inside); h.Add(b.Fortification);
+                if (b.BuiltBy!=0) { h.Add(b.Center); h.Add(b.Yaw); }
+                h.Add(b.Integrity); h.Add(b.PendingDamage); h.Add(b.BreakOrigin); h.Add(b.DoorFreeAt);
+                if (!Crewed(b)) continue;
+                // A HUD query can materialize the default crew record.
+                crews.TryGetValue(b,out var crew);
+                h.Add(crew?.Auto ?? true); h.Add(crew?.Team?.Id ?? -1);
+                h.Add(crew?.Watch?.Count ?? 0);
+                if (crew?.Watch!=null)
+                    foreach (var request in crew.Watch) h.Staff(request);
+            }
+            h.Add(Map.Cuts.Count);
+            foreach (var cut in Map.Cuts) { h.Add(cut.a); h.Add(cut.b); }
+            h.Add(Map.Defences.Count);
+            foreach (var line in Map.Defences)
+            {
+                h.Add((int)line.type); h.Add(line.side); h.Add(line.a); h.Add(line.b);
+            }
+            h.Add(Map.Smoke.Count);
+            foreach (var cloud in Map.Smoke) { h.Add(cloud.Tick); h.Add(cloud.Side); h.Add(cloud.Origin); }
+
+            // Only pending impacts can still change play. The view also retains
+            // expired rounds and annotates them with what each observer saw.
+            h.Add(travelling.Count);
+            foreach (var flight in travelling)
+            {
+                var shot=flight.shot;
+                h.Add(shot.Side); h.Add(shot.LandingTick); h.Add((int)shot.Weapon); h.Add(shot.Hit);
+                h.Add(shot.Muzzle); h.Add(shot.Impact); h.Add(flight.target.Key); h.Add(flight.wall?.Id ?? -1);
+            }
+            h.Add(live.Count);
+            foreach (var flight in live)
+            {
+                h.Add(flight.round.Side); h.Add(flight.round.Tick); h.Add(flight.round.Landing);
+                h.Add(flight.building?.Id ?? -1);
+            }
+            h.Add(inbound.Count);
+            foreach (var flight in inbound)
+            {
+                var round=shells[flight.index];
+                h.Add(round.Side); h.Add(round.Explosion); h.Add(round.Landing); h.Add(round.Adjusting);
+                h.Add(flight.crew.Id); h.Add(flight.crew.Mission==flight.mission);
+            }
+            return h.Value;
+        }
+
+        // FNV-style word mixing in a stack value. Round world coordinates to
+        // 1/32 m and keep finer precision for fractional progress and health.
+        struct LanHash
+        {
+            public uint Value;
+            public static LanHash Start => new LanHash { Value=2166136261u };
+            public void Add(uint v) => Value=unchecked((Value^v)*16777619u);
+            public void Add(int v) => Add(unchecked((uint)v));
+            public void Add(bool v) => Add(v ? 1 : 0);
+            public void Add(float v) => Add(Mathf.RoundToInt(v*1024));
+            public void Add(Vector2 v) { Add(Mathf.RoundToInt(v.x*32)); Add(Mathf.RoundToInt(v.y*32)); }
+            public void Add(Vector3 v) { Add(v.Ground()); Add(Mathf.RoundToInt(v.y*32)); }
+            void Point(Vector2? v) { Add(v.HasValue); if (v.HasValue) Add(v.Value); }
+            void SiteRef(Force f,Site site) => Add(site==null ? -1 : f.Sites.IndexOf(site));
+            void JobRef(Force f,Assignment job) => Add(job==null ? -1 : f.Works.IndexOf(job));
+
+            public void Staff(StaffRequest request)
+            {
+                Add(request!=null);
+                if (request==null) return;
+                Add((int)request.Role); Add(request.Due); Add(request.Team?.Id ?? -1);
+                Add(request.Training!=null); Add(request.Cancelled);
+            }
+
+            public void Economy(Force f)
+            {
+                Add(f.Side); Add(f.Supplies); Add(f.Personnel); Add(f.Reserved); Add(f.Count); Add(f.Built);
+                foreach (int serial in f.Serials) Add(serial);
+                Add(f.DeploymentBase); Add(f.HasRally);
+                if (f.HasRally) Add(f.Rally);
+                Add(f.Inbound.Fleet); Add(f.Inbound.Deliveries); Add(f.Inbound.UnloadLeft); Add((int)f.Inbound.State);
+                Add(f.ResearchPoints); Add(f.EarnedPoints); Add(f.LabTicks); Add(f.StudyTicksLeft);
+                Add(f.ActiveStudy==null ? -1 : (int)f.ActiveStudy.Id);
+                Add(f.NextProject==null ? -1 : (int)f.NextProject.Id);
+                Add(f.AutoResearch); Add(f.StudyQueuePaused); Add(f.ResearchGoals.Count);
+                for (int i=0;i<f.ResearchGoals.Count;i++) Add((int)f.ResearchGoals[i].Id);
+                foreach (var node in ResearchNode.Tree) Add(f.Learned(node.Id));
+
+                Add(f.Queue.Count);
+                foreach (var job in f.Queue)
+                {
+                    Add(job.Stats.OrderId); Add(job.Left); Add(job.Cost); Add(job.Staff); Add(job.Fleet);
+                    Add(job.Waiting); Add(job.BlockedSince); Add(job.Gate); Add(job.Request!=null);
+                    SiteRef(f,job.Source); SiteRef(f,job.Outpost);
+                }
+                Add(f.Works.Count);
+                foreach (var w in f.Works)
+                {
+                    Add((int)w.Type); Add(w.Start); Add(w.End); Add(w.Yaw); Add(w.Building?.Id ?? -1);
+                    Add(w.Paid); Add(w.Staff); Add(w.Workers); Add(w.Done); Add(w.Dug); Add(w.Laid); Add(w.ResumeAt);
+                    Add(w.Path.Count);
+                    foreach (var point in w.Path) Add(point);
+                    if (w.Type==Works.Outpost)
+                        foreach (var role in WatchRoles) Add(w.Watch.Has(role));
+                    JobRef(f,w.Access);
+                }
+                Add(f.Sites.Count);
+                foreach (var site in f.Sites)
+                {
+                    Add((int)site.Type); Add(site.Side); Add(site.Position); Add(site.Yaw); Add(site.Host?.Id ?? -1);
+                    Add(site.Lost); Add(site.Capture); Add(site.Seen); Add(site.Reporting); Add(site.Ammo);
+                    Add(site.Reported); Add(site.ReportedAt); Add(site.JamUntil); Add(site.NextReport);
+                    Add((int)site.Priority); Add(site.Target); SiteRef(f,site.Parent);
+                    Add(site.RepeatRunner); Add(site.RunnerStores);
+                    var run=site.Run;
+                    Add(run!=null);
+                    if (run==null) continue;
+                    Add((int)run.State); Add(run.Position); Add(run.Facing); Add(run.Cargo); Add(run.Deliveries);
+                    Add(run.Linked); Add(run.Idle); Add(run.Decided); Add(run.TurnedBack); Add(run.ReplacementRemaining);
+                    SiteRef(f,run.Source); SiteRef(f,run.Destination); Point(run.Bay); Add(run.HandlingLeft);
+                }
+            }
+
+            public void Reports(CommandPost desk)
+            {
+                Add(desk.Fatalities); Add(desk.ReviewPending); Add(desk.Units.Count); Add(desk.PendingDroneReports.Count);
+                // Fold entries independently so dictionary iteration order is immaterial.
+                uint contacts=0, bases=0;
+                foreach (var pair in desk.Contacts)
+                {
+                    var entry=Start;
+                    entry.Add(pair.Key); entry.Add(pair.Value.At); entry.Add(pair.Value.Position);
+                    entry.Add(pair.Value.Facing); entry.Add(pair.Value.Stats.OrderId);
+                    contacts=unchecked(contacts+entry.Value);
+                }
+                foreach (var pair in desk.KnownBases)
+                {
+                    var entry=Start;
+                    entry.Add(pair.Key); entry.Add(pair.Value);
+                    bases=unchecked(bases+entry.Value);
+                }
+                Add(desk.Contacts.Count); Add(contacts); Add(desk.KnownBases.Count); Add(bases);
+            }
+
+            void Order(in OrderDetails order)
+            {
+                Add(order.Kind.HasValue ? (int)order.Kind.Value : -1); Add((int)order.Purpose);
+                Add(order.OrderedAt); Add(order.Building ?? -1); Add(order.TrenchPosts?.Length ?? -1);
+                if (order.TrenchPosts!=null)
+                    foreach (var point in order.TrenchPosts) Add(point);
+            }
+
+            public void Unit(Force f,Section s,Group g)
+            {
+                Add(s.Id); Add(s.Stats.OrderId); Add(s.Party); Add(s.Wiped); Add(s.Safe); Add(s.Isolated);
+                Add(s.Surrendered); Add(s.BreakingSince); Add(s.EntryLostUntil); Add(s.Reserve); Add(s.TransferUntil);
+                Add(g.Issued); Add(g.Acknowledged); Add(g.ReportedAt); Add(g.Position); Add(g.Destination);
+                Add(g.Garrison); Add(g.Present); Add(g.Dead); Add(g.Busy); Add(g.EnRoute); Add((int)g.Reply);
+                Order(g.Details); Order(s.Accepted);
+                Add(s.LastOrder); Add(s.LastReceived); Add(s.NextReport); Add(s.FreeChannel); Add(s.Radio);
+                Add(s.Destination); Add(s.Heading); Add(s.ArrivalOrder); Add(s.MarchOrder); Add(s.RunOrder); Add(s.TrenchOrder);
+                Add(s.OrderedStance.HasValue ? (int)s.OrderedStance.Value : -1); Add(s.SuppressionOrdered);
+                Add(s.Overwatch); Add(s.Bound); Add(s.NextBound); Add(s.NextAreaEvent); Add(s.Spacing); Add(s.Garrison?.Id ?? -1);
+                Point(s.ExitRally); SiteRef(f,s.ExitPost); SiteRef(f,s.ReplacementBase); Add(s.ReplacementDue);
+                JobRef(f,g.PendingWork); JobRef(f,s.Work); Add(s.Queue.Count);
+                foreach (var job in s.Queue) JobRef(f,job);
+                if (s.Role==Role.Drone) { Add((int)g.FlightState); Add(s.Flight); Add(s.DronePoint); }
+                if (s.Role==Role.Hauler)
+                {
+                    var line=s.Supply;
+                    Add(line!=null);
+                    if (line==null) return;
+                    SiteRef(f,line.Source); SiteRef(f,line.Destination); Add(line.Target?.Id ?? -1);
+                    Add((int)line.Stage); Add(line.Delivered); Add(line.Loading); Add(line.RetryAt); Point(line.Bay);
+                }
+                if (s.Role!=Role.Mortar) return;
+                Add(s.LaidAt); Add(s.Baseplate); Add(s.Lay); Add(s.NextMortar); Add(s.MissionOrder);
+                Add(s.OrderedPoint); Point(s.PendingAssignment);
+                var mission=s.Mission;
+                Add(mission!=null);
+                if (mission==null) return;
+                Add(mission.Target); Add(mission.Offset); Add(mission.Effect); Add(mission.Ordered);
+                Add(mission.Rounds); Add(mission.Adjusted); Add(mission.Lost); Add(mission.Spotting);
+            }
+
+            public void Member(Person p)
+            {
+                Add(p.Key); Add(p.Team.Side); Add(p.Team.Id); Add(p.Slot); Add(p.LastOrder);
+                Add(p.Position); Add(p.Facing); Add(p.Velocity); Add(p.Goal); Add(p.Destination);
+                Add(p.StepsLeft); Add(p.Stalled); Add(p.MarchGoal); Add(p.Building?.Id ?? -1); Add(p.Inside); Add(p.Post);
+                Add((int)p.Health); Add((int)p.Duty); Add((int)p.Stance); Add(p.Injuries); Add(p.Bleeding);
+                Add(p.Strain); Add(p.Fatigue); Add(p.Aid); Add(p.Experience); Add(p.RestUntil); Add(p.Recovered);
+                Add(p.Helper?.Key ?? -1); Add(p.ReturningPatient); Add(p.Dragging); Add(p.Scrapped); Add(p.DamageTick);
+                Add(p.Target?.Key ?? -1); Add(p.LookUntil); Add(p.LookFacing); Add(p.TurretFacing);
+                Add(p.Seen?.Key ?? -1); Add(p.Seen?.At ?? -1); Add(p.Heard?.Key ?? -1); Add(p.Heard?.At ?? -1);
+                Add(p.NextCheck); Add(p.NextBroadcast); Add(p.Sheltered); Add(p.InTrench); Add(p.Ducked); Add(p.Exposed);
+                Add(p.FireUntil); Add(p.ThrowUntil); Add(p.DiveUntil); Add(p.NextThrow); Add(p.NextRound); Add(p.Burst);
+                Add(p.Ammo); Add(p.Grenades); Add((int)p.Kit.Issued); Add(p.Kit.Spent); Add(p.LastSuppression); Add(p.SuppressiveBurst);
+                Add((int)p.Posting); Add((int)p.Errand); Add(p.ErrandStock); Add(p.ErrandAt); Add(p.Carry);
+                if (p.Posting==PostDuty.None && p.Errand==RunnerLeg.None) return;
+                SiteRef(p.Team.Company,p.PostedAt); SiteRef(p.Team.Company,p.ErrandTo);
+            }
+        }
+    }
+}
