@@ -525,24 +525,49 @@ namespace Siltline
         }
     }
 
+    internal enum SupplyStage : byte
+    {
+        Assigned, Paused, Resuming, RoadPaused, Stocked, Inbound, Empty, Reserved,
+        Pickup, Loading, Delivery, Following, Waiting, Station, Unloading, Blocked
+    }
+
     // A player line uses a field unit and its own inventory. The automatic
     // freight fleet above keeps its independent drivers and dispatch policy.
     public sealed class SupplyLine
     {
         public readonly Group Truck, Target;
         public readonly Site Source, Destination;
-        public string Status { get; internal set; } = "Assigned";
+        internal SupplyStage Stage;
+        public string Status => Stage switch
+        {
+            SupplyStage.Paused => "Paused",
+            SupplyStage.Resuming => "Resuming",
+            SupplyStage.RoadPaused => "Road paused",
+            SupplyStage.Stocked => "Site stocked",
+            SupplyStage.Inbound => "Stores inbound",
+            SupplyStage.Empty => "Awaiting stock",
+            SupplyStage.Reserved => "Local reserve only",
+            SupplyStage.Pickup => "To pickup",
+            SupplyStage.Loading => "Loading",
+            SupplyStage.Delivery => "To site",
+            SupplyStage.Following => "Following",
+            SupplyStage.Waiting => "Awaiting group",
+            SupplyStage.Station => "On station",
+            SupplyStage.Unloading => "Unloading",
+            SupplyStage.Blocked => "Road blocked",
+            _ => "Assigned"
+        };
         public int Delivered { get; internal set; }
-        public bool Paused { get; internal set; }
+        public bool Paused => Stage==SupplyStage.Paused;
         // The bay the truck was last sent to on this leg: where it will stop.
         public Vector2? Bay { get; internal set; }
         internal Site BaySite => Loading ? Source : Destination;
         internal bool Loading;
-        internal bool Blocked => Status=="Road blocked";
+        internal bool Blocked => Stage==SupplyStage.Blocked;
         internal int RetryAt, BayAt;
         // A bay it was sent to and never reached, tried last from then on.
         internal Vector2? Balked;
-        internal string BayLeg;
+        internal SupplyStage BayLeg;
 
         internal SupplyLine(Group truck,Site source,Site destination,Group target)
         {
@@ -563,7 +588,7 @@ namespace Siltline
         const int FreightRate=36, TruckRate=15;
 
         public SupplyLine SupplyFor(Group truck) =>
-            truck!=null && truck.Id>=0 && truck.Id<Groups.Count && Groups[truck.Id]==truck ? blue[truck.Id].Supply : null;
+            truck!=null && truck.Id>=0 && truck.Id<Groups.Count && Groups[truck.Id]==truck ? truck.Supply : null;
 
         public bool CanHaul(Group truck) => CanOrder(truck) && truck.Role==Role.Hauler &&
             truck.Stats.Cargo>0 && blue[truck.Id].Leader.Mobile;
@@ -597,7 +622,7 @@ namespace Siltline
             var s=blue[truck.Id];
             s.Queue.Clear();
             DetachSupply(s);
-            s.Supply=new SupplyLine(truck,source,destination,target)
+            truck.Supply=s.Supply=new SupplyLine(truck,source,destination,target)
             {
                 Loading=PickupFirst(s.Reserve,s.Capacity,s.Position,source)
             };
@@ -618,15 +643,14 @@ namespace Siltline
         {
             if (s.Supply==null) return;
             Map.Routes.LeaveBay(s.Supply);
-            s.Supply=null;
+            s.Supply.Truck.Supply=s.Supply=null;
         }
 
         public void PauseSupply(Group truck,bool pause)
         {
             var line=SupplyFor(truck);
             if (line==null || line.Paused==pause) return;
-            line.Paused=pause;
-            line.Status=pause?"Paused":"Resuming";
+            line.Stage=pause?SupplyStage.Paused:SupplyStage.Resuming;
             line.RetryAt=Ticks;
             // Held by order, not stopped short: the same bay is still first choice.
             line.Bay=null;
@@ -669,31 +693,31 @@ namespace Siltline
             if (line.Paused || s.AwaitingOrder(line.Truck)) return;
             if (site?.Priority==Urgency.Paused || site!=null && site.Ammo>=site.Goal)
             {
-                string status=site.Priority==Urgency.Paused ? "Road paused" : "Site stocked";
-                if (line.Status!=status) StopSupplyTravel(s,"Supply wait");
-                line.Status=status;
+                var status=site.Priority==Urgency.Paused ? SupplyStage.RoadPaused : SupplyStage.Stocked;
+                if (line.Stage!=status) StopSupplyTravel(s,"Supply wait");
+                line.Stage=status;
                 return;
             }
 
             if (line.Loading)
             {
                 int want=site==null ? s.Capacity : Mathf.Min(s.Capacity,site.Goal-site.Ammo-Pending(Company,site));
-                if (want<=0) { line.Status="Stores inbound"; return; }
+                if (want<=0) { line.Stage=SupplyStage.Inbound; return; }
                 int minimum=Floor(Company,source);
                 int available=source.Ammo-minimum;
                 if (available<=0 && s.Reserve==0)
                 {
-                    line.Status=source.Ammo==0 ? "Awaiting stock" : "Local reserve only";
+                    line.Stage=source.Ammo==0 ? SupplyStage.Empty : SupplyStage.Reserved;
                     return;
                 }
-                if (!SupplyStop(s,line,source,source.Position,Company.ResupplyReach,"To pickup")) return;
+                if (!SupplyStop(s,line,source,source.Position,Company.ResupplyReach,SupplyStage.Pickup)) return;
                 if (available>0 && s.Reserve<want)
                 {
                     Transfer(ref source.Ammo,ref s.Reserve,want,Mathf.Min(available,rate*FreightRate));
                     s.BeginTransfer(Ticks);
                     ReportStock(Company,source);
                 }
-                line.Status=s.Reserve>0 ? "Loading" : source.Ammo==0 ? "Awaiting stock" : "Local reserve only";
+                line.Stage=s.Reserve>0 ? SupplyStage.Loading : source.Ammo==0 ? SupplyStage.Empty : SupplyStage.Reserved;
                 line.Loading=s.Reserve==0 || s.Reserve<want && source.Ammo>minimum;
                 return;
             }
@@ -703,26 +727,26 @@ namespace Siltline
             int before=s.Reserve;
             if (site!=null)
             {
-                if (!SupplyStop(s,line,site,site.Position,Company.ResupplyReach,"To site")) return;
+                if (!SupplyStop(s,line,site,site.Position,Company.ResupplyReach,SupplyStage.Delivery)) return;
                 // Keep room for loads which have already left an automatic
                 // pickup or are being carried back by the post's own runners.
                 int goal=site.Goal-Pending(Company,site,unloading:true);
-                if (site.Ammo>=goal) { line.Status="Stores inbound"; return; }
+                if (site.Ammo>=goal) { line.Stage=SupplyStage.Inbound; return; }
                 Transfer(ref s.Reserve,ref site.Ammo,goal,rate*FreightRate);
                 ReportStock(Company,site);
             }
             else
             {
                 int reach=Company.TruckReach;
-                if (!SupplyStop(s,line,null,line.Target.Position,reach,"Following")) return;
+                if (!SupplyStop(s,line,null,line.Target.Position,reach,SupplyStage.Following)) return;
                 if (DistanceSquared(s.Position,recipient.Position)>reach*reach || !recipient.Leader.Mobile)
-                { line.Status="Awaiting group"; return; }
-                if (recipient.Reserve>=recipient.Capacity) { line.Status="On station"; return; }
+                { line.Stage=SupplyStage.Waiting; return; }
+                if (recipient.Reserve>=recipient.Capacity) { line.Stage=SupplyStage.Station; return; }
                 Transfer(ref s.Reserve,ref recipient.Reserve,recipient.Capacity,rate*TruckRate);
             }
             line.Delivered+=before-s.Reserve;
             s.BeginTransfer(Ticks);
-            line.Status="Unloading";
+            line.Stage=SupplyStage.Unloading;
             line.Loading=s.Reserve==0;
         }
 
@@ -797,7 +821,7 @@ namespace Siltline
             return false;
         }
 
-        bool SupplyStop(Section s,SupplyLine line,Site stop,Vector2 at,int reach,string leg)
+        bool SupplyStop(Section s,SupplyLine line,Site stop,Vector2 at,int reach,SupplyStage leg)
         {
             // A stationary truck can serve a moving group alongside it.
             // A building accepts a delivery only from an actual docking spot.
@@ -864,7 +888,7 @@ namespace Siltline
             }
             line.Bay=null;
             Map.Routes.LeaveBay(line);
-            line.Status="Road blocked";
+            line.Stage=SupplyStage.Blocked;
             return false;
         }
 
@@ -878,9 +902,9 @@ namespace Siltline
             return true;
         }
 
-        void SendToBay(Section s,SupplyLine line,Vector2 bay,string leg)
+        void SendToBay(Section s,SupplyLine line,Vector2 bay,SupplyStage leg)
         {
-            line.Status=leg;
+            line.Stage=leg;
             line.Bay=bay;
             line.BayAt=Ticks;
             Map.Routes.HoldBay(line,bay);

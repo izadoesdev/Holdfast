@@ -224,7 +224,7 @@ namespace Siltline.Editor
             line.BayAt=game.Ticks-100;
             game.PauseSupply(truck,true);
             for (int t=0;t<400 && carrier.Leader.Walking;t++) game.Tick();
-            line.Paused=false;
+            game.PauseSupply(truck,false);
             line.Bay=rear;
             line.RetryAt=game.Ticks;
             for (int t=0;t<400 && (line.Bay==null || line.Bay==rear);t++) game.Tick();

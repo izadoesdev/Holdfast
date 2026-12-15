@@ -456,9 +456,10 @@ namespace Siltline
         internal Intent? Order => details.Kind;
         internal Assignment PendingWork;
         internal StaffRequest Staffing;
+        internal SupplyLine Supply;
         public bool Pending => Issued > Acknowledged;
         internal bool Holding => !Pending && Order==Intent.Hold;
-        internal bool Reserved => Holding || Staffing!=null;
+        internal bool Reserved => Holding || Staffing!=null || Supply!=null;
         internal bool AllowsDispatch => !Pending && !Reserved;
 
         // The same rule drives both the placement preview and automatic assignment.

@@ -94,8 +94,8 @@ namespace Siltline.Editor
             var line=game.SupplyFor(truck);
             void Advance(int ticks) { for (int i=0;i<ticks;i++) game.Tick(); }
             Advance(30);
-            if (carrier.Leader.Walking || carrier.Reserve!=0 || site.Ammo!=0)
-                throw new InvalidOperationException("Empty pickup produced cargo");
+            if (truck.AllowsDispatch || carrier.Leader.Walking || carrier.Reserve!=0 || site.Ammo!=0)
+                throw new InvalidOperationException("Empty pickup produced cargo or made the truck available for dispatch");
 
             game.SetPriority(site,Urgency.Paused);
             int stock=source.Ammo=site.Goal+source.Goal;
@@ -104,13 +104,13 @@ namespace Siltline.Editor
             game.SetPriority(site,Urgency.Normal);
             game.Map.Routes.Scenery(site.Position,22,Travel.Wheel,false);
             Advance(200);
-            if (carrier.Reserve!=carrier.Capacity || source.Ammo!=stock-carrier.Capacity || site.Ammo!=0)
+            if (!line.Blocked || carrier.Reserve!=carrier.Capacity || source.Ammo!=stock-carrier.Capacity || site.Ammo!=0)
                 throw new InvalidOperationException("Blocked supply line lost its cargo");
             game.PauseSupply(truck,true);
             game.Map.Routes.Scenery(site.Position,22,Travel.Wheel,true);
             Advance(160);
             if (carrier.Leader.Walking || line!=game.SupplyFor(truck) || carrier.Reserve!=carrier.Capacity ||
-                site.Ammo!=0 || !line.Paused)
+                site.Ammo!=0 || !line.Paused || line.Blocked || truck.AllowsDispatch)
                 throw new InvalidOperationException("Individual pause failed to keep the route and its load");
             game.PauseSupply(truck,false);
             for (int t=0;t<1800 && site.Ammo<site.Goal;t++) game.Tick();
@@ -142,7 +142,7 @@ namespace Siltline.Editor
             game.PauseSupply(truck,true);
             source.Lost=true;
             Advance(20);
-            if (game.SupplyFor(truck)!=null) throw new InvalidOperationException("Lost pickup kept its supply line");
+            if (game.SupplyFor(truck)!=null || truck.Reserved) throw new InvalidOperationException("Lost pickup kept its supply line");
         }
 
         enum Encounter { Committed, Approaching, Oncoming, Freight, Parked }
