@@ -941,9 +941,25 @@ def build_player(options, platform, dest, log):
     if not built or f"Siltline build target {TARGETS[platform][0]} ->" not in text:
         raise Failure(f"build failed; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
     if platform == "web":
-        shutil.copy2(ROOT/"Tools"/"serve_web.py", dest/"serve_web.py")
-        shutil.copy2(ROOT/"Tools"/"Web-README.md", dest/"README.md")
+        finish_web(dest)
     return built.group(1), built.group(2), timing
+
+
+def finish_web(dest):
+    # Unity centers a fixed 960 x 600 desktop canvas, clipping Settings in
+    # a narrow window. Leave room for its 38 px footer outside fullscreen.
+    style = dest/"TemplateData"/"style.css"
+    bounds = """
+#unity-container.unity-desktop #unity-fullscreen-container:not(:fullscreen) {
+  max-width: 100vw;
+  max-height: calc(100dvh - 38px);
+}
+"""
+    if bounds not in style.read_text():
+        with style.open("a") as output:
+            output.write(bounds)
+    shutil.copy2(ROOT/"Tools"/"serve_web.py", dest/"serve_web.py")
+    shutil.copy2(ROOT/"Tools"/"Web-README.md", dest/"README.md")
 
 
 def cmd_build(options):

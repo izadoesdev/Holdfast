@@ -81,6 +81,8 @@ class Release(unittest.TestCase):
         elif target == "WebGL":
             (app/"Build").mkdir(parents=True, exist_ok=True)
             (app/"index.html").write_text("game")
+            (app/"TemplateData").mkdir(exist_ok=True)
+            (app/"TemplateData"/"style.css").write_text("canvas { display: block }")
         else:
             (app/"Contents"/"MacOS").mkdir(parents=True, exist_ok=True)
             (app/"Contents"/"MacOS"/"Siltline 2027").write_bytes(b"exe")
@@ -91,6 +93,16 @@ class Release(unittest.TestCase):
 
     def package(self, expected=0):
         self.assertEqual(tool.main(["package", "windows", "--reuse"]), expected)
+
+    def test_web_finish_keeps_template_and_is_repeatable(self):
+        self.build("web")
+        web = self.outputs/"Web"
+        style = web/"TemplateData"/"style.css"
+        styled = style.read_text()
+        self.assertTrue(styled.startswith("canvas { display: block }"))
+        self.assertGreater(len(styled), len("canvas { display: block }"))
+        tool.finish_web(web)
+        self.assertEqual(style.read_text(), styled)
 
     def test_repeat_and_archive_integrity(self):
         self.build()
