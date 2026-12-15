@@ -22,6 +22,14 @@ namespace Siltline.Editor
         {
             FieldTruck();
             SupplyMap();
+            StockedGroup();
+            StandbyPickup();
+            MovingGroup();
+            ContestedGroup();
+            ContestedSite();
+            ContestedRoad();
+            TruckLoss();
+            SeparateRoutes();
             PersonalLoads();
             PartialPickup();
             Automatic();
@@ -209,6 +217,7 @@ namespace Siltline.Editor
             Require(game.AssignSupply(truck,home,target:game.Groups[tank.Id])==null,"Could not assign a vehicle refill");
             var line=game.SupplyFor(truck);
             game.PauseSupply(truck,true);
+            AwaitStock(game,line.Target,hull.Ammo*cost);
             game.Distribute(side);
             Require(driver.Reserve==driver.Capacity && hull.NeedsVehicleAmmo,"Paused truck supplied a vehicle");
             game.PauseSupply(truck,false);
@@ -262,11 +271,11 @@ namespace Siltline.Editor
             var truck=game.Groups[2];
             var driver=game.Sections(1)[truck.Id];
             var unit=game.StageCheck(1,Role.Tank,point.Position);
-            var target=game.Groups[unit.Id];
             int cost=unit.Stats.RoundCost;
+            driver.Reserve=cost-1;
+            var target=EmptyGroup(game,unit);
             home.Ammo=cost;
             point.Reported=point.Goal/8+cost-1;
-            driver.Reserve=cost-1;
             Require(game.SupplyPickup(null,target.Position,target)==home &&
                 game.SupplyPickup(null,target.Position,null)==point,"Pickup confused loose stores with a usable vehicle load");
             Require(game.PickupFirst(driver.Reserve,driver.Capacity,point.Position+Vector2.up*100,home,target),
@@ -319,6 +328,254 @@ namespace Siltline.Editor
             game.CancelSupply(truck);
             Require(game.AvailableTruck(truck) && game.Serving(post,null)==null,
                 "Detached truck retained a route");
+        }
+
+        static void StockedGroup()
+        {
+            var game=new Skirmish(Vale.Load());
+            var truck=game.Groups[2];
+            var driver=game.Sections(1)[truck.Id];
+            var park=driver.Position;
+            var team=game.StageCheck(1,Role.Line,park+Vector2.right*91);
+            var group=game.Groups[team.Id];
+            var (stock,capacity)=group.ReportedSupply;
+            float gap=Vector2.Distance(park,group.Position);
+            Require(Mathf.RoundToInt(gap)==91 && driver.Reserve==driver.Capacity && stock==capacity && stock>0,
+                $"Expected a loaded truck and a stocked team 91 m apart, got {gap:F1} m and {stock}/{capacity}");
+            int issued=truck.Issued;
+            Require(game.SendTruck(null,group,null,out var line)==null && line.Truck==truck,"Could not supply a stocked group");
+            Advance(game,10);
+            Require(line.Stage==SupplyStage.Standby && truck.Issued==issued && driver.Position==park &&
+                !driver.Leader.TravelPending && line.Bay==null && line.Delivered==0,
+                $"Full truck {line.Status} a full team, {truck.Issued-issued} orders, drove {Vector2.Distance(park,driver.Position):F1} m");
+        }
+
+        static void StandbyPickup()
+        {
+            var game=new Skirmish(Vale.Load());
+            Advance(game,DeliverySchedule.First);
+            var home=game.Company.Sites[0];
+            var driver=game.Sections(1)[2];
+            var team=game.StageCheck(1,Role.Line,home.Position+Vector2.right*100);
+            var group=game.Groups[team.Id];
+            var (stock,capacity)=group.ReportedSupply;
+            Require(stock==capacity && home.Ammo>=driver.Capacity,"Expected a stocked group and a full pickup");
+            driver.Reserve=0;
+            Require(game.SendTruck(null,group,game.Groups[driver.Id],out var line)==null && line.Loading && line.Source==home,
+                "Empty truck skipped pickup for a stocked group");
+            for (int t=0;t<90*20 && line.Stage!=SupplyStage.Standby;t++) game.Tick();
+            Require(line.Stage==SupplyStage.Standby && !line.Loading && driver.Reserve==driver.Capacity &&
+                line.Delivered==0 && !driver.Leader.TravelPending && line.Bay==null,
+                $"Truck {line.Status} with {driver.Reserve}/{driver.Capacity} after pickup for a stocked group");
+        }
+
+        // A new section's first roll call always reports full stores. Let the
+        // members report the shortage through their leader and the radio.
+        static void AwaitStock(Skirmish game,Group group,int expected)
+        {
+            for (int t=0;t<160 && group.ReportedSupply.stock!=expected;t++) game.Tick();
+            Require(group.ReportedSupply.stock==expected,
+                $"{group.Call} reported {group.ReportedSupply.stock} stores, expected {expected}");
+        }
+
+        static Group EmptyGroup(Skirmish game,Section team)
+        {
+            team.Reserve=0;
+            foreach (var member in team.People) member.Ammo=member.BlastAmmo=0;
+            var group=game.Groups[team.Id];
+            AwaitStock(game,group,0);
+            return group;
+        }
+
+        static Group EmptyGroup(Skirmish game,Vector2 at,string call="Brook") =>
+            EmptyGroup(game,game.StageCheck(1,Role.Line,at,call));
+
+        static void Contact(Skirmish game,Vector2 at) =>
+            game.Headquarters.Receive(new Sighting(701,game.Ticks,"Observer",at,Vector2.left,Role.Line),game.Ticks);
+
+        static void MovingGroup()
+        {
+            var game=new Skirmish(Vale.Load());
+            var group=EmptyGroup(game,game.Company.Yard+Vector2.right*50);
+            var start=group.Position;
+            var halt=start+Vector2.right*100;
+            Require(game.Move(group,halt),"Team refused the 100 m move");
+            for (int t=0;t<160 && !group.EnRoute;t++) game.Tick();
+            Require(group.EnRoute && group.Destination==halt,"No report of the march");
+            var truck=game.Groups[2];
+            int issued=truck.Issued, sent=0;
+            Require(game.SendTruck(null,group,null,out var line)==null,"Could not supply a moving team");
+            for (int t=0;t<60*20;t++)
+            {
+                game.Tick();
+                if (truck.Issued==issued) continue;
+                issued=truck.Issued;
+                if (truck.Order!=Intent.Supply) continue;
+                if (++sent==1)
+                    Require(Vector2.Distance(truck.Destination,halt)<=game.Company.TruckReach,
+                        $"First trip aimed at {truck.Destination} instead of the halt at {halt}");
+            }
+            Require(sent>0 && sent<=3 && Vector2.Distance(start,group.Position)>85 && line.Delivered>0,
+                $"{sent} supply orders in 60 s, team walked {Vector2.Distance(start,group.Position):F1} m, delivered {line.Delivered}");
+        }
+
+        static void ContestedGroup()
+        {
+            var game=new Skirmish(Vale.Load());
+            var home=game.Company.Yard;
+            var group=EmptyGroup(game,home+Vector2.right*120);
+            var contact=group.Position;
+            Contact(game,contact);
+            int clear=game.Ticks+Skirmish.ContactWindow;
+            Require(game.SendTruck(null,group,null,out var line)==null,"Could not assign a truck during contact");
+            game.Distribute(game.Company);
+            Require(line.Stage==SupplyStage.Holding && line.WaitGroup==group && line.Bay.HasValue,
+                $"Truck {line.Status} during contact near {group.Call}");
+            var point=line.Bay.Value;
+            var driver=game.Sections(1)[line.Truck.Id];
+            Require(Vector2.Distance(point,contact)>=Skirmish.ContestRadius &&
+                Vector2.Distance(point,home)<Vector2.Distance(contact,home),$"Unsafe stop at {point} for contact at {contact}");
+            for (int t=game.Ticks;t<clear+Skirmish.ResumeTicks-1;t++)
+            {
+                game.Tick();
+                Require(game.Contested(group)==(game.Ticks<clear),"Contact freshness did not follow the sighting time");
+                Require(line.Stage==SupplyStage.Holding && line.Bay==point && line.Delivered==0,
+                    "Truck left its safe stop before the quiet period elapsed");
+            }
+            Require(!driver.Leader.TravelPending && Vector2.Distance(driver.Position,point)<2,
+                $"Truck never parked at {point}, stopped at {driver.Position}");
+            Advance(game,1);
+            Require(line.Stage==SupplyStage.Following && line.WaitGroup==null && line.Bay is Vector2 bay &&
+                Vector2.Distance(bay,group.Position)<=game.Company.TruckReach,$"After the all-clear truck was {line.Status} at {line.Bay}");
+            WalkUp(game,line,contact,point);
+        }
+
+        // A new report interrupts the resumed trip. The team can still
+        // collect its load by walking back to the parked truck.
+        static void WalkUp(Skirmish game,SupplyLine line,Vector2 contact,Vector2 point)
+        {
+            var driver=game.Sections(1)[line.Truck.Id];
+            var stop=point+(contact-point).normalized*(game.Company.TruckReach-4);
+            Require(game.Move(line.Target,stop),"Team could not approach the parked truck");
+            for (int t=0;t<90*20 && line.Delivered==0;t++)
+            {
+                if (t%100==0) Contact(game,contact);
+                game.Tick();
+            }
+            Require(line.Stage==SupplyStage.Holding && line.Bay==point && line.Delivered>0 &&
+                driver.Reserve+line.Delivered==driver.Capacity,"Team could not collect stores at the safe stop");
+        }
+
+        static void ContestedSite()
+        {
+            var game=new Skirmish(Vale.Load());
+            var (fob,post)=Network(game,game.Company);
+            game.SetPriority(fob,Urgency.Paused);
+            var truck=game.Groups[2];
+            var driver=game.Sections(1)[truck.Id];
+            Contact(game,post.Position+(post.Position-game.Company.Yard).normalized*(Skirmish.ContestRadius-5));
+            Require(game.SendTruck(post,null,truck,out var line)==null,"Could not assign an outpost delivery");
+            Advance(game,5);
+            Require(line.Stage==SupplyStage.Holding && line.WaitSite==post && line.Bay is Vector2 stop &&
+                !Skirmish.Contested(game.Headquarters,stop,game.Ticks) && driver.Reserve==driver.Capacity && post.Ammo==0,
+                $"Outpost delivery {line.Status} with {driver.Reserve} stores during contact");
+            game.PauseSupply(truck,true);
+            for (int t=0;t<Skirmish.ContactWindow && game.Contested(post);t++) game.Tick();
+            Require(line.Paused && !game.Contested(post),"Contact did not expire while the line was paused");
+            game.PauseSupply(truck,false);
+            Advance(game,1);
+            Require(line.Stage==SupplyStage.Holding && line.WaitSite==post && line.Delivered==0,
+                "Resume skipped the quiet period or forgot the outpost");
+            for (int t=0;t<120*20 && line.Delivered==0;t++) game.Tick();
+            Require(line.Delivered>0 && line.Delivered==post.Ammo && driver.Reserve+post.Ammo==driver.Capacity,
+                $"Outpost received {post.Ammo} after contact, truck {line.Status} with {driver.Reserve} left");
+        }
+
+        static void ContestedRoad()
+        {
+            var game=new Skirmish(Vale.Load());
+            // Run between scheduled yard arrivals so every store is accounted for.
+            Advance(game,DeliverySchedule.First);
+            var home=game.Company.Sites[0];
+            var fob=game.Prebuild(Works.ForwardBase);
+            Require(fob!=null && home.Ammo>0,"No forward road or opening load");
+            var run=fob.Run;
+            int total=home.Ammo;
+            fob.Capture=Skirmish.AdvanceClaim(fob,1,0);
+            for (int t=0;t<10;t++) game.Tick();
+            Require(run.Idle && run.AtHome && run.Destination==null && run.Cargo==0 && home.Ammo==total &&
+                run.Reason==$"Waiting: fighting at {fob.Name}",$"Truck left for a contested base: {run.Reason}");
+            for (int t=0;t<300 && (run.State!=Freight.Outbound || Vector2.Distance(run.Position,run.Home)<4);t++) game.Tick();
+            int load=run.Cargo;
+            Require(run.State==Freight.Outbound && run.Destination==fob && load>0 && home.Ammo+load==total,
+                $"No loaded trip after capture cleared: {run.State} / {run.Reason}");
+            var contact=fob.Position+(fob.Position-home.Position).normalized*(Skirmish.ContestRadius-5);
+            Contact(game,contact);
+            for (int t=0;t<20 && !run.TurnedBack;t++) game.Tick();
+            Require(run.TurnedBack && run.Reason==$"Turned back: fighting at {fob.Name}" && run.Cargo==load &&
+                fob.Ammo==0 && home.Ammo+run.Cargo==total,$"Truck did not turn back with its load: {run.State} / {run.Reason}");
+            for (int t=0;t<30*20 && run.Cargo>0;t++)
+            {
+                if (t%100==0) Contact(game,contact);
+                game.Tick();
+            }
+            Require(run.AtHome && run.Cargo==0 && home.Ammo==total && fob.Ammo==0 && run.Deliveries==0,
+                $"Return lost stores: {home.Ammo} at home, {fob.Ammo} at base, {run.Cargo} aboard of {total}");
+        }
+
+        static Group ExtraTruck(Skirmish game,string call)
+        {
+            Require(game.FindBay(game.Company,Role.Hauler,out var bay),"No free truck bay");
+            return game.Groups[game.StageCheck(1,Role.Hauler,bay,call).Id];
+        }
+
+        static void TruckLoss()
+        {
+            var game=new Skirmish(Vale.Load());
+            var group=EmptyGroup(game,game.Company.Yard+Vector2.right*100);
+            var truck=game.Groups[2];
+            var held=ExtraTruck(game,"Held");
+            var busy=ExtraTruck(game,"Busy");
+            // The only eligible truck is farther away than either busy one.
+            var spare=game.Groups[game.StageCheck(1,Role.Hauler,game.Company.Yard+Vector2.down*100,"Spare").Id];
+            game.Stop(held);
+            Require(game.SendTruck(null,group,truck,out var line)==null,"Could not start route before loss");
+            Advance(game,3);
+            Require(held.Holding && game.Move(busy,group.Position) && game.AvailableTruck(spare),"Replacement setup failed");
+            game.Sections(1)[truck.Id].Leader.Health=Condition.Dead;
+            for (int t=0;t<100 && game.SupplyFor(spare)==null;t++) game.Tick();
+            var next=game.SupplyFor(spare);
+            Require(game.SupplyFor(truck)==null && held.Holding && game.SupplyFor(held)==null &&
+                busy.Order==Intent.Move && game.SupplyFor(busy)==null && next?.Target==group && next.Source==line.Source &&
+                next.Stage==SupplyStage.Handoff && next.Why==$"Took over from {truck.Call}",
+                $"Truck loss reassigned the wrong route: {next?.Truck.Call} / {next?.Status} / {next?.Why}");
+            Require(game.Headquarters.Log.Exists(d=>d.Text==$"{truck.Call} lost / supply to {group.Call} stopped"),
+                "Truck loss never named the interrupted delivery");
+        }
+
+        static void SeparateRoutes()
+        {
+            var game=new Skirmish(Vale.Load());
+            ExtraTruck(game,"Second");
+            var east=EmptyGroup(game,game.Company.Yard+Vector2.right*100);
+            var south=EmptyGroup(game,game.Company.Yard+Vector2.down*100,"Grove");
+            Require(game.SendTruck(null,east,null,out var first)==null,"No first truck");
+            Require(game.SendTruck(null,south,null,out var second)==null && first.Truck!=second.Truck,"No independent second truck");
+            var park=first.Truck.Position;
+            Advance(game,3);
+            int reach=game.Company.TruckReach;
+            Require(first.Bay is Vector2 a && Vector2.Distance(a,east.Position)<=reach &&
+                second.Bay is Vector2 b && Vector2.Distance(b,south.Position)<=reach,"Both trucks followed the same team");
+            game.PauseSupply(first.Truck,true);
+            Advance(game,3);
+            Require(first.Paused && first.Bay==null && game.SupplyFor(first.Truck)==first &&
+                game.Serving(null,south)==second && !second.Paused,"Pause changed another truck's route");
+            game.PauseSupply(first.Truck,false);
+            Advance(game,2);
+            Require(first.Stage==SupplyStage.Following && first.Bay.HasValue && game.Serving(null,east)==first,
+                "Resuming did not restore the original delivery");
+            Require(game.Move(first.Truck,park) && game.SupplyFor(first.Truck)==null &&
+                game.Serving(null,east)==null && game.Serving(null,south)==second,"Move did not detach just the interrupted truck");
         }
 
         static int Rank(List<Vector2> bays,Site site,Vector2 face)
@@ -468,6 +725,9 @@ namespace Siltline.Editor
             var recipient=game.StageCheck(1,Role.Line,home.Position+Vector2.right*80);
             var target=game.Groups[recipient.Id];
             Require(game.AssignSupply(truck,home,target:target)==null,"could not start supply");
+            game.Distribute(game.Company);
+            Require(game.SupplyFor(truck)?.Stage==SupplyStage.Standby && !team.Leader.TravelPending,"truck left for a stocked team");
+            EmptyGroup(game,recipient);
             for(int i=0;i<300 && !team.Leader.Walking;i++) game.Tick();
             Require(team.Leader.Walking,"supply truck never left");
             var driver=team.Leader;
