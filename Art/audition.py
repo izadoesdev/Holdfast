@@ -13,7 +13,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 import numpy as np
 from scipy.io import wavfile
 
-from sounds import LOOPS, OUT, RATE, REPORTS, times
+from sounds import LOOPS, OUT, RATE, REPORTS, filtered, times
 
 ROOT = OUT.parents[3]
 BUILDS = ROOT/"Builds"
@@ -78,6 +78,19 @@ def check():
                 return np.std(x[:int(.012*RATE)])/np.std(x[int(.15*RATE):int(.4*RATE)])
             assert arrival(near) > 1.5*arrival(far), (name, i, "lost the close attack")
             assert np.argmax(abs(near)) < .025*RATE, (name, i, "late peak")
+            if name in ("Rifle", "RifleAK"):
+                # After the direct sound, both ends of the camera blend
+                # should carry reflections from the same performance.
+                start = round(.125*RATE)
+                assert np.corrcoef(near[start:], far[start:])[0, 1] > .25, (name, i, "unrelated echoes")
+                # A camera halfway out should soften the rasp gradually.
+                # A phase mismatch can hollow it out below the distant take.
+                def rasp(x):
+                    edge = filtered(x, "bandpass", (1800, 5500))[round(.03*RATE):round(.12*RATE)]
+                    thump = filtered(x, "lowpass", 380)[:round(.025*RATE)]
+                    return np.std(edge)/np.std(thump)
+                blend = near/np.std(near[:RATE//2]) + far/np.std(far[:RATE//2])
+                assert rasp(near) > rasp(blend) > rasp(far), (name, i, "hollow rifle blend")
     for name in sorted(k[:-1] for k in bank if k.endswith("0") and k[:-1]+"Far0" in bank):
         near = [centroid(x) for k, x in bank.items() if k[:-1] == name]
         far = [centroid(x) for k, x in bank.items() if k[:-1] == name+"Far"]
@@ -95,6 +108,7 @@ def reports(bank):
         ("Rifle", [0, .77, .92]), ("Machinegun", [0, .15, .30, .45, .60, .75]),
         ("Marksman", [0]), ("Sniper", [0]), ("Autocannon", [0, .25, .50]),
         ("Cannon", [0]), ("Launcher", [0]), ("MortarLaunch", [0]),
+        ("RifleAK", [0, .77, .92]),
     ]
     mix = np.zeros((RATE*(6*len(score)+1), 2))
     for i, (name, events) in enumerate(score):
@@ -214,7 +228,7 @@ def pack(logs):
 
 Start with the four previews in Listen. Set a comfortable volume before playing.
 Reports plays each family close first, then distant three seconds later.
-00 s   Rifle squad, engineers, specialists, medics and other infantry
+00 s   Friendly rifles (M4)
 06 s   Machine gunners
 12 s   Scouts
 18 s   Sniper pair
@@ -222,6 +236,7 @@ Reports plays each family close first, then distant three seconds later.
 30 s   Tank
 36 s   Anti-armor team
 42 s   Mortar team
+48 s   Visible opposing rifles (AK)
 
 GroundSoundscape combines passing sounds, impacts, vehicles and explosions.
 RadioNet contains exchanges through the in-game radio mix.

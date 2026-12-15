@@ -145,8 +145,12 @@ namespace Siltline
             return (dice&0xffffff)/16777216f;
         }
 
-        static string Report(Weapon weapon) => weapon switch
+        // The original rifle bank is the player's M4. Unseen sources
+        // always use the same anonymous distant cue, regardless of side.
+        internal static string Report(in Shot shot) => !shot.Seen ? "Rifle" : shot.Weapon switch
         {
+            Weapon.Rifle when shot.Side<0 => "RifleAK",
+            Weapon.Marksman when shot.Sniper => "Sniper",
             Weapon.Marksman => "Marksman", Weapon.Machinegun => "Machinegun", Weapon.Cannon => "Cannon",
             Weapon.Autocannon => "Autocannon", Weapon.Launcher => "Launcher", _ => "Rifle"
         };
@@ -227,7 +231,7 @@ namespace Siltline
         {
             var end = shot.Impact.Ground();
             var weapon = shot.Weapon;
-            string report = shot.Sniper && weapon==Weapon.Marksman ? "Sniper" : Report(weapon);
+            string report = Report(shot);
             bool heavy = weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
             Vector2 closest = end;
             float travel = 0, along = .75f, separation=1;
@@ -246,7 +250,7 @@ namespace Siltline
                 if (!heavy) separation=Mathf.Lerp(.2f,1,Mathf.Clamp01((closest-start).sqrMagnitude/25));
                 travel = Vector2.Dot(path,rig.Right)/Mathf.Max(13,rig.Span*.56f);
             }
-            else Anonymous("Rifle",Strength(Weapon.Rifle),0);
+            else Anonymous(report,Strength(Weapon.Rifle),0);
 
             float width=heavy ? 28 : shot.Sniper ? 21 : 14;
             float near=1/(1+(closest-rig.Focus).sqrMagnitude/(width*width));
