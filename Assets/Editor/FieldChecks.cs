@@ -3540,6 +3540,17 @@ namespace Siltline.Editor
             foreach (var p in crew.People) Require(p.Duty!=Duty.Working,"interrupted work pose");
             Advance(game,22);
             Require(house.Fortification==1 && house.Inside==4 && game.WorksInProgress.Count==0,"safe work never resumed");
+            Require(game.Worker(Works.Sandbags,crew.Position)!=group &&
+                game.Worker(Works.Sandbags,crew.Position,group)==group,
+                "completion offered the posted crew for automatic reassignment");
+            var span=Vector2.right*8;
+            var plan=ClearSite(game,Works.Sandbags,vale.home+Vector2.up*18,span);
+            Require(game.Commission(Works.Sandbags,plan,plan+span)==null,"could not plan work near posted crew");
+            int issued=group.Issued;
+            Advance(game,5);
+            Require(group.Issued==issued && crew.Work==null && house.Inside==4,
+                "open work took the crew out of its building");
+            game.Cancel(game.WorksInProgress[0]);
             Require(game.Fortify(house,group)==null,"second explicit job");
             for (int t=0;t<100 && crew.Work==null;t++) game.Tick();
             Require(crew.Work!=null && game.Garrison(group,house),"hold during work");

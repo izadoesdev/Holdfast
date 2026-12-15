@@ -457,8 +457,8 @@ namespace Siltline
 
         // The same rule drives both the placement preview and automatic assignment.
         // The dispatcher knows a job finished before the crew's next roll call.
-        internal bool AvailableForWork(int now) => AllowsDispatch &&
-            (Order is null or Intent.Work || !Posted && !ActiveOrder && now-OrderedAt>45*Production.TicksPerSecond);
+        internal bool AvailableForWork(int now) => AllowsDispatch && !Posted &&
+            (Order==Intent.Work || !ActiveOrder && (Order==null || now-OrderedAt>45*Production.TicksPerSecond));
         public string Task { get => details.Task; internal set => details.Task=value; }
         public string Place { get => details.Place; internal set => details.Place=value; }
         internal Vector2[] TrenchPosts => details.TrenchPosts;

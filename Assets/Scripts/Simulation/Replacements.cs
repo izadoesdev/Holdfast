@@ -74,7 +74,7 @@ namespace Siltline
                     if (vacancy==null && p.Recovered && p.Helper==null && report.Key==p.Key &&
                         report.Condition==Condition.Dead && report.Recovered) vacancy=p;
                 }
-                else if (p.Walking || p.Inside || p.UnderFire(Ticks) || p.HasNews(Ticks) ||
+                else if (!p.HasTeamOrder || p.TravelPending || p.Inside || p.UnderFire(Ticks) || p.HasNews(Ticks) ||
                          p.Duty is Duty.Assisting or Duty.Carrying or Duty.Working) return null;
             }
             return vacancy;

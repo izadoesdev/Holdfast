@@ -404,6 +404,16 @@ namespace Siltline.Editor
             Require(game.Garrison(group,post.Host),"posting refused");
             Advance(game,20);
             int groups=game.Groups.Count;
+            // An accepted halt takes priority before the next outpost review.
+            while (game.Ticks%20!=7) game.Tick();
+            game.Stop(group);
+            for (int i=0;i<100 && !team.Holding;i++) game.Tick();
+            Require(team.Holding && team.Leader.Inside && team.Leader.PostedAt==post,
+                "missed the gap between radio delivery and the outpost review");
+            Require(game.SendRunner(post)!=null && post.Runners==default,
+                "runner accepted a stale posting after Hold");
+            Require(game.Garrison(group,post.Host),"reposting after Hold refused");
+            Advance(game,5);
             Require(game.SendRunner(post)==null && post.Runners.fetching==1 && post.Ammo==0,"runner refused or stores already present");
             int taken=0;
             for (int t=0;t<300*20 && post.RunnerStores==0;++t)

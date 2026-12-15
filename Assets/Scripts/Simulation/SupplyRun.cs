@@ -610,7 +610,7 @@ namespace Siltline
         void StopSupplyTravel(Section team,string reason)
         {
             if (team.Holding || team.Leader.TravelPending || team.InboundOrder ||
-                team.LastReceived!=Desk(team.Side).Units[team.Id].Issued)
+                team.AwaitingOrder(Desk(team.Side).Units[team.Id]))
                 Transmit(team,Intent.SupplyWait,team.Position,reason);
         }
 
@@ -666,7 +666,7 @@ namespace Siltline
                 return;
             }
             // Let the current radio order arrive before issuing the next leg.
-            if (line.Paused || s.LastReceived!=line.Truck.Issued) return;
+            if (line.Paused || s.AwaitingOrder(line.Truck)) return;
             if (site?.Priority==Urgency.Paused || site!=null && site.Ammo>=site.Goal)
             {
                 string status=site.Priority==Urgency.Paused ? "Road paused" : "Site stocked";

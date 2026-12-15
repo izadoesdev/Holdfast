@@ -514,12 +514,13 @@ namespace Siltline
             if (!Heard.HasValue || Heard.Value.At < report.At) Heard = report;
         }
 
-        internal bool HoldingStation => LastOrder>0 && LastOrder==Team.LastOrder && Team.MarchOrder!=LastOrder;
+        internal bool HasTeamOrder => LastOrder==Team.LastOrder;
+        internal bool HoldingStation => LastOrder>0 && HasTeamOrder && Team.MarchOrder!=LastOrder;
 
         internal bool AvailableForAid(int tick) =>
             Team.Stats.Human && Team.Party<0 && Team.Work==null && Team.Garrison==null &&
             Building==null && !Inside && patient==null && Helper==null && Health==Condition.Fit &&
-            Mobile && LastOrder==Team.LastOrder && tick>=DiveUntil && !Stalled && !resumeAfterAid &&
+            Mobile && HasTeamOrder && tick>=DiveUntil && !Stalled && !resumeAfterAid &&
             (Duty==Duty.Waiting || (Team.Role==Role.Medic && Duty==Duty.Moving)) &&
             (Team.Role==Role.Medic || (!Pinned && Strain<RestThreshold && Fatigue<.85f));
 
@@ -997,7 +998,7 @@ namespace Siltline
             if (resumeAfterAid && Duty==Duty.Waiting)
             {
                 resumeAfterAid=false;
-                if (LastOrder==Team.LastOrder && !HoldingStation && Team.Work==null &&
+                if (HasTeamOrder && !HoldingStation && Team.Work==null &&
                     Team.Garrison==null && Building==null && (Goal-Position).sqrMagnitude>1)
                     Route(map,Goal,Duty.Moving);
             }
@@ -1058,6 +1059,18 @@ namespace Siltline
         // learns about it through the local message for LastOrder.
         internal OrderDetails Accepted;
         internal bool Holding => Accepted.Kind==Intent.Hold;
+        // Delivery, local receipt and the reply to headquarters happen separately.
+        internal bool AwaitingOrder(Group record) => LastReceived!=record.Issued;
+        internal bool MembersInTransit
+        {
+            get
+            {
+                foreach (var p in People)
+                    if (p.Mobile && (!p.HasTeamOrder || p.TravelPending)) return true;
+                return false;
+            }
+        }
+
         public Structure Garrison;
         public bool Safe, Isolated;
         public string Response;

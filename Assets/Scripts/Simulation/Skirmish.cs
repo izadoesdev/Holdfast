@@ -293,8 +293,7 @@ namespace Siltline
                 s.ExitPost=null;
                 return;
             }
-            if (!s.Leader.Mobile) return;
-            foreach (var p in s.People) if (p.Mobile && p.TravelPending) return;
+            if (!s.Leader.Mobile || s.MembersInTransit) return;
             if (s.ExitPost!=null) HoldPosition(s,s.ExitPost.Host,staffing:Desk(s.Side).Units[s.Id].Staffing);
             else
             {
@@ -326,7 +325,7 @@ namespace Siltline
                     // the leader is still sheltering away from the site.
                     foreach (var member in s.People)
                     {
-                        if (!member.Mobile || member.LastOrder!=s.LastOrder ||
+                        if (!member.Mobile || !member.HasTeamOrder ||
                             job.Away(member.Position)>job.Reach+3) continue;
                         CancelJob(job,false);
                         s.Response="Enemy inside "+house.Name;

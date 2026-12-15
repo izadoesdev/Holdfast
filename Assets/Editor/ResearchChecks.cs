@@ -387,6 +387,19 @@ namespace Siltline.Editor
             Require(replacement.Holding && !bay.Requested && bay.Team==null && f.Queue.Count==0,
                 "automatic medbay dispatch or rally replaced Hold");
             Require(game.SetMedbayRequest(site,true)==null && bay.Order!=null,"Medbay could not reopen its request");
+            Advance(bay.Order.Left);
+            var inbound=bay.Team;
+            Require(inbound!=null,"missing inbound medics");
+            var travelling=game.Sections(1)[inbound.Id];
+            for (int i=0;i<1200 && (travelling.LastOrder==0 || !travelling.Leader.Walking);i++) game.Tick();
+            Require(travelling.LastOrder>0 && travelling.Leader.Walking,"medics never set out");
+            RoadChecks.BlockTrip(game,travelling.Leader);
+            Require(game.SetMedbayRequest(site,false)==null,"could not dismiss blocked medics");
+            Advance(600);
+            Require(!bay.Requested && inbound.Holding && Array.TrueForAll(travelling.People,
+                p=>!p.Stalled && !p.Walking && p.LastOrder==travelling.LastOrder),
+                "dismissed medics resumed a blocked trip");
+            Require(game.SetMedbayRequest(site,true)==null && bay.Order!=null,"dismissal prevented a fresh request");
             var away=game.StageCheck(1,Role.Scout,at+Vector2.right*32);
             Advance(12);
             var squad=game.Groups[away.Id];

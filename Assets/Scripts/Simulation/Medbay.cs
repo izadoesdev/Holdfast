@@ -149,7 +149,7 @@ namespace Siltline
             if (ward.Team is Group group && group.Issued>0)
             {
                 var team=ward.Request.Team;
-                if ((team.LastReceived!=group.Issued || team.Leader.Walking) && !HelpingPatient(team)) Stop(group);
+                if ((team.AwaitingOrder(group) || team.MembersInTransit) && !HelpingPatient(team)) Stop(group);
             }
             ward.Request.Cancel();
             ward.Request=null;
@@ -195,11 +195,13 @@ namespace Siltline
                 return;
             }
             var group=request.Assigned;
-            if (site.Capture>0 || team.LastReceived!=group.Issued) return;
+            if (site.Capture>0 || team.AwaitingOrder(group)) return;
             if (HelpingPatient(team)) { request.Waiting="Helping wounded"; return; }
-            foreach (var member in team.People)
-                if (member.Mobile && member.Walking)
-                { request.Waiting=group.Issued==0 ? "Leaving FOB" : "En route"; return; }
+            if (team.MembersInTransit)
+            {
+                request.Waiting=team.Leader.HeldUp ? "Route blocked" : group.Issued==0 ? "Leaving FOB" : "En route";
+                return;
+            }
             int reach=Company.CareReach(site);
             if (group.Issued>0 && DistanceSquared(team.Position,site.Position)<reach*reach)
             { request.Waiting="On duty"; return; }

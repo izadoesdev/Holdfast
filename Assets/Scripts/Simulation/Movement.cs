@@ -908,7 +908,7 @@ namespace Siltline
         internal bool TravelPending => Walking || Stalled || Aligning;
         internal bool HeldUp => Stalled && !Walking && Mobile;
         internal bool CanStepAside(int tick) => Mobile && !TravelPending && Building==null &&
-            (Duty is Duty.Waiting or Duty.Holding) && LastOrder==Team.LastOrder &&
+            (Duty is Duty.Waiting or Duty.Holding) && HasTeamOrder &&
             !Team.Holding && !Team.InboundOrder && Team.Work==null && Team.Supply==null &&
             tick>=Team.TransferUntil && !TrenchDuty;
         int stall, tailCursor = -1, stalledAt, retries;
@@ -1018,7 +1018,7 @@ namespace Siltline
         internal Vector2 MarchGoal, MarchOffset, MarchSide;
         internal float Lag, MarchPace;
         internal bool Marching;
-        internal bool OnMarch => Team.MarchOrder==Team.LastOrder && LastOrder==Team.LastOrder &&
+        internal bool OnMarch => Team.MarchOrder==Team.LastOrder && HasTeamOrder &&
             Mobile && Team.Work==null && Team.Garrison==null && Building==null && !Inside &&
             patient==null && Helper==null && Goal==MarchGoal;
 

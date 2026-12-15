@@ -18,7 +18,7 @@ namespace Siltline
                     return false;
                 foreach (var p in People)
                     if (p.Mobile && (p.TravelPending || p.Duty!=Duty.Waiting || p.Inside ||
-                        p.PostedAt!=null || p.LastOrder!=LastOrder)) return false;
+                        p.PostedAt!=null || !p.HasTeamOrder)) return false;
                 return true;
             }
         }
@@ -49,7 +49,7 @@ namespace Siltline
         void StepDrone(Section s,Radio radio)
         {
             var record=Desk(s.Side).Units[s.Id];
-            bool idle=record.Issued==s.LastReceived && s.CanScout;
+            bool idle=!s.AwaitingOrder(record) && s.CanScout;
             if (!idle && s.Flight==0 && s.PreviousFlight==0) return;
             s.PreviousFlight=s.Flight;
             s.PreviousDronePoint=s.Flight==0 ? s.Position : s.DronePoint;

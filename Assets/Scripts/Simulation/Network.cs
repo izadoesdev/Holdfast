@@ -725,12 +725,18 @@ namespace Siltline
                 {
                     ReportStock(f,post,4);
                 }
-                else if (runner!=null && runner.Errand==RunnerLeg.None && runner.Carry==0 && post.Parent!=null)
+                else if (runner!=null && runner.Errand==RunnerLeg.None && runner.Carry==0 && post.Parent!=null && OnPostDuty(runner,post))
                 {
                     StartErrand(runner,post,null);
                 }
             }
         }
+
+        // The outpost roster refreshes once a second. A newer order can revoke
+        // the posting before that refresh, even while everyone is still inside.
+        bool OnPostDuty(Person p,Site post) => p.PostedAt==post && p.Mobile && p.HasTeamOrder &&
+            p.Team.Garrison==post.Host && p.Team.Accepted.Building==post.Host.Id &&
+            !p.Team.AwaitingOrder(Desk(p.Team.Side).Units[p.Team.Id]);
 
         void StartErrand(Person p,Site post,Site source)
         {
@@ -914,8 +920,8 @@ namespace Siltline
             Person runner=null;
             foreach (var p in people)
             {
-                if (p.PostedAt!=post || !p.Inside || p.Building!=post.Host || !p.Mobile ||
-                    p.Health!=Condition.Fit || p.Errand!=RunnerLeg.None || p.Carry!=0 || Groups[p.Team.Id].Issued!=p.Team.LastReceived || p.LastOrder!=p.Team.LastOrder) continue;
+                if (!OnPostDuty(p,post) || !p.Inside || p.Building!=post.Host ||
+                    p.Health!=Condition.Fit || p.Errand!=RunnerLeg.None || p.Carry!=0) continue;
                 if (runner==null || RunnerRank(p.Posting)<RunnerRank(runner.Posting)) runner=p;
             }
             if (runner==null) return "No one inside is available";
@@ -943,8 +949,8 @@ namespace Siltline
             post.RepeatRunner=false;
             foreach (var p in people)
             {
-                if (p.PostedAt!=post || p.ErrandTo==null || p.Errand==RunnerLeg.Returning || p.LastOrder!=p.ErrandOrder ||
-                    Groups[p.Team.Id].Issued!=p.Team.LastReceived || p.LastOrder!=p.Team.LastOrder || !p.Mobile) continue;
+                if (!OnPostDuty(p,post) || p.ErrandTo==null || p.Errand==RunnerLeg.Returning ||
+                    p.LastOrder!=p.ErrandOrder) continue;
                 if (p.Inside && p.Building==post.Host)
                 {
                     p.Hold(Map,post.Host,p.LastOrder);

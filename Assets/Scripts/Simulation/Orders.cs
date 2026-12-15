@@ -396,6 +396,13 @@ namespace Siltline
             };
         }
 
+        // Explicit assignments and queued jobs may take a posted crew away.
+        // An automatic offer must respect both the report and the accepted post.
+        bool AvailableBuilder(Section s,Group g) => g.AvailableForWork(Ticks) &&
+            !s.Wiped && !s.Safe && !s.Isolated && !s.InboundOrder && s.Garrison==null &&
+            s.Work==null && s.Queue.Count==0 && s.Leader.Mobile &&
+            (!s.Stats.Human || !s.Leader.UnderFire(Ticks));
+
         public Group Worker(Works type, Vector2 at, Group selected = null)
         {
             var plan = Blueprint.Of(type);
@@ -404,9 +411,7 @@ namespace Siltline
             float best=float.PositiveInfinity;
             foreach (var g in Groups)
             {
-                if (!CanOrder(g) || !g.AvailableForWork(Ticks)) continue;
-                var s=blue[g.Id];
-                if (s.InboundOrder || s.Queue.Count>0 || s.Work!=null) continue;
+                if (!CanOrder(g) || !AvailableBuilder(blue[g.Id],g)) continue;
                 float score=WorkerScore(g.Role,type,DistanceSquared(g.Position,at));
                 if (score<best) { best=score; nearest=g; }
             }
@@ -1048,8 +1053,7 @@ namespace Siltline
                 foreach (var s in teams)
                 {
                     if (s.Role is not (Role.Engineer or Role.Specialist or Role.Mole)) continue;
-                    if (s.Queue.Count>0 || !Available(s) || !desk.Units[s.Id].AvailableForWork(Ticks)) continue;
-                    if (s.Stats.Human && s.Leader.UnderFire(Ticks)) continue;
+                    if (!AvailableBuilder(s,desk.Units[s.Id])) continue;
                     if (claimed && s.Role!=Role.Mole || s.Stuck==job && Ticks-s.StuckAt<1200) continue;
                     float d=(s.Position-focus).sqrMagnitude;
                     if (!claimed) d=WorkerScore(s.Role,job.Type,d);
@@ -1189,7 +1193,7 @@ namespace Siltline
                 if (Parked(s.Side,Role.Workshop,w.Start)) rate*=f.WorkshopRate;
                 foreach (var p in s.People)
                 {
-                    if (rate<=0 || !p.Mobile || p.TravelPending || p.LastOrder!=s.LastOrder ||
+                    if (rate<=0 || !p.Mobile || p.TravelPending || !p.HasTeamOrder ||
                         p.Duty is Duty.Resting or Duty.SeekingShelter or Duty.Assisting or Duty.Carrying or Duty.Evacuated ||
                         p.Inside && (w.Building!=p.Building || !p.AtPost) || w.Away(p.Position)>reach) continue;
                     if (s.Stats.Human && (p.UnderFire(Ticks) || p.Pinned || p.DiveUntil>Ticks || p.Helper!=null))
