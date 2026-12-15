@@ -411,7 +411,7 @@ namespace Siltline
             }
             var axis=field.Rig.Right;
             var up=field.Rig.North;
-            var center=OpenField(game,axis,p=>game.Map.Bed(p)>1 && !game.Map.OnRoad(p));
+            var center=game.OpenField(axis,p=>game.Map.Bed(p)>1 && !game.Map.OnRoad(p));
             field.Rig.Inspect(center,true);
             for (int i=0;i<90;i++) yield return null;
             field.enabled=false;
@@ -565,7 +565,7 @@ namespace Siltline
         {
             var game=field.Game;
             var axis=hillside ? Vector2.right : field.Rig.Right.normalized;
-            var center=hillside ? Ascent+axis*12 : OpenField(game,axis);
+            var center=hillside ? Ascent+axis*12 : game.OpenField(axis);
             if (field.enabled)
             {
                 field.Rig.Inspect(center,true);
@@ -757,7 +757,7 @@ namespace Siltline
             var axis=trench ? Vector2.right : field.Rig.Right;
             // Leave the foreground clear in the tight portrait. Smoke from
             // a nearby chimney can otherwise hide the whole upper body.
-            var center=OpenField(game,axis);
+            var center=game.OpenField(axis);
             if (!trench) center-=axis*4;
             if (trench)
                 for (int i=-5;i<5;i++) game.Map.Excavate(center+axis*i,center+axis*(i+1));

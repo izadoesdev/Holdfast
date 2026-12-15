@@ -17,6 +17,7 @@ namespace Siltline.Editor
             WreckPass(Role.Hauler,90);
             WreckPass(Role.IFV,45);
             WreckPass(null,-45);
+            DistrictLane();
             InterruptedPass();
             Crossing(new Vector2(185.5f,40.5f),true);
             Crossing(new Vector2(70.5f,40.5f),false);
@@ -383,6 +384,31 @@ namespace Siltline.Editor
                 if (run!=null ? run.Deliveries==1 : !driver.Walking && (pos-goal).sqrMagnitude<.25f) return;
             }
             throw new InvalidOperationException($"{name} failed to finish beyond wreck at {Position()}");
+        }
+
+        // Same unmodified district and oblique lane as the replay. An
+        // empty test map alone misses interactions with roadside objects.
+        static void DistrictLane()
+        {
+            var layout=Vale.Load();
+            var game=new Skirmish(layout);
+            var forward=Battlefield.Mirror(layout.home)-layout.home;
+            var axis=new Vector2(forward.y,-forward.x).normalized;
+            var at=game.DetourSite(axis);
+            var wreck=game.StageCheck(1,Role.Hauler,at).Leader;
+            var truck=game.StageCheck(1,Role.Hauler,at-axis*25).Leader;
+            var goal=at+axis*25;
+            wreck.Facing=truck.Facing=axis;
+            if (!truck.Accept(game.Map,goal,1)) throw new InvalidOperationException("District drive refused");
+            for (int i=0;i<18*20;i++)
+            {
+                if (i==20) wreck.Wound(false,game.Ticks);
+                game.Tick();
+                if (Routes.Overlap(Role.Hauler,truck.Position,truck.Facing,Role.Hauler,wreck.Position,wreck.Facing))
+                    throw new InvalidOperationException($"District lane collision at {at}");
+            }
+            if (truck.Walking || (truck.Position-goal).sqrMagnitude>=.25f || wreck.Position!=at)
+                throw new InvalidOperationException($"District detour {at}: {truck.Trace(game.Map.Routes)}");
         }
 
         static void WreckClearance()

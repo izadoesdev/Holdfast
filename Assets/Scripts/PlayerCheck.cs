@@ -3322,20 +3322,6 @@ namespace Siltline
             foreach (float v in samples) file.Write((short)Mathf.RoundToInt(Mathf.Clamp(v,-1,1)*32767));
         }
 
-        static Vector2 OpenField(Skirmish game,Vector2 axis,Func<Vector2,bool> fits=null)
-        {
-            for (int z=47;z<216;z+=2)
-            for (int x=32;x<95;x+=2)
-            {
-                var q=new Vector2(x,z);
-                if ((q-game.Map.Layout.home).sqrMagnitude<45*45 || !game.Map.ClearPlot(q,12)) continue;
-                if (!game.Map.ClearView(q-axis*10,1.5f,q+axis*10,1.5f)) continue;
-                if (fits!=null && !fits(q)) continue;
-                return q;
-            }
-            throw new Exception("No open field for replay");
-        }
-
         static IEnumerator Escape() => PressKey(UnityEngine.InputSystem.Key.Escape);
 
         static IEnumerator PressKey(UnityEngine.InputSystem.Key key)
@@ -3353,7 +3339,7 @@ namespace Siltline
         {
             var game=field.Game;
             var axis=field.Rig.Right;
-            var center=OpenField(game,axis);
+            var center=game.OpenField(axis);
             for (int i=-6;i<6;i++) game.Map.Excavate(center+axis*i,center+axis*(i+1));
             var team=game.StageCheck(1,Role.Line,center+field.Rig.North*8);
             var group=game.Groups[team.Id];
@@ -3479,7 +3465,7 @@ namespace Siltline
         {
             var game=field.Game;
             var axis=field.Rig.Right;
-            var center=OpenField(game,axis);
+            var center=game.OpenField(axis);
             var goal=center+axis*8;
             var team=game.StageCheck(1,Role.Line,center-axis*8);
             var group=game.Groups[team.Id];
@@ -3637,7 +3623,7 @@ namespace Siltline
             var game=field.Game;
             var axis=field.Rig.Right;
             var across=field.Rig.North;
-            var center=OpenField(game,axis);
+            var center=game.OpenField(axis);
             var left=center-axis*7;
             var right=center+axis*7;
             game.Map.Fence(Works.Sandbags,right-axis-across*5,right-axis+across*4);
@@ -3767,7 +3753,7 @@ namespace Siltline
             var game=field.Game;
             var net=field.Voices;
             var axis=field.Rig.Right;
-            var center=OpenField(game,axis);
+            var center=game.OpenField(axis);
             var squad=game.StageCheck(1,Role.Line,center-axis*6,"Squad 01");
             var medic=game.StageCheck(1,Role.Medic,center-axis*10,"Medic 01");
             var group=game.Groups[squad.Id];
@@ -3919,7 +3905,7 @@ namespace Siltline
             var game=field.Game;
             var right=field.Rig.Right;
             var north=field.Rig.North;
-            var center=OpenField(game,right);
+            var center=game.OpenField(right);
             var tank=game.StageCheck(1,Role.Tank,center).Leader;
             tank.Facing=(north+right*.46f).normalized;
             tank.NextRound=int.MaxValue;
@@ -4110,9 +4096,7 @@ namespace Siltline
             var rig=field.Rig;
             var axis=rig.Right;
             var reach=axis*25;
-            var center=OpenField(game,axis,q =>
-                game.Map.Routes.OpenSegment(q-reach,q+reach,Travel.Wheel) &&
-                game.Map.ClearView(q-reach,2,q+reach,2) && game.Map.ClearPlot(q-rig.North*9,6));
+            var center=game.DetourSite(axis);
             var truck=game.StageCheck(1,Role.Hauler,center).Leader;
             var driver=game.StageCheck(1,Role.Hauler,center-reach).Leader;
             truck.Facing=driver.Facing=axis;
@@ -4153,7 +4137,7 @@ namespace Siltline
         {
             var game=field.Game;
             var axis=field.Rig.Right;
-            var center=OpenField(game,axis);
+            var center=game.OpenField(axis);
             var column=new Section[4];
             for (int i=0;i<4;i++) column[i]=game.StageCheck(1,Role.Tank,center-axis*(48+i*11));
             // Orders go to units the command post has heard from.
@@ -4231,7 +4215,7 @@ namespace Siltline
             if (drive)
             {
                 var leg=Vector2.right*16;
-                var center=OpenField(game,Vector2.right,q=>roads.Cruise(q-leg,q+leg));
+                var center=game.OpenField(Vector2.right,q=>roads.Cruise(q-leg,q+leg));
                 goal=center+leg;
                 preferred=center;
                 var cut=Vector2.up*(name=="Short" ? 4 : 40);
@@ -4375,7 +4359,7 @@ namespace Siltline
             var game=field.Game;
             var road=Vector2.right*12;
             var walk=Vector2.up*8;
-            var center=OpenField(game,Vector2.right,p=>game.Map.Routes.OpenSegment(p-road,p+road,Travel.Wheel) &&
+            var center=game.OpenField(Vector2.right,p=>game.Map.Routes.OpenSegment(p-road,p+road,Travel.Wheel) &&
                 game.Map.Routes.OpenSegment(p-walk,p+walk,Travel.Foot));
             var truck=game.StageCheck(1,Role.Hauler,center-road,"Freight");
             var squad=game.StageCheck(1,Role.Line,center-walk,"Brook");
@@ -4479,7 +4463,7 @@ namespace Siltline
         {
             var game=field.Game;
             var axis=field.Rig.Right;
-            var point=OpenField(game,axis);
+            var point=game.OpenField(axis);
             Vector2 tube=default, toward=default;
             for (int k=0;k<24 && toward==Vector2.zero;k++)
             {
@@ -6089,6 +6073,32 @@ namespace Siltline
 {
     public sealed partial class Skirmish
     {
+        internal Vector2 OpenField(Vector2 axis,System.Func<Vector2,bool> fits=null,bool district=false)
+        {
+            int top=district ? Battlefield.Height-32 : 216;
+            int right=district ? Battlefield.Width-32 : 95;
+            for (int z=47;z<top;z+=2)
+            for (int x=32;x<right;x+=2)
+            {
+                var q=new Vector2(x,z);
+                if ((q-Map.Layout.home).sqrMagnitude<45*45 || !Map.ClearPlot(q,12)) continue;
+                if (!Map.ClearView(q-axis*10,1.5f,q+axis*10,1.5f)) continue;
+                if (fits!=null && !fits(q)) continue;
+                return q;
+            }
+            throw new System.InvalidOperationException("No open field for replay");
+        }
+
+        internal Vector2 DetourSite(Vector2 axis)
+        {
+            var reach=axis*25;
+            var north=Vector2.Perpendicular(axis);
+            return OpenField(axis,q =>
+                Map.ClearPlot(q-reach,5) && Map.ClearPlot(q+reach,5) &&
+                Map.Routes.Cruise(q-reach,q+reach) &&
+                Map.ClearView(q-reach,2,q+reach,2) && Map.ClearPlot(q-north*9,6),district:true);
+        }
+
         // Fixtures for dispatch and movement fund just the required path.
         // They still need a lab and must pass the regular purchase checks.
         internal static void StudyForCheck(Force f,Role role)

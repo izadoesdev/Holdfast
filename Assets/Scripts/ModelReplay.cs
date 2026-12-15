@@ -86,7 +86,7 @@ namespace Siltline
         // and actor inputs are scripted; no substitute meshes or animation calls.
         static IEnumerator ModelChecks(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool fleet)
         {
-            var center=OpenField(field.Game,field.Rig.Right);
+            var center=field.Game.OpenField(field.Rig.Right);
             field.Rig.Inspect(center,true);
             for (int i=0;i<90;i++) yield return null;
             field.enabled=false;
