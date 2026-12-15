@@ -1035,6 +1035,7 @@ namespace Siltline
                 service=role;
             }
             bool townMatch=towns.Count>0;
+            int posts=line+guard+atTeams+roster[(int)Role.Sniper];
             if (canOrder && crews>0 && sawArmor>0) Need(Role.AntiArmor);
             if (townMatch && canOrder && crews>0)
             {
@@ -1042,9 +1043,9 @@ namespace Siltline
                 Need(Role.Line);
                 Need(Role.AntiArmor);
                 Need(Role.Guard);
-                // When all posts are occupied, fund a spare through the usual
-                // queue before asking a group to leave a scoring town.
-                if (line<2 && TownStalled(false) && Eligible(Role.Line)) service??=Role.Line;
+                // One section per flag and one relief. Save the people from
+                // successive trucks too: a single later load can't staff a squad.
+                if (posts<=towns.Count) service??=Role.Line;
                 // Save the first vehicle crew for a relay rather than tying
                 // up the last slot before its research completes.
                 Need(Role.AFV);
@@ -1082,7 +1083,9 @@ namespace Siltline
             bool due=NextBuild(minutes,out var next,out var at);
             // Make room for reinforcements and research before the next
             // optional purchase. A report-driven response keeps its budget.
-            bool build=due && room && !needsPost && (!saveForUnit || next.Type==Works.Research && line>=1 ||
+            // In Town Control the first truck can send a second squad straight
+            // out. Staff the lab from the next delivery.
+            bool build=due && room && !needsPost && (!saveForUnit || next.Type==Works.Research && line>=(townMatch?2:1) ||
                 next.Type==Works.ForwardBase && sawArmor==0 && crews>0);
             int budget=build ? Mathf.Max(Skirmish.Price(next.Type,next.Span*1.3f),Mathf.CeilToInt(next.Supplies)) : 0;
             if (needsPost && tick>=buildRetry && room && own.Supplies>=Blueprint.Of(PostType).Cost)
@@ -1156,18 +1159,14 @@ namespace Siltline
                 Offer(vehicle.Value,119);
                 if (!recruit.HasValue && !own.Sites[0].Lost) return;
             }
-            if (townMatch)
+            if (!townMatch)
             {
-                // Specialists occupy a real post too. Only fill vacancies
-                // with extra rifles once the mixed roster has been funded.
-                int posts=line+guard+atTeams+roster[(int)Role.Sniper];
-                if (posts<towns.Count && line<2) Offer(Role.Line,105);
+                if (line<2) Offer(Role.Line,112);
+                else if (guard==0) Offer(Role.Guard,110);
             }
-            else if (line<2) Offer(Role.Line,112);
-            else if (guard==0) Offer(Role.Guard,110);
             if (saveForUnit && !recruit.HasValue) return;
             if (shortages>0 && roster[(int)Role.Hauler]==0) Offer(Role.Hauler,100);
-            if (guard==1 && minutes>=8) Offer(Role.Guard,78);
+            if (guard==1 && minutes>=8 && (!townMatch || posts<=towns.Count)) Offer(Role.Guard,78);
             if (line>=2 && medic==0 && (casualties>0 || hasArmour)) Offer(Role.Medic,68+Mathf.Min(30,casualties*4));
             // A second crew needs a backlog. A timer alone used to consume a scarce slot.
             if (!own.OpenCountry && crews<2 && backlogWork && minutes>5) Offer(Role.Engineer,46);
