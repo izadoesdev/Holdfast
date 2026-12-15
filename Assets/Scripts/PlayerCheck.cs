@@ -3965,6 +3965,8 @@ namespace Siltline
             log.WriteLine("frame\ttick\ttruck\tx\ty\tstate\tcargo\tstock\tbayX\tbayY\tgoalX\tgoalY\tpreferredX\tpreferredY\ttrench\tdistance\tparkX\tparkY\tsource\tdelivered\tbaseStock\tdestination\thomeX\thomeY\tchanged\tfaceX\tfaceY\tbacking");
             bool changed=false;
             Vector2 Position() => truck?.Position ?? run.Position;
+            // Count actual changes of travel direction, including brief corrections.
+            var motion=new (Vector2 at,int direction,int changes)[2];
             void Sample(int frame,Section team)
             {
                 var line=team?.Supply;
@@ -3974,6 +3976,17 @@ namespace Siltline
                 var cargo=team?.Reserve ?? run.Cargo;
                 var face=team?.Leader.Facing ?? run.Facing;
                 bool backing=team?.Leader.Backing ?? run.Backing;
+                if (name is "Pair" or "Nearby")
+                {
+                    int i=team==truck ? 0 : 1;
+                    var last=motion[i];
+                    float travel=Vector2.Dot(pos-last.at,face);
+                    int direction=frame==0 || Mathf.Abs(travel)<.002f ? last.direction : Math.Sign(travel);
+                    int changes=last.changes+(last.direction*direction<0 ? 1 : 0);
+                    if (changes>(name=="Pair" ? 1 : 3))
+                        throw new InvalidOperationException($"{name} {team.Call} needed {changes} direction changes at tick {game.Ticks}");
+                    motion[i]=(pos,direction,changes);
+                }
                 var stock=site?.Ammo ?? 0;
                 var distance=Vector2.Distance(pos,goal);
                 log.WriteLine(FormattableString.Invariant($"{frame}\t{game.Ticks}\t{team?.Call ?? "Auto"}\t{pos.x:F3}\t{pos.y:F3}\t{state}\t{cargo}\t{stock}\t{bay?.x:F3}\t{bay?.y:F3}\t{goal.x:F3}\t{goal.y:F3}\t{preferred.x:F3}\t{preferred.y:F3}\t{roads.InTrench(pos)}\t{distance:F3}\t{parked?.Position.x:F3}\t{parked?.Position.y:F3}\t{run?.Source?.Name ?? yard.Name}\t{line?.Delivered ?? run?.Deliveries ?? 0}\t{baseSite?.Ammo}\t{run?.Destination?.Name ?? line?.Destination?.Name}\t{run?.Home.x:F3}\t{run?.Home.y:F3}\t{changed}\t{face.x:F4}\t{face.y:F4}\t{backing}"));
@@ -3994,7 +4007,10 @@ namespace Siltline
                     changed=true;
                 }
                 if (name=="Relay" && run.Deliveries==0 && run.Bay.HasValue) preferredBase=run.Bay;
-                if (name=="Relay" && !changed && preferredBase.HasValue && run.Deliveries>0 && run.State==Freight.Loading)
+                // Two ticks elapse per frame. By the first Loading sample the
+                // dispatcher may already have committed the next load.
+                if (name=="Relay" && !changed && preferredBase.HasValue && run.Deliveries>0 &&
+                    run.State==Freight.Homebound && (at-run.Home).sqrMagnitude<1)
                 {
                     roads.Block(preferredBase.Value,3,Travel.Wheel);
                     game.SetPriority(site,Urgency.High);
@@ -4024,7 +4040,12 @@ namespace Siltline
                 yield return null;
             }
             Require(arrived ? null : $"Dock {name} did not complete at {Position()}, stock {site?.Ammo}, state {run?.State}, {truck?.Supply?.Status}");
-            Require(name!="Relay" || changed && run.Deliveries==2 ? null : "Priority post missed the next pickup");
+            if (name is "Pair" or "Nearby")
+                for (int i=0;i<(other==null ? 1 : 2);i++)
+                    if (motion[i].direction!=-1 || (i==0 ? truck : other).Supply.Delivered==0)
+                        throw new InvalidOperationException($"{name} truck {i+1} did not reverse in and unload");
+            if (name=="Relay" && (!changed || run.Deliveries!=2 || baseSite.Ammo<=0 || site.Ammo<=0 || run.State!=Freight.Loading))
+                throw new InvalidOperationException($"Relay missed a delivery or return after the bay closed at tick {game.Ticks}");
             Debug.Log($"DOCK {name} frames={frame} ticks={game.Ticks} stock={site?.Ammo} state={run?.State} changed={changed}");
         }
 

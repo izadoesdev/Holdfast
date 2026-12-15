@@ -15,6 +15,7 @@ namespace Siltline.Editor
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
+            ConstructionCrossing(flat);
             BarrierDetour(flat);
             Approach(flat);
             MarchSurface(flat);
@@ -78,6 +79,25 @@ namespace Siltline.Editor
             var held=tail.Position;
             for (int t=0;t<100;t++) game.Tick();
             Check((tail.Position-held).sqrMagnitude<.01f && !tail.Walking,"regroup overwrote hold");
+        }
+
+        static void ConstructionCrossing(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            var team=game.StageCheck(1,Role.Line,new Vector2(25.5f,139.5f));
+            var goal=team.Position+Vector2.up*40;
+            Check(game.Move(game.Groups[team.Id],goal),"crossing move refused");
+            var walker=team.Leader;
+            for (int i=0;i<120 && !walker.Walking;i++) game.Tick();
+            Check(walker.Walking && walker.OnMarch,"crossing march never started");
+            var station=walker.Goal;
+            var span=Vector2.right*4;
+            var error=game.Commission(Works.Sandbags,walker.Position-span,walker.Position+span);
+            Check(error==null,"crossing plan refused "+error);
+            Check(walker.Goal==station && walker.Walking,"placing a plan diverted a passing team");
+            game.Cancel(game.WorksInProgress[0]);
+            for (int i=0;i<900 && walker.Walking;i++) game.Tick();
+            Check((walker.Position-goal).sqrMagnitude<1,"team never reached its original destination");
         }
 
         static void Approach(Vale flat)

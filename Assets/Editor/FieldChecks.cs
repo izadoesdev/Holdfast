@@ -2339,8 +2339,20 @@ namespace Siltline.Editor
             Require(group.Holding && crew.Work==null && game.Queued(group)==0 && !game.Claimed(open,true),
                 "late cancellation revived work after a newer Hold");
             Require(game.Help(open,new[]{group},false),"crew refused to resume the interrupted plan");
+            for(int i=0;i<1500 && open.Progress<.3f;i++) game.Tick();
+            var extra=game.StageCheck(1,Role.Line,open.Start+Vector2.up*70);
+            Require(game.Help(open,new[]{game.Groups[extra.Id]},false),"could not send a second crew");
+            for(int i=0;i<120 && !extra.Leader.Walking;i++) game.Tick();
+            Require(extra.Work==open && extra.Leader.Walking,"second crew never left");
             for(int i=0;i<1800 && game.WorksInProgress.Contains(open);i++) game.Tick();
             Require(!game.WorksInProgress.Contains(open),"reassigned crew did not complete the plan");
+            Require(open.Away(extra.Position)>10,"second crew should still be distant at completion");
+            Advance(game,5);
+            foreach (var p in extra.People)
+                Require(!p.Walking && p.LastOrder==extra.LastOrder,"helper kept walking to a finished plan");
+            var helper=game.Groups[extra.Id];
+            Require(!helper.EnRoute && !helper.Busy && helper.Destination==extra.Destination &&
+                open.Away(helper.Destination)>10,"helper still reported a trip to the finished plan");
 
             // A move retains the ordinary grace period, even with no plans on the board.
             Require(game.Move(group,crew.Position),"could not release the builder");
@@ -3541,9 +3553,38 @@ namespace Siltline.Editor
             Require(fresh.Commission(Works.Clinic,target,target)==null,"cancel setup");
             for (int t=0;t<80 && team.Work==null;++t) fresh.Tick();
             Require(team.Work!=null,"missing leader acceptance");
+            Require(Array.Exists(team.People,p=>p.LastOrder!=team.LastOrder),"missed local delivery delay");
             fresh.Cancel(team.Work);
             Advance(fresh,2);
-            foreach (var p in team.People) Require(!p.Walking,"delayed work order survived cancellation");
+            foreach (var p in team.People)
+                Require(!p.Walking && p.LastOrder==team.LastOrder,"crew split across orders after cancellation");
+
+            var builder=fresh.Groups[team.Id];
+            Require(fresh.Commission(Works.Clinic,target,target,builder)==null,"could not reassign the crew");
+            Advance(fresh,2);
+            var resting=team.People[1];
+            Require(team.Work!=null && resting.Walking,"reassigned member never started");
+            resting.Health=Condition.Injured;
+            resting.ReceiveAid(1);
+            var pause=resting.Position;
+            fresh.Cancel(team.Work);
+            Require(resting.Duty==Duty.Resting,"cancellation interrupted recovery");
+            Advance(fresh,3);
+            Require(!resting.Walking && resting.Position==pause && resting.AvailableForAid(fresh.Ticks),
+                "recovery resumed a cancelled assignment");
+
+            var post=fresh.Structures[0];
+            Require(fresh.Garrison(builder,post),"post after cancellation refused");
+            for (int t=0;t<120 && team.Garrison==null;t++) fresh.Tick();
+            Require(team.Garrison==post && Array.Exists(team.People,p=>p.LastOrder!=team.LastOrder),
+                "missed post delivery delay");
+            post.Integrity=0;
+            Advance(fresh,5);
+            Require(team.Garrison==null && builder.Target<0,
+                $"lost post still assigned to crew {team.Garrison?.Name}, map {builder.Target}, {builder.Feedback}");
+            foreach (var p in team.People)
+                Require(p.Building==null && !p.Walking && p.LastOrder==team.LastOrder,
+                    $"lost post left {p.Name} on {p.LastOrder}/{team.LastOrder}, {p.Duty} to {p.Building?.Name} {p.Goal}");
         }
 
         static void Adaptations(Vale vale)

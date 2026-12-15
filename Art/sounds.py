@@ -101,7 +101,6 @@ def field_take(index, n, speed, decay):
     # The recorder compressed the first reflection almost to the level of
     # the attack. Pull it back, keeping the small irregularities in the air.
     x = recordings()[index]
-    t = times(n)
     sample = np.interp(np.arange(n)*speed, np.arange(len(x)), x, right=0)
     return filtered(sample, "highpass", 68)*(2.1*fade(n, .006)+fade(n, decay))
 
@@ -126,7 +125,7 @@ def rumble(rng, n, swell=.22, decay=1.1):
 # Different performances of the same gesture at both listening positions.
 #                       source edits         speed,  body,   weight,   tail
 REPORTS = {
-    # Keep the original player (M4) bank and its anonymous distant cue.
+    # Player (M4) takes also supply the anonymous distant cue.
     "Rifle":      ((0, 1, 2, 3, 4, 5),        1.00, .045,  .62, 1.62),
     "RifleAK":    ((11, 6, 12, 8, 13, 7),      .89, .067,  .86, 1.76),
     "Machinegun": ((11, 12, 13, 4, 0, 2),     1.16, .024,  .53, 1.24),
@@ -142,14 +141,24 @@ def report(name, take, far):
     t = times(n)
     speed *= rng.uniform(.963, 1.037)
     body = field_take(edits[take], n, speed, decay)
-    # One fast, asymmetric edge and an irregular lower band. Both die
-    # before the next report so short bursts retain separate attacks.
-    u = np.maximum(0, t-rng.uniform(.00065, .0011))
-    onset = np.clip(u/.000085, 0, 1)
-    edge = (.54*band(rng, n, 1700, 12400)+.52*band(rng, n, 440, 3700))*np.exp(-u/.0023)
-    knock = band(rng, n, 90*speed, 390*speed)*np.exp(-u/(decay*.55))
-    push = (1-u/.0019)*np.exp(-u/.0022)
-    dry = body + onset*(edge+weight*(.5*knock+1.4*push))
+    rifle = name in ("Rifle", "RifleAK")
+    if rifle:
+        # Let the rasp open up behind the initial crack. Pull two rough
+        # resonances out of the recording so each take has its own texture.
+        dry = filtered(body, "highpass", 250*speed)
+        centre = rng.uniform(2930, 3220)*speed
+        raw = recordings()[edits[take]]
+        rasp = ring(raw, centre, 130) + .55*ring(raw, centre*1.43, 270)
+        rate = speed*(1+.15*fade(n, .055)+.025*wander(rng, n, 36))
+        rasp = np.interp(np.cumsum(rate), np.arange(len(raw)), rasp, right=0)
+        dry += .055*rasp/np.std(rasp)*np.clip(t/.026, 0, 1)*fade(n, .086)
+    else:
+        u = np.maximum(0, t-rng.uniform(.00065, .0011))
+        onset = np.clip(u/.000085, 0, 1)
+        edge = (.54*band(rng, n, 1700, 12400)+.52*band(rng, n, 440, 3700))*np.exp(-u/.0023)
+        knock = band(rng, n, 90*speed, 390*speed)*np.exp(-u/(decay*.55))
+        push = (1-u/.0019)*np.exp(-u/.0022)
+        dry = body + onset*(edge+weight*(.5*knock+1.4*push))
     rapid, single = name=="Machinegun", name=="Sniper"
     # Short, uneven mechanical sounds stay local, out of the long reverb.
     action = np.zeros(n)
@@ -162,27 +171,32 @@ def report(name, take, far):
     if single:
         at = int(RATE*rng.uniform(.012, .018))
         dry[at:] += .35*filtered(dry[:-at], "lowpass", 4100)
-    dry = np.tanh(dry*1.48)
-    if name == "RifleAK":
-        # A darker, hollow double accent in both perspectives. Bake it
-        # into the performance so it survives the mixer's pitch variation.
-        accent = filtered(dry, "bandpass", (290, 1480))
-        at = int(RATE*rng.uniform(.009, .014))
-        dry = .74*dry+.5*accent
-        dry[at:] += .42*accent[:-at]
-    if far:
+    if rifle:
+        # The close-only details above consume random draws. Give both
+        # perspectives the same reflection times for the camera crossfade.
+        rng = np.random.default_rng(12600+edits[take])
+    else:
+        dry = np.tanh(dry*1.48)
+    if far and not rifle:
         # Retain a distinct leading edge even when the hills dominate.
         dry = filtered(dry, "bandpass", (88, 3150 if rapid else 2750))
     dry, wet = place(rng, dry, length, length*1.08, length*.61, length*.29,
                      (-29 if far else -38)+(2 if single else -2 if rapid else 0),
-                     -11 if far else -16, .059 if not single else .14, length*.37)
+                     -11 if far else -16, .059 if not single else .14, length*.37,
+                     window=(.09, .34) if rifle else (.2, .4))
     if far:
         # A broad, delayed arrival, with space between the reports. No
         # close mechanical accent or artificial silence ahead of the sound.
         at = int(RATE*rng.uniform(.068, .155))
         wet[at:] += .34*filtered(dry[:-at], "lowpass", 1560)
         wet += .34*rumble(rng, len(wet), .14, length*.17)
-        mix = filtered(.86*dry+wet, "lowpass", 3250)
+        mix = .86*dry+wet
+        if rifle:
+            # Roll off the highs once, without shifting the rasp out of
+            # phase with the close take in the middle of the camera blend.
+            mix = signal.sosfiltfilt(signal.butter(2, 3200, fs=RATE, output="sos"), mix)
+        else:
+            mix = filtered(mix, "lowpass", 3250)
     else:
         mix = dry+wet
         mix[:n] += action

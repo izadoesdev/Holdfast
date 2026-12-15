@@ -144,32 +144,31 @@ namespace Siltline
             {
                 if (!ReceiveOrder(s,record,serial,network,building:building)) return;
                 s.Response = "Copy: "+text.ToLowerInvariant();
-                if (intent == Intent.Garrison)
+                var prior=s.Work;
+                if (prior!=job) Leave(s);
+                s.Work=job;
+                var post=building ?? job?.Building;
+                if (post!=null && s.Stats.Human)
                 {
-                    var prior=s.Work;
-                    Leave(s);
-                    if (prior?.Building==building && !Claimed(prior,true)) CancelJob(prior);
-                    s.Garrison = building;
-                    s.Destination = building.Door;
-                    for (int i = 0; i < s.People.Length; ++i)
+                    if (building!=null && prior?.Building==building && !Claimed(prior,true)) CancelJob(prior);
+                    s.Garrison=post;
+                    s.Destination=post.Door;
+                    s.Heading=Vector2.zero;
+                    if (!s.Leader.Hold(Map,post,serial))
                     {
-                        Person person = s.People[i];
-                        if (person != s.Leader) network.Local(person,i,serial,() => person.Hold(Map,building,serial));
-                        else if (!person.Hold(Map,building,serial))
-                        {
-                            s.FailOrder("Cannot reach "+building.Name);
-                            s.Garrison = null;
-                            s.Accepted.Building=null;
-                            break;
-                        }
+                        s.FailOrder("Cannot reach "+post.Name);
+                        EndApproach(s,stuck:true);
+                    }
+                    else for (int i=0;i<s.People.Length;i++)
+                    {
+                        var person=s.People[i];
+                        if (person!=s.Leader) network.Local(person,i,serial,()=>person.Hold(Map,post,serial));
                     }
                 }
                 else
                 {
                     bool halt=intent is Intent.Hold or Intent.SupplyWait;
                     bool move=intent is Intent.Move or Intent.Supply;
-                    if (s.Work != job) Leave(s);
-                    s.Work = job;
                     if (move && posts==null) at = Alongside(s,at);
                     s.Destination = halt ? s.Leader.BrakePoint(Map.Routes) : at;
                     s.Garrison=job?.Building;
@@ -206,23 +205,6 @@ namespace Siltline
                     for (int i = 0; i < s.People.Length; ++i)
                     {
                         Person person = s.People[i];
-                        if (job?.Building!=null && s.Stats.Human)
-                        {
-                            var buildingJob=job;
-                            void Join()
-                            {
-                                if (s.Work!=buildingJob || !person.Mobile) return;
-                                if (!person.Hold(Map,buildingJob.Building,serial) && person==s.Leader)
-                                {
-                                    s.FailOrder("Cannot reach "+buildingJob.Building.Name);
-                                    s.Garrison=null;
-                                    Leave(s,stuck:true);
-                                }
-                            }
-                            if (person==s.Leader) Join();
-                            else network.Local(person,i,serial,Join);
-                            continue;
-                        }
                         Vector2 point = halt ? (person==s.Leader?s.Destination:person.Position) :
                             s.MarchOrder==serial ? person.MarchGoal : at+s.Slot(i,heading,serial);
                         if (job != null) point = WorkSpot(job,s,i);
@@ -231,21 +213,18 @@ namespace Siltline
                             if (!person.Accept(Map,job == null && !halt ? at : point,serial))
                             {
                                 s.FailOrder("Cannot reach destination");
-                                Leave(s,stuck:true);
+                                EndApproach(s,stuck:true);
                                 break;
                             }
                             if (person.Short)
                             {
                                 float gap = (person.Destination-at).magnitude;
                                 s.FailOrder($"Stopping {gap:F0} m short: no way through");
-                                if (job != null) { Leave(s,stuck:true); job = null; }
+                                if (job != null) { EndApproach(s,stuck:true); break; }
                             }
                         }
                         else network.Local(person,i,serial,() =>
-                        {
-                            if (intent!=Intent.Work || job!=null && s.Work==job)
-                                person.Accept(Map,halt && s.Stats.Human ? person.Position : point,serial);
-                        });
+                            person.Accept(Map,halt && s.Stats.Human ? person.Position : point,serial));
                     }
                 }
                 network.Report(s,Supported(s));
@@ -866,23 +845,21 @@ namespace Siltline
             result.Add(path[path.Count-1]);
         }
 
-        // Anyone standing where the work goes steps out of the way.
         // People standing on a new site step aside. While it goes up, anyone who
         // stops on it is moved off too; people passing through keep walking.
-        void Clear(Force f, Assignment job, bool standing = false)
+        void Clear(Force f, Assignment job)
         {
             float margin = job.Line ? job.Plan.Width*.5f+.4f : .9f;
             foreach (var team in Teams(f.Side))
             {
-                if (team.Safe || team.Isolated) continue;
-                if (standing && team.Work == job) continue;
+                if (team.Safe || team.Isolated || team.Work == job) continue;
                 // Everyone takes their own shortest way off, so the leader moves
                 // last: before it walks, nobody follows its path across the site.
                 for (int i = team.People.Length-1; i >= -1; --i)
                 {
                     var p = i >= 0 ? team.People[i] : team.Leader;
-                    if ((i >= 0 && p == team.Leader) || !p.Mobile || p.Inside || (standing && (p.Walking || p.Duty == Duty.Working)) ||
-                        job.Away(p.Position) > margin) continue;
+                    if ((i >= 0 && p == team.Leader) || !p.Mobile || p.Building!=null || p.Walking || p.Stalled ||
+                        p.Duty is not (Duty.Waiting or Duty.Holding) || job.Away(p.Position) > margin) continue;
                     p.Accept(Map,Aside(job,p.Position,team.Stats.Travel),p.LastOrder);
                 }
             }
@@ -893,7 +870,7 @@ namespace Siltline
         {
             if (Ticks%40 != 13) return;
             foreach (var job in f.Works)
-                if (job.Building==null && job.Type != Works.Trench) Clear(f,job,true);
+                if (job.Building==null && job.Type != Works.Trench) Clear(f,job);
         }
 
         Vector2 Aside(Assignment job, Vector2 p, Travel travel)
@@ -1092,10 +1069,9 @@ namespace Siltline
 
         // A crew given another order leaves its job; the job stays planned for
         // anyone else to pick up.
-        void Leave(Section s, bool completed = false, bool stuck = false)
+        void Leave(Section s, bool completed = false)
         {
             if (s.Work == null) return;
-            if (stuck) { s.Stuck = s.Work; s.StuckAt = Ticks; }
             DispatchedRoster(s.Side) = -1;
             s.Work = null;
             foreach (var p in s.People)
@@ -1106,6 +1082,24 @@ namespace Siltline
                 p.Velocity = Vector2.zero;
                 p.Experience += 9;
             }
+        }
+
+        // A replacement order gives members their next route by local radio.
+        // A failed trip or finished job ends the approach for the whole crew now.
+        void EndApproach(Section s, bool completed=false, bool stuck=false)
+        {
+            if (stuck && s.Work!=null) { s.Stuck=s.Work; s.StuckAt=Ticks; }
+            Leave(s,completed);
+            bool posted=false;
+            foreach (var member in s.People)
+            {
+                member.EndApproach(Map);
+                if (member.Inside && member.Building==s.Garrison) posted=true;
+            }
+            if (completed && posted) return;
+            s.Garrison=null;
+            s.Accepted.Building=null;
+            s.Destination=s.Position;
         }
 
         bool Release(Assignment job, string response, bool completed)
@@ -1122,16 +1116,7 @@ namespace Siltline
                 if (record.PendingWork==job) record.PendingWork=null;
                 while (section.Queue.Remove(job)) { }
                 if (section.Work != job) continue;
-                Leave(section,completed);
-                if (job.Building!=null)
-                {
-                    if (!completed) section.Garrison=null;
-                    foreach (var p in section.People)
-                        if (p.Building==job.Building && !p.Inside) p.LeaveRoom(Map);
-                }
-                if (!completed)
-                    foreach (var p in section.People)
-                        if (p.Mobile && p.Walking && !p.Inside) p.Accept(Map,p.Position,p.LastOrder);
+                EndApproach(section,completed);
                 section.Response = response;
                 (section.Side > 0 ? outbound : inland).Report(section,Supported(section));
             }
@@ -1159,7 +1144,7 @@ namespace Siltline
         {
             var w = s.Work;
             var f = Of(s.Side);
-            if (!f.Works.Contains(w)) { Leave(s); return; }
+            if (!f.Works.Contains(w)) { EndApproach(s); return; }
             var leader = s.Leader;
             if (leader.Duty == Duty.SeekingShelter || leader.Duty == Duty.Resting) return;
             // Engineers learn who is inside only when they get there.
@@ -1177,7 +1162,7 @@ namespace Siltline
                 bool arriving=false;
                 foreach (var member in s.People)
                     if (member.Mobile && (member.Walking || w.Away(member.Position)<=reach)) { arriving=true; break; }
-                if (!arriving) { Leave(s,stuck:true); return; }
+                if (!arriving) { EndApproach(s,stuck:true); return; }
             }
             if (w.CountedAt != Ticks)
             {
@@ -1219,7 +1204,7 @@ namespace Siltline
                     if (!p.Inside && (look-p.Position).sqrMagnitude > .01f) p.TurnOnFoot(look-p.Position);
                     w.Done += rate*Step;
                 }
-                if (rate <= 0) { Leave(s); return; }
+                if (rate <= 0) { EndApproach(s); return; }
             }
             if (starting && w.Done>0) Map.ClearGrowth(w,Ticks);
             if (w.Type==Works.Sandbags && w.Progress<1)

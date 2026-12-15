@@ -636,9 +636,14 @@ namespace Siltline
             foreach (var team in red) Abandoned(team,b);
         }
 
-        static void Abandoned(Section team, Structure b)
+        void Abandoned(Section team, Structure b)
         {
             if (team.Garrison != b) return;
+            // Occupants have already left. Only members still waiting for their
+            // local message could be following an earlier order.
+            foreach (var p in team.People)
+                if (p.LastOrder<team.LastOrder) p.EndApproach(Map);
+            team.Destination=team.Position;
             team.Garrison = null;
             team.Accepted.Building=null;
             team.FailOrder(b.Name+" collapsed");
@@ -812,14 +817,7 @@ namespace Siltline
                 else Eject(map);
                 return;
             }
-            Abandon();
-            Goal=Position;
-            if (patient!=null || !Mobile) return;
-            steps.Clear();
-            pendingFoot=Short=Stalled=false;
-            destination=Position;
-            Velocity=Vector2.zero;
-            Duty=Duty.Waiting;
+            StopApproach();
         }
 
         void Abandon()

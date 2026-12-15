@@ -166,6 +166,7 @@ namespace Siltline
     {
         internal Vector2 At, Forward, Facing, Target;
         internal bool Moving;
+        internal Vector2? DeliveryBay => vehicle?.Team.Supply is { BaySite:not null } line ? line.Bay : truck?.Bay;
         internal Vector2 TravelAxis => Moving && (vehicle?.Backing ?? truck.Backing) ? -Facing : Facing;
         internal float Pace, Speed;
         float crossingLimit=float.PositiveInfinity;
@@ -181,8 +182,7 @@ namespace Siltline
         // What stopped this driver last tick, for the checks: someone in the
         // lane ahead, or the road user it is braking behind.
         internal Person HeldBy;
-        Person obstruction;
-        int obstructedAt;
+        int obstructedAt=-1;
         Vector2 waitingAt;
         // A new path can reset Still without freeing the same trapped axle.
         internal bool LaneBlocked(Person body,int tick)
@@ -190,9 +190,10 @@ namespace Siltline
             // A gear change briefly looks away from the obstruction. The
             // delay belongs to the blocked stretch, not the current heading.
             if (body==null) return false;
-            if (body!=obstruction || (At-waitingAt).sqrMagnitude>1)
+            // The nearest person can alternate between two neighbours
+            // during a turn. Count one wait until this driver gets clear.
+            if (obstructedAt<0 || (At-waitingAt).sqrMagnitude>1)
             {
-                obstruction=body;
                 waitingAt=At;
                 obstructedAt=tick;
             }
@@ -263,7 +264,7 @@ namespace Siltline
         internal void Begin(Vector2 at,Vector2 facing,bool moving,Vector2 next,float pace)
         {
             if (justPassed!=null && (!moving || (at-justPassed.At).sqrMagnitude>MeetingRange*MeetingRange)) justPassed=null;
-            if (obstruction!=null && (at-waitingAt).sqrMagnitude>1) obstruction=null;
+            if (obstructedAt>=0 && (at-waitingAt).sqrMagnitude>1) obstructedAt=-1;
             if (!moving || (at-anchor).sqrMagnitude>1) { anchor=at; Still=0; failedYield=null; }
             else ++Still;
             At=at;
@@ -310,6 +311,18 @@ namespace Siltline
             // Waiting for the hull clearance check forces a last-second stop.
             float crossingBrake=Mathf.Min(brake*1.25f,brake+1);
             return Mathf.Min(next,Mathf.Max(crossingLimit,current-crossingBrake*Skirmish.Step));
+        }
+
+        // A grid detour can begin sideways. Give a wheeled driver enough
+        // space to steer onto it when the lane ahead has been blocked.
+        internal Vector2 DetourStart(Routes roads,Vector2 center,bool pedestrian,float radius)
+        {
+            var start=truck!=null ? truck.Position : vehicle.Position;
+            var delta=center-start;
+            if (Still<40 || !pedestrian && Behind==null || Vector2.Dot(delta,Facing)<=0 ||
+                delta.sqrMagnitude>=(pedestrian ? 36 : 100)) return start;
+            var back=start-Facing*radius;
+            return roads.Cruise(start,back,Travel.Wheel) ? back : start;
         }
 
         internal bool AvoidBody(Routes roads,Vector2 at,int tick)
@@ -2161,16 +2174,8 @@ namespace Siltline
             bypass ??= new(12);
             detourTried=tick;
             detourFound=false;
-            // A grid detour can begin sideways. When the lane immediately
-            // ahead is blocked, first back into enough room to turn onto it.
-            var approach=Position;
-            if (Team.Stats.Travel==Travel.Wheel && !Tracked && Driver is { Still:>=40 } &&
-                (pedestrian || Driver.Behind!=null) && Vector2.Dot(center-Position,Facing)>0 &&
-                (center-Position).sqrMagnitude<(pedestrian ? 36 : 100))
-            {
-                var back=Position-Facing*TurnRadius;
-                if (nav.Cruise(Position,back,Travel.Wheel)) approach=back;
-            }
+            var approach=Team.Stats.Travel==Travel.Wheel && !Tracked && Driver!=null
+                ? Driver.DetourStart(nav,center,pedestrian,TurnRadius) : Position;
             bool docking=Docking;
             if (docking && cursor+1>=steps.Count) return;
             if (nav.Around(approach,steps[steps.Count-(docking ? 2 : 1)],center,axis,Team.Stats.Travel,bypass,pedestrian,Driver))
@@ -2272,7 +2277,7 @@ namespace Siltline
                 float rateScale=Mathf.Lerp(56,26,current/8);
                 if (docking && cursor+2==steps.Count) limit=Mathf.Min(limit,WheelSteer.StopSpeed(Position,next,braking));
                 var result=wheels.Step(nav,Driver,ref Position,ref Facing,ref current,next,final,Driver?.YieldingTo!=null,
-                    Axles,Mathf.Min(limit,speed*Headway),Headway,braking,out float yaw,dock:docking && final);
+                    Axles,Mathf.Min(limit,speed*Headway),Headway,braking,out float yaw,bayRoute:docking);
                 // Rolling through a three-point turn moves away from the bay
                 // on purpose. A stationary truck still uses the stall timer.
                 if (wheels.LiningUp && current>0)

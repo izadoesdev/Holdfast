@@ -221,6 +221,37 @@ namespace Siltline
             return accepted;
         }
 
+        internal void EndApproach(Battlefield map)
+        {
+            // A trip may end between the leader's acceptance and local delivery.
+            LastOrder=Team.LastOrder;
+            if (Inside)
+            {
+                // Finish leaving the old building without starting the next leg.
+                after=null;
+                if (exiting) Goal=Building.Door;
+                return;
+            }
+            if (Walking && Duty==Duty.Moving && Team.Stats.Travel==Travel.Wheel)
+            {
+                Accept(map,BrakePoint(map.Routes),LastOrder);
+                return;
+            }
+            StopApproach();
+        }
+
+        void StopApproach()
+        {
+            Abandon();
+            Goal=Position;
+            if (patient!=null || !Mobile || Duty is Duty.Resting or Duty.SeekingShelter) return;
+            steps.Clear();
+            pendingFoot=startingOrder=Short=Stalled=false;
+            destination=Position;
+            Velocity=Vector2.zero;
+            Duty=Duty.Waiting;
+        }
+
         bool Route(Battlefield map, Vector2 point, Duty next, bool replanning=false,List<Vector2> refugePath=null)
         {
             if (pendingFoot && pendingOrder==LastOrder && footDuty==next && point==destination && Walking)
@@ -909,7 +940,7 @@ namespace Siltline
             if (Walking && !Team.Overwatch && OnMarch) Team.PrepareMarch(map.Routes,tick);
             else Marching=false;
             // On the way to, or waiting outside, a building that has come down.
-            if (Building != null && Building.Collapsed && !Inside) Abandon();
+            if (Building != null && Building.Collapsed && !Inside) StopApproach();
             if (!Mobile)
             {
                 if (Health == Condition.Unable && Team.Stats.Human && !Team.Safe &&

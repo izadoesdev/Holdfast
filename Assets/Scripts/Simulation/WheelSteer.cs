@@ -117,8 +117,14 @@ namespace Siltline
                 max=Mathf.Atan(CornerAcceleration*axles.Wheelbase/(speed*speed))*Mathf.Rad2Deg;
             Rack=Mathf.MoveTowards(Rack,Mathf.Clamp(target,-max,max),RackRate*Skirmish.Step);
             float curvature=Mathf.Tan(Rack*Mathf.Deg2Rad)/axles.Wheelbase;
+            return Arc(axles,at,facing,Reversing ? -travel : travel,curvature,out heading,out yaw);
+        }
+
+        static Vector2 Arc(in AxleLayout axles,Vector2 at,Vector2 facing,float travel,float curvature,
+            out Vector2 heading,out float yaw)
+        {
             float offset=axles.Rear*curvature;
-            float distance=(Reversing ? -travel : travel)/Mathf.Sqrt(1+offset*offset);
+            float distance=travel/Mathf.Sqrt(1+offset*offset);
             float angle=distance*curvature;
             yaw=angle*Mathf.Rad2Deg;
             if (angle==0) { heading=facing; return at+facing*distance; }
@@ -138,9 +144,10 @@ namespace Siltline
         }
 
         internal Result Step(Routes nav,RoadUser driver,ref Vector2 at,ref Vector2 facing,ref float speed,
-            Vector2 next,bool final,bool yielding,in AxleLayout axles,float cruise,float pace,float brake,out float yaw,bool dock=false)
+            Vector2 next,bool final,bool yielding,in AxleLayout axles,float cruise,float pace,float brake,out float yaw,bool bayRoute=false)
         {
             yaw=0;
+            bool dock=bayRoute && final;
             if (!dock || bay!=next) docking=Dock.None;
             if (dock && docking==Dock.In && speed==0 && Rack!=0)
             {
@@ -183,10 +190,15 @@ namespace Siltline
                 else if (tail) reverse=abs>110 && (distance<radius*2.2f || yielding || abs>160);
                 else reverse=abs>20 && (abs>75 || room<.2f*radius*radius) && rolled<radius*1.5f;
             }
+            // Give a tight turn enough travel to take out half the
+            // remaining angle before reconsidering the gear.
+            float correction=bayRoute && !final && !yielding && abs>75
+                ? radius*Mathf.Min(1,abs*Mathf.Deg2Rad*.5f) : 0;
             if (reverse!=Reversing && speed<.05f)
             {
-                Shift(reverse,reverse ? 0 : 1.2f);
-                backingToGoal=tail && reverse;
+                bool direct=tail && reverse;
+                Shift(reverse,direct ? 0 : Mathf.Max(reverse ? 0 : 1.2f,correction));
+                backingToGoal=direct;
             }
             // Clearance was checked in the previous gear. A stopped driver
             // can select reverse with the lane ahead occupied. Wait for the
@@ -202,6 +214,23 @@ namespace Siltline
                 // build speed. Keep tight manoeuvres at parking pace.
                 limit=(backingToGoal && (!final || yielding) ? Mathf.Lerp(2.4f,3.6f,Mathf.InverseLerp(radius*.5f,radius,distance)) : 2.4f)*pace;
                 if (backingToGoal) limit=Mathf.Min(limit,Mathf.Sqrt(2*brake*.86f*Mathf.Max(0,distance-.025f)));
+            }
+            // Look one braking distance around a tight corner. Brake
+            // along the bend before the next section of road goes blind.
+            if (correction>0 && !reverse && !Reversing && distance>radius)
+            {
+                float look=.45f+speed*speed/(2*brake)+speed*Skirmish.Step;
+                var ahead=Arc(axles,at,facing,look,Mathf.Sign(bend)/radius,out _,out _);
+                if (!nav.OpenSegment(at,ahead,Travel.Wheel) || !nav.OpenSegment(ahead,next,Travel.Wheel))
+                {
+                    limit=0;
+                    if (speed<.05f)
+                    {
+                        speed=0;
+                        Shift(true,correction);
+                        return Result.Held;
+                    }
+                }
             }
             if (reverse!=Reversing) limit=0;
             float nextSpeed=Mathf.MoveTowards(speed,limit,(speed<limit ? Acceleration : pace<.6f ? 8.5f : reverse!=Reversing ? 2*brake : brake)*Skirmish.Step);
@@ -242,7 +271,7 @@ namespace Siltline
                 }
                 // Commit to the opposite stroke, even if the goal is far
                 // ahead. Otherwise the driver changes straight back at the wall.
-                Shift(!Reversing,1.8f);
+                Shift(!Reversing,Mathf.Max(1.8f,correction));
                 return Result.Held;
             }
             if (travel>0) blocks=0;
@@ -267,17 +296,31 @@ namespace Siltline
         internal bool PullUp(Routes nav,RoadUser driver,Vector2 at,Vector2 facing,float speed,Vector2 approach,Vector2 goal,float brake)
         {
             if (Reversing || driver.YieldingTo!=null || driver.Pace<1 || speed<1 || speed>5.5f ||
-                (approach-at).sqrMagnitude>25 || (goal-at).sqrMagnitude<9*9) return false;
+                (approach-at).sqrMagnitude>25) return false;
             var axis=(approach-goal).normalized;
-            if (Vector2.Dot(facing,axis)>.15f) return false;
-            // Keep the compact turn when a neighbour needs the turning lane.
+            // When already facing out, roll through the approach point
+            // and straighten without an extra stop before changing gear.
+            float alignment=Vector2.Dot(facing,axis);
+            bool facingOut=alignment>.15f;
+            if (facingOut ? alignment<.65f || (approach-at).sqrMagnitude>2 : (goal-at).sqrMagnitude<9*9) return false;
+            // Two drivers approaching parallel bays can turn away from each
+            // other. Leave the compact manoeuvre for occupied or crossing lanes.
+            var across=Vector2.Perpendicular(axis);
+            float away=0;
             foreach (var other in nav.Traffic)
-                if (other!=driver && (other.At-at).sqrMagnitude<14*14) return false;
+            {
+                if (other==driver || (other.At-at).sqrMagnitude>=14*14) continue;
+                if (facingOut || other.Side!=driver.Side || !other.Moving || Vector2.Dot(other.TravelAxis,axis)>-.5f ||
+                    other.DeliveryBay is not Vector2 adjacent || Mathf.Abs(Vector2.Dot(adjacent-goal,axis))>1) return false;
+                float lateral=Vector2.Dot(adjacent-goal,across);
+                if (Mathf.Abs(lateral)<6 || away*lateral<0 || lateral*Vector2.Dot(other.At-at,across)<=0) return false;
+                away=lateral;
+            }
+            float side=Mathf.Sign(away!=0 ? away : Vector2.SignedAngle(facing,facingOut ? at-goal : axis));
 
             var axles=AxleLayout.Truck;
-            float side=Mathf.Sign(Vector2.SignedAngle(facing,axis));
             float radius=axles.Radius;
-            var normal=Vector2.Perpendicular(axis)*side;
+            var normal=across*side;
             // Roll a copy through the steering transition. At this distance
             // a small error in the first bend becomes a visible cab swing
             // as the rear reaches the bay.
@@ -292,6 +335,19 @@ namespace Siltline
                 lead+=step;
             }
             var first=start-facing*axles.Rear+Vector2.Perpendicular(facing)*(radius*side);
+            if (facingOut)
+            {
+                float correction=Tangent(first-goal,Vector2.Perpendicular(facing)*side,radius);
+                if (correction<.15f || correction>1.2f) return false;
+                float lengthOut=correction*Mathf.Sqrt(radius*radius+axles.Rear*axles.Rear);
+                var stop=Arc(axles,start,facing,lengthOut,side/radius,out _,out _);
+                if (!nav.Cruise(at,stop,Travel.Wheel,true) || !nav.Cruise(stop,goal,Travel.Wheel,true)) return false;
+                bay=goal;
+                hand=side;
+                docking=Dock.Straighten;
+                Shift(false,lengthOut+lead);
+                return true;
+            }
             var offset=first-goal+normal*radius;
             float cross=Vector2.Dot(offset,normal);
             float square=4*radius*radius-cross*cross;
@@ -321,6 +377,9 @@ namespace Siltline
             Shift(false,pull*length+lead);
             return true;
         }
+
+        static float Tangent(Vector2 offset,Vector2 normal,float radius) =>
+            Mathf.Acos(Mathf.Min(1,radius/offset.magnitude))-Vector2.Angle(offset,normal)*Mathf.Deg2Rad;
 
         // A rolling approach enters on the forward stroke. In a tight yard
         // the truck instead comes to rest and lines up in the space available.
@@ -369,8 +428,7 @@ namespace Siltline
                     // lies on the tangent behind the rear axle.
                     var normal=Vector2.Perpendicular(facing)*hand;
                     var offset=rear+normal*axles.Radius-goal;
-                    float correction=Mathf.Acos(Mathf.Min(1,axles.Radius/offset.magnitude))-
-                        Vector2.Angle(offset,normal)*Mathf.Deg2Rad;
+                    float correction=Tangent(offset,normal,axles.Radius);
                     docking=Dock.Straighten;
                     Shift(false,Mathf.Abs(correction)*radius);
                 }

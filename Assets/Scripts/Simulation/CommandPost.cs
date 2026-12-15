@@ -413,7 +413,8 @@ namespace Siltline
             response=Mathf.RoundToInt(response*(1-p.Team.Bonus(Tech.Briefings)/100f));
             messages.Add(new Message(now+1+response/(p.Team.Radio+1), () =>
             {
-                if (p.Team.LastOrder == serial) order();
+                // The team can finish or abandon the trip before this member hears it.
+                if (p.Team.LastOrder==serial && p.LastOrder<serial && !p.Team.Wiped) order();
             }));
         }
     }

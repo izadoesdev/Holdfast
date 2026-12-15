@@ -330,6 +330,10 @@ Shift-right-click a plan to queue it once. Cancelling the first plan
 keeps the next job in line, even while the first order is still on the
 radio. Press **X** to clear the whole queue and hold the crew in place.
 
+Teams passing through a new construction site keep their destination.
+If work finishes or you cancel it, crews still on the way stop and
+can take their next assignment.
+
 ## Controls
 
 | Input | Action |

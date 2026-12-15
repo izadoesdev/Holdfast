@@ -189,7 +189,9 @@ namespace Siltline
             if (route.Count==0) return;
             bool docking=Docking;
             if (docking && cursor+1>=route.Count) return;
-            if (!roads.Around(Position,route[route.Count-(docking ? 2 : 1)],at,facing,Travel.Wheel,bypass,pedestrian)) return;
+            var start=Driver.DetourStart(roads,at,pedestrian,WheelSteer.TruckRadius);
+            if (!roads.Around(start,route[route.Count-(docking ? 2 : 1)],at,facing,Travel.Wheel,bypass,pedestrian,Driver)) return;
+            if (start!=Position) bypass.Insert(0,start);
             if (docking) bypass.Add(route[route.Count-1]);
             // Near either end, two occupied approaches can send a truck back
             // and forth around the valley. Before reversing for a long bypass,
@@ -484,7 +486,7 @@ namespace Siltline
                 float target=Mathf.Min(CruiseSpeed*Throttle,nav.RoadSpeed(route,cursor,at,CruiseSpeed,3.2f*.86f,2.2f));
                 if (docking && cursor+2==route.Count) target=Mathf.Min(target,WheelSteer.StopSpeed(at,to,3.2f));
                 var result=wheels.Step(nav,Driver,ref at,ref facing,ref speed,to,final,Driver.YieldingTo!=null,
-                    AxleLayout.Truck,target,Throttle,3.2f,out _,dock:docking && final);
+                    AxleLayout.Truck,target,Throttle,3.2f,out _,bayRoute:docking);
                 if (result==WheelSteer.Result.Blocked) revision=-1;
                 if (result!=WheelSteer.Result.Rolled) return 0;
                 Position=at;

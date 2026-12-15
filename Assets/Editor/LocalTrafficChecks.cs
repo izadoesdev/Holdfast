@@ -214,7 +214,7 @@ namespace Siltline.Editor
             // A reversing driver briefly looks away. Only leaving the
             // blocked area should reset the wait for the same obstruction.
             int wait=20*Production.TicksPerSecond;
-            if (a.LaneBlocked(walker,0) || a.LaneBlocked(null,wait-1) || !a.LaneBlocked(walker,wait))
+            if (a.LaneBlocked(walker,0) || a.LaneBlocked(null,wait-1) || !a.LaneBlocked(walker.Team.People[1],wait))
                 throw new InvalidOperationException("Changing direction restarted the lane wait");
             a.Begin(first+Vector2.right*2,Vector2.right,true,first,1);
             a.Begin(first,Vector2.right,true,first+Vector2.right,1);
